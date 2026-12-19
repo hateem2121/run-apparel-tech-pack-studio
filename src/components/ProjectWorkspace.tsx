@@ -87,7 +87,16 @@ class WorkspaceTool extends React.Component<WorkspaceToolProps, { failed: boolea
       return (
         <div role="alert" className="rounded-card bg-wash p-4 text-[15px] text-danger">
           <p className="font-semibold">Couldn’t load {label}.</p>
-          <p>You can keep editing the pack. Reload the studio to try this tool again.</p>
+          <p>You can keep editing the pack. Try again or reload the studio if this tool keeps failing.</p>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <Button
+              variant="secondary"
+              size="small"
+              onPress={() => this.setState({ failed: false })}
+            >
+              Retry
+            </Button>
+          </div>
         </div>
       );
     }

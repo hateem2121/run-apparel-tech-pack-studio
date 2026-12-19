@@ -1,8 +1,9 @@
-import { Check, ChevronDown, Menu as MenuIcon, Plus, SunMoon, X } from 'lucide-react';
+import { Check, ChevronDown, HelpCircle, Menu as MenuIcon, Plus, SunMoon, X } from 'lucide-react';
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { Button } from '../components/Button';
 import { THEME } from '../copy/terms';
 import { THEME_OPTIONS, useThemeChoice } from '../theme/themePreference';
+import { getSupportUrl, isExternalSupportUrl } from './supportLink';
 
 export type NavPlace = 'workspace' | 'templates' | 'active_spec' | 'review_queue' | 'audit' | 'architecture' | 'account';
 
@@ -74,6 +75,8 @@ export function AppHeader(props: AppHeaderProps) {
   const adminRef = useRef<HTMLDetailsElement>(null);
   const themeWrapRef = useRef<HTMLDivElement>(null);
   const adminIsCurrent = ADMIN_PLACES.includes(activeNav);
+  const supportUrl = getSupportUrl();
+  const supportIsExternal = isExternalSupportUrl(supportUrl);
 
   const go = (place: NavPlace) => {
     setMenuOpen(false);
@@ -180,6 +183,18 @@ export function AppHeader(props: AppHeaderProps) {
           </div>
         )}
       </div>
+      <a
+        href={supportUrl}
+        target={supportIsExternal ? '_blank' : undefined}
+        rel={supportIsExternal ? 'noopener noreferrer' : undefined}
+        aria-label="Help and support"
+        data-testid="link-support"
+        onClick={() => setMenuOpen(false)}
+        className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 whitespace-nowrap rounded-button px-3 text-[15px] font-semibold text-text outline-hidden transition-colors duration-(--ui) ease-ui hover:bg-wash focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus"
+      >
+        <HelpCircle aria-hidden className="size-4 shrink-0" />
+        <span className="lg:hidden xl:inline">Support</span>
+      </a>
       {unreadAlerts !== null && (
         <Button variant="quiet" size="small" onPress={onOpenAlerts} data-testid="btn-open-notifications">
           Alerts{unreadAlerts > 0 ? ` (${unreadAlerts})` : ''}

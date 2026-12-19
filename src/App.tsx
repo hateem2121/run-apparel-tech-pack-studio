@@ -22,6 +22,7 @@ import { SessionReauthDialog } from './ui/account/SessionReauthDialog';
 import { Dialog } from './ui/components/Dialog';
 import {
   createDebouncedAutosaveScheduler,
+  createOnlineAutosaveRecovery,
   shouldBlockNavigationForUnsaved,
 } from './ui/editor/autosaveHelpers';
 import { DEV_FIXTURE_IDENTITIES } from './services/authService';
@@ -1002,20 +1003,25 @@ export default function App() {
   const handleSaveProjectRef = useRef(handleSaveProject);
   handleSaveProjectRef.current = handleSaveProject;
 
+  const canAutosaveNow = useCallback(
+    () =>
+      Boolean(projectDraftRef.current && savedProjectRef.current) &&
+      !conflictError &&
+      !currentSaveRef.current &&
+      !sessionExpiredOpen &&
+      projectDraftRef.current?.lifecycleState !== 'archived' &&
+      currentActorRef.current?.role !== 'factory' &&
+      !(
+        (currentActorRef.current?.role === 'staff' || currentActorRef.current?.role === 'admin') &&
+        projectDraftRef.current?.organizationId !== currentActorRef.current?.organizationId
+      ),
+    [conflictError, sessionExpiredOpen],
+  );
+
   useEffect(() => {
     const scheduler = createDebouncedAutosaveScheduler({
       delayMs: 2500,
-      canSave: () =>
-        Boolean(projectDraftRef.current && savedProjectRef.current) &&
-        !conflictError &&
-        !currentSaveRef.current &&
-        !sessionExpiredOpen &&
-        projectDraftRef.current?.lifecycleState !== 'archived' &&
-        currentActorRef.current?.role !== 'factory' &&
-        !(
-          (currentActorRef.current?.role === 'staff' || currentActorRef.current?.role === 'admin') &&
-          projectDraftRef.current?.organizationId !== currentActorRef.current?.organizationId
-        ),
+      canSave: canAutosaveNow,
       onSave: () => handleSaveProjectRef.current(false),
     });
     autosaveSchedulerRef.current = scheduler;
@@ -1023,7 +1029,14 @@ export default function App() {
       scheduler.cancel();
       autosaveSchedulerRef.current = null;
     };
-  }, [conflictError, sessionExpiredOpen]);
+  }, [canAutosaveNow]);
+
+  useEffect(() => {
+    return createOnlineAutosaveRecovery({
+      canRetry: () => autosaveStatus === 'error' && canAutosaveNow(),
+      onRetry: () => handleSaveProjectRef.current(false),
+    });
+  }, [autosaveStatus, canAutosaveNow]);
 
   useEffect(() => {
     return registerUnauthorizedHandler(() => {
@@ -1098,16 +1111,20 @@ export default function App() {
         onOpenAccount={() => navigateWithUnsavedGuard(() => setActiveNav(activeActor ? 'account' : 'workspace'))}
         onSignOut={
           authMode === 'session_cookie' && activeActor
-            ? async () => {
-                try {
-                  await techPackApiClient.logout();
-                  setActiveProject(null);
-                  setActiveNav('workspace');
-                  await refreshAccount();
-                  setStatusBanner({ type: 'success', message: 'You’re signed out.' });
-                } catch (err) {
-                  setStatusBanner({ type: 'error', message: err instanceof Error ? err.message : 'Sign out failed.' });
-                }
+            ? () => {
+                navigateWithUnsavedGuard(() => {
+                  void (async () => {
+                    try {
+                      await techPackApiClient.logout();
+                      setActiveProject(null);
+                      setActiveNav('workspace');
+                      await refreshAccount();
+                      setStatusBanner({ type: 'success', message: 'You’re signed out.' });
+                    } catch (err) {
+                      setStatusBanner({ type: 'error', message: err instanceof Error ? err.message : 'Sign out failed.' });
+                    }
+                  })();
+                });
               }
             : undefined
         }
@@ -1456,15 +1473,17 @@ export default function App() {
           ? navigationHref('review_queue', null, ntf.submissionId)
           : navigationHref('active_spec', ntf.projectId, ntf.submissionId)}
         onNavigateToNotification={ntf => {
-          if (activeActor?.role === 'staff' || activeActor?.role === 'admin') {
-            setActiveNav('review_queue', undefined, ntf.submissionId);
-          } else {
-            setActiveNav('active_spec', ntf.projectId, ntf.submissionId);
-          }
-          if (!ntf.isRead) {
-            void markAlertsRead(ntf.id)
-              .catch(() => setStatusBanner({ type: 'error', message: 'Couldn’t mark the alert as read. You can try again from Alerts.' }));
-          }
+          navigateWithUnsavedGuard(() => {
+            if (activeActor?.role === 'staff' || activeActor?.role === 'admin') {
+              setActiveNav('review_queue', undefined, ntf.submissionId);
+            } else {
+              setActiveNav('active_spec', ntf.projectId, ntf.submissionId);
+            }
+            if (!ntf.isRead) {
+              void markAlertsRead(ntf.id)
+                .catch(() => setStatusBanner({ type: 'error', message: 'Couldn’t mark the alert as read. You can try again from Alerts.' }));
+            }
+          });
         }}
       />
       </React.Suspense>}
@@ -1495,7 +1514,9 @@ export default function App() {
             <p className="text-[15px] text-muted">
               {costingDirty
                 ? 'Your costing sheet has unsaved changes. Save before leaving or your costing edits will be lost.'
-                : 'Your latest edits are still saving. Would you like to save before leaving this pack?'}
+                : autosaveStatus === 'error'
+                  ? 'Your last save failed and your latest edits are not saved yet. Would you like to try saving again before leaving this pack?'
+                  : 'Your latest edits are still saving. Would you like to save before leaving this pack?'}
             </p>
             <div className="flex flex-wrap justify-end gap-3">
               <Button
