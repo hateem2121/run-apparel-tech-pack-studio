@@ -450,7 +450,7 @@ export function FactoryCommentsSection({
               data-testid="factory-translation-select"
               value={activeLanguage}
               onChange={e => setLanguage(e.target.value as PortalLanguageCode)}
-              className="min-h-9 rounded-button border border-line-control bg-raised px-2.5 py-1 text-[14px] text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
+              className="min-h-11 rounded-button border border-line-control bg-raised px-2.5 py-1 text-[14px] text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
             >
               {PORTAL_LANGUAGES.map(lang => (
                 <option key={lang.code} value={lang.code}>
