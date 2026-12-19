@@ -132,12 +132,6 @@ export interface ProjectWorkspaceProps {
   onChangeProjectDraft: (next: TechPackProject) => void;
   onSaveProject: (saveRevisionSnapshot: boolean, revisionNotes?: string) => Promise<boolean>;
   onRestoreRevision: (revisionId: string) => Promise<void>;
-  onSubmitToRunApparel: (customerNotes: string) => Promise<void>;
-  onRecordStaffReview: (
-    submissionId: string,
-    decision: 'accepted' | 'revision_requested' | 'comment_only',
-    summaryNotes: string,
-  ) => Promise<void>;
   onDuplicateProject: (projectId: string) => Promise<void>;
   onCreateSample: (project: TechPackProject) => Promise<void>;
   onExportBackup: (projectId: string) => Promise<void>;
