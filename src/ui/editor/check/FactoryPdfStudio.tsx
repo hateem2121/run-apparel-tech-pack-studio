@@ -4,14 +4,16 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
-  Printer,
   RefreshCw,
   Save,
   SlidersHorizontal,
 } from 'lucide-react';
 import type { PDFPageProxy } from 'pdfjs-dist';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { PdfDocumentLayoutModel } from '../../../domain/pdfPublishingEngine';
+import type {
+  PdfDocumentLayoutModel,
+  PdfPublishWarningItem,
+} from '../../../domain/pdfPublishingEngine';
 import {
   BUILT_IN_PDF_PRESETS,
   type BuiltInPdfPresetDefinition,
@@ -152,6 +154,7 @@ export function FactoryPdfStudio({
   const [activePageNumber, setActivePageNumber] = useState(1);
   const [zoomPercent, setZoomPercent] = useState<75 | 100 | 125 | 150>(100);
   const [showPageText, setShowPageText] = useState(false);
+  const [warningsOpen, setWarningsOpen] = useState(false);
   const [pageText, setPageText] = useState<{
     page: number;
     version: number;
@@ -626,6 +629,55 @@ export function FactoryPdfStudio({
     return map;
   }, [generatedPdf, stalePrintSettings, staleSavedVersion]);
 
+  const readinessBreakdown = useMemo(() => {
+    const layoutModel = generatedPdf?.layoutModel;
+    if (!layoutModel || layoutModel.warnings.length === 0) {
+      return null;
+    }
+    const validationErrors: PdfPublishWarningItem[] = [];
+    const validationWarnings: PdfPublishWarningItem[] = [];
+    const pdfGaps: PdfPublishWarningItem[] = [];
+    for (const warning of layoutModel.warnings) {
+      if (warning.category === 'validation_error') {
+        validationErrors.push(warning);
+      } else if (warning.category === 'validation_warning') {
+        validationWarnings.push(warning);
+      } else {
+        pdfGaps.push(warning);
+      }
+    }
+    const summary = layoutModel.warningSummary ?? {
+      validationErrors: validationErrors.length,
+      validationWarnings: validationWarnings.length,
+      missingSections: pdfGaps.filter(w => w.category === 'missing_section').length,
+      brokenLinks: pdfGaps.filter(w => w.category === 'broken_link').length,
+      pdfGaps: pdfGaps.length,
+      total: layoutModel.warnings.length,
+    };
+    const parts: string[] = [layoutModel.documentStatusLabel];
+    if (summary.validationErrors > 0) {
+      parts.push(`${summary.validationErrors} missing`);
+    }
+    if (summary.validationWarnings > 0) {
+      parts.push(`${summary.validationWarnings} to check`);
+    }
+    if (summary.pdfGaps > 0) {
+      parts.push(`${summary.pdfGaps} ${summary.pdfGaps === 1 ? 'PDF gap' : 'PDF gaps'}`);
+    }
+    if (parts.length === 1) {
+      parts.push(
+        `${summary.total} ${summary.total === 1 ? 'item to check' : 'items to check'}`,
+      );
+    }
+    return {
+      summary,
+      triggerLabel: parts.join(' · '),
+      validationErrors,
+      validationWarnings,
+      pdfGaps,
+    };
+  }, [generatedPdf]);
+
   const settingsContent = (
     <PdfSettingsPanel
       project={project}
@@ -660,48 +712,60 @@ export function FactoryPdfStudio({
   return (
     <div
       data-testid="pdf-publishing-studio"
-      className="flex min-w-0 flex-col gap-5 font-display text-body text-text"
+      className="flex min-w-0 flex-col gap-3 font-display text-body text-text"
     >
-      {/* Action bar: calm actions with phone-friendly overflow */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-panel bg-surface p-4">
-        <div className="flex flex-wrap items-center gap-2">
+      {/* Compact single-row action & readiness header */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-panel bg-surface px-3 py-2 xl:flex-nowrap">
+        <div className="flex flex-wrap items-center gap-1.5 xl:flex-nowrap">
           <Button
+            variant="primary"
             size="small"
             isDisabled={!canUsePreview}
             data-testid="btn-download-pdf-binary"
+            className="shrink-0 whitespace-nowrap"
             onPress={handleDownloadPdfBinary}
           >
-            <Download aria-hidden className="size-4" />
+            <Download aria-hidden className="size-4 shrink-0" />
             {PDF_STUDIO.downloadPdf}
           </Button>
-          <Button
-            size="small"
-            isDisabled={!canUsePreview}
-            data-testid="btn-download-pdf-reading-copy"
-            onPress={handleDownloadReadingCopy}
-          >
-            {PDF_STUDIO.downloadReading}
-          </Button>
-          <div className="hidden lg:inline-flex">
+
+          <div className="hidden shrink-0 lg:inline-flex">
             <DeferredMenu
-              label="More export formats"
+              label="More exports"
               trigger={
                 <Button
                   size="small"
-                  variant="quiet"
+                  variant="secondary"
                   data-testid="btn-pdf-studio-more-exports"
-                  isDisabled={downloadingOtherFormat !== null}
+                  className="shrink-0 whitespace-nowrap"
+                  isDisabled={downloadingOtherFormat !== null && !canUsePreview}
                 >
-                  {downloadingOtherFormat ? 'Preparing…' : 'Excel, CSV & ZIP'}
-                  <ChevronDown aria-hidden className="size-4" />
+                  {downloadingOtherFormat ? 'Preparing…' : PDF_STUDIO.moreExports}
+                  <ChevronDown aria-hidden className="size-4 shrink-0" />
                 </Button>
               }
+              disabledKeys={[
+                ...(!canUsePreview ? ['reading_copy', 'print'] : []),
+                ...(downloadingOtherFormat !== null ? ['xlsx', 'csv', 'pom-csv', 'zip'] : []),
+              ]}
               onAction={key => {
-                if (key === 'xlsx' || key === 'csv' || key === 'pom-csv' || key === 'zip') {
+                if (key === 'reading_copy') handleDownloadReadingCopy();
+                else if (key === 'print') handleOpenPdfToPrint();
+                else if (key === 'xlsx' || key === 'csv' || key === 'pom-csv' || key === 'zip') {
                   void handleDownloadOtherFormat(key);
                 }
               }}
               items={[
+                {
+                  id: 'reading_copy',
+                  textValue: PDF_STUDIO.downloadReading,
+                  content: PDF_STUDIO.downloadReading,
+                },
+                {
+                  id: 'print',
+                  textValue: PDF_STUDIO.openToPrint,
+                  content: PDF_STUDIO.openToPrint,
+                },
                 {
                   id: 'xlsx',
                   textValue: 'Excel spec workbook (.xlsx)',
@@ -725,111 +789,197 @@ export function FactoryPdfStudio({
               ]}
             />
           </div>
+
+          <span aria-hidden className="hidden h-5 w-px shrink-0 bg-line lg:inline-block" />
+
+          <div className="hidden shrink-0 items-center gap-0.5 lg:flex">
+            <Button
+              size="small"
+              variant="quiet"
+              isDisabled={isGenerating || needsSourceChoice || !printSettingsLoaded}
+              data-testid="btn-generate-pdf-preview"
+              className="shrink-0 whitespace-nowrap px-2.5"
+              onPress={() => void handleGeneratePreview()}
+            >
+              <RefreshCw
+                aria-hidden
+                className={`size-4 shrink-0 ${isGenerating ? 'animate-spin motion-reduce:animate-none' : ''}`}
+              />
+              {isGenerating ? PDF_STUDIO.preparingPdf : PDF_STUDIO.refreshShort}
+            </Button>
+            <Button
+              size="small"
+              variant="quiet"
+              isDisabled={isSavingConfig}
+              data-testid="btn-save-pdf-config"
+              className="shrink-0 whitespace-nowrap px-2.5"
+              onPress={() => void handleSaveProjectConfig()}
+            >
+              <Save aria-hidden className="size-4 shrink-0" />
+              {isSavingConfig ? PDF_STUDIO.saving : PDF_STUDIO.saveSettingsShort}
+            </Button>
+          </div>
+
           <div className="lg:hidden">
             <Button size="small" onPress={() => setSettingsSheetOpen(true)}>
               <SlidersHorizontal aria-hidden className="size-4" />
               {PDF_STUDIO.printSettings}
             </Button>
           </div>
-        </div>
 
-        <div className="hidden flex-wrap items-center gap-2 lg:flex">
-          <Button
-            size="small"
-            variant="quiet"
-            isDisabled={isGenerating || needsSourceChoice || !printSettingsLoaded}
-            data-testid="btn-generate-pdf-preview"
-            onPress={() => void handleGeneratePreview()}
-          >
-            <RefreshCw
-              aria-hidden
-              className={`size-4 ${isGenerating ? 'animate-spin motion-reduce:animate-none' : ''}`}
-            />
-            {isGenerating ? PDF_STUDIO.preparingPdf : PDF_STUDIO.refreshPreview}
-          </Button>
-          <Button
-            size="small"
-            variant="quiet"
-            isDisabled={isSavingConfig}
-            data-testid="btn-save-pdf-config"
-            onPress={() => void handleSaveProjectConfig()}
-          >
-            <Save aria-hidden className="size-4" />
-            {isSavingConfig ? PDF_STUDIO.saving : PDF_STUDIO.saveSettings}
-          </Button>
-          <Button
-            size="small"
-            variant="quiet"
-            isDisabled={!canUsePreview}
-            data-testid="btn-print-pdf-binary"
-            onPress={handleOpenPdfToPrint}
-          >
-            <Printer aria-hidden className="size-4" />
-            {PDF_STUDIO.openToPrint}
-          </Button>
-        </div>
-
-        <div className="lg:hidden">
-          <DeferredMenu
-            label="More PDF actions"
-            trigger={
-              <Button size="small" variant="quiet">
-                More
-              </Button>
-            }
-            disabledKeys={[
-              ...(isGenerating || needsSourceChoice || !printSettingsLoaded ? ['refresh'] : []),
-              ...(isSavingConfig ? ['save'] : []),
-              ...(!canUsePreview ? ['print'] : []),
-            ]}
-            onAction={key => {
-              if (key === 'refresh') void handleGeneratePreview();
-              else if (key === 'save') void handleSaveProjectConfig();
-              else if (key === 'print') handleOpenPdfToPrint();
-              else if (key === 'xlsx' || key === 'csv' || key === 'pom-csv' || key === 'zip') {
-                void handleDownloadOtherFormat(key);
+          <div className="lg:hidden">
+            <DeferredMenu
+              label="More PDF actions"
+              trigger={
+                <Button size="small" variant="quiet">
+                  More
+                </Button>
               }
-            }}
-            items={[
-              {
-                id: 'refresh',
-                textValue: PDF_STUDIO.refreshPreview,
-                content: isGenerating ? PDF_STUDIO.preparingPdf : PDF_STUDIO.refreshPreview,
-              },
-              {
-                id: 'save',
-                textValue: PDF_STUDIO.saveSettings,
-                content: isSavingConfig ? PDF_STUDIO.saving : PDF_STUDIO.saveSettings,
-              },
-              {
-                id: 'print',
-                textValue: PDF_STUDIO.openToPrint,
-                content: PDF_STUDIO.openToPrint,
-              },
-              {
-                id: 'xlsx',
-                textValue: 'Excel spec workbook (.xlsx)',
-                content: 'Excel spec workbook (.xlsx)',
-              },
-              {
-                id: 'csv',
-                textValue: 'Materials & trims CSV (.csv)',
-                content: 'Materials & trims CSV (.csv)',
-              },
-              {
-                id: 'pom-csv',
-                textValue: 'Measurements (POM) CSV (.csv)',
-                content: 'Measurements (POM) CSV (.csv)',
-              },
-              {
-                id: 'zip',
-                textValue: 'Artwork & attached files (.zip)',
-                content: 'Artwork & attached files (.zip)',
-              },
-            ]}
-          />
+              disabledKeys={[
+                ...(isGenerating || needsSourceChoice || !printSettingsLoaded ? ['refresh'] : []),
+                ...(isSavingConfig ? ['save'] : []),
+                ...(!canUsePreview ? ['reading_copy', 'print'] : []),
+                ...(downloadingOtherFormat !== null ? ['xlsx', 'csv', 'pom-csv', 'zip'] : []),
+              ]}
+              onAction={key => {
+                if (key === 'refresh') void handleGeneratePreview();
+                else if (key === 'save') void handleSaveProjectConfig();
+                else if (key === 'reading_copy') handleDownloadReadingCopy();
+                else if (key === 'print') handleOpenPdfToPrint();
+                else if (key === 'xlsx' || key === 'csv' || key === 'pom-csv' || key === 'zip') {
+                  void handleDownloadOtherFormat(key);
+                }
+              }}
+              items={[
+                {
+                  id: 'reading_copy',
+                  textValue: PDF_STUDIO.downloadReading,
+                  content: PDF_STUDIO.downloadReading,
+                },
+                {
+                  id: 'refresh',
+                  textValue: PDF_STUDIO.refreshPreview,
+                  content: isGenerating ? PDF_STUDIO.preparingPdf : PDF_STUDIO.refreshPreview,
+                },
+                {
+                  id: 'save',
+                  textValue: PDF_STUDIO.saveSettings,
+                  content: isSavingConfig ? PDF_STUDIO.saving : PDF_STUDIO.saveSettings,
+                },
+                {
+                  id: 'print',
+                  textValue: PDF_STUDIO.openToPrint,
+                  content: PDF_STUDIO.openToPrint,
+                },
+                {
+                  id: 'xlsx',
+                  textValue: 'Excel spec workbook (.xlsx)',
+                  content: 'Excel spec workbook (.xlsx)',
+                },
+                {
+                  id: 'csv',
+                  textValue: 'Materials & trims CSV (.csv)',
+                  content: 'Materials & trims CSV (.csv)',
+                },
+                {
+                  id: 'pom-csv',
+                  textValue: 'Measurements (POM) CSV (.csv)',
+                  content: 'Measurements (POM) CSV (.csv)',
+                },
+                {
+                  id: 'zip',
+                  textValue: 'Artwork & attached files (.zip)',
+                  content: 'Artwork & attached files (.zip)',
+                },
+              ]}
+            />
+          </div>
         </div>
+
+        {readinessBreakdown && (
+          <button
+            type="button"
+            data-testid="pdf-readiness-trigger"
+            aria-expanded={warningsOpen}
+            aria-controls="pdf-readiness-panel"
+            onClick={() => setWarningsOpen(open => !open)}
+            className="inline-flex min-h-11 max-w-full cursor-pointer items-center gap-1.5 rounded-button bg-wash px-2.5 py-1.5 text-left text-[13px] font-semibold text-text outline-hidden transition-colors duration-(--ui) ease-ui hover:bg-raised focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus xl:shrink-0 xl:whitespace-nowrap"
+          >
+            <AlertTriangle aria-hidden className="size-4 shrink-0 text-warning" />
+            <span className="min-w-0">{readinessBreakdown.triggerLabel}</span>
+            <ChevronRight
+              aria-hidden
+              className={`size-4 shrink-0 text-muted transition-transform duration-(--ui) ${warningsOpen ? 'rotate-90' : ''}`}
+            />
+          </button>
+        )}
       </div>
+
+      {/* Grouped readiness warnings panel (opened on click from header trigger) */}
+      {warningsOpen && readinessBreakdown && (
+        <section
+          id="pdf-readiness-panel"
+          data-testid="pdf-export-warnings-banner"
+          aria-label="Pack readiness and PDF checks"
+          className="flex flex-col gap-3 rounded-card bg-surface p-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[15px] text-muted">{PDF_STUDIO.warningsHelp}</p>
+            <Button size="small" variant="quiet" onPress={() => setWarningsOpen(false)}>
+              Close
+            </Button>
+          </div>
+
+          {readinessBreakdown.validationErrors.length > 0 && (
+            <div className="flex flex-col gap-1.5 rounded-card bg-wash p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-[15px] font-semibold text-text">
+                  Missing in pack ({readinessBreakdown.validationErrors.length} missing)
+                </h3>
+                <span className="text-[13px] text-muted">Same items shown in Check and send</span>
+              </div>
+              <ul className="list-disc space-y-1 pl-5 text-[15px] text-text [overflow-wrap:anywhere]">
+                {readinessBreakdown.validationErrors.map((warning, index) => (
+                  <li key={`${warning.code}-${index}`}>{warning.message}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {readinessBreakdown.validationWarnings.length > 0 && (
+            <div className="flex flex-col gap-1.5 rounded-card bg-wash p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-[15px] font-semibold text-text">
+                  Items to check ({readinessBreakdown.validationWarnings.length} to check)
+                </h3>
+                <span className="text-[13px] text-muted">Recommended checks from Check and send</span>
+              </div>
+              <ul className="list-disc space-y-1 pl-5 text-[15px] text-text [overflow-wrap:anywhere]">
+                {readinessBreakdown.validationWarnings.map((warning, index) => (
+                  <li key={`${warning.code}-${index}`}>{warning.message}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {readinessBreakdown.pdfGaps.length > 0 && (
+            <div className="flex flex-col gap-1.5 rounded-card bg-wash p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-[15px] font-semibold text-text">
+                  PDF section gaps &amp; links ({readinessBreakdown.pdfGaps.length}{' '}
+                  {readinessBreakdown.pdfGaps.length === 1 ? 'PDF gap' : 'PDF gaps'})
+                </h3>
+                <span className="text-[13px] text-muted">PDF-only section and drawing checks</span>
+              </div>
+              <ul className="list-disc space-y-1 pl-5 text-[15px] text-text [overflow-wrap:anywhere]">
+                {readinessBreakdown.pdfGaps.map((warning, index) => (
+                  <li key={`${warning.code}-${index}`}>{warning.message}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Unsaved pack choice */}
       {showingUnsavedPack && (
@@ -871,7 +1021,7 @@ export function FactoryPdfStudio({
       )}
 
       {(stalePrintSettings || staleSavedVersion) && (
-        <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash p-4">
+        <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash px-4 py-2.5">
           <p className="text-[15px] text-text">
             {stalePrintSettings ? PDF_STUDIO.staleSettings : PDF_STUDIO.stalePack}
           </p>
@@ -885,7 +1035,7 @@ export function FactoryPdfStudio({
         <div
           role="status"
           data-testid="pdf-studio-status-banner"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash p-4"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash px-4 py-2.5"
         >
           <p className={`text-[15px] ${statusMessage.type === 'err' ? 'text-danger' : 'text-text'}`}>
             {statusMessage.text}
@@ -896,54 +1046,35 @@ export function FactoryPdfStudio({
         </div>
       )}
 
-      {/* Warnings summary */}
-      {generatedPdf && generatedPdf.layoutModel.warnings.length > 0 && (
-        <details
-          data-testid="pdf-export-warnings-banner"
-          className="rounded-card bg-surface p-4"
-        >
-          <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-button font-semibold text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus [&::-webkit-details-marker]:hidden">
-            <AlertTriangle aria-hidden className="size-4 shrink-0 text-text" />
-            <span>
-              {generatedPdf.layoutModel.documentStatusLabel} ·{' '}
-              {generatedPdf.layoutModel.warnings.length}{' '}
-              {generatedPdf.layoutModel.warnings.length === 1 ? 'item to check' : 'items to check'}
-            </span>
-          </summary>
-          <div className="mt-3 flex flex-col gap-2">
-            <p className="text-[15px] text-muted">{PDF_STUDIO.warningsHelp}</p>
-            <ul className="list-disc space-y-1.5 pl-5 text-[15px] text-text [overflow-wrap:anywhere]">
-              {generatedPdf.layoutModel.warnings.map((warning, index) => (
-                <li key={`${warning.code}-${index}`}>{warning.message}</li>
-              ))}
-            </ul>
-          </div>
-        </details>
-      )}
-
       {/* Main layout: settings on desktop (left) + PDF preview (right) */}
-      <div className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-12">
-        <aside className="hidden min-w-0 lg:col-span-5 lg:block">
-          <div className="rounded-panel bg-wash p-4">{settingsContent}</div>
+      <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-12">
+        <aside className="hidden min-w-0 lg:col-span-4 lg:block">
+          <div className="rounded-panel bg-wash p-3">{settingsContent}</div>
         </aside>
 
-        <div className="flex min-w-0 flex-col gap-4 lg:col-span-7">
-          {/* Page navigation & zoom */}
-          <div className="flex flex-wrap items-end justify-between gap-3 rounded-panel bg-surface p-4">
-            <div className="flex min-w-0 flex-1 flex-wrap items-end gap-2">
+        <div className="flex min-w-0 flex-col gap-3 lg:col-span-8">
+          {/* Compact single-row preview toolbar */}
+          <div
+            data-testid="pdf-preview-toolbar"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-panel bg-surface px-3 py-2 xl:flex-nowrap"
+          >
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
               <Button
                 size="small"
                 aria-label="Previous PDF page"
                 data-testid="btn-pdf-prev-page"
+                className="shrink-0 px-2"
                 isDisabled={!generatedPdf || activePageNumber <= 1}
                 onPress={() => setActivePageNumber(p => Math.max(1, p - 1))}
               >
                 <ChevronLeft aria-hidden className="size-4" />
               </Button>
               {generatedPdf && (
-                <div className="min-w-44 flex-1">
+                <div className="min-w-0 flex-1">
                   <Select
                     label="Page"
+                    hideLabel
+                    compact
                     value={String(activePageNumber)}
                     onChange={key => key && setActivePageNumber(Number(key))}
                   >
@@ -959,6 +1090,7 @@ export function FactoryPdfStudio({
                 size="small"
                 aria-label="Next PDF page"
                 data-testid="btn-pdf-next-page"
+                className="shrink-0 px-2"
                 isDisabled={!generatedPdf || activePageNumber >= generatedPdf.pageSummaries.length}
                 onPress={() =>
                   setActivePageNumber(p => Math.min(generatedPdf?.pageSummaries.length || 1, p + 1))
@@ -968,15 +1100,19 @@ export function FactoryPdfStudio({
               </Button>
             </div>
 
-            <div className="hidden flex-wrap items-center gap-2 sm:flex">
+            <div className="flex shrink-0 items-center gap-1.5">
               {currentPageSummary && (
-                <StatusChip tone="todo">
-                  {`${config.paperSize} ${currentPageSummary.orientation === 'landscape' ? 'Wide' : 'Upright'}`}
-                </StatusChip>
+                <div className="hidden sm:inline-flex" data-testid="pdf-paper-chip">
+                  <StatusChip tone="todo">
+                    {`${config.paperSize} ${currentPageSummary.orientation === 'landscape' ? 'Wide' : 'Upright'}`}
+                  </StatusChip>
+                </div>
               )}
-              <div className="min-w-28">
+              <div className="hidden w-24 shrink-0 sm:block">
                 <Select
                   label="Zoom"
+                  hideLabel
+                  compact
                   value={String(zoomPercent)}
                   onChange={key => key && setZoomPercent(Number(key) as 75 | 100 | 125 | 150)}
                 >
@@ -987,48 +1123,52 @@ export function FactoryPdfStudio({
                   ))}
                 </Select>
               </div>
+              {generatedPdf && (
+                <Button
+                  size="small"
+                  variant={showPageText ? 'secondary' : 'quiet'}
+                  aria-pressed={showPageText}
+                  aria-controls="pdf-page-text-region"
+                  data-testid="btn-toggle-pdf-page-text"
+                  className="shrink-0 whitespace-nowrap"
+                  onPress={() => setShowPageText(open => !open)}
+                >
+                  {PDF_STUDIO.pageText}
+                </Button>
+              )}
             </div>
           </div>
 
-          {/* Accessible page text reading view */}
-          {generatedPdf && (
-            <details
-              open={showPageText}
-              onToggle={e => setShowPageText(e.currentTarget.open)}
-              className="group rounded-panel bg-surface p-4"
+          {/* On-demand accessible page text reading view */}
+          {generatedPdf && showPageText && (
+            <div
+              id="pdf-page-text-region"
+              role="region"
+              aria-label={`Text from PDF page ${activePageNumber}`}
+              className="rounded-panel bg-surface p-4"
             >
-              <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 rounded-button px-2 font-semibold text-text outline-hidden hover:bg-wash focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus [&::-webkit-details-marker]:hidden">
-                <span>{PDF_STUDIO.readAsText}</span>
-                <ChevronDown aria-hidden className="size-5 shrink-0 text-muted transition-transform duration-(--ui) group-open:rotate-180" />
-              </summary>
-              <div
-                role="region"
-                aria-label={`Text from PDF page ${activePageNumber}`}
-                className="mt-3"
-              >
-                {!currentPageText ? (
-                  <p role="status" className="text-[15px] text-muted">
-                    Reading page {activePageNumber}…
-                  </p>
-                ) : currentPageText.reading ? (
-                  <PdfPageReadingView
-                    content={currentPageText.reading}
-                    page={activePageNumber}
-                    tableHeaderLabels={generatedPdf.tableHeaderLabels}
-                  />
-                ) : (
-                  <p role="status" className="text-[15px] text-muted">
-                    {PDF_STUDIO.readPageError}
-                  </p>
-                )}
-              </div>
-            </details>
+              {!currentPageText ? (
+                <p role="status" className="text-[15px] text-muted">
+                  Reading page {activePageNumber}…
+                </p>
+              ) : currentPageText.reading ? (
+                <PdfPageReadingView
+                  content={currentPageText.reading}
+                  page={activePageNumber}
+                  tableHeaderLabels={generatedPdf.tableHeaderLabels}
+                />
+              ) : (
+                <p role="status" className="text-[15px] text-muted">
+                  {PDF_STUDIO.readPageError}
+                </p>
+              )}
+            </div>
           )}
 
           {/* Real PDF.js Canvas Preview */}
           <div
             ref={previewViewportRef}
-            className="min-w-0 overflow-auto rounded-panel bg-wash p-4"
+            className="min-w-0 overflow-auto rounded-panel bg-wash p-3"
           >
             {pdfJsRenderError && (
               <p role="alert" className="mb-3 rounded-card bg-surface p-3 text-[15px] text-danger">

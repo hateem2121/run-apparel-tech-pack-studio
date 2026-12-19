@@ -28,9 +28,9 @@ export interface ID1CompatibleSqlDriver {
    - Wraps Node's built-in `node:sqlite` (`DatabaseSync`) behind the async `ID1CompatibleSqlDriver` interface.
    - Implements atomic `batch(statements)` using `BEGIN IMMEDIATE; ... COMMIT; / ROLLBACK;` transactions.
    - Implements consistent online backup via `backupTo(destinationPath)` (`PRAGMA wal_checkpoint(TRUNCATE); VACUUM INTO '...';`).
-2. **`CloudflareD1WorkerDriver` (Implemented for Cloudflare Workers / Pages Deployment)**:
-   - Wraps a native Cloudflare Worker `env.DB` (`D1Database`) binding directly.
-   - Delegates `.prepare(sql).bind(...).first() / .all() / .run()` and atomic `env.DB.batch([...])` to Cloudflare D1's edge SQLite engine.
+2. **Cloudflare Workers D1 Driver (Not Currently Implemented)**:
+   - No Cloudflare Workers `D1Database` adapter is shipped in this repository.
+   - A future Cloudflare Workers / Pages deployment can supply a driver implementing `ID1CompatibleSqlDriver` against a native `env.DB` binding.
 
 ---
 

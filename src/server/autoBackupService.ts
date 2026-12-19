@@ -3,8 +3,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { backup, DatabaseSync } from 'node:sqlite';
+import { Worker } from 'node:worker_threads';
 import { migrateProjectSchema, TechPackProjectSchema } from '../domain/schemas';
 import { SqliteTechPackStore } from './sqliteRepository';
+import type { AutoBackupWorkerData, AutoBackupWorkerResult } from './autoBackupWorker';
 
 /**
  * Automatic backups while the studio runs (gap list item 11, Hateem 29 Nov 2026): at start, every
@@ -16,6 +18,8 @@ import { SqliteTechPackStore } from './sqliteRepository';
  *   hidden `.in-progress-` folder and only gets its final name after its restore test has passed.
  * Unchanged attachment files are hard-linked to the previous good backup (as `rsync --link-dest`
  * does), so 14 copies cost little more than one.
+ * Post-snapshot attachment copying/hashing, restore verification, manifest writing, and pruning run
+ * in a dedicated worker thread (`autoBackupWorker.ts`) so the Express event loop never stalls.
  */
 
 export const AUTO_BACKUP_FORMAT = 'run-apparel-studio-backup-v1';
@@ -24,9 +28,13 @@ export const KEEP_FAILED_BACKUPS = 5;
 export const BACKUP_INTERVAL_MS = 6 * 60 * 60 * 1000;
 /** Checked against the wall clock, so time the Mac spends asleep still counts towards the 6 hours. */
 export const SCHEDULE_CHECK_MS = 15 * 60 * 1000;
-const IN_PROGRESS_PREFIX = '.in-progress-';
-const STALE_IN_PROGRESS_MS = 24 * 60 * 60 * 1000;
+export const IN_PROGRESS_PREFIX = '.in-progress-';
+export const STALE_IN_PROGRESS_MS = 24 * 60 * 60 * 1000;
 const FOLDER_PATTERN = /^\d{4}-\d{2}-\d{2}_\d{6}_(start|scheduled|shutdown|manual)(-\d+)?(_FAILED)?$/;
+
+export function isManagedBackupFolderName(name: string): boolean {
+  return FOLDER_PATTERN.test(name);
+}
 
 export type BackupReason = 'start' | 'scheduled' | 'shutdown' | 'manual';
 
@@ -92,21 +100,6 @@ function folderStamp(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}_${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
 }
 
-function listFiles(root: string): string[] {
-  if (!fs.existsSync(root)) return [];
-  const out: string[] = [];
-  const walk = (relative: string) => {
-    for (const entry of fs.readdirSync(path.join(root, relative), { withFileTypes: true })) {
-      const child = relative ? path.join(relative, entry.name) : entry.name;
-      if (entry.isDirectory()) walk(child);
-      else if (entry.isFile()) out.push(child);
-      // Links and other special files are skipped: the studio only writes plain files.
-    }
-  };
-  walk('');
-  return out.sort();
-}
-
 function readManifest(folder: string): AutoBackupManifest | null {
   try {
     const manifest = JSON.parse(fs.readFileSync(path.join(folder, 'manifest.json'), 'utf8')) as AutoBackupManifest;
@@ -116,20 +109,69 @@ function readManifest(folder: string): AutoBackupManifest | null {
   }
 }
 
-function removeSqliteFile(filePath: string) {
-  for (const suffix of ['', '-wal', '-shm', '-journal']) fs.rmSync(`${filePath}${suffix}`, { force: true });
+async function readManifestAsync(folder: string): Promise<AutoBackupManifest | null> {
+  try {
+    const raw = await fs.promises.readFile(path.join(folder, 'manifest.json'), 'utf8');
+    const manifest = JSON.parse(raw) as AutoBackupManifest;
+    return manifest.format === AUTO_BACKUP_FORMAT ? manifest : null;
+  } catch {
+    return null;
+  }
+}
+
+async function pathExists(filePath: string): Promise<boolean> {
+  try {
+    await fs.promises.access(filePath);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
- * Opens a backup the way the studio would, in a throwaway copy, and checks that everything in it can
- * be read. The backup folder itself is never changed by the check.
+ * Inherits `process.execArgv` (e.g. `--import tsx` or tsx preflight/loader flags) while filtering out
+ * CLI flags that Node.js forbids in worker threads (`--test*`, `-e`/`--eval`, `-p`/`--print`).
  */
-export function testRestoreBackup(folder: string, files: readonly BackupFileEntry[] = []): RestoreCheckReport {
-  const problems: string[] = [];
-  const copy = path.join(os.tmpdir(), `run-restore-check-${process.pid}-${crypto.randomBytes(6).toString('hex')}.sqlite`);
-  const report: RestoreCheckReport = {
+function workerExecArgv(): string[] {
+  const out: string[] = [];
+  const argv = process.execArgv;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '-e' || arg === '--eval' || arg === '-p' || arg === '--print') {
+      i++;
+      continue;
+    }
+    if (arg.startsWith('--eval=') || arg.startsWith('--print=')) continue;
+    if (arg === '--test' || arg.startsWith('--test-')) {
+      if (
+        (arg === '--test-reporter' ||
+          arg === '--test-reporter-destination' ||
+          arg === '--test-name-pattern' ||
+          arg === '--test-skip-pattern' ||
+          arg === '--test-shard' ||
+          arg === '--test-concurrency' ||
+          arg === '--test-timeout') &&
+        i + 1 < argv.length &&
+        !argv[i + 1].startsWith('-')
+      ) {
+        i++;
+      }
+      continue;
+    }
+    if (arg === '-c' || arg === '--check') continue;
+    out.push(arg);
+  }
+  return out;
+}
+
+export function removeSqliteFile(filePath: string): void {
+  for (const suffix of ['', '-wal', '-shm', '-journal']) fs.rmSync(`${filePath}${suffix}`, { force: true });
+}
+
+export function createEmptyRestoreReport(checkedAtIso?: string): RestoreCheckReport {
+  return {
     passed: false,
-    checkedAt: new Date().toISOString(),
+    checkedAt: checkedAtIso ?? new Date().toISOString(),
     integrityCheck: 'not run',
     foreignKeyViolations: 0,
     openedByStudio: false,
@@ -141,62 +183,59 @@ export function testRestoreBackup(folder: string, files: readonly BackupFileEntr
     filesVerified: 0,
     fileMismatches: [],
     referencedFilesMissing: [],
-    problems,
+    problems: [],
   };
+}
+
+export function runRestoreDatabaseChecks(
+  copy: string,
+  files: readonly BackupFileEntry[],
+  report: RestoreCheckReport
+): void {
+  const raw = new DatabaseSync(copy);
   try {
-    fs.copyFileSync(path.join(folder, 'techpack.sqlite'), copy, fs.constants.COPYFILE_EXCL);
-    const raw = new DatabaseSync(copy);
-    try {
-      const count = (table: string) => Number((raw.prepare(`SELECT COUNT(*) AS c FROM ${table}`).get() as { c: number }).c);
-      report.integrityCheck = String((raw.prepare('PRAGMA integrity_check').get() as { integrity_check: string }).integrity_check);
-      report.foreignKeyViolations = raw.prepare('PRAGMA foreign_key_check').all().length;
-      report.counts = {
-        projects: count('projects'), revisions: count('project_revisions'), submissions: count('submissions'),
-        assets: count('project_assets'), users: count('users'), organizations: count('organizations'),
-      };
-      for (const row of raw.prepare('SELECT id, payload_json FROM projects').all() as Array<{ id: string; payload_json: string }>) {
-        try {
-          if (!TechPackProjectSchema.safeParse(migrateProjectSchema(JSON.parse(row.payload_json))).success) report.unreadablePacks.push(row.id);
-        } catch {
-          report.unreadablePacks.push(row.id);
-        }
+    const count = (table: string) => Number((raw.prepare(`SELECT COUNT(*) AS c FROM ${table}`).get() as { c: number }).c);
+    report.integrityCheck = String((raw.prepare('PRAGMA integrity_check').get() as { integrity_check: string }).integrity_check);
+    report.foreignKeyViolations = raw.prepare('PRAGMA foreign_key_check').all().length;
+    report.counts = {
+      projects: count('projects'), revisions: count('project_revisions'), submissions: count('submissions'),
+      assets: count('project_assets'), users: count('users'), organizations: count('organizations'),
+    };
+    for (const row of raw.prepare('SELECT id, payload_json FROM projects').all() as Array<{ id: string; payload_json: string }>) {
+      try {
+        if (!TechPackProjectSchema.safeParse(migrateProjectSchema(JSON.parse(row.payload_json))).success) report.unreadablePacks.push(row.id);
+      } catch {
+        report.unreadablePacks.push(row.id);
       }
-      for (const row of raw.prepare('SELECT snapshot_json FROM project_revisions').all() as Array<{ snapshot_json: string }>) {
-        try {
-          if (!TechPackProjectSchema.safeParse(migrateProjectSchema(JSON.parse(row.snapshot_json))).success) report.unreadableRevisions++;
-        } catch {
-          report.unreadableRevisions++;
-        }
+    }
+    for (const row of raw.prepare('SELECT snapshot_json FROM project_revisions').all() as Array<{ snapshot_json: string }>) {
+      try {
+        if (!TechPackProjectSchema.safeParse(migrateProjectSchema(JSON.parse(row.snapshot_json))).success) report.unreadableRevisions++;
+      } catch {
+        report.unreadableRevisions++;
       }
-      const copied = new Map(files.map((file) => [file.path.split(path.sep).join('/'), file]));
-      for (const asset of raw.prepare('SELECT r2_object_key FROM project_assets').all() as Array<{ r2_object_key: string }>) {
-        if (!copied.has(asset.r2_object_key)) report.referencedFilesMissing.push(asset.r2_object_key);
-      }
-    } finally {
-      raw.close();
     }
-
-    // Open it with the studio's own code: migrations run and the packs are counted again.
-    const store = new SqliteTechPackStore(copy);
-    try {
-      report.migrationsAppliedOnOpen = store.appliedMigrations;
-      report.projectsAfterOpen = store.getDiagnostics().projectCount;
-      report.openedByStudio = true;
-    } finally {
-      store.driver.close?.();
+    const copied = new Map(files.map((file) => [file.path.split(path.sep).join('/'), file]));
+    for (const asset of raw.prepare('SELECT r2_object_key FROM project_assets').all() as Array<{ r2_object_key: string }>) {
+      if (!copied.has(asset.r2_object_key)) report.referencedFilesMissing.push(asset.r2_object_key);
     }
-
-    for (const file of files) {
-      const stored = path.join(folder, 'files', file.path);
-      if (!fs.existsSync(stored) || sha256File(stored) !== file.sha256Hex) report.fileMismatches.push(file.path);
-      else report.filesVerified++;
-    }
-  } catch (error) {
-    problems.push(`The backup could not be opened: ${error instanceof Error ? error.message : String(error)}`);
   } finally {
-    removeSqliteFile(copy);
+    raw.close();
   }
 
+  // Open it with the studio's own code: migrations run and the packs are counted again.
+  const store = new SqliteTechPackStore(copy);
+  try {
+    report.migrationsAppliedOnOpen = store.appliedMigrations;
+    report.projectsAfterOpen = store.getDiagnostics().projectCount;
+    report.openedByStudio = true;
+  } finally {
+    store.driver.close?.();
+  }
+}
+
+export function finalizeRestoreReport(report: RestoreCheckReport): RestoreCheckReport {
+  const problems = report.problems;
   if (report.integrityCheck !== 'ok') problems.push(`SQLite integrity check: ${report.integrityCheck}`);
   if (report.foreignKeyViolations > 0) problems.push(`${report.foreignKeyViolations} broken links between records`);
   if (report.openedByStudio && report.projectsAfterOpen !== report.counts.projects) {
@@ -209,6 +248,30 @@ export function testRestoreBackup(folder: string, files: readonly BackupFileEntr
   return report;
 }
 
+/**
+ * Opens a backup the way the studio would, in a throwaway copy, and checks that everything in it can
+ * be read. The backup folder itself is never changed by the check.
+ */
+export function testRestoreBackup(folder: string, files: readonly BackupFileEntry[] = []): RestoreCheckReport {
+  const copy = path.join(os.tmpdir(), `run-restore-check-${process.pid}-${crypto.randomBytes(6).toString('hex')}.sqlite`);
+  const report = createEmptyRestoreReport();
+  try {
+    fs.copyFileSync(path.join(folder, 'techpack.sqlite'), copy, fs.constants.COPYFILE_EXCL);
+    runRestoreDatabaseChecks(copy, files, report);
+
+    for (const file of files) {
+      const stored = path.join(folder, 'files', file.path);
+      if (!fs.existsSync(stored) || sha256File(stored) !== file.sha256Hex) report.fileMismatches.push(file.path);
+      else report.filesVerified++;
+    }
+  } catch (error) {
+    report.problems.push(`The backup could not be opened: ${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    removeSqliteFile(copy);
+  }
+  return finalizeRestoreReport(report);
+}
+
 export interface AutoBackupServiceOptions {
   databasePath: string;
   attachmentsDir: string;
@@ -217,21 +280,29 @@ export interface AutoBackupServiceOptions {
   keepFailed?: number;
   now?: () => Date;
   log?: (line: string) => void;
+  /** Optional worker script override (defaults to `./autoBackupWorker.ts`). */
+  workerUrl?: URL | string;
 }
 
 export class AutoBackupService {
   private running: Promise<AutoBackupManifest> | null = null;
+  private activeWorker: Worker | null = null;
   private timer: NodeJS.Timeout | null = null;
+  private cachedSummaries: AutoBackupSummary[] | null = null;
   private readonly keep: number;
   private readonly keepFailed: number;
   private readonly now: () => Date;
+  private readonly hasCustomClock: boolean;
   private readonly log: (line: string) => void;
+  private readonly workerUrl: URL | string;
 
   constructor(private readonly options: AutoBackupServiceOptions) {
     this.keep = options.keep ?? KEEP_GOOD_BACKUPS;
     this.keepFailed = options.keepFailed ?? KEEP_FAILED_BACKUPS;
+    this.hasCustomClock = Boolean(options.now);
     this.now = options.now ?? (() => new Date());
     this.log = options.log ?? ((line) => console.log(line));
+    this.workerUrl = options.workerUrl ?? new URL('./autoBackupWorker.ts', import.meta.url);
   }
 
   get directory(): string {
@@ -250,19 +321,60 @@ export class AutoBackupService {
     }
   }
 
+  private runWorker(data: AutoBackupWorkerData): Promise<{ manifest: AutoBackupManifest; summaries: AutoBackupSummary[] }> {
+    return new Promise((resolve, reject) => {
+      const worker = new Worker(this.workerUrl, {
+        workerData: data,
+        execArgv: workerExecArgv(),
+      });
+      this.activeWorker = worker;
+      let settled = false;
+
+      const finish = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
+        if (this.activeWorker === worker) this.activeWorker = null;
+        fn();
+      };
+
+      worker.once('message', (result: AutoBackupWorkerResult) => {
+        if (result && result.ok) {
+          finish(() => resolve({ manifest: result.manifest, summaries: result.summaries }));
+        } else {
+          const err = new Error(result?.error?.message ?? 'Backup worker failed without a message');
+          if (result?.error?.stack) err.stack = result.error.stack;
+          finish(() => reject(err));
+        }
+      });
+
+      worker.once('error', (error) => {
+        finish(() => reject(error));
+      });
+
+      worker.once('exit', (code) => {
+        if (settled) return;
+        finish(() => reject(new Error(`Backup worker exited unexpectedly with code ${code}`)));
+      });
+    });
+  }
+
   private async createBackup(reason: BackupReason): Promise<AutoBackupManifest> {
     const started = this.now();
     const root = this.options.directory;
-    fs.mkdirSync(root, { recursive: true, mode: 0o700 });
-    fs.chmodSync(root, 0o700);
-    const previous = this.latestGood();
+    await fs.promises.mkdir(root, { recursive: true, mode: 0o700 });
+    await fs.promises.chmod(root, 0o700);
+    const previous = await this.latestGoodAsync();
 
     let folderName = `${folderStamp(started)}_${reason}`;
-    for (let n = 2; fs.existsSync(path.join(root, folderName)) || fs.existsSync(path.join(root, `${folderName}_FAILED`)); n++) {
+    for (
+      let n = 2;
+      (await pathExists(path.join(root, folderName))) || (await pathExists(path.join(root, `${folderName}_FAILED`)));
+      n++
+    ) {
       folderName = `${folderStamp(started)}_${reason}-${n}`;
     }
     const work = path.join(root, `${IN_PROGRESS_PREFIX}${folderName}`);
-    fs.mkdirSync(work, { mode: 0o700 });
+    await fs.promises.mkdir(work, { mode: 0o700 });
 
     try {
       // 1. The database, through SQLite's online backup API.
@@ -274,65 +386,48 @@ export class AutoBackupService {
       } finally {
         source.close();
       }
-      fs.chmodSync(target, 0o600);
+      await fs.promises.chmod(target, 0o600);
 
-      // 2. The attached files; unchanged ones are hard links to the previous good backup.
-      const previousFiles = new Map((previous?.manifest.files ?? []).map((file) => [file.path, file]));
-      const files: BackupFileEntry[] = [];
-      for (const relative of listFiles(this.options.attachmentsDir)) {
-        const from = path.join(this.options.attachmentsDir, relative);
-        const to = path.join(work, 'files', relative);
-        fs.mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 });
-        const sha256Hex = sha256File(from);
-        const sizeBytes = fs.statSync(from).size;
-        const earlier = previousFiles.get(relative);
-        let linkedFromPrevious = false;
-        if (previous && earlier && earlier.sha256Hex === sha256Hex) {
-          try {
-            fs.linkSync(path.join(previous.folder, 'files', relative), to);
-            linkedFromPrevious = true;
-          } catch {
-            // A missing earlier copy or another disk: copy instead.
-          }
-        }
-        if (!linkedFromPrevious) {
-          fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL);
-          fs.chmodSync(to, 0o600);
-        }
-        files.push({ path: relative, sizeBytes, sha256Hex, linkedFromPrevious });
-      }
-
-      // 3. The restore test, then the final name.
-      const restoreCheck = testRestoreBackup(work, files);
-      const manifest: AutoBackupManifest = {
-        format: AUTO_BACKUP_FORMAT,
-        folderName: restoreCheck.passed ? folderName : `${folderName}_FAILED`,
+      // 2 & 3. Offload attachment discovery/hashing/linking, restore test, manifest write, and pruning to worker thread.
+      const { manifest, summaries } = await this.runWorker({
+        root,
+        work,
+        folderName,
         reason,
-        createdAt: started.toISOString(),
-        finishedAt: this.now().toISOString(),
-        source: { database: this.options.databasePath, attachments: this.options.attachmentsDir },
-        database: { file: 'techpack.sqlite', sizeBytes: fs.statSync(target).size, sha256Hex: sha256File(target), pagesCopied },
-        files,
-        filesTotalBytes: files.reduce((sum, file) => sum + file.sizeBytes, 0),
-        restoreCheck,
-      };
-      fs.writeFileSync(path.join(work, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 });
-      fs.renameSync(work, path.join(root, manifest.folderName));
-      this.prune();
+        startedAtIso: started.toISOString(),
+        fixedNowMs: this.hasCustomClock ? this.now().getTime() : undefined,
+        databasePath: this.options.databasePath,
+        attachmentsDir: this.options.attachmentsDir,
+        pagesCopied,
+        previousGood: previous ? { folder: previous.folder, files: previous.manifest.files } : null,
+        keep: this.keep,
+        keepFailed: this.keepFailed,
+      });
+
+      this.cachedSummaries = summaries;
+      const restoreCheck = manifest.restoreCheck;
       this.log(
         restoreCheck.passed
-          ? `Backup ${manifest.folderName}: ${restoreCheck.counts.projects} pack(s), ${files.length} file(s), restore test passed · ${root}`
+          ? `Backup ${manifest.folderName}: ${restoreCheck.counts.projects} pack(s), ${manifest.files.length} file(s), restore test passed · ${root}`
           : `BACKUP FAILED ${manifest.folderName}: ${restoreCheck.problems.join('; ')} · ${root}`
       );
       return manifest;
     } catch (error) {
+      await this.terminate();
       const failed = path.join(root, `${folderName}_FAILED`);
       try {
-        fs.writeFileSync(path.join(work, 'error.txt'), `${error instanceof Error ? error.stack ?? error.message : String(error)}\n`, { mode: 0o600 });
-        fs.renameSync(work, failed);
+        const errorPath = path.join(work, 'error.txt');
+        await fs.promises.writeFile(
+          errorPath,
+          `${error instanceof Error ? error.stack ?? error.message : String(error)}\n`,
+          { mode: 0o600 }
+        );
+        await fs.promises.chmod(errorPath, 0o600);
+        await fs.promises.rename(work, failed);
       } catch {
         // Leave the in-progress folder; it is cleared after a day.
       }
+      this.cachedSummaries = null;
       this.log(`BACKUP FAILED ${folderName}: ${error instanceof Error ? error.message : String(error)} · ${root}`);
       throw error;
     }
@@ -347,6 +442,16 @@ export class AutoBackupService {
     return null;
   }
 
+  private async latestGoodAsync(): Promise<{ folder: string; manifest: AutoBackupManifest } | null> {
+    const names = await this.folderNamesAsync();
+    for (const name of names.reverse()) {
+      if (name.endsWith('_FAILED')) continue;
+      const manifest = await readManifestAsync(path.join(this.options.directory, name));
+      if (manifest?.restoreCheck.passed) return { folder: path.join(this.options.directory, name), manifest };
+    }
+    return null;
+  }
+
   private folderNames(): string[] {
     if (!fs.existsSync(this.options.directory)) return [];
     return fs
@@ -354,6 +459,18 @@ export class AutoBackupService {
       .filter((entry) => entry.isDirectory() && FOLDER_PATTERN.test(entry.name))
       .map((entry) => entry.name)
       .sort();
+  }
+
+  private async folderNamesAsync(): Promise<string[]> {
+    try {
+      const entries = await fs.promises.readdir(this.options.directory, { withFileTypes: true });
+      return entries
+        .filter((entry) => entry.isDirectory() && FOLDER_PATTERN.test(entry.name))
+        .map((entry) => entry.name)
+        .sort();
+    } catch {
+      return [];
+    }
   }
 
   /**
@@ -382,10 +499,14 @@ export class AutoBackupService {
         }
       }
     }
+    this.cachedSummaries = null;
     return removed;
   }
 
   list(): AutoBackupSummary[] {
+    if (this.cachedSummaries) {
+      return this.cachedSummaries.map((entry) => ({ ...entry, problems: [...entry.problems] }));
+    }
     return this.folderNames()
       .reverse()
       .map((name) => {
@@ -403,18 +524,66 @@ export class AutoBackupService {
       });
   }
 
+  async listAsync(): Promise<AutoBackupSummary[]> {
+    const names = (await this.folderNamesAsync()).reverse();
+    const summaries: AutoBackupSummary[] = [];
+    for (const name of names) {
+      const manifest = await readManifestAsync(path.join(this.options.directory, name));
+      summaries.push({
+        folderName: name,
+        reason: manifest?.reason ?? 'manual',
+        createdAt: manifest?.createdAt ?? '',
+        passed: Boolean(manifest?.restoreCheck.passed),
+        projects: manifest?.restoreCheck.counts.projects ?? 0,
+        files: manifest?.files.length ?? 0,
+        sizeBytes: (manifest?.database.sizeBytes ?? 0) + (manifest?.filesTotalBytes ?? 0),
+        problems: manifest?.restoreCheck.problems ?? ['No readable manifest'],
+      });
+    }
+    this.cachedSummaries = summaries;
+    return summaries.map((entry) => ({ ...entry, problems: [...entry.problems] }));
+  }
+
+  isDueFromSummaries(summaries: readonly AutoBackupSummary[]): boolean {
+    const latest = summaries.find((entry) => entry.passed);
+    return !latest || this.now().getTime() - Date.parse(latest.createdAt) >= BACKUP_INTERVAL_MS;
+  }
+
   /** True when no passing backup is younger than 6 hours by the wall clock. */
   isDue(): boolean {
+    if (this.cachedSummaries) return this.isDueFromSummaries(this.cachedSummaries);
     const latest = this.latestGood();
     return !latest || this.now().getTime() - Date.parse(latest.manifest.createdAt) >= BACKUP_INTERVAL_MS;
+  }
+
+  async isDueAsync(): Promise<boolean> {
+    const summaries = this.cachedSummaries ?? (await this.listAsync());
+    return this.isDueFromSummaries(summaries);
   }
 
   start(): void {
     void this.runBackup('start').catch(() => undefined);
     this.timer = setInterval(() => {
-      if (!this.running && this.isDue()) void this.runBackup('scheduled').catch(() => undefined);
+      if (this.running) return;
+      void this.isDueAsync()
+        .then((due) => {
+          if (due && !this.running) return this.runBackup('scheduled');
+        })
+        .catch(() => undefined);
     }, SCHEDULE_CHECK_MS);
     this.timer.unref();
+  }
+
+  async terminate(): Promise<void> {
+    const worker = this.activeWorker;
+    this.activeWorker = null;
+    if (worker) {
+      try {
+        await worker.terminate();
+      } catch {
+        // Worker already exited.
+      }
+    }
   }
 
   async shutdown(): Promise<AutoBackupManifest | null> {
@@ -423,6 +592,7 @@ export class AutoBackupService {
     try {
       return await this.runBackup('shutdown');
     } catch {
+      await this.terminate();
       return null;
     }
   }
