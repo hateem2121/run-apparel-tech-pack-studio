@@ -1,0 +1,8 @@
+pre-commit:
+  parallel: true
+  commands:
+    staged-files-guard:
+      run: node scripts/check-staged-files.mjs
+    typecheck:
+      glob: "{*.{ts,tsx,mts,cts},tsconfig.json}"
+      run: bun run lint
