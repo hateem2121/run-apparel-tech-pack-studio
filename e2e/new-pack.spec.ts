@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { axeViolations, measureScreen } from './support/metrics.ts';
-import { devHeaders, openPack, setTheme, setView, signInAs } from './support/studio.ts';
+import { devHeaders, openPack, setTheme, signInAs } from './support/studio.ts';
 
 // Plan 2, Task 7: the new-pack flow in three short steps with garment
 // pictures. It replaces the old window; that window's checks (no developer

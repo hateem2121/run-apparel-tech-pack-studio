@@ -30,13 +30,10 @@ A foundational rule of RUN APPAREL Tech Pack Studio is that **graphical canvas c
 - **`detached_vector_object` (`severity: 'warning'`)**: Callout was anchored to a `DrawingVectorObject` (`attachedObjectId`) that was later deleted.
 - **`asymmetric_pom_backlink` (`severity: 'warning'`)**: A `PointOfMeasure` retains an annotation ID in `linkedDrawingAnnotationIds` that no longer exists or no longer points to that POM.
 
-### Safe Resolution Commands (`resolveBrokenDrawingLink`)
+### Explicit Safe Resolution (`changeAnnotationSpecificationLink`)
 
-Broken links are never silently reassigned to arbitrary specifications. Users resolve them explicitly via:
-- `{ action: 'relink_pom', targetPomId }`
-- `{ action: 'relink_bom', targetBomId }`
-- `{ action: 'relink_construction', targetConstructionId }`
-- `{ action: 'convert_to_unlinked_note' }`
-- `{ action: 'delete_annotation' }`
-- `{ action: 'clear_detached_object' }`
-- `{ action: 'sync_bidirectional_backlinks' }`
+Broken links are never silently reassigned to arbitrary specifications. Users resolve them explicitly via `changeAnnotationSpecificationLink(annotation, type, id)` (`src/services/drawingAdapter.ts`) and `repairBrokenLink(project, issue, choice)` (`src/ui/editor/drawings/drawingChanges.ts`):
+- Relink a callout to an explicit POM, BOM, or Construction record (`changeAnnotationSpecificationLink(annotation, 'pom' | 'bom' | 'construction', targetId)`).
+- Clear a broken link and convert the callout to an unlinked text note (`changeAnnotationSpecificationLink(annotation, 'pom' | 'bom' | 'construction')` with `id` omitted).
+- Remove an obsolete callout via `drawingDocumentService.removeAnnotation(drawing, annotationId)`.
+- Recompute bidirectional POM backlinks across all views via `synchronizeCrossModuleLinks(project)` (`src/domain/manufacturingEngine.ts`, called automatically by `commitDrawing`).
