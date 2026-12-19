@@ -713,3 +713,246 @@ test('Milestone 4.5: VectorCraft v0.23.0 WASM Bridge Protocol & 6-Fixture Perfor
   assert.equal(liveRestoreCheck.starterProjectPreserved, true);
   assert.equal(liveRestoreCheck.starterProjectOwnerUnchanged, true);
 });
+
+test('Milestone 4.6: Deferred SVG compilation and hashing during live canvas drags', () => {
+  let baseDoc = drawingDocumentService.createBlankDrawing(
+    'front',
+    'RUN-M4-DRAG — Multi-Layer Flat',
+    'hoodies_sweatshirts'
+  );
+  baseDoc = vectorCadOperations.addVectorShape(baseDoc, {
+    kind: 'rect',
+    name: 'Chest Pocket',
+    layerId: 'lyr_trims',
+    x: 400,
+    y: 180,
+    width: 90,
+    height: 100,
+    radius: 4,
+    seamStyle: 'single_needle_topstitch',
+  });
+  const targetObjId = baseDoc.vectorObjects[baseDoc.vectorObjects.length - 1].id;
+  baseDoc = drawingDocumentService.addOrUpdateAnnotation(baseDoc, {
+    id: 'ann_drag_pin',
+    viewType: 'front',
+    label: 'Chest Pocket Placement',
+    annotationKind: 'callout_pom',
+    leaderStyle: 'elbow_arrow',
+    anchorX: 420,
+    anchorY: 200,
+    targetX: 540,
+    targetY: 150,
+    notes: '',
+  });
+
+  // 1. transformObjects with deferRehydration updates geometry without recompiling SVG or hash
+  const deferredMove = vectorCadOperations.transformObjects(
+    baseDoc,
+    [targetObjId],
+    { dx: 40, dy: -20 },
+    '2026-12-18T12:00:00.000Z',
+    { deferRehydration: true }
+  );
+  const movedObj = deferredMove.vectorObjects.find((o) => o.id === targetObjId)!;
+  assert.equal(movedObj.x, 440);
+  assert.equal(movedObj.y, 160);
+  assert.equal(
+    deferredMove.svgPayload,
+    baseDoc.svgPayload,
+    'Deferred object drag does not recompile svgPayload'
+  );
+  assert.equal(
+    deferredMove.contentSha256,
+    baseDoc.contentSha256,
+    'Deferred object drag does not recompute contentSha256'
+  );
+
+  // Committing via ensureHydratedDrawingDoc matches eager transformObjects byte-for-byte
+  const committedMove = ensureHydratedDrawingDoc(deferredMove, 'hoodies_sweatshirts');
+  const eagerMove = vectorCadOperations.transformObjects(
+    baseDoc,
+    [targetObjId],
+    { dx: 40, dy: -20 },
+    '2026-12-18T12:00:00.000Z'
+  );
+  assert.notEqual(committedMove.svgPayload, baseDoc.svgPayload);
+  assert.notEqual(committedMove.contentSha256, baseDoc.contentSha256);
+  assert.equal(committedMove.svgPayload, eagerMove.svgPayload);
+  assert.equal(committedMove.contentSha256, eagerMove.contentSha256);
+
+  // 2. addOrUpdateAnnotation with deferRehydration updates coordinates without recompiling SVG or hash
+  const existingPin = baseDoc.annotations.find((a) => a.id === 'ann_drag_pin')!;
+  const deferredPin = drawingDocumentService.addOrUpdateAnnotation(
+    baseDoc,
+    { ...existingPin, anchorX: 460, anchorY: 230 },
+    { deferRehydration: true }
+  );
+  const movedPin = deferredPin.annotations.find((a) => a.id === 'ann_drag_pin')!;
+  assert.equal(movedPin.anchorX, 460);
+  assert.equal(movedPin.anchorY, 230);
+  assert.equal(movedPin.visualCanvasDistancePx, Math.round(Math.hypot(540 - 460, 150 - 230) * 100) / 100);
+  assert.equal(
+    deferredPin.svgPayload,
+    baseDoc.svgPayload,
+    'Deferred pin drag does not recompile svgPayload'
+  );
+  assert.equal(
+    deferredPin.contentSha256,
+    baseDoc.contentSha256,
+    'Deferred pin drag does not recompute contentSha256'
+  );
+
+  // Commit-time validation still rejects invalid annotation payloads when skipValidation is false
+  assert.throws(() => {
+    drawingDocumentService.addOrUpdateAnnotation(
+      baseDoc,
+      { ...existingPin, anchorX: Number.NaN },
+      { deferRehydration: true, skipValidation: false }
+    );
+  });
+
+  const committedPinDraft = drawingDocumentService.addOrUpdateAnnotation(
+    baseDoc,
+    { ...existingPin, anchorX: 460, anchorY: 230 },
+    { deferRehydration: true, skipValidation: false }
+  );
+  assert.equal(committedPinDraft.svgPayload, baseDoc.svgPayload);
+  const committedPin = ensureHydratedDrawingDoc(committedPinDraft, 'hoodies_sweatshirts');
+  const eagerPin = drawingDocumentService.addOrUpdateAnnotation(baseDoc, {
+    ...existingPin,
+    anchorX: 460,
+    anchorY: 230,
+  });
+  assert.equal(committedPin.svgPayload, eagerPin.svgPayload);
+  assert.equal(committedPin.contentSha256, eagerPin.contentSha256);
+
+  // 3. Multi-layer compileDrawingToSvg Map grouping preserves layer order and visibility
+  const multiLayerDoc = ensureHydratedDrawingDoc({
+    ...baseDoc,
+    layers: [
+      { id: 'lyr_b', name: 'Layer B', role: 'seams_stitching', visible: true, locked: false, opacity: 1, order: 2 },
+      { id: 'lyr_a', name: 'Layer A', role: 'silhouette_contour', visible: true, locked: false, opacity: 1, order: 1 },
+      { id: 'lyr_hidden', name: 'Hidden Layer', role: 'trims_hardware', visible: false, locked: false, opacity: 1, order: 0 },
+    ],
+    vectorObjects: [
+      { ...movedObj, id: 'obj_vis_b', layerId: 'lyr_b', visible: true },
+      { ...movedObj, id: 'obj_hid_b', layerId: 'lyr_b', visible: false },
+      { ...movedObj, id: 'obj_vis_a', layerId: 'lyr_a', visible: true },
+      { ...movedObj, id: 'obj_in_hidden_layer', layerId: 'lyr_hidden', visible: true },
+    ],
+  });
+  const compiledMulti = compileDrawingToSvg(multiLayerDoc);
+  const idxA = compiledMulti.indexOf('id="obj_vis_a"');
+  const idxB = compiledMulti.indexOf('id="obj_vis_b"');
+  assert.ok(idxA > 0 && idxB > idxA, 'Visible layers are emitted in ascending order');
+  assert.equal(compiledMulti.includes('id="obj_hid_b"'), false, 'Hidden objects are excluded');
+  assert.equal(compiledMulti.includes('id="obj_in_hidden_layer"'), false, 'Hidden layers are excluded');
+
+  // 4. Multi-layer drag frame timing regression check (60-frame object + pin drags)
+  const benchLayers = Array.from({ length: 12 }, (_, i) => ({
+    id: `lyr_bench_${i}`,
+    name: `Bench Layer ${i}`,
+    role: 'seams_stitching' as const,
+    visible: true,
+    locked: false,
+    opacity: 1,
+    order: i,
+  }));
+  const benchObjects = Array.from({ length: 300 }, (_, i) => ({
+    ...movedObj,
+    id: `obj_bench_${i}`,
+    layerId: `lyr_bench_${i % benchLayers.length}`,
+    name: `Bench Object ${i}`,
+    x: 100 + (i % 20) * 30,
+    y: 80 + Math.floor(i / 20) * 25,
+    visible: true,
+  }));
+  const benchAnnotations = Array.from({ length: 50 }, (_, i) => ({
+    ...existingPin,
+    id: `ann_bench_${i}`,
+    badgeNumber: i + 1,
+    anchorX: 120 + (i % 10) * 40,
+    anchorY: 100 + Math.floor(i / 10) * 50,
+    targetX: 200 + (i % 10) * 40,
+    targetY: 70 + Math.floor(i / 10) * 50,
+  }));
+  const benchDoc = ensureHydratedDrawingDoc({
+    ...baseDoc,
+    layers: benchLayers,
+    vectorObjects: benchObjects,
+    annotations: benchAnnotations,
+  });
+
+  const frames = 60;
+  const eagerObjStart = performance.now();
+  let eagerObjLast = benchDoc;
+  for (let f = 1; f <= frames; f++) {
+    eagerObjLast = vectorCadOperations.transformObjects(benchDoc, ['obj_bench_0'], { dx: f * 2, dy: f });
+  }
+  const eagerObjMs = performance.now() - eagerObjStart;
+
+  const deferredObjStart = performance.now();
+  let deferredObjLast = benchDoc;
+  for (let f = 1; f <= frames; f++) {
+    deferredObjLast = vectorCadOperations.transformObjects(
+      benchDoc,
+      ['obj_bench_0'],
+      { dx: f * 2, dy: f },
+      undefined,
+      { deferRehydration: true }
+    );
+  }
+  const deferredObjCommitted = ensureHydratedDrawingDoc(deferredObjLast);
+  const deferredObjMs = performance.now() - deferredObjStart;
+
+  assert.equal(deferredObjCommitted.svgPayload, eagerObjLast.svgPayload);
+  assert.equal(deferredObjCommitted.contentSha256, eagerObjLast.contentSha256);
+  assert.ok(
+    deferredObjMs < eagerObjMs,
+    `Deferred object drag (${deferredObjMs.toFixed(2)}ms) should be faster than eager (${eagerObjMs.toFixed(2)}ms)`
+  );
+
+  const benchPin = benchDoc.annotations[0];
+  const eagerPinStart = performance.now();
+  let eagerPinLast = benchDoc;
+  for (let f = 1; f <= frames; f++) {
+    eagerPinLast = drawingDocumentService.addOrUpdateAnnotation(benchDoc, {
+      ...benchPin,
+      anchorX: benchPin.anchorX + f * 2,
+      anchorY: benchPin.anchorY + f,
+    });
+  }
+  const eagerPinMs = performance.now() - eagerPinStart;
+
+  const deferredPinStart = performance.now();
+  let deferredPinLast = benchDoc;
+  for (let f = 1; f < frames; f++) {
+    deferredPinLast = drawingDocumentService.addOrUpdateAnnotation(
+      benchDoc,
+      {
+        ...benchPin,
+        anchorX: benchPin.anchorX + f * 2,
+        anchorY: benchPin.anchorY + f,
+      },
+      { deferRehydration: true }
+    );
+  }
+  deferredPinLast = drawingDocumentService.addOrUpdateAnnotation(
+    benchDoc,
+    {
+      ...benchPin,
+      anchorX: benchPin.anchorX + frames * 2,
+      anchorY: benchPin.anchorY + frames,
+    },
+    { deferRehydration: true, skipValidation: false }
+  );
+  const deferredPinCommitted = ensureHydratedDrawingDoc(deferredPinLast);
+  const deferredPinMs = performance.now() - deferredPinStart;
+
+  assert.equal(deferredPinCommitted.svgPayload, eagerPinLast.svgPayload);
+  assert.equal(deferredPinCommitted.contentSha256, eagerPinLast.contentSha256);
+  assert.ok(
+    deferredPinMs < eagerPinMs,
+    `Deferred pin drag (${deferredPinMs.toFixed(2)}ms) should be faster than eager (${eagerPinMs.toFixed(2)}ms)`
+  );
+});

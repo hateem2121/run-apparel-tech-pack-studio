@@ -76,6 +76,16 @@ export function DrawingCanvas({
   const artW = shown.artboard?.width || 1000;
   const artH = shown.artboard?.height || 620;
   const sortedLayers = shown.layers.toSorted((a, b) => a.order - b.order);
+  const visibleObjectsByLayer = new Map<string, TechnicalDrawingDoc['vectorObjects']>();
+  for (const obj of shown.vectorObjects) {
+    if (!obj.visible) continue;
+    const list = visibleObjectsByLayer.get(obj.layerId);
+    if (list) {
+      list.push(obj);
+    } else {
+      visibleObjectsByLayer.set(obj.layerId, [obj]);
+    }
+  }
   const placing = activeTool !== 'select';
 
   const toArtboard = (clientX: number, clientY: number): Point => {
@@ -92,21 +102,31 @@ export function DrawingCanvas({
     };
   };
 
-  const applyDrag = (gesture: Gesture, pt: Point): TechnicalDrawingDoc | null => {
+  const applyDrag = (
+    gesture: Gesture,
+    pt: Point,
+    options?: { deferRehydration?: boolean; skipValidation?: boolean },
+  ): TechnicalDrawingDoc | null => {
     if (gesture.mode === 'move_pin') {
       const ann = gesture.drawing.annotations.find(a => a.id === gesture.pinId);
       if (!ann) return null;
-      return drawingDocumentService.addOrUpdateAnnotation(gesture.drawing, {
-        ...ann,
-        ...(gesture.endpoint === 'anchor' ? { anchorX: pt.x, anchorY: pt.y } : { targetX: pt.x, targetY: pt.y }),
-      });
+      return drawingDocumentService.addOrUpdateAnnotation(
+        gesture.drawing,
+        {
+          ...ann,
+          ...(gesture.endpoint === 'anchor' ? { anchorX: pt.x, anchorY: pt.y } : { targetX: pt.x, targetY: pt.y }),
+        },
+        options,
+      );
     }
     if (gesture.mode === 'move_object') {
       const obj = gesture.drawing.vectorObjects.find(o => o.id === gesture.objectId);
       if (!obj || obj.locked) return null;
       const dx = pt.x - gesture.start.x;
       const dy = pt.y - gesture.start.y;
-      return dx || dy ? vectorCadOperations.transformObjects(gesture.drawing, [obj.id], { dx, dy }) : null;
+      return dx || dy
+        ? vectorCadOperations.transformObjects(gesture.drawing, [obj.id], { dx, dy }, undefined, options)
+        : null;
     }
     return null;
   };
@@ -217,7 +237,7 @@ export function DrawingCanvas({
             if (!g || e.pointerId !== g.pointerId) return;
             g.moved ||= Math.hypot(e.clientX - g.startClient.x, e.clientY - g.startClient.y) >= 4;
             if (!g.moved || g.mode === 'place') return;
-            const next = applyDrag(g, toArtboard(e.clientX, e.clientY));
+            const next = applyDrag(g, toArtboard(e.clientX, e.clientY), { deferRehydration: true });
             if (next) setPreview(next);
           }}
           onPointerUp={e => {
@@ -227,7 +247,10 @@ export function DrawingCanvas({
             if (g.mode === 'place') {
               if (!moved) placeAt(g.start);
             } else if (moved) {
-              const next = applyDrag(g, toArtboard(e.clientX, e.clientY));
+              const next = applyDrag(g, toArtboard(e.clientX, e.clientY), {
+                deferRehydration: true,
+                skipValidation: false,
+              });
               if (next) onCommitDrawing(next);
             }
           }}
@@ -283,7 +306,7 @@ export function DrawingCanvas({
           {sortedLayers
             .filter(layer => layer.visible)
             .map(layer => {
-              const objects = shown.vectorObjects.filter(o => o.layerId === layer.id && o.visible);
+              const objects = visibleObjectsByLayer.get(layer.id) ?? [];
               return (
                 <g key={layer.id} opacity={layer.opacity}>
                   {objects.map(obj => {
