@@ -10,6 +10,10 @@ export const CURRENT_SCHEMA_VERSION = '1.0.0' as const;
 export const WorkspaceRoleSchema = z.enum(['customer', 'staff', 'admin', 'factory']);
 export type WorkspaceRole = z.infer<typeof WorkspaceRoleSchema>;
 
+/** Brand-level sub-roles for `customer` workspace accounts. */
+export const BrandRoleSchema = z.enum(['owner', 'editor', 'viewer']);
+export type BrandRole = z.infer<typeof BrandRoleSchema>;
+
 const DataOriginSchema = z.enum([
   'missing',
   'user_supplied',
@@ -1083,7 +1087,6 @@ const StaffReviewFeedbackSchema = z.object({
   summaryNotes: z.string().min(1).max(2000),
   createdAt: z.string(),
 });
-export type StaffReviewFeedback = z.infer<typeof StaffReviewFeedbackSchema>;
 
 const SubmissionSnapshotRecordSchema = z.object({
   id: z.string().min(1),
@@ -1225,6 +1228,8 @@ const AuditActionSchema = z.enum([
   'auth.account_suspended',
   'auth.account_activated',
   'auth.role_changed',
+  'auth.member_removed',
+  'auth.ownership_transferred',
   'auth.csrf_rejected',
   'auth.rate_limited',
   'asset.uploaded',

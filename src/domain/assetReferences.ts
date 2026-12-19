@@ -141,17 +141,30 @@ export function scrubDeletedAssetReferences(
     return { ...d, backgroundAssetId: undefined };
   });
 
+  const omitAssetAnnotation = (map?: Record<string, unknown[]>) => {
+    if (!map || !Object.hasOwn(map, deletedAssetId)) return map;
+    const next = { ...map };
+    delete next[deletedAssetId];
+    return Object.keys(next).length > 0 ? next : undefined;
+  };
+
   const nextSamples = project.sampleRounds?.map(round => {
     const hasRoundPhoto = round.photoAssetIds?.includes(deletedAssetId) ?? false;
+    const hasRoundAnnotation = Boolean(round.photoAnnotations && Object.hasOwn(round.photoAnnotations, deletedAssetId));
     const hasMeasPhoto = round.measurements.some(m => m.photoAssetIds.includes(deletedAssetId));
-    const hasCommentPhoto = round.comments.some(c => c.photoAssetIds.includes(deletedAssetId));
-    if (!hasRoundPhoto && !hasMeasPhoto && !hasCommentPhoto) return round;
+    const hasCommentPhoto = round.comments.some(
+      c => c.photoAssetIds.includes(deletedAssetId) || Boolean(c.photoAnnotations && Object.hasOwn(c.photoAnnotations, deletedAssetId)),
+    );
+    if (!hasRoundPhoto && !hasRoundAnnotation && !hasMeasPhoto && !hasCommentPhoto) return round;
     anyChanged = true;
     return {
       ...round,
       photoAssetIds: hasRoundPhoto
         ? round.photoAssetIds.filter(id => id !== deletedAssetId)
         : round.photoAssetIds,
+      ...(hasRoundAnnotation
+        ? { photoAnnotations: omitAssetAnnotation(round.photoAnnotations) as typeof round.photoAnnotations }
+        : {}),
       measurements: hasMeasPhoto
         ? round.measurements.map(m =>
             m.photoAssetIds.includes(deletedAssetId)
@@ -160,11 +173,18 @@ export function scrubDeletedAssetReferences(
           )
         : round.measurements,
       comments: hasCommentPhoto
-        ? round.comments.map(c =>
-            c.photoAssetIds.includes(deletedAssetId)
-              ? { ...c, photoAssetIds: c.photoAssetIds.filter(id => id !== deletedAssetId) }
-              : c,
-          )
+        ? round.comments.map(c => {
+            const cHasPhoto = c.photoAssetIds.includes(deletedAssetId);
+            const cHasAnn = Boolean(c.photoAnnotations && Object.hasOwn(c.photoAnnotations, deletedAssetId));
+            if (!cHasPhoto && !cHasAnn) return c;
+            return {
+              ...c,
+              photoAssetIds: cHasPhoto ? c.photoAssetIds.filter(id => id !== deletedAssetId) : c.photoAssetIds,
+              ...(cHasAnn
+                ? { photoAnnotations: omitAssetAnnotation(c.photoAnnotations) as typeof c.photoAnnotations }
+                : {}),
+            };
+          })
         : round.comments,
     };
   });

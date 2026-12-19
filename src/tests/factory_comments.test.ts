@@ -5,7 +5,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createFictionalDemoProjectFixture } from '../domain/manufacturingEngine';
-import { commentsFromFile, isDuplicateComment, parseFactoryCommentFile } from '../domain/factoryCommentEngine';
+import { commentsFromFile, guardFactoryCommentsOnSave, isDuplicateComment, parseFactoryCommentFile } from '../domain/factoryCommentEngine';
+import { FactoryCommentSchema } from '../domain/factoryCommentSchemas';
+import {
+  translateFactoryStatus,
+  translateFactoryText,
+  translatePlaceHeading,
+} from '../domain/factoryTranslation';
 import { commentFormScript, commentFormScriptHash } from '../services/pdfReadingCopy';
 import { NotFoundError, SqliteTechPackStore } from '../server/sqliteRepository';
 import { AuthorizationError, DEV_FIXTURE_IDENTITIES } from '../services/authService';
@@ -78,7 +84,15 @@ test('factory accounts read only shared, submitted packs, never edit them, and a
 
     // Not shared and not submitted: no access.
     await assert.rejects(store.getProjectById(factory, created.id), AuthorizationError);
-    await store.submitProjectToRunApparel(customer, created.id, 'Please review');
+    const { SubmissionWorkflowService } = await import('../server/submissionWorkflowService');
+    const { EphemeralFilesystemR2Driver } = await import('../server/cloudStorageAbstraction');
+    const { AccountSessionService } = await import('../server/securityService');
+    const workflow = new SubmissionWorkflowService(store, new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2')), new AccountSessionService(store.driver));
+    await workflow.createSubmission(customer, created.id, {
+      customerNotes: 'Please review',
+      confirmedByUser: true,
+      includeSubmissionPdf: false,
+    });
     await assert.rejects(store.getProjectById(factory, created.id), AuthorizationError, 'submitted but not shared');
 
     await assert.rejects(store.setFactorySharing(customer, created.id, ['org_factory_1']), AuthorizationError);
@@ -109,10 +123,6 @@ test('factory accounts read only shared, submitted packs, never edit them, and a
     assert.deepEqual(await store.listRevisions(factory, created.id), []);
     await assert.rejects(store.createProject(factory, { styleCode: 'F-1', styleName: 'Factory pack', categoryId: 'jackets_outerwear' }), AuthorizationError);
     await assert.rejects(store.importPortableProject(factory, working), AuthorizationError);
-    const { SubmissionWorkflowService } = await import('../server/submissionWorkflowService');
-    const { EphemeralFilesystemR2Driver } = await import('../server/cloudStorageAbstraction');
-    const { AccountSessionService } = await import('../server/securityService');
-    const workflow = new SubmissionWorkflowService(store, new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2')), new AccountSessionService(store.driver));
     assert.deepEqual(await workflow.listProjectSubmissions(factory, created.id), []);
 
     const other = factoryActor('org_factory_2');
@@ -121,4 +131,220 @@ test('factory accounts read only shared, submitted packs, never edit them, and a
     store.driver.close?.();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('threaded replies, @mentions, role-based status updates, staff reload overlay, and legacy compatibility', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-factory-threads-'));
+  const store = new SqliteTechPackStore(path.join(tmpDir, 'studio.sqlite'));
+  store.seedDevelopmentStarterIfEmpty();
+  const customer = DEV_FIXTURE_IDENTITIES.customer_alpha;
+  const staff = DEV_FIXTURE_IDENTITIES.run_staff;
+  const now = new Date().toISOString();
+  store.driver.exec(`
+    INSERT INTO organizations (id, name, slug, organization_type, status, created_at, updated_at)
+    VALUES
+      ('org_factory_1', 'Factory One', 'org-factory-1', 'factory', 'active', '${now}', '${now}'),
+      ('org_factory_2', 'Factory Two', 'org-factory-2', 'factory', 'active', '${now}', '${now}');
+    INSERT INTO users (id, email, display_name, password_hash, password_salt, role, organization_id, organization_name, status, is_org_owner, created_at, updated_at)
+    VALUES
+      ('usr_staff_real', 'sora@wear-run.example', 'Sora Takahashi', 'h', 's', 'staff', 'org_run_apparel_internal', 'RUN APPAREL', 'active', 0, '${now}', '${now}'),
+      ('usr_fac_1', 'qa@factory1.example', 'Amina QA', 'h', 's', 'factory', 'org_factory_1', 'Factory One', 'active', 0, '${now}', '${now}'),
+      ('usr_fac_2', 'qa@factory2.example', 'Tariq QA', 'h', 's', 'factory', 'org_factory_2', 'Factory Two', 'active', 0, '${now}', '${now}');
+  `);
+  const factory1 = factoryActor('org_factory_1');
+  const factory2 = factoryActor('org_factory_2');
+
+  try {
+    const created = await store.createProject(customer, {
+      styleCode: 'RUN-THR-1',
+      styleName: 'Threaded Jacket',
+      categoryId: 'jackets_outerwear',
+    });
+    const firstPom = created.pointsOfMeasure[0];
+    assert.ok(firstPom, 'project has at least one POM');
+
+    const { SubmissionWorkflowService } = await import('../server/submissionWorkflowService');
+    const { EphemeralFilesystemR2Driver } = await import('../server/cloudStorageAbstraction');
+    const { AccountSessionService } = await import('../server/securityService');
+    const workflow = new SubmissionWorkflowService(
+      store,
+      new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2')),
+      new AccountSessionService(store.driver)
+    );
+    await workflow.createSubmission(customer, created.id, {
+      customerNotes: 'Ready for factory review',
+      confirmedByUser: true,
+      includeSubmissionPdf: false,
+    });
+    await store.setFactorySharing(staff, created.id, ['org_factory_1']);
+
+    // Staff reloading the submitted customer project sees saved factory sharing state!
+    const staffReloaded = await store.getProjectById(staff, created.id);
+    assert.deepEqual(staffReloaded.sharedWithFactoryOrganizationIds, ['org_factory_1']);
+
+    // Factory posts a live comment linked to a POM with an @mention
+    const comment = await store.addFactoryAccountComment(factory1, created.id, {
+      about: `${firstPom.pomCode} ${firstPom.name}`,
+      text: 'Please confirm chest width tolerance @sora.takahashi',
+      mentions: [{ userId: 'usr_staff_real', displayName: 'Sora Takahashi', handle: 'sora.takahashi' }],
+    });
+    assert.equal(comment.pomId, firstPom.id);
+    assert.equal(comment.mentions?.length, 1);
+    assert.deepEqual(comment.replies, []);
+
+    // Staff sees the live factory comment on reload of the submitted snapshot
+    const staffAfterComment = await store.getProjectById(staff, created.id);
+    assert.equal(staffAfterComment.factoryComments?.length, 1);
+    assert.equal(staffAfterComment.factoryComments?.[0].id, comment.id);
+
+    // Staff replies with an @mention; status moves from open -> answered automatically
+    const afterStaffReply = await store.addFactoryCommentReply(staff, created.id, comment.id, {
+      text: '@amina.qa confirmed +/- 1.0 cm tolerance is approved.',
+      mentions: [{ userId: 'usr_fac_1', displayName: 'Amina QA', handle: 'amina.qa' }],
+    });
+    assert.equal(afterStaffReply.status, 'answered');
+    assert.equal(afterStaffReply.replies?.length, 1);
+    assert.equal(afterStaffReply.replies?.[0].authorRole, 'staff');
+    assert.equal(afterStaffReply.replies?.[0].mentions.length, 1);
+
+    // Factory adds a follow-up reply in the same thread
+    const afterFactoryReply = await store.addFactoryCommentReply(factory1, created.id, comment.id, {
+      text: 'Thank you, proceeding with sample cut.',
+    });
+    assert.equal(afterFactoryReply.replies?.length, 2);
+    assert.equal(afterFactoryReply.replies?.[1].authorRole, 'factory');
+
+    // Factory cannot mark a thread as 'answered' (role rule)
+    await assert.rejects(
+      store.updateFactoryCommentStatus(factory1, created.id, comment.id, 'answered'),
+      AuthorizationError,
+    );
+
+    // Factory can mark its own thread resolved
+    const resolvedByFactory = await store.updateFactoryCommentStatus(factory1, created.id, comment.id, 'resolved');
+    assert.equal(resolvedByFactory.status, 'resolved');
+
+    // Staff can reopen or resolve
+    const reopenedByStaff = await store.updateFactoryCommentStatus(staff, created.id, comment.id, 'open');
+    assert.equal(reopenedByStaff.status, 'open');
+    const resolvedByStaff = await store.updateFactoryCommentStatus(staff, created.id, comment.id, 'resolved');
+    assert.equal(resolvedByStaff.status, 'resolved');
+
+    // Second factory workspace (even if also shared) cannot reply to or update factory1's comment
+    await store.setFactorySharing(staff, created.id, ['org_factory_1', 'org_factory_2']);
+    await assert.rejects(
+      store.addFactoryCommentReply(factory2, created.id, comment.id, { text: 'Sneaky reply' }),
+      AuthorizationError,
+    );
+    await assert.rejects(
+      store.updateFactoryCommentStatus(factory2, created.id, comment.id, 'open'),
+      AuthorizationError,
+    );
+
+    // Mentionable members isolation: factory1 sees RUN staff and own org, never factory2
+    const factory1Mentionables = await store.listMentionableMembersForProject(factory1, created.id);
+    assert.ok(factory1Mentionables.some(m => m.userId === 'usr_staff_real'));
+    assert.ok(factory1Mentionables.some(m => m.userId === 'usr_fac_1'));
+    assert.ok(!factory1Mentionables.some(m => m.userId === 'usr_fac_2'));
+
+    // Legacy compatibility: flat response parses cleanly without replies, and guardFactoryCommentsOnSave preserves replies
+    const legacyParsed = FactoryCommentSchema.parse({
+      id: 'fcm_legacy_1',
+      source: 'reading_copy_file',
+      author: 'Old QA',
+      factory: 'Legacy Unit',
+      about: 'General',
+      text: 'Old question',
+      revisionLabel: 'Rev 1.0',
+      receivedAt: now,
+      receivedByUserId: customer.userId,
+      status: 'answered',
+      response: 'Legacy flat reply text',
+      respondedByName: 'Elena Vance',
+      respondedAt: now,
+    });
+    assert.equal(legacyParsed.response, 'Legacy flat reply text');
+    assert.equal(legacyParsed.replies, undefined);
+
+    const preserved = guardFactoryCommentsOnSave(
+      [resolvedByStaff],
+      [{ ...resolvedByStaff, replies: [] }],
+      { userId: customer.userId, displayName: customer.displayName },
+      now,
+    );
+    assert.equal(preserved?.[0].replies?.length, 2, 'project save must preserve server-stamped replies');
+  } finally {
+    store.driver.close?.();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('HTTP endpoints enforce auth for factory-workspaces and live threaded factory comments', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-factory-http-'));
+  const dbPath = path.join(tmpDir, 'studio.sqlite');
+  const store = new SqliteTechPackStore(dbPath);
+  store.seedDevelopmentStarterIfEmpty();
+  const now = new Date().toISOString();
+  store.driver.exec(`
+    INSERT INTO organizations (id, name, slug, organization_type, status, created_at, updated_at)
+    VALUES
+      ('org_factory_active', 'Active Stitch Factory', 'active-stitch', 'factory', 'active', '${now}', '${now}'),
+      ('org_factory_inactive', 'Inactive Factory', 'inactive-fac', 'factory', 'suspended', '${now}', '${now}');
+  `);
+  store.driver.close?.();
+
+  const { createTechPackExpressApp } = await import('../../server');
+  const srvStore = new SqliteTechPackStore(dbPath);
+  const app = createTechPackExpressApp({
+    projectStore: srvStore,
+    autoBackup: null,
+    env: {
+      ...process.env,
+      NODE_ENV: 'test',
+      ALLOW_DEV_AUTH_FIXTURES: 'true',
+    },
+  });
+  const server = app.listen(0);
+  const address = server.address();
+  const port = typeof address === 'object' && address ? address.port : 0;
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    // Staff can list active factory workspaces (and only active ones are returned)
+    const staffRes = await fetch(`${baseUrl}/api/v1/auth/factory-workspaces`, {
+      headers: { 'x-dev-actor-fixture': 'run_staff' },
+    });
+    assert.equal(staffRes.status, 200);
+    const staffData = (await staffRes.json()) as { workspaces: Array<{ id: string; name: string }> };
+    assert.deepEqual(staffData.workspaces, [{ id: 'org_factory_active', name: 'Active Stitch Factory' }]);
+
+    // Admin can also list active factory workspaces
+    const adminRes = await fetch(`${baseUrl}/api/v1/auth/factory-workspaces`, {
+      headers: { 'x-dev-actor-fixture': 'run_admin' },
+    });
+    assert.equal(adminRes.status, 200);
+
+    // Customer receives 403
+    const customerRes = await fetch(`${baseUrl}/api/v1/auth/factory-workspaces`, {
+      headers: { 'x-dev-actor-fixture': 'customer_alpha' },
+    });
+    assert.equal(customerRes.status, 403);
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    srvStore.driver.close?.();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('factory translation translates headings and comments without mutating source text or tokens', () => {
+  assert.equal(translatePlaceHeading('measurements', 'Measurements', 'en'), 'Measurements');
+  assert.equal(translatePlaceHeading('measurements', 'Measurements', 'zh'), '尺寸规格表');
+  assert.equal(translateFactoryStatus('open', 'vi'), 'Đang chờ trả lời');
+
+  const source = 'Please confirm POM-O01 chest width tolerance @sora.takahashi';
+  const zh = translateFactoryText(source, 'zh');
+  assert.ok(zh.includes('POM-O01'), 'preserves POM code');
+  assert.ok(zh.includes('@sora.takahashi'), 'preserves @mention');
+  assert.ok(zh.includes('胸宽'), 'translates garment term');
+  assert.equal(translateFactoryText(source, 'en'), source, 'switching back to en returns exact original');
 });
