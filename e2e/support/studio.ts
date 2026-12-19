@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { type Page } from '@playwright/test';
 import { waitForStillScreen } from './metrics.ts';
 import { recalculateAllProjectPoms } from '../../src/domain/measurementEngine.ts';
 import { createUserTraceableNumber, type PointOfMeasure, type SizeEntry, type TechPackProject } from '../../src/domain/schemas.ts';

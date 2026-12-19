@@ -15,9 +15,12 @@ It runs on this Mac at `http://127.0.0.1:3100` (`npm run dev`; local demo with f
 | `server.ts` | The local server |
 | `migrations/` | Database setup, `0001`-`0010`, the only source for it. Never edit an applied one; add the next number |
 | `scripts/` | Test runners, PDF checks, phone speed check, `restore-backup.mts`, drawing-editor setup |
-| `e2e/`, `playwright.config.ts` | Browser tests (`npm run test:e2e`, `test:e2e:fast`) |
+| `e2e/`, `playwright.config.ts` | Browser tests (`npm run test:e2e`, `test:e2e:fast`); CI runs all 41 specs in `.github/workflows/e2e.yml` |
+| `AGENTS.md` | Local lint, unit test, build, and Playwright E2E commands matching CI |
 | `assets/pdf-fonts/` | Fonts for the PDFs, with their licences |
 | `.data/` | The working database and attachments. Real projects: private; never commit, upload or delete |
 
 Checks: `npm run lint`, `npm test` (it makes its own temporary database: always run tests through it, never
-one test file alone), `npm run build`. A change counts as done only when these pass, with their output shown.
+one test file alone), `npm run build`, and Playwright E2E (`npm run test:e2e:fast`, or
+`STUDIO_E2E_TRACE=retain-on-failure npm run test:e2e` for failure traces; see `AGENTS.md`). A change counts
+as done only when these pass, with their output shown.

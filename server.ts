@@ -7,7 +7,6 @@ import crypto from 'node:crypto';
 import express, { Express, Request, Response } from 'express';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
-import { migrateProjectSchema } from './src/domain/schemas';
 import { CostingSheetSchema } from './src/domain/costingSchemas';
 import { buildBomCsv, buildTechPackExcelWorkbook } from './src/domain/excelExportEngine';
 import { FactoryEngineeringOverlaySchema } from './src/domain/factoryOverlaySchemas';
@@ -76,7 +75,6 @@ import {
 } from './src/domain/importEngine';
 import {
   BUILT_IN_PDF_PRESETS,
-  createDefaultPdfConfigurationForPreset,
   PdfDocumentConfigurationSchema,
   PdfPublishRequestSchema,
 } from './src/domain/pdfPublishingSchemas';
@@ -360,10 +358,20 @@ export function createTechPackExpressApp(options?: {
     next();
   });
 
+  const formatBootstrapStatus = (
+    status: Awaited<ReturnType<typeof activeAccountSvc.getBootstrapStatus>>,
+    includeAdminDetails: boolean
+  ) =>
+    includeAdminDetails
+      ? status
+      : {
+          isBootstrapped: status.isBootstrapped,
+          bootstrapTokenConfigured: status.bootstrapTokenConfigured,
+        };
+
   // 1. System, Database Abstraction & Authentication Status
   app.get('/api/v1/system/status', async (req, res) => {
     try {
-      const diag = activeStore.getDiagnostics();
       const bootstrapStatus = await activeAccountSvc.getBootstrapStatus(env);
       const devFixturesEnabled = isDevAuthFixturesAllowed(env);
 
@@ -391,6 +399,30 @@ export function createTechPackExpressApp(options?: {
         authMode = 'development_fixture_preview';
       }
 
+      const isAdmin = activeActor?.role === 'admin';
+      const baseResponse = {
+        product: 'RUN APPAREL Tech Pack Studio',
+        emailDeliveryMode,
+        authenticated: authMode === 'session_cookie',
+        authMode,
+        csrfToken,
+        devAuthFixturesEnabled: devFixturesEnabled,
+        bootstrapStatus: formatBootstrapStatus(bootstrapStatus, isAdmin),
+        activeActor,
+        availableDevFixtures: devFixturesEnabled
+          ? Object.entries(DEV_FIXTURE_IDENTITIES).map(([key, val]) => ({
+              key,
+              ...val,
+            }))
+          : [],
+      };
+
+      if (!isAdmin) {
+        res.json(baseResponse);
+        return;
+      }
+
+      const diag = activeStore.getDiagnostics();
       const configuredInvitationTtlHours = Math.max(
         1,
         Number.parseInt(env.INVITATION_TTL_HOURS || String(DEFAULT_INVITATION_TTL_HOURS), 10) ||
@@ -404,7 +436,7 @@ export function createTechPackExpressApp(options?: {
       const vectorCraftWasmReady = vectorCraftInstalled(vectorCraftDirectory(env));
 
       res.json({
-        product: 'RUN APPAREL Tech Pack Studio',
+        ...baseResponse,
         milestone:
           'Milestone 9 — Secure Customer Submissions, Technical Review, Structured Feedback & Immutable Snapshots',
         templateLibrarySummary: activeStore.getTemplateCatalogSummarySync(),
@@ -416,7 +448,6 @@ export function createTechPackExpressApp(options?: {
         dataLossDisclaimer: diag.dataLossDisclaimer,
         r2AssetAdapter: activeR2.driverName,
         emailDeliveryAdapter: activeAccountSvc.emailAdapter.adapterName,
-        emailDeliveryMode,
         invitationTtlHours: configuredInvitationTtlHours,
         sessionTtlHours: configuredSessionTtlHours,
         drawingEngine: {
@@ -426,18 +457,6 @@ export function createTechPackExpressApp(options?: {
         },
         tablesInitialized: diag.tablesInitialized,
         appliedMigrations: diag.appliedMigrations,
-        authenticated: authMode === 'session_cookie',
-        authMode,
-        csrfToken,
-        devAuthFixturesEnabled: devFixturesEnabled,
-        bootstrapStatus,
-        activeActor,
-        availableDevFixtures: devFixturesEnabled
-          ? Object.entries(DEV_FIXTURE_IDENTITIES).map(([key, val]) => ({
-              key,
-              ...val,
-            }))
-          : [],
       });
     } catch (err) {
       handleApiError(res, err);
@@ -464,7 +483,7 @@ export function createTechPackExpressApp(options?: {
             authenticated: false,
             authMode: 'unauthenticated',
             devAuthFixturesEnabled: devFixturesEnabled,
-            bootstrapStatus,
+            bootstrapStatus: formatBootstrapStatus(bootstrapStatus, false),
             error: 'Session expired, revoked, or account suspended.',
           });
           return;
@@ -477,7 +496,10 @@ export function createTechPackExpressApp(options?: {
           csrfToken: validated.csrfToken,
           activeSessions,
           devAuthFixturesEnabled: devFixturesEnabled,
-          bootstrapStatus,
+          bootstrapStatus: formatBootstrapStatus(
+            bootstrapStatus,
+            validated.actor.role === 'admin'
+          ),
         });
         return;
       }
@@ -491,7 +513,7 @@ export function createTechPackExpressApp(options?: {
           authMode: 'development_fixture_preview',
           actor,
           devAuthFixturesEnabled: true,
-          bootstrapStatus,
+          bootstrapStatus: formatBootstrapStatus(bootstrapStatus, actor.role === 'admin'),
         });
         return;
       }
@@ -500,7 +522,7 @@ export function createTechPackExpressApp(options?: {
         authenticated: false,
         authMode: 'unauthenticated',
         devAuthFixturesEnabled: false,
-        bootstrapStatus,
+        bootstrapStatus: formatBootstrapStatus(bootstrapStatus, false),
       });
     } catch (err) {
       handleApiError(res, err);
@@ -956,23 +978,26 @@ export function createTechPackExpressApp(options?: {
       };
       const projects = await activeStore.listProjects(actor, filter);
       if (req.query.view === 'summary') {
-        const entries: ProjectListEntry[] = [];
-        for (const project of projects) {
+        // Batch-fetch the newest submission summary for all returned projects in one query
+        // (newest first; empty map with zero queries for factory accounts or empty lists).
+        const latestSubmissions = await activeWorkflowSvc.getLatestSubmissionSummariesByProjectIds(
+          actor,
+          projects.map((project) => project.id)
+        );
+        const entries: ProjectListEntry[] = projects.map((project) => {
           const { id, organizationId, lifecycleState, revisionLabel, updatedAt } = project;
           const { styleCode, styleName, categoryId, customCategoryName, seasonOrCollection, productSummary } = project.style;
           const { folder, tags, isFavorite } = project.organization;
           const { errors, verifiedMeasurements, totalMeasurements } = validateTechPackProject(project).counts;
-          // The newest submission, through the same reader and access check as
-          // GET /projects/:id/submissions (newest first; nothing for factory accounts).
-          const [latest] = await activeWorkflowSvc.listProjectSubmissions(actor, id);
-          entries.push({
+          const latest = latestSubmissions.get(id);
+          return {
             id, organizationId, lifecycleState, revisionLabel, updatedAt,
             style: { styleCode, styleName, categoryId, customCategoryName, seasonOrCollection, productSummary },
             organization: { folder, tags, isFavorite },
             counts: { errors, verifiedMeasurements, totalMeasurements },
-            ...(latest ? { latestSubmission: { state: latest.submissionState, submittedAt: latest.submittedAt } } : {}),
-          });
-        }
+            ...(latest ? { latestSubmission: latest } : {}),
+          };
+        });
         res.json({ projects: entries, actor });
         return;
       }
@@ -1627,7 +1652,8 @@ export function createTechPackExpressApp(options?: {
         res.json({ enabled: false, backups: [] });
         return;
       }
-      res.json({ enabled: true, directory: activeAutoBackup.directory, due: activeAutoBackup.isDue(), backups: activeAutoBackup.list() });
+      const backups = await activeAutoBackup.listAsync();
+      res.json({ enabled: true, directory: activeAutoBackup.directory, due: activeAutoBackup.isDueFromSummaries(backups), backups });
     } catch (err) {
       handleApiError(res, err);
     }
@@ -2353,6 +2379,152 @@ export function createTechPackExpressApp(options?: {
     }
   });
 
+  // Brand-Scoped Shared Material & Colorway Library (Migration 0013)
+  app.get('/api/v1/library/materials', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const rawClass = typeof req.query.materialClass === 'string' ? req.query.materialClass : undefined;
+      const materialClass = rawClass === 'fabric' || rawClass === 'trim' ? rawClass : undefined;
+      const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+      const includeArchived = req.query.includeArchived === 'true';
+      const materials = await activeStore.listLibraryMaterials(actor, {
+        materialClass,
+        search,
+        includeArchived,
+      });
+      res.json({ materials });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/v1/library/materials', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const material = await activeStore.createLibraryMaterial(actor, {
+        spec: req.body?.spec ?? req.body,
+      });
+      res.status(201).json({ material });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.get('/api/v1/library/materials/:id', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const material = await activeStore.getLibraryMaterialById(actor, req.params.id);
+      res.json({ material });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.put('/api/v1/library/materials/:id', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const material = await activeStore.updateLibraryMaterial(actor, req.params.id, {
+        spec: req.body?.spec ?? req.body,
+      });
+      res.json({ material });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/v1/library/materials/:id/archive', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const archived = req.body?.archived !== false;
+      const material = await activeStore.archiveLibraryMaterial(actor, req.params.id, archived);
+      res.json({ material });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.get('/api/v1/library/colorways', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+      const includeArchived = req.query.includeArchived === 'true';
+      const colorways = await activeStore.listLibraryColorways(actor, {
+        search,
+        includeArchived,
+      });
+      res.json({ colorways });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/v1/library/colorways', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const colorway = await activeStore.createLibraryColorway(actor, {
+        spec: req.body?.spec ?? req.body,
+      });
+      res.status(201).json({ colorway });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.get('/api/v1/library/colorways/:id', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const colorway = await activeStore.getLibraryColorwayById(actor, req.params.id);
+      res.json({ colorway });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.put('/api/v1/library/colorways/:id', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const colorway = await activeStore.updateLibraryColorway(actor, req.params.id, {
+        spec: req.body?.spec ?? req.body,
+      });
+      res.json({ colorway });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/v1/library/colorways/:id/archive', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const archived = req.body?.archived !== false;
+      const colorway = await activeStore.archiveLibraryColorway(actor, req.params.id, archived);
+      res.json({ colorway });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.get('/api/v1/library/items/:id/where-used', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const rawType = typeof req.query.itemType === 'string' ? req.query.itemType : undefined;
+      const itemType = rawType === 'material' || rawType === 'colorway' ? rawType : undefined;
+      const whereUsed = await activeStore.getLibraryItemWhereUsed(actor, req.params.id, itemType);
+      res.json({ whereUsed });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/v1/library/items/:id/propagate', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const result = await activeStore.propagateLibraryItem(actor, req.params.id, req.body ?? {});
+      res.json({ result });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
   app.get('/api/v1/projects/:id/pdf-config', async (req, res) => {
     try {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
@@ -2681,10 +2853,15 @@ async function startServer() {
   // At shutdown (Ctrl+C, a stop signal or a closed Terminal window) make the last backup first; a second signal stops at once.
   let stopping = false;
   const stop = (signal: NodeJS.Signals) => {
-    if (stopping || !autoBackupService) process.exit(signal === 'SIGINT' ? 130 : signal === 'SIGHUP' ? 129 : 143);
+    if (stopping || !autoBackupService) {
+      if (autoBackupService) void autoBackupService.terminate();
+      process.exit(signal === 'SIGINT' ? 130 : signal === 'SIGHUP' ? 129 : 143);
+    }
     stopping = true;
     console.log('Making the shutdown backup before the studio stops (press Ctrl+C again to skip it)…');
-    const deadline = setTimeout(() => process.exit(1), 120_000);
+    const deadline = setTimeout(() => {
+      void autoBackupService.terminate().finally(() => process.exit(1));
+    }, 120_000);
     deadline.unref();
     void autoBackupService.shutdown().finally(() => process.exit(0));
   };

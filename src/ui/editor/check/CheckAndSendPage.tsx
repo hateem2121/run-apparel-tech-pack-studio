@@ -40,7 +40,6 @@ import {
   severityTone,
   submissionStateShortLabel,
   submissionStatusTone,
-  translateRemediationHint,
 } from './checkHelpers';
 import { CompareVersionsPanel } from './CompareVersionsPanel';
 import { FactorySharingPanel } from './FactorySharingPanel';
@@ -459,7 +458,7 @@ export function CheckAndSendPage({
                               </span>
                             </div>
                             <span className="text-[15px] text-muted">
-                              {translateRemediationHint(finding.remediationHint)}
+                              {finding.remediationHint}
                             </span>
                           </div>
                           <ArrowUpRight aria-hidden className="mt-1 size-5 shrink-0 text-muted" />
@@ -506,7 +505,7 @@ export function CheckAndSendPage({
                     <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                       <span className="text-[15px] font-semibold text-text">{finding.title}</span>
                       <span className="text-[15px] text-muted">
-                        {translateRemediationHint(finding.remediationHint)}
+                        {finding.remediationHint}
                       </span>
                     </div>
                     <ArrowUpRight aria-hidden className="mt-1 size-4 shrink-0 text-muted" />
