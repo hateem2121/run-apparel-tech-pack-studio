@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, AtSign, Languages, MessageSquarePlus, Send, Upload } from 'lucide-react';
 import {
   commentsFromFile,
@@ -122,6 +122,9 @@ export function FactoryCommentsSection({
   onNavigateToPom,
   onChange,
 }: FactoryCommentsSectionProps) {
+  const baseId = useId();
+  const liveComposerId = `${baseId}-live-composer`;
+  const composerId = `${baseId}-manual-composer`;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [pending, setPending] = useState<{ file: FactoryCommentFile; fileName: string } | null>(null);
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
@@ -461,6 +464,8 @@ export function FactoryCommentsSection({
             <Button
               size="small"
               variant="primary"
+              isExpanded={liveComposerOpen}
+              aria-controls={liveComposerId}
               data-testid="btn-open-live-factory-comment"
               onPress={() => {
                 setLiveComposerOpen(open => !open);
@@ -479,6 +484,8 @@ export function FactoryCommentsSection({
               <Button
                 size="small"
                 variant="quiet"
+                isExpanded={manualComposerOpen}
+                aria-controls={composerId}
                 data-testid="btn-open-manual-factory-comment"
                 onPress={() => {
                   setManualComposerOpen(open => !open);
@@ -515,6 +522,7 @@ export function FactoryCommentsSection({
       {/* Live server-backed factory comment composer */}
       {canPostLiveFactoryComments && liveComposerOpen && (
         <div
+          id={liveComposerId}
           data-testid="live-factory-comment-form"
           className="flex flex-col gap-3 rounded-card border border-hair bg-raised p-4"
         >
@@ -604,6 +612,7 @@ export function FactoryCommentsSection({
       {/* Manual offline note form (preserved for pack editors) */}
       {manualComposerOpen && !isReadOnly && (
         <div
+          id={composerId}
           data-testid="manual-factory-comment-form"
           className="flex flex-col gap-3 rounded-card border border-hair bg-raised p-4"
         >

@@ -297,11 +297,8 @@ export function MaterialsStep({
           </div>
 
           {!isReadOnly && (
-            <details className="group">
-              <summary className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-[15px] font-semibold text-muted">
-                Quick add layer
-              </summary>
-              <div className="mt-2 flex flex-wrap items-center gap-2">
+            <TechnicalDetailsDisclosure title="Quick add layer">
+              <div className="flex flex-wrap items-center gap-2">
                 {QUICK_LAYER_PRESETS.map(preset => (
                   <button
                     key={preset.layer}
@@ -313,7 +310,7 @@ export function MaterialsStep({
                   </button>
                 ))}
               </div>
-            </details>
+            </TechnicalDetailsDisclosure>
           )}
 
           {fabrics.length === 0 ? (

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { Camera, Check, ChevronLeft, ChevronRight, MapPin, Plus, Ruler, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { formatDimensionDisplay } from '../../../domain/measurementEngine';
 import {
@@ -96,6 +96,9 @@ export function SampleRoundCard({
   onUploadPhotos,
   onConfirmApply,
 }: SampleRoundCardProps) {
+  const baseId = useId();
+  const measurementsPanelId = `${baseId}-measurements`;
+  const commentFormId = `${baseId}-fit-comment-form`;
   const sizes = useMemo(() => roundSizeCodes(round), [round]);
   const isMultiSize = sizes.length > 1;
   const [viewMode, setViewMode] = useState<'one' | 'all' | 'matrix'>(
@@ -568,7 +571,11 @@ export function SampleRoundCard({
 
       {/* Card action row */}
       <div className="flex flex-wrap items-center gap-2">
-        <Button onPress={onToggleOpen}>
+        <Button
+          isExpanded={isOpen}
+          aria-controls={measurementsPanelId}
+          onPress={onToggleOpen}
+        >
           <Ruler className="size-4" aria-hidden />
           {isOpen ? 'Hide measurements' : SAMPLES_STEP.measureSample}
         </Button>
@@ -585,7 +592,7 @@ export function SampleRoundCard({
       </div>
 
       {isOpen && (
-        <div className="flex flex-col gap-6 pt-2">
+        <div id={measurementsPanelId} className="flex flex-col gap-6 pt-2">
           {/* Mode toggle: One at a time vs All measurements vs Size matrix */}
           {round.measurements.length > 0 && (
             <div className="flex flex-col gap-4">
@@ -695,7 +702,12 @@ export function SampleRoundCard({
                 {SAMPLES_STEP.fitCommentsTitle} ({round.comments.length})
               </h5>
               {!isReadOnly && (
-                <Button variant="quiet" onPress={() => setAddingComment(v => !v)}>
+                <Button
+                  variant="quiet"
+                  isExpanded={addingComment}
+                  aria-controls={commentFormId}
+                  onPress={() => setAddingComment(v => !v)}
+                >
                   <Plus className="size-4" aria-hidden />
                   {addingComment ? SAMPLES_STEP.cancel : SAMPLES_STEP.addFitComment}
                 </Button>
@@ -746,7 +758,7 @@ export function SampleRoundCard({
             )}
 
             {!isReadOnly && addingComment && (
-              <div className="flex flex-col gap-3 rounded-card bg-raised p-4">
+              <div id={commentFormId} className="flex flex-col gap-3 rounded-card bg-raised p-4">
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <TextField
                     label="Garment area"

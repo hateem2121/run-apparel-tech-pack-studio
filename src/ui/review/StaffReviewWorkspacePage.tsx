@@ -636,7 +636,10 @@ export function StaffReviewWorkspacePage({
       {/* Main 3-Zone Workspace on Desktop, Calm 1-Column + Sheets on Compact */}
       <div className="grid min-w-0 grid-cols-1 items-start gap-6 lg:grid-cols-[12.5rem_minmax(0,1fr)_21rem]">
         {/* Zone 1: Section Navigation + Downloads */}
-        <aside className="flex min-w-0 flex-col gap-3 rounded-panel bg-surface p-4">
+        <aside
+          aria-label="Review navigation and downloads"
+          className="flex min-w-0 flex-col gap-3 rounded-panel bg-surface p-4"
+        >
           {compact ? (
             <label className="block text-[15px] font-semibold text-text">
               Review section
@@ -697,7 +700,10 @@ export function StaffReviewWorkspacePage({
 
         {/* Zone 3: Desktop Action Rail (Reviewer, Add feedback, Decision, Notes, History) */}
         {!compact && (
-          <aside className="flex min-w-0 flex-col gap-5">
+          <aside
+            aria-label="Review actions and history"
+            className="flex min-w-0 flex-col gap-5"
+          >
             <ReviewerCard
               submission={submission}
               activeActor={activeActor}

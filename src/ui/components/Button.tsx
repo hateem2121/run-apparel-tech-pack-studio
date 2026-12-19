@@ -12,6 +12,8 @@ export type ButtonProps = AriaButtonProps & {
   variant?: ButtonVariant;
   /** "small" sets 15px text for bars like the header; both sizes stay 44px tall. */
   size?: 'regular' | 'small';
+  /** Sets `aria-expanded` for disclosure buttons toggling an adjacent region. */
+  isExpanded?: boolean;
 };
 
 export type ToggleButtonProps = AriaToggleButtonProps & {
@@ -45,9 +47,10 @@ const VARIANTS: Record<ButtonVariant, string> = {
  * screen. Extra classes should not set display or text size; wrap the button
  * to hide it, and use `size` for text.
  */
-export function Button({ variant = 'secondary', size = 'regular', className, ...props }: ButtonProps) {
+export function Button({ variant = 'secondary', size = 'regular', isExpanded, className, ...props }: ButtonProps) {
   return (
     <AriaButton
+      aria-expanded={isExpanded}
       {...props}
       data-variant={variant}
       className={composeRenderProps(className, extra =>

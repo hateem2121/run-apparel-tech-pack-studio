@@ -1192,12 +1192,15 @@ export function FactoryPdfStudio({
                 )}
                 <canvas
                   ref={previewCanvasRef}
+                  role="img"
                   data-testid="pdf-preview-canvas"
                   data-renderer="pdfjs-dist-binary"
                   data-pdfjs-pages={pdfJsLoadedPages}
                   aria-label={`PDF page ${activePageNumber} of ${generatedPdf?.pageSummaries.length || 1}`}
                   className="block max-w-full"
-                />
+                >
+                  {`PDF page ${activePageNumber} of ${generatedPdf?.pageSummaries.length || 1}`}
+                </canvas>
               </div>
             )}
           </div>
