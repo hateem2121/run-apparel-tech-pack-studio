@@ -44,7 +44,7 @@ export function SelectItem(props: ListBoxItemProps & { children: string }) {
     <ListBoxItem
       textValue={props.children}
       {...props}
-      className="group flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-button px-3 text-body text-text outline-hidden data-focused:bg-wash data-selected:font-semibold"
+      className="group flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-button px-3 text-body text-text outline-hidden data-focused:bg-wash data-focus-visible:outline-2 data-focus-visible:outline-solid data-focus-visible:-outline-offset-2 data-focus-visible:outline-focus data-selected:font-semibold"
     >
       {props.children}
       <Check aria-hidden className="hidden size-5 text-accent group-data-selected:block" />
