@@ -285,6 +285,21 @@ export default function App() {
   const savedProjectRef = useRef<TechPackProject | null>(null);
   const latestBufferRef = useRef<BufferedDraftEnvelope | null>(null);
   const currentSaveRef = useRef<Promise<boolean> | null>(null);
+  const pendingBufferTimerRef = useRef<number | null>(null);
+  const pendingBufferPayloadRef = useRef<{ draft: TechPackProject; base?: TechPackProject } | null>(null);
+  const pendingValidationTimerRef = useRef<number | null>(null);
+
+  const cancelPendingDraftWork = () => {
+    if (pendingBufferTimerRef.current !== null) {
+      window.clearTimeout(pendingBufferTimerRef.current);
+      pendingBufferTimerRef.current = null;
+    }
+    pendingBufferPayloadRef.current = null;
+    if (pendingValidationTimerRef.current !== null) {
+      window.clearTimeout(pendingValidationTimerRef.current);
+      pendingValidationTimerRef.current = null;
+    }
+  };
 
   const showProjectDraft = (project: TechPackProject | null) => {
     projectDraftRef.current = project;
@@ -293,6 +308,7 @@ export default function App() {
 
   const setActiveProject = (project: TechPackProject | null) => {
     autosaveSchedulerRef.current?.cancel();
+    cancelPendingDraftWork();
     savedProjectRef.current = project;
     latestBufferRef.current = null;
     setDraftCopyUnavailable(false);
@@ -612,7 +628,41 @@ export default function App() {
     }
   };
 
+  const flushPendingBrowserDraft = () => {
+    if (pendingBufferTimerRef.current !== null) {
+      window.clearTimeout(pendingBufferTimerRef.current);
+      pendingBufferTimerRef.current = null;
+    }
+    const pending = pendingBufferPayloadRef.current;
+    if (!pending) return;
+    pendingBufferPayloadRef.current = null;
+    keepBrowserDraft(pending.draft, pending.base);
+  };
+
+  const scheduleBrowserDraft = (draft: TechPackProject, base?: TechPackProject) => {
+    pendingBufferPayloadRef.current = { draft, base };
+    if (pendingBufferTimerRef.current !== null) {
+      window.clearTimeout(pendingBufferTimerRef.current);
+    }
+    pendingBufferTimerRef.current = window.setTimeout(() => {
+      flushPendingBrowserDraft();
+    }, 200);
+  };
+
+  const scheduleValidation = (draft: TechPackProject) => {
+    if (pendingValidationTimerRef.current !== null) {
+      window.clearTimeout(pendingValidationTimerRef.current);
+    }
+    pendingValidationTimerRef.current = window.setTimeout(() => {
+      pendingValidationTimerRef.current = null;
+      if (projectDraftRef.current === draft) {
+        setActiveValidation(validateTechPackProject(draft));
+      }
+    }, 120);
+  };
+
   const stageDraft = (draft: TechPackProject, base: TechPackProject) => {
+    cancelPendingDraftWork();
     showProjectDraft(draft);
     savedProjectRef.current = base;
     setActiveValidation(validateTechPackProject(draft));
@@ -675,12 +725,12 @@ export default function App() {
   const handleChangeProjectDraft = (next: TechPackProject) => {
     const base = savedProjectRef.current;
     showProjectDraft(next);
-    setActiveValidation(validateTechPackProject(next));
+    scheduleValidation(next);
     if (draftConflict) {
       setDraftConflict({ ...draftConflict, fields: mergeProjectDraft(draftConflict.base, next, draftConflict.latest.project).conflicts });
     }
     if (!currentSaveRef.current) setAutosaveStatus('unsaved_changes');
-    keepBrowserDraft(next, base ?? undefined);
+    scheduleBrowserDraft(next, base ?? undefined);
     autosaveSchedulerRef.current?.schedule();
   };
 
@@ -739,6 +789,7 @@ export default function App() {
 
   const handleSaveProject = (saveRevisionSnapshot: boolean, revisionNotes?: string): Promise<boolean> => {
     autosaveSchedulerRef.current?.cancel();
+    flushPendingBrowserDraft();
     if (currentSaveRef.current) return currentSaveRef.current;
     const draft = projectDraftRef.current;
     const base = savedProjectRef.current;
@@ -1062,10 +1113,13 @@ export default function App() {
     });
   }, [authMode]);
 
+  useEffect(() => () => cancelPendingDraftWork(), []);
+
   useEffect(() => {
     const hasUnsaved = activeNav === 'active_spec' && shouldBlockNavigationForUnsaved(autosaveStatus, costingDirty);
     if (!hasUnsaved) return;
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      flushPendingBrowserDraft();
       event.preventDefault();
       event.returnValue = '';
     };

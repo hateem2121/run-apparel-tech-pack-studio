@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Disclosure, DisclosurePanel, Label, RadioButton, RadioField, RadioGroup, Text } from 'react-aria-components';
 import { planBaseSizeChange } from '../../../domain/measurementEngine';
 import type { TechPackProject } from '../../../domain/schemas';
@@ -16,10 +16,68 @@ export type StyleStepProps = {
   isReadOnly: boolean;
   actorId: string;
   view: EditorView;
-  onChange(next: TechPackProject): void;
+  onChange(next: TechPackProject, target?: unknown): void;
 };
 
 const now = () => new Date().toISOString();
+
+function BufferedNameField({
+  projectId,
+  value,
+  isReadOnly,
+  onCommit,
+}: {
+  projectId: string;
+  value: string;
+  isReadOnly: boolean;
+  onCommit(next: string, target: unknown): void;
+}) {
+  const [draft, setDraft] = useState(value);
+  const onCommitRef = useRef(onCommit);
+  onCommitRef.current = onCommit;
+  const timerRef = useRef<number | null>(null);
+  const pendingRef = useRef<string | null>(null);
+  const burstTargetRef = useRef<object>({});
+
+  const flush = () => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    const pending = pendingRef.current;
+    if (pending === null) return;
+    pendingRef.current = null;
+    onCommitRef.current(pending, burstTargetRef.current);
+  };
+
+  useEffect(() => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    pendingRef.current = null;
+    setDraft(value);
+  }, [projectId, value]);
+
+  useEffect(() => () => flush(), []);
+
+  return (
+    <TextField
+      label="Product name"
+      value={draft}
+      onChange={next => {
+        setDraft(next);
+        pendingRef.current = next;
+        if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+        timerRef.current = window.setTimeout(flush, 300);
+      }}
+      onBlur={flush}
+      isReadOnly={isReadOnly}
+      isRequired
+      errorMessage={draft.trim() ? null : STYLE_STEP.needName}
+    />
+  );
+}
 
 /**
  * Step 1, Style and sizes (Plan 3, Task 4): the product's name, code and short
@@ -34,6 +92,11 @@ export function StyleStep({ project, isReadOnly, actorId, view, onChange }: Styl
   const [newSize, setNewSize] = useState('');
   const [sizeMessage, setSizeMessage] = useState<string | null>(null);
   const [summaryTouched, setSummaryTouched] = useState(() => Boolean(project.style.productSummary.trim()));
+  const projectRef = useRef(project);
+  projectRef.current = project;
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
   useEffect(() => {
     setSummaryTouched(Boolean(project.style.productSummary.trim()));
   }, [project.id]);
@@ -87,13 +150,14 @@ export function StyleStep({ project, isReadOnly, actorId, view, onChange }: Styl
       )}
 
       <div className="grid gap-6 sm:grid-cols-2">
-        <TextField
-          label="Product name"
+        <BufferedNameField
+          projectId={project.id}
           value={style.styleName}
-          onChange={set('styleName')}
           isReadOnly={isReadOnly}
-          isRequired
-          errorMessage={style.styleName.trim() ? null : STYLE_STEP.needName}
+          onCommit={(nextValue, target) => {
+            const next = setStyleField(projectRef.current, 'styleName', nextValue, now());
+            if (next !== projectRef.current) onChangeRef.current(next, target);
+          }}
         />
         <TextField
           label="Style code"
