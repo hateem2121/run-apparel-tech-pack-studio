@@ -37,7 +37,14 @@ import {
   type FactoryCommentReply,
 } from '../domain/factoryCommentSchemas';
 import { collectReferencedAssetIds } from '../domain/assetReferences';
-import { CostingSheetSchema, type CostingSheet, type StoredCosting } from '../domain/costingSchemas';
+import {
+  BrandCostingSheetSchema,
+  CostingSheetSchema,
+  toBrandCostingSheet,
+  type CostingSheet,
+  type CostingSheetLike,
+  type StoredCosting,
+} from '../domain/costingSchemas';
 import {
   FactoryEngineeringOverlaySchema,
   type FactoryEngineeringOverlay,
@@ -4212,9 +4219,13 @@ export class SqliteTechPackStore
     }
   }
 
-  /** Costing is for RUN APPAREL staff and admin only (Hateem, 29 Nov 2026). */
+  private isStaffCostingRole(actor: ActorIdentity): boolean {
+    return actor.role === 'staff' || actor.role === 'admin';
+  }
+
+  /** Staff and admin have full costing access; customers have brand target-costing access on owned org projects only. */
   private async requireCostingAccess(actor: ActorIdentity, projectId: string): Promise<TechPackProject> {
-    if (actor.role !== 'staff' && actor.role !== 'admin') {
+    if (!this.isStaffCostingRole(actor) && actor.role !== 'customer') {
       await this.recordEvent({
         actorUserId: actor.userId,
         actorRole: actor.role,
@@ -4224,37 +4235,58 @@ export class SqliteTechPackStore
         summary: `Rejected costing access by ${actor.userId} (${actor.role}) on project ${projectId}`,
         metadata: {},
       });
-      throw new AuthorizationError('Costing is available to RUN APPAREL staff and admin only.');
+      throw new AuthorizationError('Costing access is not authorised for this role.');
     }
     return this.getProjectById(actor, projectId);
   }
 
-  async getProjectCosting(actor: ActorIdentity, projectId: string): Promise<StoredCosting> {
+  async getProjectCosting(actor: ActorIdentity, projectId: string): Promise<StoredCosting<CostingSheetLike>> {
     await this.requireCostingAccess(actor, projectId);
+    const isStaff = this.isStaffCostingRole(actor);
     const row = await this.driver
       .prepare('SELECT costing_json, state_version, updated_at, updated_by_user_id FROM project_costings WHERE project_id = ?')
       .bind(projectId)
       .first<{ costing_json: string; state_version: number; updated_at: string; updated_by_user_id: string }>();
-    if (!row) {
-      return { projectId, sheet: CostingSheetSchema.parse({}), stateVersion: 0, updatedAt: null, updatedByUserId: null };
-    }
+    const fullSheet = row ? CostingSheetSchema.parse(JSON.parse(row.costing_json)) : CostingSheetSchema.parse({});
     return {
       projectId,
-      sheet: CostingSheetSchema.parse(JSON.parse(row.costing_json)),
-      stateVersion: Number(row.state_version),
-      updatedAt: row.updated_at,
-      updatedByUserId: row.updated_by_user_id,
+      sheet: isStaff ? fullSheet : toBrandCostingSheet(fullSheet),
+      audience: isStaff ? 'staff' : 'brand',
+      stateVersion: row ? Number(row.state_version) : 0,
+      updatedAt: row ? row.updated_at : null,
+      updatedByUserId: row ? row.updated_by_user_id : null,
     };
   }
 
-  async saveProjectCosting(
+  async saveProjectCosting<TSheet extends CostingSheetLike = CostingSheet>(
     actor: ActorIdentity,
     projectId: string,
-    sheet: CostingSheet,
+    sheet: TSheet,
     expectedStateVersion: number
-  ): Promise<StoredCosting> {
+  ): Promise<StoredCosting<TSheet>> {
     const project = await this.requireCostingAccess(actor, projectId);
-    const validated = CostingSheetSchema.parse(sheet);
+    const isStaff = this.isStaffCostingRole(actor);
+    let validated: CostingSheet;
+    if (isStaff) {
+      validated = CostingSheetSchema.parse(sheet);
+    } else {
+      const brandValidated = BrandCostingSheetSchema.parse(sheet);
+      const existingRow = await this.driver
+        .prepare('SELECT costing_json FROM project_costings WHERE project_id = ?')
+        .bind(projectId)
+        .first<{ costing_json: string }>();
+      const existingFull = existingRow
+        ? CostingSheetSchema.parse(JSON.parse(existingRow.costing_json))
+        : CostingSheetSchema.parse({});
+      validated = CostingSheetSchema.parse({
+        ...existingFull,
+        ...brandValidated,
+        labourCmt: existingFull.labourCmt,
+        overheadPct: existingFull.overheadPct,
+        marginPct: existingFull.marginPct,
+        notes: existingFull.notes,
+      });
+    }
     const nowIso = new Date().toISOString();
     const json = JSON.stringify(validated);
     const result = expectedStateVersion === 0
@@ -4281,10 +4313,12 @@ export class SqliteTechPackStore
       organizationId: actor.organizationId,
       action: 'costing.saved',
       targetProjectId: projectId,
-      summary: `Saved the costing for ${project.style.styleCode}`,
-      metadata: { stateVersion: expectedStateVersion + 1 },
+      summary: isStaff
+        ? `Saved the costing for ${project.style.styleCode}`
+        : `Saved brand target costing for ${project.style.styleCode}`,
+      metadata: { stateVersion: expectedStateVersion + 1, scope: isStaff ? 'full' : 'brand_target' },
     });
-    return this.getProjectCosting(actor, projectId);
+    return (await this.getProjectCosting(actor, projectId)) as StoredCosting<TSheet>;
   }
 
   /** Staff Factory-Engineering Overlay is editable by RUN APPAREL staff and admin only. */

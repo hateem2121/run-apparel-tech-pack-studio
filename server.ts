@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import express, { Express, Request, Response } from 'express';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
-import { CostingSheetSchema } from './src/domain/costingSchemas';
+import { BrandCostingSheetSchema, CostingSheetSchema } from './src/domain/costingSchemas';
 import {
   buildBomCsv,
   buildPomCsv,
@@ -1955,7 +1955,7 @@ export function createTechPackExpressApp(options?: {
     res.json({ members });
   }));
 
-  // Costing (staff and admin only; kept out of the project payload)
+  // Costing (full internal sheet for staff/admin; brand-filtered target costing for customers on owned projects)
   app.get('/api/v1/projects/:id/costing', authedRoute(async (req, res, actor) => {
     res.json({ costing: await activeStore.getProjectCosting(actor, req.params.id) });
   }));
@@ -1966,7 +1966,10 @@ export function createTechPackExpressApp(options?: {
       res.status(400).json({ error: 'expectedStateVersion must be a whole number.' });
       return;
     }
-    const sheet = CostingSheetSchema.parse(req.body?.sheet ?? {});
+    const isStaff = actor.role === 'staff' || actor.role === 'admin';
+    const sheet = isStaff
+      ? CostingSheetSchema.parse(req.body?.sheet ?? {})
+      : BrandCostingSheetSchema.parse(req.body?.sheet ?? {});
     res.json({ costing: await activeStore.saveProjectCosting(actor, req.params.id, sheet, expected) });
   }));
 

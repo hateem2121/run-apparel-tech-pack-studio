@@ -182,6 +182,7 @@ export const STEP_HELP = {
   samples: 'When a sample comes in, measure it and write what to change.',
   check: 'See what is still missing. Then get the factory PDF and send the pack.',
   costing: 'Add the cost of each part and the quotes you get. Customers never see this.',
+  brandCosting: 'Add part costs, order tiers and shipping to work out your landed cost.',
 } as const;
 
 /** The words in the editor's frame (Plan 3, Task 2). */
@@ -207,6 +208,8 @@ export const EDITOR = {
   checkLine: 'What is missing, the factory PDF, and sending it.',
   costing: 'Costing (staff only)',
   costingLine: 'Costs and quotes. Customers never see this.',
+  brandCosting: 'Target costing',
+  brandCostingLine: 'Target FOB, MOQ tiers and landed cost.',
   help: 'Help with this step',
   helpShort: 'Help',
   undo: 'Undo',
@@ -450,21 +453,29 @@ export const IMPORT_FLOW = {
 /** The words in Costing (staff only) (Plan 3, Task 11). Help texts are held to grade 6. */
 export const COSTING_PAGE = {
   title: 'Costing (staff only)',
+  brandTitle: 'Target costing',
   help: 'Customers never see this page. It stays out of PDFs and shared packs. Save it here.',
+  brandHelp: 'Plan your target FOB, order tiers and landed cost. Save it here.',
   currenciesTitle: 'Currencies and order size',
   materialsTitle: 'Materials and trims',
+  landedCostsTitle: 'Landed costs',
+  moqTiersTitle: 'MOQ quantity breaks',
   otherCostsTitle: 'Other costs per garment',
+  brandOtherCostsTitle: 'Extra costs per garment',
   totalsTitle: 'Totals',
   quotesTitle: 'Factory quotes',
+  brandQuotesTitle: 'Shared quotes',
   notesTitle: 'Notes',
   fillFromParts: 'Fill from parts list',
   addLine: 'Add line',
+  addMoqTier: 'Add MOQ tier',
   addQuote: 'Add quote',
   saveCosting: 'Save costing',
   saved: 'Saved',
   saving: 'Saving…',
   downloadCsv: 'Download CSV',
   noLines: 'No material cost lines yet. Fill from the parts list or add a line.',
+  noMoqTiers: 'No MOQ tiers yet. Add a tier to see FOB and landed cost by order size.',
   noQuotes: 'No factory quotes added yet.',
 } as const;
 

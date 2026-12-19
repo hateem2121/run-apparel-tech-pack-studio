@@ -282,8 +282,14 @@ test('costing (staff, own pack): a cost line is saved, and what a customer is to
     return costing?.sheet?.materialLines?.map((line: { description: string }) => line.description) ?? [];
   }, { timeout: 10_000 }).toContain('Guard fleece');
 
-  // A customer is never shown costing. On today's server Alpha asking for its own pack's costing gets:
+  // A customer gets a brand-filtered target costing payload on its own pack (never staff-only fields) and 403 on other orgs.
   const customerPack = await makePack(page);
   const asCustomer = await page.request.get(`/api/v1/projects/${customerPack.id}/costing`, { headers: devHeaders('customer_alpha') });
-  expect(asCustomer.status()).toBe(403);
+  expect(asCustomer.status()).toBe(200);
+  const customerBody = await asCustomer.text();
+  expect(customerBody).not.toContain('labourCmt');
+  expect(customerBody).not.toContain('overheadPct');
+  expect(customerBody).not.toContain('marginPct');
+  const asCustomerOnStaff = await page.request.get(`/api/v1/projects/${pack.id}/costing`, { headers: devHeaders('customer_alpha') });
+  expect(asCustomerOnStaff.status()).toBe(403);
 });

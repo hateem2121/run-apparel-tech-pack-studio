@@ -465,7 +465,9 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
     focusSection();
   };
 
-  const canSeeCosting = activeActor.role === 'staff' || activeActor.role === 'admin';
+  const isStaffCosting = activeActor.role === 'staff' || activeActor.role === 'admin';
+  const canSeeCosting = isStaffCosting || activeActor.role === 'customer';
+  const costingMode = isStaffCosting ? 'staff' : 'brand';
   const status = useMemo(() => stepStatus(project, validationReport), [project, validationReport]);
 
   const applyHistory = (redo: boolean) => {
@@ -480,7 +482,11 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
       setPlace(step.place);
     }
     const where =
-      step.place === 'check' ? EDITOR.check : step.place === 'costing' ? EDITOR.costing : stepName(step.place);
+      step.place === 'check'
+        ? EDITOR.check
+        : step.place === 'costing'
+          ? (isStaffCosting ? EDITOR.costing : EDITOR.brandCosting)
+          : stepName(step.place);
     setUndoStatus(`${redo ? EDITOR.redone : EDITOR.undone}${moved ? ` ${EDITOR.backIn(where)}` : ''}`);
   };
   const applyHistoryRef = useRef(applyHistory);
@@ -592,6 +598,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
           : `${validationReport.counts.errors} ${validationReport.counts.errors === 1 ? 'thing' : 'things'} missing`
       }
       showCosting={canSeeCosting}
+      costingMode={costingMode}
       moreActions={moreActions}
       onMoreAction={handleMoreAction}
       undoStatus={undoStatus}
@@ -912,10 +919,14 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
               </WorkspaceTool>
             )}
 
-            {/* COSTING (STAFF ONLY) */}
+            {/* COSTING (FULL FOR STAFF/ADMIN, TARGET COSTING FOR CUSTOMERS) */}
             {canSeeCosting && place === 'costing' && (
               <WorkspaceTool projectId={project.id} label="costing">
-                <LazyCostingPage project={project} onDirtyChange={onCostingDirtyChange} />
+                <LazyCostingPage
+                  project={project}
+                  mode={costingMode}
+                  onDirtyChange={onCostingDirtyChange}
+                />
               </WorkspaceTool>
             )}
           </>
