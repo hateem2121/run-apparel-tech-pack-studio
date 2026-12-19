@@ -207,6 +207,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
         target: typing ? focused : null,
         at: Date.now(),
       });
+      projectRef.current = next;
       setHistoryTick(tick => tick + 1);
       setUndoStatus('');
       commitDraft(next);
