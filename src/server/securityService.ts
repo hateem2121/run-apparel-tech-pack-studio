@@ -27,6 +27,61 @@ export const DEFAULT_INVITATION_TTL_HOURS = Math.max(
 );
 export const DEFAULT_RECOVERY_TTL_MINUTES = 30;
 
+type InvitationStatus = 'pending' | 'accepted' | 'cancelled' | 'expired';
+
+interface InvitationSqlRow {
+  id: string;
+  email: string;
+  role: WorkspaceRole;
+  organization_id: string;
+  organization_name: string;
+  invited_by_user_id: string;
+  status: InvitationStatus;
+  expires_at: string;
+  accepted_at: string | null;
+  accepted_by_user_id: string | null;
+  created_at: string;
+}
+
+type InspectedInvitationSqlRow = Pick<
+  InvitationSqlRow,
+  'id' | 'email' | 'role' | 'organization_id' | 'organization_name' | 'status' | 'expires_at'
+>;
+
+const INVITATION_SELECT_COLUMNS =
+  'id, email, role, organization_id, organization_name, invited_by_user_id, status, expires_at, accepted_at, accepted_by_user_id, created_at';
+
+function isPendingInvitationExpired(
+  row: Pick<InvitationSqlRow, 'status' | 'expires_at'>,
+  nowMs: number = Date.now()
+): boolean {
+  return row.status === 'pending' && new Date(row.expires_at).getTime() <= nowMs;
+}
+
+function mapInvitationRow(
+  row: InvitationSqlRow,
+  options?: { status?: InvitationStatus; nowMs?: number }
+): InvitationRecord {
+  const status: InvitationStatus =
+    options?.status ??
+    (options?.nowMs !== undefined && isPendingInvitationExpired(row, options.nowMs)
+      ? 'expired'
+      : row.status);
+  return {
+    id: row.id,
+    email: row.email,
+    role: row.role,
+    organizationId: row.organization_id,
+    organizationName: row.organization_name,
+    invitedByUserId: row.invited_by_user_id,
+    status,
+    expiresAt: row.expires_at,
+    acceptedAt: row.accepted_at,
+    acceptedByUserId: row.accepted_by_user_id,
+    createdAt: row.created_at,
+  };
+}
+
 /**
  * Generates a cryptographically secure random base64url token (default 32 bytes = 256 bits).
  */
@@ -728,22 +783,14 @@ export class AccountSessionService {
          FROM invitations WHERE token_hash = ?`
       )
       .bind(tokenHash)
-      .first<{
-        id: string;
-        email: string;
-        role: WorkspaceRole;
-        organization_id: string;
-        organization_name: string;
-        status: 'pending' | 'accepted' | 'cancelled' | 'expired';
-        expires_at: string;
-      }>();
+      .first<InspectedInvitationSqlRow>();
 
     if (!row) {
       throw new AuthenticationError('Invitation token is invalid or does not exist.');
     }
 
-    let status = row.status;
-    if (status === 'pending' && new Date(row.expires_at).getTime() <= Date.now()) {
+    let status: InvitationStatus = row.status;
+    if (isPendingInvitationExpired(row)) {
       status = 'expired';
       await this.driver
         .prepare("UPDATE invitations SET status = 'expired' WHERE id = ?")
@@ -929,21 +976,9 @@ export class AccountSessionService {
     }
 
     const row = await this.driver
-      .prepare('SELECT * FROM invitations WHERE id = ?')
+      .prepare(`SELECT ${INVITATION_SELECT_COLUMNS} FROM invitations WHERE id = ?`)
       .bind(invitationId)
-      .first<{
-        id: string;
-        email: string;
-        role: WorkspaceRole;
-        organization_id: string;
-        organization_name: string;
-        invited_by_user_id: string;
-        status: 'pending' | 'accepted' | 'cancelled' | 'expired';
-        expires_at: string;
-        accepted_at: string | null;
-        accepted_by_user_id: string | null;
-        created_at: string;
-      }>();
+      .first<InvitationSqlRow>();
 
     if (!row) {
       throw new Error('Invitation not found.');
@@ -966,19 +1001,7 @@ export class AccountSessionService {
       metadata: { invitationId },
     });
 
-    return {
-      id: row.id,
-      email: row.email,
-      role: row.role,
-      organizationId: row.organization_id,
-      organizationName: row.organization_name,
-      invitedByUserId: row.invited_by_user_id,
-      status: 'cancelled',
-      expiresAt: row.expires_at,
-      acceptedAt: row.accepted_at,
-      acceptedByUserId: row.accepted_by_user_id,
-      createdAt: row.created_at,
-    };
+    return mapInvitationRow(row, { status: 'cancelled' });
   }
 
   /**
@@ -1660,38 +1683,13 @@ export class AccountSessionService {
 
     const rows = await this.driver
       .prepare(
-        `SELECT id, email, role, organization_id, organization_name,
-                invited_by_user_id, status, expires_at, accepted_at, accepted_by_user_id, created_at
+        `SELECT ${INVITATION_SELECT_COLUMNS}
          FROM invitations ORDER BY created_at DESC`
       )
-      .all<{
-        id: string;
-        email: string;
-        role: WorkspaceRole;
-        organization_id: string;
-        organization_name: string;
-        invited_by_user_id: string;
-        status: 'pending' | 'accepted' | 'cancelled' | 'expired';
-        expires_at: string;
-        accepted_at: string | null;
-        accepted_by_user_id: string | null;
-        created_at: string;
-      }>();
+      .all<InvitationSqlRow>();
 
     const nowMs = Date.now();
-    return rows.map((r) => ({
-      id: r.id,
-      email: r.email,
-      role: r.role,
-      organizationId: r.organization_id,
-      organizationName: r.organization_name,
-      invitedByUserId: r.invited_by_user_id,
-      status: r.status === 'pending' && new Date(r.expires_at).getTime() <= nowMs ? 'expired' : r.status,
-      expiresAt: r.expires_at,
-      acceptedAt: r.accepted_at,
-      acceptedByUserId: r.accepted_by_user_id,
-      createdAt: r.created_at,
-    }));
+    return rows.map((row) => mapInvitationRow(row, { nowMs }));
   }
 
   /**
@@ -1807,41 +1805,16 @@ export class AccountSessionService {
 
     const rows = await this.driver
       .prepare(
-        `SELECT id, email, role, organization_id, organization_name, invited_by_user_id,
-                status, expires_at, accepted_at, accepted_by_user_id, created_at
+        `SELECT ${INVITATION_SELECT_COLUMNS}
          FROM invitations
          WHERE organization_id = ? AND role = 'customer'
          ORDER BY created_at DESC`
       )
       .bind(actor.organizationId)
-      .all<{
-        id: string;
-        email: string;
-        role: WorkspaceRole;
-        organization_id: string;
-        organization_name: string;
-        invited_by_user_id: string;
-        status: 'pending' | 'accepted' | 'cancelled' | 'expired';
-        expires_at: string;
-        accepted_at: string | null;
-        accepted_by_user_id: string | null;
-        created_at: string;
-      }>();
+      .all<InvitationSqlRow>();
 
     const nowMs = Date.now();
-    return rows.map((r) => ({
-      id: r.id,
-      email: r.email,
-      role: r.role,
-      organizationId: r.organization_id,
-      organizationName: r.organization_name,
-      invitedByUserId: r.invited_by_user_id,
-      status: r.status === 'pending' && new Date(r.expires_at).getTime() <= nowMs ? 'expired' : r.status,
-      expiresAt: r.expires_at,
-      acceptedAt: r.accepted_at,
-      acceptedByUserId: r.accepted_by_user_id,
-      createdAt: r.created_at,
-    }));
+    return rows.map((row) => mapInvitationRow(row, { nowMs }));
   }
 
   async createBrandTeamInvitation(
@@ -1965,25 +1938,9 @@ export class AccountSessionService {
     await this.verifyActiveBrandOwner(actor);
 
     const row = await this.driver
-      .prepare(
-        `SELECT id, email, role, organization_id, organization_name, invited_by_user_id,
-                status, expires_at, accepted_at, accepted_by_user_id, created_at
-         FROM invitations WHERE id = ?`
-      )
+      .prepare(`SELECT ${INVITATION_SELECT_COLUMNS} FROM invitations WHERE id = ?`)
       .bind(invitationId)
-      .first<{
-        id: string;
-        email: string;
-        role: WorkspaceRole;
-        organization_id: string;
-        organization_name: string;
-        invited_by_user_id: string;
-        status: 'pending' | 'accepted' | 'cancelled' | 'expired';
-        expires_at: string;
-        accepted_at: string | null;
-        accepted_by_user_id: string | null;
-        created_at: string;
-      }>();
+      .first<InvitationSqlRow>();
 
     if (!row) {
       throw new Error(`Invitation "${invitationId}" not found.`);
@@ -2016,18 +1973,6 @@ export class AccountSessionService {
       metadata: { invitationId, email: row.email },
     });
 
-    return {
-      id: row.id,
-      email: row.email,
-      role: row.role,
-      organizationId: row.organization_id,
-      organizationName: row.organization_name,
-      invitedByUserId: row.invited_by_user_id,
-      status: 'cancelled',
-      expiresAt: row.expires_at,
-      acceptedAt: row.accepted_at,
-      acceptedByUserId: row.accepted_by_user_id,
-      createdAt: row.created_at,
-    };
+    return mapInvitationRow(row, { status: 'cancelled' });
   }
 }
