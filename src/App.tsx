@@ -41,6 +41,7 @@ import { ToastRegion, type ToastMessage } from './ui/components/ToastRegion';
 import { editorViewFromMode, writeEditorView } from './ui/editor/viewPreference';
 import { HomeFrame, HomeTitle, isFirstVisit } from './ui/home/HomeTitle';
 import { AppHeader } from './ui/shell/AppHeader';
+import { useRouteAccessibility } from './ui/shell/useRouteAccessibility';
 import {
   BufferedDraftEnvelope,
   draftRecoveryService,
@@ -1083,6 +1084,24 @@ export default function App() {
     action();
   };
 
+  const isStaffAuthorized = activeActor?.role === 'staff' || activeActor?.role === 'admin';
+  const routeKey = `${activeNav}:${routeProjectId ?? ''}:${routeSubmissionId ?? ''}`;
+  const activePackTitleName =
+    activeNav === 'active_spec' &&
+    activeProject &&
+    (!routeProjectId || activeProject.id === routeProjectId)
+      ? activeProject.style.styleName.trim() || activeProject.style.styleCode.trim()
+      : null;
+
+  useRouteAccessibility({
+    activeNav,
+    routeKey,
+    activePackName: activePackTitleName,
+    isStaffAuthorized,
+    isAuthenticated: !accountKnown || Boolean(activeActor),
+    hasActiveSubmission: Boolean(routeSubmissionId),
+  });
+
   if (!accountKnown) return <SkeletonShell />;
 
   return (
@@ -1163,7 +1182,7 @@ export default function App() {
         id="main-content"
         tabIndex={-1}
         // The editor brings its own spacing; on phones it uses the full width (Plan 3).
-        className={`mx-auto w-full max-w-[1600px] flex-1 ${activeNav === 'active_spec' ? 'sm:px-6 sm:py-6' : 'px-4 py-6 sm:px-6'}`}
+        className={`mx-auto w-full max-w-[1600px] flex-1 outline-hidden ${activeNav === 'active_spec' ? 'sm:px-6 sm:py-6' : 'px-4 py-6 sm:px-6'}`}
       >
         <React.Suspense fallback={<SkeletonViewport label="Opening the studio…" />}>
         {(activeNav === 'workspace' || activeNav === 'active_spec' || activeNav === 'review_queue' || activeNav === 'account') && !activeActor && (
@@ -1403,7 +1422,7 @@ export default function App() {
               aria-label="Staff access required"
               className="mx-auto flex max-w-lg flex-col items-start gap-3 rounded-panel bg-surface p-6 text-text"
             >
-              <h2 className="text-[20px] font-bold text-text">Staff access required</h2>
+              <h1 className="text-[20px] font-bold text-text">Staff access required</h1>
               <p className="text-[15px] text-muted">
                 System status and audit history are available to RUN APPAREL staff and administrators only.
               </p>
