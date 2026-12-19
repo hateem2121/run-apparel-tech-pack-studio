@@ -1587,7 +1587,7 @@ export default function App() {
         )}
 
         {activeNav === 'templates' && (
-          <div className="bg-bg text-text">
+          <div className="rounded-panel bg-surface p-2 text-text sm:p-4">
             <TemplateLibraryStudio
               activeActor={activeActor || DEV_FIXTURE_IDENTITIES.customer_alpha}
               onUseTemplate={(template, activeComponentIds) => {
@@ -1708,7 +1708,7 @@ export default function App() {
 
         {(activeNav === 'audit' || activeNav === 'architecture') && (
           activeActor?.role === 'staff' || activeActor?.role === 'admin' ? (
-            <div className="rounded-panel bg-paper p-2 text-text sm:p-4">
+            <div className="rounded-panel bg-surface p-2 text-text sm:p-4">
               <SystemGovernanceView
                 activeTab={activeNav}
                 activeActor={activeActor}

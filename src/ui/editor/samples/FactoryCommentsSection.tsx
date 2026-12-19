@@ -524,7 +524,7 @@ export function FactoryCommentsSection({
         <div
           id={liveComposerId}
           data-testid="live-factory-comment-form"
-          className="flex flex-col gap-3 rounded-card border border-hair bg-raised p-4"
+          className="flex flex-col gap-3 rounded-card border border-line bg-raised p-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-[15px] font-semibold text-text">
@@ -563,7 +563,7 @@ export function FactoryCommentsSection({
                 role="listbox"
                 aria-label="Mention suggestions"
                 data-testid="live-comment-mention-menu"
-                className="flex flex-col gap-1 rounded-card border border-hair bg-surface p-1.5 shadow-sm"
+                className="flex flex-col gap-1 rounded-card border border-line bg-surface p-1.5 shadow-sm"
               >
                 {liveMentionSuggestions.map(candidate => (
                   <li key={candidate.handle}>
@@ -614,7 +614,7 @@ export function FactoryCommentsSection({
         <div
           id={composerId}
           data-testid="manual-factory-comment-form"
-          className="flex flex-col gap-3 rounded-card border border-hair bg-raised p-4"
+          className="flex flex-col gap-3 rounded-card border border-line bg-raised p-4"
         >
           <p className="text-[15px] font-semibold text-text">Add a factory or sample-room note (saved with pack)</p>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -808,7 +808,7 @@ export function FactoryCommentsSection({
                 {/* Multi-turn append-only threaded replies */}
                 {replies.length > 0 && (
                   <ol
-                    className="flex flex-col gap-2 border-l-2 border-hair pl-3.5"
+                    className="flex flex-col gap-2 border-l-2 border-line pl-3.5"
                     data-testid={`factory-comment-replies-${comment.id}`}
                   >
                     {replies.map(reply => (
@@ -834,7 +834,7 @@ export function FactoryCommentsSection({
                 )}
 
                 {/* Status & Threaded Reply Composer */}
-                <div className="grid grid-cols-1 gap-4 border-t border-hair pt-3 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-4 border-t border-line pt-3 sm:grid-cols-3">
                   <Select
                     label="Status"
                     value={comment.status}
@@ -878,7 +878,7 @@ export function FactoryCommentsSection({
                             role="listbox"
                             aria-label="Reply mention suggestions"
                             data-testid={`reply-mention-menu-${comment.id}`}
-                            className="flex flex-col gap-1 rounded-card border border-hair bg-surface p-1.5 shadow-sm"
+                            className="flex flex-col gap-1 rounded-card border border-line bg-surface p-1.5 shadow-sm"
                           >
                             {replyMentionSuggestions.map(candidate => (
                               <li key={candidate.handle}>
