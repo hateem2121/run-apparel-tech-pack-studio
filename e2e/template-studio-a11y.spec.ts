@@ -15,7 +15,7 @@ async function tokenColour(page: Page, token: string): Promise<string> {
 }
 
 test.describe('Template Library Studio WCAG 2.2 AA tokens, contrast, and toggle buttons', () => {
-  test.beforeEach((_fixtures, testInfo) => {
+  test.beforeEach(({ baseURL: _baseURL }, testInfo) => {
     test.skip(testInfo.project.name !== 'desktop', 'Desktop check verifies all themes and OS media queries.');
   });
 

@@ -9,7 +9,7 @@ async function maybeScreenshot(page: Page, name: string) {
 }
 
 test.describe('Height-aware modals, menus, and sheets', () => {
-  test.beforeEach((_fixtures, testInfo) => {
+  test.beforeEach(({ baseURL: _baseURL }, testInfo) => {
     // Viewports are explicitly controlled inside each test; running once under desktop avoids duplicates.
     test.skip(testInfo.project.name !== 'desktop', 'Viewports are explicitly set per test.');
   });
