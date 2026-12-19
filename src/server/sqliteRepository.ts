@@ -76,8 +76,8 @@ import {
   AuthorizationError,
   DEV_FIXTURE_IDENTITIES,
   identityAccessService,
-  RateLimitError,
 } from '../services/authService';
+import { AuthRateLimiter } from './securityService';
 import {
   ActorIdentity,
   CreateProjectInput,
@@ -267,7 +267,13 @@ export class SqliteTechPackStore
   public readonly driver: ID1CompatibleSqlDriver;
   public readonly dbPath: string;
   public readonly appliedMigrations: string[];
-  private readonly exportWindowBuckets = new Map<string, number[]>();
+  private readonly exportWindowBuckets = new AuthRateLimiter(
+    20,
+    60_000,
+    10_000,
+    (retryAfter, maxExportsPerMinute) =>
+      `PDF export rate limit exceeded (${maxExportsPerMinute} exports/min). Please wait ${retryAfter}s before generating another PDF.`
+  );
 
   constructor(driverOrFilePath: string | ID1CompatibleSqlDriver = ':memory:') {
     if (typeof driverOrFilePath === 'string') {
@@ -3723,25 +3729,17 @@ export class SqliteTechPackStore
   // MILESTONE 8: FACTORY-GRADE PDF TECH-PACK PUBLISHING & AUDIT REPOSITORY
   // ============================================================================
 
-  private checkExportRateLimit(actorUserId: string, maxExportsPerMinute = 20): void {
-    const now = Date.now();
-    const cutoff = now - 60_000;
-    const prev = this.exportWindowBuckets.get(actorUserId) ?? [];
-    const active = prev.filter((ts) => ts > cutoff);
-    if (active.length >= maxExportsPerMinute) {
-      const retryAfter = Math.max(1, Math.ceil((active[0] + 60_000 - now) / 1000));
-      throw new RateLimitError(
-        `PDF export rate limit exceeded (${maxExportsPerMinute} exports/min). Please wait ${retryAfter}s before generating another PDF.`,
-        retryAfter
-      );
-    }
-    active.push(now);
-    this.exportWindowBuckets.set(actorUserId, active);
+  private checkExportRateLimit(
+    actorUserId: string,
+    maxExportsPerMinute = 20,
+    nowMs = Date.now()
+  ): void {
+    this.exportWindowBuckets.checkAndRecordAttempt(actorUserId, nowMs, maxExportsPerMinute);
   }
 
   public resetPdfExportRateLimit(actorUserId?: string): void {
     if (actorUserId) {
-      this.exportWindowBuckets.delete(actorUserId);
+      this.exportWindowBuckets.resetBucket(actorUserId);
     } else {
       this.exportWindowBuckets.clear();
     }
