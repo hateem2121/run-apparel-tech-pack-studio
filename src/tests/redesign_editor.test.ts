@@ -139,21 +139,70 @@ test('the editor frame\'s help and lines read at grade 6 or lower', async () => 
   }
 });
 
-test('Simple and Expert show the same seven names as everything else (the frame, rendered)', async () => {
+test('EditorFrame shows the same seven names as everything else (the frame, rendered)', async () => {
   const { createElement } = await import('react');
   const { renderToStaticMarkup } = await import('react-dom/server');
   const { EditorFrame } = await import('../ui/editor/EditorFrame.tsx');
   const project = demo();
   const status = stepStatus(project, validateTechPackProject(project));
-  for (const view of ['simple', 'expert'] as const) {
-    const markup = renderToStaticMarkup(createElement(EditorFrame, {
-      packName: 'Names check', styleCode: 'NAMES-01', saveState: 'saved', hasConflict: false, isReadOnly: false,
-      onSave() {}, onBack() {}, view, onViewChange() {}, place: 'style', onPlaceChange() {}, status,
-      checkSummary: 'Ready to send', showCosting: false, moreActions: [], onMoreAction() {}, children: null,
-    }));
-    const names = [...markup.matchAll(/data-step-name="[^"]*"[^>]*>([^<]+)</g)].map(match => match[1]);
-    assert.deepEqual(names, NAMES, `${view} view`);
-  }
+  const markup = renderToStaticMarkup(createElement(EditorFrame, {
+    packName: 'Names check', styleCode: 'NAMES-01', saveState: 'saved', hasConflict: false, isReadOnly: false,
+    onSave() {}, onBack() {}, place: 'style', onPlaceChange() {}, status,
+    checkSummary: 'Ready to send', showCosting: false, moreActions: [], onMoreAction() {}, children: null,
+  }));
+  const names = [...markup.matchAll(/data-step-name="[^"]*"[^>]*>([^<]+)</g)].map(match => match[1]);
+  assert.deepEqual(names, NAMES);
+});
+
+test('DrawingsStep exposes Seam line and Rectangle in editable mode and hides toolbar actions when read-only', async () => {
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { DrawingsStep } = await import('../ui/editor/drawings/DrawingsStep.tsx');
+  const project = demo();
+  const editableMarkup = renderToStaticMarkup(createElement(DrawingsStep, {
+    project,
+    assets: [],
+    isReadOnly: false,
+    actorId: 'usr_cust_alpha_01',
+    selectedDrawingId: project.drawings[0]?.id ?? null,
+    onSelectDrawingId() {},
+    onChange() {},
+    onAssetsChange() {},
+  }));
+  assert.match(editableMarkup, /role="toolbar"/);
+  assert.match(editableMarkup, /Seam line/);
+  assert.match(editableMarkup, /Rectangle/);
+  assert.doesNotMatch(editableMarkup, /Delete shape/);
+
+  const readOnlyMarkup = renderToStaticMarkup(createElement(DrawingsStep, {
+    project,
+    assets: [],
+    isReadOnly: true,
+    actorId: 'usr_cust_alpha_01',
+    selectedDrawingId: project.drawings[0]?.id ?? null,
+    onSelectDrawingId() {},
+    onChange() {},
+    onAssetsChange() {},
+  }));
+  assert.doesNotMatch(readOnlyMarkup, /role="toolbar"/);
+  assert.doesNotMatch(readOnlyMarkup, /Seam line/);
+  assert.doesNotMatch(readOnlyMarkup, /Rectangle/);
+  assert.doesNotMatch(readOnlyMarkup, /Delete shape/);
+});
+
+test('StyleStep renders More about it as a local collapsible disclosure', async () => {
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { StyleStep } = await import('../ui/editor/style/StyleStep.tsx');
+  const project = demo();
+  const markup = renderToStaticMarkup(createElement(StyleStep, {
+    project,
+    isReadOnly: false,
+    actorId: 'usr_cust_alpha_01',
+    onChange() {},
+  }));
+  assert.match(markup, /More about it ▾/);
+  assert.match(markup, /aria-expanded="false"/);
 });
 
 // Plan 3, Task 3: one undo list for the whole pack (Hateem, 4 Dec 2026), 100 changes.

@@ -15,7 +15,6 @@ import { StatusChip } from '../../components/StatusChip';
 import { StatusMessage } from '../../components/StatusMessage';
 import { TechnicalDetailsDisclosure } from '../../components/TechnicalDetailsDisclosure';
 import { MATERIALS_STEP } from '../../copy/terms';
-import type { EditorView } from '../EditorFrame';
 import {
   focusElementSafely,
   resolveMaterialsFocusPlan,
@@ -55,7 +54,6 @@ export type MaterialsStepProps = {
   project: TechPackProject;
   isReadOnly: boolean;
   actorId: string;
-  view?: EditorView;
   onChange(next: TechPackProject): void;
   onReloadProject?: () => void;
   focusTarget?: PendingFocusTarget | null;

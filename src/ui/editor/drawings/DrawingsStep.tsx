@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ImagePlus, Link2, MousePointer, Plus, Trash2, Type } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ImagePlus, Link2, MousePointer, Plus, RectangleHorizontal, Slash, Trash2, Type } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import type { ProjectAssetRecord, TechnicalDrawingDoc, TechPackProject } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
@@ -18,7 +18,6 @@ import { Select, SelectItem } from '../../components/Select';
 import { StatusChip } from '../../components/StatusChip';
 import { TextField } from '../../components/TextField';
 import { DRAWINGS_STEP } from '../../copy/terms';
-import type { EditorView } from '../EditorFrame';
 import { DrawingCanvas, type SimpleDrawingTool } from './DrawingCanvas';
 import {
   addDrawingView,
@@ -43,7 +42,6 @@ export type DrawingsStepProps = {
   assetsError?: string | null;
   isReadOnly: boolean;
   actorId: string;
-  view: EditorView;
   selectedDrawingId: string | null;
   onSelectDrawingId(id: string | null): void;
   onChange(next: TechPackProject): void;
@@ -66,7 +64,6 @@ export function DrawingsStep({
   assetsError = null,
   isReadOnly,
   actorId,
-  view,
   selectedDrawingId,
   onSelectDrawingId,
   onChange,
@@ -327,8 +324,12 @@ export function DrawingsStep({
           <>
             {/* Short calm toolbar */}
             {!isReadOnly && (
-              <div className="flex flex-wrap items-center gap-3" role="toolbar" aria-label="Drawing toolbar">
-                <div className="flex flex-wrap gap-1 rounded-button bg-wash p-1">
+              <div className="flex flex-wrap items-center gap-2" role="toolbar" aria-label="Drawing toolbar">
+                <div
+                  role="group"
+                  aria-label="Primary drawing tools"
+                  className="flex flex-wrap gap-0.5 rounded-button bg-wash p-1"
+                >
                   {(
                     [
                       { id: 'select', label: 'Select', Icon: MousePointer },
@@ -343,7 +344,7 @@ export function DrawingsStep({
                         type="button"
                         aria-pressed={active}
                         onClick={() => setActiveTool(id)}
-                        className={`inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-button px-4 text-body outline-hidden transition-colors duration-(--ui) ease-ui focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+                        className={`inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-button px-2.5 text-[15px] outline-hidden transition-colors duration-(--ui) ease-ui focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
                           active ? 'bg-raised font-semibold text-text' : 'text-muted hover:text-text'
                         }`}
                       >
@@ -353,7 +354,36 @@ export function DrawingsStep({
                     );
                   })}
                 </div>
-                <Button size="small" onPress={() => setPinSheetState({ mode: 'add', kind: 'pin' })}>
+                <div
+                  role="group"
+                  aria-label="Vector shape tools"
+                  className="flex flex-wrap gap-0.5 rounded-button bg-wash p-1"
+                >
+                  {(
+                    [
+                      { id: 'add_line', label: 'Seam line', Icon: Slash },
+                      { id: 'add_rect', label: 'Rectangle', Icon: RectangleHorizontal },
+                    ] as const
+                  ).map(({ id, label, Icon }) => {
+                    const active = activeTool === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setActiveTool(id)}
+                        className={`inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-button px-2.5 text-[15px] outline-hidden transition-colors duration-(--ui) ease-ui focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+                          active ? 'bg-raised font-semibold text-text' : 'text-muted hover:text-text'
+                        }`}
+                      >
+                        <Icon aria-hidden className="size-4" />
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div aria-hidden="true" className="hidden h-6 w-px bg-line sm:block" />
+                <Button size="small" className="px-2.5" onPress={() => setPinSheetState({ mode: 'add', kind: 'pin' })}>
                   {DRAWINGS_STEP.addPin}
                 </Button>
                 <input
@@ -370,6 +400,7 @@ export function DrawingsStep({
                 <Button
                   size="small"
                   variant="quiet"
+                  className="px-2.5"
                   isDisabled={underlayBusy}
                   onPress={() => underlayInputRef.current?.click()}
                 >
@@ -394,82 +425,78 @@ export function DrawingsStep({
                     Clear photo
                   </Button>
                 )}
-                {view === 'expert' && (
+                <ToggleButton
+                  size="small"
+                  variant={activeTool === 'add_line' ? 'secondary' : 'quiet'}
+                  isSelected={activeTool === 'add_line'}
+                  onChange={selected => setActiveTool(selected ? 'add_line' : 'select')}
+                >
+                  Seam line
+                </ToggleButton>
+                <ToggleButton
+                  size="small"
+                  variant={activeTool === 'add_rect' ? 'secondary' : 'quiet'}
+                  isSelected={activeTool === 'add_rect'}
+                  onChange={selected => setActiveTool(selected ? 'add_rect' : 'select')}
+                >
+                  Rectangle
+                </ToggleButton>
+                {(activeTool === 'add_line' || activeTool === 'add_rect') && (
+                  <Button size="small" onPress={() => handleInsertShapeAtCenter(activeTool)}>
+                    <Plus aria-hidden className="size-4" />
+                    {activeTool === 'add_line' ? 'Place seam line' : 'Place rectangle'}
+                  </Button>
+                )}
+                {selectedObjectIds.length > 0 && (
                   <>
-                    <ToggleButton
-                      size="small"
-                      variant={activeTool === 'add_line' ? 'secondary' : 'quiet'}
-                      isSelected={activeTool === 'add_line'}
-                      onChange={selected => setActiveTool(selected ? 'add_line' : 'select')}
-                    >
-                      Seam line
-                    </ToggleButton>
-                    <ToggleButton
-                      size="small"
-                      variant={activeTool === 'add_rect' ? 'secondary' : 'quiet'}
-                      isSelected={activeTool === 'add_rect'}
-                      onChange={selected => setActiveTool(selected ? 'add_rect' : 'select')}
-                    >
-                      Rectangle
-                    </ToggleButton>
-                    {(activeTool === 'add_line' || activeTool === 'add_rect') && (
-                      <Button size="small" onPress={() => handleInsertShapeAtCenter(activeTool)}>
-                        <Plus aria-hidden className="size-4" />
-                        {activeTool === 'add_line' ? 'Place seam line' : 'Place rectangle'}
+                    <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Nudge selected shape">
+                      <Button
+                        size="small"
+                        variant="quiet"
+                        aria-label="Move shape left"
+                        onPress={() => handleNudgeSelectedShapes(-(activeDrawing.artboard?.gridSize || 20), 0)}
+                      >
+                        <ArrowLeft aria-hidden className="size-4" />
+                        Left
                       </Button>
-                    )}
-                    {selectedObjectIds.length > 0 && (
-                      <>
-                        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Nudge selected shape">
-                          <Button
-                            size="small"
-                            variant="quiet"
-                            aria-label="Move shape left"
-                            onPress={() => handleNudgeSelectedShapes(-(activeDrawing.artboard?.gridSize || 20), 0)}
-                          >
-                            <ArrowLeft aria-hidden className="size-4" />
-                            Left
-                          </Button>
-                          <Button
-                            size="small"
-                            variant="quiet"
-                            aria-label="Move shape right"
-                            onPress={() => handleNudgeSelectedShapes(activeDrawing.artboard?.gridSize || 20, 0)}
-                          >
-                            <ArrowRight aria-hidden className="size-4" />
-                            Right
-                          </Button>
-                          <Button
-                            size="small"
-                            variant="quiet"
-                            aria-label="Move shape up"
-                            onPress={() => handleNudgeSelectedShapes(0, -(activeDrawing.artboard?.gridSize || 20))}
-                          >
-                            <ArrowUp aria-hidden className="size-4" />
-                            Up
-                          </Button>
-                          <Button
-                            size="small"
-                            variant="quiet"
-                            aria-label="Move shape down"
-                            onPress={() => handleNudgeSelectedShapes(0, activeDrawing.artboard?.gridSize || 20)}
-                          >
-                            <ArrowDown aria-hidden className="size-4" />
-                            Down
-                          </Button>
-                        </div>
-                        <Button
-                          size="small"
-                          variant="quiet"
-                          onPress={() => {
-                            handleCommitDrawing(vectorCadOperations.deleteObjects(activeDrawing, selectedObjectIds));
-                            setSelectedObjectIds([]);
-                          }}
-                        >
-                          Delete shape
-                        </Button>
-                      </>
-                    )}
+                      <Button
+                        size="small"
+                        variant="quiet"
+                        aria-label="Move shape right"
+                        onPress={() => handleNudgeSelectedShapes(activeDrawing.artboard?.gridSize || 20, 0)}
+                      >
+                        <ArrowRight aria-hidden className="size-4" />
+                        Right
+                      </Button>
+                      <Button
+                        size="small"
+                        variant="quiet"
+                        aria-label="Move shape up"
+                        onPress={() => handleNudgeSelectedShapes(0, -(activeDrawing.artboard?.gridSize || 20))}
+                      >
+                        <ArrowUp aria-hidden className="size-4" />
+                        Up
+                      </Button>
+                      <Button
+                        size="small"
+                        variant="quiet"
+                        aria-label="Move shape down"
+                        onPress={() => handleNudgeSelectedShapes(0, activeDrawing.artboard?.gridSize || 20)}
+                      >
+                        <ArrowDown aria-hidden className="size-4" />
+                        Down
+                      </Button>
+                    </div>
+                    <Button
+                      size="small"
+                      variant="quiet"
+                      onPress={() => {
+                        handleCommitDrawing(vectorCadOperations.deleteObjects(activeDrawing, selectedObjectIds));
+                        setSelectedObjectIds([]);
+                      }}
+                    >
+                      Delete shape
+                    </Button>
                   </>
                 )}
               </div>

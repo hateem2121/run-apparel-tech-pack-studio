@@ -8,7 +8,6 @@ import { MediaAttachmentStrip } from '../../components/MediaAttachmentStrip';
 import { SelectWithCustom } from '../../components/SelectWithCustom';
 import { TextField } from '../../components/TextField';
 import { KIND_NAMES, STYLE_STEP, termLabel } from '../../copy/terms';
-import type { EditorView } from '../EditorFrame';
 import {
   focusElementSafely,
   resolveStyleFocusField,
@@ -24,7 +23,6 @@ export type StyleStepProps = {
   project: TechPackProject;
   isReadOnly: boolean;
   actorId: string;
-  view: EditorView;
   onChange(next: TechPackProject): void;
   focusTarget?: PendingFocusTarget | null;
   onConsumeFocusTarget?: ConsumeFocusTarget;
@@ -34,14 +32,13 @@ const now = () => new Date().toISOString();
 
 /**
  * Step 1, Style and sizes (Plan 3, Task 4): the product's name, code and short
- * summary, its sizes with the starting size, and "More about it". Simple view
- * keeps the extra fields behind one button; Expert view shows them all.
+ * summary, its sizes with the starting size, and a local collapsible "More about it"
+ * disclosure for optional metadata.
  */
 export function StyleStep({
   project,
   isReadOnly,
   actorId,
-  view,
   onChange,
   focusTarget,
   onConsumeFocusTarget,
@@ -237,19 +234,12 @@ export function StyleStep({
         }
       />
 
-      {view === 'expert' ? (
-        <section aria-labelledby="style-more-title" className="flex flex-col gap-4">
-          <h3 id="style-more-title" className="text-body font-bold">{STYLE_STEP.more}</h3>
-          {moreFields}
-        </section>
-      ) : (
-        <Disclosure className="flex flex-col data-expanded:gap-4">
-          <div>
-            <Button slot="trigger" size="small" variant="quiet">{STYLE_STEP.more} ▾</Button>
-          </div>
-          <DisclosurePanel>{moreFields}</DisclosurePanel>
-        </Disclosure>
-      )}
+      <Disclosure className="flex flex-col data-expanded:gap-4">
+        <div>
+          <Button slot="trigger" size="small" variant="quiet">{STYLE_STEP.more} ▾</Button>
+        </div>
+        <DisclosurePanel>{moreFields}</DisclosurePanel>
+      </Disclosure>
 
       {plan && (
         <Dialog title={STYLE_STEP.baseTitle(plan.nextSize.code)} isOpen isDismissable onOpenChange={open => { if (!open) setPendingBase(null); }}>

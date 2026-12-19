@@ -9,7 +9,6 @@ import { completedSteps, type StepStatus } from './stepStatus';
 import type { StepKey } from './steps';
 
 export type EditorPlace = StepKey | 'check' | 'costing';
-export type EditorView = 'simple' | 'expert';
 type SaveState = 'saved' | 'unsaved_changes' | 'saving' | 'error';
 export type MoreAction = { key: string; label: string; isDisabled?: boolean };
 
@@ -21,8 +20,6 @@ export type EditorFrameProps = {
   isReadOnly: boolean;
   onSave(): void;
   onBack(): void;
-  view?: EditorView;
-  onViewChange?(view: EditorView): void;
   place: EditorPlace;
   onPlaceChange(place: EditorPlace): void;
   visibleStepKeys?: StepKey[];
@@ -81,7 +78,7 @@ const placeButton =
  */
 export function EditorFrame(props: EditorFrameProps) {
   const {
-    packName, styleCode, saveState, hasConflict, isReadOnly, onSave, onBack, view = 'simple', place, onPlaceChange,
+    packName, styleCode, saveState, hasConflict, isReadOnly, onSave, onBack, place, onPlaceChange,
     visibleStepKeys, status, checkSummary, showCosting, costingMode = 'staff', moreActions, onMoreAction, barTools, undoStatus, notices, tool,
     portalLanguage = 'en', children,
   } = props;
@@ -273,7 +270,7 @@ export function EditorFrame(props: EditorFrameProps) {
   );
 
   return (
-    <div data-testid="editor-frame" data-view={view} className="flex min-w-0 flex-col bg-bg font-display text-body text-text">
+    <div data-testid="editor-frame" className="flex min-w-0 flex-col bg-bg font-display text-body text-text">
       <div data-testid="editor-bar" className="sticky top-0 z-20 flex min-h-14 items-center gap-2 bg-surface px-2 sm:gap-3 sm:px-6 lg:min-h-16">
         <Button variant="quiet" size="small" onPress={onBack} aria-label={EDITOR.back}>
           <ArrowLeft aria-hidden className="size-5" />

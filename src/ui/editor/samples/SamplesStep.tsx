@@ -87,7 +87,6 @@ export function SamplesStep({
   canPostLiveFactoryComments,
   canReplyFactoryComments,
   actor,
-  view = 'simple',
   portalLanguage,
   onPortalLanguageChange,
   onFactoryCommentUpdated,
@@ -402,7 +401,6 @@ export function SamplesStep({
                     project={project}
                     isReadOnly={isReadOnly}
                     isOpen={openRoundId === round.id}
-                    defaultShowAll={view === 'expert'}
                     uploading={uploading}
                     onToggleOpen={() => setOpenRoundId(openRoundId === round.id ? null : round.id)}
                     onOpenDetails={() => setDetailsRoundId(round.id)}

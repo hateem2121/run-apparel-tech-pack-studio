@@ -31,6 +31,7 @@ import { DEV_FIXTURE_IDENTITIES } from './services/authService';
 import type { ActorIdentity, CreateProjectInput, ProjectListEntry, ProjectListFilter } from './services/contracts';
 import { AppErrorBoundary } from './ui/components/AppErrorBoundary';
 import { Button } from './ui/components/Button';
+import { measurementLayoutFromMode, writeMeasurementLayout } from './ui/editor/viewPreference';
 import {
   SkeletonCardGrid,
   SkeletonModalOverlay,
@@ -814,8 +815,8 @@ export default function App() {
 
   const handleCreateProject = async (input: CreateProjectInput) => {
     const res = await techPackApiClient.createProject(input);
-    // The starting view chosen in the form becomes this person's view.
-    if (input.editingMode && activeActor) writeEditorView(activeActor.userId, editorViewFromMode(input.editingMode));
+    // The starting layout chosen in the form becomes this person's Step 2 measurements layout.
+    if (input.editingMode && activeActor) writeMeasurementLayout(activeActor.userId, measurementLayoutFromMode(input.editingMode));
     await loadProjects();
     await handleOpenProject(res.project.id);
     setStatusBanner({

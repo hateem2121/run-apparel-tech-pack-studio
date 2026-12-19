@@ -18,12 +18,22 @@ export interface WorkspaceLayoutPreferences {
   dashboardViewMode: 'table' | 'cards';
   /** Each person's Simple or Expert view, by user id (src/ui/editor/viewPreference.ts). */
   editorViewByUser?: Record<string, 'simple' | 'expert'>;
+  /** Each person's Step 2 measurement layout, by user id (src/ui/editor/viewPreference.ts). */
+  measurementLayoutByUser?: Record<string, 'cards' | 'table'>;
 }
 
 function normalizeEditorViews(value: unknown): Record<string, 'simple' | 'expert'> | undefined {
   if (!value || typeof value !== 'object') return undefined;
   const kept = Object.entries(value as Record<string, unknown>).filter(
     (entry): entry is [string, 'simple' | 'expert'] => entry[1] === 'simple' || entry[1] === 'expert'
+  );
+  return kept.length ? Object.fromEntries(kept) : undefined;
+}
+
+function normalizeMeasurementLayouts(value: unknown): Record<string, 'cards' | 'table'> | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const kept = Object.entries(value as Record<string, unknown>).filter(
+    (entry): entry is [string, 'cards' | 'table'] => entry[1] === 'cards' || entry[1] === 'table'
   );
   return kept.length ? Object.fromEntries(kept) : undefined;
 }
@@ -68,6 +78,7 @@ export function loadWorkspacePreferences(): WorkspaceLayoutPreferences {
       tableDensity: parsed.tableDensity === 'comfortable' ? 'comfortable' : 'compact',
       dashboardViewMode: parsed.dashboardViewMode === 'table' ? 'table' : 'cards',
       editorViewByUser: normalizeEditorViews(parsed.editorViewByUser),
+      measurementLayoutByUser: normalizeMeasurementLayouts(parsed.measurementLayoutByUser),
     };
   } catch {
     return DEFAULT_WORKSPACE_PREFERENCES;
@@ -87,6 +98,7 @@ export function saveWorkspacePreferences(
     tableDensity: merged.tableDensity === 'comfortable' ? 'comfortable' : 'compact',
     dashboardViewMode: merged.dashboardViewMode === 'table' ? 'table' : 'cards',
     editorViewByUser: normalizeEditorViews(merged.editorViewByUser),
+    measurementLayoutByUser: normalizeMeasurementLayouts(merged.measurementLayoutByUser),
   };
 
   if (typeof window !== 'undefined' && window.localStorage) {

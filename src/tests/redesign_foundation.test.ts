@@ -21,7 +21,7 @@ function useMemoryStorage(): Map<string, string> {
   return items;
 }
 
-const { readEditorView, writeEditorView } = await import('../ui/editor/viewPreference.ts');
+const { readEditorView, writeEditorView, readMeasurementLayout, writeMeasurementLayout } = await import('../ui/editor/viewPreference.ts');
 const { parseMeasureInput } = await import('../ui/components/measureInput.ts');
 const { fleschKincaidGrade, countSyllables } = await import('../ui/copy/readingLevel.ts');
 const { TERMS, HELP, termLabel } = await import('../ui/copy/terms.ts');
@@ -115,6 +115,42 @@ test('a damaged stored value falls back to simple', () => {
   assert.equal(readEditorView('u1'), 'simple');
   items.set('run_tp_workspace_prefs_v1', '{not json');
   assert.equal(readEditorView('u1'), 'simple');
+});
+
+test('readMeasurementLayout seeds from legacy editorViewByUser and project editingMode', () => {
+  const items = useMemoryStorage();
+  assert.equal(readMeasurementLayout('u1', 'professional'), 'table');
+  assert.equal(readMeasurementLayout('u1', 'guided'), 'cards');
+  assert.equal(readMeasurementLayout('u1'), 'cards');
+
+  // Existing table users stored in legacy editorViewByUser keep their preference.
+  items.set('run_tp_workspace_prefs_v1', JSON.stringify({ editorViewByUser: { u1: 'expert', u2: 'simple' } }));
+  assert.equal(readMeasurementLayout('u1', 'guided'), 'table');
+  assert.equal(readMeasurementLayout('u2', 'professional'), 'cards');
+});
+
+test('writeMeasurementLayout persists independently from editorViewByUser and survives other pref saves', () => {
+  const items = useMemoryStorage();
+  items.set('run_tp_workspace_prefs_v1', JSON.stringify({ editorViewByUser: { u1: 'simple' } }));
+
+  writeMeasurementLayout('u1', 'table');
+  assert.equal(readMeasurementLayout('u1'), 'table');
+  assert.equal(readMeasurementLayout('u1', 'guided'), 'table');
+  assert.equal(readMeasurementLayout('u2'), 'cards');
+  // Legacy editorViewByUser is not mutated when Step 2 layout changes.
+  assert.equal(readEditorView('u1'), 'simple');
+
+  saveWorkspacePreferences({ tableDensity: 'comfortable' });
+  assert.equal(readMeasurementLayout('u1'), 'table');
+
+  // Damaged measurementLayoutByUser falls back to legacy editorViewByUser or cards.
+  items.set(
+    'run_tp_workspace_prefs_v1',
+    JSON.stringify({ measurementLayoutByUser: { u1: 'grid' }, editorViewByUser: { u1: 'expert' } }),
+  );
+  assert.equal(readMeasurementLayout('u1'), 'table');
+  items.set('run_tp_workspace_prefs_v1', JSON.stringify({ measurementLayoutByUser: { u1: 'grid' } }));
+  assert.equal(readMeasurementLayout('u1'), 'cards');
 });
 
 test('Final Gate: theme preference defaults to system, saves valid choices, and ignores damaged values', async () => {
