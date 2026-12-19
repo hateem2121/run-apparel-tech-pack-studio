@@ -12,8 +12,10 @@ import {
 } from '../../../services/drawingAdapter';
 import { Button } from '../../components/Button';
 import { DeferredMenu } from '../../components/DeferredMenu';
+import { Dialog } from '../../components/Dialog';
 import { Select, SelectItem } from '../../components/Select';
 import { StatusChip } from '../../components/StatusChip';
+import { TextField } from '../../components/TextField';
 import { DRAWINGS_STEP } from '../../copy/terms';
 import type { EditorView } from '../EditorFrame';
 import { DrawingCanvas, type SimpleDrawingTool } from './DrawingCanvas';
@@ -21,7 +23,10 @@ import {
   addDrawingView,
   canRepairLinkIssue,
   commitDrawing,
+  deleteDrawingView,
   describePinLink,
+  MAX_DRAWING_TITLE_LENGTH,
+  renameDrawingView,
   VIEW_TYPE_NAMES,
 } from './drawingChanges';
 import { ExtraDetailsSection } from './ExtraDetailsSection';
@@ -36,7 +41,7 @@ export type DrawingsStepProps = {
   actorId: string;
   view: EditorView;
   selectedDrawingId: string | null;
-  onSelectDrawingId(id: string): void;
+  onSelectDrawingId(id: string | null): void;
   onChange(next: TechPackProject): void;
   onAssetsChange(next: ProjectAssetRecord[]): void;
   onProjectUpdated?(next: TechPackProject): void;
@@ -73,6 +78,10 @@ export function DrawingsStep({
   } | null>(null);
   const [repairIssue, setRepairIssue] = useState<DrawingLinkIntegrityIssue | null>(null);
   const [vectorCraftOpen, setVectorCraftOpen] = useState(false);
+  const [renameDialogOpen, setRenameDialogOpen] = useState(false);
+  const [renameTitle, setRenameTitle] = useState('');
+  const [renameError, setRenameError] = useState<string | null>(null);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [underlayBusy, setUnderlayBusy] = useState(false);
   const underlayInputRef = useRef<HTMLInputElement>(null);
 
@@ -141,7 +150,19 @@ export function DrawingsStep({
     },
     'add-front': () => handleAddView('front'),
     'add-back': () => handleAddView('back'),
+    'add-side': () => handleAddView('side'),
+    'add-interior': () => handleAddView('interior'),
     'add-detail': () => handleAddView('detail'),
+    'rename-view': () => {
+      if (!activeDrawing || isReadOnly) return;
+      setRenameTitle(activeDrawing.title);
+      setRenameError(null);
+      setRenameDialogOpen(true);
+    },
+    'delete-view': () => {
+      if (!activeDrawing || isReadOnly) return;
+      setDeleteDialogOpen(true);
+    },
     'export-svg': () => {
       if (!activeDrawing) return;
       const svg = drawingDocumentService.exportStandaloneSvg(activeDrawing);
@@ -164,9 +185,21 @@ export function DrawingsStep({
             textValue: activeDrawing.artboard?.showGrid ? 'Hide grid' : 'Show grid',
             content: activeDrawing.artboard?.showGrid ? 'Hide grid' : 'Show grid',
           },
+        ]
+      : []),
+    ...(!isReadOnly
+      ? [
           { id: 'add-front', textValue: 'Add Front view', content: 'Add Front view' },
           { id: 'add-back', textValue: 'Add Back view', content: 'Add Back view' },
+          { id: 'add-side', textValue: 'Add Side view', content: 'Add Side view' },
+          { id: 'add-interior', textValue: 'Add Inside view', content: 'Add Inside view' },
           { id: 'add-detail', textValue: 'Add Detail view', content: 'Add Detail view' },
+        ]
+      : []),
+    ...(activeDrawing && !isReadOnly
+      ? [
+          { id: 'rename-view', textValue: 'Rename view', content: 'Rename view' },
+          { id: 'delete-view', textValue: 'Delete view', content: 'Delete view' },
         ]
       : []),
     ...(activeDrawing
@@ -192,10 +225,15 @@ export function DrawingsStep({
               {DRAWINGS_STEP.drawingsTitle} ({project.drawings.length})
             </h3>
             <p className="text-[15px] text-muted">{DRAWINGS_STEP.drawingsHelp}</p>
+            {project.drawings.length === 1 && activeDrawing && (
+              <p className="text-[15px] text-muted" data-testid="active-drawing-title">
+                {activeDrawing.title}
+              </p>
+            )}
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
             {project.drawings.length > 1 && activeDrawing && (
-              <div className="min-w-44">
+              <div className="w-full min-w-0 max-w-full sm:w-64">
                 <Select
                   label="Drawing view"
                   value={activeDrawing.id}
@@ -203,7 +241,7 @@ export function DrawingsStep({
                 >
                   {project.drawings.map(d => (
                     <SelectItem key={d.id} id={d.id}>
-                      {`${VIEW_TYPE_NAMES[d.viewType]} · ${d.annotations.length} pins`}
+                      {`${d.title.trim() || VIEW_TYPE_NAMES[d.viewType]} · ${d.annotations.length} pins`}
                     </SelectItem>
                   ))}
                 </Select>
@@ -460,8 +498,93 @@ export function DrawingsStep({
         project={project}
         drawing={activeDrawing}
         isOpen={vectorCraftOpen}
+        isReadOnly={isReadOnly}
+        onSave={handleCommitDrawing}
         onClose={() => setVectorCraftOpen(false)}
       />
+
+      {activeDrawing && (
+        <Dialog
+          title="Rename drawing view"
+          isOpen={renameDialogOpen}
+          onOpenChange={setRenameDialogOpen}
+        >
+          {close => (
+            <form
+              className="flex flex-col gap-4"
+              onSubmit={e => {
+                e.preventDefault();
+                const trimmed = renameTitle.trim();
+                if (!trimmed) {
+                  setRenameError('Write a title for this drawing view.');
+                  return;
+                }
+                onChange(renameDrawingView(project, activeDrawing.id, trimmed, now()));
+                close();
+              }}
+            >
+              <TextField
+                label="View title"
+                value={renameTitle}
+                onChange={v => {
+                  setRenameTitle(v.slice(0, MAX_DRAWING_TITLE_LENGTH));
+                  setRenameError(null);
+                }}
+                maxLength={MAX_DRAWING_TITLE_LENGTH}
+                description={`Up to ${MAX_DRAWING_TITLE_LENGTH} characters.`}
+                errorMessage={renameError}
+                autoFocus
+              />
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button onPress={close}>Cancel</Button>
+                <Button type="submit" variant="primary">
+                  Save title
+                </Button>
+              </div>
+            </form>
+          )}
+        </Dialog>
+      )}
+
+      {activeDrawing && (
+        <Dialog
+          title="Delete drawing view"
+          isOpen={deleteDialogOpen}
+          onOpenChange={setDeleteDialogOpen}
+        >
+          {close => (
+            <div className="flex flex-col gap-4">
+              <p className="text-body text-text">
+                Delete <span className="font-semibold">{activeDrawing.title}</span>?
+                {activeDrawing.annotations.length > 0
+                  ? ` This will also remove its ${activeDrawing.annotations.length} ${activeDrawing.annotations.length === 1 ? 'pin' : 'pins'}.`
+                  : ''}
+              </p>
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button onPress={close}>Cancel</Button>
+                <Button
+                  variant="secondary"
+                  className="text-danger"
+                  onPress={() => {
+                    const { project: next, nextSelectedDrawingId } = deleteDrawingView(
+                      project,
+                      activeDrawing.id,
+                      now(),
+                    );
+                    onChange(next);
+                    onSelectDrawingId(nextSelectedDrawingId);
+                    setSelectedPinId(null);
+                    setSelectedObjectIds([]);
+                    close();
+                  }}
+                >
+                  Delete view
+                </Button>
+              </div>
+            </div>
+          )}
+        </Dialog>
+      )}
     </div>
   );
 }

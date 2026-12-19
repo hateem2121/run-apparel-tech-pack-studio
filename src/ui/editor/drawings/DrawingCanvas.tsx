@@ -26,6 +26,7 @@ export type DrawingCanvasProps = {
 };
 
 type Point = { x: number; y: number };
+type ResizeHandle = 'nw' | 'ne' | 'sw' | 'se' | 'start' | 'end';
 type Gesture =
   | {
       mode: 'move_pin';
@@ -42,6 +43,16 @@ type Gesture =
       pointerId: number;
       startClient: Point;
       start: Point;
+      drawing: TechnicalDrawingDoc;
+      moved: boolean;
+    }
+  | {
+      mode: 'resize_object';
+      objectId: string;
+      handle: ResizeHandle;
+      pointerId: number;
+      startClient: Point;
+      originBounds: { x: number; y: number; width: number; height: number; x2?: number; y2?: number };
       drawing: TechnicalDrawingDoc;
       moved: boolean;
     }
@@ -107,6 +118,108 @@ export function DrawingCanvas({
       const dx = pt.x - gesture.start.x;
       const dy = pt.y - gesture.start.y;
       return dx || dy ? vectorCadOperations.transformObjects(gesture.drawing, [obj.id], { dx, dy }) : null;
+    }
+    if (gesture.mode === 'resize_object') {
+      const obj = gesture.drawing.vectorObjects.find(o => o.id === gesture.objectId);
+      if (!obj || obj.locked) return null;
+      const { originBounds, handle } = gesture;
+      if (handle === 'start' || handle === 'end') {
+        const x1 = handle === 'start' ? pt.x : originBounds.x;
+        const y1 = handle === 'start' ? pt.y : originBounds.y;
+        const x2 = handle === 'end' ? pt.x : (originBounds.x2 ?? originBounds.x + originBounds.width);
+        const y2 = handle === 'end' ? pt.y : (originBounds.y2 ?? originBounds.y + originBounds.height);
+        if (Math.hypot(x2 - x1, y2 - y1) < 4) return null;
+        return vectorCadOperations.resizeObject(gesture.drawing, obj.id, { x: x1, y: y1, x2, y2 });
+      }
+      const left = originBounds.x;
+      const top = originBounds.y;
+      const right = originBounds.x + originBounds.width;
+      const bottom = originBounds.y + originBounds.height;
+      let nextX = left;
+      let nextY = top;
+      let nextW = originBounds.width;
+      let nextH = originBounds.height;
+      if (handle === 'se') {
+        nextW = Math.max(4, pt.x - left);
+        nextH = Math.max(4, pt.y - top);
+      } else if (handle === 'nw') {
+        nextX = Math.min(right - 4, pt.x);
+        nextY = Math.min(bottom - 4, pt.y);
+        nextW = Math.max(4, right - nextX);
+        nextH = Math.max(4, bottom - nextY);
+      } else if (handle === 'ne') {
+        nextY = Math.min(bottom - 4, pt.y);
+        nextW = Math.max(4, pt.x - left);
+        nextH = Math.max(4, bottom - nextY);
+      } else if (handle === 'sw') {
+        nextX = Math.min(right - 4, pt.x);
+        nextW = Math.max(4, right - nextX);
+        nextH = Math.max(4, pt.y - top);
+      }
+      return vectorCadOperations.resizeObject(gesture.drawing, obj.id, {
+        x: nextX,
+        y: nextY,
+        width: nextW,
+        height: nextH,
+      });
+    }
+    return null;
+  };
+
+  const buildDraggedPlacementDoc = (
+    baseDrawing: TechnicalDrawingDoc,
+    start: Point,
+    current: Point,
+  ): TechnicalDrawingDoc | null => {
+    const layer = baseDrawing.layers.find(l => l.id === activeLayerId);
+    if (!layer?.visible || layer.locked) return null;
+    if (activeTool === 'add_line') {
+      if (Math.hypot(current.x - start.x, current.y - start.y) < 4) return null;
+      return vectorCadOperations.addVectorShape(baseDrawing, {
+        kind: 'line',
+        name: `Seam line (${start.x}, ${start.y})`,
+        layerId: activeLayerId,
+        x: start.x,
+        y: start.y,
+        width: Math.abs(current.x - start.x),
+        height: Math.abs(current.y - start.y),
+        x2: current.x,
+        y2: current.y,
+        seamStyle: 'single_needle_topstitch',
+      });
+    }
+    if (activeTool === 'add_rect') {
+      const x = Math.min(start.x, current.x);
+      const y = Math.min(start.y, current.y);
+      const width = Math.max(4, Math.abs(current.x - start.x));
+      const height = Math.max(4, Math.abs(current.y - start.y));
+      return vectorCadOperations.addVectorShape(baseDrawing, {
+        kind: 'rect',
+        name: `Pocket or panel (${x}, ${y})`,
+        layerId: activeLayerId,
+        x,
+        y,
+        width,
+        height,
+        radius: 2,
+        seamStyle: 'single_needle_topstitch',
+      });
+    }
+    if (activeTool === 'add_ellipse') {
+      const x = Math.min(start.x, current.x);
+      const y = Math.min(start.y, current.y);
+      const width = Math.max(4, Math.abs(current.x - start.x));
+      const height = Math.max(4, Math.abs(current.y - start.y));
+      return vectorCadOperations.addVectorShape(baseDrawing, {
+        kind: 'ellipse',
+        name: `Detail oval (${x}, ${y})`,
+        layerId: activeLayerId,
+        x,
+        y,
+        width,
+        height,
+        seamStyle: 'solid_contour',
+      });
     }
     return null;
   };
@@ -216,8 +329,16 @@ export function DrawingCanvas({
             const g = gestureRef.current;
             if (!g || e.pointerId !== g.pointerId) return;
             g.moved ||= Math.hypot(e.clientX - g.startClient.x, e.clientY - g.startClient.y) >= 4;
-            if (!g.moved || g.mode === 'place') return;
-            const next = applyDrag(g, toArtboard(e.clientX, e.clientY));
+            if (!g.moved) return;
+            const pt = toArtboard(e.clientX, e.clientY);
+            if (g.mode === 'place') {
+              if (activeTool === 'add_line' || activeTool === 'add_rect' || activeTool === 'add_ellipse') {
+                const next = buildDraggedPlacementDoc(g.drawing, g.start, pt);
+                if (next) setPreview(next);
+              }
+              return;
+            }
+            const next = applyDrag(g, pt);
             if (next) setPreview(next);
           }}
           onPointerUp={e => {
@@ -225,7 +346,16 @@ export function DrawingCanvas({
             if (!g || isReadOnly) return;
             const moved = g.moved || Math.hypot(e.clientX - g.startClient.x, e.clientY - g.startClient.y) >= 4;
             if (g.mode === 'place') {
-              if (!moved) placeAt(g.start);
+              if (!moved) {
+                placeAt(g.start);
+              } else if (activeTool === 'add_line' || activeTool === 'add_rect' || activeTool === 'add_ellipse') {
+                const next = buildDraggedPlacementDoc(g.drawing, g.start, toArtboard(e.clientX, e.clientY));
+                if (next) {
+                  onCommitDrawing(next);
+                  const created = next.vectorObjects[next.vectorObjects.length - 1];
+                  if (created) onSelectObjects([created.id]);
+                }
+              }
             } else if (moved) {
               const next = applyDrag(g, toArtboard(e.clientX, e.clientY));
               if (next) onCommitDrawing(next);
@@ -393,19 +523,132 @@ export function DrawingCanvas({
                             strokeLinecap="round"
                           />
                         )}
-                        {isSelected && (
-                          <rect
-                            x={obj.x - 5}
-                            y={obj.y - 5}
-                            width={Math.max(10, obj.width + 10)}
-                            height={Math.max(10, obj.height + 10)}
-                            fill="none"
-                            stroke="var(--color-focus)"
-                            strokeWidth="2"
-                            strokeDasharray="6,4"
-                            pointerEvents="none"
-                          />
-                        )}
+                        {isSelected && (() => {
+                          const canResize = !isReadOnly && !placing && !layer.locked && !obj.locked;
+                          const startResize = (handle: ResizeHandle) => (e: React.PointerEvent) => {
+                            if (!canResize || !e.isPrimary || e.button !== 0) return;
+                            e.stopPropagation();
+                            svgRef.current?.setPointerCapture(e.pointerId);
+                            gestureRef.current = {
+                              mode: 'resize_object',
+                              objectId: obj.id,
+                              handle,
+                              pointerId: e.pointerId,
+                              startClient: { x: e.clientX, y: e.clientY },
+                              originBounds: {
+                                x: obj.x,
+                                y: obj.y,
+                                width: obj.width,
+                                height: obj.height,
+                                x2: obj.x2,
+                                y2: obj.y2,
+                              },
+                              drawing,
+                              moved: false,
+                            };
+                          };
+
+                          if (obj.kind === 'line') {
+                            const x1 = obj.x;
+                            const y1 = obj.y;
+                            const x2 = obj.x2 ?? obj.x + obj.width;
+                            const y2 = obj.y2 ?? obj.y + obj.height;
+                            const minX = Math.min(x1, x2);
+                            const minY = Math.min(y1, y2);
+                            const boxW = Math.abs(x2 - x1);
+                            const boxH = Math.abs(y2 - y1);
+                            return (
+                              <>
+                                <rect
+                                  x={minX - 5}
+                                  y={minY - 5}
+                                  width={Math.max(10, boxW + 10)}
+                                  height={Math.max(10, boxH + 10)}
+                                  fill="none"
+                                  stroke="var(--color-focus)"
+                                  strokeWidth="2"
+                                  strokeDasharray="6,4"
+                                  pointerEvents="none"
+                                />
+                                {canResize &&
+                                  (
+                                    [
+                                      { handle: 'start', hx: x1, hy: y1 },
+                                      { handle: 'end', hx: x2, hy: y2 },
+                                    ] as const
+                                  ).map(({ handle, hx, hy }) => (
+                                    <g
+                                      key={handle}
+                                      data-resize-handle={handle}
+                                      className="cursor-grab"
+                                      onPointerDown={startResize(handle)}
+                                    >
+                                      <circle cx={hx} cy={hy} r={18} fill="transparent" />
+                                      <circle
+                                        cx={hx}
+                                        cy={hy}
+                                        r={7}
+                                        fill="var(--color-raised)"
+                                        stroke="var(--color-focus)"
+                                        strokeWidth="2"
+                                        pointerEvents="none"
+                                      />
+                                    </g>
+                                  ))}
+                              </>
+                            );
+                          }
+
+                          const cornerHandles: Array<{
+                            handle: 'nw' | 'ne' | 'sw' | 'se';
+                            hx: number;
+                            hy: number;
+                            cursor: string;
+                          }> = [
+                            { handle: 'nw', hx: obj.x, hy: obj.y, cursor: 'cursor-nwse-resize' },
+                            { handle: 'ne', hx: obj.x + obj.width, hy: obj.y, cursor: 'cursor-nesw-resize' },
+                            { handle: 'sw', hx: obj.x, hy: obj.y + obj.height, cursor: 'cursor-nesw-resize' },
+                            { handle: 'se', hx: obj.x + obj.width, hy: obj.y + obj.height, cursor: 'cursor-nwse-resize' },
+                          ];
+
+                          return (
+                            <>
+                              <rect
+                                x={obj.x - 5}
+                                y={obj.y - 5}
+                                width={Math.max(10, obj.width + 10)}
+                                height={Math.max(10, obj.height + 10)}
+                                fill="none"
+                                stroke="var(--color-focus)"
+                                strokeWidth="2"
+                                strokeDasharray="6,4"
+                                pointerEvents="none"
+                              />
+                              {canResize &&
+                                cornerHandles.map(({ handle, hx, hy, cursor }) => (
+                                  <g
+                                    key={handle}
+                                    data-resize-handle={handle}
+                                    className={cursor}
+                                    onPointerDown={startResize(handle)}
+                                  >
+                                    <rect x={hx - 14} y={hy - 14} width={28} height={28} fill="transparent" />
+                                    <rect
+                                      x={hx - 6}
+                                      y={hy - 6}
+                                      width={12}
+                                      height={12}
+                                      rx={2}
+                                      fill="var(--color-raised)"
+                                      stroke="var(--color-focus)"
+                                      strokeWidth="2"
+                                      pointerEvents="none"
+                                    />
+                                  </g>
+                                ))}
+                            </>
+                          );
+                        })()}
                       </g>
                     );
                   })}
