@@ -128,38 +128,71 @@ async function pathExists(filePath: string): Promise<boolean> {
   }
 }
 
+const WORKER_ALLOWED_VALUE_FLAGS = new Set([
+  '--import',
+  '--loader',
+  '--experimental-loader',
+  '--require',
+  '-r',
+  '--conditions',
+  '-C',
+]);
+
+const WORKER_ALLOWED_BOOLEAN_FLAGS = new Set([
+  '--experimental-strip-types',
+  '--no-experimental-strip-types',
+  '--experimental-transform-types',
+  '--experimental-sqlite',
+  '--no-warnings',
+  '--enable-source-maps',
+]);
+
 /**
- * Inherits `process.execArgv` (e.g. `--import tsx` or tsx preflight/loader flags) while filtering out
- * CLI flags that Node.js forbids in worker threads (`--test*`, `-e`/`--eval`, `-p`/`--print`).
+ * Extracts only worker-safe module-loader and runtime flags from `process.execArgv`
+ * (e.g. `--import tsx` or tsx preflight/loader flags).
+ *
+ * Node.js 24's `--test` runner serializes process-level defaults (such as `--stack-trace-limit`,
+ * `--secure-heap-min`, `--tls-cipher-list`, `--node-snapshot`, `--v8-pool-size`) into
+ * `process.execArgv`, which `new Worker()` rejects with `ERR_WORKER_INVALID_EXEC_ARGV`.
+ * Using an explicit allowlist avoids forwarding unsupported process-level flags while preserving
+ * TypeScript/ESM loader configuration across Node.js versions.
  */
-function workerExecArgv(): string[] {
+export function workerExecArgv(argv: readonly string[] = process.execArgv): string[] {
   const out: string[] = [];
-  const argv = process.execArgv;
+  const seen = new Set<string>();
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === '-e' || arg === '--eval' || arg === '-p' || arg === '--print') {
-      i++;
+    if (WORKER_ALLOWED_BOOLEAN_FLAGS.has(arg)) {
+      if (!seen.has(arg)) {
+        seen.add(arg);
+        out.push(arg);
+      }
       continue;
     }
-    if (arg.startsWith('--eval=') || arg.startsWith('--print=')) continue;
-    if (arg === '--test' || arg.startsWith('--test-')) {
-      if (
-        (arg === '--test-reporter' ||
-          arg === '--test-reporter-destination' ||
-          arg === '--test-name-pattern' ||
-          arg === '--test-skip-pattern' ||
-          arg === '--test-shard' ||
-          arg === '--test-concurrency' ||
-          arg === '--test-timeout') &&
-        i + 1 < argv.length &&
-        !argv[i + 1].startsWith('-')
-      ) {
+    if (WORKER_ALLOWED_VALUE_FLAGS.has(arg)) {
+      const value = argv[i + 1];
+      if (value !== undefined) {
+        const key = `${arg}=${value}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          out.push(arg, value);
+        }
         i++;
       }
       continue;
     }
-    if (arg === '-c' || arg === '--check') continue;
-    out.push(arg);
+    const eqIndex = arg.indexOf('=');
+    if (eqIndex > 0) {
+      const flag = arg.slice(0, eqIndex);
+      const value = arg.slice(eqIndex + 1);
+      if (WORKER_ALLOWED_VALUE_FLAGS.has(flag) && value.length > 0) {
+        const key = `${flag}=${value}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          out.push(flag, value);
+        }
+      }
+    }
   }
   return out;
 }

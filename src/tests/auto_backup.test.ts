@@ -7,7 +7,7 @@ import path from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
 import { createTechPackExpressApp } from '../../server';
-import { AutoBackupService, BACKUP_INTERVAL_MS, testRestoreBackup } from '../server/autoBackupService';
+import { AutoBackupService, BACKUP_INTERVAL_MS, testRestoreBackup, workerExecArgv } from '../server/autoBackupService';
 import { EphemeralFilesystemR2Driver } from '../server/cloudStorageAbstraction';
 import { SqliteTechPackStore } from '../server/sqliteRepository';
 import { AUTO_BACKUP_FOLDER_NAME, resolveAutoBackupTarget, resolveStudioStorage } from '../server/storagePaths';
@@ -360,4 +360,38 @@ test('a failing or crashing worker creates a _FAILED folder with error.txt, rele
     s.store.driver.close?.();
     fs.rmSync(s.root, { recursive: true, force: true });
   }
+});
+
+test('workerExecArgv keeps only worker-safe loader/runtime flags and strips Node 24 process-level flags', () => {
+  assert.deepEqual(
+    workerExecArgv([
+      '--test-concurrency=0',
+      '--stack-trace-limit=10',
+      '--secure-heap-min=2',
+      '--import=tsx',
+      '--trace-event-file-pattern=node_trace.${rotation}.log',
+      '--tls-cipher-list=HIGH',
+      '--use-largepages=off',
+      '--node-snapshot',
+      '--secure-heap=0',
+      '--v8-pool-size=4',
+      '--import',
+      'tsx',
+      '--no-warnings',
+      '--no-warnings',
+    ]),
+    ['--import', 'tsx', '--no-warnings']
+  );
+
+  assert.deepEqual(
+    workerExecArgv([
+      '--require',
+      '/path/to/tsx/dist/preflight.cjs',
+      '--import',
+      'file:///path/to/tsx/dist/loader.mjs',
+      '--eval',
+      'console.log(1)',
+    ]),
+    ['--require', '/path/to/tsx/dist/preflight.cjs', '--import', 'file:///path/to/tsx/dist/loader.mjs']
+  );
 });
