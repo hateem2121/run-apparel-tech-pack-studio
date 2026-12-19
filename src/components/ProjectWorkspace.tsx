@@ -22,6 +22,7 @@ import type { DraftConflict } from '../domain/mergeProjectDraft';
 import { techPackApiClient } from '../services/apiClient';
 import type { ActorIdentity } from '../services/contracts';
 import type { BufferedDraftEnvelope } from '../services/draftRecoveryService';
+import { AppErrorBoundary } from '../ui/components/AppErrorBoundary';
 import { Button } from '../ui/components/Button';
 import { EDITOR, IMPORT_FLOW } from '../ui/copy/terms';
 import { EditorBanners } from '../ui/editor/EditorBanners';
@@ -71,30 +72,16 @@ const LazyMarketsStep = React.lazy(() =>
   import('../ui/editor/markets/MarketsStep').then(module => ({ default: module.MarketsStep })),
 );
 
-interface WorkspaceToolProps {
+export interface WorkspaceToolProps {
+  projectId: string;
   label: string;
   children: React.ReactNode;
   loadingTestId?: string;
 }
 
-class WorkspaceTool extends React.Component<WorkspaceToolProps, { failed: boolean }> {
-  state = { failed: false };
-
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-
-  render() {
-    const { label, children, loadingTestId } = this.props;
-    if (this.state.failed) {
-      return (
-        <div role="alert" className="rounded-card bg-wash p-4 text-[15px] text-danger">
-          <p className="font-semibold">Couldn’t load {label}.</p>
-          <p>You can keep editing the pack. Reload the studio to try this tool again.</p>
-        </div>
-      );
-    }
-    return (
+export function WorkspaceTool({ projectId, label, children, loadingTestId }: WorkspaceToolProps) {
+  return (
+    <AppErrorBoundary scope="tool" label={label} resetKeys={[projectId, label]}>
       <React.Suspense
         fallback={
           <p role="status" data-testid={loadingTestId} className="rounded-card bg-surface p-4 text-[15px] text-muted">
@@ -104,8 +91,8 @@ class WorkspaceTool extends React.Component<WorkspaceToolProps, { failed: boolea
       >
         {children}
       </React.Suspense>
-    );
-  }
+    </AppErrorBoundary>
+  );
 }
 
 export interface ProjectWorkspaceProps {
@@ -670,7 +657,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
         className="flex min-w-0 scroll-mt-[var(--scroll-offset-gap)] flex-col gap-6 outline-hidden"
       >
         {importOpen && (
-          <WorkspaceTool label="the import tool">
+          <WorkspaceTool projectId={project.id} label="the import tool">
             <LazyImportFlow
               isOpen={importOpen}
               onClose={() => setImportOpen(false)}
@@ -688,7 +675,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
         )}
 
         {pastImportsOpen && (
-          <WorkspaceTool label="past imports">
+          <WorkspaceTool projectId={project.id} label="past imports">
             <LazyPastImportsSheet
               isOpen={pastImportsOpen}
               onOpenChange={setPastImportsOpen}
@@ -701,7 +688,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
         )}
 
         {activeTool === 'pdf_publisher' && (
-          <WorkspaceTool label="the print preview" loadingTestId="pdf-studio-loading-fallback">
+          <WorkspaceTool projectId={project.id} label="the print preview" loadingTestId="pdf-studio-loading-fallback">
             <LazyFactoryPdfStudio
               project={project}
               revisions={revisions}
@@ -750,7 +737,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                 </div>
 
                 {measurementLayout === 'cards' ? (
-                  <WorkspaceTool label="measurements">
+                  <WorkspaceTool projectId={project.id} label="measurements">
                     <LazyMeasurementStep
                       project={project}
                       isReadOnly={isReadOnly}
@@ -766,7 +753,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                     className="flex flex-col gap-4 rounded-panel bg-surface p-5 sm:p-8"
                     aria-label="Measurements table"
                   >
-                    <WorkspaceTool label="measurements table">
+                    <WorkspaceTool projectId={project.id} label="measurements table">
                       <LazyMeasurementTable
                         project={project}
                         isReadOnly={isReadOnly}
@@ -786,7 +773,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
 
             {/* STEP 3: MATERIALS (BOM) AND COLOURS */}
             {place === 'materials' && (
-              <WorkspaceTool label="materials and colours">
+              <WorkspaceTool projectId={project.id} label="materials and colours">
                 <LazyMaterialsStep
                   project={project}
                   isReadOnly={isReadOnly}
@@ -800,7 +787,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
 
             {/* STEP 4: SEWING, ARTWORK AND LABELS */}
             {place === 'sewing' && (
-              <WorkspaceTool label="sewing, artwork and labels">
+              <WorkspaceTool projectId={project.id} label="sewing, artwork and labels">
                 <LazySewingStep
                   project={project}
                   isReadOnly={isReadOnly}
@@ -815,7 +802,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
 
             {/* STEP 5: DRAWINGS */}
             {place === 'drawings' && (
-              <WorkspaceTool label="drawings and files">
+              <WorkspaceTool projectId={project.id} label="drawings and files">
                 <LazyDrawingsStep
                   project={project}
                   assets={projectAssets}
@@ -836,7 +823,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
 
             {/* STEP 6: MARKETS AND RULES */}
             {place === 'markets' && (
-              <WorkspaceTool label="markets and rules">
+              <WorkspaceTool projectId={project.id} label="markets and rules">
                 <LazyMarketsStep
                   project={project}
                   isReadOnly={isReadOnly}
@@ -851,7 +838,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
 
             {/* STEP 7: SAMPLES AND FIT */}
             {place === 'samples' && (
-              <WorkspaceTool label="samples and fit">
+              <WorkspaceTool projectId={project.id} label="samples and fit">
                 <LazySamplesStep
                   project={project}
                   isReadOnly={isReadOnly}
@@ -870,7 +857,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
 
             {/* CHECK AND SEND */}
             {place === 'check' && (
-              <WorkspaceTool label="check and send">
+              <WorkspaceTool projectId={project.id} label="check and send">
                 <LazyCheckAndSendPage
                   project={project}
                   revisions={revisions}
@@ -907,7 +894,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
 
             {/* COSTING (STAFF ONLY) */}
             {canSeeCosting && place === 'costing' && (
-              <WorkspaceTool label="costing">
+              <WorkspaceTool projectId={project.id} label="costing">
                 <LazyCostingPage project={project} onDirtyChange={onCostingDirtyChange} />
               </WorkspaceTool>
             )}

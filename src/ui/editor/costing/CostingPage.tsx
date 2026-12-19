@@ -61,9 +61,11 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
   const [saving, setSaving] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
+    setMessage(null);
     techPackApiClient
       .getProjectCosting(project.id)
       .then(({ costing }) => {
@@ -72,6 +74,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
         setStateVersion(costing.stateVersion);
         setDirty(false);
         setDrafts({});
+        setMessage(null);
       })
       .catch(error => {
         if (!cancelled) {
@@ -84,7 +87,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
     return () => {
       cancelled = true;
     };
-  }, [project.id]);
+  }, [project.id, retryCount]);
 
   const result = useMemo(() => (sheet ? computeCosting(sheet) : null), [sheet]);
 
@@ -211,17 +214,35 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
           </div>
         </div>
 
-        <div role="status" aria-live="polite">
-          {message && (
-            <p
-              className={`rounded-card bg-wash p-3 text-[15px] ${
-                message.tone === 'ok' ? 'text-text' : 'text-danger'
-              }`}
+        {!sheet && message?.tone === 'error' ? (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash p-3 text-[15px] text-danger"
+          >
+            <p className="m-0">{message.text}</p>
+            <Button
+              size="small"
+              onPress={() => {
+                setMessage(null);
+                setRetryCount(count => count + 1);
+              }}
             >
-              {message.text}
-            </p>
-          )}
-        </div>
+              Try again
+            </Button>
+          </div>
+        ) : (
+          <div role="status" aria-live="polite">
+            {message && (
+              <p
+                className={`rounded-card bg-wash p-3 text-[15px] ${
+                  message.tone === 'ok' ? 'text-text' : 'text-danger'
+                }`}
+              >
+                {message.text}
+              </p>
+            )}
+          </div>
+        )}
       </section>
 
       {!sheet || !result ? (

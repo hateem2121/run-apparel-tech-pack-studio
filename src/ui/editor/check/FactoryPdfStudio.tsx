@@ -1128,7 +1128,7 @@ export function FactoryPdfStudio({
                   size="small"
                   variant={showPageText ? 'secondary' : 'quiet'}
                   aria-pressed={showPageText}
-                  aria-controls="pdf-page-text-region"
+                  aria-controls={showPageText ? 'pdf-page-text-region' : undefined}
                   data-testid="btn-toggle-pdf-page-text"
                   className="shrink-0 whitespace-nowrap"
                   onPress={() => setShowPageText(open => !open)}
