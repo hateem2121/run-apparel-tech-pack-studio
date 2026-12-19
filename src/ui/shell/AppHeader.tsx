@@ -51,7 +51,7 @@ function NavLink({
         event.preventDefault();
         onGo(place);
       }}
-      className={`relative inline-flex min-h-11 items-center whitespace-nowrap rounded-button px-2.5 text-[15px] outline-hidden hover:text-text focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus lg:px-2 xl:px-3 ${
+      className={`relative inline-flex min-h-11 items-center whitespace-nowrap rounded-button px-2.5 text-[15px] outline-hidden hover:text-text focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus lg:px-2 2xl:px-3 ${
         isCurrent
           ? 'font-semibold text-text after:absolute after:inset-x-3 after:bottom-1.5 after:h-[3px] after:rounded-full after:bg-volt'
           : 'text-muted'
@@ -135,7 +135,7 @@ export function AppHeader(props: AppHeaderProps) {
       {adminLinks.length > 0 && (
         <details ref={adminRef} className="group relative">
           <summary
-            className={`inline-flex min-h-11 cursor-pointer list-none items-center gap-1 whitespace-nowrap rounded-button px-2.5 text-[15px] outline-hidden hover:text-text focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus lg:px-2 xl:px-3 [&::-webkit-details-marker]:hidden ${
+            className={`inline-flex min-h-11 cursor-pointer list-none items-center gap-1 whitespace-nowrap rounded-button px-2.5 text-[15px] outline-hidden hover:text-text focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus lg:px-2 2xl:px-3 [&::-webkit-details-marker]:hidden ${
               adminIsCurrent ? 'font-semibold text-text' : 'text-muted'
             }`}
           >
@@ -213,7 +213,7 @@ export function AppHeader(props: AppHeaderProps) {
           size="small"
           onPress={onOpenAlerts}
           data-testid="btn-open-notifications"
-          className="whitespace-nowrap lg:px-2.5 xl:px-3"
+          className="whitespace-nowrap lg:px-2.5 2xl:px-3"
         >
           Alerts{unreadAlerts > 0 ? ` (${unreadAlerts})` : ''}
         </Button>
@@ -222,7 +222,7 @@ export function AppHeader(props: AppHeaderProps) {
         variant="quiet"
         size="small"
         onPress={onOpenAccount}
-        className="whitespace-nowrap lg:px-2.5 xl:px-3"
+        className="whitespace-nowrap lg:px-2.5 2xl:px-3"
       >
         {accountLabel}
       </Button>
@@ -231,7 +231,7 @@ export function AppHeader(props: AppHeaderProps) {
           variant="quiet"
           size="small"
           onPress={onSignOut}
-          className="whitespace-nowrap lg:px-2.5 xl:px-3"
+          className="whitespace-nowrap lg:px-2.5 2xl:px-3"
         >
           Sign out
         </Button>
@@ -241,7 +241,7 @@ export function AppHeader(props: AppHeaderProps) {
 
   return (
     <header data-testid="app-header" className="relative z-30 bg-surface font-display text-text">
-      <div className="flex min-h-14 items-center gap-2 px-4 py-1.5 lg:min-h-16 lg:gap-1.5 lg:px-3 lg:py-2 xl:gap-4 xl:px-6 xl:py-2.5">
+      <div className="flex min-h-14 items-center gap-2 px-4 py-1.5 lg:min-h-16 lg:gap-1.5 lg:px-3 lg:py-2 xl:gap-2 xl:px-4 2xl:gap-4 2xl:px-6 2xl:py-2.5">
         <a
           href="/"
           onClick={event => {
