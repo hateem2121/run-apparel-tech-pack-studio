@@ -41,12 +41,18 @@ const PORT = 3996;
 const AUTH_PORT = 3997;
 const BASE_URL = `http://127.0.0.1:${PORT}`;
 
+const isCI = !!process.env.CI;
 const parsedWorkers = Number.parseInt(process.env.STUDIO_E2E_WORKERS ?? '', 10);
 const workers = Number.isFinite(parsedWorkers) && parsedWorkers >= 1 ? parsedWorkers : 1;
 const fastMode = process.env.STUDIO_E2E_FAST === '1';
+const configuredTrace = process.env.STUDIO_E2E_TRACE?.trim() as
+  | 'off'
+  | 'on'
+  | 'retain-on-failure'
+  | 'on-first-retry'
+  | undefined;
 const traceMode =
-  (process.env.STUDIO_E2E_TRACE as 'off' | 'on' | 'retain-on-failure' | 'on-first-retry' | undefined) ??
-  (fastMode ? 'off' : 'retain-on-failure');
+  configuredTrace || (isCI ? 'on-first-retry' : fastMode ? 'off' : 'retain-on-failure');
 
 const configuredChannel = process.env.STUDIO_E2E_CHANNEL?.trim() || undefined;
 const hasBundledChromium = (() => {
@@ -65,9 +71,9 @@ export default defineConfig({
   // sets STUDIO_E2E_WORKERS=6 for parallel-safe specs and runs the 3 serial specs after.
   workers,
   fullyParallel: false,
-  forbidOnly: !!process.env.CI,
-  retries: 0,
-  reporter: [['list']],
+  forbidOnly: isCI,
+  retries: isCI ? 1 : 0,
+  reporter: [['list'], ['html', { open: 'never' }]],
   use: {
     baseURL: BASE_URL,
     reducedMotion: 'reduce',
