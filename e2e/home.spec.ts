@@ -150,9 +150,15 @@ test('search is always shown and filters are found and applied', async ({ page }
   await page.getByRole('button', { name: /Kind of product/ }).click();
   await page.getByRole('option', { name: 'Jackets' }).click();
   await expect(card(page, jacket.name)).toBeVisible();
-  for (const each of await page.locator(HOME).getByRole('article').all()) {
-    await expect(each.getByText('Jackets', { exact: true })).toBeVisible();
-  }
+  await expect
+    .poll(async () => {
+      const articles = page.locator(HOME).getByRole('article');
+      const count = await articles.count();
+      if (count === 0) return false;
+      const jacketMatches = await articles.filter({ has: page.getByText('Jackets', { exact: true }) }).count();
+      return jacketMatches === count;
+    })
+    .toBe(true);
   await page.getByRole('button', { name: 'Clear filters' }).click();
   await expect(page.getByRole('button', { name: /Kind of product/ })).toContainText('All kinds');
 });

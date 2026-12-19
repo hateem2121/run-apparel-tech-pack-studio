@@ -232,19 +232,38 @@ export function MaterialsStep({
           </div>
 
           {!isReadOnly && (
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[15px] font-semibold text-muted">Quick add layer:</span>
-              {QUICK_LAYER_PRESETS.map(preset => (
-                <button
-                  key={preset.layer}
-                  type="button"
-                  onClick={() => handleAddFabric(preset.layer, preset.defaultName)}
-                  className="min-h-11 cursor-pointer rounded-chip border border-line-control bg-raised px-3 text-[15px] font-medium text-text hover:bg-wash"
-                >
-                  {preset.label}
-                </button>
-              ))}
-            </div>
+            <>
+              <details className="sm:hidden">
+                <summary className="inline-flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-chip border border-line-control bg-raised px-3 text-[15px] font-medium text-text hover:bg-wash outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus [&::-webkit-details-marker]:hidden">
+                  Quick add layer
+                </summary>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  {QUICK_LAYER_PRESETS.map(preset => (
+                    <button
+                      key={preset.layer}
+                      type="button"
+                      onClick={() => handleAddFabric(preset.layer, preset.defaultName)}
+                      className="min-h-11 cursor-pointer rounded-chip border border-line-control bg-raised px-3 text-[15px] font-medium text-text hover:bg-wash"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </details>
+              <div className="hidden flex-wrap items-center gap-2 sm:flex">
+                <span className="text-[15px] font-semibold text-muted">Quick add layer:</span>
+                {QUICK_LAYER_PRESETS.map(preset => (
+                  <button
+                    key={preset.layer}
+                    type="button"
+                    onClick={() => handleAddFabric(preset.layer, preset.defaultName)}
+                    className="min-h-11 cursor-pointer rounded-chip border border-line-control bg-raised px-3 text-[15px] font-medium text-text hover:bg-wash"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </>
           )}
 
           {fabrics.length === 0 ? (

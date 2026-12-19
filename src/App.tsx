@@ -1,6 +1,6 @@
 import { backupRestoreService } from './services/backupService';
 import { downloadBlob } from './services/browserDownload';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { startTransition, useCallback, useEffect, useRef, useState } from 'react';
 import type { AuthModalTab } from './components/AuthWorkspaceModal';
 import type { WorkflowNotificationRecord } from './domain/submissionWorkflowSchemas';
 import {
@@ -284,7 +284,27 @@ export default function App() {
   const projectDraftRef = useRef<TechPackProject | null>(null);
   const savedProjectRef = useRef<TechPackProject | null>(null);
   const latestBufferRef = useRef<BufferedDraftEnvelope | null>(null);
+  const pendingDraftBufferRef = useRef<{
+    timer: number;
+    draft: TechPackProject;
+    base?: TechPackProject;
+  } | null>(null);
+  const pendingValidationTimerRef = useRef<number | null>(null);
   const currentSaveRef = useRef<Promise<boolean> | null>(null);
+
+  const cancelPendingValidation = () => {
+    if (pendingValidationTimerRef.current !== null) {
+      window.clearTimeout(pendingValidationTimerRef.current);
+      pendingValidationTimerRef.current = null;
+    }
+  };
+
+  const cancelPendingBrowserDraft = () => {
+    const pending = pendingDraftBufferRef.current;
+    if (!pending) return;
+    window.clearTimeout(pending.timer);
+    pendingDraftBufferRef.current = null;
+  };
 
   const showProjectDraft = (project: TechPackProject | null) => {
     projectDraftRef.current = project;
@@ -293,6 +313,8 @@ export default function App() {
 
   const setActiveProject = (project: TechPackProject | null) => {
     autosaveSchedulerRef.current?.cancel();
+    cancelPendingBrowserDraft();
+    cancelPendingValidation();
     savedProjectRef.current = project;
     latestBufferRef.current = null;
     setDraftCopyUnavailable(false);
@@ -602,6 +624,7 @@ export default function App() {
   }, [activeNav, routeProjectId, routeActorId]);
 
   const keepBrowserDraft = (draft: TechPackProject, base?: TechPackProject) => {
+    cancelPendingBrowserDraft();
     const previous = latestBufferRef.current;
     const next = draftRecoveryService.saveDraftToBuffer(draft, base, currentActorRef.current?.userId);
     setDraftCopyUnavailable(next === null);
@@ -611,6 +634,43 @@ export default function App() {
       draftRecoveryService.clearBufferedDraft(draft.id, previous);
     }
   };
+
+  const scheduleBrowserDraft = (draft: TechPackProject, base?: TechPackProject) => {
+    cancelPendingBrowserDraft();
+    const timer = window.setTimeout(() => {
+      pendingDraftBufferRef.current = null;
+      keepBrowserDraft(draft, base);
+    }, 250);
+    pendingDraftBufferRef.current = { timer, draft, base };
+  };
+
+  useEffect(() => {
+    const flush = () => {
+      const pending = pendingDraftBufferRef.current;
+      if (!pending) return;
+      window.clearTimeout(pending.timer);
+      pendingDraftBufferRef.current = null;
+      const previous = latestBufferRef.current;
+      const next = draftRecoveryService.saveDraftToBuffer(
+        pending.draft,
+        pending.base,
+        currentActorRef.current?.userId,
+      );
+      if (!next) return;
+      latestBufferRef.current = next;
+      if (previous && previous.writerId !== next.writerId) {
+        draftRecoveryService.clearBufferedDraft(pending.draft.id, previous);
+      }
+    };
+    window.addEventListener('pagehide', flush);
+    window.addEventListener('beforeunload', flush);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      window.removeEventListener('beforeunload', flush);
+      cancelPendingValidation();
+      flush();
+    };
+  }, []);
 
   const stageDraft = (draft: TechPackProject, base: TechPackProject) => {
     showProjectDraft(draft);
@@ -675,12 +735,18 @@ export default function App() {
   const handleChangeProjectDraft = (next: TechPackProject) => {
     const base = savedProjectRef.current;
     showProjectDraft(next);
-    setActiveValidation(validateTechPackProject(next));
+    cancelPendingValidation();
+    pendingValidationTimerRef.current = window.setTimeout(() => {
+      pendingValidationTimerRef.current = null;
+      startTransition(() => {
+        setActiveValidation(validateTechPackProject(next));
+      });
+    }, 120);
     if (draftConflict) {
       setDraftConflict({ ...draftConflict, fields: mergeProjectDraft(draftConflict.base, next, draftConflict.latest.project).conflicts });
     }
     if (!currentSaveRef.current) setAutosaveStatus('unsaved_changes');
-    keepBrowserDraft(next, base ?? undefined);
+    scheduleBrowserDraft(next, base ?? undefined);
     autosaveSchedulerRef.current?.schedule();
   };
 
