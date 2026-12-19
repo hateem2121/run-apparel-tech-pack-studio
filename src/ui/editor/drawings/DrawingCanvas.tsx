@@ -7,6 +7,7 @@ import {
   snapCoordinateToGrid,
   vectorCadOperations,
 } from '../../../services/drawingAdapter';
+import { clampArtboardPoint, useSvgCanvasKeyboard } from '../useSvgCanvasKeyboard';
 
 export type SimpleDrawingTool = 'select' | 'pin' | 'text' | 'add_line' | 'add_rect' | 'add_ellipse';
 
@@ -71,10 +72,12 @@ export function DrawingCanvas({
   const svgRef = useRef<SVGSVGElement | null>(null);
   const gestureRef = useRef<Gesture | null>(null);
   const [preview, setPreview] = useState<TechnicalDrawingDoc | null>(null);
+  const keyboard = useSvgCanvasKeyboard();
 
   const shown = preview ?? drawing;
   const artW = shown.artboard?.width || 1000;
   const artH = shown.artboard?.height || 620;
+  const gridStep = shown.artboard?.gridSize || 20;
   const sortedLayers = shown.layers.toSorted((a, b) => a.order - b.order);
   const placing = activeTool !== 'select';
 
@@ -195,7 +198,7 @@ export function DrawingCanvas({
         <svg
           ref={svgRef}
           data-testid="vector-cad-svg-canvas"
-          role="img"
+          role="group"
           aria-label={`${drawing.title} drawing canvas`}
           viewBox={`0 0 ${artW} ${artH}`}
           className={`block h-auto w-full select-none ${placing ? 'cursor-crosshair' : 'cursor-default'}`}
@@ -288,7 +291,20 @@ export function DrawingCanvas({
                 <g key={layer.id} opacity={layer.opacity}>
                   {objects.map(obj => {
                     const isSelected = selectedObjectIds.includes(obj.id);
+                    const objKey = `obj:${obj.id}`;
+                    const isFocused = keyboard.isFocused(objKey);
+                    const canEditObj = !isReadOnly && !layer.locked && !obj.locked;
                     const dash = getSeamDashArray(obj.seamStyle);
+                    const minX = obj.kind === 'line' ? Math.min(obj.x, obj.x2 ?? obj.x + obj.width) : obj.x;
+                    const minY = obj.kind === 'line' ? Math.min(obj.y, obj.y2 ?? obj.y + obj.height) : obj.y;
+                    const boxW =
+                      obj.kind === 'line'
+                        ? Math.max(10, Math.abs((obj.x2 ?? obj.x + obj.width) - obj.x))
+                        : Math.max(10, obj.width);
+                    const boxH =
+                      obj.kind === 'line'
+                        ? Math.max(10, Math.abs((obj.y2 ?? obj.y + obj.height) - obj.y))
+                        : Math.max(10, obj.height);
                     const cx = obj.x + obj.width / 2;
                     const cy = obj.y + obj.height / 2;
                     const transforms: string[] = [];
@@ -299,13 +315,34 @@ export function DrawingCanvas({
                       );
                     }
                     const transform = transforms.length ? transforms.join(' ') : undefined;
+                    const kindLabel = obj.kind.replace(/_/g, ' ');
 
                     return (
                       <g
                         key={obj.id}
                         data-drawing-object={obj.id}
                         transform={transform}
-                        className={placing ? undefined : 'cursor-move'}
+                        className={`outline-hidden ${placing ? '' : 'cursor-move'}`}
+                        {...keyboard.getInteractiveProps(objKey, {
+                          label: `${obj.name || kindLabel} (${kindLabel})${obj.locked || layer.locked ? ', locked' : ''}`,
+                          pressed: isSelected,
+                          step: gridStep,
+                          fineStep: 2,
+                          onActivate: () => onSelectObjects([obj.id]),
+                          onNudge: canEditObj
+                            ? (dx, dy) => {
+                                onSelectObjects([obj.id]);
+                                onCommitDrawing(vectorCadOperations.transformObjects(drawing, [obj.id], { dx, dy }));
+                              }
+                            : undefined,
+                          onDelete: canEditObj
+                            ? () => {
+                                const idsToDelete = selectedObjectIds.includes(obj.id) ? selectedObjectIds : [obj.id];
+                                onCommitDrawing(vectorCadOperations.deleteObjects(drawing, idsToDelete));
+                                onSelectObjects([]);
+                              }
+                            : undefined,
+                        })}
                         onPointerDown={e => {
                           if (placing || isReadOnly || !e.isPrimary || e.button !== 0) return;
                           e.stopPropagation();
@@ -324,6 +361,14 @@ export function DrawingCanvas({
                           }
                         }}
                       >
+                        <rect
+                          x={minX + boxW / 2 - Math.max(boxW / 2, 98)}
+                          y={minY + boxH / 2 - Math.max(boxH / 2, 98)}
+                          width={Math.max(boxW, 196)}
+                          height={Math.max(boxH, 196)}
+                          fill="transparent"
+                          pointerEvents="none"
+                        />
                         {obj.kind === 'rect' && (
                           <rect
                             x={obj.x}
@@ -395,14 +440,28 @@ export function DrawingCanvas({
                         )}
                         {isSelected && (
                           <rect
-                            x={obj.x - 5}
-                            y={obj.y - 5}
-                            width={Math.max(10, obj.width + 10)}
-                            height={Math.max(10, obj.height + 10)}
+                            x={minX - 5}
+                            y={minY - 5}
+                            width={boxW + 10}
+                            height={boxH + 10}
                             fill="none"
                             stroke="var(--color-focus)"
                             strokeWidth="2"
                             strokeDasharray="6,4"
+                            pointerEvents="none"
+                          />
+                        )}
+                        {isFocused && (
+                          <rect
+                            data-focus-ring="object"
+                            x={minX - 9}
+                            y={minY - 9}
+                            width={boxW + 18}
+                            height={boxH + 18}
+                            rx={4}
+                            fill="none"
+                            stroke="var(--color-focus)"
+                            strokeWidth="3.5"
                             pointerEvents="none"
                           />
                         )}
@@ -419,6 +478,12 @@ export function DrawingCanvas({
             const selected = selectedPinId === ann.id;
             const pinFill = broken ? 'var(--color-danger)' : 'var(--color-btn-bg)';
             const pinText = broken ? 'var(--color-raised)' : 'var(--color-btn-text)';
+            const pinNumber = ann.badgeNumber ?? idx + 1;
+            const pinPrefix = ann.annotationKind === 'text_note' ? 'Note' : `Pin ${pinNumber}`;
+            const anchorKey = `pin-anchor:${ann.id}`;
+            const badgeKey = `pin-badge:${ann.id}`;
+            const anchorFocused = keyboard.isFocused(anchorKey);
+            const badgeFocused = keyboard.isFocused(badgeKey);
             return (
               <g key={ann.id}>
                 <line
@@ -430,13 +495,30 @@ export function DrawingCanvas({
                   strokeWidth={selected ? 3 : 2}
                   strokeDasharray={ann.annotationKind === 'dimension_line' ? '6,3' : undefined}
                 />
-                {/* Large invisible hit target on garment spot (r=72 in 1000-wide artboard >= 44px at 320px width) */}
-                <circle
-                  cx={ann.anchorX}
-                  cy={ann.anchorY}
-                  r={72}
-                  fill="transparent"
-                  className="cursor-pointer"
+                {/* Large invisible hit target on garment spot + keyboard focusable anchor */}
+                <g
+                  data-drawing-pin-anchor={ann.id}
+                  className="cursor-pointer outline-hidden"
+                  {...keyboard.getInteractiveProps(anchorKey, {
+                    label: `${pinPrefix} anchor: ${ann.label}`,
+                    pressed: selected,
+                    step: gridStep,
+                    fineStep: 2,
+                    onActivate: () => onSelectPin(ann.id),
+                    onNudge: !isReadOnly
+                      ? (dx, dy) => {
+                          onSelectPin(ann.id);
+                          const nextPt = clampArtboardPoint(ann.anchorX + dx, ann.anchorY + dy, artW, artH);
+                          onCommitDrawing(
+                            drawingDocumentService.addOrUpdateAnnotation(drawing, {
+                              ...ann,
+                              anchorX: nextPt.x,
+                              anchorY: nextPt.y,
+                            }),
+                          );
+                        }
+                      : undefined,
+                  })}
                   onPointerDown={e => {
                     if (placing || isReadOnly || !e.isPrimary || e.button !== 0) return;
                     e.stopPropagation();
@@ -452,20 +534,56 @@ export function DrawingCanvas({
                       moved: false,
                     };
                   }}
-                />
-                <circle
-                  cx={ann.anchorX}
-                  cy={ann.anchorY}
-                  r={selected ? 8 : 6}
-                  fill={pinFill}
-                  stroke="var(--color-raised)"
-                  strokeWidth="2"
-                  pointerEvents="none"
-                />
-                {/* Badge + large hit target */}
+                >
+                  <circle cx={ann.anchorX} cy={ann.anchorY} r={98} fill="transparent" pointerEvents="none" />
+                  <circle cx={ann.anchorX} cy={ann.anchorY} r={72} fill="transparent" />
+                  <circle
+                    cx={ann.anchorX}
+                    cy={ann.anchorY}
+                    r={selected ? 8 : 6}
+                    fill={pinFill}
+                    stroke="var(--color-raised)"
+                    strokeWidth="2"
+                    pointerEvents="none"
+                  />
+                  {anchorFocused && (
+                    <circle
+                      data-focus-ring="pin-anchor"
+                      cx={ann.anchorX}
+                      cy={ann.anchorY}
+                      r={14}
+                      fill="none"
+                      stroke="var(--color-focus)"
+                      strokeWidth="3.5"
+                      pointerEvents="none"
+                    />
+                  )}
+                </g>
+                {/* Badge + large hit target + keyboard focusable badge */}
                 <g
+                  data-drawing-pin-badge={ann.id}
                   transform={`translate(${ann.targetX}, ${ann.targetY})`}
-                  className="cursor-pointer"
+                  className="cursor-pointer outline-hidden"
+                  {...keyboard.getInteractiveProps(badgeKey, {
+                    label: `${pinPrefix} badge: ${ann.label}`,
+                    pressed: selected,
+                    step: gridStep,
+                    fineStep: 2,
+                    onActivate: () => onSelectPin(ann.id),
+                    onNudge: !isReadOnly
+                      ? (dx, dy) => {
+                          onSelectPin(ann.id);
+                          const nextPt = clampArtboardPoint(ann.targetX + dx, ann.targetY + dy, artW, artH);
+                          onCommitDrawing(
+                            drawingDocumentService.addOrUpdateAnnotation(drawing, {
+                              ...ann,
+                              targetX: nextPt.x,
+                              targetY: nextPt.y,
+                            }),
+                          );
+                        }
+                      : undefined,
+                  })}
                   onPointerDown={e => {
                     if (placing || isReadOnly || !e.isPrimary || e.button !== 0) return;
                     e.stopPropagation();
@@ -482,7 +600,8 @@ export function DrawingCanvas({
                     };
                   }}
                 >
-                  <title>{ann.annotationKind === 'text_note' ? `Note: ${ann.label}` : `Pin ${ann.badgeNumber ?? idx + 1}: ${ann.label}`}</title>
+                  <title>{ann.annotationKind === 'text_note' ? `Note: ${ann.label}` : `Pin ${pinNumber}: ${ann.label}`}</title>
+                  <circle r={98} fill="transparent" pointerEvents="none" />
                   <circle r={72} fill="transparent" />
                   {ann.annotationKind === 'text_note' ? (
                     <>
@@ -496,6 +615,20 @@ export function DrawingCanvas({
                         stroke={selected ? 'var(--color-focus)' : 'var(--color-text)'}
                         strokeWidth={selected ? 3 : 1.8}
                       />
+                      {badgeFocused && (
+                        <rect
+                          data-focus-ring="pin-badge"
+                          x={-90}
+                          y={-24}
+                          width={180}
+                          height={48}
+                          rx={12}
+                          fill="none"
+                          stroke="var(--color-focus)"
+                          strokeWidth="3.5"
+                          pointerEvents="none"
+                        />
+                      )}
                       <text
                         x={0}
                         y={0}
@@ -517,6 +650,16 @@ export function DrawingCanvas({
                         stroke={selected ? 'var(--color-focus)' : 'var(--color-raised)'}
                         strokeWidth={selected ? 3 : 2}
                       />
+                      {badgeFocused && (
+                        <circle
+                          data-focus-ring="pin-badge"
+                          r={28}
+                          fill="none"
+                          stroke="var(--color-focus)"
+                          strokeWidth="3.5"
+                          pointerEvents="none"
+                        />
+                      )}
                       <text
                         x={0}
                         y={0}
@@ -527,7 +670,7 @@ export function DrawingCanvas({
                         dominantBaseline="central"
                         pointerEvents="none"
                       >
-                        {ann.badgeNumber ?? idx + 1}
+                        {pinNumber}
                       </text>
                     </>
                   )}
