@@ -81,7 +81,7 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
   };
 
   if (loading) {
-    return <p role="status" className="text-[15px] text-muted">Loading RUN factory specifications…</p>;
+    return <p role="status" className="text-label text-muted">Loading RUN factory specifications…</p>;
   }
 
   const materials = project.materials ?? [];
@@ -91,7 +91,7 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
       <div className="flex flex-wrap items-start justify-between gap-3 rounded-card bg-surface p-5">
         <div className="flex flex-col gap-1">
           <h2 className="text-body font-bold">RUN APPAREL Factory Engineering Specs</h2>
-          <p className="max-w-prose text-[15px] text-muted">
+          <p className="max-w-prose text-label text-muted">
             Fill manufacturer-only specs here. The customer’s submitted snapshot stays untouched, and these values merge automatically into the Factory Production PDF and Excel export.
           </p>
         </div>
@@ -101,7 +101,7 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
       </div>
 
       {status && (
-        <p role="status" className={`rounded-card bg-wash p-3 text-[15px] ${status.tone === 'error' ? 'text-danger' : 'text-accent'}`}>
+        <p role="status" className={`rounded-card bg-wash p-3 text-label ${status.tone === 'error' ? 'text-danger' : 'text-accent'}`}>
           {status.text}
         </p>
       )}

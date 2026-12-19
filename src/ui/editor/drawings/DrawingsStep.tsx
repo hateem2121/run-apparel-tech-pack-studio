@@ -278,9 +278,9 @@ export function DrawingsStep({
             <h3 id="drawings-main-title" className="text-body font-bold">
               {DRAWINGS_STEP.drawingsTitle} ({project.drawings.length})
             </h3>
-            <p className="text-[15px] text-muted">{DRAWINGS_STEP.drawingsHelp}</p>
+            <p className="text-label text-muted">{DRAWINGS_STEP.drawingsHelp}</p>
             {project.drawings.length === 1 && activeDrawing && (
-              <p className="text-[15px] text-muted" data-testid="active-drawing-title">
+              <p className="text-label text-muted" data-testid="active-drawing-title">
                 {activeDrawing.title}
               </p>
             )}
@@ -313,7 +313,7 @@ export function DrawingsStep({
 
         {!activeDrawing ? (
           <div className="flex flex-col items-start gap-3 rounded-card bg-raised p-5">
-            <p className="text-[15px] text-muted">{DRAWINGS_STEP.noDrawings}</p>
+            <p className="text-label text-muted">{DRAWINGS_STEP.noDrawings}</p>
             {!isReadOnly && (
               <Button size="small" onPress={() => handleAddView('front')}>
                 Add Front view
@@ -344,7 +344,7 @@ export function DrawingsStep({
                         type="button"
                         aria-pressed={active}
                         onClick={() => setActiveTool(id)}
-                        className={`inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-button px-2.5 text-[15px] outline-hidden transition-colors duration-(--ui) ease-ui focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+                        className={`inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-button px-2.5 text-label outline-hidden transition-colors duration-(--ui) ease-ui focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
                           active ? 'bg-raised font-semibold text-text' : 'text-muted hover:text-text'
                         }`}
                       >
@@ -372,7 +372,7 @@ export function DrawingsStep({
                         type="button"
                         aria-pressed={active}
                         onClick={() => setActiveTool(id)}
-                        className={`inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-button px-2.5 text-[15px] outline-hidden transition-colors duration-(--ui) ease-ui focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+                        className={`inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-button px-2.5 text-label outline-hidden transition-colors duration-(--ui) ease-ui focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
                           active ? 'bg-raised font-semibold text-text' : 'text-muted hover:text-text'
                         }`}
                       >
@@ -503,7 +503,7 @@ export function DrawingsStep({
             )}
 
             {underlayError && (
-              <p role="alert" className="m-0 rounded-card bg-raised p-3 text-[15px] text-danger">
+              <p role="alert" className="m-0 rounded-card bg-raised p-3 text-label text-danger">
                 {underlayError}
               </p>
             )}
@@ -511,12 +511,12 @@ export function DrawingsStep({
             {/* Broken link warnings */}
             {linkIssues.length > 0 && (
               <div className="flex flex-col gap-2 rounded-card bg-raised p-4">
-                <p className="text-[15px] font-semibold text-danger">
+                <p className="text-label font-semibold text-danger">
                   {linkIssues.length} {linkIssues.length === 1 ? 'pin link needs fixing' : 'pin links need fixing'}
                 </p>
                 <ul className="flex flex-col gap-2">
                   {linkIssues.map((issue, idx) => (
-                    <li key={`${issue.annotationId}-${idx}`} className="flex flex-wrap items-center justify-between gap-2 text-[15px]">
+                    <li key={`${issue.annotationId}-${idx}`} className="flex flex-wrap items-center justify-between gap-2 text-label">
                       <span>{issue.annotationLabel}</span>
                       {!isReadOnly && canRepairLinkIssue(issue) && (
                         <Button size="small" onPress={() => setRepairIssue(issue)}>
@@ -554,11 +554,11 @@ export function DrawingsStep({
                   <h4 className="text-body font-bold">
                     {DRAWINGS_STEP.pinsTitle} ({activeDrawing.annotations.length})
                   </h4>
-                  <p className="text-[15px] text-muted">{DRAWINGS_STEP.pinsHelp}</p>
+                  <p className="text-label text-muted">{DRAWINGS_STEP.pinsHelp}</p>
                 </div>
 
                 {activeDrawing.annotations.length === 0 ? (
-                  <p className="text-[15px] text-muted">{DRAWINGS_STEP.noPins}</p>
+                  <p className="text-label text-muted">{DRAWINGS_STEP.noPins}</p>
                 ) : (
                   <ol className="flex flex-col gap-3">
                     {activeDrawing.annotations.map((ann, idx) => {
@@ -576,7 +576,7 @@ export function DrawingsStep({
                             </p>
                             {isBroken && <StatusChip tone="error">Broken link</StatusChip>}
                           </div>
-                          <p className="text-[15px] text-muted [overflow-wrap:anywhere]">{linkText}</p>
+                          <p className="text-label text-muted [overflow-wrap:anywhere]">{linkText}</p>
                           <div className="flex justify-end">
                             <Button
                               size="small"

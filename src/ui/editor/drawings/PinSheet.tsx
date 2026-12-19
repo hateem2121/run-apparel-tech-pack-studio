@@ -294,7 +294,7 @@ export function PinSheet({
               </div>
               {!isReadOnly && (
                 <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Nudge spot position">
-                  <span className="text-[15px] text-muted">Nudge spot ({gridStep} units):</span>
+                  <span className="text-label text-muted">Nudge spot ({gridStep} units):</span>
                   <Button size="small" aria-label="Nudge spot left" onPress={() => nudgeCoordPair('anchor', -gridStep, 0)}>
                     <ArrowLeft aria-hidden className="size-4" />
                     Left
@@ -338,7 +338,7 @@ export function PinSheet({
               </div>
               {!isReadOnly && (
                 <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Nudge badge position">
-                  <span className="text-[15px] text-muted">Nudge badge ({gridStep} units):</span>
+                  <span className="text-label text-muted">Nudge badge ({gridStep} units):</span>
                   <Button size="small" aria-label="Nudge badge left" onPress={() => nudgeCoordPair('target', -gridStep, 0)}>
                     <ArrowLeft aria-hidden className="size-4" />
                     Left
@@ -441,7 +441,7 @@ export function RepairLinkDialog({
     >
       {close => (
         <div className="flex flex-col gap-4">
-          <p className="text-[15px] text-muted">
+          <p className="text-label text-muted">
             {issue.annotationLabel} ({issue.drawingTitle}). The pin stays on the drawing — pick what it should point to.
           </p>
           <Select label="Link this pin to" value={choice} onChange={v => v && setChoice(String(v))}>

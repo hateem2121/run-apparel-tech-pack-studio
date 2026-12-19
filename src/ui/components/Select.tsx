@@ -51,7 +51,7 @@ export function Select({
       <Button
         data-testid={buttonTestId}
         className={`flex min-h-11 w-full cursor-pointer items-center justify-between rounded-button border border-line-control bg-raised text-left text-text outline-hidden data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-offset-2 data-focus-visible:outline-focus data-disabled:cursor-not-allowed data-disabled:opacity-50 ${
-          compact ? 'gap-2 px-3 text-[15px]' : 'gap-3 px-4 text-body'
+          compact ? 'gap-2 px-3 text-label' : 'gap-3 px-4 text-body'
         }`}
       >
         <SelectValue className="truncate data-placeholder:text-muted" />
@@ -60,7 +60,7 @@ export function Select({
           className={`${compact ? 'size-4' : 'size-5'} shrink-0 text-muted transition-transform duration-(--ui) ease-ui group-data-open:rotate-180`}
         />
       </Button>
-      {description && <Text slot="description" className="text-[15px] text-muted">{description}</Text>}
+      {description && <Text slot="description" className="text-label text-muted">{description}</Text>}
       <Popover>
         <ListBox className="flex flex-col outline-hidden">{children}</ListBox>
       </Popover>

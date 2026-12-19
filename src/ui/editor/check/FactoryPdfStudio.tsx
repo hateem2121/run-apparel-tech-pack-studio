@@ -904,7 +904,7 @@ export function FactoryPdfStudio({
             aria-expanded={warningsOpen}
             aria-controls={warningsOpen ? 'pdf-readiness-panel' : undefined}
             onClick={() => setWarningsOpen(open => !open)}
-            className="inline-flex min-h-11 max-w-full cursor-pointer items-center gap-1.5 rounded-button bg-wash px-2.5 py-1.5 text-left text-[13px] font-semibold text-text outline-hidden transition-colors duration-(--ui) ease-ui hover:bg-raised focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus xl:shrink-0 xl:whitespace-nowrap"
+            className="inline-flex min-h-11 max-w-full cursor-pointer items-center gap-1.5 rounded-button bg-wash px-2.5 py-1.5 text-left text-meta font-semibold text-text outline-hidden transition-colors duration-(--ui) ease-ui hover:bg-raised focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus xl:shrink-0 xl:whitespace-nowrap"
           >
             <AlertTriangle aria-hidden className="size-4 shrink-0 text-warning" />
             <span className="min-w-0">{readinessBreakdown.triggerLabel}</span>
@@ -925,7 +925,7 @@ export function FactoryPdfStudio({
           className="flex flex-col gap-3 rounded-card bg-surface p-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-[15px] text-muted">{PDF_STUDIO.warningsHelp}</p>
+            <p className="text-label text-muted">{PDF_STUDIO.warningsHelp}</p>
             <Button size="small" variant="quiet" onPress={() => setWarningsOpen(false)}>
               Close
             </Button>
@@ -934,12 +934,12 @@ export function FactoryPdfStudio({
           {readinessBreakdown.validationErrors.length > 0 && (
             <div className="flex flex-col gap-1.5 rounded-card bg-wash p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-[15px] font-semibold text-text">
+                <h3 className="text-label font-semibold text-text">
                   Missing in pack ({readinessBreakdown.validationErrors.length} missing)
                 </h3>
-                <span className="text-[13px] text-muted">Same items shown in Check and send</span>
+                <span className="text-meta text-muted">Same items shown in Check and send</span>
               </div>
-              <ul className="list-disc space-y-1 pl-5 text-[15px] text-text [overflow-wrap:anywhere]">
+              <ul className="list-disc space-y-1 pl-5 text-label text-text [overflow-wrap:anywhere]">
                 {readinessBreakdown.validationErrors.map((warning, index) => (
                   <li key={`${warning.code}-${index}`}>{warning.message}</li>
                 ))}
@@ -950,12 +950,12 @@ export function FactoryPdfStudio({
           {readinessBreakdown.validationWarnings.length > 0 && (
             <div className="flex flex-col gap-1.5 rounded-card bg-wash p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-[15px] font-semibold text-text">
+                <h3 className="text-label font-semibold text-text">
                   Items to check ({readinessBreakdown.validationWarnings.length} to check)
                 </h3>
-                <span className="text-[13px] text-muted">Recommended checks from Check and send</span>
+                <span className="text-meta text-muted">Recommended checks from Check and send</span>
               </div>
-              <ul className="list-disc space-y-1 pl-5 text-[15px] text-text [overflow-wrap:anywhere]">
+              <ul className="list-disc space-y-1 pl-5 text-label text-text [overflow-wrap:anywhere]">
                 {readinessBreakdown.validationWarnings.map((warning, index) => (
                   <li key={`${warning.code}-${index}`}>{warning.message}</li>
                 ))}
@@ -966,13 +966,13 @@ export function FactoryPdfStudio({
           {readinessBreakdown.pdfGaps.length > 0 && (
             <div className="flex flex-col gap-1.5 rounded-card bg-wash p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-[15px] font-semibold text-text">
+                <h3 className="text-label font-semibold text-text">
                   PDF section gaps &amp; links ({readinessBreakdown.pdfGaps.length}{' '}
                   {readinessBreakdown.pdfGaps.length === 1 ? 'PDF gap' : 'PDF gaps'})
                 </h3>
-                <span className="text-[13px] text-muted">PDF-only section and drawing checks</span>
+                <span className="text-meta text-muted">PDF-only section and drawing checks</span>
               </div>
-              <ul className="list-disc space-y-1 pl-5 text-[15px] text-text [overflow-wrap:anywhere]">
+              <ul className="list-disc space-y-1 pl-5 text-label text-text [overflow-wrap:anywhere]">
                 {readinessBreakdown.pdfGaps.map((warning, index) => (
                   <li key={`${warning.code}-${index}`}>{warning.message}</li>
                 ))}
@@ -988,12 +988,12 @@ export function FactoryPdfStudio({
           aria-labelledby="pdf-save-choice-title"
           className="flex flex-col gap-3 rounded-panel bg-wash p-5"
         >
-          <h3 id="pdf-save-choice-title" className="text-[18px] font-bold text-text">
+          <h3 id="pdf-save-choice-title" className="text-subhead font-bold text-text">
             {PDF_STUDIO.unsavedTitle}
           </h3>
-          <p className="text-[15px] text-muted">{PDF_STUDIO.unsavedHelp}</p>
+          <p className="text-label text-muted">{PDF_STUDIO.unsavedHelp}</p>
           {useLastSave && generatedPdf && (
-            <p role="status" className="text-[15px] text-text">
+            <p role="status" className="text-label text-text">
               This preview uses your last saved pack.
             </p>
           )}
@@ -1030,7 +1030,7 @@ export function FactoryPdfStudio({
               : null
         }
         tone="info"
-        className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash px-4 py-2.5 text-[15px] text-text"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash px-4 py-2.5 text-label text-text"
         action={
           <Button size="small" onPress={() => void handleGeneratePreview()}>
             {PDF_STUDIO.refreshPreview}
@@ -1042,7 +1042,7 @@ export function FactoryPdfStudio({
         testId="pdf-studio-status-banner"
         message={statusMessage?.text ?? null}
         tone={statusMessage?.type === 'err' ? 'error' : 'success'}
-        className={`flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash px-4 py-2.5 text-[15px] ${
+        className={`flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash px-4 py-2.5 text-label ${
           statusMessage?.type === 'err' ? 'text-danger' : 'text-text'
         }`}
         onDismiss={() => setStatusMessage(null)}
@@ -1151,7 +1151,7 @@ export function FactoryPdfStudio({
               className="rounded-panel bg-surface p-4"
             >
               {!currentPageText ? (
-                <p role="status" className="text-[15px] text-muted">
+                <p role="status" className="text-label text-muted">
                   Reading page {activePageNumber}…
                 </p>
               ) : currentPageText.reading ? (
@@ -1161,7 +1161,7 @@ export function FactoryPdfStudio({
                   tableHeaderLabels={generatedPdf.tableHeaderLabels}
                 />
               ) : (
-                <p role="status" className="text-[15px] text-muted">
+                <p role="status" className="text-label text-muted">
                   {PDF_STUDIO.readPageError}
                 </p>
               )}
@@ -1174,19 +1174,19 @@ export function FactoryPdfStudio({
             className="min-w-0 overflow-auto rounded-panel bg-wash p-3"
           >
             {pdfJsRenderError && (
-              <p role="alert" className="mb-3 rounded-card bg-surface p-3 text-[15px] text-danger">
+              <p role="alert" className="mb-3 rounded-card bg-surface p-3 text-label text-danger">
                 {pdfJsRenderError}
               </p>
             )}
 
             {isGenerating && !generatedPdf ? (
-              <p role="status" className="rounded-card bg-surface p-8 text-center text-[15px] text-muted">
+              <p role="status" className="rounded-card bg-surface p-8 text-center text-label text-muted">
                 {PDF_STUDIO.preparingPdf}
               </p>
             ) : (
               <div className="relative mx-auto w-fit rounded-chip bg-raised shadow-md">
                 {isRenderingPageCanvas && (
-                  <p className="absolute top-2 right-2 rounded-chip bg-btn-bg px-2.5 py-1 font-mono text-[13px] text-btn-text">
+                  <p className="absolute top-2 right-2 rounded-chip bg-btn-bg px-2.5 py-1 font-mono text-meta text-btn-text">
                     Page {activePageNumber}…
                   </p>
                 )}

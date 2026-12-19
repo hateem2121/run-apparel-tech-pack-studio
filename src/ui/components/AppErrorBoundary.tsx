@@ -183,7 +183,7 @@ export class AppErrorBoundary extends React.Component<AppErrorBoundaryProps, App
             data-error-scope="root"
             className="flex w-full max-w-lg flex-col items-start gap-4 rounded-panel bg-surface p-6 text-text"
           >
-            <h1 className="m-0 font-display text-[22px] font-bold text-text">{heading}</h1>
+            <h1 className="m-0 font-display text-title font-bold text-text">{heading}</h1>
             <p className="m-0 text-body text-muted">{body}</p>
             {actions}
           </section>
@@ -199,8 +199,8 @@ export class AppErrorBoundary extends React.Component<AppErrorBoundaryProps, App
             data-error-scope="dialog"
             className="flex w-full max-w-lg flex-col items-start gap-4 rounded-panel bg-raised p-6 text-text shadow-2xl"
           >
-            <h2 className="m-0 font-display text-[20px] font-bold text-text">{heading}</h2>
-            <p className="m-0 text-[15px] text-muted">{body}</p>
+            <h2 className="m-0 font-display text-heading font-bold text-text">{heading}</h2>
+            <p className="m-0 text-label text-muted">{body}</p>
             {actions}
           </section>
         </div>
@@ -212,7 +212,7 @@ export class AppErrorBoundary extends React.Component<AppErrorBoundaryProps, App
         <section
           role="alert"
           data-error-scope="tool"
-          className="flex flex-col items-start gap-3 rounded-card bg-wash p-4 text-[15px] text-text"
+          className="flex flex-col items-start gap-3 rounded-card bg-wash p-4 text-label text-text"
         >
           <p className="m-0 font-semibold text-danger">{heading}</p>
           <p className="m-0 text-muted">{body}</p>
@@ -227,8 +227,8 @@ export class AppErrorBoundary extends React.Component<AppErrorBoundaryProps, App
         data-error-scope="view"
         className="mx-auto flex max-w-lg flex-col items-start gap-3 rounded-card bg-surface p-5 text-text"
       >
-        <h2 className="m-0 font-display text-[20px] font-bold text-text">{heading}</h2>
-        <p className="m-0 text-[15px] text-muted">{body}</p>
+        <h2 className="m-0 font-display text-heading font-bold text-text">{heading}</h2>
+        <p className="m-0 text-label text-muted">{body}</p>
         {actions}
       </section>
     );

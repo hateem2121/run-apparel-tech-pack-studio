@@ -81,7 +81,7 @@ export function SkeletonTableRows({ count = 6 }: { count?: number }) {
     >
       <table className="w-full min-w-[56rem] border-collapse text-left">
         <thead>
-          <tr className="text-[15px] text-muted">
+          <tr className="text-label text-muted">
             <th scope="col" className="px-4 py-3 font-semibold">Name</th>
             <th scope="col" className="px-4 py-3 font-semibold">Code</th>
             <th scope="col" className="px-4 py-3 font-semibold">Kind</th>
@@ -235,7 +235,7 @@ export function SkeletonViewport({ label = 'Opening the studio…' }: { label?: 
       aria-busy="true"
       className="mx-auto flex w-full max-w-6xl flex-col gap-6 rounded-panel bg-bg p-4 sm:p-8"
     >
-      <p role="status" className="text-[15px] text-muted">
+      <p role="status" className="text-label text-muted">
         {label}
       </p>
       <div aria-hidden="true" className="flex flex-col gap-6">

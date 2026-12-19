@@ -161,14 +161,14 @@ export function BulkCheckSheet({
       width="wide"
     >
       <div className="flex flex-col gap-5">
-        <p className="text-[15px] text-muted">
+        <p className="text-label text-muted">
           Select measurements below, then record checks, apply shared tolerances, or set a uniform grading rule and step.
         </p>
 
         <StatusMessage
           message={feedback?.text ?? null}
           tone={feedback?.tone === 'error' ? 'error' : 'success'}
-          className={`rounded-card bg-wash p-3 text-[15px] ${
+          className={`rounded-card bg-wash p-3 text-label ${
             feedback?.tone === 'ok' ? 'text-text' : 'text-danger'
           }`}
         />
@@ -194,7 +194,7 @@ export function BulkCheckSheet({
 
         {onApplyTolerances && (
           <div className="flex flex-col gap-3 rounded-card bg-surface p-4">
-            <h3 className="m-0 text-[16px] font-semibold text-text">Tolerances ({resolvedUnit})</h3>
+            <h3 className="m-0 text-base font-semibold text-text">Tolerances ({resolvedUnit})</h3>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <TextField
                 label="Smaller by (−)"
@@ -221,7 +221,7 @@ export function BulkCheckSheet({
 
         {onApplyGrading && (
           <div className="flex flex-col gap-3 rounded-card bg-surface p-4">
-            <h3 className="m-0 text-[16px] font-semibold text-text">Grading rule & step</h3>
+            <h3 className="m-0 text-base font-semibold text-text">Grading rule & step</h3>
             <Select
               label="Grading rule"
               value={gradingMethod}
@@ -253,7 +253,7 @@ export function BulkCheckSheet({
         )}
 
         <div className="flex flex-col gap-3 rounded-card bg-surface p-4">
-          <h3 className="m-0 text-[16px] font-semibold text-text">Verification check</h3>
+          <h3 className="m-0 text-base font-semibold text-text">Verification check</h3>
           <Select
             label="How did you check them?"
             value={method}

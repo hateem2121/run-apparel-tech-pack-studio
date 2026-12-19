@@ -22,7 +22,7 @@ import { TextField } from '../components/TextField';
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-6 rounded-panel bg-surface p-8">
-      <h2 className="font-display text-[22px] font-bold">{title}</h2>
+      <h2 className="font-display text-title font-bold">{title}</h2>
       {children}
     </section>
   );
@@ -49,8 +49,8 @@ function UiKitPartOne() {
     <main className="min-h-screen bg-bg font-display text-body text-text">
       <div className="mx-auto flex max-w-3xl flex-col gap-16 px-6 py-16">
         <header className="flex flex-col gap-3">
-          <p className="font-mono text-[13px] text-muted">[ Development only ]</p>
-          <h1 className="font-display text-[28px] font-bold">Building blocks</h1>
+          <p className="font-mono text-meta text-muted">[ Development only ]</p>
+          <h1 className="font-display text-display font-bold">Building blocks</h1>
           <p className="text-muted">One of each piece the new screens are built from.</p>
         </header>
 
@@ -153,8 +153,8 @@ function UiKitPartTwo() {
     <main className="min-h-screen bg-bg font-display text-body text-text">
       <div className="mx-auto flex max-w-3xl flex-col gap-16 px-6 py-16">
         <header className="flex flex-col gap-3">
-          <p className="font-mono text-[13px] text-muted">[ Development only ]</p>
-          <h1 className="font-display text-[28px] font-bold">More building blocks</h1>
+          <p className="font-mono text-meta text-muted">[ Development only ]</p>
+          <h1 className="font-display text-display font-bold">More building blocks</h1>
           <p className="text-muted">The pieces the Projects home and the new-pack flow are built from.</p>
         </header>
 
@@ -208,7 +208,7 @@ function UiKitPartTwo() {
             {(Object.keys(GARMENT_ART) as ProductCategoryId[]).map(id => (
               <li key={id} className="flex flex-col items-center gap-2 text-center">
                 <GarmentPicture categoryId={id} className="size-24 text-text" />
-                <span className="font-mono text-[13px] text-muted">{PRODUCT_CATEGORY_CATALOG[id].label}</span>
+                <span className="font-mono text-meta text-muted">{PRODUCT_CATEGORY_CATALOG[id].label}</span>
               </li>
             ))}
           </ul>

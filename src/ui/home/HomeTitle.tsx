@@ -31,8 +31,8 @@ export function HomeTitle({
   return (
     <div className="flex flex-wrap items-end justify-between gap-4">
       <div className="flex flex-col gap-1">
-        <p className="font-mono text-[13px] text-muted">{organizationName}</p>
-        <h1 className="text-[28px] font-bold">{HOME.title}</h1>
+        <p className="font-mono text-meta text-muted">{organizationName}</p>
+        <h1 className="text-display font-bold">{HOME.title}</h1>
       </div>
       {(onNewPack || onImportPack) && (
         <div className="flex flex-wrap items-center gap-3">

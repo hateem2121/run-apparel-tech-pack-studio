@@ -95,7 +95,7 @@ export function TrimSheet({
             className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-line bg-surface px-4 py-3"
             data-testid="trim-library-banner"
           >
-            <div className="flex items-center gap-2 text-[14px]">
+            <div className="flex items-center gap-2 text-compact">
               {trim.libraryItemId && trim.syncMode !== 'detached' ? (
                 <>
                   <Link2 aria-hidden className="size-4 text-accent" />
@@ -168,7 +168,7 @@ export function TrimSheet({
             )}
           </div>
           {libraryNotice && (
-            <p role="status" className="text-[14px] text-muted">
+            <p role="status" className="text-compact text-muted">
               {libraryNotice}
             </p>
           )}

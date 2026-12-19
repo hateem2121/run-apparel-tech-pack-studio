@@ -487,10 +487,10 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
       >
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0 max-w-2xl">
-            <h1 className="text-[24px] leading-tight font-bold tracking-tight text-text">
+            <h1 className="text-[1.5rem] leading-tight font-bold tracking-tight text-text">
               {TEMPLATE_LIBRARY.title}
             </h1>
-            <p className="mt-1 text-[15px] text-muted">{TEMPLATE_LIBRARY.subtitle}</p>
+            <p className="mt-1 text-label text-muted">{TEMPLATE_LIBRARY.subtitle}</p>
           </div>
           {isStaffOrAdmin && (
             <Button
@@ -618,7 +618,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
           </div>
         )}
 
-        <p role="status" className="mt-4 text-[14px] font-medium text-muted">
+        <p role="status" className="mt-4 text-compact font-medium text-muted">
           {loading
             ? TEMPLATE_LIBRARY.loading
             : filteredTemplates.length === 1
@@ -630,7 +630,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
       {errorBanner && (
         <div
           role="alert"
-          className="rounded-card bg-wash px-5 py-4 text-[15px] font-medium text-danger"
+          className="rounded-card bg-wash px-5 py-4 text-label font-medium text-danger"
         >
           {errorBanner}
         </div>
@@ -639,7 +639,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
       {statusBanner && (
         <div
           role="status"
-          className="rounded-card bg-wash px-5 py-4 text-[15px] font-medium text-done"
+          className="rounded-card bg-wash px-5 py-4 text-label font-medium text-done"
         >
           {statusBanner}
         </div>
@@ -655,7 +655,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
           actionLabel={TEMPLATE_LIBRARY.clearFilters}
           onAction={clearAllFilters}
         >
-          <p className="max-w-md text-[15px] text-muted">{TEMPLATE_LIBRARY.emptyHelp}</p>
+          <p className="max-w-md text-label text-muted">{TEMPLATE_LIBRARY.emptyHelp}</p>
         </EmptyState>
       ) : (
         /* Main Split Workspace: Left Catalog List (5 cols) + Right Blueprint Inspector (7 cols) */
@@ -672,7 +672,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
             }
           >
             {loading ? (
-              <div className="rounded-panel bg-raised p-6 text-center text-[15px] text-muted dark:bg-surface">
+              <div className="rounded-panel bg-raised p-6 text-center text-label text-muted dark:bg-surface">
                 {TEMPLATE_LIBRARY.loading}
               </div>
             ) : (
@@ -687,7 +687,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                         : 'bg-raised shadow-[0_1px_3px_rgb(29_31_26/0.04),0_6px_18px_rgb(29_31_26/0.03)] hover:ring-1 hover:ring-line dark:bg-surface'
                     }`}
                   >
-                    <h2 className="break-words text-[16px] leading-snug font-semibold text-text">
+                    <h2 className="break-words text-base leading-snug font-semibold text-text">
                       <button
                         type="button"
                         onClick={(event) => {
@@ -705,10 +705,10 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                         {tpl.name}
                       </button>
                     </h2>
-                    <p className="mt-1.5 line-clamp-2 text-[14px] leading-relaxed text-muted">
+                    <p className="mt-1.5 line-clamp-2 text-compact leading-relaxed text-muted">
                       {tpl.description}
                     </p>
-                    <div className="mt-3 flex flex-wrap items-center gap-2 text-[13px] font-medium text-muted">
+                    <div className="mt-3 flex flex-wrap items-center gap-2 text-meta font-medium text-muted">
                       <span>
                         {tpl.measurementCount} measurements · {tpl.materialCount} materials
                       </span>
@@ -745,7 +745,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
             )}
 
             {!selectedTemplate || !composedResult ? (
-              <div className="rounded-panel bg-raised p-8 text-center text-[15px] text-muted dark:bg-surface">
+              <div className="rounded-panel bg-raised p-8 text-center text-label text-muted dark:bg-surface">
                 {TEMPLATE_LIBRARY.opening}
               </div>
             ) : (
@@ -756,14 +756,14 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                 {/* Inspector Header & Primary Action */}
                 <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
                   <div className="max-w-xl space-y-2">
-                    <h2 className="break-words text-[20px] leading-snug font-bold tracking-tight text-text">
+                    <h2 className="break-words text-heading leading-snug font-bold tracking-tight text-text">
                       {selectedTemplate.name}
                     </h2>
-                    <p className="text-[15px] leading-relaxed text-muted">
+                    <p className="text-label leading-relaxed text-muted">
                       {selectedTemplate.description}
                     </p>
                     {selectedTemplate.intendedUse && (
-                      <p className="text-[14px] text-muted">{selectedTemplate.intendedUse}</p>
+                      <p className="text-compact text-muted">{selectedTemplate.intendedUse}</p>
                     )}
                   </div>
 
@@ -797,10 +797,10 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                     className="space-y-2.5 rounded-card bg-surface p-4 dark:bg-wash"
                     data-testid="template-five-pillars-panel"
                   >
-                    <h3 className="text-[15px] font-semibold text-text">
+                    <h3 className="text-label font-semibold text-text">
                       Template checks (Staff governance)
                     </h3>
-                    <div className="grid grid-cols-2 gap-2.5 text-[13px] xl:grid-cols-5">
+                    <div className="grid grid-cols-2 gap-2.5 text-meta xl:grid-cols-5">
                       <div className="rounded-button bg-raised p-2.5 dark:bg-surface">
                         <span className="block text-muted">File format</span>
                         <span className="font-semibold text-done">
@@ -857,10 +857,10 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                 >
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
-                      <h3 className="text-[16px] font-semibold text-text">
+                      <h3 className="text-base font-semibold text-text">
                         {TEMPLATE_LIBRARY.partsTitle(activeComponentIds.length)}
                       </h3>
-                      <p className="mt-0.5 text-[14px] text-muted">{TEMPLATE_LIBRARY.partsHelp}</p>
+                      <p className="mt-0.5 text-compact text-muted">{TEMPLATE_LIBRARY.partsHelp}</p>
                     </div>
                     {selectedTemplate.compatibleComponentBlockIds.length > 0 && (
                       <Button
@@ -874,7 +874,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                   </div>
 
                   {selectedTemplate.compatibleComponentBlockIds.length === 0 ? (
-                    <p className="rounded-card bg-surface px-4 py-3 text-[15px] text-muted dark:bg-wash">
+                    <p className="rounded-card bg-surface px-4 py-3 text-label text-muted dark:bg-wash">
                       {TEMPLATE_LIBRARY.fixedParts}
                     </p>
                   ) : (
@@ -907,15 +907,15 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                     <div
                       role="alert"
                       data-testid="component-conflict-alert"
-                      className="space-y-1.5 rounded-card bg-wash p-4 text-[15px]"
+                      className="space-y-1.5 rounded-card bg-wash p-4 text-label"
                     >
                       <p className="m-0 font-semibold text-danger">
                         {TEMPLATE_LIBRARY.partConflictTitle}
                       </p>
-                      <p className="m-0 text-[14px] text-muted">
+                      <p className="m-0 text-compact text-muted">
                         {TEMPLATE_LIBRARY.partConflictHelp}
                       </p>
-                      <ul className="m-0 list-disc space-y-1 pl-5 text-[14px] text-text">
+                      <ul className="m-0 list-disc space-y-1 pl-5 text-compact text-text">
                         {composedResult.conflictReport.issues.map((issue, idx) => (
                           <li key={idx}>{formatConflictIssue(issue)}</li>
                         ))}
@@ -932,7 +932,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                     className="gap-4"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-3">
-                      <h3 className="text-[16px] font-semibold text-text">
+                      <h3 className="text-base font-semibold text-text">
                         {TEMPLATE_LIBRARY.drawingTitle}
                       </h3>
                       <TabList aria-label={TEMPLATE_LIBRARY.drawingViewLabel}>
@@ -961,7 +961,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                     title={TEMPLATE_LIBRARY.drawingDetailsTitle}
                     hint={TEMPLATE_LIBRARY.drawingDetailsHint}
                   >
-                    <dl className="grid grid-cols-1 gap-2 text-[14px] sm:grid-cols-[auto_1fr] sm:gap-x-6">
+                    <dl className="grid grid-cols-1 gap-2 text-compact sm:grid-cols-[auto_1fr] sm:gap-x-6">
                       <dt className="font-semibold text-text">Drawing source</dt>
                       <dd className="text-muted">
                         {selectedTemplate.drawingProvenance.sourceType.replace(/_/g, ' ')}
@@ -979,34 +979,34 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                 {/* Calm Bottom Preview: Measurements & Materials */}
                 <div className="grid grid-cols-1 gap-4 border-t border-line pt-6 sm:grid-cols-2">
                   <div className="space-y-2 rounded-card bg-surface p-4 dark:bg-wash">
-                    <h4 className="text-[15px] font-semibold text-text">
+                    <h4 className="text-label font-semibold text-text">
                       {TEMPLATE_LIBRARY.measurementsTitle(measurementNames.length)}
                     </h4>
-                    <p className="text-[14px] leading-relaxed text-muted">
+                    <p className="text-compact leading-relaxed text-muted">
                       {measurementNames.length > 0
                         ? measurementNames.join(', ')
                         : 'No measurements listed yet.'}
                     </p>
-                    <p className="text-[13px] text-muted">{TEMPLATE_LIBRARY.measurementsHelp}</p>
+                    <p className="text-meta text-muted">{TEMPLATE_LIBRARY.measurementsHelp}</p>
                   </div>
 
                   <div className="space-y-2 rounded-card bg-surface p-4 dark:bg-wash">
-                    <h4 className="text-[15px] font-semibold text-text">
+                    <h4 className="text-label font-semibold text-text">
                       {TEMPLATE_LIBRARY.materialsTitle(materialNames.length)}
                     </h4>
-                    <p className="text-[14px] leading-relaxed text-muted">
+                    <p className="text-compact leading-relaxed text-muted">
                       {materialNames.length > 0
                         ? materialNames.join(', ')
                         : 'No materials listed yet.'}
                     </p>
                     {composedResult.composedTemplate.constructionBlocks.length > 0 && (
-                      <p className="text-[13px] font-medium text-text">
+                      <p className="text-meta font-medium text-text">
                         {TEMPLATE_LIBRARY.sewingIncluded(
                           composedResult.composedTemplate.constructionBlocks.length,
                         )}
                       </p>
                     )}
-                    <p className="text-[13px] text-muted">{TEMPLATE_LIBRARY.materialsHelp}</p>
+                    <p className="text-meta text-muted">{TEMPLATE_LIBRARY.materialsHelp}</p>
                   </div>
                 </div>
 
@@ -1014,14 +1014,14 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                 <div className="grid grid-cols-1 gap-4 border-t border-line pt-6 md:grid-cols-2">
                   <div className="space-y-3 rounded-card bg-surface p-4 dark:bg-wash">
                     <div>
-                      <h4 className="text-[15px] font-semibold text-text">
+                      <h4 className="text-label font-semibold text-text">
                         {TEMPLATE_LIBRARY.includedStepsTitle}
                       </h4>
-                      <p className="text-[13px] text-muted">
+                      <p className="text-meta text-muted">
                         {TEMPLATE_LIBRARY.includedStepsHelp}
                       </p>
                     </div>
-                    <ul className="space-y-2 text-[14px]">
+                    <ul className="space-y-2 text-compact">
                       {Object.entries(selectedTemplate.sectionApplicability).map(([sec, level]) => (
                         <li
                           key={sec}
@@ -1050,12 +1050,12 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
 
                   <div className="space-y-3 rounded-card bg-surface p-4 dark:bg-wash">
                     <div>
-                      <h4 className="text-[15px] font-semibold text-text">
+                      <h4 className="text-label font-semibold text-text">
                         {TEMPLATE_LIBRARY.fillNextTitle}
                       </h4>
-                      <p className="text-[13px] text-muted">{TEMPLATE_LIBRARY.fillNextHelp}</p>
+                      <p className="text-meta text-muted">{TEMPLATE_LIBRARY.fillNextHelp}</p>
                     </div>
-                    <ul className="list-disc space-y-1.5 pl-5 text-[14px] text-text">
+                    <ul className="list-disc space-y-1.5 pl-5 text-compact text-text">
                       {TEMPLATE_LIBRARY.fillNextItems.map((item) => (
                         <li key={item}>{item}</li>
                       ))}
@@ -1070,10 +1070,10 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                     data-testid="template-governance-panel"
                   >
                     <div>
-                      <h3 className="text-[16px] font-semibold text-text">
+                      <h3 className="text-base font-semibold text-text">
                         Staff &amp; administrator template governance ({activeActor.role})
                       </h3>
-                      <p className="mt-0.5 text-[14px] text-muted">
+                      <p className="mt-0.5 text-compact text-muted">
                         Published versions stay locked. Editing a published template starts a new
                         draft version; only administrators can publish to customers.
                       </p>
@@ -1177,10 +1177,10 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                     {/* Immutable Version History */}
                     {templateVersions.length > 0 && (
                       <div className="space-y-2 rounded-card bg-surface p-4 dark:bg-wash">
-                        <h4 className="text-[14px] font-semibold text-text">
+                        <h4 className="text-compact font-semibold text-text">
                           Version history ({templateVersions.length})
                         </h4>
-                        <div className="space-y-2 text-[13px]">
+                        <div className="space-y-2 text-meta">
                           {templateVersions.map((ver) => (
                             <div
                               key={ver.id}
@@ -1221,7 +1221,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
               className="space-y-5"
               data-testid="modal-create-template-draft"
             >
-              <p className="m-0 text-[15px] text-muted">
+              <p className="m-0 text-label text-muted">
                 Staff and administrators can see this draft. Customers can see it after an
                 administrator publishes it.
               </p>
@@ -1267,7 +1267,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
               />
 
               {draftError && (
-                <p role="alert" className="rounded-card bg-wash px-4 py-3 text-[15px] text-danger">
+                <p role="alert" className="rounded-card bg-wash px-4 py-3 text-label text-danger">
                   {draftError}
                 </p>
               )}

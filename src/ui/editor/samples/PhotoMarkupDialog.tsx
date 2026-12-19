@@ -182,7 +182,7 @@ export function PhotoMarkupDialog({
                 aria-pressed={tool === 'pin'}
                 onClick={() => setTool('pin')}
                 data-testid="markup-tool-pin"
-                className={`inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-button px-3 text-[14px] outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+                className={`inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-button px-3 text-compact outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
                   tool === 'pin' ? 'bg-raised font-semibold text-text' : 'text-muted'
                 }`}
               >
@@ -194,7 +194,7 @@ export function PhotoMarkupDialog({
                 aria-pressed={tool === 'arrow'}
                 onClick={() => setTool('arrow')}
                 data-testid="markup-tool-arrow"
-                className={`inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-button px-3 text-[14px] outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+                className={`inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-button px-3 text-compact outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
                   tool === 'arrow' ? 'bg-raised font-semibold text-text' : 'text-muted'
                 }`}
               >
@@ -206,7 +206,7 @@ export function PhotoMarkupDialog({
                 aria-pressed={tool === 'select'}
                 onClick={() => setTool('select')}
                 data-testid="markup-tool-select"
-                className={`inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-button px-3 text-[14px] outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+                className={`inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-button px-3 text-compact outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
                   tool === 'select' ? 'bg-raised font-semibold text-text' : 'text-muted'
                 }`}
               >
@@ -214,7 +214,7 @@ export function PhotoMarkupDialog({
                 Select / Move
               </button>
             </div>
-            <p className="text-[13px] text-muted">
+            <p className="text-meta text-muted">
               {tool === 'pin'
                 ? 'Click on the photo to place a numbered pin.'
                 : tool === 'arrow'
@@ -395,11 +395,11 @@ export function PhotoMarkupDialog({
 
           {/* Numbered callout legend */}
           <div className="flex flex-col gap-3 rounded-card bg-surface p-4">
-            <h4 className="text-[15px] font-bold text-text">
+            <h4 className="text-label font-bold text-text">
               Callouts ({draft.length})
             </h4>
             {draft.length === 0 ? (
-              <p className="text-[14px] text-muted">
+              <p className="text-compact text-muted">
                 {isReadOnly
                   ? 'No callouts on this photo.'
                   : 'Click the photo to add numbered pins or drag to draw arrows.'}
@@ -419,16 +419,16 @@ export function PhotoMarkupDialog({
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
                           <span
-                            className={`inline-flex size-6 items-center justify-center rounded-full font-mono text-[12px] font-bold text-white ${
+                            className={`inline-flex size-6 items-center justify-center rounded-full font-mono text-micro font-bold text-white ${
                               isSelected ? 'bg-[#1d4ed8]' : 'bg-[#b91c1c]'
                             }`}
                           >
                             {item.number}
                           </span>
-                          <span className="text-[13px] font-semibold text-text">
+                          <span className="text-meta font-semibold text-text">
                             {item.kind === 'arrow' ? 'Arrow' : 'Pin'}
                           </span>
-                          <span className="font-mono text-[11px] text-muted">
+                          <span className="font-mono text-micro text-muted">
                             {Math.round(item.x)}%, {Math.round(item.y)}%
                           </span>
                         </div>
@@ -447,7 +447,7 @@ export function PhotoMarkupDialog({
                         )}
                       </div>
                       {isReadOnly ? (
-                        <p className="text-[14px] text-text">{item.note || 'No note'}</p>
+                        <p className="text-compact text-text">{item.note || 'No note'}</p>
                       ) : (
                         <input
                           type="text"
@@ -455,7 +455,7 @@ export function PhotoMarkupDialog({
                           placeholder="Add fit note (e.g. Collar gaping 1 cm)"
                           value={item.note}
                           onChange={ev => updateNote(item.id, ev.target.value)}
-                          className="min-h-9 w-full rounded-button border border-line-control bg-raised px-2.5 text-[14px] text-text outline-hidden focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus"
+                          className="min-h-9 w-full rounded-button border border-line-control bg-raised px-2.5 text-compact text-text outline-hidden focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus"
                         />
                       )}
                     </li>
@@ -471,7 +471,7 @@ export function PhotoMarkupDialog({
             href={photoUrl}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-accent underline"
+            className="inline-flex items-center gap-1.5 text-compact font-semibold text-accent underline"
           >
             <ExternalLink className="size-4" aria-hidden />
             Open original photo

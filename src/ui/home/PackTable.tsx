@@ -42,7 +42,7 @@ export function PackTable({
       <table className="w-full min-w-[56rem] border-collapse text-left">
         <caption className="sr-only">Your tech packs</caption>
         <thead>
-          <tr className="text-[15px] text-muted">
+          <tr className="text-label text-muted">
             {showSelection && (
               <th scope="col" className="w-12 px-2 py-2">
                 <label className="relative flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-button outline-hidden hover:bg-wash has-[:focus-visible]:outline-3 has-[:focus-visible]:outline-solid has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus">
@@ -121,11 +121,11 @@ export function PackTable({
                   </button>
                   {entry.organization.isFavorite && <div><FavouriteMark /></div>}
                 </td>
-                <td className="px-4 py-2 font-mono text-[13px] whitespace-nowrap text-muted">{entry.style.styleCode}</td>
-                <td className="px-4 py-2 text-[15px] text-muted">{kindName(entry)}</td>
+                <td className="px-4 py-2 font-mono text-meta whitespace-nowrap text-muted">{entry.style.styleCode}</td>
+                <td className="px-4 py-2 text-label text-muted">{kindName(entry)}</td>
                 <td className="px-4 py-2 whitespace-nowrap"><StatusChip tone={status.tone}>{status.label}</StatusChip></td>
-                <td className="px-4 py-2 text-[15px] text-muted">{progressText(entry.counts)}</td>
-                <td className="px-4 py-2 text-[15px] whitespace-nowrap text-muted">{changedOn(entry.updatedAt)}</td>
+                <td className="px-4 py-2 text-label text-muted">{progressText(entry.counts)}</td>
+                <td className="px-4 py-2 text-label whitespace-nowrap text-muted">{changedOn(entry.updatedAt)}</td>
                 <td className="px-4 py-2 text-right">
                   <PackMenu entry={entry} canChange={mayChange} actions={actions} />
                 </td>

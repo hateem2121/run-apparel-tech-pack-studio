@@ -43,7 +43,7 @@ export function ConfirmDialog({
       }}
     >
       <div className="flex flex-col gap-4">
-        <div className="flex flex-col gap-2 text-[15px] text-muted">
+        <div className="flex flex-col gap-2 text-label text-muted">
           {itemName && (
             <p className="m-0">
               <strong className="font-semibold text-text [overflow-wrap:anywhere]">{itemName}</strong>

@@ -49,7 +49,7 @@ export function Tab({ compact, ...props }: TabProps & { compact?: boolean }) {
         props.className,
         extra =>
           `flex min-h-11 cursor-pointer items-center rounded-button text-muted outline-hidden transition-colors duration-(--ui) ease-ui data-hovered:text-text data-selected:bg-raised data-selected:font-semibold data-selected:text-text data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-focus ${
-            compact ? 'flex-1 justify-center whitespace-nowrap px-2 text-[15px]' : 'px-4 text-body'
+            compact ? 'flex-1 justify-center whitespace-nowrap px-2 text-label' : 'px-4 text-body'
           } ${extra ?? ''}`,
       )}
     />

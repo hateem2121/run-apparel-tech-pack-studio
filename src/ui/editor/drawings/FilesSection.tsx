@@ -112,7 +112,7 @@ export function FilesSection({
         <h3 id="drawings-files-title" className="text-body font-bold">
           {DRAWINGS_STEP.filesTitle} ({assets.length})
         </h3>
-        <p className="text-[15px] text-muted">{DRAWINGS_STEP.filesHelp}</p>
+        <p className="text-label text-muted">{DRAWINGS_STEP.filesHelp}</p>
       </div>
 
       <StatusMessage
@@ -127,8 +127,8 @@ export function FilesSection({
         }
         className={
           !banner && assetsError
-            ? 'flex flex-wrap items-center justify-between gap-3 rounded-card bg-raised p-4 text-[15px] text-danger'
-            : `rounded-card bg-raised p-3 text-[15px] ${banner?.tone === 'err' ? 'text-danger' : 'text-accent'}`
+            ? 'flex flex-wrap items-center justify-between gap-3 rounded-card bg-raised p-4 text-label text-danger'
+            : `rounded-card bg-raised p-3 text-label ${banner?.tone === 'err' ? 'text-danger' : 'text-accent'}`
         }
       />
 
@@ -170,7 +170,7 @@ export function FilesSection({
 
       {assets.length === 0 ? (
         assetsError ? null : (
-          <p className="text-[15px] text-muted">{assetsLoading ? 'Loading files…' : DRAWINGS_STEP.noFiles}</p>
+          <p className="text-label text-muted">{assetsLoading ? 'Loading files…' : DRAWINGS_STEP.noFiles}</p>
         )
       ) : (
         <ul className="grid gap-3 sm:grid-cols-2">
@@ -205,7 +205,7 @@ export function FilesSection({
                   )}
                   <div className="flex min-w-0 flex-col gap-1">
                     <p className="font-semibold text-body [overflow-wrap:anywhere]">{asset.fileName}</p>
-                    <p className="text-[14px] text-muted">
+                    <p className="text-compact text-muted">
                       {describeFileKindLabel(asset.mimeType, asset.fileName)} · {describeFileSize(asset.sizeBytes)}
                     </p>
                     {asset.sanitizedSvgApplied && <StatusChip tone="warning">SVG cleaned</StatusChip>}
@@ -216,7 +216,7 @@ export function FilesSection({
                     href={downloadUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex min-h-9 items-center rounded-button border border-line-control bg-surface px-3 text-[14px] font-semibold text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
+                    className="inline-flex min-h-9 items-center rounded-button border border-line-control bg-surface px-3 text-compact font-semibold text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
                   >
                     Download
                   </a>

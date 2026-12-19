@@ -339,7 +339,7 @@ export function ProjectsHome(props: ProjectsHomeProps) {
                   <ToggleButton
                     key={id}
                     id={id}
-                    className="flex min-h-11 cursor-pointer items-center gap-2 rounded-button px-3 text-[15px] text-muted outline-hidden data-hovered:text-text data-selected:bg-raised data-selected:font-semibold data-selected:text-text data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-focus"
+                    className="flex min-h-11 cursor-pointer items-center gap-2 rounded-button px-3 text-label text-muted outline-hidden data-hovered:text-text data-selected:bg-raised data-selected:font-semibold data-selected:text-text data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-focus"
                   >
                     {id === 'cards' ? <LayoutGrid aria-hidden className="size-4" /> : <Rows3 aria-hidden className="size-4" />}
                     {id === 'cards' ? 'Cards' : 'Table'}
@@ -374,7 +374,7 @@ export function ProjectsHome(props: ProjectsHomeProps) {
 
       {!isFirstVisit && (
         <>
-          <p ref={countLine} tabIndex={-1} aria-live="polite" className="text-[15px] text-muted outline-hidden">
+          <p ref={countLine} tabIndex={-1} aria-live="polite" className="text-label text-muted outline-hidden">
             {isLoading ? 'Loading your tech packs…' : pageCount > 1 ? `${countText} · page ${currentPage} of ${pageCount}` : countText}
           </p>
 
@@ -386,11 +386,11 @@ export function ProjectsHome(props: ProjectsHomeProps) {
               className="sticky top-2 z-20 flex flex-wrap items-center justify-between gap-3 rounded-card border border-line-control bg-raised px-4 py-3 shadow-sm"
             >
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[15px] font-semibold text-text" data-testid="bulk-selected-count">
+                <span className="text-label font-semibold text-text" data-testid="bulk-selected-count">
                   {orderedSelectedIds.length} {orderedSelectedIds.length === 1 ? 'style' : 'styles'} selected
                 </span>
                 {overBatchLimit && (
-                  <span role="alert" className="text-[14px] font-semibold text-danger">
+                  <span role="alert" className="text-compact font-semibold text-danger">
                     Select up to {MAX_BATCH_STYLES} styles per batch export.
                   </span>
                 )}
@@ -441,7 +441,7 @@ export function ProjectsHome(props: ProjectsHomeProps) {
           {batchFeedback && (
             <div
               role={batchFeedback.tone === 'err' ? 'alert' : 'status'}
-              className={`flex flex-wrap items-center justify-between gap-3 rounded-card px-4 py-3 text-[15px] ${
+              className={`flex flex-wrap items-center justify-between gap-3 rounded-card px-4 py-3 text-label ${
                 batchFeedback.tone === 'err' ? 'bg-wash text-danger font-semibold' : 'bg-wash text-text'
               }`}
             >
@@ -501,7 +501,7 @@ export function ProjectsHome(props: ProjectsHomeProps) {
 
       {props.availableFixtures.length > 0 && (
         <section aria-label="Sample accounts" className="flex flex-col gap-3 rounded-card bg-wash p-5">
-          <p className="font-mono text-[13px] text-muted">[ Development only ]</p>
+          <p className="font-mono text-meta text-muted">[ Development only ]</p>
           <div className="max-w-sm">
             <Select label="Sample account" value={props.activeFixtureKey} onChange={key => key && props.onSwitchFixture(String(key))}>
               {props.availableFixtures.map(fixture => (
@@ -521,7 +521,7 @@ export function ProjectsHome(props: ProjectsHomeProps) {
       >
         {close => (
           <>
-            <p className="text-[15px] text-muted">
+            <p className="text-label text-muted">
               Generates one formatted PDF for {orderedSelectedIds.length}{' '}
               {orderedSelectedIds.length === 1 ? 'selected style' : 'selected styles'} with thumbnails,
               colourways, size ranges, main fabrics, and status.
@@ -551,16 +551,16 @@ export function ProjectsHome(props: ProjectsHomeProps) {
                   data-testid="layout-option-grid"
                   className="flex min-h-11 cursor-pointer flex-col items-start gap-0.5 rounded-card border border-line-control bg-surface p-3 text-left outline-hidden data-selected:border-text data-selected:bg-wash data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-focus"
                 >
-                  <span className="text-[15px] font-semibold text-text">Compact grid</span>
-                  <span className="text-[13px] text-muted">6 styles per page (2 × 3)</span>
+                  <span className="text-label font-semibold text-text">Compact grid</span>
+                  <span className="text-meta text-muted">6 styles per page (2 × 3)</span>
                 </ToggleButton>
                 <ToggleButton
                   id="list"
                   data-testid="layout-option-list"
                   className="flex min-h-11 cursor-pointer flex-col items-start gap-0.5 rounded-card border border-line-control bg-surface p-3 text-left outline-hidden data-selected:border-text data-selected:bg-wash data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-focus"
                 >
-                  <span className="text-[15px] font-semibold text-text">Detailed list</span>
-                  <span className="text-[13px] text-muted">4 styles per page with specs</span>
+                  <span className="text-label font-semibold text-text">Detailed list</span>
+                  <span className="text-meta text-muted">4 styles per page with specs</span>
                 </ToggleButton>
               </ToggleButtonGroup>
             </div>
@@ -590,7 +590,7 @@ export function ProjectsHome(props: ProjectsHomeProps) {
       >
         {close => (
           <>
-            <p className="text-[15px] text-muted">
+            <p className="text-label text-muted">
               Packages {orderedSelectedIds.length}{' '}
               {orderedSelectedIds.length === 1 ? 'selected style' : 'selected styles'} into a single
               ZIP archive with a top-level Collection Summary workbook and one subfolder per style.

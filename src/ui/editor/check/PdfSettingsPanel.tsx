@@ -335,7 +335,7 @@ export function PdfSettingsPanel({
         <div className="flex flex-col gap-4 pt-1">
           {PDF_SECTION_GROUPS.map(group => (
             <div key={group.name} className="flex flex-col gap-2 rounded-card bg-surface p-4">
-              <h4 className="text-[15px] font-bold text-text">{group.name}</h4>
+              <h4 className="text-label font-bold text-text">{group.name}</h4>
               <div className="flex flex-col gap-2">
                 {group.items.map(({ value: sectionId, label }) => {
                   const found = sectionById.get(sectionId);
@@ -575,7 +575,7 @@ export function PdfSettingsPanel({
       <TabPanel id="history">
         <div className="flex flex-col gap-3 pt-1">
           {exportHistory.length === 0 ? (
-            <p className="rounded-card bg-surface p-4 text-[15px] text-muted">
+            <p className="rounded-card bg-surface p-4 text-label text-muted">
               {PDF_STUDIO.noHistory}
             </p>
           ) : (
@@ -583,12 +583,12 @@ export function PdfSettingsPanel({
               {exportHistory.slice(0, 20).map(item => (
                 <li key={item.id} className="flex flex-col gap-1 rounded-card bg-surface p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-mono text-[15px] font-semibold text-text">
+                    <span className="font-mono text-label font-semibold text-text">
                       Rev #{item.projectRevision} · {item.pageCount} pages
                     </span>
                     <StatusChip tone="done">{item.documentStatusLabel}</StatusChip>
                   </div>
-                  <p className="text-[15px] text-muted">
+                  <p className="text-label text-muted">
                     {item.actorDisplayName} · {new Date(item.exportedAt).toLocaleString()}
                   </p>
                 </li>

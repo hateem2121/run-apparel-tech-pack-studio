@@ -373,13 +373,13 @@ export function MeasurementDiagramPanel({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <p className="m-0 text-[15px] font-bold text-text">Where to measure</p>
-          <p className="m-0 text-[15px] text-muted">
+          <p className="m-0 text-label font-bold text-text">Where to measure</p>
+          <p className="m-0 text-label text-muted">
             {activePom ? `${activePom.pomCode} · ${activePom.name}` : spec.title}
           </p>
         </div>
 
-        <div className="inline-flex rounded-button bg-wash p-0.5 text-[15px]">
+        <div className="inline-flex rounded-button bg-wash p-0.5 text-label">
           {mode === 'diagram' && (
             <>
               <button
@@ -657,11 +657,11 @@ export function MeasurementDiagramPanel({
       )}
 
       {uploadError && (
-        <p role="alert" className="m-0 text-[15px] text-danger">
+        <p role="alert" className="m-0 text-label text-danger">
           {uploadError}
         </p>
       )}
-      <p className="m-0 text-[15px] text-muted">
+      <p className="m-0 text-label text-muted">
         Click any arrow on the garment to jump to that measurement. Illustrative guide — your numbers govern production.
       </p>
     </aside>

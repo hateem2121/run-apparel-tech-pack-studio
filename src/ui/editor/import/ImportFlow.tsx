@@ -712,13 +712,13 @@ function ImportSteps({
         <div className="flex flex-col gap-2 rounded-card bg-surface p-5">
           <div className="flex items-center gap-2">
             <StatusChip tone="done">Imported</StatusChip>
-            <span className="font-mono text-[13px] text-muted">Version {committedJob.createdRevisionNumber}</span>
+            <span className="font-mono text-meta text-muted">Version {committedJob.createdRevisionNumber}</span>
           </div>
           <p className="text-body font-bold text-text">
             Brought in {committedJob.acceptedRecordsCount}{' '}
             {committedJob.acceptedRecordsCount === 1 ? 'row' : 'rows'} from {committedJob.fileName}.
           </p>
-          <p className="text-[15px] text-muted">
+          <p className="text-label text-muted">
             Your pack was saved as version {committedJob.createdRevisionNumber}. You can undo this import from More → Past imports.
           </p>
         </div>
@@ -748,7 +748,7 @@ function ImportSteps({
       whyNotComplete: IMPORT_FLOW.needFile,
       content: (
         <div className="flex flex-col gap-5">
-          <p className="text-[15px] text-muted">{IMPORT_FLOW.chooseHelp}</p>
+          <p className="text-label text-muted">{IMPORT_FLOW.chooseHelp}</p>
 
           <div className="flex flex-col gap-3 rounded-card bg-surface p-5">
             <input
@@ -767,20 +767,20 @@ function ImportSteps({
               </Button>
               {sourceFileName && <StatusChip tone="done">{sourceFileName}</StatusChip>}
             </div>
-            <p className="text-[15px] text-muted">
+            <p className="text-label text-muted">
               Maximum file size 5 MB. Imported values stay marked until you check them.
             </p>
           </div>
 
           <details className="rounded-card bg-surface p-4">
-            <summary className="min-h-11 cursor-pointer py-2 text-[15px] font-semibold text-text">
+            <summary className="min-h-11 cursor-pointer py-2 text-label font-semibold text-text">
               Supported file types
             </summary>
             <ul className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
               {Object.values(IMPORT_FORMAT_CAPABILITY_MATRIX).map(entry => (
-                <li key={entry.format} className="rounded-button bg-raised p-3 text-[15px]">
+                <li key={entry.format} className="rounded-button bg-raised p-3 text-label">
                   <p className="font-semibold text-text">{entry.label}</p>
-                  <p className="font-mono text-[13px] text-muted">{entry.extensions.join(', ')}</p>
+                  <p className="font-mono text-meta text-muted">{entry.extensions.join(', ')}</p>
                   <p className="mt-1 text-muted">{entry.truthfulLimitationNote}</p>
                 </li>
               ))}
@@ -800,7 +800,7 @@ function ImportSteps({
         : IMPORT_FLOW.needReadableRows,
       content: (
         <div className="flex flex-col gap-5">
-          <p className="text-[15px] text-muted">{IMPORT_FLOW.readHelp}</p>
+          <p className="text-label text-muted">{IMPORT_FLOW.readHelp}</p>
 
           {(pendingBackup || restoredPackName) && (
             <div className="flex flex-col gap-3 rounded-card bg-surface p-5">
@@ -809,7 +809,7 @@ function ImportSteps({
                   <p className="text-body font-bold text-text">
                     {pendingBackup.styleName} · {pendingBackup.styleCode}
                   </p>
-                  <p className="text-[15px] text-muted">
+                  <p className="text-label text-muted">
                     This is a saved pack backup ({pendingBackup.fileName}). Restore it as a new pack in Your tech packs.
                   </p>
                   <div className="flex flex-wrap gap-2">
@@ -837,7 +837,7 @@ function ImportSteps({
           {parsedDoc?.detectedFormat === 'cad_reference_only' && (
             <div className="flex flex-col gap-3 rounded-card bg-surface p-5">
               <p className="text-body font-bold text-text">{sourceFileName}</p>
-              <p className="text-[15px] text-muted">{sourceInfo?.truthfulLimitationNote}</p>
+              <p className="text-label text-muted">{sourceInfo?.truthfulLimitationNote}</p>
               <div>
                 <Button onPress={() => void downloadReference()}>
                   <Download className="size-4" aria-hidden />
@@ -855,19 +855,19 @@ function ImportSteps({
                   {sourceInfo && <StatusChip tone="done">{sourceInfo.label}</StatusChip>}
                 </div>
                 {parsedDoc.sheets.length > 0 && (
-                  <p className="text-[15px] text-muted">
+                  <p className="text-label text-muted">
                     Found {parsedDoc.sheets.length} {parsedDoc.sheets.length === 1 ? 'table' : 'tables'}
                     {activeSheet ? ` · ${activeSheet.totalRowCount} rows, ${activeSheet.headers.length} columns` : ''}.
                   </p>
                 )}
                 {parsedDoc.svgSummary && (
-                  <p className="text-[15px] text-muted">
+                  <p className="text-label text-muted">
                     Clean SVG flat drawing with {parsedDoc.svgSummary.editableShapesCount} shapes and{' '}
                     {parsedDoc.svgSummary.editableTextCount} text labels.
                   </p>
                 )}
                 {singleSheetAlreadyImported && (
-                  <p className="text-[15px] text-danger">
+                  <p className="text-label text-danger">
                     This same file was already brought in {previouslyImportedCount} time
                     {previouslyImportedCount === 1 ? '' : 's'}.
                   </p>
@@ -880,7 +880,7 @@ function ImportSteps({
                     <p className="text-body font-bold text-text">
                       Workbook sheets ({includedBatchSheets.length} of {batchSheets.length} included)
                     </p>
-                    <p className="text-[14px] text-muted">
+                    <p className="text-compact text-muted">
                       Unrecognised sheets are skipped by default.
                     </p>
                   </div>
@@ -906,13 +906,13 @@ function ImportSteps({
                                   ? TARGET_DOMAIN_LABELS[sheet.mapping.targetDomain]
                                   : 'Unrecognised'}
                               </StatusChip>
-                              <span className="font-mono text-[13px] text-muted">
+                              <span className="font-mono text-meta text-muted">
                                 {sheet.rowCount} {sheet.rowCount === 1 ? 'row' : 'rows'}
                               </span>
                             </div>
                           </div>
                           {alreadyImportedThisSheet && (
-                            <p className="text-[14px] text-danger">
+                            <p className="text-compact text-danger">
                               This sheet was already brought in from this workbook.
                             </p>
                           )}
@@ -944,8 +944,8 @@ function ImportSteps({
 
               {parsedDoc.warnings.length > 0 && (
                 <div className="flex flex-col gap-2 rounded-card bg-wash p-4">
-                  <p className="text-[15px] font-bold text-text">Notes about this file</p>
-                  <ul className="list-disc space-y-1 pl-5 text-[15px] text-text">
+                  <p className="text-label font-bold text-text">Notes about this file</p>
+                  <ul className="list-disc space-y-1 pl-5 text-label text-text">
                     {parsedDoc.warnings.slice(0, 10).map((w, idx) => (
                       <li key={idx}>{w}</li>
                     ))}
@@ -963,14 +963,14 @@ function ImportSteps({
 
               {parsedDoc.pdfPages.length > 0 && (
                 <div className="flex flex-col gap-3 rounded-card bg-surface p-4">
-                  <p className="text-[15px] font-bold text-text">
+                  <p className="text-label font-bold text-text">
                     PDF pages ({parsedDoc.pdfPages.length})
                   </p>
                   <ul className="flex flex-col gap-2">
                     {parsedDoc.pdfPages.map(pg => (
                       <li key={pg.pageNumber} className="flex flex-col gap-1.5 rounded-button bg-raised p-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-[15px] font-semibold text-text">Page {pg.pageNumber}</span>
+                          <span className="text-label font-semibold text-text">Page {pg.pageNumber}</span>
                           <StatusChip tone={!pg.requiresOcrForText && !pg.needsTableReview ? 'done' : 'warning'}>
                             {pg.hasDigitalTextLayer
                               ? pg.requiresOcrForText
@@ -982,7 +982,7 @@ function ImportSteps({
                           </StatusChip>
                         </div>
                         {pg.extractedText && (
-                          <pre className="max-h-28 overflow-y-auto whitespace-pre-wrap font-mono text-[13px] text-muted">
+                          <pre className="max-h-28 overflow-y-auto whitespace-pre-wrap font-mono text-meta text-muted">
                             {pg.extractedText}
                           </pre>
                         )}
@@ -1029,13 +1029,13 @@ function ImportSteps({
                   </div>
 
                   {scanAvailable && !canReadScan && (
-                    <p className="text-[15px] text-muted">
+                    <p className="text-label text-muted">
                       Automatic scan reading is not turned on here. Paste or type the chart text below instead.
                     </p>
                   )}
 
                   {currentScan && currentScan.lines.length > 0 && (
-                    <p className="text-[15px] text-muted">
+                    <p className="text-label text-muted">
                       Read {currentScan.lines.length} lines. Check codes and numbers against your original.
                     </p>
                   )}
@@ -1070,11 +1070,11 @@ function ImportSteps({
       whyNotComplete: 'Pick how the columns match to go on.',
       content: mappingConfig && parsedDoc ? (
         <div className="flex flex-col gap-5" data-testid="import-mapping-stage">
-          <p className="text-[15px] text-muted">{IMPORT_FLOW.matchHelp}</p>
+          <p className="text-label text-muted">{IMPORT_FLOW.matchHelp}</p>
 
           {isMultiSheetWorkbook && (
             <div className="flex flex-col gap-3 rounded-card bg-surface p-4" data-testid="multisheet-match-tabs">
-              <p className="text-[15px] font-bold text-text">
+              <p className="text-label font-bold text-text">
                 Review column matches for each included sheet ({includedBatchSheets.length})
               </p>
               <div className="flex flex-wrap gap-2">
@@ -1188,7 +1188,7 @@ function ImportSteps({
 
           {activeSheet && isSpreadsheet(parsedDoc.detectedFormat) && activeSheet.headers.length > 0 && (
             <details className="rounded-card bg-surface p-4">
-              <summary className="min-h-11 cursor-pointer py-2 text-[15px] font-semibold text-text">
+              <summary className="min-h-11 cursor-pointer py-2 text-label font-semibold text-text">
                 Column names row (currently row {activeSheet.detectedHeaderRowIndex + 1})
               </summary>
               <div className="mt-3 flex flex-wrap items-end gap-3">
@@ -1255,14 +1255,14 @@ function ImportSteps({
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
-                          <p className="text-[13px] text-muted">
+                          <p className="text-meta text-muted">
                             Column {rule.sourceColIndex + 1} · {COLUMN_MATCH_LABELS[rule.matchedByRule]}
                           </p>
                           <p className="text-body font-bold text-text [overflow-wrap:anywhere]">
                             {rule.sourceHeader}
                           </p>
                           {sample && (
-                            <p className="text-[15px] text-muted [overflow-wrap:anywhere]">
+                            <p className="text-label text-muted [overflow-wrap:anywhere]">
                               Example: {sample}
                             </p>
                           )}
@@ -1320,7 +1320,7 @@ function ImportSteps({
 
               {!readOnly && (
                 <details className="rounded-card bg-surface p-4">
-                  <summary className="min-h-11 cursor-pointer py-2 text-[15px] font-semibold text-text">
+                  <summary className="min-h-11 cursor-pointer py-2 text-label font-semibold text-text">
                     Save these column matches for next time
                   </summary>
                   <div className="mt-3 flex flex-wrap items-end gap-3">
@@ -1358,7 +1358,7 @@ function ImportSteps({
         : IMPORT_FLOW.needRowsToApply,
       content: (isMultiSheetWorkbook ? batchPreviewPlan : previewPlan) ? (
         <div className="flex flex-col gap-5" data-testid="import-reconcile-stage">
-          <p className="text-[15px] text-muted">{IMPORT_FLOW.changesHelp}</p>
+          <p className="text-label text-muted">{IMPORT_FLOW.changesHelp}</p>
 
           <div className="flex flex-wrap gap-2">
             {isMultiSheetWorkbook && batchPreviewPlan && (
@@ -1388,8 +1388,8 @@ function ImportSteps({
 
           {activeBlockingErrors.length > 0 && (
             <div role="alert" className="flex flex-col gap-2 rounded-card bg-wash p-4 text-danger">
-              <p className="text-[15px] font-bold">Fix these before bringing rows in</p>
-              <ul className="list-disc space-y-1 pl-5 text-[15px]">
+              <p className="text-label font-bold">Fix these before bringing rows in</p>
+              <ul className="list-disc space-y-1 pl-5 text-label">
                 {activeBlockingErrors.map((err, i) => (
                   <li key={i}>{err}</li>
                 ))}
@@ -1440,7 +1440,7 @@ function ImportSteps({
                               <p className="text-body font-bold text-text [overflow-wrap:anywhere]">
                                 <span className="font-mono">{rec.entityKeyCode}</span> {rec.entityDisplayName}
                               </p>
-                              <p className="font-mono text-[13px] text-muted">{rec.sourceLocationLabel}</p>
+                              <p className="font-mono text-meta text-muted">{rec.sourceLocationLabel}</p>
                             </div>
                             <StatusChip
                               tone={
@@ -1490,7 +1490,7 @@ function ImportSteps({
                           </Select>
 
                           {rec.validationErrors.length > 0 && (
-                            <ul className="list-disc space-y-1 pl-5 text-[15px] text-danger">
+                            <ul className="list-disc space-y-1 pl-5 text-label text-danger">
                               {rec.validationErrors.map((msg, idx) => (
                                 <li key={idx}>{msg}</li>
                               ))}
@@ -1500,7 +1500,7 @@ function ImportSteps({
                           {visibleFields.length > 0 && (
                             <dl className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                               {visibleFields.map((fd, idx) => (
-                                <div key={`${fd.fieldKey}-${idx}`} className="rounded-button bg-raised p-3 text-[15px]">
+                                <div key={`${fd.fieldKey}-${idx}`} className="rounded-button bg-raised p-3 text-label">
                                   <dt className="font-semibold text-text [overflow-wrap:anywhere]">{fd.fieldLabel}</dt>
                                   <dd className="text-muted [overflow-wrap:anywhere]">
                                     {String(importValueLabel(fd.fieldKey, fd.existingValue))} →{' '}
@@ -1508,7 +1508,7 @@ function ImportSteps({
                                       {String(importValueLabel(fd.fieldKey, fd.incomingNormalizedValue))}
                                     </strong>
                                     {fd.invalidatesPriorVerification && (
-                                      <span className="block text-[13px] text-danger">Needs a new check</span>
+                                      <span className="block text-meta text-danger">Needs a new check</span>
                                     )}
                                   </dd>
                                 </div>
@@ -1548,7 +1548,7 @@ function ImportSteps({
                         <p className="text-body font-bold text-text [overflow-wrap:anywhere]">
                           <span className="font-mono">{rec.entityKeyCode}</span> {rec.entityDisplayName}
                         </p>
-                        <p className="font-mono text-[13px] text-muted">{rec.sourceLocationLabel}</p>
+                        <p className="font-mono text-meta text-muted">{rec.sourceLocationLabel}</p>
                       </div>
                       <StatusChip
                         tone={
@@ -1595,7 +1595,7 @@ function ImportSteps({
                     </Select>
 
                     {rec.validationErrors.length > 0 && (
-                      <ul className="list-disc space-y-1 pl-5 text-[15px] text-danger">
+                      <ul className="list-disc space-y-1 pl-5 text-label text-danger">
                         {rec.validationErrors.map((msg, idx) => (
                           <li key={idx}>{msg}</li>
                         ))}
@@ -1603,7 +1603,7 @@ function ImportSteps({
                     )}
 
                     {rec.validationWarnings.length > 0 && (
-                      <ul className="list-disc space-y-1 pl-5 text-[15px] text-muted">
+                      <ul className="list-disc space-y-1 pl-5 text-label text-muted">
                         {rec.validationWarnings.map((msg, idx) => (
                           <li key={idx}>{msg}</li>
                         ))}
@@ -1613,7 +1613,7 @@ function ImportSteps({
                     {visibleFields.length > 0 && (
                       <dl className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                         {visibleFields.map((fd, idx) => (
-                          <div key={`${fd.fieldKey}-${idx}`} className="rounded-button bg-raised p-3 text-[15px]">
+                          <div key={`${fd.fieldKey}-${idx}`} className="rounded-button bg-raised p-3 text-label">
                             <dt className="font-semibold text-text [overflow-wrap:anywhere]">{fd.fieldLabel}</dt>
                             <dd className="text-muted [overflow-wrap:anywhere]">
                               {String(importValueLabel(fd.fieldKey, fd.existingValue))} →{' '}
@@ -1621,7 +1621,7 @@ function ImportSteps({
                                 {String(importValueLabel(fd.fieldKey, fd.incomingNormalizedValue))}
                               </strong>
                               {fd.invalidatesPriorVerification && (
-                                <span className="block text-[13px] text-danger">Needs a new check</span>
+                                <span className="block text-meta text-danger">Needs a new check</span>
                               )}
                             </dd>
                           </div>
@@ -1649,7 +1649,7 @@ function ImportSteps({
       whyNotComplete: IMPORT_FLOW.needConfirm,
       content: (
         <div className="flex flex-col gap-5">
-          <p className="text-[15px] text-muted">{IMPORT_FLOW.applyHelp}</p>
+          <p className="text-label text-muted">{IMPORT_FLOW.applyHelp}</p>
 
           <div className="flex flex-col gap-2 rounded-card bg-surface p-5">
             <p className="text-body font-bold text-text">
@@ -1660,7 +1660,7 @@ function ImportSteps({
                   ? TARGET_DOMAIN_LABELS[previewPlan.targetDomain]
                   : 'your pack'}
             </p>
-            <p className="text-[15px] text-muted">
+            <p className="text-label text-muted">
               From {sourceFileName}. Every changed number stays marked as unverified until you check it.
             </p>
           </div>
@@ -1690,7 +1690,7 @@ function ImportSteps({
   return (
     <div className="flex flex-col gap-4" data-testid="document-import-studio">
       {hasUnsavedChanges && !readOnly && (
-        <p role="status" className="rounded-card bg-wash p-3 text-[15px] text-text">
+        <p role="status" className="rounded-card bg-wash p-3 text-label text-text">
           This import checks your file against the last saved version. Your unsaved edits stay in the editor.
         </p>
       )}
@@ -1708,8 +1708,8 @@ function ImportSteps({
         icon={!errorMessage ? <Check className="size-4 shrink-0 text-accent" aria-hidden /> : undefined}
         className={
           errorMessage
-            ? 'rounded-card bg-wash p-4 text-[15px] text-danger'
-            : 'rounded-card bg-surface p-3 text-[15px] text-text'
+            ? 'rounded-card bg-wash p-4 text-label text-danger'
+            : 'rounded-card bg-surface p-3 text-label text-text'
         }
       />
 

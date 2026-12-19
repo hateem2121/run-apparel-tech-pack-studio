@@ -38,15 +38,15 @@ export function ResponsiveDialog({
         <AriaDialog className="flex min-h-0 max-sm:flex-1 flex-col outline-hidden">
           {({ close }) => (
             <>
-              <div className="flex shrink-0 items-center justify-between gap-4 px-6 pt-4 pb-2 sm:px-8 sm:pt-8 sm:pb-2 short:px-5 short:pt-3 short:pb-1">
-                <Heading slot="title" className="font-display text-[22px] font-bold short:text-[18px]">
+              <div className="flex shrink-0 items-center justify-between gap-4 px-safe-6 pt-safe-4 pb-2 sm:px-8 sm:pt-8 sm:pb-2 short:px-safe-5 short:pt-safe-3 short:pb-1">
+                <Heading slot="title" className="font-display text-title font-bold short:text-subhead">
                   {title}
                 </Heading>
                 <Button variant="quiet" aria-label="Close" onPress={close} className="px-0 sm:hidden">
                   <X aria-hidden className="size-6" />
                 </Button>
               </div>
-              <div className="flex min-h-0 max-sm:flex-1 flex-col gap-6 overflow-y-auto px-6 pt-2 pb-8 sm:gap-4 sm:px-8 short:gap-2 short:px-5 short:pt-1 short:pb-3">
+              <div className="flex min-h-0 max-sm:flex-1 flex-col gap-6 overflow-y-auto px-safe-6 pt-2 pb-safe-8 sm:gap-4 sm:px-8 sm:pb-8 short:gap-2 short:px-safe-5 short:pt-1 short:pb-safe-3">
                 {typeof children === 'function' ? children(close) : children}
               </div>
             </>

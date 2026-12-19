@@ -154,7 +154,7 @@ function ActiveCellEditor({
         <span
           id={errorId}
           role="alert"
-          className="max-w-56 whitespace-normal text-left font-display text-[13px] text-danger"
+          className="max-w-56 whitespace-normal text-left font-display text-meta text-danger"
         >
           {error}
         </span>
@@ -767,7 +767,7 @@ export function MeasurementTable({
             <tr role="row" aria-rowindex={1}>
               <th
                 scope="col"
-                className={`sticky left-0 z-10 min-w-44 border-r border-line bg-wash px-4 py-3 text-[15px] font-semibold ${
+                className={`sticky left-0 z-10 min-w-44 border-r border-line bg-wash px-4 py-3 text-label font-semibold ${
                   scrollShadows.left ? 'shadow-[4px_0_8px_-4px_var(--color-line-control)]' : ''
                 }`}
               >
@@ -779,7 +779,7 @@ export function MeasurementTable({
                   scope="col"
                   aria-label={heading.ariaLabel !== heading.label ? heading.ariaLabel : undefined}
                   title={heading.ariaLabel !== heading.label ? heading.ariaLabel : undefined}
-                  className={`whitespace-nowrap bg-wash px-2.5 py-3 text-right text-[15px] font-semibold ${
+                  className={`whitespace-nowrap bg-wash px-2.5 py-3 text-right text-label font-semibold ${
                     index === 3 ? 'min-w-[84px]' : 'min-w-[68px]'
                   }`}
                 >
@@ -827,9 +827,9 @@ export function MeasurementTable({
                         }`}
                       >
                         <span className="flex items-center gap-2">
-                          <span className="font-mono text-[13px] text-muted">{pom.pomCode}</span>
+                          <span className="font-mono text-meta text-muted">{pom.pomCode}</span>
                           {pom.linkedDrawingAnnotationIds.length > 0 && (
-                            <span className="inline-flex items-center gap-1 font-mono text-[13px] text-accent">
+                            <span className="inline-flex items-center gap-1 font-mono text-meta text-accent">
                               <Link2 className="size-3.5" aria-hidden />
                               Pin ({pom.linkedDrawingAnnotationIds.length})
                             </span>
@@ -875,7 +875,7 @@ export function MeasurementTable({
                           }}
                         />
                       ) : isReadOnlyStep ? (
-                        <span className="font-display text-[13px] text-muted">
+                        <span className="font-display text-meta text-muted">
                           {GRADING_METHOD_SHORT_LABELS[pom.gradingMethod]}
                         </span>
                       ) : isOverridden || (isActive && !isReadOnly && isSizeCol && locked !== null) ? (
@@ -897,7 +897,7 @@ export function MeasurementTable({
                                 event.stopPropagation();
                                 handleUnlockSizeOverride(pom, column.size);
                               }}
-                              className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-display text-[12px] font-semibold text-text bg-wash hover:bg-raised focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus"
+                              className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-display text-micro font-semibold text-text bg-wash hover:bg-raised focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus"
                             >
                               <LockOpen className="size-3" aria-hidden />
                               Unlock
@@ -911,7 +911,7 @@ export function MeasurementTable({
                                 event.stopPropagation();
                                 handleRevertSizeOverride(pom, column.size);
                               }}
-                              className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-display text-[12px] font-semibold text-text bg-wash hover:bg-raised focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus"
+                              className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-display text-micro font-semibold text-text bg-wash hover:bg-raised focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus"
                             >
                               <RotateCcw className="size-3" aria-hidden />
                               Revert
@@ -1048,12 +1048,12 @@ export function MeasurementTable({
       </div>
 
       {hasOutOfSyncGrading && (
-        <p className="rounded-card bg-wash p-3 text-[15px] text-text">
+        <p className="rounded-card bg-wash p-3 text-label text-text">
           Some saved sizes no longer match their grading rules. Click Recalculate sizes, check the numbers, then save.
         </p>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[15px] text-muted">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-label text-muted">
         <p className="m-0 hidden md:block">
           Arrows move · Enter or F2 to type · Esc to cancel · paste from a spreadsheet · Cmd/Ctrl+Z to undo
         </p>
@@ -1082,13 +1082,13 @@ export function MeasurementTable({
             })}
           </div>
           {hasMixedUnits && (
-            <span className="font-mono text-[13px] text-muted">mixed rows</span>
+            <span className="font-mono text-meta text-muted">mixed rows</span>
           )}
         </div>
       </div>
 
       {rows.length === 0 ? (
-        <p className="rounded-card bg-raised p-4 text-[15px] text-muted">
+        <p className="rounded-card bg-raised p-4 text-label text-muted">
           {searchQuery.trim() ? 'No measurements match your search.' : 'No measurements added yet.'}
         </p>
       ) : diagramOpen ? (
@@ -1113,7 +1113,7 @@ export function MeasurementTable({
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p role="status" aria-live="polite" className="text-[15px] text-muted">
+        <p role="status" aria-live="polite" className="text-label text-muted">
           {message}
         </p>
         {pageCount > 1 && (
@@ -1121,7 +1121,7 @@ export function MeasurementTable({
             <Button size="small" isDisabled={!table.getCanPreviousPage()} onPress={() => table.previousPage()}>
               ← Previous 50
             </Button>
-            <span className="text-[15px] text-muted">
+            <span className="text-label text-muted">
               Page {table.state.pagination.pageIndex + 1} of {pageCount}
             </span>
             <Button size="small" isDisabled={!table.getCanNextPage()} onPress={() => table.nextPage()}>

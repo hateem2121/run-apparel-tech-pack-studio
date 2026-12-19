@@ -52,7 +52,7 @@ function NavLink({
         event.preventDefault();
         onGo(place);
       }}
-      className={`relative inline-flex min-h-11 items-center whitespace-nowrap rounded-button px-2.5 text-[15px] outline-hidden hover:text-text focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus xl:px-3 ${
+      className={`relative inline-flex min-h-11 items-center whitespace-nowrap rounded-button px-2.5 text-label outline-hidden hover:text-text focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus xl:px-3 ${
         isCurrent
           ? 'font-semibold text-text after:absolute after:inset-x-3 after:bottom-1.5 after:h-[3px] after:rounded-full after:bg-volt'
           : 'text-muted'
@@ -129,7 +129,7 @@ export function AppHeader(props: AppHeaderProps) {
       {adminLinks.length > 0 && (
         <details ref={adminRef} className="group relative">
           <summary
-            className={`inline-flex min-h-11 cursor-pointer list-none items-center gap-1 whitespace-nowrap rounded-button px-2.5 text-[15px] outline-hidden hover:text-text focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus xl:px-3 [&::-webkit-details-marker]:hidden ${
+            className={`inline-flex min-h-11 cursor-pointer list-none items-center gap-1 whitespace-nowrap rounded-button px-2.5 text-label outline-hidden hover:text-text focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus xl:px-3 [&::-webkit-details-marker]:hidden ${
               adminIsCurrent ? 'font-semibold text-text' : 'text-muted'
             }`}
           >
@@ -169,6 +169,7 @@ export function AppHeader(props: AppHeaderProps) {
             size="small"
             aria-label={THEME.menuLabel}
             data-testid="btn-theme-menu"
+            className="whitespace-nowrap"
           >
             <SunMoon aria-hidden className="size-4 shrink-0" />
             <span className="lg:hidden 2xl:inline">{THEME.menuLabel}</span>
@@ -188,21 +189,21 @@ export function AppHeader(props: AppHeaderProps) {
         aria-label="Help and support"
         data-testid="link-support"
         onClick={() => setMenuOpen(false)}
-        className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 whitespace-nowrap rounded-button px-3 text-[15px] font-semibold text-text outline-hidden transition-colors duration-(--ui) ease-ui hover:bg-wash focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus"
+        className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 whitespace-nowrap rounded-button px-3 text-label font-semibold text-text outline-hidden transition-colors duration-(--ui) ease-ui hover:bg-wash focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus"
       >
         <HelpCircle aria-hidden className="size-4 shrink-0" />
         <span className="lg:hidden 2xl:inline">Support</span>
       </a>
       {unreadAlerts !== null && (
-        <Button variant="quiet" size="small" onPress={onOpenAlerts} data-testid="btn-open-notifications">
+        <Button variant="quiet" size="small" onPress={onOpenAlerts} data-testid="btn-open-notifications" className="whitespace-nowrap">
           Alerts{unreadAlerts > 0 ? ` (${unreadAlerts})` : ''}
         </Button>
       )}
-      <Button variant="quiet" size="small" onPress={onOpenAccount}>
+      <Button variant="quiet" size="small" onPress={onOpenAccount} className="whitespace-nowrap">
         {accountLabel}
       </Button>
       {onSignOut && (
-        <Button variant="quiet" size="small" onPress={onSignOut}>
+        <Button variant="quiet" size="small" onPress={onSignOut} className="whitespace-nowrap">
           Sign out
         </Button>
       )}
@@ -210,8 +211,8 @@ export function AppHeader(props: AppHeaderProps) {
   );
 
   return (
-    <header data-testid="app-header" className="relative z-30 bg-surface font-display text-text">
-      <div className="flex min-h-14 items-center gap-2 px-4 py-1.5 lg:min-h-16 lg:gap-2 lg:px-4 lg:py-2.5 xl:gap-4 xl:px-6">
+    <header data-testid="app-header" className="relative z-30 bg-surface font-display text-text pt-safe px-safe">
+      <div className="flex min-h-14 items-center gap-2 px-4 py-1.5 lg:min-h-16 lg:gap-2 lg:px-4 lg:py-2 xl:gap-4 xl:px-6">
         <a
           href="/"
           onClick={event => {
@@ -220,8 +221,8 @@ export function AppHeader(props: AppHeaderProps) {
           }}
           className="inline-flex min-h-11 shrink-0 items-baseline gap-2 rounded-button text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
         >
-          <span data-brand className="text-[17px] font-extrabold tracking-wide text-text">RUN APPAREL</span>
-          <span className="hidden text-[15px] text-muted xl:inline">Tech Pack Studio</span>
+          <span data-brand className="text-body font-extrabold tracking-wide text-text">RUN APPAREL</span>
+          <span className="hidden text-label text-muted xl:inline">Tech Pack Studio</span>
         </a>
 
         {/* One set of links: in the row from 1024px, in the Menu panel below that. */}
@@ -241,7 +242,7 @@ export function AppHeader(props: AppHeaderProps) {
         <div className="ml-auto flex items-center gap-1 lg:ml-0">
           {onNewPack && (
             // On narrow phones the button shows "+ New"; its name stays "New tech pack".
-            <Button variant="primary" size="small" onPress={onNewPack} aria-label="New tech pack">
+            <Button variant="primary" size="small" onPress={onNewPack} aria-label="New tech pack" className="whitespace-nowrap">
               <Plus aria-hidden className="size-5 sm:hidden" />
               <span>
                 New<span className="hidden sm:inline">&nbsp;tech pack</span>

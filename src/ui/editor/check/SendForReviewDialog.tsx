@@ -241,15 +241,15 @@ function SendForReviewSteps({
         <div className="flex flex-col gap-4">
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="flex flex-col gap-1 rounded-card bg-surface p-4">
-              <span className="text-[13px] text-muted">Pack and style</span>
+              <span className="text-meta text-muted">Pack and style</span>
               <span className="text-body font-bold text-text">{project.style.styleName}</span>
-              <span className="font-mono text-[13px] text-muted">
+              <span className="font-mono text-meta text-muted">
                 {project.style.styleCode} · {project.revisionLabel} (Rev #{project.revisionNumber})
               </span>
             </div>
             <div className="flex flex-col gap-1 rounded-card bg-surface p-4">
-              <span className="text-[13px] text-muted">What is in this draft</span>
-              <span className="font-mono text-[15px] text-text tabular-nums">
+              <span className="text-meta text-muted">What is in this draft</span>
+              <span className="font-mono text-label text-text tabular-nums">
                 {project.pointsOfMeasure.length}{' '}
                 {project.pointsOfMeasure.length === 1 ? 'measurement' : 'measurements'} ·{' '}
                 {project.bomEntries.length} {project.bomEntries.length === 1 ? 'part' : 'parts'} ·{' '}
@@ -257,7 +257,7 @@ function SendForReviewSteps({
                 {project.constructionSpecs.length === 1 ? 'sewing step' : 'sewing steps'} ·{' '}
                 {project.drawings.length} {project.drawings.length === 1 ? 'drawing' : 'drawings'}
               </span>
-              <span className="text-[13px] text-muted">
+              <span className="text-meta text-muted">
                 Unit: {project.baseMeasurementUnit} · Starting size: {metrics.baseSizeCode}
               </span>
             </div>
@@ -269,7 +269,7 @@ function SendForReviewSteps({
                 ? CHECK_SEND.readyLabel
                 : `${validationReport.counts.errors} missing`}
             </StatusChip>
-            <span className="text-[15px] text-text">
+            <span className="text-label text-text">
               {validationReport.counts.warnings}{' '}
               {validationReport.counts.warnings === 1 ? 'check' : 'checks'} to review ·{' '}
               {metrics.unverifiedPomCount} unchecked{' '}
@@ -281,10 +281,10 @@ function SendForReviewSteps({
 
           {validationReport.findings.length > 0 && (
             <div className="flex flex-col gap-2 rounded-card bg-surface p-4">
-              <p className="text-[15px] font-semibold text-text">
+              <p className="text-label font-semibold text-text">
                 Notes found in this draft ({validationReport.findings.length})
               </p>
-              <p className="text-[15px] text-muted">
+              <p className="text-label text-muted">
                 Draft notes do not block sending for review. Staff will see them alongside your copy.
               </p>
               <ul className="flex flex-col gap-2 pt-1">
@@ -294,10 +294,10 @@ function SendForReviewSteps({
                       <StatusChip tone={severityTone(finding.severity)}>
                         {severityLabel(finding.severity)}
                       </StatusChip>
-                      <span className="text-[13px] text-muted">{findingStepName(finding)}</span>
+                      <span className="text-meta text-muted">{findingStepName(finding)}</span>
                     </div>
-                    <span className="text-[15px] font-semibold text-text">{finding.title}</span>
-                    <span className="text-[15px] text-muted">
+                    <span className="text-label font-semibold text-text">{finding.title}</span>
+                    <span className="text-label text-muted">
                       {finding.remediationHint}
                     </span>
                   </li>
@@ -316,7 +316,7 @@ function SendForReviewSteps({
       content: (
         <div className="flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-surface p-4">
-            <p className="max-w-prose text-[15px] text-text">
+            <p className="max-w-prose text-label text-text">
               Staff get a locked copy of revision {project.revisionNumber}, its factory PDF, and any
               shared files you tick below.
             </p>
@@ -335,12 +335,12 @@ function SendForReviewSteps({
           </div>
 
           <div className="flex flex-col gap-2 rounded-card bg-surface p-4">
-            <h4 className="flex items-center gap-2 text-[15px] font-semibold text-text">
+            <h4 className="flex items-center gap-2 text-label font-semibold text-text">
               <Paperclip aria-hidden className="size-4 text-accent" />
               Shared files to include ({sharedAssets.length})
             </h4>
             {sharedAssets.length === 0 ? (
-              <p className="text-[15px] text-muted">
+              <p className="text-label text-muted">
                 No shared files are attached to this pack. Your full spec and PDF will still be sent.
               </p>
             ) : (
@@ -369,14 +369,14 @@ function SendForReviewSteps({
 
           {privateAssets.length > 0 && (
             <div className="flex flex-col gap-2 rounded-card bg-wash p-4">
-              <h4 className="flex items-center gap-2 text-[15px] font-semibold text-muted">
+              <h4 className="flex items-center gap-2 text-label font-semibold text-muted">
                 <Lock aria-hidden className="size-4" />
                 Private files kept off this copy ({privateAssets.length})
               </h4>
-              <p className="text-[15px] text-muted">
+              <p className="text-label text-muted">
                 Private files are never shared with RUN APPAREL staff.
               </p>
-              <ul className="flex flex-col gap-1 text-[15px] text-muted">
+              <ul className="flex flex-col gap-1 text-label text-muted">
                 {privateAssets.map(asset => (
                   <li key={asset.id} className="truncate">
                     {asset.fileName}
@@ -473,7 +473,7 @@ function SendForReviewSteps({
         <div className="flex flex-col gap-4">
           {!draftSaved && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash p-4">
-              <p className="text-[15px] font-semibold text-text">
+              <p className="text-label font-semibold text-text">
                 Save the pack first so your latest edits are included.
               </p>
               <Button
@@ -488,11 +488,11 @@ function SendForReviewSteps({
 
           <div className="flex flex-col gap-2 rounded-card bg-surface p-4">
             <h4 className="text-body font-bold text-text">Check what you are sharing</h4>
-            <p className="text-[15px] text-muted">{CHECK_SEND.confirmHelp}</p>
+            <p className="text-label text-muted">{CHECK_SEND.confirmHelp}</p>
             {selectedAssetIds.length > 0 ? (
               <ul
                 aria-label="Files to share"
-                className="list-disc space-y-1 pl-5 text-[15px] text-text"
+                className="list-disc space-y-1 pl-5 text-label text-text"
               >
                 {sharedAssets
                   .filter(asset => selectedAssetIds.includes(asset.id))
@@ -503,10 +503,10 @@ function SendForReviewSteps({
                   ))}
               </ul>
             ) : (
-              <p className="text-[15px] text-muted">No extra files selected.</p>
+              <p className="text-label text-muted">No extra files selected.</p>
             )}
             {submissions.length > 0 && (
-              <p className="text-[15px] text-muted">
+              <p className="text-label text-muted">
                 {previousSubmissionId
                   ? `Linked to Submission #${submissions.find(s => s.id === previousSubmissionId)?.submissionSequence ?? 'selected'}.`
                   : 'Not linked to an earlier round.'}
@@ -525,7 +525,7 @@ function SendForReviewSteps({
           </div>
 
           {submitError && (
-            <p role="alert" className="rounded-card bg-wash p-4 text-[15px] text-danger">
+            <p role="alert" className="rounded-card bg-wash p-4 text-label text-danger">
               {submitError}
             </p>
           )}
@@ -543,12 +543,12 @@ function SendForReviewSteps({
             <div className="flex flex-wrap items-center gap-2">
               <CheckCircle2 aria-hidden className="size-5 text-done" />
               <StatusChip tone="done">Sent for review</StatusChip>
-              <span className="font-mono text-[15px] font-semibold text-text tabular-nums">
+              <span className="font-mono text-label font-semibold text-text tabular-nums">
                 Submission #{committedReceipt.submission.submissionSequence} · Rev{' '}
                 {committedReceipt.submission.submittedRevision}
               </span>
             </div>
-            <p className="text-[15px] text-text">
+            <p className="text-label text-text">
               Your locked copy was saved on{' '}
               <time dateTime={committedReceipt.submission.submittedAt}>
                 {new Date(committedReceipt.submission.submittedAt).toLocaleString()}
@@ -556,12 +556,12 @@ function SendForReviewSteps({
               with {committedReceipt.frozenAssets.length}{' '}
               {committedReceipt.frozenAssets.length === 1 ? 'file' : 'files'}.
             </p>
-            <p className="text-[15px] text-muted">
+            <p className="text-label text-muted">
               {factoryApprovalLabel(committedReceipt.submission.factoryApprovalStatus)}. Physical
               sample sign-off is a separate step.
             </p>
             {committedReceipt.notificationWarning && (
-              <p className="text-[15px] text-warning">{committedReceipt.notificationWarning}</p>
+              <p className="text-label text-warning">{committedReceipt.notificationWarning}</p>
             )}
           </div>
 
@@ -592,10 +592,10 @@ function SendForReviewSteps({
           </div>
 
           <details className="rounded-card bg-wash px-4 py-1">
-            <summary className="flex min-h-11 cursor-pointer items-center text-[15px] font-semibold text-text">
+            <summary className="flex min-h-11 cursor-pointer items-center text-label font-semibold text-text">
               Verification details
             </summary>
-            <div className="flex flex-col gap-1 pb-3 font-mono text-[13px] text-muted">
+            <div className="flex flex-col gap-1 pb-3 font-mono text-meta text-muted">
               <span>ID: {committedReceipt.submission.id}</span>
               <span>
                 Snapshot hash: {committedReceipt.submission.snapshotSha256Hex.slice(0, 20)}…
@@ -615,7 +615,7 @@ function SendForReviewSteps({
           </details>
         </div>
       ) : (
-        <p className="text-[15px] text-muted">Complete the earlier steps to receive a receipt.</p>
+        <p className="text-label text-muted">Complete the earlier steps to receive a receipt.</p>
       ),
     },
   ];

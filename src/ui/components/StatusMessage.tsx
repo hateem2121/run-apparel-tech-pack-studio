@@ -43,8 +43,8 @@ const IDLE_CLASS = 'pointer-events-none absolute m-0 h-0 w-0 overflow-hidden bor
 function defaultVisibleClass(tone: StatusMessageTone, hasControls: boolean): string {
   const colour = tone === 'error' ? 'text-danger' : 'text-text';
   return hasControls
-    ? `flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash p-4 text-[15px] ${colour}`
-    : `rounded-card bg-wash px-4 py-3 text-[15px] ${colour}`;
+    ? `flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash p-4 text-label ${colour}`
+    : `rounded-card bg-wash px-4 py-3 text-label ${colour}`;
 }
 
 /**

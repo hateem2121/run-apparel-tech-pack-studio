@@ -118,7 +118,7 @@ export function StyleStep({
 
   return (
     <div className="flex flex-col gap-8" data-testid="style-step">
-      <p className="text-[15px] text-muted">
+      <p className="text-label text-muted">
         {STYLE_STEP.kind(style.categoryId === 'custom_category' && style.customCategoryName ? style.customCategoryName : kind)}
       </p>
 
@@ -200,7 +200,7 @@ export function StyleStep({
           className="flex flex-col gap-3"
         >
           <Label className="text-body font-semibold">{termLabel('startingSize')}</Label>
-          <Text slot="description" className="text-[15px] text-muted">{STYLE_STEP.startingSizeHelp}</Text>
+          <Text slot="description" className="text-label text-muted">{STYLE_STEP.startingSizeHelp}</Text>
           <div className="flex flex-wrap gap-2">
             {sizes.map(size => (
               <RadioField key={size.id} value={size.id} isDisabled={size.applicable === false}>
@@ -250,7 +250,7 @@ export function StyleStep({
               {plan.changes.length > 0 ? (
                 <div className="flex flex-col gap-2">
                   <p>{STYLE_STEP.baseChanges(plan.changes.length)}</p>
-                  <ul className="flex max-h-56 flex-col gap-1 overflow-y-auto pl-5 text-[15px]">
+                  <ul className="flex max-h-56 flex-col gap-1 overflow-y-auto pl-5 text-label">
                     {plan.changes.map(change => (
                       <li key={`${change.pomId}-${change.size}`} className="list-disc">
                         {change.name}, size {change.size}: {change.before === null ? 'blank' : `${change.before} ${change.unit}`} → {change.after === null ? 'blank' : `${change.after} ${change.unit}`}
@@ -348,7 +348,7 @@ export function StyleStep({
                 );
               })}
             </ul>
-            <p id="style-start-cannot-go" className="text-[15px] text-muted">{STYLE_STEP.cannotRemoveStart}</p>
+            <p id="style-start-cannot-go" className="text-label text-muted">{STYLE_STEP.cannotRemoveStart}</p>
             <form
               className="flex flex-wrap items-end gap-3"
               onSubmit={event => {
@@ -367,7 +367,7 @@ export function StyleStep({
               </div>
               <Button type="submit">{STYLE_STEP.addSize}</Button>
             </form>
-            <p role="status" aria-live="polite" className="text-[15px] text-danger">{sizeMessage}</p>
+            <p role="status" aria-live="polite" className="text-label text-danger">{sizeMessage}</p>
             <div className="flex justify-end">
               <Button variant="primary" onPress={close}>{STYLE_STEP.done}</Button>
             </div>

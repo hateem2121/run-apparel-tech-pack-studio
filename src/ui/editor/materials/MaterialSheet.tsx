@@ -100,7 +100,7 @@ export function MaterialSheet({
             className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-line bg-surface px-4 py-3"
             data-testid="material-library-banner"
           >
-            <div className="flex items-center gap-2 text-[14px]">
+            <div className="flex items-center gap-2 text-compact">
               {material.libraryItemId && material.syncMode !== 'detached' ? (
                 <>
                   <Link2 aria-hidden className="size-4 text-accent" />
@@ -173,7 +173,7 @@ export function MaterialSheet({
             )}
           </div>
           {libraryNotice && (
-            <p role="status" className="text-[14px] text-muted">
+            <p role="status" className="text-compact text-muted">
               {libraryNotice}
             </p>
           )}
@@ -270,7 +270,7 @@ export function MaterialSheet({
               </div>
               {material.weightSpec.value !== null &&
                 (material.weightUnit === 'gsm' || material.weightUnit === 'oz_yd2') && (
-                  <p className="font-mono text-[13px] text-muted" data-testid="fabric-weight-conversion">
+                  <p className="font-mono text-meta text-muted" data-testid="fabric-weight-conversion">
                     {material.weightUnit === 'oz_yd2'
                       ? `${material.weightSpec.value} oz/yd² ≈ ${convertFabricWeight(material.weightSpec.value, 'oz_yd2', 'gsm')} GSM`
                       : `${material.weightSpec.value} GSM ≈ ${convertFabricWeight(material.weightSpec.value, 'gsm', 'oz_yd2')} oz/yd²`}

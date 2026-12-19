@@ -33,12 +33,12 @@ export function CheckboxGroup({
         className={
           hideLegend
             ? 'sr-only'
-            : `block w-full p-0 text-[15px] font-semibold text-text ${legendClassName ?? 'mb-1'}`
+            : `block w-full p-0 text-label font-semibold text-text ${legendClassName ?? 'mb-1'}`
         }
       >
         {legend}
       </legend>
-      {description && <p className="mb-2 text-[15px] text-muted">{description}</p>}
+      {description && <p className="mb-2 text-label text-muted">{description}</p>}
       <div className={className}>{children}</div>
     </fieldset>
   );
@@ -75,7 +75,7 @@ export function CheckboxRow({ label, isSelected, onChange, description, isDisabl
       </span>
       <span className="flex flex-col gap-0.5">
         <span className="text-body text-text">{label}</span>
-        {description && <span className="text-[15px] text-muted">{description}</span>}
+        {description && <span className="text-label text-muted">{description}</span>}
       </span>
     </label>
   );

@@ -36,8 +36,8 @@ export function TextField({ label, description, errorMessage, placeholder, multi
           className="h-12 w-full rounded-button border border-line-control bg-raised px-4 text-body text-text outline-hidden placeholder:text-muted data-focused:outline-3 data-focused:outline-solid data-focused:outline-offset-2 data-focused:outline-focus data-invalid:border-danger"
         />
       )}
-      {description && <Text slot="description" className="text-[15px] text-muted">{description}</Text>}
-      <FieldError className="text-[15px] text-danger">{errorMessage}</FieldError>
+      {description && <Text slot="description" className="text-label text-muted">{description}</Text>}
+      <FieldError className="text-label text-danger">{errorMessage}</FieldError>
     </AriaTextField>
   );
 }

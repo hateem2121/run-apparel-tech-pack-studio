@@ -1504,7 +1504,7 @@ export default function App() {
           <div className="space-y-6">
             {activeActor.role === 'admin' && (
               <section aria-label="Administration" className="space-y-3 rounded-card bg-surface p-4 text-text sm:p-5">
-                <h2 className="text-[18px] font-semibold text-text">Administration</h2>
+                <h2 className="text-subhead font-semibold text-text">Administration</h2>
                 <div className="flex flex-wrap gap-2">
                   <Button
                     variant="secondary"
@@ -1543,7 +1543,7 @@ export default function App() {
                 </section>
               ) : !home ? (
                 <div aria-busy="true" className="flex flex-col gap-5">
-                  <p role="status" className="text-[15px] text-muted">Opening your tech packs…</p>
+                  <p role="status" className="text-label text-muted">Opening your tech packs…</p>
                   <SkeletonCardGrid />
                 </div>
               ) : (
@@ -1673,8 +1673,8 @@ export default function App() {
 
         {activeNav === 'review_queue' && activeActor?.role === 'customer' && (
           <section className="mx-auto flex max-w-lg flex-col items-start gap-3 rounded-panel bg-surface p-6 font-display text-body text-text">
-            <h1 className="text-[22px] font-bold text-text">Staff review page</h1>
-            <p className="text-[15px] text-muted">
+            <h1 className="text-title font-bold text-text">Staff review page</h1>
+            <p className="text-label text-muted">
               Open a pack from Projects to see your sent rounds and notes.
             </p>
             <Button onPress={() => setActiveNav('workspace')}>Go to Projects</Button>
@@ -1720,8 +1720,8 @@ export default function App() {
               aria-label="Staff access required"
               className="mx-auto flex max-w-lg flex-col items-start gap-3 rounded-panel bg-surface p-6 text-text"
             >
-              <h1 className="text-[20px] font-bold text-text">Staff access required</h1>
-              <p className="text-[15px] text-muted">
+              <h1 className="text-heading font-bold text-text">Staff access required</h1>
+              <p className="text-label text-muted">
                 System status and audit history are available to RUN APPAREL staff and administrators only.
               </p>
               <Button onPress={() => setActiveNav('workspace')}>Back to your packs</Button>
@@ -1924,7 +1924,7 @@ export default function App() {
       >
         {close => (
           <div className="flex flex-col gap-5">
-            <p className="text-[15px] text-muted">
+            <p className="text-label text-muted">
               {costingDirty
                 ? 'Your costing sheet has unsaved changes. Save before leaving or your costing edits will be lost.'
                 : autosaveStatus === 'error'
@@ -1934,7 +1934,7 @@ export default function App() {
             {leaveSaveError && (
               <p
                 role="alert"
-                className="rounded-card border border-danger bg-surface px-4 py-3 text-[14px] text-danger"
+                className="rounded-card border border-danger bg-surface px-4 py-3 text-compact text-danger"
               >
                 {leaveSaveError}
               </p>

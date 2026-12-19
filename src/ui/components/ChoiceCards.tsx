@@ -43,7 +43,7 @@ export function ChoiceCards({ label, choices, value, onChange, hideLabel }: Choi
               )}
               <span className="text-body font-semibold text-text">{choice.name}</span>
               {choice.help && (
-                <Text slot="description" aria-hidden="true" className="text-[15px] text-muted">
+                <Text slot="description" aria-hidden="true" className="text-label text-muted">
                   {choice.help}
                 </Text>
               )}

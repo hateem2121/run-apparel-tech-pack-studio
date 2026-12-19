@@ -301,7 +301,7 @@ export function SewingTab({
           <h3 id="sewing-ops-title" className="text-body font-bold">
             {SEWING_STEP.sewingTitle} ({project.constructionSpecs.length})
           </h3>
-          <p className="text-[15px] text-muted">{SEWING_STEP.sewingHelp}</p>
+          <p className="text-label text-muted">{SEWING_STEP.sewingHelp}</p>
         </div>
         {!isReadOnly && (
           <Button
@@ -319,7 +319,7 @@ export function SewingTab({
       </div>
 
       {project.constructionSpecs.length === 0 ? (
-        <p className="text-[15px] text-muted">{SEWING_STEP.noSewing}</p>
+        <p className="text-label text-muted">{SEWING_STEP.noSewing}</p>
       ) : (
         <ul className="grid gap-3 sm:grid-cols-2">
           {project.constructionSpecs.map(spec => {
@@ -345,8 +345,8 @@ export function SewingTab({
                   <p className="font-semibold text-body [overflow-wrap:anywhere]">
                     <span className="font-mono">{spec.operationCode}</span> · {spec.areaOrSeam}
                   </p>
-                  <p className="text-[15px] text-text [overflow-wrap:anywhere]">{stitch}</p>
-                  <p className="text-[15px] text-muted [overflow-wrap:anywhere]">
+                  <p className="text-label text-text [overflow-wrap:anywhere]">{stitch}</p>
+                  <p className="text-label text-muted [overflow-wrap:anywhere]">
                     {density} · {allowance}
                   </p>
                 </div>

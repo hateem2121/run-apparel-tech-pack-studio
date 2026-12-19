@@ -81,7 +81,7 @@ export function SignInPage({ emailDeliveryMode, bootstrapStatus, onAuthChanged, 
   return (
     <div className="mx-auto flex w-full max-w-md flex-col gap-6 rounded-panel bg-surface p-6 font-display text-body text-text sm:p-8">
       <div className="flex flex-col gap-2">
-        <h1 ref={heading} tabIndex={-1} className="text-[28px] font-bold outline-hidden">
+        <h1 ref={heading} tabIndex={-1} className="text-display font-bold outline-hidden">
           {title}
         </h1>
         {mode === 'sign_in' && <p className="text-muted">{ACCOUNT.signInIntro}</p>}

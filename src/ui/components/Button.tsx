@@ -30,7 +30,7 @@ const BASE =
 
 const SIZES = {
   regular: 'px-5 text-body',
-  small: 'px-3 text-[15px]',
+  small: 'px-3 text-label',
 };
 
 const VARIANTS: Record<ButtonVariant, string> = {
@@ -54,7 +54,7 @@ export function Button({ variant = 'secondary', size = 'regular', isExpanded, cl
       {...props}
       data-variant={variant}
       className={composeRenderProps(className, extra =>
-        [BASE, variant === 'link' ? (size === 'small' ? 'text-[15px]' : 'text-body') : SIZES[size], VARIANTS[variant], extra].filter(Boolean).join(' '),
+        [BASE, variant === 'link' ? (size === 'small' ? 'text-label' : 'text-body') : SIZES[size], VARIANTS[variant], extra].filter(Boolean).join(' '),
       )}
     />
   );
@@ -69,7 +69,7 @@ export function ToggleButton({ variant = 'secondary', size = 'regular', classNam
       {...props}
       data-variant={variant}
       className={composeRenderProps(className, extra =>
-        [BASE, variant === 'link' ? (size === 'small' ? 'text-[15px]' : 'text-body') : SIZES[size], VARIANTS[variant], extra].filter(Boolean).join(' '),
+        [BASE, variant === 'link' ? (size === 'small' ? 'text-label' : 'text-body') : SIZES[size], VARIANTS[variant], extra].filter(Boolean).join(' '),
       )}
     />
   );

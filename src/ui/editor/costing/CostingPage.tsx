@@ -235,7 +235,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
       {/* Header action bar */}
       <section className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <p className="max-w-prose text-[15px] text-muted">
+          <p className="max-w-prose text-label text-muted">
             {isStaff ? COSTING_PAGE.help : COSTING_PAGE.brandHelp}
           </p>
           <div className="flex flex-wrap items-center gap-2">
@@ -252,7 +252,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
         {!sheet && message?.tone === 'error' ? (
           <div
             role="alert"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash p-3 text-[15px] text-danger"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash p-3 text-label text-danger"
           >
             <p className="m-0">{message.text}</p>
             <Button
@@ -269,7 +269,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
           <div role="status" aria-live="polite">
             {message && (
               <p
-                className={`rounded-card bg-wash p-3 text-[15px] ${
+                className={`rounded-card bg-wash p-3 text-label ${
                   message.tone === 'ok' ? 'text-text' : 'text-danger'
                 }`}
               >
@@ -281,7 +281,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
       </section>
 
       {!sheet || !result ? (
-        !message && <p className="text-[15px] text-muted">Loading the costing…</p>
+        !message && <p className="text-label text-muted">Loading the costing…</p>
       ) : (
         <>
           {/* Totals in words and numbers */}
@@ -317,13 +317,13 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                   ]
               ).map(([label, val]) => (
                 <div key={label} className="rounded-card bg-raised p-3">
-                  <dt className="text-[13px] text-muted">{label}</dt>
+                  <dt className="text-meta text-muted">{label}</dt>
                   <dd className="mt-1 font-mono text-body font-bold text-text">{val}</dd>
                 </div>
               ))}
             </dl>
             {result.missing.length > 0 && (
-              <p className="rounded-card bg-wash p-3 text-[15px] text-text">
+              <p className="rounded-card bg-wash p-3 text-label text-text">
                 Still needed for a full cost: {result.missing.join('; ')}.
               </p>
             )}
@@ -436,12 +436,12 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
             </div>
 
             {sheet.materialLines.length === 0 ? (
-              <p className="text-[15px] text-muted">{COSTING_PAGE.noLines}</p>
+              <p className="text-label text-muted">{COSTING_PAGE.noLines}</p>
             ) : desktop ? (
               <div className="max-w-full overflow-x-auto rounded-card bg-raised" data-scroll-region>
                 <table className="w-full min-w-[760px] border-collapse text-left">
                   <thead>
-                    <tr className="bg-wash text-[15px] font-semibold text-text">
+                    <tr className="bg-wash text-label font-semibold text-text">
                       <th scope="col" className="px-3 py-3">Line</th>
                       <th scope="col" className="w-28 px-3 py-3">Amount</th>
                       <th scope="col" className="w-24 px-3 py-3">Unit</th>
@@ -521,7 +521,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                               onBlur={() => onNumBlur(`${line.id}-price`)}
                             />
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2 font-mono text-[15px] text-text">
+                          <td className="whitespace-nowrap px-3 py-2 font-mono text-label text-text">
                             {lineResult.cost === null
                               ? `Needs ${lineResult.missing.join(' and ')}`
                               : formatMoney(lineResult.cost, sheet.costCurrency)}
@@ -552,7 +552,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                   return (
                     <li key={line.id} className="flex flex-col gap-3 rounded-card bg-raised p-4">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-[15px] font-bold text-text">
+                        <span className="font-mono text-label font-bold text-text">
                           Line {index + 1}:{' '}
                           {lineResult.cost === null
                             ? `Needs ${lineResult.missing.join(' and ')}`
@@ -577,7 +577,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                       />
                       <div className="grid grid-cols-2 gap-3">
                         <label className="flex flex-col gap-1.5">
-                          <span className="text-[15px] font-semibold text-text">Amount</span>
+                          <span className="text-label font-semibold text-text">Amount</span>
                           <input
                             type="text"
                             inputMode="decimal"
@@ -593,7 +593,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                           />
                         </label>
                         <label className="flex flex-col gap-1.5">
-                          <span className="text-[15px] font-semibold text-text">Unit</span>
+                          <span className="text-label font-semibold text-text">Unit</span>
                           <input
                             type="text"
                             aria-label={`Unit, line ${index + 1}`}
@@ -604,7 +604,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                           />
                         </label>
                         <label className="flex flex-col gap-1.5">
-                          <span className="text-[15px] font-semibold text-text">Waste %</span>
+                          <span className="text-label font-semibold text-text">Waste %</span>
                           <input
                             type="text"
                             inputMode="decimal"
@@ -620,7 +620,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                           />
                         </label>
                         <label className="flex flex-col gap-1.5">
-                          <span className="text-[15px] font-semibold text-text">
+                          <span className="text-label font-semibold text-text">
                             Price ({sheet.costCurrency})
                           </span>
                           <input
@@ -739,12 +739,12 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
             </div>
 
             {(sheet.moqTiers ?? []).length === 0 ? (
-              <p className="text-[15px] text-muted">{COSTING_PAGE.noMoqTiers}</p>
+              <p className="text-label text-muted">{COSTING_PAGE.noMoqTiers}</p>
             ) : desktop ? (
               <div className="max-w-full overflow-x-auto rounded-card bg-raised" data-scroll-region>
                 <table className="w-full min-w-[820px] border-collapse text-left">
                   <thead>
-                    <tr className="bg-wash text-[15px] font-semibold text-text">
+                    <tr className="bg-wash text-label font-semibold text-text">
                       <th scope="col" className="px-3 py-3">Tier label</th>
                       <th scope="col" className="w-28 px-3 py-3">Min qty</th>
                       <th scope="col" className="w-32 px-3 py-3">Target FOB ({result.landedCurrency})</th>
@@ -821,16 +821,16 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                               onBlur={() => onNumBlur(`${tier.id}-adj`)}
                             />
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2 font-mono text-[15px] text-text">
+                          <td className="whitespace-nowrap px-3 py-2 font-mono text-label text-text">
                             {formatMoney(tierResult.unitFob, result.landedCurrency)}
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2 font-mono text-[15px] text-text">
+                          <td className="whitespace-nowrap px-3 py-2 font-mono text-label text-text">
                             {formatMoney(tierResult.dutyAmount, result.landedCurrency)}
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2 font-mono text-[15px] font-bold text-text">
+                          <td className="whitespace-nowrap px-3 py-2 font-mono text-label font-bold text-text">
                             {formatMoney(tierResult.landedCost, result.landedCurrency)}
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2 font-mono text-[15px] text-text">
+                          <td className="whitespace-nowrap px-3 py-2 font-mono text-label text-text">
                             {formatMoney(tierResult.totalOrderLanded, result.landedCurrency)}
                           </td>
                           <td className="p-2">
@@ -859,7 +859,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                   return (
                     <li key={tier.id} className="flex flex-col gap-3 rounded-card bg-raised p-4">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-[15px] font-bold text-text">
+                        <span className="font-mono text-label font-bold text-text">
                           {tier.label || `${tier.minQuantity} pcs`} · Landed{' '}
                           {formatMoney(tierResult.landedCost, result.landedCurrency)}
                         </span>
@@ -882,7 +882,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                       />
                       <div className="grid grid-cols-2 gap-3">
                         <label className="flex flex-col gap-1.5">
-                          <span className="text-[15px] font-semibold text-text">Min qty</span>
+                          <span className="text-label font-semibold text-text">Min qty</span>
                           <input
                             type="text"
                             inputMode="numeric"
@@ -900,7 +900,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                           />
                         </label>
                         <label className="flex flex-col gap-1.5">
-                          <span className="text-[15px] font-semibold text-text">
+                          <span className="text-label font-semibold text-text">
                             Target FOB ({result.landedCurrency})
                           </span>
                           <input
@@ -918,7 +918,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                           />
                         </label>
                         <label className="flex flex-col gap-1.5">
-                          <span className="text-[15px] font-semibold text-text">Cost adj.</span>
+                          <span className="text-label font-semibold text-text">Cost adj.</span>
                           <input
                             type="text"
                             inputMode="decimal"
@@ -934,14 +934,14 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                           />
                         </label>
                         <div className="flex flex-col justify-center rounded-card bg-wash px-3 py-2">
-                          <span className="text-[13px] text-muted">Unit FOB / Duty</span>
-                          <span className="font-mono text-[14px] font-semibold text-text">
+                          <span className="text-meta text-muted">Unit FOB / Duty</span>
+                          <span className="font-mono text-compact font-semibold text-text">
                             {formatMoney(tierResult.unitFob, result.landedCurrency)} /{' '}
                             {formatMoney(tierResult.dutyAmount, result.landedCurrency)}
                           </span>
                         </div>
                       </div>
-                      <p className="font-mono text-[14px] text-muted">
+                      <p className="font-mono text-compact text-muted">
                         Order total: {formatMoney(tierResult.totalOrderLanded, result.landedCurrency)} landed
                       </p>
                     </li>
@@ -952,13 +952,13 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
 
             {result.moqTiers.some(tier => tier.matchedQuotes.length > 0) && (
               <div className="flex flex-col gap-2 rounded-card bg-wash p-4" data-testid="moq-quote-comparisons">
-                <p className="text-[15px] font-semibold text-text">Quote comparison by MOQ tier</p>
+                <p className="text-label font-semibold text-text">Quote comparison by MOQ tier</p>
                 <ul className="flex flex-col gap-2">
                   {result.moqTiers.flatMap(tier =>
                     tier.matchedQuotes.map(match => (
                       <li
                         key={`${tier.id}-${match.quoteId}`}
-                        className="flex flex-wrap items-center justify-between gap-2 text-[14px] text-text"
+                        className="flex flex-wrap items-center justify-between gap-2 text-compact text-text"
                       >
                         <span>
                           <strong>{tier.label || `${tier.minQuantity} pcs`}</strong> ·{' '}
@@ -1073,7 +1073,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
             </div>
 
             {sheet.quotes.length === 0 ? (
-              <p className="text-[15px] text-muted">{COSTING_PAGE.noQuotes}</p>
+              <p className="text-label text-muted">{COSTING_PAGE.noQuotes}</p>
             ) : (
               <ul className="flex flex-col gap-3">
                 {sheet.quotes.map((quote, index) => {
@@ -1081,7 +1081,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                   return (
                     <li key={quote.id} className="flex flex-col gap-3 rounded-card bg-raised p-4">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-mono text-[15px] text-text">
+                        <span className="font-mono text-label text-text">
                           Quote {index + 1}
                           {comparison?.differencePct !== null && comparison?.differencePct !== undefined
                             ? ` · ${comparison.differencePct > 0 ? '+' : ''}${comparison.differencePct.toFixed(1)}% vs target`

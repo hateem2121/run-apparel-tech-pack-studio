@@ -236,14 +236,14 @@ export function SubmissionDetailSheet({
     >
       <div data-testid="customer-submission-inspector" className="flex flex-col gap-6">
         {loadError ? (
-          <div role="alert" className="flex flex-wrap items-center gap-3 rounded-card bg-wash p-4 text-[15px] text-danger">
+          <div role="alert" className="flex flex-wrap items-center gap-3 rounded-card bg-wash p-4 text-label text-danger">
             <span>{loadError}</span>
             <Button size="small" onPress={() => void loadDetail(submissionId)}>
               Try again
             </Button>
           </div>
         ) : isLoading || detail?.submission.id !== submissionId ? (
-          <p role="status" className="text-[15px] text-muted">
+          <p role="status" className="text-label text-muted">
             Opening submission…
           </p>
         ) : (
@@ -252,14 +252,14 @@ export function SubmissionDetailSheet({
             <div className="flex flex-col gap-3 rounded-card bg-surface p-4">
               <div className="flex flex-wrap items-center gap-2">
                 <Lock aria-hidden className="size-4 text-muted" />
-                <span className="text-[15px] font-semibold text-text">
+                <span className="text-label font-semibold text-text">
                   Locked copy · Rev {detail.submission.submittedRevision}
                 </span>
                 <StatusChip tone={submissionStatusTone(detail.submission.submissionState)}>
                   {submissionStateShortLabel(detail.submission.submissionState)}
                 </StatusChip>
               </div>
-              <p className="text-[15px] text-muted">
+              <p className="text-label text-muted">
                 {factoryApprovalLabel(detail.submission.factoryApprovalStatus)}
               </p>
               <div className="flex flex-wrap gap-2 pt-1">
@@ -295,7 +295,7 @@ export function SubmissionDetailSheet({
                   aria-label="Latest review note"
                   className="flex flex-col gap-1.5 rounded-card bg-wash p-4"
                 >
-                  <span className="text-[15px] font-bold text-text">
+                  <span className="text-label font-bold text-text">
                     {formatDecisionLabel(latestNote.decision)} · {latestNote.reviewerName}
                   </span>
                   <p className="text-body text-text">{latestNote.rationale}</p>
@@ -305,13 +305,13 @@ export function SubmissionDetailSheet({
 
             {/* Staff Feedback */}
             <section aria-label="Staff feedback" className="flex flex-col gap-3">
-              <h3 className="flex items-center gap-2 text-[18px] font-bold text-text">
+              <h3 className="flex items-center gap-2 text-subhead font-bold text-text">
                 <MessageSquare aria-hidden className="size-5 text-accent" />
                 Staff feedback ({detail.feedbackItems.length})
               </h3>
 
               {detail.feedbackItems.length === 0 ? (
-                <p className="rounded-card bg-surface p-4 text-[15px] text-muted">
+                <p className="rounded-card bg-surface p-4 text-label text-muted">
                   No staff feedback notes have been added to this round yet.
                 </p>
               ) : (
@@ -351,19 +351,19 @@ export function SubmissionDetailSheet({
                           <div className="flex flex-col gap-1">
                             <div className="flex flex-wrap items-center gap-2">
                               <StatusChip tone={chipTone}>{chipLabel}</StatusChip>
-                              <span className="text-[13px] font-semibold text-muted">
+                              <span className="text-meta font-semibold text-muted">
                                 {feedbackStepName(fb.sectionId)}
                                 {fb.entityCodeOrLabel ? ` · ${fb.entityCodeOrLabel}` : ''}
                               </span>
                             </div>
                             <p className="text-body font-semibold text-text">{fb.description}</p>
                             {fb.requestedCorrection && (
-                              <p className="text-[15px] text-muted">
+                              <p className="text-label text-muted">
                                 Requested fix: {fb.requestedCorrection}
                               </p>
                             )}
                             {fb.drawingRef && (
-                              <p className="font-mono text-[13px] text-muted">
+                              <p className="font-mono text-meta text-muted">
                                 Drawing pin: {fb.drawingRef.drawingTitle || fb.drawingRef.drawingId}{' '}
                                 ({fb.drawingRef.viewType})
                               </p>
@@ -384,7 +384,7 @@ export function SubmissionDetailSheet({
                         </div>
 
                         {freshness.status === 'stale_missing_in_draft' && (
-                          <div className="flex items-start gap-2 rounded-card bg-wash p-3 text-[15px] text-warning">
+                          <div className="flex items-start gap-2 rounded-card bg-wash p-3 text-label text-warning">
                             <ShieldAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
                             <span>{freshness.message}</span>
                           </div>
@@ -392,13 +392,13 @@ export function SubmissionDetailSheet({
 
                         {fb.customerResponseText && (
                           <div className="flex flex-col gap-1 rounded-card bg-wash p-3">
-                            <span className="text-[13px] font-semibold text-text">
+                            <span className="text-meta font-semibold text-text">
                               Your reply
                               {fb.customerResponseStatus !== 'pending'
                                 ? ` · ${REPLY_STATUS_LABELS[fb.customerResponseStatus]}`
                                 : ''}
                             </span>
-                            <p className="text-[15px] text-text">{fb.customerResponseText}</p>
+                            <p className="text-label text-text">{fb.customerResponseText}</p>
                           </div>
                         )}
 
@@ -468,8 +468,8 @@ export function SubmissionDetailSheet({
                                 role={replyMessage.type === 'error' ? 'alert' : 'status'}
                                 className={
                                   replyMessage.type === 'error'
-                                    ? 'rounded-card bg-wash p-3 text-[15px] text-danger'
-                                    : 'text-[15px] text-done'
+                                    ? 'rounded-card bg-wash p-3 text-label text-danger'
+                                    : 'text-label text-done'
                                 }
                               >
                                 {replyMessage.text}
@@ -486,11 +486,11 @@ export function SubmissionDetailSheet({
 
             {/* Review Decisions */}
             <section aria-label="Review decisions" className="flex flex-col gap-3">
-              <h3 className="text-[18px] font-bold text-text">
+              <h3 className="text-subhead font-bold text-text">
                 Review decisions ({detail.decisions.length})
               </h3>
               {detail.decisions.length === 0 ? (
-                <p className="rounded-card bg-surface p-4 text-[15px] text-muted">
+                <p className="rounded-card bg-surface p-4 text-label text-muted">
                   Waiting for RUN APPAREL staff to start the review.
                 </p>
               ) : (
@@ -500,16 +500,16 @@ export function SubmissionDetailSheet({
                       key={decision.id}
                       className="flex flex-col gap-1 rounded-card bg-surface p-4"
                     >
-                      <span className="text-[15px] font-semibold text-text">
+                      <span className="text-label font-semibold text-text">
                         {formatDecisionLabel(decision.decision)}
                       </span>
-                      <span className="text-[15px] text-muted">{decision.reviewerName}</span>
+                      <span className="text-label text-muted">{decision.reviewerName}</span>
                       {decision.rationale && (
-                        <p className="text-[15px] text-text">{decision.rationale}</p>
+                        <p className="text-label text-text">{decision.rationale}</p>
                       )}
                       <time
                         dateTime={decision.createdAt}
-                        className="font-mono text-[13px] text-muted tabular-nums"
+                        className="font-mono text-meta text-muted tabular-nums"
                       >
                         {new Date(decision.createdAt).toLocaleString()}
                       </time>
@@ -521,11 +521,11 @@ export function SubmissionDetailSheet({
 
             {/* Frozen Attachments */}
             <section aria-label="Files shared in this round" className="flex flex-col gap-3">
-              <h3 className="text-[18px] font-bold text-text">
+              <h3 className="text-subhead font-bold text-text">
                 Files shared in this round ({detail.frozenAssets.length})
               </h3>
               {detail.frozenAssets.length === 0 ? (
-                <p className="rounded-card bg-surface p-4 text-[15px] text-muted">
+                <p className="rounded-card bg-surface p-4 text-label text-muted">
                   No extra files were shared in this round.
                 </p>
               ) : (
@@ -536,10 +536,10 @@ export function SubmissionDetailSheet({
                       className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-surface p-4"
                     >
                       <div className="flex min-w-0 flex-col">
-                        <span className="truncate text-[15px] font-semibold text-text">
+                        <span className="truncate text-label font-semibold text-text">
                           {asset.fileName}
                         </span>
-                        <span className="font-mono text-[13px] text-muted">
+                        <span className="font-mono text-meta text-muted">
                           {(asset.sizeBytes / 1024).toFixed(1)} KB
                         </span>
                       </div>

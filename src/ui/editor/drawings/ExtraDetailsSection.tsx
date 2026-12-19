@@ -51,7 +51,7 @@ export function ExtraDetailsSection({
         <h3 id="drawings-extras-title" className="text-body font-bold">
           {DRAWINGS_STEP.extraDetailsTitle} ({project.customSections.length})
         </h3>
-        <p className="text-[15px] text-muted">{DRAWINGS_STEP.extraDetailsHelp}</p>
+        <p className="text-label text-muted">{DRAWINGS_STEP.extraDetailsHelp}</p>
       </div>
 
       {!isReadOnly && (
@@ -78,7 +78,7 @@ export function ExtraDetailsSection({
       )}
 
       {project.customSections.length === 0 ? (
-        <p className="text-[15px] text-muted">{DRAWINGS_STEP.noExtraDetails}</p>
+        <p className="text-label text-muted">{DRAWINGS_STEP.noExtraDetails}</p>
       ) : (
         <div className="flex flex-col gap-4">
           {project.customSections.map(sec => (

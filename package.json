@@ -9,7 +9,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit",
+    "lint": "tsc --noEmit && node scripts/check-typography-tokens.mjs",
     "test": "node --import tsx scripts/test-local.mjs",
     "test:e2e": "playwright test",
     "test:e2e:fast": "node scripts/test-e2e-fast.mjs",

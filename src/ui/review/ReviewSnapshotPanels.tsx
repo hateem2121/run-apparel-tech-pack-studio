@@ -84,10 +84,10 @@ function ReadOnlyPartSizeButton({ part, sizes }: { part: BomEntry; sizes: SizeEn
       </div>
       <Dialog title="Amounts by size" isOpen={open} onOpenChange={setOpen}>
         <div className="flex flex-col gap-4">
-          <p className="text-[15px] text-muted">
+          <p className="text-label text-muted">
             {part.partCode} · {part.componentName}
           </p>
-          <p className="text-[15px] text-text">
+          <p className="text-label text-text">
             {hasUsual
               ? `Usual amount per garment is ${usualAmount} ${unit}.`
               : 'No usual amount is saved.'}
@@ -98,7 +98,7 @@ function ReadOnlyPartSizeButton({ part, sizes }: { part: BomEntry; sizes: SizeEn
               return (
                 <li
                   key={size.id}
-                  className="flex items-center justify-between gap-3 rounded-card bg-wash px-4 py-3 text-[15px]"
+                  className="flex items-center justify-between gap-3 rounded-card bg-wash px-4 py-3 text-label"
                 >
                   <span className="font-semibold text-text">{size.code}</span>
                   <span className="font-mono text-muted tabular-nums">
@@ -167,54 +167,54 @@ export function ReviewSnapshotPanels({
     const findingsCount = validationReport.findings.length;
     return (
       <div className="flex min-w-0 flex-col gap-5">
-        <h2 className="text-[20px] font-bold text-text">Overview and customer notes</h2>
+        <h2 className="text-heading font-bold text-text">Overview and customer notes</h2>
 
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="flex flex-col gap-1 rounded-card bg-wash p-4">
-            <span className="text-[13px] font-mono text-muted">Submitted by</span>
+            <span className="text-meta font-mono text-muted">Submitted by</span>
             <span className="font-semibold text-text">{submission.submittedByName}</span>
-            <time dateTime={submission.submittedAt} className="font-mono text-[13px] text-muted tabular-nums">
+            <time dateTime={submission.submittedAt} className="font-mono text-meta text-muted tabular-nums">
               {new Date(submission.submittedAt).toLocaleString()}
             </time>
           </div>
           <div className="flex flex-col gap-1 rounded-card bg-wash p-4">
-            <span className="text-[13px] font-mono text-muted">Base size and units</span>
-            <span className="font-mono text-[15px] font-semibold text-text">
+            <span className="text-meta font-mono text-muted">Base size and units</span>
+            <span className="font-mono text-label font-semibold text-text">
               Base {baseSize?.code ?? 'M'} · {sizeOrder.map(size => size.code).join(', ')} (
               {snapshotProject.baseMeasurementUnit})
             </span>
-            <span className="font-mono text-[13px] text-muted">
+            <span className="font-mono text-meta text-muted">
               Type: {KIND_NAMES[snapshotProject.style.categoryId] ?? snapshotProject.style.categoryId}
             </span>
           </div>
         </div>
 
         <div className="flex flex-col gap-3 rounded-card bg-wash p-4">
-          <h3 className="text-[15px] font-bold text-text">Customer notes</h3>
-          <p className="text-[15px] text-text">
+          <h3 className="text-label font-bold text-text">Customer notes</h3>
+          <p className="text-label text-text">
             {submission.customerNotes || 'No customer notes were sent with this copy.'}
           </p>
           {submission.developmentQuestions && (
             <div className="flex flex-col gap-1 pt-2">
-              <h4 className="text-[13px] font-mono text-muted">Questions for RUN APPAREL</h4>
-              <p className="text-[15px] text-text">{submission.developmentQuestions}</p>
+              <h4 className="text-meta font-mono text-muted">Questions for RUN APPAREL</h4>
+              <p className="text-label text-text">{submission.developmentQuestions}</p>
             </div>
           )}
           {submission.requestedReviewAreas.length > 0 && (
-            <p className="font-mono text-[13px] text-muted">
+            <p className="font-mono text-meta text-muted">
               Focus areas: {submission.requestedReviewAreas.join(' · ')}
             </p>
           )}
         </div>
 
         <div className="flex flex-col gap-3">
-          <h3 className="text-[15px] font-bold text-text">
+          <h3 className="text-label font-bold text-text">
             Automated checks at send time ({findingsCount})
           </h3>
           {findingsCount === 0 ? (
             <div className="flex items-center gap-2 rounded-card bg-wash p-4">
               <StatusChip tone="done">Ready</StatusChip>
-              <p className="text-[15px] text-text">
+              <p className="text-label text-text">
                 No missing details or warnings were found on this copy.
               </p>
             </div>
@@ -229,9 +229,9 @@ export function ReviewSnapshotPanels({
                     <StatusChip tone={finding.severity === 'error' ? 'error' : 'warning'}>
                       {finding.severity === 'error' ? 'Missing' : 'Check'}
                     </StatusChip>
-                    <span className="text-[15px] font-semibold text-text">{finding.title}</span>
+                    <span className="text-label font-semibold text-text">{finding.title}</span>
                   </div>
-                  <p className="text-[15px] text-muted">{finding.detail}</p>
+                  <p className="text-label text-muted">{finding.detail}</p>
                 </li>
               ))}
             </ul>
@@ -239,10 +239,10 @@ export function ReviewSnapshotPanels({
         </div>
 
         <details className="rounded-card bg-wash px-4 py-1">
-          <summary className="flex min-h-11 cursor-pointer items-center text-[15px] font-semibold text-text">
+          <summary className="flex min-h-11 cursor-pointer items-center text-label font-semibold text-text">
             File details
           </summary>
-          <p className="pb-3 font-mono text-[13px] break-all text-muted">
+          <p className="pb-3 font-mono text-meta break-all text-muted">
             Snapshot checksum: {submission.snapshotSha256Hex}
           </p>
         </details>
@@ -260,8 +260,8 @@ export function ReviewSnapshotPanels({
     return (
       <div className="flex min-w-0 flex-col gap-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-[20px] font-bold text-text">Measurements</h2>
-          <span className="font-mono text-[13px] text-muted">
+          <h2 className="text-heading font-bold text-text">Measurements</h2>
+          <span className="font-mono text-meta text-muted">
             Default unit: {snapshotProject.baseMeasurementUnit}
           </span>
         </div>
@@ -291,7 +291,7 @@ export function ReviewSnapshotPanels({
             aria-label="Measurement pages"
             className="flex flex-wrap items-center justify-between gap-2 rounded-card bg-wash px-4 py-2"
           >
-            <p role="status" className="font-mono text-[13px] text-muted tabular-nums">
+            <p role="status" className="font-mono text-meta text-muted tabular-nums">
               {showAllMeasurements
                 ? `${filteredMeasurements.length} measurements`
                 : `${measurementStart + 1}–${measurementStart + displayedMeasurements.length} of ${filteredMeasurements.length}`}
@@ -327,7 +327,7 @@ export function ReviewSnapshotPanels({
         )}
 
         {filteredMeasurements.length === 0 ? (
-          <p role="status" className="rounded-card bg-wash p-5 text-[15px] text-muted">
+          <p role="status" className="rounded-card bg-wash p-5 text-label text-muted">
             {measurementSearch.trim()
               ? 'No measurements match your search.'
               : 'There are no measurements in this copy.'}
@@ -343,11 +343,11 @@ export function ReviewSnapshotPanels({
             className="overflow-x-auto rounded-card bg-surface"
           >
             <table
-              className="w-full border-separate border-spacing-0 text-left text-[15px]"
+              className="w-full border-separate border-spacing-0 text-left text-label"
               style={{ minWidth: 560 + Math.max(0, displayedSizes.length - 1) * 72 }}
             >
               <thead>
-                <tr className="bg-wash font-mono text-[13px] text-muted">
+                <tr className="bg-wash font-mono text-meta text-muted">
                   <th scope="col" className="sticky left-0 z-10 bg-wash px-3 py-3 font-semibold">
                     Code
                   </th>
@@ -375,14 +375,14 @@ export function ReviewSnapshotPanels({
                   <tr key={pom.id} className="align-top">
                     <th
                       scope="row"
-                      className="sticky left-0 z-10 max-w-28 bg-surface px-3 py-3 font-mono text-[13px] font-semibold break-words text-text"
+                      className="sticky left-0 z-10 max-w-28 bg-surface px-3 py-3 font-mono text-meta font-semibold break-words text-text"
                     >
                       {pom.pomCode}
                     </th>
                     <td className="px-3 py-3">
                       <div className="font-semibold text-text [overflow-wrap:anywhere]">{pom.name}</div>
                       {pom.measurementMethod && (
-                        <div className="text-[13px] text-muted [overflow-wrap:anywhere]">
+                        <div className="text-meta text-muted [overflow-wrap:anywhere]">
                           {pom.measurementMethod}
                         </div>
                       )}
@@ -395,7 +395,7 @@ export function ReviewSnapshotPanels({
                       return (
                         <td
                           key={size.id}
-                          className={`whitespace-nowrap px-3 py-3 font-mono text-[15px] tabular-nums ${
+                          className={`whitespace-nowrap px-3 py-3 font-mono text-label tabular-nums ${
                             isBase ? 'font-bold text-text' : 'text-text'
                           }`}
                         >
@@ -403,7 +403,7 @@ export function ReviewSnapshotPanels({
                         </td>
                       );
                     })}
-                    <td className="whitespace-nowrap px-3 py-3 font-mono text-[13px] text-muted tabular-nums">
+                    <td className="whitespace-nowrap px-3 py-3 font-mono text-meta text-muted tabular-nums">
                       {formatTolerancePair(
                         pom.toleranceMinus.value,
                         pom.tolerancePlus.value,
@@ -411,7 +411,7 @@ export function ReviewSnapshotPanels({
                         snapshotProject.baseMeasurementUnit,
                       )}
                     </td>
-                    <td className="px-3 py-3 text-[13px] text-muted">
+                    <td className="px-3 py-3 text-meta text-muted">
                       {formatVerificationLabel(pom.baseSizeValue.verificationStatus)}
                     </td>
                     <td className="px-3 py-2 text-right">
@@ -452,15 +452,15 @@ export function ReviewSnapshotPanels({
     return (
       <div className="flex min-w-0 flex-col gap-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-[20px] font-bold text-text">Materials and parts</h2>
-          <span className="font-mono text-[13px] text-muted tabular-nums">
+          <h2 className="text-heading font-bold text-text">Materials and parts</h2>
+          <span className="font-mono text-meta text-muted tabular-nums">
             {bomCount} {bomCount === 1 ? 'part' : 'parts'} · {matCount}{' '}
             {matCount === 1 ? 'fabric' : 'fabrics'}
           </span>
         </div>
 
         {bomCount === 0 ? (
-          <p className="rounded-card bg-wash p-5 text-[15px] text-muted">
+          <p className="rounded-card bg-wash p-5 text-label text-muted">
             No parts were included in this copy.
           </p>
         ) : (
@@ -472,9 +472,9 @@ export function ReviewSnapshotPanels({
             onKeyDown={scrollReviewTable}
             className="overflow-x-auto rounded-card bg-surface"
           >
-            <table className="w-full min-w-[540px] border-separate border-spacing-0 text-left text-[15px]">
+            <table className="w-full min-w-[540px] border-separate border-spacing-0 text-left text-label">
               <thead>
-                <tr className="bg-wash font-mono text-[13px] text-muted">
+                <tr className="bg-wash font-mono text-meta text-muted">
                   <th scope="col" className="px-3 py-3 font-semibold">
                     Code
                   </th>
@@ -495,25 +495,25 @@ export function ReviewSnapshotPanels({
               <tbody className="[&_tr+tr>*]:border-t [&_tr+tr>*]:border-line">
                 {snapshotProject.bomEntries.map(bom => (
                   <tr key={bom.id} className="align-top">
-                    <th scope="row" className="px-3 py-3 font-mono text-[13px] font-semibold text-text">
+                    <th scope="row" className="px-3 py-3 font-mono text-meta font-semibold text-text">
                       {bom.partCode}
                     </th>
                     <td className="px-3 py-3 [overflow-wrap:anywhere]">
                       <div className="font-semibold text-text">{bom.componentName}</div>
-                      <div className="text-[13px] text-muted">
+                      <div className="text-meta text-muted">
                         {BOM_COMPONENT_CATEGORY_LABELS[bom.componentCategory]}
                       </div>
                       {(bom.materialId || bom.materialCode) && (
-                        <div className="text-[13px] text-muted">
+                        <div className="text-meta text-muted">
                           {getBomMaterialLabel(
                             bom,
                             snapshotProject.materials?.find(material => material.id === bom.materialId),
                           )}
                         </div>
                       )}
-                      {bom.placement && <div className="text-[13px] text-muted">{bom.placement}</div>}
+                      {bom.placement && <div className="text-meta text-muted">{bom.placement}</div>}
                     </td>
-                    <td className="px-3 py-3 font-mono text-[13px] text-text tabular-nums">
+                    <td className="px-3 py-3 font-mono text-meta text-text tabular-nums">
                       <div>
                         {bom.consumptionPerUnit.value ?? bom.quantityPerUnit?.value ?? '—'}{' '}
                         {bom.consumptionUnit}
@@ -523,7 +523,7 @@ export function ReviewSnapshotPanels({
                         sizes={snapshotProject.sizeSystem.sizes}
                       />
                     </td>
-                    <td className="px-3 py-3 text-[13px] text-muted">{bom.supplierRef || '—'}</td>
+                    <td className="px-3 py-3 text-meta text-muted">{bom.supplierRef || '—'}</td>
                     <td className="px-3 py-2 text-right">
                       <Button
                         size="small"
@@ -559,15 +559,15 @@ export function ReviewSnapshotPanels({
     return (
       <div className="flex min-w-0 flex-col gap-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-[20px] font-bold text-text">Sewing and seams</h2>
-          <span className="font-mono text-[13px] text-muted tabular-nums">
+          <h2 className="text-heading font-bold text-text">Sewing and seams</h2>
+          <span className="font-mono text-meta text-muted tabular-nums">
             {snapshotProject.constructionSpecs.length}{' '}
             {snapshotProject.constructionSpecs.length === 1 ? 'step' : 'steps'}
           </span>
         </div>
 
         {snapshotProject.constructionSpecs.length === 0 ? (
-          <p className="rounded-card bg-wash p-5 text-[15px] text-muted">
+          <p className="rounded-card bg-wash p-5 text-label text-muted">
             No sewing steps were included in this copy.
           </p>
         ) : (
@@ -578,11 +578,11 @@ export function ReviewSnapshotPanels({
                 className="flex flex-wrap items-start justify-between gap-3 rounded-card bg-wash p-4"
               >
                 <div className="min-w-0 flex-1 space-y-1 [overflow-wrap:anywhere]">
-                  <p className="font-mono text-[13px] text-muted">
+                  <p className="font-mono text-meta text-muted">
                     {[op.operationCode, op.operationCategory].filter(Boolean).join(' · ')}
                   </p>
                   <p className="font-semibold text-text">{op.areaOrSeam}</p>
-                  <dl className="space-y-1 text-[15px] text-muted">
+                  <dl className="space-y-1 text-label text-muted">
                     {[
                       ['Stitch type', op.stitchTypeIsoCode],
                       ['Seam type', op.seamType],
@@ -641,14 +641,14 @@ export function ReviewSnapshotPanels({
   if (activeTab === 'colorways_artwork') {
     return (
       <div className="flex min-w-0 flex-col gap-5">
-        <h2 className="text-[20px] font-bold text-text">Colours and artwork</h2>
+        <h2 className="text-heading font-bold text-text">Colours and artwork</h2>
 
         <div className="flex flex-col gap-3">
-          <h3 className="text-[15px] font-bold text-text">
+          <h3 className="text-label font-bold text-text">
             Colours ({snapshotProject.colorways.length})
           </h3>
           {snapshotProject.colorways.length === 0 ? (
-            <p className="rounded-card bg-wash p-4 text-[15px] text-muted">
+            <p className="rounded-card bg-wash p-4 text-label text-muted">
               No colours were included in this copy.
             </p>
           ) : (
@@ -670,10 +670,10 @@ export function ReviewSnapshotPanels({
                       <p className="font-semibold text-text">
                         {cw.code} — {cw.name}
                       </p>
-                      <p className="font-mono text-[13px] text-muted">
+                      <p className="font-mono text-meta text-muted">
                         Ref: {cw.pantoneOrColorRef.value || '—'} · Status: {cw.status}
                       </p>
-                      <p className="text-[13px] text-muted">
+                      <p className="text-meta text-muted">
                         {cw.physicalSwatchApproved
                           ? 'Physical swatch approved'
                           : 'Physical swatch not approved'}
@@ -704,11 +704,11 @@ export function ReviewSnapshotPanels({
         </div>
 
         <div className="flex flex-col gap-3">
-          <h3 className="text-[15px] font-bold text-text">
+          <h3 className="text-label font-bold text-text">
             Artwork and prints ({snapshotProject.decorationSpecs.length})
           </h3>
           {snapshotProject.decorationSpecs.length === 0 ? (
-            <p className="rounded-card bg-wash p-4 text-[15px] text-muted">
+            <p className="rounded-card bg-wash p-4 text-label text-muted">
               No artwork items were included in this copy.
             </p>
           ) : (
@@ -722,7 +722,7 @@ export function ReviewSnapshotPanels({
                     <p className="font-semibold text-text">
                       {dec.code} — {dec.name} ({dec.method})
                     </p>
-                    <p className="font-mono text-[13px] text-muted">
+                    <p className="font-mono text-meta text-muted">
                       Placement: {dec.placement} · Size: {dec.dimensionsSpec.value || '—'}
                     </p>
                   </div>
@@ -755,14 +755,14 @@ export function ReviewSnapshotPanels({
     const qualityList = snapshotProject.qualityRequirements ?? [];
     return (
       <div className="flex min-w-0 flex-col gap-5">
-        <h2 className="text-[20px] font-bold text-text">Labels, packing and quality</h2>
+        <h2 className="text-heading font-bold text-text">Labels, packing and quality</h2>
 
         <div className="flex flex-col gap-3">
-          <h3 className="text-[15px] font-bold text-text">
+          <h3 className="text-label font-bold text-text">
             Labels and packing ({snapshotProject.labelPackagingSpecs.length})
           </h3>
           {snapshotProject.labelPackagingSpecs.length === 0 ? (
-            <p className="rounded-card bg-wash p-4 text-[15px] text-muted">
+            <p className="rounded-card bg-wash p-4 text-label text-muted">
               No label or packing items were included in this copy.
             </p>
           ) : (
@@ -776,7 +776,7 @@ export function ReviewSnapshotPanels({
                     <p className="font-semibold text-text">
                       {lp.type.replaceAll('_', ' ')} — {lp.placement}
                     </p>
-                    <p className="text-[15px] text-muted">
+                    <p className="text-label text-muted">
                       {lp.careOrContentText || lp.attachmentMethod || lp.dimensionsSpec.value || '—'}
                     </p>
                   </div>
@@ -803,9 +803,9 @@ export function ReviewSnapshotPanels({
         </div>
 
         <div className="flex flex-col gap-3">
-          <h3 className="text-[15px] font-bold text-text">Quality checks ({qualityList.length})</h3>
+          <h3 className="text-label font-bold text-text">Quality checks ({qualityList.length})</h3>
           {qualityList.length === 0 ? (
-            <p className="rounded-card bg-wash p-4 text-[15px] text-muted">
+            <p className="rounded-card bg-wash p-4 text-label text-muted">
               No quality checks were included in this copy.
             </p>
           ) : (
@@ -819,7 +819,7 @@ export function ReviewSnapshotPanels({
                     <p className="font-semibold text-text">
                       {qc.code} — {qc.requiredSpecification}
                     </p>
-                    <p className="text-[15px] text-muted">
+                    <p className="text-label text-muted">
                       Pass rule: {qc.acceptanceCriteria.value || '—'} · Standard:{' '}
                       {qc.testMethodStandard || '—'}
                     </p>
@@ -857,16 +857,16 @@ export function ReviewSnapshotPanels({
     return (
       <div className="flex min-w-0 flex-col gap-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-[20px] font-bold text-text">Shared files</h2>
-          <span className="font-mono text-[13px] text-muted tabular-nums">
+          <h2 className="text-heading font-bold text-text">Shared files</h2>
+          <span className="font-mono text-meta text-muted tabular-nums">
             {frozenAssets.length} {frozenAssets.length === 1 ? 'file' : 'files'}
           </span>
         </div>
-        <p className="text-[15px] text-muted">
+        <p className="text-label text-muted">
           Locked copies saved when the customer sent this round. Later draft edits never change these files.
         </p>
         {frozenAssets.length === 0 ? (
-          <p className="rounded-card bg-wash p-5 text-[15px] text-muted">
+          <p className="rounded-card bg-wash p-5 text-label text-muted">
             No files were attached to this copy.
           </p>
         ) : (
@@ -878,7 +878,7 @@ export function ReviewSnapshotPanels({
               >
                 <div className="min-w-0 [overflow-wrap:anywhere]">
                   <p className="font-semibold text-text">{asset.fileName}</p>
-                  <p className="font-mono text-[13px] text-muted tabular-nums">
+                  <p className="font-mono text-meta text-muted tabular-nums">
                     {asset.assetCategory} · {(asset.sizeBytes / 1024).toFixed(1)} KB ·{' '}
                     {asset.sha256Hex.slice(0, 12)}…
                   </p>
@@ -904,7 +904,7 @@ export function ReviewSnapshotPanels({
       {siblingSubmissions.length < 2 ? (
         <div className="flex flex-col items-start gap-2 rounded-card bg-wash p-5">
           <FileDiff aria-hidden className="size-5 text-muted" />
-          <p className="text-[15px] text-muted">{STAFF_REVIEW.compareEmpty}</p>
+          <p className="text-label text-muted">{STAFF_REVIEW.compareEmpty}</p>
         </div>
       ) : (
         <CompareVersionsPanel

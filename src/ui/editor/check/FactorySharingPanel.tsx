@@ -117,7 +117,7 @@ export function FactorySharingPanel({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="flex items-center gap-2 text-[18px] font-bold text-text">
+            <h3 className="flex items-center gap-2 text-subhead font-bold text-text">
               <Factory aria-hidden className="size-5 text-accent" />
               Factory workspace sharing
             </h3>
@@ -127,7 +127,7 @@ export function FactorySharingPanel({
                 : `Shared with ${selectedIds.length} ${selectedIds.length === 1 ? 'factory' : 'factories'}`}
             </StatusChip>
           </div>
-          <p className="text-[15px] text-muted">
+          <p className="text-label text-muted">
             Select active factory workspaces that can read the latest submitted snapshot and post live comments.
             Factories never see costing sheets, private drafts, or other factory workspaces.
           </p>
@@ -144,22 +144,22 @@ export function FactorySharingPanel({
       </div>
 
       {!hasSubmittedSnapshot && (
-        <p className="rounded-card bg-wash p-3 text-[15px] text-muted" data-testid="factory-sharing-unsubmitted-note">
+        <p className="rounded-card bg-wash p-3 text-label text-muted" data-testid="factory-sharing-unsubmitted-note">
           This pack has not been submitted yet. You can pre-select factories now, and they will gain read-only access
           as soon as a submitted snapshot is created.
         </p>
       )}
 
       {error && (
-        <p role="alert" className="rounded-card bg-wash p-3 text-[15px] text-danger">
+        <p role="alert" className="rounded-card bg-wash p-3 text-label text-danger">
           {error}
         </p>
       )}
 
       {isLoading ? (
-        <p className="text-[15px] text-muted">Loading active factory workspaces…</p>
+        <p className="text-label text-muted">Loading active factory workspaces…</p>
       ) : workspaces.length === 0 ? (
-        <p className="rounded-card bg-wash p-4 text-[15px] text-muted" data-testid="factory-sharing-empty">
+        <p className="rounded-card bg-wash p-4 text-label text-muted" data-testid="factory-sharing-empty">
           No active factory workspaces exist yet. Invite a factory account from Admin &amp; Invitations to share packs
           directly.
         </p>
@@ -202,10 +202,10 @@ export function FactorySharingPanel({
       </div>
 
       <div className="flex flex-col gap-1 rounded-card bg-wash px-3 py-2.5">
-        <span className="text-[13px] font-semibold text-muted">Direct link for signed-in factory reviewers</span>
+        <span className="text-meta font-semibold text-muted">Direct link for signed-in factory reviewers</span>
         <code
           data-testid="factory-pack-direct-url"
-          className="break-all font-mono text-[13px] text-text select-all"
+          className="break-all font-mono text-meta text-text select-all"
         >
           {packUrl}
         </code>
@@ -213,7 +213,7 @@ export function FactorySharingPanel({
 
       <div role="status" aria-live="polite">
         {savedNotice && (
-          <p data-testid="factory-sharing-saved-notice" className="rounded-card bg-wash p-3 text-[15px] text-text">
+          <p data-testid="factory-sharing-saved-notice" className="rounded-card bg-wash p-3 text-label text-text">
             {savedNotice}
           </p>
         )}

@@ -235,7 +235,7 @@ function NewPackSteps({
       content: (
         <div className="flex flex-col gap-6">
           {selectedTemplate && (
-            <div data-testid="new-pack-template-banner" className="rounded-card bg-surface p-4 text-[15px]">
+            <div data-testid="new-pack-template-banner" className="rounded-card bg-surface p-4 text-label">
               <p className="m-0 font-semibold text-text">{selectedTemplate.name}</p>
               <p className="m-0 mt-1 text-muted">
                 {selectedPartNames.length > 0
@@ -312,7 +312,7 @@ function NewPackSteps({
             <dt className="text-muted">Unit</dt>
             <dd>{unit === 'in' ? 'Inches (in)' : unit === 'mm' ? 'Millimetres (mm)' : 'Centimetres (cm)'}</dd>
           </dl>
-          <p className="m-0 text-[15px] text-muted">
+          <p className="m-0 text-label text-muted">
             Your new pack opens in 6 clear steps. Samples and fit tracking appear automatically after you send your pack to RUN APPAREL.
           </p>
         </div>

@@ -34,10 +34,10 @@ const partCol = createColumnHelper<typeof features, BomEntry>();
 const now = () => new Date().toISOString();
 
 const cellInput =
-  'min-h-11 w-full min-w-0 rounded-button border border-line-control bg-raised px-3 text-[15px] text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus';
+  'min-h-11 w-full min-w-0 rounded-button border border-line-control bg-raised px-3 text-label text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus';
 
 const cellNumberInput =
-  'min-h-11 w-full min-w-[72px] rounded-button border border-line-control bg-raised px-3 text-right font-mono text-[15px] text-text tabular-nums outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus';
+  'min-h-11 w-full min-w-[72px] rounded-button border border-line-control bg-raised px-3 text-right font-mono text-label text-text tabular-nums outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus';
 
 export type MaterialsExpertTablesProps = {
   project: TechPackProject;
@@ -118,7 +118,7 @@ export function MaterialsExpertTables({
             <h3 id="expert-materials-heading" className="text-body font-bold">
               {MATERIALS_STEP.materialsTitle} ({materials.length})
             </h3>
-            <p className="text-[15px] text-muted">{MATERIALS_STEP.excelPasteHelp}</p>
+            <p className="text-label text-muted">{MATERIALS_STEP.excelPasteHelp}</p>
           </div>
           {!isReadOnly && (
             <Button size="small" onPress={onAddMaterial}>
@@ -128,10 +128,10 @@ export function MaterialsExpertTables({
         </div>
 
         {matRows.length === 0 ? (
-          <p className="text-[15px] text-muted">{MATERIALS_STEP.noMaterials}</p>
+          <p className="text-label text-muted">{MATERIALS_STEP.noMaterials}</p>
         ) : (
           <div className="overflow-x-auto" data-testid="materials-expert-table">
-            <table className="w-full border-collapse text-left text-[15px]" aria-label="Materials table">
+            <table className="w-full border-collapse text-left text-label" aria-label="Materials table">
               <thead>
                 <tr className="border-b border-line text-muted">
                   <th scope="col" className="min-w-36 px-2 py-2 font-semibold">Code</th>
@@ -215,7 +215,7 @@ export function MaterialsExpertTables({
                           className={cellNumberInput}
                         />
                       </td>
-                      <td className="px-2 py-2 text-[15px] text-muted">{fibreText}</td>
+                      <td className="px-2 py-2 text-label text-muted">{fibreText}</td>
                       <td className="whitespace-nowrap px-2 py-2">
                         <Button size="small" variant="quiet" className="whitespace-nowrap" onPress={() => onEditMaterial(mat)}>
                           {MATERIALS_STEP.edit(mat.materialCode)}
@@ -236,7 +236,7 @@ export function MaterialsExpertTables({
             <h3 id="expert-parts-heading" className="text-body font-bold">
               {MATERIALS_STEP.partsTitle} ({parts.length})
             </h3>
-            <p className="text-[15px] text-muted">{MATERIALS_STEP.excelPasteHelp}</p>
+            <p className="text-label text-muted">{MATERIALS_STEP.excelPasteHelp}</p>
           </div>
           {!isReadOnly && (
             <Button size="small" onPress={onAddPart}>
@@ -246,10 +246,10 @@ export function MaterialsExpertTables({
         </div>
 
         {partRows.length === 0 ? (
-          <p className="text-[15px] text-muted">{MATERIALS_STEP.noParts}</p>
+          <p className="text-label text-muted">{MATERIALS_STEP.noParts}</p>
         ) : (
           <div className="overflow-x-auto" data-testid="parts-expert-table">
-            <table className="w-full border-collapse text-left text-[15px]" aria-label="Parts (BOM) table">
+            <table className="w-full border-collapse text-left text-label" aria-label="Parts (BOM) table">
               <thead>
                 <tr className="border-b border-line text-muted">
                   <th scope="col" className="min-w-36 px-2 py-2 font-semibold">Part code</th>
@@ -445,7 +445,7 @@ export function MaterialsExpertTables({
         )}
       </section>
 
-      <StatusMessage message={status} tone="info" className="text-[15px] text-muted" />
+      <StatusMessage message={status} tone="info" className="text-label text-muted" />
     </div>
   );
 }

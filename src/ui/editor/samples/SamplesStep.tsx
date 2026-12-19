@@ -253,7 +253,7 @@ export function SamplesStep({
       {showReleaseBanner && (
         <p
           data-testid="bulk-release-status"
-          className={`rounded-card bg-wash p-4 text-[15px] ${
+          className={`rounded-card bg-wash p-4 text-label ${
             release.status === 'released' ? 'text-accent' : 'text-text'
           }`}
         >
@@ -273,7 +273,7 @@ export function SamplesStep({
           <h3 id="samples-rounds-title" className="text-body font-bold">
             {SAMPLES_STEP.roundsTitle} ({rounds.length})
           </h3>
-          <p className="text-[15px] text-muted">{SAMPLES_STEP.roundsHelp}</p>
+          <p className="text-label text-muted">{SAMPLES_STEP.roundsHelp}</p>
         </div>
 
         {!isReadOnly && (
@@ -295,14 +295,14 @@ export function SamplesStep({
             {isMultiSizeStage ? (
               <div className="flex flex-col gap-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[15px] font-semibold text-text">
+                  <span className="text-label font-semibold text-text">
                     Sizes measured ({effectiveSelectedSizes.length})
                   </span>
                   {effectiveSelectedSizes.length < allSizeCodes.length && (
                     <button
                       type="button"
                       onClick={() => setSelectedSizes(allSizeCodes)}
-                      className="cursor-pointer text-[13px] font-semibold text-accent underline"
+                      className="cursor-pointer text-meta font-semibold text-accent underline"
                     >
                       Select all
                     </button>
@@ -323,7 +323,7 @@ export function SamplesStep({
                         aria-pressed={checked}
                         data-testid={`size-toggle-${size.code}`}
                         onClick={() => toggleSizeSelection(size.code)}
-                        className={`min-h-8 cursor-pointer rounded-button px-2.5 font-mono text-[14px] font-semibold outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+                        className={`min-h-8 cursor-pointer rounded-button px-2.5 font-mono text-compact font-semibold outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
                           checked
                             ? 'bg-accent text-white'
                             : 'bg-wash text-muted hover:text-text'
@@ -367,13 +367,13 @@ export function SamplesStep({
         )}
 
         {project.pointsOfMeasure.length === 0 && (
-          <p className="text-[15px] text-danger">{SAMPLES_STEP.needMeasurements}</p>
+          <p className="text-label text-danger">{SAMPLES_STEP.needMeasurements}</p>
         )}
 
         <div role="status" aria-live="polite">
           {message && (
             <p
-              className={`rounded-card bg-wash p-3 text-[15px] ${
+              className={`rounded-card bg-wash p-3 text-label ${
                 message.tone === 'ok' ? 'text-text' : 'text-danger'
               }`}
             >
@@ -383,7 +383,7 @@ export function SamplesStep({
         </div>
 
         {newestFirst.length === 0 ? (
-          <p className="text-[15px] text-muted">{SAMPLES_STEP.noRounds}</p>
+          <p className="text-label text-muted">{SAMPLES_STEP.noRounds}</p>
         ) : (
           <ol className="flex flex-col gap-4" reversed>
             {newestFirst.map(round => {

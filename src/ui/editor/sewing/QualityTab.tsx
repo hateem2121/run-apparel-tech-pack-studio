@@ -342,7 +342,7 @@ function ChildrensWearSheet({
                 </Button>
               )}
             </div>
-            <p className="text-[15px] text-muted">
+            <p className="text-label text-muted">
               No hood or neck drawstrings up to size 12 in US/Canada. Waist or hem strings max{' '}
               {WAIST_DRAWSTRING_LIMIT_MM} mm (~3 in) outside the channel.
             </p>
@@ -476,7 +476,7 @@ export function QualityTab({
             <h3 id="sewing-qa-title" className="text-body font-bold">
               {SEWING_STEP.qualityTitle} ({list.length})
             </h3>
-            <p className="text-[15px] text-muted">{SEWING_STEP.qualityHelp}</p>
+            <p className="text-label text-muted">{SEWING_STEP.qualityHelp}</p>
           </div>
           {!isReadOnly && (
             <Button
@@ -494,7 +494,7 @@ export function QualityTab({
         </div>
 
         {list.length === 0 ? (
-          <p className="text-[15px] text-muted">{SEWING_STEP.noQuality}</p>
+          <p className="text-label text-muted">{SEWING_STEP.noQuality}</p>
         ) : (
           <ul className="grid gap-3 sm:grid-cols-2">
             {list.map(qa => (
@@ -516,11 +516,11 @@ export function QualityTab({
                   <p className="font-semibold text-body [overflow-wrap:anywhere]">
                     <span className="font-mono">{qa.code}</span> · {QUALITY_CATEGORY_NAMES[qa.category]}
                   </p>
-                  <p className="text-[15px] text-muted [overflow-wrap:anywhere]">
+                  <p className="text-label text-muted [overflow-wrap:anywhere]">
                     {qa.requiredSpecification || 'Specification not written yet'}
                   </p>
                   {qa.testMethodStandard && (
-                    <p className="font-mono text-[15px] text-muted">{qa.testMethodStandard}</p>
+                    <p className="font-mono text-label text-muted">{qa.testMethodStandard}</p>
                   )}
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -596,7 +596,7 @@ export function QualityTab({
           {SEWING_STEP.standardsTitle} ({Object.keys(OFFICIAL_STANDARDS_REFERENCES).length})
         </summary>
         <div className="mt-4 flex flex-col gap-4">
-          <ul className="grid gap-2 text-[15px] sm:grid-cols-2">
+          <ul className="grid gap-2 text-label sm:grid-cols-2">
             {Object.values(OFFICIAL_STANDARDS_REFERENCES).map(std => (
               <li key={std.code} className="rounded-card bg-raised p-3">
                 <span className="font-mono font-semibold text-text">{std.code}</span>

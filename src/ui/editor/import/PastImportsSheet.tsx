@@ -119,20 +119,20 @@ export function PastImportsSheet({
   return (
     <Sheet isOpen={isOpen} onOpenChange={onOpenChange} title={IMPORT_FLOW.pastImports} width="wide">
       <div className="flex flex-col gap-6" data-testid="import-history-stage">
-        <p className="text-[15px] text-muted">{IMPORT_FLOW.pastImportsHelp}</p>
+        <p className="text-label text-muted">{IMPORT_FLOW.pastImportsHelp}</p>
 
         <StatusMessage
           message={message?.text ?? null}
           tone={message?.tone === 'error' ? 'error' : 'success'}
-          className={`rounded-card bg-wash p-3 text-[15px] ${
+          className={`rounded-card bg-wash p-3 text-label ${
             message?.tone === 'ok' ? 'text-text' : 'text-danger'
           }`}
         />
 
         {loading ? (
-          <p className="text-[15px] text-muted">Loading past imports…</p>
+          <p className="text-label text-muted">Loading past imports…</p>
         ) : history.length === 0 ? (
-          <p className="rounded-card bg-surface p-4 text-[15px] text-muted">{IMPORT_FLOW.noPastImports}</p>
+          <p className="rounded-card bg-surface p-4 text-label text-muted">{IMPORT_FLOW.noPastImports}</p>
         ) : (
           <ul className="flex flex-col gap-3">
             {history.map(job => {
@@ -148,12 +148,12 @@ export function PastImportsSheet({
                       <StatusChip tone="done">{`v${job.basedOnRevision} → v${job.createdRevisionNumber}`}</StatusChip>
                       <span className="text-body font-bold text-text [overflow-wrap:anywhere]">{job.fileName}</span>
                     </div>
-                    <span className="font-mono text-[13px] text-muted">
+                    <span className="font-mono text-meta text-muted">
                       {new Date(job.createdAt).toLocaleDateString()}
                     </span>
                   </div>
 
-                  <p className="text-[15px] text-muted">
+                  <p className="text-label text-muted">
                     {job.sheetNames && job.sheetNames.length > 1
                       ? `${job.sheetNames.length} sheets (${job.sheetNames.join(', ')})`
                       : TARGET_DOMAIN_LABELS[job.targetDomain]}{' '}
@@ -164,7 +164,7 @@ export function PastImportsSheet({
                   </p>
 
                   {job.appliedChangesSummary.length > 0 && (
-                    <p className="rounded-button bg-raised p-3 font-mono text-[13px] text-muted [overflow-wrap:anywhere]">
+                    <p className="rounded-button bg-raised p-3 font-mono text-meta text-muted [overflow-wrap:anywhere]">
                       {job.appliedChangesSummary.join(' · ')}
                     </p>
                   )}
@@ -198,8 +198,8 @@ export function PastImportsSheet({
                   className="flex flex-wrap items-center justify-between gap-2 rounded-card bg-surface p-3"
                 >
                   <div>
-                    <p className="text-[15px] font-semibold text-text">{prof.name}</p>
-                    <p className="text-[13px] text-muted">
+                    <p className="text-label font-semibold text-text">{prof.name}</p>
+                    <p className="text-meta text-muted">
                       {TARGET_DOMAIN_LABELS[prof.targetDomain]} · {prof.config.columnRules.length} columns
                     </p>
                   </div>
@@ -237,7 +237,7 @@ export function PastImportsSheet({
       >
         {confirmUndo && (
           <div className="flex flex-col gap-4">
-            <p className="text-[15px] text-muted">
+            <p className="text-label text-muted">
               This will restore version {confirmUndo.revision.revisionNumber} from right before{' '}
               <strong className="text-text">{confirmUndo.job.fileName}</strong> was brought in.
             </p>

@@ -246,7 +246,7 @@ function ImportNewPackBody({
               <p className="m-0 font-semibold text-text">
                 {filePayload ? filePayload.fileName : 'No file chosen yet'}
               </p>
-              <p className="m-0 text-[14px] text-muted">
+              <p className="m-0 text-compact text-muted">
                 {isInspecting
                   ? 'Reading your file…'
                   : inspection

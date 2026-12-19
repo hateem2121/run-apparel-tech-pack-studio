@@ -86,7 +86,7 @@ export function WorkspaceTool({ projectId, label, children, loadingTestId }: Wor
     <AppErrorBoundary scope="tool" label={label} resetKeys={[projectId, label]}>
       <React.Suspense
         fallback={
-          <p role="status" data-testid={loadingTestId} className="rounded-card bg-surface p-4 text-[15px] text-muted">
+          <p role="status" data-testid={loadingTestId} className="rounded-card bg-surface p-4 text-label text-muted">
             Loading {label}…
           </p>
         }
@@ -585,7 +585,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
       className="mx-3 mt-3 flex flex-col gap-3 rounded-card bg-wash p-4 sm:mx-6"
       data-testid="project-source-template-banner"
     >
-      <p className="text-[15px]">
+      <p className="text-label">
         {EDITOR.template(project.sourceTemplate.templateName, project.sourceTemplate.templateVersionLabel)}
       </p>
       {migrationDiffPreview && (
@@ -608,7 +608,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
           )}
         </div>
       )}
-      <StatusMessage message={migrationStatusBanner} tone="info" className="text-[15px] text-text" />
+      <StatusMessage message={migrationStatusBanner} tone="info" className="text-label text-text" />
     </div>
   );
 
@@ -655,7 +655,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                 data-testid="factory-portal-language-select"
                 value={portalLanguage}
                 onChange={e => setPortalLanguage(e.target.value as PortalLanguageCode)}
-                className="min-h-9 rounded-button border border-line-control bg-raised px-2 py-1 text-[13px] text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
+                className="min-h-9 rounded-button border border-line-control bg-raised px-2 py-1 text-meta text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
               >
                 {PORTAL_LANGUAGES.map(lang => (
                   <option key={lang.code} value={lang.code}>
@@ -785,7 +785,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
             {place === 'measurements' && (
               <div className="flex flex-col gap-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <p className="m-0 text-[15px] text-muted">
+                  <p className="m-0 text-label text-muted">
                     Choose how to view and edit measurements — both views edit the exact same spec.
                   </p>
                   <div role="group" aria-label="Measurements layout" className="flex rounded-button bg-wash p-0.5">

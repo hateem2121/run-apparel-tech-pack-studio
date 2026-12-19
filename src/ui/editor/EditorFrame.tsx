@@ -145,15 +145,15 @@ export function EditorFrame(props: EditorFrameProps) {
     <section key={tool ? `tool:${tool.title}` : place} data-testid="step-panel" aria-labelledby={`${ids}-title`} className={`flex min-w-0 flex-col gap-4 sm:gap-6 ${hasMoved ? 'motion-safe:animate-step-in' : ''}`}>
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <h2 id={`${ids}-title`} ref={headingRef} tabIndex={-1} className="scroll-mt-[var(--scroll-offset-gap)] text-[22px] leading-tight font-bold text-text outline-hidden">
+          <h2 id={`${ids}-title`} ref={headingRef} tabIndex={-1} className="scroll-mt-[var(--scroll-offset-gap)] text-title leading-tight font-bold text-text outline-hidden">
             {tool ? tool.title : placeName(place)}
           </h2>
           {!tool && portalLanguage !== 'en' && (
-            <p className="text-[13px] text-muted" data-testid="translated-heading-original">
+            <p className="text-meta text-muted" data-testid="translated-heading-original">
               Original: {rawPlaceName(place)}
             </p>
           )}
-          {!tool && <p className="text-[15px] text-muted">{placeLine(place)}</p>}
+          {!tool && <p className="text-label text-muted">{placeLine(place)}</p>}
         </div>
         {tool ? (
           <Button size="small" onPress={tool.onClose}>
@@ -210,7 +210,7 @@ export function EditorFrame(props: EditorFrameProps) {
             content: (
               <span className="flex min-w-0 flex-col py-1">
                 <span className={key === place ? 'font-semibold' : undefined}>{placeName(key)}</span>
-                <span className="text-[13px] text-muted">{isStep(key) ? status[key].summary : key === 'check' ? checkSummary : costingLine}</span>
+                <span className="text-meta text-muted">{isStep(key) ? status[key].summary : key === 'check' ? checkSummary : costingLine}</span>
               </span>
             ),
           }))}
@@ -233,15 +233,15 @@ export function EditorFrame(props: EditorFrameProps) {
                   <>
                     <span
                       aria-hidden
-                      className={`mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full font-mono text-[13px] ${
+                      className={`mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full font-mono text-meta ${
                         isStepActive ? 'bg-btn-bg text-btn-text' : 'bg-wash'
                       } ${isCompleted && !isStepActive ? 'text-accent' : ''}`}
                     >
                       {isCompleted ? <Check className="size-4" strokeWidth={3} /> : stepNumber}
                     </span>
                     <span className="flex min-w-0 flex-col">
-                      <span data-step-name className={`text-[15px] ${isStepActive ? 'font-semibold' : ''}`}>{placeName(step.key)}</span>
-                      <span id={`${ids}-${step.key}-status`} aria-hidden className="text-[13px] text-muted">
+                      <span data-step-name className={`text-label ${isStepActive ? 'font-semibold' : ''}`}>{placeName(step.key)}</span>
+                      <span id={`${ids}-${step.key}-status`} aria-hidden className="text-meta text-muted">
                         {status[step.key].summary}
                       </span>
                     </span>
@@ -260,8 +260,8 @@ export function EditorFrame(props: EditorFrameProps) {
               onClick={() => onPlaceChange(key)}
               className={placeButton}
             >
-              <span className="text-[15px]">{placeName(key)}</span>
-              <span className="text-[13px] font-normal text-muted">{key === 'check' ? checkSummary : costingLine}</span>
+              <span className="text-label">{placeName(key)}</span>
+              <span className="text-meta font-normal text-muted">{key === 'check' ? checkSummary : costingLine}</span>
             </button>
           ))}
         </div>
@@ -278,7 +278,7 @@ export function EditorFrame(props: EditorFrameProps) {
         </Button>
         <div className="flex min-w-0 flex-1 flex-col">
           <h1 className="truncate text-body leading-snug font-bold">{packName}</h1>
-          <p className="truncate text-[13px] text-muted">
+          <p className="truncate text-meta text-muted">
             <span className="font-mono">{styleCode}</span>
             <span aria-hidden> · </span>
             <span role="status" aria-live="polite">{stateWords}</span>

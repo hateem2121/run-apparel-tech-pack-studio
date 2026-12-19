@@ -89,7 +89,7 @@ export const MeasurementCard = forwardRef<HTMLHeadingElement, MeasurementCardPro
       <div className="flex flex-col gap-2 sm:gap-3">
         <div className="flex flex-wrap items-center gap-3">
           <StatusChip tone={filled ? 'done' : 'todo'}>{filled ? 'Filled in' : 'To fill in'}</StatusChip>
-          <span className="font-mono text-[13px] text-muted">{pom.pomCode}</span>
+          <span className="font-mono text-meta text-muted">{pom.pomCode}</span>
         </div>
         {editingMeta && !isReadOnly ? (
           <div
@@ -114,14 +114,14 @@ export const MeasurementCard = forwardRef<HTMLHeadingElement, MeasurementCardPro
           </div>
         ) : (
           <>
-            <h3 ref={setHeadingNode} tabIndex={-1} className="font-display text-[22px] font-bold [overflow-wrap:anywhere] outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus" dir="auto">
+            <h3 ref={setHeadingNode} tabIndex={-1} className="font-display text-title font-bold [overflow-wrap:anywhere] outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus" dir="auto">
               {pom.name}
             </h3>
             <div
               data-validation-highlight={highlightedField === 'measurementMethod' ? 'true' : undefined}
               className={`flex flex-col gap-1 rounded-card ${highlightedField === 'measurementMethod' ? `${VALIDATION_HIGHLIGHT_RING} p-2` : ''}`}
             >
-              <p className="text-[15px] font-semibold text-muted">{TERMS.howToMeasure.plain}</p>
+              <p className="text-label font-semibold text-muted">{TERMS.howToMeasure.plain}</p>
               <p className="[overflow-wrap:anywhere]" dir="auto">
                 {pom.measurementMethod.trim() || 'Not written yet — click “Edit name & guide” below, or let RUN APPAREL confirm.'}
               </p>
@@ -261,7 +261,7 @@ export const MeasurementCard = forwardRef<HTMLHeadingElement, MeasurementCardPro
             </ul>
           )}
           {pom.gradingMethod !== 'manual' && pom.gradingMethod !== 'incremental' && (
-            <p className="text-[15px] text-muted">Calculated automatically from your grading rule (switch to Table view to adjust rules).</p>
+            <p className="text-label text-muted">Calculated automatically from your grading rule (switch to Table view to adjust rules).</p>
           )}
         </div>
       )}

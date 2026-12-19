@@ -55,7 +55,7 @@ export function Dialog({
                 {header !== undefined ? (
                   typeof header === 'function' ? header(close) : header
                 ) : (
-                  <Heading slot="title" className="shrink-0 font-display text-[22px] font-bold short:text-[18px]">
+                  <Heading slot="title" className="shrink-0 font-display text-title font-bold short:text-subhead">
                     {title}
                   </Heading>
                 )}

@@ -33,7 +33,7 @@ export function EmptyState({
       <div role="img" aria-label={pictureLabel} className="flex size-28 items-center justify-center text-text">
         {picture}
       </div>
-      <h2 className="max-w-md font-display text-[22px] font-bold text-text">{message}</h2>
+      <h2 className="max-w-md font-display text-title font-bold text-text">{message}</h2>
       {children}
       <div className="flex flex-wrap items-center justify-center gap-3">
         <Button variant="primary" onPress={onAction}>
