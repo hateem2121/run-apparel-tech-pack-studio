@@ -26,6 +26,7 @@ import { Sheet } from '../../components/Sheet';
 import { StatusChip } from '../../components/StatusChip';
 import { TextField } from '../../components/TextField';
 import { SEWING_STEP } from '../../copy/terms';
+import { VALIDATION_HIGHLIGHT_RING } from '../focusTarget';
 import {
   addDrawstring,
   addQualityCheck,
@@ -44,6 +45,8 @@ export type QualityTabProps = {
   actorId: string;
   onChange(next: TechPackProject): void;
   onCreateSample?: (project: TechPackProject) => Promise<void>;
+  highlightedEntityId?: string | null;
+  onClearHighlight?: () => void;
 };
 
 const now = () => new Date().toISOString();
@@ -444,7 +447,14 @@ function ChildrensWearSheet({
   );
 }
 
-export function QualityTab({ project, isReadOnly, actorId, onChange }: QualityTabProps) {
+export function QualityTab({
+  project,
+  isReadOnly,
+  actorId,
+  onChange,
+  highlightedEntityId,
+  onClearHighlight,
+}: QualityTabProps) {
   const [editingQaId, setEditingQaId] = useState<string | null>(null);
   const [childOpen, setChildOpen] = useState(false);
   const [status, setStatus] = useState('');
@@ -491,7 +501,20 @@ export function QualityTab({ project, isReadOnly, actorId, onChange }: QualityTa
         ) : (
           <ul className="grid gap-3 sm:grid-cols-2">
             {list.map(qa => (
-              <li key={qa.id} className="flex flex-col justify-between gap-3 rounded-card bg-raised p-4">
+              <li
+                key={qa.id}
+                data-entity-id={qa.id}
+                tabIndex={-1}
+                data-validation-highlight={highlightedEntityId === qa.id ? 'true' : undefined}
+                onBlur={e => {
+                  if (highlightedEntityId === qa.id && !e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    onClearHighlight?.();
+                  }
+                }}
+                className={`flex flex-col justify-between gap-3 rounded-card bg-raised p-4 outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+                  highlightedEntityId === qa.id ? VALIDATION_HIGHLIGHT_RING : ''
+                }`}
+              >
                 <div className="flex flex-col gap-1">
                   <p className="font-semibold text-body [overflow-wrap:anywhere]">
                     <span className="font-mono">{qa.code}</span> · {QUALITY_CATEGORY_NAMES[qa.category]}

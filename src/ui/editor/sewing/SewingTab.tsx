@@ -12,6 +12,7 @@ import { Sheet } from '../../components/Sheet';
 import { TechnicalDetailsDisclosure } from '../../components/TechnicalDetailsDisclosure';
 import { TextField } from '../../components/TextField';
 import { SEWING_STEP } from '../../copy/terms';
+import { VALIDATION_HIGHLIGHT_RING } from '../focusTarget';
 import {
   addSewingStep,
   extractStitchCode,
@@ -27,6 +28,8 @@ export type SewingTabProps = {
   isReadOnly: boolean;
   actorId: string;
   onChange(next: TechPackProject): void;
+  highlightedEntityId?: string | null;
+  onClearHighlight?: () => void;
 };
 
 const now = () => new Date().toISOString();
@@ -277,7 +280,14 @@ function SewingSheet({
   );
 }
 
-export function SewingTab({ project, isReadOnly, actorId, onChange }: SewingTabProps) {
+export function SewingTab({
+  project,
+  isReadOnly,
+  actorId,
+  onChange,
+  highlightedEntityId,
+  onClearHighlight,
+}: SewingTabProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [status, setStatus] = useState('');
   const editing = project.constructionSpecs.find(s => s.id === editingId) ?? null;
@@ -320,7 +330,20 @@ export function SewingTab({ project, isReadOnly, actorId, onChange }: SewingTabP
             const density = spec.stitchesPerInchOrCm.value || 'Density not set';
             const allowance = spec.seamAllowance.value || 'Allowance not set';
             return (
-              <li key={spec.id} className="flex flex-col justify-between gap-3 rounded-card bg-raised p-4">
+              <li
+                key={spec.id}
+                data-entity-id={spec.id}
+                tabIndex={-1}
+                data-validation-highlight={highlightedEntityId === spec.id ? 'true' : undefined}
+                onBlur={e => {
+                  if (highlightedEntityId === spec.id && !e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    onClearHighlight?.();
+                  }
+                }}
+                className={`flex flex-col justify-between gap-3 rounded-card bg-raised p-4 outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+                  highlightedEntityId === spec.id ? VALIDATION_HIGHLIGHT_RING : ''
+                }`}
+              >
                 <div className="flex flex-col gap-1">
                   <p className="font-semibold text-body [overflow-wrap:anywhere]">
                     <span className="font-mono">{spec.operationCode}</span> · {spec.areaOrSeam}

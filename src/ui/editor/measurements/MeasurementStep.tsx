@@ -4,6 +4,12 @@ import { removeMeasurementFromDraft } from '../../../domain/measurementRemoval';
 import { addMeasurementRow } from './measurementTableHelpers';
 import type { TechPackProject } from '../../../domain/schemas';
 import { Button } from '../../components/Button';
+import {
+  resolveMeasurementCardField,
+  type ConsumeFocusTarget,
+  type MeasurementCardFocusField,
+  type PendingFocusTarget,
+} from '../focusTarget';
 import { applyPomUpdate } from './applyPomUpdate';
 import { isMeasurementFilled, MeasurementCard } from './MeasurementCard';
 import { MeasurementDiagramPanel } from './MeasurementDiagramPanel';
@@ -15,19 +21,35 @@ export type MeasurementStepProps = {
   onChangeProjectDraft(next: TechPackProject): void;
   /** Switch to spreadsheet Table view for grading formulas or bulk checks. */
   onOpenExpert?: () => void;
+  focusTarget?: PendingFocusTarget | null;
+  onConsumeFocusTarget?: ConsumeFocusTarget;
 };
 
 /**
  * The Card view of the Measurements step: one measurement at a time alongside
  * the interactive garment measurement diagram, with Back/Next and quick jump list.
  */
-export function MeasurementStep({ project, isReadOnly, actorId, onChangeProjectDraft, onOpenExpert }: MeasurementStepProps) {
+export function MeasurementStep({
+  project,
+  isReadOnly,
+  actorId,
+  onChangeProjectDraft,
+  onOpenExpert,
+  focusTarget,
+  onConsumeFocusTarget,
+}: MeasurementStepProps) {
   const rows = useMemo(
     () => project.pointsOfMeasure.toSorted((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
     [project.pointsOfMeasure],
   );
   const [index, setIndex] = useState(0);
   const [moved, setMoved] = useState(false);
+  const [cardFocusRequest, setCardFocusRequest] = useState<{
+    pomId: string;
+    field: MeasurementCardFocusField;
+    nonce: number;
+  } | null>(null);
+  const lastConsumedNonceRef = useRef<number | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const clampedIndex = rows.length === 0 ? 0 : Math.max(0, Math.min(index, rows.length - 1));
   const current = rows[clampedIndex];
@@ -40,6 +62,33 @@ export function MeasurementStep({ project, isReadOnly, actorId, onChangeProjectD
   useEffect(() => {
     if (moved) headingRef.current?.focus();
   }, [index, moved]);
+
+  useEffect(() => {
+    if (!focusTarget) return;
+    if (focusTarget.section !== 'measurements' && focusTarget.section !== 'grading') return;
+    if (lastConsumedNonceRef.current === focusTarget.nonce) return;
+    lastConsumedNonceRef.current = focusTarget.nonce;
+
+    if (!focusTarget.entityId) {
+      onConsumeFocusTarget?.(focusTarget.nonce, true);
+      return;
+    }
+
+    const targetIdx = rows.findIndex(r => r.id === focusTarget.entityId);
+    if (targetIdx < 0) {
+      onConsumeFocusTarget?.(focusTarget.nonce, true);
+      return;
+    }
+
+    setMoved(false);
+    setIndex(targetIdx);
+    setCardFocusRequest({
+      pomId: focusTarget.entityId,
+      field: resolveMeasurementCardField(focusTarget),
+      nonce: focusTarget.nonce,
+    });
+    onConsumeFocusTarget?.(focusTarget.nonce, false);
+  }, [focusTarget, onConsumeFocusTarget, rows]);
 
   const handleAddMeasurement = () => {
     if (isReadOnly) return;
@@ -98,6 +147,7 @@ export function MeasurementStep({ project, isReadOnly, actorId, onChangeProjectD
           sizes={project.sizeSystem.sizes}
           isReadOnly={isReadOnly}
           actorId={actorId}
+          focusRequest={cardFocusRequest?.pomId === current.id ? cardFocusRequest : null}
           onDelete={rows.length > 1 ? handleDeleteCurrent : undefined}
           onChange={next => {
             const updated = applyPomUpdate(project, current.id, () => next, actorId, new Date().toISOString());

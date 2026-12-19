@@ -32,6 +32,7 @@ import { Sheet } from '../../components/Sheet';
 import { StatusChip } from '../../components/StatusChip';
 import { TextField } from '../../components/TextField';
 import { SEWING_STEP } from '../../copy/terms';
+import { VALIDATION_HIGHLIGHT_RING } from '../focusTarget';
 import {
   addLabelSpec,
   LABEL_TYPE_NAMES,
@@ -48,6 +49,8 @@ export type LabelsCareTabProps = {
   isReadOnly: boolean;
   actorId: string;
   onChange(next: TechPackProject): void;
+  highlightedEntityId?: string | null;
+  onClearHighlight?: () => void;
 };
 
 const now = () => new Date().toISOString();
@@ -805,7 +808,14 @@ const LINE_STATUS_LABEL: Record<LabelLine['status'], string | null> = {
   draft: 'Check',
 };
 
-export function LabelsCareTab({ project, isReadOnly, actorId, onChange }: LabelsCareTabProps) {
+export function LabelsCareTab({
+  project,
+  isReadOnly,
+  actorId,
+  onChange,
+  highlightedEntityId,
+  onClearHighlight,
+}: LabelsCareTabProps) {
   const [editingLabelId, setEditingLabelId] = useState<string | null>(null);
   const [careOpen, setCareOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -857,7 +867,20 @@ export function LabelsCareTab({ project, isReadOnly, actorId, onChange }: Labels
         ) : (
           <ul className="grid gap-3 sm:grid-cols-2">
             {project.labelPackagingSpecs.map((lbl, idx) => (
-              <li key={lbl.id} className="flex flex-col justify-between gap-3 rounded-card bg-raised p-4">
+              <li
+                key={lbl.id}
+                data-entity-id={lbl.id}
+                tabIndex={-1}
+                data-validation-highlight={highlightedEntityId === lbl.id ? 'true' : undefined}
+                onBlur={e => {
+                  if (highlightedEntityId === lbl.id && !e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    onClearHighlight?.();
+                  }
+                }}
+                className={`flex flex-col justify-between gap-3 rounded-card bg-raised p-4 outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+                  highlightedEntityId === lbl.id ? VALIDATION_HIGHLIGHT_RING : ''
+                }`}
+              >
                 <div className="flex flex-col gap-1">
                   <p className="font-semibold text-body [overflow-wrap:anywhere]">
                     {LABEL_TYPE_NAMES[lbl.type]}

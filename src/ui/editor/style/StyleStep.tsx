@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Disclosure, DisclosurePanel, Label, RadioButton, RadioField, RadioGroup, Text } from 'react-aria-components';
 import { planBaseSizeChange } from '../../../domain/measurementEngine';
 import type { TechPackProject } from '../../../domain/schemas';
@@ -9,6 +9,15 @@ import { SelectWithCustom } from '../../components/SelectWithCustom';
 import { TextField } from '../../components/TextField';
 import { KIND_NAMES, STYLE_STEP, termLabel } from '../../copy/terms';
 import type { EditorView } from '../EditorFrame';
+import {
+  focusElementSafely,
+  resolveStyleFocusField,
+  VALIDATION_HIGHLIGHT_MS,
+  VALIDATION_HIGHLIGHT_RING,
+  type ConsumeFocusTarget,
+  type PendingFocusTarget,
+  type StyleFocusField,
+} from '../focusTarget';
 import { addSize, FIT_NAMES, moveSize, removeSize, setStyleField, type StyleField } from './styleChanges';
 
 export type StyleStepProps = {
@@ -17,6 +26,8 @@ export type StyleStepProps = {
   actorId: string;
   view: EditorView;
   onChange(next: TechPackProject): void;
+  focusTarget?: PendingFocusTarget | null;
+  onConsumeFocusTarget?: ConsumeFocusTarget;
 };
 
 const now = () => new Date().toISOString();
@@ -26,7 +37,15 @@ const now = () => new Date().toISOString();
  * summary, its sizes with the starting size, and "More about it". Simple view
  * keeps the extra fields behind one button; Expert view shows them all.
  */
-export function StyleStep({ project, isReadOnly, actorId, view, onChange }: StyleStepProps) {
+export function StyleStep({
+  project,
+  isReadOnly,
+  actorId,
+  view,
+  onChange,
+  focusTarget,
+  onConsumeFocusTarget,
+}: StyleStepProps) {
   const sizes = useMemo(() => [...project.sizeSystem.sizes].sort((a, b) => a.sortOrder - b.sortOrder), [project.sizeSystem.sizes]);
   const base = sizes.find(size => size.isBaseSize) ?? sizes[0];
   const [pendingBase, setPendingBase] = useState<string | null>(null);
@@ -34,9 +53,42 @@ export function StyleStep({ project, isReadOnly, actorId, view, onChange }: Styl
   const [newSize, setNewSize] = useState('');
   const [sizeMessage, setSizeMessage] = useState<string | null>(null);
   const [summaryTouched, setSummaryTouched] = useState(() => Boolean(project.style.productSummary.trim()));
+  const [highlightedField, setHighlightedField] = useState<StyleFocusField | null>(null);
+  const summaryWrapRef = useRef<HTMLDivElement>(null);
+  const customCategoryWrapRef = useRef<HTMLDivElement>(null);
+  const lastConsumedNonceRef = useRef<number | null>(null);
+
   useEffect(() => {
     setSummaryTouched(Boolean(project.style.productSummary.trim()));
   }, [project.id]);
+
+  useEffect(() => {
+    if (!highlightedField) return;
+    const timer = window.setTimeout(() => setHighlightedField(null), VALIDATION_HIGHLIGHT_MS);
+    return () => window.clearTimeout(timer);
+  }, [highlightedField]);
+
+  useEffect(() => {
+    if (!focusTarget) return;
+    if (focusTarget.section !== 'style' && focusTarget.section !== 'overview' && focusTarget.section !== 'general') {
+      return;
+    }
+    if (lastConsumedNonceRef.current === focusTarget.nonce) return;
+    lastConsumedNonceRef.current = focusTarget.nonce;
+
+    const targetField = resolveStyleFocusField(focusTarget, project.style.categoryId);
+    if (!targetField) {
+      onConsumeFocusTarget?.(focusTarget.nonce, true);
+      return;
+    }
+
+    setHighlightedField(targetField);
+    requestAnimationFrame(() => {
+      const wrap = targetField === 'customCategoryName' ? customCategoryWrapRef.current : summaryWrapRef.current;
+      focusElementSafely(wrap, { isReadOnly, fallbackEl: wrap });
+    });
+    onConsumeFocusTarget?.(focusTarget.nonce, false);
+  }, [focusTarget, isReadOnly, onConsumeFocusTarget, project.style.categoryId]);
   const plan = useMemo(
     () => (pendingBase ? planBaseSizeChange(project, pendingBase, actorId) : null),
     [pendingBase, project, actorId],
@@ -74,16 +126,27 @@ export function StyleStep({ project, isReadOnly, actorId, view, onChange }: Styl
       </p>
 
       {style.categoryId === 'custom_category' && (
-        <TextField
-          label="Custom garment or product type"
-          placeholder="e.g. Technical Parka, Dog Harness"
-          value={style.customCategoryName ?? ''}
-          maxLength={80}
-          isReadOnly={isReadOnly}
-          onChange={customCategoryName =>
-            onChange({ ...project, style: { ...project.style, customCategoryName }, updatedAt: now() })
-          }
-        />
+        <div
+          ref={customCategoryWrapRef}
+          tabIndex={-1}
+          data-validation-highlight={highlightedField === 'customCategoryName' ? 'true' : undefined}
+          onBlur={() => {
+            if (highlightedField === 'customCategoryName') setHighlightedField(null);
+          }}
+          className={`rounded-card outline-hidden ${highlightedField === 'customCategoryName' ? VALIDATION_HIGHLIGHT_RING : ''}`}
+        >
+          <TextField
+            id="style-custom-category-name"
+            label="Custom garment or product type"
+            placeholder="e.g. Technical Parka, Dog Harness"
+            value={style.customCategoryName ?? ''}
+            maxLength={80}
+            isReadOnly={isReadOnly}
+            onChange={customCategoryName =>
+              onChange({ ...project, style: { ...project.style, customCategoryName }, updatedAt: now() })
+            }
+          />
+        </div>
       )}
 
       <div className="grid gap-6 sm:grid-cols-2">
@@ -103,8 +166,17 @@ export function StyleStep({ project, isReadOnly, actorId, view, onChange }: Styl
           isRequired
           errorMessage={style.styleCode.trim() ? null : STYLE_STEP.needCode}
         />
-        <div className="sm:col-span-2">
+        <div
+          ref={summaryWrapRef}
+          tabIndex={-1}
+          data-validation-highlight={highlightedField === 'productSummary' ? 'true' : undefined}
+          onBlur={() => {
+            if (highlightedField === 'productSummary') setHighlightedField(null);
+          }}
+          className={`rounded-card sm:col-span-2 outline-hidden ${highlightedField === 'productSummary' ? VALIDATION_HIGHLIGHT_RING : ''}`}
+        >
           <TextField
+            id="style-product-summary"
             label={STYLE_STEP.summary}
             description={STYLE_STEP.summaryHelp}
             multiline

@@ -1,5 +1,5 @@
 import { Layers, Palette, Plus, Scissors, Trash2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { inferMaterialClass } from '../../../domain/bomSyncEngine';
 import { approvedLabDip } from '../../../domain/colourApprovalEngine';
 import { validateMaterialFiberComposition } from '../../../domain/manufacturingEngine';
@@ -15,6 +15,14 @@ import { StatusChip } from '../../components/StatusChip';
 import { TechnicalDetailsDisclosure } from '../../components/TechnicalDetailsDisclosure';
 import { MATERIALS_STEP } from '../../copy/terms';
 import type { EditorView } from '../EditorFrame';
+import {
+  focusElementSafely,
+  resolveMaterialsFocusPlan,
+  VALIDATION_HIGHLIGHT_MS,
+  VALIDATION_HIGHLIGHT_RING,
+  type ConsumeFocusTarget,
+  type PendingFocusTarget,
+} from '../focusTarget';
 import { ColourSheet } from './ColourSheet';
 import { ColorwayMatrixSection } from './ColorwayMatrixSection';
 import {
@@ -47,6 +55,8 @@ export type MaterialsStepProps = {
   actorId: string;
   view?: EditorView;
   onChange(next: TechPackProject): void;
+  focusTarget?: PendingFocusTarget | null;
+  onConsumeFocusTarget?: ConsumeFocusTarget;
 };
 
 type Step3Tab = 'fabrics' | 'trims' | 'colours';
@@ -71,6 +81,8 @@ export function MaterialsStep({
   isReadOnly,
   actorId,
   onChange,
+  focusTarget,
+  onConsumeFocusTarget,
 }: MaterialsStepProps) {
   const allMaterials = project.materials ?? [];
   const parts = project.bomEntries;
@@ -86,6 +98,7 @@ export function MaterialsStep({
   );
 
   const [activeTab, setActiveTab] = useState<Step3Tab>('fabrics');
+  const [highlightedEntityId, setHighlightedEntityId] = useState<string | null>(null);
   const [editingMaterialId, setEditingMaterialId] = useState<string | null>(null);
   const [editingTrimId, setEditingTrimId] = useState<string | null>(null);
   const [editingPartId, setEditingPartId] = useState<string | null>(null);
@@ -94,6 +107,63 @@ export function MaterialsStep({
   const [pendingUnit, setPendingUnit] = useState<{ partId: string; unit: BomConsumptionUnit } | null>(null);
   const [pendingRemovePartId, setPendingRemovePartId] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState('');
+  const containerRef = useRef<HTMLDivElement>(null);
+  const lastConsumedNonceRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!highlightedEntityId) return;
+    const timer = window.setTimeout(() => setHighlightedEntityId(null), VALIDATION_HIGHLIGHT_MS);
+    return () => window.clearTimeout(timer);
+  }, [highlightedEntityId]);
+
+  useEffect(() => {
+    if (!focusTarget) return;
+    if (
+      focusTarget.section !== 'materials' &&
+      focusTarget.section !== 'bom' &&
+      focusTarget.section !== 'colorways'
+    ) {
+      return;
+    }
+    if (lastConsumedNonceRef.current === focusTarget.nonce) return;
+
+    const plan = resolveMaterialsFocusPlan(focusTarget, project);
+    if (!plan.found) {
+      lastConsumedNonceRef.current = focusTarget.nonce;
+      onConsumeFocusTarget?.(focusTarget.nonce, true);
+      return;
+    }
+
+    if (activeTab !== plan.tab) {
+      setActiveTab(plan.tab);
+      return;
+    }
+
+    lastConsumedNonceRef.current = focusTarget.nonce;
+
+    if (plan.openSheet === 'part' && plan.sheetEntityId) {
+      setEditingPartId(plan.sheetEntityId);
+    }
+
+    if (plan.highlightEntityId) {
+      setHighlightedEntityId(plan.highlightEntityId);
+      requestAnimationFrame(() => {
+        const el = containerRef.current?.querySelector<HTMLElement>(
+          `[data-entity-id="${CSS.escape(plan.highlightEntityId!)}"]`,
+        );
+        if (el) {
+          focusElementSafely(el, { isReadOnly: true, fallbackEl: el });
+        }
+      });
+    } else if (plan.scrollToSectionId) {
+      requestAnimationFrame(() => {
+        const el = document.getElementById(plan.scrollToSectionId!);
+        focusElementSafely(el, { isReadOnly: true, fallbackEl: el });
+      });
+    }
+
+    onConsumeFocusTarget?.(focusTarget.nonce, false);
+  }, [activeTab, focusTarget, onConsumeFocusTarget, project]);
 
   const editingMaterial = fabrics.find(m => m.id === editingMaterialId) ?? null;
   const editingTrim = trims.find(m => m.id === editingTrimId) ?? null;
@@ -145,7 +215,7 @@ export function MaterialsStep({
     }`;
 
   return (
-    <div className="flex flex-col gap-6" data-testid="materials-step">
+    <div ref={containerRef} className="flex flex-col gap-6" data-testid="materials-step">
       {announcement && (
         <p role="status" aria-live="polite" className="sr-only">
           {announcement}
@@ -257,7 +327,17 @@ export function MaterialsStep({
                 return (
                   <li
                     key={mat.id}
-                    className="flex flex-col justify-between gap-3 rounded-card bg-raised p-4"
+                    data-entity-id={mat.id}
+                    tabIndex={-1}
+                    data-validation-highlight={highlightedEntityId === mat.id ? 'true' : undefined}
+                    onBlur={e => {
+                      if (highlightedEntityId === mat.id && !e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                        setHighlightedEntityId(null);
+                      }
+                    }}
+                    className={`flex flex-col justify-between gap-3 rounded-card bg-raised p-4 outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+                      highlightedEntityId === mat.id ? VALIDATION_HIGHLIGHT_RING : ''
+                    }`}
                   >
                     <div className="flex flex-col gap-1">
                       <div className="flex flex-wrap items-center gap-2">
@@ -366,7 +446,17 @@ export function MaterialsStep({
                 return (
                   <li
                     key={trim.id}
-                    className="flex flex-col justify-between gap-3 rounded-card bg-raised p-4"
+                    data-entity-id={trim.id}
+                    tabIndex={-1}
+                    data-validation-highlight={highlightedEntityId === trim.id ? 'true' : undefined}
+                    onBlur={e => {
+                      if (highlightedEntityId === trim.id && !e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                        setHighlightedEntityId(null);
+                      }
+                    }}
+                    className={`flex flex-col justify-between gap-3 rounded-card bg-raised p-4 outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+                      highlightedEntityId === trim.id ? VALIDATION_HIGHLIGHT_RING : ''
+                    }`}
                   >
                     <div className="flex flex-col gap-1">
                       <div className="flex flex-wrap items-center gap-2">
@@ -455,7 +545,17 @@ export function MaterialsStep({
                   return (
                     <li
                       key={colour.id}
-                      className="flex flex-col justify-between gap-3 rounded-card bg-raised p-4"
+                      data-entity-id={colour.id}
+                      tabIndex={-1}
+                      data-validation-highlight={highlightedEntityId === colour.id ? 'true' : undefined}
+                      onBlur={e => {
+                        if (highlightedEntityId === colour.id && !e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                          setHighlightedEntityId(null);
+                        }
+                      }}
+                      className={`flex flex-col justify-between gap-3 rounded-card bg-raised p-4 outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+                        highlightedEntityId === colour.id ? VALIDATION_HIGHLIGHT_RING : ''
+                      }`}
                     >
                       <div className="flex items-start gap-3">
                         <span

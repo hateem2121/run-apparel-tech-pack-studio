@@ -8,6 +8,7 @@ import { Sheet } from '../../components/Sheet';
 import { StatusChip } from '../../components/StatusChip';
 import { TextField } from '../../components/TextField';
 import { SEWING_STEP } from '../../copy/terms';
+import { VALIDATION_HIGHLIGHT_RING } from '../focusTarget';
 import {
   addArtwork,
   DECORATION_METHOD_NAMES,
@@ -21,6 +22,8 @@ export type ArtworkTabProps = {
   isReadOnly: boolean;
   actorId: string;
   onChange(next: TechPackProject): void;
+  highlightedEntityId?: string | null;
+  onClearHighlight?: () => void;
 };
 
 const now = () => new Date().toISOString();
@@ -196,7 +199,14 @@ function ArtworkSheet({
   );
 }
 
-export function ArtworkTab({ project, isReadOnly, actorId, onChange }: ArtworkTabProps) {
+export function ArtworkTab({
+  project,
+  isReadOnly,
+  actorId,
+  onChange,
+  highlightedEntityId,
+  onClearHighlight,
+}: ArtworkTabProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [status, setStatus] = useState('');
   const editing = project.decorationSpecs.find(d => d.id === editingId) ?? null;
@@ -235,7 +245,20 @@ export function ArtworkTab({ project, isReadOnly, actorId, onChange }: ArtworkTa
       ) : (
         <ul className="grid gap-3 sm:grid-cols-2">
           {project.decorationSpecs.map(dec => (
-            <li key={dec.id} className="flex flex-col justify-between gap-3 rounded-card bg-raised p-4">
+            <li
+              key={dec.id}
+              data-entity-id={dec.id}
+              tabIndex={-1}
+              data-validation-highlight={highlightedEntityId === dec.id ? 'true' : undefined}
+              onBlur={e => {
+                if (highlightedEntityId === dec.id && !e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                  onClearHighlight?.();
+                }
+              }}
+              className={`flex flex-col justify-between gap-3 rounded-card bg-raised p-4 outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+                highlightedEntityId === dec.id ? VALIDATION_HIGHLIGHT_RING : ''
+              }`}
+            >
               <div className="flex flex-col gap-1">
                 <p className="font-semibold text-body [overflow-wrap:anywhere]">
                   <span className="font-mono">{dec.code}</span> · {dec.name}

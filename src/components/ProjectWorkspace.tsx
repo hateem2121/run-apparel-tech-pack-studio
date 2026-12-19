@@ -25,6 +25,7 @@ import { EDITOR, IMPORT_FLOW } from '../ui/copy/terms';
 import { EditorBanners } from '../ui/editor/EditorBanners';
 import { EditorFrame, type EditorPlace, type MoreAction } from '../ui/editor/EditorFrame';
 import { createEditorHistory } from '../ui/editor/editorHistory';
+import type { PendingFocusTarget } from '../ui/editor/focusTarget';
 import { stepStatus } from '../ui/editor/stepStatus';
 import { STEP_OF_FEEDBACK_SECTION, STEP_OF_VALIDATION_SECTION, stepName, visibleStepsForProject } from '../ui/editor/steps';
 import { StyleStep } from '../ui/editor/style/StyleStep';
@@ -204,6 +205,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
     historyRef.current = createEditorHistory();
     setHistoryTick(tick => tick + 1);
     setUndoStatus('');
+    setPendingFocusTarget(null);
   }, [project.id]);
 
   useEffect(() => {
@@ -233,6 +235,8 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   const [activeTool, setActiveTool] = useState<'pdf_publisher' | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [pastImportsOpen, setPastImportsOpen] = useState(false);
+  const [pendingFocusTarget, setPendingFocusTarget] = useState<PendingFocusTarget | null>(null);
+  const focusNonceRef = useRef(0);
   const toolOpenerRef = useRef<HTMLButtonElement | null>(null);
   const mainSectionRef = useRef<HTMLDivElement>(null);
 
@@ -255,7 +259,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
       .catch(() => setProjectAssets([]));
   }, [project.id, activeActor.userId]);
 
-  const focusSection = (fieldId?: string) => {
+  const focusSection = useCallback((fieldId?: string) => {
     requestAnimationFrame(() => {
       const field = fieldId ? document.getElementById(fieldId) : null;
       if (
@@ -269,7 +273,15 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
       mainSectionRef.current?.focus({ preventScroll: true });
       mainSectionRef.current?.scrollIntoView({ block: 'start' });
     });
-  };
+  }, []);
+
+  const consumeFocusTarget = useCallback(
+    (nonce: number, fallbackToHeading = false) => {
+      setPendingFocusTarget(prev => (prev?.nonce === nonce ? null : prev));
+      if (fallbackToHeading) focusSection();
+    },
+    [focusSection],
+  );
 
   const closeTool = () => {
     setActiveTool(null);
@@ -381,8 +393,35 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   };
 
   const handleJumpToFinding = (finding: ValidationFinding) => {
+    const targetStep = STEP_OF_VALIDATION_SECTION[finding.section];
     setActiveTool(null);
-    setPlace(STEP_OF_VALIDATION_SECTION[finding.section]);
+    setPlace(targetStep);
+
+    if (targetStep === 'drawings' && finding.entityId) {
+      const matchedDrawing = project.drawings.find(
+        d => d.id === finding.entityId || d.annotations.some(ann => ann.id === finding.entityId),
+      );
+      if (matchedDrawing) setSelectedDrawingId(matchedDrawing.id);
+    }
+
+    if (
+      targetStep === 'style' ||
+      targetStep === 'measurements' ||
+      targetStep === 'materials' ||
+      targetStep === 'sewing'
+    ) {
+      focusNonceRef.current += 1;
+      setPendingFocusTarget({
+        section: finding.section,
+        entityId: finding.entityId,
+        field: finding.field,
+        ruleId: finding.ruleId,
+        nonce: focusNonceRef.current,
+      });
+      return;
+    }
+
+    setPendingFocusTarget(null);
     focusSection();
   };
 
@@ -504,6 +543,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
       place={place}
       onPlaceChange={next => {
         setActiveTool(null);
+        setPendingFocusTarget(null);
         setPlace(next);
       }}
       status={status}
@@ -623,6 +663,8 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                 actorId={activeActor.userId}
                 view={editorView}
                 onChange={changeDraft}
+                focusTarget={pendingFocusTarget}
+                onConsumeFocusTarget={consumeFocusTarget}
               />
             )}
 
@@ -656,6 +698,8 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                       actorId={activeActor.userId}
                       onChangeProjectDraft={changeDraft}
                       onOpenExpert={() => handleSwitchEditingMode('professional')}
+                      focusTarget={pendingFocusTarget}
+                      onConsumeFocusTarget={consumeFocusTarget}
                     />
                   </WorkspaceTool>
                 ) : (
@@ -672,6 +716,8 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                         validationFindings={validationReport.findings}
                         onChangeProjectDraft={changeDraft}
                         onOpenDrawings={() => setPlace('drawings')}
+                        focusTarget={pendingFocusTarget}
+                        onConsumeFocusTarget={consumeFocusTarget}
                       />
                     </WorkspaceTool>
                   </section>
@@ -688,6 +734,8 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                   actorId={activeActor.userId}
                   view={editorView}
                   onChange={changeDraft}
+                  focusTarget={pendingFocusTarget}
+                  onConsumeFocusTarget={consumeFocusTarget}
                 />
               </WorkspaceTool>
             )}
@@ -703,6 +751,8 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                   onCreateSample={
                     activeActor.isDevelopmentFixture && activeActor.role === 'customer' ? onCreateSample : undefined
                   }
+                  focusTarget={pendingFocusTarget}
+                  onConsumeFocusTarget={consumeFocusTarget}
                 />
               </WorkspaceTool>
             )}
@@ -768,7 +818,9 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                   onJumpToFinding={handleJumpToFinding}
                   onJumpToWorkingDraftSection={(section: FeedbackSection, entityId) => {
                     const target = STEP_OF_FEEDBACK_SECTION[section];
-                    setPlace(target === 'whole_pack' ? 'style' : target);
+                    const nextPlace = target === 'whole_pack' ? 'style' : target;
+                    setActiveTool(null);
+                    setPlace(nextPlace);
                     if (
                       (section === 'drawings' || section === 'attachments') &&
                       entityId &&
@@ -776,6 +828,21 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                     ) {
                       setSelectedDrawingId(entityId);
                     }
+                    if (
+                      nextPlace === 'style' ||
+                      nextPlace === 'measurements' ||
+                      nextPlace === 'materials' ||
+                      nextPlace === 'sewing'
+                    ) {
+                      focusNonceRef.current += 1;
+                      setPendingFocusTarget({
+                        section,
+                        entityId: entityId ?? undefined,
+                        nonce: focusNonceRef.current,
+                      });
+                      return;
+                    }
+                    setPendingFocusTarget(null);
                     focusSection();
                   }}
                   onOpenPdfPublisher={() => setActiveTool('pdf_publisher')}
