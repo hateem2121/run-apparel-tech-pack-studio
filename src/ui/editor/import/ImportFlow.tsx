@@ -20,7 +20,7 @@ import {
 import type {
   MeasurementUnit,
   ProjectAssetRecord,
-  ProjectRevisionRecord,
+  ProjectRevisionSummary,
   TechPackProject,
 } from '../../../domain/schemas';
 import type { ValidationReadinessReport } from '../../../domain/validationEngine';
@@ -56,7 +56,7 @@ export type ImportFlowProps = {
   hasUnsavedChanges?: boolean;
   onProjectUpdated(
     updatedProject: TechPackProject,
-    revisions?: ProjectRevisionRecord[],
+    revisions?: ProjectRevisionSummary[],
     validation?: ValidationReadinessReport,
   ): void;
   onNavigateToStep(step: StepKey, extraFields?: boolean): void;

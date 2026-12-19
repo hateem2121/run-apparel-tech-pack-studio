@@ -7,7 +7,9 @@ import {
   ProductCategoryId,
   ProjectLifecycleState,
   ProjectRevisionRecord,
+  ProjectRevisionSummary,
   SubmissionSnapshotRecord,
+  SubmissionSnapshotSummary,
   TechPackProject,
   WorkspaceRole,
 } from '../domain/schemas';
@@ -165,6 +167,12 @@ export interface IProjectRepository {
   archiveProject(actor: ActorIdentity, projectId: string): Promise<TechPackProject>;
   restoreProject(actor: ActorIdentity, projectId: string): Promise<TechPackProject>;
   listRevisions(actor: ActorIdentity, projectId: string): Promise<ProjectRevisionRecord[]>;
+  listRevisionSummaries(actor: ActorIdentity, projectId: string): Promise<ProjectRevisionSummary[]>;
+  getRevisionById(
+    actor: ActorIdentity,
+    projectId: string,
+    revisionId: string
+  ): Promise<ProjectRevisionRecord>;
   restoreRevision(
     actor: ActorIdentity,
     projectId: string,
@@ -174,6 +182,10 @@ export interface IProjectRepository {
     actor: ActorIdentity,
     projectId: string
   ): Promise<SubmissionSnapshotRecord[]>;
+  listSubmissionSummariesForProject(
+    actor: ActorIdentity,
+    projectId: string
+  ): Promise<SubmissionSnapshotSummary[]>;
 }
 
 /**

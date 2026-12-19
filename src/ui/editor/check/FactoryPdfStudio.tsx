@@ -28,8 +28,8 @@ import {
 } from '../../../domain/pdfPublishingSchemas';
 import type {
   ProjectAssetRecord,
-  ProjectRevisionRecord,
-  SubmissionSnapshotRecord,
+  ProjectRevisionSummary,
+  SubmissionSnapshotSummary,
   TechPackProject,
 } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
@@ -51,8 +51,8 @@ import { PdfSettingsPanel } from './PdfSettingsPanel';
 
 export interface FactoryPdfStudioProps {
   project: TechPackProject;
-  revisions: ProjectRevisionRecord[];
-  submissions: SubmissionSnapshotRecord[];
+  revisions: ProjectRevisionSummary[];
+  submissions: SubmissionSnapshotSummary[];
   activeActor: ActorIdentity;
   autosaveStatus: 'saved' | 'unsaved_changes' | 'saving' | 'error';
   savedProjectUpdatedAt?: string;

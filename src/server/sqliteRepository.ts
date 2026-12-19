@@ -50,7 +50,9 @@ import {
   CURRENT_SCHEMA_VERSION,
   migrateProjectSchema,
   ProjectRevisionRecord,
+  ProjectRevisionSummary,
   SubmissionSnapshotRecord,
+  SubmissionSnapshotSummary,
   TechPackProject,
   TechPackProjectSchema,
   TraceableNumber,
@@ -141,7 +143,7 @@ import { ID1CompatibleSqlDriver, ID1PreparedStatement, NodeSqliteD1Driver } from
 import { runSynchronousMigrations } from './migrations';
 import { decodeHistoryCursor, encodeHistoryCursor } from './historyCursor';
 
-type SubmissionRow = {
+type SubmissionSummaryRow = {
   id: string;
   project_id: string;
   submitted_revision: number;
@@ -150,15 +152,22 @@ type SubmissionRow = {
   submitted_at: string;
   customer_notes: string;
   review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
-  immutable_payload_json: string;
   feedback_json: string;
 };
+
+type SubmissionRow = SubmissionSummaryRow & {
+  immutable_payload_json: string;
+};
+
+const submissionSummaryColumns = `
+  id, project_id, submitted_revision, submitted_by_user_id, submitted_by_name,
+  submitted_at, customer_notes, review_status, feedback_json`;
 
 const submissionColumns = `
   id, project_id, submitted_revision, submitted_by_user_id, submitted_by_name,
   submitted_at, customer_notes, review_status, immutable_payload_json, feedback_json`;
 
-function parseSubmissionRow(row: SubmissionRow): SubmissionSnapshotRecord {
+function parseSubmissionSummaryRow(row: SubmissionSummaryRow): SubmissionSnapshotSummary {
   return {
     id: row.id,
     projectId: row.project_id,
@@ -168,8 +177,14 @@ function parseSubmissionRow(row: SubmissionRow): SubmissionSnapshotRecord {
     submittedAt: row.submitted_at,
     customerNotes: row.customer_notes,
     reviewStatus: row.review_status,
-    immutablePayloadJson: row.immutable_payload_json,
     feedbackEntries: JSON.parse(row.feedback_json),
+  };
+}
+
+function parseSubmissionRow(row: SubmissionRow): SubmissionSnapshotRecord {
+  return {
+    ...parseSubmissionSummaryRow(row),
+    immutablePayloadJson: row.immutable_payload_json,
   };
 }
 
@@ -1827,10 +1842,10 @@ export class SqliteTechPackStore
     }));
   }
 
-  async listRevisionMetadata(
+  async listRevisionSummaries(
     actor: ActorIdentity,
     projectId: string
-  ): Promise<ExportRevisionMetadata[]> {
+  ): Promise<ProjectRevisionSummary[]> {
     const project = await this.getProjectById(actor, projectId);
     // Revision snapshots carry every factory's comments and the sharing list; factories read the submitted copy only.
     if (actor.role === 'factory') return [];
@@ -1873,6 +1888,97 @@ export class SqliteTechPackStore
       createdByUserId: r.created_by_user_id,
       createdAt: r.created_at,
     }));
+  }
+
+  async listRevisionMetadata(
+    actor: ActorIdentity,
+    projectId: string
+  ): Promise<ExportRevisionMetadata[]> {
+    return this.listRevisionSummaries(actor, projectId);
+  }
+
+  async getRevisionById(
+    actor: ActorIdentity,
+    projectId: string,
+    revisionId: string
+  ): Promise<ProjectRevisionRecord> {
+    const project = await this.getProjectById(actor, projectId);
+    if (actor.role === 'factory') {
+      await this.recordEvent({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'auth.unauthorized_rejected',
+        targetProjectId: projectId,
+        summary: `Rejected unauthorized revision snapshot read attempt by factory user ${actor.userId} on ${revisionId}`,
+        metadata: { revisionId },
+      });
+      throw new AuthorizationError('Access denied: factory accounts cannot view project revision snapshots.');
+    }
+
+    const row = await this.driver
+      .prepare(
+        `SELECT id, project_id, organization_id, revision_number, revision_label,
+                revision_notes, created_by_user_id, created_at, snapshot_json
+         FROM project_revisions
+         WHERE id = ? AND project_id = ?`
+      )
+      .bind(revisionId, projectId)
+      .first<{
+        id: string;
+        project_id: string;
+        organization_id: string;
+        revision_number: number;
+        revision_label: string;
+        revision_notes: string;
+        created_by_user_id: string;
+        created_at: string;
+        snapshot_json: string;
+      }>();
+
+    if (!row) {
+      throw new NotFoundError(`Revision "${revisionId}" not found for project "${projectId}".`);
+    }
+
+    const isWorkingDraftOwner = identityAccessService.canReadWorkingDraft(actor, project);
+    if (!isWorkingDraftOwner) {
+      const submittedRow = await this.driver
+        .prepare(
+          `SELECT 1 AS matched
+           FROM submissions
+           WHERE project_id = ? AND submitted_revision = ?
+           LIMIT 1`
+        )
+        .bind(projectId, row.revision_number)
+        .first<{ matched: number }>();
+
+      if (!submittedRow) {
+        await this.recordEvent({
+          actorUserId: actor.userId,
+          actorRole: actor.role,
+          organizationId: actor.organizationId,
+          action: 'auth.unauthorized_rejected',
+          targetProjectId: projectId,
+          summary: `Rejected unauthorized unsubmitted revision read attempt by ${actor.userId} on ${revisionId}`,
+          metadata: { revisionId, revisionNumber: row.revision_number },
+        });
+        throw new AuthorizationError(
+          'Access denied: you cannot view unsubmitted draft revisions for this project.'
+        );
+      }
+    }
+
+    return {
+      id: row.id,
+      projectId: row.project_id,
+      organizationId: row.organization_id,
+      revisionNumber: row.revision_number,
+      revisionLabel: row.revision_label,
+      revisionNotes: row.revision_notes,
+      createdByUserId: row.created_by_user_id,
+      createdAt: row.created_at,
+      snapshotJson: row.snapshot_json,
+    };
   }
 
   async restoreRevision(
@@ -1960,6 +2066,26 @@ export class SqliteTechPackStore
       .all<SubmissionRow>();
 
     return rows.map(parseSubmissionRow);
+  }
+
+  async listSubmissionSummariesForProject(
+    actor: ActorIdentity,
+    projectId: string
+  ): Promise<SubmissionSnapshotSummary[]> {
+    await this.getProjectById(actor, projectId);
+    // Submission records carry staff review notes; factory accounts do not receive them.
+    if (actor.role === 'factory') return [];
+    const rows = await this.driver
+      .prepare(
+        `SELECT ${submissionSummaryColumns}
+         FROM submissions
+         WHERE project_id = ?
+         ORDER BY submitted_at DESC`
+      )
+      .bind(projectId)
+      .all<SubmissionSummaryRow>();
+
+    return rows.map(parseSubmissionSummaryRow);
   }
 
   /**

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { RotateCcw, Trash2 } from 'lucide-react';
 import type { ImportHistoryJobRecord, SavedMappingProfile } from '../../../domain/importSchemas';
-import type { ProjectRevisionRecord, TechPackProject } from '../../../domain/schemas';
+import type { ProjectRevisionSummary, TechPackProject } from '../../../domain/schemas';
 import type { ValidationReadinessReport } from '../../../domain/validationEngine';
 import { techPackApiClient } from '../../../services/apiClient';
 import { Button } from '../../components/Button';
@@ -16,11 +16,11 @@ export type PastImportsSheetProps = {
   isOpen: boolean;
   onOpenChange(open: boolean): void;
   project: TechPackProject;
-  revisions: ProjectRevisionRecord[];
+  revisions: ProjectRevisionSummary[];
   isReadOnly: boolean;
   onProjectUpdated(
     project: TechPackProject,
-    revisions?: ProjectRevisionRecord[],
+    revisions?: ProjectRevisionSummary[],
     validation?: ValidationReadinessReport,
   ): void;
 };
@@ -42,7 +42,7 @@ export function PastImportsSheet({
   const [profiles, setProfiles] = useState<SavedMappingProfile[]>([]);
   const [loading, setLoading] = useState(false);
   const [restoring, setRestoring] = useState(false);
-  const [confirmUndo, setConfirmUndo] = useState<{ job: ImportHistoryJobRecord; revision: ProjectRevisionRecord } | null>(null);
+  const [confirmUndo, setConfirmUndo] = useState<{ job: ImportHistoryJobRecord; revision: ProjectRevisionSummary } | null>(null);
   const [confirmDeleteProfile, setConfirmDeleteProfile] = useState<SavedMappingProfile | null>(null);
   const [deletingProfileId, setDeletingProfileId] = useState<string | null>(null);
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);

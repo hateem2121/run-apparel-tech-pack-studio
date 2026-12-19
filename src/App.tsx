@@ -4,8 +4,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { AuthModalTab } from './components/AuthWorkspaceModal';
 import type { WorkflowNotificationRecord } from './domain/submissionWorkflowSchemas';
 import {
-  ProjectRevisionRecord,
-  SubmissionSnapshotRecord,
+  ProjectRevisionSummary,
+  SubmissionSnapshotSummary,
   TechPackProject,
 } from './domain/schemas';
 import { DraftConflict, mergeProjectDraft } from './domain/mergeProjectDraft';
@@ -326,8 +326,8 @@ export default function App() {
     setDraftCopyUnavailable(false);
     showProjectDraft(project);
   };
-  const [activeRevisions, setActiveRevisions] = useState<ProjectRevisionRecord[]>([]);
-  const [activeSubmissions, setActiveSubmissions] = useState<SubmissionSnapshotRecord[]>([]);
+  const [activeRevisions, setActiveRevisions] = useState<ProjectRevisionSummary[]>([]);
+  const [activeSubmissions, setActiveSubmissions] = useState<SubmissionSnapshotSummary[]>([]);
   const [activeValidation, setActiveValidation] = useState<ValidationReadinessReport | null>(null);
   const [autosaveStatus, setAutosaveStatus] = useState<
     'saved' | 'unsaved_changes' | 'saving' | 'error'
@@ -869,7 +869,7 @@ export default function App() {
 
   const handleAdoptProject = (
     saved: TechPackProject,
-    revisions?: ProjectRevisionRecord[],
+    revisions?: ProjectRevisionSummary[],
     validationReport = validateTechPackProject(saved)
   ) => {
     const base = savedProjectRef.current;

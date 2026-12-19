@@ -18,8 +18,8 @@ import {
 } from '../../../domain/pdfPublishingSchemas';
 import type {
   ProjectAssetRecord,
-  ProjectRevisionRecord,
-  SubmissionSnapshotRecord,
+  ProjectRevisionSummary,
+  SubmissionSnapshotSummary,
   TechPackProject,
 } from '../../../domain/schemas';
 import { Button } from '../../components/Button';
@@ -48,8 +48,8 @@ import {
 
 export interface PdfSettingsPanelProps {
   project: TechPackProject;
-  revisions: ProjectRevisionRecord[];
-  submissions: SubmissionSnapshotRecord[];
+  revisions: ProjectRevisionSummary[];
+  submissions: SubmissionSnapshotSummary[];
   isRunApparelPack: boolean;
   isExternalStaffSnapshotReader: boolean;
   config: PdfDocumentConfiguration;

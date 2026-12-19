@@ -11,7 +11,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   ProjectAssetRecord,
-  ProjectRevisionRecord,
+  ProjectRevisionSummary,
   TechPackProject,
 } from '../../../domain/schemas';
 import type {
@@ -48,7 +48,7 @@ import { SubmissionDetailSheet } from './SubmissionDetailSheet';
 
 export interface CheckAndSendPageProps {
   project: TechPackProject;
-  revisions: ProjectRevisionRecord[];
+  revisions: ProjectRevisionSummary[];
   activeActor: ActorIdentity;
   validationReport: ValidationReadinessReport;
   isReadOnly: boolean;
@@ -110,7 +110,7 @@ export function CheckAndSendPage({
   const [showAllRevisions, setShowAllRevisions] = useState(false);
   const [revisionNotesInput, setRevisionNotesInput] = useState('');
   const [savingSnapshot, setSavingSnapshot] = useState(false);
-  const [restoreTarget, setRestoreTarget] = useState<ProjectRevisionRecord | null>(null);
+  const [restoreTarget, setRestoreTarget] = useState<ProjectRevisionSummary | null>(null);
   const [isRestoring, setIsRestoring] = useState(false);
 
   const [withdrawTarget, setWithdrawTarget] = useState<EnrichedSubmissionSummary | null>(null);
