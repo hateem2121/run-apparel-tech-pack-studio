@@ -1367,12 +1367,7 @@ export function getSeamDashArray(seamStyle: SeamStitchStyle): string | undefined
   }
 }
 
-/**
- * Ensures any legacy `TechnicalDrawingDoc` (e.g., from Milestone 1-3 starter projects)
- * is hydrated with structured layers and editable vector objects without losing its existing
- * annotations or title.
- */
-export function ensureHydratedDrawingDoc(
+function normalizeDrawingDoc(
   doc: TechnicalDrawingDoc,
   categoryId: ProductCategoryId = 'training_apparel'
 ): TechnicalDrawingDoc {
@@ -1406,7 +1401,7 @@ export function ensureHydratedDrawingDoc(
     notes: ann.notes ?? '',
   }));
 
-  const hydrated: TechnicalDrawingDoc = {
+  return {
     ...doc,
     engineVersion: doc.engineVersion || 'run-cad-2.0.0+vc-0.23.0',
     artboard,
@@ -1415,6 +1410,18 @@ export function ensureHydratedDrawingDoc(
     layersCount: Math.max(1, layers.length),
     annotations: normalizedAnnotations,
   };
+}
+
+/**
+ * Ensures any legacy `TechnicalDrawingDoc` (e.g., from Milestone 1-3 starter projects)
+ * is hydrated with structured layers and editable vector objects without losing its existing
+ * annotations or title.
+ */
+export function ensureHydratedDrawingDoc(
+  doc: TechnicalDrawingDoc,
+  categoryId: ProductCategoryId = 'training_apparel'
+): TechnicalDrawingDoc {
+  const hydrated = normalizeDrawingDoc(doc, categoryId);
 
   const compiledSvg = compileDrawingToSvg(hydrated);
   return {
@@ -1447,12 +1454,23 @@ export function compileDrawingToSvg(
     (a, b) => a.order - b.order
   );
 
+  const visibleObjectsByLayer = new Map<string, DrawingVectorObject[]>();
+  for (const obj of doc.vectorObjects) {
+    if (!obj.visible) continue;
+    const list = visibleObjectsByLayer.get(obj.layerId);
+    if (list) {
+      list.push(obj);
+    } else {
+      visibleObjectsByLayer.set(obj.layerId, [obj]);
+    }
+  }
+
   const layerGroupsSvg: string[] = [];
 
   for (const layer of sortedLayers) {
     if (!layer.visible) continue;
-    const layerObjs = doc.vectorObjects.filter((o) => o.layerId === layer.id && o.visible);
-    if (layerObjs.length === 0) continue;
+    const layerObjs = visibleObjectsByLayer.get(layer.id);
+    if (!layerObjs || layerObjs.length === 0) continue;
 
     const objStrings: string[] = [];
     for (const obj of layerObjs) {
@@ -2088,14 +2106,15 @@ export const vectorCadOperations = {
       flipX?: boolean;
       flipY?: boolean;
     },
-    nowIso = new Date().toISOString()
+    nowIso = new Date().toISOString(),
+    options?: { deferRehydration?: boolean }
   ): TechnicalDrawingDoc {
     const idSet = new Set(objectIds);
-    const hydrated = ensureHydratedDrawingDoc(doc);
+    const normalized = normalizeDrawingDoc(doc);
     const dx = transform.dx ?? 0;
     const dy = transform.dy ?? 0;
 
-    const nextObjects = hydrated.vectorObjects.map((obj) => {
+    const nextObjects = normalized.vectorObjects.map((obj) => {
       if (!idSet.has(obj.id) || obj.locked) return obj;
       const nextPoints = obj.points.map((pt) => ({
         ...pt,
@@ -2131,11 +2150,13 @@ export const vectorCadOperations = {
       };
     });
 
-    return ensureHydratedDrawingDoc({
-      ...hydrated,
+    const nextDoc: TechnicalDrawingDoc = {
+      ...normalized,
       vectorObjects: nextObjects,
       updatedAt: nowIso,
-    });
+    };
+
+    return options?.deferRehydration ? nextDoc : ensureHydratedDrawingDoc(nextDoc);
   },
 
   alignObjects(
@@ -2483,25 +2504,35 @@ export class NativeSvgDrawingAdapter implements IDrawingDocumentService {
     annotation: DrawingAnnotation & {
       annotationKind?: DrawingAnnotationKind;
       leaderStyle?: DrawingLeaderStyle;
-    }
+    },
+    options?: { deferRehydration?: boolean; skipValidation?: boolean }
   ): TechnicalDrawingDoc {
-    const validAnnotation = DrawingAnnotationSchema.parse({
-      ...annotation,
-      visualCanvasDistancePx: roundCoord(
-        Math.hypot(annotation.targetX - annotation.anchorX, annotation.targetY - annotation.anchorY)
-      ),
-    });
+    const visualCanvasDistancePx = roundCoord(
+      Math.hypot(annotation.targetX - annotation.anchorX, annotation.targetY - annotation.anchorY)
+    );
+    const skipValidation = options?.skipValidation ?? Boolean(options?.deferRehydration);
+    const validAnnotation: DrawingAnnotation = skipValidation
+      ? {
+          ...annotation,
+          visualCanvasDistancePx,
+        }
+      : DrawingAnnotationSchema.parse({
+          ...annotation,
+          visualCanvasDistancePx,
+        });
     const existingIndex = drawing.annotations.findIndex((a) => a.id === validAnnotation.id);
     const nextAnnotations =
       existingIndex >= 0
         ? drawing.annotations.map((a, i) => (i === existingIndex ? validAnnotation : a))
         : [...drawing.annotations, validAnnotation];
 
-    return ensureHydratedDrawingDoc({
+    const nextDoc: TechnicalDrawingDoc = {
       ...drawing,
       annotations: nextAnnotations,
       updatedAt: new Date().toISOString(),
-    });
+    };
+
+    return options?.deferRehydration ? nextDoc : ensureHydratedDrawingDoc(nextDoc);
   }
 
   removeAnnotation(drawing: TechnicalDrawingDoc, annotationId: string): TechnicalDrawingDoc {
