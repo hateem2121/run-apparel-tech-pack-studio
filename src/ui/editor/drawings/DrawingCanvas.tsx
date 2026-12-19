@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { DrawingAnnotation, TechnicalDrawingDoc, TechPackProject } from '../../../domain/schemas';
 import {
   buildSvgPathFromAnchorPoints,
@@ -7,8 +7,29 @@ import {
   snapCoordinateToGrid,
   vectorCadOperations,
 } from '../../../services/drawingAdapter';
+import {
+  clampArtboardPoint,
+  cycleRovingFocusKey,
+  deleteDrawingObjectByKeyboard,
+  getDrawingCanvasEntities,
+  getNudgeDelta,
+  nudgeDrawingEntity,
+  objectEntityKey,
+  pinAnchorEntityKey,
+  pinTargetEntityKey,
+  resolveRovingFocusKey,
+  type DrawingCanvasEntity,
+} from './canvasKeyboard';
 
 export type SimpleDrawingTool = 'select' | 'pin' | 'text' | 'add_line' | 'add_rect' | 'add_ellipse';
+
+const TOOL_LABELS: Record<Exclude<SimpleDrawingTool, 'select'>, string> = {
+  pin: 'callout pin',
+  text: 'note',
+  add_line: 'seam line',
+  add_rect: 'rectangle',
+  add_ellipse: 'ellipse',
+};
 
 export type DrawingCanvasProps = {
   project: TechPackProject;
@@ -70,13 +91,61 @@ export function DrawingCanvas({
 }: DrawingCanvasProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const gestureRef = useRef<Gesture | null>(null);
+  const entityRefs = useRef(new Map<string, SVGGElement>());
+  const reticleRef = useRef<SVGGElement | null>(null);
   const [preview, setPreview] = useState<TechnicalDrawingDoc | null>(null);
+  const [rovingFocusKey, setRovingFocusKey] = useState<string | null>(null);
+  const [focusedKey, setFocusedKey] = useState<string | null>(null);
+  const [liveMessage, setLiveMessage] = useState('');
 
   const shown = preview ?? drawing;
   const artW = shown.artboard?.width || 1000;
   const artH = shown.artboard?.height || 620;
+  const gridStep = shown.artboard?.gridSize || 20;
   const sortedLayers = shown.layers.toSorted((a, b) => a.order - b.order);
   const placing = activeTool !== 'select';
+
+  const [reticle, setReticle] = useState<Point>(() => ({
+    x: Math.round(artW / 2),
+    y: Math.round(artH / 2),
+  }));
+
+  const entities = useMemo(() => getDrawingCanvasEntities(shown), [shown]);
+  const entityKeys = useMemo(() => entities.map(e => e.key), [entities]);
+  const entityByKey = useMemo(() => new Map(entities.map(e => [e.key, e])), [entities]);
+
+  const preferredKey = selectedPinId
+    ? pinTargetEntityKey(selectedPinId)
+    : selectedObjectIds[0]
+      ? objectEntityKey(selectedObjectIds[0])
+      : null;
+
+  const activeFocusKey = resolveRovingFocusKey(entityKeys, rovingFocusKey, preferredKey);
+
+  useEffect(() => {
+    setReticle(prev => clampArtboardPoint(prev, artW, artH));
+  }, [artW, artH]);
+
+  useEffect(() => {
+    if (placing && !isReadOnly) {
+      setLiveMessage(
+        `Placement mode active for ${TOOL_LABELS[activeTool]}. Reticle at ${reticle.x}, ${reticle.y}. Use arrow keys to move and Enter to place.`,
+      );
+    }
+  }, [activeTool, placing, isReadOnly]);
+
+  const focusEntityByKey = (key: string | null, announce = true) => {
+    if (!key) return;
+    setRovingFocusKey(key);
+    const el = entityRefs.current.get(key);
+    el?.focus();
+    if (announce) {
+      const target = entityByKey.get(key);
+      if (target) {
+        setLiveMessage(`Focused ${target.label} at ${target.x}, ${target.y}.`);
+      }
+    }
+  };
 
   const toArtboard = (clientX: number, clientY: number): Point => {
     const svg = svgRef.current;
@@ -123,10 +192,14 @@ export function DrawingCanvas({
         },
         activeTool,
       );
+      setLiveMessage(`Placed ${TOOL_LABELS[activeTool]} at ${pt.x}, ${pt.y}.`);
       return;
     }
     const layer = drawing.layers.find(l => l.id === activeLayerId);
-    if (!layer?.visible || layer.locked) return;
+    if (!layer?.visible || layer.locked) {
+      setLiveMessage('Active layer is locked or hidden. Cannot place shape.');
+      return;
+    }
     if (activeTool === 'add_line') {
       const next = vectorCadOperations.addVectorShape(drawing, {
         kind: 'line',
@@ -141,6 +214,7 @@ export function DrawingCanvas({
         seamStyle: 'single_needle_topstitch',
       });
       onCommitDrawing(next);
+      setLiveMessage(`Placed seam line at ${pt.x}, ${pt.y}.`);
       return;
     }
     if (activeTool === 'add_rect') {
@@ -156,6 +230,7 @@ export function DrawingCanvas({
         seamStyle: 'single_needle_topstitch',
       });
       onCommitDrawing(next);
+      setLiveMessage(`Placed rectangle at ${pt.x}, ${pt.y}.`);
       return;
     }
     if (activeTool === 'add_ellipse') {
@@ -170,6 +245,90 @@ export function DrawingCanvas({
         seamStyle: 'solid_contour',
       });
       onCommitDrawing(next);
+      setLiveMessage(`Placed ellipse at ${pt.x}, ${pt.y}.`);
+    }
+  };
+
+  const handleEntityKeyDown = (event: KeyboardEvent<SVGGElement>, entity: DrawingCanvasEntity) => {
+    if (event.key === 'PageDown' || event.key === ']') {
+      event.preventDefault();
+      focusEntityByKey(cycleRovingFocusKey(entityKeys, entity.key, 1));
+      return;
+    }
+    if (event.key === 'PageUp' || event.key === '[') {
+      event.preventDefault();
+      focusEntityByKey(cycleRovingFocusKey(entityKeys, entity.key, -1));
+      return;
+    }
+    if (event.key === 'Home') {
+      event.preventDefault();
+      focusEntityByKey(entityKeys[0] ?? null);
+      return;
+    }
+    if (event.key === 'End') {
+      event.preventDefault();
+      focusEntityByKey(entityKeys[entityKeys.length - 1] ?? null);
+      return;
+    }
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      if (entity.kind === 'object') {
+        onSelectPin(null);
+        onSelectObjects([entity.id]);
+      } else {
+        onSelectObjects([]);
+        onSelectPin(entity.pinId);
+      }
+      setLiveMessage(`Selected ${entity.label} at ${entity.x}, ${entity.y}.`);
+      return;
+    }
+
+    const delta = getNudgeDelta(event.key, gridStep, event.shiftKey);
+    if (delta) {
+      event.preventDefault();
+      if (entity.kind === 'object') {
+        onSelectPin(null);
+        onSelectObjects([entity.id]);
+      } else {
+        onSelectObjects([]);
+        onSelectPin(entity.pinId);
+      }
+      const { next, announcement } = nudgeDrawingEntity(drawing, entity, delta.dx, delta.dy, isReadOnly);
+      if (next) onCommitDrawing(next);
+      setLiveMessage(announcement);
+      return;
+    }
+
+    if ((event.key === 'Delete' || event.key === 'Backspace') && entity.kind === 'object') {
+      event.preventDefault();
+      const { next, announcement } = deleteDrawingObjectByKeyboard(drawing, entity.id, isReadOnly);
+      setLiveMessage(announcement);
+      if (next) {
+        const remainingKeys = entityKeys.filter(k => k !== entity.key);
+        const currentIdx = entityKeys.indexOf(entity.key);
+        const nextFocusKey = remainingKeys[Math.min(currentIdx, remainingKeys.length - 1)] ?? null;
+        onCommitDrawing(next);
+        onSelectObjects(selectedObjectIds.filter(id => id !== entity.id));
+        if (nextFocusKey) {
+          setRovingFocusKey(nextFocusKey);
+          requestAnimationFrame(() => entityRefs.current.get(nextFocusKey)?.focus());
+        }
+      }
+    }
+  };
+
+  const handleReticleKeyDown = (event: KeyboardEvent<SVGGElement>) => {
+    const delta = getNudgeDelta(event.key, gridStep, event.shiftKey);
+    if (delta) {
+      event.preventDefault();
+      const nextPt = clampArtboardPoint({ x: reticle.x + delta.dx, y: reticle.y + delta.dy }, artW, artH);
+      setReticle(nextPt);
+      setLiveMessage(`Placement reticle at ${nextPt.x}, ${nextPt.y}.`);
+      return;
+    }
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      placeAt(reticle);
     }
   };
 
@@ -191,11 +350,20 @@ export function DrawingCanvas({
 
   return (
     <div className="overflow-auto rounded-card bg-wash p-3">
+      <div
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        data-testid="drawing-canvas-live-region"
+        className="sr-only text-[15px]"
+      >
+        {liveMessage}
+      </div>
       <div className="mx-auto rounded-card bg-raised" style={{ width: `${zoomPercent}%` }}>
         <svg
           ref={svgRef}
           data-testid="vector-cad-svg-canvas"
-          role="img"
+          role="group"
           aria-label={`${drawing.title} drawing canvas`}
           viewBox={`0 0 ${artW} ${artH}`}
           className={`block h-auto w-full select-none ${placing ? 'cursor-crosshair' : 'cursor-default'}`}
@@ -288,9 +456,16 @@ export function DrawingCanvas({
                 <g key={layer.id} opacity={layer.opacity}>
                   {objects.map(obj => {
                     const isSelected = selectedObjectIds.includes(obj.id);
+                    const entityKey = objectEntityKey(obj.id);
+                    const entity = entityByKey.get(entityKey);
+                    const isFocused = focusedKey === entityKey;
+                    const isLocked = Boolean(layer.locked || obj.locked);
                     const dash = getSeamDashArray(obj.seamStyle);
                     const cx = obj.x + obj.width / 2;
                     const cy = obj.y + obj.height / 2;
+                    const minTarget = 192;
+                    const targetW = Math.max(obj.width, minTarget);
+                    const targetH = Math.max(obj.height, minTarget);
                     const transforms: string[] = [];
                     if (obj.rotation !== 0) transforms.push(`rotate(${obj.rotation} ${cx} ${cy})`);
                     if (obj.flipX || obj.flipY) {
@@ -303,12 +478,29 @@ export function DrawingCanvas({
                     return (
                       <g
                         key={obj.id}
+                        ref={el => {
+                          if (el) entityRefs.current.set(entityKey, el);
+                          else entityRefs.current.delete(entityKey);
+                        }}
                         data-drawing-object={obj.id}
+                        role="graphics-object"
+                        aria-roledescription="drawing shape"
+                        aria-label={`${obj.name || `${obj.kind} shape`} at ${Math.round(obj.x)}, ${Math.round(obj.y)}${isLocked ? ', locked' : ''}${isSelected ? ', selected' : ''}`}
+                        tabIndex={!placing && activeFocusKey === entityKey ? 0 : -1}
                         transform={transform}
-                        className={placing ? undefined : 'cursor-move'}
+                        className={`${placing ? '' : 'cursor-move '}outline-none`}
+                        onFocus={() => {
+                          setRovingFocusKey(entityKey);
+                          setFocusedKey(entityKey);
+                        }}
+                        onBlur={() => setFocusedKey(prev => (prev === entityKey ? null : prev))}
+                        onKeyDown={e => {
+                          if (entity) handleEntityKeyDown(e, entity);
+                        }}
                         onPointerDown={e => {
                           if (placing || isReadOnly || !e.isPrimary || e.button !== 0) return;
                           e.stopPropagation();
+                          setRovingFocusKey(entityKey);
                           onSelectObjects([obj.id]);
                           if (!layer.locked && !obj.locked) {
                             svgRef.current?.setPointerCapture(e.pointerId);
@@ -324,6 +516,14 @@ export function DrawingCanvas({
                           }
                         }}
                       >
+                        <rect
+                          x={cx - targetW / 2}
+                          y={cy - targetH / 2}
+                          width={targetW}
+                          height={targetH}
+                          fill="transparent"
+                          pointerEvents="none"
+                        />
                         {obj.kind === 'rect' && (
                           <rect
                             x={obj.x}
@@ -393,16 +593,16 @@ export function DrawingCanvas({
                             strokeLinecap="round"
                           />
                         )}
-                        {isSelected && (
+                        {(isSelected || isFocused) && (
                           <rect
-                            x={obj.x - 5}
-                            y={obj.y - 5}
-                            width={Math.max(10, obj.width + 10)}
-                            height={Math.max(10, obj.height + 10)}
+                            x={obj.x - 6}
+                            y={obj.y - 6}
+                            width={Math.max(12, obj.width + 12)}
+                            height={Math.max(12, obj.height + 12)}
                             fill="none"
                             stroke="var(--color-focus)"
-                            strokeWidth="2"
-                            strokeDasharray="6,4"
+                            strokeWidth={isFocused ? 3.5 : 2}
+                            strokeDasharray={isFocused ? undefined : '6,4'}
                             pointerEvents="none"
                           />
                         )}
@@ -419,6 +619,16 @@ export function DrawingCanvas({
             const selected = selectedPinId === ann.id;
             const pinFill = broken ? 'var(--color-danger)' : 'var(--color-btn-bg)';
             const pinText = broken ? 'var(--color-raised)' : 'var(--color-btn-text)';
+            const badgeNum = ann.badgeNumber ?? idx + 1;
+            const anchorKey = pinAnchorEntityKey(ann.id);
+            const targetKey = pinTargetEntityKey(ann.id);
+            const anchorEntity = entityByKey.get(anchorKey);
+            const targetEntity = entityByKey.get(targetKey);
+            const anchorFocused = focusedKey === anchorKey;
+            const targetFocused = focusedKey === targetKey;
+            const baseLabel =
+              ann.annotationKind === 'text_note' ? `Note: ${ann.label}` : `Pin ${badgeNum}: ${ann.label}`;
+
             return (
               <g key={ann.id}>
                 <line
@@ -430,45 +640,98 @@ export function DrawingCanvas({
                   strokeWidth={selected ? 3 : 2}
                   strokeDasharray={ann.annotationKind === 'dimension_line' ? '6,3' : undefined}
                 />
-                {/* Large invisible hit target on garment spot (r=72 in 1000-wide artboard >= 44px at 320px width) */}
-                <circle
-                  cx={ann.anchorX}
-                  cy={ann.anchorY}
-                  r={72}
-                  fill="transparent"
-                  className="cursor-pointer"
-                  onPointerDown={e => {
-                    if (placing || isReadOnly || !e.isPrimary || e.button !== 0) return;
-                    e.stopPropagation();
-                    onSelectPin(ann.id);
-                    svgRef.current?.setPointerCapture(e.pointerId);
-                    gestureRef.current = {
-                      mode: 'move_pin',
-                      pinId: ann.id,
-                      endpoint: 'anchor',
-                      pointerId: e.pointerId,
-                      startClient: { x: e.clientX, y: e.clientY },
-                      drawing,
-                      moved: false,
-                    };
+                {/* Pin anchor group with roving keyboard focus + large hit target */}
+                <g
+                  ref={el => {
+                    if (el) entityRefs.current.set(anchorKey, el);
+                    else entityRefs.current.delete(anchorKey);
                   }}
-                />
-                <circle
-                  cx={ann.anchorX}
-                  cy={ann.anchorY}
-                  r={selected ? 8 : 6}
-                  fill={pinFill}
-                  stroke="var(--color-raised)"
-                  strokeWidth="2"
-                  pointerEvents="none"
-                />
+                  data-drawing-pin-anchor={ann.id}
+                  role="graphics-object"
+                  aria-roledescription="pin anchor"
+                  aria-label={`${baseLabel} anchor at ${Math.round(ann.anchorX)}, ${Math.round(ann.anchorY)}${selected ? ', selected' : ''}`}
+                  tabIndex={!placing && activeFocusKey === anchorKey ? 0 : -1}
+                  className="cursor-pointer outline-none"
+                  onFocus={() => {
+                    setRovingFocusKey(anchorKey);
+                    setFocusedKey(anchorKey);
+                  }}
+                  onBlur={() => setFocusedKey(prev => (prev === anchorKey ? null : prev))}
+                  onKeyDown={e => {
+                    if (anchorEntity) handleEntityKeyDown(e, anchorEntity);
+                  }}
+                >
+                  <circle cx={ann.anchorX} cy={ann.anchorY} r={96} fill="transparent" pointerEvents="none" />
+                  {/* Large invisible hit target on garment spot (r=72 in 1000-wide artboard >= 44px at 320px width) */}
+                  <circle
+                    cx={ann.anchorX}
+                    cy={ann.anchorY}
+                    r={72}
+                    fill="transparent"
+                    className="cursor-pointer"
+                    onPointerDown={e => {
+                      if (placing || isReadOnly || !e.isPrimary || e.button !== 0) return;
+                      e.stopPropagation();
+                      setRovingFocusKey(anchorKey);
+                      onSelectPin(ann.id);
+                      svgRef.current?.setPointerCapture(e.pointerId);
+                      gestureRef.current = {
+                        mode: 'move_pin',
+                        pinId: ann.id,
+                        endpoint: 'anchor',
+                        pointerId: e.pointerId,
+                        startClient: { x: e.clientX, y: e.clientY },
+                        drawing,
+                        moved: false,
+                      };
+                    }}
+                  />
+                  <circle
+                    cx={ann.anchorX}
+                    cy={ann.anchorY}
+                    r={selected ? 8 : 6}
+                    fill={pinFill}
+                    stroke="var(--color-raised)"
+                    strokeWidth="2"
+                    pointerEvents="none"
+                  />
+                  {anchorFocused && (
+                    <circle
+                      cx={ann.anchorX}
+                      cy={ann.anchorY}
+                      r={16}
+                      fill="none"
+                      stroke="var(--color-focus)"
+                      strokeWidth="3.5"
+                      pointerEvents="none"
+                    />
+                  )}
+                </g>
                 {/* Badge + large hit target */}
                 <g
+                  ref={el => {
+                    if (el) entityRefs.current.set(targetKey, el);
+                    else entityRefs.current.delete(targetKey);
+                  }}
+                  data-drawing-pin-badge={ann.id}
+                  role="graphics-object"
+                  aria-roledescription="pin badge"
+                  aria-label={`${baseLabel} badge at ${Math.round(ann.targetX)}, ${Math.round(ann.targetY)}${selected ? ', selected' : ''}`}
+                  tabIndex={!placing && activeFocusKey === targetKey ? 0 : -1}
                   transform={`translate(${ann.targetX}, ${ann.targetY})`}
-                  className="cursor-pointer"
+                  className="cursor-pointer outline-none"
+                  onFocus={() => {
+                    setRovingFocusKey(targetKey);
+                    setFocusedKey(targetKey);
+                  }}
+                  onBlur={() => setFocusedKey(prev => (prev === targetKey ? null : prev))}
+                  onKeyDown={e => {
+                    if (targetEntity) handleEntityKeyDown(e, targetEntity);
+                  }}
                   onPointerDown={e => {
                     if (placing || isReadOnly || !e.isPrimary || e.button !== 0) return;
                     e.stopPropagation();
+                    setRovingFocusKey(targetKey);
                     onSelectPin(ann.id);
                     svgRef.current?.setPointerCapture(e.pointerId);
                     gestureRef.current = {
@@ -482,7 +745,8 @@ export function DrawingCanvas({
                     };
                   }}
                 >
-                  <title>{ann.annotationKind === 'text_note' ? `Note: ${ann.label}` : `Pin ${ann.badgeNumber ?? idx + 1}: ${ann.label}`}</title>
+                  <title>{baseLabel}</title>
+                  <circle r={96} fill="transparent" pointerEvents="none" />
                   <circle r={72} fill="transparent" />
                   {ann.annotationKind === 'text_note' ? (
                     <>
@@ -493,9 +757,22 @@ export function DrawingCanvas({
                         height={36}
                         rx={8}
                         fill="var(--color-surface)"
-                        stroke={selected ? 'var(--color-focus)' : 'var(--color-text)'}
-                        strokeWidth={selected ? 3 : 1.8}
+                        stroke={selected || targetFocused ? 'var(--color-focus)' : 'var(--color-text)'}
+                        strokeWidth={selected || targetFocused ? 3 : 1.8}
                       />
+                      {targetFocused && (
+                        <rect
+                          x={-90}
+                          y={-24}
+                          width={180}
+                          height={48}
+                          rx={11}
+                          fill="none"
+                          stroke="var(--color-focus)"
+                          strokeWidth={3}
+                          pointerEvents="none"
+                        />
+                      )}
                       <text
                         x={0}
                         y={0}
@@ -514,9 +791,18 @@ export function DrawingCanvas({
                       <circle
                         r={22}
                         fill={pinFill}
-                        stroke={selected ? 'var(--color-focus)' : 'var(--color-raised)'}
-                        strokeWidth={selected ? 3 : 2}
+                        stroke={selected || targetFocused ? 'var(--color-focus)' : 'var(--color-raised)'}
+                        strokeWidth={selected || targetFocused ? 3 : 2}
                       />
+                      {targetFocused && (
+                        <circle
+                          r={29}
+                          fill="none"
+                          stroke="var(--color-focus)"
+                          strokeWidth={3.5}
+                          pointerEvents="none"
+                        />
+                      )}
                       <text
                         x={0}
                         y={0}
@@ -527,7 +813,7 @@ export function DrawingCanvas({
                         dominantBaseline="central"
                         pointerEvents="none"
                       >
-                        {ann.badgeNumber ?? idx + 1}
+                        {badgeNum}
                       </text>
                     </>
                   )}
@@ -535,6 +821,39 @@ export function DrawingCanvas({
               </g>
             );
           })}
+
+          {/* Keyboard placement reticle when a placement tool is active */}
+          {placing && !isReadOnly && (
+            <g
+              ref={reticleRef}
+              data-testid="drawing-canvas-reticle"
+              data-reticle-x={reticle.x}
+              data-reticle-y={reticle.y}
+              role="button"
+              tabIndex={0}
+              aria-label={`Place ${TOOL_LABELS[activeTool]} at ${reticle.x}, ${reticle.y}. Use arrow keys to move, Enter or Space to place.`}
+              transform={`translate(${reticle.x}, ${reticle.y})`}
+              className="cursor-crosshair outline-none"
+              onFocus={() => setFocusedKey('reticle')}
+              onBlur={() => setFocusedKey(prev => (prev === 'reticle' ? null : prev))}
+              onKeyDown={handleReticleKeyDown}
+            >
+              <circle r={96} fill="transparent" pointerEvents="none" />
+              <circle
+                r={focusedKey === 'reticle' ? 24 : 18}
+                fill="none"
+                stroke="var(--color-focus)"
+                strokeWidth={focusedKey === 'reticle' ? 3.5 : 2.5}
+                strokeDasharray="6,4"
+                pointerEvents="none"
+              />
+              <line x1={-28} y1={0} x2={-8} y2={0} stroke="var(--color-focus)" strokeWidth="2.5" pointerEvents="none" />
+              <line x1={8} y1={0} x2={28} y2={0} stroke="var(--color-focus)" strokeWidth="2.5" pointerEvents="none" />
+              <line x1={0} y1={-28} x2={0} y2={-8} stroke="var(--color-focus)" strokeWidth="2.5" pointerEvents="none" />
+              <line x1={0} y1={8} x2={0} y2={28} stroke="var(--color-focus)" strokeWidth="2.5" pointerEvents="none" />
+              <circle r={3.5} fill="var(--color-focus)" pointerEvents="none" />
+            </g>
+          )}
         </svg>
       </div>
     </div>

@@ -202,10 +202,11 @@ export function MediaAttachmentStrip({
                 {!isReadOnly && (
                   <button
                     type="button"
+                    aria-label={`Remove ${label} ${idx + 1}`}
                     onClick={() => {
                       onChange(assetIds.filter(id => id !== assetId));
                     }}
-                    className="inline-flex cursor-pointer items-center gap-1 text-[12px] font-semibold text-danger hover:underline"
+                    className="inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-button px-2 text-[12px] font-semibold text-danger hover:underline"
                   >
                     <Trash2 aria-hidden className="size-3.5" />
                     Remove
