@@ -232,19 +232,23 @@ export function MaterialsStep({
           </div>
 
           {!isReadOnly && (
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[15px] font-semibold text-muted">Quick add layer:</span>
-              {QUICK_LAYER_PRESETS.map(preset => (
-                <button
-                  key={preset.layer}
-                  type="button"
-                  onClick={() => handleAddFabric(preset.layer, preset.defaultName)}
-                  className="min-h-11 cursor-pointer rounded-chip border border-line-control bg-raised px-3 text-[15px] font-medium text-text hover:bg-wash"
-                >
-                  {preset.label}
-                </button>
-              ))}
-            </div>
+            <details className="group">
+              <summary className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-[15px] font-semibold text-muted">
+                Quick add layer
+              </summary>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                {QUICK_LAYER_PRESETS.map(preset => (
+                  <button
+                    key={preset.layer}
+                    type="button"
+                    onClick={() => handleAddFabric(preset.layer, preset.defaultName)}
+                    className="min-h-11 cursor-pointer rounded-chip border border-line-control bg-raised px-3 text-[15px] font-medium text-text hover:bg-wash"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </details>
           )}
 
           {fabrics.length === 0 ? (
