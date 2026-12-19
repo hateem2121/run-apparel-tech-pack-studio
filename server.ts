@@ -682,6 +682,21 @@ export function createTechPackExpressApp(options?: {
     }
   });
 
+  app.get('/api/v1/auth/factory-workspaces', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      if (actor.role !== 'staff' && actor.role !== 'admin') {
+        throw new AuthorizationError('Only RUN APPAREL staff and administrators can browse factory workspaces.');
+      }
+      const records = await activeStore.driver
+        .prepare("SELECT id, name FROM organizations WHERE organization_type = 'factory' AND status = 'active' ORDER BY name, id")
+        .all<{ id: string; name: string }>();
+      res.json({ workspaces: records });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
   // List Invitations (Admin Only)
   app.get('/api/v1/auth/invitations', async (req, res) => {
     try {
@@ -2233,8 +2248,48 @@ export function createTechPackExpressApp(options?: {
       const comment = await activeStore.addFactoryAccountComment(actor, req.params.id, {
         about: String(req.body?.about ?? ''),
         text: String(req.body?.text ?? ''),
+        mentions: Array.isArray(req.body?.mentions) ? req.body.mentions : undefined,
       });
       res.status(201).json({ comment });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/v1/projects/:id/factory-comments/:commentId/replies', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const comment = await activeStore.addFactoryCommentReply(actor, req.params.id, req.params.commentId, {
+        text: String(req.body?.text ?? ''),
+        mentions: Array.isArray(req.body?.mentions) ? req.body.mentions : undefined,
+        status: req.body?.status !== undefined ? String(req.body.status) as 'open' | 'answered' | 'resolved' : undefined,
+      });
+      res.status(201).json({ comment });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.patch('/api/v1/projects/:id/factory-comments/:commentId/status', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const comment = await activeStore.updateFactoryCommentStatus(
+        actor,
+        req.params.id,
+        req.params.commentId,
+        String(req.body?.status ?? '') as 'open' | 'answered' | 'resolved'
+      );
+      res.json({ comment });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.get('/api/v1/projects/:id/factory-comments/mentionables', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const members = await activeStore.listMentionableMembersForProject(actor, req.params.id);
+      res.json({ members });
     } catch (err) {
       handleApiError(res, err);
     }
