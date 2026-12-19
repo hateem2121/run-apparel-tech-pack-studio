@@ -171,7 +171,6 @@ function isRetryableMethod(method: string, headers: Record<string, string>): boo
     method === 'GET' ||
     method === 'HEAD' ||
     method === 'PUT' ||
-    method === 'DELETE' ||
     method === 'OPTIONS' ||
     hasIdempotencyKey(headers)
   );
@@ -636,7 +635,9 @@ export const techPackApiClient = {
   },
 
   listTeamMembers() {
-    return apiRequest<{ members: TeamMemberSummary[]; activeSeatCount?: number }>('/api/v1/team/members');
+    return apiRequest<{ members: TeamMemberSummary[]; activeSeatCount?: number }>('/api/v1/team/members', {
+      maxRetries: 0,
+    });
   },
 
   listTeamInvitations() {
@@ -845,7 +846,8 @@ export const techPackApiClient = {
 
   listProjectAssets(projectId: string) {
     return apiRequest<{ assets: ProjectAssetRecord[] }>(
-      `/api/v1/projects/${encodeURIComponent(projectId)}/assets`
+      `/api/v1/projects/${encodeURIComponent(projectId)}/assets`,
+      { maxRetries: 0 },
     );
   },
 

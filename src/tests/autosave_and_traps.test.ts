@@ -493,6 +493,28 @@ test('apiRequest does not retry non-idempotent POST without an idempotency key',
   );
   assert.deepEqual(res, { created: true });
   assert.equal(attempts, 2, 'POST with Idempotency-Key may retry on 5xx');
+
+  attempts = 0;
+  await assert.rejects(
+    () =>
+      withMockFetch(
+        (async () => {
+          attempts += 1;
+          return new Response(JSON.stringify({ error: 'Delete failed' }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }) as typeof fetch,
+        () =>
+          apiRequest('/api/v1/projects/prj_1/assets/asset_1', {
+            method: 'DELETE',
+            maxRetries: 2,
+            retryBaseDelayMs: 5,
+          }),
+      ),
+    (err: unknown) => err instanceof ApiRequestError && err.status === 500,
+  );
+  assert.equal(attempts, 1, 'DELETE without idempotency key must not retry');
 });
 
 test('createOnlineAutosaveRecovery retries failed saves on online event unless blocked by conflict or session expiry', () => {
