@@ -11,6 +11,7 @@ import {
   captureConsistentExportSource,
   renderTechPackPdfDocument,
 } from '../domain/pdfPublishingEngine.ts';
+import { validateTechPackProject } from '../domain/validationEngine.ts';
 import { createDefaultPdfConfigurationForPreset } from '../domain/pdfPublishingSchemas.ts';
 import { buildPdfReadingCopy } from '../services/pdfReadingCopy.ts';
 import { STEPS } from '../ui/copy/terms.ts';
@@ -203,5 +204,46 @@ test('Plan 4: submitted PDF from SubmissionWorkflowService and publishProjectPdf
   } finally {
     (store.driver as { close?: () => void }).close?.();
     fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('Plan 4: layoutModel categorizes warnings and reconciles warningSummary with validateTechPackProject', () => {
+  const project = createFictionalDemoProjectFixture(
+    'basic_knit_tshirt',
+    'usr_cust_alpha_01',
+    'org_customer_alpha',
+    '2026-12-11T10:00:00.000Z',
+  );
+  const validationReport = validateTechPackProject(project);
+  const captured = captureConsistentExportSource({
+    project,
+    revisions: [],
+    submissions: [],
+    sourceType: 'live_draft',
+  });
+  const config = createDefaultPdfConfigurationForPreset('compact_sample_room');
+  const layout = buildTypedDocumentLayoutModel(captured, config, 'Elena Vance');
+
+  assert.equal(layout.warningSummary.validationErrors, validationReport.counts.errors);
+  assert.equal(layout.warningSummary.validationWarnings, validationReport.counts.warnings);
+  assert.equal(
+    layout.warningSummary.pdfGaps,
+    layout.warningSummary.missingSections + layout.warningSummary.brokenLinks,
+  );
+  assert.equal(
+    layout.warningSummary.total,
+    layout.warningSummary.validationErrors +
+      layout.warningSummary.validationWarnings +
+      layout.warningSummary.pdfGaps,
+  );
+  assert.equal(layout.warningSummary.total, layout.warnings.length);
+
+  for (const warning of layout.warnings) {
+    assert.ok(
+      ['validation_error', 'validation_warning', 'missing_section', 'broken_link'].includes(
+        warning.category,
+      ),
+      `unexpected warning category: ${warning.category}`,
+    );
   }
 });

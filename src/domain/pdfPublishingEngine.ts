@@ -1365,11 +1365,27 @@ export interface PdfLogicalSectionModel {
   blocks: PdfSectionContentBlock[];
 }
 
+export type PdfPublishWarningCategory =
+  | 'validation_error'
+  | 'validation_warning'
+  | 'missing_section'
+  | 'broken_link';
+
 export interface PdfPublishWarningItem {
   code: string;
+  category: PdfPublishWarningCategory;
   severity: 'critical_missing' | 'warning' | 'info';
   sectionId: PdfSectionId;
   message: string;
+}
+
+export interface PdfPublishWarningSummary {
+  validationErrors: number;
+  validationWarnings: number;
+  missingSections: number;
+  brokenLinks: number;
+  pdfGaps: number;
+  total: number;
 }
 
 export interface PdfDocumentLayoutModel {
@@ -1398,6 +1414,7 @@ export interface PdfDocumentLayoutModel {
   tableDensity: PdfDocumentConfiguration['tableDensity'];
   sectionEvaluations: SectionApplicabilityEvaluation[];
   warnings: PdfPublishWarningItem[];
+  warningSummary: PdfPublishWarningSummary;
   brokenCalloutLinks: string[];
   sections: PdfLogicalSectionModel[];
 }
@@ -1446,6 +1463,7 @@ export function buildTypedDocumentLayoutModel(
     const title = PDF_SECTION_CATALOG.find((meta) => meta.id === section.sectionId)?.title;
     warnings.push({
       code: 'MISSING-SECTION',
+      category: 'missing_section',
       severity: 'critical_missing',
       sectionId: section.sectionId,
       message: preparePdfText(`${title ?? section.sectionId}: instructions still needed.`),
@@ -1457,6 +1475,7 @@ export function buildTypedDocumentLayoutModel(
     if (finding.severity === 'error') {
       warnings.push({
         code: finding.ruleId,
+        category: 'validation_error',
         severity: 'critical_missing',
         sectionId: 'overview',
         message: preparePdfText(`${finding.title}: ${finding.detail}`),
@@ -1464,6 +1483,7 @@ export function buildTypedDocumentLayoutModel(
     } else if (finding.severity === 'warning') {
       warnings.push({
         code: finding.ruleId,
+        category: 'validation_warning',
         severity: 'warning',
         sectionId: 'overview',
         message: preparePdfText(`${finding.title}: ${finding.detail}`),
@@ -1475,6 +1495,7 @@ export function buildTypedDocumentLayoutModel(
     brokenCalloutLinks.push(msg);
     warnings.push({
       code: 'LINK-BROKEN-REF',
+      category: 'broken_link',
       severity: 'warning',
       sectionId: 'drawings',
       message: msg,
@@ -1493,6 +1514,7 @@ export function buildTypedDocumentLayoutModel(
           brokenCalloutLinks.push(leg.brokenLinkDetail);
           warnings.push({
             code: 'DRAWING-CALLOUT-BROKEN',
+            category: 'broken_link',
             severity: 'warning',
             sectionId: 'drawings',
             message: preparePdfText(leg.brokenLinkDetail),
@@ -1501,6 +1523,17 @@ export function buildTypedDocumentLayoutModel(
       }
     }
   }
+
+  const missingSectionsCount = warnings.filter((w) => w.category === 'missing_section').length;
+  const brokenLinksCount = warnings.filter((w) => w.category === 'broken_link').length;
+  const warningSummary: PdfPublishWarningSummary = {
+    validationErrors: warnings.filter((w) => w.category === 'validation_error').length,
+    validationWarnings: warnings.filter((w) => w.category === 'validation_warning').length,
+    missingSections: missingSectionsCount,
+    brokenLinks: brokenLinksCount,
+    pdfGaps: missingSectionsCount + brokenLinksCount,
+    total: warnings.length,
+  };
 
   // Resolve branding identity
   let brandingHeaderTitle = 'RUN APPAREL — MANUFACTURING SPECIFICATION DOSSIER';
@@ -3437,6 +3470,7 @@ export function buildTypedDocumentLayoutModel(
     tableDensity: config.tableDensity,
     sectionEvaluations,
     warnings,
+    warningSummary,
     brokenCalloutLinks,
     sections,
   };
