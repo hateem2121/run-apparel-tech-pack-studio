@@ -1,9 +1,9 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import type { AddressInfo } from 'node:net';
+import test from 'node:test';
 import { createTechPackExpressApp, handleApiError } from '../../server';
 import { buildInitialCategoryStructures } from '../domain/categories';
 import { createManualFactoryComment } from '../domain/factoryCommentEngine';
@@ -82,7 +82,7 @@ test('GET /api/v1/templates requires authentication when ALLOW_DEV_AUTH_FIXTURES
       ALLOW_DEV_AUTH_FIXTURES: 'false',
     },
   });
-  const server = await new Promise<ReturnType<typeof app.listen>>(resolve => {
+  const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
   });
   try {
@@ -95,7 +95,7 @@ test('GET /api/v1/templates requires authentication when ALLOW_DEV_AUTH_FIXTURES
     const detailRes = await fetch(`${base}/api/v1/templates/tpl_classic_crew_tshirt`);
     assert.equal(detailRes.status, 401, 'Unauthenticated /api/v1/templates/:id must return 401 in production');
   } finally {
-    await new Promise<void>(resolve => server.close(() => resolve()));
+    await new Promise<void>((resolve) => server.close(() => resolve()));
     driver.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

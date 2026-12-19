@@ -17,8 +17,8 @@ import {
   extractStitchCode,
   formatStitchLabel,
   removeSewingStep,
-  setSewingMeasure,
   STITCH_PRESETS,
+  setSewingMeasure,
   updateSewingStep,
 } from './sewingChanges';
 
@@ -46,26 +46,29 @@ function SewingSheet({
   onChange(next: TechPackProject): void;
   onClose(): void;
 }) {
-  const [measureDraft, setMeasureDraft] = useState<{ field: 'stitchesPerInchOrCm' | 'seamAllowance'; text: string } | null>(null);
+  const [measureDraft, setMeasureDraft] = useState<{
+    field: 'stitchesPerInchOrCm' | 'seamAllowance';
+    text: string;
+  } | null>(null);
 
   if (!spec) return null;
 
   const detectedCode = extractStitchCode(spec.stitchTypeIsoCode);
-  const presetKey = detectedCode && STITCH_PRESETS.some(p => p.code === detectedCode) ? detectedCode : 'custom';
+  const presetKey = detectedCode && STITCH_PRESETS.some((p) => p.code === detectedCode) ? detectedCode : 'custom';
 
   return (
     <Sheet
       title={`${spec.operationCode} · ${spec.areaOrSeam || 'Sewing step'}`}
       width="wide"
       isOpen
-      onOpenChange={open => {
+      onOpenChange={(open) => {
         if (!open) {
           setMeasureDraft(null);
           onClose();
         }
       }}
     >
-      {close => (
+      {(close) => (
         <div className="flex flex-col gap-6">
           <div className="grid gap-4 sm:grid-cols-2">
             <TextField
@@ -73,27 +76,31 @@ function SewingSheet({
               value={spec.operationCode}
               maxLength={CONSTRUCTION_OPERATION_CODE_LIMIT}
               isReadOnly={isReadOnly}
-              onChange={operationCode => onChange(updateSewingStep(project, spec.id, { operationCode }, now()))}
+              onChange={(operationCode) => onChange(updateSewingStep(project, spec.id, { operationCode }, now()))}
             />
             <TextField
               label="Where on the garment"
               value={spec.areaOrSeam}
               maxLength={CONSTRUCTION_TEXT_LIMITS.areaOrSeam}
               isReadOnly={isReadOnly}
-              onChange={areaOrSeam => onChange(updateSewingStep(project, spec.id, { areaOrSeam }, now()))}
+              onChange={(areaOrSeam) => onChange(updateSewingStep(project, spec.id, { areaOrSeam }, now()))}
             />
             <Select
               label="Stitch type"
               value={presetKey}
               isDisabled={isReadOnly}
-              onChange={value => {
+              onChange={(value) => {
                 const chosen = String(value ?? 'custom');
                 if (chosen === 'custom') {
                   onChange(
                     updateSewingStep(
                       project,
                       spec.id,
-                      { stitchTypeIsoCode: STITCH_PRESETS.some(p => p.code === detectedCode) ? '' : spec.stitchTypeIsoCode },
+                      {
+                        stitchTypeIsoCode: STITCH_PRESETS.some((p) => p.code === detectedCode)
+                          ? ''
+                          : spec.stitchTypeIsoCode,
+                      },
                       now(),
                     ),
                   );
@@ -102,7 +109,7 @@ function SewingSheet({
                 onChange(updateSewingStep(project, spec.id, { stitchTypeIsoCode: chosen }, now()));
               }}
             >
-              {STITCH_PRESETS.map(preset => (
+              {STITCH_PRESETS.map((preset) => (
                 <SelectItem key={preset.code} id={preset.code}>
                   {preset.label}
                 </SelectItem>
@@ -116,7 +123,7 @@ function SewingSheet({
                 value={spec.stitchTypeIsoCode}
                 maxLength={CONSTRUCTION_TEXT_LIMITS.stitchTypeIsoCode}
                 isReadOnly={isReadOnly}
-                onChange={stitchTypeIsoCode =>
+                onChange={(stitchTypeIsoCode) =>
                   onChange(updateSewingStep(project, spec.id, { stitchTypeIsoCode }, now()))
                 }
               />
@@ -129,7 +136,7 @@ function SewingSheet({
             value={spec.description ?? ''}
             maxLength={CONSTRUCTION_TEXT_LIMITS.description}
             isReadOnly={isReadOnly}
-            onChange={description => onChange(updateSewingStep(project, spec.id, { description }, now()))}
+            onChange={(description) => onChange(updateSewingStep(project, spec.id, { description }, now()))}
           />
           <TextField
             label="What to check"
@@ -137,7 +144,7 @@ function SewingSheet({
             value={spec.qualityCheckpoints ?? ''}
             maxLength={CONSTRUCTION_TEXT_LIMITS.qualityCheckpoints}
             isReadOnly={isReadOnly}
-            onChange={qualityCheckpoints =>
+            onChange={(qualityCheckpoints) =>
               onChange(updateSewingStep(project, spec.id, { qualityCheckpoints }, now()))
             }
           />
@@ -149,7 +156,7 @@ function SewingSheet({
             label="Seam / stitch reference photo (optional)"
             helpText="Upload a close-up photo of the desired stitch finish, seam taping, or pocket construction."
             isReadOnly={isReadOnly}
-            onChange={supportingAssetIds =>
+            onChange={(supportingAssetIds) =>
               onChange(updateSewingStep(project, spec.id, { supportingAssetIds }, now()))
             }
           />
@@ -165,7 +172,9 @@ function SewingSheet({
                 value={spec.operationCategory ?? ''}
                 maxLength={CONSTRUCTION_TEXT_LIMITS.operationCategory}
                 isReadOnly={isReadOnly}
-                onChange={operationCategory => onChange(updateSewingStep(project, spec.id, { operationCategory }, now()))}
+                onChange={(operationCategory) =>
+                  onChange(updateSewingStep(project, spec.id, { operationCategory }, now()))
+                }
               />
               <TextField
                 label="Seam class (ISO 4916)"
@@ -173,7 +182,7 @@ function SewingSheet({
                 value={spec.seamType}
                 maxLength={CONSTRUCTION_TEXT_LIMITS.seamType}
                 isReadOnly={isReadOnly}
-                onChange={seamType => onChange(updateSewingStep(project, spec.id, { seamType }, now()))}
+                onChange={(seamType) => onChange(updateSewingStep(project, spec.id, { seamType }, now()))}
               />
               <TextField
                 label="ISO stitch code"
@@ -182,7 +191,7 @@ function SewingSheet({
                 maxLength={CONSTRUCTION_TEXT_LIMITS.stitchTypeIsoCode}
                 isReadOnly={isReadOnly}
                 description={`Shown as: ${formatStitchLabel(spec.stitchTypeIsoCode)}`}
-                onChange={stitchTypeIsoCode =>
+                onChange={(stitchTypeIsoCode) =>
                   onChange(updateSewingStep(project, spec.id, { stitchTypeIsoCode }, now()))
                 }
               />
@@ -192,10 +201,10 @@ function SewingSheet({
                 value={
                   measureDraft?.field === 'stitchesPerInchOrCm'
                     ? measureDraft.text
-                    : spec.stitchesPerInchOrCm.value ?? ''
+                    : (spec.stitchesPerInchOrCm.value ?? '')
                 }
                 isReadOnly={isReadOnly}
-                onChange={text => {
+                onChange={(text) => {
                   setMeasureDraft({ field: 'stitchesPerInchOrCm', text });
                   onChange(setSewingMeasure(project, spec.id, 'stitchesPerInchOrCm', text, actorId, now()));
                 }}
@@ -204,13 +213,9 @@ function SewingSheet({
               <TextField
                 label="Seam allowance"
                 placeholder="e.g. 1.0 cm"
-                value={
-                  measureDraft?.field === 'seamAllowance'
-                    ? measureDraft.text
-                    : spec.seamAllowance.value ?? ''
-                }
+                value={measureDraft?.field === 'seamAllowance' ? measureDraft.text : (spec.seamAllowance.value ?? '')}
                 isReadOnly={isReadOnly}
-                onChange={text => {
+                onChange={(text) => {
                   setMeasureDraft({ field: 'seamAllowance', text });
                   onChange(setSewingMeasure(project, spec.id, 'seamAllowance', text, actorId, now()));
                 }}
@@ -222,7 +227,7 @@ function SewingSheet({
                 value={spec.edgeFinish ?? ''}
                 maxLength={140}
                 isReadOnly={isReadOnly}
-                onChange={edgeFinish => onChange(updateSewingStep(project, spec.id, { edgeFinish }, now()))}
+                onChange={(edgeFinish) => onChange(updateSewingStep(project, spec.id, { edgeFinish }, now()))}
               />
               <TextField
                 label="Reinforcement detail"
@@ -230,7 +235,7 @@ function SewingSheet({
                 value={spec.reinforcementDetail ?? ''}
                 maxLength={240}
                 isReadOnly={isReadOnly}
-                onChange={reinforcementDetail =>
+                onChange={(reinforcementDetail) =>
                   onChange(updateSewingStep(project, spec.id, { reinforcementDetail }, now()))
                 }
               />
@@ -240,7 +245,7 @@ function SewingSheet({
                 value={spec.threadSpec ?? ''}
                 maxLength={160}
                 isReadOnly={isReadOnly}
-                onChange={threadSpec => onChange(updateSewingStep(project, spec.id, { threadSpec }, now()))}
+                onChange={(threadSpec) => onChange(updateSewingStep(project, spec.id, { threadSpec }, now()))}
               />
             </div>
             <TextField
@@ -249,7 +254,7 @@ function SewingSheet({
               value={spec.workmanshipNote ?? ''}
               maxLength={500}
               isReadOnly={isReadOnly}
-              onChange={workmanshipNote => onChange(updateSewingStep(project, spec.id, { workmanshipNote }, now()))}
+              onChange={(workmanshipNote) => onChange(updateSewingStep(project, spec.id, { workmanshipNote }, now()))}
             />
           </TechnicalDetailsDisclosure>
 
@@ -280,7 +285,7 @@ function SewingSheet({
 export function SewingTab({ project, isReadOnly, actorId, onChange }: SewingTabProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [status, setStatus] = useState('');
-  const editing = project.constructionSpecs.find(s => s.id === editingId) ?? null;
+  const editing = project.constructionSpecs.find((s) => s.id === editingId) ?? null;
 
   return (
     <section aria-labelledby="sewing-ops-title" className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6">
@@ -315,7 +320,7 @@ export function SewingTab({ project, isReadOnly, actorId, onChange }: SewingTabP
         <p className="text-[15px] text-muted">{SEWING_STEP.noSewing}</p>
       ) : (
         <ul className="grid gap-3 sm:grid-cols-2">
-          {project.constructionSpecs.map(spec => {
+          {project.constructionSpecs.map((spec) => {
             const stitch = formatStitchLabel(spec.stitchTypeIsoCode);
             const density = spec.stitchesPerInchOrCm.value || 'Density not set';
             const allowance = spec.seamAllowance.value || 'Allowance not set';

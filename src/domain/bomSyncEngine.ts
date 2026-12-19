@@ -1,10 +1,10 @@
 import {
-  createMissingTraceableNumber,
-  createMissingTraceableString,
-  createUserTraceableString,
   type BomComponentCategory,
   type BomConsumptionUnit,
   type BomEntry,
+  createMissingTraceableNumber,
+  createMissingTraceableString,
+  createUserTraceableString,
   type GarmentLayer,
   type MaterialClass,
   type MaterialSpec,
@@ -17,7 +17,7 @@ import {
 export function formatMaterialComposition(material: MaterialSpec): string | null {
   if (material.compositionFibers.length > 0) {
     const sorted = [...material.compositionFibers].sort((a, b) => b.percentage - a.percentage);
-    return sorted.map(f => `${f.percentage}% ${f.fiberName.trim()}`).join(' / ');
+    return sorted.map((f) => `${f.percentage}% ${f.fiberName.trim()}`).join(' / ');
   }
   const summary = material.compositionSummary.value?.trim();
   return summary ? summary : null;
@@ -124,11 +124,7 @@ export function inferMaterialPropertiesFromBom(bom: BomEntry): {
     case 'lining_interlining':
       return {
         materialClass: 'fabric',
-        garmentLayer: /pocket/.test(lower)
-          ? 'pocket_bag'
-          : /interlin|fus/.test(lower)
-            ? 'interlining'
-            : 'lining',
+        garmentLayer: /pocket/.test(lower) ? 'pocket_bag' : /interlin|fus/.test(lower) ? 'interlining' : 'lining',
         materialType: /interlin|fus/.test(lower) ? 'nonwoven_interlining' : 'woven_fabric',
       };
     case 'rib_trim_fabric':
@@ -145,9 +141,17 @@ export function inferMaterialPropertiesFromBom(bom: BomEntry): {
     case 'zipper_fastener':
       return { materialClass: 'trim', materialType: 'hardware_metal_plastic', trimSubtype: 'zipper' };
     case 'button_snap':
-      return { materialClass: 'trim', materialType: 'hardware_metal_plastic', trimSubtype: /snap|stud/.test(lower) ? 'snap_stud' : 'button' };
+      return {
+        materialClass: 'trim',
+        materialType: 'hardware_metal_plastic',
+        trimSubtype: /snap|stud/.test(lower) ? 'snap_stud' : 'button',
+      };
     case 'drawcord_cordlock':
-      return { materialClass: 'trim', materialType: 'hardware_metal_plastic', trimSubtype: /lock|stop/.test(lower) ? 'cord_lock' : 'drawcord' };
+      return {
+        materialClass: 'trim',
+        materialType: 'hardware_metal_plastic',
+        trimSubtype: /lock|stop/.test(lower) ? 'cord_lock' : 'drawcord',
+      };
     case 'elastic_tape':
       return { materialClass: 'trim', materialType: 'elastomeric_trim', trimSubtype: 'elastic' };
     case 'hook_and_loop':
@@ -176,7 +180,7 @@ export function syncBomEntriesFromMaterials(
   nowIso: string,
 ): TechPackProject {
   const materials = project.materials ?? [];
-  if (materials.length === 0 && !project.bomEntries.some(b => Boolean(b.materialId))) {
+  if (materials.length === 0 && !project.bomEntries.some((b) => Boolean(b.materialId))) {
     return project;
   }
 
@@ -193,19 +197,14 @@ export function syncBomEntriesFromMaterials(
 
   for (const mat of materials) {
     syncedMaterialIds.add(mat.id);
-    const existing =
-      existingByMaterialId.get(mat.id) ??
-      existingByPartCode.get(mat.materialCode.trim().toUpperCase());
+    const existing = existingByMaterialId.get(mat.id) ?? existingByPartCode.get(mat.materialCode.trim().toUpperCase());
 
     const formattedComp = formatMaterialComposition(mat);
     const formattedWeight =
       mat.weightSpec.value !== null
         ? `${mat.weightSpec.value} ${mat.weightUnit === 'oz_yd2' ? 'oz/yd²' : mat.weightUnit}`
         : null;
-    const formattedWidth =
-      mat.usableWidth.value !== null
-        ? `${mat.usableWidth.value} ${mat.widthUnit}`
-        : null;
+    const formattedWidth = mat.usableWidth.value !== null ? `${mat.usableWidth.value} ${mat.widthUnit}` : null;
 
     if (existing && !usedBomIds.has(existing.id)) {
       usedBomIds.add(existing.id);
@@ -233,7 +232,9 @@ export function syncBomEntriesFromMaterials(
           : alreadyLinked
             ? createMissingTraceableString(actorId, nowIso)
             : existing.widthSpec,
-        finishAndPerformance: alreadyLinked ? mat.finishTreatment : mat.finishTreatment || existing.finishAndPerformance,
+        finishAndPerformance: alreadyLinked
+          ? mat.finishTreatment
+          : mat.finishTreatment || existing.finishAndPerformance,
         supplierRef: alreadyLinked ? mat.supplierRef : mat.supplierRef || existing.supplierRef,
       });
     } else {
@@ -295,11 +296,11 @@ export function migrateLegacyBomOnlyProject(
   nowIso: string,
 ): TechPackProject {
   const existingMaterials = [...(project.materials ?? [])];
-  const existingMatIds = new Set(existingMaterials.map(m => m.id));
-  const existingMatCodes = new Map(existingMaterials.map(m => [m.materialCode.trim().toUpperCase(), m]));
+  const existingMatIds = new Set(existingMaterials.map((m) => m.id));
+  const existingMatCodes = new Map(existingMaterials.map((m) => [m.materialCode.trim().toUpperCase(), m]));
 
   let changed = false;
-  const updatedBomEntries = project.bomEntries.map(bom => {
+  const updatedBomEntries = project.bomEntries.map((bom) => {
     if (bom.materialId && existingMatIds.has(bom.materialId)) {
       return bom;
     }

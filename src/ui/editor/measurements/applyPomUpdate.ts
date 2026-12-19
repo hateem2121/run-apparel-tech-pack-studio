@@ -1,8 +1,8 @@
 import { recalculateAllProjectPoms } from '../../../domain/measurementEngine';
 import {
-  updateTraceableNumberWithInvalidation,
   type PointOfMeasure,
   type TechPackProject,
+  updateTraceableNumberWithInvalidation,
 } from '../../../domain/schemas';
 
 /**
@@ -19,7 +19,7 @@ export function applyPomUpdate(
   actorId: string,
   nowIso: string,
 ): TechPackProject {
-  const previous = project.pointsOfMeasure.find(pom => pom.id === pomId);
+  const previous = project.pointsOfMeasure.find((pom) => pom.id === pomId);
   if (!previous) return project;
   const updated = updater(previous);
   if (updated === previous) return project;
@@ -30,7 +30,7 @@ export function applyPomUpdate(
     previous.stepIncrement !== updated.stepIncrement ||
     previous.perSizeStepIncrements !== updated.perSizeStepIncrements ||
     previous.gradingFormula !== updated.gradingFormula;
-  const nextPoms = project.pointsOfMeasure.map(pom => (pom.id === pomId ? updated : pom));
+  const nextPoms = project.pointsOfMeasure.map((pom) => (pom.id === pomId ? updated : pom));
   return {
     ...project,
     pointsOfMeasure: changedGrading
@@ -41,17 +41,34 @@ export function applyPomUpdate(
 }
 
 /** The starting size's value; a checked value loses its check when it changes. */
-export function setStartingValue(pom: PointOfMeasure, value: number | null, actorId: string, nowIso: string): PointOfMeasure {
+export function setStartingValue(
+  pom: PointOfMeasure,
+  value: number | null,
+  actorId: string,
+  nowIso: string,
+): PointOfMeasure {
   const baseSizeValue = updateTraceableNumberWithInvalidation(pom.baseSizeValue, value, actorId, nowIso);
   return baseSizeValue === pom.baseSizeValue ? pom : { ...pom, baseSizeValue };
 }
 
 /** The same allowed difference both ways: the lower side is stored as a minus, as the engine expects. */
-export function setAllowedDifference(pom: PointOfMeasure, value: number | null, actorId: string, nowIso: string): PointOfMeasure {
+export function setAllowedDifference(
+  pom: PointOfMeasure,
+  value: number | null,
+  actorId: string,
+  nowIso: string,
+): PointOfMeasure {
   const size = value === null ? null : Math.abs(value);
-  const toleranceMinus = updateTraceableNumberWithInvalidation(pom.toleranceMinus, size === null ? null : -size, actorId, nowIso);
+  const toleranceMinus = updateTraceableNumberWithInvalidation(
+    pom.toleranceMinus,
+    size === null ? null : -size,
+    actorId,
+    nowIso,
+  );
   const tolerancePlus = updateTraceableNumberWithInvalidation(pom.tolerancePlus, size, actorId, nowIso);
-  return toleranceMinus === pom.toleranceMinus && tolerancePlus === pom.tolerancePlus ? pom : { ...pom, toleranceMinus, tolerancePlus };
+  return toleranceMinus === pom.toleranceMinus && tolerancePlus === pom.tolerancePlus
+    ? pom
+    : { ...pom, toleranceMinus, tolerancePlus };
 }
 
 /** How much each size grows from the one before, for rows that use the same step. */

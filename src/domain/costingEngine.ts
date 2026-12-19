@@ -39,10 +39,20 @@ export function computeCosting(sheet: CostingSheet): CostingResult {
   const lines = sheet.materialLines.map(costLine);
   const missing: string[] = [];
   for (const [index, line] of lines.entries()) {
-    if (line.missing.length) missing.push(`Line ${index + 1} (${sheet.materialLines[index].description || 'unnamed'}): ${line.missing.join(' and ')}`);
+    if (line.missing.length)
+      missing.push(
+        `Line ${index + 1} (${sheet.materialLines[index].description || 'unnamed'}): ${line.missing.join(' and ')}`,
+      );
   }
   const materials = fromScaled(lines.reduce((sum, line) => sum + toScaled(line.cost ?? 0), 0));
-  const extras = [sheet.labourCmt, sheet.washingFinishing, sheet.embellishment, sheet.packaging, sheet.testing, sheet.otherDirect];
+  const extras = [
+    sheet.labourCmt,
+    sheet.washingFinishing,
+    sheet.embellishment,
+    sheet.packaging,
+    sheet.testing,
+    sheet.otherDirect,
+  ];
   if (sheet.labourCmt === null) missing.push('Cut, make and trim (labour) cost');
   const direct = fromScaled(toScaled(materials) + extras.reduce<number>((sum, value) => sum + toScaled(value ?? 0), 0));
   const overhead = fromScaled(toScaled(direct * (sheet.overheadPct / 100)));
@@ -53,7 +63,8 @@ export function computeCosting(sheet: CostingSheet): CostingResult {
   const quotes = sheet.quotes.map((quote) => ({
     id: quote.id,
     price: quote.price,
-    differencePct: quote.price !== null && quotePrice ? roundMoney(((quote.price - quotePrice) / quotePrice) * 100) : null,
+    differencePct:
+      quote.price !== null && quotePrice ? roundMoney(((quote.price - quotePrice) / quotePrice) * 100) : null,
   }));
   return { lines, materials, direct, overhead, cost, price, quotePrice, missing, quotes };
 }
@@ -63,7 +74,11 @@ function newId(prefix: string): string {
 }
 
 /** Adds a line for each part-list entry not yet costed, with its consumption, unit and waste; prices stay empty. */
-export function fillCostLinesFromBom(sheet: CostingSheet, project: TechPackProject, makeId: (prefix: string) => string = newId): CostingSheet {
+export function fillCostLinesFromBom(
+  sheet: CostingSheet,
+  project: TechPackProject,
+  makeId: (prefix: string) => string = newId,
+): CostingSheet {
   const costed = new Set(sheet.materialLines.map((line) => line.bomEntryId).filter(Boolean));
   const added: CostLine[] = project.bomEntries
     .filter((entry) => !costed.has(entry.id))

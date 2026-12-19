@@ -40,13 +40,7 @@ export const SAMPLE_STAGE_LABELS: Record<SampleStage, string> = {
   virtual: 'Virtual (3D) sample',
 };
 
-export const SampleDecisionSchema = z.enum([
-  'pending',
-  'approved',
-  'approved_with_changes',
-  'rejected',
-  'cancelled',
-]);
+export const SampleDecisionSchema = z.enum(['pending', 'approved', 'approved_with_changes', 'rejected', 'cancelled']);
 export type SampleDecision = z.infer<typeof SampleDecisionSchema>;
 
 export const SAMPLE_DECISION_LABELS: Record<SampleDecision, string> = {
@@ -157,14 +151,18 @@ export const SampleRoundSchema = z.object({
   /** Pre-production and top-of-production sign-off per area (item 20). */
   signOff: z.record(z.string(), z.enum(['pending', 'ok', 'not_ok', 'not_applicable'])).optional(),
   /** Who set each sign-off area and when, written only by the server. */
-  signOffHistory: z.array(z.object({
-    area: z.string(),
-    state: z.enum(['pending', 'ok', 'not_ok', 'not_applicable']),
-    byUserId: z.string(),
-    byName: z.string(),
-    byRole: z.enum(['customer', 'staff', 'admin', 'factory']),
-    at: z.string(),
-  })).default([]),
+  signOffHistory: z
+    .array(
+      z.object({
+        area: z.string(),
+        state: z.enum(['pending', 'ok', 'not_ok', 'not_applicable']),
+        byUserId: z.string(),
+        byName: z.string(),
+        byRole: z.enum(['customer', 'staff', 'admin', 'factory']),
+        at: z.string(),
+      }),
+    )
+    .default([]),
   createdAt: z.string(),
   createdByUserId: z.string(),
 });
@@ -174,11 +172,26 @@ export type SampleRound = z.infer<typeof SampleRoundSchema>;
  * Factory sign-off on pre-production and top-of-production samples (gap list item 20). Each area
  * is marked as checked against the pack before bulk goes ahead.
  */
-export const SIGN_OFF_AREAS = ['fabric', 'colour', 'trims', 'construction', 'measurements', 'artwork', 'labels', 'packaging'] as const;
+export const SIGN_OFF_AREAS = [
+  'fabric',
+  'colour',
+  'trims',
+  'construction',
+  'measurements',
+  'artwork',
+  'labels',
+  'packaging',
+] as const;
 export type SignOffArea = (typeof SIGN_OFF_AREAS)[number];
 export const SIGN_OFF_AREA_LABELS: Record<SignOffArea, string> = {
-  fabric: 'Fabric', colour: 'Colour', trims: 'Trims', construction: 'Construction', measurements: 'Measurements',
-  artwork: 'Artwork', labels: 'Labels', packaging: 'Packaging',
+  fabric: 'Fabric',
+  colour: 'Colour',
+  trims: 'Trims',
+  construction: 'Construction',
+  measurements: 'Measurements',
+  artwork: 'Artwork',
+  labels: 'Labels',
+  packaging: 'Packaging',
 };
 export const SignOffStateSchema = z.enum(['pending', 'ok', 'not_ok', 'not_applicable']);
 export type SignOffState = z.infer<typeof SignOffStateSchema>;

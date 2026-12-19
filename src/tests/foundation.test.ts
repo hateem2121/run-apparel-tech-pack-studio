@@ -1,4 +1,3 @@
-import { resolveStudioStorage } from '../server/storagePaths';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -12,20 +11,15 @@ import {
   safeAddDimensions,
 } from '../domain/measurementEngine';
 import {
-  createUserTraceableNumber,
   CURRENT_SCHEMA_VERSION,
+  createUserTraceableNumber,
   migrateProjectSchema,
   TechPackProjectSchema,
 } from '../domain/schemas';
 import { validateTechPackProject } from '../domain/validationEngine';
-import {
-  OptimisticConcurrencyError,
-  SqliteTechPackStore,
-} from '../server/sqliteRepository';
-import {
-  AuthorizationError,
-  DEV_FIXTURE_IDENTITIES,
-} from '../services/authService';
+import { OptimisticConcurrencyError, SqliteTechPackStore } from '../server/sqliteRepository';
+import { resolveStudioStorage } from '../server/storagePaths';
+import { AuthorizationError, DEV_FIXTURE_IDENTITIES } from '../services/authService';
 import { backupRestoreService } from '../services/backupService';
 
 test('1. Universal category templates never invent manufacturer-approved dimensions', () => {
@@ -38,7 +32,7 @@ test('1. Universal category templates never invent manufacturer-approved dimensi
     assert.equal(
       struct.sizeSystem.sizes.filter((s) => s.isBaseSize).length,
       1,
-      `Category ${catId} must have exactly one default base size`
+      `Category ${catId} must have exactly one default base size`,
     );
 
     for (const pom of struct.pointsOfMeasure) {
@@ -104,34 +98,31 @@ test('2. Fixed-point arithmetic, unit conversions, and safe grading formula engi
     },
     struct.sizeSystem.sizes,
     'usr_test',
-    2
+    2,
   );
 
   // Sizes are XS (-2), S (-1), M (0, Base=54), L (+1), XL (+2)
-  assert.equal(updatedPom.gradedValues['XS'].value, 49);
-  assert.equal(updatedPom.gradedValues['XS'].origin, 'calculated');
-  assert.equal(updatedPom.gradedValues['S'].value, 51.5);
-  assert.equal(updatedPom.gradedValues['M'].value, 54);
-  assert.equal(updatedPom.gradedValues['M'].origin, 'user_supplied');
-  assert.equal(updatedPom.gradedValues['L'].value, 56.5);
-  assert.equal(updatedPom.gradedValues['XL'].value, 59);
-  assert.equal(updatedPom.gradedValues['XL'].calculationMeta?.sourceRevision, 2);
+  assert.equal(updatedPom.gradedValues.XS.value, 49);
+  assert.equal(updatedPom.gradedValues.XS.origin, 'calculated');
+  assert.equal(updatedPom.gradedValues.S.value, 51.5);
+  assert.equal(updatedPom.gradedValues.M.value, 54);
+  assert.equal(updatedPom.gradedValues.M.origin, 'user_supplied');
+  assert.equal(updatedPom.gradedValues.L.value, 56.5);
+  assert.equal(updatedPom.gradedValues.XL.value, 59);
+  assert.equal(updatedPom.gradedValues.XL.calculationMeta?.sourceRevision, 2);
 });
 
 test('3. Schema validation rejects invalid inputs and migrates older schemas', () => {
   const store = new SqliteTechPackStore(':memory:');
   const alpha = DEV_FIXTURE_IDENTITIES.customer_alpha;
 
-  assert.rejects(
-    async () => {
-      await store.createProject(alpha, {
-        styleCode: '', // Invalid empty styleCode
-        styleName: 'Invalid Project',
-        categoryId: 'tshirts_polos',
-      });
-    },
-    /Style code is required/
-  );
+  assert.rejects(async () => {
+    await store.createProject(alpha, {
+      styleCode: '', // Invalid empty styleCode
+      styleName: 'Invalid Project',
+      categoryId: 'tshirts_polos',
+    });
+  }, /Style code is required/);
 
   assert.throws(() => {
     TechPackProjectSchema.parse({ id: 'bad_object' });
@@ -185,16 +176,11 @@ test('4. Full project CRUD, rename, duplicate, archive/restore, and reload persi
           expectedRevision: 1, // Stale revision!
         });
       },
-      (err: unknown) => err instanceof OptimisticConcurrencyError
+      (err: unknown) => err instanceof OptimisticConcurrencyError,
     );
 
     // Rename project
-    const renamed = await store1.renameProject(
-      alpha,
-      edited.id,
-      'RUN-26-TEE01-V2',
-      'PaceSetter Ultralight Merino Tee'
-    );
+    const renamed = await store1.renameProject(alpha, edited.id, 'RUN-26-TEE01-V2', 'PaceSetter Ultralight Merino Tee');
     assert.equal(renamed.style.styleCode, 'RUN-26-TEE01-V2');
     assert.equal(renamed.style.styleName, 'PaceSetter Ultralight Merino Tee');
 
@@ -209,7 +195,10 @@ test('4. Full project CRUD, rename, duplicate, archive/restore, and reload persi
     assert.equal(archived.lifecycleState, 'archived');
 
     const activeList = await store1.listProjects(alpha, { lifecycleState: 'all_active' });
-    assert.equal(activeList.some((p) => p.id === duplicated.id), false);
+    assert.equal(
+      activeList.some((p) => p.id === duplicated.id),
+      false,
+    );
 
     const restored = await store1.restoreProject(alpha, duplicated.id);
     assert.equal(restored.lifecycleState, 'draft');
@@ -249,7 +238,7 @@ test('5. Tenant isolation, RBAC enforcement, and immutable submission snapshots'
     async () => {
       await store.getProjectById(beta, alphaProject.id);
     },
-    (err: unknown) => err instanceof AuthorizationError
+    (err: unknown) => err instanceof AuthorizationError,
   );
 
   const betaProjects = await store.listProjects(beta);
@@ -260,14 +249,14 @@ test('5. Tenant isolation, RBAC enforcement, and immutable submission snapshots'
     async () => {
       await store.getProjectById(staff, alphaProject.id);
     },
-    (err: unknown) => err instanceof AuthorizationError
+    (err: unknown) => err instanceof AuthorizationError,
   );
 
   // Customer Alpha submits immutable revision snapshot to RUN APPAREL
   const { project: submittedPrj, submission } = await store.submitProjectToRunApparel(
     alpha,
     alphaProject.id,
-    'Ready for initial technical review.'
+    'Ready for initial technical review.',
   );
   assert.equal(submittedPrj.lifecycleState, 'submitted');
 
@@ -290,7 +279,7 @@ test('5. Tenant isolation, RBAC enforcement, and immutable submission snapshots'
     async () => {
       await store.renameProject(staff, alphaProject.id, 'HACK-01', 'Unauthorized Staff Edit');
     },
-    (err: unknown) => err instanceof AuthorizationError
+    (err: unknown) => err instanceof AuthorizationError,
   );
 
   // Staff records official review feedback
@@ -298,7 +287,7 @@ test('5. Tenant isolation, RBAC enforcement, and immutable submission snapshots'
     staff,
     submission.id,
     'revision_requested',
-    'Please specify seam-tape width and hydrostatic head requirement on FAB-01.'
+    'Please specify seam-tape width and hydrostatic head requirement on FAB-01.',
   );
   assert.equal(reviewedSub.reviewStatus, 'revision_requested');
   assert.equal(reviewedSub.feedbackEntries.length, 1);
@@ -310,7 +299,7 @@ test('5. Tenant isolation, RBAC enforcement, and immutable submission snapshots'
   assert.equal(originalSnapshot.style.styleName, 'Private Shell Jacket');
   assert.equal(originalSnapshot.organization.isFavorite, false);
   const staffList = await store.listProjects(staff);
-  assert.equal(staffList.find(project => project.id === alphaProject.id)?.style.styleName, 'Private Shell Jacket');
+  assert.equal(staffList.find((project) => project.id === alphaProject.id)?.style.styleName, 'Private Shell Jacket');
 });
 
 test('6. Specification validation engine and portable backup integrity check', async () => {
@@ -349,9 +338,7 @@ test('6. Specification validation engine and portable backup integrity check', a
 });
 
 test('7. Configured isolated database initialization, D1/R2 abstraction compatibility, and genuine CRUD verification', async () => {
-  const { EphemeralFilesystemR2Driver, NodeSqliteD1Driver } = await import(
-    '../server/cloudStorageAbstraction'
-  );
+  const { EphemeralFilesystemR2Driver, NodeSqliteD1Driver } = await import('../server/cloudStorageAbstraction');
   const configuredPath = resolveStudioStorage().database;
   assert.ok(process.env.TECHPACK_DATA_DIR, 'Use npm test to prepare a disposable database.');
 
@@ -397,7 +384,7 @@ test('7. Configured isolated database initialization, D1/R2 abstraction compatib
       alpha,
       created.id,
       uniqueCode,
-      'Temporary SQLite CRUD Verification Jacket (Updated)'
+      'Temporary SQLite CRUD Verification Jacket (Updated)',
     );
     assert.equal(renamed.style.styleName, 'Temporary SQLite CRUD Verification Jacket (Updated)');
 
@@ -439,11 +426,9 @@ test('7. Configured isolated database initialization, D1/R2 abstraction compatib
 });
 
 test('8. Milestone 2 Phase B: Draft recovery buffer evaluation, panel width clamping, and Guided/Professional shared-state parity', async () => {
-  const {
-    clampPanelWidth,
-    draftRecoveryService,
-    evaluateBufferedDraftStatus,
-  } = await import('../services/draftRecoveryService');
+  const { clampPanelWidth, draftRecoveryService, evaluateBufferedDraftStatus } = await import(
+    '../services/draftRecoveryService'
+  );
 
   // Verify 3-Zone workspace panel width clamping bounds
   assert.equal(clampPanelWidth(120, 180, 340), 180);
@@ -474,7 +459,7 @@ test('8. Milestone 2 Phase B: Draft recovery buffer evaluation, panel width clam
     },
     created.sizeSystem.sizes,
     alpha.userId,
-    created.revisionNumber
+    created.revisionNumber,
   );
 
   const guidedDraft = {
@@ -505,10 +490,9 @@ test('8. Milestone 2 Phase B: Draft recovery buffer evaluation, panel width clam
   assert.equal(savedPro.revisionNumber, 2);
   assert.equal(savedPro.pointsOfMeasure[0].baseSizeValue.value, 36.5);
   assert.equal(savedPro.pointsOfMeasure[0].gradingMethod, 'formula');
-  assert.equal(savedPro.pointsOfMeasure[0].gradedValues['L']?.value, 38.5);
+  assert.equal(savedPro.pointsOfMeasure[0].gradedValues.L?.value, 38.5);
 
   // Evaluate stale Rev 1 buffer against newer Rev 2 server project -> stale_conflict_newer_on_server
   const evalStale = evaluateBufferedDraftStatus(envelope, savedPro);
   assert.equal(evalStale.status, 'stale_conflict_newer_on_server');
 });
-

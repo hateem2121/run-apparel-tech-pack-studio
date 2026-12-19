@@ -3,14 +3,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import {
-  createUserTraceableNumber,
-  migrateProjectSchema,
-  ProductCategoryId,
-} from '../domain/schemas';
+import { createUserTraceableNumber, migrateProjectSchema, type ProductCategoryId } from '../domain/schemas';
 import { validateTechPackProject } from '../domain/validationEngine';
 import { sanitizeSvgContent } from '../server/assetStorageService';
-import { devBackupRecoveryService, DevelopmentBackupRecoveryService } from '../server/devBackupService';
+import { DevelopmentBackupRecoveryService, devBackupRecoveryService } from '../server/devBackupService';
 import { SqliteTechPackStore } from '../server/sqliteRepository';
 import { DEV_FIXTURE_IDENTITIES } from '../services/authService';
 import { backupRestoreService } from '../services/backupService';
@@ -23,9 +19,10 @@ import {
   inspectProjectDrawingLinks,
   resolveBrokenDrawingLink,
   syncDrawingDocToVectorCraftWasm,
+  type VectorCraftWasmGlobal,
   vectorCadOperations,
-  VectorCraftWasmGlobal,
 } from '../services/drawingAdapter';
+import { must } from './testHelpers.ts';
 
 const alphaActor = DEV_FIXTURE_IDENTITIES.customer_alpha;
 const staffActor = DEV_FIXTURE_IDENTITIES.run_staff;
@@ -34,7 +31,7 @@ test('Milestone 4.1: Functional 2D Vector CAD Operations, Bézier Nodes, Symmetr
   const baseDoc = drawingDocumentService.createBlankDrawing(
     'front',
     'RUN-M4-CAD — Front Technical Flat',
-    'training_apparel'
+    'training_apparel',
   );
 
   assert.equal(baseDoc.layers.length, 4);
@@ -95,7 +92,7 @@ test('Milestone 4.1: Functional 2D Vector CAD Operations, Bézier Nodes, Symmetr
     handleInX: 400,
     handleInY: 265,
   });
-  const updatedBezier = doc.vectorObjects.find((o) => o.id === bezierId)!;
+  const updatedBezier = must(doc.vectorObjects.find((o) => o.id === bezierId));
   assert.equal(updatedBezier.points[1].x, 422);
   assert.equal(updatedBezier.points[1].handleInX, 400);
   assert.ok(doc.svgPayload.includes('C 422 325') || doc.svgPayload.includes('400 265'));
@@ -105,7 +102,7 @@ test('Milestone 4.1: Functional 2D Vector CAD Operations, Bézier Nodes, Symmetr
   doc = vectorCadOperations.insertComponentPreset(doc, 'pocket_kangaroo', 390, 360);
   assert.ok(
     doc.vectorObjects.some((o) => o.componentKey === 'pocket_kangaroo'),
-    'Kangaroo pocket component inserted'
+    'Kangaroo pocket component inserted',
   );
 
   // 4. Mirror Across Garment Centerline (Symmetry)
@@ -121,11 +118,7 @@ test('Milestone 4.1: Functional 2D Vector CAD Operations, Bézier Nodes, Symmetr
   // 5. Align, Group & Ungroup Objects
   history.recordBeforeMutation(doc);
   doc = vectorCadOperations.alignObjects(doc, [rectId, mirroredRect.id], 'top');
-  const grouped = vectorCadOperations.groupObjects(
-    doc,
-    [rectId, mirroredRect.id],
-    'Symmetrical Chest Pockets'
-  );
+  const grouped = vectorCadOperations.groupObjects(doc, [rectId, mirroredRect.id], 'Symmetrical Chest Pockets');
   doc = grouped.doc;
   assert.ok(doc.vectorObjects.some((o) => o.id === grouped.groupId && o.kind === 'group'));
 
@@ -143,9 +136,9 @@ test('Milestone 4.1: Functional 2D Vector CAD Operations, Bézier Nodes, Symmetr
   const undone1 = history.undo(doc);
   assert.ok(undone1);
   assert.equal(history.canRedo, true);
-  const redone1 = history.redo(undone1!);
+  const redone1 = history.redo(must(undone1));
   assert.ok(redone1);
-  assert.equal(redone1!.vectorObjects.length, doc.vectorObjects.length);
+  assert.equal(must(redone1).vectorObjects.length, doc.vectorObjects.length);
 });
 
 test('Milestone 4.2: Bidirectional POM/BOM/Construction Linking, Visual vs Spec Dimension Separation & Broken-Link Resolution', async () => {
@@ -230,23 +223,23 @@ test('Milestone 4.2: Bidirectional POM/BOM/Construction Linking, Visual vs Spec 
 
   assert.ok(
     project.pointsOfMeasure[0].linkedDrawingAnnotationIds.includes('ann_pom_waist'),
-    'POM backlink synchronized bidirectionally'
+    'POM backlink synchronized bidirectionally',
   );
 
   // 2. Verify Visual Canvas Distance vs Authoritative Manufacturing POM Value
-  const waistAnn = project.drawings[0].annotations.find((a) => a.id === 'ann_pom_waist')!;
+  const waistAnn = must(project.drawings[0].annotations.find((a) => a.id === 'ann_pom_waist'));
   assert.equal(waistAnn.visualCanvasDistancePx, 280); // 640 - 360 = 280 px on canvas
   assert.equal(
     project.pointsOfMeasure[0].baseSizeValue.value,
     originalPomBaseValue,
-    'Graphical annotation distance NEVER overwrites authoritative POM specification value'
+    'Graphical annotation distance NEVER overwrites authoritative POM specification value',
   );
 
   // Scale all vector objects on canvas and confirm POM base value remains untouched
   const scaledDrw = vectorCadOperations.transformObjects(
     project.drawings[0],
     project.drawings[0].vectorObjects.map((o) => o.id),
-    { scaleFactorX: 1.5, scaleFactorY: 1.5 }
+    { scaleFactorX: 1.5, scaleFactorY: 1.5 },
   );
   project = {
     ...project,
@@ -255,7 +248,7 @@ test('Milestone 4.2: Bidirectional POM/BOM/Construction Linking, Visual vs Spec 
   assert.equal(
     project.pointsOfMeasure[0].baseSizeValue.value,
     originalPomBaseValue,
-    'Scaling vector geometry NEVER mutates POM measurements'
+    'Scaling vector geometry NEVER mutates POM measurements',
   );
 
   // 3. Simulate deleting the linked POM, BOM item, and Construction spec -> verify Broken-Link Detection
@@ -269,53 +262,40 @@ test('Milestone 4.2: Bidirectional POM/BOM/Construction Linking, Visual vs Spec 
   const issues = inspectProjectDrawingLinks(brokenProject);
   assert.ok(issues.some((i) => i.kind === 'orphaned_pom_link' && i.annotationId === 'ann_pom_waist'));
   assert.ok(issues.some((i) => i.kind === 'orphaned_bom_link' && i.annotationId === 'ann_bom_shell'));
-  assert.ok(
-    issues.some((i) => i.kind === 'orphaned_construction_link' && i.annotationId === 'ann_con_flatlock')
-  );
+  assert.ok(issues.some((i) => i.kind === 'orphaned_construction_link' && i.annotationId === 'ann_con_flatlock'));
 
   const valReport = validateTechPackProject(brokenProject);
   assert.equal(valReport.overallStatus, 'incomplete_critical');
   assert.ok(
     valReport.findings.some((f) => f.section === 'drawings' && f.severity === 'error'),
-    'Validation engine flags orphaned drawing links as critical errors'
+    'Validation engine flags orphaned drawing links as critical errors',
   );
 
   // 4. Resolve broken links explicitly without silent reassignment (testing relink_pom, convert_to_unlinked_note, and delete_annotation)
   const remainingPom = brokenProject.pointsOfMeasure[0];
-  let resolvedProject = resolveBrokenDrawingLink(
-    brokenProject,
-    frontDrw.id,
-    'ann_pom_waist',
-    { action: 'relink_pom', targetPomId: remainingPom.id }
-  );
-  resolvedProject = resolveBrokenDrawingLink(
-    resolvedProject,
-    frontDrw.id,
-    'ann_front_1',
-    { action: 'delete_annotation' }
-  );
-  resolvedProject = resolveBrokenDrawingLink(
-    resolvedProject,
-    frontDrw.id,
-    'ann_bom_shell',
-    { action: 'convert_to_unlinked_note' }
-  );
-  resolvedProject = resolveBrokenDrawingLink(
-    resolvedProject,
-    frontDrw.id,
-    'ann_con_flatlock',
-    { action: 'convert_to_unlinked_note' }
-  );
+  let resolvedProject = resolveBrokenDrawingLink(brokenProject, frontDrw.id, 'ann_pom_waist', {
+    action: 'relink_pom',
+    targetPomId: remainingPom.id,
+  });
+  resolvedProject = resolveBrokenDrawingLink(resolvedProject, frontDrw.id, 'ann_front_1', {
+    action: 'delete_annotation',
+  });
+  resolvedProject = resolveBrokenDrawingLink(resolvedProject, frontDrw.id, 'ann_bom_shell', {
+    action: 'convert_to_unlinked_note',
+  });
+  resolvedProject = resolveBrokenDrawingLink(resolvedProject, frontDrw.id, 'ann_con_flatlock', {
+    action: 'convert_to_unlinked_note',
+  });
 
   const remainingIssues = inspectProjectDrawingLinks(resolvedProject);
   assert.equal(
     remainingIssues.filter((i) => i.severity === 'error').length,
     0,
-    'All broken link errors resolved cleanly'
+    'All broken link errors resolved cleanly',
   );
   assert.ok(
     resolvedProject.pointsOfMeasure[0].linkedDrawingAnnotationIds.includes('ann_pom_waist'),
-    'Relinked POM received backlink'
+    'Relinked POM received backlink',
   );
 });
 
@@ -349,24 +329,15 @@ test('Milestone 4.3: Deep SVG Security Sanitizer & Malicious Payload Rejection (
 
   // 2. Reject XXE / XML ENTITY declarations outright
   const xxeSvg = `<?xml version="1.0"?><!DOCTYPE svg [ <!ENTITY xxe SYSTEM "file:///etc/passwd"> ]><svg>&xxe;</svg>`;
-  assert.throws(
-    () => sanitizeSvgContent(xxeSvg),
-    /XML DOCTYPE\/ENTITY declarations/
-  );
+  assert.throws(() => sanitizeSvgContent(xxeSvg), /XML DOCTYPE\/ENTITY declarations/);
 
   // 3. Reject excessive node counts
   const manyNodesSvg = `<svg>${'<rect width="1" height="1"/>'.repeat(120)}</svg>`;
-  assert.throws(
-    () => sanitizeSvgContent(manyNodesSvg, { maxNodes: 50 }),
-    /element node count/
-  );
+  assert.throws(() => sanitizeSvgContent(manyNodesSvg, { maxNodes: 50 }), /element node count/);
 
   // 4. Reject malformed path syntax
   const badPathSvg = `<svg><path d="M 10 10 L 20 20 <script>evil()</script>"/></svg>`;
-  assert.throws(
-    () => sanitizeSvgContent(badPathSvg),
-    /malformed <path d=/
-  );
+  assert.throws(() => sanitizeSvgContent(badPathSvg), /malformed <path d=/);
 });
 
 test('Milestone 4.4: Persistence, Revision Restore, Portable Archive Round-Trip, Frozen Submission Snapshots & Non-Destructive Dev Backup', async () => {
@@ -416,7 +387,7 @@ test('Milestone 4.4: Persistence, Revision Restore, Portable Archive Round-Trip,
   const { submission } = await store.submitProjectToRunApparel(
     alphaActor,
     rev2Project.id,
-    'Submitting Rev 2.0 2D CAD technical flat for factory review.'
+    'Submitting Rev 2.0 2D CAD technical flat for factory review.',
   );
 
   // 3. Mutate the working draft in Revision 3 (delete all vector objects in working draft)
@@ -437,52 +408,40 @@ test('Milestone 4.4: Persistence, Revision Restore, Portable Archive Round-Trip,
 
   // 4. Verify Staff inspecting the submitted snapshot sees the FROZEN Revision 2 drawing state!
   const fetchedSubmission = await store.getSubmissionById(staffActor, submission.id);
-  const frozenSnapshotProject = migrateProjectSchema(
-    JSON.parse(fetchedSubmission.immutablePayloadJson)
-  );
+  const frozenSnapshotProject = migrateProjectSchema(JSON.parse(fetchedSubmission.immutablePayloadJson));
   assert.equal(frozenSnapshotProject.revisionNumber, 2);
   assert.equal(
     frozenSnapshotProject.drawings[0].vectorObjects.length,
     rev2ObjectCount,
-    'Submitted snapshot freezes vector objects at submission time'
+    'Submitted snapshot freezes vector objects at submission time',
   );
   assert.equal(
     frozenSnapshotProject.drawings[0].annotations.length,
     rev2AnnotationCount,
-    'Submitted snapshot freezes linked annotations at submission time'
+    'Submitted snapshot freezes linked annotations at submission time',
   );
 
   // 5. Restore Revision 2 and verify drawing restoration
   const revisions = await store.listRevisions(alphaActor, rev3Project.id);
-  const rev2Record = revisions.find((r) => r.revisionNumber === 2)!;
-  const restoredProject = await store.restoreRevision(
-    alphaActor,
-    rev3Project.id,
-    rev2Record.id
-  );
+  const rev2Record = must(revisions.find((r) => r.revisionNumber === 2));
+  const restoredProject = await store.restoreRevision(alphaActor, rev3Project.id, rev2Record.id);
   assert.equal(restoredProject.drawings[0].vectorObjects.length, rev2ObjectCount);
   assert.equal(restoredProject.drawings[0].annotations.length, rev2AnnotationCount);
 
   // 6. Portable Archive Export & Re-Import Round-Trip
-  const archive = backupRestoreService.createPortableArchive(
-    alphaActor,
-    restoredProject,
-    revisions
-  );
-  const verifiedArchive = backupRestoreService.parseAndVerifyArchive(
-    JSON.stringify(archive)
-  );
+  const archive = backupRestoreService.createPortableArchive(alphaActor, restoredProject, revisions);
+  const verifiedArchive = backupRestoreService.parseAndVerifyArchive(JSON.stringify(archive));
   assert.equal(
     verifiedArchive.project.drawings[0].vectorObjects.length,
     rev2ObjectCount,
-    'Portable archive preserves full vector scene graph losslessly'
+    'Portable archive preserves full vector scene graph losslessly',
   );
 
   // 7. Non-Destructive Development Backup & Isolated Restore Verification
   const backupSvc = new DevelopmentBackupRecoveryService(
     dbPath,
     path.join(tmpDir, 'r2'),
-    path.join(tmpDir, 'checkpoints')
+    path.join(tmpDir, 'checkpoints'),
   );
   const backupOut = backupSvc.createConsistentDevelopmentBackup('unit-test-m4');
   assert.equal(backupOut.manifest.integrityCheck, 'ok');
@@ -517,12 +476,7 @@ test('Milestone 4.5: VectorCraft v0.23.0 WASM Bridge Protocol & 6-Fixture Perfor
     {
       name: '3. Multi-Panel Outerwear Jacket with Hardware & Pockets',
       categoryId: 'jackets_outerwear',
-      extraComponents: [
-        'placket_quarter_zip',
-        'pocket_zip_welt',
-        'pocket_kangaroo',
-        'hardware_drawcord_cordlock',
-      ],
+      extraComponents: ['placket_quarter_zip', 'pocket_zip_welt', 'pocket_kangaroo', 'hardware_drawcord_cordlock'],
     },
     {
       name: '4. Trousers / Leggings with Waistband, Rise & Grading Callouts',
@@ -544,11 +498,7 @@ test('Milestone 4.5: VectorCraft v0.23.0 WASM Bridge Protocol & 6-Fixture Perfor
 
   for (const fx of fixtures) {
     const t0 = performance.now();
-    let doc = drawingDocumentService.createBlankDrawing(
-      'front',
-      `${fx.name} — Front Flat`,
-      fx.categoryId
-    );
+    let doc = drawingDocumentService.createBlankDrawing('front', `${fx.name} — Front Flat`, fx.categoryId);
 
     for (const compKey of fx.extraComponents) {
       doc = vectorCadOperations.insertComponentPreset(doc, compKey);
@@ -628,7 +578,7 @@ test('Milestone 4.5: VectorCraft v0.23.0 WASM Bridge Protocol & 6-Fixture Perfor
           vectorObjects: extraObjects,
           annotations: stressAnnotations,
         },
-        fx.categoryId
+        fx.categoryId,
       );
       assert.ok(doc.vectorObjects.length >= 255);
       assert.equal(doc.annotations.length, 52);
@@ -640,13 +590,10 @@ test('Milestone 4.5: VectorCraft v0.23.0 WASM Bridge Protocol & 6-Fixture Perfor
     const totalMs = performance.now() - t0;
 
     assert.ok(exportedSvg.startsWith('<svg'));
-    assert.ok(
-      svgExportMs < 150,
-      `SVG export for ${fx.name} completed in ${svgExportMs.toFixed(2)}ms (<150ms budget)`
-    );
+    assert.ok(svgExportMs < 150, `SVG export for ${fx.name} completed in ${svgExportMs.toFixed(2)}ms (<150ms budget)`);
     assert.ok(
       totalMs < 500,
-      `Full CAD hydration + compilation for ${fx.name} completed in ${totalMs.toFixed(2)}ms (<500ms budget)`
+      `Full CAD hydration + compilation for ${fx.name} completed in ${totalMs.toFixed(2)}ms (<500ms budget)`,
     );
   }
 
@@ -691,11 +638,7 @@ test('Milestone 4.5: VectorCraft v0.23.0 WASM Bridge Protocol & 6-Fixture Perfor
     },
   };
 
-  const sampleDoc = drawingDocumentService.createBlankDrawing(
-    'front',
-    'VC Bridge Sync Test',
-    'training_apparel'
-  );
+  const sampleDoc = drawingDocumentService.createBlankDrawing('front', 'VC Bridge Sync Test', 'training_apparel');
   const syncResult = await syncDrawingDocToVectorCraftWasm(mockVcWasm, sampleDoc);
   assert.ok(syncResult.syncedObjectCount >= 3);
   assert.match(openedName, /run-studio-front.*\.svg$/);
@@ -704,12 +647,8 @@ test('Milestone 4.5: VectorCraft v0.23.0 WASM Bridge Protocol & 6-Fixture Perfor
   assert.ok(executedCommands.some((c) => c.cmd === 'document.serialize'));
 
   // Also verify live /tmp/techpack.sqlite starter project remains 100% intact
-  const liveBackupCheck = devBackupRecoveryService.createConsistentDevelopmentBackup(
-    'post-milestone4-test-verify'
-  );
-  const liveRestoreCheck = devBackupRecoveryService.verifyIsolatedRestore(
-    liveBackupCheck.sqliteSnapshotPath
-  );
+  const liveBackupCheck = devBackupRecoveryService.createConsistentDevelopmentBackup('post-milestone4-test-verify');
+  const liveRestoreCheck = devBackupRecoveryService.verifyIsolatedRestore(liveBackupCheck.sqliteSnapshotPath);
   assert.equal(liveRestoreCheck.starterProjectPreserved, true);
   assert.equal(liveRestoreCheck.starterProjectOwnerUnchanged, true);
 });

@@ -17,7 +17,10 @@ It runs on this Mac at `http://127.0.0.1:3100` (`npm run dev`; local demo with f
 | `scripts/` | Test runners, PDF checks, phone speed check, `restore-backup.mts`, drawing-editor setup |
 | `e2e/`, `playwright.config.ts` | Browser tests (`npm run test:e2e`, `test:e2e:fast`) |
 | `assets/pdf-fonts/` | Fonts for the PDFs, with their licences |
+| `biome.json`, `AGENTS.md` | Unified Biome linter/formatter config and agent verification guide |
 | `.data/` | The working database and attachments. Real projects: private; never commit, upload or delete |
 
-Checks: `npm run lint`, `npm test` (it makes its own temporary database: always run tests through it, never
-one test file alone), `npm run build`. A change counts as done only when these pass, with their output shown.
+Checks: `bun run check` (runs Biome lint, format, and import checks; standalone scripts: `bun run lint`,
+`bun run format:check`, `bun run format`), `bun run typecheck` (`tsc --noEmit`), `npm test` (it makes its own
+temporary database: always run tests through it, never one test file alone), and `npm run build`. A change
+counts as done only when these pass, with their output shown.

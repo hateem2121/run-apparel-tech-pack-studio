@@ -1,28 +1,22 @@
-import { useEffect, useMemo, useState } from 'react';
 import { Download, Plus, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMediaQuery } from '../../../components/useMediaQuery';
 import { computeCosting, fillCostLinesFromBom, roundMoney } from '../../../domain/costingEngine';
 import {
-  CostingSheetSchema,
-  FactoryQuoteSchema,
   type CostingSheet,
+  CostingSheetSchema,
   type CostLine,
   type FactoryQuote,
+  FactoryQuoteSchema,
 } from '../../../domain/costingSchemas';
 import type { TechPackProject } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
 import { downloadBlob } from '../../../services/browserDownload';
 import { Button } from '../../components/Button';
-import { Select, SelectItem } from '../../components/Select';
 import { SelectWithCustom } from '../../components/SelectWithCustom';
 import { TextField } from '../../components/TextField';
 import { COSTING_PAGE } from '../../copy/terms';
-import {
-  csvCell,
-  describeCostingTotals,
-  formatMoney,
-  parseNonNegativeNumber,
-} from './costingHelpers';
+import { csvCell, describeCostingTotals, formatMoney, parseNonNegativeNumber } from './costingHelpers';
 
 export type CostingPageProps = {
   project: TechPackProject;
@@ -74,7 +68,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
         setDirty(false);
         setDrafts({});
       })
-      .catch(error => {
+      .catch((error) => {
         if (!cancelled) {
           setMessage({
             tone: 'error',
@@ -99,14 +93,14 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
   const setLine = (id: string, patch: Partial<CostLine>) => {
     if (!sheet) return;
     update({
-      materialLines: sheet.materialLines.map(line => (line.id === id ? { ...line, ...patch } : line)),
+      materialLines: sheet.materialLines.map((line) => (line.id === id ? { ...line, ...patch } : line)),
     });
   };
 
   const setQuote = (id: string, patch: Partial<FactoryQuote>) => {
     if (!sheet) return;
     update({
-      quotes: sheet.quotes.map(quote => (quote.id === id ? { ...quote, ...patch } : quote)),
+      quotes: sheet.quotes.map((quote) => (quote.id === id ? { ...quote, ...patch } : quote)),
     });
   };
 
@@ -114,12 +108,12 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
     key in drafts ? drafts[key] : saved === null ? '' : String(saved);
 
   const onNumChange = (key: string, raw: string, apply: (value: number | null) => void) => {
-    setDrafts(prev => ({ ...prev, [key]: raw }));
+    setDrafts((prev) => ({ ...prev, [key]: raw }));
     apply(parseNonNegativeNumber(raw));
   };
 
   const onNumBlur = (key: string) => {
-    setDrafts(prev => {
+    setDrafts((prev) => {
       const next = { ...prev };
       delete next[key];
       return next;
@@ -150,11 +144,14 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
     }
   };
 
+  const saveRef = useRef(save);
+  saveRef.current = save;
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
         event.preventDefault();
-        if (sheet && dirty && !saving) void save();
+        if (sheet && dirty && !saving) void saveRef.current();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -174,14 +171,17 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
         `Unit price (${sheet.costCurrency})`,
         `Line cost (${sheet.costCurrency})`,
       ],
-      ...sheet.materialLines.map((line, index) => [
-        line.description,
-        line.consumption,
-        line.unit,
-        line.wastePct,
-        line.unitPrice,
-        result.lines[index].cost === null ? null : roundMoney(result.lines[index].cost!),
-      ]),
+      ...sheet.materialLines.map((line, index) => {
+        const lineCost = result.lines[index].cost;
+        return [
+          line.description,
+          line.consumption,
+          line.unit,
+          line.wastePct,
+          line.unitPrice,
+          lineCost === null ? null : roundMoney(lineCost),
+        ];
+      }),
       [],
       ['Materials', roundMoney(result.materials)],
       ['Direct cost', roundMoney(result.direct)],
@@ -191,7 +191,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
       [`Price (${sheet.quoteCurrency})`, result.quotePrice === null ? null : roundMoney(result.quotePrice)],
       ['Exchange rate', sheet.exchangeRate, sheet.exchangeRateDate ?? ''],
     ];
-    const csv = rows.map(row => row.map(csvCell).join(',')).join('\n');
+    const csv = rows.map((row) => row.map(csvCell).join(',')).join('\n');
     downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `${project.style.styleCode}-costing.csv`);
   };
 
@@ -215,9 +215,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
         <div role="status" aria-live="polite">
           {message && (
             <p
-              className={`rounded-card bg-wash p-3 text-[15px] ${
-                message.tone === 'ok' ? 'text-text' : 'text-danger'
-              }`}
+              className={`rounded-card bg-wash p-3 text-[15px] ${message.tone === 'ok' ? 'text-text' : 'text-danger'}`}
             >
               {message.text}
             </p>
@@ -240,10 +238,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
             <p data-testid="costing-totals-words" className="text-body text-text">
               {describeCostingTotals(sheet, result)}
             </p>
-            <dl
-              aria-label="Costing result"
-              className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6"
-            >
+            <dl aria-label="Costing result" className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
               {[
                 ['Materials', formatMoney(result.materials, sheet.costCurrency)],
                 ['Direct cost', formatMoney(result.direct, sheet.costCurrency)],
@@ -277,7 +272,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
               <TextField
                 label="Cost currency"
                 value={sheet.costCurrency}
-                onChange={value => {
+                onChange={(value) => {
                   const code = value.toUpperCase().replace(/[^A-Z]/g, '');
                   if (code.length <= 3) update({ costCurrency: code });
                 }}
@@ -285,7 +280,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
               <TextField
                 label="Quote currency"
                 value={sheet.quoteCurrency}
-                onChange={value => {
+                onChange={(value) => {
                   const code = value.toUpperCase().replace(/[^A-Z]/g, '');
                   if (code.length <= 3) update({ quoteCurrency: code });
                 }}
@@ -299,8 +294,8 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                   inputMode="decimal"
                   className={inputStyle}
                   value={numValue('exchangeRate', sheet.exchangeRate)}
-                  onChange={e =>
-                    onNumChange('exchangeRate', e.target.value, val =>
+                  onChange={(e) =>
+                    onNumChange('exchangeRate', e.target.value, (val) =>
                       update({ exchangeRate: val && val > 0 ? val : null }),
                     )
                   }
@@ -313,7 +308,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                   type="date"
                   className={inputStyle}
                   value={sheet.exchangeRateDate ?? ''}
-                  onChange={e => update({ exchangeRateDate: e.target.value || undefined })}
+                  onChange={(e) => update({ exchangeRateDate: e.target.value || undefined })}
                 />
               </label>
               <label className="flex flex-col gap-2">
@@ -323,8 +318,8 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                   inputMode="numeric"
                   className={inputStyle}
                   value={numValue('orderQuantity', sheet.orderQuantity)}
-                  onChange={e =>
-                    onNumChange('orderQuantity', e.target.value, val =>
+                  onChange={(e) =>
+                    onNumChange('orderQuantity', e.target.value, (val) =>
                       update({ orderQuantity: val === null ? null : Math.round(val) }),
                     )
                   }
@@ -378,13 +373,27 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                 <table className="w-full min-w-[760px] border-collapse text-left">
                   <thead>
                     <tr className="bg-wash text-[15px] font-semibold text-text">
-                      <th scope="col" className="px-3 py-3">Line</th>
-                      <th scope="col" className="w-28 px-3 py-3">Amount</th>
-                      <th scope="col" className="w-24 px-3 py-3">Unit</th>
-                      <th scope="col" className="w-24 px-3 py-3">Waste %</th>
-                      <th scope="col" className="w-32 px-3 py-3">Price ({sheet.costCurrency})</th>
-                      <th scope="col" className="px-3 py-3">Line cost</th>
-                      <th scope="col" className="px-3 py-3"><span className="sr-only">Remove</span></th>
+                      <th scope="col" className="px-3 py-3">
+                        Line
+                      </th>
+                      <th scope="col" className="w-28 px-3 py-3">
+                        Amount
+                      </th>
+                      <th scope="col" className="w-24 px-3 py-3">
+                        Unit
+                      </th>
+                      <th scope="col" className="w-24 px-3 py-3">
+                        Waste %
+                      </th>
+                      <th scope="col" className="w-32 px-3 py-3">
+                        Price ({sheet.costCurrency})
+                      </th>
+                      <th scope="col" className="px-3 py-3">
+                        Line cost
+                      </th>
+                      <th scope="col" className="px-3 py-3">
+                        <span className="sr-only">Remove</span>
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -399,7 +408,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                               className={inputStyle}
                               maxLength={140}
                               value={line.description}
-                              onChange={e => setLine(line.id, { description: e.target.value })}
+                              onChange={(e) => setLine(line.id, { description: e.target.value })}
                             />
                           </td>
                           <td className="p-2">
@@ -409,8 +418,8 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                               aria-label={`Line ${index + 1} consumption`}
                               className={inputStyle}
                               value={numValue(`${line.id}-cons`, line.consumption)}
-                              onChange={e =>
-                                onNumChange(`${line.id}-cons`, e.target.value, consumption =>
+                              onChange={(e) =>
+                                onNumChange(`${line.id}-cons`, e.target.value, (consumption) =>
                                   setLine(line.id, { consumption }),
                                 )
                               }
@@ -424,7 +433,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                               className={inputStyle}
                               maxLength={16}
                               value={line.unit}
-                              onChange={e => setLine(line.id, { unit: e.target.value })}
+                              onChange={(e) => setLine(line.id, { unit: e.target.value })}
                             />
                           </td>
                           <td className="p-2">
@@ -434,8 +443,8 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                               aria-label={`Line ${index + 1} waste percent`}
                               className={inputStyle}
                               value={numValue(`${line.id}-waste`, line.wastePct)}
-                              onChange={e =>
-                                onNumChange(`${line.id}-waste`, e.target.value, val =>
+                              onChange={(e) =>
+                                onNumChange(`${line.id}-waste`, e.target.value, (val) =>
                                   setLine(line.id, { wastePct: Math.min(100, val ?? 0) }),
                                 )
                               }
@@ -449,8 +458,8 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                               aria-label={`Line ${index + 1} unit price`}
                               className={inputStyle}
                               value={numValue(`${line.id}-price`, line.unitPrice)}
-                              onChange={e =>
-                                onNumChange(`${line.id}-price`, e.target.value, unitPrice =>
+                              onChange={(e) =>
+                                onNumChange(`${line.id}-price`, e.target.value, (unitPrice) =>
                                   setLine(line.id, { unitPrice }),
                                 )
                               }
@@ -468,7 +477,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                               aria-label={`Remove line ${index + 1}`}
                               onPress={() =>
                                 update({
-                                  materialLines: sheet.materialLines.filter(entry => entry.id !== line.id),
+                                  materialLines: sheet.materialLines.filter((entry) => entry.id !== line.id),
                                 })
                               }
                             >
@@ -499,7 +508,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                           aria-label={`Remove line ${index + 1}`}
                           onPress={() =>
                             update({
-                              materialLines: sheet.materialLines.filter(entry => entry.id !== line.id),
+                              materialLines: sheet.materialLines.filter((entry) => entry.id !== line.id),
                             })
                           }
                         >
@@ -509,7 +518,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                       <TextField
                         label={`Line ${index + 1} description`}
                         value={line.description}
-                        onChange={description => setLine(line.id, { description: description.slice(0, 140) })}
+                        onChange={(description) => setLine(line.id, { description: description.slice(0, 140) })}
                       />
                       <div className="grid grid-cols-2 gap-3">
                         <label className="flex flex-col gap-1.5">
@@ -520,8 +529,8 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                             aria-label={`Line ${index + 1} consumption`}
                             className={inputStyle}
                             value={numValue(`${line.id}-cons`, line.consumption)}
-                            onChange={e =>
-                              onNumChange(`${line.id}-cons`, e.target.value, consumption =>
+                            onChange={(e) =>
+                              onNumChange(`${line.id}-cons`, e.target.value, (consumption) =>
                                 setLine(line.id, { consumption }),
                               )
                             }
@@ -536,7 +545,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                             className={inputStyle}
                             maxLength={16}
                             value={line.unit}
-                            onChange={e => setLine(line.id, { unit: e.target.value })}
+                            onChange={(e) => setLine(line.id, { unit: e.target.value })}
                           />
                         </label>
                         <label className="flex flex-col gap-1.5">
@@ -547,8 +556,8 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                             aria-label={`Line ${index + 1} waste percent`}
                             className={inputStyle}
                             value={numValue(`${line.id}-waste`, line.wastePct)}
-                            onChange={e =>
-                              onNumChange(`${line.id}-waste`, e.target.value, val =>
+                            onChange={(e) =>
+                              onNumChange(`${line.id}-waste`, e.target.value, (val) =>
                                 setLine(line.id, { wastePct: Math.min(100, val ?? 0) }),
                               )
                             }
@@ -556,17 +565,15 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                           />
                         </label>
                         <label className="flex flex-col gap-1.5">
-                          <span className="text-[15px] font-semibold text-text">
-                            Price ({sheet.costCurrency})
-                          </span>
+                          <span className="text-[15px] font-semibold text-text">Price ({sheet.costCurrency})</span>
                           <input
                             type="text"
                             inputMode="decimal"
                             aria-label={`Line ${index + 1} unit price`}
                             className={inputStyle}
                             value={numValue(`${line.id}-price`, line.unitPrice)}
-                            onChange={e =>
-                              onNumChange(`${line.id}-price`, e.target.value, unitPrice =>
+                            onChange={(e) =>
+                              onNumChange(`${line.id}-price`, e.target.value, (unitPrice) =>
                                 setLine(line.id, { unitPrice }),
                               )
                             }
@@ -599,10 +606,8 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                     aria-label={label}
                     className={inputStyle}
                     value={numValue(key, sheet[key])}
-                    onChange={e =>
-                      onNumChange(key, e.target.value, val =>
-                        update({ [key]: val } as Partial<CostingSheet>),
-                      )
+                    onChange={(e) =>
+                      onNumChange(key, e.target.value, (val) => update({ [key]: val } as Partial<CostingSheet>))
                     }
                     onBlur={() => onNumBlur(key)}
                   />
@@ -616,8 +621,8 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                   aria-label="Overhead percent"
                   className={inputStyle}
                   value={numValue('overheadPct', sheet.overheadPct)}
-                  onChange={e =>
-                    onNumChange('overheadPct', e.target.value, val =>
+                  onChange={(e) =>
+                    onNumChange('overheadPct', e.target.value, (val) =>
                       update({ overheadPct: Math.min(500, val ?? 0) }),
                     )
                   }
@@ -632,10 +637,8 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                   aria-label="Margin percent"
                   className={inputStyle}
                   value={numValue('marginPct', sheet.marginPct)}
-                  onChange={e =>
-                    onNumChange('marginPct', e.target.value, val =>
-                      update({ marginPct: Math.min(95, val ?? 0) }),
-                    )
+                  onChange={(e) =>
+                    onNumChange('marginPct', e.target.value, (val) => update({ marginPct: Math.min(95, val ?? 0) }))
                   }
                   onBlur={() => onNumBlur('marginPct')}
                 />
@@ -685,9 +688,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                         <Button
                           variant="quiet"
                           aria-label={`Remove quote ${index + 1}`}
-                          onPress={() =>
-                            update({ quotes: sheet.quotes.filter(entry => entry.id !== quote.id) })
-                          }
+                          onPress={() => update({ quotes: sheet.quotes.filter((entry) => entry.id !== quote.id) })}
                         >
                           <Trash2 className="size-4 text-danger" aria-hidden />
                         </Button>
@@ -696,40 +697,32 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                         <TextField
                           label={`Quote ${index + 1} from`}
                           value={quote.party}
-                          onChange={party => setQuote(quote.id, { party: party.slice(0, 140) })}
+                          onChange={(party) => setQuote(quote.id, { party: party.slice(0, 140) })}
                         />
                         <label className="flex flex-col gap-2">
-                          <span className="text-body font-semibold text-text">
-                            Price ({sheet.quoteCurrency})
-                          </span>
+                          <span className="text-body font-semibold text-text">Price ({sheet.quoteCurrency})</span>
                           <input
                             type="text"
                             inputMode="decimal"
                             aria-label={`Quote ${index + 1} price`}
                             className={inputStyle}
                             value={numValue(`${quote.id}-price`, quote.price)}
-                            onChange={e =>
-                              onNumChange(`${quote.id}-price`, e.target.value, price =>
-                                setQuote(quote.id, { price }),
-                              )
+                            onChange={(e) =>
+                              onNumChange(`${quote.id}-price`, e.target.value, (price) => setQuote(quote.id, { price }))
                             }
                             onBlur={() => onNumBlur(`${quote.id}-price`)}
                           />
                         </label>
                         <SelectWithCustom
                           label={`Quote ${index + 1} terms`}
-                          options={INCOTERMS.map(term => ({ id: term, label: term }))}
+                          options={INCOTERMS.map((term) => ({ id: term, label: term }))}
                           customOptionId="other"
                           selectedKey={quote.incoterm}
                           customValue={quote.customIncotermLabel ?? ''}
                           customFieldLabel="Delivery terms"
                           customPlaceholder="e.g. DAP Karachi Port"
-                          onSelectChange={key =>
-                            setQuote(quote.id, { incoterm: key as FactoryQuote['incoterm'] })
-                          }
-                          onCustomChange={customIncotermLabel =>
-                            setQuote(quote.id, { customIncotermLabel })
-                          }
+                          onSelectChange={(key) => setQuote(quote.id, { incoterm: key as FactoryQuote['incoterm'] })}
+                          onCustomChange={(customIncotermLabel) => setQuote(quote.id, { customIncotermLabel })}
                         />
                         <label className="flex flex-col gap-2">
                           <span className="text-body font-semibold text-text">MOQ</span>
@@ -739,8 +732,8 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                             aria-label={`Quote ${index + 1} MOQ`}
                             className={inputStyle}
                             value={numValue(`${quote.id}-moq`, quote.moq)}
-                            onChange={e =>
-                              onNumChange(`${quote.id}-moq`, e.target.value, val =>
+                            onChange={(e) =>
+                              onNumChange(`${quote.id}-moq`, e.target.value, (val) =>
                                 setQuote(quote.id, { moq: val === null ? null : Math.round(val) }),
                               )
                             }
@@ -755,8 +748,8 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                             aria-label={`Quote ${index + 1} lead time`}
                             className={inputStyle}
                             value={numValue(`${quote.id}-lead`, quote.leadTimeDays)}
-                            onChange={e =>
-                              onNumChange(`${quote.id}-lead`, e.target.value, val =>
+                            onChange={(e) =>
+                              onNumChange(`${quote.id}-lead`, e.target.value, (val) =>
                                 setQuote(quote.id, {
                                   leadTimeDays: val === null ? null : Math.round(val),
                                 }),
@@ -785,7 +778,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
               label="Costing notes"
               multiline
               value={sheet.notes}
-              onChange={notes => update({ notes: notes.slice(0, 1000) })}
+              onChange={(notes) => update({ notes: notes.slice(0, 1000) })}
             />
           </section>
         </>

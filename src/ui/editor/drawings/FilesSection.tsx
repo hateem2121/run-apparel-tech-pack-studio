@@ -114,7 +114,7 @@ export function FilesSection({
             <Select
               label="Kind of file"
               value={category}
-              onChange={v => v && setCategory(String(v) as ProjectAssetCategory)}
+              onChange={(v) => v && setCategory(String(v) as ProjectAssetCategory)}
             >
               {Object.entries(FILE_CATEGORY_NAMES).map(([id, label]) => (
                 <SelectItem key={id} id={id}>
@@ -131,7 +131,7 @@ export function FilesSection({
                   accept={ACCEPTED_FILE_EXTENSIONS}
                   disabled={busy}
                   className="sr-only"
-                  onChange={e => {
+                  onChange={(e) => {
                     const file = e.target.files?.[0];
                     e.target.value = '';
                     void handleUpload(file);
@@ -152,15 +152,14 @@ export function FilesSection({
         <p className="text-[15px] text-muted">{DRAWINGS_STEP.noFiles}</p>
       ) : (
         <ul className="grid gap-3 sm:grid-cols-2">
-          {assets.map(asset => {
+          {assets.map((asset) => {
             const isPreviewableImage =
-              asset.mimeType.startsWith('image/') && !asset.mimeType.includes('photoshop') && !asset.mimeType.includes('tiff');
+              asset.mimeType.startsWith('image/') &&
+              !asset.mimeType.includes('photoshop') &&
+              !asset.mimeType.includes('tiff');
             const downloadUrl = `/api/v1/assets/${encodeURIComponent(asset.id)}/download`;
             return (
-              <li
-                key={asset.id}
-                className="flex items-start justify-between gap-3 rounded-card bg-raised p-4"
-              >
+              <li key={asset.id} className="flex items-start justify-between gap-3 rounded-card bg-raised p-4">
                 <div className="flex min-w-0 items-start gap-3">
                   {isPreviewableImage ? (
                     <a
@@ -169,12 +168,7 @@ export function FilesSection({
                       rel="noreferrer"
                       className="block size-16 shrink-0 overflow-hidden rounded-button border border-line bg-surface"
                     >
-                      <img
-                        src={downloadUrl}
-                        alt={asset.fileName}
-                        loading="lazy"
-                        className="size-full object-cover"
-                      />
+                      <img src={downloadUrl} alt={asset.fileName} loading="lazy" className="size-full object-cover" />
                     </a>
                   ) : (
                     <div className="flex size-16 shrink-0 items-center justify-center rounded-button border border-line bg-wash text-muted">
@@ -205,7 +199,7 @@ export function FilesSection({
                       className="text-danger"
                       onPress={async () => {
                         const res = await techPackApiClient.deleteProjectAsset(projectId, asset.id);
-                        onAssetsChange(assets.filter(a => a.id !== asset.id));
+                        onAssetsChange(assets.filter((a) => a.id !== asset.id));
                         if (res.project) {
                           onProjectUpdated?.(res.project);
                         }

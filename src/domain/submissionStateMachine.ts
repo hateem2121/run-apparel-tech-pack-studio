@@ -1,5 +1,5 @@
-import { AuditAction, WorkspaceRole } from './schemas';
-import {
+import type { AuditAction, WorkspaceRole } from './schemas';
+import type {
   EnrichedSubmissionSummary,
   ReviewDecisionAction,
   SubmissionWorkflowState,
@@ -256,9 +256,7 @@ export const SUBMISSION_STATE_LABELS: Record<
   },
 };
 
-export function mapDecisionActionToTrigger(
-  decision: ReviewDecisionAction
-): SubmissionTransitionTrigger {
+export function mapDecisionActionToTrigger(decision: ReviewDecisionAction): SubmissionTransitionTrigger {
   switch (decision) {
     case 'comment_only':
       return 'record_comment_only';
@@ -270,7 +268,7 @@ export function mapDecisionActionToTrigger(
 }
 
 export function mapWorkflowStateToLegacyReviewStatus(
-  state: SubmissionWorkflowState
+  state: SubmissionWorkflowState,
 ): 'pending_staff_review' | 'accepted' | 'revision_requested' {
   switch (state) {
     case 'staff_accepted':
@@ -303,9 +301,7 @@ export interface TransitionValidationResult {
  * Deterministic server-side state transition validator (Prompt 09 §4).
  * Rejects invalid transitions, unauthorized roles, cross-tenant actors, and missing rationales.
  */
-export function validateSubmissionStateTransition(
-  input: TransitionValidationInput
-): TransitionValidationResult {
+export function validateSubmissionStateTransition(input: TransitionValidationInput): TransitionValidationResult {
   const rule = SUBMISSION_STATE_TRANSITIONS.find((r) => r.trigger === input.trigger) ?? null;
   if (!rule) {
     return {
@@ -327,10 +323,7 @@ export function validateSubmissionStateTransition(
     };
   }
 
-  if (
-    rule.requiresOwningOrganization &&
-    input.actorOrganizationId !== input.submissionOrganizationId
-  ) {
+  if (rule.requiresOwningOrganization && input.actorOrganizationId !== input.submissionOrganizationId) {
     return {
       allowed: false,
       nextState: input.currentState,
@@ -361,8 +354,7 @@ export function validateSubmissionStateTransition(
     };
   }
 
-  const nextState: SubmissionWorkflowState =
-    rule.toState === 'preserve_current' ? input.currentState : rule.toState;
+  const nextState: SubmissionWorkflowState = rule.toState === 'preserve_current' ? input.currentState : rule.toState;
 
   return {
     allowed: true,
@@ -381,10 +373,7 @@ export function getAllowedTriggersForActor(params: {
   for (const rule of SUBMISSION_STATE_TRANSITIONS) {
     if (rule.trigger === 'supersede_by_new_submission') continue;
     if (!rule.permittedRoles.includes(params.actorRole)) continue;
-    if (
-      rule.requiresOwningOrganization &&
-      params.actorOrganizationId !== params.submissionOrganizationId
-    ) {
+    if (rule.requiresOwningOrganization && params.actorOrganizationId !== params.submissionOrganizationId) {
       continue;
     }
     if (!rule.fromStates.includes(params.currentState)) continue;
@@ -403,10 +392,9 @@ export function getAllowedTriggersForActor(params: {
  * Tier 4: Revision requested (waiting on customer) — newest updated first
  * Tier 5: Terminal states (staff_accepted, superseded, withdrawn, archived) — newest first
  */
-export function computeExplicitQueuePriority(sub: Pick<
-  EnrichedSubmissionSummary,
-  'submissionState' | 'previousSubmissionId' | 'submittedAt' | 'updatedAt'
->): { tier: number; sortTimestamp: number; ruleReason: string } {
+export function computeExplicitQueuePriority(
+  sub: Pick<EnrichedSubmissionSummary, 'submissionState' | 'previousSubmissionId' | 'submittedAt' | 'updatedAt'>,
+): { tier: number; sortTimestamp: number; ruleReason: string } {
   const submittedMs = Date.parse(sub.submittedAt) || 0;
   const updatedMs = Date.parse(sub.updatedAt) || submittedMs;
 

@@ -13,11 +13,7 @@ import path from 'node:path';
  *   forwards them directly to Playwright in fast parallel mode.
  */
 
-const SERIAL_SPECS = new Set([
-  'e2e/baseline.spec.ts',
-  'e2e/new-pack.spec.ts',
-  'e2e/speed.spec.ts',
-]);
+const SERIAL_SPECS = new Set(['e2e/baseline.spec.ts', 'e2e/new-pack.spec.ts', 'e2e/speed.spec.ts']);
 
 const requestedWorkers = Number.parseInt(process.env.STUDIO_E2E_WORKERS ?? '', 10);
 const parallelWorkers =
@@ -27,7 +23,7 @@ const parallelWorkers =
 
 const npxBin = process.platform === 'win32' ? 'npx.cmd' : 'npx';
 const extraArgs = process.argv.slice(2);
-const hasExplicitSpecs = extraArgs.some(arg => !arg.startsWith('-'));
+const hasExplicitSpecs = extraArgs.some((arg) => !arg.startsWith('-'));
 
 function runPlaywright(args, workers) {
   const result = spawnSync(npxBin, ['playwright', 'test', ...args], {
@@ -48,12 +44,12 @@ if (hasExplicitSpecs) {
   process.exitCode = runPlaywright(extraArgs, parallelWorkers);
 } else {
   const allSpecs = readdirSync('e2e')
-    .filter(file => file.endsWith('.spec.ts'))
+    .filter((file) => file.endsWith('.spec.ts'))
     .sort()
-    .map(file => path.posix.join('e2e', file));
+    .map((file) => path.posix.join('e2e', file));
 
-  const parallelSpecs = allSpecs.filter(spec => !SERIAL_SPECS.has(spec));
-  const serialSpecs = allSpecs.filter(spec => SERIAL_SPECS.has(spec));
+  const parallelSpecs = allSpecs.filter((spec) => !SERIAL_SPECS.has(spec));
+  const serialSpecs = allSpecs.filter((spec) => SERIAL_SPECS.has(spec));
 
   console.log(
     `\n[test:e2e:fast] Phase 1: ${parallelSpecs.length} parallel-safe specs (${parallelWorkers} workers, tracing off)...\n`,
@@ -62,9 +58,7 @@ if (hasExplicitSpecs) {
   if (parallelStatus !== 0) {
     process.exitCode = parallelStatus;
   } else if (serialSpecs.length > 0) {
-    console.log(
-      `\n[test:e2e:fast] Phase 2: ${serialSpecs.length} serial/timing specs (1 worker, tracing off)...\n`,
-    );
+    console.log(`\n[test:e2e:fast] Phase 2: ${serialSpecs.length} serial/timing specs (1 worker, tracing off)...\n`);
     process.exitCode = runPlaywright([...serialSpecs, ...extraArgs], 1);
   } else {
     process.exitCode = 0;

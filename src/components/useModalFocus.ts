@@ -3,9 +3,12 @@ import { useLayoutEffect, useRef } from 'react';
 const FOCUSABLE = 'a[href], button, input, select, textarea, summary, [tabindex], [contenteditable="true"]';
 
 function focusableChildren(dialog: HTMLElement): HTMLElement[] {
-  return [...dialog.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((element) =>
-    element.tabIndex >= 0 && !element.matches(':disabled') &&
-    element.getClientRects().length > 0 && getComputedStyle(element).visibility !== 'hidden'
+  return [...dialog.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+    (element) =>
+      element.tabIndex >= 0 &&
+      !element.matches(':disabled') &&
+      element.getClientRects().length > 0 &&
+      getComputedStyle(element).visibility !== 'hidden',
   );
 }
 
@@ -39,8 +42,12 @@ export function useModalFocus(open: boolean, onClose: () => void, initialSelecto
       const elements = focusableChildren(dialog);
       const index = elements.indexOf(document.activeElement as HTMLElement);
       const destination = event.shiftKey
-        ? (index <= 0 ? elements.at(-1) : elements[index - 1])
-        : (index === elements.length - 1 ? elements[0] : elements[index + 1]);
+        ? index <= 0
+          ? elements.at(-1)
+          : elements[index - 1]
+        : index === elements.length - 1
+          ? elements[0]
+          : elements[index + 1];
       event.preventDefault();
       (destination ?? dialog).focus();
     }

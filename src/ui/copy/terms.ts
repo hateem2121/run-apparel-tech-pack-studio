@@ -221,7 +221,7 @@ export const EDITOR = {
   newerTemplate: 'Check for a newer template',
   stepOf: (index: number, total: number) => `Step ${index} of ${total}`,
   next: (name: string) => `Next: ${name}`,
-  close: (what: string) => `Close ${what.replace(/\b[A-Z][a-z]+/g, word => word.toLowerCase())}`,
+  close: (what: string) => `Close ${what.replace(/\b[A-Z][a-z]+/g, (word) => word.toLowerCase())}`,
   template: (name: string, version: string) => `Started from the template ${name}, version ${version}.`,
 } as const;
 
@@ -249,11 +249,15 @@ export const STYLE_STEP = {
   country: 'Made in (country)',
   folder: 'Folder',
   baseTitle: (code: string) => `Use ${code} as the starting size?`,
-  baseKeeps: (next: string, previous: string) => `The numbers saved for ${next} become the starting numbers. The old ones stay with ${previous}.`,
-  baseBlank: (count: number, code: string) => count === 1 ? `1 measurement has no ${code} number yet. It will start blank.` : `${count} measurements have no ${code} number yet. They will start blank.`,
-  baseChanges: (count: number) => count === 1 ? '1 size number will change:' : `${count} size numbers will change:`,
+  baseKeeps: (next: string, previous: string) =>
+    `The numbers saved for ${next} become the starting numbers. The old ones stay with ${previous}.`,
+  baseBlank: (count: number, code: string) =>
+    count === 1
+      ? `1 measurement has no ${code} number yet. It will start blank.`
+      : `${count} measurements have no ${code} number yet. They will start blank.`,
+  baseChanges: (count: number) => (count === 1 ? '1 size number will change:' : `${count} size numbers will change:`),
   baseNoChanges: 'No size numbers change.',
-  useSize: (code: string) => `Use ${code}`,
+  chooseSize: (code: string) => `Use ${code}`,
   cancel: 'Cancel',
 } as const;
 
@@ -555,7 +559,8 @@ export const CHECK_SEND = {
   stepNotes: 'Notes for staff',
   stepConfirm: 'Confirm and send',
   stepReceipt: 'Receipt',
-  confirmHelp: 'RUN APPAREL staff get a locked copy of this version, its PDF, and the files you picked. Your draft stays open to edit.',
+  confirmHelp:
+    'RUN APPAREL staff get a locked copy of this version, its PDF, and the files you picked. Your draft stays open to edit.',
   sending: 'Sending for review…',
   done: 'Done',
   cancel: 'Cancel',

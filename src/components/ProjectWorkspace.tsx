@@ -1,8 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Redo2, Undo2 } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { hasMixedPomUnits } from '../domain/categories';
+import { convertPomUnit, recalculateAllProjectPoms } from '../domain/measurementEngine';
+import type { DraftConflict } from '../domain/mergeProjectDraft';
 import {
-  IMPORTED_EXTRA_FIELDS_SECTION_ID,
   type EditingMode,
+  IMPORTED_EXTRA_FIELDS_SECTION_ID,
   type MeasurementUnit,
   type PointOfMeasure,
   type ProjectAssetRecord,
@@ -11,61 +14,63 @@ import {
   type TechPackProject,
 } from '../domain/schemas';
 import type { FeedbackSection } from '../domain/submissionWorkflowSchemas';
-import type { CustomerReplyDraft } from '../ui/editor/check/checkHelpers';
 import type { TemplateMigrationDiffReport } from '../domain/templateEngine';
-import { hasMixedPomUnits } from '../domain/categories';
-import { convertPomUnit, recalculateAllProjectPoms } from '../domain/measurementEngine';
 import type { ValidationFinding, ValidationReadinessReport } from '../domain/validationEngine';
-import type { DraftConflict } from '../domain/mergeProjectDraft';
 import { techPackApiClient } from '../services/apiClient';
 import type { ActorIdentity } from '../services/contracts';
 import type { BufferedDraftEnvelope } from '../services/draftRecoveryService';
 import { Button } from '../ui/components/Button';
 import { EDITOR, IMPORT_FLOW } from '../ui/copy/terms';
+import type { CustomerReplyDraft } from '../ui/editor/check/checkHelpers';
 import { EditorBanners } from '../ui/editor/EditorBanners';
 import { EditorFrame, type EditorPlace, type MoreAction } from '../ui/editor/EditorFrame';
 import { createEditorHistory } from '../ui/editor/editorHistory';
 import { stepStatus } from '../ui/editor/stepStatus';
-import { STEP_OF_FEEDBACK_SECTION, STEP_OF_VALIDATION_SECTION, stepName, visibleStepsForProject } from '../ui/editor/steps';
+import {
+  STEP_OF_FEEDBACK_SECTION,
+  STEP_OF_VALIDATION_SECTION,
+  stepName,
+  visibleStepsForProject,
+} from '../ui/editor/steps';
 import { StyleStep } from '../ui/editor/style/StyleStep';
 import { editorViewFromMode, useMeasurementLayout } from '../ui/editor/viewPreference';
 
 const LazyMeasurementStep = React.lazy(() =>
-  import('../ui/editor/measurements/MeasurementStep').then(module => ({ default: module.MeasurementStep })),
+  import('../ui/editor/measurements/MeasurementStep').then((module) => ({ default: module.MeasurementStep })),
 );
 const LazyMeasurementTable = React.lazy(() =>
-  import('../ui/editor/measurements/MeasurementTable').then(module => ({ default: module.MeasurementTable })),
+  import('../ui/editor/measurements/MeasurementTable').then((module) => ({ default: module.MeasurementTable })),
 );
 
 const LazyDrawingsStep = React.lazy(() =>
-  import('../ui/editor/drawings/DrawingsStep').then(module => ({ default: module.DrawingsStep })),
+  import('../ui/editor/drawings/DrawingsStep').then((module) => ({ default: module.DrawingsStep })),
 );
 const LazyImportFlow = React.lazy(() =>
-  import('../ui/editor/import/ImportFlow').then(module => ({ default: module.ImportFlow })),
+  import('../ui/editor/import/ImportFlow').then((module) => ({ default: module.ImportFlow })),
 );
 const LazyPastImportsSheet = React.lazy(() =>
-  import('../ui/editor/import/PastImportsSheet').then(module => ({ default: module.PastImportsSheet })),
+  import('../ui/editor/import/PastImportsSheet').then((module) => ({ default: module.PastImportsSheet })),
 );
 const LazyCheckAndSendPage = React.lazy(() =>
-  import('../ui/editor/check/CheckAndSendPage').then(module => ({ default: module.CheckAndSendPage })),
+  import('../ui/editor/check/CheckAndSendPage').then((module) => ({ default: module.CheckAndSendPage })),
 );
 const LazyFactoryPdfStudio = React.lazy(() =>
-  import('../ui/editor/check/FactoryPdfStudio').then(module => ({ default: module.FactoryPdfStudio })),
+  import('../ui/editor/check/FactoryPdfStudio').then((module) => ({ default: module.FactoryPdfStudio })),
 );
 const LazyMaterialsStep = React.lazy(() =>
-  import('../ui/editor/materials/MaterialsStep').then(module => ({ default: module.MaterialsStep })),
+  import('../ui/editor/materials/MaterialsStep').then((module) => ({ default: module.MaterialsStep })),
 );
 const LazySewingStep = React.lazy(() =>
-  import('../ui/editor/sewing/SewingStep').then(module => ({ default: module.SewingStep })),
+  import('../ui/editor/sewing/SewingStep').then((module) => ({ default: module.SewingStep })),
 );
 const LazySamplesStep = React.lazy(() =>
-  import('../ui/editor/samples/SamplesStep').then(module => ({ default: module.SamplesStep })),
+  import('../ui/editor/samples/SamplesStep').then((module) => ({ default: module.SamplesStep })),
 );
 const LazyCostingPage = React.lazy(() =>
-  import('../ui/editor/costing/CostingPage').then(module => ({ default: module.CostingPage })),
+  import('../ui/editor/costing/CostingPage').then((module) => ({ default: module.CostingPage })),
 );
 const LazyMarketsStep = React.lazy(() =>
-  import('../ui/editor/markets/MarketsStep').then(module => ({ default: module.MarketsStep })),
+  import('../ui/editor/markets/MarketsStep').then((module) => ({ default: module.MarketsStep })),
 );
 
 interface WorkspaceToolProps {
@@ -201,8 +206,9 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   placeRef.current = place;
 
   useEffect(() => {
+    void project.id;
     historyRef.current = createEditorHistory();
-    setHistoryTick(tick => tick + 1);
+    setHistoryTick((tick) => tick + 1);
     setUndoStatus('');
   }, [project.id]);
 
@@ -223,7 +229,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
         target: typing ? focused : null,
         at: Date.now(),
       });
-      setHistoryTick(tick => tick + 1);
+      setHistoryTick((tick) => tick + 1);
       setUndoStatus('');
       commitDraft(next);
     },
@@ -243,15 +249,17 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   const [migrationStatusBanner, setMigrationStatusBanner] = useState<string | null>(null);
 
   useEffect(() => {
+    void reviewOpenRequest;
     if (!initialSelectedSubmissionId) return;
     setActiveTool(null);
     setPlace('check');
   }, [initialSelectedSubmissionId, reviewOpenRequest]);
 
   useEffect(() => {
+    void activeActor.userId;
     techPackApiClient
       .listProjectAssets(project.id)
-      .then(res => setProjectAssets(res.assets))
+      .then((res) => setProjectAssets(res.assets))
       .catch(() => setProjectAssets([]));
   }, [project.id, activeActor.userId]);
 
@@ -307,13 +315,13 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
 
   const baseSizeEntry = useMemo(() => {
     const ordered = [...project.sizeSystem.sizes].sort((a, b) => a.sortOrder - b.sortOrder);
-    return ordered.find(s => s.isBaseSize) || ordered[0];
+    return ordered.find((s) => s.isBaseSize) || ordered[0];
   }, [project.sizeSystem.sizes]);
 
   const visibleDraftConflicts = useMemo(() => {
     if (!draftConflicts) return undefined;
-    const conflictsByField = new Map(draftConflicts.map(conflict => [conflict.field, conflict]));
-    return draftConflicts.filter(conflict => {
+    const conflictsByField = new Map(draftConflicts.map((conflict) => [conflict.field, conflict]));
+    return draftConflicts.filter((conflict) => {
       if (!baseSizeEntry || !conflict.field.startsWith('pointsOfMeasure.')) return true;
       const mirror = `.gradedValues.${baseSizeEntry.code}`;
       if (!conflict.field.endsWith(mirror)) return true;
@@ -334,10 +342,8 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   const handleConvertProjectUnit = (nextUnit: MeasurementUnit) => {
     if (isReadOnly || (nextUnit === project.baseMeasurementUnit && !mixedUnits)) return;
     const nowIso = new Date().toISOString();
-    const convertedPoms = project.pointsOfMeasure.map(pom =>
-      pom.unit === nextUnit
-        ? pom
-        : convertPomUnit(pom, nextUnit, activeActor.userId, project.revisionNumber, nowIso),
+    const convertedPoms = project.pointsOfMeasure.map((pom) =>
+      pom.unit === nextUnit ? pom : convertPomUnit(pom, nextUnit, activeActor.userId, project.revisionNumber, nowIso),
     );
     changeDraft({
       ...project,
@@ -393,7 +399,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
     if (isReadOnly) return;
     const step = redo ? historyRef.current.redo(projectRef.current) : historyRef.current.undo(projectRef.current);
     if (!step) return;
-    setHistoryTick(tick => tick + 1);
+    setHistoryTick((tick) => tick + 1);
     commitDraft(step.project);
     const moved = step.place !== placeRef.current;
     if (moved) {
@@ -425,7 +431,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
 
   const moreActions: MoreAction[] = [
     ...(historyRef.current.canRedo() ? [{ key: 'redo', label: EDITOR.redo }] : []),
-    ...(['cm', 'mm', 'in'] as const).map(unit => {
+    ...(['cm', 'mm', 'in'] as const).map((unit) => {
       const activeAndUniform = project.baseMeasurementUnit === unit && !mixedUnits;
       return {
         key: `unit:${unit}`,
@@ -502,7 +508,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
       view={editorView}
       visibleStepKeys={visibleStepKeys}
       place={place}
-      onPlaceChange={next => {
+      onPlaceChange={(next) => {
         setActiveTool(null);
         setPlace(next);
       }}
@@ -562,7 +568,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
       }
       tool={toolTitle ? { title: toolTitle, onClose: closeTool } : undefined}
     >
-      <div
+      <section
         ref={mainSectionRef}
         tabIndex={-1}
         aria-label="Project work area"
@@ -633,8 +639,8 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                   <p className="m-0 text-[15px] text-muted">
                     Choose how to view and edit measurements — both views edit the exact same spec.
                   </p>
-                  <div role="group" aria-label="Measurements layout" className="flex rounded-button bg-wash p-0.5">
-                    {(['cards', 'table'] as const).map(option => (
+                  <fieldset aria-label="Measurements layout" className="m-0 flex border-0 rounded-button bg-wash p-0.5">
+                    {(['cards', 'table'] as const).map((option) => (
                       <Button
                         key={option}
                         size="small"
@@ -645,7 +651,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                         {option === 'cards' ? 'Cards' : 'Table'}
                       </Button>
                     ))}
-                  </div>
+                  </fieldset>
                 </div>
 
                 {measurementLayout === 'cards' ? (
@@ -772,7 +778,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                     if (
                       (section === 'drawings' || section === 'attachments') &&
                       entityId &&
-                      project.drawings.some(d => d.id === entityId)
+                      project.drawings.some((d) => d.id === entityId)
                     ) {
                       setSelectedDrawingId(entityId);
                     }
@@ -797,7 +803,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
             )}
           </>
         )}
-      </div>
+      </section>
     </EditorFrame>
   );
 };

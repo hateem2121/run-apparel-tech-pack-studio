@@ -28,9 +28,12 @@ export const AUTO_BACKUP_FOLDER_NAME = 'Tech Pack Studio Backups';
  * Only the main studio writes to ~/Documents; a studio on another data folder (a test or throwaway
  * run) keeps its backups beside its own data, and tests never back up.
  */
-export function resolveAutoBackupTarget(env: NodeJS.ProcessEnv = process.env): { enabled: false; reason: string } | { enabled: true; directory: string } {
+export function resolveAutoBackupTarget(
+  env: NodeJS.ProcessEnv = process.env,
+): { enabled: false; reason: string } | { enabled: true; directory: string } {
   if (env.NODE_ENV === 'test') return { enabled: false, reason: 'tests do not make automatic backups' };
-  if (env.TECHPACK_AUTO_BACKUP?.trim().toLowerCase() === 'off') return { enabled: false, reason: 'TECHPACK_AUTO_BACKUP=off' };
+  if (env.TECHPACK_AUTO_BACKUP?.trim().toLowerCase() === 'off')
+    return { enabled: false, reason: 'TECHPACK_AUTO_BACKUP=off' };
   const storage = resolveStudioStorage(env);
   if (storage.database === ':memory:') return { enabled: false, reason: 'the database is in memory' };
   const explicit = env.TECHPACK_AUTO_BACKUP_DIR?.trim();
@@ -48,4 +51,3 @@ export function resolveAutoBackupTarget(env: NodeJS.ProcessEnv = process.env): {
 export function studioLockPath(databasePath: string): string | null {
   return databasePath === ':memory:' ? null : path.join(path.dirname(databasePath), 'studio.lock');
 }
-

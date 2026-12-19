@@ -1,11 +1,18 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { SqliteTechPackStore } from '../server/sqliteRepository';
-import { DEV_FIXTURE_IDENTITIES } from '../services/authService';
+import test from 'node:test';
 import { createFictionalDemoProjectFixture } from '../domain/manufacturingEngine';
+import {
+  captureConsistentExportSource,
+  renderTechPackPdfDocument,
+  verifyGeneratedPdfBuffer,
+} from '../domain/pdfPublishingEngine';
+import {
+  completePdfSectionConfiguration,
+  createDefaultPdfConfigurationForPreset,
+} from '../domain/pdfPublishingSchemas';
 import {
   applySampleRoundChanges,
   createSampleRound,
@@ -16,8 +23,9 @@ import {
 import type { SampleRound } from '../domain/sampleSchemas';
 import { migrateProjectSchema, type TechPackProject } from '../domain/schemas';
 import { validateTechPackProject } from '../domain/validationEngine';
-import { completePdfSectionConfiguration, createDefaultPdfConfigurationForPreset } from '../domain/pdfPublishingSchemas';
-import { captureConsistentExportSource, renderTechPackPdfDocument, verifyGeneratedPdfBuffer } from '../domain/pdfPublishingEngine';
+import { SqliteTechPackStore } from '../server/sqliteRepository';
+import { DEV_FIXTURE_IDENTITIES } from '../services/authService';
+import { must } from './testHelpers.ts';
 
 const NOW = '2026-11-29T10:00:00.000Z';
 let counter = 0;
@@ -31,23 +39,39 @@ function withRound(project: TechPackProject, round: SampleRound): TechPackProjec
   return { ...project, sampleRounds: [...(project.sampleRounds ?? []), round] };
 }
 
-function updateRound(project: TechPackProject, roundId: string, change: (round: SampleRound) => SampleRound): TechPackProject {
-  return { ...project, sampleRounds: (project.sampleRounds ?? []).map(round => round.id === roundId ? change(round) : round) };
+function updateRound(
+  project: TechPackProject,
+  roundId: string,
+  change: (round: SampleRound) => SampleRound,
+): TechPackProject {
+  return {
+    ...project,
+    sampleRounds: (project.sampleRounds ?? []).map((round) => (round.id === roundId ? change(round) : round)),
+  };
 }
 
 test('a new round copies spec and tolerance for its size and records the pack version it was cut from', () => {
   const project = jacket();
-  const round = createSampleRound(project, { stage: 'proto', sizeCode: 'L', factoryName: 'Line 3' }, 'usr_staff_01', NOW, ids);
+  const round = createSampleRound(
+    project,
+    { stage: 'proto', sizeCode: 'L', factoryName: 'Line 3' },
+    'usr_staff_01',
+    NOW,
+    ids,
+  );
   assert.equal(round.roundNumber, 1);
   assert.equal(round.cutFromRevisionNumber, project.revisionNumber);
   assert.equal(round.label, 'Proto sample');
   assert.equal(round.measurements.length, project.pointsOfMeasure.length);
-  const chest = round.measurements.find(m => m.pomCode === 'POM-O01');
+  const chest = round.measurements.find((m) => m.pomCode === 'POM-O01');
   assert.deepEqual(
     { spec: chest?.specValue, minus: chest?.toleranceMinus, plus: chest?.tolerancePlus, unit: chest?.unit },
-    { spec: 54, minus: 0.5, plus: 0.5, unit: 'cm' }
+    { spec: 54, minus: 0.5, plus: 0.5, unit: 'cm' },
   );
-  assert.throws(() => createSampleRound(project, { stage: 'fit', sizeCode: 'XXL' }, 'usr_staff_01', NOW, ids), /not in this pack's size range/);
+  assert.throws(
+    () => createSampleRound(project, { stage: 'fit', sizeCode: 'XXL' }, 'usr_staff_01', NOW, ids),
+    /not in this pack's size range/,
+  );
 
   // The round survives a save and load unchanged.
   const reloaded = migrateProjectSchema(JSON.parse(JSON.stringify(withRound(project, round))));
@@ -55,7 +79,18 @@ test('a new round copies spec and tolerance for its size and records the pack ve
 });
 
 test('measurements are judged against the copied tolerance, with the limit itself counted as within', () => {
-  const base = { pomId: 'p', pomCode: 'X', pomName: 'X', unit: 'cm' as const, specValue: 52, toleranceMinus: 0.5, tolerancePlus: 0.5, note: '', requestedSpecValue: null, photoAssetIds: [] };
+  const base = {
+    pomId: 'p',
+    pomCode: 'X',
+    pomName: 'X',
+    unit: 'cm' as const,
+    specValue: 52,
+    toleranceMinus: 0.5,
+    tolerancePlus: 0.5,
+    note: '',
+    requestedSpecValue: null,
+    photoAssetIds: [],
+  };
   assert.deepEqual(evaluateSampleMeasurement({ ...base, measuredValue: 52.5 }), { deviation: 0.5, status: 'within' });
   assert.deepEqual(evaluateSampleMeasurement({ ...base, measuredValue: 51.5 }), { deviation: -0.5, status: 'within' });
   assert.deepEqual(evaluateSampleMeasurement({ ...base, measuredValue: 52.6 }), { deviation: 0.6, status: 'over' });
@@ -64,44 +99,55 @@ test('measurements are judged against the copied tolerance, with the limit itsel
   assert.equal(evaluateSampleMeasurement({ ...base, specValue: null, measuredValue: 50 }).status, 'no_spec');
   assert.equal(evaluateSampleMeasurement({ ...base, toleranceMinus: null, measuredValue: 50 }).status, 'no_tolerance');
   // 0.1 + 0.2 style float error must not push a value outside tolerance.
-  assert.equal(evaluateSampleMeasurement({ ...base, specValue: 0.1, toleranceMinus: 0.2, tolerancePlus: 0.2, measuredValue: 0.3 }).status, 'within');
+  assert.equal(
+    evaluateSampleMeasurement({ ...base, specValue: 0.1, toleranceMinus: 0.2, tolerancePlus: 0.2, measuredValue: 0.3 })
+      .status,
+    'within',
+  );
 });
 
 test('approved changes on the base size go into the pack, re-grade the other sizes and are applied once', () => {
   let project = jacket();
   project = {
     ...project,
-    pointsOfMeasure: project.pointsOfMeasure.map(pom => pom.pomCode === 'POM-O01'
-      ? { ...pom, baseSizeValue: { ...pom.baseSizeValue, verificationStatus: 'staff_reviewed' as const } }
-      : pom),
+    pointsOfMeasure: project.pointsOfMeasure.map((pom) =>
+      pom.pomCode === 'POM-O01'
+        ? { ...pom, baseSizeValue: { ...pom.baseSizeValue, verificationStatus: 'staff_reviewed' as const } }
+        : pom,
+    ),
   };
   const round = createSampleRound(project, { stage: 'fit', sizeCode: 'M' }, 'usr_staff_01', NOW, ids);
   project = withRound(project, {
     ...round,
-    measurements: round.measurements.map(m => m.pomCode === 'POM-O01' ? { ...m, measuredValue: 51, requestedSpecValue: 53 } : m),
+    measurements: round.measurements.map((m) =>
+      m.pomCode === 'POM-O01' ? { ...m, measuredValue: 51, requestedSpecValue: 53 } : m,
+    ),
   });
 
   assert.throws(() => applySampleRoundChanges(project, round.id, 'usr_staff_01', NOW), /approved with changes/);
-  project = updateRound(project, round.id, entry => ({ ...entry, decision: 'approved_with_changes' }));
-  assert.equal(summarizeSampleRound(project.sampleRounds![0]).pendingChanges, 1);
+  project = updateRound(project, round.id, (entry) => ({ ...entry, decision: 'approved_with_changes' }));
+  assert.equal(summarizeSampleRound(must(project.sampleRounds)[0]).pendingChanges, 1);
 
   const result = applySampleRoundChanges(project, round.id, 'usr_staff_01', NOW);
-  assert.deepEqual(result.applied.map(change => [change.pomCode, change.fromValue, change.toValue]), [['POM-O01', 52, 53]]);
-  const chest = result.project.pointsOfMeasure.find(pom => pom.pomCode === 'POM-O01')!;
+  assert.deepEqual(
+    result.applied.map((change) => [change.pomCode, change.fromValue, change.toValue]),
+    [['POM-O01', 52, 53]],
+  );
+  const chest = must(result.project.pointsOfMeasure.find((pom) => pom.pomCode === 'POM-O01'));
   assert.equal(chest.baseSizeValue.value, 53);
   assert.equal(chest.baseSizeValue.verificationStatus, 'unverified', 'a changed value loses its earlier check');
   assert.match(chest.baseSizeValue.sourceNote ?? '', /Fit change from round 1/);
   assert.equal(chest.gradedValues.L.value, 55, 'L follows the new base with the +2 step');
   assert.equal(chest.gradedValues.S.value, 51);
 
-  const applied = result.project.sampleRounds![0].measurements.find(m => m.pomCode === 'POM-O01')!;
+  const applied = must(must(result.project.sampleRounds)[0].measurements.find((m) => m.pomCode === 'POM-O01'));
   assert.equal(applied.changeAppliedAt, NOW);
   assert.equal(applied.specValue, 52, 'the round keeps the spec it was judged against');
-  assert.equal(summarizeSampleRound(result.project.sampleRounds![0]).pendingChanges, 0);
+  assert.equal(summarizeSampleRound(must(result.project.sampleRounds)[0]).pendingChanges, 0);
 
   const again = applySampleRoundChanges(result.project, round.id, 'usr_staff_01', NOW);
   assert.equal(again.applied.length, 0, 'applying twice changes nothing');
-  assert.equal(again.project.pointsOfMeasure.find(pom => pom.pomCode === 'POM-O01')!.baseSizeValue.value, 53);
+  assert.equal(must(again.project.pointsOfMeasure.find((pom) => pom.pomCode === 'POM-O01')).baseSizeValue.value, 53);
 });
 
 test('a change on a graded size becomes a manual override that grading keeps', () => {
@@ -110,10 +156,12 @@ test('a change on a graded size becomes a manual override that grading keeps', (
   project = withRound(project, {
     ...round,
     decision: 'rejected',
-    measurements: round.measurements.map(m => m.pomCode === 'POM-O03' ? { ...m, measuredValue: 47, requestedSpecValue: 47.5 } : m),
+    measurements: round.measurements.map((m) =>
+      m.pomCode === 'POM-O03' ? { ...m, measuredValue: 47, requestedSpecValue: 47.5 } : m,
+    ),
   });
   const result = applySampleRoundChanges(project, round.id, 'usr_staff_01', NOW);
-  const pom = result.project.pointsOfMeasure.find(entry => entry.pomCode === 'POM-O03')!;
+  const pom = must(result.project.pointsOfMeasure.find((entry) => entry.pomCode === 'POM-O03'));
   assert.equal(pom.gradedValues.XL.value, 47.5);
   assert.equal(pom.manualSizeOverrides?.XL, true);
   assert.equal(pom.baseSizeValue.value, 44, 'the base size is untouched');
@@ -126,16 +174,23 @@ test('a change recorded in another unit is converted to the measurement unit use
   project = withRound(project, {
     ...round,
     decision: 'approved_with_changes',
-    measurements: round.measurements.map(m => m.pomCode === 'POM-O01' ? { ...m, requestedSpecValue: 53 } : m),
+    measurements: round.measurements.map((m) => (m.pomCode === 'POM-O01' ? { ...m, requestedSpecValue: 53 } : m)),
   });
   project = {
     ...project,
-    pointsOfMeasure: project.pointsOfMeasure.map(pom => pom.pomCode === 'POM-O01'
-      ? { ...pom, unit: 'mm' as const, gradingMethod: 'manual' as const, baseSizeValue: { ...pom.baseSizeValue, value: 520 } }
-      : pom),
+    pointsOfMeasure: project.pointsOfMeasure.map((pom) =>
+      pom.pomCode === 'POM-O01'
+        ? {
+            ...pom,
+            unit: 'mm' as const,
+            gradingMethod: 'manual' as const,
+            baseSizeValue: { ...pom.baseSizeValue, value: 520 },
+          }
+        : pom,
+    ),
   };
   const result = applySampleRoundChanges(project, round.id, 'usr_staff_01', NOW);
-  assert.equal(result.project.pointsOfMeasure.find(pom => pom.pomCode === 'POM-O01')!.baseSizeValue.value, 530);
+  assert.equal(must(result.project.pointsOfMeasure.find((pom) => pom.pomCode === 'POM-O01')).baseSizeValue.value, 530);
 });
 
 test('open comments carry forward to the next round, cancelled rounds are skipped, and removed measurements are reported', () => {
@@ -145,25 +200,49 @@ test('open comments carry forward to the next round, cancelled rounds are skippe
     ...first,
     decision: 'rejected',
     comments: [
-      { id: 'c1', section: 'Shoulder', issue: 'Seam sits 2 cm past the shoulder point', requestedChange: 'Reduce shoulder 1 cm per side', priority: 'high', category: 'fit', photoAssetIds: [], status: 'open' },
-      { id: 'c2', section: 'Hem', issue: 'Uneven at side seams', requestedChange: '', priority: 'low', category: 'construction', photoAssetIds: [], status: 'resolved' },
+      {
+        id: 'c1',
+        section: 'Shoulder',
+        issue: 'Seam sits 2 cm past the shoulder point',
+        requestedChange: 'Reduce shoulder 1 cm per side',
+        priority: 'high',
+        category: 'fit',
+        photoAssetIds: [],
+        status: 'open',
+      },
+      {
+        id: 'c2',
+        section: 'Hem',
+        issue: 'Uneven at side seams',
+        requestedChange: '',
+        priority: 'low',
+        category: 'construction',
+        photoAssetIds: [],
+        status: 'resolved',
+      },
     ],
-    measurements: first.measurements.map(m => m.pomCode === 'POM-O02' ? { ...m, requestedSpecValue: 72 } : m),
+    measurements: first.measurements.map((m) => (m.pomCode === 'POM-O02' ? { ...m, requestedSpecValue: 72 } : m)),
   });
   const cancelled = createSampleRound(project, { stage: 'fit', sizeCode: 'M' }, 'usr_staff_01', NOW, ids);
   project = withRound(project, { ...cancelled, decision: 'cancelled', comments: [] });
 
   const second = createSampleRound(project, { stage: 'fit', sizeCode: 'M' }, 'usr_staff_01', NOW, ids);
   assert.equal(second.roundNumber, 3);
-  assert.deepEqual(second.comments.map(comment => [comment.carriedFromCommentId, comment.status]), [['c1', 'open']]);
+  assert.deepEqual(
+    second.comments.map((comment) => [comment.carriedFromCommentId, comment.status]),
+    [['c1', 'open']],
+  );
   assert.notEqual(second.comments[0].id, 'c1');
 
   project = withRound(project, second);
   assert.equal(latestSampleRound(project)?.id, second.id);
 
-  project = { ...project, pointsOfMeasure: project.pointsOfMeasure.filter(pom => pom.pomCode !== 'POM-O02') };
+  project = { ...project, pointsOfMeasure: project.pointsOfMeasure.filter((pom) => pom.pomCode !== 'POM-O02') };
   const result = applySampleRoundChanges(project, first.id, 'usr_staff_01', NOW);
-  assert.deepEqual(result.skipped.map(entry => entry.pomCode), ['POM-O02']);
+  assert.deepEqual(
+    result.skipped.map((entry) => entry.pomCode),
+    ['POM-O02'],
+  );
   assert.equal(result.applied.length, 0);
 });
 
@@ -178,7 +257,7 @@ test('the server stamps who decided, keeps the copied spec, and refuses to drop 
       styleName: 'Sample round guard',
       categoryId: 'jackets_outerwear',
     });
-    const size = created.sizeSystem.sizes.find(entry => entry.isBaseSize)!.code;
+    const size = must(created.sizeSystem.sizes.find((entry) => entry.isBaseSize)).code;
     const draft = createSampleRound(created, { stage: 'proto', sizeCode: size }, customer.userId, NOW, ids);
     const forged: SampleRound = {
       ...draft,
@@ -190,7 +269,7 @@ test('the server stamps who decided, keeps the copied spec, and refuses to drop 
       createdByUserId: 'usr_someone_else',
     };
     const saved = await store.updateProject(customer, { project: { ...created, sampleRounds: [forged] } });
-    const round = saved.sampleRounds![0];
+    const round = must(saved.sampleRounds)[0];
     assert.equal(round.decidedByUserId, customer.userId);
     assert.equal(round.decidedByName, customer.displayName);
     assert.equal(round.decidedByRole, 'customer');
@@ -203,90 +282,158 @@ test('the server stamps who decided, keeps the copied spec, and refuses to drop 
       roundNumber: 9,
       cutFromRevisionNumber: 99,
       decidedByName: 'Someone Else',
-      measurements: round.measurements.map(m => ({ ...m, specValue: 999, measuredValue: 1 })),
+      measurements: round.measurements.map((m) => ({ ...m, specValue: 999, measuredValue: 1 })),
     };
     const resaved = await store.updateProject(customer, { project: { ...saved, sampleRounds: [tampered] } });
-    const kept = resaved.sampleRounds![0];
+    const kept = must(resaved.sampleRounds)[0];
     assert.equal(kept.roundNumber, round.roundNumber);
     assert.equal(kept.cutFromRevisionNumber, round.cutFromRevisionNumber);
     assert.equal(kept.decidedByName, customer.displayName);
-    assert.deepEqual(kept.measurements.map(m => m.specValue), round.measurements.map(m => m.specValue));
-    assert.ok(kept.measurements.every(m => m.measuredValue === 1), 'measured values stay editable');
+    assert.deepEqual(
+      kept.measurements.map((m) => m.specValue),
+      round.measurements.map((m) => m.specValue),
+    );
+    assert.ok(
+      kept.measurements.every((m) => m.measuredValue === 1),
+      'measured values stay editable',
+    );
 
-    assert.deepEqual(kept.decisionHistory.map(event => [event.decision, event.byUserId, event.note ?? '']), [
-      ['approved', customer.userId, ''],
-      ['approved', customer.userId, 'Measurements changed after the decision'],
-    ], 'the measured values were edited after the decision, so the history records it');
+    assert.deepEqual(
+      kept.decisionHistory.map((event) => [event.decision, event.byUserId, event.note ?? '']),
+      [
+        ['approved', customer.userId, ''],
+        ['approved', customer.userId, 'Measurements changed after the decision'],
+      ],
+      'the measured values were edited after the decision, so the history records it',
+    );
 
     // Moving a decided round back to "waiting" is ignored, so it cannot then be deleted.
     const reverted = await store.updateProject(customer, {
       project: { ...resaved, sampleRounds: [{ ...kept, decision: 'pending', decisionHistory: [] }] },
     });
-    assert.equal(reverted.sampleRounds![0].decision, 'approved');
-    assert.equal(reverted.sampleRounds![0].decisionHistory.length, 2, 'the browser cannot rewrite the history');
+    assert.equal(must(reverted.sampleRounds)[0].decision, 'approved');
+    assert.equal(must(reverted.sampleRounds)[0].decisionHistory.length, 2, 'the browser cannot rewrite the history');
     const afterRevert = await store.updateProject(customer, { project: { ...reverted, sampleRounds: [] } });
-    assert.deepEqual(afterRevert.sampleRounds!.map(entry => entry.id), [round.id]);
+    assert.deepEqual(
+      must(afterRevert.sampleRounds).map((entry) => entry.id),
+      [round.id],
+    );
 
     // A changed decision is added to the history.
     const cancelledRound = await store.updateProject(customer, {
-      project: { ...afterRevert, sampleRounds: [{ ...afterRevert.sampleRounds![0], decision: 'cancelled' }] },
+      project: { ...afterRevert, sampleRounds: [{ ...must(afterRevert.sampleRounds)[0], decision: 'cancelled' }] },
     });
-    assert.deepEqual(cancelledRound.sampleRounds![0].decisionHistory.map(event => event.decision), ['approved', 'approved', 'cancelled']);
+    assert.deepEqual(
+      must(cancelledRound.sampleRounds)[0].decisionHistory.map((event) => event.decision),
+      ['approved', 'approved', 'cancelled'],
+    );
     const backToApproved = await store.updateProject(customer, {
-      project: { ...cancelledRound, sampleRounds: [{ ...cancelledRound.sampleRounds![0], decision: 'approved' }] },
+      project: { ...cancelledRound, sampleRounds: [{ ...must(cancelledRound.sampleRounds)[0], decision: 'approved' }] },
     });
 
     // A backup import re-records every decision as the importing person's, with a note.
     const imported = await store.importPortableProject(DEV_FIXTURE_IDENTITIES.customer_beta, {
       ...backToApproved,
-      sampleRounds: [{ ...backToApproved.sampleRounds![0], decidedByName: 'Forged', decisionHistory: [] }],
+      sampleRounds: [{ ...must(backToApproved.sampleRounds)[0], decidedByName: 'Forged', decisionHistory: [] }],
     });
-    const importedRound = imported.sampleRounds![0];
+    const importedRound = must(imported.sampleRounds)[0];
     assert.equal(importedRound.decidedByUserId, DEV_FIXTURE_IDENTITIES.customer_beta.userId);
-    assert.deepEqual(importedRound.decisionHistory.map(event => [event.decision, event.note]), [['approved', 'Imported from a backup file']]);
+    assert.deepEqual(
+      importedRound.decisionHistory.map((event) => [event.decision, event.note]),
+      [['approved', 'Imported from a backup file']],
+    );
 
     // Sign-off areas and measurement edits after a decision are recorded against the person who made them.
     const signed = await store.updateProject(customer, {
-      project: { ...backToApproved, sampleRounds: [{ ...backToApproved.sampleRounds![0], signOff: { fabric: 'ok' }, signOffHistory: [], measurements: backToApproved.sampleRounds![0].measurements.map((m, i) => i === 0 ? { ...m, measuredValue: 42 } : m) }] },
+      project: {
+        ...backToApproved,
+        sampleRounds: [
+          {
+            ...must(backToApproved.sampleRounds)[0],
+            signOff: { fabric: 'ok' },
+            signOffHistory: [],
+            measurements: must(backToApproved.sampleRounds)[0].measurements.map((m, i) =>
+              i === 0 ? { ...m, measuredValue: 42 } : m,
+            ),
+          },
+        ],
+      },
     });
-    const signedRound = signed.sampleRounds![0];
-    assert.deepEqual(signedRound.signOffHistory.map(event => [event.area, event.state, event.byUserId]), [['fabric', 'ok', customer.userId]]);
-    const unsigned = await store.updateProject(customer, { project: { ...signed, sampleRounds: [{ ...signedRound, signOff: {} }] } });
-    assert.equal(unsigned.sampleRounds![0].signOff?.fabric, 'pending', 'a removed area is kept as not checked');
-    assert.deepEqual(unsigned.sampleRounds![0].signOffHistory.map(event => [event.area, event.state]), [['fabric', 'ok'], ['fabric', 'pending']]);
+    const signedRound = must(signed.sampleRounds)[0];
+    assert.deepEqual(
+      signedRound.signOffHistory.map((event) => [event.area, event.state, event.byUserId]),
+      [['fabric', 'ok', customer.userId]],
+    );
+    const unsigned = await store.updateProject(customer, {
+      project: { ...signed, sampleRounds: [{ ...signedRound, signOff: {} }] },
+    });
+    assert.equal(must(unsigned.sampleRounds)[0].signOff?.fabric, 'pending', 'a removed area is kept as not checked');
+    assert.deepEqual(
+      must(unsigned.sampleRounds)[0].signOffHistory.map((event) => [event.area, event.state]),
+      [
+        ['fabric', 'ok'],
+        ['fabric', 'pending'],
+      ],
+    );
     assert.match(signedRound.decisionHistory.at(-1)?.note ?? '', /Measurements changed after the decision/);
 
     // A decided round cannot be deleted; a pending one can.
     const pending = createSampleRound(unsigned, { stage: 'fit', sizeCode: size }, customer.userId, NOW, ids);
-    const withPending = await store.updateProject(customer, { project: { ...unsigned, sampleRounds: [...unsigned.sampleRounds!, pending] } });
-    assert.equal(withPending.sampleRounds!.length, 2);
+    const withPending = await store.updateProject(customer, {
+      project: { ...unsigned, sampleRounds: [...must(unsigned.sampleRounds), pending] },
+    });
+    assert.equal(must(withPending.sampleRounds).length, 2);
     const emptied = await store.updateProject(customer, { project: { ...withPending, sampleRounds: [] } });
-    assert.deepEqual(emptied.sampleRounds!.map(entry => entry.id), [round.id]);
+    assert.deepEqual(
+      must(emptied.sampleRounds).map((entry) => entry.id),
+      [round.id],
+    );
 
     // A round started and applied before its first save keeps the applied mark, stamped by the server.
     const fresh = createSampleRound(emptied, { stage: 'fit', sizeCode: size }, customer.userId, NOW, ids);
     const firstPom = fresh.measurements[0];
     const decidedFresh = {
       ...emptied,
-      sampleRounds: [...emptied.sampleRounds!, {
-        ...fresh,
-        decision: 'approved_with_changes' as const,
-        measurements: fresh.measurements.map(m => m.pomId === firstPom.pomId ? { ...m, requestedSpecValue: 61 } : m),
-      }],
+      sampleRounds: [
+        ...must(emptied.sampleRounds),
+        {
+          ...fresh,
+          decision: 'approved_with_changes' as const,
+          measurements: fresh.measurements.map((m) =>
+            m.pomId === firstPom.pomId ? { ...m, requestedSpecValue: 61 } : m,
+          ),
+        },
+      ],
     };
-    const appliedBeforeSave = applySampleRoundChanges(decidedFresh, fresh.id, 'usr_forged', '2020-01-01T00:00:00.000Z').project;
+    const appliedBeforeSave = applySampleRoundChanges(
+      decidedFresh,
+      fresh.id,
+      'usr_forged',
+      '2020-01-01T00:00:00.000Z',
+    ).project;
     const savedApplied = await store.updateProject(customer, { project: appliedBeforeSave });
-    const savedMeasurement = savedApplied.sampleRounds!.find(entry => entry.id === fresh.id)!.measurements.find(m => m.pomId === firstPom.pomId)!;
+    const savedMeasurement = must(
+      must(must(savedApplied.sampleRounds).find((entry) => entry.id === fresh.id)).measurements.find(
+        (m) => m.pomId === firstPom.pomId,
+      ),
+    );
     assert.ok(savedMeasurement.changeAppliedAt && savedMeasurement.changeAppliedAt !== '2020-01-01T00:00:00.000Z');
     assert.equal(savedMeasurement.changeAppliedByUserId, customer.userId);
-    assert.equal(validateTechPackProject(savedApplied).findings.filter(f => f.ruleId === 'SMP-001').length, 0);
+    assert.equal(validateTechPackProject(savedApplied).findings.filter((f) => f.ruleId === 'SMP-001').length, 0);
 
     // Restoring an older revision keeps the sample history; a copy of the style starts without it.
-    const withRevision = await store.updateProject(customer, { project: savedApplied, saveRevisionSnapshot: true, revisionNotes: 'with round' });
+    const withRevision = await store.updateProject(customer, {
+      project: savedApplied,
+      saveRevisionSnapshot: true,
+      revisionNotes: 'with round',
+    });
     const revisions = await store.listRevisions(customer, created.id);
     const oldest = revisions.reduce((a, b) => (a.revisionNumber < b.revisionNumber ? a : b));
     const restored = await store.restoreRevision(customer, created.id, oldest.id);
-    assert.deepEqual(restored.sampleRounds?.map(entry => entry.id), [round.id, fresh.id]);
+    assert.deepEqual(
+      restored.sampleRounds?.map((entry) => entry.id),
+      [round.id, fresh.id],
+    );
     const copy = await store.duplicateProject(customer, withRevision.id);
     assert.equal(copy.sampleRounds, undefined);
   } finally {
@@ -299,25 +446,30 @@ test('checks flag approved fit changes that never reached the pack, and leave pa
   let project = jacket();
   const before = validateTechPackProject(project);
   assert.equal(before.sectionReadiness.samples.status, 'not_applicable');
-  assert.equal(before.findings.filter(f => f.section === 'samples').length, 0);
+  assert.equal(before.findings.filter((f) => f.section === 'samples').length, 0);
 
   const round = createSampleRound(project, { stage: 'fit', sizeCode: 'M' }, 'usr_staff_01', NOW, ids);
   project = withRound(project, {
     ...round,
-    measurements: round.measurements.map(m => m.pomCode === 'POM-O01' ? { ...m, measuredValue: 54, requestedSpecValue: 53 } : m),
+    measurements: round.measurements.map((m) =>
+      m.pomCode === 'POM-O01' ? { ...m, measuredValue: 54, requestedSpecValue: 53 } : m,
+    ),
   });
-  const pending = validateTechPackProject(project).findings.filter(f => f.section === 'samples');
-  assert.deepEqual(pending.map(f => [f.ruleId, f.severity]), [['SMP-002', 'info']]);
+  const pending = validateTechPackProject(project).findings.filter((f) => f.section === 'samples');
+  assert.deepEqual(
+    pending.map((f) => [f.ruleId, f.severity]),
+    [['SMP-002', 'info']],
+  );
 
-  project = updateRound(project, round.id, entry => ({ ...entry, decision: 'approved_with_changes' }));
+  project = updateRound(project, round.id, (entry) => ({ ...entry, decision: 'approved_with_changes' }));
   const decided = validateTechPackProject(project);
-  const warning = decided.findings.find(f => f.ruleId === 'SMP-001');
+  const warning = decided.findings.find((f) => f.ruleId === 'SMP-001');
   assert.equal(warning?.severity, 'warning');
   assert.match(warning?.detail ?? '', /POM-O01/);
   assert.equal(decided.sectionReadiness.samples.status, 'warnings');
 
   const applied = applySampleRoundChanges(project, round.id, 'usr_staff_01', NOW).project;
-  assert.equal(validateTechPackProject(applied).findings.filter(f => f.section === 'samples').length, 0);
+  assert.equal(validateTechPackProject(applied).findings.filter((f) => f.section === 'samples').length, 0);
 });
 
 async function pdfText(pdfBytes: Uint8Array): Promise<string> {
@@ -338,16 +490,43 @@ async function pdfText(pdfBytes: Uint8Array): Promise<string> {
 
 test('the factory PDF prints the latest round, open comments and agreed changes not yet in the pack', async () => {
   let project = jacket();
-  const first = createSampleRound(project, { stage: 'proto', sizeCode: 'M', factoryName: 'Line 3' }, 'usr_staff_01', NOW, ids);
+  const first = createSampleRound(
+    project,
+    { stage: 'proto', sizeCode: 'M', factoryName: 'Line 3' },
+    'usr_staff_01',
+    NOW,
+    ids,
+  );
   project = withRound(project, { ...first, decision: 'rejected', receivedOn: '2026-11-20' });
-  const second = createSampleRound(project, { stage: 'fit', sizeCode: 'M', factoryName: 'Line 3' }, 'usr_staff_01', NOW, ids);
+  const second = createSampleRound(
+    project,
+    { stage: 'fit', sizeCode: 'M', factoryName: 'Line 3' },
+    'usr_staff_01',
+    NOW,
+    ids,
+  );
   project = withRound(project, {
     ...second,
     decision: 'approved_with_changes',
     decidedByName: 'QA Lead',
     decidedAt: NOW,
-    measurements: second.measurements.map(m => m.pomCode === 'POM-O01' ? { ...m, measuredValue: 51.2, requestedSpecValue: 53 } : { ...m, measuredValue: m.specValue }),
-    comments: [{ id: 'cx', section: 'Chest', issue: 'Tight across the back', requestedChange: 'Add 1 cm to chest width', priority: 'high', category: 'fit', photoAssetIds: [], status: 'open' }],
+    measurements: second.measurements.map((m) =>
+      m.pomCode === 'POM-O01'
+        ? { ...m, measuredValue: 51.2, requestedSpecValue: 53 }
+        : { ...m, measuredValue: m.specValue },
+    ),
+    comments: [
+      {
+        id: 'cx',
+        section: 'Chest',
+        issue: 'Tight across the back',
+        requestedChange: 'Add 1 cm to chest width',
+        priority: 'high',
+        category: 'fit',
+        photoAssetIds: [],
+        status: 'open',
+      },
+    ],
   });
 
   const snapshot = captureConsistentExportSource({ project, revisions: [], submissions: [] });
@@ -367,20 +546,29 @@ test('the factory PDF prints the latest round, open comments and agreed changes 
   // A pack with no sample rounds prints no samples section and lists none as missing.
   const plain = await renderTechPackPdfDocument(
     captureConsistentExportSource({ project: jacket(), revisions: [], submissions: [] }),
-    createDefaultPdfConfigurationForPreset('compact_sample_room')
+    createDefaultPdfConfigurationForPreset('compact_sample_room'),
   );
   const plainText = await pdfText(plain.pdfBytes);
   assert.doesNotMatch(plainText, /Samples & Fit History/);
-  assert.equal(plain.layoutModel.sectionEvaluations.find(e => e.sectionId === 'samples')?.listedInGapSummary, undefined);
+  assert.equal(
+    plain.layoutModel.sectionEvaluations.find((e) => e.sectionId === 'samples')?.listedInGapSummary,
+    undefined,
+  );
 
   // A configuration saved before the section existed prints it the way its preset would.
   const older = createDefaultPdfConfigurationForPreset('comprehensive_factory_tech_pack');
-  const withoutSamples = { ...older, sections: older.sections.filter(section => section.sectionId !== 'samples') };
-  assert.equal(completePdfSectionConfiguration(withoutSamples).sections.find(section => section.sectionId === 'samples')?.included, true);
+  const withoutSamples = { ...older, sections: older.sections.filter((section) => section.sectionId !== 'samples') };
+  assert.equal(
+    completePdfSectionConfiguration(withoutSamples).sections.find((section) => section.sectionId === 'samples')
+      ?.included,
+    true,
+  );
   const condensed = createDefaultPdfConfigurationForPreset('condensed_factory_review');
   assert.equal(
-    completePdfSectionConfiguration({ ...condensed, sections: condensed.sections.filter(section => section.sectionId !== 'samples') })
-      .sections.find(section => section.sectionId === 'samples')?.included,
-    false
+    completePdfSectionConfiguration({
+      ...condensed,
+      sections: condensed.sections.filter((section) => section.sectionId !== 'samples'),
+    }).sections.find((section) => section.sectionId === 'samples')?.included,
+    false,
   );
 });

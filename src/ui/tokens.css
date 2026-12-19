@@ -12,7 +12,7 @@
  */
 
 @custom-variant dark {
-  &:where([data-theme='dark'], [data-theme='dark'] *) {
+  &:where([data-theme="dark"], [data-theme="dark"] *) {
     @slot;
   }
   @media (prefers-color-scheme: dark) {
@@ -47,9 +47,9 @@
   --radius-card: 12px;
   --radius-panel: 18px;
 
-  --font-display: 'Archivo', -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-serif: 'Instrument Serif', Georgia, serif;
-  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+  --font-display: "Archivo", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-serif: "Instrument Serif", Georgia, serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
 
   --text-body: 17px;
   --text-body--line-height: 1.55;
@@ -76,7 +76,7 @@
 }
 
 /* The Night Shift: chosen, or the system's choice when nothing is chosen. */
-:root[data-theme='dark'] {
+:root[data-theme="dark"] {
   --color-bg: #1c1f18;
   --color-surface: #23271f;
   --color-wash: #2c3126;
@@ -119,7 +119,7 @@
  * values and their measured ratios are in the website's tokens.css; the lines
  * rise to ink at 50% and 65% so they reach 3:1 (WCAG 1.4.11).
  */
-:root[data-theme='high-contrast'] {
+:root[data-theme="high-contrast"] {
   --color-muted: #47493f;
   --color-volt-deep: #3c4e00;
   --color-danger: #950000;
@@ -133,7 +133,7 @@
 
 @media (prefers-contrast: more) {
   :root:not([data-theme]),
-  :root[data-theme='light'] {
+  :root[data-theme="light"] {
     --color-muted: #47493f;
     --color-volt-deep: #3c4e00;
     --color-danger: #950000;
@@ -145,7 +145,7 @@
     --color-warning: #704000;
   }
 
-  :root[data-theme='dark'] {
+  :root[data-theme="dark"] {
     --color-muted: #cfd2c2;
     --color-volt-deep: #3c4e00;
     --color-line: rgb(236 235 228 / 0.55);

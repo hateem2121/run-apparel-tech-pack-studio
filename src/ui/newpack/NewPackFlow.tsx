@@ -7,7 +7,7 @@ import type { MeasurementUnit, ProductCategoryId } from '../../domain/schemas';
 import type { CreateProjectInput } from '../../services/contracts';
 import { GarmentPicture } from '../art/garments';
 import { Button } from '../components/Button';
-import { ChoiceCards, type Choice } from '../components/ChoiceCards';
+import { type Choice, ChoiceCards } from '../components/ChoiceCards';
 import { Dialog } from '../components/Dialog';
 import { Select, SelectItem } from '../components/Select';
 import { Sheet } from '../components/Sheet';
@@ -23,17 +23,12 @@ export type NewPackFlowProps = {
   onOpenTemplateLibrary?: () => void;
 };
 
-const KIND_CHOICES: Choice[] = (Object.keys(KIND_NAMES) as ProductCategoryId[]).map(id => ({
+const KIND_CHOICES: Choice[] = (Object.keys(KIND_NAMES) as ProductCategoryId[]).map((id) => ({
   id,
   name: KIND_NAMES[id],
   help: KIND_HELP[id],
   picture: <GarmentPicture categoryId={id} decorative className="size-20 text-text" />,
 }));
-
-const VIEW_CHOICES: Choice[] = [
-  { id: 'guided', name: NEW_PACK.simple, help: NEW_PACK.simpleHelp },
-  { id: 'professional', name: NEW_PACK.expert, help: NEW_PACK.expertHelp },
-];
 
 /**
  * The new-pack flow (Plan 2, Task 7): what you are making, its name, then how
@@ -48,7 +43,7 @@ export function NewPackFlow({ isOpen, onClose, onCreate, onOpenTemplateLibrary }
   const steps = (close: () => void) => (
     <NewPackSteps
       onCancel={close}
-      onCreate={async input => {
+      onCreate={async (input) => {
         await onCreate(input);
         close();
       }}
@@ -89,7 +84,7 @@ function NewPackSteps({
   const [code, setCode] = useState('');
   const [unit, setUnit] = useState<MeasurementUnit>('cm');
   const [unitChosenByUser, setUnitChosenByUser] = useState(false);
-  const [view, setView] = useState<'guided' | 'professional'>('guided');
+  const [view] = useState<'guided' | 'professional'>('guided');
   const [season, setSeason] = useState('');
   const [folder, setFolder] = useState('');
   const [reference, setReference] = useState('');
@@ -100,8 +95,13 @@ function NewPackSteps({
   const kindComplete = kind !== null && (kind !== 'custom_category' || customName.trim() !== '');
   const nameComplete = name.trim() !== '' && code.trim() !== '';
   const whyNameIncomplete =
-    name.trim() === '' && code.trim() === '' ? NEW_PACK.needNameAndCode : name.trim() === '' ? NEW_PACK.needName : NEW_PACK.needCode;
-  const kindLabel = kind === 'custom_category' ? customName.trim() || KIND_NAMES.custom_category : kind ? KIND_NAMES[kind] : '';
+    name.trim() === '' && code.trim() === ''
+      ? NEW_PACK.needNameAndCode
+      : name.trim() === ''
+        ? NEW_PACK.needName
+        : NEW_PACK.needCode;
+  const kindLabel =
+    kind === 'custom_category' ? customName.trim() || KIND_NAMES.custom_category : kind ? KIND_NAMES[kind] : '';
 
   const chooseKind = (next: string) => {
     const id = next as ProductCategoryId;
@@ -154,9 +154,20 @@ function NewPackSteps({
             whyNotComplete: kind === 'custom_category' ? NEW_PACK.needCustomName : NEW_PACK.needKind,
             content: (
               <div className="flex flex-col gap-6">
-                <ChoiceCards label={NEW_PACK.steps.kind} hideLabel choices={KIND_CHOICES} value={kind} onChange={chooseKind} />
+                <ChoiceCards
+                  label={NEW_PACK.steps.kind}
+                  hideLabel
+                  choices={KIND_CHOICES}
+                  value={kind}
+                  onChange={chooseKind}
+                />
                 {kind === 'custom_category' && (
-                  <TextField label={NEW_PACK.customName} value={customName} onChange={setCustomName} description="For example, Dog harness." />
+                  <TextField
+                    label={NEW_PACK.customName}
+                    value={customName}
+                    onChange={setCustomName}
+                    description="For example, Dog harness."
+                  />
                 )}
                 {onOpenTemplateLibrary && (
                   <div>
@@ -175,8 +186,18 @@ function NewPackSteps({
             whyNotComplete: whyNameIncomplete,
             content: (
               <div className="flex flex-col gap-6">
-                <TextField label={NEW_PACK.productName} description={NEW_PACK.productNameHelp} value={name} onChange={setName} />
-                <TextField label={NEW_PACK.styleCode} description={NEW_PACK.styleCodeHelp} value={code} onChange={setCode} />
+                <TextField
+                  label={NEW_PACK.productName}
+                  description={NEW_PACK.productNameHelp}
+                  value={name}
+                  onChange={setName}
+                />
+                <TextField
+                  label={NEW_PACK.styleCode}
+                  description={NEW_PACK.styleCodeHelp}
+                  value={code}
+                  onChange={setCode}
+                />
               </div>
             ),
           },
@@ -205,20 +226,46 @@ function NewPackSteps({
                       slot="trigger"
                       className="group flex min-h-11 cursor-pointer items-center gap-2 rounded-button text-body font-semibold text-text outline-hidden data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-focus"
                     >
-                      <ChevronDown aria-hidden className="size-5 transition-transform duration-(--ui) ease-ui group-aria-expanded:rotate-180" />
+                      <ChevronDown
+                        aria-hidden
+                        className="size-5 transition-transform duration-(--ui) ease-ui group-aria-expanded:rotate-180"
+                      />
                       {NEW_PACK.moreDetails}
                     </AriaButton>
                   </Heading>
                   <DisclosurePanel>
                     <div className="grid gap-6 sm:grid-cols-2">
-                      <TextField label={NEW_PACK.season} description="For example, Winter 2026." value={season} onChange={setSeason} />
-                      <TextField label={NEW_PACK.folder} description={NEW_PACK.folderHelp} value={folder} onChange={setFolder} />
-                      <TextField label={NEW_PACK.customerReference} description="An order number or your own code." value={reference} onChange={setReference} />
-                      <TextField label={NEW_PACK.summary} description="What it is for, in a few words." value={summary} onChange={setSummary} />
+                      <TextField
+                        label={NEW_PACK.season}
+                        description="For example, Winter 2026."
+                        value={season}
+                        onChange={setSeason}
+                      />
+                      <TextField
+                        label={NEW_PACK.folder}
+                        description={NEW_PACK.folderHelp}
+                        value={folder}
+                        onChange={setFolder}
+                      />
+                      <TextField
+                        label={NEW_PACK.customerReference}
+                        description="An order number or your own code."
+                        value={reference}
+                        onChange={setReference}
+                      />
+                      <TextField
+                        label={NEW_PACK.summary}
+                        description="What it is for, in a few words."
+                        value={summary}
+                        onChange={setSummary}
+                      />
                     </div>
                   </DisclosurePanel>
                 </Disclosure>
-                <dl data-testid="new-pack-summary" className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 rounded-card bg-surface p-5">
+                <dl
+                  data-testid="new-pack-summary"
+                  className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 rounded-card bg-surface p-5"
+                >
                   <dt className="text-muted">Making</dt>
                   <dd>{kindLabel}</dd>
                   <dt className="text-muted">Name</dt>
@@ -229,7 +276,8 @@ function NewPackSteps({
                   <dd>{unit === 'in' ? 'Inches (in)' : unit === 'mm' ? 'Millimetres (mm)' : 'Centimetres (cm)'}</dd>
                 </dl>
                 <p className="m-0 text-[15px] text-muted">
-                  Your new pack opens in 6 clear steps. Samples and fit tracking appear automatically after you send your pack to RUN APPAREL.
+                  Your new pack opens in 6 clear steps. Samples and fit tracking appear automatically after you send
+                  your pack to RUN APPAREL.
                 </p>
               </div>
             ),

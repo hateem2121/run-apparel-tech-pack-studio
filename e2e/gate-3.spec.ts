@@ -1,8 +1,17 @@
-import { expect, test, type Page } from '@playwright/test';
-import { axeViolations, measureScreen, type ScreenMetrics } from './support/metrics.ts';
-import { createLargePack, devHeaders, goToStep, openPack, setTheme, setView, signInAs } from './support/studio.ts';
-import { STEPS } from '../src/ui/copy/terms.ts';
+import { expect, type Page, test } from '@playwright/test';
 import type { TechPackProject } from '../src/domain/schemas.ts';
+import { STEPS } from '../src/ui/copy/terms.ts';
+import { axeViolations, measureScreen, type ScreenMetrics } from './support/metrics.ts';
+import {
+  createLargePack,
+  devHeaders,
+  goToStep,
+  must,
+  openPack,
+  setTheme,
+  setView,
+  signInAs,
+} from './support/studio.ts';
 
 // Plan 3, Task 13: the gate. The programme's rules
 // (docs/REDESIGN_PROGRAMME_2026-12-03.md) on every screen Plan 3 rebuilt —
@@ -66,7 +75,7 @@ async function readPack(page: Page, id: string) {
 
 const STEP_TEST_IDS: Record<string, (view: 'simple' | 'expert') => string> = {
   'Style and sizes': () => 'style-step',
-  'Measurements (POM)': view => (view === 'simple' ? 'measurement-step' : 'measurement-table'),
+  'Measurements (POM)': (view) => (view === 'simple' ? 'measurement-step' : 'measurement-table'),
   'Materials (BOM) and colours': () => 'materials-step',
   'Sewing, artwork and labels': () => 'sewing-step',
   Drawings: () => 'drawings-step',
@@ -97,12 +106,14 @@ async function closeImport(page: Page) {
 }
 
 test.describe('gate 3', () => {
-  test.beforeEach(({}, testInfo) => {
+  test.beforeEach(({ baseURL: _baseURL }, testInfo) => {
     test.skip(testInfo.project.name !== 'desktop', 'Widths are set here; one project runs the gate.');
   });
 
   for (const width of WIDTHS) {
-    test(`frame, Check and send entry, all 7 steps (Simple and Expert) and Bring in a file meet the rules at ${width}px`, async ({ page }, testInfo) => {
+    test(`frame, Check and send entry, all 7 steps (Simple and Expert) and Bring in a file meet the rules at ${width}px`, async ({
+      page,
+    }, testInfo) => {
       test.setTimeout(180_000);
       await signInAs(page, 'customer_alpha');
       const pack = await makePack(page, 'customer_alpha');
@@ -122,7 +133,7 @@ test.describe('gate 3', () => {
       if (width >= 1024) {
         const entry = page.locator(STEPS_NAV).getByRole('button', { name: /Check and send/ });
         await expect(entry).toBeVisible();
-        const box = (await entry.boundingBox())!;
+        const box = must(await entry.boundingBox(), 'Check and send entry boundingBox');
         expect.soft(box.height, `Check and send entry height at ${width}px`).toBeGreaterThanOrEqual(44);
         await entry.click();
       } else {
@@ -144,7 +155,9 @@ test.describe('gate 3', () => {
         if (width <= 390) {
           const frame = await measureScreen(page, FRAME);
           recorded[`simpleFrame:${step.key}`] = frame;
-          expect.soft(frame.controlsOnFirstScreen, `simple ${step.name} ${width}px: phone first screen`).toBeLessThanOrEqual(15);
+          expect
+            .soft(frame.controlsOnFirstScreen, `simple ${step.name} ${width}px: phone first screen`)
+            .toBeLessThanOrEqual(15);
         }
       }
 
@@ -158,7 +171,9 @@ test.describe('gate 3', () => {
         if (width <= 390) {
           const frame = await measureScreen(page, FRAME);
           recorded[`expertFrame:${step.key}`] = frame;
-          expect.soft(frame.controlsOnFirstScreen, `expert ${step.name} ${width}px: phone first screen`).toBeLessThanOrEqual(15);
+          expect
+            .soft(frame.controlsOnFirstScreen, `expert ${step.name} ${width}px: phone first screen`)
+            .toBeLessThanOrEqual(15);
         }
       }
 
@@ -171,7 +186,9 @@ test.describe('gate 3', () => {
       testInfo.annotations.push({ type: `${width}px`, description: JSON.stringify(recorded) });
     });
 
-    test(`costing (staff only) meets the rules and passes axe in three looks at ${width}px`, async ({ page }, testInfo) => {
+    test(`costing (staff only) meets the rules and passes axe in three looks at ${width}px`, async ({
+      page,
+    }, testInfo) => {
       test.setTimeout(90_000);
       await signInAs(page, 'run_staff');
       const pack = await makePack(page, 'run_staff');
@@ -196,7 +213,9 @@ test.describe('gate 3', () => {
       testInfo.annotations.push({ type: `costing-${width}px`, description: JSON.stringify(panel) });
     });
 
-    test(`axe finds nothing on frame, all 7 steps (Simple and Expert) and Bring in a file at ${width}px in three looks`, async ({ page }) => {
+    test(`axe finds nothing on frame, all 7 steps (Simple and Expert) and Bring in a file at ${width}px in three looks`, async ({
+      page,
+    }) => {
       test.setTimeout(240_000);
       await signInAs(page, 'customer_alpha');
       const pack = await makePack(page, 'customer_alpha');
@@ -238,7 +257,7 @@ test.describe('gate 3', () => {
       {
         step: 'Style and sizes',
         change: () => page.getByRole('textbox', { name: 'Product name' }).fill('Gate 3 Undo Name'),
-        value: p => p.style.styleName,
+        value: (p) => p.style.styleName,
       },
       {
         step: 'Measurements (POM)',
@@ -247,7 +266,8 @@ test.describe('gate 3', () => {
           await box.fill('63.5');
           await box.press('Tab');
         },
-        value: p => [...p.pointsOfMeasure].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))[0].baseSizeValue.value,
+        value: (p) =>
+          [...p.pointsOfMeasure].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))[0].baseSizeValue.value,
       },
       {
         step: 'Materials (BOM) and colours',
@@ -255,7 +275,7 @@ test.describe('gate 3', () => {
           await page.getByTestId('btn-add-fabric').click();
           await page.keyboard.press('Escape');
         },
-        value: p => (p.materials ?? []).length,
+        value: (p) => (p.materials ?? []).length,
       },
       {
         step: 'Sewing, artwork and labels',
@@ -263,7 +283,7 @@ test.describe('gate 3', () => {
           await page.getByRole('button', { name: 'Add a sewing step' }).click();
           await page.keyboard.press('Escape');
         },
-        value: p => p.constructionSpecs.length,
+        value: (p) => p.constructionSpecs.length,
       },
       {
         step: 'Drawings',
@@ -271,17 +291,17 @@ test.describe('gate 3', () => {
           await page.getByRole('textbox', { name: 'New section title' }).fill('Gate 3 undo section');
           await page.getByRole('button', { name: 'Add section' }).click();
         },
-        value: p => p.customSections.length,
+        value: (p) => p.customSections.length,
       },
       {
         step: 'Markets and rules',
         change: () => page.getByRole('checkbox', { name: 'European Union' }).check(),
-        value: p => (p.compliance?.targetMarkets ?? []).join(','),
+        value: (p) => (p.compliance?.targetMarkets ?? []).join(','),
       },
       {
         step: 'Samples and fit',
         change: () => page.getByRole('button', { name: /Add 3D file/ }).click(),
-        value: p => (p.threeDLinks ?? []).length,
+        value: (p) => (p.threeDLinks ?? []).length,
       },
     ];
 
@@ -294,7 +314,10 @@ test.describe('gate 3', () => {
       await openStepAndWait(page, item.step, 'simple');
       await page.getByRole('heading', { level: 2 }).first().click();
       await page.keyboard.press('ControlOrMeta+z');
-      await page.locator(BAR).getByRole('button', { name: /^Save$|^Try saving again$/ }).click();
+      await page
+        .locator(BAR)
+        .getByRole('button', { name: /^Save$|^Try saving again$/ })
+        .click();
       await expect(page.locator(BAR).getByText('Saved', { exact: true })).toBeVisible();
       expect(item.value(await readPack(page, pack.id)), `undo saved for ${item.step}`).toEqual(before);
     }
@@ -305,7 +328,7 @@ test.describe('gate 3', () => {
     const pack = await makePack(page, 'customer_alpha');
     await page.setViewportSize({ width: 1440, height: 900 });
     await openPack(page, pack.id);
-    const duration = () => page.locator(PANEL).evaluate(el => getComputedStyle(el).animationDuration);
+    const duration = () => page.locator(PANEL).evaluate((el) => getComputedStyle(el).animationDuration);
 
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await goToStep(page, STEPS[1].name);
@@ -328,18 +351,19 @@ test.describe('gate 3', () => {
     await page.keyboard.press('Enter');
     const timings = await page.evaluate(async () => {
       const box = document.activeElement as HTMLInputElement;
-      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      if (!setValue) throw new Error('HTMLInputElement value setter missing');
       const out: number[] = [];
       for (const text of ['1', '1.', '1.2', '1.25']) {
         const start = performance.now();
         setValue.call(box, text);
         box.dispatchEvent(new Event('input', { bubbles: true }));
-        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         out.push(performance.now() - start);
       }
       return out;
     });
-    testInfo.annotations.push({ type: 'keystroke-ms', description: timings.map(ms => ms.toFixed(1)).join(', ') });
+    testInfo.annotations.push({ type: 'keystroke-ms', description: timings.map((ms) => ms.toFixed(1)).join(', ') });
     expect(Math.max(...timings)).toBeLessThan(100);
   });
 });

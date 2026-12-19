@@ -2,8 +2,8 @@ import { Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import {
   IMPORTED_EXTRA_FIELDS_SECTION_ID,
-  updateTraceableStringWithInvalidation,
   type TechPackProject,
+  updateTraceableStringWithInvalidation,
 } from '../../../domain/schemas';
 import { Button } from '../../components/Button';
 import { TextField } from '../../components/TextField';
@@ -60,7 +60,7 @@ export function ExtraDetailsSection({
       {!isReadOnly && (
         <form
           className="flex flex-wrap items-end gap-3"
-          onSubmit={event => {
+          onSubmit={(event) => {
             event.preventDefault();
             handleAddSection();
           }}
@@ -84,7 +84,7 @@ export function ExtraDetailsSection({
         <p className="text-[15px] text-muted">{DRAWINGS_STEP.noExtraDetails}</p>
       ) : (
         <div className="flex flex-col gap-4">
-          {project.customSections.map(sec => (
+          {project.customSections.map((sec) => (
             <article key={sec.id} className="flex flex-col gap-4 rounded-card bg-raised p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h4
@@ -96,10 +96,7 @@ export function ExtraDetailsSection({
                 </h4>
                 {!isReadOnly && (
                   <div className="flex flex-wrap gap-2">
-                    <Button
-                      size="small"
-                      onPress={() => onChange(addExtraField(project, sec.id, actorId, now()))}
-                    >
+                    <Button size="small" onPress={() => onChange(addExtraField(project, sec.id, actorId, now()))}>
                       {DRAWINGS_STEP.addField}
                     </Button>
                     <Button
@@ -114,7 +111,7 @@ export function ExtraDetailsSection({
               </div>
 
               <div className="grid gap-4 sm:grid-cols-2">
-                {sec.fields.map(fld => {
+                {sec.fields.map((fld) => {
                   const isImportedMulti =
                     sec.id === IMPORTED_EXTRA_FIELDS_SECTION_ID &&
                     (fld.fieldType === 'text' || fld.fieldType === 'notes');
@@ -127,9 +124,7 @@ export function ExtraDetailsSection({
                             value={fld.label}
                             maxLength={100}
                             isReadOnly={isReadOnly}
-                            onChange={label =>
-                              onChange(updateExtraField(project, sec.id, fld.id, { label }, now()))
-                            }
+                            onChange={(label) => onChange(updateExtraField(project, sec.id, fld.id, { label }, now()))}
                           />
                         </div>
                         {!isReadOnly && (
@@ -149,9 +144,9 @@ export function ExtraDetailsSection({
                         <TextField
                           label={`Value for ${fld.label}`}
                           multiline
-                          value={editingImported?.id === fld.id ? editingImported.text : fld.value.value ?? ''}
+                          value={editingImported?.id === fld.id ? editingImported.text : (fld.value.value ?? '')}
                           isReadOnly={isReadOnly}
-                          onChange={text => {
+                          onChange={(text) => {
                             setEditingImported({ id: fld.id, text });
                             const value = updateTraceableStringWithInvalidation(fld.value, text, actorId, now());
                             if (value !== fld.value) {
@@ -165,7 +160,7 @@ export function ExtraDetailsSection({
                           label={`Value for ${fld.label}`}
                           value={fld.value.value ?? ''}
                           isReadOnly={isReadOnly}
-                          onChange={text =>
+                          onChange={(text) =>
                             onChange(setExtraFieldValue(project, sec.id, fld.id, text, actorId, now()))
                           }
                         />

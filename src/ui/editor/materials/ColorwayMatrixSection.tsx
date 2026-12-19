@@ -17,12 +17,7 @@ const now = () => new Date().toISOString();
  * Maps every active colorway to each garment layer and trim in one grid,
  * automatically synchronizing `bomEntry.colorwayMappings` and clearing VAL-CW-002.
  */
-export function ColorwayMatrixSection({
-  project,
-  isReadOnly,
-  actorId,
-  onChange,
-}: ColorwayMatrixSectionProps) {
+export function ColorwayMatrixSection({ project, isReadOnly, actorId, onChange }: ColorwayMatrixSectionProps) {
   const colours = project.colorways;
   const components = project.materials ?? [];
 
@@ -31,12 +26,10 @@ export function ColorwayMatrixSection({
   }
 
   const getShade = (colorwayId: string, matId: string, matCode: string, isTrim: boolean): string => {
-    const bom = project.bomEntries.find(b => b.materialId === matId || b.partCode === matCode);
+    const bom = project.bomEntries.find((b) => b.materialId === matId || b.partCode === matCode);
     if (bom?.colorwayMappings[colorwayId]) return bom.colorwayMappings[colorwayId];
-    const cw = colours.find(c => c.id === colorwayId);
-    return isTrim
-      ? cw?.trimColorMappings?.[matCode] ?? ''
-      : cw?.materialColorMappings?.[matCode] ?? '';
+    const cw = colours.find((c) => c.id === colorwayId);
+    return isTrim ? (cw?.trimColorMappings?.[matCode] ?? '') : (cw?.materialColorMappings?.[matCode] ?? '');
   };
 
   const applyDtmRow = (colorwayId: string, colourLabel: string) => {
@@ -59,7 +52,8 @@ export function ColorwayMatrixSection({
           Colourway shade matrix (which shade for each layer &amp; trim)
         </h3>
         <p className="text-[15px] text-muted">
-          Tell the factory what colour each fabric layer and zipper/trim should be for every colourway (or click “Match all” for dye-to-match).
+          Tell the factory what colour each fabric layer and zipper/trim should be for every colourway (or click “Match
+          all” for dye-to-match).
         </p>
       </div>
 
@@ -67,18 +61,24 @@ export function ColorwayMatrixSection({
         <table className="w-full border-collapse text-left text-[14px]">
           <thead>
             <tr className="border-b border-line text-muted">
-              <th scope="col" className="py-2 pr-3 font-semibold">Colourway</th>
-              {components.map(mat => (
+              <th scope="col" className="py-2 pr-3 font-semibold">
+                Colourway
+              </th>
+              {components.map((mat) => (
                 <th key={mat.id} scope="col" className="min-w-36 px-2 py-2 font-semibold">
                   <span className="block font-mono text-[12px]">{mat.materialCode}</span>
                   <span className="line-clamp-1 font-normal text-text">{mat.materialName}</span>
                 </th>
               ))}
-              {!isReadOnly && <th scope="col" className="py-2 pl-2 text-right font-semibold">Quick fill</th>}
+              {!isReadOnly && (
+                <th scope="col" className="py-2 pl-2 text-right font-semibold">
+                  Quick fill
+                </th>
+              )}
             </tr>
           </thead>
           <tbody>
-            {colours.map(colour => {
+            {colours.map((colour) => {
               const label = colour.pantoneOrColorRef.value
                 ? `${colour.name} (${colour.pantoneOrColorRef.value})`
                 : colour.name;
@@ -95,7 +95,7 @@ export function ColorwayMatrixSection({
                       <span>{colour.name}</span>
                     </div>
                   </th>
-                  {components.map(mat => {
+                  {components.map((mat) => {
                     const isTrim = inferMaterialClass(mat) === 'trim';
                     const value = getShade(colour.id, mat.id, mat.materialCode, isTrim);
                     return (
@@ -106,7 +106,7 @@ export function ColorwayMatrixSection({
                           aria-label={`Shade for ${colour.name} on ${mat.materialName}`}
                           placeholder={isTrim ? 'e.g. Matte Black / DTM' : 'e.g. DTM or Pantone'}
                           value={value}
-                          onChange={event =>
+                          onChange={(event) =>
                             onChange(
                               updateColorwayComponentShade(
                                 project,
@@ -125,11 +125,7 @@ export function ColorwayMatrixSection({
                   })}
                   {!isReadOnly && (
                     <td className="py-2 pl-2 text-right">
-                      <Button
-                        size="small"
-                        variant="quiet"
-                        onPress={() => applyDtmRow(colour.id, label)}
-                      >
+                      <Button size="small" variant="quiet" onPress={() => applyDtmRow(colour.id, label)}>
                         Match all
                       </Button>
                     </td>

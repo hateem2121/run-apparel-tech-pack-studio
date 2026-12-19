@@ -1,35 +1,28 @@
-import type { TemplateCatalogEntry } from '../domain/templateSchemas';
-import { useMediaQuery } from './useMediaQuery';
-import { useModalFocus } from './useModalFocus';
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import {
-  EditingMode,
-  MeasurementUnit,
-  ProductCategoryId,
-  TechPackProject,
-} from '../domain/schemas';
-import {
-  ProductTemplateBlueprint,
-  ReusableComponentBlock,
-  TEMPLATE_PRODUCT_FAMILY_METADATA,
-  TemplateLifecycleState,
-  TemplateProductFamilyId,
-  TemplateValidationReport,
-  TemplateVersionSnapshot,
-} from '../domain/templateSchemas';
-import {
-  POM_TEMPLATE_LIBRARY,
-  REUSABLE_COMPONENT_BLOCK_LIBRARY,
-} from '../domain/templateComponentsAndPoms';
+import { CheckCircle2, Copy, FileCheck2, GitBranch, Plus, Search, Send, Sliders } from 'lucide-react';
+import type React from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { EditingMode, MeasurementUnit, ProductCategoryId, TechPackProject } from '../domain/schemas';
+import { POM_TEMPLATE_LIBRARY, REUSABLE_COMPONENT_BLOCK_LIBRARY } from '../domain/templateComponentsAndPoms';
 import {
   composeTemplateBlueprint,
   generateTemplateDrawingSvg,
   validateTemplateBlueprint,
 } from '../domain/templateEngine';
-import { ActorIdentity } from '../services/contracts';
+import type { TemplateCatalogEntry } from '../domain/templateSchemas';
+import {
+  type ProductTemplateBlueprint,
+  type ReusableComponentBlock,
+  TEMPLATE_PRODUCT_FAMILY_METADATA,
+  type TemplateLifecycleState,
+  type TemplateProductFamilyId,
+  type TemplateValidationReport,
+  type TemplateVersionSnapshot,
+} from '../domain/templateSchemas';
 import { techPackApiClient } from '../services/apiClient';
+import type { ActorIdentity } from '../services/contracts';
 import { editorViewFromMode, writeEditorView } from '../ui/editor/viewPreference';
-import { CheckCircle2, Copy, FileCheck2, GitBranch, Plus, Search, Send, Sliders } from 'lucide-react';
+import { useMediaQuery } from './useMediaQuery';
+import { useModalFocus } from './useModalFocus';
 
 export interface TemplateLibraryStudioProps {
   activeActor: ActorIdentity;
@@ -49,10 +42,7 @@ const FAMILY_ORDER: TemplateProductFamilyId[] = [
   'other_apparel_sewn_accessories',
 ];
 
-export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
-  activeActor,
-  onProjectInstantiated,
-}) => {
+export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({ activeActor, onProjectInstantiated }) => {
   const isStaffOrAdmin = activeActor.role === 'staff' || activeActor.role === 'admin';
   const isAdmin = activeActor.role === 'admin';
   const compact = useMediaQuery('(max-width: 1023px)');
@@ -87,7 +77,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
   const [instStyleCode, setInstStyleCode] = useState<string>('');
   const [instStyleName, setInstStyleName] = useState<string>('');
   const [instSeason, setInstSeason] = useState<string>('');
-  const [instEditingMode, setInstEditingMode] = useState<EditingMode>('guided');
+  const [instEditingMode] = useState<EditingMode>('guided');
   const [instBaseUnit, setInstBaseUnit] = useState<MeasurementUnit>('cm');
   const [instSubmitting, setInstSubmitting] = useState<boolean>(false);
   const [instError, setInstError] = useState<string | null>(null);
@@ -95,12 +85,10 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
   // Staff / Admin Governance Editor State
   const [showCreateDraftModal, setShowCreateDraftModal] = useState<boolean>(false);
   const [draftNameInput, setDraftNameInput] = useState<string>('');
-  const [draftFamilyInput, setDraftFamilyInput] = useState<TemplateProductFamilyId>(
-    'tshirts_polos_knit_tops'
-  );
+  const [draftFamilyInput, setDraftFamilyInput] = useState<TemplateProductFamilyId>('tshirts_polos_knit_tops');
   const [draftCategoryInput, setDraftCategoryInput] = useState<ProductCategoryId>('tshirts_polos');
   const [draftProductTypeInput, setDraftProductTypeInput] = useState<string>('T-Shirt');
-  const [draftSubtypeInput, setDraftSubtypeInput] = useState<string>('Custom Variant');
+  const [draftSubtypeInput] = useState<string>('Custom Variant');
   const [draftDescriptionInput, setDraftDescriptionInput] = useState<string>('');
   const [draftSourceTemplateId, setDraftSourceTemplateId] = useState<string>('');
   const [draftSubmitting, setDraftSubmitting] = useState(false);
@@ -122,7 +110,8 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
       if (request !== listRequestRef.current) return;
       setTemplates(res.templates);
     } catch (err) {
-      if (request === listRequestRef.current) setErrorBanner(err instanceof Error ? err.message : 'Failed to load templates.');
+      if (request === listRequestRef.current)
+        setErrorBanner(err instanceof Error ? err.message : 'Failed to load templates.');
     } finally {
       if (request === listRequestRef.current) setLoading(false);
     }
@@ -132,32 +121,46 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
     loadCatalog();
   }, [loadCatalog]);
 
-  const createDraftDialog = useModalFocus(showCreateDraftModal, () => setShowCreateDraftModal(false), '#template-draft-name');
-  const instantiateDialog = useModalFocus(showInstantiateModal, () => setShowInstantiateModal(false), '#template-style-code');
+  const createDraftDialog = useModalFocus(
+    showCreateDraftModal,
+    () => setShowCreateDraftModal(false),
+    '#template-draft-name',
+  );
+  const instantiateDialog = useModalFocus(
+    showInstantiateModal,
+    () => setShowInstantiateModal(false),
+    '#template-style-code',
+  );
 
-  function setTemplateDetail(template: ProductTemplateBlueprint) {
+  const setTemplateDetail = useCallback((template: ProductTemplateBlueprint) => {
     setLoadedTemplate(template);
     setActiveComponentIds(template.defaultComponentBlockIds);
     setEditDraftName(template.name);
     setEditDraftDesc(template.description);
     setEditChangeSummary(template.changeSummary || '');
-  }
+  }, []);
 
   useEffect(() => {
+    void templates;
     setTemplateVersions([]);
     setServerValidation(null);
     if (!selectedTemplateId) return;
     let current = true;
-    techPackApiClient.getTemplateById(selectedTemplateId).then(detail => {
-      if (!current) return;
-      setTemplateDetail(detail.template);
-      setTemplateVersions(detail.versions);
-      setServerValidation(detail.validation);
-    }, error => {
-      if (current) setErrorBanner(error instanceof Error ? error.message : 'Could not open this template.');
-    });
-    return () => { current = false; };
-  }, [selectedTemplateId, templates]);
+    techPackApiClient.getTemplateById(selectedTemplateId).then(
+      (detail) => {
+        if (!current) return;
+        setTemplateDetail(detail.template);
+        setTemplateVersions(detail.versions);
+        setServerValidation(detail.validation);
+      },
+      (error) => {
+        if (current) setErrorBanner(error instanceof Error ? error.message : 'Could not open this template.');
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [selectedTemplateId, templates, setTemplateDetail]);
 
   // Client-side search & tag filtering
   const filteredTemplates = useMemo(() => {
@@ -208,9 +211,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
 
   const handleToggleComponentBlock = (componentId: string) => {
     setActiveComponentIds((prev) =>
-      prev.includes(componentId)
-        ? prev.filter((id) => id !== componentId)
-        : [...prev, componentId]
+      prev.includes(componentId) ? prev.filter((id) => id !== componentId) : [...prev, componentId],
     );
   };
 
@@ -327,7 +328,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
         activeComponentBlockIds: activeComponentIds,
       });
       setStatusBanner(
-        `Duplicated "${selectedTemplate.name}" as new draft "${res.template.name}" (${res.template.id}).`
+        `Duplicated "${selectedTemplate.name}" as new draft "${res.template.name}" (${res.template.id}).`,
       );
       await loadCatalog();
       setSelectedTemplateId(res.template.id);
@@ -349,7 +350,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
         branchNewDraftVersion,
       });
       setStatusBanner(
-        `Saved template draft "${res.template.name}" (v${res.template.versionLabel}, state: ${res.template.lifecycleState}).`
+        `Saved template draft "${res.template.name}" (v${res.template.versionLabel}, state: ${res.template.lifecycleState}).`,
       );
       await loadCatalog();
       setSelectedTemplateId(res.template.id);
@@ -365,16 +366,12 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
     try {
       const res = await techPackApiClient.submitTemplateForReview(
         selectedTemplate.id,
-        editChangeSummary.trim() || 'Submitted for Administrator publication review.'
+        editChangeSummary.trim() || 'Submitted for Administrator publication review.',
       );
-      setStatusBanner(
-        `Submitted "${res.template.name}" (v${res.template.versionLabel}) for Administrator review.`
-      );
+      setStatusBanner(`Submitted "${res.template.name}" (v${res.template.versionLabel}) for Administrator review.`);
       await loadCatalog();
     } catch (err) {
-      setErrorBanner(
-        err instanceof Error ? err.message : 'Failed to submit template for review.'
-      );
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to submit template for review.');
     }
   };
 
@@ -385,20 +382,16 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
     try {
       const res = await techPackApiClient.publishTemplate(
         selectedTemplate.id,
-        editChangeSummary.trim() || `Published version ${selectedTemplate.versionNumber}.0.0`
+        editChangeSummary.trim() || `Published version ${selectedTemplate.versionNumber}.0.0`,
       );
-      setStatusBanner(
-        `Published "${res.template.name}" v${res.template.versionLabel} to the customer catalog.`
-      );
+      setStatusBanner(`Published "${res.template.name}" v${res.template.versionLabel} to the customer catalog.`);
       await loadCatalog();
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'Failed to publish template.');
     }
   };
 
-  const handleLifecycleAction = async (
-    action: 'unpublish' | 'archive' | 'deprecate'
-  ) => {
+  const handleLifecycleAction = async (action: 'unpublish' | 'archive' | 'deprecate') => {
     if (!selectedTemplate) return;
     setErrorBanner(null);
     setStatusBanner(null);
@@ -410,9 +403,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
           : action === 'archive'
             ? await techPackApiClient.archiveTemplate(selectedTemplate.id, reason)
             : await techPackApiClient.deprecateTemplate(selectedTemplate.id, reason);
-      setStatusBanner(
-        `Template "${res.template.name}" transitioned to state "${res.template.lifecycleState}".`
-      );
+      setStatusBanner(`Template "${res.template.name}" transitioned to state "${res.template.lifecycleState}".`);
       await loadCatalog();
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : `Failed to ${action} template.`);
@@ -421,26 +412,37 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
 
   return (
     <div className="space-y-5" data-testid="template-library-studio">
-      <section className={compact && selectedTemplateId ? 'hidden' : 'rounded-lg border border-hair bg-raised p-3 sm:p-5'}>
+      <section
+        className={compact && selectedTemplateId ? 'hidden' : 'rounded-lg border border-hair bg-raised p-3 sm:p-5'}
+      >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <h1 className="text-xl font-bold text-text">Templates</h1>
-            <p className="mt-1 text-sm text-muted">Start with a drawing and a list of the measurements and materials to fill in.</p>
+            <p className="mt-1 text-sm text-muted">
+              Start with a drawing and a list of the measurements and materials to fill in.
+            </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={handleOpenCustomBlankProduct}
-              data-testid="btn-start-custom-blank-product" className="studio-secondary text-sm">
+            <button
+              type="button"
+              onClick={handleOpenCustomBlankProduct}
+              data-testid="btn-start-custom-blank-product"
+              className="studio-secondary text-sm"
+            >
               <Sliders className="h-4 w-4" /> Start from scratch
             </button>
             {isStaffOrAdmin && (
-              <button type="button"
+              <button
+                type="button"
                 onClick={() => {
                   setDraftSourceTemplateId(selectedTemplate?.id || '');
-                  setDraftNameInput(selectedTemplate ? selectedTemplate.name + ' Variant' : '');
+                  setDraftNameInput(selectedTemplate ? `${selectedTemplate.name} Variant` : '');
                   setDraftError(null);
                   setShowCreateDraftModal(true);
                 }}
-                data-testid="btn-open-create-template-draft" className="studio-primary text-sm">
+                data-testid="btn-open-create-template-draft"
+                className="studio-primary text-sm"
+              >
                 <Plus className="h-4 w-4" /> New template draft
               </button>
             )}
@@ -449,47 +451,68 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <div className="relative min-w-48 flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
-            <input type="search" value={searchQuery}
+            <input
+              type="search"
+              value={searchQuery}
               onChange={(event) => {
                 setSearchQuery(event.target.value);
                 setSelectedTemplateId(null);
               }}
-              data-testid="template-search-input" aria-label="Search templates"
+              data-testid="template-search-input"
+              aria-label="Search templates"
               placeholder="Search templates"
-              className="min-h-11 w-full rounded-lg border border-line-control bg-raised pl-9 pr-3 text-sm text-text" />
+              className="min-h-11 w-full rounded-lg border border-line-control bg-raised pl-9 pr-3 text-sm text-text"
+            />
           </div>
-          <select aria-label="Product type" value={selectedFamily}
+          <select
+            aria-label="Product type"
+            value={selectedFamily}
             data-testid="template-family-select"
             onChange={(event) => {
               setSelectedFamily(event.target.value as TemplateProductFamilyId | 'all');
               setSelectedTag('all');
               setSelectedTemplateId(null);
             }}
-            className="min-h-11 min-w-0 max-w-full rounded-lg border border-line-control bg-raised px-3 text-sm text-text">
+            className="min-h-11 min-w-0 max-w-full rounded-lg border border-line-control bg-raised px-3 text-sm text-text"
+          >
             <option value="all">All product types</option>
-            {FAMILY_ORDER.map(family => <option key={family} value={family}>{TEMPLATE_PRODUCT_FAMILY_METADATA[family].label}</option>)}
+            {FAMILY_ORDER.map((family) => (
+              <option key={family} value={family}>
+                {TEMPLATE_PRODUCT_FAMILY_METADATA[family].label}
+              </option>
+            ))}
           </select>
           <details className="max-w-full">
             <summary className="studio-secondary w-fit cursor-pointer text-sm">More filters</summary>
             <div className="mt-2 flex flex-wrap gap-2">
-              <select aria-label="Filter templates by tag" value={selectedTag}
+              <select
+                aria-label="Filter templates by tag"
+                value={selectedTag}
                 onChange={(event) => {
                   setSelectedTag(event.target.value);
                   setSelectedTemplateId(null);
                 }}
-                className="min-h-11 min-w-0 max-w-full rounded-lg border border-line-control bg-raised px-3 text-sm text-text">
+                className="min-h-11 min-w-0 max-w-full rounded-lg border border-line-control bg-raised px-3 text-sm text-text"
+              >
                 <option value="all">All tags</option>
-                {availableTags.map(tag => <option key={tag} value={tag}>{tag}</option>)}
+                {availableTags.map((tag) => (
+                  <option key={tag} value={tag}>
+                    {tag}
+                  </option>
+                ))}
               </select>
               {isStaffOrAdmin && (
-                <select aria-label="Template status" value={lifecycleFilter}
+                <select
+                  aria-label="Template status"
+                  value={lifecycleFilter}
                   onChange={(event) => {
                     setLifecycleFilter(event.target.value as TemplateLifecycleState | 'all');
                     setSelectedTag('all');
                     setSelectedTemplateId(null);
                   }}
                   data-testid="template-lifecycle-filter"
-                  className="min-h-11 min-w-0 max-w-full rounded-lg border border-line-control bg-raised px-3 text-sm text-text">
+                  className="min-h-11 min-w-0 max-w-full rounded-lg border border-line-control bg-raised px-3 text-sm text-text"
+                >
                   <option value="all">All statuses</option>
                   <option value="published">Published</option>
                   <option value="draft">Drafts</option>
@@ -503,24 +526,22 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
           </details>
         </div>
         <p role="status" className="mt-2 text-sm text-muted">
-          {loading ? 'Loading templates…' : filteredTemplates.length === 1 ? '1 template' : filteredTemplates.length + ' templates'}
+          {loading
+            ? 'Loading templates…'
+            : filteredTemplates.length === 1
+              ? '1 template'
+              : `${filteredTemplates.length} templates`}
         </p>
       </section>
 
       {errorBanner && (
-        <div
-          role="alert"
-          className="border border-danger bg-surface px-4 py-3 font-mono text-xs text-danger"
-        >
+        <div role="alert" className="border border-danger bg-surface px-4 py-3 font-mono text-xs text-danger">
           {errorBanner}
         </div>
       )}
 
       {statusBanner && (
-        <div
-          role="status"
-          className="border border-done bg-surface px-4 py-3 font-mono text-xs text-done"
-        >
+        <div role="status" className="border border-done bg-surface px-4 py-3 font-mono text-xs text-done">
           {statusBanner}
         </div>
       )}
@@ -528,7 +549,14 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
       {/* Main Split Workspace: Left Catalog List (5 cols) + Right Blueprint Inspector & Composer (7 cols) */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         {/* Left Column: Template Cards List */}
-        <div role="region" aria-label="Template results" tabIndex={0} className={compact && selectedTemplateId ? 'hidden' : 'space-y-2.5 lg:col-span-5 lg:max-h-[820px] lg:overflow-y-auto lg:pr-1'}>
+        <section
+          aria-label="Template results"
+          className={
+            compact && selectedTemplateId
+              ? 'hidden'
+              : 'space-y-2.5 lg:col-span-5 lg:max-h-[820px] lg:overflow-y-auto lg:pr-1'
+          }
+        >
           {loading ? (
             <div className="border border-hair bg-raised p-6 text-center font-mono text-xs text-muted">
               Loading templates…
@@ -544,13 +572,12 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                 <article
                   key={tpl.id}
                   className={`relative rounded-lg border p-3 transition-colors ${
-                    isSelected
-                      ? 'border-line bg-raised ring-1 ring-focus'
-                      : 'border-hair bg-surface hover:bg-raised'
+                    isSelected ? 'border-line bg-raised ring-1 ring-focus' : 'border-hair bg-surface hover:bg-raised'
                   }`}
                 >
                   <h2 className="break-words text-base font-bold text-text">
-                    <button type="button"
+                    <button
+                      type="button"
                       onClick={(event) => {
                         templateButtonRef.current = event.currentTarget;
                         setSelectedTemplateId(tpl.id);
@@ -560,29 +587,42 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                       aria-pressed={isSelected}
                       data-testid={`template-card-${tpl.id}`}
                       className="text-left after:absolute after:inset-0 after:rounded-lg"
-                    >{tpl.name}</button>
+                    >
+                      {tpl.name}
+                    </button>
                   </h2>
                   <p className="mt-1 line-clamp-2 text-sm text-muted">{tpl.description}</p>
                   <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-sm text-muted">
                     <span>{tpl.measurementCount} measurements</span>
                     <span>{tpl.materialCount} material slots</span>
-                    {tpl.lifecycleState !== 'published' && <span className="capitalize">{tpl.lifecycleState.replace(/_/g, ' ')}</span>}
+                    {tpl.lifecycleState !== 'published' && (
+                      <span className="capitalize">{tpl.lifecycleState.replace(/_/g, ' ')}</span>
+                    )}
                   </p>
                 </article>
               );
             })
           )}
-        </div>
+        </section>
 
         {/* Right Column: Rich Template Blueprint Inspector, Component Composer & Governance */}
-        <div id="selected-template-details" ref={detailRegionRef} role="region" aria-label="Selected template" tabIndex={-1}
-          className={compact && !selectedTemplateId ? 'hidden' : 'min-w-0 space-y-3 lg:col-span-7'}>
+        <section
+          id="selected-template-details"
+          ref={detailRegionRef}
+          aria-label="Selected template"
+          tabIndex={-1}
+          className={compact && !selectedTemplateId ? 'hidden' : 'min-w-0 space-y-3 lg:col-span-7'}
+        >
           {compact && selectedTemplateId && (
-            <button type="button" onClick={backToTemplateResults} className="studio-secondary text-sm">Back to templates</button>
+            <button type="button" onClick={backToTemplateResults} className="studio-secondary text-sm">
+              Back to templates
+            </button>
           )}
           {!selectedTemplate || !composedResult ? (
             <div className="border border-hair bg-raised p-8 text-center font-mono text-xs text-muted">
-              {selectedTemplateId ? 'Opening template…' : 'Choose a template to see its measurements, materials and drawing.'}
+              {selectedTemplateId
+                ? 'Opening template…'
+                : 'Choose a template to see its measurements, materials and drawing.'}
             </div>
           ) : (
             <div
@@ -651,7 +691,9 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                     <div className="rounded-button border border-hair bg-raised p-2">
                       <span className="block text-muted">Technical review</span>
                       <span className="font-bold text-warning break-words" data-testid="pillar-expert-review-status">
-                        {selectedTemplate.qualityPillars.manufacturingContentVerification.replace(/_/g, ' ').toUpperCase()}
+                        {selectedTemplate.qualityPillars.manufacturingContentVerification
+                          .replace(/_/g, ' ')
+                          .toUpperCase()}
                       </span>
                     </div>
                     <div className="rounded-button border border-warning bg-surface p-2">
@@ -660,8 +702,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                         className="font-bold text-warning break-words"
                         data-testid="pillar-factory-validation-status"
                       >
-                        {selectedTemplate.qualityPillars.factoryValidationStatus ===
-                        'not_factory_validated'
+                        {selectedTemplate.qualityPillars.factoryValidationStatus === 'not_factory_validated'
                           ? 'NOT FACTORY VALIDATED'
                           : selectedTemplate.qualityPillars.factoryValidationStatus.replace(/_/g, ' ').toUpperCase()}
                       </span>
@@ -671,38 +712,30 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
               )}
 
               {/* Interactive Reusable Component Block Composer (§§5–6) */}
-              <div
-                className="border border-line bg-surface p-4 space-y-3"
-                data-testid="component-block-composer"
-              >
+              <div className="border border-line bg-surface p-4 space-y-3" data-testid="component-block-composer">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="text-sm font-bold text-text">
                       Template parts ({activeComponentIds.length} selected)
                     </h3>
                     <p className="text-sm text-muted">
-                      Choose the parts that fit your design. The template updates the drawing and lists of measurements and materials.
+                      Choose the parts that fit your design. The template updates the drawing and lists of measurements
+                      and materials.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleResetComponentsToDefault}
-                    className="studio-secondary text-sm"
-                  >
+                  <button type="button" onClick={handleResetComponentsToDefault} className="studio-secondary text-sm">
                     Reset parts
                   </button>
                 </div>
 
                 {selectedTemplate.compatibleComponentBlockIds.length === 0 ? (
                   <p className="font-mono text-xs text-muted">
-                    This template uses a standalone construction structure with no swappable modular
-                    blocks.
+                    This template uses a standalone construction structure with no swappable modular blocks.
                   </p>
                 ) : (
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     {selectedTemplate.compatibleComponentBlockIds.map((cmpId) => {
-                      const block: ReusableComponentBlock | undefined =
-                        REUSABLE_COMPONENT_BLOCK_LIBRARY[cmpId];
+                      const block: ReusableComponentBlock | undefined = REUSABLE_COMPONENT_BLOCK_LIBRARY[cmpId];
                       if (!block) return null;
                       const isActive = activeComponentIds.includes(cmpId);
                       return (
@@ -710,9 +743,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                           key={cmpId}
                           data-testid={`toggle-component-${cmpId}`}
                           className={`flex items-start gap-2.5 border p-2.5 text-xs cursor-pointer ${
-                            isActive
-                              ? 'border-line bg-raised font-semibold'
-                              : 'border-hair bg-surface text-muted'
+                            isActive ? 'border-line bg-raised font-semibold' : 'border-hair bg-surface text-muted'
                           }`}
                         >
                           <input
@@ -722,13 +753,10 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                             className="mt-0.5"
                           />
                           <div>
-                            <div className="font-mono text-[11px] font-bold text-text">
-                              {block.name}
-                            </div>
+                            <div className="font-mono text-[11px] font-bold text-text">{block.name}</div>
                             <div className="font-mono text-[10px] text-muted">
-                              Category: {block.category.replace(/_/g, ' ')} · +{block.pomDefinitionIds.length}{' '}
-                              POM · +{block.bomSlots.length} BOM · +{block.constructionBlocks.length}{' '}
-                              Seam
+                              Category: {block.category.replace(/_/g, ' ')} · +{block.pomDefinitionIds.length} POM · +
+                              {block.bomSlots.length} BOM · +{block.constructionBlocks.length} Seam
                             </div>
                           </div>
                         </label>
@@ -744,11 +772,9 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                     data-testid="component-conflict-alert"
                     className="border border-danger bg-surface p-3 space-y-1 font-mono text-xs text-danger"
                   >
-                    <div className="font-bold uppercase">
-                      Component Composition Conflict Detected:
-                    </div>
-                    {composedResult.conflictReport.issues.map((iss, idx) => (
-                      <div key={idx}>• {iss.message}</div>
+                    <div className="font-bold uppercase">Component Composition Conflict Detected:</div>
+                    {composedResult.conflictReport.issues.map((iss) => (
+                      <div key={iss.message}>• {iss.message}</div>
                     ))}
                   </div>
                 )}
@@ -763,8 +789,8 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                     </h3>
                     <p className="font-mono text-[10px] text-muted">
                       Asset Provenance: {selectedTemplate.drawingProvenance.sourceType} · License:{' '}
-                      {selectedTemplate.drawingProvenance.license} · Editable Layers: Silhouette,
-                      Seamwork, Construction Details, Callout Pins
+                      {selectedTemplate.drawingProvenance.license} · Editable Layers: Silhouette, Seamwork, Construction
+                      Details, Callout Pins
                     </p>
                   </div>
                   <div className="flex items-center gap-1">
@@ -789,9 +815,10 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                   className="rounded-card border border-hair bg-[#FAF9F6] p-2 flex items-center justify-center overflow-hidden text-[#1D1F1A]"
                   data-testid="template-svg-preview"
                 >
-                  <div
+                  <img
+                    src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(previewSvg)}`}
+                    alt={`${activeDrawingView} template preview`}
                     className="w-full max-w-[540px]"
-                    dangerouslySetInnerHTML={{ __html: previewSvg }}
                   />
                 </div>
               </div>
@@ -802,7 +829,11 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                   <h4 className="font-mono text-xs font-bold uppercase text-text">
                     Measurement points ({composedResult.composedTemplate.pomDefinitionIds.length})
                   </h4>
-                  <ul data-scroll-region tabIndex={0} aria-label="Measurement points" className="space-y-1 font-mono text-[11px] text-text max-h-48 overflow-y-auto">
+                  <ul
+                    data-scroll-region
+                    aria-label="Measurement points"
+                    className="space-y-1 font-mono text-[11px] text-text max-h-48 overflow-y-auto"
+                  >
                     {composedResult.composedTemplate.pomDefinitionIds.map((pomId) => {
                       const pom = POM_TEMPLATE_LIBRARY[pomId];
                       return (
@@ -819,11 +850,14 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
 
                 <div className="border border-hair bg-surface p-3.5 space-y-2">
                   <h4 className="font-mono text-xs font-bold uppercase text-text">
-                    Materials and construction (
-                    {composedResult.composedTemplate.bomSlots.length} materials ·{' '}
+                    Materials and construction ({composedResult.composedTemplate.bomSlots.length} materials ·{' '}
                     {composedResult.composedTemplate.constructionBlocks.length} seams)
                   </h4>
-                  <ul data-scroll-region tabIndex={0} aria-label="Materials and construction details" className="space-y-1 font-mono text-[11px] text-text max-h-48 overflow-y-auto">
+                  <ul
+                    data-scroll-region
+                    aria-label="Materials and construction details"
+                    className="space-y-1 font-mono text-[11px] text-text max-h-48 overflow-y-auto"
+                  >
                     {composedResult.composedTemplate.bomSlots.map((slot) => (
                       <li
                         key={slot.slotId}
@@ -832,9 +866,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                         <span>
                           <strong>{slot.partCode}</strong> · {slot.componentName}
                         </span>
-                        <span className="text-[10px] text-muted">
-                          {slot.consumptionUnit} (missing)
-                        </span>
+                        <span className="text-[10px] text-muted">{slot.consumptionUnit} (missing)</span>
                       </li>
                     ))}
                     {composedResult.composedTemplate.constructionBlocks.map((con) => (
@@ -845,9 +877,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                         <span>
                           <strong>{con.operationCode}</strong> · {con.areaOrSeam}
                         </span>
-                        <span className="text-[10px] text-text">
-                          {con.suggestedStitchTypeIso}
-                        </span>
+                        <span className="text-[10px] text-text">{con.suggestedStitchTypeIso}</span>
                       </li>
                     ))}
                   </ul>
@@ -862,10 +892,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                   </h4>
                   <div className="grid grid-cols-2 gap-1.5 font-mono text-[10px]">
                     {Object.entries(selectedTemplate.sectionApplicability).map(([sec, level]) => (
-                      <div
-                        key={sec}
-                        className="flex items-center justify-between border border-hair px-2 py-1"
-                      >
+                      <div key={sec} className="flex items-center justify-between border border-hair px-2 py-1">
                         <span className="uppercase text-text">{sec.replace(/_/g, ' ')}</span>
                         <span
                           className={`font-bold ${
@@ -899,19 +926,15 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
 
               {/* Staff & Administrator Governance & Version Publishing Controls (§§14–15, 22) */}
               {isStaffOrAdmin && (
-                <div
-                  className="border-t-2 border-line pt-4 space-y-3"
-                  data-testid="template-governance-panel"
-                >
+                <div className="border-t-2 border-line pt-4 space-y-3" data-testid="template-governance-panel">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h3 className="font-mono text-xs font-bold uppercase tracking-wider text-text">
-                        Staff &amp; Administrator Template Governance (Role:{' '}
-                        {activeActor.role.toUpperCase()})
+                        Staff &amp; Administrator Template Governance (Role: {activeActor.role.toUpperCase()})
                       </h3>
                       <p className="font-mono text-[11px] text-muted">
-                        Published template versions are immutable. Editing a published template
-                        branches a new draft version; only Administrators can publish to customers.
+                        Published template versions are immutable. Editing a published template branches a new draft
+                        version; only Administrators can publish to customers.
                       </p>
                     </div>
                   </div>
@@ -931,7 +954,10 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                       />
                     </div>
                     <div className="sm:col-span-4">
-                      <label htmlFor="template-edit-description" className="mb-1 block text-sm font-semibold text-muted">
+                      <label
+                        htmlFor="template-edit-description"
+                        className="mb-1 block text-sm font-semibold text-muted"
+                      >
                         Description
                       </label>
                       <input
@@ -1045,8 +1071,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                             className="flex flex-wrap items-center justify-between gap-2 border-b border-hair pb-1"
                           >
                             <span>
-                              <strong>v{ver.versionLabel}</strong> ({ver.lifecycleState}) —{' '}
-                              {ver.changeSummary}
+                              <strong>v{ver.versionLabel}</strong> ({ver.lifecycleState}) — {ver.changeSummary}
                             </span>
                             <span className="text-[10px] text-muted">
                               By {ver.publishedByUserId || ver.createdByUserId}
@@ -1060,21 +1085,27 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
               )}
             </div>
           )}
-        </div>
+        </section>
       </div>
 
       {/* Modal: Instantiate Project from Template */}
       {showInstantiateModal && selectedTemplate && (
-        <div ref={instantiateDialog} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Create project from template" className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4">
+        <div
+          ref={instantiateDialog}
+          tabIndex={-1}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Create project from template"
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4"
+        >
           <div
             className="max-h-[calc(100dvh-2rem)] w-full max-w-xl overflow-y-auto rounded-xl border border-line-control bg-raised p-4 shadow-xl sm:p-6"
             data-testid="modal-instantiate-template"
           >
-            <h2 className="font-display text-lg font-bold text-text">
-              Create a pack from this template
-            </h2>
+            <h2 className="font-display text-lg font-bold text-text">Create a pack from this template</h2>
             <p className="mt-1 text-sm text-muted">
-              Using <strong>{selectedTemplate.name}</strong>. You’ll fill in the measurements and material details in your new pack.
+              Using <strong>{selectedTemplate.name}</strong>. You’ll fill in the measurements and material details in
+              your new pack.
             </p>
 
             <form onSubmit={handleInstantiateProject} className="mt-4 space-y-3.5">
@@ -1139,7 +1170,11 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                 </div>
               </div>
 
-              {instError && <p role="alert" className="rounded-lg border border-danger bg-surface p-3 text-sm text-danger">{instError}</p>}
+              {instError && (
+                <p role="alert" className="rounded-lg border border-danger bg-surface p-3 text-sm text-danger">
+                  {instError}
+                </p>
+              )}
 
               <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
                 <button
@@ -1165,14 +1200,19 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
 
       {/* Modal: Staff / Admin Create Master Template Draft */}
       {showCreateDraftModal && isStaffOrAdmin && (
-        <div ref={createDraftDialog} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Create template draft" className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4">
+        <div
+          ref={createDraftDialog}
+          tabIndex={-1}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Create template draft"
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4"
+        >
           <div
             className="max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto rounded-xl border border-line-control bg-raised p-4 shadow-xl sm:p-6"
             data-testid="modal-create-template-draft"
           >
-            <h2 className="font-display text-lg font-bold text-text">
-              Create a template draft
-            </h2>
+            <h2 className="font-display text-lg font-bold text-text">Create a template draft</h2>
             <p className="mt-1 text-sm text-muted">
               Staff and administrators can see this draft. Customers can see it after an administrator publishes it.
             </p>
@@ -1204,9 +1244,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                     onChange={(e) => {
                       const fam = e.target.value as TemplateProductFamilyId;
                       setDraftFamilyInput(fam);
-                      setDraftCategoryInput(
-                        TEMPLATE_PRODUCT_FAMILY_METADATA[fam].canonicalCategories[0]
-                      );
+                      setDraftCategoryInput(TEMPLATE_PRODUCT_FAMILY_METADATA[fam].canonicalCategories[0]);
                     }}
                     className="min-h-11 w-full rounded-lg border border-line-control bg-raised px-3 text-sm"
                   >
@@ -1244,7 +1282,11 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                 />
               </div>
 
-              {draftError && <p role="alert" className="rounded-lg border border-danger bg-surface p-3 text-sm text-danger">{draftError}</p>}
+              {draftError && (
+                <p role="alert" className="rounded-lg border border-danger bg-surface p-3 text-sm text-danger">
+                  {draftError}
+                </p>
+              )}
               <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
                 <button
                   type="button"

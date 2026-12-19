@@ -1,9 +1,10 @@
+import type { FactoryComment } from '../../../domain/factoryCommentSchemas';
 import { formatDimensionDisplay } from '../../../domain/measurementEngine';
 import {
+  type CreateSampleRoundInput,
   createSampleRound,
   evaluateSampleMeasurement,
   isPendingSampleChange,
-  type CreateSampleRoundInput,
   type SampleMeasurementStatus,
 } from '../../../domain/sampleEngine';
 import type {
@@ -15,7 +16,6 @@ import type {
 } from '../../../domain/sampleSchemas';
 import type { TechPackProject } from '../../../domain/schemas';
 import type { ThreeDLink } from '../../../domain/threeDSchemas';
-import type { FactoryComment } from '../../../domain/factoryCommentSchemas';
 
 const SAMPLE_STATUS_WORDS: Record<SampleMeasurementStatus, string> = {
   within: 'Within allowed difference',
@@ -49,15 +49,13 @@ function formatDeviation(value: number | null, precision = 2): string {
   return text;
 }
 
-export function describeSampleMeasurement(
-  measurement: SampleMeasurement,
-  precision = 2,
-): SampleMeasurementDescription {
+export function describeSampleMeasurement(measurement: SampleMeasurement, precision = 2): SampleMeasurementDescription {
   const evaluation = evaluateSampleMeasurement(measurement);
   const deviationText = formatDeviation(evaluation.deviation, precision);
   const baseLabel = SAMPLE_STATUS_WORDS[evaluation.status];
   const label =
-    evaluation.deviation !== null && (evaluation.status === 'over' || evaluation.status === 'under' || evaluation.status === 'within')
+    evaluation.deviation !== null &&
+    (evaluation.status === 'over' || evaluation.status === 'under' || evaluation.status === 'within')
       ? `${baseLabel} (${deviationText} ${measurement.unit})`
       : baseLabel;
   const tone =
@@ -94,7 +92,7 @@ export function updateSampleRound(
 ): TechPackProject {
   return {
     ...project,
-    sampleRounds: (project.sampleRounds ?? []).map(round => (round.id === roundId ? change(round) : round)),
+    sampleRounds: (project.sampleRounds ?? []).map((round) => (round.id === roundId ? change(round) : round)),
     updatedAt: nowIso,
   };
 }
@@ -102,7 +100,7 @@ export function updateSampleRound(
 export function removeSampleRound(project: TechPackProject, roundId: string, nowIso: string): TechPackProject {
   return {
     ...project,
-    sampleRounds: (project.sampleRounds ?? []).filter(round => round.id !== roundId),
+    sampleRounds: (project.sampleRounds ?? []).filter((round) => round.id !== roundId),
     updatedAt: nowIso,
   };
 }
@@ -117,9 +115,9 @@ export function updateRoundMeasurement(
   return updateSampleRound(
     project,
     roundId,
-    round => ({
+    (round) => ({
       ...round,
-      measurements: round.measurements.map(m => (m.pomId === pomId ? { ...m, ...patch } : m)),
+      measurements: round.measurements.map((m) => (m.pomId === pomId ? { ...m, ...patch } : m)),
     }),
     nowIso,
   );
@@ -149,12 +147,7 @@ export function addFitComment(
     status: 'open',
     ...(draft.pomId ? { pomId: draft.pomId } : {}),
   };
-  return updateSampleRound(
-    project,
-    roundId,
-    round => ({ ...round, comments: [...round.comments, comment] }),
-    nowIso,
-  );
+  return updateSampleRound(project, roundId, (round) => ({ ...round, comments: [...round.comments, comment] }), nowIso);
 }
 
 export function updateFitComment(
@@ -167,9 +160,9 @@ export function updateFitComment(
   return updateSampleRound(
     project,
     roundId,
-    round => ({
+    (round) => ({
       ...round,
-      comments: round.comments.map(c => (c.id === commentId ? { ...c, ...patch } : c)),
+      comments: round.comments.map((c) => (c.id === commentId ? { ...c, ...patch } : c)),
     }),
     nowIso,
   );
@@ -184,7 +177,7 @@ export function removeFitComment(
   return updateSampleRound(
     project,
     roundId,
-    round => ({ ...round, comments: round.comments.filter(c => c.id !== commentId) }),
+    (round) => ({ ...round, comments: round.comments.filter((c) => c.id !== commentId) }),
     nowIso,
   );
 }
@@ -200,29 +193,30 @@ export type PendingSpecChange = {
 };
 
 export function pendingSpecChanges(project: TechPackProject, round: SampleRound): PendingSpecChange[] {
-  const pomsById = new Map(project.pointsOfMeasure.map(p => [p.id, p]));
-  const baseCode = project.sizeSystem.sizes.find(s => s.isBaseSize)?.code;
-  return round.measurements
-    .filter(m => isPendingSampleChange(m) && m.requestedSpecValue !== null)
-    .map(m => {
-      const pom = pomsById.get(m.pomId);
-      const currentSpec = pom
-        ? round.sizeCode === baseCode
-          ? pom.baseSizeValue.value
-          : Object.hasOwn(pom.gradedValues, round.sizeCode)
-            ? pom.gradedValues[round.sizeCode].value
-            : null
-        : m.specValue;
-      return {
+  const pomsById = new Map(project.pointsOfMeasure.map((p) => [p.id, p]));
+  const baseCode = project.sizeSystem.sizes.find((s) => s.isBaseSize)?.code;
+  return round.measurements.flatMap((m) => {
+    if (!isPendingSampleChange(m) || m.requestedSpecValue === null) return [];
+    const pom = pomsById.get(m.pomId);
+    const currentSpec = pom
+      ? round.sizeCode === baseCode
+        ? pom.baseSizeValue.value
+        : Object.hasOwn(pom.gradedValues, round.sizeCode)
+          ? pom.gradedValues[round.sizeCode].value
+          : null
+      : m.specValue;
+    return [
+      {
         pomId: m.pomId,
         pomCode: m.pomCode,
         pomName: m.pomName,
         fromValue: currentSpec,
-        toValue: m.requestedSpecValue!,
+        toValue: m.requestedSpecValue,
         unit: m.unit,
         removed: !pom,
-      };
-    });
+      },
+    ];
+  });
 }
 
 export function updateFactoryComment(
@@ -233,7 +227,7 @@ export function updateFactoryComment(
 ): TechPackProject {
   return {
     ...project,
-    factoryComments: (project.factoryComments ?? []).map(c => (c.id === commentId ? { ...c, ...patch } : c)),
+    factoryComments: (project.factoryComments ?? []).map((c) => (c.id === commentId ? { ...c, ...patch } : c)),
     updatedAt: nowIso,
   };
 }
@@ -269,7 +263,7 @@ export function updateThreeDLink(
 ): TechPackProject {
   return {
     ...project,
-    threeDLinks: (project.threeDLinks ?? []).map(link => (link.id === linkId ? { ...link, ...patch } : link)),
+    threeDLinks: (project.threeDLinks ?? []).map((link) => (link.id === linkId ? { ...link, ...patch } : link)),
     updatedAt: nowIso,
   };
 }
@@ -277,7 +271,7 @@ export function updateThreeDLink(
 export function removeThreeDLink(project: TechPackProject, linkId: string, nowIso: string): TechPackProject {
   return {
     ...project,
-    threeDLinks: (project.threeDLinks ?? []).filter(link => link.id !== linkId),
+    threeDLinks: (project.threeDLinks ?? []).filter((link) => link.id !== linkId),
     updatedAt: nowIso,
   };
 }

@@ -1,13 +1,13 @@
-import { useRef } from 'react';
 import { Camera, Trash2 } from 'lucide-react';
+import { useRef } from 'react';
 import {
   SAMPLE_DECISION_LABELS,
   SAMPLE_STAGE_LABELS,
-  SIGN_OFF_AREAS,
-  SIGN_OFF_AREA_LABELS,
-  SampleDecisionSchema,
   type SampleDecision,
+  SampleDecisionSchema,
   type SampleRound,
+  SIGN_OFF_AREA_LABELS,
+  SIGN_OFF_AREAS,
 } from '../../../domain/sampleSchemas';
 import type { TechPackProject } from '../../../domain/schemas';
 import { Button } from '../../components/Button';
@@ -74,7 +74,7 @@ export function RoundDetailsSheet({
                 type="date"
                 disabled={isReadOnly}
                 value={round[key] ?? ''}
-                onChange={e => onUpdate(cur => ({ ...cur, [key]: e.target.value || undefined }))}
+                onChange={(e) => onUpdate((cur) => ({ ...cur, [key]: e.target.value || undefined }))}
                 className="min-h-11 rounded-button border border-line-control bg-raised px-3 text-body text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus disabled:opacity-50"
               />
             </label>
@@ -85,20 +85,20 @@ export function RoundDetailsSheet({
           label="Factory or sample room"
           value={round.factoryName}
           isReadOnly={isReadOnly}
-          onChange={factoryName => onUpdate(cur => ({ ...cur, factoryName: factoryName.slice(0, 120) }))}
+          onChange={(factoryName) => onUpdate((cur) => ({ ...cur, factoryName: factoryName.slice(0, 120) }))}
         />
 
         <Select
           label="Colour option"
           value={round.colorwayId ?? '__none'}
           isDisabled={isReadOnly}
-          onChange={key => {
+          onChange={(key) => {
             if (key === null) return;
-            onUpdate(cur => ({ ...cur, colorwayId: key === '__none' ? undefined : String(key) }));
+            onUpdate((cur) => ({ ...cur, colorwayId: key === '__none' ? undefined : String(key) }));
           }}
         >
           <SelectItem id="__none">Not stated</SelectItem>
-          {project.colorways.map(entry => (
+          {project.colorways.map((entry) => (
             <SelectItem key={entry.id} id={entry.id}>
               {`${entry.code} ${entry.name}`}
             </SelectItem>
@@ -109,14 +109,14 @@ export function RoundDetailsSheet({
           label="Fit model or form"
           value={round.fitModel}
           isReadOnly={isReadOnly}
-          onChange={fitModel => onUpdate(cur => ({ ...cur, fitModel: fitModel.slice(0, 120) }))}
+          onChange={(fitModel) => onUpdate((cur) => ({ ...cur, fitModel: fitModel.slice(0, 120) }))}
         />
 
         <TextField
           label="Fabric used (if different from spec)"
           value={round.fabricUsed}
           isReadOnly={isReadOnly}
-          onChange={fabricUsed => onUpdate(cur => ({ ...cur, fabricUsed: fabricUsed.slice(0, 200) }))}
+          onChange={(fabricUsed) => onUpdate((cur) => ({ ...cur, fabricUsed: fabricUsed.slice(0, 200) }))}
         />
 
         <div className="flex flex-col gap-3 rounded-card bg-surface p-4">
@@ -130,7 +130,7 @@ export function RoundDetailsSheet({
                   accept="image/*"
                   multiple
                   className="hidden"
-                  onChange={e => {
+                  onChange={(e) => {
                     onUploadPhotos(e.target.files);
                     e.target.value = '';
                   }}
@@ -156,7 +156,7 @@ export function RoundDetailsSheet({
                   >
                     <img
                       src={`/api/v1/assets/${encodeURIComponent(assetId)}/download`}
-                      alt={`Round ${round.roundNumber}, photo ${idx + 1}`}
+                      alt={`Round ${round.roundNumber}, attachment ${idx + 1}`}
                       loading="lazy"
                       className="size-20 object-cover"
                     />
@@ -171,15 +171,15 @@ export function RoundDetailsSheet({
           <div className="flex flex-col gap-3 rounded-card bg-surface p-4">
             <h4 className="text-body font-bold">Sign-off against the pack</h4>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {SIGN_OFF_AREAS.map(area => (
+              {SIGN_OFF_AREAS.map((area) => (
                 <Select
                   key={area}
                   label={SIGN_OFF_AREA_LABELS[area]}
                   value={round.signOff?.[area] ?? 'pending'}
                   isDisabled={isReadOnly}
-                  onChange={key => {
+                  onChange={(key) => {
                     if (key === null) return;
-                    onUpdate(cur => ({
+                    onUpdate((cur) => ({
                       ...cur,
                       signOff: {
                         ...(cur.signOff ?? {}),
@@ -197,9 +197,12 @@ export function RoundDetailsSheet({
               ))}
             </div>
             {round.signOffHistory.length > 0 && (
-              <ol className="flex flex-col gap-1 text-[13px] text-muted" aria-label={`Sign-off history for round ${round.roundNumber}`}>
-                {round.signOffHistory.map((ev, idx) => (
-                  <li key={`${ev.at}-${ev.area}-${idx}`}>
+              <ol
+                className="flex flex-col gap-1 text-[13px] text-muted"
+                aria-label={`Sign-off history for round ${round.roundNumber}`}
+              >
+                {round.signOffHistory.map((ev) => (
+                  <li key={`${ev.at}-${ev.area}-${ev.state}`}>
                     {SIGN_OFF_AREA_LABELS[ev.area as keyof typeof SIGN_OFF_AREA_LABELS] ?? ev.area}:{' '}
                     {ev.state.replace('_', ' ')}, {ev.byName}, {ev.at.slice(0, 10)}
                   </li>
@@ -215,12 +218,12 @@ export function RoundDetailsSheet({
             label="Round decision"
             value={round.decision}
             isDisabled={isReadOnly}
-            onChange={key => {
+            onChange={(key) => {
               if (key === null) return;
-              onUpdate(cur => ({ ...cur, decision: SampleDecisionSchema.parse(String(key)) as SampleDecision }));
+              onUpdate((cur) => ({ ...cur, decision: SampleDecisionSchema.parse(String(key)) as SampleDecision }));
             }}
           >
-            {SampleDecisionSchema.options.map(option => (
+            {SampleDecisionSchema.options.map((option) => (
               <SelectItem
                 key={option}
                 id={option}
@@ -235,12 +238,15 @@ export function RoundDetailsSheet({
             multiline
             value={round.decisionNote}
             isReadOnly={isReadOnly}
-            onChange={decisionNote => onUpdate(cur => ({ ...cur, decisionNote: decisionNote.slice(0, 600) }))}
+            onChange={(decisionNote) => onUpdate((cur) => ({ ...cur, decisionNote: decisionNote.slice(0, 600) }))}
           />
           {round.decisionHistory.length > 0 && (
-            <ol className="flex flex-col gap-1 text-[13px] text-muted" aria-label={`Decision history for round ${round.roundNumber}`}>
-              {round.decisionHistory.map((ev, idx) => (
-                <li key={`${ev.at}-${idx}`}>
+            <ol
+              className="flex flex-col gap-1 text-[13px] text-muted"
+              aria-label={`Decision history for round ${round.roundNumber}`}
+            >
+              {round.decisionHistory.map((ev) => (
+                <li key={`${ev.at}-${ev.decision}-${ev.byName}`}>
                   {SAMPLE_DECISION_LABELS[ev.decision]}: {ev.byName}, {ev.at.slice(0, 10)}
                   {ev.note ? ` (${ev.note})` : ''}
                 </li>

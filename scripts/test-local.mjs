@@ -11,9 +11,9 @@ store.seedDevelopmentStarterIfEmpty();
 store.driver.close?.();
 
 const files = readdirSync('src/tests')
-  .filter(file => file.endsWith('.test.ts'))
+  .filter((file) => file.endsWith('.test.ts'))
   .sort()
-  .map(file => path.join('src/tests', file));
+  .map((file) => path.join('src/tests', file));
 
 const result = spawnSync(process.execPath, ['--import', 'tsx', '--test', '--test-concurrency=1', ...files], {
   stdio: 'inherit',

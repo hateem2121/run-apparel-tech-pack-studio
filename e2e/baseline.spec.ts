@@ -1,8 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 import { axeViolations, measureScreen, type ScreenMetrics } from './support/metrics.ts';
-import { createLargePack, devHeaders, goToStep, openPack, setView, signInAs, STARTER_PACK_ID } from './support/studio.ts';
+import {
+  createLargePack,
+  devHeaders,
+  goToStep,
+  openPack,
+  STARTER_PACK_ID,
+  setView,
+  signInAs,
+} from './support/studio.ts';
 
 // Today's numbers for the screens the redesign rebuilds first, one entry per
 // screen size. The file is a record of the "before": it is written when this
@@ -24,14 +32,14 @@ type BaselineEntry = {
 const SCREENS: { id: string; open: (page: Page) => Promise<void> }[] = [
   {
     id: 'projects',
-    open: async page => {
+    open: async (page) => {
       await page.goto('/');
       await page.getByRole('button', { name: 'New Tech Pack' }).first().waitFor();
     },
   },
   {
     id: 'new-pack',
-    open: async page => {
+    open: async (page) => {
       await page.goto('/');
       await page.getByRole('button', { name: 'New Tech Pack' }).first().click();
       await page.getByRole('dialog').waitFor();
@@ -39,21 +47,21 @@ const SCREENS: { id: string; open: (page: Page) => Promise<void> }[] = [
   },
   {
     id: 'editor-simple',
-    open: async page => {
+    open: async (page) => {
       await openPack(page);
       await expect(page.getByTestId('editor-frame')).toHaveAttribute('data-view', 'simple');
     },
   },
   {
     id: 'editor-expert',
-    open: async page => {
+    open: async (page) => {
       await openPack(page);
       await setView(page, 'expert');
     },
   },
   {
     id: 'measurements',
-    open: async page => {
+    open: async (page) => {
       await openPack(page);
       await goToStep(page, 'Measurements (POM)');
       await page.getByRole('heading', { name: 'Measurements (POM)', level: 2 }).waitFor();
@@ -68,7 +76,7 @@ function readBaseline(): Record<string, BaselineEntry> {
 test("records today's numbers", async ({ browser, request }, testInfo) => {
   const listed = await request.get('/api/v1/projects?view=summary', { headers: devHeaders('customer_alpha') });
   expect(listed.status()).toBe(200);
-  const packIds = ((await listed.json()) as { projects: { id: string }[] }).projects.map(p => p.id);
+  const packIds = ((await listed.json()) as { projects: { id: string }[] }).projects.map((p) => p.id);
 
   const screens: Record<string, ScreenRecord> = {};
   for (const screen of SCREENS) {
@@ -102,7 +110,7 @@ test("records today's numbers", async ({ browser, request }, testInfo) => {
     baseline[project] = { recordedAt: new Date().toISOString(), viewport, screens };
     fs.writeFileSync(BASELINE_FILE, `${JSON.stringify(baseline, null, 2)}\n`);
   }
-  expect(Object.keys(readBaseline()[project]?.screens ?? {})).toEqual(SCREENS.map(s => s.id));
+  expect(Object.keys(readBaseline()[project]?.screens ?? {})).toEqual(SCREENS.map((s) => s.id));
 });
 
 test('known bug: Menu button shows at 1024px', async ({ page }, testInfo) => {

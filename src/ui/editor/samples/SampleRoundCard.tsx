@@ -1,21 +1,17 @@
-import { useMemo, useRef, useState } from 'react';
 import { Camera, Check, ChevronLeft, ChevronRight, Plus, Ruler, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
 import { formatDimensionDisplay } from '../../../domain/measurementEngine';
-import {
-  isPendingSampleChange,
-  sampleDecisionAllowsChanges,
-  summarizeSampleRound,
-} from '../../../domain/sampleEngine';
+import { isPendingSampleChange, sampleDecisionAllowsChanges, summarizeSampleRound } from '../../../domain/sampleEngine';
 import {
   FIT_COMMENT_CATEGORY_LABELS,
+  type FitCommentCategory,
   FitCommentCategorySchema,
+  type FitCommentPriority,
   FitCommentPrioritySchema,
   SAMPLE_DECISION_LABELS,
   SAMPLE_STAGE_LABELS,
-  SampleDecisionSchema,
-  type FitCommentCategory,
-  type FitCommentPriority,
   type SampleDecision,
+  SampleDecisionSchema,
   type SampleMeasurement,
   type SampleRound,
 } from '../../../domain/sampleSchemas';
@@ -27,11 +23,7 @@ import { Select, SelectItem } from '../../components/Select';
 import { StatusChip } from '../../components/StatusChip';
 import { TextField } from '../../components/TextField';
 import { SAMPLES_STEP } from '../../copy/terms';
-import {
-  describeSampleMeasurement,
-  parseDecimalInput,
-  pendingSpecChanges,
-} from './sampleChanges';
+import { describeSampleMeasurement, parseDecimalInput, pendingSpecChanges } from './sampleChanges';
 
 export type SampleRoundCardProps = {
   round: SampleRound;
@@ -94,12 +86,12 @@ export function SampleRoundCard({
 
   const summary = useMemo(() => summarizeSampleRound(round), [round]);
   const pending = useMemo(() => pendingSpecChanges(project, round), [project, round]);
-  const pomsById = useMemo(() => new Map(project.pointsOfMeasure.map(p => [p.id, p])), [project.pointsOfMeasure]);
+  const pomsById = useMemo(() => new Map(project.pointsOfMeasure.map((p) => [p.id, p])), [project.pointsOfMeasure]);
   const previousMeasured = useMemo(
-    () => new Map((previous?.measurements ?? []).map(m => [m.pomId, m.measuredValue])),
+    () => new Map((previous?.measurements ?? []).map((m) => [m.pomId, m.measuredValue])),
     [previous],
   );
-  const colorway = project.colorways.find(c => c.id === round.colorwayId);
+  const colorway = project.colorways.find((c) => c.id === round.colorwayId);
   const decided = round.decision !== 'pending';
   const canApply = !isReadOnly && sampleDecisionAllowsChanges(round) && pending.length > 0;
   const safeIndex = Math.min(measureIndex, Math.max(0, round.measurements.length - 1));
@@ -126,8 +118,10 @@ export function SampleRoundCard({
     const rowPending = isPendingSampleChange(m);
     const rowLabel = `${m.pomCode} ${m.pomName}`;
     const prevValue = previousMeasured.get(m.pomId) ?? null;
-    const measuredValue = m.pomId in measuredDrafts ? measuredDrafts[m.pomId] : m.measuredValue === null ? '' : String(m.measuredValue);
-    const requestedValue = m.pomId in specDrafts ? specDrafts[m.pomId] : m.requestedSpecValue === null ? '' : String(m.requestedSpecValue);
+    const measuredValue =
+      m.pomId in measuredDrafts ? measuredDrafts[m.pomId] : m.measuredValue === null ? '' : String(m.measuredValue);
+    const requestedValue =
+      m.pomId in specDrafts ? specDrafts[m.pomId] : m.requestedSpecValue === null ? '' : String(m.requestedSpecValue);
 
     const tolText =
       m.toleranceMinus === null && m.tolerancePlus === null
@@ -142,11 +136,15 @@ export function SampleRoundCard({
               <span className="font-mono">{m.pomCode}</span> {m.pomName}
             </p>
             <p className="text-[15px] text-muted">
-              Spec: <strong className="font-mono text-text">{formatDimensionDisplay(m.specValue, precision)} {m.unit}</strong>
+              Spec:{' '}
+              <strong className="font-mono text-text">
+                {formatDimensionDisplay(m.specValue, precision)} {m.unit}
+              </strong>
               {' · '}Allowed difference: <span className="font-mono text-text">{tolText}</span>
               {previous && (
                 <>
-                  {' · '}Round {previous.roundNumber}: <span className="font-mono text-text">{formatDimensionDisplay(prevValue, precision)}</span>
+                  {' · '}Round {previous.roundNumber}:{' '}
+                  <span className="font-mono text-text">{formatDimensionDisplay(prevValue, precision)}</span>
                 </>
               )}
             </p>
@@ -167,13 +165,13 @@ export function SampleRoundCard({
               disabled={isReadOnly}
               value={measuredValue}
               placeholder={m.unit}
-              onChange={e => {
+              onChange={(e) => {
                 const raw = e.target.value;
-                setMeasuredDrafts(prev => ({ ...prev, [m.pomId]: raw }));
+                setMeasuredDrafts((prev) => ({ ...prev, [m.pomId]: raw }));
                 onUpdateMeasurement(m.pomId, { measuredValue: parseDecimalInput(raw) });
               }}
               onBlur={() =>
-                setMeasuredDrafts(prev => {
+                setMeasuredDrafts((prev) => {
                   const next = { ...prev };
                   delete next[m.pomId];
                   return next;
@@ -188,7 +186,8 @@ export function SampleRoundCard({
               <>
                 <span className="text-[15px] font-semibold text-text">New spec ({m.unit})</span>
                 <p className="flex min-h-12 items-center text-[15px] text-accent">
-                  {formatDimensionDisplay(m.requestedSpecValue, precision)} {m.unit} (in pack since {m.changeAppliedAt.slice(0, 10)})
+                  {formatDimensionDisplay(m.requestedSpecValue, precision)} {m.unit} (in pack since{' '}
+                  {m.changeAppliedAt.slice(0, 10)})
                 </p>
               </>
             ) : (
@@ -201,13 +200,13 @@ export function SampleRoundCard({
                   disabled={isReadOnly || removed}
                   value={requestedValue}
                   placeholder={m.unit}
-                  onChange={e => {
+                  onChange={(e) => {
                     const raw = e.target.value;
-                    setSpecDrafts(prev => ({ ...prev, [m.pomId]: raw }));
+                    setSpecDrafts((prev) => ({ ...prev, [m.pomId]: raw }));
                     onUpdateMeasurement(m.pomId, { requestedSpecValue: parseDecimalInput(raw) });
                   }}
                   onBlur={() =>
-                    setSpecDrafts(prev => {
+                    setSpecDrafts((prev) => {
                       const next = { ...prev };
                       delete next[m.pomId];
                       return next;
@@ -225,7 +224,7 @@ export function SampleRoundCard({
             aria-label={`Note for ${rowLabel}`}
             value={m.note}
             isReadOnly={isReadOnly}
-            onChange={note => onUpdateMeasurement(m.pomId, { note: note.slice(0, 300) })}
+            onChange={(note) => onUpdateMeasurement(m.pomId, { note: note.slice(0, 300) })}
           />
         </div>
       </div>
@@ -250,9 +249,7 @@ export function SampleRoundCard({
           <StatusChip tone={round.decision === 'approved' ? 'done' : round.decision === 'rejected' ? 'error' : 'todo'}>
             {SAMPLE_DECISION_LABELS[round.decision]}
           </StatusChip>
-          <StatusChip tone="todo">
-            {`${summary.measured} of ${summary.total} measured`}
-          </StatusChip>
+          <StatusChip tone="todo">{`${summary.measured} of ${summary.total} measured`}</StatusChip>
           {summary.outOfTolerance > 0 && (
             <StatusChip tone="error">{`${summary.outOfTolerance} out of allowed difference`}</StatusChip>
           )}
@@ -288,7 +285,7 @@ export function SampleRoundCard({
           {round.measurements.length > 0 && (
             <div className="flex flex-col gap-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="inline-flex rounded-button bg-wash p-1" role="group" aria-label="Measurement view">
+                <fieldset className="m-0 inline-flex border-0 rounded-button bg-wash p-1" aria-label="Measurement view">
                   <button
                     type="button"
                     aria-pressed={viewMode === 'one'}
@@ -309,7 +306,7 @@ export function SampleRoundCard({
                   >
                     {SAMPLES_STEP.allRows}
                   </button>
-                </div>
+                </fieldset>
 
                 {viewMode === 'one' && (
                   <div className="flex items-center gap-2">
@@ -319,7 +316,7 @@ export function SampleRoundCard({
                     <Button
                       variant="quiet"
                       isDisabled={safeIndex <= 0}
-                      onPress={() => setMeasureIndex(i => Math.max(0, i - 1))}
+                      onPress={() => setMeasureIndex((i) => Math.max(0, i - 1))}
                     >
                       <ChevronLeft className="size-4" aria-hidden />
                       Previous
@@ -327,7 +324,7 @@ export function SampleRoundCard({
                     {safeIndex < round.measurements.length - 1 && (
                       <Button
                         variant="quiet"
-                        onPress={() => setMeasureIndex(i => Math.min(round.measurements.length - 1, i + 1))}
+                        onPress={() => setMeasureIndex((i) => Math.min(round.measurements.length - 1, i + 1))}
                       >
                         Next
                         <ChevronRight className="size-4" aria-hidden />
@@ -339,7 +336,7 @@ export function SampleRoundCard({
 
               {viewMode === 'one' && currentRow
                 ? renderMeasurementEditor(currentRow)
-                : round.measurements.map(m => renderMeasurementEditor(m))}
+                : round.measurements.map((m) => renderMeasurementEditor(m))}
             </div>
           )}
 
@@ -350,7 +347,7 @@ export function SampleRoundCard({
                 {SAMPLES_STEP.fitCommentsTitle} ({round.comments.length})
               </h5>
               {!isReadOnly && (
-                <Button variant="quiet" onPress={() => setAddingComment(v => !v)}>
+                <Button variant="quiet" onPress={() => setAddingComment((v) => !v)}>
                   <Plus className="size-4" aria-hidden />
                   {addingComment ? SAMPLES_STEP.cancel : SAMPLES_STEP.addFitComment}
                 </Button>
@@ -361,7 +358,7 @@ export function SampleRoundCard({
               <p className="text-[15px] text-muted">{SAMPLES_STEP.noFitComments}</p>
             ) : (
               <ul className="flex flex-col gap-3">
-                {round.comments.map(comment => (
+                {round.comments.map((comment) => (
                   <FitCommentItem
                     key={comment.id}
                     comment={comment}
@@ -369,16 +366,16 @@ export function SampleRoundCard({
                     isReadOnly={isReadOnly}
                     canRemove={!isReadOnly && !decided}
                     uploading={uploading === comment.id}
-                    onToggleResolved={resolved =>
+                    onToggleResolved={(resolved) =>
                       onUpdateComment(comment.id, { status: resolved ? 'resolved' : 'open' })
                     }
-                    onUploadPhotos={files => onUploadPhotos(files, comment.id)}
-                    onRemovePhoto={assetId =>
-                      onUpdate(cur => ({
+                    onUploadPhotos={(files) => onUploadPhotos(files, comment.id)}
+                    onRemovePhoto={(assetId) =>
+                      onUpdate((cur) => ({
                         ...cur,
-                        comments: cur.comments.map(c =>
+                        comments: cur.comments.map((c) =>
                           c.id === comment.id
-                            ? { ...c, photoAssetIds: c.photoAssetIds.filter(id => id !== assetId) }
+                            ? { ...c, photoAssetIds: c.photoAssetIds.filter((id) => id !== assetId) }
                             : c,
                         ),
                       }))
@@ -396,18 +393,18 @@ export function SampleRoundCard({
                     label="Garment area"
                     placeholder="Shoulder"
                     value={draftComment.section}
-                    onChange={section => setDraftComment(prev => ({ ...prev, section: section.slice(0, 80) }))}
+                    onChange={(section) => setDraftComment((prev) => ({ ...prev, section: section.slice(0, 80) }))}
                   />
                   <Select
                     label="Linked measurement"
                     value={draftComment.pomId || '__none'}
-                    onChange={key => {
+                    onChange={(key) => {
                       if (key === null) return;
-                      setDraftComment(prev => ({ ...prev, pomId: key === '__none' ? '' : String(key) }));
+                      setDraftComment((prev) => ({ ...prev, pomId: key === '__none' ? '' : String(key) }));
                     }}
                   >
                     <SelectItem id="__none">None</SelectItem>
-                    {project.pointsOfMeasure.map(pom => (
+                    {project.pointsOfMeasure.map((pom) => (
                       <SelectItem key={pom.id} id={pom.id}>
                         {`${pom.pomCode} ${pom.name}`}
                       </SelectItem>
@@ -417,25 +414,25 @@ export function SampleRoundCard({
                 <TextField
                   label="What you see"
                   value={draftComment.issue}
-                  onChange={issue => setDraftComment(prev => ({ ...prev, issue: issue.slice(0, 400) }))}
+                  onChange={(issue) => setDraftComment((prev) => ({ ...prev, issue: issue.slice(0, 400) }))}
                 />
                 <TextField
                   label="Change to make"
                   value={draftComment.requestedChange}
-                  onChange={requestedChange =>
-                    setDraftComment(prev => ({ ...prev, requestedChange: requestedChange.slice(0, 400) }))
+                  onChange={(requestedChange) =>
+                    setDraftComment((prev) => ({ ...prev, requestedChange: requestedChange.slice(0, 400) }))
                   }
                 />
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <Select
                     label="Type"
                     value={draftComment.category}
-                    onChange={key => {
+                    onChange={(key) => {
                       if (key === null) return;
-                      setDraftComment(prev => ({ ...prev, category: FitCommentCategorySchema.parse(String(key)) }));
+                      setDraftComment((prev) => ({ ...prev, category: FitCommentCategorySchema.parse(String(key)) }));
                     }}
                   >
-                    {FitCommentCategorySchema.options.map(option => (
+                    {FitCommentCategorySchema.options.map((option) => (
                       <SelectItem key={option} id={option}>
                         {FIT_COMMENT_CATEGORY_LABELS[option]}
                       </SelectItem>
@@ -444,12 +441,12 @@ export function SampleRoundCard({
                   <Select
                     label="Priority"
                     value={draftComment.priority}
-                    onChange={key => {
+                    onChange={(key) => {
                       if (key === null) return;
-                      setDraftComment(prev => ({ ...prev, priority: FitCommentPrioritySchema.parse(String(key)) }));
+                      setDraftComment((prev) => ({ ...prev, priority: FitCommentPrioritySchema.parse(String(key)) }));
                     }}
                   >
-                    {FitCommentPrioritySchema.options.map(option => (
+                    {FitCommentPrioritySchema.options.map((option) => (
                       <SelectItem key={option} id={option}>
                         {option[0].toUpperCase() + option.slice(1)}
                       </SelectItem>
@@ -475,15 +472,15 @@ export function SampleRoundCard({
                 label="Decision"
                 value={round.decision}
                 isDisabled={isReadOnly}
-                onChange={key => {
+                onChange={(key) => {
                   if (key === null) return;
-                  onUpdate(cur => ({
+                  onUpdate((cur) => ({
                     ...cur,
                     decision: SampleDecisionSchema.parse(String(key)) as SampleDecision,
                   }));
                 }}
               >
-                {SampleDecisionSchema.options.map(option => (
+                {SampleDecisionSchema.options.map((option) => (
                   <SelectItem
                     key={option}
                     id={option}
@@ -497,7 +494,7 @@ export function SampleRoundCard({
                 label="Decision note"
                 value={round.decisionNote}
                 isReadOnly={isReadOnly}
-                onChange={decisionNote => onUpdate(cur => ({ ...cur, decisionNote: decisionNote.slice(0, 600) }))}
+                onChange={(decisionNote) => onUpdate((cur) => ({ ...cur, decisionNote: decisionNote.slice(0, 600) }))}
               />
             </div>
 
@@ -520,24 +517,18 @@ export function SampleRoundCard({
       )}
 
       {/* Preview Dialog before applying agreed changes */}
-      <Dialog
-        isOpen={applyOpen}
-        onOpenChange={setApplyOpen}
-        title={SAMPLES_STEP.applyDialogTitle}
-      >
+      <Dialog isOpen={applyOpen} onOpenChange={setApplyOpen} title={SAMPLES_STEP.applyDialogTitle}>
         <div className="flex flex-col gap-4">
           <p className="text-[15px] text-muted">{SAMPLES_STEP.applyDialogHelp}</p>
           <ul className="flex flex-col gap-2">
-            {pending.map(item => (
+            {pending.map((item) => (
               <li key={item.pomId} className="rounded-card bg-surface p-3 text-[15px]">
                 <span className="font-mono font-bold">{item.pomCode}</span> {item.pomName}:{' '}
                 <span className="font-mono">
                   {item.fromValue ?? '—'} → {item.toValue} {item.unit}
                 </span>{' '}
                 (size {round.sizeCode})
-                {item.removed && (
-                  <span className="block text-danger">Removed from the pack — will be skipped.</span>
-                )}
+                {item.removed && <span className="block text-danger">Removed from the pack — will be skipped.</span>}
               </li>
             ))}
           </ul>
@@ -586,9 +577,7 @@ function FitCommentItem({
   return (
     <li className="flex flex-col gap-2 rounded-card bg-raised p-4">
       <div className="flex flex-wrap items-center gap-2">
-        <StatusChip tone={comment.priority === 'high' ? 'error' : 'todo'}>
-          {`${comment.priority} priority`}
-        </StatusChip>
+        <StatusChip tone={comment.priority === 'high' ? 'error' : 'todo'}>{`${comment.priority} priority`}</StatusChip>
         <StatusChip tone="todo">{FIT_COMMENT_CATEGORY_LABELS[comment.category]}</StatusChip>
         {pomCode && <StatusChip tone="todo">{pomCode}</StatusChip>}
         {comment.carriedFromCommentId && <StatusChip tone="warning">From previous round</StatusChip>}
@@ -616,7 +605,7 @@ function FitCommentItem({
               accept="image/*"
               multiple
               className="hidden"
-              onChange={e => {
+              onChange={(e) => {
                 onUploadPhotos(e.target.files);
                 e.target.value = '';
               }}
@@ -646,7 +635,7 @@ function FitCommentItem({
               >
                 <img
                   src={`/api/v1/assets/${encodeURIComponent(assetId)}/download`}
-                  alt={`Comment on ${comment.section || 'the sample'}, photo ${idx + 1}`}
+                  alt={`Comment on ${comment.section || 'the sample'}, attachment ${idx + 1}`}
                   loading="lazy"
                   className="size-20 object-cover"
                 />

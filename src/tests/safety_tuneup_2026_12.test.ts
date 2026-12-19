@@ -1,9 +1,9 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import test from 'node:test';
 import zlib from 'node:zlib';
 import ExcelJS from 'exceljs';
 import {
@@ -17,10 +17,7 @@ import { EphemeralFilesystemR2Driver } from '../server/cloudStorageAbstraction';
 import { SqliteTechPackStore } from '../server/sqliteRepository';
 
 /** Builds a minimal valid ZIP buffer (stored or deflated + streaming descriptor) for security tests. */
-function makeTestZip(
-  entries: Record<string, string>,
-  options: { streamingDeflate?: boolean } = {}
-): Buffer {
+function makeTestZip(entries: Record<string, string>, options: { streamingDeflate?: boolean } = {}): Buffer {
   const localParts: Buffer[] = [];
   const centralParts: Buffer[] = [];
   let offset = 0;
@@ -117,7 +114,8 @@ test('xlsx XML bouncer rejects oversized sheetId (CVE-2026-128342)', async () =>
 });
 
 test('xlsx XML bouncer rejects oversized row number in standard and streaming ZIPs (CVE-2026-128343)', async () => {
-  const xml = '<?xml version="1.0"?><worksheet><sheetData><row r="9999999"><c r="A9999999"><v>1</v></c></row></sheetData></worksheet>';
+  const xml =
+    '<?xml version="1.0"?><worksheet><sheetData><row r="9999999"><c r="A9999999"><v>1</v></c></row></sheetData></worksheet>';
   const stored = makeTestZip({ 'xl/worksheets/sheet1.xml': xml });
   const streaming = makeTestZip({ 'xl/worksheets/sheet1.xml': xml }, { streamingDeflate: true });
   assert.throws(() => inspectXlsxXmlBounds(stored), /Security rejection:.*row number/i);
@@ -135,7 +133,7 @@ test('xlsx XML bouncer rejects oversized drawing anchor column (CVE-2026-128344)
 });
 
 test('xlsx XML bouncer rejects oversized worksheet formula (CVE-2026-128345)', async () => {
-  const longFormula = 'A1+'.repeat(2000) + '1';
+  const longFormula = `${'A1+'.repeat(2000)}1`;
   const evil = makeTestZip({
     'xl/worksheets/sheet1.xml': `<?xml version="1.0"?><worksheet><sheetData><row r="1"><c r="A1"><f>${longFormula}</f></c></row></sheetData></worksheet>`,
   });
@@ -223,7 +221,10 @@ test('index.html uses Paper & Ink body tokens, PDF.js disables scripting, and re
   assert.ok(!indexHtml.includes('#FAF9F6'), 'index.html must not hardcode #FAF9F6');
   assert.ok(!indexHtml.includes('stone-900'), 'index.html must not use old Tailwind stone-900');
   assert.ok(indexHtml.includes('bg-bg text-text'), 'index.html uses Paper & Ink bg-bg text-text tokens');
-  assert.ok(indexHtml.includes('selection:bg-btn-bg selection:text-btn-text'), 'index.html selection keeps 15:1 contrast in both light and dark themes');
+  assert.ok(
+    indexHtml.includes('selection:bg-btn-bg selection:text-btn-text'),
+    'index.html selection keeps 15:1 contrast in both light and dark themes',
+  );
 
   const pdfStudio = fs.readFileSync(path.resolve('src/ui/editor/check/FactoryPdfStudio.tsx'), 'utf8');
   assert.match(pdfStudio, /enableXfa:\s*false/, 'FactoryPdfStudio explicitly disables XFA form rendering');

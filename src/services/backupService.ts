@@ -1,12 +1,12 @@
 import {
   CURRENT_SCHEMA_VERSION,
-  PortableProjectArchive,
+  type PortableProjectArchive,
   PortableProjectArchiveSchema,
-  ProjectRevisionRecord,
-  TechPackProject,
+  type ProjectRevisionRecord,
+  type TechPackProject,
   TechPackProjectSchema,
 } from '../domain/schemas';
-import { ActorIdentity, IBackupRestoreService } from './contracts';
+import type { ActorIdentity, IBackupRestoreService } from './contracts';
 
 /**
  * Deterministic portable checksum (FNV-1a 64-bit / dual-lane hex digest)
@@ -15,8 +15,8 @@ import { ActorIdentity, IBackupRestoreService } from './contracts';
 export function computeDeterministicChecksum(payload: string): string {
   let h1 = 0xdeadbeef ^ payload.length;
   let h2 = 0x41c6ce57 ^ payload.length;
-  for (let i = 0, ch; i < payload.length; i++) {
-    ch = payload.charCodeAt(i);
+  for (let i = 0; i < payload.length; i++) {
+    const ch = payload.charCodeAt(i);
     h1 = Math.imul(h1 ^ ch, 2654435761);
     h2 = Math.imul(h2 ^ ch, 1597334677);
   }
@@ -31,7 +31,7 @@ export class BackupRestoreService implements IBackupRestoreService {
   createPortableArchive(
     actor: ActorIdentity,
     project: TechPackProject,
-    revisions: ProjectRevisionRecord[]
+    revisions: ProjectRevisionRecord[],
   ): PortableProjectArchive {
     const canonicalProject = TechPackProjectSchema.parse(project);
     const canonicalProjectJson = JSON.stringify(canonicalProject);
@@ -60,7 +60,7 @@ export class BackupRestoreService implements IBackupRestoreService {
     const expectedChecksum = computeDeterministicChecksum(JSON.stringify(archive.project));
     if (archive.checksumSha256Hex !== expectedChecksum) {
       throw new Error(
-        `Archive integrity check failed: checksum mismatch (expected ${expectedChecksum}, got ${archive.checksumSha256Hex}).`
+        `Archive integrity check failed: checksum mismatch (expected ${expectedChecksum}, got ${archive.checksumSha256Hex}).`,
       );
     }
     return archive;

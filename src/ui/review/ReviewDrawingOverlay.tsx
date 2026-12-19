@@ -1,9 +1,6 @@
 import { MapPin } from 'lucide-react';
 import type { TechPackProject } from '../../domain/schemas';
-import type {
-  DrawingFeedbackReference,
-  StructuredFeedbackItem,
-} from '../../domain/submissionWorkflowSchemas';
+import type { DrawingFeedbackReference, StructuredFeedbackItem } from '../../domain/submissionWorkflowSchemas';
 import { Button } from '../components/Button';
 import { STAFF_REVIEW } from '../copy/terms';
 import { formatDrawingPinLabel, type PinFeedbackInput } from './reviewHelpers';
@@ -42,7 +39,7 @@ export function ReviewDrawingOverlay({
 
   const artWidth = activeDrawing.artboard?.width || 1000;
   const artHeight = activeDrawing.artboard?.height || 620;
-  const drawingPins = feedbackItems.filter(item => item.drawingRef?.drawingId === activeDrawing.id);
+  const drawingPins = feedbackItems.filter((item) => item.drawingRef?.drawingId === activeDrawing.id);
 
   const pinAt = (px: number, py: number) => {
     onPinFeedback({
@@ -83,7 +80,7 @@ export function ReviewDrawingOverlay({
       </div>
 
       {drawings.length > 1 && (
-        <div role="group" aria-label="Drawing views" className="flex flex-wrap gap-2">
+        <fieldset aria-label="Drawing views" className="m-0 flex flex-wrap gap-2 border-0 p-0">
           {drawings.map((drawing, index) => (
             <Button
               key={drawing.id}
@@ -95,7 +92,7 @@ export function ReviewDrawingOverlay({
               {drawing.title} ({drawing.viewType})
             </Button>
           ))}
-        </div>
+        </fieldset>
       )}
 
       <div className="flex flex-col gap-3 rounded-card bg-wash p-3">
@@ -105,11 +102,17 @@ export function ReviewDrawingOverlay({
           viewBox={`0 0 ${artWidth} ${artHeight}`}
           data-testid="review-drawing-overlay-svg"
           className="h-80 w-full cursor-crosshair rounded-chip bg-raised"
-          onClick={event => {
+          onClick={(event) => {
             const rect = event.currentTarget.getBoundingClientRect();
             const px = Math.round(((event.clientX - rect.left) / rect.width) * artWidth);
             const py = Math.round(((event.clientY - rect.top) / rect.height) * artHeight);
             pinAt(px, py);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              pinAt(Math.round(artWidth / 2), Math.round(artHeight / 2));
+            }
           }}
         >
           <rect x={0} y={0} width={artWidth} height={artHeight} fill="var(--color-raised)" />
@@ -128,7 +131,7 @@ export function ReviewDrawingOverlay({
           )}
 
           {/* Frozen vector shapes rendered read-only */}
-          {(activeDrawing.vectorObjects ?? []).map(obj => {
+          {(activeDrawing.vectorObjects ?? []).map((obj) => {
             if (!obj.visible) return null;
             const stroke = obj.strokeColor || 'var(--color-text)';
             const strokeWidth = obj.strokeWidth || 1.5;
@@ -188,7 +191,7 @@ export function ReviewDrawingOverlay({
           })}
 
           {/* Frozen customer callout annotations */}
-          {(activeDrawing.annotations ?? []).map(ann => (
+          {(activeDrawing.annotations ?? []).map((ann) => (
             <g key={ann.id}>
               <line
                 x1={ann.anchorX}

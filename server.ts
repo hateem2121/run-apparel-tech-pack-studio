@@ -1,40 +1,53 @@
-import { resolveAutoBackupTarget, resolveStudioStorage, studioLockPath } from './src/server/storagePaths';
 import { AutoBackupService } from './src/server/autoBackupService';
 import { getScanRecognitionAvailability } from './src/server/scanRecognition';
+import { resolveAutoBackupTarget, resolveStudioStorage, studioLockPath } from './src/server/storagePaths';
 import 'dotenv/config';
-import compression from 'compression';
 import crypto from 'node:crypto';
-import express, { Express, Request, Response } from 'express';
+import fs from 'node:fs';
 import path from 'node:path';
+import compression from 'compression';
+import express, { type Express, type Request, type Response } from 'express';
 import { createServer as createViteServer } from 'vite';
-import { migrateProjectSchema } from './src/domain/schemas';
 import { CostingSheetSchema } from './src/domain/costingSchemas';
 import { buildBomCsv, buildTechPackExcelWorkbook } from './src/domain/excelExportEngine';
 import { FactoryEngineeringOverlaySchema } from './src/domain/factoryOverlaySchemas';
+import {
+  decodeSpreadsheetText,
+  executeNonAiOcr,
+  parseUploadedDocumentBuffer,
+  proposeColumnMappings,
+} from './src/domain/importEngine';
+import {
+  IMPORT_FORMAT_CAPABILITY_MATRIX,
+  ImportCommitRequestSchema,
+  ImportMappingConfigurationSchema,
+  ImportTargetDomainSchema,
+} from './src/domain/importSchemas';
+import {
+  BUILT_IN_PDF_PRESETS,
+  PdfDocumentConfigurationSchema,
+  PdfPublishRequestSchema,
+} from './src/domain/pdfPublishingSchemas';
 import { validateTechPackProject } from './src/domain/validationEngine';
 import { buildProjectAssetsZip } from './src/server/artworkBundleService';
 import { ProjectAssetStorageService } from './src/server/assetStorageService';
 import {
   EphemeralFilesystemR2Driver,
-  IR2CompatibleObjectStorageDriver,
+  type IR2CompatibleObjectStorageDriver,
 } from './src/server/cloudStorageAbstraction';
+import { devBackupRecoveryService } from './src/server/devBackupService';
 import {
   AccountSessionService,
+  DEFAULT_INVITATION_TTL_HOURS,
+  DEFAULT_SESSION_TTL_HOURS,
   parseCookiesHeader,
+  SESSION_COOKIE_NAME,
   serializeClearSessionCookie,
   serializeSessionCookie,
-  SESSION_COOKIE_NAME,
   verifyCsrfAndOrigin,
 } from './src/server/securityService';
-import {
-  NotFoundError,
-  OptimisticConcurrencyError,
-  SqliteTechPackStore,
-} from './src/server/sqliteRepository';
-import {
-  InvalidWorkflowTransitionError,
-  SubmissionWorkflowService,
-} from './src/server/submissionWorkflowService';
+import { NotFoundError, OptimisticConcurrencyError, SqliteTechPackStore } from './src/server/sqliteRepository';
+import { InvalidWorkflowTransitionError, SubmissionWorkflowService } from './src/server/submissionWorkflowService';
 import {
   AuthenticationError,
   AuthorizationError,
@@ -45,9 +58,8 @@ import {
   RateLimitError,
   resolveDevelopmentActor,
 } from './src/services/authService';
-import fs from 'node:fs';
 import { backupRestoreService } from './src/services/backupService';
-import {
+import type {
   ActorIdentity,
   CreateTemplateDraftInput,
   InstantiateProjectFromTemplateInput,
@@ -57,29 +69,6 @@ import {
   UpdateTemplateDraftInput,
 } from './src/services/contracts';
 import { drawingDocumentService } from './src/services/drawingAdapter';
-import { devBackupRecoveryService } from './src/server/devBackupService';
-import {
-  DEFAULT_INVITATION_TTL_HOURS,
-  DEFAULT_SESSION_TTL_HOURS,
-} from './src/server/securityService';
-import {
-  IMPORT_FORMAT_CAPABILITY_MATRIX,
-  ImportCommitRequestSchema,
-  ImportMappingConfigurationSchema,
-  ImportTargetDomainSchema,
-} from './src/domain/importSchemas';
-import {
-  decodeSpreadsheetText,
-  executeNonAiOcr,
-  parseUploadedDocumentBuffer,
-  proposeColumnMappings,
-} from './src/domain/importEngine';
-import {
-  BUILT_IN_PDF_PRESETS,
-  createDefaultPdfConfigurationForPreset,
-  PdfDocumentConfigurationSchema,
-  PdfPublishRequestSchema,
-} from './src/domain/pdfPublishingSchemas';
 
 const VECTORCRAFT_VERSION = '0.25.3';
 const VECTORCRAFT_CHECKSUM = '5b51e4b63f54f1e624beba2a65ed7570eac5d14998849bddfdf9d2ca398e4e24';
@@ -90,9 +79,11 @@ function vectorCraftDirectory(env: NodeJS.ProcessEnv) {
 
 function vectorCraftInstalled(directory: string): boolean {
   try {
-    return fs.readFileSync(path.join(directory, '.run-verified-release'), 'utf8').trim() === VECTORCRAFT_CHECKSUM &&
+    return (
+      fs.readFileSync(path.join(directory, '.run-verified-release'), 'utf8').trim() === VECTORCRAFT_CHECKSUM &&
       fs.statSync(path.join(directory, 'index.html')).isFile() &&
-      fs.readdirSync(directory).some(file => file.endsWith('.wasm'));
+      fs.readdirSync(directory).some((file) => file.endsWith('.wasm'))
+    );
   } catch {
     return false;
   }
@@ -113,16 +104,8 @@ export const autoBackupService = AUTO_BACKUP_TARGET.enabled
   ? new AutoBackupService({ databasePath: DB_PATH, attachmentsDir: R2_DIR, directory: AUTO_BACKUP_TARGET.directory })
   : null;
 export const authAccountService = new AccountSessionService(store.driver);
-export const assetStorageService = new ProjectAssetStorageService(
-  store.driver,
-  r2PreviewStore,
-  store
-);
-export const submissionWorkflowService = new SubmissionWorkflowService(
-  store,
-  r2PreviewStore,
-  authAccountService
-);
+export const assetStorageService = new ProjectAssetStorageService(store.driver, r2PreviewStore, store);
+export const submissionWorkflowService = new SubmissionWorkflowService(store, r2PreviewStore, authAccountService);
 if (isDevAuthFixturesAllowed()) store.seedDevelopmentStarterIfEmpty();
 
 export interface ResolvedRequestAuthContext {
@@ -150,7 +133,7 @@ export interface ResolvedRequestAuthContext {
 export async function resolveRequestAuthContext(
   req: Request,
   accountSvc: AccountSessionService = authAccountService,
-  env: NodeJS.ProcessEnv = process.env
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<ResolvedRequestAuthContext> {
   const cookies = parseCookiesHeader(req.header('cookie'));
   const rawSessionToken = cookies[SESSION_COOKIE_NAME];
@@ -159,7 +142,7 @@ export async function resolveRequestAuthContext(
     const validated = await accountSvc.validateSessionToken(rawSessionToken);
     if (!validated) {
       throw new AuthenticationError(
-        'Your session has expired, been revoked, or your account has been suspended. Please sign in again.'
+        'Your session has expired, been revoked, or your account has been suspended. Please sign in again.',
       );
     }
 
@@ -181,12 +164,11 @@ export async function resolveRequestAuthContext(
 
   if (!isDevAuthFixturesAllowed(env)) {
     throw new AuthenticationError(
-      'Authentication required: please sign in with an active RUN APPAREL Tech Pack Studio account.'
+      'Authentication required: please sign in with an active RUN APPAREL Tech Pack Studio account.',
     );
   }
 
-  const fixtureHeader =
-    req.header('x-dev-actor-fixture') || (req.query.actor as string | undefined);
+  const fixtureHeader = req.header('x-dev-actor-fixture') || (req.query.actor as string | undefined);
   const devActor = resolveDevelopmentActor(fixtureHeader, env);
   return {
     actor: devActor,
@@ -219,7 +201,8 @@ function mayShowTestResetCode(req: Request, env: NodeJS.ProcessEnv): boolean {
 }
 
 const INTERNAL_ERROR_CODE_RE = /^(ERR_SQLITE|SQLITE_|ENOENT|EACCES|EPERM|EISDIR|EMFILE|ENOSPC|ECONNREFUSED|ETIMEDOUT)/i;
-const INTERNAL_LEAK_MESSAGE_RE = /(SQLITE_[A-Z_]+|no such table|no such column|FOREIGN KEY constraint|database is locked|node:sqlite|\/Users\/|\/var\/|\/etc\/|C:\\\\)/i;
+const INTERNAL_LEAK_MESSAGE_RE =
+  /(SQLITE_[A-Z_]+|no such table|no such column|FOREIGN KEY constraint|database is locked|node:sqlite|\/Users\/|\/var\/|\/etc\/|C:\\\\)/i;
 
 function isUnexpectedInternalError(err: unknown): boolean {
   if (!(err instanceof Error)) return true;
@@ -287,14 +270,18 @@ export function handleApiError(res: Response, err: unknown): void {
   res.status(400).json({ error: message, code: 'BAD_REQUEST' });
 }
 
-function sendSubmissionPdf(req: Request, res: Response, pdf: {
-  fileName: string;
-  sha256Hex: string;
-  sizeBytes: number;
-  pageCount: number | null;
-  statusLabel?: string | null;
-  pdfBytes: Uint8Array;
-}) {
+function sendSubmissionPdf(
+  req: Request,
+  res: Response,
+  pdf: {
+    fileName: string;
+    sha256Hex: string;
+    sizeBytes: number;
+    pageCount: number | null;
+    statusLabel?: string | null;
+    pdfBytes: Uint8Array;
+  },
+) {
   res.setHeader('Cache-Control', 'private, no-store, max-age=0');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
@@ -326,20 +313,20 @@ export function createTechPackExpressApp(options?: {
   autoBackup?: AutoBackupService | null;
   env?: NodeJS.ProcessEnv;
 }): Express {
-  const activeAutoBackup = options && 'autoBackup' in options ? options.autoBackup ?? null : autoBackupService;
+  const activeAutoBackup = options && 'autoBackup' in options ? (options.autoBackup ?? null) : autoBackupService;
   const activeStore = options?.projectStore ?? store;
   const activeR2 = options?.r2Driver ?? r2PreviewStore;
   const env = options?.env ?? process.env;
-  const activeAccountSvc =
-    options?.accountService ?? new AccountSessionService(activeStore.driver, { env });
+  const activeAccountSvc = options?.accountService ?? new AccountSessionService(activeStore.driver, { env });
   const emailDeliveryMode = activeAccountSvc.emailAdapter.isProductionProviderVerified
-    ? 'email' : env.NODE_ENV === 'production' ? 'unavailable' : 'development_outbox';
+    ? 'email'
+    : env.NODE_ENV === 'production'
+      ? 'unavailable'
+      : 'development_outbox';
   const activeAssetSvc =
-    options?.assetService ??
-    new ProjectAssetStorageService(activeStore.driver, activeR2, activeStore);
+    options?.assetService ?? new ProjectAssetStorageService(activeStore.driver, activeR2, activeStore);
   const activeWorkflowSvc =
-    options?.workflowService ??
-    new SubmissionWorkflowService(activeStore, activeR2, activeAccountSvc);
+    options?.workflowService ?? new SubmissionWorkflowService(activeStore, activeR2, activeAccountSvc);
 
   const app = express();
   app.disable('x-powered-by');
@@ -367,8 +354,7 @@ export function createTechPackExpressApp(options?: {
       const bootstrapStatus = await activeAccountSvc.getBootstrapStatus(env);
       const devFixturesEnabled = isDevAuthFixturesAllowed(env);
 
-      let authMode: 'session_cookie' | 'development_fixture_preview' | 'unauthenticated' =
-        'unauthenticated';
+      let authMode: 'session_cookie' | 'development_fixture_preview' | 'unauthenticated' = 'unauthenticated';
       let activeActor: ActorIdentity | null = null;
       let csrfToken: string | undefined;
 
@@ -385,8 +371,7 @@ export function createTechPackExpressApp(options?: {
           res.setHeader('Set-Cookie', serializeClearSessionCookie(isRequestHttps(req, env)));
         }
       } else if (devFixturesEnabled) {
-        const fixtureHeader =
-          req.header('x-dev-actor-fixture') || (req.query.actor as string | undefined);
+        const fixtureHeader = req.header('x-dev-actor-fixture') || (req.query.actor as string | undefined);
         activeActor = resolveDevelopmentActor(fixtureHeader, env);
         authMode = 'development_fixture_preview';
       }
@@ -394,12 +379,11 @@ export function createTechPackExpressApp(options?: {
       const configuredInvitationTtlHours = Math.max(
         1,
         Number.parseInt(env.INVITATION_TTL_HOURS || String(DEFAULT_INVITATION_TTL_HOURS), 10) ||
-          DEFAULT_INVITATION_TTL_HOURS
+          DEFAULT_INVITATION_TTL_HOURS,
       );
       const configuredSessionTtlHours = Math.max(
         1,
-        Number.parseInt(env.SESSION_TTL_HOURS || String(DEFAULT_SESSION_TTL_HOURS), 10) ||
-          DEFAULT_SESSION_TTL_HOURS
+        Number.parseInt(env.SESSION_TTL_HOURS || String(DEFAULT_SESSION_TTL_HOURS), 10) || DEFAULT_SESSION_TTL_HOURS,
       );
       const vectorCraftWasmReady = vectorCraftInstalled(vectorCraftDirectory(env));
 
@@ -483,8 +467,7 @@ export function createTechPackExpressApp(options?: {
       }
 
       if (devFixturesEnabled) {
-        const fixtureHeader =
-          req.header('x-dev-actor-fixture') || (req.query.actor as string | undefined);
+        const fixtureHeader = req.header('x-dev-actor-fixture') || (req.query.actor as string | undefined);
         const actor = resolveDevelopmentActor(fixtureHeader, env);
         res.json({
           authenticated: false,
@@ -520,14 +503,14 @@ export function createTechPackExpressApp(options?: {
           ipAddress: req.ip || '127.0.0.1',
           userAgent: req.header('user-agent') || 'unknown',
         },
-        env
+        env,
       );
 
       res.setHeader(
         'Set-Cookie',
         serializeSessionCookie(result.rawSessionToken, {
           isSecureContext: isRequestHttps(req, env),
-        })
+        }),
       );
 
       res.status(201).json({
@@ -559,7 +542,7 @@ export function createTechPackExpressApp(options?: {
         'Set-Cookie',
         serializeSessionCookie(result.rawSessionToken, {
           isSecureContext: isRequestHttps(req, env),
-        })
+        }),
       );
 
       res.json({
@@ -629,7 +612,7 @@ export function createTechPackExpressApp(options?: {
         'Set-Cookie',
         serializeSessionCookie(result.rawSessionToken, {
           isSecureContext: isRequestHttps(req, env),
-        })
+        }),
       );
 
       res.status(201).json({
@@ -647,7 +630,10 @@ export function createTechPackExpressApp(options?: {
     try {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
       if (actor.role === 'admin' && emailDeliveryMode === 'unavailable') {
-        res.status(503).json({ error: 'Invitation email is unavailable. Set up email delivery before inviting someone.', code: 'EMAIL_UNAVAILABLE' });
+        res.status(503).json({
+          error: 'Invitation email is unavailable. Set up email delivery before inviting someone.',
+          code: 'EMAIL_UNAVAILABLE',
+        });
         return;
       }
       const { email, role, organizationId, organizationName, expiresInHours } = req.body ?? {};
@@ -674,7 +660,9 @@ export function createTechPackExpressApp(options?: {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
       if (actor.role !== 'admin') throw new AuthorizationError('Only administrators can browse customer workspaces.');
       const records = await activeStore.driver
-        .prepare("SELECT id, name FROM organizations WHERE organization_type = 'customer' AND status = 'active' ORDER BY name, id")
+        .prepare(
+          "SELECT id, name FROM organizations WHERE organization_type = 'customer' AND status = 'active' ORDER BY name, id",
+        )
         .all<{ id: string; name: string }>();
       res.json({ workspaces: records });
     } catch (err) {
@@ -765,19 +753,20 @@ export function createTechPackExpressApp(options?: {
   app.post('/api/v1/auth/recovery/request', async (req, res) => {
     try {
       if (emailDeliveryMode === 'unavailable') {
-        res.status(503).json({ error: 'Password reset email is unavailable. Contact your workspace administrator for help.', code: 'EMAIL_UNAVAILABLE' });
+        res.status(503).json({
+          error: 'Password reset email is unavailable. Contact your workspace administrator for help.',
+          code: 'EMAIL_UNAVAILABLE',
+        });
         return;
       }
       const { email } = req.body ?? {};
-      const result = await activeAccountSvc.requestPasswordRecovery(
-        String(email ?? ''),
-        req.ip || '127.0.0.1'
-      );
+      const result = await activeAccountSvc.requestPasswordRecovery(String(email ?? ''), req.ip || '127.0.0.1');
       res.json({
         accepted: result.accepted,
-        message: emailDeliveryMode === 'development_outbox'
-          ? 'If this account exists, the reset code will appear in the local test inbox.'
-          : 'If this account exists, check its inbox for a password reset code.',
+        message:
+          emailDeliveryMode === 'development_outbox'
+            ? 'If this account exists, the reset code will appear in the local test inbox.'
+            : 'If this account exists, check its inbox for a password reset code.',
         previewRecoveryToken: mayShowTestResetCode(req, env) ? result.devTokenForTestingOnly : undefined,
       });
     } catch (err) {
@@ -839,11 +828,7 @@ export function createTechPackExpressApp(options?: {
     try {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
       const { reason } = req.body ?? {};
-      const user = await activeAccountSvc.suspendUserAccount(
-        actor,
-        req.params.id,
-        reason ? String(reason) : undefined
-      );
+      const user = await activeAccountSvc.suspendUserAccount(actor, req.params.id, reason ? String(reason) : undefined);
       res.json({ user });
     } catch (err) {
       handleApiError(res, err);
@@ -893,14 +878,19 @@ export function createTechPackExpressApp(options?: {
         const entries: ProjectListEntry[] = [];
         for (const project of projects) {
           const { id, organizationId, lifecycleState, revisionLabel, updatedAt } = project;
-          const { styleCode, styleName, categoryId, customCategoryName, seasonOrCollection, productSummary } = project.style;
+          const { styleCode, styleName, categoryId, customCategoryName, seasonOrCollection, productSummary } =
+            project.style;
           const { folder, tags, isFavorite } = project.organization;
           const { errors, verifiedMeasurements, totalMeasurements } = validateTechPackProject(project).counts;
           // The newest submission, through the same reader and access check as
           // GET /projects/:id/submissions (newest first; nothing for factory accounts).
           const [latest] = await activeWorkflowSvc.listProjectSubmissions(actor, id);
           entries.push({
-            id, organizationId, lifecycleState, revisionLabel, updatedAt,
+            id,
+            organizationId,
+            lifecycleState,
+            revisionLabel,
+            updatedAt,
             style: { styleCode, styleName, categoryId, customCategoryName, seasonOrCollection, productSummary },
             organization: { folder, tags, isFavorite },
             counts: { errors, verifiedMeasurements, totalMeasurements },
@@ -1052,11 +1042,7 @@ export function createTechPackExpressApp(options?: {
     try {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
       const { customerNotes } = req.body ?? {};
-      const result = await activeStore.submitProjectToRunApparel(
-        actor,
-        req.params.id,
-        customerNotes ?? ''
-      );
+      const result = await activeStore.submitProjectToRunApparel(actor, req.params.id, customerNotes ?? '');
       const submissions = await activeStore.listSubmissionsForProject(actor, req.params.id);
       res.status(201).json({ ...result, submissions });
     } catch (err) {
@@ -1068,11 +1054,7 @@ export function createTechPackExpressApp(options?: {
   app.post('/api/v1/projects/:id/submissions', async (req, res) => {
     try {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
-      const created = await activeWorkflowSvc.createSubmission(
-        actor,
-        req.params.id,
-        req.body ?? {}
-      );
+      const created = await activeWorkflowSvc.createSubmission(actor, req.params.id, req.body ?? {});
       const submissions = await activeWorkflowSvc.listProjectSubmissions(actor, req.params.id);
       res.status(created.idempotentReplay ? 200 : 201).json({
         ...created,
@@ -1112,16 +1094,10 @@ export function createTechPackExpressApp(options?: {
       const queuePage = await activeWorkflowSvc.listStaffReviewQueue(actor, {
         search: typeof req.query.search === 'string' ? req.query.search : undefined,
         state: typeof req.query.state === 'string' ? (req.query.state as never) : 'all',
-        organizationId:
-          typeof req.query.organizationId === 'string' ? req.query.organizationId : undefined,
-        categoryId:
-          typeof req.query.categoryId === 'string' ? (req.query.categoryId as never) : 'all',
-        assignment:
-          typeof req.query.assignment === 'string' ? (req.query.assignment as never) : 'all',
-        sortBy:
-          typeof req.query.sortBy === 'string'
-            ? (req.query.sortBy as never)
-            : 'priority_default',
+        organizationId: typeof req.query.organizationId === 'string' ? req.query.organizationId : undefined,
+        categoryId: typeof req.query.categoryId === 'string' ? (req.query.categoryId as never) : 'all',
+        assignment: typeof req.query.assignment === 'string' ? (req.query.assignment as never) : 'all',
+        sortBy: typeof req.query.sortBy === 'string' ? (req.query.sortBy as never) : 'priority_default',
         page: req.query.page ? Number(req.query.page) : 1,
         pageSize: req.query.pageSize ? Number(req.query.pageSize) : 25,
       });
@@ -1171,7 +1147,7 @@ export function createTechPackExpressApp(options?: {
         actor,
         req.params.submissionId,
         decision,
-        summaryNotes
+        summaryNotes,
       );
       res.json({ submission: updatedSubmission });
     } catch (err) {
@@ -1183,11 +1159,7 @@ export function createTechPackExpressApp(options?: {
   app.post('/api/v1/submissions/:submissionId/start-review', async (req, res) => {
     try {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
-      const result = await activeWorkflowSvc.startTechnicalReview(
-        actor,
-        req.params.submissionId,
-        req.body ?? {}
-      );
+      const result = await activeWorkflowSvc.startTechnicalReview(actor, req.params.submissionId, req.body ?? {});
       res.json(result);
     } catch (err) {
       handleApiError(res, err);
@@ -1198,11 +1170,7 @@ export function createTechPackExpressApp(options?: {
   app.post('/api/v1/submissions/:submissionId/assign', async (req, res) => {
     try {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
-      const submission = await activeWorkflowSvc.assignReviewer(
-        actor,
-        req.params.submissionId,
-        req.body ?? {}
-      );
+      const submission = await activeWorkflowSvc.assignReviewer(actor, req.params.submissionId, req.body ?? {});
       res.json({ submission });
     } catch (err) {
       handleApiError(res, err);
@@ -1213,11 +1181,7 @@ export function createTechPackExpressApp(options?: {
   app.post('/api/v1/submissions/:submissionId/decisions', async (req, res) => {
     try {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
-      const result = await activeWorkflowSvc.recordReviewDecision(
-        actor,
-        req.params.submissionId,
-        req.body ?? {}
-      );
+      const result = await activeWorkflowSvc.recordReviewDecision(actor, req.params.submissionId, req.body ?? {});
       res.status(result.idempotentReplay ? 200 : 201).json(result);
     } catch (err) {
       handleApiError(res, err);
@@ -1228,11 +1192,7 @@ export function createTechPackExpressApp(options?: {
   app.post('/api/v1/submissions/:submissionId/withdraw', async (req, res) => {
     try {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
-      const submission = await activeWorkflowSvc.withdrawSubmission(
-        actor,
-        req.params.submissionId,
-        req.body ?? {}
-      );
+      const submission = await activeWorkflowSvc.withdrawSubmission(actor, req.params.submissionId, req.body ?? {});
       res.json({ submission });
     } catch (err) {
       handleApiError(res, err);
@@ -1243,11 +1203,7 @@ export function createTechPackExpressApp(options?: {
   app.post('/api/v1/submissions/:submissionId/archive', async (req, res) => {
     try {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
-      const submission = await activeWorkflowSvc.archiveSubmission(
-        actor,
-        req.params.submissionId,
-        req.body ?? {}
-      );
+      const submission = await activeWorkflowSvc.archiveSubmission(actor, req.params.submissionId, req.body ?? {});
       res.json({ submission });
     } catch (err) {
       handleApiError(res, err);
@@ -1258,11 +1214,7 @@ export function createTechPackExpressApp(options?: {
   app.post('/api/v1/submissions/:submissionId/feedback', async (req, res) => {
     try {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
-      const feedbackItem = await activeWorkflowSvc.createFeedbackItem(
-        actor,
-        req.params.submissionId,
-        req.body ?? {}
-      );
+      const feedbackItem = await activeWorkflowSvc.createFeedbackItem(actor, req.params.submissionId, req.body ?? {});
       res.status(201).json({ feedbackItem });
     } catch (err) {
       handleApiError(res, err);
@@ -1277,7 +1229,7 @@ export function createTechPackExpressApp(options?: {
         actor,
         req.params.submissionId,
         req.params.feedbackId,
-        req.body ?? {}
+        req.body ?? {},
       );
       res.json({ feedbackItem });
     } catch (err) {
@@ -1293,7 +1245,7 @@ export function createTechPackExpressApp(options?: {
         actor,
         req.params.submissionId,
         req.params.feedbackId,
-        req.body ?? {}
+        req.body ?? {},
       );
       res.json({ feedbackItem });
     } catch (err) {
@@ -1305,10 +1257,7 @@ export function createTechPackExpressApp(options?: {
   app.get('/api/v1/submissions/:submissionId/pdf', async (req, res) => {
     try {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
-      const result = await activeWorkflowSvc.downloadSubmittedPdf(
-        actor,
-        req.params.submissionId
-      );
+      const result = await activeWorkflowSvc.downloadSubmittedPdf(actor, req.params.submissionId);
       sendSubmissionPdf(req, res, result);
     } catch (err) {
       handleApiError(res, err);
@@ -1331,10 +1280,7 @@ export function createTechPackExpressApp(options?: {
   app.get('/api/v1/submissions/:submissionId/review-summary-pdf', async (req, res) => {
     try {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
-      const result = await activeWorkflowSvc.generateReviewSummaryPdf(
-        actor,
-        req.params.submissionId
-      );
+      const result = await activeWorkflowSvc.generateReviewSummaryPdf(actor, req.params.submissionId);
       sendSubmissionPdf(req, res, result);
     } catch (err) {
       handleApiError(res, err);
@@ -1348,7 +1294,7 @@ export function createTechPackExpressApp(options?: {
       const { asset, bytes } = await activeWorkflowSvc.downloadFrozenAsset(
         actor,
         req.params.submissionId,
-        req.params.frozenAssetId
+        req.params.frozenAssetId,
       );
       res.setHeader('Cache-Control', 'private, no-store, max-age=0');
       res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -1363,10 +1309,7 @@ export function createTechPackExpressApp(options?: {
       }
 
       res.setHeader('Content-Type', asset.mimeType || 'application/octet-stream');
-      res.setHeader(
-        'Content-Disposition',
-        `attachment; filename="${asset.sanitizedName || 'attachment'}"`
-      );
+      res.setHeader('Content-Disposition', `attachment; filename="${asset.sanitizedName || 'attachment'}"`);
       res.setHeader('X-Content-SHA256', asset.sha256Hex);
       res.send(Buffer.from(bytes));
     } catch (err) {
@@ -1428,14 +1371,7 @@ export function createTechPackExpressApp(options?: {
   app.post('/api/v1/projects/:id/assets', async (req, res) => {
     try {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
-      const {
-        fileName,
-        mimeType,
-        contentBase64OrUtf8,
-        encoding,
-        assetCategory,
-        isSubmissionShared,
-      } = req.body ?? {};
+      const { fileName, mimeType, contentBase64OrUtf8, encoding, assetCategory, isSubmissionShared } = req.body ?? {};
 
       const asset = await activeAssetSvc.uploadProjectAsset(actor, {
         projectId: req.params.id,
@@ -1457,10 +1393,7 @@ export function createTechPackExpressApp(options?: {
   app.get('/api/v1/assets/:assetId/download', async (req, res) => {
     try {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
-      const { asset, body, safeHeaders } = await activeAssetSvc.downloadProjectAsset(
-        actor,
-        req.params.assetId
-      );
+      const { asset, body, safeHeaders } = await activeAssetSvc.downloadProjectAsset(actor, req.params.assetId);
       for (const [headerName, headerVal] of Object.entries(safeHeaders)) {
         res.setHeader(headerName, headerVal);
       }
@@ -1474,7 +1407,11 @@ export function createTechPackExpressApp(options?: {
           } catch {
             // Older attachments may have an unlabelled encoding. The original bytes are still downloadable.
           }
-        } else if (asset.mimeType.startsWith('text/') || asset.mimeType === 'image/svg+xml' || asset.mimeType === 'application/json') {
+        } else if (
+          asset.mimeType.startsWith('text/') ||
+          asset.mimeType === 'image/svg+xml' ||
+          asset.mimeType === 'application/json'
+        ) {
           contentUtf8 = bytes.toString('utf8');
         }
         res.json({
@@ -1535,7 +1472,7 @@ export function createTechPackExpressApp(options?: {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
       const { rawArchiveJson } = req.body;
       const verifiedArchive = backupRestoreService.parseAndVerifyArchive(
-        typeof rawArchiveJson === 'string' ? rawArchiveJson : JSON.stringify(rawArchiveJson)
+        typeof rawArchiveJson === 'string' ? rawArchiveJson : JSON.stringify(rawArchiveJson),
       );
       const importedProject = await activeStore.importPortableProject(actor, verifiedArchive.project);
       res.status(201).json({ project: importedProject });
@@ -1549,9 +1486,11 @@ export function createTechPackExpressApp(options?: {
     try {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
       const { projectId, search, before } = req.query;
-      if ((projectId !== undefined && typeof projectId !== 'string') ||
-          (before !== undefined && typeof before !== 'string') ||
-          (search !== undefined && (typeof search !== 'string' || search.length > 160))) {
+      if (
+        (projectId !== undefined && typeof projectId !== 'string') ||
+        (before !== undefined && typeof before !== 'string') ||
+        (search !== undefined && (typeof search !== 'string' || search.length > 160))
+      ) {
         throw new Error('Check your search and try again.');
       }
       const requestedLimit = Number(req.query.limit ?? 100);
@@ -1571,9 +1510,7 @@ export function createTechPackExpressApp(options?: {
       }
       const label = String(req.body?.label ?? 'admin-checkpoint');
       const backupResult = devBackupRecoveryService.createConsistentDevelopmentBackup(label);
-      const restoreReport = devBackupRecoveryService.verifyIsolatedRestore(
-        backupResult.sqliteSnapshotPath
-      );
+      const restoreReport = devBackupRecoveryService.verifyIsolatedRestore(backupResult.sqliteSnapshotPath);
       await activeStore.recordEvent({
         actorUserId: actor.userId,
         actorRole: actor.role,
@@ -1606,7 +1543,12 @@ export function createTechPackExpressApp(options?: {
         res.json({ enabled: false, backups: [] });
         return;
       }
-      res.json({ enabled: true, directory: activeAutoBackup.directory, due: activeAutoBackup.isDue(), backups: activeAutoBackup.list() });
+      res.json({
+        enabled: true,
+        directory: activeAutoBackup.directory,
+        due: activeAutoBackup.isDue(),
+        backups: activeAutoBackup.list(),
+      });
     } catch (err) {
       handleApiError(res, err);
     }
@@ -1629,9 +1571,17 @@ export function createTechPackExpressApp(options?: {
         organizationId: actor.organizationId,
         action: 'system.dev_backup_created',
         summary: `Backup ${manifest.folderName}: restore test ${manifest.restoreCheck.passed ? 'passed' : 'failed'}`,
-        metadata: { folder: manifest.folderName, passed: manifest.restoreCheck.passed, projectsCount: manifest.restoreCheck.counts.projects },
+        metadata: {
+          folder: manifest.folderName,
+          passed: manifest.restoreCheck.passed,
+          projectsCount: manifest.restoreCheck.counts.projects,
+        },
       });
-      res.status(201).json({ folderName: manifest.folderName, passed: manifest.restoreCheck.passed, problems: manifest.restoreCheck.problems });
+      res.status(201).json({
+        folderName: manifest.folderName,
+        passed: manifest.restoreCheck.passed,
+        problems: manifest.restoreCheck.problems,
+      });
     } catch (err) {
       handleApiError(res, err);
     }
@@ -1664,14 +1614,26 @@ export function createTechPackExpressApp(options?: {
         lifecycleState: ((req.query.state as string) || 'all') as TemplateListFilter['lifecycleState'],
       };
       const templates = await activeStore.listTemplates(actor, filter);
-      const catalog = req.query.format === 'summary' ? templates.map(template => ({
-        id: template.id, name: template.name, slug: template.slug, familyId: template.familyId,
-        productType: template.productType, productSubtype: template.productSubtype,
-        description: template.description, tags: template.tags, versionLabel: template.versionLabel,
-        lifecycleState: template.lifecycleState, sizeScaleType: template.sizeScaleType,
-        defaultBaseSizeCode: template.defaultBaseSizeCode, measurementCount: template.pomDefinitionIds.length,
-        materialCount: template.bomSlots.length, defaultComponentCount: template.defaultComponentBlockIds.length,
-      })) : templates;
+      const catalog =
+        req.query.format === 'summary'
+          ? templates.map((template) => ({
+              id: template.id,
+              name: template.name,
+              slug: template.slug,
+              familyId: template.familyId,
+              productType: template.productType,
+              productSubtype: template.productSubtype,
+              description: template.description,
+              tags: template.tags,
+              versionLabel: template.versionLabel,
+              lifecycleState: template.lifecycleState,
+              sizeScaleType: template.sizeScaleType,
+              defaultBaseSizeCode: template.defaultBaseSizeCode,
+              measurementCount: template.pomDefinitionIds.length,
+              materialCount: template.bomSlots.length,
+              defaultComponentCount: template.defaultComponentBlockIds.length,
+            }))
+          : templates;
       res.json({ templates: catalog, summary: activeStore.getTemplateCatalogSummarySync() });
     } catch (err) {
       handleApiError(res, err);
@@ -1731,7 +1693,7 @@ export function createTechPackExpressApp(options?: {
       const template = await activeStore.submitTemplateForReview(
         actor,
         req.params.id,
-        reviewNotes ? String(reviewNotes) : undefined
+        reviewNotes ? String(reviewNotes) : undefined,
       );
       res.json({ template });
     } catch (err) {
@@ -1747,7 +1709,7 @@ export function createTechPackExpressApp(options?: {
       const result = await activeStore.publishTemplate(
         actor,
         req.params.id,
-        changeSummary ? String(changeSummary) : undefined
+        changeSummary ? String(changeSummary) : undefined,
       );
       res.json(result);
     } catch (err) {
@@ -1760,11 +1722,7 @@ export function createTechPackExpressApp(options?: {
     try {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
       const { reason } = req.body ?? {};
-      const template = await activeStore.unpublishTemplate(
-        actor,
-        req.params.id,
-        reason ? String(reason) : undefined
-      );
+      const template = await activeStore.unpublishTemplate(actor, req.params.id, reason ? String(reason) : undefined);
       res.json({ template });
     } catch (err) {
       handleApiError(res, err);
@@ -1776,11 +1734,7 @@ export function createTechPackExpressApp(options?: {
     try {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
       const { reason } = req.body ?? {};
-      const template = await activeStore.archiveTemplate(
-        actor,
-        req.params.id,
-        reason ? String(reason) : undefined
-      );
+      const template = await activeStore.archiveTemplate(actor, req.params.id, reason ? String(reason) : undefined);
       res.json({ template });
     } catch (err) {
       handleApiError(res, err);
@@ -1792,11 +1746,7 @@ export function createTechPackExpressApp(options?: {
     try {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
       const { reason } = req.body ?? {};
-      const template = await activeStore.deprecateTemplate(
-        actor,
-        req.params.id,
-        reason ? String(reason) : undefined
-      );
+      const template = await activeStore.deprecateTemplate(actor, req.params.id, reason ? String(reason) : undefined);
       res.json({ template });
     } catch (err) {
       handleApiError(res, err);
@@ -1824,11 +1774,7 @@ export function createTechPackExpressApp(options?: {
     try {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
       const targetTemplateId = (req.query.targetTemplateId as string) || undefined;
-      const diff = await activeStore.previewProjectTemplateMigration(
-        actor,
-        req.params.id,
-        targetTemplateId
-      );
+      const diff = await activeStore.previewProjectTemplateMigration(actor, req.params.id, targetTemplateId);
       res.json({ diff });
     } catch (err) {
       handleApiError(res, err);
@@ -1844,7 +1790,7 @@ export function createTechPackExpressApp(options?: {
         actor,
         req.params.id,
         String(targetTemplateId ?? ''),
-        Boolean(userConfirmedMigration)
+        Boolean(userConfirmedMigration),
       );
       const revisions = await activeStore.listRevisions(actor, req.params.id);
       const validationReport = validateTechPackProject(project);
@@ -1917,14 +1863,7 @@ export function createTechPackExpressApp(options?: {
       if (!identityAccessService.canUploadProjectAsset(actor, project)) {
         throw new AuthorizationError('You do not have permission to import documents into this project.');
       }
-      const {
-        fileName,
-        mimeType,
-        contentBase64OrUtf8,
-        encoding,
-        headerRowIndex,
-        assetCategory,
-      } = req.body ?? {};
+      const { fileName, mimeType, contentBase64OrUtf8, encoding, headerRowIndex, assetCategory } = req.body ?? {};
 
       const enc = encoding === 'utf8' ? 'utf8' : 'base64';
       const rawBuffer =
@@ -1942,9 +1881,7 @@ export function createTechPackExpressApp(options?: {
         mimeType: String(mimeType ?? ''),
         buffer: rawBuffer,
         headerRowIndex:
-          typeof headerRowIndex === 'number' && Number.isFinite(headerRowIndex)
-            ? headerRowIndex
-            : undefined,
+          typeof headerRowIndex === 'number' && Number.isFinite(headerRowIndex) ? headerRowIndex : undefined,
       });
 
       const asset = await activeAssetSvc.uploadProjectAsset(actor, {
@@ -1995,7 +1932,7 @@ export function createTechPackExpressApp(options?: {
       const { parsedDoc, latestPreviewPlan, status } = await activeStore.getImportSession(
         actor,
         req.params.id,
-        req.params.sessionId
+        req.params.sessionId,
       );
       res.json({ parsedDoc, latestPreviewPlan, status });
     } catch (err) {
@@ -2010,11 +1947,9 @@ export function createTechPackExpressApp(options?: {
         activeStore.getImportSession(actor, req.params.id, req.params.sessionId),
         activeStore.getProjectById(actor, req.params.id),
       ]);
-      const sheet = session.parsedDoc.sheets.find(sheet => sheet.sheetId === req.query.sheetId);
+      const sheet = session.parsedDoc.sheets.find((sheet) => sheet.sheetId === req.query.sheetId);
       if (!sheet) throw new NotFoundError('Choose a sheet from the current file.');
-      const targetDomain = req.query.targetDomain
-        ? ImportTargetDomainSchema.parse(req.query.targetDomain)
-        : undefined;
+      const targetDomain = req.query.targetDomain ? ImportTargetDomainSchema.parse(req.query.targetDomain) : undefined;
       res.json({ suggestedMapping: proposeColumnMappings({ sheet, project, targetDomain }) });
     } catch (err) {
       handleApiError(res, err);
@@ -2037,15 +1972,18 @@ export function createTechPackExpressApp(options?: {
       if (original.detectedFormat !== 'csv' && original.detectedFormat !== 'xlsx') {
         throw new Error('Choose an Excel or CSV sheet to change the row with column names.');
       }
-      const previous = original.sheets.find(sheet => sheet.sheetId === sheetId);
+      const previous = original.sheets.find((sheet) => sheet.sheetId === sheetId);
       if (!previous) throw new NotFoundError('Choose a sheet from the current file.');
-      if (!Number.isSafeInteger(rowNumber) || rowNumber < 1 ||
-          (previous.sourceRowCount !== undefined && rowNumber > previous.sourceRowCount)) {
+      if (
+        !Number.isSafeInteger(rowNumber) ||
+        rowNumber < 1 ||
+        (previous.sourceRowCount !== undefined && rowNumber > previous.sourceRowCount)
+      ) {
         throw new Error('Enter the number of a row in this sheet.');
       }
       const domain = targetDomain ? ImportTargetDomainSchema.parse(targetDomain) : undefined;
       const { body } = await activeAssetSvc.downloadProjectAsset(actor, original.sourceAssetId);
-      const headerRowsBySheet = new Map(original.sheets.map(sheet => [sheet.sheetId, sheet.detectedHeaderRowIndex]));
+      const headerRowsBySheet = new Map(original.sheets.map((sheet) => [sheet.sheetId, sheet.detectedHeaderRowIndex]));
       headerRowsBySheet.set(previous.sheetId, rowNumber - 1);
       const reparsed = await parseUploadedDocumentBuffer({
         importSessionId: sessionId,
@@ -2056,7 +1994,7 @@ export function createTechPackExpressApp(options?: {
         buffer: Buffer.from(body),
         headerRowsBySheet,
       });
-      const sheet = reparsed.sheets.find(candidate => candidate.sheetId === sheetId);
+      const sheet = reparsed.sheets.find((candidate) => candidate.sheetId === sheetId);
       if (reparsed.sha256Hex !== original.sha256Hex) {
         throw new OptimisticConcurrencyError('The attached file changed. Choose the correct file and try again.');
       }
@@ -2064,7 +2002,11 @@ export function createTechPackExpressApp(options?: {
         throw new Error('Enter the number of a row in this sheet.');
       }
       const parsedDoc = await activeStore.updateImportSessionParsedDoc(
-        actor, projectId, sessionId, reparsed, session.parsedDocumentJson
+        actor,
+        projectId,
+        sessionId,
+        reparsed,
+        session.parsedDocumentJson,
       );
       res.json({ parsedDoc, suggestedMapping: proposeColumnMappings({ sheet, project, targetDomain: domain }) });
     } catch (err) {
@@ -2077,20 +2019,12 @@ export function createTechPackExpressApp(options?: {
     try {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
       const { sourcePageOrRegion, manualOverrideText, pageNumber = 1 } = req.body ?? {};
-      const session = await activeStore.getImportSession(
-        actor,
-        req.params.id,
-        req.params.sessionId
-      );
+      const session = await activeStore.getImportSession(actor, req.params.id, req.params.sessionId);
       const project = await activeStore.getProjectById(actor, req.params.id);
 
-      const { body } = await activeAssetSvc.downloadProjectAsset(
-        actor,
-        session.parsedDoc.sourceAssetId
-      );
-      const pageLimit = session.parsedDoc.mimeType === 'application/pdf'
-        ? Math.max(1, session.parsedDoc.pdfPages.length)
-        : 1;
+      const { body } = await activeAssetSvc.downloadProjectAsset(actor, session.parsedDoc.sourceAssetId);
+      const pageLimit =
+        session.parsedDoc.mimeType === 'application/pdf' ? Math.max(1, session.parsedDoc.pdfPages.length) : 1;
       if (!Number.isSafeInteger(pageNumber) || pageNumber < 1 || pageNumber > pageLimit) {
         throw new Error('Choose a page within the uploaded document.');
       }
@@ -2103,14 +2037,15 @@ export function createTechPackExpressApp(options?: {
         mimeType: session.parsedDoc.mimeType,
         pageNumber,
         sourcePageOrRegion: sourcePageOrRegion ? String(sourcePageOrRegion).slice(0, 120) : undefined,
-        manualOverrideText:
-          typeof manualOverrideText === 'string' ? manualOverrideText : undefined,
+        manualOverrideText: typeof manualOverrideText === 'string' ? manualOverrideText : undefined,
       });
 
       const scanSheetId = isPdf ? `ocr_extracted_page_${pageNumber}` : 'ocr_extracted_sheet_1';
       const previousScanPage = session.parsedDoc.ocrResult?.sourcePageOrRegion;
-      const updatedSheets = session.parsedDoc.sheets.filter(sheet =>
-        sheet.sheetId !== scanSheetId && !(isPdf && sheet.sheetId === 'ocr_extracted_sheet_1' && previousScanPage === `Page ${pageNumber}`),
+      const updatedSheets = session.parsedDoc.sheets.filter(
+        (sheet) =>
+          sheet.sheetId !== scanSheetId &&
+          !(isPdf && sheet.sheetId === 'ocr_extracted_sheet_1' && previousScanPage === `Page ${pageNumber}`),
       );
       if (extractedSheet) {
         updatedSheets.unshift(extractedSheet);
@@ -2125,7 +2060,7 @@ export function createTechPackExpressApp(options?: {
           ocrResult,
           sheets: updatedSheets,
         },
-        session.parsedDocumentJson
+        session.parsedDocumentJson,
       );
 
       await activeStore.recordEvent({
@@ -2143,9 +2078,7 @@ export function createTechPackExpressApp(options?: {
         },
       });
 
-      const suggestedMapping = extractedSheet
-        ? proposeColumnMappings({ sheet: extractedSheet, project })
-        : undefined;
+      const suggestedMapping = extractedSheet ? proposeColumnMappings({ sheet: extractedSheet, project }) : undefined;
 
       res.json({ parsedDoc: updatedDoc, ocrResult, suggestedMapping });
     } catch (err) {
@@ -2162,7 +2095,7 @@ export function createTechPackExpressApp(options?: {
         actor,
         req.params.id,
         req.params.sessionId,
-        mappingConfig
+        mappingConfig,
       );
       res.json({ previewPlan });
     } catch (err) {
@@ -2179,7 +2112,7 @@ export function createTechPackExpressApp(options?: {
         actor,
         req.params.id,
         req.params.sessionId,
-        commitReq
+        commitReq,
       );
       const revisions = await activeStore.listRevisions(actor, req.params.id);
       const validationReport = validateTechPackProject(result.project);
@@ -2199,8 +2132,7 @@ export function createTechPackExpressApp(options?: {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
       const { rawArchiveJson, customStyleCode, customStyleName } = req.body ?? {};
       const result = await activeStore.importPortableArchiveAsNewProject(actor, {
-        rawArchiveJson:
-          typeof rawArchiveJson === 'string' ? rawArchiveJson : JSON.stringify(rawArchiveJson),
+        rawArchiveJson: typeof rawArchiveJson === 'string' ? rawArchiveJson : JSON.stringify(rawArchiveJson),
         customStyleCode: customStyleCode ? String(customStyleCode) : undefined,
         customStyleName: customStyleName ? String(customStyleName) : undefined,
       });
@@ -2307,11 +2239,7 @@ export function createTechPackExpressApp(options?: {
     try {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
       const parsedConfig = PdfDocumentConfigurationSchema.parse(req.body?.config ?? req.body);
-      const config = await activeStore.saveProjectPdfConfiguration(
-        actor,
-        req.params.id,
-        parsedConfig
-      );
+      const config = await activeStore.saveProjectPdfConfiguration(actor, req.params.id, parsedConfig);
       res.json({ config });
     } catch (err) {
       handleApiError(res, err);
@@ -2371,8 +2299,7 @@ export function createTechPackExpressApp(options?: {
         sourceType: rawBody.sourceType ?? 'live_draft',
         sourceReferenceId: rawBody.sourceReferenceId || undefined,
         configuration: rawBody.configuration ?? savedConfig,
-        recordAuditEvent:
-          rawBody.recordAuditEvent !== undefined ? Boolean(rawBody.recordAuditEvent) : true,
+        recordAuditEvent: rawBody.recordAuditEvent !== undefined ? Boolean(rawBody.recordAuditEvent) : true,
       });
 
       const { rendered, auditRecord } = await activeStore.publishProjectTechPackPdf(
@@ -2382,7 +2309,7 @@ export function createTechPackExpressApp(options?: {
         async (r2Key) => {
           const obj = await activeR2.get(r2Key);
           return obj ? obj.body : null;
-        }
+        },
       );
 
       const safeStyle = rendered.layoutModel.styleCode.replace(/[^A-Za-z0-9_-]/g, '_');
@@ -2432,8 +2359,10 @@ export function createTechPackExpressApp(options?: {
   app.get('/api/v1/projects/:id/export/xlsx', async (req, res) => {
     try {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
-      const { project, factoryOverlay, showSupplierNames } =
-        await activeStore.resolveAuthorizedStructuredExport(actor, req.params.id);
+      const { project, factoryOverlay, showSupplierNames } = await activeStore.resolveAuthorizedStructuredExport(
+        actor,
+        req.params.id,
+      );
       const xlsxBytes = await buildTechPackExcelWorkbook(project, {
         factoryOverlay,
         showSupplierNames,
@@ -2444,10 +2373,7 @@ export function createTechPackExpressApp(options?: {
 
       res.setHeader('Cache-Control', 'private, no-store, max-age=0');
       res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader(
-        'Content-Type',
-        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      );
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
       res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
       res.send(Buffer.from(xlsxBytes));
     } catch (err) {
@@ -2459,8 +2385,10 @@ export function createTechPackExpressApp(options?: {
   app.get('/api/v1/projects/:id/export/bom.csv', async (req, res) => {
     try {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
-      const { project, factoryOverlay, showSupplierNames } =
-        await activeStore.resolveAuthorizedStructuredExport(actor, req.params.id);
+      const { project, factoryOverlay, showSupplierNames } = await activeStore.resolveAuthorizedStructuredExport(
+        actor,
+        req.params.id,
+      );
       const csvText = buildBomCsv(project, {
         factoryOverlay,
         showSupplierNames,
@@ -2483,13 +2411,7 @@ export function createTechPackExpressApp(options?: {
   app.get('/api/v1/projects/:id/export/assets.zip', async (req, res) => {
     try {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
-      const bundle = await buildProjectAssetsZip(
-        actor,
-        req.params.id,
-        activeStore,
-        activeAssetSvc,
-        activeR2,
-      );
+      const bundle = await buildProjectAssetsZip(actor, req.params.id, activeStore, activeAssetSvc, activeR2);
       res.setHeader('Cache-Control', 'private, no-store, max-age=0');
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Content-Type', 'application/zip');
@@ -2565,9 +2487,14 @@ export function attachProductionStaticRoutes(app: Express, distPath: string): vo
   const html = fs.existsSync(indexHtmlPath) ? fs.readFileSync(indexHtmlPath, 'utf8') : '';
   const htmlCsp = buildStudioHtmlCsp(computeInlineScriptCspHashes(html));
 
-  app.use('/assets', express.static(path.join(distPath, 'assets'), {
-    immutable: true, maxAge: '1y', fallthrough: false,
-  }));
+  app.use(
+    '/assets',
+    express.static(path.join(distPath, 'assets'), {
+      immutable: true,
+      maxAge: '1y',
+      fallthrough: false,
+    }),
+  );
   // index: false ensures '/' always flows through the CSP-protected index.html route below.
   app.use(express.static(distPath, { maxAge: 0, index: false }));
   app.get('/{*splat}', (_req, res) => {
@@ -2595,12 +2522,14 @@ async function startServer() {
   }
 
   app.listen(PORT, host, () => {
-    console.log(
-      `RUN APPAREL Tech Pack Studio listening on http://${host}:${PORT} · storage ${store.dbPath}`
-    );
+    console.log(`RUN APPAREL Tech Pack Studio listening on http://${host}:${PORT} · storage ${store.dbPath}`);
     const lockPath = studioLockPath(DB_PATH);
     if (lockPath) {
-      fs.writeFileSync(lockPath, `${JSON.stringify({ pid: process.pid, host, port: PORT, startedAt: new Date().toISOString() })}\n`, { mode: 0o600 });
+      fs.writeFileSync(
+        lockPath,
+        `${JSON.stringify({ pid: process.pid, host, port: PORT, startedAt: new Date().toISOString() })}\n`,
+        { mode: 0o600 },
+      );
       process.on('exit', () => {
         try {
           if (JSON.parse(fs.readFileSync(lockPath, 'utf8')).pid === process.pid) fs.unlinkSync(lockPath);
@@ -2610,7 +2539,9 @@ async function startServer() {
       });
     }
     if (autoBackupService) {
-      console.log(`Automatic backups: at start, every 6 hours and at shutdown, 14 kept · ${autoBackupService.directory}`);
+      console.log(
+        `Automatic backups: at start, every 6 hours and at shutdown, 14 kept · ${autoBackupService.directory}`,
+      );
       autoBackupService.start();
     } else if (!AUTO_BACKUP_TARGET.enabled) {
       console.log(`Automatic backups are off: ${AUTO_BACKUP_TARGET.reason}.`);
@@ -2635,8 +2566,7 @@ async function startServer() {
 
 // Start the server only when executed directly (not when imported by automated tests)
 const isMainModule =
-  process.argv[1] &&
-  (process.argv[1].endsWith('server.ts') || process.argv[1].endsWith('server.js'));
+  process.argv[1] && (process.argv[1].endsWith('server.ts') || process.argv[1].endsWith('server.js'));
 
 if (isMainModule) {
   startServer();

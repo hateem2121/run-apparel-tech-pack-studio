@@ -20,11 +20,7 @@ export function TechnicalDetailsDisclosure({
   children,
 }: TechnicalDetailsDisclosureProps) {
   return (
-    <details
-      open={defaultOpen}
-      className="group rounded-card bg-wash p-4"
-      data-testid="technical-details-disclosure"
-    >
+    <details open={defaultOpen} className="group rounded-card bg-wash p-4" data-testid="technical-details-disclosure">
       <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-button text-[15px] font-semibold text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus [&::-webkit-details-marker]:hidden">
         <ChevronRight
           aria-hidden

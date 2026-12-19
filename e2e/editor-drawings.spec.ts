@@ -1,7 +1,7 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
+import type { TechPackProject } from '../src/domain/schemas.ts';
 import { axeViolations, measureScreen, type ScreenMetrics } from './support/metrics.ts';
 import { devHeaders, goToStep, openPack, setTheme, setView, signInAs } from './support/studio.ts';
-import type { TechPackProject } from '../src/domain/schemas.ts';
 
 // Plan 3, Task 7: step 5, Drawings, pins, extra details and files.
 
@@ -25,14 +25,22 @@ async function makePack(page: Page) {
   counter += 1;
   const res = await page.request.post('/api/v1/projects', {
     headers: devHeaders('customer_alpha'),
-    data: { styleCode: `DRW-${Date.now().toString(36).toUpperCase()}-${counter}`, styleName: `Drawing hoodie ${counter}`, categoryId: 'hoodies_sweatshirts' },
+    data: {
+      styleCode: `DRW-${Date.now().toString(36).toUpperCase()}-${counter}`,
+      styleName: `Drawing hoodie ${counter}`,
+      categoryId: 'hoodies_sweatshirts',
+    },
   });
   expect(res.status(), await res.text()).toBe(201);
   return ((await res.json()) as { project: TechPackProject }).project;
 }
 
 const readPack = async (page: Page, id: string) =>
-  ((await (await page.request.get(`/api/v1/projects/${id}`, { headers: devHeaders('customer_alpha') })).json()) as { project: TechPackProject }).project;
+  (
+    (await (await page.request.get(`/api/v1/projects/${id}`, { headers: devHeaders('customer_alpha') })).json()) as {
+      project: TechPackProject;
+    }
+  ).project;
 
 test('step 5 meets the rules at six widths', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'widths are set here');
@@ -47,7 +55,9 @@ test('step 5 meets the rules at six widths', async ({ page }, testInfo) => {
     expectCalm(await measureScreen(page, PANEL), `step 5 at ${width}px`);
     if (width <= 390) {
       const frame = await measureScreen(page, FRAME);
-      expect.soft(frame.controlsOnFirstScreen, `step 5 at ${width}px: controls on a phone's first screen`).toBeLessThanOrEqual(15);
+      expect
+        .soft(frame.controlsOnFirstScreen, `step 5 at ${width}px: controls on a phone's first screen`)
+        .toBeLessThanOrEqual(15);
     }
   }
 });
@@ -60,8 +70,14 @@ test('step 5 is clean under axe in three looks', async ({ page }) => {
   await goToStep(page, 'Drawings');
   for (const theme of ['light', 'dark', 'high-contrast'] as const) {
     await setTheme(page, theme);
-    const canvasFill = await page.getByTestId('vector-cad-svg-canvas').locator('> rect').first().evaluate(el => getComputedStyle(el).fill);
-    expect(canvasFill, `drawing canvas fill in ${theme} must use the Paper & Ink token, never fallback black`).not.toBe('rgb(0, 0, 0)');
+    const canvasFill = await page
+      .getByTestId('vector-cad-svg-canvas')
+      .locator('> rect')
+      .first()
+      .evaluate((el) => getComputedStyle(el).fill);
+    expect(canvasFill, `drawing canvas fill in ${theme} must use the Paper & Ink token, never fallback black`).not.toBe(
+      'rgb(0, 0, 0)',
+    );
     expect(await axeViolations(page, [PANEL]), `step 5 ${theme}`).toEqual([]);
   }
 });
@@ -100,8 +116,10 @@ test('a pin added by keyboard alone (no drag) links to a measurement and saves',
   await expect(page.getByTestId('drawings-step')).toContainText('PDF, PNG, JPG or SVG, up to 5 MB');
 
   await page.keyboard.press('ControlOrMeta+s');
-  await expect.poll(async () => (await readPack(page, pack.id)).drawings.flatMap(d => d.annotations).length).toBe(pinsBefore + 1);
+  await expect
+    .poll(async () => (await readPack(page, pack.id)).drawings.flatMap((d) => d.annotations).length)
+    .toBe(pinsBefore + 1);
   const saved = await readPack(page, pack.id);
-  const pin = saved.drawings.flatMap(d => d.annotations).find(a => a.label === 'Keyboard chest pin');
+  const pin = saved.drawings.flatMap((d) => d.annotations).find((a) => a.label === 'Keyboard chest pin');
   expect(pin?.linkedPomId).toBe(pom.id);
 });

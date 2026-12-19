@@ -1,4 +1,4 @@
-import { FactoryCommentFileSchema, type FactoryComment, type FactoryCommentFile } from './factoryCommentSchemas';
+import { type FactoryComment, type FactoryCommentFile, FactoryCommentFileSchema } from './factoryCommentSchemas';
 import type { TechPackProject } from './schemas';
 
 export const MAX_COMMENT_FILE_BYTES = 512 * 1024;
@@ -18,7 +18,11 @@ export function parseFactoryCommentFile(text: string): ParsedCommentFile {
   }
   const parsed = FactoryCommentFileSchema.safeParse(data);
   if (!parsed.success) {
-    return { ok: false, error: `The comment file is not in the expected format: ${parsed.error.issues[0]?.path.join('.') || 'unknown field'} ${parsed.error.issues[0]?.message ?? ''}`.trim() };
+    return {
+      ok: false,
+      error:
+        `The comment file is not in the expected format: ${parsed.error.issues[0]?.path.join('.') || 'unknown field'} ${parsed.error.issues[0]?.message ?? ''}`.trim(),
+    };
   }
   return { ok: true, file: parsed.data };
 }
@@ -38,7 +42,7 @@ export function commentsFromFile(
   file: FactoryCommentFile,
   actorId: string,
   nowIso = new Date().toISOString(),
-  makeId: (prefix: string) => string = newId
+  makeId: (prefix: string) => string = newId,
 ): FactoryComment[] {
   return file.comments.map((comment) => {
     const pomId = pomForTopic(project, comment.about);
@@ -90,7 +94,10 @@ export function createManualFactoryComment(
 
 /** Comments already in the pack whose author, topic and text match, so a file imported twice adds nothing. */
 export function isDuplicateComment(existing: FactoryComment[], candidate: FactoryComment): boolean {
-  return existing.some((comment) => comment.author === candidate.author && comment.about === candidate.about && comment.text === candidate.text);
+  return existing.some(
+    (comment) =>
+      comment.author === candidate.author && comment.about === candidate.about && comment.text === candidate.text,
+  );
 }
 
 /**
@@ -102,7 +109,7 @@ export function guardFactoryCommentsOnSave(
   existingComments: FactoryComment[] | undefined,
   incomingComments: FactoryComment[] | undefined,
   actor: { userId: string; displayName: string },
-  nowIso: string
+  nowIso: string,
 ): FactoryComment[] | undefined {
   if (!existingComments && !incomingComments) return undefined;
   const existingById = new Map((existingComments ?? []).map((comment) => [comment.id, comment]));
@@ -122,7 +129,12 @@ export function guardFactoryCommentsOnSave(
       const { respondedByUserId: _u, respondedByName: _n, respondedAt: _a, ...rest } = base;
       return rest;
     }
-    return { ...base, respondedByUserId: before.respondedByUserId, respondedByName: before.respondedByName, respondedAt: before.respondedAt };
+    return {
+      ...base,
+      respondedByUserId: before.respondedByUserId,
+      respondedByName: before.respondedByName,
+      respondedAt: before.respondedAt,
+    };
   });
   const incomingIds = new Set(result.map((comment) => comment.id));
   for (const comment of existingComments ?? []) if (!incomingIds.has(comment.id)) result.push(comment);
@@ -130,20 +142,32 @@ export function guardFactoryCommentsOnSave(
 }
 
 export function factoryCommentFindings(project: Pick<TechPackProject, 'factoryComments'>): Array<{
-  id: string; ruleId: 'FAC-001'; severity: 'info'; category: 'sample_follow_up'; section: 'samples'; entityId: string;
-  title: string; detail: string; remediationHint: string;
+  id: string;
+  ruleId: 'FAC-001';
+  severity: 'info';
+  category: 'sample_follow_up';
+  section: 'samples';
+  entityId: string;
+  title: string;
+  detail: string;
+  remediationHint: string;
 }> {
   const open = (project.factoryComments ?? []).filter((comment) => comment.status === 'open');
   if (open.length === 0) return [];
-  return [{
-    id: 'fac001',
-    ruleId: 'FAC-001',
-    severity: 'info',
-    category: 'sample_follow_up',
-    section: 'samples',
-    entityId: open[0].id,
-    title: `${open.length} factory comment${open.length === 1 ? '' : 's'} waiting for a reply`,
-    detail: open.slice(0, 3).map((comment) => `${comment.about}: ${comment.text.slice(0, 80)}`).join(' · '),
-    remediationHint: 'Open Samples and approvals, then Factory comments.',
-  }];
+  return [
+    {
+      id: 'fac001',
+      ruleId: 'FAC-001',
+      severity: 'info',
+      category: 'sample_follow_up',
+      section: 'samples',
+      entityId: open[0].id,
+      title: `${open.length} factory comment${open.length === 1 ? '' : 's'} waiting for a reply`,
+      detail: open
+        .slice(0, 3)
+        .map((comment) => `${comment.about}: ${comment.text.slice(0, 80)}`)
+        .join(' · '),
+      remediationHint: 'Open Samples and approvals, then Factory comments.',
+    },
+  ];
 }

@@ -1,6 +1,6 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 import { axeViolations, measureScreen } from './support/metrics.ts';
-import { setTheme } from './support/studio.ts';
+import { must, setTheme } from './support/studio.ts';
 
 // Plan 1, Task 4: the building blocks on React Aria Components, checked on a
 // gallery page that exists only in development (`/?view=ui-kit`).
@@ -42,16 +42,16 @@ test('MeasureField turns 52,5 into 52.5 cm', async ({ page }) => {
   await expect(box).toHaveValue('52.5');
   await expect(page.getByTestId('chest-width-unit')).toHaveText('cm');
   await expect(page.getByTestId('chest-width-value')).toHaveText('52.5');
-  const size = await box.boundingBox();
-  expect(size!.width).toBeGreaterThanOrEqual(72);
-  expect(size!.height).toBeGreaterThanOrEqual(56);
+  const size = must(await box.boundingBox(), 'box boundingBox');
+  expect(size.width).toBeGreaterThanOrEqual(72);
+  expect(size.height).toBeGreaterThanOrEqual(56);
 });
 
 // Plan 1 designed the number at 22px; an old phone rule made it 16px (found 4 Dec 2026).
 test('MeasureField shows its number at 22px on every screen', async ({ page }) => {
   await openKit(page);
   const box = page.getByRole('textbox', { name: 'Chest width' });
-  expect(await box.evaluate(el => getComputedStyle(el).fontSize)).toBe('22px');
+  expect(await box.evaluate((el) => getComputedStyle(el).fontSize)).toBe('22px');
 });
 
 test('MeasureField asks instead of guessing', async ({ page }) => {
@@ -166,7 +166,9 @@ test('Menu: items are at least 44px tall and run their action', async ({ page })
   await page.getByRole('button', { name: 'More for Trail hoodie' }).click();
   const items = page.getByRole('menuitem');
   await expect(items).toHaveCount(4);
-  for (const item of await items.all()) expect((await item.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  for (const item of await items.all()) {
+    expect(must(await item.boundingBox(), 'menuitem boundingBox').height).toBeGreaterThanOrEqual(44);
+  }
   await page.getByRole('menuitem', { name: 'Rename' }).click();
   await expect(page.getByRole('menu')).toBeHidden();
   await expect(page.getByTestId('menu-choice')).toHaveText('Rename');
@@ -176,12 +178,12 @@ test('Menu: items are at least 44px tall and run their action', async ({ page })
 test('SearchField: 44px tall, 17px text, and the clear button empties it', async ({ page }) => {
   await openKit2(page);
   const box = page.getByRole('searchbox', { name: 'Search your tech packs' });
-  expect((await box.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-  expect(await box.evaluate(el => getComputedStyle(el).fontSize)).toBe('17px');
+  expect(must(await box.boundingBox(), 'searchbox boundingBox').height).toBeGreaterThanOrEqual(44);
+  expect(await box.evaluate((el) => getComputedStyle(el).fontSize)).toBe('17px');
   await box.fill('hoodie');
   await expect(page.getByTestId('search-text')).toHaveText('hoodie');
   const clear = page.getByRole('button', { name: 'Clear search' });
-  const size = (await clear.boundingBox())!;
+  const size = must(await clear.boundingBox(), 'clear button boundingBox');
   expect(Math.min(size.width, size.height)).toBeGreaterThanOrEqual(44);
   await clear.click();
   await expect(box).toHaveValue('');
@@ -193,7 +195,9 @@ test('Select: options are at least 44px tall and the choice is kept', async ({ p
   await page.getByRole('button', { name: /Sort by/ }).click();
   const options = page.getByRole('option');
   await expect(options).toHaveCount(3);
-  for (const option of await options.all()) expect((await option.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  for (const option of await options.all()) {
+    expect(must(await option.boundingBox(), 'option boundingBox').height).toBeGreaterThanOrEqual(44);
+  }
   await page.getByRole('option', { name: 'Style code' }).click();
   await expect(page.getByRole('button', { name: /Sort by/ })).toContainText('Style code');
 });
@@ -217,7 +221,7 @@ test('ChoiceCards: arrow keys move between cards and the whole card is the targe
   // Focus moves away first, so the focus ring is not what is measured.
   await page.getByRole('heading', { name: 'More building blocks', level: 1 }).click();
   await expect(tee).not.toBeFocused();
-  const outline = await tee.locator('xpath=ancestor::label[1]').evaluate(el => getComputedStyle(el).outlineStyle);
+  const outline = await tee.locator('xpath=ancestor::label[1]').evaluate((el) => getComputedStyle(el).outlineStyle);
   expect(outline).not.toBe('none');
 });
 
@@ -227,8 +231,8 @@ test('Sheet: has a title, Escape closes it and focus goes back', async ({ page }
   await opener.click();
   const sheet = page.getByRole('dialog', { name: 'Alerts' });
   await expect(sheet).toBeVisible();
-  const box = (await sheet.boundingBox())!;
-  const viewport = page.viewportSize()!;
+  const box = must(await sheet.boundingBox(), 'sheet boundingBox');
+  const viewport = must(page.viewportSize(), 'viewport size');
   if (testInfo.project.name === 'phone') expect(box.width).toBe(viewport.width);
   else expect(box.width).toBeLessThan(viewport.width / 2);
   await expectCalm(page, '[role=dialog]');
@@ -244,7 +248,7 @@ test('garment drawings: all 11 shown at 96px, each with its own name', async ({ 
   const names = new Set<string>();
   for (const picture of await pictures.all()) {
     names.add((await picture.getAttribute('aria-label')) ?? '');
-    const box = (await picture.boundingBox())!;
+    const box = must(await picture.boundingBox(), 'picture boundingBox');
     expect(Math.round(box.width)).toBe(96);
   }
   expect(names.size).toBe(11);

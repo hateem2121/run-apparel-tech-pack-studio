@@ -36,7 +36,17 @@ const LINK =
  * drawer and focus goes back to the header button.
  */
 export function AlertsSheet(props: AlertsSheetProps) {
-  const { isOpen, notifications, unreadCount, loading, loadFailed, hasOlder, loadingOlder, olderLoadFailed, staffView } = props;
+  const {
+    isOpen,
+    notifications,
+    unreadCount,
+    loading,
+    loadFailed,
+    hasOlder,
+    loadingOlder,
+    olderLoadFailed,
+    staffView,
+  } = props;
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
 
@@ -47,7 +57,11 @@ export function AlertsSheet(props: AlertsSheetProps) {
       if (id) await props.onMarkRead(id);
       else await props.onMarkAllRead();
     } catch {
-      setError(id ? 'We could not mark this alert as read. Please try again.' : 'We could not mark the alerts as read. Please try again.');
+      setError(
+        id
+          ? 'We could not mark this alert as read. Please try again.'
+          : 'We could not mark the alerts as read. Please try again.',
+      );
     } finally {
       setBusy(null);
     }
@@ -58,14 +72,14 @@ export function AlertsSheet(props: AlertsSheetProps) {
     <Sheet
       title="Alerts"
       isOpen={isOpen}
-      onOpenChange={open => {
+      onOpenChange={(open) => {
         if (!open) {
           setError('');
           props.onClose();
         }
       }}
     >
-      {close => (
+      {(close) => (
         <div data-testid="notifications-drawer" className="flex flex-col gap-6 font-display text-body text-text">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p role="status" className="text-muted">
@@ -86,24 +100,34 @@ export function AlertsSheet(props: AlertsSheetProps) {
           {loadFailed && (
             <div className="flex flex-col items-start gap-3 rounded-card bg-wash p-4">
               <p role="alert">We could not load your alerts.</p>
-              <Button isDisabled={loading} onPress={() => void props.onRefresh()}>Try again</Button>
+              <Button isDisabled={loading} onPress={() => void props.onRefresh()}>
+                Try again
+              </Button>
             </div>
           )}
-          {error && <p role="alert" className="rounded-card bg-wash p-4">{error}</p>}
+          {error && (
+            <p role="alert" className="rounded-card bg-wash p-4">
+              {error}
+            </p>
+          )}
           {!loading && !loadFailed && notifications.length === 0 && (
-            <p className="rounded-card bg-surface p-4 text-muted">No alerts yet. Sent packs, feedback and review decisions show up here.</p>
+            <p className="rounded-card bg-surface p-4 text-muted">
+              No alerts yet. Sent packs, feedback and review decisions show up here.
+            </p>
           )}
 
           {notifications.length > 0 && (
             <ul aria-label="Recent alerts" className="flex flex-col gap-3">
-              {notifications.map(alert => (
+              {notifications.map((alert) => (
                 <li
                   key={alert.id}
                   data-testid={`alert-${alert.id}`}
                   className={`flex flex-col gap-2 rounded-card p-4 break-words ${alert.isRead ? 'bg-surface' : 'bg-wash'}`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <time dateTime={alert.createdAt} className="font-mono text-[13px] text-muted">{when(alert.createdAt)}</time>
+                    <time dateTime={alert.createdAt} className="font-mono text-[13px] text-muted">
+                      {when(alert.createdAt)}
+                    </time>
                     {!alert.isRead && <StatusChip tone="warning">Unread</StatusChip>}
                   </div>
                   <h3 className="font-semibold">{alert.title}</h3>
@@ -112,7 +136,7 @@ export function AlertsSheet(props: AlertsSheetProps) {
                     <a
                       href={props.alertHref(alert)}
                       className={LINK}
-                      onClick={event => {
+                      onClick={(event) => {
                         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                         event.preventDefault();
                         close();
@@ -123,7 +147,13 @@ export function AlertsSheet(props: AlertsSheetProps) {
                       <ArrowUpRight aria-hidden className="size-4" />
                     </a>
                     {!alert.isRead && (
-                      <Button variant="quiet" size="small" isDisabled={blocked} aria-label={`Mark as read: ${alert.title}`} onPress={() => void markRead(alert.id)}>
+                      <Button
+                        variant="quiet"
+                        size="small"
+                        isDisabled={blocked}
+                        aria-label={`Mark as read: ${alert.title}`}
+                        onPress={() => void markRead(alert.id)}
+                      >
                         {busy === alert.id ? 'Marking…' : 'Mark as read'}
                       </Button>
                     )}

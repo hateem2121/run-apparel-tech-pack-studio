@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { goToStep, openPack, signInAs } from './support/studio.ts';
+import { goToStep, signInAs } from './support/studio.ts';
 
 test.describe('Layman Jacket in Inches — Full Studio Overhaul E2E', () => {
   test('creates a Jacket in inches, verifies diagram, unified UI, multi-layer fabrics, 100% locked fibre mix, trims, PO matrix, zero GOTS, hidden Samples & Excel/PDF downloads', async ({
@@ -81,7 +81,10 @@ test.describe('Layman Jacket in Inches — Full Studio Overhaul E2E', () => {
     await expect(cuttableInput).not.toBeVisible();
 
     // Pick Cotton from React Aria dropdown -> instant add at 100% -> Add row disappears at 100%
-    await page.getByTestId('fibre-mix-add-row').getByRole('button', { name: /Choose main fibre|Select a fibre/i }).click();
+    await page
+      .getByTestId('fibre-mix-add-row')
+      .getByRole('button', { name: /Choose main fibre|Select a fibre/i })
+      .click();
     await page.getByRole('option', { name: 'Cotton', exact: true }).click();
     await expect(page.getByTestId('fibre-mix-add-row')).toHaveCount(0);
 

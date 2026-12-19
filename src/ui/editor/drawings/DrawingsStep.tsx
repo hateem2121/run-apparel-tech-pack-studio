@@ -4,11 +4,11 @@ import type { ProjectAssetRecord, TechnicalDrawingDoc, TechPackProject } from '.
 import { techPackApiClient } from '../../../services/apiClient';
 import { downloadBlob } from '../../../services/browserDownload';
 import {
+  type DrawingLinkIntegrityIssue,
   drawingDocumentService,
   ensureHydratedDrawingDoc,
   inspectProjectDrawingLinks,
   vectorCadOperations,
-  type DrawingLinkIntegrityIssue,
 } from '../../../services/drawingAdapter';
 import { Button } from '../../components/Button';
 import { DeferredMenu } from '../../components/DeferredMenu';
@@ -17,13 +17,7 @@ import { StatusChip } from '../../components/StatusChip';
 import { DRAWINGS_STEP } from '../../copy/terms';
 import type { EditorView } from '../EditorFrame';
 import { DrawingCanvas, type SimpleDrawingTool } from './DrawingCanvas';
-import {
-  addDrawingView,
-  canRepairLinkIssue,
-  commitDrawing,
-  describePinLink,
-  VIEW_TYPE_NAMES,
-} from './drawingChanges';
+import { addDrawingView, canRepairLinkIssue, commitDrawing, describePinLink, VIEW_TYPE_NAMES } from './drawingChanges';
 import { ExtraDetailsSection } from './ExtraDetailsSection';
 import { FilesSection } from './FilesSection';
 import { PinSheet, RepairLinkDialog } from './PinSheet';
@@ -101,19 +95,20 @@ export function DrawingsStep({
   };
 
   const rawDrawing = useMemo(
-    () => project.drawings.find(d => d.id === selectedDrawingId) ?? project.drawings[0] ?? null,
+    () => project.drawings.find((d) => d.id === selectedDrawingId) ?? project.drawings[0] ?? null,
     [project.drawings, selectedDrawingId],
   );
   const activeDrawing = useMemo(
     () => (rawDrawing ? ensureHydratedDrawingDoc(rawDrawing, project.style.categoryId) : null),
     [rawDrawing, project.style.categoryId],
   );
-  const activeLayerId = activeDrawing?.layers.find(l => l.visible && !l.locked)?.id ?? activeDrawing?.layers[0]?.id ?? 'lyr_seams';
+  const activeLayerId =
+    activeDrawing?.layers.find((l) => l.visible && !l.locked)?.id ?? activeDrawing?.layers[0]?.id ?? 'lyr_seams';
   const linkIssues = useMemo(() => inspectProjectDrawingLinks(project), [project]);
 
   const editingPin =
     pinSheetState?.mode === 'edit' && activeDrawing
-      ? activeDrawing.annotations.find(a => a.id === pinSheetState.pinId) ?? null
+      ? (activeDrawing.annotations.find((a) => a.id === pinSheetState.pinId) ?? null)
       : null;
 
   const handleCommitDrawing = (nextDoc: TechnicalDrawingDoc) => {
@@ -129,9 +124,9 @@ export function DrawingsStep({
   };
 
   const toolActions: Record<string, () => void> = {
-    'zoom-in': () => setZoomPercent(z => Math.min(200, z + 25)),
+    'zoom-in': () => setZoomPercent((z) => Math.min(200, z + 25)),
     'zoom-fit': () => setZoomPercent(100),
-    'zoom-out': () => setZoomPercent(z => Math.max(50, z - 25)),
+    'zoom-out': () => setZoomPercent((z) => Math.max(50, z - 25)),
     'toggle-grid': () => {
       if (!activeDrawing) return;
       handleCommitDrawing({
@@ -177,10 +172,7 @@ export function DrawingsStep({
       : []),
   ];
 
-  const disabledToolKeys = [
-    ...(zoomPercent >= 200 ? ['zoom-in'] : []),
-    ...(zoomPercent <= 50 ? ['zoom-out'] : []),
-  ];
+  const disabledToolKeys = [...(zoomPercent >= 200 ? ['zoom-in'] : []), ...(zoomPercent <= 50 ? ['zoom-out'] : [])];
 
   return (
     <div className="flex flex-col gap-8" data-testid="drawings-step">
@@ -199,9 +191,9 @@ export function DrawingsStep({
                 <Select
                   label="Drawing view"
                   value={activeDrawing.id}
-                  onChange={v => v && onSelectDrawingId(String(v))}
+                  onChange={(v) => v && onSelectDrawingId(String(v))}
                 >
-                  {project.drawings.map(d => (
+                  {project.drawings.map((d) => (
                     <SelectItem key={d.id} id={d.id}>
                       {`${VIEW_TYPE_NAMES[d.viewType]} · ${d.annotations.length} pins`}
                     </SelectItem>
@@ -214,7 +206,7 @@ export function DrawingsStep({
               trigger={<Button size="small">{DRAWINGS_STEP.toolsMenu}</Button>}
               items={toolMenuItems}
               disabledKeys={disabledToolKeys}
-              onAction={key => toolActions[String(key)]?.()}
+              onAction={(key) => toolActions[String(key)]?.()}
             />
           </div>
         </div>
@@ -266,7 +258,7 @@ export function DrawingsStep({
                   type="file"
                   accept="image/png,image/jpeg,image/webp,image/svg+xml"
                   className="hidden"
-                  onChange={e => {
+                  onChange={(e) => {
                     const file = e.target.files?.[0];
                     e.target.value = '';
                     void handleUploadUnderlay(file);
@@ -336,8 +328,11 @@ export function DrawingsStep({
                   {linkIssues.length} {linkIssues.length === 1 ? 'pin link needs fixing' : 'pin links need fixing'}
                 </p>
                 <ul className="flex flex-col gap-2">
-                  {linkIssues.map((issue, idx) => (
-                    <li key={`${issue.annotationId}-${idx}`} className="flex flex-wrap items-center justify-between gap-2 text-[15px]">
+                  {linkIssues.map((issue) => (
+                    <li
+                      key={`${issue.annotationId}-${issue.annotationLabel}`}
+                      className="flex flex-wrap items-center justify-between gap-2 text-[15px]"
+                    >
                       <span>{issue.annotationLabel}</span>
                       {!isReadOnly && canRepairLinkIssue(issue) && (
                         <Button size="small" onPress={() => setRepairIssue(issue)}>
@@ -387,10 +382,7 @@ export function DrawingsStep({
                       const linkText = describePinLink(project, ann);
                       const isBroken = linkText.startsWith('broken');
                       return (
-                        <li
-                          key={ann.id}
-                          className="flex flex-col gap-2 rounded-card bg-surface p-3"
-                        >
+                        <li key={ann.id} className="flex flex-col gap-2 rounded-card bg-surface p-3">
                           <div className="flex items-start justify-between gap-2">
                             <p className="font-semibold text-body [overflow-wrap:anywhere]">
                               <span className="font-mono">{num}</span> · {ann.label}
@@ -421,12 +413,7 @@ export function DrawingsStep({
       </section>
 
       {/* 2. Extra details (custom sections) */}
-      <ExtraDetailsSection
-        project={project}
-        isReadOnly={isReadOnly}
-        actorId={actorId}
-        onChange={onChange}
-      />
+      <ExtraDetailsSection project={project} isReadOnly={isReadOnly} actorId={actorId} onChange={onChange} />
 
       {/* 3. Files (attachments) */}
       <FilesSection

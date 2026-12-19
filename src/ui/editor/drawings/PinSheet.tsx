@@ -13,12 +13,12 @@ import {
   addPin,
   coordsForSpot,
   PIN_SPOT_PRESETS,
+  type PinLinkTarget,
+  type PinSpotKey,
   removePin,
   repairBrokenLink,
   setPinLink,
   updatePin,
-  type PinLinkTarget,
-  type PinSpotKey,
 } from './drawingChanges';
 
 const now = () => new Date().toISOString();
@@ -110,9 +110,12 @@ export function PinSheet({
 
   const linkItems: Array<{ id: string; label: string }> = [
     { id: 'plain', label: 'Plain note (no link)' },
-    ...project.pointsOfMeasure.map(p => ({ id: `pom:${p.id}`, label: `Measurement: ${p.pomCode} · ${p.name}` })),
-    ...project.bomEntries.map(b => ({ id: `bom:${b.id}`, label: `Part: ${b.partCode} · ${b.componentName}` })),
-    ...project.constructionSpecs.map(c => ({ id: `construction:${c.id}`, label: `Sewing: ${c.operationCode} · ${c.areaOrSeam}` })),
+    ...project.pointsOfMeasure.map((p) => ({ id: `pom:${p.id}`, label: `Measurement: ${p.pomCode} · ${p.name}` })),
+    ...project.bomEntries.map((b) => ({ id: `bom:${b.id}`, label: `Part: ${b.partCode} · ${b.componentName}` })),
+    ...project.constructionSpecs.map((c) => ({
+      id: `construction:${c.id}`,
+      label: `Sewing: ${c.operationCode} · ${c.areaOrSeam}`,
+    })),
   ];
 
   const handleSave = (close: () => void) => {
@@ -151,13 +154,7 @@ export function PinSheet({
     }
 
     if (pin) {
-      let next = updatePin(
-        project,
-        drawing.id,
-        pin.id,
-        { label: label.trim(), anchorX: x, anchorY: y, notes },
-        now(),
-      );
+      let next = updatePin(project, drawing.id, pin.id, { label: label.trim(), anchorX: x, anchorY: y, notes }, now());
       next = setPinLink(next, drawing.id, pin.id, target, now());
       onChange(next);
       close();
@@ -169,11 +166,11 @@ export function PinSheet({
       title={title}
       width="wide"
       isOpen
-      onOpenChange={open => {
+      onOpenChange={(open) => {
         if (!open) onClose();
       }}
     >
-      {close => (
+      {(close) => (
         <div className="flex flex-col gap-6">
           <TextField
             label="Pin label"
@@ -182,7 +179,7 @@ export function PinSheet({
             maxLength={120}
             isReadOnly={isReadOnly}
             errorMessage={error}
-            onChange={v => {
+            onChange={(v) => {
               setLabel(v);
               if (error) setError(null);
             }}
@@ -192,9 +189,9 @@ export function PinSheet({
             label="Link to"
             value={linkChoice}
             isDisabled={isReadOnly}
-            onChange={v => v && setLinkChoice(String(v))}
+            onChange={(v) => v && setLinkChoice(String(v))}
           >
-            {linkItems.map(item => (
+            {linkItems.map((item) => (
               <SelectItem key={item.id} id={item.id}>
                 {item.label}
               </SelectItem>
@@ -205,7 +202,7 @@ export function PinSheet({
             label="Spot on the drawing"
             value={spot}
             isDisabled={isReadOnly}
-            onChange={v => {
+            onChange={(v) => {
               const key = String(v ?? 'custom') as PinSpotKey;
               setSpot(key);
               if (key !== 'custom') {
@@ -215,7 +212,7 @@ export function PinSheet({
               }
             }}
           >
-            {PIN_SPOT_PRESETS.map(p => (
+            {PIN_SPOT_PRESETS.map((p) => (
               <SelectItem key={p.key} id={p.key}>
                 {p.label}
               </SelectItem>
@@ -223,16 +220,14 @@ export function PinSheet({
             <SelectItem id="custom">Custom position (X and Y)</SelectItem>
           </Select>
 
-          <TechnicalDetailsDisclosure
-            title="Exact position coordinates (optional — drag the pin on the drawing instead)"
-          >
+          <TechnicalDetailsDisclosure title="Exact position coordinates (optional — drag the pin on the drawing instead)">
             <div className="grid gap-4 sm:grid-cols-2">
               <TextField
                 label="Spot X"
                 inputMode="numeric"
                 value={anchorX}
                 isReadOnly={isReadOnly}
-                onChange={v => {
+                onChange={(v) => {
                   setSpot('custom');
                   setAnchorX(v);
                 }}
@@ -242,7 +237,7 @@ export function PinSheet({
                 inputMode="numeric"
                 value={anchorY}
                 isReadOnly={isReadOnly}
-                onChange={v => {
+                onChange={(v) => {
                   setSpot('custom');
                   setAnchorY(v);
                 }}
@@ -302,6 +297,7 @@ export function RepairLinkDialog({
   const [choice, setChoice] = useState('plain');
 
   useEffect(() => {
+    void issue;
     setChoice('plain');
   }, [issue]);
 
@@ -310,13 +306,16 @@ export function RepairLinkDialog({
   const items: Array<{ id: string; label: string }> = [
     { id: 'plain', label: 'Keep as a plain drawing note' },
     ...(issue.kind === 'orphaned_pom_link' || issue.kind === 'unlinked_callout'
-      ? project.pointsOfMeasure.map(p => ({ id: `pom:${p.id}`, label: `Measurement: ${p.pomCode} · ${p.name}` }))
+      ? project.pointsOfMeasure.map((p) => ({ id: `pom:${p.id}`, label: `Measurement: ${p.pomCode} · ${p.name}` }))
       : []),
     ...(issue.kind === 'orphaned_bom_link' || issue.kind === 'unlinked_callout'
-      ? project.bomEntries.map(b => ({ id: `bom:${b.id}`, label: `Part: ${b.partCode} · ${b.componentName}` }))
+      ? project.bomEntries.map((b) => ({ id: `bom:${b.id}`, label: `Part: ${b.partCode} · ${b.componentName}` }))
       : []),
     ...(issue.kind === 'orphaned_construction_link' || issue.kind === 'unlinked_callout'
-      ? project.constructionSpecs.map(c => ({ id: `construction:${c.id}`, label: `Sewing: ${c.operationCode} · ${c.areaOrSeam}` }))
+      ? project.constructionSpecs.map((c) => ({
+          id: `construction:${c.id}`,
+          label: `Sewing: ${c.operationCode} · ${c.areaOrSeam}`,
+        }))
       : []),
   ];
 
@@ -325,17 +324,17 @@ export function RepairLinkDialog({
       title="Fix drawing pin link"
       isOpen
       isDismissable
-      onOpenChange={open => {
+      onOpenChange={(open) => {
         if (!open) onClose();
       }}
     >
-      {close => (
+      {(close) => (
         <div className="flex flex-col gap-4">
           <p className="text-[15px] text-muted">
             {issue.annotationLabel} ({issue.drawingTitle}). The pin stays on the drawing — pick what it should point to.
           </p>
-          <Select label="Link this pin to" value={choice} onChange={v => v && setChoice(String(v))}>
-            {items.map(item => (
+          <Select label="Link this pin to" value={choice} onChange={(v) => v && setChoice(String(v))}>
+            {items.map((item) => (
               <SelectItem key={item.id} id={item.id}>
                 {item.label}
               </SelectItem>

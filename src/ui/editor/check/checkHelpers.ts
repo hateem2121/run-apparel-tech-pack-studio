@@ -1,8 +1,5 @@
-import type {
-  FeedbackSection,
-  SubmissionWorkflowState,
-} from '../../../domain/submissionWorkflowSchemas';
 import { SUBMISSION_STATE_LABELS } from '../../../domain/submissionStateMachine';
+import type { FeedbackSection, SubmissionWorkflowState } from '../../../domain/submissionWorkflowSchemas';
 import type {
   ValidationFinding,
   ValidationReadinessReport,
@@ -10,13 +7,7 @@ import type {
 } from '../../../domain/validationEngine';
 import type { StatusTone } from '../../components/StatusChip';
 import { CHECK_SEND, STEPS } from '../../copy/terms';
-import {
-  STEP_OF_FEEDBACK_SECTION,
-  STEP_OF_VALIDATION_SECTION,
-  STEP_ORDER,
-  stepName,
-  type StepKey,
-} from '../steps';
+import { STEP_OF_FEEDBACK_SECTION, STEP_OF_VALIDATION_SECTION, STEP_ORDER, type StepKey, stepName } from '../steps';
 
 export type ReplyStatus = 'addressed_by_customer' | 'needs_clarification' | 'acknowledged';
 export type CustomerReplyDraft = { text: string; status: ReplyStatus | ''; attemptKey?: string };
@@ -28,7 +19,7 @@ export const REPLY_STATUS_LABELS: Record<ReplyStatus, string> = {
 };
 
 /** Focus areas shown in Step 3 of Send for review, using the shared seven STEPS names. */
-export const REQUESTED_REVIEW_AREAS: readonly string[] = STEPS.map(step => step.name);
+export const REQUESTED_REVIEW_AREAS: readonly string[] = STEPS.map((step) => step.name);
 
 const LEGACY_STEP_REPLACEMENTS: Array<[RegExp, string]> = [
   [/\bMeasurements and grading\b/gi, stepName('measurements')],
@@ -93,7 +84,7 @@ export function groupFindingsByStep(findings: ValidationFinding[]): GroupedFindi
     list.push(finding);
     byStep.set(key, list);
   }
-  return STEP_ORDER.filter(key => byStep.has(key)).map(key => ({
+  return STEP_ORDER.filter((key) => byStep.has(key)).map((key) => ({
     stepKey: key,
     stepName: stepName(key),
     items: (byStep.get(key) ?? []).toSorted((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity]),

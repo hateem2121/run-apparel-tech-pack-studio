@@ -1,4 +1,4 @@
-import { Button as AriaButton, composeRenderProps, type ButtonProps as AriaButtonProps } from 'react-aria-components';
+import { Button as AriaButton, type ButtonProps as AriaButtonProps, composeRenderProps } from 'react-aria-components';
 
 type ButtonVariant = 'primary' | 'secondary' | 'quiet' | 'link';
 
@@ -37,8 +37,15 @@ export function Button({ variant = 'secondary', size = 'regular', className, ...
     <AriaButton
       {...props}
       data-variant={variant}
-      className={composeRenderProps(className, extra =>
-        [BASE, variant === 'link' ? (size === 'small' ? 'text-[15px]' : 'text-body') : SIZES[size], VARIANTS[variant], extra].filter(Boolean).join(' '),
+      className={composeRenderProps(className, (extra) =>
+        [
+          BASE,
+          variant === 'link' ? (size === 'small' ? 'text-[15px]' : 'text-body') : SIZES[size],
+          VARIANTS[variant],
+          extra,
+        ]
+          .filter(Boolean)
+          .join(' '),
       )}
     />
   );

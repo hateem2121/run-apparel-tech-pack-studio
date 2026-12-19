@@ -5,10 +5,7 @@ import { CheckboxRow } from '../../components/CheckboxRow';
 import { Select, SelectItem } from '../../components/Select';
 import { Sheet } from '../../components/Sheet';
 import { TextField } from '../../components/TextField';
-import {
-  VERIFICATION_METHOD_LABELS,
-  VERIFICATION_STATUS_LABELS,
-} from './measurementTableHelpers';
+import { VERIFICATION_METHOD_LABELS, VERIFICATION_STATUS_LABELS } from './measurementTableHelpers';
 
 export type BulkCheckSheetProps = {
   isOpen: boolean;
@@ -43,7 +40,7 @@ export function BulkCheckSheet({
   }, [isOpen, initialSelectedIds]);
 
   const selectedSet = new Set(selectedIds);
-  const allSelected = rows.length > 0 && rows.every(r => selectedSet.has(r.id));
+  const allSelected = rows.length > 0 && rows.every((r) => selectedSet.has(r.id));
   const isStaff = actorRole === 'staff' || actorRole === 'admin';
   const methodOptions: VerificationMethod[] = [
     'customer_self_check',
@@ -54,11 +51,11 @@ export function BulkCheckSheet({
   ];
 
   const toggleAll = (checked: boolean) => {
-    setSelectedIds(checked ? rows.map(r => r.id) : []);
+    setSelectedIds(checked ? rows.map((r) => r.id) : []);
   };
 
   const toggleOne = (id: string, checked: boolean) => {
-    setSelectedIds(prev => (checked ? [...new Set([...prev, id])] : prev.filter(x => x !== id)));
+    setSelectedIds((prev) => (checked ? [...new Set([...prev, id])] : prev.filter((x) => x !== id)));
   };
 
   const handleApplyCheck = () => {
@@ -74,12 +71,7 @@ export function BulkCheckSheet({
   };
 
   return (
-    <Sheet
-      isOpen={isOpen}
-      onOpenChange={onOpenChange}
-      title="Bulk check measurements"
-      width="wide"
-    >
+    <Sheet isOpen={isOpen} onOpenChange={onOpenChange} title="Bulk check measurements" width="wide">
       <div className="flex flex-col gap-5">
         <p className="text-[15px] text-muted">
           Tick the measurements you have checked, say how you checked them, then record the check.
@@ -88,9 +80,7 @@ export function BulkCheckSheet({
         {feedback && (
           <p
             role="status"
-            className={`rounded-card bg-wash p-3 text-[15px] ${
-              feedback.tone === 'ok' ? 'text-text' : 'text-danger'
-            }`}
+            className={`rounded-card bg-wash p-3 text-[15px] ${feedback.tone === 'ok' ? 'text-text' : 'text-danger'}`}
           >
             {feedback.text}
           </p>
@@ -100,11 +90,11 @@ export function BulkCheckSheet({
           <Select
             label="How did you check them?"
             value={method}
-            onChange={key => {
+            onChange={(key) => {
               if (key !== null) setMethod(String(key) as VerificationMethod);
             }}
           >
-            {methodOptions.map(opt => (
+            {methodOptions.map((opt) => (
               <SelectItem key={opt} id={opt}>
                 {VERIFICATION_METHOD_LABELS[opt]}
               </SelectItem>
@@ -120,19 +110,15 @@ export function BulkCheckSheet({
         </div>
 
         <div className="flex flex-col gap-2 rounded-card bg-surface p-4">
-          <CheckboxRow
-            label={`Select all (${rows.length})`}
-            isSelected={allSelected}
-            onChange={toggleAll}
-          />
+          <CheckboxRow label={`Select all (${rows.length})`} isSelected={allSelected} onChange={toggleAll} />
           <div className="flex max-h-64 flex-col gap-1 overflow-y-auto pt-1">
-            {rows.map(pom => (
+            {rows.map((pom) => (
               <CheckboxRow
                 key={pom.id}
                 label={`${pom.pomCode} · ${pom.name}`}
                 description={VERIFICATION_STATUS_LABELS[pom.baseSizeValue.verificationStatus]}
                 isSelected={selectedSet.has(pom.id)}
-                onChange={checked => toggleOne(pom.id, checked)}
+                onChange={(checked) => toggleOne(pom.id, checked)}
               />
             ))}
           </div>

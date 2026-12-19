@@ -1,13 +1,13 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import { buildInitialCategoryStructures } from '../domain/categories';
 import { ComplianceProfileSchema, TARGET_MARKET_LABELS, TargetMarketSchema } from '../domain/complianceSchemas';
 import { SampleRoundSchema } from '../domain/sampleSchemas';
-import { TechPackProjectSchema, createUserTraceableNumber } from '../domain/schemas';
+import { createUserTraceableNumber, TechPackProjectSchema } from '../domain/schemas';
 import { validateTechPackProject } from '../domain/validationEngine';
 import { translateRemediationHint } from '../ui/editor/check/checkHelpers';
-import { isSamplesVisibleForProject } from '../ui/editor/steps';
 import { stepStatus } from '../ui/editor/stepStatus';
+import { isSamplesVisibleForProject } from '../ui/editor/steps';
 
 function makeProject() {
   const now = '2026-12-17T00:00:00.000Z';

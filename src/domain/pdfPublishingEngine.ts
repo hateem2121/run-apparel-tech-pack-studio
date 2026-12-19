@@ -1,98 +1,114 @@
-import { beginPdfStructure, markPdfDecoration, type PdfStructureElement } from './pdfStructure';
-import { drawPdfText, embedPdfBodyFont, installPdfLanguageFonts, measurePdfText, preparePdfText } from './pdfText';
-import { requireValidProjectDimensions } from './measurementBounds';
-import { mergeFactoryOverlayIntoProject } from './factoryOverlayEngine';
-import type { FactoryEngineeringOverlay } from './factoryOverlaySchemas';
-import { summarizeOrderQuantities } from './orderQuantities';
 import crypto from 'node:crypto';
 import path from 'node:path';
-import QRCode from 'qrcode';
 import {
-  PDFDocument,
-  PDFPage,
-  PDFFont,
-  PDFImage,
-  rgb,
-  degrees,
-  PDFName,
-  PDFHexString,
-  PDFRef,
-  PDFArray,
-  pushGraphicsState,
-  popGraphicsState,
-  moveTo,
-  lineTo,
-  closePath,
   clip,
+  closePath,
+  degrees,
   endPath,
+  lineTo,
+  moveTo,
+  type PDFArray,
+  PDFDocument,
+  type PDFFont,
+  PDFHexString,
+  type PDFImage,
+  PDFName,
+  type PDFPage,
+  type PDFRef,
+  popGraphicsState,
+  pushGraphicsState,
+  rgb,
 } from 'pdf-lib';
-import {
-  BOM_COMPONENT_CATEGORY_LABELS,
-  BomEntry,
-  ConstructionSpec,
-  CustomSection,
-  DecorationSpec,
-  DimensionType,
-  DrawingAnnotation,
-  DrawingVectorObject,
-  GARMENT_LAYER_LABELS,
-  ImportFieldProvenance,
-  IMPORTED_EXTRA_FIELDS_SECTION_ID,
-  LabelPackagingSpec,
-  MaterialSpec,
-  MeasurementUnit,
-  PointOfMeasure,
-  ProjectRevisionRecord,
-  QualityTestRequirement,
-  SeamStitchStyle,
-  SizeEntry,
-  SubmissionSnapshotRecord,
-  TechnicalDrawingDoc,
-  TechPackProject,
-  TraceableNumber,
-  TraceableString,
-  VerificationStatus,
-} from './schemas';
-import { convertDimensionUnit, formatDimensionDisplay, fromScaledInt, isSizeMeasurementOverride, SCALE_FACTOR } from './measurementEngine';
+import QRCode from 'qrcode';
+import { ensureHydratedDrawingDoc } from '../services/drawingAdapter';
 import { isPartSizeAmount } from './bomUnits';
-import { getBomMaterialLabel } from './materialReferences';
+import { approvedLabDip, evaluateLabDipOption, sortedLabDips } from './colourApprovalEngine';
+import { applicableSizeCodes, certificateLabel, certificateState, hasComplianceRecords } from './complianceEngine';
 import {
-  inspectCrossModuleRelationships,
+  PFAS_STATUS_LABELS,
+  SUPPLY_CHAIN_TIER_LABELS,
+  TARGET_MARKET_LABELS,
+  TEST_SCOPE_LABELS,
+} from './complianceSchemas';
+import { mergeFactoryOverlayIntoProject } from './factoryOverlayEngine';
+import type { FactoryEngineeringOverlay } from './factoryOverlaySchemas';
+import { buildLabelSheets } from './labelSheetEngine';
+import {
   calculateBomEntryRequirement,
   formatMaterialFiberComposition,
+  inspectCrossModuleRelationships,
   validateMaterialFiberComposition,
 } from './manufacturingEngine';
-import { validateTechPackProject } from './validationEngine';
+import { getBomMaterialLabel } from './materialReferences';
+import { requireValidProjectDimensions } from './measurementBounds';
+import {
+  convertDimensionUnit,
+  formatDimensionDisplay,
+  fromScaledInt,
+  isSizeMeasurementOverride,
+  SCALE_FACTOR,
+} from './measurementEngine';
+import { summarizeOrderQuantities } from './orderQuantities';
+import {
+  CURRENT_PDF_CONFIG_SCHEMA_VERSION,
+  completePdfSectionConfiguration,
+  PDF_PUBLISHING_ENGINE_VERSION,
+  PDF_SECTION_CATALOG,
+  type PdfDocumentConfiguration,
+  type PdfDocumentStatusLabel,
+  type PdfExportSourceType,
+  type PdfPageOrientation,
+  type PdfPaperSize,
+  type PdfSectionId,
+} from './pdfPublishingSchemas';
+import { beginPdfStructure, markPdfDecoration, type PdfStructureElement } from './pdfStructure';
+import { drawPdfText, embedPdfBodyFont, installPdfLanguageFonts, measurePdfText, preparePdfText } from './pdfText';
+import { endOfLifeSummary, sizeLabelLines } from './productSafetyEngine';
 import {
   BULK_RELEASE_LABELS,
   bulkReleaseStatus,
   evaluateSampleMeasurement,
   isPendingSampleChange,
+  type SampleMeasurementStatus,
   sampleDecisionAllowsChanges,
   sortedSampleRounds,
   summarizeSampleRound,
-  type SampleMeasurementStatus,
 } from './sampleEngine';
-import { FIT_COMMENT_CATEGORY_LABELS, SAMPLE_DECISION_LABELS, SAMPLE_STAGE_LABELS, SIGN_OFF_AREAS, SIGN_OFF_AREA_LABELS } from './sampleSchemas';
-import { approvedLabDip, evaluateLabDipOption, sortedLabDips } from './colourApprovalEngine';
-import { applicableSizeCodes, certificateLabel, certificateState, hasComplianceRecords } from './complianceEngine';
-import { PFAS_STATUS_LABELS, SUPPLY_CHAIN_TIER_LABELS, TARGET_MARKET_LABELS, TEST_SCOPE_LABELS } from './complianceSchemas';
-import { buildLabelSheets } from './labelSheetEngine';
-import { endOfLifeSummary, sizeLabelLines } from './productSafetyEngine';
-import { ensureHydratedDrawingDoc } from '../services/drawingAdapter';
-import { pdfSectionStepName } from './stepNames';
 import {
-  CURRENT_PDF_CONFIG_SCHEMA_VERSION,
-  PDF_PUBLISHING_ENGINE_VERSION,
-  PDF_SECTION_CATALOG,
-  completePdfSectionConfiguration,
-  PdfDocumentConfiguration,
-  PdfDocumentStatusLabel,
-  PdfExportSourceType,
-  PdfPageOrientation,
-  PdfPaperSize,
-  PdfSectionId,
-} from './pdfPublishingSchemas';
+  FIT_COMMENT_CATEGORY_LABELS,
+  SAMPLE_DECISION_LABELS,
+  SAMPLE_STAGE_LABELS,
+  SIGN_OFF_AREA_LABELS,
+  SIGN_OFF_AREAS,
+} from './sampleSchemas';
+import {
+  BOM_COMPONENT_CATEGORY_LABELS,
+  type BomEntry,
+  type ConstructionSpec,
+  type DecorationSpec,
+  type DimensionType,
+  type DrawingAnnotation,
+  type DrawingVectorObject,
+  GARMENT_LAYER_LABELS,
+  IMPORTED_EXTRA_FIELDS_SECTION_ID,
+  type ImportFieldProvenance,
+  type LabelPackagingSpec,
+  type MaterialSpec,
+  type MeasurementUnit,
+  type PointOfMeasure,
+  type ProjectRevisionRecord,
+  type QualityTestRequirement,
+  type SeamStitchStyle,
+  type SizeEntry,
+  type SubmissionSnapshotRecord,
+  type TechnicalDrawingDoc,
+  type TechPackProject,
+  type TraceableNumber,
+  type TraceableString,
+  type VerificationStatus,
+} from './schemas';
+import { pdfSectionStepName } from './stepNames';
+import { validateTechPackProject } from './validationEngine';
 
 // ============================================================================
 // 1. PAPER GEOMETRY & TYPOGRAPHIC CONSTANTS (Prompt 08 §§8–10)
@@ -109,7 +125,7 @@ export const FOOTER_ZONE_HEIGHT_PT = 30;
 
 export function getPageDimensionsPt(
   paperSize: PdfPaperSize,
-  orientation: PdfPageOrientation
+  orientation: PdfPageOrientation,
 ): { widthPt: number; heightPt: number; contentWidthPt: number; contentTopY: number; contentBottomY: number } {
   const base = PAPER_DIMENSIONS_PT[paperSize];
   const widthPt = orientation === 'portrait' ? base.widthPt : base.heightPt;
@@ -119,7 +135,6 @@ export function getPageDimensionsPt(
   const contentBottomY = PAGE_MARGIN_PT + FOOTER_ZONE_HEIGHT_PT;
   return { widthPt, heightPt, contentWidthPt, contentTopY, contentBottomY };
 }
-
 
 /**
  * Strips any internal server filesystem paths (`/tmp/...`), database IDs, or tokens
@@ -135,7 +150,7 @@ export function sanitizeProvenanceFilename(rawName?: string | null): string {
 export function formatVerificationBadge(
   status?: VerificationStatus,
   importProvenance?: ImportFieldProvenance,
-  isManualOverride?: boolean
+  isManualOverride?: boolean,
 ): string {
   const tags: string[] = [];
   if (status === 'factory_approved') {
@@ -166,10 +181,7 @@ export function formatVerificationBadge(
   return tags.join(' · ');
 }
 
-export function formatTraceableStringForPdf(
-  ts: TraceableString | undefined | null,
-  includeProvenance = false
-): string {
+export function formatTraceableStringForPdf(ts: TraceableString | undefined | null, includeProvenance = false): string {
   if (!ts || ts.value === null || ts.value.trim() === '') {
     return 'MISSING (—)';
   }
@@ -182,7 +194,7 @@ export function formatTraceableNumberForPdf(
   tn: TraceableNumber | undefined | null,
   precisionDecimals = 2,
   unit?: string,
-  includeProvenance = false
+  includeProvenance = false,
 ): string {
   if (!tn || tn.value === null || !Number.isFinite(tn.value)) {
     return 'MISSING (—)';
@@ -243,7 +255,7 @@ export function computeAuthoritativeDocumentStatus(
     sourceReferenceId?: string | null;
     explicitSubmissionState?: string | null;
     explicitFactoryApprovalStatus?: 'not_approved' | 'factory_approved' | null;
-  }
+  },
 ): { statusLabel: PdfDocumentStatusLabel; justification: string; isDraftOrUnapproved: boolean } {
   // Match the exact submission when exporting a submitted snapshot, or strictly the same revision
   // NEVER borrow an older revision's accepted status for a newer live_draft!
@@ -252,9 +264,7 @@ export function computeAuthoritativeDocumentStatus(
       ? submissions.find((s) => s.id === options.sourceReferenceId)
       : sourceType === 'submitted_snapshot'
         ? submissions[0]
-        : submissions.find(
-            (s) => s.projectId === project.id && s.submittedRevision === project.revisionNumber
-          );
+        : submissions.find((s) => s.projectId === project.id && s.submittedRevision === project.revisionNumber);
 
   const hasFactoryApprovedPoms =
     project.pointsOfMeasure.length > 0 &&
@@ -262,7 +272,7 @@ export function computeAuthoritativeDocumentStatus(
       (p) =>
         p.baseSizeValue.value !== null &&
         p.baseSizeValue.verificationStatus === 'factory_approved' &&
-        p.baseSizeValue.verificationMeta?.isFactoryApproved === true
+        p.baseSizeValue.verificationMeta?.isFactoryApproved === true,
     );
 
   // CRITICAL APPROVAL BOUNDARY (Prompt 09 §5):
@@ -313,10 +323,7 @@ export function computeAuthoritativeDocumentStatus(
 
   // Staff Accepted is strictly a RUN APPAREL technical review milestone — NOT factory approval!
   // Keeps isDraftOrUnapproved = true so the "NOT FACTORY APPROVED" disclosure is NEVER silently removed.
-  if (
-    explicitState === 'staff_accepted' ||
-    matchedSubmission?.reviewStatus === 'accepted'
-  ) {
+  if (explicitState === 'staff_accepted' || matchedSubmission?.reviewStatus === 'accepted') {
     return {
       statusLabel: 'Staff Accepted',
       justification: matchedSubmission
@@ -326,10 +333,7 @@ export function computeAuthoritativeDocumentStatus(
     };
   }
 
-  if (
-    explicitState === 'revision_requested' ||
-    matchedSubmission?.reviewStatus === 'revision_requested'
-  ) {
+  if (explicitState === 'revision_requested' || matchedSubmission?.reviewStatus === 'revision_requested') {
     return {
       statusLabel: 'Revision Requested',
       justification: `RUN APPAREL staff requested revisions on submission ${matchedSubmission?.id ?? ''} (Rev ${project.revisionNumber}) — NOT factory approved.`,
@@ -370,9 +374,7 @@ export function captureConsistentExportSource(params: {
 }): CapturedExportSourceSnapshot {
   const sourceType = params.sourceType ?? 'live_draft';
   const clonedRevisions: ProjectRevisionRecord[] = JSON.parse(JSON.stringify(params.revisions));
-  const clonedSubmissions: SubmissionSnapshotRecord[] = JSON.parse(
-    JSON.stringify(params.submissions)
-  );
+  const clonedSubmissions: SubmissionSnapshotRecord[] = JSON.parse(JSON.stringify(params.submissions));
 
   let resolvedProject: TechPackProject;
   let sourceReferenceId: string | null = params.sourceReferenceId ?? null;
@@ -382,9 +384,7 @@ export function captureConsistentExportSource(params: {
       ? clonedRevisions.find((r) => r.id === params.sourceReferenceId)
       : clonedRevisions[0];
     if (!rev) {
-      throw new Error(
-        `Requested project revision snapshot "${params.sourceReferenceId ?? 'latest'}" was not found.`
-      );
+      throw new Error(`Requested project revision snapshot "${params.sourceReferenceId ?? 'latest'}" was not found.`);
     }
     resolvedProject = JSON.parse(rev.snapshotJson) as TechPackProject;
     sourceReferenceId = rev.id;
@@ -393,9 +393,7 @@ export function captureConsistentExportSource(params: {
       ? clonedSubmissions.find((s) => s.id === params.sourceReferenceId)
       : clonedSubmissions[0];
     if (!sub) {
-      throw new Error(
-        `Requested submitted project snapshot "${params.sourceReferenceId ?? 'latest'}" was not found.`
-      );
+      throw new Error(`Requested submitted project snapshot "${params.sourceReferenceId ?? 'latest'}" was not found.`);
     }
     resolvedProject = JSON.parse(sub.immutablePayloadJson) as TechPackProject;
     sourceReferenceId = sub.id;
@@ -403,16 +401,11 @@ export function captureConsistentExportSource(params: {
     resolvedProject = JSON.parse(JSON.stringify(params.project)) as TechPackProject;
   }
 
-  const statusInfo = computeAuthoritativeDocumentStatus(
-    resolvedProject,
-    clonedSubmissions,
-    sourceType,
-    {
-      sourceReferenceId,
-      explicitSubmissionState: params.explicitSubmissionState,
-      explicitFactoryApprovalStatus: params.explicitFactoryApprovalStatus,
-    }
-  );
+  const statusInfo = computeAuthoritativeDocumentStatus(resolvedProject, clonedSubmissions, sourceType, {
+    sourceReferenceId,
+    explicitSubmissionState: params.explicitSubmissionState,
+    explicitFactoryApprovalStatus: params.explicitFactoryApprovalStatus,
+  });
 
   const resolvedSubmissionSequence =
     sourceType === 'submitted_snapshot' &&
@@ -451,7 +444,7 @@ export interface SectionApplicabilityEvaluation {
 
 export function evaluateCategoryAwareSections(
   project: TechPackProject,
-  config: PdfDocumentConfiguration
+  config: PdfDocumentConfiguration,
 ): SectionApplicabilityEvaluation[] {
   const orderedConfig = [...completePdfSectionConfiguration(config).sections].sort((a, b) => a.order - b.order);
   const evaluations: SectionApplicabilityEvaluation[] = [];
@@ -479,9 +472,7 @@ export function evaluateCategoryAwareSections(
         break;
       case 'drawings':
         applicabilityKey = 'drawings';
-        isEmpty =
-          project.drawings.filter((d) => config.includedDrawingViews.includes(d.viewType))
-            .length === 0;
+        isEmpty = project.drawings.filter((d) => config.includedDrawingViews.includes(d.viewType)).length === 0;
         break;
       case 'measurements':
         applicabilityKey = 'measurements';
@@ -518,16 +509,15 @@ export function evaluateCategoryAwareSections(
         applicabilityKey = 'labels_packaging';
         isEmpty =
           project.packagingConfig?.applicabilityMode === 'not_applicable' &&
-          project.labelPackagingSpecs.filter(
-            (l) => l.type === 'polybag' || l.type === 'carton_packing'
-          ).length === 0;
+          project.labelPackagingSpecs.filter((l) => l.type === 'polybag' || l.type === 'carton_packing').length === 0;
         break;
       case 'quality':
         applicabilityKey = 'quality';
         isEmpty = (project.qualityRequirements ?? []).length === 0;
         break;
       case 'samples':
-        isEmpty = (project.sampleRounds ?? []).every((round) => round.decision === 'cancelled') &&
+        isEmpty =
+          (project.sampleRounds ?? []).every((round) => round.decision === 'cancelled') &&
           project.colorways.every((colorway) => (colorway.labDips ?? []).length === 0);
         break;
       case 'compliance':
@@ -709,10 +699,7 @@ function seamStyleToDashPattern(seamStyle?: SeamStitchStyle): number[] | undefin
   }
 }
 
-function bezierPointsToSvgPathD(
-  points: DrawingVectorObject['points'],
-  closed: boolean
-): string {
+function bezierPointsToSvgPathD(points: DrawingVectorObject['points'], closed: boolean): string {
   if (!points || points.length === 0) return '';
   const cmds: string[] = [`M ${points[0].x} ${points[0].y}`];
   for (let i = 1; i < points.length; i++) {
@@ -745,7 +732,7 @@ function extractRawSvgPayloadPrimitives(svgPayload: string): {
 } {
   const primitives: PdfVectorPrimitive[] = [];
   const unsupportedConstructs: string[] = [];
-  if (!svgPayload || !svgPayload.trim()) {
+  if (!svgPayload?.trim()) {
     return { primitives, unsupportedConstructs };
   }
 
@@ -964,15 +951,12 @@ function extractRawSvgPayloadPrimitives(svgPayload: string): {
 
 export function resolveDrawingForPdf(
   rawDrawing: TechnicalDrawingDoc,
-  project: TechPackProject
+  project: TechPackProject,
 ): ResolvedPdfTechnicalDrawing {
-  const hasExplicitVectorObjects =
-    Array.isArray(rawDrawing.vectorObjects) && rawDrawing.vectorObjects.length > 0;
+  const hasExplicitVectorObjects = Array.isArray(rawDrawing.vectorObjects) && rawDrawing.vectorObjects.length > 0;
   const svgExtracted = extractRawSvgPayloadPrimitives(rawDrawing.svgPayload);
   const drawing = ensureHydratedDrawingDoc(rawDrawing, project.style.categoryId);
-  const visibleLayerIds = new Set(
-    drawing.layers.filter((l) => l.visible !== false).map((l) => l.id)
-  );
+  const visibleLayerIds = new Set(drawing.layers.filter((l) => l.visible !== false).map((l) => l.id));
 
   const vectorPrimitives: PdfVectorPrimitive[] = [];
   if (!hasExplicitVectorObjects && svgExtracted.primitives.length > 0) {
@@ -1077,13 +1061,9 @@ export function resolveDrawingForPdf(
     }
   }
 
-  const pomMap = new Map<string, PointOfMeasure>(
-    project.pointsOfMeasure.map((p) => [p.id, p])
-  );
+  const pomMap = new Map<string, PointOfMeasure>(project.pointsOfMeasure.map((p) => [p.id, p]));
   const bomMap = new Map<string, BomEntry>(project.bomEntries.map((b) => [b.id, b]));
-  const conMap = new Map<string, ConstructionSpec>(
-    project.constructionSpecs.map((c) => [c.id, c])
-  );
+  const conMap = new Map<string, ConstructionSpec>(project.constructionSpecs.map((c) => [c.id, c]));
 
   const calloutLegends: ResolvedDrawingCalloutLegendEntry[] = [];
   let brokenCalloutLinksCount = 0;
@@ -1101,9 +1081,18 @@ export function resolveDrawingForPdf(
         const base = targetPom.baseSizeValue.value;
         const lower = targetPom.toleranceMinus.value;
         const upper = targetPom.tolerancePlus.value;
-        const baseText = base === null ? 'Base size measurement missing' : `Base size ${formatDimensionDisplay(base, precision)} ${unit}`;
-        const lowerText = lower === null ? 'Lower tolerance missing' : `Lower tolerance -${formatDimensionDisplay(Math.abs(lower), precision)} ${unit}`;
-        const upperText = upper === null ? 'Upper tolerance missing' : `Upper tolerance +${formatDimensionDisplay(Math.abs(upper), precision)} ${unit}`;
+        const baseText =
+          base === null
+            ? 'Base size measurement missing'
+            : `Base size ${formatDimensionDisplay(base, precision)} ${unit}`;
+        const lowerText =
+          lower === null
+            ? 'Lower tolerance missing'
+            : `Lower tolerance -${formatDimensionDisplay(Math.abs(lower), precision)} ${unit}`;
+        const upperText =
+          upper === null
+            ? 'Upper tolerance missing'
+            : `Upper tolerance +${formatDimensionDisplay(Math.abs(upper), precision)} ${unit}`;
         calloutLegends.push({
           annotationId: ann.id,
           badgeNumber,
@@ -1248,7 +1237,7 @@ export function resolveDrawingForPdf(
     artboardHeight: drawing.artboard?.height ?? 620,
     illustrativeDisclaimer: preparePdfText(
       drawing.artboard?.illustrativeDisclaimer ||
-        'Illustrative 2D Technical Flat — Visual canvas coordinates are not graded production patterns.'
+        'Illustrative 2D Technical Flat — Visual canvas coordinates are not graded production patterns.',
     ),
     vectorPrimitives,
     calloutLegends,
@@ -1327,9 +1316,17 @@ function drawingCalloutTable(drawing: ResolvedPdfTechnicalDrawing, contentWidthP
   return {
     kind: 'table',
     tableTitle: `Callout Legend — ${drawing.title} (${drawing.viewType.toUpperCase()} VIEW)`,
-    tableSubtitle: drawing.brokenCalloutLinksCount > 0 ? 'The table marks numbered notes that point to missing items.' : undefined,
+    tableSubtitle:
+      drawing.brokenCalloutLinksCount > 0 ? 'The table marks numbered notes that point to missing items.' : undefined,
     columns: [
-      { key: 'pin', header: 'Pin #', widthPt: contentWidthPt * 0.08, align: 'center', isMonospace: true, isRowHeader: true },
+      {
+        key: 'pin',
+        header: 'Pin #',
+        widthPt: contentWidthPt * 0.08,
+        align: 'center',
+        isMonospace: true,
+        isRowHeader: true,
+      },
       { key: 'kind', header: 'Callout Type', widthPt: contentWidthPt * 0.16, align: 'left' },
       { key: 'code', header: 'Linked Spec ID', widthPt: contentWidthPt * 0.16, align: 'left', isMonospace: true },
       { key: 'label', header: 'Drawing Label', widthPt: contentWidthPt * 0.22, align: 'left' },
@@ -1403,13 +1400,8 @@ export interface PdfDocumentLayoutModel {
  * Splits size columns into readable horizontal partitions so wide grading matrices
  * never shrink columns to illegible widths or silently omit sizes (Prompt 08 §§10–11).
  */
-export function partitionSizeColumns(
-  sizes: SizeEntry[],
-  maxSizesPerPartition: number
-): SizeEntry[][] {
-  const ordered = [...sizes]
-    .filter((s) => s.applicable !== false)
-    .sort((a, b) => a.sortOrder - b.sortOrder);
+export function partitionSizeColumns(sizes: SizeEntry[], maxSizesPerPartition: number): SizeEntry[][] {
+  const ordered = [...sizes].filter((s) => s.applicable !== false).sort((a, b) => a.sortOrder - b.sortOrder);
   if (ordered.length <= maxSizesPerPartition) {
     return [ordered];
   }
@@ -1423,7 +1415,7 @@ export function partitionSizeColumns(
 export function buildTypedDocumentLayoutModel(
   snapshot: CapturedExportSourceSnapshot,
   config: PdfDocumentConfiguration,
-  actorDisplayName = 'Authorized User'
+  actorDisplayName = 'Authorized User',
 ): PdfDocumentLayoutModel {
   const { project, revisions, submissions } = snapshot;
   const validationReport = validateTechPackProject(project);
@@ -1527,10 +1519,7 @@ export function buildTypedDocumentLayoutModel(
             : `${snapshot.documentStatusLabel.toUpperCase()} — NOT FACTORY APPROVED`
       : null;
 
-  const resolveOrientationForSection = (
-    secId: PdfSectionId,
-    override?: PdfPageOrientation
-  ): PdfPageOrientation => {
+  const resolveOrientationForSection = (secId: PdfSectionId, override?: PdfPageOrientation): PdfPageOrientation => {
     if (override) return override;
     if (config.orientationMode === 'portrait') return 'portrait';
     if (config.orientationMode === 'landscape') return 'landscape';
@@ -1550,14 +1539,13 @@ export function buildTypedDocumentLayoutModel(
 
   const sections: PdfLogicalSectionModel[] = [];
   const includesDrawingsSection = sectionEvaluations.some(
-    section => section.sectionId === 'drawings' && section.includedInOutput
+    (section) => section.sectionId === 'drawings' && section.includedInOutput,
   );
 
   for (const evalItem of sectionEvaluations) {
     if (!evalItem.includedInOutput) continue;
     const secId = evalItem.sectionId;
-    const catalogMeta =
-      PDF_SECTION_CATALOG.find((c) => c.id === secId) ?? PDF_SECTION_CATALOG[0];
+    const catalogMeta = PDF_SECTION_CATALOG.find((c) => c.id === secId) ?? PDF_SECTION_CATALOG[0];
     const secConfig = config.sections.find((s) => s.sectionId === secId);
     const orientation = resolveOrientationForSection(secId, secConfig?.pageOrientationOverride);
     const { contentWidthPt } = getPageDimensionsPt(config.paperSize, orientation);
@@ -1580,7 +1568,7 @@ export function buildTypedDocumentLayoutModel(
             value: preparePdfText(
               `${project.style.styleCode} · ${project.style.styleName} · ${project.revisionLabel} (#${project.revisionNumber})${
                 snapshot.submissionSequence != null ? ` · Submission #${snapshot.submissionSequence}` : ''
-              }`
+              }`,
             ),
           },
         ],
@@ -1594,13 +1582,13 @@ export function buildTypedDocumentLayoutModel(
         { label: 'Product Category', value: preparePdfText(project.style.categoryId) },
         {
           label: 'Season / Collection',
-          value: preparePdfText(project.style.seasonOrCollection || project.organization.collectionName || 'Unspecified'),
+          value: preparePdfText(
+            project.style.seasonOrCollection || project.organization.collectionName || 'Unspecified',
+          ),
         },
         {
           label: 'Customer / Brand Reference',
-          value: preparePdfText(
-            config.customBrandName || project.style.customerReference || 'RUN APPAREL Standard'
-          ),
+          value: preparePdfText(config.customBrandName || project.style.customerReference || 'RUN APPAREL Standard'),
         },
         {
           label: 'Document Revision',
@@ -1647,8 +1635,7 @@ export function buildTypedDocumentLayoutModel(
           items: coverItems,
         });
       } else if (config.coverLayoutStyle === 'split_visual') {
-        const primaryCoverDrawing =
-          resolvedDrawings.find((d) => d.viewType === 'front') ?? resolvedDrawings[0] ?? null;
+        const primaryCoverDrawing = resolvedDrawings.find((d) => d.viewType === 'front') ?? resolvedDrawings[0] ?? null;
         if (primaryCoverDrawing) {
           blocks.push({
             kind: 'drawing_panel',
@@ -1702,14 +1689,20 @@ export function buildTypedDocumentLayoutModel(
         // marked in the measurement table itself, so they are not repeated here.
         // A check that only repeats "this whole section is empty" is dropped when the gap list
         // already names that section.
-        const gapSections = new Set(warnings
-          .filter((warning) => warning.code === 'MISSING-SECTION')
-          .map((warning) => warning.sectionId));
+        const gapSections = new Set(
+          warnings.filter((warning) => warning.code === 'MISSING-SECTION').map((warning) => warning.sectionId),
+        );
         const repeatsGapSection: Record<string, PdfSectionId> = { 'VAL-CON-001': 'construction' };
-        const outstanding = [...new Set(warnings
-          .filter((warning) => warning.severity !== 'info' && !warning.message.startsWith('Unverified Base Dimension'))
-          .filter((warning) => !gapSections.has(repeatsGapSection[warning.code]))
-          .map((warning) => warning.message))];
+        const outstanding = [
+          ...new Set(
+            warnings
+              .filter(
+                (warning) => warning.severity !== 'info' && !warning.message.startsWith('Unverified Base Dimension'),
+              )
+              .filter((warning) => !gapSections.has(repeatsGapSection[warning.code]))
+              .map((warning) => warning.message),
+          ),
+        ];
         if (outstanding.length > 0) {
           blocks.push({ kind: 'warning_box', title: 'Outstanding instructions', items: outstanding });
         }
@@ -1717,9 +1710,10 @@ export function buildTypedDocumentLayoutModel(
         const shown = warnings.slice(0, 14);
         blocks.push({
           kind: 'warning_box',
-          title: shown.length < warnings.length
-            ? `Readiness and missing details (${shown.length} of ${warnings.length} notices)`
-            : `Readiness and missing details (${shown.length} ${shown.length === 1 ? 'notice' : 'notices'})`,
+          title:
+            shown.length < warnings.length
+              ? `Readiness and missing details (${shown.length} of ${warnings.length} notices)`
+              : `Readiness and missing details (${shown.length} ${shown.length === 1 ? 'notice' : 'notices'})`,
           items: shown.map((warning) => `[${warning.code}] ${warning.message}`),
         });
       }
@@ -1803,26 +1797,36 @@ export function buildTypedDocumentLayoutModel(
           tableSubtitle:
             'Digital HEX previews are screen references only and do not replace physical lab-dip or swatch approval.',
           columns: [
-            { key: 'code', header: 'CW Code', widthPt: contentWidthPt * 0.14, align: 'left', isMonospace: true, isRowHeader: true },
+            {
+              key: 'code',
+              header: 'CW Code',
+              widthPt: contentWidthPt * 0.14,
+              align: 'left',
+              isMonospace: true,
+              isRowHeader: true,
+            },
             { key: 'name', header: 'Colorway Name', widthPt: contentWidthPt * 0.22, align: 'left' },
-            { key: 'pantone', header: 'Color Standard / Pantone Ref', widthPt: contentWidthPt * 0.26, align: 'left', isMonospace: true },
+            {
+              key: 'pantone',
+              header: 'Color Standard / Pantone Ref',
+              widthPt: contentWidthPt * 0.26,
+              align: 'left',
+              isMonospace: true,
+            },
             { key: 'status', header: 'Status & Swatch State', widthPt: contentWidthPt * 0.18, align: 'left' },
-            { key: 'notes', header: 'Variant & Material Notes', widthPt: contentWidthPt * 0.20, align: 'left' },
+            { key: 'notes', header: 'Variant & Material Notes', widthPt: contentWidthPt * 0.2, align: 'left' },
           ],
           rows: project.colorways.map((cw) => ({
             code: preparePdfText(cw.code),
             name: preparePdfText(cw.name),
-            pantone: formatTraceableStringForPdf(
-              cw.pantoneOrColorRef,
-              config.includeProvenanceIndicators
-            ),
+            pantone: formatTraceableStringForPdf(cw.pantoneOrColorRef, config.includeProvenanceIndicators),
             status: `${cw.status.toUpperCase()} · ${cw.physicalSwatchApproved ? 'Physical Swatch Approved' : cw.hexPreview ? `Screen Preview (${cw.hexPreview})` : 'No screen preview'}`,
             notes: preparePdfText(cw.notes || cw.artworkVariationNotes || '—'),
           })),
         });
 
         // Colorway Physical Swatch Images
-        const cwImages = project.colorways.flatMap(cw =>
+        const cwImages = project.colorways.flatMap((cw) =>
           (cw.supportingAssetIds ?? []).map((assetId, idx) => ({
             assetId,
             caption: `${cw.code} · ${cw.name}`,
@@ -1850,7 +1854,7 @@ export function buildTypedDocumentLayoutModel(
               : 'Planned piece quantities per colorway and size.',
             columns: [
               { key: 'cw', header: 'Colorway', widthPt: contentWidthPt * 0.28, align: 'left', isRowHeader: true },
-              ...orderedSizes.map(sz => ({
+              ...orderedSizes.map((sz) => ({
                 key: `sz_${sz.code}`,
                 header: sz.code,
                 widthPt: sizeColWidth,
@@ -1860,7 +1864,7 @@ export function buildTypedDocumentLayoutModel(
               { key: 'rowTotal', header: 'Total', widthPt: contentWidthPt * 0.14, align: 'right', isMonospace: true },
             ],
             rows: [
-              ...project.colorways.map(cw => {
+              ...project.colorways.map((cw) => {
                 const row: Record<string, string> = {
                   cw: preparePdfText(`${cw.code} · ${cw.name}`),
                   rowTotal: String(poSummary.byColorway[cw.id] ?? 0),
@@ -1889,9 +1893,7 @@ export function buildTypedDocumentLayoutModel(
         blocks.push({
           kind: 'warning_box',
           title: 'No Technical Flat Drawings Selected or Present',
-          items: [
-            'No technical flat drawings matched the active view filter in this project revision.',
-          ],
+          items: ['No technical flat drawings matched the active view filter in this project revision.'],
         });
       } else {
         for (const rd of resolvedDrawings) {
@@ -1913,7 +1915,10 @@ export function buildTypedDocumentLayoutModel(
         });
       } else {
         // Group POMs by (dimensionType + unit) so distinct dimensional systems render in separate tables (Prompt 08 §6.D)
-        const groups = new Map<string, { dimensionType: DimensionType; unit: MeasurementUnit; poms: PointOfMeasure[] }>();
+        const groups = new Map<
+          string,
+          { dimensionType: DimensionType; unit: MeasurementUnit; poms: PointOfMeasure[] }
+        >();
         for (const pom of project.pointsOfMeasure) {
           const gKey = `${pom.dimensionType}__${pom.unit}`;
           const existing = groups.get(gKey);
@@ -1934,11 +1939,30 @@ export function buildTypedDocumentLayoutModel(
             tableTitle: `Measurement Specification Schedule — ${grp.dimensionType.replace(/_/g, ' ').toUpperCase()} (${grp.unit.toUpperCase()})`,
             tableSubtitle: `Base Size: ${baseSizeLabel} · Missing values are explicitly shown as "MISSING (—)" and never converted to zero.`,
             columns: [
-              { key: 'code', header: 'POM Code', widthPt: contentWidthPt * 0.11, align: 'left', isMonospace: true, isRowHeader: true },
+              {
+                key: 'code',
+                header: 'POM Code',
+                widthPt: contentWidthPt * 0.11,
+                align: 'left',
+                isMonospace: true,
+                isRowHeader: true,
+              },
               { key: 'name', header: 'Point of Measure & Instructions', widthPt: contentWidthPt * 0.31, align: 'left' },
               { key: 'type', header: 'Dim Type', widthPt: contentWidthPt * 0.11, align: 'left' },
-              { key: 'tol', header: `Tol (-/+) [${grp.unit}]`, widthPt: contentWidthPt * 0.12, align: 'right', isMonospace: true },
-              { key: 'base', header: `Base (${baseSizeObj?.code ?? 'Base'}) [${grp.unit}]`, widthPt: contentWidthPt * 0.17, align: 'right', isMonospace: true },
+              {
+                key: 'tol',
+                header: `Tol (-/+) [${grp.unit}]`,
+                widthPt: contentWidthPt * 0.12,
+                align: 'right',
+                isMonospace: true,
+              },
+              {
+                key: 'base',
+                header: `Base (${baseSizeObj?.code ?? 'Base'}) [${grp.unit}]`,
+                widthPt: contentWidthPt * 0.17,
+                align: 'right',
+                isMonospace: true,
+              },
               { key: 'provenance', header: 'Verification & Source', widthPt: contentWidthPt * 0.18, align: 'left' },
             ],
             rows: grp.poms.map((pom) => {
@@ -1977,7 +2001,7 @@ export function buildTypedDocumentLayoutModel(
                 base: baseFormatted,
                 provenance: formatVerificationBadge(
                   pom.baseSizeValue.verificationStatus,
-                  pom.baseSizeValue.importProvenance
+                  pom.baseSizeValue.importProvenance,
                 ),
               };
             }),
@@ -2001,9 +2025,16 @@ export function buildTypedDocumentLayoutModel(
           const perSizeWidth = remainingWidth / Math.max(1, partSizes.length);
 
           const cols: PdfTableColumnModel[] = [
-            { key: 'code', header: 'POM Code', widthPt: contentWidthPt * 0.10, align: 'left', isMonospace: true, isRowHeader: true },
+            {
+              key: 'code',
+              header: 'POM Code',
+              widthPt: contentWidthPt * 0.1,
+              align: 'left',
+              isMonospace: true,
+              isRowHeader: true,
+            },
             { key: 'name', header: 'POM Name', widthPt: contentWidthPt * 0.18, align: 'left' },
-            { key: 'rule', header: 'Grading Rule', widthPt: contentWidthPt * 0.10, align: 'left', isMonospace: true },
+            { key: 'rule', header: 'Grading Rule', widthPt: contentWidthPt * 0.1, align: 'left', isMonospace: true },
             { key: 'unit', header: 'Unit / Tol', widthPt: contentWidthPt * 0.06, align: 'center', isMonospace: true },
           ];
 
@@ -2058,13 +2089,8 @@ export function buildTypedDocumentLayoutModel(
               };
 
               for (const sz of partSizes) {
-                const cell = sz.isBaseSize
-                  ? pom.baseSizeValue
-                  : (pom.gradedValues[sz.code] ?? null);
-                const valStr =
-                  cell && cell.value !== null
-                    ? formatDimensionDisplay(cell.value, prec)
-                    : '—';
+                const cell = sz.isBaseSize ? pom.baseSizeValue : (pom.gradedValues[sz.code] ?? null);
+                const valStr = cell && cell.value !== null ? formatDimensionDisplay(cell.value, prec) : '—';
                 const isManual = !sz.isBaseSize && isSizeMeasurementOverride(pom, sz.code);
                 rowObj[`sz_${sz.code}`] = isManual ? `${valStr} [M]` : valStr;
               }
@@ -2089,11 +2115,29 @@ export function buildTypedDocumentLayoutModel(
           tableSubtitle:
             'Includes fiber composition audit, GSM/weight, usable width, finishes, performance requirements, and verification state.',
           columns: [
-            { key: 'code', header: 'Mat Code', widthPt: contentWidthPt * 0.135, align: 'left', isMonospace: true, isRowHeader: true },
-            { key: 'name', header: 'Material Name & Type', widthPt: contentWidthPt * 0.20, align: 'left' },
+            {
+              key: 'code',
+              header: 'Mat Code',
+              widthPt: contentWidthPt * 0.135,
+              align: 'left',
+              isMonospace: true,
+              isRowHeader: true,
+            },
+            { key: 'name', header: 'Material Name & Type', widthPt: contentWidthPt * 0.2, align: 'left' },
             { key: 'comp', header: 'Fiber Composition', widthPt: contentWidthPt * 0.22, align: 'left' },
-            { key: 'weightWidth', header: 'Weight / Width', widthPt: contentWidthPt * 0.14, align: 'right', isMonospace: true },
-            { key: 'finishPerf', header: 'Finishes, Placement & Supplier', widthPt: contentWidthPt * 0.175, align: 'left' },
+            {
+              key: 'weightWidth',
+              header: 'Weight / Width',
+              widthPt: contentWidthPt * 0.14,
+              align: 'right',
+              isMonospace: true,
+            },
+            {
+              key: 'finishPerf',
+              header: 'Finishes, Placement & Supplier',
+              widthPt: contentWidthPt * 0.175,
+              align: 'left',
+            },
             { key: 'status', header: 'Verification', widthPt: contentWidthPt * 0.13, align: 'left' },
           ],
           rows: mats.map((m: MaterialSpec) => {
@@ -2129,17 +2173,14 @@ export function buildTypedDocumentLayoutModel(
                   m.supplierRef ? `Supplier: ${supplierName(m.supplierRef)}` : '',
                 ]
                   .filter(Boolean)
-                  .join(' · ') || '—'
+                  .join(' · ') || '—',
               ),
-              status: formatVerificationBadge(
-                m.verificationStatus,
-                m.compositionSummary.importProvenance
-              ),
+              status: formatVerificationBadge(m.verificationStatus, m.compositionSummary.importProvenance),
             };
           }),
         });
 
-        const matImages = mats.flatMap(m =>
+        const matImages = mats.flatMap((m) =>
           (m.supportingAssetIds ?? []).map((assetId, idx) => ({
             assetId,
             caption: `${m.materialCode} · ${m.materialName}`,
@@ -2163,53 +2204,82 @@ export function buildTypedDocumentLayoutModel(
         });
       } else {
         const sizeCodes = orderedSizes.map((s) => s.code);
-        const partQuantities = project.bomEntries.map((part: BomEntry) => ({ part, quantities: calculateBomEntryRequirement(part, sizeCodes) }));
+        const partQuantities = project.bomEntries.map((part: BomEntry) => ({
+          part,
+          quantities: calculateBomEntryRequirement(part, sizeCodes),
+        }));
         const formatQuantity = (amount: number, unit: BomEntry['consumptionUnit']) =>
           `${fromScaledInt(Math.round(amount * SCALE_FACTOR), 3).toFixed(3)} ${unit}`;
         blocks.push({
           kind: 'table',
           tableTitle: `Bill of Materials (BOM) Schedule (${project.bomEntries.length} Component${project.bomEntries.length === 1 ? '' : 's'})`,
-          tableSubtitle:
-            'Gross consumption is shown when both net consumption and waste allowance are supplied.',
+          tableSubtitle: 'Gross consumption is shown when both net consumption and waste allowance are supplied.',
           columns: [
-            { key: 'partCode', header: 'Part Code', widthPt: contentWidthPt * 0.10, align: 'left', isMonospace: true, isRowHeader: true },
-            { key: 'component', header: 'Component & Category', widthPt: contentWidthPt * 0.20, align: 'left' },
+            {
+              key: 'partCode',
+              header: 'Part Code',
+              widthPt: contentWidthPt * 0.1,
+              align: 'left',
+              isMonospace: true,
+              isRowHeader: true,
+            },
+            { key: 'component', header: 'Component & Category', widthPt: contentWidthPt * 0.2, align: 'left' },
             { key: 'material', header: 'Composition & Weight/Spec', widthPt: contentWidthPt * 0.22, align: 'left' },
             { key: 'placement', header: 'Placement', widthPt: contentWidthPt * 0.16, align: 'left' },
-            { key: 'yield', header: 'Net / Gross Yield', widthPt: contentWidthPt * 0.15, align: 'right', isMonospace: true },
-            { key: 'applicability', header: 'Sizes / Colorways / Source', widthPt: contentWidthPt * 0.17, align: 'left' },
+            {
+              key: 'yield',
+              header: 'Net / Gross Yield',
+              widthPt: contentWidthPt * 0.15,
+              align: 'right',
+              isMonospace: true,
+            },
+            {
+              key: 'applicability',
+              header: 'Sizes / Colorways / Source',
+              widthPt: contentWidthPt * 0.17,
+              align: 'left',
+            },
           ],
           rows: partQuantities.map(({ part: b, quantities: calc }) => {
-            const invalidNet = calc.netConsumptionPerUnit !== null && (!isPartSizeAmount(calc.netConsumptionPerUnit) || calc.netConsumptionPerUnit === 0);
-            const netStr =
-              invalidNet ? 'Check quantity' : calc.netConsumptionPerUnit !== null
+            const invalidNet =
+              calc.netConsumptionPerUnit !== null &&
+              (!isPartSizeAmount(calc.netConsumptionPerUnit) || calc.netConsumptionPerUnit === 0);
+            const netStr = invalidNet
+              ? 'Check quantity'
+              : calc.netConsumptionPerUnit !== null
                 ? formatQuantity(calc.netConsumptionPerUnit, b.consumptionUnit)
                 : 'MISSING (—)';
-            const grossStr =
-              invalidNet ? '—' : calc.grossRequirementPerUnit !== null
+            const grossStr = invalidNet
+              ? '—'
+              : calc.grossRequirementPerUnit !== null
                 ? `${formatQuantity(calc.grossRequirementPerUnit, b.consumptionUnit)} (+${calc.wasteAllowancePct}% waste)`
-                : calc.netConsumptionPerUnit === null ? '—'
-                  : b.wasteAllowancePct?.value == null ? 'Waste not entered' : 'Check waste allowance';
+                : calc.netConsumptionPerUnit === null
+                  ? '—'
+                  : b.wasteAllowancePct?.value == null
+                    ? 'Waste not entered'
+                    : 'Check waste allowance';
             const cwMapStr = Object.entries(b.colorwayMappings ?? {})
               .map(([k, v]) => `${k}:${v}`)
               .join(', ');
             const activeSizes = Object.keys(calc.sizeSpecificGrossRequirements);
             const sizeScope = b.applicableSizeCodes?.length
-              ? activeSizes.length ? `Sizes: ${activeSizes.join(', ')}` : 'No active sizes'
+              ? activeSizes.length
+                ? `Sizes: ${activeSizes.join(', ')}`
+                : 'No active sizes'
               : 'All Sizes';
 
-            const linkedMaterial = project.materials?.find(material => material.id === b.materialId);
+            const linkedMaterial = project.materials?.find((material) => material.id === b.materialId);
             return {
               partCode: preparePdfText(b.partCode),
-              component: preparePdfText(
-                `${b.componentName} (${BOM_COMPONENT_CATEGORY_LABELS[b.componentCategory]})`
-              ),
+              component: preparePdfText(`${b.componentName} (${BOM_COMPONENT_CATEGORY_LABELS[b.componentCategory]})`),
               material: preparePdfText(
                 [
                   getBomMaterialLabel(b, linkedMaterial),
                   formatTraceableStringForPdf(b.composition, false),
                   formatTraceableStringForPdf(b.weightSpec, false),
-                ].filter(Boolean).join(' · ')
+                ]
+                  .filter(Boolean)
+                  .join(' · '),
               ),
               placement: preparePdfText(b.placement),
               yield: `Net: ${netStr} | Gross: ${grossStr}`,
@@ -2218,13 +2288,10 @@ export function buildTypedDocumentLayoutModel(
                   sizeScope,
                   cwMapStr ? `CW: ${cwMapStr}` : '',
                   b.supplierRef ? `Ref: ${supplierName(b.supplierRef)}` : '',
-                  formatVerificationBadge(
-                    b.verificationStatus,
-                    b.consumptionPerUnit.importProvenance
-                  ),
+                  formatVerificationBadge(b.verificationStatus, b.consumptionPerUnit.importProvenance),
                 ]
                   .filter(Boolean)
-                  .join(' · ')
+                  .join(' · '),
               ),
             };
           }),
@@ -2233,26 +2300,39 @@ export function buildTypedDocumentLayoutModel(
           Object.entries(quantities.sizeSpecificGrossRequirements).flatMap(([size, amount]) => {
             if (part.sizeVariants?.[size]?.quantityOverride == null || amount.netQuantity === null) return [];
             const invalid = !isPartSizeAmount(amount.netQuantity);
-            return [{
-              partCode: preparePdfText(amount.partCodeEffective),
-              component: preparePdfText(part.componentName),
-              size: preparePdfText(size),
-              net: invalid ? 'Check quantity' : formatQuantity(amount.netQuantity, part.consumptionUnit),
-              gross: invalid || amount.grossQuantity === null
-                ? '—' : formatQuantity(amount.grossQuantity, part.consumptionUnit),
-            }];
-          }));
+            return [
+              {
+                partCode: preparePdfText(amount.partCodeEffective),
+                component: preparePdfText(part.componentName),
+                size: preparePdfText(size),
+                net: invalid ? 'Check quantity' : formatQuantity(amount.netQuantity, part.consumptionUnit),
+                gross:
+                  invalid || amount.grossQuantity === null
+                    ? '—'
+                    : formatQuantity(amount.grossQuantity, part.consumptionUnit),
+              },
+            ];
+          }),
+        );
         if (sizeRows.length) {
           blocks.push({
             kind: 'table',
             tableTitle: 'Part quantities by size',
-            tableSubtitle: 'Use these amounts for the listed sizes. Other sizes use the amounts in the main parts table.',
+            tableSubtitle:
+              'Use these amounts for the listed sizes. Other sizes use the amounts in the main parts table.',
             columns: [
-              { key: 'partCode', header: 'Part code', widthPt: contentWidthPt * 0.15, align: 'left', isMonospace: true, isRowHeader: true },
+              {
+                key: 'partCode',
+                header: 'Part code',
+                widthPt: contentWidthPt * 0.15,
+                align: 'left',
+                isMonospace: true,
+                isRowHeader: true,
+              },
               { key: 'component', header: 'Part name', widthPt: contentWidthPt * 0.35, align: 'left' },
-              { key: 'size', header: 'Size', widthPt: contentWidthPt * 0.10, align: 'left' },
-              { key: 'net', header: 'Quantity', widthPt: contentWidthPt * 0.20, align: 'right' },
-              { key: 'gross', header: 'With waste', widthPt: contentWidthPt * 0.20, align: 'right' },
+              { key: 'size', header: 'Size', widthPt: contentWidthPt * 0.1, align: 'left' },
+              { key: 'net', header: 'Quantity', widthPt: contentWidthPt * 0.2, align: 'right' },
+              { key: 'gross', header: 'With waste', widthPt: contentWidthPt * 0.2, align: 'right' },
             ],
             rows: sizeRows,
           });
@@ -2272,24 +2352,46 @@ export function buildTypedDocumentLayoutModel(
           tableSubtitle:
             'References ISO 4915 stitch classes and ISO 4916 seam classifications where supplied. Never invents machine settings.',
           columns: [
-            { key: 'opCode', header: 'Op # / Code', widthPt: contentWidthPt * 0.11, align: 'left', isMonospace: true, isRowHeader: true },
+            {
+              key: 'opCode',
+              header: 'Op # / Code',
+              widthPt: contentWidthPt * 0.11,
+              align: 'left',
+              isMonospace: true,
+              isRowHeader: true,
+            },
             { key: 'area', header: 'Construction Area & Description', widthPt: contentWidthPt * 0.27, align: 'left' },
-            { key: 'stitchSeam', header: 'ISO 4915 Stitch / ISO 4916 Seam', widthPt: contentWidthPt * 0.20, align: 'left', isMonospace: true },
-            { key: 'allowanceSpi', header: 'Seam Allowance & Stitch Density', widthPt: contentWidthPt * 0.16, align: 'right', isMonospace: true },
-            { key: 'qcNotes', header: 'Reinforcement, Edge Finish & QC', widthPt: contentWidthPt * 0.26, align: 'left' },
+            {
+              key: 'stitchSeam',
+              header: 'ISO 4915 Stitch / ISO 4916 Seam',
+              widthPt: contentWidthPt * 0.2,
+              align: 'left',
+              isMonospace: true,
+            },
+            {
+              key: 'allowanceSpi',
+              header: 'Seam Allowance & Stitch Density',
+              widthPt: contentWidthPt * 0.16,
+              align: 'right',
+              isMonospace: true,
+            },
+            {
+              key: 'qcNotes',
+              header: 'Reinforcement, Edge Finish & QC',
+              widthPt: contentWidthPt * 0.26,
+              align: 'left',
+            },
           ],
           rows: project.constructionSpecs.map((c: ConstructionSpec, idx: number) => ({
-            opCode: preparePdfText(
-              `${c.sequenceNumber ?? idx + 1}. ${c.operationCode}`
-            ),
+            opCode: preparePdfText(`${c.sequenceNumber ?? idx + 1}. ${c.operationCode}`),
             area: preparePdfText(
-              [c.areaOrSeam, c.operationCategory, c.description, c.workmanshipNote].filter(Boolean).join(' — ')
+              [c.areaOrSeam, c.operationCategory, c.description, c.workmanshipNote].filter(Boolean).join(' — '),
             ),
             stitchSeam: preparePdfText(
-              `Stitch: ${c.stitchTypeIsoCode || 'Unspecified'} | Seam: ${c.seamType || 'Unspecified'}`
+              `Stitch: ${c.stitchTypeIsoCode || 'Unspecified'} | Seam: ${c.seamType || 'Unspecified'}`,
             ),
             allowanceSpi: preparePdfText(
-              `Allowance: ${formatTraceableStringForPdf(c.seamAllowance, false)} | Density: ${formatTraceableStringForPdf(c.stitchesPerInchOrCm, false)}`
+              `Allowance: ${formatTraceableStringForPdf(c.seamAllowance, false)} | Density: ${formatTraceableStringForPdf(c.stitchesPerInchOrCm, false)}`,
             ),
             qcNotes: preparePdfText(
               [
@@ -2299,13 +2401,13 @@ export function buildTypedDocumentLayoutModel(
                 formatVerificationBadge(c.verificationStatus),
               ]
                 .filter(Boolean)
-                .join(' · ') || '—'
+                .join(' · ') || '—',
             ),
           })),
         });
 
         const constructionImages = project.constructionSpecs.flatMap((c: ConstructionSpec) =>
-          (c.supportingAssetIds ?? []).map(assetId => ({
+          (c.supportingAssetIds ?? []).map((assetId) => ({
             assetId,
             caption: `${c.operationCode} · ${c.areaOrSeam}`,
             subcaption: c.stitchTypeIsoCode || c.seamType || 'Construction detail',
@@ -2333,10 +2435,28 @@ export function buildTypedDocumentLayoutModel(
           tableSubtitle:
             'Clearly distinguishes illustrative placement previews from manufacturing-approved placement coordinates.',
           columns: [
-            { key: 'code', header: 'Art Code', widthPt: contentWidthPt * 0.11, align: 'left', isMonospace: true, isRowHeader: true },
+            {
+              key: 'code',
+              header: 'Art Code',
+              widthPt: contentWidthPt * 0.11,
+              align: 'left',
+              isMonospace: true,
+              isRowHeader: true,
+            },
             { key: 'nameMethod', header: 'Artwork Name & Method', widthPt: contentWidthPt * 0.21, align: 'left' },
-            { key: 'placement', header: 'Placement & Reference Landmark', widthPt: contentWidthPt * 0.22, align: 'left' },
-            { key: 'dimensions', header: 'Dimensions (W x H)', widthPt: contentWidthPt * 0.16, align: 'right', isMonospace: true },
+            {
+              key: 'placement',
+              header: 'Placement & Reference Landmark',
+              widthPt: contentWidthPt * 0.22,
+              align: 'left',
+            },
+            {
+              key: 'dimensions',
+              header: 'Dimensions (W x H)',
+              widthPt: contentWidthPt * 0.16,
+              align: 'right',
+              isMonospace: true,
+            },
             { key: 'approval', header: 'Placement Approval State', widthPt: contentWidthPt * 0.15, align: 'left' },
             { key: 'notes', header: 'Colors & Production Instructions', widthPt: contentWidthPt * 0.15, align: 'left' },
           ],
@@ -2350,7 +2470,7 @@ export function buildTypedDocumentLayoutModel(
                 d.positioningMeasurements?.value ? `Offset: ${d.positioningMeasurements.value}` : '',
               ]
                 .filter(Boolean)
-                .join(' · ') || 'Unspecified'
+                .join(' · ') || 'Unspecified',
             ),
             dimensions: formatTraceableStringForPdf(d.dimensionsSpec, false),
             approval: d.isPositionManufacturingApproved
@@ -2363,19 +2483,16 @@ export function buildTypedDocumentLayoutModel(
                 d.productionNotes,
               ]
                 .filter(Boolean)
-                .join(' · ') || '—'
+                .join(' · ') || '—',
             ),
           })),
         });
 
-        const artImages = project.decorationSpecs.flatMap(d => {
+        const artImages = project.decorationSpecs.flatMap((d) => {
           const ids = Array.from(
-            new Set([
-              ...(d.artworkAssetId ? [d.artworkAssetId] : []),
-              ...(d.supportingAssetIds ?? []),
-            ]),
+            new Set([...(d.artworkAssetId ? [d.artworkAssetId] : []), ...(d.supportingAssetIds ?? [])]),
           );
-          return ids.map(assetId => ({
+          return ids.map((assetId) => ({
             assetId,
             caption: `${d.code} · ${d.name}`,
             subcaption: `${d.method.replace(/_/g, ' ')} · ${d.placement}`,
@@ -2405,15 +2522,29 @@ export function buildTypedDocumentLayoutModel(
           columns: [
             { key: 'type', header: 'Label Type', widthPt: contentWidthPt * 0.16, align: 'left' },
             { key: 'placement', header: 'Placement & Attachment', widthPt: contentWidthPt * 0.22, align: 'left' },
-            { key: 'dimensions', header: 'Dimensions', widthPt: contentWidthPt * 0.14, align: 'right', isMonospace: true },
-            { key: 'careContent', header: 'Care / Content / Origin Text', widthPt: contentWidthPt * 0.30, align: 'left' },
-            { key: 'compliance', header: 'Verification & Regional Notes', widthPt: contentWidthPt * 0.18, align: 'left' },
+            {
+              key: 'dimensions',
+              header: 'Dimensions',
+              widthPt: contentWidthPt * 0.14,
+              align: 'right',
+              isMonospace: true,
+            },
+            {
+              key: 'careContent',
+              header: 'Care / Content / Origin Text',
+              widthPt: contentWidthPt * 0.3,
+              align: 'left',
+            },
+            {
+              key: 'compliance',
+              header: 'Verification & Regional Notes',
+              widthPt: contentWidthPt * 0.18,
+              align: 'left',
+            },
           ],
           rows: project.labelPackagingSpecs.map((l: LabelPackagingSpec) => ({
             type: preparePdfText(l.type.replace(/_/g, ' ').toUpperCase()),
-            placement: preparePdfText(
-              [l.placement, l.attachmentMethod].filter(Boolean).join(' · ') || 'Unspecified'
-            ),
+            placement: preparePdfText([l.placement, l.attachmentMethod].filter(Boolean).join(' · ') || 'Unspecified'),
             dimensions: formatTraceableStringForPdf(l.dimensionsSpec, false),
             careContent: preparePdfText(
               [
@@ -2422,32 +2553,25 @@ export function buildTypedDocumentLayoutModel(
                 l.iso3758ReferenceNote ? `Std: ${l.iso3758ReferenceNote}` : '',
               ]
                 .filter(Boolean)
-                .join(' · ') || 'MISSING (—)'
+                .join(' · ') || 'MISSING (—)',
             ),
             compliance: preparePdfText(
               [
-                l.legalComplianceVerifiedByExpert
-                  ? 'Expert Legal Review Recorded'
-                  : 'Not Legal/Regulatory Certified',
-                l.regionalRequirements?.length
-                  ? `Regions: ${l.regionalRequirements.join(', ')}`
-                  : '',
+                l.legalComplianceVerifiedByExpert ? 'Expert Legal Review Recorded' : 'Not Legal/Regulatory Certified',
+                l.regionalRequirements?.length ? `Regions: ${l.regionalRequirements.join(', ')}` : '',
                 formatVerificationBadge(l.verificationStatus),
               ]
                 .filter(Boolean)
-                .join(' · ')
+                .join(' · '),
             ),
           })),
         });
 
         const labelImages = project.labelPackagingSpecs.flatMap((l: LabelPackagingSpec) => {
           const ids = Array.from(
-            new Set([
-              ...(l.artworkAssetId ? [l.artworkAssetId] : []),
-              ...(l.supportingAssetIds ?? []),
-            ]),
+            new Set([...(l.artworkAssetId ? [l.artworkAssetId] : []), ...(l.supportingAssetIds ?? [])]),
           );
-          return ids.map(assetId => ({
+          return ids.map((assetId) => ({
             assetId,
             caption: l.type.replace(/_/g, ' ').toUpperCase(),
             subcaption: l.placement || 'Label artwork',
@@ -2488,41 +2612,24 @@ export function buildTypedDocumentLayoutModel(
             label: isBagOrHeadwear
               ? 'Structural Stuffing / Crown & Strap Handling'
               : 'Garment Folding & Presentation Instructions',
-            value: formatTraceableStringForPdf(
-              pkg.foldingInstructions,
-              config.includeProvenanceIndicators
-            ),
+            value: formatTraceableStringForPdf(pkg.foldingInstructions, config.includeProvenanceIndicators),
           },
           {
             label: 'Individual Unit Packaging Material',
-            value: formatTraceableStringForPdf(
-              pkg.individualPackagingMaterial,
-              config.includeProvenanceIndicators
-            ),
+            value: formatTraceableStringForPdf(pkg.individualPackagingMaterial, config.includeProvenanceIndicators),
           },
           {
             label: 'Polybag Dimensions & Suffocation Warning',
-            value: formatTraceableStringForPdf(
-              pkg.polybagDimensionsAndWarning,
-              config.includeProvenanceIndicators
-            ),
+            value: formatTraceableStringForPdf(pkg.polybagDimensionsAndWarning, config.includeProvenanceIndicators),
           },
           {
             label: 'Master Carton Dimensions',
-            value: formatTraceableStringForPdf(
-              pkg.masterCartonDimensionsSpec,
-              config.includeProvenanceIndicators
-            ),
+            value: formatTraceableStringForPdf(pkg.masterCartonDimensionsSpec, config.includeProvenanceIndicators),
             isMonospace: true,
           },
           {
             label: 'Units Per Master Carton',
-            value: formatTraceableNumberForPdf(
-              pkg.unitsPerCarton,
-              0,
-              'pcs',
-              config.includeProvenanceIndicators
-            ),
+            value: formatTraceableNumberForPdf(pkg.unitsPerCarton, 0, 'pcs', config.includeProvenanceIndicators),
             isMonospace: true,
           },
           {
@@ -2550,7 +2657,7 @@ export function buildTypedDocumentLayoutModel(
           items: pkgItems,
         });
 
-        const pkgImages = (pkg.supportingAssetIds ?? []).map(assetId => ({
+        const pkgImages = (pkg.supportingAssetIds ?? []).map((assetId) => ({
           assetId,
           caption: 'Packaging & Folding Reference',
           subcaption: pkg.applicabilityMode.replace(/_/g, ' '),
@@ -2580,33 +2687,55 @@ export function buildTypedDocumentLayoutModel(
           tableSubtitle:
             'Distinguishes required specification, test method standard, acceptance criteria, actual recorded results, and review decision.',
           columns: [
-            { key: 'code', header: 'QC Code', widthPt: contentWidthPt * 0.10, align: 'left', isMonospace: true, isRowHeader: true },
-            { key: 'categoryReq', header: 'Inspection Requirement & Category', widthPt: contentWidthPt * 0.24, align: 'left' },
-            { key: 'method', header: 'Test Method Standard', widthPt: contentWidthPt * 0.18, align: 'left', isMonospace: true },
+            {
+              key: 'code',
+              header: 'QC Code',
+              widthPt: contentWidthPt * 0.1,
+              align: 'left',
+              isMonospace: true,
+              isRowHeader: true,
+            },
+            {
+              key: 'categoryReq',
+              header: 'Inspection Requirement & Category',
+              widthPt: contentWidthPt * 0.24,
+              align: 'left',
+            },
+            {
+              key: 'method',
+              header: 'Test Method Standard',
+              widthPt: contentWidthPt * 0.18,
+              align: 'left',
+              isMonospace: true,
+            },
             { key: 'criteria', header: 'Acceptance Criteria', widthPt: contentWidthPt * 0.18, align: 'left' },
             { key: 'result', header: 'Recorded Result & Evidence', widthPt: contentWidthPt * 0.16, align: 'left' },
-            { key: 'decision', header: 'Review Decision', widthPt: contentWidthPt * 0.14, align: 'left', isMonospace: true },
+            {
+              key: 'decision',
+              header: 'Review Decision',
+              widthPt: contentWidthPt * 0.14,
+              align: 'left',
+              isMonospace: true,
+            },
           ],
           rows: qReqs.map((q: QualityTestRequirement) => ({
             code: preparePdfText(q.code),
             categoryReq: preparePdfText(
-              `[${q.category.replace(/_/g, ' ')}] ${q.requiredSpecification || 'Unspecified'}`
+              `[${q.category.replace(/_/g, ' ')}] ${q.requiredSpecification || 'Unspecified'}`,
             ),
             method: preparePdfText(
-              [q.testMethodStandard || 'Unspecified Method', q.plannedTest]
-                .filter(Boolean)
-                .join(' — ')
+              [q.testMethodStandard || 'Unspecified Method', q.plannedTest].filter(Boolean).join(' — '),
             ),
             criteria: formatTraceableStringForPdf(q.acceptanceCriteria, false),
             result: preparePdfText(
-              `${formatTraceableStringForPdf(q.actualResult, false)}${q.supportingEvidenceNote ? ` (Evidence: ${q.supportingEvidenceNote})` : ''}`
+              `${formatTraceableStringForPdf(q.actualResult, false)}${q.supportingEvidenceNote ? ` (Evidence: ${q.supportingEvidenceNote})` : ''}`,
             ),
             decision: preparePdfText(q.reviewDecision.toUpperCase()),
           })),
         });
 
         const qcImages = qReqs.flatMap((q: QualityTestRequirement) =>
-          (q.supportingEvidenceAssetIds ?? []).map(assetId => ({
+          (q.supportingEvidenceAssetIds ?? []).map((assetId) => ({
             assetId,
             caption: `${q.code} · ${q.category.replace(/_/g, ' ')}`,
             subcaption: q.testMethodStandard || 'Quality evidence',
@@ -2645,11 +2774,11 @@ export function buildTypedDocumentLayoutModel(
               label: preparePdfText(line.label ?? ''),
               text: preparePdfText(line.text),
               status: line.status === 'ok' ? 'OK' : line.status === 'missing' ? 'MISSING' : 'CHECK',
-            }))
+            })),
           ),
           // Each label line is tagged with its own language so a screen reader uses the right voice.
           rowLanguages: sheet.sections.flatMap((section) =>
-            section.lines.map((line) => (line.lang && line.lang !== 'en' ? { text: line.lang } : {}))
+            section.lines.map((line) => (line.lang && line.lang !== 'en' ? { text: line.lang } : {})),
           ),
         });
       }
@@ -2665,7 +2794,9 @@ export function buildTypedDocumentLayoutModel(
         items: [
           {
             label: 'Target markets',
-            value: preparePdfText((profile?.targetMarkets ?? []).map((market) => TARGET_MARKET_LABELS[market]).join(', ') || 'Not chosen'),
+            value: preparePdfText(
+              (profile?.targetMarkets ?? []).map((market) => TARGET_MARKET_LABELS[market]).join(', ') || 'Not chosen',
+            ),
           },
           {
             label: 'Finished weight per size (g)',
@@ -2680,12 +2811,25 @@ export function buildTypedDocumentLayoutModel(
           kind: 'table',
           tableTitle: `Production orders and batch numbers (${orders.length})`,
           columns: [
-            { key: 'order', header: 'Order', widthPt: contentWidthPt * 0.16, align: 'left', isMonospace: true, isRowHeader: true },
+            {
+              key: 'order',
+              header: 'Order',
+              widthPt: contentWidthPt * 0.16,
+              align: 'left',
+              isMonospace: true,
+              isRowHeader: true,
+            },
             { key: 'batch', header: 'Batch or lot', widthPt: contentWidthPt * 0.18, align: 'left', isMonospace: true },
             { key: 'qty', header: 'Quantity', widthPt: contentWidthPt * 0.1, align: 'right', isMonospace: true },
             { key: 'factory', header: 'Factory', widthPt: contentWidthPt * 0.26, align: 'left' },
             { key: 'country', header: 'Country', widthPt: contentWidthPt * 0.1, align: 'left', isMonospace: true },
-            { key: 'dates', header: 'Production dates', widthPt: contentWidthPt * 0.2, align: 'left', isMonospace: true },
+            {
+              key: 'dates',
+              header: 'Production dates',
+              widthPt: contentWidthPt * 0.2,
+              align: 'left',
+              isMonospace: true,
+            },
           ],
           rows: orders.map((order) => ({
             order: preparePdfText(order.orderReference || '-'),
@@ -2704,27 +2848,54 @@ export function buildTypedDocumentLayoutModel(
           title: "Children's product",
           columnsCount: 3,
           items: [
-            { label: 'Sizes (US equivalent)', value: preparePdfText(`${child.youngestSize ?? '?'} to ${child.oldestSize ?? '?'}`) },
+            {
+              label: 'Sizes (US equivalent)',
+              value: preparePdfText(`${child.youngestSize ?? '?'} to ${child.oldestSize ?? '?'}`),
+            },
             { label: 'Upper outerwear', value: child.isUpperOuterwear ? 'Yes' : 'No' },
-            { label: 'Sleepwear', value: child.isSleepwear ? (child.isTightFitting ? 'Yes, tight-fitting' : 'Yes') : 'No' },
+            {
+              label: 'Sleepwear',
+              value: child.isSleepwear ? (child.isTightFitting ? 'Yes, tight-fitting' : 'Yes') : 'No',
+            },
             { label: 'Flammability (16 CFR 1610)', value: preparePdfText(profile.flammabilityClass.replace('_', ' ')) },
-            { label: "Children's Product Certificate", value: preparePdfText(child.cpcReference ? `${child.cpcReference}${child.cpcIssuedOn ? `, ${child.cpcIssuedOn}` : ''}${child.cpcLaboratory ? `, ${child.cpcLaboratory}` : ''}` : 'Not recorded') },
+            {
+              label: "Children's Product Certificate",
+              value: preparePdfText(
+                child.cpcReference
+                  ? `${child.cpcReference}${child.cpcIssuedOn ? `, ${child.cpcIssuedOn}` : ''}${child.cpcLaboratory ? `, ${child.cpcLaboratory}` : ''}`
+                  : 'Not recorded',
+              ),
+            },
           ],
         });
         if (child.drawstrings.length > 0) {
           blocks.push({
             kind: 'table',
             tableTitle: `Drawstrings (${child.drawstrings.length})`,
-            tableSubtitle: 'US and Canada, sizes 2T to 16: at most 76.2 mm outside the channel, no end attachments, continuous strings bar-tacked; no hood or neck drawstrings up to size 12.',
+            tableSubtitle:
+              'US and Canada, sizes 2T to 16: at most 76.2 mm outside the channel, no end attachments, continuous strings bar-tacked; no hood or neck drawstrings up to size 12.',
             columns: [
               { key: 'where', header: 'Where', widthPt: contentWidthPt * 0.2, align: 'left', isRowHeader: true },
-              { key: 'length', header: 'Outside channel', widthPt: contentWidthPt * 0.18, align: 'right', isMonospace: true },
+              {
+                key: 'length',
+                header: 'Outside channel',
+                widthPt: contentWidthPt * 0.18,
+                align: 'right',
+                isMonospace: true,
+              },
               { key: 'ends', header: 'End attachments', widthPt: contentWidthPt * 0.2, align: 'left' },
               { key: 'continuous', header: 'Continuous', widthPt: contentWidthPt * 0.2, align: 'left' },
               { key: 'tacked', header: 'Bar-tacked', widthPt: contentWidthPt * 0.22, align: 'left' },
             ],
             rows: child.drawstrings.map((entry) => ({
-              where: entry.location === 'hood_neck' ? 'Hood or neck' : entry.location === 'waist' ? 'Waist' : entry.location === 'bottom_hem' ? 'Bottom hem' : 'Other',
+              where:
+                entry.location === 'hood_neck'
+                  ? 'Hood or neck'
+                  : entry.location === 'waist'
+                    ? 'Waist'
+                    : entry.location === 'bottom_hem'
+                      ? 'Bottom hem'
+                      : 'Other',
               length: entry.lengthOutsideChannelMm === null ? 'NOT MEASURED' : `${entry.lengthOutsideChannelMm} mm`,
               ends: entry.hasToggleOrKnot ? 'TOGGLE OR KNOT' : 'None',
               continuous: entry.isContinuous ? 'Yes' : 'No',
@@ -2739,10 +2910,20 @@ export function buildTypedDocumentLayoutModel(
           kind: 'table',
           tableTitle: 'Size label body measurements (cm)',
           columns: [
-            { key: 'size', header: 'Size', widthPt: contentWidthPt * 0.15, align: 'left', isMonospace: true, isRowHeader: true },
+            {
+              key: 'size',
+              header: 'Size',
+              widthPt: contentWidthPt * 0.15,
+              align: 'left',
+              isMonospace: true,
+              isRowHeader: true,
+            },
             { key: 'text', header: 'Printed on the size label', widthPt: contentWidthPt * 0.85, align: 'left' },
           ],
-          rows: sizeLines.map((line) => ({ size: preparePdfText(line.sizeCode), text: preparePdfText(line.complete ? line.text : `${line.text} (INCOMPLETE)`) })),
+          rows: sizeLines.map((line) => ({
+            size: preparePdfText(line.sizeCode),
+            text: preparePdfText(line.complete ? line.text : `${line.text} (INCOMPLETE)`),
+          })),
         });
       }
       if (profile && profile.packagingComponents.length > 0) {
@@ -2753,7 +2934,13 @@ export function buildTypedDocumentLayoutModel(
             { key: 'part', header: 'Part', widthPt: contentWidthPt * 0.14, align: 'left', isRowHeader: true },
             { key: 'material', header: 'Material', widthPt: contentWidthPt * 0.16, align: 'left' },
             { key: 'weight', header: 'Weight', widthPt: contentWidthPt * 0.1, align: 'right', isMonospace: true },
-            { key: 'recycled', header: 'Post-consumer recycled', widthPt: contentWidthPt * 0.16, align: 'right', isMonospace: true },
+            {
+              key: 'recycled',
+              header: 'Post-consumer recycled',
+              widthPt: contentWidthPt * 0.16,
+              align: 'right',
+              isMonospace: true,
+            },
             { key: 'recyclable', header: 'Recyclable', widthPt: contentWidthPt * 0.12, align: 'left' },
             { key: 'marking', header: 'Printed marking', widthPt: contentWidthPt * 0.32, align: 'left' },
           ],
@@ -2775,7 +2962,10 @@ export function buildTypedDocumentLayoutModel(
           columnsCount: 2,
           items: [
             { label: 'Main fabric', value: preparePdfText(summary.mainFabricMix || '-') },
-            { label: 'Mono-material / elastane', value: `${summary.monoMaterial ? 'Mono-material' : 'Blend'} / ${summary.containsElastane ? 'contains elastane' : 'no elastane'}` },
+            {
+              label: 'Mono-material / elastane',
+              value: `${summary.monoMaterial ? 'Mono-material' : 'Blend'} / ${summary.containsElastane ? 'contains elastane' : 'no elastane'}`,
+            },
             { label: 'Designed to come apart', value: profile.endOfLife.designedForDisassembly ? 'Yes' : 'No' },
             { label: 'Trims removable', value: profile.endOfLife.trimsRemovable },
             { label: 'Durability', value: preparePdfText(profile.endOfLife.durabilityNote || '-') },
@@ -2788,63 +2978,89 @@ export function buildTypedDocumentLayoutModel(
         blocks.push({
           kind: 'table',
           tableTitle: `Chemical status, certificates and tests per material (${materialsWithRecords.length})`,
-          tableSubtitle: 'Certificate dates are checked against the export date. Statuses are as recorded; this is not a legal certification.',
+          tableSubtitle:
+            'Certificate dates are checked against the export date. Statuses are as recorded; this is not a legal certification.',
           columns: [
             { key: 'material', header: 'Material', widthPt: contentWidthPt * 0.18, align: 'left', isRowHeader: true },
             { key: 'chem', header: 'PFAS and restricted substances', widthPt: contentWidthPt * 0.22, align: 'left' },
             { key: 'certs', header: 'Certificates', widthPt: contentWidthPt * 0.3, align: 'left' },
             { key: 'tests', header: 'Test reports', widthPt: contentWidthPt * 0.3, align: 'left' },
           ],
-          rows: materialsWithRecords.map((material) => {
-            const record = material.compliance!;
-            return {
-              material: preparePdfText(`${material.materialCode} ${material.materialName}`),
-              chem: preparePdfText(
-                `PFAS: ${PFAS_STATUS_LABELS[record.pfasStatus]}. Restricted substances: ${
-                  record.rslStatus === 'conforms' ? 'conforms' : record.rslStatus === 'does_not_conform' ? 'DOES NOT CONFORM' : 'not assessed'
-                } (${record.rslReference}).`
-              ),
-              certs: preparePdfText(
-                record.certificates.length === 0
-                  ? 'None recorded'
-                  : record.certificates
-                      .map((certificate) => {
-                        const state = certificateState(certificate, today);
-                        return `${certificateLabel(certificate)} ${certificate.certificateNumber}${certificate.validUntil ? `, until ${certificate.validUntil}` : ''}${state === 'expired' ? ' (EXPIRED)' : state === 'expiring' ? ' (expires soon)' : ''}`;
-                      })
-                      .join('; ')
-              ),
-              tests: preparePdfText(
-                record.testReports.length === 0
-                  ? 'None recorded'
-                  : record.testReports
-                      .map((report) => `${TEST_SCOPE_LABELS[report.scope]}: ${report.result === 'see_report' ? 'see report' : report.result.toUpperCase()}${report.measuredValue === null ? '' : ` ${report.measuredValue} ${report.unit === 'mg_kg' ? 'mg/kg' : report.unit === 'percent' ? '%' : report.unit}`}${report.issuedOn ? ` (${report.issuedOn}${report.laboratory ? `, ${report.laboratory}` : ''})` : ''}`)
-                      .join('; ')
-              ),
-            };
+          rows: materialsWithRecords.flatMap((material) => {
+            const record = material.compliance;
+            if (!record) return [];
+            return [
+              {
+                material: preparePdfText(`${material.materialCode} ${material.materialName}`),
+                chem: preparePdfText(
+                  `PFAS: ${PFAS_STATUS_LABELS[record.pfasStatus]}. Restricted substances: ${
+                    record.rslStatus === 'conforms'
+                      ? 'conforms'
+                      : record.rslStatus === 'does_not_conform'
+                        ? 'DOES NOT CONFORM'
+                        : 'not assessed'
+                  } (${record.rslReference}).`,
+                ),
+                certs: preparePdfText(
+                  record.certificates.length === 0
+                    ? 'None recorded'
+                    : record.certificates
+                        .map((certificate) => {
+                          const state = certificateState(certificate, today);
+                          return `${certificateLabel(certificate)} ${certificate.certificateNumber}${certificate.validUntil ? `, until ${certificate.validUntil}` : ''}${state === 'expired' ? ' (EXPIRED)' : state === 'expiring' ? ' (expires soon)' : ''}`;
+                        })
+                        .join('; '),
+                ),
+                tests: preparePdfText(
+                  record.testReports.length === 0
+                    ? 'None recorded'
+                    : record.testReports
+                        .map(
+                          (report) =>
+                            `${TEST_SCOPE_LABELS[report.scope]}: ${report.result === 'see_report' ? 'see report' : report.result.toUpperCase()}${report.measuredValue === null ? '' : ` ${report.measuredValue} ${report.unit === 'mg_kg' ? 'mg/kg' : report.unit === 'percent' ? '%' : report.unit}`}${report.issuedOn ? ` (${report.issuedOn}${report.laboratory ? `, ${report.laboratory}` : ''})` : ''}`,
+                        )
+                        .join('; '),
+                ),
+              },
+            ];
           }),
         });
-        const sourcingRows = materialsWithRecords.flatMap((material) =>
-          material.compliance!.fiberSourcing
+        const sourcingRows = materialsWithRecords.flatMap((material) => {
+          const compliance = material.compliance;
+          if (!compliance) return [];
+          return compliance.fiberSourcing
             .filter((entry) => entry.recycledPct > 0 || entry.organicPct > 0)
             .map((entry) => {
-              const certificate = material.compliance!.certificates.find((item) => item.id === entry.certificateId);
+              const certificate = compliance.certificates.find((item) => item.id === entry.certificateId);
               return {
                 material: preparePdfText(material.materialCode),
                 fibre: preparePdfText(entry.fiberName),
-                recycled: preparePdfText(entry.recycledPct > 0 ? `${entry.recycledPct}% (${entry.recycledSource.replace('_', '-')})` : '-'),
+                recycled: preparePdfText(
+                  entry.recycledPct > 0 ? `${entry.recycledPct}% (${entry.recycledSource.replace('_', '-')})` : '-',
+                ),
                 organic: entry.organicPct > 0 ? `${entry.organicPct}%` : '-',
-                certificate: preparePdfText(certificate ? `${certificateLabel(certificate)} ${certificate.certificateNumber}` : 'No certificate linked'),
+                certificate: preparePdfText(
+                  certificate
+                    ? `${certificateLabel(certificate)} ${certificate.certificateNumber}`
+                    : 'No certificate linked',
+                ),
               };
-            })
-        );
+            });
+        });
         if (sourcingRows.length > 0) {
           blocks.push({
             kind: 'table',
             tableTitle: 'Recycled and organic content',
             tableSubtitle: 'Share of each fibre that is recycled or organic, with the certificate that backs it.',
             columns: [
-              { key: 'material', header: 'Material', widthPt: contentWidthPt * 0.14, align: 'left', isMonospace: true, isRowHeader: true },
+              {
+                key: 'material',
+                header: 'Material',
+                widthPt: contentWidthPt * 0.14,
+                align: 'left',
+                isMonospace: true,
+                isRowHeader: true,
+              },
               { key: 'fibre', header: 'Fibre', widthPt: contentWidthPt * 0.18, align: 'left' },
               { key: 'recycled', header: 'Recycled', widthPt: contentWidthPt * 0.2, align: 'left' },
               { key: 'organic', header: 'Organic', widthPt: contentWidthPt * 0.1, align: 'left' },
@@ -2854,19 +3070,26 @@ export function buildTypedDocumentLayoutModel(
           });
         }
         const chainRows = materialsWithRecords.flatMap((material) =>
-          material.compliance!.supplyChain.map((entry) => ({
+          (material.compliance?.supplyChain ?? []).map((entry) => ({
             material: preparePdfText(material.materialCode),
             stage: preparePdfText(SUPPLY_CHAIN_TIER_LABELS[entry.tier]),
             supplier: preparePdfText(supplierName(entry.name, '-')),
             place: preparePdfText([entry.region, entry.countryCode].filter(Boolean).join(', ') || '-'),
-          }))
+          })),
         );
         if (chainRows.length > 0) {
           blocks.push({
             kind: 'table',
             tableTitle: `Supply chain (${chainRows.length} entries)`,
             columns: [
-              { key: 'material', header: 'Material', widthPt: contentWidthPt * 0.14, align: 'left', isMonospace: true, isRowHeader: true },
+              {
+                key: 'material',
+                header: 'Material',
+                widthPt: contentWidthPt * 0.14,
+                align: 'left',
+                isMonospace: true,
+                isRowHeader: true,
+              },
               { key: 'stage', header: 'Stage', widthPt: contentWidthPt * 0.22, align: 'left' },
               { key: 'supplier', header: 'Supplier', widthPt: contentWidthPt * 0.38, align: 'left' },
               { key: 'place', header: 'Region, country', widthPt: contentWidthPt * 0.26, align: 'left' },
@@ -2881,7 +3104,9 @@ export function buildTypedDocumentLayoutModel(
       const precisionFor = (pomId: string) =>
         project.pointsOfMeasure.find((pom) => pom.id === pomId)?.precisionDecimals ?? 2;
       const signed = (value: number | null, precision: number) =>
-        value === null ? '-' : `${value > 0 ? '+' : value < 0 ? '-' : ''}${formatDimensionDisplay(Math.abs(value), precision)}`;
+        value === null
+          ? '-'
+          : `${value > 0 ? '+' : value < 0 ? '-' : ''}${formatDimensionDisplay(Math.abs(value), precision)}`;
       const resultText: Record<SampleMeasurementStatus, string> = {
         within: 'Within',
         over: 'OVER',
@@ -2895,8 +3120,24 @@ export function buildTypedDocumentLayoutModel(
         blocks.push({
           kind: release.status === 'released' ? 'key_value_grid' : 'warning_box',
           ...(release.status === 'released'
-            ? { title: 'Bulk release', columnsCount: 1 as const, items: [{ label: 'Status', value: preparePdfText(`${BULK_RELEASE_LABELS[release.status]}${release.topApproved ? '; top-of-production sample approved' : ''}`) }] }
-            : { title: preparePdfText(`Bulk release: ${BULK_RELEASE_LABELS[release.status]}`), items: release.openItems.length ? release.openItems.map((item) => preparePdfText(`Open sign-off item: ${item}`)) : ['Do not start bulk cutting until a pre-production sample is approved.'] }),
+            ? {
+                title: 'Bulk release',
+                columnsCount: 1 as const,
+                items: [
+                  {
+                    label: 'Status',
+                    value: preparePdfText(
+                      `${BULK_RELEASE_LABELS[release.status]}${release.topApproved ? '; top-of-production sample approved' : ''}`,
+                    ),
+                  },
+                ],
+              }
+            : {
+                title: preparePdfText(`Bulk release: ${BULK_RELEASE_LABELS[release.status]}`),
+                items: release.openItems.length
+                  ? release.openItems.map((item) => preparePdfText(`Open sign-off item: ${item}`))
+                  : ['Do not start bulk cutting until a pre-production sample is approved.'],
+              }),
         } as PdfSectionContentBlock);
       }
       if (latest) {
@@ -2911,13 +3152,18 @@ export function buildTypedDocumentLayoutModel(
           columnsCount: 3,
           items: [
             { label: 'Size measured', value: preparePdfText(latest.sizeCode), isMonospace: true },
-            { label: 'Cut from', value: preparePdfText(latest.cutFromRevisionLabel || `Revision ${latest.cutFromRevisionNumber}`) },
+            {
+              label: 'Cut from',
+              value: preparePdfText(latest.cutFromRevisionLabel || `Revision ${latest.cutFromRevisionNumber}`),
+            },
             { label: 'Factory', value: preparePdfText(supplierName(latest.factoryName, 'Not stated')) },
             { label: 'Received', value: preparePdfText(latest.receivedOn ?? 'Not recorded') },
             { label: 'Decision', value: preparePdfText(decisionText) },
             {
               label: 'Result',
-              value: preparePdfText(`${summary.within} within, ${summary.outOfTolerance} out of tolerance, ${summary.notMeasured} not measured`),
+              value: preparePdfText(
+                `${summary.within} within, ${summary.outOfTolerance} out of tolerance, ${summary.notMeasured} not measured`,
+              ),
             },
             ...(latest.fabricUsed ? [{ label: 'Fabric used', value: preparePdfText(latest.fabricUsed) }] : []),
             ...(latest.fitModel ? [{ label: 'Fit model or form', value: preparePdfText(latest.fitModel) }] : []),
@@ -2928,7 +3174,7 @@ export function buildTypedDocumentLayoutModel(
         const pending = rounds.flatMap((round) =>
           sampleDecisionAllowsChanges(round)
             ? round.measurements.filter(isPendingSampleChange).map((measurement) => ({ round, measurement }))
-            : []
+            : [],
         );
         if (pending.length > 0) {
           blocks.push({
@@ -2936,8 +3182,8 @@ export function buildTypedDocumentLayoutModel(
             title: 'Agreed changes not yet in this pack',
             items: pending.map(({ round, measurement }) =>
               preparePdfText(
-                `${measurement.pomCode} ${measurement.pomName}, size ${round.sizeCode}: change to ${formatDimensionDisplay(measurement.requestedSpecValue, precisionFor(measurement.pomId))} ${measurement.unit} (round ${round.roundNumber}). The measurement pages still show the old value.`
-              )
+                `${measurement.pomCode} ${measurement.pomName}, size ${round.sizeCode}: change to ${formatDimensionDisplay(measurement.requestedSpecValue, precisionFor(measurement.pomId))} ${measurement.unit} (round ${round.roundNumber}). The measurement pages still show the old value.`,
+              ),
             ),
           });
         }
@@ -2945,9 +3191,17 @@ export function buildTypedDocumentLayoutModel(
         blocks.push({
           kind: 'table',
           tableTitle: preparePdfText(`Measured against spec, size ${latest.sizeCode} (round ${latest.roundNumber})`),
-          tableSubtitle: 'Spec and tolerance as they were when the sample was cut. New spec is the value agreed after this sample.',
+          tableSubtitle:
+            'Spec and tolerance as they were when the sample was cut. New spec is the value agreed after this sample.',
           columns: [
-            { key: 'code', header: 'Code', widthPt: contentWidthPt * 0.1, align: 'left', isMonospace: true, isRowHeader: true },
+            {
+              key: 'code',
+              header: 'Code',
+              widthPt: contentWidthPt * 0.1,
+              align: 'left',
+              isMonospace: true,
+              isRowHeader: true,
+            },
             { key: 'name', header: 'Measurement', widthPt: contentWidthPt * 0.25, align: 'left' },
             { key: 'spec', header: 'Spec', widthPt: contentWidthPt * 0.11, align: 'right', isMonospace: true },
             { key: 'tol', header: 'Tolerance', widthPt: contentWidthPt * 0.12, align: 'right', isMonospace: true },
@@ -2961,12 +3215,16 @@ export function buildTypedDocumentLayoutModel(
             const evaluation = evaluateSampleMeasurement(measurement);
             return {
               code: preparePdfText(measurement.pomCode),
-              name: preparePdfText(measurement.note ? `${measurement.pomName} (${measurement.note})` : measurement.pomName),
+              name: preparePdfText(
+                measurement.note ? `${measurement.pomName} (${measurement.note})` : measurement.pomName,
+              ),
               spec: preparePdfText(`${formatDimensionDisplay(measurement.specValue, precision)} ${measurement.unit}`),
               tol: preparePdfText(
                 `${measurement.toleranceMinus === null ? '-' : `-${formatDimensionDisplay(measurement.toleranceMinus, precision)}`} / ${
-                  measurement.tolerancePlus === null ? '-' : `+${formatDimensionDisplay(measurement.tolerancePlus, precision)}`
-                }`
+                  measurement.tolerancePlus === null
+                    ? '-'
+                    : `+${formatDimensionDisplay(measurement.tolerancePlus, precision)}`
+                }`,
               ),
               measured: preparePdfText(formatDimensionDisplay(measurement.measuredValue, precision)),
               diff: preparePdfText(signed(evaluation.deviation, precision)),
@@ -2974,7 +3232,7 @@ export function buildTypedDocumentLayoutModel(
               next: preparePdfText(
                 measurement.requestedSpecValue === null
                   ? '-'
-                  : `${formatDimensionDisplay(measurement.requestedSpecValue, precision)}${measurement.changeAppliedAt ? ' (in pack)' : ''}`
+                  : `${formatDimensionDisplay(measurement.requestedSpecValue, precision)}${measurement.changeAppliedAt ? ' (in pack)' : ''}`,
               ),
             };
           }),
@@ -2993,7 +3251,9 @@ export function buildTypedDocumentLayoutModel(
               { key: 'status', header: 'Status', widthPt: contentWidthPt * 0.08, align: 'left' },
             ],
             rows: latest.comments.map((comment) => {
-              const pomCode = comment.pomId ? project.pointsOfMeasure.find((pom) => pom.id === comment.pomId)?.pomCode : undefined;
+              const pomCode = comment.pomId
+                ? project.pointsOfMeasure.find((pom) => pom.id === comment.pomId)?.pomCode
+                : undefined;
               return {
                 area: preparePdfText([comment.section || 'General', pomCode].filter(Boolean).join(' / ')),
                 issue: preparePdfText(comment.issue),
@@ -3006,17 +3266,34 @@ export function buildTypedDocumentLayoutModel(
           });
         }
 
-        const signedRound = [...rounds].reverse().find((round) => (round.stage === 'pre_production' || round.stage === 'top_of_production') && round.signOff && Object.keys(round.signOff).length > 0);
+        const signedRound = [...rounds]
+          .reverse()
+          .find(
+            (round) =>
+              (round.stage === 'pre_production' || round.stage === 'top_of_production') &&
+              round.signOff &&
+              Object.keys(round.signOff).length > 0,
+          );
         if (signedRound) {
-          const labels: Record<string, string> = { pending: 'NOT CHECKED', ok: 'OK', not_ok: 'NOT OK', not_applicable: 'Not applicable' };
+          const labels: Record<string, string> = {
+            pending: 'NOT CHECKED',
+            ok: 'OK',
+            not_ok: 'NOT OK',
+            not_applicable: 'Not applicable',
+          };
           blocks.push({
             kind: 'table',
-            tableTitle: preparePdfText(`Sign-off, round ${signedRound.roundNumber} (${SAMPLE_STAGE_LABELS[signedRound.stage]})`),
+            tableTitle: preparePdfText(
+              `Sign-off, round ${signedRound.roundNumber} (${SAMPLE_STAGE_LABELS[signedRound.stage]})`,
+            ),
             columns: [
               { key: 'area', header: 'Area', widthPt: contentWidthPt * 0.5, align: 'left', isRowHeader: true },
               { key: 'state', header: 'Result', widthPt: contentWidthPt * 0.5, align: 'left' },
             ],
-            rows: SIGN_OFF_AREAS.map((area) => ({ area: SIGN_OFF_AREA_LABELS[area], state: labels[signedRound.signOff?.[area] ?? 'pending'] })),
+            rows: SIGN_OFF_AREAS.map((area) => ({
+              area: SIGN_OFF_AREA_LABELS[area],
+              state: labels[signedRound.signOff?.[area] ?? 'pending'],
+            })),
           });
         }
         if (rounds.length > 1) {
@@ -3024,7 +3301,14 @@ export function buildTypedDocumentLayoutModel(
             kind: 'table',
             tableTitle: `Sample history (${rounds.length} rounds)`,
             columns: [
-              { key: 'round', header: 'Round', widthPt: contentWidthPt * 0.08, align: 'left', isMonospace: true, isRowHeader: true },
+              {
+                key: 'round',
+                header: 'Round',
+                widthPt: contentWidthPt * 0.08,
+                align: 'left',
+                isMonospace: true,
+                isRowHeader: true,
+              },
               { key: 'sample', header: 'Sample', widthPt: contentWidthPt * 0.22, align: 'left' },
               { key: 'size', header: 'Size', widthPt: contentWidthPt * 0.08, align: 'left', isMonospace: true },
               { key: 'cut', header: 'Cut from', widthPt: contentWidthPt * 0.14, align: 'left' },
@@ -3062,29 +3346,43 @@ export function buildTypedDocumentLayoutModel(
           ],
           rows: dipColours.map((colorway) => {
             const approved = approvedLabDip(colorway);
-            const latestDip = sortedLabDips(colorway).at(-1)!;
+            const latestDip = sortedLabDips(colorway).at(-1);
             const option = approved?.options.find((entry) => entry.code === approved.approvedOptionCode);
             const tol = colorway.colourTolerance;
             const within = option ? evaluateLabDipOption(option, tol).withinTolerance : null;
             return {
               colour: preparePdfText(`${colorway.code} ${colorway.name}`),
               standard: preparePdfText(colorway.pantoneOrColorRef.value || '-'),
-              tolerance: preparePdfText(tol ? `${tol.formula.replace(/_/g, ' ').toUpperCase()} ${tol.primaryLight} ${tol.primaryMax}${tol.secondaryLight ? `, ${tol.secondaryLight} ${tol.secondaryMax ?? '-'}` : ''}` : 'Not set'),
-              status: preparePdfText(approved ? `Approved: round ${approved.roundNumber}, option ${approved.approvedOptionCode ?? '?'}${approved.millName ? ` (${approved.millName})` : ''}` : `Round ${latestDip.roundNumber}: ${latestDip.decision}`),
-              delta: preparePdfText(option ? `${option.deltaEPrimary ?? '-'} / ${option.deltaESecondary ?? '-'}${within === false ? ' OUTSIDE' : ''}` : '-'),
+              tolerance: preparePdfText(
+                tol
+                  ? `${tol.formula.replace(/_/g, ' ').toUpperCase()} ${tol.primaryLight} ${tol.primaryMax}${tol.secondaryLight ? `, ${tol.secondaryLight} ${tol.secondaryMax ?? '-'}` : ''}`
+                  : 'Not set',
+              ),
+              status: preparePdfText(
+                approved
+                  ? `Approved: round ${approved.roundNumber}, option ${approved.approvedOptionCode ?? '?'}${approved.millName ? ` (${approved.millName})` : ''}`
+                  : latestDip
+                    ? `Round ${latestDip.roundNumber}: ${latestDip.decision}`
+                    : 'Not started',
+              ),
+              delta: preparePdfText(
+                option
+                  ? `${option.deltaEPrimary ?? '-'} / ${option.deltaESecondary ?? '-'}${within === false ? ' OUTSIDE' : ''}`
+                  : '-',
+              ),
             };
           }),
         });
       }
       if (latest) {
         const sampleImages = [
-          ...(latest.photoAssetIds ?? []).map(assetId => ({
+          ...(latest.photoAssetIds ?? []).map((assetId) => ({
             assetId,
             caption: `Sample Round ${latest.roundNumber}`,
             subcaption: `Size ${latest.sizeCode} · ${SAMPLE_STAGE_LABELS[latest.stage]}`,
           })),
-          ...latest.comments.flatMap(c =>
-            (c.photoAssetIds ?? []).map(assetId => ({
+          ...latest.comments.flatMap((c) =>
+            (c.photoAssetIds ?? []).map((assetId) => ({
               assetId,
               caption: `Fit Comment · ${c.section || 'General'}`,
               subcaption: c.issue.slice(0, 48),
@@ -3106,9 +3404,7 @@ export function buildTypedDocumentLayoutModel(
               rev: `${preparePdfText(r.revisionLabel)} (#${r.revisionNumber})`,
               date: preparePdfText(r.createdAt.slice(0, 19).replace('T', ' ')),
               actor: preparePdfText(r.createdByUserId),
-              notes: preparePdfText(
-                r.revisionNotes?.trim() ? r.revisionNotes : 'Unspecified change reason'
-              ),
+              notes: preparePdfText(r.revisionNotes?.trim() ? r.revisionNotes : 'Unspecified change reason'),
               state:
                 r.revisionNumber === project.revisionNumber
                   ? `ACTIVE EXPORTED REVISION (${snapshot.documentStatusLabel})`
@@ -3120,9 +3416,7 @@ export function buildTypedDocumentLayoutModel(
                 date: preparePdfText(project.updatedAt.slice(0, 19).replace('T', ' ')),
                 actor: preparePdfText(project.lastSavedByUserId),
                 notes: preparePdfText(
-                  project.revisionNotes?.trim()
-                    ? project.revisionNotes
-                    : 'Unspecified change reason'
+                  project.revisionNotes?.trim() ? project.revisionNotes : 'Unspecified change reason',
                 ),
                 state: `ACTIVE EXPORTED REVISION (${snapshot.documentStatusLabel})`,
               },
@@ -3136,7 +3430,13 @@ export function buildTypedDocumentLayoutModel(
         columns: [
           { key: 'rev', header: 'Revision', widthPt: contentWidthPt * 0.14, align: 'left', isMonospace: true },
           { key: 'date', header: 'Timestamp (UTC)', widthPt: contentWidthPt * 0.18, align: 'left', isMonospace: true },
-          { key: 'actor', header: 'Responsible Actor', widthPt: contentWidthPt * 0.16, align: 'left', isMonospace: true },
+          {
+            key: 'actor',
+            header: 'Responsible Actor',
+            widthPt: contentWidthPt * 0.16,
+            align: 'left',
+            isMonospace: true,
+          },
           { key: 'notes', header: 'Documented Change Summary', widthPt: contentWidthPt * 0.34, align: 'left' },
           { key: 'state', header: 'Document / Review State', widthPt: contentWidthPt * 0.18, align: 'left' },
         ],
@@ -3151,8 +3451,14 @@ export function buildTypedDocumentLayoutModel(
             { key: 'id', header: 'Submission ID', widthPt: contentWidthPt * 0.18, align: 'left', isMonospace: true },
             { key: 'rev', header: 'Submitted Rev', widthPt: contentWidthPt * 0.12, align: 'center', isMonospace: true },
             { key: 'by', header: 'Submitted By / Date', widthPt: contentWidthPt * 0.22, align: 'left' },
-            { key: 'status', header: 'Review Status', widthPt: contentWidthPt * 0.18, align: 'left', isMonospace: true },
-            { key: 'notes', header: 'Customer & Reviewer Notes', widthPt: contentWidthPt * 0.30, align: 'left' },
+            {
+              key: 'status',
+              header: 'Review Status',
+              widthPt: contentWidthPt * 0.18,
+              align: 'left',
+              isMonospace: true,
+            },
+            { key: 'notes', header: 'Customer & Reviewer Notes', widthPt: contentWidthPt * 0.3, align: 'left' },
           ],
           rows: submissions.map((s) => ({
             id: preparePdfText(s.id),
@@ -3162,12 +3468,10 @@ export function buildTypedDocumentLayoutModel(
             notes: preparePdfText(
               [
                 s.customerNotes ? `Customer: ${s.customerNotes}` : '',
-                ...(s.feedbackEntries ?? []).map(
-                  (f) => `Staff (${f.decision}): ${f.summaryNotes}`
-                ),
+                ...(s.feedbackEntries ?? []).map((f) => `Staff (${f.decision}): ${f.summaryNotes}`),
               ]
                 .filter(Boolean)
-                .join(' | ') || '—'
+                .join(' | ') || '—',
             ),
           })),
         });
@@ -3181,18 +3485,26 @@ export function buildTypedDocumentLayoutModel(
         });
       } else {
         for (const cs of project.customSections) {
-          const isSupplierNoteTable = cs.id === IMPORTED_EXTRA_FIELDS_SECTION_ID && cs.fields.length > 0 &&
-            cs.fields.every(field => ['text', 'notes'].includes(field.fieldType));
+          const isSupplierNoteTable =
+            cs.id === IMPORTED_EXTRA_FIELDS_SECTION_ID &&
+            cs.fields.length > 0 &&
+            cs.fields.every((field) => ['text', 'notes'].includes(field.fieldType));
           if (isSupplierNoteTable) {
             blocks.push({
               kind: 'table',
               tableTitle: 'Imported supplier notes',
               tableSubtitle: cs.description,
               columns: [
-                { key: 'field', header: 'Extra field', widthPt: contentWidthPt * 0.34, align: 'left', isRowHeader: true },
+                {
+                  key: 'field',
+                  header: 'Extra field',
+                  widthPt: contentWidthPt * 0.34,
+                  align: 'left',
+                  isRowHeader: true,
+                },
                 { key: 'value', header: 'Supplier detail', widthPt: contentWidthPt * 0.66, align: 'left' },
               ],
-              rows: cs.fields.map(field => ({
+              rows: cs.fields.map((field) => ({
                 field: preparePdfText(field.label),
                 value: preparePdfText(formatTraceableStringForPdf(field.value, config.includeProvenanceIndicators)),
               })),
@@ -3200,10 +3512,7 @@ export function buildTypedDocumentLayoutModel(
           }
           const kvItems: Array<{ label: string; value: string; isMonospace?: boolean }> = [];
           for (const field of isSupplierNoteTable ? [] : cs.fields) {
-            const valStr = formatTraceableStringForPdf(
-              field.value,
-              config.includeProvenanceIndicators
-            );
+            const valStr = formatTraceableStringForPdf(field.value, config.includeProvenanceIndicators);
             const withUnit = field.unit ? `${valStr} ${field.unit}` : valStr;
             kvItems.push({
               label: preparePdfText(`${field.label} (${field.fieldType})`),
@@ -3240,13 +3549,7 @@ export function buildTypedDocumentLayoutModel(
           }
 
           // Preserve any unknown custom properties attached via .passthrough() (Prompt 08 §6.N)
-          const knownSectionKeys = new Set([
-            'id',
-            'title',
-            'description',
-            'sortOrder',
-            'fields',
-          ]);
+          const knownSectionKeys = new Set(['id', 'title', 'description', 'sortOrder', 'fields']);
           for (const [k, v] of Object.entries(cs)) {
             if (!knownSectionKeys.has(k) && v !== undefined) {
               kvItems.push({
@@ -3260,9 +3563,7 @@ export function buildTypedDocumentLayoutModel(
           if (kvItems.length > 0) {
             blocks.push({
               kind: 'key_value_grid',
-              title: preparePdfText(
-                `${cs.title}${cs.description ? ` — ${cs.description}` : ''}`
-              ),
+              title: preparePdfText(`${cs.title}${cs.description ? ` — ${cs.description}` : ''}`),
               columnsCount: 2,
               items: kvItems,
             });
@@ -3335,12 +3636,7 @@ export interface RenderedPdfDocumentResult {
   renderDurationMs: number;
 }
 
-function wrapTextToLines(
-  text: string,
-  font: PDFFont,
-  fontSize: number,
-  maxWidthPt: number
-): string[] {
+function wrapTextToLines(text: string, font: PDFFont, fontSize: number, maxWidthPt: number): string[] {
   const cleaned = preparePdfText(text);
   if (!cleaned) return ['—'];
   const words = cleaned.split(/\s+/);
@@ -3391,12 +3687,7 @@ function wrapTextToLines(
   return lines.length > 0 ? lines : ['—'];
 }
 
-function fitSingleLineToWidth(
-  text: string,
-  font: PDFFont,
-  size: number,
-  maxWidthPt: number
-): string {
+function fitSingleLineToWidth(text: string, font: PDFFont, size: number, maxWidthPt: number): string {
   const clean = preparePdfText(text);
   if (measurePdfText(font, clean, size) <= maxWidthPt) return clean;
   let out = clean;
@@ -3427,7 +3718,7 @@ export async function renderTechPackPdfDocument(
   snapshot: CapturedExportSourceSnapshot,
   config: PdfDocumentConfiguration,
   actorDisplayName = 'Authorized User',
-  resolvedAssets?: PdfResolvedBinaryAssets
+  resolvedAssets?: PdfResolvedBinaryAssets,
 ): Promise<RenderedPdfDocumentResult> {
   const effectiveSnapshot: CapturedExportSourceSnapshot = resolvedAssets?.factoryOverlay
     ? {
@@ -3442,8 +3733,8 @@ export async function renderTechPackPdfDocument(
   const pdfDoc = await PDFDocument.create();
   const tags = beginPdfStructure(pdfDoc);
 
-  const includesMeasurementTable = layoutModel.sections.some(section =>
-    section.sectionId === 'measurements' && section.blocks.some(block => block.kind === 'table')
+  const includesMeasurementTable = layoutModel.sections.some(
+    (section) => section.sectionId === 'measurements' && section.blocks.some((block) => block.kind === 'table'),
   );
 
   // Optional authorized branding logo embedding (PNG / JPEG only; strictly pre-authorized by server)
@@ -3468,10 +3759,10 @@ export async function renderTechPackPdfDocument(
   pdfDoc.setAuthor(
     config.brandingMode === 'customer_brand' && config.customBrandName.trim()
       ? preparePdfText(config.customBrandName)
-      : 'RUN APPAREL Tech Pack Studio'
+      : 'RUN APPAREL Tech Pack Studio',
   );
   pdfDoc.setSubject(
-    `Manufacturing Tech Pack Specification · Style ${layoutModel.styleCode} · ${layoutModel.revisionLabel}${subTag} · Status: ${layoutModel.documentStatusLabel}`
+    `Manufacturing Tech Pack Specification · Style ${layoutModel.styleCode} · ${layoutModel.revisionLabel}${subTag} · Status: ${layoutModel.documentStatusLabel}`,
   );
   pdfDoc.setCreator(`RUN APPAREL Tech Pack Studio (${PDF_PUBLISHING_ENGINE_VERSION})`);
   pdfDoc.setProducer(`RUN APPAREL PDF Publisher (${PDF_PUBLISHING_ENGINE_VERSION} / pdf-lib)`);
@@ -3494,9 +3785,12 @@ export async function renderTechPackPdfDocument(
   const fontSerifDisplay = await embedPdfBodyFont(pdfDoc, 'InstrumentSerif-Regular');
   const fontMonoRegular = await embedPdfBodyFont(pdfDoc, 'IBMPlexMono-Regular');
   const fontMonoBold = await embedPdfBodyFont(pdfDoc, 'IBMPlexMono-Bold');
-  await installPdfLanguageFonts(pdfDoc, [
-    fontSansRegular, fontSansBold, fontSerifDisplay, fontMonoRegular, fontMonoBold
-  ], { layoutModel, config }, config.eastAsianLocale);
+  await installPdfLanguageFonts(
+    pdfDoc,
+    [fontSansRegular, fontSansBold, fontSerifDisplay, fontMonoRegular, fontMonoBold],
+    { layoutModel, config },
+    config.eastAsianLocale,
+  );
 
   // Cache embedded raster images by assetId so repeated references never bloat PDF file size
   const embeddedRasterCache = new Map<string, PDFImage | null>();
@@ -3522,7 +3816,6 @@ export async function renderTechPackPdfDocument(
       return null;
     }
   };
-
 
   const densityConfig = {
     compact: { bodyFontSize: 7.5, headerFontSize: 8.0, rowPadY: 3.5, lineGap: 2.0 },
@@ -3559,7 +3852,7 @@ export async function renderTechPackPdfDocument(
     topY: number,
     sec: PdfLogicalSectionModel,
     isContinuation: boolean,
-    pageIndex: number
+    _pageIndex: number,
   ) => {
     const bannerHeight = sectionBannerHeight;
     markPdfDecoration(page, () => {
@@ -3606,22 +3899,20 @@ export async function renderTechPackPdfDocument(
     return topY - bannerHeight - sectionBannerGap;
   };
 
-  const createNewPage = (
-    orientation: PdfPageOrientation,
-    sec: PdfLogicalSectionModel,
-    isContinuation = false
-  ) => {
+  const createNewPage = (orientation: PdfPageOrientation, sec: PdfLogicalSectionModel, isContinuation = false) => {
     const geom = getPageDimensionsPt(config.paperSize, orientation);
     const page = pdfDoc.addPage([geom.widthPt, geom.heightPt]);
 
     // Paper & Ink warm ivory background tint (#FAF9F6)
-    markPdfDecoration(page, () => page.drawRectangle({
-      x: 0,
-      y: 0,
-      width: geom.widthPt,
-      height: geom.heightPt,
-      color: paperColor,
-    }));
+    markPdfDecoration(page, () =>
+      page.drawRectangle({
+        x: 0,
+        y: 0,
+        width: geom.widthPt,
+        height: geom.heightPt,
+        color: paperColor,
+      }),
+    );
 
     const pageIndex = trackedPages.length + 1;
     if (!sectionFirstPageMap.has(sec.sectionId)) {
@@ -3678,14 +3969,20 @@ export async function renderTechPackPdfDocument(
       !previous.sectionIds.includes('cover') &&
       sec.sectionId !== 'drawings' &&
       previousSectionEnd - previous.contentBottomY >= COMPACT_SHARE_MIN_SPACE_PT;
-    let { tracked, cursorY } = canShare
-      ? {
-          tracked: previous!,
-          cursorY: drawSectionBanner(
-            previous!.page, previous!.contentWidthPt, previousSectionEnd! - 14, sec, false, trackedPages.length
-          ),
-        }
-      : createNewPage(sec.preferredOrientation, sec, false);
+    let { tracked, cursorY } =
+      canShare && previous !== undefined && previousSectionEnd !== undefined
+        ? {
+            tracked: previous,
+            cursorY: drawSectionBanner(
+              previous.page,
+              previous.contentWidthPt,
+              previousSectionEnd - 14,
+              sec,
+              false,
+              trackedPages.length,
+            ),
+          }
+        : createNewPage(sec.preferredOrientation, sec, false);
     if (canShare) {
       tracked.sectionIds.push(sec.sectionId);
       tracked.sectionTitles.push(sec.sectionTitle);
@@ -3698,15 +3995,17 @@ export async function renderTechPackPdfDocument(
       const logoMaxH = 34;
       const dims = embeddedLogoImage.scaleToFit(logoMaxW, logoMaxH);
       const boxH = Math.max(dims.height + 12, 38);
-      markPdfDecoration(tracked.page, () => tracked.page.drawRectangle({
-        x: PAGE_MARGIN_PT,
-        y: cursorY - boxH,
-        width: tracked.contentWidthPt,
-        height: boxH,
-        color: rgb(1, 1, 1),
-        borderColor: rgb(0.84, 0.82, 0.78),
-        borderWidth: 0.6,
-      }));
+      markPdfDecoration(tracked.page, () =>
+        tracked.page.drawRectangle({
+          x: PAGE_MARGIN_PT,
+          y: cursorY - boxH,
+          width: tracked.contentWidthPt,
+          height: boxH,
+          color: rgb(1, 1, 1),
+          borderColor: rgb(0.84, 0.82, 0.78),
+          borderWidth: 0.6,
+        }),
+      );
       tags.startFigure(tracked.page, `${config.customBrandName.trim() || layoutModel.brandingHeaderTitle} logo`);
       tracked.page.drawImage(embeddedLogoImage, {
         x: PAGE_MARGIN_PT + 10,
@@ -3715,21 +4014,21 @@ export async function renderTechPackPdfDocument(
         height: dims.height,
       });
       tags.endFigure(tracked.page);
-      drawPdfText(tracked.page, 
-        preparePdfText(
-          `${config.customBrandName.trim() || layoutModel.brandingHeaderTitle} · Authorized Brand Mark`
-        ),
+      drawPdfText(
+        tracked.page,
+        preparePdfText(`${config.customBrandName.trim() || layoutModel.brandingHeaderTitle} · Authorized Brand Mark`),
         {
           x: PAGE_MARGIN_PT + dims.width + 20,
           y: cursorY - boxH / 2 + 2,
           size: 8.5,
           font: fontSansBold,
           color: rgb(0.15, 0.14, 0.13),
-        }
+        },
       );
-      drawPdfText(tracked.page, 
+      drawPdfText(
+        tracked.page,
         preparePdfText(
-          `Asset: ${sanitizeProvenanceFilename(resolvedAssets?.customerLogo?.fileName)} · Tenant Verified`
+          `Asset: ${sanitizeProvenanceFilename(resolvedAssets?.customerLogo?.fileName)} · Tenant Verified`,
         ),
         {
           x: PAGE_MARGIN_PT + dims.width + 20,
@@ -3737,7 +4036,7 @@ export async function renderTechPackPdfDocument(
           size: 6.8,
           font: fontMonoRegular,
           color: rgb(0.45, 0.42, 0.38),
-        }
+        },
       );
       cursorY -= boxH + 10;
     }
@@ -3779,17 +4078,13 @@ export async function renderTechPackPdfDocument(
               }
             }
           });
-          drawPdfText(
-            tracked.page,
-            preparePdfText('FACTORY-FLOOR VERIFICATION · SCAN TO VERIFY LIVE REVISION'),
-            {
-              x: PAGE_MARGIN_PT + qrBoxPt + 18,
-              y: bandY + bandH - 18,
-              size: 7.8,
-              font: fontSansBold,
-              color: inkBannerColor,
-            },
-          );
+          drawPdfText(tracked.page, preparePdfText('FACTORY-FLOOR VERIFICATION · SCAN TO VERIFY LIVE REVISION'), {
+            x: PAGE_MARGIN_PT + qrBoxPt + 18,
+            y: bandY + bandH - 18,
+            size: 7.8,
+            font: fontSansBold,
+            color: inkBannerColor,
+          });
           drawPdfText(
             tracked.page,
             preparePdfText(
@@ -3827,13 +4122,18 @@ export async function renderTechPackPdfDocument(
       blocksToRender.push({
         kind: 'table',
         tableTitle: 'Included Tech-Pack Document Sections (Table of Contents)',
-        tableSubtitle:
-          'Exact starting page numbers are stamped automatically after full multipage layout resolution.',
+        tableSubtitle: 'Exact starting page numbers are stamped automatically after full multipage layout resolution.',
         columns: [
           { key: 'code', header: 'Sec Code', widthPt: tracked.contentWidthPt * 0.1, align: 'left', isMonospace: true },
           { key: 'step', header: 'Step', widthPt: tracked.contentWidthPt * 0.22, align: 'left' },
           { key: 'title', header: 'Section Title', widthPt: tracked.contentWidthPt * 0.28, align: 'left' },
-          { key: 'orientation', header: 'Page Layout', widthPt: tracked.contentWidthPt * 0.14, align: 'center', isMonospace: true },
+          {
+            key: 'orientation',
+            header: 'Page Layout',
+            widthPt: tracked.contentWidthPt * 0.14,
+            align: 'center',
+            isMonospace: true,
+          },
           { key: 'summary', header: 'Content Scope', widthPt: tracked.contentWidthPt * 0.18, align: 'left' },
           { key: 'pageNum', header: 'Page', widthPt: tracked.contentWidthPt * 0.08, align: 'right', isMonospace: true },
         ],
@@ -3887,15 +4187,17 @@ export async function renderTechPackPdfDocument(
 
           wrappedPerCell.forEach((cell, cIdx) => {
             const cellX = PAGE_MARGIN_PT + cIdx * colWidth;
-            markPdfDecoration(tracked.page, () => tracked.page.drawRectangle({
-              x: cellX,
-              y: cursorY - cellHeight,
-              width: colWidth,
-              height: cellHeight,
-              color: rgb(1, 1, 1),
-              borderColor: rgb(0.84, 0.82, 0.78),
-              borderWidth: 0.6,
-            }));
+            markPdfDecoration(tracked.page, () =>
+              tracked.page.drawRectangle({
+                x: cellX,
+                y: cursorY - cellHeight,
+                width: colWidth,
+                height: cellHeight,
+                color: rgb(1, 1, 1),
+                borderColor: rgb(0.84, 0.82, 0.78),
+                borderWidth: 0.6,
+              }),
+            );
 
             tags.enter('P');
             drawPdfText(tracked.page, preparePdfText(cell.item.label.toUpperCase()), {
@@ -3924,8 +4226,8 @@ export async function renderTechPackPdfDocument(
       } else if (block.kind === 'warning_box') {
         // Tagged as a list (Matterhorn 16-003): the bullet is the label and the text, indented after it, the body.
         const bulletIndent = 8;
-        const wrappedItems = block.items.map(item =>
-          wrapTextToLines(item, fontSansRegular, 7.8, tracked.contentWidthPt - 20 - bulletIndent)
+        const wrappedItems = block.items.map((item) =>
+          wrapTextToLines(item, fontSansRegular, 7.8, tracked.contentWidthPt - 20 - bulletIndent),
         );
         const listTag = tags.group('L');
         const lineHeight = 10;
@@ -3957,15 +4259,17 @@ export async function renderTechPackPdfDocument(
             }
           }
           const boxHeight = boxPadding + (lineCapacity(cursorY) - space) * lineHeight;
-          markPdfDecoration(tracked.page, () => tracked.page.drawRectangle({
-            x: PAGE_MARGIN_PT,
-            y: cursorY - boxHeight,
-            width: tracked.contentWidthPt,
-            height: boxHeight,
-            color: rgb(0.995, 0.965, 0.91),
-            borderColor: rgb(0.85, 0.55, 0.15),
-            borderWidth: 0.8,
-          }));
+          markPdfDecoration(tracked.page, () =>
+            tracked.page.drawRectangle({
+              x: PAGE_MARGIN_PT,
+              y: cursorY - boxHeight,
+              width: tracked.contentWidthPt,
+              height: boxHeight,
+              color: rgb(0.995, 0.965, 0.91),
+              borderColor: rgb(0.85, 0.55, 0.15),
+              borderWidth: 0.8,
+            }),
+          );
           drawPdfText(tracked.page, isContinuation ? `${block.title} (continued)` : block.title, {
             role: isContinuation ? 'Artifact' : 'H2',
             x: PAGE_MARGIN_PT + 8,
@@ -4009,17 +4313,19 @@ export async function renderTechPackPdfDocument(
         const panelHeight = 265;
         const noteCount = rd.calloutLegends.length;
         const labels = rd.vectorPrimitives
-          .filter(primitive => primitive.kind === 'text')
-          .map(primitive => preparePdfText(primitive.textValue))
+          .filter((primitive) => primitive.kind === 'text')
+          .map((primitive) => preparePdfText(primitive.textValue))
           .filter(Boolean);
         const labelFontSize = 9;
         const labelLineHeight = 12;
         const labelText = [
           ...(labels.length ? [`Drawing labels · ${labels.join(' · ')}`] : []),
-          ...(noteCount && block.notesInDrawingsSection ? ['Find the numbered notes in Technical Flat Drawings & Callout Legends.'] : []),
+          ...(noteCount && block.notesInDrawingsSection
+            ? ['Find the numbered notes in Technical Flat Drawings & Callout Legends.']
+            : []),
         ];
-        const labelLines = labelText.flatMap(text =>
-          wrapTextToLines(text, fontSansRegular, labelFontSize, tracked.contentWidthPt - 16)
+        const labelLines = labelText.flatMap((text) =>
+          wrapTextToLines(text, fontSansRegular, labelFontSize, tracked.contentWidthPt - 16),
         );
         const firstLabelLinesHeight = Math.min(2, labelLines.length) * labelLineHeight;
         if (cursorY - (panelHeight + 16 + firstLabelLinesHeight) < tracked.contentBottomY) {
@@ -4027,44 +4333,46 @@ export async function renderTechPackPdfDocument(
         }
 
         // Drawing Header Bar
-        markPdfDecoration(tracked.page, () => tracked.page.drawRectangle({
-          x: PAGE_MARGIN_PT,
-          y: cursorY - 22,
-          width: tracked.contentWidthPt,
-          height: 22,
-          color: rgb(0.93, 0.91, 0.88),
-          borderColor: rgb(0.78, 0.75, 0.71),
-          borderWidth: 0.6,
-        }));
+        markPdfDecoration(tracked.page, () =>
+          tracked.page.drawRectangle({
+            x: PAGE_MARGIN_PT,
+            y: cursorY - 22,
+            width: tracked.contentWidthPt,
+            height: 22,
+            color: rgb(0.93, 0.91, 0.88),
+            borderColor: rgb(0.78, 0.75, 0.71),
+            borderWidth: 0.6,
+          }),
+        );
 
         const drawingTitle = `${rd.title} · ${rd.viewType} view`;
         const drawingCaption = noteCount
           ? preparePdfText(`${drawingTitle} · ${noteCount} numbered ${noteCount === 1 ? 'note' : 'notes'}`)
           : preparePdfText(drawingTitle);
         const visibleCaption = fitSingleLineToWidth(drawingCaption, fontSansBold, 8.2, tracked.contentWidthPt - 16);
-        drawPdfText(tracked.page, visibleCaption,
-          {
-            x: PAGE_MARGIN_PT + 8,
-            y: cursorY - 14,
-            role: 'H2',
-            actualText: visibleCaption === drawingCaption ? undefined : drawingCaption,
-            size: 8.2,
-            font: fontSansBold,
-            color: rgb(0.15, 0.14, 0.13),
-          }
-        );
+        drawPdfText(tracked.page, visibleCaption, {
+          x: PAGE_MARGIN_PT + 8,
+          y: cursorY - 14,
+          role: 'H2',
+          actualText: visibleCaption === drawingCaption ? undefined : drawingCaption,
+          size: 8.2,
+          font: fontSansBold,
+          color: rgb(0.15, 0.14, 0.13),
+        });
 
         const canvasBoxY = cursorY - panelHeight;
         const canvasBoxH = panelHeight - 22;
-        markPdfDecoration(tracked.page, () => tracked.page.drawRectangle({
-          x: PAGE_MARGIN_PT,
-          y: canvasBoxY,
-          width: tracked.contentWidthPt,
-          height: canvasBoxH,
-          color: rgb(1, 1, 1),
-          borderColor: rgb(0.78, 0.75, 0.71),
-          borderWidth: 0.6,
-        }));
+        markPdfDecoration(tracked.page, () =>
+          tracked.page.drawRectangle({
+            x: PAGE_MARGIN_PT,
+            y: canvasBoxY,
+            width: tracked.contentWidthPt,
+            height: canvasBoxH,
+            color: rgb(1, 1, 1),
+            borderColor: rgb(0.78, 0.75, 0.71),
+            borderWidth: 0.6,
+          }),
+        );
 
         // Compute uniform scale from artboard (e.g. 1000x620) into canvasBox
         const padPt = 14;
@@ -4078,20 +4386,24 @@ export async function renderTechPackPdfDocument(
 
         const mapX = (ax: number) =>
           Math.max(PAGE_MARGIN_PT + 2, Math.min(PAGE_MARGIN_PT + tracked.contentWidthPt - 2, originX + ax * scale));
-        const mapY = (ay: number) =>
-          Math.max(canvasBoxY + 14, Math.min(cursorY - 24, originTopY - ay * scale));
+        const mapY = (ay: number) => Math.max(canvasBoxY + 14, Math.min(cursorY - 24, originTopY - ay * scale));
 
         // Clip vector stream strictly inside the artboard box so curves/strokes never bleed outside (Prompt 08 §12)
         const clipX = PAGE_MARGIN_PT + 1;
         const clipY = canvasBoxY + 13;
         const clipW = tracked.contentWidthPt - 2;
         const clipH = Math.max(10, canvasBoxH - 14);
-        tags.startFigure(tracked.page, [
-          `${rd.title}, ${rd.viewType} view`,
-          ...(includesMeasurementTable ? ['See the measurement table for dimensions'] : []),
-          ...(noteCount === 1 && !block.notesInDrawingsSection ? ['One numbered note follows the drawing'] : []),
-          ...(noteCount > 1 && !block.notesInDrawingsSection ? [`${noteCount} numbered notes follow the drawing`] : []),
-        ].join('. ') + '.');
+        tags.startFigure(
+          tracked.page,
+          `${[
+            `${rd.title}, ${rd.viewType} view`,
+            ...(includesMeasurementTable ? ['See the measurement table for dimensions'] : []),
+            ...(noteCount === 1 && !block.notesInDrawingsSection ? ['One numbered note follows the drawing'] : []),
+            ...(noteCount > 1 && !block.notesInDrawingsSection
+              ? [`${noteCount} numbered notes follow the drawing`]
+              : []),
+          ].join('. ')}.`,
+        );
         tracked.page.pushOperators(
           pushGraphicsState(),
           moveTo(clipX, clipY),
@@ -4100,7 +4412,7 @@ export async function renderTechPackPdfDocument(
           lineTo(clipX, clipY + clipH),
           closePath(),
           clip(),
-          endPath()
+          endPath(),
         );
 
         // Optional customer-uploaded raster sketch/photo underlay behind vector primitives
@@ -4128,16 +4440,18 @@ export async function renderTechPackPdfDocument(
             const ry = mapY(prim.y + prim.height);
             const rw = prim.width * scale;
             const rh = prim.height * scale;
-            markPdfDecoration(tracked.page, () => tracked.page.drawRectangle({
-              x: rx,
-              y: ry,
-              width: rw,
-              height: rh,
-              borderColor: rgb(strokeRgb.r, strokeRgb.g, strokeRgb.b),
-              borderWidth: scaledStroke,
-              color: fillRgb ? rgb(fillRgb.r, fillRgb.g, fillRgb.b) : undefined,
-              borderDashArray: prim.dashPattern,
-            }));
+            markPdfDecoration(tracked.page, () =>
+              tracked.page.drawRectangle({
+                x: rx,
+                y: ry,
+                width: rw,
+                height: rh,
+                borderColor: rgb(strokeRgb.r, strokeRgb.g, strokeRgb.b),
+                borderWidth: scaledStroke,
+                color: fillRgb ? rgb(fillRgb.r, fillRgb.g, fillRgb.b) : undefined,
+                borderDashArray: prim.dashPattern,
+              }),
+            );
           } else if (prim.kind === 'ellipse' && prim.width && prim.height) {
             const cx = mapX(prim.x + prim.width / 2);
             const cy = mapY(prim.y + prim.height / 2);
@@ -4153,24 +4467,28 @@ export async function renderTechPackPdfDocument(
             });
           } else if (prim.kind === 'line' && prim.x2 !== undefined && prim.y2 !== undefined) {
             const { x2, y2 } = prim;
-            markPdfDecoration(tracked.page, () => tracked.page.drawLine({
-              start: { x: mapX(prim.x), y: mapY(prim.y) },
-              end: { x: mapX(x2), y: mapY(y2) },
-              color: rgb(strokeRgb.r, strokeRgb.g, strokeRgb.b),
-              thickness: scaledStroke,
-              dashArray: prim.dashPattern,
-            }));
+            markPdfDecoration(tracked.page, () =>
+              tracked.page.drawLine({
+                start: { x: mapX(prim.x), y: mapY(prim.y) },
+                end: { x: mapX(x2), y: mapY(y2) },
+                color: rgb(strokeRgb.r, strokeRgb.g, strokeRgb.b),
+                thickness: scaledStroke,
+                dashArray: prim.dashPattern,
+              }),
+            );
           } else if (prim.kind === 'polygon' && prim.points && prim.points.length >= 2) {
             for (let i = 1; i < prim.points.length; i++) {
               const p1 = prim.points[i - 1];
               const p2 = prim.points[i];
-              markPdfDecoration(tracked.page, () => tracked.page.drawLine({
-                start: { x: mapX(p1.x), y: mapY(p1.y) },
-                end: { x: mapX(p2.x), y: mapY(p2.y) },
-                color: rgb(strokeRgb.r, strokeRgb.g, strokeRgb.b),
-                thickness: scaledStroke,
-                dashArray: prim.dashPattern,
-              }));
+              markPdfDecoration(tracked.page, () =>
+                tracked.page.drawLine({
+                  start: { x: mapX(p1.x), y: mapY(p1.y) },
+                  end: { x: mapX(p2.x), y: mapY(p2.y) },
+                  color: rgb(strokeRgb.r, strokeRgb.g, strokeRgb.b),
+                  thickness: scaledStroke,
+                  dashArray: prim.dashPattern,
+                }),
+              );
             }
           } else if (prim.kind === 'svg_path' && prim.svgPathD) {
             try {
@@ -4215,23 +4533,27 @@ export async function renderTechPackPdfDocument(
           let leaderFromY = ay;
           if (leg.leaderStyle === 'elbow_arrow' && Math.abs(tx - ax) > 14) {
             const elbowX = ax + (tx > ax ? 14 : -14);
-            markPdfDecoration(tracked.page, () => tracked.page.drawLine({
-              start: { x: ax, y: ay },
-              end: { x: elbowX, y: ay },
-              color: badgeColor,
-              thickness: 0.9,
-            }));
+            markPdfDecoration(tracked.page, () =>
+              tracked.page.drawLine({
+                start: { x: ax, y: ay },
+                end: { x: elbowX, y: ay },
+                color: badgeColor,
+                thickness: 0.9,
+              }),
+            );
             leaderFromX = elbowX;
             leaderFromY = ay;
           }
 
-          markPdfDecoration(tracked.page, () => tracked.page.drawLine({
-            start: { x: leaderFromX, y: leaderFromY },
-            end: { x: tx, y: ty },
-            color: badgeColor,
-            thickness: 0.9,
-            dashArray: leg.annotationKind === 'dimension_line' ? [2, 1.5] : undefined,
-          }));
+          markPdfDecoration(tracked.page, () =>
+            tracked.page.drawLine({
+              start: { x: leaderFromX, y: leaderFromY },
+              end: { x: tx, y: ty },
+              color: badgeColor,
+              thickness: 0.9,
+              dashArray: leg.annotationKind === 'dimension_line' ? [2, 1.5] : undefined,
+            }),
+          );
 
           // Vector arrowhead barb at target endpoint
           const dx = tx - leaderFromX;
@@ -4248,18 +4570,22 @@ export async function renderTechPackPdfDocument(
             const wy1 = by + ux * arrowHalfW;
             const wx2 = bx + uy * arrowHalfW;
             const wy2 = by - ux * arrowHalfW;
-            markPdfDecoration(tracked.page, () => tracked.page.drawLine({
-              start: { x: tx, y: ty },
-              end: { x: wx1, y: wy1 },
-              color: badgeColor,
-              thickness: 1.0,
-            }));
-            markPdfDecoration(tracked.page, () => tracked.page.drawLine({
-              start: { x: tx, y: ty },
-              end: { x: wx2, y: wy2 },
-              color: badgeColor,
-              thickness: 1.0,
-            }));
+            markPdfDecoration(tracked.page, () =>
+              tracked.page.drawLine({
+                start: { x: tx, y: ty },
+                end: { x: wx1, y: wy1 },
+                color: badgeColor,
+                thickness: 1.0,
+              }),
+            );
+            markPdfDecoration(tracked.page, () =>
+              tracked.page.drawLine({
+                start: { x: tx, y: ty },
+                end: { x: wx2, y: wy2 },
+                color: badgeColor,
+                thickness: 1.0,
+              }),
+            );
           } else {
             tracked.page.drawEllipse({
               x: tx,
@@ -4299,12 +4625,12 @@ export async function renderTechPackPdfDocument(
         // Illustrative disclaimer & unsupported construct disclosure at bottom of artboard box
         const drawingDisclaimer = rd.illustrativeDisclaimer.replace(
           'Technical flat is an illustrative specification diagram; authoritative dimensions are governed by the POM & Grading table.',
-          'Drawing for reference. Use the written specification for production dimensions.'
+          'Drawing for reference. Use the written specification for production dimensions.',
         );
         const disclosureText = preparePdfText(
           rd.unsupportedRasterOrFilterConstructs.length > 0
             ? `${drawingDisclaimer} | Disclosed SVG Construct Fallback: ${rd.unsupportedRasterOrFilterConstructs.join('; ')}`
-            : drawingDisclaimer
+            : drawingDisclaimer,
         );
         const disclosureWidth = tracked.contentWidthPt - 16;
         const visibleDisclosure = fitSingleLineToWidth(disclosureText, fontMonoRegular, 6.5, disclosureWidth);
@@ -4415,28 +4741,20 @@ export async function renderTechPackPdfDocument(
                 color: secondaryText,
               });
               const displayFileName = sanitizeProvenanceFilename(bin?.fileName ?? item.assetId);
-              drawPdfText(
-                tracked.page,
-                fitSingleLineToWidth(displayFileName, fontMonoRegular, 7.6, cardW - 28),
-                {
-                  x: cardX + 14,
-                  y: cardY + 70,
-                  size: 7.6,
-                  font: fontMonoRegular,
-                  color: inkBannerColor,
-                },
-              );
-              drawPdfText(
-                tracked.page,
-                preparePdfText('Included in downloadable asset package'),
-                {
-                  x: cardX + 14,
-                  y: cardY + 54,
-                  size: 6.5,
-                  font: fontSansRegular,
-                  color: secondaryText,
-                },
-              );
+              drawPdfText(tracked.page, fitSingleLineToWidth(displayFileName, fontMonoRegular, 7.6, cardW - 28), {
+                x: cardX + 14,
+                y: cardY + 70,
+                size: 7.6,
+                font: fontMonoRegular,
+                color: inkBannerColor,
+              });
+              drawPdfText(tracked.page, preparePdfText('Included in downloadable asset package'), {
+                x: cardX + 14,
+                y: cardY + 54,
+                size: 6.5,
+                font: fontSansRegular,
+                color: secondaryText,
+              });
             }
 
             drawPdfText(
@@ -4475,24 +4793,25 @@ export async function renderTechPackPdfDocument(
       } else if (block.kind === 'table') {
         const headerFontSize = densityConfig.headerFontSize;
         const headerLineStep = headerFontSize + 2;
-        const columnHeaderLines = block.columns.map(col =>
-          wrapTextToLines(col.header, fontSansBold, headerFontSize, Math.max(10, col.widthPt - 8))
+        const columnHeaderLines = block.columns.map((col) =>
+          wrapTextToLines(col.header, fontSansBold, headerFontSize, Math.max(10, col.widthPt - 8)),
         );
         const tableKey = `table-${++tableCount}`;
         const columnHeaderIds = block.columns.map((_, index) => `${tableKey}-column-${index + 1}`);
         block.columns.forEach((column, index) => {
           tableHeaderLabels[columnHeaderIds[index]] = column.header;
         });
-        const colHeaderH = Math.max(1, ...columnHeaderLines.map(lines => lines.length)) * headerLineStep + 8;
+        const colHeaderH = Math.max(1, ...columnHeaderLines.map((lines) => lines.length)) * headerLineStep + 8;
         const continuationTitleHeight = 16;
         const sectionStartHeight = sectionBannerHeight + sectionBannerGap;
 
         const drawTableHeader = (isContinuationTable: boolean) => {
           const titleLine = isContinuationTable ? `${block.tableTitle} (Continued)` : block.tableTitle;
           const titleLines = wrapTextToLines(titleLine, fontSerifDisplay, 9.2, tracked.contentWidthPt);
-          const subtitleLines = block.tableSubtitle && !isContinuationTable
-            ? wrapTextToLines(block.tableSubtitle, fontSansRegular, 7.0, tracked.contentWidthPt)
-            : [];
+          const subtitleLines =
+            block.tableSubtitle && !isContinuationTable
+              ? wrapTextToLines(block.tableSubtitle, fontSansRegular, 7.0, tracked.contentWidthPt)
+              : [];
           const headerBlockH = Math.max(1, titleLines.length) * continuationTitleHeight + subtitleLines.length * 9;
 
           if (cursorY - (headerBlockH + colHeaderH + 24) < tracked.contentBottomY) {
@@ -4529,21 +4848,26 @@ export async function renderTechPackPdfDocument(
           }
           let colX = PAGE_MARGIN_PT;
           for (const [index, col] of block.columns.entries()) {
-            markPdfDecoration(tracked.page, () => tracked.page.drawRectangle({
-              x: colX,
-              y: cursorY - colHeaderH,
-              width: col.widthPt,
-              height: colHeaderH,
-              color: rgb(0.91, 0.89, 0.85),
-              borderColor: rgb(0.72, 0.69, 0.64),
-              borderWidth: 0.6,
-            }));
+            markPdfDecoration(tracked.page, () =>
+              tracked.page.drawRectangle({
+                x: colX,
+                y: cursorY - colHeaderH,
+                width: col.widthPt,
+                height: colHeaderH,
+                color: rgb(0.91, 0.89, 0.85),
+                borderColor: rgb(0.72, 0.69, 0.64),
+                borderWidth: 0.6,
+              }),
+            );
             if (!isContinuationTable) tags.enter('TH', { scope: 'Column', id: columnHeaderIds[index] });
             for (const [lineIndex, line] of columnHeaderLines[index].entries()) {
               const width = measurePdfText(fontSansBold, line, headerFontSize);
-              const inset = col.align === 'right'
-                ? Math.max(2, col.widthPt - width - 4)
-                : col.align === 'center' ? Math.max(2, (col.widthPt - width) / 2) : 4;
+              const inset =
+                col.align === 'right'
+                  ? Math.max(2, col.widthPt - width - 4)
+                  : col.align === 'center'
+                    ? Math.max(2, (col.widthPt - width) / 2)
+                    : 4;
               drawPdfText(tracked.page, line, {
                 role: isContinuationTable ? 'Artifact' : undefined,
                 x: colX + inset,
@@ -4572,12 +4896,7 @@ export async function renderTechPackPdfDocument(
             const cellFont = col.isMonospace ? fontMonoRegular : fontSansRegular;
             const lines = tocMatch
               ? ['']
-              : wrapTextToLines(
-                  rawVal,
-                  cellFont,
-                  densityConfig.bodyFontSize,
-                  Math.max(18, col.widthPt - 8)
-                );
+              : wrapTextToLines(rawVal, cellFont, densityConfig.bodyFontSize, Math.max(18, col.widthPt - 8));
             if (lines.length > maxLinesInRow) {
               maxLinesInRow = lines.length;
             }
@@ -4590,22 +4909,32 @@ export async function renderTechPackPdfDocument(
           });
 
           const continuationTitleLines = wrapTextToLines(
-            `${block.tableTitle} (Continued)`, fontSerifDisplay, 9.2, tracked.contentWidthPt
+            `${block.tableTitle} (Continued)`,
+            fontSerifDisplay,
+            9.2,
+            tracked.contentWidthPt,
           ).length;
-          const fullBodyHeight = tracked.contentTopY - tracked.contentBottomY - sectionStartHeight -
-            continuationTitleLines * continuationTitleHeight - colHeaderH;
+          const fullBodyHeight =
+            tracked.contentTopY -
+            tracked.contentBottomY -
+            sectionStartHeight -
+            continuationTitleLines * continuationTitleHeight -
+            colHeaderH;
           const maxLinesPerChunk = Math.max(1, Math.floor((fullBodyHeight - densityConfig.rowPadY * 2) / lineStep));
 
           tags.enter('TR');
           const rowHeaderIds = block.columns.map((col, index) =>
-            col.isRowHeader ? `${tableKey}-row-${rowIdx + 1}-column-${index + 1}` : undefined);
+            col.isRowHeader ? `${tableKey}-row-${rowIdx + 1}-column-${index + 1}` : undefined,
+          );
           rowHeaderIds.forEach((id, index) => {
             if (id) tableHeaderLabels[id] = row[block.columns[index].key] || '—';
           });
-          const rowLinks = rowHeaderIds.filter(id => id !== undefined);
-          const cellTags = fullCellLinesByCol.map((cell, index) => cell.col.isRowHeader
-            ? tags.group('TH', { scope: 'Row', id: rowHeaderIds[index], headers: [columnHeaderIds[index]] })
-            : tags.group('TD', { headers: [columnHeaderIds[index], ...rowLinks] }));
+          const rowLinks = rowHeaderIds.filter((id) => id !== undefined);
+          const cellTags = fullCellLinesByCol.map((cell, index) =>
+            cell.col.isRowHeader
+              ? tags.group('TH', { scope: 'Row', id: rowHeaderIds[index], headers: [columnHeaderIds[index]] })
+              : tags.group('TD', { headers: [columnHeaderIds[index], ...rowLinks] }),
+          );
           for (let lineOffset = 0; lineOffset < maxLinesInRow; lineOffset += maxLinesPerChunk) {
             const chunkLineCount = Math.min(maxLinesPerChunk, maxLinesInRow - lineOffset);
             const rowHeight = chunkLineCount * lineStep + densityConfig.rowPadY * 2;
@@ -4621,15 +4950,17 @@ export async function renderTechPackPdfDocument(
             let colX = PAGE_MARGIN_PT;
             for (const [index, cell] of fullCellLinesByCol.entries()) {
               const tag = cellTags[index];
-              markPdfDecoration(tracked.page, () => tracked.page.drawRectangle({
-                x: colX,
-                y: cursorY - rowHeight,
-                width: cell.col.widthPt,
-                height: rowHeight,
-                color: rowBgColor,
-                borderColor: rgb(0.84, 0.82, 0.78),
-                borderWidth: 0.45,
-              }));
+              markPdfDecoration(tracked.page, () =>
+                tracked.page.drawRectangle({
+                  x: colX,
+                  y: cursorY - rowHeight,
+                  width: cell.col.widthPt,
+                  height: rowHeight,
+                  color: rowBgColor,
+                  borderColor: rgb(0.84, 0.82, 0.78),
+                  borderWidth: 0.45,
+                }),
+              );
 
               if (cell.tocSectionId && lineOffset === 0) {
                 tocPageStampSlots.push({
@@ -4645,10 +4976,7 @@ export async function renderTechPackPdfDocument(
                 const repeatedLabel = cell.col.isRowHeader && lineOffset > 0 && realLines.length === 0;
                 const sliceLines = repeatedLabel ? cell.lines.slice(0, 1) : realLines;
                 sliceLines.forEach((ln, lIdx) => {
-                  const lnWidth = measurePdfText(cell.cellFont, 
-                    ln,
-                    densityConfig.bodyFontSize
-                  );
+                  const lnWidth = measurePdfText(cell.cellFont, ln, densityConfig.bodyFontSize);
                   let tx = colX + 4;
                   if (cell.col.align === 'right') {
                     tx = Math.max(colX + 2, colX + cell.col.widthPt - lnWidth - 4);
@@ -4661,12 +4989,7 @@ export async function renderTechPackPdfDocument(
                     parentTag: tag,
                     language: block.rowLanguages?.[rowIdx]?.[cell.col.key],
                     x: tx,
-                    y:
-                      cursorY -
-                      densityConfig.rowPadY -
-                      densityConfig.bodyFontSize -
-                      lIdx * lineStep +
-                      1,
+                    y: cursorY - densityConfig.rowPadY - densityConfig.bodyFontSize - lIdx * lineStep + 1,
                     size: densityConfig.bodyFontSize,
                     font: cell.cellFont,
                     color: rgb(0.12, 0.11, 0.1),
@@ -4708,7 +5031,7 @@ export async function renderTechPackPdfDocument(
   const totalPages = trackedPages.length;
   const watermarkText = layoutModel.effectiveWatermarkText && preparePdfText(layoutModel.effectiveWatermarkText);
   const watermarkAngle = 32;
-  const angleInRadians = watermarkAngle * Math.PI / 180;
+  const angleInRadians = (watermarkAngle * Math.PI) / 180;
   const cos = Math.cos(angleInRadians);
   const sin = Math.sin(angleInRadians);
   const watermarkSize = 26;
@@ -4729,7 +5052,7 @@ export async function renderTechPackPdfDocument(
       rightHeaderParts.push(
         `REV: ${layoutModel.revisionLabel} (#${layoutModel.revisionNumber})${
           layoutModel.submissionSequence != null ? ` · SUB #${layoutModel.submissionSequence}` : ''
-        }`
+        }`,
       );
     }
     if (config.headerFooterConfig.showStatusInHeader) {
@@ -4740,42 +5063,37 @@ export async function renderTechPackPdfDocument(
     const headerGap = 16;
     const maxRightHeaderWidth = contentWidthPt - 124 - headerGap;
     const combinedHeader = preparePdfText(rightHeaderParts.join(' · '));
-    const headerParts = combinedHeader && measurePdfText(fontMonoBold, combinedHeader, rightHeaderFontSize) <= maxRightHeaderWidth
-      ? [combinedHeader]
-      : rightHeaderParts;
-    const headerLines = headerParts.map(part => {
+    const headerParts =
+      combinedHeader && measurePdfText(fontMonoBold, combinedHeader, rightHeaderFontSize) <= maxRightHeaderWidth
+        ? [combinedHeader]
+        : rightHeaderParts;
+    const headerLines = headerParts.map((part) => {
       const fullText = preparePdfText(part);
       const visibleText = fitSingleLineToWidth(fullText, fontMonoBold, rightHeaderFontSize, maxRightHeaderWidth);
       return { fullText, visibleText, width: measurePdfText(fontMonoBold, visibleText, rightHeaderFontSize) };
     });
-    const rightHeaderW = Math.max(0, ...headerLines.map(line => line.width));
+    const rightHeaderW = Math.max(0, ...headerLines.map((line) => line.width));
     const leftHeaderMaxW = contentWidthPt - (rightHeaderW ? rightHeaderW + headerGap : 0);
 
-    drawPdfText(page, 
-      fitSingleLineToWidth(layoutModel.brandingHeaderTitle, fontSansBold, 8.3, leftHeaderMaxW),
-      {
-        role: 'Artifact',
-        artifact: 'header',
-        x: PAGE_MARGIN_PT,
-        y: headerTopY - 10,
-        size: 8.3,
-        font: fontSansBold,
-        color: rgb(0.11, 0.1, 0.09),
-      }
-    );
+    drawPdfText(page, fitSingleLineToWidth(layoutModel.brandingHeaderTitle, fontSansBold, 8.3, leftHeaderMaxW), {
+      role: 'Artifact',
+      artifact: 'header',
+      x: PAGE_MARGIN_PT,
+      y: headerTopY - 10,
+      size: 8.3,
+      font: fontSansBold,
+      color: rgb(0.11, 0.1, 0.09),
+    });
 
-    drawPdfText(page, 
-      fitSingleLineToWidth(layoutModel.brandingSubtitle, fontSansRegular, 6.7, leftHeaderMaxW),
-      {
-        role: 'Artifact',
-        artifact: 'header',
-        x: PAGE_MARGIN_PT,
-        y: headerTopY - 20,
-        size: 6.7,
-        font: fontSansRegular,
-        color: rgb(0.45, 0.42, 0.38),
-      }
-    );
+    drawPdfText(page, fitSingleLineToWidth(layoutModel.brandingSubtitle, fontSansRegular, 6.7, leftHeaderMaxW), {
+      role: 'Artifact',
+      artifact: 'header',
+      x: PAGE_MARGIN_PT,
+      y: headerTopY - 20,
+      size: 6.7,
+      font: fontSansRegular,
+      color: rgb(0.45, 0.42, 0.38),
+    });
 
     for (const [index, line] of headerLines.entries()) {
       drawPdfText(page, line.visibleText, {
@@ -4786,27 +5104,35 @@ export async function renderTechPackPdfDocument(
         y: headerTopY - (headerLines.length > 1 ? 8 + index * 8 : 12),
         size: rightHeaderFontSize,
         font: fontMonoBold,
-        color: layoutModel.isDraftOrUnapproved
-          ? rgb(0.65, 0.32, 0.05)
-          : rgb(0.12, 0.38, 0.24),
+        color: layoutModel.isDraftOrUnapproved ? rgb(0.65, 0.32, 0.05) : rgb(0.12, 0.38, 0.24),
       });
     }
 
-    markPdfDecoration(page, () => page.drawLine({
-      start: { x: PAGE_MARGIN_PT, y: headerTopY - 26 },
-      end: { x: widthPt - PAGE_MARGIN_PT, y: headerTopY - 26 },
-      color: rgb(0.75, 0.72, 0.68),
-      thickness: 0.7,
-    }), 'header');
+    markPdfDecoration(
+      page,
+      () =>
+        page.drawLine({
+          start: { x: PAGE_MARGIN_PT, y: headerTopY - 26 },
+          end: { x: widthPt - PAGE_MARGIN_PT, y: headerTopY - 26 },
+          color: rgb(0.75, 0.72, 0.68),
+          thickness: 0.7,
+        }),
+      'header',
+    );
 
     // Footer rule & metadata
     const footerTopY = PAGE_MARGIN_PT + FOOTER_ZONE_HEIGHT_PT - 4;
-    markPdfDecoration(page, () => page.drawLine({
-      start: { x: PAGE_MARGIN_PT, y: footerTopY },
-      end: { x: widthPt - PAGE_MARGIN_PT, y: footerTopY },
-      color: rgb(0.75, 0.72, 0.68),
-      thickness: 0.7,
-    }), 'footer');
+    markPdfDecoration(
+      page,
+      () =>
+        page.drawLine({
+          start: { x: PAGE_MARGIN_PT, y: footerTopY },
+          end: { x: widthPt - PAGE_MARGIN_PT, y: footerTopY },
+          color: rgb(0.75, 0.72, 0.68),
+          thickness: 0.7,
+        }),
+      'footer',
+    );
 
     const pageLabel = `Page ${pageNum} of ${totalPages}`;
     const pLabelW = config.headerFooterConfig.showPageNumbersInFooter
@@ -4815,7 +5141,7 @@ export async function renderTechPackPdfDocument(
     const footerLeftMaxW = Math.max(160, contentWidthPt - pLabelW - 14);
 
     const footerLeft = preparePdfText(
-      config.headerFooterConfig.customFooterNote.trim() || layoutModel.confidentialityLabel
+      config.headerFooterConfig.customFooterNote.trim() || layoutModel.confidentialityLabel,
     );
     const visibleFooter = fitSingleLineToWidth(footerLeft, fontSansRegular, 6.5, footerLeftMaxW);
     drawPdfText(page, visibleFooter, {
@@ -4830,12 +5156,13 @@ export async function renderTechPackPdfDocument(
     });
 
     if (config.headerFooterConfig.showExportTimestampInFooter) {
-      drawPdfText(page, 
+      drawPdfText(
+        page,
         fitSingleLineToWidth(
           `Exported: ${layoutModel.generatedAt.slice(0, 19).replace('T', ' ')} UTC · Engine: ${layoutModel.engineVersion}`,
           fontMonoRegular,
           6.2,
-          footerLeftMaxW
+          footerLeftMaxW,
         ),
         {
           role: pageNum === 1 ? 'P' : 'Artifact',
@@ -4845,7 +5172,7 @@ export async function renderTechPackPdfDocument(
           size: 6.2,
           font: fontMonoRegular,
           color: secondaryText,
-        }
+        },
       );
     }
 
@@ -4865,8 +5192,11 @@ export async function renderTechPackPdfDocument(
       // Center the rotated lettering and fit its full rectangle inside the print margins.
       const projectedWidth = markWidth * cos + markHeight * sin;
       const projectedHeight = markWidth * sin + markHeight * cos;
-      const scale = Math.min(1, (widthPt - PAGE_MARGIN_PT * 2) / projectedWidth,
-        (heightPt - PAGE_MARGIN_PT * 2) / projectedHeight);
+      const scale = Math.min(
+        1,
+        (widthPt - PAGE_MARGIN_PT * 2) / projectedWidth,
+        (heightPt - PAGE_MARGIN_PT * 2) / projectedHeight,
+      );
       drawPdfText(page, watermarkText, {
         role: 'Artifact',
         artifact: 'watermark',
@@ -4887,22 +5217,14 @@ export async function renderTechPackPdfDocument(
     const pages = pdfDoc.getPages();
     if (pages.length > 0 && sectionFirstPageMap.size > 0) {
       const outlineRootRef = context.nextRef();
-      const itemRefs = Array.from({ length: sectionFirstPageMap.size }, () =>
-        context.nextRef()
-      );
+      const itemRefs = Array.from({ length: sectionFirstPageMap.size }, () => context.nextRef());
       const entries = Array.from(sectionFirstPageMap.entries());
 
       entries.forEach(([secId, pNum], i) => {
         const meta = PDF_SECTION_CATALOG.find((c) => c.id === secId);
         const title = meta ? `${meta.code}: ${meta.title}` : secId;
         const targetPage = pages[Math.max(0, Math.min(pages.length - 1, pNum - 1))];
-        const destArray = context.obj([
-          targetPage.ref,
-          PDFName.of('XYZ'),
-          null,
-          null,
-          null,
-        ]);
+        const destArray = context.obj([targetPage.ref, PDFName.of('XYZ'), null, null, null]);
 
         const itemDict: Record<string, PDFHexString | PDFRef | PDFArray> = {
           Title: PDFHexString.fromText(preparePdfText(title)),
@@ -4983,9 +5305,7 @@ export interface PdfStructuralVerificationReport {
  * Validates a generated PDF binary using both `pdf-lib` (structural & catalog inspection)
  * and Mozilla `pdfjs-dist` (actual content stream text & page geometry extraction).
  */
-export async function verifyGeneratedPdfBuffer(
-  pdfBytes: Uint8Array
-): Promise<PdfStructuralVerificationReport> {
+export async function verifyGeneratedPdfBuffer(pdfBytes: Uint8Array): Promise<PdfStructuralVerificationReport> {
   const errors: string[] = [];
   const headerStr = Buffer.from(pdfBytes.slice(0, 8)).toString('ascii');
   const hasValidPdfHeader = headerStr.startsWith('%PDF-');
@@ -5031,9 +5351,7 @@ export async function verifyGeneratedPdfBuffer(
       const page = await pdfDocument.getPage(p);
       const viewport = page.getViewport({ scale: 1.0 });
       const textContent = await page.getTextContent();
-      const pageStrings = textContent.items
-        .map((item) => ('str' in item ? item.str : ''))
-        .filter(Boolean);
+      const pageStrings = textContent.items.map((item) => ('str' in item ? item.str : '')).filter(Boolean);
       const pageText = pageStrings.join(' ').replace(/\s+/g, ' ').trim();
       fullExtractedText += `\n--- PAGE ${p} ---\n${pageText}`;
 

@@ -1,5 +1,5 @@
-import { ProjectAssetRecord, TechPackProject } from '../domain/schemas';
-import { ActorIdentity, IIdentityAccessService } from './contracts';
+import type { ProjectAssetRecord, TechPackProject } from '../domain/schemas';
+import type { ActorIdentity, IIdentityAccessService } from './contracts';
 
 export class AuthenticationError extends Error {
   public readonly statusCode = 401;
@@ -104,11 +104,11 @@ export const DEV_FIXTURE_IDENTITIES: Record<string, ActorIdentity> = {
 
 export function resolveDevelopmentActor(
   fixtureKey?: string | null,
-  env: NodeJS.ProcessEnv = process.env
+  env: NodeJS.ProcessEnv = process.env,
 ): ActorIdentity {
   if (!isDevAuthFixturesAllowed(env)) {
     throw new AuthenticationError(
-      'Development identity fixtures are disabled in this environment. Authenticate with a valid session cookie.'
+      'Development identity fixtures are disabled in this environment. Authenticate with a valid session cookie.',
     );
   }
   if (fixtureKey && DEV_FIXTURE_IDENTITIES[fixtureKey]) {
@@ -134,7 +134,7 @@ export function resolveDevelopmentActor(
  */
 export class IdentityAccessService implements IIdentityAccessService {
   private isActiveActor(actor: ActorIdentity): boolean {
-    if (!actor || !actor.userId || !actor.organizationId) {
+    if (!actor?.userId || !actor.organizationId) {
       return false;
     }
     if (actor.accountStatus && actor.accountStatus !== 'active') {
@@ -151,11 +151,7 @@ export class IdentityAccessService implements IIdentityAccessService {
     return project.organizationId === actor.organizationId;
   }
 
-  canReadProject(
-    actor: ActorIdentity,
-    project: TechPackProject,
-    hasSubmittedSnapshot: boolean
-  ): boolean {
+  canReadProject(actor: ActorIdentity, project: TechPackProject, hasSubmittedSnapshot: boolean): boolean {
     if (!this.isActiveActor(actor)) {
       return false;
     }
@@ -229,7 +225,7 @@ export class IdentityAccessService implements IIdentityAccessService {
     actor: ActorIdentity,
     project: TechPackProject,
     asset: ProjectAssetRecord,
-    hasSubmittedSnapshot: boolean
+    hasSubmittedSnapshot: boolean,
   ): boolean {
     if (!this.isActiveActor(actor)) {
       return false;

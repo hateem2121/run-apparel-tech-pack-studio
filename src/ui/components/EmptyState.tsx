@@ -15,9 +15,20 @@ export type EmptyStateProps = {
 };
 
 /** For a place with nothing in it yet: a picture, one sentence and the one thing to do. */
-export function EmptyState({ picture, pictureLabel, message, actionLabel, onAction, children, testId }: EmptyStateProps) {
+export function EmptyState({
+  picture,
+  pictureLabel,
+  message,
+  actionLabel,
+  onAction,
+  children,
+  testId,
+}: EmptyStateProps) {
   return (
-    <section data-testid={testId} className="flex flex-col items-center gap-6 rounded-panel bg-surface px-6 py-12 text-center">
+    <section
+      data-testid={testId}
+      className="flex flex-col items-center gap-6 rounded-panel bg-surface px-6 py-12 text-center"
+    >
       <div role="img" aria-label={pictureLabel} className="flex size-28 items-center justify-center text-text">
         {picture}
       </div>

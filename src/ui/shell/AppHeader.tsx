@@ -1,10 +1,11 @@
 import { Check, ChevronDown, Menu as MenuIcon, Plus, SunMoon, X } from 'lucide-react';
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { Button } from '../components/Button';
 import { THEME } from '../copy/terms';
 import { THEME_OPTIONS, useThemeChoice } from '../theme/themePreference';
 
-export type NavPlace = 'workspace' | 'templates' | 'active_spec' | 'review_queue' | 'audit' | 'architecture' | 'account';
+export type NavPlace =
+  'workspace' | 'templates' | 'active_spec' | 'review_queue' | 'audit' | 'architecture' | 'account';
 
 export type AppHeaderProps = {
   activeNav: NavPlace;
@@ -67,7 +68,19 @@ function NavLink({
  * aria-current="page" and a volt bar, never colour alone.
  */
 export function AppHeader(props: AppHeaderProps) {
-  const { activeNav, hrefFor, onNavigate, canReview, adminLinks, unreadAlerts, onOpenAlerts, accountLabel, onOpenAccount, onSignOut, onNewPack } = props;
+  const {
+    activeNav,
+    hrefFor,
+    onNavigate,
+    canReview,
+    adminLinks,
+    unreadAlerts,
+    onOpenAlerts,
+    accountLabel,
+    onOpenAccount,
+    onSignOut,
+    onNewPack,
+  } = props;
   const [menuOpen, setMenuOpen] = useState(false);
   const [themeOpen, setThemeOpen] = useState(false);
   const [themeChoice, setThemeChoice] = useThemeChoice();
@@ -84,6 +97,7 @@ export function AppHeader(props: AppHeaderProps) {
 
   // Any change of place closes the menus, including Back and links outside the header.
   useEffect(() => {
+    void activeNav;
     setMenuOpen(false);
     setThemeOpen(false);
     if (adminRef.current) adminRef.current.open = false;
@@ -112,11 +126,19 @@ export function AppHeader(props: AppHeaderProps) {
 
   const links = (
     <>
-      <NavLink place="workspace" activeNav={activeNav} hrefFor={hrefFor} onGo={go}>Projects</NavLink>
-      <NavLink place="templates" activeNav={activeNav} hrefFor={hrefFor} onGo={go}>Templates</NavLink>
-      <NavLink place="active_spec" activeNav={activeNav} hrefFor={hrefFor} onGo={go}>Editor</NavLink>
+      <NavLink place="workspace" activeNav={activeNav} hrefFor={hrefFor} onGo={go}>
+        Projects
+      </NavLink>
+      <NavLink place="templates" activeNav={activeNav} hrefFor={hrefFor} onGo={go}>
+        Templates
+      </NavLink>
+      <NavLink place="active_spec" activeNav={activeNav} hrefFor={hrefFor} onGo={go}>
+        Editor
+      </NavLink>
       {canReview && (
-        <NavLink place="review_queue" activeNav={activeNav} hrefFor={hrefFor} onGo={go}>Review queue</NavLink>
+        <NavLink place="review_queue" activeNav={activeNav} hrefFor={hrefFor} onGo={go}>
+          Review queue
+        </NavLink>
       )}
       {adminLinks.length > 0 && (
         <details ref={adminRef} className="group relative">
@@ -129,7 +151,7 @@ export function AppHeader(props: AppHeaderProps) {
             <ChevronDown aria-hidden className="size-4 transition-transform duration-(--ui) group-open:rotate-180" />
           </summary>
           <div className="z-40 mt-1 flex min-w-48 flex-col rounded-card bg-raised p-2 shadow-lg lg:absolute lg:right-0">
-            {adminLinks.map(link => (
+            {adminLinks.map((link) => (
               <NavLink key={link.place} place={link.place} activeNav={activeNav} hrefFor={hrefFor} onGo={go}>
                 {link.label}
               </NavLink>
@@ -150,7 +172,7 @@ export function AppHeader(props: AppHeaderProps) {
           aria-haspopup="menu"
           aria-expanded={themeOpen}
           data-testid="btn-theme-menu"
-          onPress={() => setThemeOpen(open => !open)}
+          onPress={() => setThemeOpen((open) => !open)}
         >
           <SunMoon aria-hidden className="size-4 shrink-0" />
           <span className="lg:hidden xl:inline">{THEME.menuLabel}</span>
@@ -161,7 +183,7 @@ export function AppHeader(props: AppHeaderProps) {
             aria-label={THEME.menuLabel}
             className="z-40 mt-1 flex min-w-52 flex-col rounded-card bg-raised p-1.5 shadow-lg lg:absolute lg:right-0"
           >
-            {THEME_OPTIONS.map(option => (
+            {THEME_OPTIONS.map((option) => (
               <button
                 key={option.id}
                 type="button"
@@ -201,13 +223,15 @@ export function AppHeader(props: AppHeaderProps) {
       <div className="flex min-h-14 items-center gap-2 px-4 py-1.5 lg:min-h-16 lg:gap-2 lg:px-4 lg:py-2.5 xl:gap-4 xl:px-6">
         <a
           href="/"
-          onClick={event => {
+          onClick={(event) => {
             event.preventDefault();
             go('workspace');
           }}
           className="inline-flex min-h-11 shrink-0 items-baseline gap-2 rounded-button text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
         >
-          <span data-brand className="text-[17px] font-extrabold tracking-wide text-text">RUN APPAREL</span>
+          <span data-brand className="text-[17px] font-extrabold tracking-wide text-text">
+            RUN APPAREL
+          </span>
           <span className="hidden text-[15px] text-muted xl:inline">Tech Pack Studio</span>
         </a>
 
@@ -219,9 +243,7 @@ export function AppHeader(props: AppHeaderProps) {
           <nav aria-label="Primary Navigation" className="flex flex-col lg:flex-row lg:items-center lg:gap-1">
             {links}
           </nav>
-          <div className="flex flex-wrap items-center gap-1 lg:ml-auto lg:flex-nowrap">
-            {actions}
-          </div>
+          <div className="flex flex-wrap items-center gap-1 lg:ml-auto lg:flex-nowrap">{actions}</div>
         </div>
 
         <div className="ml-auto flex items-center gap-1 lg:ml-0">
@@ -240,7 +262,7 @@ export function AppHeader(props: AppHeaderProps) {
               size="small"
               aria-expanded={menuOpen}
               aria-controls="studio-menu"
-              onPress={() => setMenuOpen(open => !open)}
+              onPress={() => setMenuOpen((open) => !open)}
             >
               {menuOpen ? <X aria-hidden className="size-5" /> : <MenuIcon aria-hidden className="size-5" />}
               <span className="sr-only sm:not-sr-only">Menu</span>

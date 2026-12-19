@@ -1,5 +1,5 @@
 import { Camera, Crosshair, Trash2 } from 'lucide-react';
-import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { type MouseEvent, useEffect, useRef, useState } from 'react';
 import type { PointOfMeasure, TechPackProject } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
 import {
@@ -42,14 +42,17 @@ export function MeasurementDiagramPanel({
   onChangeProjectDraft,
 }: MeasurementDiagramPanelProps) {
   const spec = getCategoryDiagramSpec(project.style.categoryId);
-  const frontDrawing = project.drawings.find(d => d.viewType === 'front') ?? project.drawings[0];
+  const frontDrawing = project.drawings.find((d) => d.viewType === 'front') ?? project.drawings[0];
   const customPhotoAssetId = frontDrawing?.backgroundAssetId;
 
   const activeLine = activePom
     ? resolvePomCalloutLine(
         project.style.categoryId,
         activePom,
-        Math.max(0, rows.findIndex(r => r.id === activePom.id)),
+        Math.max(
+          0,
+          rows.findIndex((r) => r.id === activePom.id),
+        ),
       )
     : null;
 
@@ -60,11 +63,13 @@ export function MeasurementDiagramPanel({
   const [uploadError, setUploadError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const activeLineView = activeLine?.view;
   useEffect(() => {
-    if (activeLine && mode === 'diagram') {
-      setView(activeLine.view);
+    void activePom?.id;
+    if (activeLineView && mode === 'diagram') {
+      setView(activeLineView);
     }
-  }, [activePom?.id, activeLine?.view, mode]);
+  }, [activePom?.id, activeLineView, mode]);
 
   useEffect(() => {
     if (!customPhotoAssetId && mode === 'photo') {
@@ -88,7 +93,7 @@ export function MeasurementDiagramPanel({
       const nowIso = new Date().toISOString();
       onChangeProjectDraft({
         ...project,
-        drawings: project.drawings.map(d =>
+        drawings: project.drawings.map((d) =>
           d.id === frontDrawing.id ? { ...d, backgroundAssetId: asset.id, updatedAt: nowIso } : d,
         ),
         updatedAt: nowIso,
@@ -106,7 +111,7 @@ export function MeasurementDiagramPanel({
     const nowIso = new Date().toISOString();
     onChangeProjectDraft({
       ...project,
-      drawings: project.drawings.map(d =>
+      drawings: project.drawings.map((d) =>
         d.id === frontDrawing.id ? { ...d, backgroundAssetId: undefined, updatedAt: nowIso } : d,
       ),
       updatedAt: nowIso,
@@ -123,10 +128,10 @@ export function MeasurementDiagramPanel({
     const mapped = mapDiagramPointToArtboard(x, y, frontDrawing.artboard.width, frontDrawing.artboard.height);
     const nowIso = new Date().toISOString();
 
-    const existingAnn = frontDrawing.annotations.find(a => a.linkedPomId === activePom.id);
+    const existingAnn = frontDrawing.annotations.find((a) => a.linkedPomId === activePom.id);
     const nextAnnId = existingAnn?.id ?? `ann_pom_${activePom.id}`;
     const nextAnnotations = existingAnn
-      ? frontDrawing.annotations.map(a =>
+      ? frontDrawing.annotations.map((a) =>
           a.id === existingAnn.id
             ? { ...a, anchorX: mapped.x, anchorY: mapped.y, targetX: mapped.x + 80, targetY: mapped.y }
             : a,
@@ -151,10 +156,10 @@ export function MeasurementDiagramPanel({
 
     onChangeProjectDraft({
       ...project,
-      drawings: project.drawings.map(d =>
+      drawings: project.drawings.map((d) =>
         d.id === frontDrawing.id ? { ...d, annotations: nextAnnotations, updatedAt: nowIso } : d,
       ),
-      pointsOfMeasure: project.pointsOfMeasure.map(p =>
+      pointsOfMeasure: project.pointsOfMeasure.map((p) =>
         p.id === activePom.id && !p.linkedDrawingAnnotationIds.includes(nextAnnId)
           ? { ...p, linkedDrawingAnnotationIds: [...p.linkedDrawingAnnotationIds, nextAnnId] }
           : p,
@@ -208,7 +213,7 @@ export function MeasurementDiagramPanel({
           {customPhotoAssetId && (
             <button
               type="button"
-              onClick={() => setMode(m => (m === 'photo' ? 'diagram' : 'photo'))}
+              onClick={() => setMode((m) => (m === 'photo' ? 'diagram' : 'photo'))}
               className="min-h-11 cursor-pointer rounded-button px-3 font-semibold text-text"
             >
               {mode === 'photo' ? 'Built-in diagram' : 'Your photo'}
@@ -224,6 +229,9 @@ export function MeasurementDiagramPanel({
           role="img"
           aria-label={`Measurement guide showing ${activePom ? activePom.name : spec.title}`}
           onClick={handlePhotoClick}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && pinning) setPinning(false);
+          }}
           className={`mx-auto block h-auto w-full max-w-[340px] select-none ${pinning ? 'cursor-crosshair' : ''}`}
         >
           <defs>
@@ -262,9 +270,9 @@ export function MeasurementDiagramPanel({
             />
           ) : (
             <g>
-              {paths.map((p, idx) => (
+              {paths.map((p) => (
                 <path
-                  key={idx}
+                  key={`${p.kind}-${p.d}`}
                   d={p.d}
                   fill={p.kind === 'outline' ? 'var(--color-raised)' : 'none'}
                   stroke="var(--color-text)"
@@ -282,7 +290,7 @@ export function MeasurementDiagramPanel({
           {rows.map((pom, idx) => {
             const isActive = pom.id === activePom?.id;
             if (mode === 'photo' && frontDrawing) {
-              const ann = frontDrawing.annotations.find(a => a.linkedPomId === pom.id);
+              const ann = frontDrawing.annotations.find((a) => a.linkedPomId === pom.id);
               const px = ann
                 ? Math.round(((ann.anchorX - (frontDrawing.artboard.width - 600) / 2) / 600) * spec.viewBoxWidth)
                 : 40 + (idx % 5) * 70;
@@ -290,9 +298,12 @@ export function MeasurementDiagramPanel({
                 ? Math.round(((ann.anchorY - (frontDrawing.artboard.height - 620) / 2) / 620) * spec.viewBoxHeight)
                 : 60 + Math.floor(idx / 5) * 60;
               return (
-                <g
+                <a
                   key={pom.id}
-                  onClick={e => {
+                  href={`#pom-${pom.id}`}
+                  aria-label={pom.name}
+                  onClick={(e) => {
+                    e.preventDefault();
                     if (pinning) return;
                     e.stopPropagation();
                     onSelectPom(pom.id);
@@ -317,7 +328,7 @@ export function MeasurementDiagramPanel({
                   >
                     {idx + 1}
                   </text>
-                </g>
+                </a>
               );
             }
 
@@ -327,14 +338,17 @@ export function MeasurementDiagramPanel({
             const midY = (line.y1 + line.y2) / 2;
 
             return (
-              <g
+              <a
                 key={pom.id}
-                onClick={e => {
+                href={`#pom-${pom.id}`}
+                aria-label={pom.name}
+                onClick={(e) => {
+                  e.preventDefault();
                   e.stopPropagation();
                   onSelectPom(pom.id);
                 }}
                 className="cursor-pointer"
-                opacity={isActive ? 1 : 0.32}
+                style={{ opacity: isActive ? 1 : 0.32 }}
               >
                 <line
                   x1={line.x1}
@@ -369,7 +383,7 @@ export function MeasurementDiagramPanel({
                     </text>
                   </g>
                 )}
-              </g>
+              </a>
             );
           })}
         </svg>
@@ -383,38 +397,24 @@ export function MeasurementDiagramPanel({
             type="file"
             accept="image/png,image/jpeg,image/webp,image/svg+xml"
             className="hidden"
-            onChange={event => {
+            onChange={(event) => {
               const file = event.target.files?.[0];
               event.target.value = '';
               void handleUploadPhoto(file);
             }}
           />
-          <Button
-            size="small"
-            variant="quiet"
-            isDisabled={uploading}
-            onPress={() => fileInputRef.current?.click()}
-          >
+          <Button size="small" variant="quiet" isDisabled={uploading} onPress={() => fileInputRef.current?.click()}>
             <Camera aria-hidden className="size-4" />
             {uploading ? 'Uploading…' : customPhotoAssetId ? 'Replace photo' : 'Upload your photo'}
           </Button>
           {mode === 'photo' && customPhotoAssetId && activePom && (
-            <Button
-              size="small"
-              variant={pinning ? 'primary' : 'quiet'}
-              onPress={() => setPinning(v => !v)}
-            >
+            <Button size="small" variant={pinning ? 'primary' : 'quiet'} onPress={() => setPinning((v) => !v)}>
               <Crosshair aria-hidden className="size-4" />
               {pinning ? `Click photo to place ${activePom.pomCode}` : `Pin ${activePom.pomCode}`}
             </Button>
           )}
           {customPhotoAssetId && (
-            <Button
-              size="small"
-              variant="quiet"
-              className="text-danger"
-              onPress={handleRemovePhoto}
-            >
+            <Button size="small" variant="quiet" className="text-danger" onPress={handleRemovePhoto}>
               <Trash2 aria-hidden className="size-4" />
               Remove photo
             </Button>

@@ -1,11 +1,11 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
+import { notifyUnauthorizedForTest, registerUnauthorizedHandler } from '../services/apiClient';
 import {
   createDebouncedAutosaveScheduler,
   flushPendingSubDraft,
   shouldBlockNavigationForUnsaved,
 } from '../ui/editor/autosaveHelpers';
-import { notifyUnauthorizedForTest, registerUnauthorizedHandler } from '../services/apiClient';
 
 test('debounced autosave coalesces rapid edits into a single save after delay and skips while in conflict', async () => {
   let saves = 0;
@@ -21,21 +21,21 @@ test('debounced autosave coalesces rapid edits into a single save after delay an
   scheduler.schedule();
   scheduler.schedule();
   scheduler.schedule();
-  await new Promise(r => setTimeout(r, 60));
+  await new Promise((r) => setTimeout(r, 60));
   assert.equal(saves, 1, 'Three rapid edits should trigger one debounced save');
 
   inConflict = true;
   scheduler.schedule();
-  await new Promise(r => setTimeout(r, 60));
+  await new Promise((r) => setTimeout(r, 60));
   assert.equal(saves, 1, 'Autosave must pause while a merge conflict is active');
   scheduler.cancel();
 });
 
 test('flushPendingSubDraft commits valid pending text on Done and ignores blank drafts', () => {
   const committed: string[] = [];
-  flushPendingSubDraft('  Cotton  ', val => committed.push(val.trim()));
-  flushPendingSubDraft('   ', val => committed.push(val.trim()));
-  flushPendingSubDraft<string>(null, val => committed.push(val));
+  flushPendingSubDraft('  Cotton  ', (val) => committed.push(val.trim()));
+  flushPendingSubDraft('   ', (val) => committed.push(val.trim()));
+  flushPendingSubDraft<string>(null, (val) => committed.push(val));
   assert.deepEqual(committed, ['Cotton']);
 });
 

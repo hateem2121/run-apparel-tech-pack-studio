@@ -1,4 +1,4 @@
-import { expect, request as playwrightRequest, test, type Page } from '@playwright/test';
+import { expect, type Page, request as playwrightRequest, test } from '@playwright/test';
 import { axeViolations, measureScreen } from './support/metrics.ts';
 import { setTheme, signInAs } from './support/studio.ts';
 
@@ -12,12 +12,20 @@ import { setTheme, signInAs } from './support/studio.ts';
 const AUTH = 'http://127.0.0.1:3997';
 const SETUP_CODE = 'e2e-one-time-setup-code-2026';
 const ADMIN = { email: 'first-admin@example.test', name: 'Ada Admin', password: 'Admin-pass-2026' };
-const CUSTOMER = { email: 'maker@example.test', name: 'Mina Maker', password: 'Maker-pass-2026', newPassword: 'Maker-new-pass-2026' };
+const CUSTOMER = {
+  email: 'maker@example.test',
+  name: 'Mina Maker',
+  password: 'Maker-pass-2026',
+  newPassword: 'Maker-new-pass-2026',
+};
 const SIGN_IN = { name: 'Sign in to Tech Pack Studio', level: 1 } as const;
 
 test.describe.configure({ mode: 'serial' });
-test.beforeEach(({}, testInfo) => {
-  test.skip(testInfo.project.name !== 'desktop', 'One studio, set up once: the steps run once, at the widths they set.');
+test.beforeEach(({ baseURL: _baseURL }, testInfo) => {
+  test.skip(
+    testInfo.project.name !== 'desktop',
+    'One studio, set up once: the steps run once, at the widths they set.',
+  );
 });
 
 async function signedOut(page: Page, width = 1280) {
@@ -94,7 +102,9 @@ test('the first administrator is set up once, and the link then goes away', asyn
   await expect(page.getByRole('button', { name: 'Set up the first administrator' })).toHaveCount(0);
 });
 
-test('sign in with a real account; a wrong password says what to do and not whether the email exists', async ({ page }) => {
+test('sign in with a real account; a wrong password says what to do and not whether the email exists', async ({
+  page,
+}) => {
   await signedOut(page);
   await signIn(page, ADMIN.email, 'Not-the-password-1');
   const wrongPassword = await page.getByRole('alert').innerText();
@@ -156,7 +166,9 @@ test('"Your account" is a page: who you are, where you are signed in, and signin
   await page.getByRole('heading', { name: 'Your tech packs', level: 1 }).waitFor();
   // A second device: its own session.
   const otherDevice = await playwrightRequest.newContext({ baseURL: AUTH });
-  const login = await otherDevice.post('/api/v1/auth/login', { data: { email: CUSTOMER.email, password: CUSTOMER.newPassword } });
+  const login = await otherDevice.post('/api/v1/auth/login', {
+    data: { email: CUSTOMER.email, password: CUSTOMER.newPassword },
+  });
   expect(login.ok(), await login.text()).toBe(true);
 
   await page.getByTestId('app-header').getByRole('button', { name: 'Account' }).click();

@@ -1,8 +1,8 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
+import type { TechPackProject } from '../src/domain/schemas.ts';
+import { STEPS } from '../src/ui/copy/terms.ts';
 import { axeViolations, measureScreen, type ScreenMetrics } from './support/metrics.ts';
 import { devHeaders, goToStep, openPack, setTheme, setView, signInAs } from './support/studio.ts';
-import { STEPS } from '../src/ui/copy/terms.ts';
-import type { TechPackProject } from '../src/domain/schemas.ts';
 
 // Plan 3, Task 12: Expert view grouped under the seven steps, and every tool
 // from the retired "All settings" measurement table reachable inside MeasurementTable.
@@ -35,7 +35,6 @@ async function makePack(page: Page) {
   expect(res.status(), await res.text()).toBe(201);
   const created = ((await res.json()) as { project: TechPackProject }).project;
   // Give the first row a starting value and link a drawing pin so pins & bulk check can be verified.
-  const firstPom = created.pointsOfMeasure[0];
   const updated: TechPackProject = {
     ...created,
     pointsOfMeasure: created.pointsOfMeasure.map((p, idx) =>
@@ -57,20 +56,29 @@ async function makePack(page: Page) {
 }
 
 const readPack = async (page: Page, id: string) =>
-  ((await (await page.request.get(`/api/v1/projects/${id}`, { headers: devHeaders('customer_alpha') })).json()) as { project: TechPackProject }).project;
+  (
+    (await (await page.request.get(`/api/v1/projects/${id}`, { headers: devHeaders('customer_alpha') })).json()) as {
+      project: TechPackProject;
+    }
+  ).project;
 
 async function save(page: Page) {
-  await page.getByTestId('editor-bar').getByRole('button', { name: /^Save$|^Try saving again$/ }).click();
+  await page
+    .getByTestId('editor-bar')
+    .getByRole('button', { name: /^Save$|^Try saving again$/ })
+    .click();
   await expect(page.getByTestId('editor-bar').getByText('Saved', { exact: true })).toBeVisible();
 }
 
-test('Unified editor shows the six pre-submission STEPS names in order on the real screen', async ({ page }, testInfo) => {
+test('Unified editor shows the six pre-submission STEPS names in order on the real screen', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'side list is shown on desktop');
   await signInAs(page, 'customer_alpha');
   const pack = await makePack(page);
   await openPack(page, pack.id);
 
-  const visibleSteps = STEPS.filter(s => s.key !== 'samples');
+  const visibleSteps = STEPS.filter((s) => s.key !== 'samples');
   const tabs = page.getByRole('tablist', { name: 'Steps' }).getByRole('tab');
   await expect(tabs).toHaveCount(visibleSteps.length);
   for (let i = 0; i < visibleSteps.length; i += 1) {
@@ -79,7 +87,9 @@ test('Unified editor shows the six pre-submission STEPS names in order on the re
   await expect(page.getByTestId('editor-steps').getByRole('button', { name: /Check and send/ })).toBeVisible();
 });
 
-test('Expert measurements table meets the rules at six widths and is clean under axe in three looks', async ({ page }, testInfo) => {
+test('Expert measurements table meets the rules at six widths and is clean under axe in three looks', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'widths are set here');
   test.setTimeout(120_000);
   await signInAs(page, 'customer_alpha');
@@ -157,22 +167,27 @@ test('every tool from All settings works inside the Expert measurement table and
 
   await save(page);
   const afterSave = await readPack(page, pack.id);
-  const addedRow = afterSave.pointsOfMeasure.find(p => p.pomCode === 'POM-EXP9');
+  const addedRow = afterSave.pointsOfMeasure.find((p) => p.pomCode === 'POM-EXP9');
   expect(addedRow, 'added and renamed row saved').toBeTruthy();
   expect(addedRow?.measurementMethod).toBe('Measure flat across seam');
   expect(addedRow?.dimensionType).toBe('body_reference');
   expect(addedRow?.gradingMethod).toBe('formula');
   expect(addedRow?.stepIncrement).toBe(1.5);
   expect(addedRow?.gradingFormula).toBe('BASE + INDEX * STEP');
-  expect(afterSave.pointsOfMeasure.find(p => p.id === firstPom.id)?.baseSizeValue.verificationStatus).toBe('customer_checked');
+  expect(afterSave.pointsOfMeasure.find((p) => p.id === firstPom.id)?.baseSizeValue.verificationStatus).toBe(
+    'customer_checked',
+  );
 
   // 7. Remove measurement via MeasurementRemovalDialog
   await table.locator('tbody th[role="rowheader"]').filter({ hasText: 'POM-EXP9' }).click();
   await table.getByRole('button', { name: /Row settings/ }).click();
-  await page.getByRole('dialog', { name: /Measurement settings/ }).getByRole('button', { name: 'Remove measurement' }).click();
+  await page
+    .getByRole('dialog', { name: /Measurement settings/ })
+    .getByRole('button', { name: 'Remove measurement' })
+    .click();
   const removeDialog = page.getByRole('dialog', { name: 'Remove measurement' });
   await removeDialog.getByRole('button', { name: 'Remove from draft' }).click();
   await save(page);
   const afterRemove = await readPack(page, pack.id);
-  expect(afterRemove.pointsOfMeasure.some(p => p.pomCode === 'POM-EXP9')).toBe(false);
+  expect(afterRemove.pointsOfMeasure.some((p) => p.pomCode === 'POM-EXP9')).toBe(false);
 });

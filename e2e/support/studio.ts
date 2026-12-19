@@ -1,7 +1,12 @@
-import { expect, type Page } from '@playwright/test';
-import { waitForStillScreen } from './metrics.ts';
+import type { Page } from '@playwright/test';
 import { recalculateAllProjectPoms } from '../../src/domain/measurementEngine.ts';
-import { createUserTraceableNumber, type PointOfMeasure, type SizeEntry, type TechPackProject } from '../../src/domain/schemas.ts';
+import {
+  createUserTraceableNumber,
+  type PointOfMeasure,
+  type SizeEntry,
+  type TechPackProject,
+} from '../../src/domain/schemas.ts';
+import { waitForStillScreen } from './metrics.ts';
 
 /** customer_beta is a second customer workspace with no packs of its own. */
 export type DevFixture = 'customer_alpha' | 'customer_beta' | 'run_staff' | 'run_admin';
@@ -18,10 +23,10 @@ export function devHeaders(fixture: DevFixture): Record<string, string> {
 
 /** Signs the page in as a development sample account, before any page script runs. */
 export async function signInAs(page: Page, fixture: DevFixture): Promise<void> {
-  await page.addInitScript(
-    ([key, value]) => window.localStorage.setItem(key, value),
-    [FIXTURE_STORAGE_KEY, fixture] as const,
-  );
+  await page.addInitScript(([key, value]) => window.localStorage.setItem(key, value), [
+    FIXTURE_STORAGE_KEY,
+    fixture,
+  ] as const);
 }
 
 /** Opens a pack in the editor and waits until the editor's frame is on screen (Plan 3). */
@@ -49,7 +54,7 @@ export async function setView(page: Page, view: 'simple' | 'expert'): Promise<vo
  * run at once can still see the old colours (found 3 Dec 2026).
  */
 export async function setTheme(page: Page, theme: 'light' | 'dark' | 'high-contrast'): Promise<void> {
-  await page.evaluate(value => {
+  await page.evaluate((value) => {
     document.documentElement.dataset.theme = value;
   }, theme);
   await waitForStillScreen(page);
@@ -152,4 +157,12 @@ export async function createLargePack(page: Page, rows: number): Promise<string>
     throw new Error(`Saving ${rows} measurements failed: ${updated.status()} ${await updated.text()}`);
   }
   return project.id;
+}
+
+/** Asserts that a value is neither null nor undefined and returns it narrowed. */
+export function must<T>(value: T | null | undefined, label = 'value'): T {
+  if (value === null || value === undefined) {
+    throw new Error(`Expected ${label} to be defined.`);
+  }
+  return value;
 }

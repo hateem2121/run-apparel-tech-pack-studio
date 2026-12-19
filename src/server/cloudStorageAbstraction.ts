@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync, SQLInputValue } from 'node:sqlite';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 
 export interface D1RunResult {
   changes: number | bigint;
@@ -56,7 +56,7 @@ class NodeSqlitePreparedStatement implements ID1PreparedStatement {
 
   constructor(
     private readonly db: DatabaseSync,
-    public readonly sql: string
+    public readonly sql: string,
   ) {}
 
   bind(...values: SQLInputValue[]): ID1PreparedStatement {
@@ -116,8 +116,7 @@ export class NodeSqliteD1Driver implements ID1CompatibleSqlDriver {
   constructor(dbFilePath = '/tmp/techpack.sqlite') {
     const resolvedPath = dbFilePath === ':memory:' ? ':memory:' : path.resolve(dbFilePath);
     this.storageLocation = resolvedPath;
-    this.persistenceTier =
-      resolvedPath === ':memory:' ? 'in_memory_test' : 'local_file';
+    this.persistenceTier = resolvedPath === ':memory:' ? 'in_memory_test' : 'local_file';
     this.dataLossDisclaimer =
       resolvedPath === ':memory:'
         ? 'This test keeps records only while the studio is running.'
@@ -212,7 +211,7 @@ export interface CloudflareD1BindingStatement {
 export interface CloudflareD1DatabaseBinding {
   prepare(sql: string): CloudflareD1BindingStatement;
   batch(
-    statements: CloudflareD1BindingStatement[]
+    statements: CloudflareD1BindingStatement[],
   ): Promise<Array<{ meta?: { changes?: number; last_row_id?: number }; success: boolean }>>;
   exec(sql: string): Promise<{ count: number; duration: number }>;
 }
@@ -224,7 +223,7 @@ class CloudflareD1WorkerPreparedStatement implements ID1PreparedStatement {
   constructor(
     private readonly d1: CloudflareD1DatabaseBinding,
     public readonly sql: string,
-    boundValues: SQLInputValue[] = []
+    boundValues: SQLInputValue[] = [],
   ) {
     this.boundValues = boundValues;
     this.nativeStmt = boundValues.length > 0 ? d1.prepare(sql).bind(...boundValues) : d1.prepare(sql);
@@ -282,7 +281,7 @@ export class CloudflareD1WorkerDriver implements ID1CompatibleSqlDriver {
 
   constructor(
     private readonly d1Binding: CloudflareD1DatabaseBinding,
-    options?: { isLocalEmulation?: boolean; bindingName?: string }
+    options?: { isLocalEmulation?: boolean; bindingName?: string },
   ) {
     const isLocal = options?.isLocalEmulation ?? true;
     this.storageLocation = options?.bindingName || (isLocal ? 'd1-local-emulation' : 'cloudflare-d1-edge');
@@ -342,7 +341,7 @@ export interface IR2CompatibleObjectStorageDriver {
   put(
     key: string,
     data: Uint8Array | string,
-    options?: { contentType?: string; customMetadata?: Record<string, string> }
+    options?: { contentType?: string; customMetadata?: Record<string, string> },
   ): Promise<R2ObjectMetadata>;
   get(key: string): Promise<{ body: Uint8Array; metadata: R2ObjectMetadata } | null>;
   head(key: string): Promise<R2ObjectMetadata | null>;
@@ -404,7 +403,7 @@ export class EphemeralFilesystemR2Driver implements IR2CompatibleObjectStorageDr
   async put(
     key: string,
     data: Uint8Array | string,
-    options?: { contentType?: string; customMetadata?: Record<string, string> }
+    options?: { contentType?: string; customMetadata?: Record<string, string> },
   ): Promise<R2ObjectMetadata> {
     const validatedKey = validateSafeStorageObjectKey(key);
     const filePath = this.resolveSafePath(validatedKey);

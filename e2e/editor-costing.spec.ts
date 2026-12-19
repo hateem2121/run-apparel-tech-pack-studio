@@ -1,7 +1,7 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
+import type { TechPackProject } from '../src/domain/schemas.ts';
 import { axeViolations, measureScreen, type ScreenMetrics } from './support/metrics.ts';
 import { devHeaders, goToStep, openPack, setTheme, signInAs } from './support/studio.ts';
-import type { TechPackProject } from '../src/domain/schemas.ts';
 
 // Plan 3, Task 11: Costing (staff only).
 
@@ -67,7 +67,9 @@ test('costing is clean under axe in three looks', async ({ page }) => {
   }
 });
 
-test('staff saves costing with totals in words and numbers, and a customer never sees costing (and API returns 403)', async ({ page }, testInfo) => {
+test('staff saves costing with totals in words and numbers, and a customer never sees costing (and API returns 403)', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'API and role check; once is enough');
   await signInAs(page, 'run_staff');
   const staffPack = await makePack(page, 'run_staff');

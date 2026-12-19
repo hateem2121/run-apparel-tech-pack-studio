@@ -46,10 +46,7 @@ export interface FormatCapabilityMatrixEntry {
 
 export const MAX_IMPORT_FILE_BYTES = 5 * 1024 * 1024;
 
-export const IMPORT_FORMAT_CAPABILITY_MATRIX: Record<
-  ImportFileFormat,
-  FormatCapabilityMatrixEntry
-> = {
+export const IMPORT_FORMAT_CAPABILITY_MATRIX: Record<ImportFileFormat, FormatCapabilityMatrixEntry> = {
   csv: {
     format: 'csv',
     label: 'Text spreadsheet',
@@ -68,10 +65,7 @@ export const IMPORT_FORMAT_CAPABILITY_MATRIX: Record<
     format: 'xlsx',
     label: 'Excel workbook',
     extensions: ['.xlsx'],
-    mimeTypes: [
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      'application/octet-stream',
-    ],
+    mimeTypes: ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/octet-stream'],
     canAttach: 'supported_verified',
     canPreview: 'supported_verified',
     canParseStructured: 'supported_verified',
@@ -148,8 +142,7 @@ export const IMPORT_FORMAT_CAPABILITY_MATRIX: Record<
     canRunOcr: 'not_supported_in_v1',
     canMapToSpecs: 'supported_verified',
     canImportEditableVectors: 'supported_verified',
-    truthfulLimitationNote:
-      'Restores the saved pack as a new pack. Keep the original attachments separately.',
+    truthfulLimitationNote: 'Restores the saved pack as a new pack. Keep the original attachments separately.',
   },
   cad_reference_only: {
     format: 'cad_reference_only',
@@ -167,9 +160,9 @@ export const IMPORT_FORMAT_CAPABILITY_MATRIX: Record<
   },
 };
 
-export const IMPORT_PICKER_ACCEPT = [...new Set(
-  Object.values(IMPORT_FORMAT_CAPABILITY_MATRIX).flatMap(format => format.extensions),
-)].join(',');
+export const IMPORT_PICKER_ACCEPT = [
+  ...new Set(Object.values(IMPORT_FORMAT_CAPABILITY_MATRIX).flatMap((format) => format.extensions)),
+].join(',');
 
 // ============================================================================
 // 2. EXTRACTED INTERMEDIATE REPRESENTATIONS (Prompt 07 §§4, 5, 7, 9)
@@ -275,7 +268,7 @@ export const OcrExtractionResultSchema = z.object({
   nonVerificationDisclosure: z
     .string()
     .default(
-      'OCR confidence measures character recognition probability only — never manufacturing accuracy or unit validity. User must confirm units and target fields.'
+      'OCR confidence measures character recognition probability only — never manufacturing accuracy or unit validity. User must confirm units and target fields.',
     ),
 });
 export type OcrExtractionResult = z.infer<typeof OcrExtractionResultSchema>;
@@ -389,9 +382,7 @@ export const ColumnMappingRuleSchema = z.object({
   targetSizeCode: z.string().optional(),
   /** When `targetField === 'custom_field'`, specifies the user-defined field label. */
   customFieldLabel: z.string().optional(),
-  matchedByRule: z
-    .enum(['exact_header', 'alias_heuristic', 'user_manual', 'unmatched'])
-    .default('unmatched'),
+  matchedByRule: z.enum(['exact_header', 'alias_heuristic', 'user_manual', 'unmatched']).default('unmatched'),
 });
 export type ColumnMappingRule = z.infer<typeof ColumnMappingRuleSchema>;
 
@@ -454,10 +445,12 @@ export const ReconciledFieldDiffSchema = z.object({
   invalidatesPriorVerification: z.boolean(),
   priorVerificationStatus: z.string().optional(),
   compositionFibers: z.array(FiberComponentSchema).optional(),
-  customField: z.object({
-    id: z.string(),
-    label: z.string(),
-  }).optional(),
+  customField: z
+    .object({
+      id: z.string(),
+      label: z.string(),
+    })
+    .optional(),
   provenance: ImportFieldProvenanceSchema,
 });
 export type ReconciledFieldDiff = z.infer<typeof ReconciledFieldDiffSchema>;
@@ -485,7 +478,7 @@ export const ReconciledImportRecordSchema = z.object({
       header: z.string(),
       rawValue: z.string(),
       cellAddress: z.string(),
-    })
+    }),
   ),
   validationErrors: z.array(z.string()),
   validationWarnings: z.array(z.string()),
@@ -495,14 +488,17 @@ export type ReconciledImportRecord = z.infer<typeof ReconciledImportRecordSchema
 export function canApplyImportRow(record: ReconciledImportRecord, action: ImportRowActionDecision): boolean {
   if (record.validationErrors.length > 0) return false;
   if (action === 'create_custom_field') {
-    return record.fieldDiffs.some(diff => diff.customField && diff.existingValue !== diff.incomingNormalizedValue);
+    return record.fieldDiffs.some((diff) => diff.customField && diff.existingValue !== diff.incomingNormalizedValue);
   }
   return !record.extraFieldsOnly && action === (record.existingEntityId ? 'update_existing' : 'add_new');
 }
 
-export function importRowChangesCheckedValues(record: ReconciledImportRecord, action: ImportRowActionDecision): boolean {
+export function importRowChangesCheckedValues(
+  record: ReconciledImportRecord,
+  action: ImportRowActionDecision,
+): boolean {
   if (action === 'create_custom_field') {
-    return record.fieldDiffs.some(diff => diff.customField && diff.invalidatesPriorVerification);
+    return record.fieldDiffs.some((diff) => diff.customField && diff.invalidatesPriorVerification);
   }
   return record.invalidatesVerifiedData || record.mayChangeCheckedGrades === true;
 }

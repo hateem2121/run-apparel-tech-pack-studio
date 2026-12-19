@@ -1,4 +1,4 @@
-import { TechPackProject, TechPackProjectSchema } from '../domain/schemas';
+import { type TechPackProject, TechPackProjectSchema } from '../domain/schemas';
 
 /**
  * Local Draft Recovery Buffer & Workspace Layout Preferences Service.
@@ -38,7 +38,7 @@ export interface WorkspaceLayoutPreferences {
 function normalizeEditorViews(value: unknown): Record<string, 'simple' | 'expert'> | undefined {
   if (!value || typeof value !== 'object') return undefined;
   const kept = Object.entries(value as Record<string, unknown>).filter(
-    (entry): entry is [string, 'simple' | 'expert'] => entry[1] === 'simple' || entry[1] === 'expert'
+    (entry): entry is [string, 'simple' | 'expert'] => entry[1] === 'simple' || entry[1] === 'expert',
   );
   return kept.length ? Object.fromEntries(kept) : undefined;
 }
@@ -84,13 +84,16 @@ function readBuffer(key: string): BufferedDraftEnvelope | null {
     const draft = TechPackProjectSchema.safeParse(parsed.projectDraft);
     const base = TechPackProjectSchema.safeParse(parsed.baseProject);
     if (!draft.success || parsed.projectId !== draft.data.id) return null;
-    return { ...parsed, savedAtIso: parsed.savedAtIso || parsed.bufferedAt,
-      projectDraft: draft.data, baseProject: base.success ? base.data : undefined };
+    return {
+      ...parsed,
+      savedAtIso: parsed.savedAtIso || parsed.bufferedAt,
+      projectDraft: draft.data,
+      baseProject: base.success ? base.data : undefined,
+    };
   } catch {
     return null;
   }
 }
-
 
 export function clampPanelWidth(width: number, min: number, max: number): number {
   if (!Number.isFinite(width)) return min;
@@ -99,12 +102,16 @@ export function clampPanelWidth(width: number, min: number, max: number): number
 
 export function evaluateBufferedDraftStatus(
   envelope: BufferedDraftEnvelope | null,
-  serverProject: TechPackProject
+  serverProject: TechPackProject,
 ): {
   status: 'none' | 'recoverable_same_revision' | 'stale_conflict_newer_on_server';
   envelope: BufferedDraftEnvelope | null;
 } {
-  if (!envelope || envelope.projectId !== serverProject.id || envelope.organizationId !== serverProject.organizationId) {
+  if (
+    !envelope ||
+    envelope.projectId !== serverProject.id ||
+    envelope.organizationId !== serverProject.organizationId
+  ) {
     return { status: 'none', envelope: null };
   }
 
@@ -138,15 +145,11 @@ export function loadWorkspacePreferences(): WorkspaceLayoutPreferences {
     if (!raw) return DEFAULT_WORKSPACE_PREFERENCES;
     const parsed = JSON.parse(raw) as Partial<WorkspaceLayoutPreferences>;
     return {
-      leftNavWidthPx: clampPanelWidth(
-        parsed.leftNavWidthPx ?? DEFAULT_WORKSPACE_PREFERENCES.leftNavWidthPx,
-        180,
-        340
-      ),
+      leftNavWidthPx: clampPanelWidth(parsed.leftNavWidthPx ?? DEFAULT_WORKSPACE_PREFERENCES.leftNavWidthPx, 180, 340),
       rightInspectorWidthPx: clampPanelWidth(
         parsed.rightInspectorWidthPx ?? DEFAULT_WORKSPACE_PREFERENCES.rightInspectorWidthPx,
         260,
-        440
+        440,
       ),
       isLeftNavCollapsed: Boolean(parsed.isLeftNavCollapsed),
       isRightInspectorCollapsed: Boolean(parsed.isRightInspectorCollapsed),
@@ -160,7 +163,7 @@ export function loadWorkspacePreferences(): WorkspaceLayoutPreferences {
 }
 
 export function saveWorkspacePreferences(
-  patchOrPrefs: Partial<WorkspaceLayoutPreferences>
+  patchOrPrefs: Partial<WorkspaceLayoutPreferences>,
 ): WorkspaceLayoutPreferences {
   const current = loadWorkspacePreferences();
   const merged = { ...current, ...patchOrPrefs };
@@ -185,7 +188,11 @@ export function saveWorkspacePreferences(
 }
 
 export const draftRecoveryService = {
-  saveDraftToBuffer(project: TechPackProject, baseProject?: TechPackProject, userId?: string): BufferedDraftEnvelope | null {
+  saveDraftToBuffer(
+    project: TechPackProject,
+    baseProject?: TechPackProject,
+    userId?: string,
+  ): BufferedDraftEnvelope | null {
     const validated = TechPackProjectSchema.safeParse(project);
     if (!validated.success) return null;
 
@@ -204,10 +211,7 @@ export const draftRecoveryService = {
 
     if (typeof window !== 'undefined') {
       try {
-        window.localStorage.setItem(
-          bufferStorageKey(project.id, envelope.writerId),
-          JSON.stringify(envelope)
-        );
+        window.localStorage.setItem(bufferStorageKey(project.id, envelope.writerId), JSON.stringify(envelope));
       } catch {
         return null;
       }
@@ -229,8 +233,11 @@ export const draftRecoveryService = {
         if (entry.writerId === writer.id) return entry;
         candidates.push(entry);
       }
-      return candidates.find(entry => writer.previousId && entry.writerId === writer.previousId)
-        ?? candidates.sort((a, b) => b.bufferedAt.localeCompare(a.bufferedAt))[0] ?? null;
+      return (
+        candidates.find((entry) => writer.previousId && entry.writerId === writer.previousId) ??
+        candidates.sort((a, b) => b.bufferedAt.localeCompare(a.bufferedAt))[0] ??
+        null
+      );
     } catch {
       return null;
     }
@@ -242,8 +249,12 @@ export const draftRecoveryService = {
       const key = bufferStorageKey(projectId, ownDraft ? ownDraft.writerId : getPageWriter().id);
       if (ownDraft) {
         const stored = readBuffer(key);
-        if (!stored || stored.bufferedAt !== ownDraft.bufferedAt ||
-          JSON.stringify(stored.projectDraft) !== JSON.stringify(ownDraft.projectDraft)) return;
+        if (
+          !stored ||
+          stored.bufferedAt !== ownDraft.bufferedAt ||
+          JSON.stringify(stored.projectDraft) !== JSON.stringify(ownDraft.projectDraft)
+        )
+          return;
       }
       window.localStorage.removeItem(key);
     } catch {

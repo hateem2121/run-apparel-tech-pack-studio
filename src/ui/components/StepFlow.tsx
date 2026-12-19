@@ -1,6 +1,6 @@
 import { Check } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { Wizard, WizardPanel, WizardPanels, WizardStep, WizardStepList, type Key } from 'react-aria-components';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { type Key, Wizard, WizardPanel, WizardPanels, WizardStep, WizardStepList } from 'react-aria-components';
 import { Button } from './Button';
 
 export type FlowStep = {
@@ -65,7 +65,10 @@ export function StepFlow({
   };
   const movedByNext = useRef(false);
   const rootId = useId();
-  const index = Math.max(0, steps.findIndex(step => step.id === current));
+  const index = Math.max(
+    0,
+    steps.findIndex((step) => step.id === current),
+  );
   const step = steps[index];
   const isLast = index === steps.length - 1;
   const currentComplete = step.isComplete !== false;
@@ -97,12 +100,20 @@ export function StepFlow({
   };
 
   return (
-    <Wizard selectedKey={current} onSelectionChange={setCurrent} completedKeys={completedKeys} className="flex flex-col gap-6">
+    <Wizard
+      selectedKey={current}
+      onSelectionChange={setCurrent}
+      completedKeys={completedKeys}
+      className="flex flex-col gap-6"
+    >
       <p className={`font-mono text-[13px] text-muted ${manySteps ? 'md:hidden' : 'sm:hidden'}`}>
         Step {index + 1} of {steps.length}
       </p>
-      <WizardStepList aria-label={label} className={`flex gap-2 ${manySteps ? 'max-md:hidden flex-wrap' : 'max-sm:hidden'}`}>
-        {steps.map(each => (
+      <WizardStepList
+        aria-label={label}
+        className={`flex gap-2 ${manySteps ? 'max-md:hidden flex-wrap' : 'max-sm:hidden'}`}
+      >
+        {steps.map((each) => (
           <WizardStep
             key={each.id}
             id={each.id}
@@ -127,9 +138,13 @@ export function StepFlow({
       </WizardStepList>
 
       <WizardPanels className="pb-6">
-        {steps.map(each => (
+        {steps.map((each) => (
           <WizardPanel key={each.id} id={each.id} className="flex flex-col gap-6 outline-hidden">
-            <h3 id={`${rootId}-${each.id}`} tabIndex={-1} className="font-display text-[22px] font-bold text-text outline-hidden">
+            <h3
+              id={`${rootId}-${each.id}`}
+              tabIndex={-1}
+              className="font-display text-[22px] font-bold text-text outline-hidden"
+            >
               {each.title}
             </h3>
             {each.content}
@@ -147,11 +162,20 @@ export function StepFlow({
         )}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex gap-2">
-            {index > 0 && !step.hideBack && <Button slot="previous" isDisabled={isAdvancing || isFinishing}>Back</Button>}
+            {index > 0 && !step.hideBack && (
+              <Button slot="previous" isDisabled={isAdvancing || isFinishing}>
+                Back
+              </Button>
+            )}
             {extraAction}
           </div>
           {isLast ? (
-            <Button variant="primary" data-testid={finishTestId} isDisabled={!currentComplete || isFinishing} onPress={onFinish}>
+            <Button
+              variant="primary"
+              data-testid={finishTestId}
+              isDisabled={!currentComplete || isFinishing}
+              onPress={onFinish}
+            >
               {finishLabel}
             </Button>
           ) : onBeforeNext ? (

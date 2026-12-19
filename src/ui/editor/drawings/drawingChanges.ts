@@ -1,9 +1,9 @@
 import { synchronizeCrossModuleLinks } from '../../../domain/manufacturingEngine';
 import {
-  createMissingTraceableString,
-  createUserTraceableString,
   type CustomField,
   type CustomSection,
+  createMissingTraceableString,
+  createUserTraceableString,
   type DrawingAnnotation,
   type DrawingAnnotationKind,
   type TechnicalDrawingDoc,
@@ -11,10 +11,10 @@ import {
 } from '../../../domain/schemas';
 import {
   changeAnnotationSpecificationLink,
-  drawingDocumentService,
-  ensureHydratedDrawingDoc,
   type DrawingLinkIntegrityIssue,
   type DrawingSpecificationLink,
+  drawingDocumentService,
+  ensureHydratedDrawingDoc,
 } from '../../../services/drawingAdapter';
 
 export const VIEW_TYPE_NAMES: Record<TechnicalDrawingDoc['viewType'], string> = {
@@ -25,15 +25,7 @@ export const VIEW_TYPE_NAMES: Record<TechnicalDrawingDoc['viewType'], string> = 
   detail: 'Detail',
 };
 
-export type PinSpotKey =
-  | 'chest'
-  | 'shoulder'
-  | 'waist'
-  | 'hem'
-  | 'sleeve'
-  | 'neck'
-  | 'centre'
-  | 'custom';
+export type PinSpotKey = 'chest' | 'shoulder' | 'waist' | 'hem' | 'sleeve' | 'neck' | 'centre' | 'custom';
 
 export const PIN_SPOT_PRESETS: ReadonlyArray<{
   key: Exclude<PinSpotKey, 'custom'>;
@@ -56,7 +48,7 @@ export function coordsForSpot(
 ): Pick<DrawingAnnotation, 'anchorX' | 'anchorY' | 'targetX' | 'targetY'> {
   const w = drawing.artboard?.width || 1000;
   const h = drawing.artboard?.height || 620;
-  const preset = PIN_SPOT_PRESETS.find(s => s.key === spotKey) ?? PIN_SPOT_PRESETS[0];
+  const preset = PIN_SPOT_PRESETS.find((s) => s.key === spotKey) ?? PIN_SPOT_PRESETS[0];
   const anchorX = Math.round(w * preset.xFrac);
   const anchorY = Math.round(h * preset.yFrac);
   return {
@@ -75,7 +67,7 @@ export function commitDrawing(
   const hydrated = ensureHydratedDrawingDoc({ ...nextDoc, updatedAt: now }, project.style.categoryId);
   return synchronizeCrossModuleLinks({
     ...project,
-    drawings: project.drawings.map(d => (d.id === hydrated.id ? hydrated : d)),
+    drawings: project.drawings.map((d) => (d.id === hydrated.id ? hydrated : d)),
     updatedAt: now,
   });
 }
@@ -120,7 +112,7 @@ export function addPin(
   input: AddPinInput,
   now = new Date().toISOString(),
 ): { project: TechPackProject; created: DrawingAnnotation } {
-  const raw = project.drawings.find(d => d.id === drawingId);
+  const raw = project.drawings.find((d) => d.id === drawingId);
   if (!raw) throw new Error('Drawing not found.');
   const drawing = ensureHydratedDrawingDoc(raw, project.style.categoryId);
   const spotCoords =
@@ -175,10 +167,10 @@ export function updatePin(
   patch: Partial<DrawingAnnotation>,
   now = new Date().toISOString(),
 ): TechPackProject {
-  const raw = project.drawings.find(d => d.id === drawingId);
+  const raw = project.drawings.find((d) => d.id === drawingId);
   if (!raw) return project;
   const drawing = ensureHydratedDrawingDoc(raw, project.style.categoryId);
-  const current = drawing.annotations.find(a => a.id === pinId);
+  const current = drawing.annotations.find((a) => a.id === pinId);
   if (!current) return project;
   const nextDoc = drawingDocumentService.addOrUpdateAnnotation(drawing, { ...current, ...patch });
   return commitDrawing(project, nextDoc, now);
@@ -190,19 +182,17 @@ export function removePin(
   pinId: string,
   now = new Date().toISOString(),
 ): TechPackProject {
-  const raw = project.drawings.find(d => d.id === drawingId);
+  const raw = project.drawings.find((d) => d.id === drawingId);
   if (!raw) return project;
   const drawing = ensureHydratedDrawingDoc(raw, project.style.categoryId);
   const nextDoc = {
     ...drawing,
-    annotations: drawing.annotations.filter(a => a.id !== pinId),
+    annotations: drawing.annotations.filter((a) => a.id !== pinId),
   };
   return commitDrawing(project, nextDoc, now);
 }
 
-export type PinLinkTarget =
-  | { type: DrawingSpecificationLink; id: string }
-  | { type: 'plain_note' };
+export type PinLinkTarget = { type: DrawingSpecificationLink; id: string } | { type: 'plain_note' };
 
 export function setPinLink(
   project: TechPackProject,
@@ -211,12 +201,12 @@ export function setPinLink(
   choice: PinLinkTarget,
   now = new Date().toISOString(),
 ): TechPackProject {
-  const raw = project.drawings.find(d => d.id === drawingId);
+  const raw = project.drawings.find((d) => d.id === drawingId);
   if (!raw) return project;
   const drawing = ensureHydratedDrawingDoc(raw, project.style.categoryId);
   const nextDoc: TechnicalDrawingDoc = {
     ...drawing,
-    annotations: drawing.annotations.map(note => {
+    annotations: drawing.annotations.map((note) => {
       if (note.id !== pinId) return note;
       if (choice.type === 'plain_note') {
         return {
@@ -255,16 +245,18 @@ export function repairBrokenLink(
   choice: PinLinkTarget,
   now = new Date().toISOString(),
 ): TechPackProject {
-  const raw = project.drawings.find(d => d.id === issue.drawingId);
+  const raw = project.drawings.find((d) => d.id === issue.drawingId);
   if (!raw) return project;
   const brokenType = LINK_TYPE_BY_ISSUE[issue.kind];
   const drawing = ensureHydratedDrawingDoc(raw, project.style.categoryId);
   const nextDoc: TechnicalDrawingDoc = {
     ...drawing,
-    annotations: drawing.annotations.map(note => {
+    annotations: drawing.annotations.map((note) => {
       if (note.id !== issue.annotationId) return note;
       if (choice.type !== 'plain_note') return changeAnnotationSpecificationLink(note, choice.type, choice.id);
-      return brokenType ? changeAnnotationSpecificationLink(note, brokenType) : { ...note, annotationKind: 'text_note' };
+      return brokenType
+        ? changeAnnotationSpecificationLink(note, brokenType)
+        : { ...note, annotationKind: 'text_note' };
     }),
   };
   return commitDrawing(project, nextDoc, now);
@@ -272,15 +264,15 @@ export function repairBrokenLink(
 
 export function describePinLink(project: TechPackProject, ann: DrawingAnnotation): string {
   if (ann.linkedPomId) {
-    const pom = project.pointsOfMeasure.find(p => p.id === ann.linkedPomId);
+    const pom = project.pointsOfMeasure.find((p) => p.id === ann.linkedPomId);
     return pom ? `linked to measurement ${pom.pomCode} · ${pom.name}` : 'broken measurement link';
   }
   if (ann.linkedBomId) {
-    const part = project.bomEntries.find(b => b.id === ann.linkedBomId);
+    const part = project.bomEntries.find((b) => b.id === ann.linkedBomId);
     return part ? `linked to part ${part.partCode} · ${part.componentName}` : 'broken part link';
   }
   if (ann.linkedConstructionId) {
-    const op = project.constructionSpecs.find(c => c.id === ann.linkedConstructionId);
+    const op = project.constructionSpecs.find((c) => c.id === ann.linkedConstructionId);
     return op ? `linked to sewing step ${op.operationCode} · ${op.areaOrSeam}` : 'broken sewing link';
   }
   return 'plain drawing note';
@@ -331,7 +323,7 @@ export function addExtraField(
 ): TechPackProject {
   return {
     ...project,
-    customSections: project.customSections.map(sec => {
+    customSections: project.customSections.map((sec) => {
       if (sec.id !== sectionId) return sec;
       const idx = sec.fields.length + 1;
       const field: CustomField = {
@@ -357,9 +349,9 @@ export function updateExtraField(
 ): TechPackProject {
   return {
     ...project,
-    customSections: project.customSections.map(sec =>
+    customSections: project.customSections.map((sec) =>
       sec.id === sectionId
-        ? { ...sec, fields: sec.fields.map(f => (f.id === fieldId ? { ...f, ...patch } : f)) }
+        ? { ...sec, fields: sec.fields.map((f) => (f.id === fieldId ? { ...f, ...patch } : f)) }
         : sec,
     ),
     updatedAt: now,
@@ -374,13 +366,7 @@ export function setExtraFieldValue(
   actorId: string,
   now = new Date().toISOString(),
 ): TechPackProject {
-  return updateExtraField(
-    project,
-    sectionId,
-    fieldId,
-    { value: createUserTraceableString(value, actorId, now) },
-    now,
-  );
+  return updateExtraField(project, sectionId, fieldId, { value: createUserTraceableString(value, actorId, now) }, now);
 }
 
 export function removeExtraSection(
@@ -390,7 +376,7 @@ export function removeExtraSection(
 ): TechPackProject {
   return {
     ...project,
-    customSections: project.customSections.filter(s => s.id !== sectionId),
+    customSections: project.customSections.filter((s) => s.id !== sectionId),
     updatedAt: now,
   };
 }
@@ -403,10 +389,8 @@ export function removeExtraField(
 ): TechPackProject {
   return {
     ...project,
-    customSections: project.customSections.map(sec =>
-      sec.id === sectionId
-        ? { ...sec, fields: sec.fields.filter(f => f.id !== fieldId) }
-        : sec,
+    customSections: project.customSections.map((sec) =>
+      sec.id === sectionId ? { ...sec, fields: sec.fields.filter((f) => f.id !== fieldId) } : sec,
     ),
     updatedAt: now,
   };
@@ -417,8 +401,7 @@ export function removeExtraField(
 // ---------------------------------------------------------------------------
 
 export const MAX_FILE_BYTES = 5 * 1024 * 1024;
-export const ACCEPTED_FILE_EXTENSIONS =
-  '.pdf,.png,.jpg,.jpeg,.webp,.svg,.ai,.eps,.dst,.emb,.pes,.psd,.tiff,.tif';
+export const ACCEPTED_FILE_EXTENSIONS = '.pdf,.png,.jpg,.jpeg,.webp,.svg,.ai,.eps,.dst,.emb,.pes,.psd,.tiff,.tif';
 
 export function describeFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;

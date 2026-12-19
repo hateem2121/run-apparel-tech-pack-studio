@@ -1,7 +1,7 @@
-import { expect, test, type Page } from '@playwright/test';
-import { axeViolations, measureScreen, type ScreenMetrics } from './support/metrics.ts';
-import { devHeaders, goToStep, openPack, setTheme, setView, signInAs } from './support/studio.ts';
+import { expect, type Page, test } from '@playwright/test';
 import type { TechPackProject } from '../src/domain/schemas.ts';
+import { axeViolations, measureScreen, type ScreenMetrics } from './support/metrics.ts';
+import { devHeaders, goToStep, must, openPack, setTheme, setView, signInAs } from './support/studio.ts';
 
 // Plan 3, Task 8: step 6, Markets and rules.
 
@@ -25,14 +25,22 @@ async function makePack(page: Page) {
   counter += 1;
   const res = await page.request.post('/api/v1/projects', {
     headers: devHeaders('customer_alpha'),
-    data: { styleCode: `MKT-${Date.now().toString(36).toUpperCase()}-${counter}`, styleName: `Markets hoodie ${counter}`, categoryId: 'hoodies_sweatshirts' },
+    data: {
+      styleCode: `MKT-${Date.now().toString(36).toUpperCase()}-${counter}`,
+      styleName: `Markets hoodie ${counter}`,
+      categoryId: 'hoodies_sweatshirts',
+    },
   });
   expect(res.status(), await res.text()).toBe(201);
   return ((await res.json()) as { project: TechPackProject }).project;
 }
 
 const readPack = async (page: Page, id: string) =>
-  ((await (await page.request.get(`/api/v1/projects/${id}`, { headers: devHeaders('customer_alpha') })).json()) as { project: TechPackProject }).project;
+  (
+    (await (await page.request.get(`/api/v1/projects/${id}`, { headers: devHeaders('customer_alpha') })).json()) as {
+      project: TechPackProject;
+    }
+  ).project;
 
 test('step 6 meets the rules at six widths', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'widths are set here');
@@ -47,7 +55,9 @@ test('step 6 meets the rules at six widths', async ({ page }, testInfo) => {
     expectCalm(await measureScreen(page, PANEL), `step 6 at ${width}px`);
     if (width <= 390) {
       const frame = await measureScreen(page, FRAME);
-      expect.soft(frame.controlsOnFirstScreen, `step 6 at ${width}px: controls on a phone's first screen`).toBeLessThanOrEqual(15);
+      expect
+        .soft(frame.controlsOnFirstScreen, `step 6 at ${width}px: controls on a phone's first screen`)
+        .toBeLessThanOrEqual(15);
     }
   }
 });
@@ -65,11 +75,16 @@ test('step 6 is clean under axe in three looks (empty and with EU chosen)', asyn
   }
 });
 
-test('choosing a market reveals only its records, and Cmd/Ctrl+S saves a typed weight without leaving the box', async ({ page }, testInfo) => {
+test('choosing a market reveals only its records, and Cmd/Ctrl+S saves a typed weight without leaving the box', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'saves a pack; once is enough');
   await signInAs(page, 'customer_alpha');
   const pack = await makePack(page);
-  const base = pack.sizeSystem.sizes.find(s => s.isBaseSize)!;
+  const base = must(
+    pack.sizeSystem.sizes.find((s) => s.isBaseSize),
+    'base size',
+  );
 
   await openPack(page, pack.id);
   await setView(page, 'simple');

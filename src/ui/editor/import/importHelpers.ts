@@ -1,14 +1,11 @@
 import {
-  BOM_COMPONENT_CATEGORY_LABELS,
-  BomComponentCategorySchema,
-} from '../../../domain/schemas';
-import {
-  MAX_IMPORT_FILE_BYTES,
   type ColumnMappingRule,
   type ColumnMappingTargetField,
   type ImportTargetDomain,
+  MAX_IMPORT_FILE_BYTES,
   type ParsedImportDocument,
 } from '../../../domain/importSchemas';
+import { BOM_COMPONENT_CATEGORY_LABELS, BomComponentCategorySchema } from '../../../domain/schemas';
 import { IMPORT_FLOW } from '../../copy/terms';
 import type { StepKey } from '../steps';
 
@@ -54,9 +51,7 @@ export function canMatchImportDocument(doc: ParsedImportDocument): boolean {
   return (
     doc.detectedFormat === 'svg' ||
     doc.sheets.some(
-      sheet =>
-        sheet.totalRowCount > 0 ||
-        (isSpreadsheet(doc.detectedFormat) && (sheet.sourceRowCount ?? 0) > 1),
+      (sheet) => sheet.totalRowCount > 0 || (isSpreadsheet(doc.detectedFormat) && (sheet.sourceRowCount ?? 0) > 1),
     )
   );
 }

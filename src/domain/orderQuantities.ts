@@ -15,10 +15,8 @@ export function summarizeOrderQuantities(project: TechPackProject): OrderQuantit
   const bySize: Record<string, number> = {};
   let grandTotal = 0;
 
-  const activeColorwayIds = new Set(project.colorways.map(c => c.id));
-  const activeSizeCodes = new Set(
-    project.sizeSystem.sizes.filter(s => s.applicable !== false).map(s => s.code),
-  );
+  const activeColorwayIds = new Set(project.colorways.map((c) => c.id));
+  const activeSizeCodes = new Set(project.sizeSystem.sizes.filter((s) => s.applicable !== false).map((s) => s.code));
   const raw = project.orderQuantities?.byColorwaySize ?? {};
 
   for (const cw of project.colorways) {
@@ -78,8 +76,8 @@ export function setOrderQuantityCell(
 /** Removes any stale colorwayId / sizeCode keys after a colorway or size is deleted. */
 export function pruneOrderQuantities(project: TechPackProject): OrderQuantities | undefined {
   if (!project.orderQuantities) return undefined;
-  const activeColorwayIds = new Set(project.colorways.map(c => c.id));
-  const activeSizeCodes = new Set(project.sizeSystem.sizes.map(s => s.code));
+  const activeColorwayIds = new Set(project.colorways.map((c) => c.id));
+  const activeSizeCodes = new Set(project.sizeSystem.sizes.map((s) => s.code));
   const cleaned: Record<string, Record<string, number>> = {};
   for (const [cwId, row] of Object.entries(project.orderQuantities.byColorwaySize)) {
     if (!activeColorwayIds.has(cwId) || !row) continue;

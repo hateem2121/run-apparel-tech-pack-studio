@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
 import { RotateCcw, Trash2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import type { ImportHistoryJobRecord, SavedMappingProfile } from '../../../domain/importSchemas';
 import type { ProjectRevisionRecord, TechPackProject } from '../../../domain/schemas';
 import type { ValidationReadinessReport } from '../../../domain/validationEngine';
@@ -41,7 +41,10 @@ export function PastImportsSheet({
   const [profiles, setProfiles] = useState<SavedMappingProfile[]>([]);
   const [loading, setLoading] = useState(false);
   const [restoring, setRestoring] = useState(false);
-  const [confirmUndo, setConfirmUndo] = useState<{ job: ImportHistoryJobRecord; revision: ProjectRevisionRecord } | null>(null);
+  const [confirmUndo, setConfirmUndo] = useState<{
+    job: ImportHistoryJobRecord;
+    revision: ProjectRevisionRecord;
+  } | null>(null);
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
@@ -49,10 +52,7 @@ export function PastImportsSheet({
     let cancelled = false;
     setLoading(true);
     setMessage(null);
-    Promise.all([
-      techPackApiClient.listImportHistory(project.id),
-      techPackApiClient.listSavedMappingProfiles(),
-    ])
+    Promise.all([techPackApiClient.listImportHistory(project.id), techPackApiClient.listSavedMappingProfiles()])
       .then(([histRes, profRes]) => {
         if (cancelled) return;
         setHistory(histRes.history);
@@ -99,9 +99,7 @@ export function PastImportsSheet({
         {message && (
           <p
             role="status"
-            className={`rounded-card bg-wash p-3 text-[15px] ${
-              message.tone === 'ok' ? 'text-text' : 'text-danger'
-            }`}
+            className={`rounded-card bg-wash p-3 text-[15px] ${message.tone === 'ok' ? 'text-text' : 'text-danger'}`}
           >
             {message.text}
           </p>
@@ -113,8 +111,8 @@ export function PastImportsSheet({
           <p className="rounded-card bg-surface p-4 text-[15px] text-muted">{IMPORT_FLOW.noPastImports}</p>
         ) : (
           <ul className="flex flex-col gap-3">
-            {history.map(job => {
-              const priorRev = revisions.find(r => r.revisionNumber === job.basedOnRevision);
+            {history.map((job) => {
+              const priorRev = revisions.find((r) => r.revisionNumber === job.basedOnRevision);
               return (
                 <li
                   key={job.id}
@@ -146,10 +144,7 @@ export function PastImportsSheet({
 
                   {!isReadOnly && priorRev && (
                     <div className="flex justify-end">
-                      <Button
-                        variant="quiet"
-                        onPress={() => setConfirmUndo({ job, revision: priorRev })}
-                      >
+                      <Button variant="quiet" onPress={() => setConfirmUndo({ job, revision: priorRev })}>
                         <RotateCcw className="size-4" aria-hidden />
                         {IMPORT_FLOW.undoImport}
                       </Button>
@@ -167,7 +162,7 @@ export function PastImportsSheet({
               Saved column matches ({profiles.length})
             </h4>
             <ul className="flex flex-col gap-2">
-              {profiles.map(prof => (
+              {profiles.map((prof) => (
                 <li
                   key={prof.id}
                   className="flex flex-wrap items-center justify-between gap-2 rounded-card bg-surface p-3"
@@ -184,7 +179,7 @@ export function PastImportsSheet({
                       aria-label={`Remove ${prof.name}`}
                       onPress={async () => {
                         await techPackApiClient.deleteMappingProfile(prof.id);
-                        setProfiles(prev => prev.filter(p => p.id !== prof.id));
+                        setProfiles((prev) => prev.filter((p) => p.id !== prof.id));
                       }}
                     >
                       <Trash2 className="size-4" aria-hidden />
@@ -206,7 +201,7 @@ export function PastImportsSheet({
 
       <Dialog
         isOpen={confirmUndo !== null}
-        onOpenChange={open => {
+        onOpenChange={(open) => {
           if (!open) setConfirmUndo(null);
         }}
         title="Undo this import?"

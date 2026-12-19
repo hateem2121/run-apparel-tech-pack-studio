@@ -1,10 +1,10 @@
 import { isSizeMeasurementOverride, recalculateAllProjectPoms } from '../../../domain/measurementEngine';
 import {
   createUserTraceableNumber,
-  updateTraceableNumberWithInvalidation,
   type PointOfMeasure,
   type TechPackProject,
   type TraceableNumber,
+  updateTraceableNumberWithInvalidation,
 } from '../../../domain/schemas';
 import { parseMeasureInput } from '../../components/measureInput';
 
@@ -131,7 +131,12 @@ export function planPaste(
 }
 
 /** Copies the value in `from` to the same column of each row down to `toRow`, skipping worked-out sizes. */
-export function planFillDown(from: CellPosition, toRow: number, rows: PointOfMeasure[], columns: MeasurementColumn[]): CellEdit[] {
+export function planFillDown(
+  from: CellPosition,
+  toRow: number,
+  rows: PointOfMeasure[],
+  columns: MeasurementColumn[],
+): CellEdit[] {
   const source = rows[from.row];
   const column = columns[from.column];
   if (!source || !column) return [];
@@ -144,7 +149,9 @@ export function planFillDown(from: CellPosition, toRow: number, rows: PointOfMea
 }
 
 function writeNumber(existing: TraceableNumber | undefined, value: number | null, actorId: string, nowIso: string) {
-  return existing ? updateTraceableNumberWithInvalidation(existing, value, actorId, nowIso) : createUserTraceableNumber(value, actorId, nowIso);
+  return existing
+    ? updateTraceableNumberWithInvalidation(existing, value, actorId, nowIso)
+    : createUserTraceableNumber(value, actorId, nowIso);
 }
 
 /**
@@ -152,13 +159,18 @@ function writeNumber(existing: TraceableNumber | undefined, value: number | null
  * with the same rules as typing one cell (a checked value loses its check when
  * it changes).
  */
-export function applyCellEdits(project: TechPackProject, edits: CellEdit[], actorId: string, nowIso: string): TechPackProject {
+export function applyCellEdits(
+  project: TechPackProject,
+  edits: CellEdit[],
+  actorId: string,
+  nowIso: string,
+): TechPackProject {
   if (edits.length === 0) return project;
   const byPom = new Map<string, CellEdit[]>();
   for (const edit of edits) byPom.set(edit.pomId, [...(byPom.get(edit.pomId) ?? []), edit]);
   let regrade = false;
   let changed = false;
-  const poms = project.pointsOfMeasure.map(pom => {
+  const poms = project.pointsOfMeasure.map((pom) => {
     const own = byPom.get(pom.id);
     if (!own) return pom;
     let next = pom;
@@ -181,7 +193,9 @@ export function applyCellEdits(project: TechPackProject, edits: CellEdit[], acto
           next = {
             ...next,
             gradedValues: { ...next.gradedValues, [column.size]: cell },
-            manualSizeOverrides: keepOverride ? { ...next.manualSizeOverrides, [column.size]: true } : next.manualSizeOverrides,
+            manualSizeOverrides: keepOverride
+              ? { ...next.manualSizeOverrides, [column.size]: true }
+              : next.manualSizeOverrides,
           };
           regrade = true;
         }

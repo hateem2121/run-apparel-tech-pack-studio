@@ -1,10 +1,16 @@
-import { createColumnHelper, createPaginatedRowModel, rowPaginationFeature, tableFeatures, useTable } from '@tanstack/react-table';
+import {
+  createColumnHelper,
+  createPaginatedRowModel,
+  rowPaginationFeature,
+  tableFeatures,
+  useTable,
+} from '@tanstack/react-table';
 import { Calculator, CheckSquare, Link2, Plus, SlidersHorizontal } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
+import { type ClipboardEvent, type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { MeasurementCodeDialog } from '../../../components/MeasurementCodeDialog';
 import { MeasurementRemovalDialog } from '../../../components/MeasurementRemovalDialog';
-import { filterMeasurements } from '../../../domain/measurementList';
 import { formatDimensionDisplay } from '../../../domain/measurementEngine';
+import { filterMeasurements } from '../../../domain/measurementList';
 import { planMeasurementRemoval, removeMeasurementFromDraft } from '../../../domain/measurementRemoval';
 import type { PointOfMeasure, TechPackProject, VerificationMethod, WorkspaceRole } from '../../../domain/schemas';
 import type { ValidationFinding } from '../../../domain/validationEngine';
@@ -15,14 +21,14 @@ import { applyPomUpdate } from './applyPomUpdate';
 import { BulkCheckSheet } from './BulkCheckSheet';
 import {
   applyCellEdits,
+  type CellEdit,
   cellValue,
   columnKey,
   lockedReason,
+  type MeasurementColumn,
   parseClipboardTable,
   planFillDown,
   planPaste,
-  type CellEdit,
-  type MeasurementColumn,
 } from './gridClipboard';
 import { MeasurementDiagramPanel } from './MeasurementDiagramPanel';
 import { MeasurementSettingsSheet } from './MeasurementSettingsSheet';
@@ -89,12 +95,20 @@ export function MeasurementTable({
     [sortedRows, searchQuery],
   );
   const sizes = useMemo(
-    () => project.sizeSystem.sizes.filter(size => size.applicable !== false).toSorted((a, b) => a.sortOrder - b.sortOrder),
+    () =>
+      project.sizeSystem.sizes
+        .filter((size) => size.applicable !== false)
+        .toSorted((a, b) => a.sortOrder - b.sortOrder),
     [project.sizeSystem.sizes],
   );
-  const base = sizes.find(size => size.isBaseSize);
+  const base = sizes.find((size) => size.isBaseSize);
   const columns = useMemo<MeasurementColumn[]>(
-    () => ['toleranceMinus', 'tolerancePlus', 'base', ...sizes.filter(size => !size.isBaseSize).map(size => ({ size: size.code }))],
+    () => [
+      'toleranceMinus',
+      'tolerancePlus',
+      'base',
+      ...sizes.filter((size) => !size.isBaseSize).map((size) => ({ size: size.code })),
+    ],
     [sizes],
   );
   const headings = useMemo(
@@ -102,17 +116,22 @@ export function MeasurementTable({
       'Smaller by (−)',
       'Larger by (+)',
       `${TERMS.startingSize.plain} (${base?.code ?? '—'})`,
-      ...sizes.filter(size => !size.isBaseSize).map(size => size.code),
+      ...sizes.filter((size) => !size.isBaseSize).map((size) => size.code),
     ],
     [sizes, base],
   );
 
   const tableColumns = useMemo(() => [helper.display({ id: 'measurement', header: 'Measurement' })], []);
   const table = useTable(
-    { features, columns: tableColumns, data: rows, initialState: { pagination: { pageIndex: 0, pageSize: PAGE_SIZE } } },
-    state => ({ pagination: state.pagination }),
+    {
+      features,
+      columns: tableColumns,
+      data: rows,
+      initialState: { pagination: { pageIndex: 0, pageSize: PAGE_SIZE } },
+    },
+    (state) => ({ pagination: state.pagination }),
   );
-  const pageRows = table.getRowModel().rows.map(row => row.original);
+  const pageRows = table.getRowModel().rows.map((row) => row.original);
   const pageStart = table.state.pagination.pageIndex * PAGE_SIZE;
   const pageCount = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
 
@@ -124,6 +143,12 @@ export function MeasurementTable({
   const focusWanted = useRef(false);
   // One edit ends once: Enter, Tab, Escape or leaving the box, whichever comes first.
   const editOpen = useRef(false);
+  const editInputRef = useRef<HTMLInputElement | null>(null);
+  const isEditingOpen = editing !== null;
+
+  useEffect(() => {
+    if (isEditingOpen) editInputRef.current?.focus();
+  }, [isEditingOpen]);
 
   // Clear stale paste/edit banners if measurements changed externally (e.g. Undo/Redo or Import).
   useEffect(() => {
@@ -138,6 +163,7 @@ export function MeasurementTable({
   const key = (row: number, column: number) => `${row}:${column}`;
 
   useEffect(() => {
+    void project.id;
     setSearchQuery('');
     setSettingsPomId(null);
     setBulkOpen(false);
@@ -146,7 +172,7 @@ export function MeasurementTable({
   }, [project.id]);
 
   useEffect(() => {
-    if (focusWanted.current && !editing) cellRefs.current.get(key(activeRow, active.column))?.focus();
+    if (focusWanted.current && !editing) cellRefs.current.get(`${activeRow}:${active.column}`)?.focus();
   }, [activeRow, active.column, editing]);
 
   const change = (next: TechPackProject, note: string) => {
@@ -271,7 +297,10 @@ export function MeasurementTable({
 
   const handleRecalculateAll = () => {
     if (isReadOnly) return;
-    change(recalculateProjectMeasurements(project, actorId, new Date().toISOString()), 'Recalculated sizes from rules.');
+    change(
+      recalculateProjectMeasurements(project, actorId, new Date().toISOString()),
+      'Recalculated sizes from rules.',
+    );
   };
 
   const handleBulkRecordCheck = (pomIds: string[], method: VerificationMethod, basis: string): string | null => {
@@ -317,15 +346,16 @@ export function MeasurementTable({
     change(res.project, `Reset check status on ${res.updatedCount} rows.`);
   };
 
-  const settingsPom = settingsPomId ? project.pointsOfMeasure.find(p => p.id === settingsPomId) ?? null : null;
-  const codeSource = !isReadOnly && codePomId ? project.pointsOfMeasure.find(p => p.id === codePomId) ?? null : null;
+  const settingsPom = settingsPomId ? (project.pointsOfMeasure.find((p) => p.id === settingsPomId) ?? null) : null;
+  const codeSource =
+    !isReadOnly && codePomId ? (project.pointsOfMeasure.find((p) => p.id === codePomId) ?? null) : null;
   const removalPlan = !isReadOnly && removePomId ? planMeasurementRemoval(project, removePomId) : null;
   const settingsGradingIssue = settingsPom
     ? validationFindings.find(
-        f => f.entityId === settingsPom.id && ['VAL-GRD-002', 'VAL-GRD-004', 'VAL-GRD-005'].includes(f.ruleId),
+        (f) => f.entityId === settingsPom.id && ['VAL-GRD-002', 'VAL-GRD-004', 'VAL-GRD-005'].includes(f.ruleId),
       )?.detail
     : undefined;
-  const hasOutOfSyncGrading = validationFindings.some(f => f.ruleId === 'VAL-GRD-006');
+  const hasOutOfSyncGrading = validationFindings.some((f) => f.ruleId === 'VAL-GRD-006');
 
   return (
     <div className="flex flex-col gap-4 font-display text-body text-text" data-testid="measurement-table">
@@ -337,10 +367,10 @@ export function MeasurementTable({
             hideLabel
             placeholder="Search measurements"
             value={searchQuery}
-            onChange={value => {
+            onChange={(value) => {
               setSearchQuery(value);
               table.setPageIndex(0);
-              setActive(prev => ({ ...prev, row: 0 }));
+              setActive((prev) => ({ ...prev, row: 0 }));
             }}
           />
         </div>
@@ -396,8 +426,13 @@ export function MeasurementTable({
           <span className="lg:hidden"> · Scroll the table sideways to see all sizes.</span>
         </p>
         <p className="m-0 font-mono text-[14px] font-semibold text-text" data-testid="measurement-table-unit">
-          Unit: {project.baseMeasurementUnit === 'in' ? 'Inches (in)' : project.baseMeasurementUnit === 'mm' ? 'Millimetres (mm)' : 'Centimetres (cm)'}
-          {project.pointsOfMeasure.some(p => p.unit !== project.baseMeasurementUnit) ? ' · mixed rows' : ''}
+          Unit:{' '}
+          {project.baseMeasurementUnit === 'in'
+            ? 'Inches (in)'
+            : project.baseMeasurementUnit === 'mm'
+              ? 'Millimetres (mm)'
+              : 'Centimetres (cm)'}
+          {project.pointsOfMeasure.some((p) => p.unit !== project.baseMeasurementUnit) ? ' · mixed rows' : ''}
         </p>
       </div>
 
@@ -407,150 +442,147 @@ export function MeasurementTable({
         </p>
       ) : (
         <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_20rem] xl:items-start">
-        <div className="max-w-full overflow-x-auto rounded-card bg-surface" data-scroll-region>
-          <table
-            role="grid"
-            aria-label="Measurements"
-            aria-rowcount={rows.length + 1}
-            aria-colcount={columns.length + 1}
-            className="w-max min-w-full border-collapse text-left"
-            onKeyDown={onGridKeyDown}
-            onPaste={onPaste}
-          >
-            <thead>
-              <tr role="row" aria-rowindex={1}>
-                <th scope="col" className="sticky left-0 z-10 min-w-56 bg-wash px-4 py-3 text-[15px] font-semibold">
-                  <table.FlexRender header={table.getHeaderGroups()[0].headers[0]} />
-                </th>
-                {headings.map((heading, index) => (
-                  <th
-                    key={heading}
-                    scope="col"
-                    className={`bg-wash px-3 py-3 text-right text-[15px] font-semibold ${index >= 3 ? 'min-w-[88px]' : 'min-w-28'}`}
-                  >
-                    {heading}
+          <div className="max-w-full overflow-x-auto rounded-card bg-surface" data-scroll-region>
+            <table
+              aria-label="Measurements"
+              aria-rowcount={rows.length + 1}
+              aria-colcount={columns.length + 1}
+              className="w-max min-w-full border-collapse text-left"
+              onKeyDown={onGridKeyDown}
+              onPaste={onPaste}
+            >
+              <thead>
+                <tr aria-rowindex={1}>
+                  <th scope="col" className="sticky left-0 z-10 min-w-56 bg-wash px-4 py-3 text-[15px] font-semibold">
+                    <table.FlexRender header={table.getHeaderGroups()[0].headers[0]} />
                   </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {pageRows.map((pom, rowIndex) => (
-                <tr key={pom.id} role="row" aria-rowindex={pageStart + rowIndex + 2} className="border-t border-line">
-                  {[null, ...columns].map((column, columnIndex) => {
-                    const isActive = rowIndex === activeRow && columnIndex === active.column;
-                    const isEditing = isActive && editing !== null;
-                    const locked = column ? lockedReason(pom, column) : null;
-                    const common = {
-                      ref: (el: HTMLTableCellElement | null) => {
-                        if (el) cellRefs.current.set(key(rowIndex, columnIndex), el);
-                        else cellRefs.current.delete(key(rowIndex, columnIndex));
-                      },
-                      tabIndex: isActive ? 0 : -1,
-                      'aria-colindex': columnIndex + 1,
-                      'aria-selected': isActive,
-                      onClick: () => {
-                        if (rowIndex !== activeRow || columnIndex !== active.column) {
-                          editOpen.current = false;
-                          setEditing(null);
-                        }
-                        focusWanted.current = true;
-                        setActive({ row: rowIndex, column: columnIndex });
-                      },
-                      onDoubleClick: () => {
-                        if (columnIndex > 0) startEditing();
-                      },
-                    };
-                    if (column === null) {
-                      return (
-                        <th
-                          key="name"
-                          scope="row"
-                          role="rowheader"
-                          {...common}
-                          className="sticky left-0 z-10 min-w-56 max-w-80 bg-surface px-4 py-2 font-normal outline-hidden focus:outline-3 focus:outline-solid focus:-outline-offset-3 focus:outline-focus"
-                        >
-                          <span className="flex items-center gap-2">
-                            <span className="font-mono text-[13px] text-muted">{pom.pomCode}</span>
-                            {pom.linkedDrawingAnnotationIds.length > 0 && (
-                              <span className="inline-flex items-center gap-1 font-mono text-[13px] text-accent">
-                                <Link2 className="size-3.5" aria-hidden />
-                                Pin ({pom.linkedDrawingAnnotationIds.length})
-                              </span>
-                            )}
-                          </span>
-                          <span className="block [overflow-wrap:anywhere]" dir="auto">
-                            {pom.name}
-                          </span>
-                        </th>
-                      );
-                    }
-                    return (
-                      <td
-                        key={columnKey(column)}
-                        role="gridcell"
-                        {...common}
-                        aria-readonly={isReadOnly || locked !== null || undefined}
-                        data-cell={`${pom.pomCode}:${columnKey(column)}`}
-                        className={`h-14 px-2 text-right font-mono tabular-nums outline-hidden focus:outline-3 focus:outline-solid focus:-outline-offset-3 focus:outline-focus ${
-                          locked ? 'text-muted' : ''
-                        } ${columnIndex >= 4 ? 'min-w-[88px]' : 'min-w-28'}`}
-                        title={locked ?? undefined}
-                      >
-                        {isEditing ? (
-                          <div className="flex flex-col items-end gap-1">
-                            <input
-                              data-own-undo
-                              autoFocus
-                              inputMode="decimal"
-                              aria-label={`${pom.name}, ${headings[columnIndex - 1]}`}
-                              aria-invalid={editing.error ? true : undefined}
-                              value={editing.text}
-                              onChange={event => setEditing({ text: event.target.value })}
-                              onKeyDown={event => {
-                                if (event.key === 'Enter') {
-                                  event.preventDefault();
-                                  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-                                  finishEditing(1);
-                                } else if (event.key === 'Escape') {
-                                  event.preventDefault();
-                                  editOpen.current = false;
-                                  setEditing(null);
-                                  focusWanted.current = true;
-                                } else if (event.key === 'Tab') {
-                                  finishEditing(0);
-                                }
-                              }}
-                              onBlur={() => finishEditing(0)}
-                              className="h-11 w-full min-w-[72px] rounded-button border border-line-control bg-raised px-2 text-right font-mono text-body outline-hidden focus:outline-3 focus:outline-solid focus:outline-focus"
-                            />
-                            {editing.error && (
-                              <span className="max-w-56 text-left font-display text-[13px] text-danger">
-                                {editing.error}
-                              </span>
-                            )}
-                          </div>
-                        ) : (
-                          shown(pom, column)
-                        )}
-                      </td>
-                    );
-                  })}
+                  {headings.map((heading, index) => (
+                    <th
+                      key={heading}
+                      scope="col"
+                      className={`bg-wash px-3 py-3 text-right text-[15px] font-semibold ${index >= 3 ? 'min-w-[88px]' : 'min-w-28'}`}
+                    >
+                      {heading}
+                    </th>
+                  ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <MeasurementDiagramPanel
-          project={project}
-          rows={rows}
-          activePom={activePom ?? rows[0]}
-          isReadOnly={isReadOnly}
-          onSelectPom={pomId => {
-            const idx = pageRows.findIndex(r => r.id === pomId);
-            if (idx >= 0) setActive(prev => ({ ...prev, row: idx }));
-          }}
-          onChangeProjectDraft={onChangeProjectDraft}
-        />
+              </thead>
+              <tbody>
+                {pageRows.map((pom, rowIndex) => (
+                  <tr key={pom.id} aria-rowindex={pageStart + rowIndex + 2} className="border-t border-line">
+                    {[null, ...columns].map((column, columnIndex) => {
+                      const isActive = rowIndex === activeRow && columnIndex === active.column;
+                      const isEditing = isActive && editing !== null;
+                      const locked = column ? lockedReason(pom, column) : null;
+                      const common = {
+                        ref: (el: HTMLTableCellElement | null) => {
+                          if (el) cellRefs.current.set(key(rowIndex, columnIndex), el);
+                          else cellRefs.current.delete(key(rowIndex, columnIndex));
+                        },
+                        tabIndex: isActive ? 0 : -1,
+                        'aria-colindex': columnIndex + 1,
+                        'aria-selected': isActive,
+                        onClick: () => {
+                          if (rowIndex !== activeRow || columnIndex !== active.column) {
+                            editOpen.current = false;
+                            setEditing(null);
+                          }
+                          focusWanted.current = true;
+                          setActive({ row: rowIndex, column: columnIndex });
+                        },
+                        onDoubleClick: () => {
+                          if (columnIndex > 0) startEditing();
+                        },
+                      };
+                      if (column === null) {
+                        return (
+                          <th
+                            key="name"
+                            scope="row"
+                            {...common}
+                            className="sticky left-0 z-10 min-w-56 max-w-80 bg-surface px-4 py-2 font-normal outline-hidden focus:outline-3 focus:outline-solid focus:-outline-offset-3 focus:outline-focus"
+                          >
+                            <span className="flex items-center gap-2">
+                              <span className="font-mono text-[13px] text-muted">{pom.pomCode}</span>
+                              {pom.linkedDrawingAnnotationIds.length > 0 && (
+                                <span className="inline-flex items-center gap-1 font-mono text-[13px] text-accent">
+                                  <Link2 className="size-3.5" aria-hidden />
+                                  Pin ({pom.linkedDrawingAnnotationIds.length})
+                                </span>
+                              )}
+                            </span>
+                            <span className="block [overflow-wrap:anywhere]" dir="auto">
+                              {pom.name}
+                            </span>
+                          </th>
+                        );
+                      }
+                      return (
+                        <td
+                          key={columnKey(column)}
+                          {...common}
+                          data-readonly={isReadOnly || locked !== null || undefined}
+                          data-cell={`${pom.pomCode}:${columnKey(column)}`}
+                          className={`h-14 px-2 text-right font-mono tabular-nums outline-hidden focus:outline-3 focus:outline-solid focus:-outline-offset-3 focus:outline-focus ${
+                            locked ? 'text-muted' : ''
+                          } ${columnIndex >= 4 ? 'min-w-[88px]' : 'min-w-28'}`}
+                          title={locked ?? undefined}
+                        >
+                          {isEditing ? (
+                            <div className="flex flex-col items-end gap-1">
+                              <input
+                                ref={editInputRef}
+                                data-own-undo
+                                inputMode="decimal"
+                                aria-label={`${pom.name}, ${headings[columnIndex - 1]}`}
+                                aria-invalid={editing.error ? true : undefined}
+                                value={editing.text}
+                                onChange={(event) => setEditing({ text: event.target.value })}
+                                onKeyDown={(event) => {
+                                  if (event.key === 'Enter') {
+                                    event.preventDefault();
+                                    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                                    finishEditing(1);
+                                  } else if (event.key === 'Escape') {
+                                    event.preventDefault();
+                                    editOpen.current = false;
+                                    setEditing(null);
+                                    focusWanted.current = true;
+                                  } else if (event.key === 'Tab') {
+                                    finishEditing(0);
+                                  }
+                                }}
+                                onBlur={() => finishEditing(0)}
+                                className="h-11 w-full min-w-[72px] rounded-button border border-line-control bg-raised px-2 text-right font-mono text-body outline-hidden focus:outline-3 focus:outline-solid focus:outline-focus"
+                              />
+                              {editing.error && (
+                                <span className="max-w-56 text-left font-display text-[13px] text-danger">
+                                  {editing.error}
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            shown(pom, column)
+                          )}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <MeasurementDiagramPanel
+            project={project}
+            rows={rows}
+            activePom={activePom ?? rows[0]}
+            isReadOnly={isReadOnly}
+            onSelectPom={(pomId) => {
+              const idx = pageRows.findIndex((r) => r.id === pomId);
+              if (idx >= 0) setActive((prev) => ({ ...prev, row: idx }));
+            }}
+            onChangeProjectDraft={onChangeProjectDraft}
+          />
         </div>
       )}
 
@@ -577,7 +609,7 @@ export function MeasurementTable({
       {settingsPom && (
         <MeasurementSettingsSheet
           isOpen
-          onOpenChange={open => {
+          onOpenChange={(open) => {
             if (!open) {
               setSettingsPomId(null);
               setFocusFormula(false);
@@ -589,20 +621,20 @@ export function MeasurementTable({
           gradingIssue={settingsGradingIssue}
           focusFormula={focusFormula}
           onUpdatePom={handleUpdatePom}
-          onOpenCodeDialog={id => {
+          onOpenCodeDialog={(id) => {
             setSettingsPomId(null);
             setCodePomId(id);
           }}
-          onOpenRemoveDialog={id => {
+          onOpenRemoveDialog={(id) => {
             setSettingsPomId(null);
             setRemovePomId(id);
           }}
-          onOpenBulkCheck={id => {
+          onOpenBulkCheck={(id) => {
             setSettingsPomId(null);
             setBulkInitialIds([id]);
             setBulkOpen(true);
           }}
-          onResetCheck={id => handleBulkResetChecks([id])}
+          onResetCheck={(id) => handleBulkResetChecks([id])}
           onOpenDrawings={onOpenDrawings}
         />
       )}
@@ -628,13 +660,7 @@ export function MeasurementTable({
           source={codeSource}
           onApply={(nextCode, changedFormulas) => {
             change(
-              applyMeasurementCodeChange(
-                project,
-                codeSource.id,
-                nextCode,
-                changedFormulas,
-                new Date().toISOString(),
-              ),
+              applyMeasurementCodeChange(project, codeSource.id, nextCode, changedFormulas, new Date().toISOString()),
               `Changed code to ${nextCode}.`,
             );
             const id = codeSource.id;
@@ -661,7 +687,7 @@ export function MeasurementTable({
             setSettingsPomId(null);
             if (next) change(next, `Removed ${pomCode} from the draft.`);
           }}
-          onEditFormula={id => {
+          onEditFormula={(id) => {
             setRemovePomId(null);
             setFocusFormula(true);
             setSettingsPomId(id);

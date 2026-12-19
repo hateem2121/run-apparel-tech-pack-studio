@@ -1,15 +1,9 @@
-import { backupRestoreService } from './services/backupService';
-import { downloadBlob } from './services/browserDownload';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { AuthModalTab } from './components/AuthWorkspaceModal';
+import { type DraftConflict, mergeProjectDraft } from './domain/mergeProjectDraft';
+import type { ProjectRevisionRecord, SubmissionSnapshotRecord, TechPackProject } from './domain/schemas';
 import type { WorkflowNotificationRecord } from './domain/submissionWorkflowSchemas';
-import {
-  ProjectRevisionRecord,
-  SubmissionSnapshotRecord,
-  TechPackProject,
-} from './domain/schemas';
-import { DraftConflict, mergeProjectDraft } from './domain/mergeProjectDraft';
-import { validateTechPackProject, ValidationReadinessReport } from './domain/validationEngine';
+import { type ValidationReadinessReport, validateTechPackProject } from './domain/validationEngine';
 import {
   ApiRequestError,
   getActiveFixtureKey,
@@ -18,39 +12,42 @@ import {
   setInMemoryCsrfToken,
   techPackApiClient,
 } from './services/apiClient';
-import { SessionReauthDialog } from './ui/account/SessionReauthDialog';
-import { Dialog } from './ui/components/Dialog';
-import {
-  createDebouncedAutosaveScheduler,
-  shouldBlockNavigationForUnsaved,
-} from './ui/editor/autosaveHelpers';
 import { DEV_FIXTURE_IDENTITIES } from './services/authService';
-import { ActorIdentity, CreateProjectInput, ProjectListEntry, ProjectListFilter } from './services/contracts';
-import { Button } from './ui/components/Button';
-import { editorViewFromMode, writeEditorView } from './ui/editor/viewPreference';
-import { HomeFrame, HomeTitle, isFirstVisit } from './ui/home/HomeTitle';
-import { AppHeader } from './ui/shell/AppHeader';
+import { backupRestoreService } from './services/backupService';
+import { downloadBlob } from './services/browserDownload';
+import type { ActorIdentity, CreateProjectInput, ProjectListEntry, ProjectListFilter } from './services/contracts';
 import {
-  BufferedDraftEnvelope,
+  type BufferedDraftEnvelope,
   draftRecoveryService,
   evaluateBufferedDraftStatus,
 } from './services/draftRecoveryService';
+import { SessionReauthDialog } from './ui/account/SessionReauthDialog';
+import { Button } from './ui/components/Button';
+import { Dialog } from './ui/components/Dialog';
+import { createDebouncedAutosaveScheduler, shouldBlockNavigationForUnsaved } from './ui/editor/autosaveHelpers';
+import { editorViewFromMode, writeEditorView } from './ui/editor/viewPreference';
+import { HomeFrame, HomeTitle, isFirstVisit } from './ui/home/HomeTitle';
+import { AppHeader } from './ui/shell/AppHeader';
 
-const AuthWorkspaceModal = React.lazy(() => import('./components/AuthWorkspaceModal').then(module => ({ default: module.AuthWorkspaceModal })));
+const AuthWorkspaceModal = React.lazy(() =>
+  import('./components/AuthWorkspaceModal').then((module) => ({ default: module.AuthWorkspaceModal })),
+);
 // The editor's code loads outside Suspense: React reveals suspended content at
 // most once every 300 ms, which held the editor back after its code had arrived
 // (Plan 2, Task 2). On a pack's address it downloads alongside the pack.
 type WorkspaceModule = typeof import('./components/ProjectWorkspace');
 let workspaceModule: WorkspaceModule | null = null;
 let workspaceLoad: Promise<WorkspaceModule> | null = null;
-const loadProjectWorkspace = () => (workspaceLoad ??= import('./components/ProjectWorkspace').then(
-  module => (workspaceModule = module),
-  error => {
-    workspaceLoad = null;
-    throw error;
-  },
-));
-if (new URLSearchParams(window.location.search).get('view') === 'specification') void loadProjectWorkspace().catch(() => undefined);
+const loadProjectWorkspace = () =>
+  (workspaceLoad ??= import('./components/ProjectWorkspace').then(
+    (module) => (workspaceModule = module),
+    (error) => {
+      workspaceLoad = null;
+      throw error;
+    },
+  ));
+if (new URLSearchParams(window.location.search).get('view') === 'specification')
+  void loadProjectWorkspace().catch(() => undefined);
 // The Projects home's body loads on its own too (Plan 2, Task 6): its React Aria
 // lists and menus would otherwise add about 57 KB (compressed) to the code every
 // page waits for. It is asked for after the first paint, so the home's title
@@ -59,32 +56,44 @@ if (new URLSearchParams(window.location.search).get('view') === 'specification')
 type HomeModule = typeof import('./ui/home/ProjectsHome');
 let homeModule: HomeModule | null = null;
 let homeLoad: Promise<HomeModule> | null = null;
-const loadProjectsHome = () => (homeLoad ??= import('./ui/home/ProjectsHome').then(
-  module => (homeModule = module),
-  error => {
-    homeLoad = null;
-    throw error;
-  },
-));
-const SystemGovernanceView = React.lazy(() => import('./components/SystemGovernanceView').then(module => ({ default: module.SystemGovernanceView })));
-const TemplateLibraryStudio = React.lazy(() => import('./components/TemplateLibraryStudio').then(module => ({ default: module.TemplateLibraryStudio })));
-const StaffReviewQueuePage = React.lazy(() => import('./ui/review/StaffReviewQueuePage').then(module => ({ default: module.StaffReviewQueuePage })));
-const StaffReviewWorkspacePage = React.lazy(() => import('./ui/review/StaffReviewWorkspacePage').then(module => ({ default: module.StaffReviewWorkspacePage })));
+const loadProjectsHome = () =>
+  (homeLoad ??= import('./ui/home/ProjectsHome').then(
+    (module) => (homeModule = module),
+    (error) => {
+      homeLoad = null;
+      throw error;
+    },
+  ));
+const SystemGovernanceView = React.lazy(() =>
+  import('./components/SystemGovernanceView').then((module) => ({ default: module.SystemGovernanceView })),
+);
+const TemplateLibraryStudio = React.lazy(() =>
+  import('./components/TemplateLibraryStudio').then((module) => ({ default: module.TemplateLibraryStudio })),
+);
+const StaffReviewQueuePage = React.lazy(() =>
+  import('./ui/review/StaffReviewQueuePage').then((module) => ({ default: module.StaffReviewQueuePage })),
+);
+const StaffReviewWorkspacePage = React.lazy(() =>
+  import('./ui/review/StaffReviewWorkspacePage').then((module) => ({ default: module.StaffReviewWorkspacePage })),
+);
 // Dialogs load the first time they open, then stay mounted so a half-typed form survives closing.
-const SignInPage = React.lazy(() => import('./ui/account/SignInPage').then(module => ({ default: module.SignInPage })));
-const AccountPage = React.lazy(() => import('./ui/account/AccountPage').then(module => ({ default: module.AccountPage })));
-const NewPackFlow = React.lazy(() => import('./ui/newpack/NewPackFlow').then(module => ({ default: module.NewPackFlow })));
-const RenameDialog = React.lazy(() => import('./ui/home/RenameDialog').then(module => ({ default: module.RenameDialog })));
-const AlertsSheet = React.lazy(() => import('./ui/shell/AlertsSheet').then(module => ({ default: module.AlertsSheet })));
+const SignInPage = React.lazy(() =>
+  import('./ui/account/SignInPage').then((module) => ({ default: module.SignInPage })),
+);
+const AccountPage = React.lazy(() =>
+  import('./ui/account/AccountPage').then((module) => ({ default: module.AccountPage })),
+);
+const NewPackFlow = React.lazy(() =>
+  import('./ui/newpack/NewPackFlow').then((module) => ({ default: module.NewPackFlow })),
+);
+const RenameDialog = React.lazy(() =>
+  import('./ui/home/RenameDialog').then((module) => ({ default: module.RenameDialog })),
+);
+const AlertsSheet = React.lazy(() =>
+  import('./ui/shell/AlertsSheet').then((module) => ({ default: module.AlertsSheet })),
+);
 
-type TopNavView =
-  | 'workspace'
-  | 'templates'
-  | 'active_spec'
-  | 'review_queue'
-  | 'audit'
-  | 'architecture'
-  | 'account';
+type TopNavView = 'workspace' | 'templates' | 'active_spec' | 'review_queue' | 'audit' | 'architecture' | 'account';
 
 const viewRoutes: Record<TopNavView, string> = {
   workspace: 'projects',
@@ -109,12 +118,13 @@ function resolveInitialNavFromUrl() {
   const page = params.get('view');
   const reviewPath = window.location.pathname.match(/^\/review-queue\/([^/]+)\/?$/);
   const submissionPath = window.location.pathname.match(/^\/projects\/([^/]+)\/submissions\/([^/]+)\/?$/);
-  let nav = (Object.keys(viewRoutes) as TopNavView[]).find(key => viewRoutes[key] === page) ?? 'workspace';
+  let nav = (Object.keys(viewRoutes) as TopNavView[]).find((key) => viewRoutes[key] === page) ?? 'workspace';
   if (reviewPath) nav = 'review_queue';
   if (submissionPath) nav = 'active_spec';
   if (page === 'template-library') nav = 'templates';
   return {
-    nav, projectId: submissionPath?.[1] ?? params.get('project'),
+    nav,
+    projectId: submissionPath?.[1] ?? params.get('project'),
     submissionId: reviewPath?.[1] ?? submissionPath?.[2] ?? params.get('submission'),
   };
 }
@@ -138,7 +148,7 @@ export default function App() {
     setNavigationState(view);
     setRouteProjectId(id);
     setRouteSubmissionId(submissionId ?? null);
-    if (submissionId) setReviewOpenRequest(request => request + 1);
+    if (submissionId) setReviewOpenRequest((request) => request + 1);
   };
 
   useEffect(() => {
@@ -147,18 +157,20 @@ export default function App() {
       setNavigationState(next.nav);
       setRouteProjectId(next.projectId);
       setRouteSubmissionId(next.submissionId);
-      if (next.submissionId) setReviewOpenRequest(request => request + 1);
+      if (next.submissionId) setReviewOpenRequest((request) => request + 1);
     };
     window.addEventListener('popstate', update);
     return () => window.removeEventListener('popstate', update);
   }, []);
   const [activeFixtureKey, setActiveFixtureKeyState] = useState<string>(() => getActiveFixtureKey());
   const [activeActor, setActiveActor] = useState<ActorIdentity | null>(null);
-  const [authMode, setAuthMode] = useState<
-    'session_cookie' | 'development_fixture_preview' | 'unauthenticated'
-  >('unauthenticated');
+  const [authMode, setAuthMode] = useState<'session_cookie' | 'development_fixture_preview' | 'unauthenticated'>(
+    'unauthenticated',
+  );
   const [devAuthFixturesEnabled, setDevAuthFixturesEnabled] = useState<boolean>(false);
-  const [emailDeliveryMode, setEmailDeliveryMode] = useState<'email' | 'development_outbox' | 'unavailable'>('unavailable');
+  const [emailDeliveryMode, setEmailDeliveryMode] = useState<'email' | 'development_outbox' | 'unavailable'>(
+    'unavailable',
+  );
   const [bootstrapStatus, setBootstrapStatus] = useState<{
     isBootstrapped: boolean;
     adminCount: number;
@@ -168,9 +180,7 @@ export default function App() {
     adminCount: 0,
     bootstrapTokenConfigured: true,
   });
-  const [availableFixtures, setAvailableFixtures] = useState<Array<ActorIdentity & { key: string }>>(
-    []
-  );
+  const [availableFixtures, setAvailableFixtures] = useState<Array<ActorIdentity & { key: string }>>([]);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
   const [authModalInitialTab, setAuthModalInitialTab] = useState<AuthModalTab>('login');
   const [signInNotice, setSignInNotice] = useState<string | null>(null);
@@ -184,24 +194,38 @@ export default function App() {
     if (workspace || workspaceLoadFailed || activeNav !== 'active_spec') return;
     let current = true;
     loadProjectWorkspace().then(
-      module => { if (current) setWorkspace(module); },
-      () => { if (current) setWorkspaceLoadFailed(true); },
+      (module) => {
+        if (current) setWorkspace(module);
+      },
+      () => {
+        if (current) setWorkspaceLoadFailed(true);
+      },
     );
-    return () => { current = false; };
+    return () => {
+      current = false;
+    };
   }, [activeNav, workspace, workspaceLoadFailed]);
   const [home, setHome] = useState<HomeModule | null>(homeModule);
   const [homeLoadFailed, setHomeLoadFailed] = useState(false);
   useEffect(() => {
     if (home || homeLoadFailed || activeNav !== 'workspace') return;
     let current = true;
-    const start = () => loadProjectsHome().then(
-      module => { if (current) setHome(module); },
-      () => { if (current) setHomeLoadFailed(true); },
-    );
+    const start = () =>
+      loadProjectsHome().then(
+        (module) => {
+          if (current) setHome(module);
+        },
+        () => {
+          if (current) setHomeLoadFailed(true);
+        },
+      );
     // Asked for once the browser is idle after painting the title: requested any
     // earlier, a phone speed check charged this file to the largest paint whenever
     // that paint came a few milliseconds after the first (measured 4 Dec 2026).
-    const idle = typeof window.requestIdleCallback === 'function' ? window.requestIdleCallback(start, { timeout: 300 }) : undefined;
+    const idle =
+      typeof window.requestIdleCallback === 'function'
+        ? window.requestIdleCallback(start, { timeout: 300 })
+        : undefined;
     const timer = idle === undefined ? window.setTimeout(start, 50) : undefined;
     return () => {
       current = false;
@@ -253,9 +277,7 @@ export default function App() {
   const [activeRevisions, setActiveRevisions] = useState<ProjectRevisionRecord[]>([]);
   const [activeSubmissions, setActiveSubmissions] = useState<SubmissionSnapshotRecord[]>([]);
   const [activeValidation, setActiveValidation] = useState<ValidationReadinessReport | null>(null);
-  const [autosaveStatus, setAutosaveStatus] = useState<
-    'saved' | 'unsaved_changes' | 'saving' | 'error'
-  >('saved');
+  const [autosaveStatus, setAutosaveStatus] = useState<'saved' | 'unsaved_changes' | 'saving' | 'error'>('saved');
   const [recoverableDraft, setRecoverableDraft] = useState<BufferedDraftEnvelope | null>(null);
   const [draftCopyUnavailable, setDraftCopyUnavailable] = useState(false);
   const [costingDirty, setCostingDirty] = useState(false);
@@ -318,9 +340,9 @@ export default function App() {
     try {
       const res = await techPackApiClient.listWorkflowNotifications({ limit: 40 });
       if (!isCurrent()) return;
-      setNotifications(current => {
-        const alreadyRead = new Set(current.filter(alert => alert.isRead).map(alert => alert.id));
-        return res.notifications.map(alert => alreadyRead.has(alert.id) ? { ...alert, isRead: true } : alert);
+      setNotifications((current) => {
+        const alreadyRead = new Set(current.filter((alert) => alert.isRead).map((alert) => alert.id));
+        return res.notifications.map((alert) => (alreadyRead.has(alert.id) ? { ...alert, isRead: true } : alert));
       });
       setNextAlertPage(res.nextBefore);
       if (readVersion === alertsReadVersion.current) setUnreadNotificationsCount(res.unreadCount);
@@ -335,16 +357,19 @@ export default function App() {
     if (!currentActorRef.current || !nextAlertPage || alertsLoading || olderAlertRequest.current !== null) return;
     const request = alertsRequest.current;
     const account = accountRequestRef.current;
-    const isCurrent = () => request === alertsRequest.current && account === accountRequestRef.current && olderAlertRequest.current === request;
+    const isCurrent = () =>
+      request === alertsRequest.current &&
+      account === accountRequestRef.current &&
+      olderAlertRequest.current === request;
     olderAlertRequest.current = request;
     setOlderAlertsLoading(true);
     setOlderAlertsError(false);
     try {
       const res = await techPackApiClient.listWorkflowNotifications({ limit: 40, before: nextAlertPage });
       if (!isCurrent()) return;
-      setNotifications(current => {
-        const shownIds = new Set(current.map(alert => alert.id));
-        return [...current, ...res.notifications.filter(alert => !shownIds.has(alert.id))];
+      setNotifications((current) => {
+        const shownIds = new Set(current.map((alert) => alert.id));
+        return [...current, ...res.notifications.filter((alert) => !shownIds.has(alert.id))];
       });
       setNextAlertPage(res.nextBefore);
     } catch {
@@ -364,9 +389,9 @@ export default function App() {
       : await techPackApiClient.markAllWorkflowNotificationsRead();
     if (account !== accountRequestRef.current) return;
     alertsReadVersion.current++;
-    setNotifications(current => current.map(alert =>
-      !notificationId || alert.id === notificationId ? { ...alert, isRead: true } : alert,
-    ));
+    setNotifications((current) =>
+      current.map((alert) => (!notificationId || alert.id === notificationId ? { ...alert, isRead: true } : alert)),
+    );
     setUnreadNotificationsCount(unreadCount);
   };
 
@@ -448,6 +473,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    void activeFixtureKey;
     void refreshAccount();
   }, [activeFixtureKey, refreshAccount]);
 
@@ -472,21 +498,14 @@ export default function App() {
     setActiveNav('workspace');
     setStatusBanner({
       type: 'success',
-      message: `Switched development identity fixture to ${
-        DEV_FIXTURE_IDENTITIES[nextKey]?.displayName || nextKey
-      }.`,
+      message: `Switched development identity fixture to ${DEV_FIXTURE_IDENTITIES[nextKey]?.displayName || nextKey}.`,
     });
   };
 
   const projectOpenRef = useRef(0);
-  const handleOpenProject = async (
-    projectId: string,
-    navigate = true,
-    forceReload = false,
-    openChanges = false,
-  ) => {
+  const handleOpenProject = async (projectId: string, navigate = true, forceReload = false, openChanges = false) => {
     const changesSubmissionId = (list: typeof activeSubmissions) =>
-      list.find(sub => sub.reviewStatus === 'revision_requested')?.id ?? list[0]?.id;
+      list.find((sub) => sub.reviewStatus === 'revision_requested')?.id ?? list[0]?.id;
 
     if (!forceReload && navigate && projectDraftRef.current?.id === projectId) {
       setActiveNav('active_spec', projectId, openChanges ? changesSubmissionId(activeSubmissions) : undefined);
@@ -518,11 +537,7 @@ export default function App() {
       }
 
       if (navigate) {
-        setActiveNav(
-          'active_spec',
-          projectId,
-          openChanges ? changesSubmissionId(detail.submissions) : undefined,
-        );
+        setActiveNav('active_spec', projectId, openChanges ? changesSubmissionId(detail.submissions) : undefined);
       }
     } catch (err) {
       if (request !== projectOpenRef.current || accountToken !== accountRequestRef.current) return;
@@ -537,13 +552,23 @@ export default function App() {
     }
   };
 
+  const handleOpenProjectRef = useRef(handleOpenProject);
+  handleOpenProjectRef.current = handleOpenProject;
+
   const routeActorId = activeActor?.userId;
 
   useEffect(() => {
-    if (activeNav !== 'active_spec' || !routeProjectId || !routeActorId ||
-      projectDraftRef.current?.id === routeProjectId) return;
-    void handleOpenProject(routeProjectId, false);
-    return () => { projectOpenRef.current++; };
+    if (
+      activeNav !== 'active_spec' ||
+      !routeProjectId ||
+      !routeActorId ||
+      projectDraftRef.current?.id === routeProjectId
+    )
+      return;
+    void handleOpenProjectRef.current(routeProjectId, false);
+    return () => {
+      projectOpenRef.current++;
+    };
   }, [activeNav, routeProjectId, routeActorId]);
 
   const keepBrowserDraft = (draft: TechPackProject, base?: TechPackProject) => {
@@ -567,7 +592,7 @@ export default function App() {
 
   const applyLatestProject = (
     latest: Awaited<ReturnType<typeof techPackApiClient.getProjectDetail>>,
-    draft: TechPackProject
+    draft: TechPackProject,
   ) => {
     setActiveRevisions(latest.revisions);
     setActiveSubmissions(latest.submissions);
@@ -622,7 +647,10 @@ export default function App() {
     showProjectDraft(next);
     setActiveValidation(validateTechPackProject(next));
     if (draftConflict) {
-      setDraftConflict({ ...draftConflict, fields: mergeProjectDraft(draftConflict.base, next, draftConflict.latest.project).conflicts });
+      setDraftConflict({
+        ...draftConflict,
+        fields: mergeProjectDraft(draftConflict.base, next, draftConflict.latest.project).conflicts,
+      });
     }
     if (!currentSaveRef.current) setAutosaveStatus('unsaved_changes');
     keepBrowserDraft(next, base ?? undefined);
@@ -634,7 +662,9 @@ export default function App() {
     const base = savedProjectRef.current;
     if (!draft) return;
     if (!base) {
-      setConflictError('This older browser draft has no comparison copy. Download it before opening the latest saved pack.');
+      setConflictError(
+        'This older browser draft has no comparison copy. Download it before opening the latest saved pack.',
+      );
       return;
     }
     try {
@@ -647,10 +677,15 @@ export default function App() {
         setConflictError('Some edits need review before the two versions can be combined.');
       } else {
         applyLatestProject(latest, merged.project);
-        setStatusBanner({ type: 'success', message: 'Combined the latest saved values with your edits. Review and save when ready.' });
+        setStatusBanner({
+          type: 'success',
+          message: 'Combined the latest saved values with your edits. Review and save when ready.',
+        });
       }
     } catch {
-      setConflictError('The latest saved pack could not be opened. Your edits are still here. Try again when connected.');
+      setConflictError(
+        'The latest saved pack could not be opened. Your edits are still here. Try again when connected.',
+      );
     }
   };
 
@@ -660,10 +695,16 @@ export default function App() {
     const { base, latest } = draftConflict;
     const merged = mergeProjectDraft(base, draft, latest.project, preferDraft);
     applyLatestProject(latest, merged.project);
-    if (merged.conflicts.some(conflict => conflict.formulaCodeProtection)) {
-      setStatusBanner({ type: 'success', message: 'The combined draft keeps a code its formulas can use. Review it before saving.' });
-    } else if (merged.conflicts.some(conflict => conflict.linkedRemoval)) {
-      setStatusBanner({ type: 'success', message: 'The combined draft keeps measurements or parts still in use. Review it before saving.' });
+    if (merged.conflicts.some((conflict) => conflict.formulaCodeProtection)) {
+      setStatusBanner({
+        type: 'success',
+        message: 'The combined draft keeps a code its formulas can use. Review it before saving.',
+      });
+    } else if (merged.conflicts.some((conflict) => conflict.linkedRemoval)) {
+      setStatusBanner({
+        type: 'success',
+        message: 'The combined draft keeps measurements or parts still in use. Review it before saving.',
+      });
     }
   };
 
@@ -677,7 +718,10 @@ export default function App() {
       archive = JSON.stringify(backupRestoreService.createPortableArchive(actor, draft, []), null, 2);
       fileName = `${draft.style.styleCode}-unsaved.runpack.json`;
     } catch {
-      setStatusBanner({ type: 'error', message: 'The pack has an incomplete field. This download keeps its values in a plain file for reference.' });
+      setStatusBanner({
+        type: 'error',
+        message: 'The pack has an incomplete field. This download keeps its values in a plain file for reference.',
+      });
     }
     downloadBlob(new Blob([archive], { type: 'application/json' }), fileName);
   };
@@ -706,20 +750,27 @@ export default function App() {
         setRecoverableDraft(null);
         if (latest !== draft) {
           const merged = mergeProjectDraft(draft, latest, res.project, true);
-          if (merged.conflicts.some(conflict => conflict.measurementCodeConflict || conflict.formulaCodeProtection)) {
+          if (merged.conflicts.some((conflict) => conflict.measurementCodeConflict || conflict.formulaCodeProtection)) {
             savedProjectRef.current = draft;
             setDraftConflict({
               base: draft,
-              latest: { project: res.project, revisions: res.revisions, submissions: activeSubmissions, validationReport: res.validationReport },
+              latest: {
+                project: res.project,
+                revisions: res.revisions,
+                submissions: activeSubmissions,
+                validationReport: res.validationReport,
+              },
               fields: merged.conflicts,
             });
-            setConflictError('Earlier changes saved. Review the measurement codes before combining them with your latest edits.');
+            setConflictError(
+              'Earlier changes saved. Review the measurement codes before combining them with your latest edits.',
+            );
             setAutosaveStatus('error');
             keepBrowserDraft(latest, draft);
             return false;
           }
           stageDraft(merged.project, res.project);
-          const hasLinkedRemoval = merged.conflicts.some(conflict => conflict.linkedRemoval);
+          const hasLinkedRemoval = merged.conflicts.some((conflict) => conflict.linkedRemoval);
           if (!hasLinkedRemoval) {
             autosaveSchedulerRef.current?.schedule();
           }
@@ -764,7 +815,7 @@ export default function App() {
   const handleAdoptProject = (
     saved: TechPackProject,
     revisions?: ProjectRevisionRecord[],
-    validationReport = validateTechPackProject(saved)
+    validationReport = validateTechPackProject(saved),
   ) => {
     const base = savedProjectRef.current;
     const draft = projectDraftRef.current;
@@ -793,11 +844,7 @@ export default function App() {
     setAutosaveStatus('saved');
   };
 
-  const handleRenameProject = async (
-    projectId: string,
-    newStyleCode: string,
-    newStyleName: string
-  ) => {
+  const handleRenameProject = async (projectId: string, newStyleCode: string, newStyleName: string) => {
     const res = await techPackApiClient.renameProject(projectId, newStyleCode, newStyleName);
     if (activeProject && activeProject.id === projectId) {
       handleAdoptProject(res.project);
@@ -901,7 +948,10 @@ export default function App() {
       const blob = new Blob([JSON.stringify(archive, null, 2)], {
         type: 'application/json',
       });
-      downloadBlob(blob, `${archive.project.style.styleCode.toLowerCase()}-rev${archive.project.revisionNumber}.runpack.json`);
+      downloadBlob(
+        blob,
+        `${archive.project.style.styleCode.toLowerCase()}-rev${archive.project.revisionNumber}.runpack.json`,
+      );
       setStatusBanner({
         type: 'success',
         message: `Backup ready for ${archive.project.style.styleCode}.`,
@@ -975,7 +1025,7 @@ export default function App() {
   const handleRecordStaffReview = async (
     submissionId: string,
     decision: 'accepted' | 'revision_requested' | 'comment_only',
-    summaryNotes: string
+    summaryNotes: string,
   ) => {
     if (!activeProject) return;
     try {
@@ -1064,8 +1114,10 @@ export default function App() {
       </a>
       <AppHeader
         activeNav={activeNav}
-        hrefFor={place => navigationHref(place, place === 'active_spec' ? activeProject?.id ?? projects[0]?.id : undefined)}
-        onNavigate={place => {
+        hrefFor={(place) =>
+          navigationHref(place, place === 'active_spec' ? (activeProject?.id ?? projects[0]?.id) : undefined)
+        }
+        onNavigate={(place) => {
           const go = () => {
             if (place !== 'active_spec') setActiveNav(place);
             else if (activeProject) setActiveNav('active_spec');
@@ -1126,9 +1178,7 @@ export default function App() {
         <div
           role="status"
           className={`flex items-center justify-between border-b px-6 py-2 text-[14px] ${
-            statusBanner.type === 'error'
-              ? 'border-danger bg-surface text-danger'
-              : 'border-line bg-wash text-text'
+            statusBanner.type === 'error' ? 'border-danger bg-surface text-danger' : 'border-line bg-wash text-text'
           }`}
         >
           <span>{statusBanner.message}</span>
@@ -1150,206 +1200,246 @@ export default function App() {
         // The editor brings its own spacing; on phones it uses the full width (Plan 3).
         className={`mx-auto w-full max-w-[1600px] flex-1 ${activeNav === 'active_spec' ? 'sm:px-6 sm:py-6' : 'px-4 py-6 sm:px-6'}`}
       >
-        <React.Suspense fallback={<p role="status" className="p-4 text-[15px] text-muted">Opening the studio…</p>}>
-        {(activeNav === 'workspace' || activeNav === 'active_spec' || activeNav === 'review_queue' || activeNav === 'account') && !activeActor && (
-          isLoadingProjects ? <p role="status">Opening your workspace…</p> : (
-            <>
-              {dashboardError && <p role="alert" className="mx-auto mb-4 max-w-md text-danger">{dashboardError}</p>}
-              <SignInPage
-                emailDeliveryMode={emailDeliveryMode}
-                bootstrapStatus={bootstrapStatus}
-                notice={signInNotice}
-                onAuthChanged={async () => {
-                  setSignInNotice(null);
-                  await refreshAccount();
-                }}
-              />
-            </>
-          )
-        )}
-
-        {activeNav === 'account' && activeActor && (
-          <AccountPage
-            actor={activeActor}
-            authMode={authMode}
-            emailDeliveryMode={emailDeliveryMode}
-            onSignedOut={async notice => {
-              setActiveProject(null);
-              setSignInNotice(notice ?? null);
-              setActiveNav('workspace');
-              await refreshAccount();
-            }}
-          />
-        )}
-
-        {activeNav === 'workspace' && activeActor && (
-          <div className="space-y-6">
-            {activeActor.role === 'admin' && (
-              <section aria-label="Administration" className="space-y-3 rounded-card bg-surface p-4 text-text sm:p-5">
-                <h2 className="text-[18px] font-semibold text-text">Administration</h2>
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    variant="secondary"
-                    size="small"
-                    onPress={() => {
-                      setAuthModalInitialTab('admin_console');
-                      setIsAuthModalOpen(true);
-                    }}
-                  >
-                    Manage access
-                  </Button>
-                  <Button variant="secondary" size="small" onPress={() => setActiveNav('review_queue')}>Review queue</Button>
-                  <Button variant="secondary" size="small" onPress={() => setActiveNav('audit')}>Audit log</Button>
-                  <Button variant="secondary" size="small" onPress={() => setActiveNav('architecture')}>System status</Button>
-                </div>
-              </section>
-            )}
-
-            <HomeFrame>
-              <HomeTitle
-                organizationName={activeActor.organizationName}
-                onNewPack={canCreatePacks && !isFirstVisit(projects, isLoadingProjects, dashboardError, filter) ? () => setIsCreateModalOpen(true) : undefined}
-              />
-              {homeLoadFailed ? (
-                <section role="alert" className="flex flex-col items-start gap-3 rounded-card bg-surface p-5 text-text">
-                  <p>Your tech packs could not open. Check your connection, then try again.</p>
-                  <Button onPress={() => setHomeLoadFailed(false)}>Try again</Button>
-                </section>
-              ) : !home ? (
-                <p role="status" className="text-[15px] text-muted">Opening your tech packs…</p>
-              ) : (
-                <home.ProjectsHome
-                  projects={projects}
-                  isLoading={isLoadingProjects}
-                  error={dashboardError}
-                  filter={filter}
-                  onFilterChange={setFilter}
-                  onOpenProject={(projectId, openChanges) => void handleOpenProject(projectId, true, false, openChanges)}
-                  onNewPack={canCreatePacks ? () => setIsCreateModalOpen(true) : undefined}
-                  onOpenRenameModal={(prj) => setProjectToRename(prj)}
-                  onDuplicateProject={handleDuplicateProject}
-                  onArchiveProject={handleArchiveProject}
-                  onRestoreProject={handleRestoreProject}
-                  onDeleteDraftProject={handleDeleteDraftProject}
-                  onToggleFavorite={handleToggleFavorite}
-                  onExportBackup={handleExportBackup}
-                  onImportBackupFile={handleImportBackupFile}
-                  activeActor={activeActor}
-                  availableFixtures={
-                    authMode === 'development_fixture_preview' && devAuthFixturesEnabled
-                      ? availableFixtures
-                      : []
-                  }
-                  activeFixtureKey={activeFixtureKey}
-                  onSwitchFixture={handleSwitchFixture}
-                  onRetryLoad={() => currentActorRef.current ? loadProjects() : refreshAccount()}
+        <React.Suspense
+          fallback={
+            <p role="status" className="p-4 text-[15px] text-muted">
+              Opening the studio…
+            </p>
+          }
+        >
+          {(activeNav === 'workspace' ||
+            activeNav === 'active_spec' ||
+            activeNav === 'review_queue' ||
+            activeNav === 'account') &&
+            !activeActor &&
+            (isLoadingProjects ? (
+              <p role="status">Opening your workspace…</p>
+            ) : (
+              <>
+                {dashboardError && (
+                  <p role="alert" className="mx-auto mb-4 max-w-md text-danger">
+                    {dashboardError}
+                  </p>
+                )}
+                <SignInPage
+                  emailDeliveryMode={emailDeliveryMode}
+                  bootstrapStatus={bootstrapStatus}
+                  notice={signInNotice}
+                  onAuthChanged={async () => {
+                    setSignInNotice(null);
+                    await refreshAccount();
+                  }}
                 />
-              )}
-            </HomeFrame>
-          </div>
-        )}
+              </>
+            ))}
 
-        {activeNav === 'templates' && (
-          <div className="rounded-panel bg-paper p-2 text-text sm:p-4">
-            <TemplateLibraryStudio
-              activeActor={activeActor || DEV_FIXTURE_IDENTITIES.customer_alpha}
-              onProjectInstantiated={async (project) => {
-                await loadProjects();
-                await handleOpenProject(project.id);
-                setStatusBanner({
-                  type: 'success',
-                  message: `Created pack ${project.style.styleCode} (${project.style.styleName}) from template ${project.sourceTemplate?.templateName || project.sourceTemplate?.templateId || ''}.`,
-                });
+          {activeNav === 'account' && activeActor && (
+            <AccountPage
+              actor={activeActor}
+              authMode={authMode}
+              emailDeliveryMode={emailDeliveryMode}
+              onSignedOut={async (notice) => {
+                setActiveProject(null);
+                setSignInNotice(notice ?? null);
+                setActiveNav('workspace');
+                await refreshAccount();
               }}
             />
-          </div>
-        )}
+          )}
 
-        {activeNav === 'active_spec' && activeActor && routeProjectId && activeProject?.id !== routeProjectId && (
-          <p role="status">Opening the selected pack…</p>
-        )}
-        {activeNav === 'active_spec' && activeProject && activeValidation && activeActor &&
-          (!routeProjectId || activeProject.id === routeProjectId) && (workspaceLoadFailed ? (
-          <section role="alert" className="mx-auto flex max-w-lg flex-col items-start gap-3 rounded-card bg-surface p-5 text-text">
-            <p>The editor could not open. Check your connection, then try again.</p>
-            <Button onPress={() => setWorkspaceLoadFailed(false)}>Try again</Button>
-          </section>
-        ) : !workspace ? (
-          <p role="status">Opening the editor…</p>
-        ) : (
-          <workspace.ProjectWorkspace
-            key={activeProject.id}
-            project={activeProject}
-            revisions={activeRevisions}
-            submissions={activeSubmissions}
-            validationReport={activeValidation}
-            savedProjectUpdatedAt={savedProjectRef.current?.updatedAt}
-            activeActor={activeActor}
-            autosaveStatus={autosaveStatus}
-            recoverableDraft={recoverableDraft}
-            draftCopyUnavailable={draftCopyUnavailable}
-            conflictError={conflictError}
-            draftConflicts={draftConflict?.fields}
-            onResolveDraftConflict={handleResolveDraftConflict}
-            onDownloadLocalDraft={handleDownloadLocalDraft}
-            onReopenSavedPack={() => handleOpenProject(activeProject.id, true, true)}
-            onAdoptProject={handleAdoptProject}
-            initialSelectedSubmissionId={activeSubmissions.some(submission => submission.id === routeSubmissionId) ? routeSubmissionId : null}
-            reviewOpenRequest={reviewOpenRequest}
-            onRestoreBufferedDraft={handleRestoreBufferedDraft}
-            onDiscardBufferedDraft={handleDiscardBufferedDraft}
-            onReloadFromServer={() => void handleReviewLatestSave()}
-            onCostingDirtyChange={setCostingDirty}
-            onBackToDashboard={() =>
-              navigateWithUnsavedGuard(() => {
-                setActiveNav('workspace');
-                void loadProjects();
-              })
-            }
-            onChangeProjectDraft={handleChangeProjectDraft}
-            onSaveProject={handleSaveProject}
-            onRestoreRevision={handleRestoreRevision}
-            onSubmitToRunApparel={handleSubmitToRunApparel}
-            onRecordStaffReview={handleRecordStaffReview}
-            onDuplicateProject={handleDuplicateProject}
-            onCreateSample={async sample => {
-              try {
-                const archive = backupRestoreService.createPortableArchive(activeActor, sample, []);
-                const result = await techPackApiClient.importBackup(JSON.stringify(archive));
-                await loadProjects();
-                await handleOpenProject(result.project.id);
-              } catch (error) {
-                setStatusBanner({ type: 'error', message: error instanceof Error ? error.message : 'Could not create the sample pack.' });
-              }
-            }}
-            onExportBackup={handleExportBackup}
-            onSubmissionCommitted={async () => {
-              // The Simple or Expert view is each person's own setting, so the saved pack is used as it is.
-              const detail = await techPackApiClient.getProjectDetail(activeProject.id);
-              setActiveProject(detail.project);
-              setActiveRevisions(detail.revisions);
-              setActiveSubmissions(detail.submissions);
-              setActiveValidation(detail.validationReport);
-              await loadProjects();
-              await loadNotifications();
-            }}
-            onStatusMessage={(type, message) => setStatusBanner({ type, message })}
-          />
-        ))}
+          {activeNav === 'workspace' && activeActor && (
+            <div className="space-y-6">
+              {activeActor.role === 'admin' && (
+                <section aria-label="Administration" className="space-y-3 rounded-card bg-surface p-4 text-text sm:p-5">
+                  <h2 className="text-[18px] font-semibold text-text">Administration</h2>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      variant="secondary"
+                      size="small"
+                      onPress={() => {
+                        setAuthModalInitialTab('admin_console');
+                        setIsAuthModalOpen(true);
+                      }}
+                    >
+                      Manage access
+                    </Button>
+                    <Button variant="secondary" size="small" onPress={() => setActiveNav('review_queue')}>
+                      Review queue
+                    </Button>
+                    <Button variant="secondary" size="small" onPress={() => setActiveNav('audit')}>
+                      Audit log
+                    </Button>
+                    <Button variant="secondary" size="small" onPress={() => setActiveNav('architecture')}>
+                      System status
+                    </Button>
+                  </div>
+                </section>
+              )}
 
-        {activeNav === 'review_queue' && activeActor?.role === 'customer' && (
-          <section className="mx-auto flex max-w-lg flex-col items-start gap-3 rounded-panel bg-surface p-6 font-display text-body text-text">
-            <h1 className="text-[22px] font-bold text-text">Staff review page</h1>
-            <p className="text-[15px] text-muted">
-              Open a pack from Projects to see your sent rounds and notes.
-            </p>
-            <Button onPress={() => setActiveNav('workspace')}>Go to Projects</Button>
-          </section>
-        )}
-        {activeNav === 'review_queue' &&
-          activeActor &&
-          (activeActor.role === 'staff' || activeActor.role === 'admin') && (
-            routeSubmissionId ? (
+              <HomeFrame>
+                <HomeTitle
+                  organizationName={activeActor.organizationName}
+                  onNewPack={
+                    canCreatePacks && !isFirstVisit(projects, isLoadingProjects, dashboardError, filter)
+                      ? () => setIsCreateModalOpen(true)
+                      : undefined
+                  }
+                />
+                {homeLoadFailed ? (
+                  <section
+                    role="alert"
+                    className="flex flex-col items-start gap-3 rounded-card bg-surface p-5 text-text"
+                  >
+                    <p>Your tech packs could not open. Check your connection, then try again.</p>
+                    <Button onPress={() => setHomeLoadFailed(false)}>Try again</Button>
+                  </section>
+                ) : !home ? (
+                  <p role="status" className="text-[15px] text-muted">
+                    Opening your tech packs…
+                  </p>
+                ) : (
+                  <home.ProjectsHome
+                    projects={projects}
+                    isLoading={isLoadingProjects}
+                    error={dashboardError}
+                    filter={filter}
+                    onFilterChange={setFilter}
+                    onOpenProject={(projectId, openChanges) =>
+                      void handleOpenProject(projectId, true, false, openChanges)
+                    }
+                    onNewPack={canCreatePacks ? () => setIsCreateModalOpen(true) : undefined}
+                    onOpenRenameModal={(prj) => setProjectToRename(prj)}
+                    onDuplicateProject={handleDuplicateProject}
+                    onArchiveProject={handleArchiveProject}
+                    onRestoreProject={handleRestoreProject}
+                    onDeleteDraftProject={handleDeleteDraftProject}
+                    onToggleFavorite={handleToggleFavorite}
+                    onExportBackup={handleExportBackup}
+                    onImportBackupFile={handleImportBackupFile}
+                    activeActor={activeActor}
+                    availableFixtures={
+                      authMode === 'development_fixture_preview' && devAuthFixturesEnabled ? availableFixtures : []
+                    }
+                    activeFixtureKey={activeFixtureKey}
+                    onSwitchFixture={handleSwitchFixture}
+                    onRetryLoad={() => (currentActorRef.current ? loadProjects() : refreshAccount())}
+                  />
+                )}
+              </HomeFrame>
+            </div>
+          )}
+
+          {activeNav === 'templates' && (
+            <div className="rounded-panel bg-paper p-2 text-text sm:p-4">
+              <TemplateLibraryStudio
+                activeActor={activeActor || DEV_FIXTURE_IDENTITIES.customer_alpha}
+                onProjectInstantiated={async (project) => {
+                  await loadProjects();
+                  await handleOpenProject(project.id);
+                  setStatusBanner({
+                    type: 'success',
+                    message: `Created pack ${project.style.styleCode} (${project.style.styleName}) from template ${project.sourceTemplate?.templateName || project.sourceTemplate?.templateId || ''}.`,
+                  });
+                }}
+              />
+            </div>
+          )}
+
+          {activeNav === 'active_spec' && activeActor && routeProjectId && activeProject?.id !== routeProjectId && (
+            <p role="status">Opening the selected pack…</p>
+          )}
+          {activeNav === 'active_spec' &&
+            activeProject &&
+            activeValidation &&
+            activeActor &&
+            (!routeProjectId || activeProject.id === routeProjectId) &&
+            (workspaceLoadFailed ? (
+              <section
+                role="alert"
+                className="mx-auto flex max-w-lg flex-col items-start gap-3 rounded-card bg-surface p-5 text-text"
+              >
+                <p>The editor could not open. Check your connection, then try again.</p>
+                <Button onPress={() => setWorkspaceLoadFailed(false)}>Try again</Button>
+              </section>
+            ) : !workspace ? (
+              <p role="status">Opening the editor…</p>
+            ) : (
+              <workspace.ProjectWorkspace
+                key={activeProject.id}
+                project={activeProject}
+                revisions={activeRevisions}
+                submissions={activeSubmissions}
+                validationReport={activeValidation}
+                savedProjectUpdatedAt={savedProjectRef.current?.updatedAt}
+                activeActor={activeActor}
+                autosaveStatus={autosaveStatus}
+                recoverableDraft={recoverableDraft}
+                draftCopyUnavailable={draftCopyUnavailable}
+                conflictError={conflictError}
+                draftConflicts={draftConflict?.fields}
+                onResolveDraftConflict={handleResolveDraftConflict}
+                onDownloadLocalDraft={handleDownloadLocalDraft}
+                onReopenSavedPack={() => handleOpenProject(activeProject.id, true, true)}
+                onAdoptProject={handleAdoptProject}
+                initialSelectedSubmissionId={
+                  activeSubmissions.some((submission) => submission.id === routeSubmissionId) ? routeSubmissionId : null
+                }
+                reviewOpenRequest={reviewOpenRequest}
+                onRestoreBufferedDraft={handleRestoreBufferedDraft}
+                onDiscardBufferedDraft={handleDiscardBufferedDraft}
+                onReloadFromServer={() => void handleReviewLatestSave()}
+                onCostingDirtyChange={setCostingDirty}
+                onBackToDashboard={() =>
+                  navigateWithUnsavedGuard(() => {
+                    setActiveNav('workspace');
+                    void loadProjects();
+                  })
+                }
+                onChangeProjectDraft={handleChangeProjectDraft}
+                onSaveProject={handleSaveProject}
+                onRestoreRevision={handleRestoreRevision}
+                onSubmitToRunApparel={handleSubmitToRunApparel}
+                onRecordStaffReview={handleRecordStaffReview}
+                onDuplicateProject={handleDuplicateProject}
+                onCreateSample={async (sample) => {
+                  try {
+                    const archive = backupRestoreService.createPortableArchive(activeActor, sample, []);
+                    const result = await techPackApiClient.importBackup(JSON.stringify(archive));
+                    await loadProjects();
+                    await handleOpenProject(result.project.id);
+                  } catch (error) {
+                    setStatusBanner({
+                      type: 'error',
+                      message: error instanceof Error ? error.message : 'Could not create the sample pack.',
+                    });
+                  }
+                }}
+                onExportBackup={handleExportBackup}
+                onSubmissionCommitted={async () => {
+                  // The Simple or Expert view is each person's own setting, so the saved pack is used as it is.
+                  const detail = await techPackApiClient.getProjectDetail(activeProject.id);
+                  setActiveProject(detail.project);
+                  setActiveRevisions(detail.revisions);
+                  setActiveSubmissions(detail.submissions);
+                  setActiveValidation(detail.validationReport);
+                  await loadProjects();
+                  await loadNotifications();
+                }}
+                onStatusMessage={(type, message) => setStatusBanner({ type, message })}
+              />
+            ))}
+
+          {activeNav === 'review_queue' && activeActor?.role === 'customer' && (
+            <section className="mx-auto flex max-w-lg flex-col items-start gap-3 rounded-panel bg-surface p-6 font-display text-body text-text">
+              <h1 className="text-[22px] font-bold text-text">Staff review page</h1>
+              <p className="text-[15px] text-muted">Open a pack from Projects to see your sent rounds and notes.</p>
+              <Button onPress={() => setActiveNav('workspace')}>Go to Projects</Button>
+            </section>
+          )}
+          {activeNav === 'review_queue' &&
+            activeActor &&
+            (activeActor.role === 'staff' || activeActor.role === 'admin') &&
+            (routeSubmissionId ? (
               <StaffReviewWorkspacePage
                 key={routeSubmissionId}
                 submissionId={routeSubmissionId}
@@ -1369,105 +1459,143 @@ export default function App() {
                   loadNotifications();
                 }}
               />
-            )
-          )}
+            ))}
 
-        {(activeNav === 'audit' || activeNav === 'architecture') && (
-          activeActor?.role === 'staff' || activeActor?.role === 'admin' ? (
-            <div className="rounded-panel bg-paper p-2 text-text sm:p-4">
-              <SystemGovernanceView
-                activeTab={activeNav}
-                activeActor={activeActor}
-              />
-            </div>
-          ) : (
-            <section
-              role="region"
-              aria-label="Staff access required"
-              className="mx-auto flex max-w-lg flex-col items-start gap-3 rounded-panel bg-surface p-6 text-text"
-            >
-              <h2 className="text-[20px] font-bold text-text">Staff access required</h2>
-              <p className="text-[15px] text-muted">
-                System status and audit history are available to RUN APPAREL staff and administrators only.
-              </p>
-              <Button onPress={() => setActiveNav('workspace')}>Back to your packs</Button>
-            </section>
-          )
-        )}
+          {(activeNav === 'audit' || activeNav === 'architecture') &&
+            (activeActor?.role === 'staff' || activeActor?.role === 'admin' ? (
+              <div className="rounded-panel bg-paper p-2 text-text sm:p-4">
+                <SystemGovernanceView activeTab={activeNav} activeActor={activeActor} />
+              </div>
+            ) : (
+              <section
+                aria-label="Staff access required"
+                className="mx-auto flex max-w-lg flex-col items-start gap-3 rounded-panel bg-surface p-6 text-text"
+              >
+                <h2 className="text-[20px] font-bold text-text">Staff access required</h2>
+                <p className="text-[15px] text-muted">
+                  System status and audit history are available to RUN APPAREL staff and administrators only.
+                </p>
+                <Button onPress={() => setActiveNav('workspace')}>Back to your packs</Button>
+              </section>
+            ))}
         </React.Suspense>
       </main>
 
       {/* Create, Rename & Auth Modals */}
-      {openedDialogs.create && <React.Suspense fallback={isCreateModalOpen ? <p role="status" className="p-3">Opening the new pack form…</p> : null}>
-      <NewPackFlow
-        isOpen={isCreateModalOpen}
-        onClose={() => setIsCreateModalOpen(false)}
-        onCreate={handleCreateProject}
-        onOpenTemplateLibrary={() => {
-          setIsCreateModalOpen(false);
-          setActiveNav('templates');
-        }}
-      />
-      </React.Suspense>}
-
-      {openedDialogs.rename && <React.Suspense fallback={projectToRename ? <p role="status" className="p-3">Opening rename…</p> : null}>
-      <RenameDialog
-        project={projectToRename}
-        onClose={() => setProjectToRename(null)}
-        onRename={handleRenameProject}
-      />
-      </React.Suspense>}
-
-      {isAuthModalOpen && <React.Suspense fallback={<p role="status" className="p-3">Opening your account…</p>}>
-      <div className="text-text">
-        <AuthWorkspaceModal
-          isOpen
-          initialTab={authModalInitialTab}
-          onClose={() => setIsAuthModalOpen(false)}
-          actor={activeActor}
-          authMode={authMode}
-          emailDeliveryMode={emailDeliveryMode}
-          bootstrapStatus={bootstrapStatus}
-          onAuthChanged={async () => {
-            setActiveProject(null);
-            await refreshAccount();
-          }}
-        />
-      </div>
-      </React.Suspense>}
-
-      {openedDialogs.alerts && <React.Suspense fallback={isNotificationsOpen ? <p role="status" className="p-3">Opening alerts…</p> : null}>
-      <AlertsSheet
-        isOpen={isNotificationsOpen}
-        notifications={notifications}
-        unreadCount={unreadNotificationsCount}
-        onClose={() => setIsNotificationsOpen(false)}
-        loading={alertsLoading}
-        loadFailed={alertsError}
-        hasOlder={Boolean(nextAlertPage)}
-        loadingOlder={olderAlertsLoading}
-        olderLoadFailed={olderAlertsError}
-        onLoadOlder={loadOlderNotifications}
-        onRefresh={loadNotifications}
-        staffView={activeActor?.role === 'staff' || activeActor?.role === 'admin'}
-        onMarkRead={markAlertsRead}
-        onMarkAllRead={markAlertsRead}
-        alertHref={ntf => activeActor?.role === 'staff' || activeActor?.role === 'admin'
-          ? navigationHref('review_queue', null, ntf.submissionId)
-          : navigationHref('active_spec', ntf.projectId, ntf.submissionId)}
-        onNavigateToNotification={ntf => {
-          if (activeActor?.role === 'staff' || activeActor?.role === 'admin') {
-            setActiveNav('review_queue', undefined, ntf.submissionId);
-          } else {
-            setActiveNav('active_spec', ntf.projectId, ntf.submissionId);
+      {openedDialogs.create && (
+        <React.Suspense
+          fallback={
+            isCreateModalOpen ? (
+              <p role="status" className="p-3">
+                Opening the new pack form…
+              </p>
+            ) : null
           }
-          if (!ntf.isRead) {
-            void markAlertsRead(ntf.id)
-              .catch(() => setStatusBanner({ type: 'error', message: 'Couldn’t mark the alert as read. You can try again from Alerts.' }));
+        >
+          <NewPackFlow
+            isOpen={isCreateModalOpen}
+            onClose={() => setIsCreateModalOpen(false)}
+            onCreate={handleCreateProject}
+            onOpenTemplateLibrary={() => {
+              setIsCreateModalOpen(false);
+              setActiveNav('templates');
+            }}
+          />
+        </React.Suspense>
+      )}
+
+      {openedDialogs.rename && (
+        <React.Suspense
+          fallback={
+            projectToRename ? (
+              <p role="status" className="p-3">
+                Opening rename…
+              </p>
+            ) : null
           }
-        }}
-      />
-      </React.Suspense>}
+        >
+          <RenameDialog
+            project={projectToRename}
+            onClose={() => setProjectToRename(null)}
+            onRename={handleRenameProject}
+          />
+        </React.Suspense>
+      )}
+
+      {isAuthModalOpen && (
+        <React.Suspense
+          fallback={
+            <p role="status" className="p-3">
+              Opening your account…
+            </p>
+          }
+        >
+          <div className="text-text">
+            <AuthWorkspaceModal
+              isOpen
+              initialTab={authModalInitialTab}
+              onClose={() => setIsAuthModalOpen(false)}
+              actor={activeActor}
+              authMode={authMode}
+              emailDeliveryMode={emailDeliveryMode}
+              bootstrapStatus={bootstrapStatus}
+              onAuthChanged={async () => {
+                setActiveProject(null);
+                await refreshAccount();
+              }}
+            />
+          </div>
+        </React.Suspense>
+      )}
+
+      {openedDialogs.alerts && (
+        <React.Suspense
+          fallback={
+            isNotificationsOpen ? (
+              <p role="status" className="p-3">
+                Opening alerts…
+              </p>
+            ) : null
+          }
+        >
+          <AlertsSheet
+            isOpen={isNotificationsOpen}
+            notifications={notifications}
+            unreadCount={unreadNotificationsCount}
+            onClose={() => setIsNotificationsOpen(false)}
+            loading={alertsLoading}
+            loadFailed={alertsError}
+            hasOlder={Boolean(nextAlertPage)}
+            loadingOlder={olderAlertsLoading}
+            olderLoadFailed={olderAlertsError}
+            onLoadOlder={loadOlderNotifications}
+            onRefresh={loadNotifications}
+            staffView={activeActor?.role === 'staff' || activeActor?.role === 'admin'}
+            onMarkRead={markAlertsRead}
+            onMarkAllRead={markAlertsRead}
+            alertHref={(ntf) =>
+              activeActor?.role === 'staff' || activeActor?.role === 'admin'
+                ? navigationHref('review_queue', null, ntf.submissionId)
+                : navigationHref('active_spec', ntf.projectId, ntf.submissionId)
+            }
+            onNavigateToNotification={(ntf) => {
+              if (activeActor?.role === 'staff' || activeActor?.role === 'admin') {
+                setActiveNav('review_queue', undefined, ntf.submissionId);
+              } else {
+                setActiveNav('active_spec', ntf.projectId, ntf.submissionId);
+              }
+              if (!ntf.isRead) {
+                void markAlertsRead(ntf.id).catch(() =>
+                  setStatusBanner({
+                    type: 'error',
+                    message: 'Couldn’t mark the alert as read. You can try again from Alerts.',
+                  }),
+                );
+              }
+            }}
+          />
+        </React.Suspense>
+      )}
       <SessionReauthDialog
         isOpen={sessionExpiredOpen}
         defaultEmail={activeActor?.email ?? ''}
@@ -1486,11 +1614,11 @@ export default function App() {
         title="You have unsaved changes"
         isOpen={pendingLeaveAction !== null}
         isDismissable
-        onOpenChange={open => {
+        onOpenChange={(open) => {
           if (!open) setPendingLeaveAction(null);
         }}
       >
-        {close => (
+        {(close) => (
           <div className="flex flex-col gap-5">
             <p className="text-[15px] text-muted">
               {costingDirty
@@ -1541,4 +1669,3 @@ export default function App() {
     </div>
   );
 }
-

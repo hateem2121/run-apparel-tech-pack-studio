@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 import { measureScreen } from './support/metrics.ts';
 import { signInAs } from './support/studio.ts';
 
@@ -7,7 +7,7 @@ import { signInAs } from './support/studio.ts';
 
 /** The colour a token resolves to, as the browser paints it (rgb). */
 async function tokenColour(page: Page, token: string): Promise<string> {
-  return page.evaluate(name => {
+  return page.evaluate((name) => {
     const probe = document.createElement('span');
     probe.style.color = `var(${name})`;
     document.body.append(probe);
@@ -18,7 +18,7 @@ async function tokenColour(page: Page, token: string): Promise<string> {
 }
 
 async function setTheme(page: Page, theme: 'light' | 'dark' | 'high-contrast' | null) {
-  await page.evaluate(value => {
+  await page.evaluate((value) => {
     if (value) document.documentElement.dataset.theme = value;
     else delete document.documentElement.dataset.theme;
   }, theme);
@@ -79,7 +79,9 @@ test('tokens resolve per theme', async ({ page }, testInfo) => {
   expect(await tokenColour(page, '--color-muted')).toBe('rgb(71, 73, 63)');
 });
 
-test('with no saved theme, the studio follows the device colour scheme and contrast (Final Gate)', async ({ page }, testInfo) => {
+test('with no saved theme, the studio follows the device colour scheme and contrast (Final Gate)', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'Colours do not depend on width.');
   await page.emulateMedia({ colorScheme: 'dark', contrast: 'more' });
   await signInAs(page, 'customer_alpha');

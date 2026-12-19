@@ -1,6 +1,6 @@
 import { LayoutGrid, Rows3, SlidersHorizontal } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
-import { Disclosure, ToggleButton, ToggleButtonGroup, type Key } from 'react-aria-components';
+import { type ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { Disclosure, type Key, ToggleButton, ToggleButtonGroup } from 'react-aria-components';
 import { useMediaQuery } from '../../components/useMediaQuery';
 import type { ActorIdentity, ProjectListEntry, ProjectListFilter } from '../../services/contracts';
 import { draftRecoveryService } from '../../services/draftRecoveryService';
@@ -14,7 +14,7 @@ import { Select, SelectItem } from '../components/Select';
 import { HOME } from '../copy/terms';
 import { HomeFilters, type StatusChoice } from './HomeFilters';
 import { filterIsSet, isFirstVisit as firstVisit } from './HomeTitle';
-import { PackCard, type PackActions } from './PackCard';
+import { type PackActions, PackCard } from './PackCard';
 import { PackTable } from './PackTable';
 
 export type ProjectsHomeProps = {
@@ -72,11 +72,16 @@ export function ProjectsHome(props: ProjectsHomeProps) {
 
   // Status filters other than "Changes requested" live in the server filter.
   useEffect(() => {
-    if (status !== 'changes_requested') setStatus(filter.lifecycleState ?? 'all_active');
+    setStatus((prev) => (prev === 'changes_requested' ? prev : (filter.lifecycleState ?? 'all_active')));
   }, [filter.lifecycleState]);
 
   const shown = useMemo(
-    () => (status === 'changes_requested' ? projects.filter(entry => entry.latestSubmission?.state === 'revision_requested' && entry.lifecycleState !== 'archived') : projects),
+    () =>
+      status === 'changes_requested'
+        ? projects.filter(
+            (entry) => entry.latestSubmission?.state === 'revision_requested' && entry.lifecycleState !== 'archived',
+          )
+        : projects,
     [projects, status],
   );
   const pageSize = phone ? 12 : 30;
@@ -87,7 +92,11 @@ export function ProjectsHome(props: ProjectsHomeProps) {
   const hasActiveFilters = filterIsSet(filter) || status !== 'all_active';
   const isFirstVisit = firstVisit(projects, isLoading, error, filter) && status === 'all_active';
   const folders = Array.from(
-    new Set(['General Development', ...projects.map(entry => entry.organization.folder), ...(filter.folder && filter.folder !== 'all' ? [filter.folder] : [])]),
+    new Set([
+      'General Development',
+      ...projects.map((entry) => entry.organization.folder),
+      ...(filter.folder && filter.folder !== 'all' ? [filter.folder] : []),
+    ]),
   );
 
   const changeFilter = (next: ProjectListFilter) => {
@@ -105,7 +114,10 @@ export function ProjectsHome(props: ProjectsHomeProps) {
   const chooseView = (keys: Set<Key>) => {
     const next = [...keys][0] === 'table' ? 'table' : 'cards';
     setSavedView(next);
-    draftRecoveryService.saveWorkspacePreferences({ ...draftRecoveryService.loadWorkspacePreferences(), dashboardViewMode: next });
+    draftRecoveryService.saveWorkspacePreferences({
+      ...draftRecoveryService.loadWorkspacePreferences(),
+      dashboardViewMode: next,
+    });
   };
   const goToPage = (next: number) => {
     setPage(next);
@@ -120,25 +132,21 @@ export function ProjectsHome(props: ProjectsHomeProps) {
 
   const canChange = (entry: ProjectListEntry) => entry.organizationId === activeActor.organizationId;
   const actions: PackActions = {
-    onOpen: entry =>
-      props.onOpenProject(
-        entry.id,
-        entry.latestSubmission?.state === 'revision_requested' && canChange(entry),
-      ),
-    onRename: entry => props.onOpenRenameModal(entry),
-    onDuplicate: entry => void props.onDuplicateProject(entry.id),
-    onDownload: entry => void props.onExportBackup(entry.id),
-    onArchive: entry => setPendingArchive(entry),
-    onRestore: entry => void props.onRestoreProject(entry.id),
-    onDelete: props.onDeleteDraftProject ? entry => setPendingDelete(entry) : undefined,
-    onToggleFavourite: entry => void props.onToggleFavorite(entry),
+    onOpen: (entry) =>
+      props.onOpenProject(entry.id, entry.latestSubmission?.state === 'revision_requested' && canChange(entry)),
+    onRename: (entry) => props.onOpenRenameModal(entry),
+    onDuplicate: (entry) => void props.onDuplicateProject(entry.id),
+    onDownload: (entry) => void props.onExportBackup(entry.id),
+    onArchive: (entry) => setPendingArchive(entry),
+    onRestore: (entry) => void props.onRestoreProject(entry.id),
+    onDelete: props.onDeleteDraftProject ? (entry) => setPendingDelete(entry) : undefined,
+    onToggleFavourite: (entry) => void props.onToggleFavorite(entry),
   };
 
   const countText = `${shown.length} ${shown.length === 1 ? 'tech pack' : 'tech packs'}`;
 
   return (
     <>
-
       {error && (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-4 rounded-card bg-wash px-5 py-4">
           <p>
@@ -159,11 +167,15 @@ export function ProjectsHome(props: ProjectsHomeProps) {
             onAction={onNewPack}
           >
             <ol className="flex list-inside list-decimal flex-col gap-1 text-left text-muted">
-              {HOME.emptySteps.map(step => <li key={step}>{step}</li>)}
+              {HOME.emptySteps.map((step) => (
+                <li key={step}>{step}</li>
+              ))}
             </ol>
           </EmptyState>
         ) : (
-          <p data-testid="home-empty" className="rounded-panel bg-surface px-6 py-12 text-center">{HOME.nothingShared}</p>
+          <p data-testid="home-empty" className="rounded-panel bg-surface px-6 py-12 text-center">
+            {HOME.nothingShared}
+          </p>
         )
       ) : (
         <Disclosure className="flex flex-col data-expanded:gap-4">
@@ -174,7 +186,7 @@ export function ProjectsHome(props: ProjectsHomeProps) {
                 hideLabel
                 placeholder="Search by name or code"
                 value={filter.searchQuery ?? ''}
-                onChange={searchQuery => changeFilter({ ...filter, searchQuery })}
+                onChange={(searchQuery) => changeFilter({ ...filter, searchQuery })}
               />
             </div>
             <Button slot="trigger">
@@ -190,13 +202,17 @@ export function ProjectsHome(props: ProjectsHomeProps) {
                 onSelectionChange={chooseView}
                 className="flex gap-1 rounded-button bg-wash p-1"
               >
-                {(['cards', 'table'] as const).map(id => (
+                {(['cards', 'table'] as const).map((id) => (
                   <ToggleButton
                     key={id}
                     id={id}
                     className="flex min-h-11 cursor-pointer items-center gap-2 rounded-button px-3 text-[15px] text-muted outline-hidden data-hovered:text-text data-selected:bg-raised data-selected:font-semibold data-selected:text-text data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-focus"
                   >
-                    {id === 'cards' ? <LayoutGrid aria-hidden className="size-4" /> : <Rows3 aria-hidden className="size-4" />}
+                    {id === 'cards' ? (
+                      <LayoutGrid aria-hidden className="size-4" />
+                    ) : (
+                      <Rows3 aria-hidden className="size-4" />
+                    )}
                     {id === 'cards' ? 'Cards' : 'Table'}
                   </ToggleButton>
                 ))}
@@ -204,14 +220,21 @@ export function ProjectsHome(props: ProjectsHomeProps) {
             )}
             <Menu
               label="More for your tech packs"
-              onAction={key => {
+              onAction={(key) => {
                 if (key === 'restore-backup') fileInput.current?.click();
               }}
               trigger={<Button variant="quiet">More</Button>}
             >
               <MenuItem id="restore-backup">Restore a backup</MenuItem>
             </Menu>
-            <input ref={fileInput} type="file" accept=".json,.runpack.json" hidden onChange={restoreBackup} aria-label="Backup file" />
+            <input
+              ref={fileInput}
+              type="file"
+              accept=".json,.runpack.json"
+              hidden
+              onChange={restoreBackup}
+              aria-label="Backup file"
+            />
           </div>
           <HomeFilters
             filter={filter}
@@ -228,7 +251,11 @@ export function ProjectsHome(props: ProjectsHomeProps) {
       {!isFirstVisit && (
         <>
           <p ref={countLine} tabIndex={-1} aria-live="polite" className="text-[15px] text-muted outline-hidden">
-            {isLoading ? 'Loading your tech packs…' : pageCount > 1 ? `${countText} · page ${currentPage} of ${pageCount}` : countText}
+            {isLoading
+              ? 'Loading your tech packs…'
+              : pageCount > 1
+                ? `${countText} · page ${currentPage} of ${pageCount}`
+                : countText}
           </p>
 
           {!isLoading && shown.length === 0 && (
@@ -243,7 +270,7 @@ export function ProjectsHome(props: ProjectsHomeProps) {
               <PackTable entries={visible} canChange={canChange} actions={actions} />
             ) : (
               <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                {visible.map(entry => (
+                {visible.map((entry) => (
                   <PackCard key={entry.id} entry={entry} canChange={canChange(entry)} actions={actions} />
                 ))}
               </div>
@@ -251,8 +278,12 @@ export function ProjectsHome(props: ProjectsHomeProps) {
 
           {pageCount > 1 && (
             <nav aria-label="Pages of tech packs" className="flex items-center justify-between gap-3">
-              <Button isDisabled={currentPage === 1 || isLoading} onPress={() => goToPage(currentPage - 1)}>Previous page</Button>
-              <Button isDisabled={currentPage === pageCount || isLoading} onPress={() => goToPage(currentPage + 1)}>Next page</Button>
+              <Button isDisabled={currentPage === 1 || isLoading} onPress={() => goToPage(currentPage - 1)}>
+                Previous page
+              </Button>
+              <Button isDisabled={currentPage === pageCount || isLoading} onPress={() => goToPage(currentPage + 1)}>
+                Next page
+              </Button>
             </nav>
           )}
         </>
@@ -262,9 +293,15 @@ export function ProjectsHome(props: ProjectsHomeProps) {
         <section aria-label="Sample accounts" className="flex flex-col gap-3 rounded-card bg-wash p-5">
           <p className="font-mono text-[13px] text-muted">[ Development only ]</p>
           <div className="max-w-sm">
-            <Select label="Sample account" value={props.activeFixtureKey} onChange={key => key && props.onSwitchFixture(String(key))}>
-              {props.availableFixtures.map(fixture => (
-                <SelectItem key={fixture.key} id={fixture.key}>{fixture.displayName}</SelectItem>
+            <Select
+              label="Sample account"
+              value={props.activeFixtureKey}
+              onChange={(key) => key && props.onSwitchFixture(String(key))}
+            >
+              {props.availableFixtures.map((fixture) => (
+                <SelectItem key={fixture.key} id={fixture.key}>
+                  {fixture.displayName}
+                </SelectItem>
               ))}
             </Select>
           </div>
@@ -274,9 +311,9 @@ export function ProjectsHome(props: ProjectsHomeProps) {
       <Dialog
         title={pendingArchive ? `Archive ${pendingArchive.style.styleName}?` : 'Archive this pack?'}
         isOpen={pendingArchive !== null}
-        onOpenChange={open => !open && setPendingArchive(null)}
+        onOpenChange={(open) => !open && setPendingArchive(null)}
       >
-        {close => (
+        {(close) => (
           <>
             <p>It leaves your list. Nothing is deleted. To bring it back, open Filter and sort and pick Archived.</p>
             <div className="flex flex-wrap justify-end gap-3">
@@ -299,9 +336,9 @@ export function ProjectsHome(props: ProjectsHomeProps) {
       <Dialog
         title={pendingDelete ? `Delete ${pendingDelete.style.styleName} permanently?` : 'Delete draft pack?'}
         isOpen={pendingDelete !== null}
-        onOpenChange={open => !open && setPendingDelete(null)}
+        onOpenChange={(open) => !open && setPendingDelete(null)}
       >
-        {close => (
+        {(close) => (
           <>
             <p>This permanently deletes this unsubmitted draft and its uploaded files. This cannot be undone.</p>
             <div className="flex flex-wrap justify-end gap-3">

@@ -30,7 +30,7 @@ export function VectorCraftSheet({
     if (!isOpen) return;
     let active = true;
     techPackApiClient.getDrawingTools().then(
-      res => {
+      (res) => {
         if (active) setAvailable(res.vectorCraftAvailable);
       },
       () => {
@@ -87,15 +87,16 @@ export function VectorCraftSheet({
       title="VectorCraft CAD workbench"
       width="wide"
       isOpen
-      onOpenChange={open => {
+      onOpenChange={(open) => {
         if (!open) onClose();
       }}
     >
-      {close => (
+      {(close) => (
         <div className="flex flex-col gap-4">
           {available === false ? (
             <p className="rounded-card bg-surface p-4 text-[15px] text-muted">
-              The advanced vector editor is not enabled on this studio. You can upload your own flat sketch, photo, SVG, PDF, or Adobe Illustrator (.ai) file directly in the Drawings or Files section instead.
+              The advanced vector editor is not enabled on this studio. You can upload your own flat sketch, photo, SVG,
+              PDF, or Adobe Illustrator (.ai) file directly in the Drawings or Files section instead.
             </p>
           ) : (
             <>

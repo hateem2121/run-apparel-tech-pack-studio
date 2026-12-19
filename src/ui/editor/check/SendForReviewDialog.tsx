@@ -3,10 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Key } from 'react-aria-components';
 import { useMediaQuery } from '../../../components/useMediaQuery';
 import type { ProjectAssetRecord, TechPackProject } from '../../../domain/schemas';
-import type {
-  EnrichedSubmissionSummary,
-  SubmissionFrozenAsset,
-} from '../../../domain/submissionWorkflowSchemas';
+import type { EnrichedSubmissionSummary, SubmissionFrozenAsset } from '../../../domain/submissionWorkflowSchemas';
 import type { ValidationReadinessReport } from '../../../domain/validationEngine';
 import { ApiRequestError, techPackApiClient } from '../../../services/apiClient';
 import { downloadBase64File } from '../../../services/browserDownload';
@@ -16,7 +13,7 @@ import { Dialog } from '../../components/Dialog';
 import { Select, SelectItem } from '../../components/Select';
 import { Sheet } from '../../components/Sheet';
 import { StatusChip } from '../../components/StatusChip';
-import { StepFlow, type FlowStep } from '../../components/StepFlow';
+import { type FlowStep, StepFlow } from '../../components/StepFlow';
 import { TextField } from '../../components/TextField';
 import { CHECK_SEND } from '../../copy/terms';
 import {
@@ -48,10 +45,7 @@ export interface SendForReviewDialogProps {
   isSavingDraft: boolean;
   onSaveWorkingDraft(): Promise<boolean>;
   onOpenPdfPublisher?: () => void;
-  onCommitted(
-    receipt: CommittedReceiptState,
-    updatedSubmissions: EnrichedSubmissionSummary[],
-  ): Promise<void> | void;
+  onCommitted(receipt: CommittedReceiptState, updatedSubmissions: EnrichedSubmissionSummary[]): Promise<void> | void;
   onInspectSubmission(submissionId: string): void;
   onStatusMessage?: (type: 'success' | 'error', message: string) => void;
 }
@@ -76,13 +70,7 @@ export function SendForReviewDialog(props: SendForReviewDialogProps) {
       {body}
     </Sheet>
   ) : (
-    <Dialog
-      title={CHECK_SEND.sendAction}
-      size="wide"
-      isOpen={isOpen}
-      onOpenChange={onOpenChange}
-      isDismissable
-    >
+    <Dialog title={CHECK_SEND.sendAction} size="wide" isOpen={isOpen} onOpenChange={onOpenChange} isDismissable>
       {body}
     </Dialog>
   );
@@ -103,14 +91,8 @@ function SendForReviewSteps({
   onDone,
 }: SendForReviewDialogProps & { onDone(): void }) {
   const nextSeq = (submissions[0]?.submissionSequence ?? 0) + 1;
-  const sharedAssets = useMemo(
-    () => projectAssets.filter(asset => asset.isSubmissionShared),
-    [projectAssets],
-  );
-  const privateAssets = useMemo(
-    () => projectAssets.filter(asset => !asset.isSubmissionShared),
-    [projectAssets],
-  );
+  const sharedAssets = useMemo(() => projectAssets.filter((asset) => asset.isSubmissionShared), [projectAssets]);
+  const privateAssets = useMemo(() => projectAssets.filter((asset) => !asset.isSubmissionShared), [projectAssets]);
 
   const [stepKey, setStepKey] = useState<Key>('check');
   const [subTitle, setSubTitle] = useState(
@@ -119,46 +101,36 @@ function SendForReviewSteps({
   const [customerNotes, setCustomerNotes] = useState('');
   const [devQuestions, setDevQuestions] = useState('');
   const [selectedReviewAreas, setSelectedReviewAreas] = useState<string[]>([]);
-  const [selectedAssetIds, setSelectedAssetIds] = useState<string[]>(() =>
-    sharedAssets.map(asset => asset.id),
-  );
+  const [selectedAssetIds, setSelectedAssetIds] = useState<string[]>(() => sharedAssets.map((asset) => asset.id));
   const attachmentPicksChanged = useRef(false);
-  const [previousSubmissionId, setPreviousSubmissionId] = useState<string>(
-    () => submissions[0]?.id ?? '',
-  );
+  const [previousSubmissionId, setPreviousSubmissionId] = useState<string>(() => submissions[0]?.id ?? '');
   const [confirmedByUser, setConfirmedByUser] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [committedReceipt, setCommittedReceipt] = useState<CommittedReceiptState | null>(null);
   const committedRef = useRef(false);
-  const [idempotencyKey] = useState(
-    () => `subwiz_${project.id}_rev${project.revisionNumber}_${Date.now()}`,
-  );
+  const [idempotencyKey] = useState(() => `subwiz_${project.id}_rev${project.revisionNumber}_${Date.now()}`);
 
   useEffect(() => {
     if (!draftSaved) setConfirmedByUser(false);
   }, [draftSaved]);
 
   useEffect(() => {
-    const sharedIds = sharedAssets.map(asset => asset.id);
-    setSelectedAssetIds(current =>
-      attachmentPicksChanged.current
-        ? current.filter(id => sharedIds.includes(id))
-        : sharedIds,
+    const sharedIds = sharedAssets.map((asset) => asset.id);
+    setSelectedAssetIds((current) =>
+      attachmentPicksChanged.current ? current.filter((id) => sharedIds.includes(id)) : sharedIds,
     );
   }, [sharedAssets]);
 
   const metrics = useMemo(() => {
     const unverifiedPomCount = project.pointsOfMeasure.filter(
-      p => p.baseSizeValue.verificationStatus === 'unverified',
+      (p) => p.baseSizeValue.verificationStatus === 'unverified',
     ).length;
     const unverifiedBomCount = project.bomEntries.filter(
-      b => b.consumptionPerUnit.verificationStatus === 'unverified',
+      (b) => b.consumptionPerUnit.verificationStatus === 'unverified',
     ).length;
     const baseSizeCode =
-      project.sizeSystem.sizes.find(s => s.isBaseSize)?.code ??
-      project.sizeSystem.sizes[0]?.code ??
-      'M';
+      project.sizeSystem.sizes.find((s) => s.isBaseSize)?.code ?? project.sizeSystem.sizes[0]?.code ?? 'M';
     return { unverifiedPomCount, unverifiedBomCount, baseSizeCode };
   }, [project]);
 
@@ -205,17 +177,12 @@ function SendForReviewSteps({
       try {
         await onCommitted(receipt, res.submissions);
       } catch {
-        onStatusMessage?.(
-          'error',
-          'Your submission was received. Refresh the pack to see its latest status.',
-        );
+        onStatusMessage?.('error', 'Your submission was received. Refresh the pack to see its latest status.');
       }
       return true;
     } catch (err) {
       const msg =
-        err instanceof ApiRequestError
-          ? err.message
-          : 'We could not confirm that your pack was sent. Try again.';
+        err instanceof ApiRequestError ? err.message : 'We could not confirm that your pack was sent. Try again.';
       setSubmitError(msg);
       onStatusMessage?.('error', msg);
       return false;
@@ -230,10 +197,7 @@ function SendForReviewSteps({
       downloadBase64File(res.pdfBase64, 'application/pdf', res.fileName);
       onStatusMessage?.('success', `Downloaded submitted PDF (${res.fileName}).`);
     } catch (err) {
-      onStatusMessage?.(
-        'error',
-        err instanceof Error ? err.message : 'We could not download the submitted PDF.',
-      );
+      onStatusMessage?.('error', err instanceof Error ? err.message : 'We could not download the submitted PDF.');
     }
   };
 
@@ -258,12 +222,11 @@ function SendForReviewSteps({
             <div className="flex flex-col gap-1 rounded-card bg-surface p-4">
               <span className="text-[13px] text-muted">What is in this draft</span>
               <span className="font-mono text-[15px] text-text tabular-nums">
-                {project.pointsOfMeasure.length}{' '}
-                {project.pointsOfMeasure.length === 1 ? 'measurement' : 'measurements'} ·{' '}
-                {project.bomEntries.length} {project.bomEntries.length === 1 ? 'part' : 'parts'} ·{' '}
+                {project.pointsOfMeasure.length} {project.pointsOfMeasure.length === 1 ? 'measurement' : 'measurements'}{' '}
+                · {project.bomEntries.length} {project.bomEntries.length === 1 ? 'part' : 'parts'} ·{' '}
                 {project.constructionSpecs.length}{' '}
-                {project.constructionSpecs.length === 1 ? 'sewing step' : 'sewing steps'} ·{' '}
-                {project.drawings.length} {project.drawings.length === 1 ? 'drawing' : 'drawings'}
+                {project.constructionSpecs.length === 1 ? 'sewing step' : 'sewing steps'} · {project.drawings.length}{' '}
+                {project.drawings.length === 1 ? 'drawing' : 'drawings'}
               </span>
               <span className="text-[13px] text-muted">
                 Unit: {project.baseMeasurementUnit} · Starting size: {metrics.baseSizeCode}
@@ -278,12 +241,10 @@ function SendForReviewSteps({
                 : `${validationReport.counts.errors} missing`}
             </StatusChip>
             <span className="text-[15px] text-text">
-              {validationReport.counts.warnings}{' '}
-              {validationReport.counts.warnings === 1 ? 'check' : 'checks'} to review ·{' '}
-              {metrics.unverifiedPomCount} unchecked{' '}
-              {metrics.unverifiedPomCount === 1 ? 'measurement' : 'measurements'} ·{' '}
-              {metrics.unverifiedBomCount} unchecked{' '}
-              {metrics.unverifiedBomCount === 1 ? 'part' : 'parts'}
+              {validationReport.counts.warnings} {validationReport.counts.warnings === 1 ? 'check' : 'checks'} to review
+              · {metrics.unverifiedPomCount} unchecked{' '}
+              {metrics.unverifiedPomCount === 1 ? 'measurement' : 'measurements'} · {metrics.unverifiedBomCount}{' '}
+              unchecked {metrics.unverifiedBomCount === 1 ? 'part' : 'parts'}
             </span>
           </div>
 
@@ -296,18 +257,14 @@ function SendForReviewSteps({
                 Draft notes do not block sending for review. Staff will see them alongside your copy.
               </p>
               <ul className="flex flex-col gap-2 pt-1">
-                {validationReport.findings.slice(0, 10).map(finding => (
+                {validationReport.findings.slice(0, 10).map((finding) => (
                   <li key={finding.id} className="flex flex-col gap-1 rounded-card bg-wash p-3">
                     <div className="flex flex-wrap items-center gap-2">
-                      <StatusChip tone={severityTone(finding.severity)}>
-                        {severityLabel(finding.severity)}
-                      </StatusChip>
+                      <StatusChip tone={severityTone(finding.severity)}>{severityLabel(finding.severity)}</StatusChip>
                       <span className="text-[13px] text-muted">{findingStepName(finding)}</span>
                     </div>
                     <span className="text-[15px] font-semibold text-text">{finding.title}</span>
-                    <span className="text-[15px] text-muted">
-                      {translateRemediationHint(finding.remediationHint)}
-                    </span>
+                    <span className="text-[15px] text-muted">{translateRemediationHint(finding.remediationHint)}</span>
                   </li>
                 ))}
               </ul>
@@ -325,8 +282,8 @@ function SendForReviewSteps({
         <div className="flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-surface p-4">
             <p className="max-w-prose text-[15px] text-text">
-              Staff get a locked copy of revision {project.revisionNumber}, its factory PDF, and any
-              shared files you tick below.
+              Staff get a locked copy of revision {project.revisionNumber}, its factory PDF, and any shared files you
+              tick below.
             </p>
             {onOpenPdfPublisher && (
               <Button
@@ -353,20 +310,20 @@ function SendForReviewSteps({
               </p>
             ) : (
               <div className="flex flex-col gap-1">
-                {sharedAssets.map(asset => (
+                {sharedAssets.map((asset) => (
                   <CheckboxRow
                     key={asset.id}
                     label={asset.fileName}
                     description={`${asset.assetCategory} · ${(asset.sizeBytes / 1024).toFixed(1)} KB`}
                     isSelected={selectedAssetIds.includes(asset.id)}
-                    onChange={checked => {
+                    onChange={(checked) => {
                       attachmentPicksChanged.current = true;
-                      setSelectedAssetIds(prev =>
+                      setSelectedAssetIds((prev) =>
                         checked
                           ? prev.includes(asset.id)
                             ? prev
                             : [...prev, asset.id]
-                          : prev.filter(id => id !== asset.id),
+                          : prev.filter((id) => id !== asset.id),
                       );
                     }}
                   />
@@ -381,11 +338,9 @@ function SendForReviewSteps({
                 <Lock aria-hidden className="size-4" />
                 Private files kept off this copy ({privateAssets.length})
               </h4>
-              <p className="text-[15px] text-muted">
-                Private files are never shared with RUN APPAREL staff.
-              </p>
+              <p className="text-[15px] text-muted">Private files are never shared with RUN APPAREL staff.</p>
               <ul className="flex flex-col gap-1 text-[15px] text-muted">
-                {privateAssets.map(asset => (
+                {privateAssets.map((asset) => (
                   <li key={asset.id} className="truncate">
                     {asset.fileName}
                   </li>
@@ -427,19 +382,15 @@ function SendForReviewSteps({
           />
 
           <div className="flex flex-col gap-2 rounded-card bg-surface p-4">
-            <h4 className="text-[15px] font-semibold text-text">
-              Which steps should staff check first? (optional)
-            </h4>
+            <h4 className="text-[15px] font-semibold text-text">Which steps should staff check first? (optional)</h4>
             <div className="grid gap-1 sm:grid-cols-2">
-              {REQUESTED_REVIEW_AREAS.map(area => (
+              {REQUESTED_REVIEW_AREAS.map((area) => (
                 <CheckboxRow
                   key={area}
                   label={area}
                   isSelected={selectedReviewAreas.includes(area)}
-                  onChange={checked =>
-                    setSelectedReviewAreas(prev =>
-                      checked ? [...prev, area] : prev.filter(item => item !== area),
-                    )
+                  onChange={(checked) =>
+                    setSelectedReviewAreas((prev) => (checked ? [...prev, area] : prev.filter((item) => item !== area)))
                   }
                 />
               ))}
@@ -450,13 +401,13 @@ function SendForReviewSteps({
             <Select
               label="Link to an earlier round"
               value={previousSubmissionId || '__none__'}
-              onChange={key => {
+              onChange={(key) => {
                 const value = String(key ?? '__none__');
                 setPreviousSubmissionId(value === '__none__' ? '' : value);
               }}
             >
               <SelectItem id="__none__">No link to an earlier round</SelectItem>
-              {submissions.map(sub => (
+              {submissions.map((sub) => (
                 <SelectItem key={sub.id} id={sub.id}>
                   {`Submission #${sub.submissionSequence} · Rev ${sub.submittedRevision} (${submissionStateShortLabel(sub.submissionState)})`}
                 </SelectItem>
@@ -472,9 +423,7 @@ function SendForReviewSteps({
       nextLabel: isSubmitting ? CHECK_SEND.sending : CHECK_SEND.sendAction,
       nextTestId: 'btn-commit-submission',
       isComplete: draftSaved && confirmedByUser,
-      whyNotComplete: !draftSaved
-        ? 'Save the pack above to go on.'
-        : 'Tick the confirmation box above to send.',
+      whyNotComplete: !draftSaved ? 'Save the pack above to go on.' : 'Tick the confirmation box above to send.',
       isDisabled: locked,
       content: (
         <div className="flex flex-col gap-4">
@@ -483,11 +432,7 @@ function SendForReviewSteps({
               <p className="text-[15px] font-semibold text-text">
                 Save the pack first so your latest edits are included.
               </p>
-              <Button
-                size="small"
-                isDisabled={isSavingDraft}
-                onPress={() => void onSaveWorkingDraft()}
-              >
+              <Button size="small" isDisabled={isSavingDraft} onPress={() => void onSaveWorkingDraft()}>
                 {isSavingDraft ? 'Saving pack…' : 'Save pack'}
               </Button>
             </div>
@@ -497,13 +442,10 @@ function SendForReviewSteps({
             <h4 className="text-body font-bold text-text">Check what you are sharing</h4>
             <p className="text-[15px] text-muted">{CHECK_SEND.confirmHelp}</p>
             {selectedAssetIds.length > 0 ? (
-              <ul
-                aria-label="Files to share"
-                className="list-disc space-y-1 pl-5 text-[15px] text-text"
-              >
+              <ul aria-label="Files to share" className="list-disc space-y-1 pl-5 text-[15px] text-text">
                 {sharedAssets
-                  .filter(asset => selectedAssetIds.includes(asset.id))
-                  .map(asset => (
+                  .filter((asset) => selectedAssetIds.includes(asset.id))
+                  .map((asset) => (
                     <li key={asset.id} className="break-words">
                       {asset.fileName}
                     </li>
@@ -515,7 +457,7 @@ function SendForReviewSteps({
             {submissions.length > 0 && (
               <p className="text-[15px] text-muted">
                 {previousSubmissionId
-                  ? `Linked to Submission #${submissions.find(s => s.id === previousSubmissionId)?.submissionSequence ?? 'selected'}.`
+                  ? `Linked to Submission #${submissions.find((s) => s.id === previousSubmissionId)?.submissionSequence ?? 'selected'}.`
                   : 'Not linked to an earlier round.'}
               </p>
             )}
@@ -564,8 +506,8 @@ function SendForReviewSteps({
               {committedReceipt.frozenAssets.length === 1 ? 'file' : 'files'}.
             </p>
             <p className="text-[15px] text-muted">
-              {factoryApprovalLabel(committedReceipt.submission.factoryApprovalStatus)}. Physical
-              sample sign-off is a separate step.
+              {factoryApprovalLabel(committedReceipt.submission.factoryApprovalStatus)}. Physical sample sign-off is a
+              separate step.
             </p>
             {committedReceipt.notificationWarning && (
               <p className="text-[15px] text-warning">{committedReceipt.notificationWarning}</p>
@@ -574,10 +516,7 @@ function SendForReviewSteps({
 
           <div className="flex flex-wrap gap-2">
             {committedReceipt.submission.submittedPdfAvailable && (
-              <Button
-                size="small"
-                onPress={() => void downloadSubmittedPdf(committedReceipt.submission.id)}
-              >
+              <Button size="small" onPress={() => void downloadSubmittedPdf(committedReceipt.submission.id)}>
                 <Download aria-hidden className="size-4" />
                 Download submitted PDF
               </Button>
@@ -604,19 +543,12 @@ function SendForReviewSteps({
             </summary>
             <div className="flex flex-col gap-1 pb-3 font-mono text-[13px] text-muted">
               <span>ID: {committedReceipt.submission.id}</span>
-              <span>
-                Snapshot hash: {committedReceipt.submission.snapshotSha256Hex.slice(0, 20)}…
-              </span>
+              <span>Snapshot hash: {committedReceipt.submission.snapshotSha256Hex.slice(0, 20)}…</span>
               {committedReceipt.submission.submittedPdfSha256Hex && (
-                <span>
-                  PDF hash: {committedReceipt.submission.submittedPdfSha256Hex.slice(0, 20)}…
-                </span>
+                <span>PDF hash: {committedReceipt.submission.submittedPdfSha256Hex.slice(0, 20)}…</span>
               )}
               {committedReceipt.supersededSubmissionIds.length > 0 && (
-                <span>
-                  Replaced earlier active round(s):{' '}
-                  {committedReceipt.supersededSubmissionIds.join(', ')}
-                </span>
+                <span>Replaced earlier active round(s): {committedReceipt.supersededSubmissionIds.join(', ')}</span>
               )}
             </div>
           </details>
@@ -633,13 +565,13 @@ function SendForReviewSteps({
         label={CHECK_SEND.sendAction}
         steps={steps}
         selectedKey={stepKey}
-        onSelectionChange={next => {
+        onSelectionChange={(next) => {
           const nextId = String(next);
           if (committedRef.current && nextId !== 'receipt') return;
           if (nextId === 'receipt' && !committedRef.current) return;
           setStepKey(next);
         }}
-        onBeforeNext={async fromStepId => {
+        onBeforeNext={async (fromStepId) => {
           if (fromStepId === 'confirm') {
             return await commitSubmission();
           }

@@ -1,9 +1,9 @@
 import type { PdfSectionId } from '../../domain/pdfPublishingSchemas';
+import type { TechPackProject } from '../../domain/schemas';
 import { PDF_SECTION_STEP_KEY } from '../../domain/stepNames';
 import type { FieldChangeEntry } from '../../domain/submissionComparisonEngine';
 import type { FeedbackSection } from '../../domain/submissionWorkflowSchemas';
 import type { ValidationSection } from '../../domain/validationEngine';
-import type { TechPackProject } from '../../domain/schemas';
 import { STEPS, WHOLE_PACK } from '../copy/terms';
 
 /**
@@ -14,7 +14,7 @@ import { STEPS, WHOLE_PACK } from '../copy/terms';
 export type StepKey = (typeof STEPS)[number]['key'];
 export type StepOrWholePack = StepKey | 'whole_pack';
 
-export const STEP_ORDER: StepKey[] = STEPS.map(step => step.key);
+export const STEP_ORDER: StepKey[] = STEPS.map((step) => step.key);
 
 export function isSamplesVisibleForProject(
   project: Pick<TechPackProject, 'sampleRounds'>,
@@ -27,11 +27,11 @@ export function visibleStepsForProject(
   project: Pick<TechPackProject, 'sampleRounds'>,
   submissionCount: number,
 ): StepKey[] {
-  return STEP_ORDER.filter(key => key !== 'samples' || isSamplesVisibleForProject(project, submissionCount));
+  return STEP_ORDER.filter((key) => key !== 'samples' || isSamplesVisibleForProject(project, submissionCount));
 }
 
 export function stepName(key: StepOrWholePack): string {
-  return key === 'whole_pack' ? WHOLE_PACK : STEPS.find(step => step.key === key)!.name;
+  return key === 'whole_pack' ? WHOLE_PACK : (STEPS.find((step) => step.key === key)?.name ?? key);
 }
 
 export const STEP_OF_VALIDATION_SECTION: Record<ValidationSection, StepKey> = {
@@ -96,11 +96,11 @@ export function groupByStep<S extends string>(
 ): SectionGroup<S>[] {
   const order: StepOrWholePack[] = [...STEP_ORDER, 'whole_pack'];
   return order
-    .map(key => ({
+    .map((key) => ({
       name: stepName(key),
       items: (Object.entries(labels) as [S, string][])
         .filter(([value]) => stepOf[value] === key)
         .map(([value, label]) => ({ value, label })),
     }))
-    .filter(group => group.items.length > 0);
+    .filter((group) => group.items.length > 0);
 }

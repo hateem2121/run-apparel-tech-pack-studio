@@ -2,10 +2,10 @@ import type { ReactNode } from 'react';
 import {
   Menu as AriaMenu,
   MenuItem as AriaMenuItem,
-  MenuTrigger,
   composeRenderProps,
   type Key,
   type MenuItemProps,
+  MenuTrigger,
 } from 'react-aria-components';
 import { Popover } from './Popover';
 
@@ -30,7 +30,12 @@ export function Menu({ trigger, label, onAction, children, disabledKeys, default
     <MenuTrigger defaultOpen={defaultOpen}>
       {trigger}
       <Popover placement="bottom end">
-        <AriaMenu aria-label={label} onAction={onAction} disabledKeys={disabledKeys} className="flex min-w-56 flex-col outline-hidden">
+        <AriaMenu
+          aria-label={label}
+          onAction={onAction}
+          disabledKeys={disabledKeys}
+          className="flex min-w-56 flex-col outline-hidden"
+        >
           {children}
         </AriaMenu>
       </Popover>
@@ -45,7 +50,7 @@ export function MenuItem(props: MenuItemProps) {
       {...props}
       className={composeRenderProps(
         props.className,
-        extra =>
+        (extra) =>
           `flex min-h-11 cursor-pointer items-center gap-3 rounded-button px-3 text-body text-text outline-hidden data-focused:bg-wash data-disabled:cursor-not-allowed data-disabled:opacity-50 ${extra ?? ''}`,
       )}
     />

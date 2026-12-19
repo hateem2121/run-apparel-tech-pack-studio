@@ -1,4 +1,4 @@
-import { forwardRef, useState, type ReactNode } from 'react';
+import { forwardRef, type ReactNode, useState } from 'react';
 import { formatDimensionDisplay, formatImperialFraction } from '../../../domain/measurementEngine';
 import { createUserTraceableNumber, type PointOfMeasure, type SizeEntry } from '../../../domain/schemas';
 import { Button } from '../../components/Button';
@@ -29,8 +29,8 @@ export const MeasurementCard = forwardRef<HTMLHeadingElement, MeasurementCardPro
   headingRef,
 ) {
   const [editingMeta, setEditingMeta] = useState(false);
-  const base = sizes.find(size => size.isBaseSize);
-  const others = sizes.filter(size => !size.isBaseSize && size.applicable !== false);
+  const base = sizes.find((size) => size.isBaseSize);
+  const others = sizes.filter((size) => !size.isBaseSize && size.applicable !== false);
   const now = () => new Date().toISOString();
   const even = hasEvenAllowedDifference(pom);
   const allowNegative = pom.allowNegativeValues === true;
@@ -45,27 +45,29 @@ export const MeasurementCard = forwardRef<HTMLHeadingElement, MeasurementCardPro
         </div>
         {editingMeta && !isReadOnly ? (
           <div className="grid gap-4 rounded-card bg-wash p-4">
-            <TextField
-              label="Measurement name"
-              value={pom.name}
-              onChange={name => onChange({ ...pom, name })}
-            />
+            <TextField label="Measurement name" value={pom.name} onChange={(name) => onChange({ ...pom, name })} />
             <TextField
               label={TERMS.howToMeasure.plain}
               value={pom.measurementMethod}
               placeholder="e.g. Measure flat across chest 1 in below armhole"
-              onChange={measurementMethod => onChange({ ...pom, measurementMethod })}
+              onChange={(measurementMethod) => onChange({ ...pom, measurementMethod })}
             />
           </div>
         ) : (
           <>
-            <h3 ref={headingRef} tabIndex={-1} className="font-display text-[22px] font-bold [overflow-wrap:anywhere] outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus" dir="auto">
+            <h3
+              ref={headingRef}
+              tabIndex={-1}
+              className="font-display text-[22px] font-bold [overflow-wrap:anywhere] outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
+              dir="auto"
+            >
               {pom.name}
             </h3>
             <div className="flex flex-col gap-1">
               <p className="text-[15px] font-semibold text-muted">{TERMS.howToMeasure.plain}</p>
               <p className="[overflow-wrap:anywhere]" dir="auto">
-                {pom.measurementMethod.trim() || 'Not written yet — click “Edit name & guide” below, or let RUN APPAREL confirm.'}
+                {pom.measurementMethod.trim() ||
+                  'Not written yet — click “Edit name & guide” below, or let RUN APPAREL confirm.'}
               </p>
             </div>
           </>
@@ -82,12 +84,12 @@ export const MeasurementCard = forwardRef<HTMLHeadingElement, MeasurementCardPro
         allowZero={allowNegative}
         isReadOnly={isReadOnly}
         description={HELP.startingValue}
-        onChange={value => onChange(setStartingValue(pom, value, actorId, now()))}
+        onChange={(value) => onChange(setStartingValue(pom, value, actorId, now()))}
       />
 
       {!isReadOnly && (
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="small" variant="quiet" onPress={() => setEditingMeta(v => !v)}>
+          <Button size="small" variant="quiet" onPress={() => setEditingMeta((v) => !v)}>
             {editingMeta ? 'Done editing details' : 'Edit name & guide'}
           </Button>
           {onDelete && (
@@ -106,12 +108,14 @@ export const MeasurementCard = forwardRef<HTMLHeadingElement, MeasurementCardPro
           unit={pom.unit}
           isReadOnly={isReadOnly}
           description={HELP.allowedDifference}
-          onChange={value => onChange(setAllowedDifference(pom, value, actorId, now()))}
+          onChange={(value) => onChange(setAllowedDifference(pom, value, actorId, now()))}
         />
       ) : (
         <p className="text-muted">
-          {TERMS.allowedDifference.plain}: smaller by up to {formatDimensionDisplay(Math.abs(pom.toleranceMinus.value ?? 0), pom.precisionDecimals)},
-          larger by up to {formatDimensionDisplay(Math.abs(pom.tolerancePlus.value ?? 0), pom.precisionDecimals)} {pom.unit}. Switch to Table view above to edit uneven minus/plus tolerances.
+          {TERMS.allowedDifference.plain}: smaller by up to{' '}
+          {formatDimensionDisplay(Math.abs(pom.toleranceMinus.value ?? 0), pom.precisionDecimals)}, larger by up to{' '}
+          {formatDimensionDisplay(Math.abs(pom.tolerancePlus.value ?? 0), pom.precisionDecimals)} {pom.unit}. Switch to
+          Table view above to edit uneven minus/plus tolerances.
         </p>
       )}
 
@@ -123,7 +127,7 @@ export const MeasurementCard = forwardRef<HTMLHeadingElement, MeasurementCardPro
           unit={pom.unit}
           isReadOnly={isReadOnly}
           description={HELP.otherSizes}
-          onChange={value => onChange(setStep(pom, value))}
+          onChange={(value) => onChange(setStep(pom, value))}
         />
       )}
 
@@ -136,7 +140,7 @@ export const MeasurementCard = forwardRef<HTMLHeadingElement, MeasurementCardPro
           </p>
           {pom.gradingMethod === 'manual' && !isReadOnly ? (
             <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
-              {others.map(size => (
+              {others.map((size) => (
                 <MeasureField
                   key={size.id}
                   label={`Size ${size.code}`}
@@ -144,7 +148,7 @@ export const MeasurementCard = forwardRef<HTMLHeadingElement, MeasurementCardPro
                   unit={pom.unit}
                   allowNegative={allowNegative}
                   allowZero={allowNegative}
-                  onChange={val =>
+                  onChange={(val) =>
                     onChange({
                       ...pom,
                       gradedValues: {
@@ -158,7 +162,7 @@ export const MeasurementCard = forwardRef<HTMLHeadingElement, MeasurementCardPro
             </div>
           ) : (
             <ul className="flex flex-wrap gap-x-5 gap-y-1 font-mono" aria-label={TERMS.otherSizes.plain}>
-              {others.map(size => {
+              {others.map((size) => {
                 const value = pom.gradedValues[size.code]?.value ?? null;
                 return (
                   <li key={size.id}>
@@ -176,7 +180,9 @@ export const MeasurementCard = forwardRef<HTMLHeadingElement, MeasurementCardPro
             </ul>
           )}
           {pom.gradingMethod !== 'manual' && pom.gradingMethod !== 'incremental' && (
-            <p className="text-[15px] text-muted">Calculated automatically from your grading rule (switch to Table view to adjust rules).</p>
+            <p className="text-[15px] text-muted">
+              Calculated automatically from your grading rule (switch to Table view to adjust rules).
+            </p>
           )}
         </div>
       )}

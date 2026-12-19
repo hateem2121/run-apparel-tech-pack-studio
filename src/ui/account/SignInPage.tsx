@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { Form } from 'react-aria-components';
 import type { WorkspaceRole } from '../../domain/schemas';
 import { ApiRequestError, techPackApiClient } from '../../services/apiClient';
@@ -19,7 +19,8 @@ export type SignInPageProps = {
   notice?: string | null;
 };
 
-const roleWords = (role: WorkspaceRole) => (role === 'customer' ? 'a customer' : role === 'staff' ? 'RUN APPAREL staff' : 'an administrator');
+const roleWords = (role: WorkspaceRole) =>
+  role === 'customer' ? 'a customer' : role === 'staff' ? 'RUN APPAREL staff' : 'an administrator';
 
 /** The page for someone who is not signed in (Plan 2, Task 8): one short form at a time, reached by links. */
 export function SignInPage({ emailDeliveryMode, bootstrapStatus, onAuthChanged, notice }: SignInPageProps) {
@@ -35,6 +36,7 @@ export function SignInPage({ emailDeliveryMode, bootstrapStatus, onAuthChanged, 
 
   // A new form moves focus to its heading, so a screen reader says where you are.
   useEffect(() => {
+    void mode;
     if (firstRender.current) {
       firstRender.current = false;
       return;
@@ -47,7 +49,12 @@ export function SignInPage({ emailDeliveryMode, bootstrapStatus, onAuthChanged, 
     setMode(next);
   };
   const canSetUp = !bootstrapStatus.isBootstrapped && bootstrapStatus.bootstrapTokenConfigured;
-  const title = { sign_in: ACCOUNT.signInTitle, reset: ACCOUNT.resetTitle, invite: ACCOUNT.inviteTitle, first_admin: ACCOUNT.firstAdminTitle }[mode];
+  const title = {
+    sign_in: ACCOUNT.signInTitle,
+    reset: ACCOUNT.resetTitle,
+    invite: ACCOUNT.inviteTitle,
+    first_admin: ACCOUNT.firstAdminTitle,
+  }[mode];
 
   return (
     <div className="mx-auto flex w-full max-w-md flex-col gap-6 rounded-panel bg-surface p-6 font-display text-body text-text sm:p-8">
@@ -67,7 +74,7 @@ export function SignInPage({ emailDeliveryMode, bootstrapStatus, onAuthChanged, 
         <SignInForm
           email={email}
           onEmail={setEmail}
-          onError={text => setMessage({ tone: 'error', text })}
+          onError={(text) => setMessage({ tone: 'error', text })}
           onSignedIn={onAuthChanged}
         />
       )}
@@ -130,14 +137,23 @@ function SignInForm({
       await onSignedIn();
     } catch (failure) {
       // The same words whether the email is known or not.
-      onError(failure instanceof ApiRequestError && failure.status === 401 ? ACCOUNT.wrongPassword : ACCOUNT.signInFailed);
+      onError(
+        failure instanceof ApiRequestError && failure.status === 401 ? ACCOUNT.wrongPassword : ACCOUNT.signInFailed,
+      );
       setBusy(false);
     }
   };
   return (
     <Form onSubmit={submit} className="flex flex-col gap-5">
       <TextField label="Email" type="email" autoComplete="username" isRequired value={email} onChange={onEmail} />
-      <TextField label="Password" type="password" autoComplete="current-password" isRequired value={password} onChange={setPassword} />
+      <TextField
+        label="Password"
+        type="password"
+        autoComplete="current-password"
+        isRequired
+        value={password}
+        onChange={setPassword}
+      />
       <Button type="submit" variant="primary" isDisabled={busy} className="self-start">
         {busy ? ACCOUNT.signingIn : 'Sign in'}
       </Button>
@@ -193,7 +209,10 @@ export function ResetForm({
       setNewPassword('');
       await onDone();
     } catch (failure) {
-      onMessage({ tone: 'error', text: failure instanceof ApiRequestError && failure.status < 500 ? ACCOUNT.resetFailed : ACCOUNT.tryAgain });
+      onMessage({
+        tone: 'error',
+        text: failure instanceof ApiRequestError && failure.status < 500 ? ACCOUNT.resetFailed : ACCOUNT.tryAgain,
+      });
       setBusy(false);
     }
   };
@@ -202,9 +221,18 @@ export function ResetForm({
     <div className="flex flex-col gap-6">
       <Form onSubmit={sendCode} className="flex flex-col gap-5">
         {lockedEmail ? (
-          <p>{ACCOUNT.codeGoesTo} <span className="font-semibold break-all">{email}</span>.</p>
+          <p>
+            {ACCOUNT.codeGoesTo} <span className="font-semibold break-all">{email}</span>.
+          </p>
         ) : (
-          <TextField label="Email" type="email" autoComplete="username" isRequired value={email} onChange={value => onEmail?.(value)} />
+          <TextField
+            label="Email"
+            type="email"
+            autoComplete="username"
+            isRequired
+            value={email}
+            onChange={(value) => onEmail?.(value)}
+          />
         )}
         <Button type="submit" variant={codeShown ? 'secondary' : 'primary'} isDisabled={busy} className="self-start">
           {codeShown ? ACCOUNT.sendAgain : ACCOUNT.sendCode}
@@ -239,7 +267,12 @@ export function ResetForm({
 
 function InviteForm({ onMessage, onJoined }: { onMessage(message: Message): void; onJoined(): Promise<void> }) {
   const [code, setCode] = useState('');
-  const [invite, setInvite] = useState<{ email: string; role: WorkspaceRole; organizationName: string; status: string } | null>(null);
+  const [invite, setInvite] = useState<{
+    email: string;
+    role: WorkspaceRole;
+    organizationName: string;
+    status: string;
+  } | null>(null);
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -253,7 +286,8 @@ function InviteForm({ onMessage, onJoined }: { onMessage(message: Message): void
     try {
       const { invitation } = await techPackApiClient.inspectInvitation(code.trim());
       setInvite(invitation);
-      if (invitation.status !== 'pending') onMessage({ tone: 'error', text: ACCOUNT.inviteNotUsable(invitation.status) });
+      if (invitation.status !== 'pending')
+        onMessage({ tone: 'error', text: ACCOUNT.inviteNotUsable(invitation.status) });
     } catch {
       onMessage({ tone: 'error', text: ACCOUNT.inviteCodeFailed });
     } finally {
@@ -284,19 +318,25 @@ function InviteForm({ onMessage, onJoined }: { onMessage(message: Message): void
           isRequired
           description={ACCOUNT.inviteCodeHelp}
           value={code}
-          onChange={value => {
+          onChange={(value) => {
             setCode(value);
             setInvite(null);
           }}
         />
-        <Button type="submit" variant={ready ? 'secondary' : 'primary'} isDisabled={busy || !code.trim()} className="self-start">
+        <Button
+          type="submit"
+          variant={ready ? 'secondary' : 'primary'}
+          isDisabled={busy || !code.trim()}
+          className="self-start"
+        >
           {ACCOUNT.checkCode}
         </Button>
       </Form>
       {ready && invite && (
         <Form onSubmit={join} className="flex flex-col gap-5">
           <p className="break-words">
-            Join <span className="font-semibold">{invite.organizationName}</span> as {roleWords(invite.role)}, with {invite.email}.
+            Join <span className="font-semibold">{invite.organizationName}</span> as {roleWords(invite.role)}, with{' '}
+            {invite.email}.
           </p>
           <TextField label="Full name" autoComplete="name" isRequired value={name} onChange={setName} />
           <TextField
@@ -330,7 +370,12 @@ function FirstAdminForm({ onMessage, onReady }: { onMessage(message: Message): v
     setBusy(true);
     onMessage(null);
     try {
-      await techPackApiClient.bootstrapFirstAdmin({ bootstrapSecret: setupCode, email: email.trim(), displayName: name.trim(), password });
+      await techPackApiClient.bootstrapFirstAdmin({
+        bootstrapSecret: setupCode,
+        email: email.trim(),
+        displayName: name.trim(),
+        password,
+      });
       setSetupCode('');
       setPassword('');
       await onReady();

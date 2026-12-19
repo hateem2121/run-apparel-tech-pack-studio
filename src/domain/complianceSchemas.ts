@@ -11,20 +11,7 @@ import { IsoDateSchema } from './sampleSchemas';
  * or in part in the XUAR or by an entity on the UFLPA Entity List).
  */
 
-export const TargetMarketSchema = z.enum([
-  'EU',
-  'UK',
-  'US',
-  'CA',
-  'SA',
-  'AE',
-  'AU',
-  'NZ',
-  'JP',
-  'PK',
-  'ROW',
-  'CUSTOM',
-]);
+export const TargetMarketSchema = z.enum(['EU', 'UK', 'US', 'CA', 'SA', 'AE', 'AU', 'NZ', 'JP', 'PK', 'ROW', 'CUSTOM']);
 export type TargetMarket = z.infer<typeof TargetMarketSchema>;
 
 export const TARGET_MARKET_LABELS: Record<TargetMarket, string> = {
@@ -43,7 +30,10 @@ export const TARGET_MARKET_LABELS: Record<TargetMarket, string> = {
 };
 
 /** ISO 3166-1 alpha-2, or empty while unknown. */
-export const CountryCodeSchema = z.union([z.literal(''), z.string().regex(/^[A-Z]{2}$/, 'Use a two-letter country code such as PK')]);
+export const CountryCodeSchema = z.union([
+  z.literal(''),
+  z.string().regex(/^[A-Z]{2}$/, 'Use a two-letter country code such as PK'),
+]);
 
 export const EconomicOperatorSchema = z.object({
   name: z.string().max(140).default(''),
@@ -95,8 +85,9 @@ export type CertificateScheme = z.infer<typeof CertificateSchemeSchema>;
  * 4 Nov 2026 policy (never imply RUN holds GOTS certification); legacy saved records
  * containing 'gots' still parse safely via CertificateSchemeSchema above.
  */
-export const SELECTABLE_CERTIFICATE_SCHEMES: readonly CertificateScheme[] =
-  CertificateSchemeSchema.options.filter(scheme => scheme !== 'gots');
+export const SELECTABLE_CERTIFICATE_SCHEMES: readonly CertificateScheme[] = CertificateSchemeSchema.options.filter(
+  (scheme) => scheme !== 'gots',
+);
 
 export const CERTIFICATE_SCHEME_LABELS: Record<CertificateScheme, string> = {
   oeko_tex_standard_100: 'OEKO-TEX STANDARD 100',
@@ -265,7 +256,18 @@ export const CareInstructionsSchema = z.object({
   waterTemperature: z.enum(['any', 'hot', 'warm', 'cold']).default('cold'),
   cycle: z.enum(['normal', 'permanent_press', 'delicate']).default('normal'),
   bleach: z.enum(['any', 'non_chlorine', 'none']).default('non_chlorine'),
-  drying: z.enum(['tumble_any', 'tumble_medium', 'tumble_low', 'tumble_no_heat', 'line_dry', 'line_dry_shade', 'drip_dry', 'dry_flat']).default('tumble_low'),
+  drying: z
+    .enum([
+      'tumble_any',
+      'tumble_medium',
+      'tumble_low',
+      'tumble_no_heat',
+      'line_dry',
+      'line_dry_shade',
+      'drip_dry',
+      'dry_flat',
+    ])
+    .default('tumble_low'),
   ironing: z.enum(['not_needed', 'any', 'warm', 'cool', 'do_not_iron']).default('cool'),
   dryCleaning: z.enum(['not_stated', 'any_solvent', 'petroleum_only', 'do_not']).default('not_stated'),
   extraInstructions: z.array(z.string().max(80)).max(6).default([]),
@@ -283,8 +285,27 @@ export type CareInstructions = z.infer<typeof CareInstructionsSchema>;
  * sleepwear up to 6X and 7 to 14); 16 CFR 1610 (Class 3 fabric may not be used in clothing).
  */
 export const CHILD_SIZE_SCALE = [
-  'NB', '0-3M', '3-6M', '6-9M', '9-12M', '12-18M', '18-24M', '2T', '3T', '4T', '5T',
-  '4', '5', '6', '6X', '7', '8', '10', '12', '14', '16',
+  'NB',
+  '0-3M',
+  '3-6M',
+  '6-9M',
+  '9-12M',
+  '12-18M',
+  '18-24M',
+  '2T',
+  '3T',
+  '4T',
+  '5T',
+  '4',
+  '5',
+  '6',
+  '6X',
+  '7',
+  '8',
+  '10',
+  '12',
+  '14',
+  '16',
 ] as const;
 export type ChildSize = (typeof CHILD_SIZE_SCALE)[number];
 
@@ -321,7 +342,22 @@ export const PackagingComponentSchema = z.object({
   id: z.string().min(1),
   kind: z.enum(['polybag', 'carton', 'hangtag', 'tissue', 'sticker', 'hanger', 'clip', 'insert', 'other']),
   customKindLabel: z.string().max(120).optional(),
-  material: z.enum(['ldpe', 'hdpe', 'pp', 'pet', 'other_plastic', 'paper', 'cardboard', 'textile', 'metal', 'wood', 'mixed', 'unknown']).default('unknown'),
+  material: z
+    .enum([
+      'ldpe',
+      'hdpe',
+      'pp',
+      'pet',
+      'other_plastic',
+      'paper',
+      'cardboard',
+      'textile',
+      'metal',
+      'wood',
+      'mixed',
+      'unknown',
+    ])
+    .default('unknown'),
   customMaterialLabel: z.string().max(120).optional(),
   weightGrams: z.number().min(0).nullable().default(null),
   /** Share of post-consumer recycled content (PPWR Article 7 counts post-consumer plastic only). */
@@ -334,7 +370,13 @@ export const PackagingComponentSchema = z.object({
 });
 export type PackagingComponent = z.infer<typeof PackagingComponentSchema>;
 
-export const PLASTIC_PACKAGING_MATERIALS = new Set<PackagingComponent['material']>(['ldpe', 'hdpe', 'pp', 'pet', 'other_plastic']);
+export const PLASTIC_PACKAGING_MATERIALS = new Set<PackagingComponent['material']>([
+  'ldpe',
+  'hdpe',
+  'pp',
+  'pet',
+  'other_plastic',
+]);
 
 export const EndOfLifeSchema = z.object({
   designedForDisassembly: z.boolean().default(false),
@@ -346,16 +388,36 @@ export const EndOfLifeSchema = z.object({
 export type EndOfLife = z.infer<typeof EndOfLifeSchema>;
 
 export const BODY_DIMENSIONS = [
-  'height', 'chest_girth', 'bust_girth', 'waist_girth', 'hip_girth', 'inside_leg_length', 'neck_girth', 'head_girth', 'hand_girth', 'foot_length',
+  'height',
+  'chest_girth',
+  'bust_girth',
+  'waist_girth',
+  'hip_girth',
+  'inside_leg_length',
+  'neck_girth',
+  'head_girth',
+  'hand_girth',
+  'foot_length',
 ] as const;
 export type BodyDimension = (typeof BODY_DIMENSIONS)[number];
 
 export const BODY_DIMENSION_LABELS: Record<BodyDimension, string> = {
-  height: 'Height', chest_girth: 'Chest', bust_girth: 'Bust', waist_girth: 'Waist', hip_girth: 'Hip',
-  inside_leg_length: 'Inside leg', neck_girth: 'Neck', head_girth: 'Head', hand_girth: 'Hand', foot_length: 'Foot',
+  height: 'Height',
+  chest_girth: 'Chest',
+  bust_girth: 'Bust',
+  waist_girth: 'Waist',
+  hip_girth: 'Hip',
+  inside_leg_length: 'Inside leg',
+  neck_girth: 'Neck',
+  head_girth: 'Head',
+  hand_girth: 'Hand',
+  foot_length: 'Foot',
 };
 
-export const BodyRangeSchema = z.object({ min: z.number().positive().nullable().default(null), max: z.number().positive().nullable().default(null) });
+export const BodyRangeSchema = z.object({
+  min: z.number().positive().nullable().default(null),
+  max: z.number().positive().nullable().default(null),
+});
 
 /** Size label body dimensions in centimetres, chosen by the user (the ISO 8559-2:2025 text was not read). */
 export const SizeLabelSchema = z.object({
@@ -390,14 +452,22 @@ export const ComplianceProfileSchema = z.object({
   endOfLife: EndOfLifeSchema.optional(),
   sizeLabel: SizeLabelSchema.optional(),
   /** Identifiers for a product passport (ESPR (EU) 2024/1781, Annex III points (b), (c), (d), (g), (j)). */
-  passportIdentifiers: z.object({
-    uniqueProductIdentifier: z.string().max(80).default(''),
-    gtin: z.string().regex(/^(\d{8}|\d{12,14})?$/, 'A GTIN has 8, 12, 13 or 14 digits').default(''),
-    commodityCode: z.string().regex(/^(\d{6,10})?$/, 'Use the 6 to 10 digit HS or TARIC code').default(''),
-    manufacturerOperatorId: z.string().max(40).default(''),
-    importerName: z.string().max(140).default(''),
-    importerEori: z.string().max(17).default(''),
-  }).optional(),
+  passportIdentifiers: z
+    .object({
+      uniqueProductIdentifier: z.string().max(80).default(''),
+      gtin: z
+        .string()
+        .regex(/^(\d{8}|\d{12,14})?$/, 'A GTIN has 8, 12, 13 or 14 digits')
+        .default(''),
+      commodityCode: z
+        .string()
+        .regex(/^(\d{6,10})?$/, 'Use the 6 to 10 digit HS or TARIC code')
+        .default(''),
+      manufacturerOperatorId: z.string().max(40).default(''),
+      importerName: z.string().max(140).default(''),
+      importerEori: z.string().max(17).default(''),
+    })
+    .optional(),
   /** Who checked the drafted Arabic headings and country names, and when. */
   arabicReviewedBy: z.string().max(120).default(''),
   arabicReviewedOn: IsoDateSchema.optional(),
@@ -428,9 +498,15 @@ export function stampArabicReviewOnSave(
   const { arabicReviewRecordedByUserId: _by, arabicReviewRecordedAt: _at, ...rest } = incoming;
   const reviewer = incoming.arabicReviewedBy.trim();
   if (!reviewer) return rest;
-  const unchanged = existing && existing.arabicReviewedBy.trim() === reviewer && existing.arabicReviewedOn === incoming.arabicReviewedOn;
+  const unchanged =
+    existing &&
+    existing.arabicReviewedBy.trim() === reviewer &&
+    existing.arabicReviewedOn === incoming.arabicReviewedOn;
   return unchanged && existing.arabicReviewRecordedByUserId
-    ? { ...rest, arabicReviewRecordedByUserId: existing.arabicReviewRecordedByUserId, arabicReviewRecordedAt: existing.arabicReviewRecordedAt }
+    ? {
+        ...rest,
+        arabicReviewRecordedByUserId: existing.arabicReviewRecordedByUserId,
+        arabicReviewRecordedAt: existing.arabicReviewRecordedAt,
+      }
     : { ...rest, arabicReviewRecordedByUserId: actorUserId, arabicReviewRecordedAt: nowIso };
 }
-

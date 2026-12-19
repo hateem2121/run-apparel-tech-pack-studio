@@ -20,13 +20,7 @@ export type SewingStepProps = {
  * Five calm tabs inside the step; plain words for stitch types first, legal wording
  * and languages kept on market label sheets.
  */
-export function SewingStep({
-  project,
-  isReadOnly,
-  actorId,
-  onChange,
-  onCreateSample,
-}: SewingStepProps) {
+export function SewingStep({ project, isReadOnly, actorId, onChange, onCreateSample }: SewingStepProps) {
   return (
     <div data-testid="sewing-step">
       <Tabs defaultSelectedKey="sewing">

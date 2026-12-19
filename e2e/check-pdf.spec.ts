@@ -1,7 +1,7 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
+import type { TechPackProject } from '../src/domain/schemas.ts';
 import { axeViolations, measureScreen, type ScreenMetrics } from './support/metrics.ts';
 import { devHeaders, openPack, setTheme, setView, signInAs } from './support/studio.ts';
-import type { TechPackProject } from '../src/domain/schemas.ts';
 
 // Plan 4, Task 4: Factory PDF Studio rebuilt on Paper & Ink building blocks.
 
@@ -42,7 +42,9 @@ async function openPdfStudio(page: Page) {
   await page.evaluate(() => window.scrollTo(0, 0));
 }
 
-test('factory PDF studio meets the rules at six widths with 15 or fewer controls on phones', async ({ page }, testInfo) => {
+test('factory PDF studio meets the rules at six widths with 15 or fewer controls on phones', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'widths are set here');
   test.setTimeout(180_000);
   await signInAs(page, 'customer_alpha');
@@ -79,7 +81,9 @@ test('factory PDF studio is clean under axe in three looks and reads page text c
   }
 });
 
-test('factory PDF studio prints settings grouped under the seven step names, switches presets and downloads PDF', async ({ page }, testInfo) => {
+test('factory PDF studio prints settings grouped under the seven step names, switches presets and downloads PDF', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'once is enough');
   test.setTimeout(90_000);
   await signInAs(page, 'customer_alpha');

@@ -53,7 +53,7 @@ export function addMeasurementRow(
   actorId: string,
   nowIso: string,
 ): { project: TechPackProject; created: PointOfMeasure } {
-  const takenCodes = new Set(project.pointsOfMeasure.map(row => measurementCodeKey(row.pomCode)));
+  const takenCodes = new Set(project.pointsOfMeasure.map((row) => measurementCodeKey(row.pomCode)));
   const created: PointOfMeasure = {
     id: `pom_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`,
     pomCode: nextUnusedMeasurementCode(takenCodes, project.pointsOfMeasure.length + 1),
@@ -89,7 +89,7 @@ export function applyMeasurementCodeChange(
 ): TechPackProject {
   return {
     ...project,
-    pointsOfMeasure: project.pointsOfMeasure.map(row => {
+    pointsOfMeasure: project.pointsOfMeasure.map((row) => {
       const gradingFormula = changedFormulas.get(row.id) ?? row.gradingFormula;
       if (row.id === sourceId) return { ...row, pomCode: nextCode, gradingFormula };
       return gradingFormula === row.gradingFormula ? row : { ...row, gradingFormula };
@@ -132,7 +132,7 @@ export function applyBulkMeasurementUpdate(
   let skippedNullCount = 0;
   let updatedCount = 0;
 
-  const nextPoms = project.pointsOfMeasure.map(pom => {
+  const nextPoms = project.pointsOfMeasure.map((pom) => {
     if (!idSet.has(pom.id)) return pom;
     let nextBase = pom.baseSizeValue;
     if (patch.resetToUnverified) {

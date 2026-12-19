@@ -1,9 +1,9 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import type { AddressInfo } from 'node:net';
+import test from 'node:test';
 import { createTechPackExpressApp } from '../../server';
 import { EphemeralFilesystemR2Driver, NodeSqliteD1Driver } from '../server/cloudStorageAbstraction';
 import { AccountSessionService } from '../server/securityService';
@@ -35,7 +35,7 @@ test('Brand-owner self-service team invites enforce org/role isolation, share pa
     env,
   });
 
-  const server = await new Promise<ReturnType<typeof app.listen>>(resolve => {
+  const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
   });
 
@@ -191,7 +191,7 @@ test('Brand-owner self-service team invites enforce org/role isolation, share pa
       projects: Array<{ style: { styleCode: string } }>;
     };
     assert.ok(
-      mateProjects.projects.some(p => p.style.styleCode === 'ALP-TEAM-01'),
+      mateProjects.projects.some((p) => p.style.styleCode === 'ALP-TEAM-01'),
       'Teammate must share access to their brand organization packs',
     );
 
@@ -265,7 +265,7 @@ test('Brand-owner self-service team invites enforce org/role isolation, share pa
     });
     assert.equal(acceptRevoked.status, 401);
   } finally {
-    await new Promise<void>(resolve => server.close(() => resolve()));
+    await new Promise<void>((resolve) => server.close(() => resolve()));
     driver.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

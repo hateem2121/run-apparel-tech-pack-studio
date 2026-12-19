@@ -1,11 +1,11 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { FactoryEngineeringOverlaySchema } from '../domain/factoryOverlaySchemas';
+import test from 'node:test';
 import { mergeFactoryOverlayIntoProject } from '../domain/factoryOverlayEngine';
+import { FactoryEngineeringOverlaySchema } from '../domain/factoryOverlaySchemas';
 import { SqliteTechPackStore } from '../server/sqliteRepository';
 import { DEV_FIXTURE_IDENTITIES } from '../services/authService';
 
@@ -41,9 +41,7 @@ test('Staff Factory Overlay enforces staff/admin RBAC, preserves customer snapsh
     // Once customer submits to RUN APPAREL, RUN staff can inspect and add factory engineering specs
     await store.submitProjectToRunApparel(customer, project.id, 'Ready for factory engineering');
     const submittedProject = await store.getProjectById(customer, project.id);
-    const submittedBeforeHash = createHash('sha256')
-      .update(JSON.stringify(submittedProject))
-      .digest('hex');
+    const submittedBeforeHash = createHash('sha256').update(JSON.stringify(submittedProject)).digest('hex');
 
     // Customers must still never read or mutate the staff-only factory overlay
     await assert.rejects(() => store.getProjectFactoryOverlay(customer, project.id));

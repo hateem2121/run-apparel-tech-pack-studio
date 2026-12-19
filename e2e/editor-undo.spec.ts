@@ -1,6 +1,6 @@
-import { expect, test, type Page } from '@playwright/test';
-import { devHeaders, goToStep, openPack, setView, signInAs } from './support/studio.ts';
+import { expect, type Page, test } from '@playwright/test';
 import type { TechPackProject } from '../src/domain/schemas.ts';
+import { devHeaders, goToStep, openPack, setView, signInAs } from './support/studio.ts';
 
 // Plan 3, Task 3: Cmd/Ctrl+Z and Shift+Cmd/Ctrl+Z in every step, one undo list
 // for the pack (Hateem, 4 Dec 2026). Each check proves the result through the
@@ -11,7 +11,11 @@ async function makePack(page: Page) {
   counter += 1;
   const res = await page.request.post('/api/v1/projects', {
     headers: devHeaders('customer_alpha'),
-    data: { styleCode: `UNDO-${Date.now().toString(36).toUpperCase()}-${counter}`, styleName: `Undo hoodie ${counter}`, categoryId: 'hoodies_sweatshirts' },
+    data: {
+      styleCode: `UNDO-${Date.now().toString(36).toUpperCase()}-${counter}`,
+      styleName: `Undo hoodie ${counter}`,
+      categoryId: 'hoodies_sweatshirts',
+    },
   });
   expect(res.status(), await res.text()).toBe(201);
   const created = ((await res.json()) as { project: TechPackProject }).project;
@@ -30,49 +34,64 @@ async function readPack(page: Page, id: string) {
 }
 
 async function save(page: Page) {
-  await page.getByTestId('editor-bar').getByRole('button', { name: /^Save$|^Try saving again$/ }).click();
+  await page
+    .getByTestId('editor-bar')
+    .getByRole('button', { name: /^Save$|^Try saving again$/ })
+    .click();
   await expect(page.getByTestId('editor-bar').getByText('Saved', { exact: true })).toBeVisible();
 }
 
 type StepCase = { step: string; change(page: Page): Promise<void>; value(pack: TechPackProject): unknown };
 
 const CASES: StepCase[] = [
-  { step: 'Style and sizes', change: page => page.getByRole('textbox', { name: 'Product name' }).fill('Undo me'), value: p => p.style.styleName },
+  {
+    step: 'Style and sizes',
+    change: (page) => page.getByRole('textbox', { name: 'Product name' }).fill('Undo me'),
+    value: (p) => p.style.styleName,
+  },
   {
     step: 'Measurements (POM)',
-    change: async page => {
+    change: async (page) => {
       const box = page.getByRole('textbox', { name: /^Starting size/ });
       await box.fill('61.5');
       await box.press('Tab');
     },
-    value: p => [...p.pointsOfMeasure].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))[0].baseSizeValue.value,
+    value: (p) => [...p.pointsOfMeasure].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))[0].baseSizeValue.value,
   },
   {
     step: 'Materials (BOM) and colours',
-    change: async page => {
+    change: async (page) => {
       await page.getByTestId('btn-add-fabric').click();
       await page.keyboard.press('Escape');
     },
-    value: p => (p.materials ?? []).length,
+    value: (p) => (p.materials ?? []).length,
   },
   {
     step: 'Sewing, artwork and labels',
-    change: async page => {
+    change: async (page) => {
       await page.getByRole('button', { name: 'Add a sewing step' }).click();
       await page.keyboard.press('Escape');
     },
-    value: p => p.constructionSpecs.length,
+    value: (p) => p.constructionSpecs.length,
   },
   {
     step: 'Drawings',
-    change: async page => {
+    change: async (page) => {
       await page.getByRole('textbox', { name: 'New section title' }).fill('Undo extras');
       await page.getByRole('button', { name: 'Add section' }).click();
     },
-    value: p => p.customSections.length,
+    value: (p) => p.customSections.length,
   },
-  { step: 'Markets and rules', change: page => page.getByRole('checkbox', { name: 'European Union' }).check(), value: p => (p.compliance?.targetMarkets ?? []).join(',') },
-  { step: 'Samples and fit', change: page => page.getByRole('button', { name: /Add 3D file/ }).click(), value: p => (p.threeDLinks ?? []).length },
+  {
+    step: 'Markets and rules',
+    change: (page) => page.getByRole('checkbox', { name: 'European Union' }).check(),
+    value: (p) => (p.compliance?.targetMarkets ?? []).join(','),
+  },
+  {
+    step: 'Samples and fit',
+    change: (page) => page.getByRole('button', { name: /Add 3D file/ }).click(),
+    value: (p) => (p.threeDLinks ?? []).length,
+  },
 ];
 
 for (const { step, change, value } of CASES) {

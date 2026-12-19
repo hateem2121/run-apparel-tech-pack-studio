@@ -4,19 +4,21 @@ import { inferMaterialClass } from '../../../domain/bomSyncEngine';
 import { approvedLabDip } from '../../../domain/colourApprovalEngine';
 import { validateMaterialFiberComposition } from '../../../domain/manufacturingEngine';
 import {
-  GARMENT_LAYER_LABELS,
-  TRIM_SUBTYPE_LABELS,
   type BomConsumptionUnit,
+  GARMENT_LAYER_LABELS,
   type GarmentLayer,
   type TechPackProject,
+  TRIM_SUBTYPE_LABELS,
 } from '../../../domain/schemas';
 import { Button } from '../../components/Button';
 import { StatusChip } from '../../components/StatusChip';
 import { TechnicalDetailsDisclosure } from '../../components/TechnicalDetailsDisclosure';
 import { MATERIALS_STEP } from '../../copy/terms';
 import type { EditorView } from '../EditorFrame';
-import { ColourSheet } from './ColourSheet';
 import { ColorwayMatrixSection } from './ColorwayMatrixSection';
+import { ColourSheet } from './ColourSheet';
+import { MaterialSheet } from './MaterialSheet';
+import { MaterialsExpertTables } from './MaterialsExpertTables';
 import {
   addColour,
   addMaterial,
@@ -30,15 +32,8 @@ import {
   removePart,
   setPartSizeAmounts,
 } from './materialChanges';
-import { MaterialsExpertTables } from './MaterialsExpertTables';
-import { MaterialSheet } from './MaterialSheet';
 import { OrderQuantitiesSection } from './OrderQuantitiesSection';
-import {
-  ConfirmRemovePartDialog,
-  ConfirmUnitDialog,
-  PartSheet,
-  PartSizeAmountsDialog,
-} from './PartSheet';
+import { ConfirmRemovePartDialog, ConfirmUnitDialog, PartSheet, PartSizeAmountsDialog } from './PartSheet';
 import { TrimSheet } from './TrimSheet';
 
 export type MaterialsStepProps = {
@@ -66,24 +61,13 @@ const now = () => new Date().toISOString();
  * Eliminates the confusing Materials vs Parts (BOM) duplication by treating Fabrics & Trims
  * as the single source of truth that automatically synchronizes Factory BOM entries behind the scenes.
  */
-export function MaterialsStep({
-  project,
-  isReadOnly,
-  actorId,
-  onChange,
-}: MaterialsStepProps) {
+export function MaterialsStep({ project, isReadOnly, actorId, onChange }: MaterialsStepProps) {
   const allMaterials = project.materials ?? [];
   const parts = project.bomEntries;
   const colours = project.colorways;
 
-  const fabrics = useMemo(
-    () => allMaterials.filter(m => inferMaterialClass(m) === 'fabric'),
-    [allMaterials],
-  );
-  const trims = useMemo(
-    () => allMaterials.filter(m => inferMaterialClass(m) === 'trim'),
-    [allMaterials],
-  );
+  const fabrics = useMemo(() => allMaterials.filter((m) => inferMaterialClass(m) === 'fabric'), [allMaterials]);
+  const trims = useMemo(() => allMaterials.filter((m) => inferMaterialClass(m) === 'trim'), [allMaterials]);
 
   const [activeTab, setActiveTab] = useState<Step3Tab>('fabrics');
   const [editingMaterialId, setEditingMaterialId] = useState<string | null>(null);
@@ -95,13 +79,13 @@ export function MaterialsStep({
   const [pendingRemovePartId, setPendingRemovePartId] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState('');
 
-  const editingMaterial = fabrics.find(m => m.id === editingMaterialId) ?? null;
-  const editingTrim = trims.find(m => m.id === editingTrimId) ?? null;
-  const editingPart = parts.find(p => p.id === editingPartId) ?? null;
-  const editingColour = colours.find(c => c.id === editingColourId) ?? null;
-  const sizeAmountsPart = parts.find(p => p.id === sizeAmountsPartId) ?? null;
-  const unitPart = pendingUnit ? parts.find(p => p.id === pendingUnit.partId) ?? null : null;
-  const removePartTarget = parts.find(p => p.id === pendingRemovePartId) ?? null;
+  const editingMaterial = fabrics.find((m) => m.id === editingMaterialId) ?? null;
+  const editingTrim = trims.find((m) => m.id === editingTrimId) ?? null;
+  const editingPart = parts.find((p) => p.id === editingPartId) ?? null;
+  const editingColour = colours.find((c) => c.id === editingColourId) ?? null;
+  const sizeAmountsPart = parts.find((p) => p.id === sizeAmountsPartId) ?? null;
+  const unitPart = pendingUnit ? (parts.find((p) => p.id === pendingUnit.partId) ?? null) : null;
+  const removePartTarget = parts.find((p) => p.id === pendingRemovePartId) ?? null;
 
   const handleAddFabric = (layer?: GarmentLayer, defaultName?: string) => {
     const { project: next, created } = addMaterial(project, actorId, now(), {
@@ -139,9 +123,7 @@ export function MaterialsStep({
 
   const tabButtonClass = (tab: Step3Tab) =>
     `flex min-h-11 cursor-pointer items-center gap-2 rounded-button px-4 py-2 text-[15px] font-semibold transition-colors outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
-      activeTab === tab
-        ? 'bg-raised text-text shadow-xs'
-        : 'text-muted hover:text-text'
+      activeTab === tab ? 'bg-raised text-text shadow-xs' : 'text-muted hover:text-text'
     }`;
 
   return (
@@ -205,7 +187,8 @@ export function MaterialsStep({
                 Fabrics &amp; Garment Layers ({fabrics.length})
               </h3>
               <p className="text-[15px] text-muted">
-                Add your outer shell, inner lining, insulation, ribbing, or pocket fabric. Each fabric automatically updates the factory BOM.
+                Add your outer shell, inner lining, insulation, ribbing, or pocket fabric. Each fabric automatically
+                updates the factory BOM.
               </p>
             </div>
             {!isReadOnly && (
@@ -219,7 +202,7 @@ export function MaterialsStep({
           {!isReadOnly && (
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-[15px] font-semibold text-muted">Quick add layer:</span>
-              {QUICK_LAYER_PRESETS.map(preset => (
+              {QUICK_LAYER_PRESETS.map((preset) => (
                 <button
                   key={preset.layer}
                   type="button"
@@ -238,11 +221,11 @@ export function MaterialsStep({
             </p>
           ) : (
             <ul className="grid gap-3 sm:grid-cols-2">
-              {fabrics.map(mat => {
+              {fabrics.map((mat) => {
                 const check = validateMaterialFiberComposition(mat);
                 const fibreLine =
                   mat.compositionFibers.length > 0
-                    ? mat.compositionFibers.map(f => `${f.percentage}% ${f.fiberName}`).join(', ')
+                    ? mat.compositionFibers.map((f) => `${f.percentage}% ${f.fiberName}`).join(', ')
                     : mat.compositionSummary.value || 'Fibre mix not entered';
                 const weightLine =
                   mat.weightSpec.value !== null
@@ -255,10 +238,7 @@ export function MaterialsStep({
                   : MATERIAL_TYPE_NAMES[mat.materialType];
 
                 return (
-                  <li
-                    key={mat.id}
-                    className="flex flex-col justify-between gap-3 rounded-card bg-raised p-4"
-                  >
+                  <li key={mat.id} className="flex flex-col justify-between gap-3 rounded-card bg-raised p-4">
                     <div className="flex flex-col gap-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="rounded-chip bg-wash px-2 py-0.5 text-[12px] font-semibold text-muted">
@@ -266,9 +246,7 @@ export function MaterialsStep({
                         </span>
                         <span className="font-mono text-[13px] text-muted">{mat.materialCode}</span>
                       </div>
-                      <p className="font-semibold text-body [overflow-wrap:anywhere]">
-                        {mat.materialName}
-                      </p>
+                      <p className="font-semibold text-body [overflow-wrap:anywhere]">{mat.materialName}</p>
                       <p className="text-[15px] text-muted [overflow-wrap:anywhere]">
                         {MATERIAL_TYPE_NAMES[mat.materialType]} · {weightLine}
                       </p>
@@ -347,11 +325,12 @@ export function MaterialsStep({
 
           {trims.length === 0 ? (
             <p className="text-[15px] text-muted">
-              No trims or hardware added yet. Click “Add trim / hardware” to specify zippers, buttons, cords, or buckles.
+              No trims or hardware added yet. Click “Add trim / hardware” to specify zippers, buttons, cords, or
+              buckles.
             </p>
           ) : (
             <ul className="grid gap-3 sm:grid-cols-2">
-              {trims.map(trim => {
+              {trims.map((trim) => {
                 const sub = trim.trimSpecs?.subtype ?? 'hardware_other';
                 const kindLabel =
                   sub === 'hardware_other' && trim.trimSpecs?.customSubtypeLabel
@@ -364,10 +343,7 @@ export function MaterialsStep({
                 ].filter(Boolean);
 
                 return (
-                  <li
-                    key={trim.id}
-                    className="flex flex-col justify-between gap-3 rounded-card bg-raised p-4"
-                  >
+                  <li key={trim.id} className="flex flex-col justify-between gap-3 rounded-card bg-raised p-4">
                     <div className="flex flex-col gap-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="rounded-chip bg-wash px-2 py-0.5 text-[12px] font-semibold text-muted">
@@ -375,16 +351,12 @@ export function MaterialsStep({
                         </span>
                         <span className="font-mono text-[13px] text-muted">{trim.materialCode}</span>
                       </div>
-                      <p className="font-semibold text-body [overflow-wrap:anywhere]">
-                        {trim.materialName}
-                      </p>
+                      <p className="font-semibold text-body [overflow-wrap:anywhere]">{trim.materialName}</p>
                       <p className="text-[15px] text-muted [overflow-wrap:anywhere]">
                         {trim.placementUsage || 'Placement not set'}
                       </p>
                       {specBits.length > 0 && (
-                        <p className="text-[14px] text-muted [overflow-wrap:anywhere]">
-                          {specBits.join(' · ')}
-                        </p>
+                        <p className="text-[14px] text-muted [overflow-wrap:anywhere]">{specBits.join(' · ')}</p>
                       )}
                     </div>
                     <div className="flex flex-wrap items-center justify-end gap-1.5">
@@ -444,7 +416,7 @@ export function MaterialsStep({
               <p className="text-[15px] text-muted">{MATERIALS_STEP.noColours}</p>
             ) : (
               <ul className="grid gap-3 sm:grid-cols-2">
-                {colours.map(colour => {
+                {colours.map((colour) => {
                   const approved = approvedLabDip(colour);
                   const dipCount = colour.labDips?.length ?? 0;
                   const dipLabel = approved
@@ -453,10 +425,7 @@ export function MaterialsStep({
                       ? `${dipCount} lab-dip ${dipCount === 1 ? 'round' : 'rounds'}`
                       : 'No lab dips yet';
                   return (
-                    <li
-                      key={colour.id}
-                      className="flex flex-col justify-between gap-3 rounded-card bg-raised p-4"
-                    >
+                    <li key={colour.id} className="flex flex-col justify-between gap-3 rounded-card bg-raised p-4">
                       <div className="flex items-start gap-3">
                         <span
                           aria-hidden
@@ -506,18 +475,9 @@ export function MaterialsStep({
             )}
           </section>
 
-          <ColorwayMatrixSection
-            project={project}
-            isReadOnly={isReadOnly}
-            actorId={actorId}
-            onChange={onChange}
-          />
+          <ColorwayMatrixSection project={project} isReadOnly={isReadOnly} actorId={actorId} onChange={onChange} />
 
-          <OrderQuantitiesSection
-            project={project}
-            isReadOnly={isReadOnly}
-            onChange={onChange}
-          />
+          <OrderQuantitiesSection project={project} isReadOnly={isReadOnly} onChange={onChange} />
         </div>
       )}
 
@@ -532,15 +492,15 @@ export function MaterialsStep({
           actorId={actorId}
           onChange={onChange}
           onAddMaterial={() => handleAddFabric()}
-          onEditMaterial={mat => {
+          onEditMaterial={(mat) => {
             if (inferMaterialClass(mat) === 'trim') setEditingTrimId(mat.id);
             else setEditingMaterialId(mat.id);
           }}
           onAddPart={handleAddPart}
-          onEditPart={part => setEditingPartId(part.id)}
-          onOpenSizeAmounts={part => setSizeAmountsPartId(part.id)}
+          onEditPart={(part) => setEditingPartId(part.id)}
+          onOpenSizeAmounts={(part) => setSizeAmountsPartId(part.id)}
           onRequestUnitChange={(part, unit) => setPendingUnit({ partId: part.id, unit })}
-          onRequestRemovePart={part => setPendingRemovePartId(part.id)}
+          onRequestRemovePart={(part) => setPendingRemovePartId(part.id)}
         />
       </TechnicalDetailsDisclosure>
 
@@ -569,8 +529,8 @@ export function MaterialsStep({
         actorId={actorId}
         onChange={onChange}
         onRequestUnitChange={(part, unit) => setPendingUnit({ partId: part.id, unit })}
-        onRequestRemove={part => setPendingRemovePartId(part.id)}
-        onOpenSizeAmounts={part => setSizeAmountsPartId(part.id)}
+        onRequestRemove={(part) => setPendingRemovePartId(part.id)}
+        onOpenSizeAmounts={(part) => setSizeAmountsPartId(part.id)}
         onClose={() => setEditingPartId(null)}
       />
 
@@ -587,7 +547,7 @@ export function MaterialsStep({
         part={sizeAmountsPart}
         sizes={project.sizeSystem.sizes}
         isReadOnly={isReadOnly}
-        onApply={amounts => {
+        onApply={(amounts) => {
           if (!sizeAmountsPart) return;
           onChange(setPartSizeAmounts(project, sizeAmountsPart.id, amounts, now()));
         }}

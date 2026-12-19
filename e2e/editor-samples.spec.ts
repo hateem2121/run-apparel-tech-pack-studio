@@ -1,7 +1,7 @@
-import { expect, test, type Page } from '@playwright/test';
-import { axeViolations, measureScreen, type ScreenMetrics } from './support/metrics.ts';
-import { devHeaders, goToStep, openPack, setTheme, setView, signInAs } from './support/studio.ts';
+import { expect, type Page, test } from '@playwright/test';
 import type { TechPackProject } from '../src/domain/schemas.ts';
+import { axeViolations, measureScreen, type ScreenMetrics } from './support/metrics.ts';
+import { devHeaders, goToStep, must, openPack, setTheme, setView, signInAs } from './support/studio.ts';
 
 // Plan 3, Task 9: step 7, Samples and fit, factory comments and 3D.
 
@@ -25,7 +25,11 @@ async function makePack(page: Page) {
   counter += 1;
   const res = await page.request.post('/api/v1/projects', {
     headers: devHeaders('customer_alpha'),
-    data: { styleCode: `SMP-${Date.now().toString(36).toUpperCase()}-${counter}`, styleName: `Samples hoodie ${counter}`, categoryId: 'hoodies_sweatshirts' },
+    data: {
+      styleCode: `SMP-${Date.now().toString(36).toUpperCase()}-${counter}`,
+      styleName: `Samples hoodie ${counter}`,
+      categoryId: 'hoodies_sweatshirts',
+    },
   });
   expect(res.status(), await res.text()).toBe(201);
   const created = ((await res.json()) as { project: TechPackProject }).project;
@@ -59,7 +63,11 @@ async function makePack(page: Page) {
 }
 
 const readPack = async (page: Page, id: string) =>
-  ((await (await page.request.get(`/api/v1/projects/${id}`, { headers: devHeaders('customer_alpha') })).json()) as { project: TechPackProject }).project;
+  (
+    (await (await page.request.get(`/api/v1/projects/${id}`, { headers: devHeaders('customer_alpha') })).json()) as {
+      project: TechPackProject;
+    }
+  ).project;
 
 test('step 7 meets the rules at six widths', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'widths are set here');
@@ -74,7 +82,9 @@ test('step 7 meets the rules at six widths', async ({ page }, testInfo) => {
     expectCalm(await measureScreen(page, PANEL), `step 7 at ${width}px`);
     if (width <= 390) {
       const frame = await measureScreen(page, FRAME);
-      expect.soft(frame.controlsOnFirstScreen, `step 7 at ${width}px: controls on a phone's first screen`).toBeLessThanOrEqual(15);
+      expect
+        .soft(frame.controlsOnFirstScreen, `step 7 at ${width}px: controls on a phone's first screen`)
+        .toBeLessThanOrEqual(15);
     }
   }
 });
@@ -92,7 +102,9 @@ test('step 7 is clean under axe in three looks (with a sample round open)', asyn
   }
 });
 
-test('number boxes are 72px+ wide, out-of-range values are said in words, and Apply agreed changes shows a preview Dialog', async ({ page }, testInfo) => {
+test('number boxes are 72px+ wide, out-of-range values are said in words, and Apply agreed changes shows a preview Dialog', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'saves a pack; once is enough');
   await signInAs(page, 'customer_alpha');
   const pack = await makePack(page);
@@ -104,8 +116,8 @@ test('number boxes are 72px+ wide, out-of-range values are said in words, and Ap
   await page.getByRole('button', { name: /Start round/ }).click();
   const measuredBox = page.getByLabel(/^Measured /).first();
   await expect(measuredBox).toBeVisible();
-  const boxRect = await measuredBox.boundingBox();
-  expect(boxRect!.width, 'measured number box width').toBeGreaterThanOrEqual(72);
+  const boxRect = must(await measuredBox.boundingBox(), 'measured number box rect');
+  expect(boxRect.width, 'measured number box width').toBeGreaterThanOrEqual(72);
 
   // Enter a value above spec (52 +/- 0.5): must say out-of-range in words, not colour only.
   await measuredBox.fill('55');
@@ -113,8 +125,8 @@ test('number boxes are 72px+ wide, out-of-range values are said in words, and Ap
 
   // Propose a new spec value and set decision to Approved with changes so Apply agreed changes opens a Dialog.
   const newSpecBox = page.getByLabel(/^New spec for /).first();
-  const newSpecRect = await newSpecBox.boundingBox();
-  expect(newSpecRect!.width, 'new spec number box width').toBeGreaterThanOrEqual(72);
+  const newSpecRect = must(await newSpecBox.boundingBox(), 'new spec number box rect');
+  expect(newSpecRect.width, 'new spec number box width').toBeGreaterThanOrEqual(72);
   await newSpecBox.fill('53.5');
 
   await page.getByRole('button', { name: 'Decision' }).click();

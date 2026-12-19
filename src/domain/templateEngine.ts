@@ -1,39 +1,33 @@
+import { drawingDocumentService, ensureHydratedDrawingDoc } from '../services/drawingAdapter';
+import { indexPartsByReference } from './materialReferences';
 import {
-  BomEntry,
-  ColorwayVariant,
-  ConstructionSpec,
+  type BomEntry,
+  type ColorwayVariant,
+  type ConstructionSpec,
+  CURRENT_SCHEMA_VERSION,
   createMissingTraceableNumber,
   createMissingTraceableString,
-  CURRENT_SCHEMA_VERSION,
-  DecorationSpec,
+  type DecorationSpec,
   DrawingAnnotationSchema,
-  LabelPackagingSpec,
-  MaterialSpec,
-  PointOfMeasure,
-  QualityTestRequirement,
-  TechnicalDrawingDoc,
-  TechPackProject,
+  type LabelPackagingSpec,
+  type MaterialSpec,
+  type PointOfMeasure,
+  type QualityTestRequirement,
+  type TechnicalDrawingDoc,
+  type TechPackProject,
   TechPackProjectSchema,
-  TraceableNumber,
+  type TraceableNumber,
 } from './schemas';
+import { POM_TEMPLATE_LIBRARY, REUSABLE_COMPONENT_BLOCK_LIBRARY } from './templateComponentsAndPoms';
 import {
-  BomSlotTemplate,
-  PomTemplateDefinition,
-  ProductTemplateBlueprint,
+  type BomSlotTemplate,
+  type PomTemplateDefinition,
+  type ProductTemplateBlueprint,
   ProductTemplateBlueprintSchema,
-  ReusableComponentBlock,
-  SpecificationSectionKey,
-  TemplateQualityStatusMatrix,
+  type ReusableComponentBlock,
+  type SpecificationSectionKey,
+  type TemplateQualityStatusMatrix,
 } from './templateSchemas';
-import {
-  POM_TEMPLATE_LIBRARY,
-  REUSABLE_COMPONENT_BLOCK_LIBRARY,
-} from './templateComponentsAndPoms';
-import {
-  drawingDocumentService,
-  ensureHydratedDrawingDoc,
-} from '../services/drawingAdapter';
-import { indexPartsByReference } from './materialReferences';
 
 let uniqueSeq = 1;
 function makeUniqueEntityId(prefix: string, projectId: string): string {
@@ -42,12 +36,7 @@ function makeUniqueEntityId(prefix: string, projectId: string): string {
   return `${prefix}_${projectId.slice(-6)}_${uniqueSeq}_${rand}`;
 }
 
-function createTemplateBomEntry(
-  id: string,
-  slot: BomSlotTemplate,
-  actorId: string,
-  nowIso: string
-): BomEntry {
+function createTemplateBomEntry(id: string, slot: BomSlotTemplate, actorId: string, nowIso: string): BomEntry {
   return {
     id,
     partCode: slot.partCode,
@@ -93,7 +82,7 @@ export interface ComponentCompositionResult {
 
 export function detectComponentCompositionConflicts(
   template: ProductTemplateBlueprint,
-  requestedComponentIds: string[]
+  requestedComponentIds: string[],
 ): ComponentCompositionResult {
   const uniqueIds = Array.from(new Set(requestedComponentIds));
   const diagnostics: ComponentCompositionDiagnostic[] = [];
@@ -133,7 +122,7 @@ export function detectComponentCompositionConflicts(
           (d) =>
             d.code === 'CMP-MUTUAL-EXCLUSION' &&
             ((d.blockId === id && d.relatedBlockId === excludedId) ||
-              (d.blockId === excludedId && d.relatedBlockId === id))
+              (d.blockId === excludedId && d.relatedBlockId === id)),
         );
         if (!alreadyRecorded) {
           diagnostics.push({
@@ -163,7 +152,7 @@ export function detectComponentCompositionConflicts(
   }
 
   const hasBlockingErrors = diagnostics.some(
-    (d) => d.severity === 'conflict_error' || d.severity === 'dependency_error'
+    (d) => d.severity === 'conflict_error' || d.severity === 'dependency_error',
   );
 
   return {
@@ -192,24 +181,19 @@ export interface ComponentConflictReport {
 
 export function composeTemplateBlueprint(
   baseTemplate: ProductTemplateBlueprint,
-  selectedComponentIds?: string[]
+  selectedComponentIds?: string[],
 ): {
   composedTemplate: ProductTemplateBlueprint;
   compositionResult: ComponentCompositionResult;
   conflictReport: ComponentConflictReport;
 } {
   const cloned: ProductTemplateBlueprint = JSON.parse(JSON.stringify(baseTemplate));
-  const activeIds =
-    selectedComponentIds !== undefined
-      ? selectedComponentIds
-      : cloned.defaultComponentBlockIds;
+  const activeIds = selectedComponentIds !== undefined ? selectedComponentIds : cloned.defaultComponentBlockIds;
 
   const compositionResult = detectComponentCompositionConflicts(cloned, activeIds);
 
   // Exclude POMs that belong exclusively to removed default component blocks
-  const removedDefaultComponentIds = cloned.defaultComponentBlockIds.filter(
-    (id) => !activeIds.includes(id)
-  );
+  const removedDefaultComponentIds = cloned.defaultComponentBlockIds.filter((id) => !activeIds.includes(id));
   const removedComponentPomIds = new Set<string>();
   for (const remId of removedDefaultComponentIds) {
     const remBlock = REUSABLE_COMPONENT_BLOCK_LIBRARY[remId];
@@ -220,13 +204,9 @@ export function composeTemplateBlueprint(
     }
   }
 
-  const mergedPomIds = new Set<string>(
-    cloned.pomDefinitionIds.filter((pId) => !removedComponentPomIds.has(pId))
-  );
+  const mergedPomIds = new Set<string>(cloned.pomDefinitionIds.filter((pId) => !removedComponentPomIds.has(pId)));
   const existingBomCodes = new Set<string>(cloned.bomSlots.map((b) => b.partCode));
-  const existingConCodes = new Set<string>(
-    cloned.constructionBlocks.map((c) => c.operationCode)
-  );
+  const existingConCodes = new Set<string>(cloned.constructionBlocks.map((c) => c.operationCode));
   const existingDecCodes = new Set<string>(cloned.decorationSlots.map((d) => d.code));
 
   for (const block of compositionResult.resolvedBlocks) {
@@ -283,12 +263,9 @@ export function composeTemplateBlueprint(
 
 export function generateTemplateDrawingSvg(
   template: ProductTemplateBlueprint,
-  viewType: 'front' | 'back' | 'side' | 'interior' | 'detail' = 'front'
+  viewType: 'front' | 'back' | 'side' | 'interior' | 'detail' = 'front',
 ): string {
-  return drawingDocumentService.generateCategorySchematicSvg(
-    template.canonicalCategoryId,
-    viewType
-  );
+  return drawingDocumentService.generateCategorySchematicSvg(template.canonicalCategoryId, viewType);
 }
 
 // ============================================================================
@@ -303,9 +280,7 @@ export interface TemplateValidationReport {
   warnings: string[];
 }
 
-export function validateTemplateBlueprint(
-  candidate: unknown
-): TemplateValidationReport {
+export function validateTemplateBlueprint(candidate: unknown): TemplateValidationReport {
   const errors: string[] = [];
   const warnings: string[] = [];
 
@@ -324,9 +299,7 @@ export function validateTemplateBlueprint(
         manufacturingContentVerification: 'unreviewed_system_blueprint',
         factoryValidationStatus: 'not_factory_validated',
       },
-      errors: parsed.error.issues.map(
-        (iss) => `${iss.path.join('.')}: ${iss.message}`
-      ),
+      errors: parsed.error.issues.map((iss) => `${iss.path.join('.')}: ${iss.message}`),
       warnings: [],
     };
   }
@@ -337,7 +310,7 @@ export function validateTemplateBlueprint(
   const baseSizes = tpl.defaultSizeScale.filter((s) => s.isBaseSize);
   if (baseSizes.length !== 1) {
     errors.push(
-      `Template "${tpl.id}" must designate exactly 1 base size in defaultSizeScale (found ${baseSizes.length}).`
+      `Template "${tpl.id}" must designate exactly 1 base size in defaultSizeScale (found ${baseSizes.length}).`,
     );
   }
 
@@ -349,30 +322,20 @@ export function validateTemplateBlueprint(
   for (const pomId of tpl.pomDefinitionIds) {
     if (!POM_TEMPLATE_LIBRARY[pomId]) {
       hasBrokenRefs = true;
-      errors.push(
-        `Template "${tpl.id}" references unknown POM definition "${pomId}".`
-      );
+      errors.push(`Template "${tpl.id}" references unknown POM definition "${pomId}".`);
     }
   }
 
   // Check default and compatible component block references
-  for (const cmpId of [
-    ...tpl.defaultComponentBlockIds,
-    ...tpl.compatibleComponentBlockIds,
-  ]) {
+  for (const cmpId of [...tpl.defaultComponentBlockIds, ...tpl.compatibleComponentBlockIds]) {
     if (!REUSABLE_COMPONENT_BLOCK_LIBRARY[cmpId]) {
       hasBrokenRefs = true;
-      errors.push(
-        `Template "${tpl.id}" references unknown component block "${cmpId}".`
-      );
+      errors.push(`Template "${tpl.id}" references unknown component block "${cmpId}".`);
     }
   }
 
   // Check default component composition has no conflicts
-  const compCheck = detectComponentCompositionConflicts(
-    tpl,
-    tpl.defaultComponentBlockIds
-  );
+  const compCheck = detectComponentCompositionConflicts(tpl, tpl.defaultComponentBlockIds);
   if (!compCheck.isValid) {
     hasBrokenRefs = true;
     for (const diag of compCheck.diagnostics) {
@@ -389,7 +352,7 @@ export function validateTemplateBlueprint(
 
   if (!hasCoreSlots) {
     warnings.push(
-      `Template "${tpl.id}" is missing one or more core Material, BOM, Construction, or Missing-Requirements guidance lists.`
+      `Template "${tpl.id}" is missing one or more core Material, BOM, Construction, or Missing-Requirements guidance lists.`,
     );
   }
 
@@ -415,14 +378,11 @@ export function validateTemplateBlueprint(
   }
 
   const structuralCompleteness: TemplateQualityStatusMatrix['structuralCompleteness'] =
-    errors.length === 0 && hasCoreSlots
-      ? 'complete'
-      : errors.length === 0
-      ? 'partial_draft'
-      : 'incomplete';
+    errors.length === 0 && hasCoreSlots ? 'complete' : errors.length === 0 ? 'partial_draft' : 'incomplete';
 
-  const implementationCorrectness: TemplateQualityStatusMatrix['implementationCorrectness'] =
-    hasBrokenRefs ? 'broken_references' : 'verified_instantiable';
+  const implementationCorrectness: TemplateQualityStatusMatrix['implementationCorrectness'] = hasBrokenRefs
+    ? 'broken_references'
+    : 'verified_instantiable';
 
   return {
     templateId: tpl.id,
@@ -431,8 +391,7 @@ export function validateTemplateBlueprint(
       schemaValidity: 'valid',
       structuralCompleteness,
       implementationCorrectness,
-      manufacturingContentVerification:
-        tpl.qualityStatus.manufacturingContentVerification,
+      manufacturingContentVerification: tpl.qualityStatus.manufacturingContentVerification,
       factoryValidationStatus: tpl.qualityStatus.factoryValidationStatus,
     },
     errors,
@@ -462,36 +421,25 @@ export interface InstantiateProjectFromTemplateParams {
   nowIso?: string;
 }
 
-export function instantiateProjectFromTemplate(
-  params: InstantiateProjectFromTemplateParams
-): TechPackProject {
+export function instantiateProjectFromTemplate(params: InstantiateProjectFromTemplateParams): TechPackProject {
   const nowIso = params.nowIso || new Date().toISOString();
   const actorId = params.ownerUserId || 'usr_cust_alpha_01';
   const orgId = params.organizationId || 'org_customer_alpha';
-  const projectId =
-    params.projectId ||
-    `prj_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const projectId = params.projectId || `prj_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
-  const requestedComponentIds =
-    params.selectedComponentBlockIds ?? params.activeComponentBlockIds;
+  const requestedComponentIds = params.selectedComponentBlockIds ?? params.activeComponentBlockIds;
 
-  const { composedTemplate, compositionResult } = composeTemplateBlueprint(
-    params.template,
-    requestedComponentIds
-  );
+  const { composedTemplate, compositionResult } = composeTemplateBlueprint(params.template, requestedComponentIds);
 
   if (!compositionResult.isValid) {
     const msg = compositionResult.diagnostics
-      .filter(
-        (d) => d.severity === 'conflict_error' || d.severity === 'dependency_error'
-      )
+      .filter((d) => d.severity === 'conflict_error' || d.severity === 'dependency_error')
       .map((d) => d.message)
       .join(' | ');
     throw new Error(`Invalid component composition: ${msg}`);
   }
 
-  const baseUnit =
-    params.baseMeasurementUnit || composedTemplate.recommendedBaseUnit || 'cm';
+  const baseUnit = params.baseMeasurementUnit || composedTemplate.recommendedBaseUnit || 'cm';
   const seasonOrCollection = params.seasonOrCollection?.trim() ?? '';
 
   const sizes = composedTemplate.defaultSizeScale.map((s, idx) => ({
@@ -504,80 +452,73 @@ export function instantiateProjectFromTemplate(
   }));
 
   // 1. Instantiate Points of Measure (POMs) with unique IDs & zero invented measurements
-  const pointsOfMeasure: PointOfMeasure[] = composedTemplate.pomDefinitionIds.map(
-    (pomDefId, idx) => {
-      const def: PomTemplateDefinition | undefined = POM_TEMPLATE_LIBRARY[pomDefId];
-      if (!def) {
-        throw new Error(
-          `Unknown POM definition "${pomDefId}" in template "${composedTemplate.id}".`
-        );
-      }
-      const newPomId = makeUniqueEntityId(`pom_${idx + 1}`, projectId);
-      const gradedValues: Record<string, TraceableNumber> = {};
-      for (const sz of sizes) {
-        gradedValues[sz.code] = createMissingTraceableNumber(actorId, nowIso);
-      }
-
-      return {
-        id: newPomId,
-        pomCode: def.pomCode,
-        name: def.name,
-        definition: def.measurementInstructions,
-        measurementMethod: def.measurementInstructions,
-        dimensionType: def.dimensionType,
-        unit: baseUnit,
-        sortOrder: idx,
-        toleranceMinus: createMissingTraceableNumber(actorId, nowIso),
-        tolerancePlus: createMissingTraceableNumber(actorId, nowIso),
-        gradingMethod:
-          composedTemplate.sizeScaleType === 'one_size' ? 'not_applicable' : 'manual',
-        stepIncrement: null,
-        baseSizeValue: createMissingTraceableNumber(actorId, nowIso),
-        gradedValues,
-        linkedDrawingAnnotationIds: [],
-        notes: def.verificationRequirementNote,
-      };
+  const pointsOfMeasure: PointOfMeasure[] = composedTemplate.pomDefinitionIds.map((pomDefId, idx) => {
+    const def: PomTemplateDefinition | undefined = POM_TEMPLATE_LIBRARY[pomDefId];
+    if (!def) {
+      throw new Error(`Unknown POM definition "${pomDefId}" in template "${composedTemplate.id}".`);
     }
-  );
+    const newPomId = makeUniqueEntityId(`pom_${idx + 1}`, projectId);
+    const gradedValues: Record<string, TraceableNumber> = {};
+    for (const sz of sizes) {
+      gradedValues[sz.code] = createMissingTraceableNumber(actorId, nowIso);
+    }
+
+    return {
+      id: newPomId,
+      pomCode: def.pomCode,
+      name: def.name,
+      definition: def.measurementInstructions,
+      measurementMethod: def.measurementInstructions,
+      dimensionType: def.dimensionType,
+      unit: baseUnit,
+      sortOrder: idx,
+      toleranceMinus: createMissingTraceableNumber(actorId, nowIso),
+      tolerancePlus: createMissingTraceableNumber(actorId, nowIso),
+      gradingMethod: composedTemplate.sizeScaleType === 'one_size' ? 'not_applicable' : 'manual',
+      stepIncrement: null,
+      baseSizeValue: createMissingTraceableNumber(actorId, nowIso),
+      gradedValues,
+      linkedDrawingAnnotationIds: [],
+      notes: def.verificationRequirementNote,
+    };
+  });
 
   // 2. Instantiate Materials with unique IDs & zero invented weights/compositions
   const materialIdByCode = new Map<string, string>();
-  const materials: MaterialSpec[] = composedTemplate.materialSlots.map(
-    (slot, idx) => {
-      const matId = makeUniqueEntityId(`mat_${idx + 1}`, projectId);
-      materialIdByCode.set(slot.materialCode, matId);
-      return {
-        id: matId,
-        materialCode: slot.materialCode,
-        materialName: slot.slotName,
-        materialType: slot.materialType,
-        knitOrWoven: slot.knitOrWoven,
-        structureDescription: '',
-        compositionFibers: [],
-        compositionMarkedComplete: false,
-        compositionSummary: createMissingTraceableString(actorId, nowIso),
-        weightSpec: createMissingTraceableNumber(actorId, nowIso),
-        weightUnit: 'gsm',
-        fullWidth: createMissingTraceableNumber(actorId, nowIso),
-        usableWidth: createMissingTraceableNumber(actorId, nowIso),
-        widthUnit: 'cm',
-        colorOrShadeNote: '',
-        finishTreatment: '',
-        coatingOrLamination: '',
-        stretchProperties: '',
-        shrinkageRequirement: createMissingTraceableString(actorId, nowIso),
-        performanceProperties: '',
-        placementUsage: slot.placementUsage,
-        supplierRef: '',
-        supplierMaterialCode: '',
-        approvedAlternatives: [],
-        testingRequirements: '',
-        supportingAssetIds: [],
-        verificationStatus: 'unverified',
-        notes: slot.guidanceNote,
-      };
-    }
-  );
+  const materials: MaterialSpec[] = composedTemplate.materialSlots.map((slot, idx) => {
+    const matId = makeUniqueEntityId(`mat_${idx + 1}`, projectId);
+    materialIdByCode.set(slot.materialCode, matId);
+    return {
+      id: matId,
+      materialCode: slot.materialCode,
+      materialName: slot.slotName,
+      materialType: slot.materialType,
+      knitOrWoven: slot.knitOrWoven,
+      structureDescription: '',
+      compositionFibers: [],
+      compositionMarkedComplete: false,
+      compositionSummary: createMissingTraceableString(actorId, nowIso),
+      weightSpec: createMissingTraceableNumber(actorId, nowIso),
+      weightUnit: 'gsm',
+      fullWidth: createMissingTraceableNumber(actorId, nowIso),
+      usableWidth: createMissingTraceableNumber(actorId, nowIso),
+      widthUnit: 'cm',
+      colorOrShadeNote: '',
+      finishTreatment: '',
+      coatingOrLamination: '',
+      stretchProperties: '',
+      shrinkageRequirement: createMissingTraceableString(actorId, nowIso),
+      performanceProperties: '',
+      placementUsage: slot.placementUsage,
+      supplierRef: '',
+      supplierMaterialCode: '',
+      approvedAlternatives: [],
+      testingRequirements: '',
+      supportingAssetIds: [],
+      verificationStatus: 'unverified',
+      notes: slot.guidanceNote,
+    };
+  });
 
   // 3. Instantiate Default Colorway Slot (unverified, zero assumed lab-dip approval)
   const primaryColorwayId = makeUniqueEntityId('cw_1', projectId);
@@ -597,100 +538,93 @@ export function instantiateProjectFromTemplate(
   // 4. Instantiate BOM Entries with unique IDs & linked Material IDs
   const bomEntries: BomEntry[] = composedTemplate.bomSlots.map((slot, idx) => {
     const bomId = makeUniqueEntityId(`bom_${idx + 1}`, projectId);
-    const linkedMatId = slot.linkedMaterialSlotCode
-      ? materialIdByCode.get(slot.linkedMaterialSlotCode)
-      : undefined;
+    const linkedMatId = slot.linkedMaterialSlotCode ? materialIdByCode.get(slot.linkedMaterialSlotCode) : undefined;
 
     return { ...createTemplateBomEntry(bomId, slot, actorId, nowIso), materialId: linkedMatId };
   });
 
   // 5. Instantiate Construction Specs with unique IDs & zero invented seam allowances/SPI
   const partsByReference = indexPartsByReference(bomEntries);
-  const constructionSpecs: ConstructionSpec[] =
-    composedTemplate.constructionBlocks.map((block, idx) => {
-      const conId = makeUniqueEntityId(`con_${idx + 1}`, projectId);
-      return {
-        id: conId,
-        sequenceNumber: idx + 1,
-        operationCode: block.operationCode,
-        areaOrSeam: block.areaOrSeam,
-        description: block.descriptionGuidance,
-        componentRefs: block.relevantBomPartCodes.map(code => partsByReference.get(code) ?? code),
-        stitchTypeIsoCode: block.suggestedStitchTypeIso,
-        seamType: block.suggestedSeamTypeIso,
-        iso4915Verified: false,
-        iso4916Verified: false,
-        stitchesPerInchOrCm: createMissingTraceableString(actorId, nowIso),
-        seamAllowance: createMissingTraceableString(actorId, nowIso),
-        edgeFinish: block.edgeFinishGuidance,
-        reinforcementDetail: '',
-        qualityCheckpoints: block.qualityCheckpointGuidance,
-        workmanshipNote: block.descriptionGuidance,
-        standardReferenceNote:
-          'Guidance ISO 4915/4916 reference — confirm stitch density and seam allowance with factory.',
-        customOperationFields: {},
-        linkedDrawingIds: [],
-        linkedAnnotationIds: [],
-        verificationStatus: 'unverified',
-      };
-    });
+  const constructionSpecs: ConstructionSpec[] = composedTemplate.constructionBlocks.map((block, idx) => {
+    const conId = makeUniqueEntityId(`con_${idx + 1}`, projectId);
+    return {
+      id: conId,
+      sequenceNumber: idx + 1,
+      operationCode: block.operationCode,
+      areaOrSeam: block.areaOrSeam,
+      description: block.descriptionGuidance,
+      componentRefs: block.relevantBomPartCodes.map((code) => partsByReference.get(code) ?? code),
+      stitchTypeIsoCode: block.suggestedStitchTypeIso,
+      seamType: block.suggestedSeamTypeIso,
+      iso4915Verified: false,
+      iso4916Verified: false,
+      stitchesPerInchOrCm: createMissingTraceableString(actorId, nowIso),
+      seamAllowance: createMissingTraceableString(actorId, nowIso),
+      edgeFinish: block.edgeFinishGuidance,
+      reinforcementDetail: '',
+      qualityCheckpoints: block.qualityCheckpointGuidance,
+      workmanshipNote: block.descriptionGuidance,
+      standardReferenceNote:
+        'Guidance ISO 4915/4916 reference — confirm stitch density and seam allowance with factory.',
+      customOperationFields: {},
+      linkedDrawingIds: [],
+      linkedAnnotationIds: [],
+      verificationStatus: 'unverified',
+    };
+  });
 
   // 6. Instantiate Decoration Specs, Labels & Quality Requirements
-  const decorationSpecs: DecorationSpec[] =
-    composedTemplate.decorationSlots.map((slot, idx) => ({
-      id: makeUniqueEntityId(`dec_${idx + 1}`, projectId),
-      code: slot.code,
-      name: slot.name,
-      method: slot.suggestedMethod,
-      placement: slot.placementGuidance,
-      dimensionsSpec: createMissingTraceableString(actorId, nowIso),
-      placementReferencePoint: slot.referenceLandmarkGuidance,
-      positioningMeasurements: createMissingTraceableString(actorId, nowIso),
-      isPositionManufacturingApproved: false,
-      colorwayNote: '',
-      productionNotes:
-        'Template decoration slot — supply artwork file, exact dimensions, and distance from seam landmark.',
-      linkedDrawingAnnotationIds: [],
-      verificationStatus: 'unverified',
-    }));
+  const decorationSpecs: DecorationSpec[] = composedTemplate.decorationSlots.map((slot, idx) => ({
+    id: makeUniqueEntityId(`dec_${idx + 1}`, projectId),
+    code: slot.code,
+    name: slot.name,
+    method: slot.suggestedMethod,
+    placement: slot.placementGuidance,
+    dimensionsSpec: createMissingTraceableString(actorId, nowIso),
+    placementReferencePoint: slot.referenceLandmarkGuidance,
+    positioningMeasurements: createMissingTraceableString(actorId, nowIso),
+    isPositionManufacturingApproved: false,
+    colorwayNote: '',
+    productionNotes:
+      'Template decoration slot — supply artwork file, exact dimensions, and distance from seam landmark.',
+    linkedDrawingAnnotationIds: [],
+    verificationStatus: 'unverified',
+  }));
 
-  const labelPackagingSpecs: LabelPackagingSpec[] =
-    composedTemplate.labelSlots.map((slot, idx) => ({
-      id: makeUniqueEntityId(`lbl_${idx + 1}`, projectId),
-      type: slot.type,
-      placement: slot.placementGuidance,
-      attachmentMethod: slot.attachmentGuidance,
-      careOrContentText: '',
-      iso3758ReferenceNote: slot.iso3758GuidanceNote,
-      legalComplianceVerifiedByExpert: false,
-      dimensionsSpec: createMissingTraceableString(actorId, nowIso),
-      verificationStatus: 'unverified',
-      notes: slot.iso3758GuidanceNote,
-    }));
+  const labelPackagingSpecs: LabelPackagingSpec[] = composedTemplate.labelSlots.map((slot, idx) => ({
+    id: makeUniqueEntityId(`lbl_${idx + 1}`, projectId),
+    type: slot.type,
+    placement: slot.placementGuidance,
+    attachmentMethod: slot.attachmentGuidance,
+    careOrContentText: '',
+    iso3758ReferenceNote: slot.iso3758GuidanceNote,
+    legalComplianceVerifiedByExpert: false,
+    dimensionsSpec: createMissingTraceableString(actorId, nowIso),
+    verificationStatus: 'unverified',
+    notes: slot.iso3758GuidanceNote,
+  }));
 
-  const qualityRequirements: QualityTestRequirement[] =
-    composedTemplate.qualitySlots.map((slot, idx) => ({
-      id: makeUniqueEntityId(`qc_${idx + 1}`, projectId),
-      code: slot.code,
-      category: slot.category,
-      requiredSpecification: slot.requiredSpecificationGuidance,
-      plannedTest: slot.plannedTestGuidance,
-      testMethodStandard: slot.suggestedStandardRef,
-      standardApplicabilityJustification: slot.standardJustificationNote,
-      acceptanceCriteria: createMissingTraceableString(actorId, nowIso),
-      actualResult: createMissingTraceableString(actorId, nowIso),
-      supportingEvidenceNote: '',
-      supportingEvidenceAssetIds: [],
-      reviewDecision: 'pending',
-      linkedEntitySection:
-        slot.category === 'dimensional_inspection'
-          ? 'measurements'
-          : slot.category === 'seam_strength'
+  const qualityRequirements: QualityTestRequirement[] = composedTemplate.qualitySlots.map((slot, idx) => ({
+    id: makeUniqueEntityId(`qc_${idx + 1}`, projectId),
+    code: slot.code,
+    category: slot.category,
+    requiredSpecification: slot.requiredSpecificationGuidance,
+    plannedTest: slot.plannedTestGuidance,
+    testMethodStandard: slot.suggestedStandardRef,
+    standardApplicabilityJustification: slot.standardJustificationNote,
+    acceptanceCriteria: createMissingTraceableString(actorId, nowIso),
+    actualResult: createMissingTraceableString(actorId, nowIso),
+    supportingEvidenceNote: '',
+    supportingEvidenceAssetIds: [],
+    reviewDecision: 'pending',
+    linkedEntitySection:
+      slot.category === 'dimensional_inspection'
+        ? 'measurements'
+        : slot.category === 'seam_strength'
           ? 'construction'
           : 'none',
-      notes:
-        'Template quality checkpoint — no physical laboratory test or factory inspection has been performed.',
-    }));
+    notes: 'Template quality checkpoint — no physical laboratory test or factory inspection has been performed.',
+  }));
 
   // 7. Instantiate Editable 2D Vector Technical Drawings & Bidirectional Callouts
   const drawings: TechnicalDrawingDoc[] = [];
@@ -703,7 +637,7 @@ export function instantiateProjectFromTemplate(
     const rawDoc = drawingDocumentService.createBlankDrawing(
       viewType,
       `${params.styleCode} — ${composedTemplate.name} (${viewType.toUpperCase()} Technical Flat)`,
-      composedTemplate.canonicalCategoryId
+      composedTemplate.canonicalCategoryId,
     );
     const uniqueDrawingId = makeUniqueEntityId(`drw_${viewType}`, projectId);
     const remappedObjects = rawDoc.vectorObjects.map((obj, oIdx) => ({
@@ -719,7 +653,7 @@ export function instantiateProjectFromTemplate(
         annotations: [],
         updatedAt: nowIso,
       },
-      composedTemplate.canonicalCategoryId
+      composedTemplate.canonicalCategoryId,
     );
     drawings.push(hydratedDoc);
   }
@@ -733,8 +667,7 @@ export function instantiateProjectFromTemplate(
       const pom = pointsOfMeasure[i];
       const pomDefId = composedTemplate.pomDefinitionIds[i];
       const pomDef = pomDefId ? POM_TEMPLATE_LIBRARY[pomDefId] : undefined;
-      const targetDrawing =
-        pomDef?.suggestedView === 'back' && backDrawing ? backDrawing : frontDrawing;
+      const targetDrawing = pomDef?.suggestedView === 'back' && backDrawing ? backDrawing : frontDrawing;
 
       const coords = pomDef?.suggestedAnnotationCoords || {
         anchorX: 330,
@@ -756,11 +689,10 @@ export function instantiateProjectFromTemplate(
         targetX: coords.targetX,
         targetY: coords.targetY,
         visualCanvasDistancePx: Math.round(
-          Math.hypot(coords.targetX - coords.anchorX, coords.targetY - coords.anchorY)
+          Math.hypot(coords.targetX - coords.anchorX, coords.targetY - coords.anchorY),
         ),
         linkedPomId: pom.id,
-        notes:
-          'Template starter POM callout — visual canvas arrow only; base measurement must be supplied by user.',
+        notes: 'Template starter POM callout — visual canvas arrow only; base measurement must be supplied by user.',
       });
 
       targetDrawing.annotations.push(validAnn);
@@ -811,10 +743,7 @@ export function instantiateProjectFromTemplate(
     }
 
     for (let dIdx = 0; dIdx < drawings.length; dIdx++) {
-      drawings[dIdx] = ensureHydratedDrawingDoc(
-        drawings[dIdx],
-        composedTemplate.canonicalCategoryId
-      );
+      drawings[dIdx] = ensureHydratedDrawingDoc(drawings[dIdx], composedTemplate.canonicalCategoryId);
     }
   }
 
@@ -864,10 +793,7 @@ export function instantiateProjectFromTemplate(
     baseMeasurementUnit: baseUnit,
     sizeSystem: {
       systemName: `${composedTemplate.productType} (${composedTemplate.sizeScaleType.toUpperCase()})`,
-      sizeType:
-        composedTemplate.sizeScaleType === 'not_applicable'
-          ? 'one_size'
-          : composedTemplate.sizeScaleType,
+      sizeType: composedTemplate.sizeScaleType === 'not_applicable' ? 'one_size' : composedTemplate.sizeScaleType,
       regionReference: 'Universal Custom',
       authoritativeDisclaimer:
         'Display size labels only; never assume automatic regional conversion is factory-validated.',
@@ -918,8 +844,8 @@ export function instantiateProjectFromTemplate(
         composedTemplate.productClassification === 'custom_user_defined'
           ? 'custom_product_blank'
           : composedTemplate.originKind === 'staff_master'
-          ? 'staff_master_template'
-          : 'builtin_system_template',
+            ? 'staff_master_template'
+            : 'builtin_system_template',
     },
     sectionApplicability: { ...composedTemplate.sectionApplicability },
     activeComponentBlockIds: [...composedTemplate.defaultComponentBlockIds],
@@ -957,13 +883,11 @@ export type TemplateMigrationDiffReport = ProjectTemplateMigrationPreview;
 
 export function compareProjectWithTemplateVersion(
   project: TechPackProject,
-  targetTemplate: ProductTemplateBlueprint
+  targetTemplate: ProductTemplateBlueprint,
 ): ProjectTemplateMigrationPreview {
   const existingPomCodes = new Set(project.pointsOfMeasure.map((p) => p.pomCode));
   const existingBomCodes = new Set(project.bomEntries.map((b) => b.partCode));
-  const existingConCodes = new Set(
-    project.constructionSpecs.map((c) => c.operationCode)
-  );
+  const existingConCodes = new Set(project.constructionSpecs.map((c) => c.operationCode));
 
   const addedPomDefinitions: ProjectTemplateMigrationPreview['addedPomDefinitions'] = [];
   for (const pomDefId of targetTemplate.pomDefinitionIds) {
@@ -1035,12 +959,10 @@ export function compareProjectWithTemplateVersion(
 export function migrateProjectToTemplateVersion(
   project: TechPackProject,
   targetTemplate: ProductTemplateBlueprint,
-  options: { userConfirmedMigration: boolean; actorUserId?: string; nowIso?: string }
+  options: { userConfirmedMigration: boolean; actorUserId?: string; nowIso?: string },
 ): TechPackProject {
   if (!options.userConfirmedMigration) {
-    throw new Error(
-      'Template version migration requires explicit user confirmation (userConfirmedMigration: true).'
-    );
+    throw new Error('Template version migration requires explicit user confirmation (userConfirmedMigration: true).');
   }
 
   const next: TechPackProject = JSON.parse(JSON.stringify(project));
@@ -1086,9 +1008,7 @@ export function migrateProjectToTemplateVersion(
   // Add only missing Construction blocks
   const partsByReference = indexPartsByReference(next.bomEntries);
   for (const addedCon of diff.addedConstructionBlocks) {
-    const block = targetTemplate.constructionBlocks.find(
-      (c) => c.operationCode === addedCon.operationCode
-    );
+    const block = targetTemplate.constructionBlocks.find((c) => c.operationCode === addedCon.operationCode);
     if (!block) continue;
     next.constructionSpecs.push({
       id: makeUniqueEntityId('con_mig', next.id),
@@ -1096,7 +1016,7 @@ export function migrateProjectToTemplateVersion(
       operationCode: block.operationCode,
       areaOrSeam: block.areaOrSeam,
       description: block.descriptionGuidance,
-      componentRefs: block.relevantBomPartCodes.map(code => partsByReference.get(code) ?? code),
+      componentRefs: block.relevantBomPartCodes.map((code) => partsByReference.get(code) ?? code),
       stitchTypeIsoCode: block.suggestedStitchTypeIso,
       seamType: block.suggestedSeamTypeIso,
       iso4915Verified: false,
@@ -1123,15 +1043,13 @@ export function migrateProjectToTemplateVersion(
     productFamily: targetTemplate.productFamily,
     productType: targetTemplate.productType,
     productSubtype: targetTemplate.productSubtype,
-    includedComponentBlockIds:
-      next.activeComponentBlockIds?.length
-        ? next.activeComponentBlockIds
-        : targetTemplate.defaultComponentBlockIds,
+    includedComponentBlockIds: next.activeComponentBlockIds?.length
+      ? next.activeComponentBlockIds
+      : targetTemplate.defaultComponentBlockIds,
     excludedSectionIds: next.sourceTemplate?.excludedSectionIds || [],
     instantiatedAt: next.sourceTemplate?.instantiatedAt || nowIso,
     instantiatedByUserId: actorId,
-    templateOriginType:
-      next.sourceTemplate?.templateOriginType || 'builtin_system_template',
+    templateOriginType: next.sourceTemplate?.templateOriginType || 'builtin_system_template',
   };
 
   next.revisionNumber += 1;
@@ -1152,18 +1070,11 @@ export function applyNonDestructiveTemplateMigration(params: {
   updatedProject: TechPackProject;
   diffReport: TemplateMigrationDiffReport;
 } {
-  const diffReport = compareProjectWithTemplateVersion(
-    params.project,
-    params.targetTemplate
-  );
-  const updatedProject = migrateProjectToTemplateVersion(
-    params.project,
-    params.targetTemplate,
-    {
-      userConfirmedMigration: true,
-      actorUserId: params.actorUserId,
-      nowIso: params.nowIso,
-    }
-  );
+  const diffReport = compareProjectWithTemplateVersion(params.project, params.targetTemplate);
+  const updatedProject = migrateProjectToTemplateVersion(params.project, params.targetTemplate, {
+    userConfirmedMigration: true,
+    actorUserId: params.actorUserId,
+    nowIso: params.nowIso,
+  });
   return { updatedProject, diffReport };
 }

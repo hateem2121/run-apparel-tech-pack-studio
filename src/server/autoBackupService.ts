@@ -44,7 +44,14 @@ export interface RestoreCheckReport {
   foreignKeyViolations: number;
   openedByStudio: boolean;
   migrationsAppliedOnOpen: string[];
-  counts: { projects: number; revisions: number; submissions: number; assets: number; users: number; organizations: number };
+  counts: {
+    projects: number;
+    revisions: number;
+    submissions: number;
+    assets: number;
+    users: number;
+    organizations: number;
+  };
   projectsAfterOpen: number;
   unreadablePacks: string[];
   unreadableRevisions: number;
@@ -126,7 +133,10 @@ function removeSqliteFile(filePath: string) {
  */
 export function testRestoreBackup(folder: string, files: readonly BackupFileEntry[] = []): RestoreCheckReport {
   const problems: string[] = [];
-  const copy = path.join(os.tmpdir(), `run-restore-check-${process.pid}-${crypto.randomBytes(6).toString('hex')}.sqlite`);
+  const copy = path.join(
+    os.tmpdir(),
+    `run-restore-check-${process.pid}-${crypto.randomBytes(6).toString('hex')}.sqlite`,
+  );
   const report: RestoreCheckReport = {
     passed: false,
     checkedAt: new Date().toISOString(),
@@ -147,29 +157,45 @@ export function testRestoreBackup(folder: string, files: readonly BackupFileEntr
     fs.copyFileSync(path.join(folder, 'techpack.sqlite'), copy, fs.constants.COPYFILE_EXCL);
     const raw = new DatabaseSync(copy);
     try {
-      const count = (table: string) => Number((raw.prepare(`SELECT COUNT(*) AS c FROM ${table}`).get() as { c: number }).c);
-      report.integrityCheck = String((raw.prepare('PRAGMA integrity_check').get() as { integrity_check: string }).integrity_check);
+      const count = (table: string) =>
+        Number((raw.prepare(`SELECT COUNT(*) AS c FROM ${table}`).get() as { c: number }).c);
+      report.integrityCheck = String(
+        (raw.prepare('PRAGMA integrity_check').get() as { integrity_check: string }).integrity_check,
+      );
       report.foreignKeyViolations = raw.prepare('PRAGMA foreign_key_check').all().length;
       report.counts = {
-        projects: count('projects'), revisions: count('project_revisions'), submissions: count('submissions'),
-        assets: count('project_assets'), users: count('users'), organizations: count('organizations'),
+        projects: count('projects'),
+        revisions: count('project_revisions'),
+        submissions: count('submissions'),
+        assets: count('project_assets'),
+        users: count('users'),
+        organizations: count('organizations'),
       };
-      for (const row of raw.prepare('SELECT id, payload_json FROM projects').all() as Array<{ id: string; payload_json: string }>) {
+      for (const row of raw.prepare('SELECT id, payload_json FROM projects').all() as Array<{
+        id: string;
+        payload_json: string;
+      }>) {
         try {
-          if (!TechPackProjectSchema.safeParse(migrateProjectSchema(JSON.parse(row.payload_json))).success) report.unreadablePacks.push(row.id);
+          if (!TechPackProjectSchema.safeParse(migrateProjectSchema(JSON.parse(row.payload_json))).success)
+            report.unreadablePacks.push(row.id);
         } catch {
           report.unreadablePacks.push(row.id);
         }
       }
-      for (const row of raw.prepare('SELECT snapshot_json FROM project_revisions').all() as Array<{ snapshot_json: string }>) {
+      for (const row of raw.prepare('SELECT snapshot_json FROM project_revisions').all() as Array<{
+        snapshot_json: string;
+      }>) {
         try {
-          if (!TechPackProjectSchema.safeParse(migrateProjectSchema(JSON.parse(row.snapshot_json))).success) report.unreadableRevisions++;
+          if (!TechPackProjectSchema.safeParse(migrateProjectSchema(JSON.parse(row.snapshot_json))).success)
+            report.unreadableRevisions++;
         } catch {
           report.unreadableRevisions++;
         }
       }
       const copied = new Map(files.map((file) => [file.path.split(path.sep).join('/'), file]));
-      for (const asset of raw.prepare('SELECT r2_object_key FROM project_assets').all() as Array<{ r2_object_key: string }>) {
+      for (const asset of raw.prepare('SELECT r2_object_key FROM project_assets').all() as Array<{
+        r2_object_key: string;
+      }>) {
         if (!copied.has(asset.r2_object_key)) report.referencedFilesMissing.push(asset.r2_object_key);
       }
     } finally {
@@ -202,9 +228,15 @@ export function testRestoreBackup(folder: string, files: readonly BackupFileEntr
   if (report.openedByStudio && report.projectsAfterOpen !== report.counts.projects) {
     problems.push(`The studio saw ${report.projectsAfterOpen} packs; the copy holds ${report.counts.projects}`);
   }
-  if (report.unreadablePacks.length) problems.push(`${report.unreadablePacks.length} pack(s) cannot be read: ${report.unreadablePacks.slice(0, 5).join(', ')}`);
+  if (report.unreadablePacks.length)
+    problems.push(
+      `${report.unreadablePacks.length} pack(s) cannot be read: ${report.unreadablePacks.slice(0, 5).join(', ')}`,
+    );
   if (report.unreadableRevisions) problems.push(`${report.unreadableRevisions} saved revision(s) cannot be read`);
-  if (report.fileMismatches.length) problems.push(`${report.fileMismatches.length} copied file(s) differ from the studio's: ${report.fileMismatches.slice(0, 5).join(', ')}`);
+  if (report.fileMismatches.length)
+    problems.push(
+      `${report.fileMismatches.length} copied file(s) differ from the studio's: ${report.fileMismatches.slice(0, 5).join(', ')}`,
+    );
   report.passed = problems.length === 0 && report.openedByStudio;
   return report;
 }
@@ -258,7 +290,11 @@ export class AutoBackupService {
     const previous = this.latestGood();
 
     let folderName = `${folderStamp(started)}_${reason}`;
-    for (let n = 2; fs.existsSync(path.join(root, folderName)) || fs.existsSync(path.join(root, `${folderName}_FAILED`)); n++) {
+    for (
+      let n = 2;
+      fs.existsSync(path.join(root, folderName)) || fs.existsSync(path.join(root, `${folderName}_FAILED`));
+      n++
+    ) {
       folderName = `${folderStamp(started)}_${reason}-${n}`;
     }
     const work = path.join(root, `${IN_PROGRESS_PREFIX}${folderName}`);
@@ -311,7 +347,12 @@ export class AutoBackupService {
         createdAt: started.toISOString(),
         finishedAt: this.now().toISOString(),
         source: { database: this.options.databasePath, attachments: this.options.attachmentsDir },
-        database: { file: 'techpack.sqlite', sizeBytes: fs.statSync(target).size, sha256Hex: sha256File(target), pagesCopied },
+        database: {
+          file: 'techpack.sqlite',
+          sizeBytes: fs.statSync(target).size,
+          sha256Hex: sha256File(target),
+          pagesCopied,
+        },
         files,
         filesTotalBytes: files.reduce((sum, file) => sum + file.sizeBytes, 0),
         restoreCheck,
@@ -322,13 +363,17 @@ export class AutoBackupService {
       this.log(
         restoreCheck.passed
           ? `Backup ${manifest.folderName}: ${restoreCheck.counts.projects} pack(s), ${files.length} file(s), restore test passed · ${root}`
-          : `BACKUP FAILED ${manifest.folderName}: ${restoreCheck.problems.join('; ')} · ${root}`
+          : `BACKUP FAILED ${manifest.folderName}: ${restoreCheck.problems.join('; ')} · ${root}`,
       );
       return manifest;
     } catch (error) {
       const failed = path.join(root, `${folderName}_FAILED`);
       try {
-        fs.writeFileSync(path.join(work, 'error.txt'), `${error instanceof Error ? error.stack ?? error.message : String(error)}\n`, { mode: 0o600 });
+        fs.writeFileSync(
+          path.join(work, 'error.txt'),
+          `${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`,
+          { mode: 0o600 },
+        );
         fs.renameSync(work, failed);
       } catch {
         // Leave the in-progress folder; it is cleared after a day.
@@ -363,9 +408,14 @@ export class AutoBackupService {
   prune(): string[] {
     const removed: string[] = [];
     const names = this.folderNames();
-    const good = names.filter((name) => !name.endsWith('_FAILED') && readManifest(path.join(this.options.directory, name))?.restoreCheck.passed);
+    const good = names.filter(
+      (name) => !name.endsWith('_FAILED') && readManifest(path.join(this.options.directory, name))?.restoreCheck.passed,
+    );
     const failed = names.filter((name) => name.endsWith('_FAILED'));
-    const drop = [...good.slice(0, Math.max(0, good.length - this.keep)), ...failed.slice(0, Math.max(0, failed.length - this.keepFailed))];
+    const drop = [
+      ...good.slice(0, Math.max(0, good.length - this.keep)),
+      ...failed.slice(0, Math.max(0, failed.length - this.keepFailed)),
+    ];
     for (const name of drop) {
       const folder = path.join(this.options.directory, name);
       if (!name.endsWith('_FAILED') && !readManifest(folder)) continue;

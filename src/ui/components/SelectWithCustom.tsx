@@ -44,10 +44,10 @@ export function SelectWithCustom({
   onCustomChange,
 }: SelectWithCustomProps) {
   const isCustomSelected = selectedKey === customOptionId;
-  const renderedOptions = options.map(opt =>
+  const renderedOptions = options.map((opt) =>
     opt.id === customOptionId ? { id: opt.id, label: CUSTOM_OPTION_LABEL } : opt,
   );
-  if (!renderedOptions.some(opt => opt.id === customOptionId)) {
+  if (!renderedOptions.some((opt) => opt.id === customOptionId)) {
     renderedOptions.push({ id: customOptionId, label: CUSTOM_OPTION_LABEL });
   }
 
@@ -58,11 +58,11 @@ export function SelectWithCustom({
         description={description}
         value={selectedKey}
         isDisabled={isDisabled}
-        onChange={key => {
+        onChange={(key) => {
           if (key !== null) onSelectChange(String(key));
         }}
       >
-        {renderedOptions.map(opt => (
+        {renderedOptions.map((opt) => (
           <SelectItem key={opt.id} id={opt.id}>
             {opt.label}
           </SelectItem>

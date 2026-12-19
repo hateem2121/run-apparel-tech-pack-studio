@@ -1,29 +1,22 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import type { AddressInfo } from 'node:net';
+import test from 'node:test';
 import ExcelJS from 'exceljs';
-import { unzipSync, strFromU8 } from 'fflate';
+import { strFromU8, unzipSync } from 'fflate';
 import { createTechPackExpressApp } from '../../server';
 import { buildInitialCategoryStructures } from '../domain/categories';
+import { buildBomCsv, buildTechPackExcelWorkbook, escapeCsvFormulaCell } from '../domain/excelExportEngine';
 import { FactoryEngineeringOverlaySchema } from '../domain/factoryOverlaySchemas';
-import {
-  CURRENT_SCHEMA_VERSION,
-  TechPackProjectSchema,
-  createUserTraceableString,
-} from '../domain/schemas';
-import {
-  buildBomCsv,
-  buildTechPackExcelWorkbook,
-  escapeCsvFormulaCell,
-} from '../domain/excelExportEngine';
+import { CURRENT_SCHEMA_VERSION, createUserTraceableString, TechPackProjectSchema } from '../domain/schemas';
 import { buildProjectAssetsZip } from '../server/artworkBundleService';
 import { ProjectAssetStorageService } from '../server/assetStorageService';
 import { EphemeralFilesystemR2Driver, NodeSqliteD1Driver } from '../server/cloudStorageAbstraction';
 import { SqliteTechPackStore } from '../server/sqliteRepository';
 import { AuthorizationError, DEV_FIXTURE_IDENTITIES } from '../services/authService';
+import { must } from './testHelpers.ts';
 
 const NOW = '2026-12-17T00:00:00.000Z';
 
@@ -79,9 +72,7 @@ function buildSampleJacketProject() {
     ),
     pointsOfMeasure: s.pointsOfMeasure,
     bomEntries: s.bomEntries.map((b, idx) =>
-      idx === 0
-        ? { ...b, supplierRef: 'Secret Mill Ltd', notes: '+1+1 evil formula' }
-        : b,
+      idx === 0 ? { ...b, supplierRef: 'Secret Mill Ltd', notes: '+1+1 evil formula' } : b,
     ),
     constructionSpecs: s.constructionSpecs,
     decorationSpecs: [
@@ -109,7 +100,7 @@ test('buildTechPackExcelWorkbook outputs 6 valid sheets with imperial units, Sta
   const project = buildSampleJacketProject();
   const overlay = FactoryEngineeringOverlaySchema.parse({
     materialOverrides: {
-      [project.materials![0].id]: { usableWidth: 152, widthUnit: 'cm' },
+      [must(project.materials)[0].id]: { usableWidth: 152, widthUnit: 'cm' },
     },
     engineeringNotes: 'RUN JKT BLOCK V2 — 20mm seam tape',
   });
@@ -124,7 +115,7 @@ test('buildTechPackExcelWorkbook outputs 6 valid sheets with imperial units, Sta
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(Buffer.from(xlsxBytes) as never);
 
-  const sheetNames = wb.worksheets.map(ws => ws.name);
+  const sheetNames = wb.worksheets.map((ws) => ws.name);
   assert.deepEqual(sheetNames, [
     'Overview',
     'Measurements (Graded)',
@@ -135,38 +126,26 @@ test('buildTechPackExcelWorkbook outputs 6 valid sheets with imperial units, Sta
   ]);
 
   // Overview contains style code & merged Staff Overlay note
-  const overviewText = wb.getWorksheet('Overview')!
-    .getSheetValues()
-    .flat(3)
-    .filter(Boolean)
-    .join(' ');
+  const overviewText = must(wb.getWorksheet('Overview')).getSheetValues().flat(3).filter(Boolean).join(' ');
   assert.match(overviewText, /RUN-EXP-15/);
   assert.match(overviewText, /RUN JKT BLOCK V2/);
 
   // Measurements sheet uses imperial unit (in) and real numeric size cells
-  const measWs = wb.getWorksheet('Measurements (Graded)')!;
+  const measWs = must(wb.getWorksheet('Measurements (Graded)'));
   const measText = measWs.getSheetValues().flat(3).filter(Boolean).join(' ');
   assert.match(measText, /\(in\)/i, 'Measurements sheet should show imperial (in) units');
 
   // Fabrics sheet reflects merged Staff Overlay width (152), masks supplier name, and neutralizes leading '='
-  const fabricsText = wb.getWorksheet('Fabrics & Layers')!
-    .getSheetValues()
-    .flat(3)
-    .filter(Boolean)
-    .join(' ');
+  const fabricsText = must(wb.getWorksheet('Fabrics & Layers')).getSheetValues().flat(3).filter(Boolean).join(' ');
   assert.match(fabricsText, /152/, 'Fabrics sheet should include merged Staff Overlay cuttable width');
   assert.doesNotMatch(fabricsText, /Secret Mill Ltd/, 'Supplier name must be hidden when showSupplierNames=false');
   assert.match(fabricsText, /'=CMD\|shell_injection/, 'Formula-leading text must be neutralized');
 
   // Original project was not mutated
-  assert.notEqual(project.materials![0].usableWidth, 152);
+  assert.notEqual(must(project.materials)[0].usableWidth, 152);
 
   // Colours & PO Quantities sheet includes grand total 200
-  const poText = wb.getWorksheet('Colours & PO Quantities')!
-    .getSheetValues()
-    .flat(3)
-    .filter(Boolean)
-    .join(' ');
+  const poText = must(wb.getWorksheet('Colours & PO Quantities')).getSheetValues().flat(3).filter(Boolean).join(' ');
   assert.match(poText, /Obsidian/);
   assert.match(poText, /200/);
 });
@@ -224,12 +203,10 @@ test('buildProjectAssetsZip bundles authorized project media + README manifest a
       assetCategory: 'color_swatch',
       encoding: 'base64',
       contentBase64OrUtf8: Buffer.from([
-        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
-        0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
-        0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xde, 0x00, 0x00, 0x00,
-        0x0c, 0x49, 0x44, 0x41, 0x54, 0x08, 0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0x00,
-        0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d, 0xb0, 0x00, 0x00, 0x00,
-        0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00,
+        0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xde, 0x00, 0x00, 0x00,
+        0x0c, 0x49, 0x44, 0x41, 0x54, 0x08, 0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18,
+        0xdd, 0x8d, 0xb0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
       ]).toString('base64'),
     });
 
@@ -240,8 +217,14 @@ test('buildProjectAssetsZip bundles authorized project media + README manifest a
     const unzipped = unzipSync(bundle.zipBytes);
     const paths = Object.keys(unzipped).sort();
     assert.ok(paths.includes('README.txt'), 'ZIP must include README.txt manifest');
-    assert.ok(paths.some(p => p.endsWith('chest-logo.ai')), `Expected chest-logo.ai in ${paths.join(', ')}`);
-    assert.ok(paths.some(p => p.endsWith('shell-swatch.png')), `Expected shell-swatch.png in ${paths.join(', ')}`);
+    assert.ok(
+      paths.some((p) => p.endsWith('chest-logo.ai')),
+      `Expected chest-logo.ai in ${paths.join(', ')}`,
+    );
+    assert.ok(
+      paths.some((p) => p.endsWith('shell-swatch.png')),
+      `Expected shell-swatch.png in ${paths.join(', ')}`,
+    );
 
     const readme = strFromU8(unzipped['README.txt']);
     assert.match(readme, /RUN-ZIP-15/);
@@ -249,10 +232,7 @@ test('buildProjectAssetsZip bundles authorized project media + README manifest a
     assert.match(readme, /shell-swatch\.png/);
 
     // Cross-tenant rejection
-    await assert.rejects(
-      () => buildProjectAssetsZip(otherTenant, project.id, store, assetSvc, r2),
-      AuthorizationError,
-    );
+    await assert.rejects(() => buildProjectAssetsZip(otherTenant, project.id, store, assetSvc, r2), AuthorizationError);
 
     // Verify all 3 HTTP export routes + cross-tenant 403
     const app = createTechPackExpressApp({
@@ -262,7 +242,7 @@ test('buildProjectAssetsZip bundles authorized project media + README manifest a
       autoBackup: null,
       env: { ...process.env, NODE_ENV: 'test', ALLOW_DEV_AUTH_FIXTURES: 'true' },
     });
-    const server = await new Promise<ReturnType<typeof app.listen>>(resolve => {
+    const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
       const s = app.listen(0, '127.0.0.1', () => resolve(s));
     });
     try {
@@ -287,10 +267,12 @@ test('buildProjectAssetsZip bundles authorized project media + README manifest a
       const zipUnpacked = unzipSync(new Uint8Array(await zipRes.arrayBuffer()));
       assert.ok('README.txt' in zipUnpacked);
 
-      const crossTenantRes = await fetch(`${base}/api/v1/projects/${project.id}/export/xlsx`, { headers: otherHeaders });
+      const crossTenantRes = await fetch(`${base}/api/v1/projects/${project.id}/export/xlsx`, {
+        headers: otherHeaders,
+      });
       assert.equal(crossTenantRes.status, 403);
     } finally {
-      await new Promise<void>(resolve => server.close(() => resolve()));
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   } finally {
     driver.close();

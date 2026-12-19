@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 import type { PointOfMeasure, TechPackProject } from '../src/domain/schemas.ts';
 import { axeViolations } from './support/metrics.ts';
 import { createLargePack, devHeaders, goToStep, openPack, setView, signInAs } from './support/studio.ts';
@@ -7,13 +7,23 @@ import { createLargePack, devHeaders, goToStep, openPack, setView, signInAs } fr
 // spreadsheet, undo, and the W3C grid keys.
 
 /** Changes rows of a pack through the API, as customer_alpha. */
-async function changeRows(page: Page, projectId: string, change: (pom: PointOfMeasure, index: number) => PointOfMeasure) {
+async function changeRows(
+  page: Page,
+  projectId: string,
+  change: (pom: PointOfMeasure, index: number) => PointOfMeasure,
+) {
   const headers = devHeaders('customer_alpha');
-  const { project } = (await (await page.request.get(`/api/v1/projects/${projectId}`, { headers })).json()) as { project: TechPackProject };
+  const { project } = (await (await page.request.get(`/api/v1/projects/${projectId}`, { headers })).json()) as {
+    project: TechPackProject;
+  };
   const sorted = [...project.pointsOfMeasure].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
   const saved = await page.request.put(`/api/v1/projects/${projectId}`, {
     headers,
-    data: { project: { ...project, pointsOfMeasure: sorted.map(change) }, expectedRevision: project.revisionNumber, expectedUpdatedAt: project.updatedAt },
+    data: {
+      project: { ...project, pointsOfMeasure: sorted.map(change) },
+      expectedRevision: project.revisionNumber,
+      expectedUpdatedAt: project.updatedAt,
+    },
   });
   expect(saved.ok(), await saved.text()).toBe(true);
 }
@@ -30,10 +40,12 @@ const cell = (page: Page, code: string, column: string) => page.locator(`[data-c
 
 /** Sends a paste of `text` to the focused cell, as a spreadsheet copy would. */
 async function paste(page: Page, text: string) {
-  await page.evaluate(value => {
+  await page.evaluate((value) => {
     const data = new DataTransfer();
     data.setData('text/plain', value);
-    document.activeElement!.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    document.activeElement?.dispatchEvent(
+      new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+    );
   }, text);
 }
 
@@ -72,7 +84,9 @@ test('a paste into sizes worked out by a rule is refused with a reason', async (
   await cell(page, 'POM_001', 'size:XXS').click();
   await paste(page, '44');
   // The table's own status; the editor's bar has a second one for the save state (Plan 3).
-  await expect(page.getByTestId('measurement-table').getByRole('status')).toContainText('worked out from the measurement’s rule');
+  await expect(page.getByTestId('measurement-table').getByRole('status')).toContainText(
+    'worked out from the measurement’s rule',
+  );
 });
 
 test('arrows move between cells, Enter edits, Escape cancels', async ({ page }) => {
@@ -106,11 +120,13 @@ test('at 390px the table scrolls sideways and every size box is 72px or wider', 
   const id = await createLargePack(page, 3);
   await openExpertMeasurements(page, id);
   const region = page.getByTestId('measurement-table').locator('[data-scroll-region]');
-  const scrolls = await region.evaluate(el => el.scrollWidth > el.clientWidth);
+  const scrolls = await region.evaluate((el) => el.scrollWidth > el.clientWidth);
   expect(scrolls).toBe(true);
   const pageSideways = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
   expect(pageSideways).toBe(false);
-  const widths = await page.locator('[data-cell^="POM_001:size:"]').evaluateAll(cells => cells.map(el => el.getBoundingClientRect().width));
+  const widths = await page
+    .locator('[data-cell^="POM_001:size:"]')
+    .evaluateAll((cells) => cells.map((el) => el.getBoundingClientRect().width));
   expect(widths.length).toBe(7);
   expect(Math.min(...widths)).toBeGreaterThanOrEqual(72);
 });
@@ -123,25 +139,28 @@ test('typing in a 210-row pack paints in under 100ms', async ({ page }, testInfo
   await page.keyboard.press('Enter');
   const timings = await page.evaluate(async () => {
     const box = document.activeElement as HTMLInputElement;
-    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    if (!setValue) throw new Error('HTMLInputElement value setter missing');
     const out: number[] = [];
     for (const text of ['1', '1.', '1.2', '1.25']) {
       const start = performance.now();
       setValue.call(box, text);
       box.dispatchEvent(new Event('input', { bubbles: true }));
-      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       out.push(performance.now() - start);
     }
     return out;
   });
-  testInfo.annotations.push({ type: 'keystroke ms', description: timings.map(ms => ms.toFixed(1)).join(', ') });
+  testInfo.annotations.push({ type: 'keystroke ms', description: timings.map((ms) => ms.toFixed(1)).join(', ') });
   expect(Math.max(...timings)).toBeLessThan(100);
 
   // Saving the value into a 210-row pack, for the record.
   const saveMs = await page.evaluate(async () => {
     const start = performance.now();
-    (document.activeElement as HTMLInputElement).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    (document.activeElement as HTMLInputElement).dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+    );
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     return performance.now() - start;
   });
   testInfo.annotations.push({ type: 'commit ms', description: saveMs.toFixed(1) });

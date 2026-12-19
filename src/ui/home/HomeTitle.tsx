@@ -13,7 +13,10 @@ import { HOME } from '../copy/terms';
 export function HomeFrame({ children }: { children: ReactNode }) {
   // The home paints its own ground: the old page around it keeps a fixed light colour until every screen is rebuilt.
   return (
-    <div data-testid="projects-home" className="mx-auto flex w-full max-w-6xl flex-col gap-8 rounded-panel bg-bg p-4 font-display text-body text-text sm:p-8">
+    <div
+      data-testid="projects-home"
+      className="mx-auto flex w-full max-w-6xl flex-col gap-8 rounded-panel bg-bg p-4 font-display text-body text-text sm:p-8"
+    >
       {children}
     </div>
   );
@@ -48,6 +51,11 @@ export function filterIsSet(filter: ProjectListFilter): boolean {
 }
 
 /** A first visit: nothing to list and nothing filtered. The empty state then owns the main button. */
-export function isFirstVisit(projects: ProjectListEntry[], isLoading: boolean, error: string | null, filter: ProjectListFilter): boolean {
+export function isFirstVisit(
+  projects: ProjectListEntry[],
+  isLoading: boolean,
+  error: string | null,
+  filter: ProjectListFilter,
+): boolean {
   return !isLoading && !error && projects.length === 0 && !filterIsSet(filter);
 }

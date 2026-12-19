@@ -2,22 +2,22 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { scrubDeletedAssetReferences } from '../domain/assetReferences';
 import {
-  AuditAction,
+  type AuditAction,
   AuditEventSchema,
-  ProjectAssetCategory,
+  type ProjectAssetCategory,
   ProjectAssetCategorySchema,
-  ProjectAssetRecord,
+  type ProjectAssetRecord,
   ProjectAssetRecordSchema,
-  WorkspaceRole,
+  type WorkspaceRole,
 } from '../domain/schemas';
 import { AuthorizationError, identityAccessService } from '../services/authService';
-import { ActorIdentity } from '../services/contracts';
+import type { ActorIdentity } from '../services/contracts';
 import {
-  ID1CompatibleSqlDriver,
-  IR2CompatibleObjectStorageDriver,
+  type ID1CompatibleSqlDriver,
+  type IR2CompatibleObjectStorageDriver,
   validateSafeStorageObjectKey,
 } from './cloudStorageAbstraction';
-import { NotFoundError, SqliteTechPackStore } from './sqliteRepository';
+import { NotFoundError, type SqliteTechPackStore } from './sqliteRepository';
 
 export const MAX_ASSET_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 
@@ -116,7 +116,7 @@ export interface SvgSecurityAuditResult {
  */
 export function sanitizeSvgContent(
   rawSvg: string,
-  options: { maxNodes?: number; maxBytes?: number } = {}
+  options: { maxNodes?: number; maxBytes?: number } = {},
 ): SvgSecurityAuditResult {
   const maxBytes = options.maxBytes ?? MAX_ASSET_SIZE_BYTES;
   const maxNodes = options.maxNodes ?? MAX_SVG_NODE_COUNT;
@@ -126,28 +126,19 @@ export function sanitizeSvgContent(
   }
   const byteLen = Buffer.byteLength(rawSvg, 'utf8');
   if (byteLen > maxBytes) {
-    throw new Error(
-      `SVG security rejection: payload size (${byteLen} bytes) exceeds limit of ${maxBytes} bytes.`
-    );
+    throw new Error(`SVG security rejection: payload size (${byteLen} bytes) exceeds limit of ${maxBytes} bytes.`);
   }
 
   // 1. Reject XML External Entities (XXE) and DTD entity expansions outright
-  if (
-    /<!ENTITY\b/i.test(rawSvg) ||
-    /<!DOCTYPE\b[^>]*(?:\[|\bSYSTEM\b|\bPUBLIC\b)/i.test(rawSvg)
-  ) {
-    throw new Error(
-      'SVG security rejection: XML DOCTYPE/ENTITY declarations (XXE / Billion Laughs) are prohibited.'
-    );
+  if (/<!ENTITY\b/i.test(rawSvg) || /<!DOCTYPE\b[^>]*(?:\[|\bSYSTEM\b|\bPUBLIC\b)/i.test(rawSvg)) {
+    throw new Error('SVG security rejection: XML DOCTYPE/ENTITY declarations (XXE / Billion Laughs) are prohibited.');
   }
 
   // 2. Enforce maximum element node count
   const openingTags = rawSvg.match(/<[a-zA-Z][a-zA-Z0-9:-]*\b/g) ?? [];
   const nodeCount = openingTags.length;
   if (nodeCount > maxNodes) {
-    throw new Error(
-      `SVG security rejection: element node count (${nodeCount}) exceeds maximum allowed (${maxNodes}).`
-    );
+    throw new Error(`SVG security rejection: element node count (${nodeCount}) exceeds maximum allowed (${maxNodes}).`);
   }
 
   // 3. Validate <path d="..."> attributes for excessive length or illegal characters
@@ -156,12 +147,12 @@ export function sanitizeSvgContent(
     const dVal = (m[1] ?? m[2] ?? '').trim();
     if (dVal.length > MAX_SVG_PATH_LENGTH) {
       throw new Error(
-        `SVG security rejection: <path d="..."> length (${dVal.length}) exceeds maximum (${MAX_SVG_PATH_LENGTH}).`
+        `SVG security rejection: <path d="..."> length (${dVal.length}) exceeds maximum (${MAX_SVG_PATH_LENGTH}).`,
       );
     }
     if (dVal.length > 0 && !/^[MmLlHhVvCcSsQqTtAaZz0-9.,+\-\sEe]+$/.test(dVal)) {
       throw new Error(
-        'SVG security rejection: malformed <path d="..."> geometry contains illegal non-SVG path syntax.'
+        'SVG security rejection: malformed <path d="..."> geometry contains illegal non-SVG path syntax.',
       );
     }
   }
@@ -180,12 +171,9 @@ export function sanitizeSvgContent(
   const beforeForeign = cleaned;
   cleaned = cleaned.replace(
     /<(foreignObject|iframe|object|embed|applet|meta|link|base)\b[^<]*(?:(?!<\/\1>)<[^<]*)*<\/\1>/gi,
-    ''
+    '',
   );
-  cleaned = cleaned.replace(
-    /<(foreignObject|iframe|object|embed|applet|meta|link|base)\b[^>]*\/?>/gi,
-    ''
-  );
+  cleaned = cleaned.replace(/<(foreignObject|iframe|object|embed|applet|meta|link|base)\b[^>]*\/?>/gi, '');
   if (cleaned !== beforeForeign) strippedThreats.push('forbidden_embedded_element');
 
   // 6. Strip inline event handlers (onload, onerror, onclick, onbegin, etc.)
@@ -197,7 +185,7 @@ export function sanitizeSvgContent(
   const beforeUnsafeUri = cleaned;
   cleaned = cleaned.replace(
     /\s+(?:xlink:)?(?:href|src|from|to|values)\s*=\s*(?:"\s*(?:javascript:|vbscript:|file:|data:\s*(?:text\/html|application\/javascript|text\/javascript))[^"]*"|'\s*(?:javascript:|vbscript:|file:|data:\s*(?:text\/html|application\/javascript|text\/javascript))[^']*')/gi,
-    ''
+    '',
   );
   if (cleaned !== beforeUnsafeUri) strippedThreats.push('unsafe_uri_scheme');
 
@@ -205,7 +193,7 @@ export function sanitizeSvgContent(
   const beforeExternal = cleaned;
   cleaned = cleaned.replace(
     /\s+(?:xlink:)?(?:href|src)\s*=\s*(?:"\s*(?:https?:|\/\/)[^"]*"|'\s*(?:https?:|\/\/)[^']*')/gi,
-    ''
+    '',
   );
   cleaned = cleaned.replace(/@import\s+(?:url\([^)]*\)|"[^"]*"|'[^']*')\s*;?/gi, '');
   cleaned = cleaned.replace(/url\(\s*['"]?\s*(?:https?:|\/\/|javascript:|data:text\/html)[^)]*\)/gi, 'none');
@@ -232,12 +220,7 @@ export function validateAndSanitizeFileName(rawFileName: string): {
   if (!trimmed || trimmed.length > 180) {
     throw new Error('File name must be between 1 and 180 characters.');
   }
-  if (
-    trimmed.includes('\0') ||
-    trimmed.includes('..') ||
-    trimmed.includes('/') ||
-    trimmed.includes('\\')
-  ) {
+  if (trimmed.includes('\0') || trimmed.includes('..') || trimmed.includes('/') || trimmed.includes('\\')) {
     throw new Error(`Unsafe file name "${trimmed}": path separators and traversal sequences are prohibited.`);
   }
 
@@ -269,7 +252,7 @@ export class ProjectAssetStorageService {
   constructor(
     private readonly driver: ID1CompatibleSqlDriver,
     private readonly r2Driver: IR2CompatibleObjectStorageDriver,
-    private readonly projectStore: SqliteTechPackStore
+    private readonly projectStore: SqliteTechPackStore,
   ) {}
 
   private async recordAssetAudit(params: {
@@ -298,7 +281,7 @@ export class ProjectAssetStorageService {
         `INSERT INTO audit_events (
           id, timestamp, actor_user_id, actor_role, organization_id,
           action, target_project_id, summary, metadata_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         ev.id,
@@ -309,7 +292,7 @@ export class ProjectAssetStorageService {
         ev.action,
         ev.targetProjectId ?? null,
         ev.summary,
-        JSON.stringify(ev.metadata)
+        JSON.stringify(ev.metadata),
       )
       .run();
   }
@@ -328,7 +311,7 @@ export class ProjectAssetStorageService {
       encoding?: 'base64' | 'utf8';
       assetCategory?: ProjectAssetCategory;
       isSubmissionShared?: boolean;
-    }
+    },
   ): Promise<ProjectAssetRecord> {
     const project = await this.projectStore.getProjectById(actor, input.projectId);
     if (!identityAccessService.canUploadProjectAsset(actor, project)) {
@@ -346,10 +329,7 @@ export class ProjectAssetStorageService {
     const { originalName, sanitizedName, extension } = validateAndSanitizeFileName(input.fileName);
     let mimeType = (input.mimeType ?? '').trim().toLowerCase();
 
-    if (
-      (!mimeType || mimeType === 'application/octet-stream') &&
-      ALLOWED_APPAREL_DESIGN_EXTENSIONS.has(extension)
-    ) {
+    if ((!mimeType || mimeType === 'application/octet-stream') && ALLOWED_APPAREL_DESIGN_EXTENSIONS.has(extension)) {
       mimeType =
         extension === '.ai' || extension === '.eps'
           ? 'application/postscript'
@@ -365,7 +345,7 @@ export class ProjectAssetStorageService {
 
     if (!ALLOWED_ASSET_MIME_TYPES.has(mimeType) && !isAllowedDesignBinary) {
       throw new Error(
-        `Unsupported MIME type "${mimeType}". Allowed types: ${Array.from(ALLOWED_ASSET_MIME_TYPES).join(', ')}`
+        `Unsupported MIME type "${mimeType}". Allowed types: ${Array.from(ALLOWED_ASSET_MIME_TYPES).join(', ')}`,
       );
     }
 
@@ -380,7 +360,7 @@ export class ProjectAssetStorageService {
     }
     if (buffer.byteLength > MAX_ASSET_SIZE_BYTES) {
       throw new Error(
-        `Asset file size (${buffer.byteLength} bytes) exceeds maximum limit of ${MAX_ASSET_SIZE_BYTES} bytes (5 MB).`
+        `Asset file size (${buffer.byteLength} bytes) exceeds maximum limit of ${MAX_ASSET_SIZE_BYTES} bytes (5 MB).`,
       );
     }
 
@@ -400,7 +380,7 @@ export class ProjectAssetStorageService {
     const safeOrgSegment = project.organizationId.replace(/[^a-zA-Z0-9_-]/g, '_');
     const safePrjSegment = project.id.replace(/[^a-zA-Z0-9_-]/g, '_');
     const r2ObjectKey = validateSafeStorageObjectKey(
-      `orgs/${safeOrgSegment}/projects/${safePrjSegment}/assets/${assetId}_${sanitizedName}`
+      `orgs/${safeOrgSegment}/projects/${safePrjSegment}/assets/${assetId}_${sanitizedName}`,
     );
 
     const category = ProjectAssetCategorySchema.parse(input.assetCategory ?? 'other_attachment');
@@ -424,7 +404,7 @@ export class ProjectAssetStorageService {
             id, project_id, organization_id, uploaded_by_user_id, uploaded_by_name,
             file_name, sanitized_name, mime_type, size_bytes, sha256_hex,
             r2_object_key, asset_category, is_submission_shared, sanitized_svg_applied, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .bind(
           assetId,
@@ -441,7 +421,7 @@ export class ProjectAssetStorageService {
           category,
           isSubmissionShared ? 1 : 0,
           sanitizedSvgApplied ? 1 : 0,
-          nowIso
+          nowIso,
         )
         .run();
     } catch (dbErr) {
@@ -501,7 +481,7 @@ export class ProjectAssetStorageService {
                 r2_object_key, asset_category, is_submission_shared, sanitized_svg_applied, created_at
          FROM project_assets
          WHERE project_id = ? AND deleted_at IS NULL
-         ORDER BY created_at DESC`
+         ORDER BY created_at DESC`,
       )
       .bind(projectId)
       .all<{
@@ -541,7 +521,7 @@ export class ProjectAssetStorageService {
           isSubmissionShared: r.is_submission_shared === 1,
           sanitizedSvgApplied: r.sanitized_svg_applied === 1,
           createdAt: r.created_at,
-        })
+        }),
       );
   }
 
@@ -550,7 +530,7 @@ export class ProjectAssetStorageService {
    */
   async downloadProjectAsset(
     actor: ActorIdentity,
-    assetId: string
+    assetId: string,
   ): Promise<{ asset: ProjectAssetRecord; body: Uint8Array; safeHeaders: Record<string, string> }> {
     const row = await this.driver
       .prepare(
@@ -558,7 +538,7 @@ export class ProjectAssetStorageService {
                 file_name, sanitized_name, mime_type, size_bytes, sha256_hex,
                 r2_object_key, asset_category, is_submission_shared, sanitized_svg_applied, created_at
          FROM project_assets
-         WHERE id = ? AND deleted_at IS NULL`
+         WHERE id = ? AND deleted_at IS NULL`,
       )
       .bind(assetId)
       .first<{
@@ -602,7 +582,7 @@ export class ProjectAssetStorageService {
     });
 
     // Verify project and asset access
-    let project;
+    let project: Awaited<ReturnType<typeof this.projectStore.getProjectById>>;
     try {
       project = await this.projectStore.getProjectById(actor, asset.projectId);
     } catch (err) {
@@ -686,7 +666,7 @@ export class ProjectAssetStorageService {
 
     const row = await this.driver
       .prepare(
-        'SELECT id, file_name, r2_object_key FROM project_assets WHERE id = ? AND project_id = ? AND deleted_at IS NULL'
+        'SELECT id, file_name, r2_object_key FROM project_assets WHERE id = ? AND project_id = ? AND deleted_at IS NULL',
       )
       .bind(assetId, projectId)
       .first<{ id: string; file_name: string; r2_object_key: string }>();
@@ -696,10 +676,7 @@ export class ProjectAssetStorageService {
     }
 
     const nowIso = new Date().toISOString();
-    await this.driver
-      .prepare('UPDATE project_assets SET deleted_at = ? WHERE id = ?')
-      .bind(nowIso, assetId)
-      .run();
+    await this.driver.prepare('UPDATE project_assets SET deleted_at = ? WHERE id = ?').bind(nowIso, assetId).run();
 
     await this.r2Driver.delete(row.r2_object_key);
 

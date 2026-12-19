@@ -1,13 +1,4 @@
-import {
-  ArrowLeft,
-  Download,
-  FileText,
-  Lock,
-  MessageSquarePlus,
-  MessagesSquare,
-  Play,
-  RefreshCw,
-} from 'lucide-react';
+import { ArrowLeft, Download, FileText, Lock, MessageSquarePlus, MessagesSquare, Play, RefreshCw } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { useMediaQuery } from '../../components/useMediaQuery';
 import type { TechPackProject } from '../../domain/schemas';
@@ -33,11 +24,7 @@ import { Dialog } from '../components/Dialog';
 import { Sheet } from '../components/Sheet';
 import { StatusChip } from '../components/StatusChip';
 import { STAFF_REVIEW } from '../copy/terms';
-import {
-  factoryApprovalLabel,
-  submissionStateShortLabel,
-  submissionStatusTone,
-} from '../editor/check/checkHelpers';
+import { factoryApprovalLabel, submissionStateShortLabel, submissionStatusTone } from '../editor/check/checkHelpers';
 import { SubmittedReadingCopyAction } from '../editor/check/SubmittedReadingCopyAction';
 import {
   DecisionHistoryPanel,
@@ -103,9 +90,7 @@ export function StaffReviewWorkspacePage({
   const decisionAttempt = useRef<SaveAttempt | null>(null);
 
   // Feedback Composer State
-  const [fbCategory, setFbCategory] = useState<StructuredFeedbackCategory>(
-    'general_technical_observation',
-  );
+  const [fbCategory, setFbCategory] = useState<StructuredFeedbackCategory>('general_technical_observation');
   const [fbPriority, setFbPriority] = useState<FeedbackPriority>('normal');
   const [fbSection, setFbSection] = useState<FeedbackSection>('general');
   const [fbEntityType, setFbEntityType] = useState<FeedbackEntityType>('none');
@@ -147,9 +132,7 @@ export function StaffReviewWorkspacePage({
 
   const handleActionConflict = (err: unknown, fallback: string) => {
     if (err instanceof ApiRequestError && err.status === 409) {
-      setConflictBanner(
-        'Someone else updated this round. Refresh to see the latest status before trying again.',
-      );
+      setConflictBanner('Someone else updated this round. Refresh to see the latest status before trying again.');
       return;
     }
     onStatusMessage?.('error', err instanceof Error ? err.message : fallback);
@@ -273,21 +256,15 @@ export function StaffReviewWorkspacePage({
     };
     try {
       feedbackAttempt.current = keyForSaveAttempt(feedbackAttempt.current, input);
-      const { feedbackItem: feedback } = await techPackApiClient.createSubmissionFeedback(
-        detail.submission.id,
-        {
-          ...input,
-          idempotencyKey: feedbackAttempt.current.key,
-        },
-      );
-      setDetail(current =>
+      const { feedbackItem: feedback } = await techPackApiClient.createSubmissionFeedback(detail.submission.id, {
+        ...input,
+        idempotencyKey: feedbackAttempt.current.key,
+      });
+      setDetail((current) =>
         current && current.submission.id === feedback.submissionId
           ? {
               ...current,
-              feedbackItems: [
-                feedback,
-                ...current.feedbackItems.filter(item => item.id !== feedback.id),
-              ],
+              feedbackItems: [feedback, ...current.feedbackItems.filter((item) => item.id !== feedback.id)],
             }
           : current,
       );
@@ -308,10 +285,7 @@ export function StaffReviewWorkspacePage({
     }
   };
 
-  const handleVerifyFeedback = async (
-    feedbackId: string,
-    verification: 'verified_resolved' | 'still_open',
-  ) => {
+  const handleVerifyFeedback = async (feedbackId: string, verification: 'verified_resolved' | 'still_open') => {
     if (!detail) return;
     setVerifyingId(feedbackId);
     try {
@@ -326,9 +300,7 @@ export function StaffReviewWorkspacePage({
       await loadDetail();
       onStatusMessage?.(
         'success',
-        verification === 'verified_resolved'
-          ? 'Feedback note marked verified resolved.'
-          : 'Feedback note reopened.',
+        verification === 'verified_resolved' ? 'Feedback note marked verified resolved.' : 'Feedback note reopened.',
       );
     } catch (err) {
       onStatusMessage?.('error', err instanceof Error ? err.message : 'Could not update note.');
@@ -348,7 +320,7 @@ export function StaffReviewWorkspacePage({
     const input = {
       decision: decisionAction,
       rationale: decisionRationale.trim(),
-      associatedFeedbackIds: detail.feedbackItems.map(feedback => feedback.id),
+      associatedFeedbackIds: detail.feedbackItems.map((feedback) => feedback.id),
       expectedStateVersion: detail.submission.stateVersion,
     };
     try {
@@ -357,14 +329,14 @@ export function StaffReviewWorkspacePage({
         ...input,
         idempotencyKey: decisionAttempt.current.key,
       });
-      setDetail(current =>
+      setDetail((current) =>
         current && current.submission.id === result.submission.id
           ? {
               ...current,
               submission: result.submission,
               decisions: [
                 result.decision,
-                ...current.decisions.filter(decision => decision.id !== result.decision.id),
+                ...current.decisions.filter((decision) => decision.id !== result.decision.id),
               ],
             }
           : current,
@@ -397,10 +369,7 @@ export function StaffReviewWorkspacePage({
       downloadBase64File(res.pdfBase64, 'application/pdf', res.fileName);
       onStatusMessage?.('success', `Downloaded original PDF (${res.fileName}).`);
     } catch (err) {
-      onStatusMessage?.(
-        'error',
-        err instanceof Error ? err.message : 'Failed to download original PDF.',
-      );
+      onStatusMessage?.('error', err instanceof Error ? err.message : 'Failed to download original PDF.');
     }
   };
 
@@ -411,10 +380,7 @@ export function StaffReviewWorkspacePage({
       downloadBase64File(res.pdfBase64, 'application/pdf', res.fileName);
       onStatusMessage?.('success', `Downloaded review summary PDF (${res.fileName}).`);
     } catch (err) {
-      onStatusMessage?.(
-        'error',
-        err instanceof Error ? err.message : 'Failed to generate review summary PDF.',
-      );
+      onStatusMessage?.('error', err instanceof Error ? err.message : 'Failed to generate review summary PDF.');
     }
   };
 
@@ -425,10 +391,7 @@ export function StaffReviewWorkspacePage({
       downloadBase64File(res.contentBase64, res.asset.mimeType, res.asset.sanitizedName);
       onStatusMessage?.('success', `Downloaded shared file "${res.asset.fileName}".`);
     } catch (err) {
-      onStatusMessage?.(
-        'error',
-        err instanceof Error ? err.message : 'Failed to download shared file.',
-      );
+      onStatusMessage?.('error', err instanceof Error ? err.message : 'Failed to download shared file.');
     }
   };
 
@@ -558,8 +521,8 @@ export function StaffReviewWorkspacePage({
         <div className="flex min-w-0 flex-col gap-1.5 [overflow-wrap:anywhere]">
           <h1 className="text-[28px] leading-tight font-bold text-text">{submission.styleName}</h1>
           <p className="font-mono text-[13px] text-muted tabular-nums">
-            {submission.styleCode} · Submission #{submission.submissionSequence} · Rev{' '}
-            {submission.submittedRevision} · {submission.organizationName}
+            {submission.styleCode} · Submission #{submission.submissionSequence} · Rev {submission.submittedRevision} ·{' '}
+            {submission.organizationName}
           </p>
         </div>
 
@@ -570,9 +533,7 @@ export function StaffReviewWorkspacePage({
             </StatusChip>
           </span>
           <span data-testid="review-workspace-factory-approval-badge">
-            <StatusChip
-              tone={submission.factoryApprovalStatus === 'factory_approved' ? 'done' : 'warning'}
-            >
+            <StatusChip tone={submission.factoryApprovalStatus === 'factory_approved' ? 'done' : 'warning'}>
               {factoryApprovalLabel(submission.factoryApprovalStatus)}
             </StatusChip>
           </span>
@@ -643,10 +604,10 @@ export function StaffReviewWorkspacePage({
               <select
                 aria-label="Review section"
                 value={activeTab}
-                onChange={event => setActiveTab(event.target.value as ReviewSectionTab)}
+                onChange={(event) => setActiveTab(event.target.value as ReviewSectionTab)}
                 className="mt-1.5 h-12 w-full rounded-button border border-line-control bg-raised px-3 text-body font-normal text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus"
               >
-                {REVIEW_SECTIONS.map(section => (
+                {REVIEW_SECTIONS.map((section) => (
                   <option key={section.id} value={section.id}>
                     {section.label}
                   </option>
@@ -655,7 +616,7 @@ export function StaffReviewWorkspacePage({
             </label>
           ) : (
             <nav aria-label="Review sections" className="flex flex-col gap-1">
-              {REVIEW_SECTIONS.map(section => {
+              {REVIEW_SECTIONS.map((section) => {
                 const active = activeTab === section.id;
                 return (
                   <button
@@ -665,9 +626,7 @@ export function StaffReviewWorkspacePage({
                     data-testid={`review-nav-${section.id}`}
                     onClick={() => setActiveTab(section.id)}
                     className={`flex min-h-11 w-full cursor-pointer items-center rounded-button px-3 py-2 text-left text-[15px] outline-hidden transition-colors focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus ${
-                      active
-                        ? 'bg-wash font-bold text-text'
-                        : 'text-muted hover:bg-wash/60 hover:text-text'
+                      active ? 'bg-wash font-bold text-text' : 'text-muted hover:bg-wash/60 hover:text-text'
                     }`}
                   >
                     {section.label}
@@ -691,7 +650,7 @@ export function StaffReviewWorkspacePage({
             feedbackItems={feedbackItems}
             pendingDrawingRef={fbDrawingRef}
             onPinFeedback={pinFeedbackTarget}
-            onDownloadFrozenAsset={assetId => void handleDownloadFrozenAsset(assetId)}
+            onDownloadFrozenAsset={(assetId) => void handleDownloadFrozenAsset(assetId)}
           />
         </section>
 
@@ -725,7 +684,7 @@ export function StaffReviewWorkspacePage({
             title={STAFF_REVIEW.addFeedback}
             width="narrow"
             isOpen={compactSheet === 'feedback'}
-            onOpenChange={open => setCompactSheet(open ? 'feedback' : null)}
+            onOpenChange={(open) => setCompactSheet(open ? 'feedback' : null)}
           >
             <FeedbackComposerPanel {...feedbackComposerProps} inSheet />
           </Sheet>
@@ -734,7 +693,7 @@ export function StaffReviewWorkspacePage({
             title={STAFF_REVIEW.reviewDecision}
             width="narrow"
             isOpen={compactSheet === 'decision'}
-            onOpenChange={open => setCompactSheet(open ? 'decision' : null)}
+            onOpenChange={(open) => setCompactSheet(open ? 'decision' : null)}
           >
             <ReviewDecisionPanel {...decisionPanelProps} inSheet />
           </Sheet>
@@ -743,7 +702,7 @@ export function StaffReviewWorkspacePage({
             title="Notes & history"
             width="narrow"
             isOpen={compactSheet === 'notes'}
-            onOpenChange={open => setCompactSheet(open ? 'notes' : null)}
+            onOpenChange={(open) => setCompactSheet(open ? 'notes' : null)}
           >
             <div className="flex flex-col gap-5">
               <ReviewerCard
@@ -766,19 +725,11 @@ export function StaffReviewWorkspacePage({
       )}
 
       {/* Paper & Ink Archive Confirmation Dialog */}
-      <Dialog
-        title={STAFF_REVIEW.archiveTitle}
-        isOpen={archiveDialogOpen}
-        onOpenChange={setArchiveDialogOpen}
-      >
+      <Dialog title={STAFF_REVIEW.archiveTitle} isOpen={archiveDialogOpen} onOpenChange={setArchiveDialogOpen}>
         <div className="flex flex-col gap-5">
           <p className="text-[15px] text-muted">{STAFF_REVIEW.archiveHelp}</p>
           <div className="flex flex-wrap justify-end gap-2">
-            <Button
-              variant="quiet"
-              isDisabled={isTransitioning}
-              onPress={() => setArchiveDialogOpen(false)}
-            >
+            <Button variant="quiet" isDisabled={isTransitioning} onPress={() => setArchiveDialogOpen(false)}>
               Cancel
             </Button>
             <Button

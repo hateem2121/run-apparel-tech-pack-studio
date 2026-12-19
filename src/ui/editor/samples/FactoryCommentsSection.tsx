@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState } from 'react';
 import { MessageSquarePlus, Upload } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
 import {
   commentsFromFile,
   createManualFactoryComment,
@@ -30,12 +30,7 @@ const STATUS_LABELS: Record<FactoryComment['status'], string> = {
 
 const now = () => new Date().toISOString();
 
-export function FactoryCommentsSection({
-  project,
-  isReadOnly,
-  actorId,
-  onChange,
-}: FactoryCommentsSectionProps) {
+export function FactoryCommentsSection({ project, isReadOnly, actorId, onChange }: FactoryCommentsSectionProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [pending, setPending] = useState<{ file: FactoryCommentFile; fileName: string } | null>(null);
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
@@ -47,7 +42,7 @@ export function FactoryCommentsSection({
 
   const topicOptions = useMemo(() => {
     const base = ['General', 'Measurements', 'Materials & trims', 'Colours', 'Artwork & labels', 'Sewing & packing'];
-    const poms = project.pointsOfMeasure.map(p => `${p.pomCode} ${p.name}`);
+    const poms = project.pointsOfMeasure.map((p) => `${p.pomCode} ${p.name}`);
     return [...base, ...poms];
   }, [project.pointsOfMeasure]);
 
@@ -75,7 +70,7 @@ export function FactoryCommentsSection({
 
   const comments = project.factoryComments ?? [];
   const pomById = useMemo(
-    () => new Map(project.pointsOfMeasure.map(p => [p.id, p.pomCode])),
+    () => new Map(project.pointsOfMeasure.map((p) => [p.id, p.pomCode])),
     [project.pointsOfMeasure],
   );
   const ordered = useMemo(
@@ -107,7 +102,7 @@ export function FactoryCommentsSection({
   const importPending = () => {
     if (!pending) return;
     const candidates = commentsFromFile(project, pending.file, actorId);
-    const fresh = candidates.filter(candidate => !isDuplicateComment(comments, candidate));
+    const fresh = candidates.filter((candidate) => !isDuplicateComment(comments, candidate));
     onChange({ ...project, factoryComments: [...comments, ...fresh], updatedAt: now() });
     setMessage({
       tone: 'ok',
@@ -137,7 +132,7 @@ export function FactoryCommentsSection({
               size="small"
               data-testid="btn-open-manual-factory-comment"
               onPress={() => {
-                setComposerOpen(open => !open);
+                setComposerOpen((open) => !open);
                 setMessage(null);
               }}
             >
@@ -149,7 +144,7 @@ export function FactoryCommentsSection({
               type="file"
               accept="application/json,.json"
               className="hidden"
-              onChange={e => {
+              onChange={(e) => {
                 handleFile(e.target.files?.[0]);
                 e.target.value = '';
               }}
@@ -184,11 +179,11 @@ export function FactoryCommentsSection({
             <Select
               label="Topic"
               value={manualAbout}
-              onChange={key => {
+              onChange={(key) => {
                 if (key !== null) setManualAbout(String(key));
               }}
             >
-              {topicOptions.map(topic => (
+              {topicOptions.map((topic) => (
                 <SelectItem key={topic} id={topic}>
                   {topic}
                 </SelectItem>
@@ -215,11 +210,7 @@ export function FactoryCommentsSection({
 
       <div role="status" aria-live="polite">
         {message && (
-          <p
-            className={`rounded-card bg-wash p-3 text-[15px] ${
-              message.tone === 'ok' ? 'text-text' : 'text-danger'
-            }`}
-          >
+          <p className={`rounded-card bg-wash p-3 text-[15px] ${message.tone === 'ok' ? 'text-text' : 'text-danger'}`}>
             {message.text}
           </p>
         )}
@@ -235,12 +226,13 @@ export function FactoryCommentsSection({
           </p>
           {pending.file.styleCode !== project.style.styleCode && (
             <p className="rounded-button bg-wash p-3 text-[15px] text-danger">
-              This file is for style {pending.file.styleCode}, not {project.style.styleCode}. Check you opened the right pack.
+              This file is for style {pending.file.styleCode}, not {project.style.styleCode}. Check you opened the right
+              pack.
             </p>
           )}
           <ul className="flex list-disc flex-col gap-1 pl-5 text-[15px] text-text">
-            {pending.file.comments.slice(0, 5).map((comment, idx) => (
-              <li key={idx}>
+            {pending.file.comments.slice(0, 5).map((comment) => (
+              <li key={`${comment.about}-${comment.text}`}>
                 <strong>{comment.about}:</strong> {comment.text}
               </li>
             ))}
@@ -258,7 +250,7 @@ export function FactoryCommentsSection({
         <p className="text-[15px] text-muted">{SAMPLES_STEP.noFactoryComments}</p>
       ) : (
         <ul className="flex flex-col gap-3">
-          {ordered.map(comment => {
+          {ordered.map((comment) => {
             const code = comment.pomId ? pomById.get(comment.pomId) : undefined;
             return (
               <li key={comment.id} className="flex flex-col gap-3 rounded-card bg-raised p-4">
@@ -273,8 +265,8 @@ export function FactoryCommentsSection({
                 </div>
                 <p className="text-[15px] text-muted">
                   <strong className="text-text">{comment.about}</strong> · {comment.author}
-                  {comment.factory ? `, ${comment.factory}` : ''} · read{' '}
-                  {comment.revisionLabel || 'unknown version'} · received {comment.receivedAt.slice(0, 10)}
+                  {comment.factory ? `, ${comment.factory}` : ''} · read {comment.revisionLabel || 'unknown version'} ·
+                  received {comment.receivedAt.slice(0, 10)}
                 </p>
                 <p className="whitespace-pre-wrap text-body text-text">{comment.text}</p>
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -282,7 +274,7 @@ export function FactoryCommentsSection({
                     label="Status"
                     value={comment.status}
                     isDisabled={isReadOnly}
-                    onChange={key => {
+                    onChange={(key) => {
                       if (key === null) return;
                       onChange(
                         updateFactoryComment(
@@ -306,14 +298,9 @@ export function FactoryCommentsSection({
                       multiline
                       value={comment.response}
                       isReadOnly={isReadOnly}
-                      onChange={response =>
+                      onChange={(response) =>
                         onChange(
-                          updateFactoryComment(
-                            project,
-                            comment.id,
-                            { response: response.slice(0, 1000) },
-                            now(),
-                          ),
+                          updateFactoryComment(project, comment.id, { response: response.slice(0, 1000) }, now()),
                         )
                       }
                     />
