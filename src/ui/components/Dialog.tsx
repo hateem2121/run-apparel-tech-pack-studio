@@ -38,7 +38,7 @@ export function Dialog({
   return (
     <ModalOverlay
       {...overlayProps}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-text/40 p-2 sm:p-4 short:p-2"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-2 sm:p-4 short:p-2"
     >
       <Modal
         data-testid={dataTestId}

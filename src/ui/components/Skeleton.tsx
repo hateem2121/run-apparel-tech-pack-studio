@@ -268,7 +268,7 @@ export function SkeletonModalOverlay({
       data-testid="skeleton-modal-overlay"
       role="status"
       aria-busy="true"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-text/40 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4"
     >
       <div
         className={`flex max-h-[calc(100dvh-2rem)] w-full flex-col gap-5 rounded-panel bg-raised p-8 text-text shadow-2xl ${widthClass}`}
@@ -311,7 +311,7 @@ export function SkeletonSheetOverlay({
       data-testid="skeleton-sheet-overlay"
       role="status"
       aria-busy="true"
-      className="fixed inset-0 z-50 flex justify-end bg-text/40"
+      className="fixed inset-0 z-50 flex justify-end bg-scrim"
     >
       <div className={`flex h-dvh w-full flex-col bg-raised text-text shadow-2xl ${widthClass}`}>
         <span className="sr-only">{label}</span>

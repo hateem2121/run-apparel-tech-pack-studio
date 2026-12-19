@@ -30,7 +30,7 @@ export function ResponsiveDialog({
     <ModalOverlay
       {...overlayProps}
       isDismissable={isDismissable}
-      className="fixed inset-0 z-50 flex justify-end bg-text/40 sm:items-center sm:justify-center sm:p-4 short:p-2"
+      className="fixed inset-0 z-50 flex justify-end bg-scrim sm:items-center sm:justify-center sm:p-4 short:p-2"
     >
       <Modal
         className={`flex w-full flex-col bg-raised text-text shadow-2xl max-sm:h-dvh max-sm:motion-safe:data-entering:animate-sheet-in sm:max-h-[calc(100dvh-2rem)] sm:rounded-panel short:max-h-[92dvh] ${SIZES[size]}`}
