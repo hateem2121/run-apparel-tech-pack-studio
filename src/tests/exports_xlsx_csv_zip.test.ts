@@ -6,6 +6,7 @@ import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import ExcelJS from 'exceljs';
 import { unzipSync, strFromU8 } from 'fflate';
+import { PDFDocument } from 'pdf-lib';
 import { createTechPackExpressApp } from '../../server';
 import { buildInitialCategoryStructures } from '../domain/categories';
 import { FactoryEngineeringOverlaySchema } from '../domain/factoryOverlaySchemas';
@@ -16,9 +17,11 @@ import {
 } from '../domain/schemas';
 import {
   buildBomCsv,
+  buildPomCsv,
   buildTechPackExcelWorkbook,
   escapeCsvFormulaCell,
 } from '../domain/excelExportEngine';
+import { buildLineSheetPdf } from '../domain/lineSheetPdfEngine';
 import { buildProjectAssetsZip } from '../server/artworkBundleService';
 import { ProjectAssetStorageService } from '../server/assetStorageService';
 import { EphemeralFilesystemR2Driver, NodeSqliteD1Driver } from '../server/cloudStorageAbstraction';
@@ -105,7 +108,7 @@ function buildSampleJacketProject() {
   });
 }
 
-test('buildTechPackExcelWorkbook outputs 6 valid sheets with imperial units, Staff Overlay, PO totals, and formula safety', async () => {
+test('buildTechPackExcelWorkbook outputs 7 valid sheets with imperial units, Staff Overlay, live PO SUM formulas, and formula safety', async () => {
   const project = buildSampleJacketProject();
   const overlay = FactoryEngineeringOverlaySchema.parse({
     materialOverrides: {
@@ -132,6 +135,7 @@ test('buildTechPackExcelWorkbook outputs 6 valid sheets with imperial units, Sta
     'Trims & Hardware',
     'Colours & PO Quantities',
     'Artwork, Labels & Sewing',
+    'Sample Rounds',
   ]);
 
   // Overview contains style code & merged Staff Overlay note
@@ -141,6 +145,7 @@ test('buildTechPackExcelWorkbook outputs 6 valid sheets with imperial units, Sta
     .filter(Boolean)
     .join(' ');
   assert.match(overviewText, /RUN-EXP-15/);
+  assert.match(overviewText, /Inches \(in\)/);
   assert.match(overviewText, /RUN JKT BLOCK V2/);
 
   // Measurements sheet uses imperial unit (in) and real numeric size cells
@@ -161,14 +166,37 @@ test('buildTechPackExcelWorkbook outputs 6 valid sheets with imperial units, Sta
   // Original project was not mutated
   assert.notEqual(project.materials![0].usableWidth, 152);
 
-  // Colours & PO Quantities sheet includes grand total 200
-  const poText = wb.getWorksheet('Colours & PO Quantities')!
+  // Colours & PO Quantities sheet includes live SUM formulas with cached grand total 200
+  const poWs = wb.getWorksheet('Colours & PO Quantities')!;
+  const poValues = poWs
     .getSheetValues()
     .flat(3)
     .filter(Boolean)
+    .map(v => (typeof v === 'object' && v && 'result' in v ? String((v as { result?: unknown }).result) : String(v)))
     .join(' ');
-  assert.match(poText, /Obsidian/);
-  assert.match(poText, /200/);
+  assert.match(poValues, /Obsidian/);
+  assert.match(poValues, /200/);
+
+  const formulaCells: Array<{ formula: string; result: unknown }> = [];
+  poWs.eachRow(row => {
+    row.eachCell(cell => {
+      if (cell.value && typeof cell.value === 'object' && 'formula' in cell.value) {
+        formulaCells.push({
+          formula: (cell.value as ExcelJS.CellFormulaValue).formula,
+          result: (cell.value as ExcelJS.CellFormulaValue).result,
+        });
+      }
+    });
+  });
+  assert.ok(formulaCells.length >= 3, 'Expected row, column, and grand total SUM formulas in PO sheet');
+  assert.ok(
+    formulaCells.every(f => f.formula.startsWith('SUM(')),
+    `All PO formulas should be SUM(...), got: ${formulaCells.map(f => f.formula).join(', ')}`,
+  );
+  assert.ok(
+    formulaCells.some(f => f.result === 200),
+    'Expected a SUM formula cell with cached result 200',
+  );
 });
 
 test('buildBomCsv neutralizes CSV formula injection and respects supplier privacy', () => {
@@ -289,6 +317,381 @@ test('buildProjectAssetsZip bundles authorized project media + README manifest a
 
       const crossTenantRes = await fetch(`${base}/api/v1/projects/${project.id}/export/xlsx`, { headers: otherHeaders });
       assert.equal(crossTenantRes.status, 403);
+
+      // Verify POM CSV endpoint + cross-tenant 403
+      const pomCsvRes = await fetch(`${base}/api/v1/projects/${project.id}/export/pom.csv`, { headers: ownerHeaders });
+      assert.equal(pomCsvRes.status, 200);
+      assert.match(pomCsvRes.headers.get('content-type') ?? '', /text\/csv/);
+      const pomCsvBody = await pomCsvRes.text();
+      assert.match(pomCsvBody, /Unit \(in\)/);
+      assert.match(pomCsvBody, /Tol - \(in\)/);
+
+      const crossTenantPomRes = await fetch(`${base}/api/v1/projects/${project.id}/export/pom.csv`, { headers: otherHeaders });
+      assert.equal(crossTenantPomRes.status, 403);
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  } finally {
+    driver.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('buildTechPackExcelWorkbook supports mm units, incremental/asymmetric grading formulas, and Sample Rounds sheet', async () => {
+  const s = buildInitialCategoryStructures('tshirts_polos', 'usr_1', NOW, 'mm');
+  const poms = s.pointsOfMeasure.slice(0, 2).map((pom, idx) =>
+    idx === 0
+      ? {
+          ...pom,
+          pomCode: 'A01',
+          name: 'Chest width',
+          unit: 'mm' as const,
+          gradingMethod: 'incremental' as const,
+          stepIncrement: 20,
+          baseSizeValue: {
+            value: 520,
+            origin: 'user_supplied' as const,
+            updatedAt: NOW,
+            updatedBy: 'usr_1',
+          },
+          notes: '=1+1 note injection',
+        }
+      : {
+          ...pom,
+          pomCode: 'A02',
+          name: 'Body length',
+          unit: 'mm' as const,
+          gradingMethod: 'asymmetric_per_size' as const,
+          stepIncrement: 15,
+          perSizeStepIncrements: { S: -15, L: 20, XL: 25 },
+          baseSizeValue: {
+            value: 700,
+            origin: 'user_supplied' as const,
+            updatedAt: NOW,
+            updatedBy: 'usr_1',
+          },
+          notes: 'Standard hem',
+        },
+  );
+
+  const project = TechPackProjectSchema.parse({
+    id: 'prj_mm_formulas',
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    organizationId: 'org_alpha',
+    ownerUserId: 'usr_1',
+    lifecycleState: 'in_progress',
+    revisionNumber: 2,
+    revisionLabel: 'Rev 2.0',
+    style: {
+      styleCode: 'RUN-MM-01',
+      styleName: 'Precision Millimetre Tee',
+      categoryId: 'tshirts_polos',
+      seasonOrCollection: 'SS27',
+      productSummary: 'Heavyweight jersey tee specified in millimetres',
+    },
+    organization: { folder: 'Jersey' },
+    baseMeasurementUnit: 'mm',
+    sizeSystem: s.sizeSystem,
+    colorways: [
+      {
+        id: 'cw_chalk',
+        code: 'CW-01',
+        name: 'Chalk',
+        pantoneOrColorRef: createUserTraceableString('11-0602 TCX', 'usr_1', NOW),
+        hexPreview: '#F4F3EE',
+        status: 'active',
+        notes: '',
+      },
+    ],
+    materials: s.materials,
+    pointsOfMeasure: poms,
+    bomEntries: s.bomEntries,
+    constructionSpecs: s.constructionSpecs,
+    decorationSpecs: [],
+    labelPackagingSpecs: [],
+    drawings: s.drawings,
+    customSections: [],
+    sampleRounds: [
+      {
+        id: 'sr_1',
+        roundNumber: 1,
+        stage: 'proto',
+        label: '1st Proto',
+        sizeCode: 'M',
+        cutFromRevisionNumber: 1,
+        cutFromRevisionLabel: 'Rev 1.0',
+        factoryName: 'Confidential Atelier Porto',
+        requestedOn: '2026-11-01',
+        dueOn: '2026-11-15',
+        receivedOn: '2026-11-14',
+        reviewedOn: '2026-11-16',
+        decision: 'approved_with_changes',
+        decisionNote: 'Adjust chest +5mm for 2nd fit sample',
+        measurements: [
+          {
+            pomId: poms[0].id,
+            pomCode: 'A01',
+            pomName: 'Chest width',
+            unit: 'mm',
+            specValue: 520,
+            toleranceMinus: -5,
+            tolerancePlus: 5,
+            measuredValue: 514,
+            note: 'Slightly tight',
+            requestedSpecValue: 525,
+            photoAssetIds: [],
+          },
+        ],
+        comments: [
+          {
+            id: 'fc_1',
+            section: 'Chest',
+            issue: 'Armhole pulls slightly when raised',
+            requestedChange: 'Drop armhole 4mm',
+            priority: 'high',
+            category: 'fit',
+            status: 'open',
+            photoAssetIds: [],
+          },
+          {
+            id: 'fc_2',
+            section: 'Neck',
+            issue: 'Rib height resolved',
+            requestedChange: '',
+            priority: 'low',
+            category: 'construction',
+            status: 'resolved',
+            photoAssetIds: [],
+          },
+        ],
+        createdAt: NOW,
+        createdByUserId: 'usr_1',
+      },
+    ],
+    createdAt: NOW,
+    updatedAt: NOW,
+    lastSavedByUserId: 'usr_1',
+  });
+
+  // 1. Export with showSupplierNames = false
+  const xlsxHidden = await buildTechPackExcelWorkbook(project, { showSupplierNames: false });
+  const wbHidden = new ExcelJS.Workbook();
+  await wbHidden.xlsx.load(Buffer.from(xlsxHidden) as never);
+
+  const overviewText = wbHidden.getWorksheet('Overview')!.getSheetValues().flat(3).filter(Boolean).join(' ');
+  assert.match(overviewText, /Millimetres \(mm\)/);
+  assert.doesNotMatch(overviewText, /Centimetres \(cm\)/);
+
+  const measWs = wbHidden.getWorksheet('Measurements (Graded)')!;
+  const headerRowText = (measWs.getRow(1).values as unknown[]).filter(Boolean).join(' | ');
+  assert.match(headerRowText, /Unit \(mm\)/);
+  assert.match(headerRowText, /Tol - \(mm\)/);
+  assert.match(headerRowText, /M \(mm\)/);
+
+  // Verify live grading formulas on incremental row (row 2) and asymmetric row (row 3)
+  const incFormulas: ExcelJS.CellFormulaValue[] = [];
+  measWs.getRow(2).eachCell(cell => {
+    if (cell.value && typeof cell.value === 'object' && 'formula' in cell.value) {
+      incFormulas.push(cell.value as ExcelJS.CellFormulaValue);
+    }
+  });
+  assert.ok(incFormulas.length >= 2, 'Incremental POM row should contain Excel formula cells');
+  assert.ok(incFormulas.some(f => f.formula.includes('*1') && f.result === 540));
+
+  const asymFormulas: ExcelJS.CellFormulaValue[] = [];
+  measWs.getRow(3).eachCell(cell => {
+    if (cell.value && typeof cell.value === 'object' && 'formula' in cell.value) {
+      asymFormulas.push(cell.value as ExcelJS.CellFormulaValue);
+    }
+  });
+  assert.ok(asymFormulas.length >= 2, 'Asymmetric POM row should contain Excel formula cells');
+  assert.ok(asymFormulas.some(f => f.result === 720));
+
+  // Verify Sample Rounds sheet content + supplier privacy
+  const sampleWs = wbHidden.getWorksheet('Sample Rounds')!;
+  assert.ok(sampleWs, 'Sample Rounds worksheet must exist');
+  const sampleTextHidden = sampleWs
+    .getSheetValues()
+    .flat(3)
+    .filter(Boolean)
+    .map(v => (typeof v === 'object' && v && 'result' in v ? String((v as { result?: unknown }).result) : String(v)))
+    .join(' ');
+  assert.match(sampleTextHidden, /Proto sample/);
+  assert.match(sampleTextHidden, /Approved with changes/);
+  assert.match(sampleTextHidden, /Armhole pulls slightly/);
+  assert.doesNotMatch(sampleTextHidden, /Rib height resolved/, 'Resolved comments should not appear under Open Fit Comments');
+  assert.doesNotMatch(sampleTextHidden, /Confidential Atelier Porto/, 'Factory name must respect showSupplierNames=false');
+
+  // Verify factory name appears when showSupplierNames = true
+  const xlsxShown = await buildTechPackExcelWorkbook(project, { showSupplierNames: true });
+  const wbShown = new ExcelJS.Workbook();
+  await wbShown.xlsx.load(Buffer.from(xlsxShown) as never);
+  const sampleTextShown = wbShown.getWorksheet('Sample Rounds')!.getSheetValues().flat(3).filter(Boolean).join(' ');
+  assert.match(sampleTextShown, /Confidential Atelier Porto/);
+
+  // Verify buildPomCsv
+  const pomCsv = buildPomCsv(project);
+  assert.ok(pomCsv.startsWith('\uFEFF'), 'POM CSV must start with UTF-8 BOM');
+  assert.match(pomCsv, /Unit \(mm\)/);
+  assert.match(pomCsv, /A01,Chest width/);
+  assert.match(pomCsv, /520/);
+  assert.match(pomCsv, /'=1\+1 note injection/);
+});
+
+test('Batch line sheet PDF, collection Excel summary, and batch ZIP endpoints enforce authorization and 25-style cap', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-batch-export-'));
+  const dbPath = path.join(tmpDir, 'test.sqlite');
+  const r2Dir = path.join(tmpDir, 'r2');
+  const driver = new NodeSqliteD1Driver(dbPath);
+  const store = new SqliteTechPackStore(driver);
+  const r2 = new EphemeralFilesystemR2Driver(r2Dir);
+  const assetSvc = new ProjectAssetStorageService(driver, r2, store);
+
+  try {
+    const owner = DEV_FIXTURE_IDENTITIES.customer_alpha;
+    const otherTenant = DEV_FIXTURE_IDENTITIES.customer_beta;
+
+    const p1 = await store.createProject(owner, {
+      styleCode: 'AW26-JKT-01',
+      styleName: 'Alpine Shell Jacket',
+      categoryId: 'jackets_outerwear',
+      baseMeasurementUnit: 'cm',
+    });
+    const p2 = await store.createProject(owner, {
+      styleCode: 'AW26-TEE-02',
+      styleName: 'Heavyweight Studio Tee',
+      categoryId: 'tshirts_polos',
+      baseMeasurementUnit: 'mm',
+    });
+    const pOther = await store.createProject(otherTenant, {
+      styleCode: 'BETA-01',
+      styleName: 'Other Tenant Style',
+      categoryId: 'tshirts_polos',
+      baseMeasurementUnit: 'cm',
+    });
+
+    // Upload a tiny valid PNG thumbnail to p1
+    await assetSvc.uploadProjectAsset(owner, {
+      projectId: p1.id,
+      fileName: 'front-flat.png',
+      mimeType: 'image/png',
+      assetCategory: 'reference_image',
+      encoding: 'base64',
+      contentBase64OrUtf8: Buffer.from([
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+        0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+        0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xde, 0x00, 0x00, 0x00,
+        0x0c, 0x49, 0x44, 0x41, 0x54, 0x08, 0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0x00,
+        0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d, 0xb0, 0x00, 0x00, 0x00,
+        0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+      ]).toString('base64'),
+    });
+
+    // Direct domain test for both grid and list line sheet PDFs
+    const gridPdf = await buildLineSheetPdf(
+      [
+        { project: p1, showSupplierNames: false },
+        { project: p2, showSupplierNames: false },
+      ],
+      { layout: 'grid', title: 'AW26 Grid Line Sheet' },
+    );
+    const parsedGrid = await PDFDocument.load(gridPdf);
+    assert.equal(parsedGrid.getPageCount(), 1);
+
+    const listPdf = await buildLineSheetPdf(
+      [
+        { project: p1, showSupplierNames: false },
+        { project: p2, showSupplierNames: false },
+      ],
+      { layout: 'list', title: 'AW26 List Line Sheet' },
+    );
+    const parsedList = await PDFDocument.load(listPdf);
+    assert.equal(parsedList.getPageCount(), 1);
+
+    const app = createTechPackExpressApp({
+      projectStore: store,
+      r2Driver: r2,
+      assetService: assetSvc,
+      autoBackup: null,
+      env: { ...process.env, NODE_ENV: 'test', ALLOW_DEV_AUTH_FIXTURES: 'true' },
+    });
+    const server = await new Promise<ReturnType<typeof app.listen>>(resolve => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    try {
+      const port = (server.address() as AddressInfo).port;
+      const base = `http://127.0.0.1:${port}`;
+      const ownerHeaders = {
+        'content-type': 'application/json',
+        'x-dev-actor-fixture': 'customer_alpha',
+      };
+
+      // 1. Line Sheet PDF endpoint (grid)
+      const lsRes = await fetch(`${base}/api/v1/projects/batch/line-sheet.pdf`, {
+        method: 'POST',
+        headers: ownerHeaders,
+        body: JSON.stringify({ projectIds: [p1.id, p2.id], layout: 'grid', title: 'AW26 Line Sheet' }),
+      });
+      assert.equal(lsRes.status, 200);
+      assert.match(lsRes.headers.get('content-type') ?? '', /application\/pdf/);
+      const lsDoc = await PDFDocument.load(await lsRes.arrayBuffer());
+      assert.equal(lsDoc.getPageCount(), 1);
+
+      // 2. Collection Summary Excel endpoint
+      const sumRes = await fetch(`${base}/api/v1/projects/batch/summary.xlsx`, {
+        method: 'POST',
+        headers: ownerHeaders,
+        body: JSON.stringify({ projectIds: [p1.id, p2.id], title: 'AW26 Drop' }),
+      });
+      assert.equal(sumRes.status, 200);
+      assert.match(sumRes.headers.get('content-type') ?? '', /spreadsheetml\.sheet/);
+      const sumWb = new ExcelJS.Workbook();
+      await sumWb.xlsx.load(Buffer.from(await sumRes.arrayBuffer()) as never);
+      assert.deepEqual(sumWb.worksheets.map(w => w.name), ['Collection Overview', 'PO Rollup']);
+      const overviewStr = sumWb.getWorksheet('Collection Overview')!.getSheetValues().flat(3).filter(Boolean).join(' ');
+      assert.match(overviewStr, /AW26-JKT-01/);
+      assert.match(overviewStr, /AW26-TEE-02/);
+      assert.match(overviewStr, /Millimetres \(mm\)/);
+
+      // 3. Batch ZIP export endpoint (with factory PDFs)
+      const zipRes = await fetch(`${base}/api/v1/projects/batch/export.zip`, {
+        method: 'POST',
+        headers: ownerHeaders,
+        body: JSON.stringify({
+          projectIds: [p1.id, p2.id],
+          includeFactoryPdfs: true,
+          title: 'AW26 Factory Handoff',
+        }),
+      });
+      assert.equal(zipRes.status, 200);
+      assert.match(zipRes.headers.get('content-type') ?? '', /application\/zip/);
+      const unpacked = unzipSync(new Uint8Array(await zipRes.arrayBuffer()));
+      const zipPaths = Object.keys(unpacked).sort();
+      assert.ok(zipPaths.includes('README.txt'));
+      assert.ok(zipPaths.some(p => p.startsWith('Collection_Summary_') && p.endsWith('.xlsx')));
+      assert.ok(zipPaths.some(p => p.startsWith('AW26-JKT-01_Alpine_Shell_Jacket/') && p.endsWith('.xlsx')));
+      assert.ok(zipPaths.some(p => p.startsWith('AW26-JKT-01_Alpine_Shell_Jacket/') && p.endsWith('.pdf')));
+      assert.ok(zipPaths.some(p => p.startsWith('AW26-TEE-02_Heavyweight_Studio_Tee/') && p.endsWith('.xlsx')));
+      assert.ok(zipPaths.some(p => p.startsWith('AW26-TEE-02_Heavyweight_Studio_Tee/') && p.endsWith('.pdf')));
+
+      // 4. Cross-tenant authorization check inside batch request -> 403
+      const crossRes = await fetch(`${base}/api/v1/projects/batch/export.zip`, {
+        method: 'POST',
+        headers: ownerHeaders,
+        body: JSON.stringify({ projectIds: [p1.id, pOther.id] }),
+      });
+      assert.equal(crossRes.status, 403);
+
+      // 5. 25-style batch cap validation -> 400
+      const tooManyIds = Array.from({ length: 26 }, (_, i) => `prj_fake_${i + 1}`);
+      const capRes = await fetch(`${base}/api/v1/projects/batch/line-sheet.pdf`, {
+        method: 'POST',
+        headers: ownerHeaders,
+        body: JSON.stringify({ projectIds: tooManyIds }),
+      });
+      assert.equal(capRes.status, 400);
+      const capBody = (await capRes.json()) as { error?: string };
+      assert.match(capBody.error ?? '', /25/);
     } finally {
       await new Promise<void>(resolve => server.close(() => resolve()));
     }

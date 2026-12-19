@@ -1,21 +1,27 @@
-import { LayoutGrid, Rows3, SlidersHorizontal } from 'lucide-react';
+import { Archive, FileSpreadsheet, FileText, LayoutGrid, Rows3, SlidersHorizontal, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { Disclosure, ToggleButton, ToggleButtonGroup, type Key } from 'react-aria-components';
 import { useMediaQuery } from '../../components/useMediaQuery';
+import { techPackApiClient } from '../../services/apiClient';
+import { downloadBlob } from '../../services/browserDownload';
 import type { ActorIdentity, ProjectListEntry, ProjectListFilter } from '../../services/contracts';
 import { draftRecoveryService } from '../../services/draftRecoveryService';
 import { GarmentPicture } from '../art/garments';
 import { Button } from '../components/Button';
+import { CheckboxRow } from '../components/CheckboxRow';
 import { Dialog } from '../components/Dialog';
 import { EmptyState } from '../components/EmptyState';
 import { Menu, MenuItem } from '../components/Menu';
 import { SearchField } from '../components/SearchField';
 import { Select, SelectItem } from '../components/Select';
+import { TextField } from '../components/TextField';
 import { HOME } from '../copy/terms';
 import { HomeFilters, type StatusChoice } from './HomeFilters';
 import { filterIsSet, isFirstVisit as firstVisit } from './HomeTitle';
 import { PackCard, type PackActions } from './PackCard';
 import { PackTable } from './PackTable';
+
+const MAX_BATCH_STYLES = 25;
 
 export type ProjectsHomeProps = {
   projects: ProjectListEntry[];
@@ -66,9 +72,137 @@ export function ProjectsHome(props: ProjectsHomeProps) {
   const [status, setStatus] = useState<StatusChoice>(filter.lifecycleState ?? 'all_active');
   const [pendingArchive, setPendingArchive] = useState<ProjectListEntry | null>(null);
   const [pendingDelete, setPendingDelete] = useState<ProjectListEntry | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [lineSheetDialogOpen, setLineSheetDialogOpen] = useState(false);
+  const [lineSheetLayout, setLineSheetLayout] = useState<'grid' | 'list'>('grid');
+  const [lineSheetTitle, setLineSheetTitle] = useState('');
+  const [batchZipDialogOpen, setBatchZipDialogOpen] = useState(false);
+  const [batchZipIncludePdfs, setBatchZipIncludePdfs] = useState(true);
+  const [batchZipTitle, setBatchZipTitle] = useState('');
+  const [batchExporting, setBatchExporting] = useState<'line-sheet' | 'summary-xlsx' | 'batch-zip' | null>(null);
+  const [batchFeedback, setBatchFeedback] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
   const [page, setPage] = useState(1);
   const fileInput = useRef<HTMLInputElement>(null);
   const countLine = useRef<HTMLParagraphElement>(null);
+
+  // Prune any selected IDs that are no longer in the loaded projects list
+  useEffect(() => {
+    const validIds = new Set(projects.map(p => p.id));
+    setSelectedIds(prev => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (validIds.has(id)) next.add(id);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [projects]);
+
+  const toggleSelectEntry = (entry: ProjectListEntry) => {
+    setBatchFeedback(null);
+    setSelectedIds(prev => {
+      const next = new Set(prev);
+      if (next.has(entry.id)) next.delete(entry.id);
+      else next.add(entry.id);
+      return next;
+    });
+  };
+
+  const toggleSelectAllVisible = (entries: ProjectListEntry[]) => {
+    setBatchFeedback(null);
+    setSelectedIds(prev => {
+      const allSelected = entries.length > 0 && entries.every(e => prev.has(e.id));
+      const next = new Set(prev);
+      if (allSelected) {
+        for (const e of entries) next.delete(e.id);
+      } else {
+        for (const e of entries) next.add(e.id);
+      }
+      return next;
+    });
+  };
+
+  const clearSelection = () => {
+    setSelectedIds(new Set());
+    setBatchFeedback(null);
+  };
+
+  const orderedSelectedIds = useMemo(
+    () => projects.filter(p => selectedIds.has(p.id)).map(p => p.id),
+    [projects, selectedIds],
+  );
+  const overBatchLimit = orderedSelectedIds.length > MAX_BATCH_STYLES;
+  const defaultCollectionTitle =
+    filter.folder && filter.folder !== 'all' ? filter.folder : 'Seasonal Collection';
+
+  const handleDownloadLineSheetPdf = async () => {
+    if (batchExporting || orderedSelectedIds.length === 0 || overBatchLimit) return;
+    setBatchExporting('line-sheet');
+    setBatchFeedback(null);
+    try {
+      const result = await techPackApiClient.downloadBatchLineSheetPdf({
+        projectIds: orderedSelectedIds,
+        layout: lineSheetLayout,
+        title: lineSheetTitle.trim() || defaultCollectionTitle,
+      });
+      downloadBlob(result.blob, result.fileName);
+      setLineSheetDialogOpen(false);
+      setBatchFeedback({ tone: 'ok', text: `Downloaded ${result.fileName}.` });
+    } catch (err) {
+      setBatchFeedback({
+        tone: 'err',
+        text: err instanceof Error ? err.message : 'Could not generate the line sheet PDF.',
+      });
+    } finally {
+      setBatchExporting(null);
+    }
+  };
+
+  const handleDownloadCollectionExcel = async () => {
+    if (batchExporting || orderedSelectedIds.length === 0 || overBatchLimit) return;
+    setBatchExporting('summary-xlsx');
+    setBatchFeedback(null);
+    try {
+      const result = await techPackApiClient.downloadBatchCollectionExcel({
+        projectIds: orderedSelectedIds,
+        title: defaultCollectionTitle,
+      });
+      downloadBlob(result.blob, result.fileName);
+      setBatchFeedback({ tone: 'ok', text: `Downloaded ${result.fileName}.` });
+    } catch (err) {
+      setBatchFeedback({
+        tone: 'err',
+        text: err instanceof Error ? err.message : 'Could not generate the collection Excel summary.',
+      });
+    } finally {
+      setBatchExporting(null);
+    }
+  };
+
+  const handleDownloadBatchZip = async () => {
+    if (batchExporting || orderedSelectedIds.length === 0 || overBatchLimit) return;
+    setBatchExporting('batch-zip');
+    setBatchFeedback(null);
+    try {
+      const result = await techPackApiClient.downloadBatchExportZip({
+        projectIds: orderedSelectedIds,
+        includeFactoryPdfs: batchZipIncludePdfs,
+        title: batchZipTitle.trim() || defaultCollectionTitle,
+      });
+      downloadBlob(result.blob, result.fileName);
+      setBatchZipDialogOpen(false);
+      setBatchFeedback({ tone: 'ok', text: `Downloaded ${result.fileName}.` });
+    } catch (err) {
+      setBatchFeedback({
+        tone: 'err',
+        text: err instanceof Error ? err.message : 'Could not prepare the batch ZIP export.',
+      });
+    } finally {
+      setBatchExporting(null);
+    }
+  };
 
   // Status filters other than "Changes requested" live in the server filter.
   useEffect(() => {
@@ -231,6 +365,80 @@ export function ProjectsHome(props: ProjectsHomeProps) {
             {isLoading ? 'Loading your tech packs…' : pageCount > 1 ? `${countText} · page ${currentPage} of ${pageCount}` : countText}
           </p>
 
+          {orderedSelectedIds.length > 0 && (
+            <section
+              role="region"
+              aria-label="Bulk export actions"
+              data-testid="bulk-export-bar"
+              className="sticky top-2 z-20 flex flex-wrap items-center justify-between gap-3 rounded-card border border-line-control bg-raised px-4 py-3 shadow-sm"
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[15px] font-semibold text-text" data-testid="bulk-selected-count">
+                  {orderedSelectedIds.length} {orderedSelectedIds.length === 1 ? 'style' : 'styles'} selected
+                </span>
+                {overBatchLimit && (
+                  <span role="alert" className="text-[14px] font-semibold text-danger">
+                    Select up to {MAX_BATCH_STYLES} styles per batch export.
+                  </span>
+                )}
+                <Button size="small" variant="quiet" onPress={clearSelection} data-testid="btn-clear-selection">
+                  <X aria-hidden className="size-4" />
+                  Clear
+                </Button>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="small"
+                  isDisabled={batchExporting !== null || overBatchLimit}
+                  data-testid="btn-open-line-sheet"
+                  onPress={() => {
+                    setLineSheetTitle(prev => prev || defaultCollectionTitle);
+                    setLineSheetDialogOpen(true);
+                  }}
+                >
+                  <FileText aria-hidden className="size-4" />
+                  {batchExporting === 'line-sheet' ? 'Building PDF…' : 'Line sheet PDF'}
+                </Button>
+                <Button
+                  size="small"
+                  isDisabled={batchExporting !== null || overBatchLimit}
+                  data-testid="btn-export-collection-excel"
+                  onPress={() => void handleDownloadCollectionExcel()}
+                >
+                  <FileSpreadsheet aria-hidden className="size-4" />
+                  {batchExporting === 'summary-xlsx' ? 'Preparing…' : 'Collection Excel'}
+                </Button>
+                <Button
+                  size="small"
+                  variant="primary"
+                  isDisabled={batchExporting !== null || overBatchLimit}
+                  data-testid="btn-open-batch-zip"
+                  onPress={() => {
+                    setBatchZipTitle(prev => prev || defaultCollectionTitle);
+                    setBatchZipDialogOpen(true);
+                  }}
+                >
+                  <Archive aria-hidden className="size-4" />
+                  {batchExporting === 'batch-zip' ? 'Packaging ZIP…' : 'Batch ZIP export'}
+                </Button>
+              </div>
+            </section>
+          )}
+
+          {batchFeedback && (
+            <div
+              role={batchFeedback.tone === 'err' ? 'alert' : 'status'}
+              className={`flex flex-wrap items-center justify-between gap-3 rounded-card px-4 py-3 text-[15px] ${
+                batchFeedback.tone === 'err' ? 'bg-wash text-danger font-semibold' : 'bg-wash text-text'
+              }`}
+            >
+              <span>{batchFeedback.text}</span>
+              <Button size="small" variant="quiet" onPress={() => setBatchFeedback(null)}>
+                Dismiss
+              </Button>
+            </div>
+          )}
+
           {!isLoading && shown.length === 0 && (
             <div className="flex flex-col items-start gap-4 rounded-panel bg-surface px-6 py-10">
               <p className="font-semibold">{HOME.noMatches}</p>
@@ -240,11 +448,25 @@ export function ProjectsHome(props: ProjectsHomeProps) {
 
           {visible.length > 0 &&
             (view === 'table' ? (
-              <PackTable entries={visible} canChange={canChange} actions={actions} />
+              <PackTable
+                entries={visible}
+                canChange={canChange}
+                actions={actions}
+                selectedIds={selectedIds}
+                onToggleSelect={toggleSelectEntry}
+                onToggleSelectAllVisible={toggleSelectAllVisible}
+              />
             ) : (
               <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
                 {visible.map(entry => (
-                  <PackCard key={entry.id} entry={entry} canChange={canChange(entry)} actions={actions} />
+                  <PackCard
+                    key={entry.id}
+                    entry={entry}
+                    canChange={canChange(entry)}
+                    actions={actions}
+                    isSelected={selectedIds.has(entry.id)}
+                    onToggleSelect={toggleSelectEntry}
+                  />
                 ))}
               </div>
             ))}
@@ -270,6 +492,120 @@ export function ProjectsHome(props: ProjectsHomeProps) {
           </div>
         </section>
       )}
+
+      <Dialog
+        title="Download visual line sheet PDF"
+        isOpen={lineSheetDialogOpen}
+        onOpenChange={open => {
+          if (!batchExporting) setLineSheetDialogOpen(open);
+        }}
+      >
+        {close => (
+          <>
+            <p className="text-[15px] text-muted">
+              Generates one formatted PDF for {orderedSelectedIds.length}{' '}
+              {orderedSelectedIds.length === 1 ? 'selected style' : 'selected styles'} with thumbnails,
+              colourways, size ranges, main fabrics, and status.
+            </p>
+            <TextField
+              label="Line sheet title"
+              value={lineSheetTitle}
+              onChange={setLineSheetTitle}
+              placeholder="e.g. AW26 Outerwear Line Sheet"
+              inputTestId="input-line-sheet-title"
+            />
+            <div className="flex flex-col gap-2">
+              <span className="text-body font-semibold text-text">Layout</span>
+              <ToggleButtonGroup
+                aria-label="Line sheet layout"
+                selectionMode="single"
+                disallowEmptySelection
+                selectedKeys={[lineSheetLayout]}
+                onSelectionChange={keys => {
+                  const chosen = [...keys][0];
+                  setLineSheetLayout(chosen === 'list' ? 'list' : 'grid');
+                }}
+                className="grid grid-cols-2 gap-2"
+              >
+                <ToggleButton
+                  id="grid"
+                  data-testid="layout-option-grid"
+                  className="flex min-h-11 cursor-pointer flex-col items-start gap-0.5 rounded-card border border-line-control bg-surface p-3 text-left outline-hidden data-selected:border-text data-selected:bg-wash data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-focus"
+                >
+                  <span className="text-[15px] font-semibold text-text">Compact grid</span>
+                  <span className="text-[13px] text-muted">6 styles per page (2 × 3)</span>
+                </ToggleButton>
+                <ToggleButton
+                  id="list"
+                  data-testid="layout-option-list"
+                  className="flex min-h-11 cursor-pointer flex-col items-start gap-0.5 rounded-card border border-line-control bg-surface p-3 text-left outline-hidden data-selected:border-text data-selected:bg-wash data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-focus"
+                >
+                  <span className="text-[15px] font-semibold text-text">Detailed list</span>
+                  <span className="text-[13px] text-muted">4 styles per page with specs</span>
+                </ToggleButton>
+              </ToggleButtonGroup>
+            </div>
+            <div className="flex flex-wrap justify-end gap-3 pt-2">
+              <Button isDisabled={batchExporting !== null} onPress={close}>
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                isDisabled={batchExporting !== null || overBatchLimit}
+                data-testid="btn-confirm-line-sheet"
+                onPress={() => void handleDownloadLineSheetPdf()}
+              >
+                {batchExporting === 'line-sheet' ? 'Building PDF…' : 'Download PDF'}
+              </Button>
+            </div>
+          </>
+        )}
+      </Dialog>
+
+      <Dialog
+        title="Batch export ZIP archive"
+        isOpen={batchZipDialogOpen}
+        onOpenChange={open => {
+          if (!batchExporting) setBatchZipDialogOpen(open);
+        }}
+      >
+        {close => (
+          <>
+            <p className="text-[15px] text-muted">
+              Packages {orderedSelectedIds.length}{' '}
+              {orderedSelectedIds.length === 1 ? 'selected style' : 'selected styles'} into a single
+              ZIP archive with a top-level Collection Summary workbook and one subfolder per style.
+            </p>
+            <TextField
+              label="Archive title"
+              value={batchZipTitle}
+              onChange={setBatchZipTitle}
+              placeholder="e.g. AW26 Factory Handoff"
+              inputTestId="input-batch-zip-title"
+            />
+            <CheckboxRow
+              label="Include factory tech pack PDFs"
+              description="Adds a formatted factory PDF alongside the 7-sheet Excel workbook in each style folder."
+              isSelected={batchZipIncludePdfs}
+              onChange={setBatchZipIncludePdfs}
+              inputTestId="checkbox-batch-include-pdfs"
+            />
+            <div className="flex flex-wrap justify-end gap-3 pt-2">
+              <Button isDisabled={batchExporting !== null} onPress={close}>
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                isDisabled={batchExporting !== null || overBatchLimit}
+                data-testid="btn-confirm-batch-zip"
+                onPress={() => void handleDownloadBatchZip()}
+              >
+                {batchExporting === 'batch-zip' ? 'Packaging ZIP…' : 'Download ZIP'}
+              </Button>
+            </div>
+          </>
+        )}
+      </Dialog>
 
       <Dialog
         title={pendingArchive ? `Archive ${pendingArchive.style.styleName}?` : 'Archive this pack?'}

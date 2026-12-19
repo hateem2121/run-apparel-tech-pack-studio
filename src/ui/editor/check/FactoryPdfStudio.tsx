@@ -98,9 +98,9 @@ export function FactoryPdfStudio({
   const [lastSaveChoiceProjectId, setLastSaveChoiceProjectId] = useState<string | null>(null);
   const [isSavingConfig, setIsSavingConfig] = useState(false);
   const [settingsSheetOpen, setSettingsSheetOpen] = useState(false);
-  const [downloadingOtherFormat, setDownloadingOtherFormat] = useState<'xlsx' | 'csv' | 'zip' | null>(null);
+  const [downloadingOtherFormat, setDownloadingOtherFormat] = useState<'xlsx' | 'csv' | 'pom-csv' | 'zip' | null>(null);
 
-  const handleDownloadOtherFormat = async (format: 'xlsx' | 'csv' | 'zip') => {
+  const handleDownloadOtherFormat = async (format: 'xlsx' | 'csv' | 'pom-csv' | 'zip') => {
     if (downloadingOtherFormat) return;
     setDownloadingOtherFormat(format);
     setStatusMessage(null);
@@ -110,7 +110,9 @@ export function FactoryPdfStudio({
           ? await techPackApiClient.downloadProjectExcel(project.id)
           : format === 'csv'
             ? await techPackApiClient.downloadProjectBomCsv(project.id)
-            : await techPackApiClient.downloadProjectAssetsZip(project.id);
+            : format === 'pom-csv'
+              ? await techPackApiClient.downloadProjectPomCsv(project.id)
+              : await techPackApiClient.downloadProjectAssetsZip(project.id);
       downloadBlob(result.blob, result.fileName);
       setStatusMessage({ type: 'ok', text: `Downloaded ${result.fileName}.` });
     } catch (err) {
@@ -695,7 +697,7 @@ export function FactoryPdfStudio({
                 </Button>
               }
               onAction={key => {
-                if (key === 'xlsx' || key === 'csv' || key === 'zip') {
+                if (key === 'xlsx' || key === 'csv' || key === 'pom-csv' || key === 'zip') {
                   void handleDownloadOtherFormat(key);
                 }
               }}
@@ -709,6 +711,11 @@ export function FactoryPdfStudio({
                   id: 'csv',
                   textValue: 'Materials & trims CSV (.csv)',
                   content: 'Materials & trims CSV (.csv)',
+                },
+                {
+                  id: 'pom-csv',
+                  textValue: 'Measurements (POM) CSV (.csv)',
+                  content: 'Measurements (POM) CSV (.csv)',
                 },
                 {
                   id: 'zip',
@@ -779,7 +786,7 @@ export function FactoryPdfStudio({
               if (key === 'refresh') void handleGeneratePreview();
               else if (key === 'save') void handleSaveProjectConfig();
               else if (key === 'print') handleOpenPdfToPrint();
-              else if (key === 'xlsx' || key === 'csv' || key === 'zip') {
+              else if (key === 'xlsx' || key === 'csv' || key === 'pom-csv' || key === 'zip') {
                 void handleDownloadOtherFormat(key);
               }
             }}
@@ -808,6 +815,11 @@ export function FactoryPdfStudio({
                 id: 'csv',
                 textValue: 'Materials & trims CSV (.csv)',
                 content: 'Materials & trims CSV (.csv)',
+              },
+              {
+                id: 'pom-csv',
+                textValue: 'Measurements (POM) CSV (.csv)',
+                content: 'Measurements (POM) CSV (.csv)',
               },
               {
                 id: 'zip',

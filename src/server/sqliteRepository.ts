@@ -3938,7 +3938,8 @@ export class SqliteTechPackStore
    */
   async resolveAuthorizedStructuredExport(
     actor: ActorIdentity,
-    projectId: string
+    projectId: string,
+    options: { skipRateLimit?: boolean } = {}
   ): Promise<{
     project: TechPackProject;
     factoryOverlay: FactoryEngineeringOverlay | null;
@@ -3951,7 +3952,9 @@ export class SqliteTechPackStore
       throw new AuthorizationError('Suspended or inactive accounts cannot export tech pack files.');
     }
 
-    this.checkExportRateLimit(actor.userId);
+    if (!options.skipRateLimit) {
+      this.checkExportRateLimit(actor.userId);
+    }
 
     const project = await this.getProjectById(actor, projectId);
     const showSupplierNames = await this.supplierNamesShownByDefault(project.organizationId);
@@ -4075,7 +4078,8 @@ export class SqliteTechPackStore
     actor: ActorIdentity,
     projectId: string,
     rawRequest: PdfPublishRequestInput,
-    loadAuthorizedAssetBytes?: (r2ObjectKey: string) => Promise<Uint8Array | null>
+    loadAuthorizedAssetBytes?: (r2ObjectKey: string) => Promise<Uint8Array | null>,
+    options: { skipRateLimit?: boolean } = {}
   ): Promise<{
     rendered: RenderedPdfDocumentResult;
     auditRecord: PdfExportAuditRecord;
@@ -4088,7 +4092,9 @@ export class SqliteTechPackStore
     }
 
     // 1. Rate limit protection against repeated export resource exhaustion (Prompt 08 §25 & §29)
-    this.checkExportRateLimit(actor.userId);
+    if (!options.skipRateLimit) {
+      this.checkExportRateLimit(actor.userId);
+    }
 
     // 2. Validate request contract
     const parsedReq = PdfPublishRequestSchema.parse(rawRequest);

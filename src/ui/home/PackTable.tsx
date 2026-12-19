@@ -1,3 +1,5 @@
+import { Check, Minus } from 'lucide-react';
+import { useEffect, useRef } from 'react';
 import type { ProjectListEntry } from '../../services/contracts';
 import { StatusChip } from '../components/StatusChip';
 import { FavouriteMark, kindName, PackMenu, type PackActions } from './PackCard';
@@ -10,17 +12,66 @@ export function PackTable({
   entries,
   canChange,
   actions,
+  selectedIds,
+  onToggleSelect,
+  onToggleSelectAllVisible,
 }: {
   entries: ProjectListEntry[];
   canChange(entry: ProjectListEntry): boolean;
   actions: PackActions;
+  selectedIds?: ReadonlySet<string>;
+  onToggleSelect?: (entry: ProjectListEntry) => void;
+  onToggleSelectAllVisible?: (entries: ProjectListEntry[]) => void;
 }) {
+  const showSelection = Boolean(selectedIds && onToggleSelect && onToggleSelectAllVisible);
+  const selectedVisibleCount = showSelection
+    ? entries.filter(e => selectedIds!.has(e.id)).length
+    : 0;
+  const allVisibleSelected = entries.length > 0 && selectedVisibleCount === entries.length;
+  const someVisibleSelected = selectedVisibleCount > 0 && !allVisibleSelected;
+  const selectAllRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = someVisibleSelected;
+    }
+  }, [someVisibleSelected]);
+
   return (
     <div role="region" aria-label="Tech packs as a table" tabIndex={0} className="overflow-x-auto rounded-card bg-surface outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus">
       <table className="w-full min-w-[56rem] border-collapse text-left">
         <caption className="sr-only">Your tech packs</caption>
         <thead>
           <tr className="text-[15px] text-muted">
+            {showSelection && (
+              <th scope="col" className="w-12 px-2 py-2">
+                <label className="relative flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-button outline-hidden hover:bg-wash has-[:focus-visible]:outline-3 has-[:focus-visible]:outline-solid has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus">
+                  <input
+                    ref={selectAllRef}
+                    type="checkbox"
+                    checked={allVisibleSelected}
+                    onChange={() => onToggleSelectAllVisible!(entries)}
+                    aria-label={allVisibleSelected ? 'Deselect all tech packs on this page' : 'Select all tech packs on this page'}
+                    data-testid="select-all-projects"
+                    className="absolute inset-0 z-10 m-0 size-full cursor-pointer appearance-none border-0 bg-transparent outline-hidden"
+                  />
+                  <span
+                    aria-hidden
+                    className={`flex size-6 items-center justify-center rounded-chip border-2 ${
+                      allVisibleSelected || someVisibleSelected
+                        ? 'border-btn-bg bg-btn-bg'
+                        : 'border-line-control bg-raised'
+                    }`}
+                  >
+                    {allVisibleSelected ? (
+                      <Check className="size-4 text-btn-text" strokeWidth={3} />
+                    ) : someVisibleSelected ? (
+                      <Minus className="size-4 text-btn-text" strokeWidth={3} />
+                    ) : null}
+                  </span>
+                </label>
+              </th>
+            )}
             <th scope="col" className="px-4 py-3 font-semibold">Name</th>
             <th scope="col" className="px-4 py-3 font-semibold">Code</th>
             <th scope="col" className="px-4 py-3 font-semibold">Kind</th>
@@ -34,8 +85,31 @@ export function PackTable({
           {entries.map(entry => {
             const mayChange = canChange(entry);
             const status = packStatus(entry, mayChange);
+            const isSelected = showSelection ? selectedIds!.has(entry.id) : false;
             return (
-              <tr key={entry.id} className="border-t border-line align-middle">
+              <tr key={entry.id} className={`border-t border-line align-middle ${isSelected ? 'bg-wash/60' : ''}`}>
+                {showSelection && (
+                  <td className="w-12 px-2 py-2">
+                    <label className="relative flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-button outline-hidden hover:bg-wash has-[:focus-visible]:outline-3 has-[:focus-visible]:outline-solid has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => onToggleSelect!(entry)}
+                        aria-label={`Select ${entry.style.styleName}`}
+                        data-testid={`select-project-${entry.id}`}
+                        className="absolute inset-0 z-10 m-0 size-full cursor-pointer appearance-none border-0 bg-transparent outline-hidden"
+                      />
+                      <span
+                        aria-hidden
+                        className={`flex size-6 items-center justify-center rounded-chip border-2 ${
+                          isSelected ? 'border-btn-bg bg-btn-bg' : 'border-line-control bg-raised'
+                        }`}
+                      >
+                        {isSelected && <Check className="size-4 text-btn-text" strokeWidth={3} />}
+                      </span>
+                    </label>
+                  </td>
+                )}
                 <td className="px-4 py-2">
                   <button
                     type="button"

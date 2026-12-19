@@ -181,14 +181,22 @@ async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T
 async function apiBinaryDownload(
   path: string,
   fallbackFileName: string,
+  options?: { method?: 'GET' | 'POST'; body?: unknown },
 ): Promise<{ blob: Blob; fileName: string }> {
   const fixtureKey = getActiveFixtureKey();
+  const method = options?.method ?? 'GET';
+  const headers: Record<string, string> = {
+    'x-dev-actor-fixture': fixtureKey,
+  };
+  if (method === 'POST') {
+    headers['content-type'] = 'application/json';
+    if (inMemoryCsrfToken) headers['x-csrf-token'] = inMemoryCsrfToken;
+  }
   const response = await fetch(path, {
-    method: 'GET',
+    method,
     credentials: 'same-origin',
-    headers: {
-      'x-dev-actor-fixture': fixtureKey,
-    },
+    headers,
+    body: method === 'POST' ? JSON.stringify(options?.body ?? {}) : undefined,
   });
   if (!response.ok) {
     const errBody = await response.json().catch(() => null);
@@ -1331,10 +1339,49 @@ export const techPackApiClient = {
     );
   },
 
+  downloadProjectPomCsv(projectId: string) {
+    return apiBinaryDownload(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/export/pom.csv`,
+      'POM.csv',
+    );
+  },
+
   downloadProjectAssetsZip(projectId: string) {
     return apiBinaryDownload(
       `/api/v1/projects/${encodeURIComponent(projectId)}/export/assets.zip`,
       'Artwork_Files.zip',
+    );
+  },
+
+  downloadBatchLineSheetPdf(input: {
+    projectIds: string[];
+    layout?: 'grid' | 'list';
+    title?: string;
+  }) {
+    return apiBinaryDownload(
+      '/api/v1/projects/batch/line-sheet.pdf',
+      'Line_Sheet.pdf',
+      { method: 'POST', body: input },
+    );
+  },
+
+  downloadBatchCollectionExcel(input: { projectIds: string[]; title?: string }) {
+    return apiBinaryDownload(
+      '/api/v1/projects/batch/summary.xlsx',
+      'Collection_Summary.xlsx',
+      { method: 'POST', body: input },
+    );
+  },
+
+  downloadBatchExportZip(input: {
+    projectIds: string[];
+    includeFactoryPdfs?: boolean;
+    title?: string;
+  }) {
+    return apiBinaryDownload(
+      '/api/v1/projects/batch/export.zip',
+      'Batch_Export.zip',
+      { method: 'POST', body: input },
     );
   },
 };
