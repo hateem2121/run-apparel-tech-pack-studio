@@ -29,6 +29,7 @@ import { stepStatus } from '../ui/editor/stepStatus';
 import { STEP_OF_FEEDBACK_SECTION, STEP_OF_VALIDATION_SECTION, stepName, visibleStepsForProject } from '../ui/editor/steps';
 import { StyleStep } from '../ui/editor/style/StyleStep';
 import { editorViewFromMode, useMeasurementLayout } from '../ui/editor/viewPreference';
+import { focusWithoutScroll, isElementFocusableAfterFlush } from '../ui/shell/useRouteAccessibility';
 
 const LazyMeasurementStep = React.lazy(() =>
   import('../ui/editor/measurements/MeasurementStep').then(module => ({ default: module.MeasurementStep })),
@@ -293,12 +294,19 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
         if (placeRef.current === 'costing') return;
         e.preventDefault();
-        if (document.activeElement instanceof HTMLElement) {
-          document.activeElement.blur();
+        const previousActiveElement =
+          document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        if (previousActiveElement && previousActiveElement !== document.body) {
+          previousActiveElement.blur();
         }
-        if (!isReadOnly && autosaveStatus !== 'saving') {
-          window.setTimeout(() => void onSaveProject(false), 0);
-        }
+        window.setTimeout(() => {
+          if (!isReadOnly && autosaveStatus !== 'saving') {
+            void onSaveProject(false);
+          }
+          if (isElementFocusableAfterFlush(previousActiveElement)) {
+            focusWithoutScroll(previousActiveElement);
+          }
+        }, 0);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
