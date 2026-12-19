@@ -285,6 +285,16 @@ export default function App() {
   const savedProjectRef = useRef<TechPackProject | null>(null);
   const latestBufferRef = useRef<BufferedDraftEnvelope | null>(null);
   const currentSaveRef = useRef<Promise<boolean> | null>(null);
+  const draftWorkTimerRef = useRef<number | null>(null);
+
+  const cancelPendingDraftWork = () => {
+    if (draftWorkTimerRef.current !== null) {
+      window.clearTimeout(draftWorkTimerRef.current);
+      draftWorkTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => () => cancelPendingDraftWork(), []);
 
   const showProjectDraft = (project: TechPackProject | null) => {
     projectDraftRef.current = project;
@@ -292,6 +302,7 @@ export default function App() {
   };
 
   const setActiveProject = (project: TechPackProject | null) => {
+    cancelPendingDraftWork();
     autosaveSchedulerRef.current?.cancel();
     savedProjectRef.current = project;
     latestBufferRef.current = null;
@@ -673,15 +684,20 @@ export default function App() {
   };
 
   const handleChangeProjectDraft = (next: TechPackProject) => {
-    const base = savedProjectRef.current;
     showProjectDraft(next);
-    setActiveValidation(validateTechPackProject(next));
     if (draftConflict) {
       setDraftConflict({ ...draftConflict, fields: mergeProjectDraft(draftConflict.base, next, draftConflict.latest.project).conflicts });
     }
     if (!currentSaveRef.current) setAutosaveStatus('unsaved_changes');
-    keepBrowserDraft(next, base ?? undefined);
     autosaveSchedulerRef.current?.schedule();
+    cancelPendingDraftWork();
+    draftWorkTimerRef.current = window.setTimeout(() => {
+      draftWorkTimerRef.current = null;
+      const latest = projectDraftRef.current;
+      if (!latest || latest.id !== next.id) return;
+      setActiveValidation(validateTechPackProject(latest));
+      keepBrowserDraft(latest, savedProjectRef.current ?? undefined);
+    }, 150);
   };
 
   const handleReviewLatestSave = async () => {
@@ -738,6 +754,7 @@ export default function App() {
   };
 
   const handleSaveProject = (saveRevisionSnapshot: boolean, revisionNotes?: string): Promise<boolean> => {
+    cancelPendingDraftWork();
     autosaveSchedulerRef.current?.cancel();
     if (currentSaveRef.current) return currentSaveRef.current;
     const draft = projectDraftRef.current;
@@ -1066,6 +1083,10 @@ export default function App() {
     const hasUnsaved = activeNav === 'active_spec' && shouldBlockNavigationForUnsaved(autosaveStatus, costingDirty);
     if (!hasUnsaved) return;
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (draftWorkTimerRef.current !== null && projectDraftRef.current) {
+        cancelPendingDraftWork();
+        keepBrowserDraft(projectDraftRef.current, savedProjectRef.current ?? undefined);
+      }
       event.preventDefault();
       event.returnValue = '';
     };
