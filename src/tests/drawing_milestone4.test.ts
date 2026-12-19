@@ -24,10 +24,17 @@ import {
   drawingDocumentService,
   ensureHydratedDrawingDoc,
   inspectProjectDrawingLinks,
+  readVectorCraftWasmDrawing,
   syncDrawingDocToVectorCraftWasm,
   vectorCadOperations,
   VectorCraftWasmGlobal,
 } from '../services/drawingAdapter';
+import {
+  addDrawingView,
+  deleteDrawingView,
+  MAX_DRAWING_TITLE_LENGTH,
+  renameDrawingView,
+} from '../ui/editor/drawings/drawingChanges';
 
 const alphaActor = DEV_FIXTURE_IDENTITIES.customer_alpha;
 const staffActor = DEV_FIXTURE_IDENTITIES.run_staff;
@@ -828,7 +835,194 @@ test('Milestone 4.5: VectorCraft v0.23.0 WASM Bridge Protocol & 6-Fixture Perfor
   assert.equal(liveRestoreCheck.starterProjectOwnerUnchanged, true);
 });
 
-test('Milestone 4.6: Deferred SVG compilation and hashing during live canvas drags', () => {
+test('Milestone 4.6: VectorCraft Live Read-Back, SVG Preservation Round-Trip, View Controls & Canvas Resize Operations', async () => {
+  // 1. readVectorCraftWasmDrawing reads edited SVG + document JSON and rejects invalid SVG
+  const editedSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 620"><path id="vc-edited-seam" d="M 100 100 L 400 220"/></svg>';
+  const mockReadApi: Pick<VectorCraftWasmGlobal, 'execute'> = {
+    async execute(cmd) {
+      if (cmd === 'document.serialize') return { text: editedSvg };
+      if (cmd === 'document.json') return { version: 4, title: 'edited-flat.svg', layers: [{ id: 1, name: 'Edited' }] };
+      return {};
+    },
+  };
+  const readResult = await readVectorCraftWasmDrawing(mockReadApi);
+  assert.equal(readResult.serializedSvg, editedSvg);
+  assert.equal(readResult.nativeDocJson.title, 'edited-flat.svg');
+
+  const invalidSvgApi: Pick<VectorCraftWasmGlobal, 'execute'> = {
+    async execute(cmd) {
+      if (cmd === 'document.serialize') return { text: 'not-an-svg-payload' };
+      return {};
+    },
+  };
+  await assert.rejects(() => readVectorCraftWasmDrawing(invalidSvgApi), /valid SVG/);
+
+  // 2. VectorCraft SVG is preserved across ensureHydratedDrawingDoc, exportStandaloneSvg, and syncDrawingDocToVectorCraftWasm
+  const baseDoc = drawingDocumentService.createBlankDrawing('front', 'VC Roundtrip Flat', 'training_apparel');
+  const savedVcDoc = ensureHydratedDrawingDoc(
+    {
+      ...baseDoc,
+      engineAdapter: 'vectorcraft_wasm_v023',
+      svgPayload: editedSvg,
+      vectorcraftNativeJson: JSON.stringify(readResult.nativeDocJson),
+    },
+    'training_apparel'
+  );
+  assert.equal(savedVcDoc.svgPayload, editedSvg, 'ensureHydratedDrawingDoc preserves saved VectorCraft svgPayload');
+  assert.equal(
+    drawingDocumentService.exportStandaloneSvg(savedVcDoc),
+    editedSvg,
+    'exportStandaloneSvg returns preserved VectorCraft SVG'
+  );
+
+  let reopenedSvg = '';
+  let reopenedName = '';
+  const reopenSync = await syncDrawingDocToVectorCraftWasm(
+    {
+      async execute(cmd) {
+        if (cmd === 'document.json') return { title: reopenedName };
+        if (cmd === 'document.serialize') return { text: reopenedSvg };
+        return {};
+      },
+      openFile(name, bytes) {
+        reopenedName = name;
+        reopenedSvg = new TextDecoder().decode(bytes);
+        return true;
+      },
+    },
+    savedVcDoc
+  );
+  assert.equal(reopenedSvg, editedSvg, 'syncDrawingDocToVectorCraftWasm re-sends preserved VectorCraft SVG');
+  assert.equal(reopenSync.serializedSvg, editedSvg);
+
+  // 3. View management: side & interior creation, rename (with 120-char clamp), and delete (with next selection & link sync)
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-m4-views-'));
+  const store = new SqliteTechPackStore(path.join(tmpDir, 'views.sqlite'));
+  let project = await store.createProject(alphaActor, {
+    styleCode: 'RUN-M4-VIEWS',
+    styleName: 'Five-View Shell',
+    categoryId: 'jackets_outerwear',
+  });
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+
+  const sideRes = addDrawingView(project, 'side');
+  project = sideRes.project;
+  assert.equal(sideRes.created.viewType, 'side');
+
+  const interiorRes = addDrawingView(project, 'interior');
+  project = interiorRes.project;
+  assert.equal(interiorRes.created.viewType, 'interior');
+
+  // Rename with >120 chars clamps cleanly; blank title is ignored
+  const longTitle = 'A'.repeat(MAX_DRAWING_TITLE_LENGTH + 25);
+  project = renameDrawingView(project, sideRes.created.id, `  ${longTitle}  `);
+  const renamedSide = project.drawings.find((d) => d.id === sideRes.created.id)!;
+  assert.equal(renamedSide.title.length, MAX_DRAWING_TITLE_LENGTH);
+
+  const afterBlankRename = renameDrawingView(project, sideRes.created.id, '   ');
+  assert.equal(
+    afterBlankRename.drawings.find((d) => d.id === sideRes.created.id)!.title,
+    renamedSide.title
+  );
+
+  // Delete middle view selects next remaining view; deleting all views yields null
+  const delSide = deleteDrawingView(project, sideRes.created.id);
+  project = delSide.project;
+  assert.ok(!project.drawings.some((d) => d.id === sideRes.created.id));
+  assert.equal(delSide.nextSelectedDrawingId, interiorRes.created.id);
+
+  let lastNextId: string | null = delSide.nextSelectedDrawingId;
+  for (const d of [...project.drawings]) {
+    const res = deleteDrawingView(project, d.id);
+    project = res.project;
+    lastNextId = res.nextSelectedDrawingId;
+  }
+  assert.equal(project.drawings.length, 0);
+  assert.equal(lastNextId, null);
+
+  // 4. vectorCadOperations.resizeObject: rect, line, bezier_path, min 4px, locked guard
+  let cadDoc = vectorCadOperations.addVectorShape(baseDoc, {
+    kind: 'rect',
+    name: 'Resizable Pocket',
+    layerId: 'lyr_trims',
+    x: 200,
+    y: 150,
+    width: 100,
+    height: 80,
+  });
+  const rectId = cadDoc.vectorObjects[cadDoc.vectorObjects.length - 1].id;
+
+  cadDoc = vectorCadOperations.resizeObject(cadDoc, rectId, { x: 180, y: 140, width: 160, height: 120 });
+  const resizedRect = cadDoc.vectorObjects.find((o) => o.id === rectId)!;
+  assert.equal(resizedRect.x, 180);
+  assert.equal(resizedRect.y, 140);
+  assert.equal(resizedRect.width, 160);
+  assert.equal(resizedRect.height, 120);
+
+  // Minimum 4px enforcement on rect
+  cadDoc = vectorCadOperations.resizeObject(cadDoc, rectId, { width: 1, height: 2 });
+  const minRect = cadDoc.vectorObjects.find((o) => o.id === rectId)!;
+  assert.equal(minRect.width, 4);
+  assert.equal(minRect.height, 4);
+
+  // Line endpoint resize and <4px guard
+  cadDoc = vectorCadOperations.addVectorShape(cadDoc, {
+    kind: 'line',
+    name: 'Resizable Seam',
+    layerId: 'lyr_seams',
+    x: 100,
+    y: 200,
+    x2: 260,
+    y2: 200,
+    width: 160,
+    height: 0,
+  });
+  const lineId = cadDoc.vectorObjects[cadDoc.vectorObjects.length - 1].id;
+  cadDoc = vectorCadOperations.resizeObject(cadDoc, lineId, { x: 120, y: 210, x2: 340, y2: 250 });
+  const resizedLine = cadDoc.vectorObjects.find((o) => o.id === lineId)!;
+  assert.equal(resizedLine.x, 120);
+  assert.equal(resizedLine.y, 210);
+  assert.equal(resizedLine.x2, 340);
+  assert.equal(resizedLine.y2, 250);
+  assert.equal(resizedLine.width, 220);
+  assert.equal(resizedLine.height, 40);
+
+  // Line shorter than 4px is ignored
+  cadDoc = vectorCadOperations.resizeObject(cadDoc, lineId, { x: 120, y: 210, x2: 121, y2: 211 });
+  assert.equal(cadDoc.vectorObjects.find((o) => o.id === lineId)!.x2, 340);
+
+  // Bezier path proportional scaling
+  cadDoc = vectorCadOperations.addVectorShape(cadDoc, {
+    kind: 'bezier_path',
+    name: 'Resizable Dart',
+    layerId: 'lyr_seams',
+    x: 100,
+    y: 100,
+    width: 100,
+    height: 100,
+    points: [
+      { id: 'p1', x: 100, y: 100, pointType: 'corner' },
+      { id: 'p2', x: 200, y: 200, handleInX: 150, handleInY: 150, pointType: 'smooth' },
+    ],
+  });
+  const pathId = cadDoc.vectorObjects[cadDoc.vectorObjects.length - 1].id;
+  cadDoc = vectorCadOperations.resizeObject(cadDoc, pathId, { x: 100, y: 100, width: 200, height: 50 });
+  const resizedPath = cadDoc.vectorObjects.find((o) => o.id === pathId)!;
+  assert.equal(resizedPath.points[1].x, 300);
+  assert.equal(resizedPath.points[1].y, 150);
+  assert.equal(resizedPath.points[1].handleInX, 200);
+  assert.equal(resizedPath.points[1].handleInY, 125);
+
+  // Locked object is not resized
+  cadDoc = ensureHydratedDrawingDoc({
+    ...cadDoc,
+    vectorObjects: cadDoc.vectorObjects.map((o) => (o.id === rectId ? { ...o, locked: true } : o)),
+  });
+  cadDoc = vectorCadOperations.resizeObject(cadDoc, rectId, { width: 300, height: 300 });
+  assert.equal(cadDoc.vectorObjects.find((o) => o.id === rectId)!.width, 4);
+});
+
+test('Milestone 4.7: Deferred SVG compilation and hashing during live canvas drags', () => {
   let baseDoc = drawingDocumentService.createBlankDrawing(
     'front',
     'RUN-M4-DRAG — Multi-Layer Flat',
