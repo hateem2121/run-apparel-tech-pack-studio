@@ -390,6 +390,73 @@ export class SqliteTechPackStore
     return Number(row?.cnt ?? 0) > 0;
   }
 
+  private async getLatestSubmissionRowsByProjectIdsAsync(projectIds: string[]): Promise<
+    Map<
+      string,
+      {
+        id: string;
+        submitted_revision: number;
+        review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
+        immutable_payload_json: string;
+      }
+    >
+  > {
+    const result = new Map<
+      string,
+      {
+        id: string;
+        submitted_revision: number;
+        review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
+        immutable_payload_json: string;
+      }
+    >();
+    const uniqueProjectIds = Array.from(new Set(projectIds));
+    if (uniqueProjectIds.length === 0) {
+      return result;
+    }
+
+    const CHUNK_SIZE = 500;
+    for (let i = 0; i < uniqueProjectIds.length; i += CHUNK_SIZE) {
+      const chunk = uniqueProjectIds.slice(i, i + CHUNK_SIZE);
+      const placeholders = chunk.map(() => '?').join(', ');
+      const rows = await this.driver
+        .prepare(
+          `SELECT project_id, id, submitted_revision, review_status, immutable_payload_json
+           FROM (
+             SELECT
+               project_id,
+               id,
+               submitted_revision,
+               review_status,
+               immutable_payload_json,
+               ROW_NUMBER() OVER (PARTITION BY project_id ORDER BY submitted_at DESC) AS rn
+             FROM submissions
+             WHERE project_id IN (${placeholders})
+           )
+           WHERE rn = 1`
+        )
+        .bind(...chunk)
+        .all<{
+          project_id: string;
+          id: string;
+          submitted_revision: number;
+          review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
+          immutable_payload_json: string;
+        }>();
+
+      for (const row of rows) {
+        result.set(row.project_id, {
+          id: row.id,
+          submitted_revision: row.submitted_revision,
+          review_status: row.review_status,
+          immutable_payload_json: row.immutable_payload_json,
+        });
+      }
+    }
+
+    return result;
+  }
+
   private async getLatestSubmissionRowAsync(projectId: string): Promise<{
     id: string;
     submitted_revision: number;
@@ -526,17 +593,119 @@ export class SqliteTechPackStore
   }
 
   async listProjects(actor: ActorIdentity, filter?: ProjectListFilter): Promise<TechPackProject[]> {
-    const rows = await this.driver
-      .prepare('SELECT id, payload_json FROM projects ORDER BY updated_at DESC')
-      .all<{ id: string; payload_json: string }>();
+    if (!actor || !actor.userId || !actor.organizationId) {
+      return [];
+    }
+    if (actor.accountStatus && actor.accountStatus !== 'active') {
+      return [];
+    }
+    if (
+      actor.role !== 'customer' &&
+      actor.role !== 'staff' &&
+      actor.role !== 'admin' &&
+      actor.role !== 'factory'
+    ) {
+      return [];
+    }
+
+    const draftFilterClauses: string[] = [];
+    const draftFilterBindings: Array<string | number> = [];
+    if (filter) {
+      if (filter.lifecycleState === 'all_active') {
+        draftFilterClauses.push("p.lifecycle_state != 'archived'");
+      } else if (
+        filter.lifecycleState &&
+        filter.lifecycleState !== 'all'
+      ) {
+        draftFilterClauses.push('p.lifecycle_state = ?');
+        draftFilterBindings.push(filter.lifecycleState);
+      }
+
+      if (filter.categoryId && filter.categoryId !== 'all') {
+        draftFilterClauses.push('p.category_id = ?');
+        draftFilterBindings.push(filter.categoryId);
+      }
+
+      if (filter.folder && filter.folder !== 'all') {
+        draftFilterClauses.push('p.folder = ?');
+        draftFilterBindings.push(filter.folder);
+      }
+
+      if (filter.onlyFavorites) {
+        draftFilterClauses.push('p.is_favorite = 1');
+      }
+    }
+
+    let rows: Array<{ id: string; organization_id: string; payload_json: string }>;
+    if (actor.role === 'customer') {
+      const whereSql = ['p.organization_id = ?', ...draftFilterClauses].join(' AND ');
+      rows = await this.driver
+        .prepare(
+          `SELECT p.id, p.organization_id, p.payload_json
+           FROM projects p
+           WHERE ${whereSql}
+           ORDER BY p.updated_at DESC`
+        )
+        .bind(actor.organizationId, ...draftFilterBindings)
+        .all<{ id: string; organization_id: string; payload_json: string }>();
+    } else if (actor.role === 'staff' || actor.role === 'admin') {
+      const internalBranch = ['p.organization_id = ?', ...draftFilterClauses].join(' AND ');
+      rows = await this.driver
+        .prepare(
+          `SELECT p.id, p.organization_id, p.payload_json
+           FROM projects p
+           WHERE (${internalBranch})
+              OR (p.organization_id != ? AND EXISTS (SELECT 1 FROM submissions s WHERE s.project_id = p.id))
+           ORDER BY p.updated_at DESC`
+        )
+        .bind(actor.organizationId, ...draftFilterBindings, actor.organizationId)
+        .all<{ id: string; organization_id: string; payload_json: string }>();
+    } else {
+      rows = await this.driver
+        .prepare(
+          `SELECT p.id, p.organization_id, p.payload_json
+           FROM projects p
+           WHERE EXISTS (SELECT 1 FROM submissions s WHERE s.project_id = p.id)
+           ORDER BY p.updated_at DESC`
+        )
+        .all<{ id: string; organization_id: string; payload_json: string }>();
+    }
+
+    const parsedCandidates: Array<{
+      workingProject: TechPackProject;
+      canReadDraft: boolean;
+    }> = [];
+    const externalProjectIds: string[] = [];
+
+    for (const row of rows) {
+      const workingProject = migrateProjectSchema(JSON.parse(row.payload_json));
+      const canReadDraft = identityAccessService.canReadWorkingDraft(actor, workingProject);
+      if (!canReadDraft) {
+        if (!identityAccessService.canReadProject(actor, workingProject, true)) {
+          continue;
+        }
+        externalProjectIds.push(workingProject.id);
+      }
+      parsedCandidates.push({ workingProject, canReadDraft });
+    }
+
+    const latestSubmissionsByProjectId =
+      externalProjectIds.length > 0
+        ? await this.getLatestSubmissionRowsByProjectIdsAsync(externalProjectIds)
+        : new Map<
+            string,
+            {
+              id: string;
+              submitted_revision: number;
+              review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
+              immutable_payload_json: string;
+            }
+          >();
 
     const accessibleProjects: TechPackProject[] = [];
-    for (const row of rows) {
-      let project = migrateProjectSchema(JSON.parse(row.payload_json));
-      const canReadDraft = identityAccessService.canReadWorkingDraft(actor, project);
-      const latestSub = !canReadDraft && identityAccessService.canReadProject(actor, project, true)
-        ? await this.getLatestSubmissionRowAsync(project.id)
-        : null;
+    for (const { workingProject, canReadDraft } of parsedCandidates) {
+      let project = workingProject;
+      const latestSub = !canReadDraft ? (latestSubmissionsByProjectId.get(project.id) ?? null) : null;
 
       if (!identityAccessService.canReadProject(actor, project, latestSub !== null)) {
         continue;

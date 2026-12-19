@@ -956,23 +956,26 @@ export function createTechPackExpressApp(options?: {
       };
       const projects = await activeStore.listProjects(actor, filter);
       if (req.query.view === 'summary') {
-        const entries: ProjectListEntry[] = [];
-        for (const project of projects) {
+        // Batch-fetch the newest submission summary for all returned projects in one query
+        // (newest first; empty map with zero queries for factory accounts or empty lists).
+        const latestSubmissions = await activeWorkflowSvc.getLatestSubmissionSummariesByProjectIds(
+          actor,
+          projects.map((project) => project.id)
+        );
+        const entries: ProjectListEntry[] = projects.map((project) => {
           const { id, organizationId, lifecycleState, revisionLabel, updatedAt } = project;
           const { styleCode, styleName, categoryId, customCategoryName, seasonOrCollection, productSummary } = project.style;
           const { folder, tags, isFavorite } = project.organization;
           const { errors, verifiedMeasurements, totalMeasurements } = validateTechPackProject(project).counts;
-          // The newest submission, through the same reader and access check as
-          // GET /projects/:id/submissions (newest first; nothing for factory accounts).
-          const [latest] = await activeWorkflowSvc.listProjectSubmissions(actor, id);
-          entries.push({
+          const latest = latestSubmissions.get(id);
+          return {
             id, organizationId, lifecycleState, revisionLabel, updatedAt,
             style: { styleCode, styleName, categoryId, customCategoryName, seasonOrCollection, productSummary },
             organization: { folder, tags, isFavorite },
             counts: { errors, verifiedMeasurements, totalMeasurements },
-            ...(latest ? { latestSubmission: { state: latest.submissionState, submittedAt: latest.submittedAt } } : {}),
-          });
-        }
+            ...(latest ? { latestSubmission: latest } : {}),
+          };
+        });
         res.json({ projects: entries, actor });
         return;
       }
