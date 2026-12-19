@@ -1090,6 +1090,5 @@ test('Plan 6: zero browser confirm/alert/prompt calls, zero prototype references
     'SystemGovernanceView.tsx',
     'TemplateLibraryStudio.tsx',
     'useMediaQuery.ts',
-    'useModalFocus.ts',
   ]);
 });

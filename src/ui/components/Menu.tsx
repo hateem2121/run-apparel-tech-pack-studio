@@ -1,3 +1,4 @@
+import { Check } from 'lucide-react';
 import type { ReactNode } from 'react';
 import {
   Menu as AriaMenu,
@@ -6,6 +7,8 @@ import {
   composeRenderProps,
   type Key,
   type MenuItemProps,
+  type Selection,
+  type SelectionMode,
 } from 'react-aria-components';
 import { Popover } from './Popover';
 
@@ -14,9 +17,13 @@ export type MenuProps = {
   trigger: ReactNode;
   /** Names the list for screen readers, such as "More for Trail hoodie". */
   label: string;
-  onAction(key: Key): void;
+  onAction?: (key: Key) => void;
   children: ReactNode;
   disabledKeys?: Iterable<Key>;
+  selectionMode?: SelectionMode;
+  selectedKeys?: 'all' | Iterable<Key>;
+  onSelectionChange?: (keys: Selection) => void;
+  disallowEmptySelection?: boolean;
   /** Opens as soon as it appears, for a menu whose code arrived after its button was pressed. */
   defaultOpen?: boolean;
 };
@@ -25,12 +32,32 @@ export type MenuProps = {
  * A short list of actions behind one button. Arrow keys move, Enter chooses,
  * Escape closes and focus goes back to the button.
  */
-export function Menu({ trigger, label, onAction, children, disabledKeys, defaultOpen }: MenuProps) {
+export function Menu({
+  trigger,
+  label,
+  onAction,
+  children,
+  disabledKeys,
+  selectionMode,
+  selectedKeys,
+  onSelectionChange,
+  disallowEmptySelection,
+  defaultOpen,
+}: MenuProps) {
   return (
     <MenuTrigger defaultOpen={defaultOpen}>
       {trigger}
       <Popover placement="bottom end">
-        <AriaMenu aria-label={label} onAction={onAction} disabledKeys={disabledKeys} className="flex min-w-56 flex-col outline-hidden">
+        <AriaMenu
+          aria-label={label}
+          onAction={onAction}
+          disabledKeys={disabledKeys}
+          selectionMode={selectionMode}
+          selectedKeys={selectedKeys}
+          onSelectionChange={onSelectionChange}
+          disallowEmptySelection={disallowEmptySelection}
+          className="flex min-w-56 flex-col outline-hidden"
+        >
           {children}
         </AriaMenu>
       </Popover>
@@ -39,7 +66,7 @@ export function Menu({ trigger, label, onAction, children, disabledKeys, default
 }
 
 /** One action, at least 44px tall. */
-export function MenuItem(props: MenuItemProps) {
+export function MenuItem({ children, ...props }: MenuItemProps) {
   return (
     <AriaMenuItem
       {...props}
@@ -48,6 +75,13 @@ export function MenuItem(props: MenuItemProps) {
         extra =>
           `flex min-h-11 cursor-pointer items-center gap-3 rounded-button px-3 text-body text-text outline-hidden data-focused:bg-wash data-focus-visible:outline-2 data-focus-visible:outline-solid data-focus-visible:-outline-offset-2 data-focus-visible:outline-focus data-disabled:cursor-not-allowed data-disabled:opacity-50 ${extra ?? ''}`,
       )}
-    />
+    >
+      {composeRenderProps(children, (content, { isSelected }) => (
+        <>
+          {content}
+          {isSelected && <Check aria-hidden className="ml-auto size-4 shrink-0 text-accent" />}
+        </>
+      ))}
+    </AriaMenuItem>
   );
 }

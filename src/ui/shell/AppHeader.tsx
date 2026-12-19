@@ -1,8 +1,9 @@
-import { Check, ChevronDown, HelpCircle, Menu as MenuIcon, Plus, SunMoon, X } from 'lucide-react';
+import { ChevronDown, HelpCircle, Menu as MenuIcon, Plus, SunMoon, X } from 'lucide-react';
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { Button } from '../components/Button';
+import { Menu, MenuItem } from '../components/Menu';
 import { THEME } from '../copy/terms';
-import { THEME_OPTIONS, useThemeChoice } from '../theme/themePreference';
+import { parseThemeChoice, THEME_OPTIONS, useThemeChoice } from '../theme/themePreference';
 import { getSupportUrl, isExternalSupportUrl } from './supportLink';
 
 export type NavPlace = 'workspace' | 'templates' | 'active_spec' | 'review_queue' | 'audit' | 'architecture' | 'account';
@@ -70,10 +71,8 @@ function NavLink({
 export function AppHeader(props: AppHeaderProps) {
   const { activeNav, hrefFor, onNavigate, canReview, adminLinks, unreadAlerts, onOpenAlerts, accountLabel, onOpenAccount, onSignOut, onNewPack } = props;
   const [menuOpen, setMenuOpen] = useState(false);
-  const [themeOpen, setThemeOpen] = useState(false);
   const [themeChoice, setThemeChoice] = useThemeChoice();
   const adminRef = useRef<HTMLDetailsElement>(null);
-  const themeWrapRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuButtonRef = useRef<HTMLSpanElement>(null);
   const adminIsCurrent = ADMIN_PLACES.includes(activeNav);
@@ -82,7 +81,6 @@ export function AppHeader(props: AppHeaderProps) {
 
   const go = (place: NavPlace) => {
     setMenuOpen(false);
-    setThemeOpen(false);
     if (adminRef.current) adminRef.current.open = false;
     onNavigate(place);
   };
@@ -90,25 +88,21 @@ export function AppHeader(props: AppHeaderProps) {
   // Any change of place closes the menus, including Back and links outside the header.
   useEffect(() => {
     setMenuOpen(false);
-    setThemeOpen(false);
     if (adminRef.current) adminRef.current.open = false;
   }, [activeNav]);
 
   useEffect(() => {
-    if (!menuOpen && !themeOpen) return;
+    if (!menuOpen) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setThemeOpen(false);
+      if (event.key === 'Escape' && !event.defaultPrevented) {
+        if (event.target instanceof Element && event.target.closest('[role="menu"]')) return;
         setMenuOpen(false);
       }
     };
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Node;
-      if (themeOpen && themeWrapRef.current && !themeWrapRef.current.contains(target)) {
-        setThemeOpen(false);
-      }
+      if (target instanceof Element && target.closest('[role="menu"]')) return;
       if (
-        menuOpen &&
         menuRef.current &&
         !menuRef.current.contains(target) &&
         (!menuButtonRef.current || !menuButtonRef.current.contains(target))
@@ -122,7 +116,7 @@ export function AppHeader(props: AppHeaderProps) {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('pointerdown', onPointerDown);
     };
-  }, [menuOpen, themeOpen]);
+  }, [menuOpen]);
 
   const links = (
     <>
@@ -156,44 +150,37 @@ export function AppHeader(props: AppHeaderProps) {
 
   const actions = (
     <>
-      <div ref={themeWrapRef} className="relative">
-        <Button
-          variant="quiet"
-          size="small"
-          aria-label={THEME.menuLabel}
-          aria-haspopup="menu"
-          aria-expanded={themeOpen}
-          data-testid="btn-theme-menu"
-          onPress={() => setThemeOpen(open => !open)}
-        >
-          <SunMoon aria-hidden className="size-4 shrink-0" />
-          <span className="lg:hidden xl:inline">{THEME.menuLabel}</span>
-        </Button>
-        {themeOpen && (
-          <div
-            role="menu"
+      <Menu
+        label={THEME.menuLabel}
+        selectionMode="single"
+        disallowEmptySelection
+        selectedKeys={[themeChoice]}
+        onSelectionChange={keys => {
+          if (keys === 'all') return;
+          const next = keys.values().next().value;
+          if (typeof next === 'string') {
+            setThemeChoice(parseThemeChoice(next));
+            setMenuOpen(false);
+          }
+        }}
+        trigger={
+          <Button
+            variant="quiet"
+            size="small"
             aria-label={THEME.menuLabel}
-            className="z-40 mt-1 flex min-w-52 flex-col rounded-card bg-raised p-1.5 shadow-lg lg:absolute lg:right-0"
+            data-testid="btn-theme-menu"
           >
-            {THEME_OPTIONS.map(option => (
-              <button
-                key={option.id}
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setThemeChoice(option.id);
-                  setThemeOpen(false);
-                  setMenuOpen(false);
-                }}
-                className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 rounded-button px-3 text-left text-[15px] text-text outline-hidden hover:bg-wash focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
-              >
-                <span>{option.label}</span>
-                {themeChoice === option.id && <Check aria-hidden className="size-4 shrink-0 text-accent" />}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
+            <SunMoon aria-hidden className="size-4 shrink-0" />
+            <span className="lg:hidden 2xl:inline">{THEME.menuLabel}</span>
+          </Button>
+        }
+      >
+        {THEME_OPTIONS.map(option => (
+          <MenuItem key={option.id} id={option.id}>
+            {option.label}
+          </MenuItem>
+        ))}
+      </Menu>
       <a
         href={supportUrl}
         target={supportIsExternal ? '_blank' : undefined}
@@ -204,7 +191,7 @@ export function AppHeader(props: AppHeaderProps) {
         className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 whitespace-nowrap rounded-button px-3 text-[15px] font-semibold text-text outline-hidden transition-colors duration-(--ui) ease-ui hover:bg-wash focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus"
       >
         <HelpCircle aria-hidden className="size-4 shrink-0" />
-        <span className="lg:hidden xl:inline">Support</span>
+        <span className="lg:hidden 2xl:inline">Support</span>
       </a>
       {unreadAlerts !== null && (
         <Button variant="quiet" size="small" onPress={onOpenAlerts} data-testid="btn-open-notifications">

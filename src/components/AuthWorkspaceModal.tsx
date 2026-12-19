@@ -1,5 +1,5 @@
-import { useModalFocus } from './useModalFocus';
 import React, { useEffect, useRef, useState } from 'react';
+import { Heading } from 'react-aria-components';
 import { StatusMessage } from '../ui/components/StatusMessage';
 import { WorkspaceRole } from '../domain/schemas';
 import { ApiRequestError, techPackApiClient } from '../services/apiClient';
@@ -11,6 +11,7 @@ import {
   DevOutboxEmailRecord,
   InvitationRecord,
 } from '../services/contracts';
+import { Dialog } from '../ui/components/Dialog';
 
 type AccessSection = 'invitations' | 'accounts' | 'test_inbox';
 
@@ -196,8 +197,6 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
     setAccessFailures(failed);
     setAccessLoading(false);
   }
-
-  const dialogRef = useModalFocus(isOpen, onClose);
 
   if (!isOpen) return null;
 
@@ -491,15 +490,21 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-2 sm:p-4 short:p-1.5"
-      ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="auth-workspace-modal-title">
-      <div className="flex max-h-[calc(100dvh-1rem)] w-full min-w-0 max-w-4xl flex-col overflow-hidden rounded-xl border border-line-control bg-surface text-text shadow-xl sm:max-h-[94dvh] short:max-h-[94dvh]">
-        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-hair bg-raised p-3 sm:p-4 short:px-3 short:py-1.5">
-          <h2 id="auth-workspace-modal-title" className="text-xl font-semibold short:text-lg">Account</h2>
-          <button type="button" onClick={onClose} className="studio-secondary text-sm">Close account</button>
+    <Dialog
+      title="Account"
+      size="xl"
+      isOpen={isOpen}
+      isDismissable
+      onOpenChange={open => { if (!open) onClose(); }}
+      dialogClassName="flex min-h-0 flex-1 flex-col overflow-hidden rounded-panel bg-surface p-0 outline-hidden"
+      header={close => (
+        <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-hair bg-raised p-3 sm:p-4 short:px-3 short:py-1.5">
+          <Heading slot="title" id="auth-workspace-modal-title" className="text-xl font-semibold short:text-lg">Account</Heading>
+          <button type="button" onClick={close} className="studio-secondary text-sm">Close account</button>
         </header>
-
-        <nav className="flex flex-wrap gap-2 border-b border-hair p-3 sm:p-4 short:gap-1.5 short:px-3 short:py-1.5" aria-label="Account sections">
+      )}
+    >
+      <nav className="flex shrink-0 flex-wrap gap-2 border-b border-hair p-3 sm:p-4 short:gap-1.5 short:px-3 short:py-1.5" aria-label="Account sections">
           {accountTabs.map(tab => (
             <button key={tab.id} type="button" aria-pressed={activeTab === tab.id} disabled={busy}
               onClick={() => openTab(tab.id)} className={`min-h-11 rounded-lg border px-3 text-sm font-semibold ${activeTab === tab.id ? 'border-line-control bg-wash' : 'border-hair bg-raised hover:bg-wash'}`}>
@@ -941,7 +946,6 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
           )}
 
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 };

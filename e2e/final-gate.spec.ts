@@ -22,7 +22,7 @@ async function pickThemeFromHeader(page: Page, itemLabel: string): Promise<void>
     if (expanded !== 'true') await menuButton.click();
   }
   await page.getByTestId('btn-theme-menu').click();
-  await page.getByRole('menuitem', { name: itemLabel }).click();
+  await page.getByRole('menuitemradio', { name: itemLabel }).click();
   await waitForStillScreen(page);
 }
 
