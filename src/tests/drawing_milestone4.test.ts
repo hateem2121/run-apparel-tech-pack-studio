@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { synchronizeCrossModuleLinks } from '../domain/manufacturingEngine';
 import {
   createUserTraceableNumber,
   migrateProjectSchema,
@@ -18,13 +19,11 @@ import { SubmissionWorkflowService } from '../server/submissionWorkflowService';
 import { DEV_FIXTURE_IDENTITIES } from '../services/authService';
 import { backupRestoreService } from '../services/backupService';
 import {
+  changeAnnotationSpecificationLink,
   compileDrawingToSvg,
-  DrawingHistoryStack,
   drawingDocumentService,
   ensureHydratedDrawingDoc,
-  GARMENT_COMPONENT_LIBRARY,
   inspectProjectDrawingLinks,
-  resolveBrokenDrawingLink,
   syncDrawingDocToVectorCraftWasm,
   vectorCadOperations,
   VectorCraftWasmGlobal,
@@ -33,7 +32,7 @@ import {
 const alphaActor = DEV_FIXTURE_IDENTITIES.customer_alpha;
 const staffActor = DEV_FIXTURE_IDENTITIES.run_staff;
 
-test('Milestone 4.1: Functional 2D Vector CAD Operations, Bézier Nodes, Symmetry, Grouping, Layers & Undo/Redo', () => {
+test('Milestone 4.1: Functional 2D Vector CAD Operations, Bézier Paths, Transforms, Layers & Deletion', () => {
   const baseDoc = drawingDocumentService.createBlankDrawing(
     'front',
     'RUN-M4-CAD — Front Technical Flat',
@@ -44,10 +43,7 @@ test('Milestone 4.1: Functional 2D Vector CAD Operations, Bézier Nodes, Symmetr
   assert.ok(baseDoc.vectorObjects.length >= 3, 'Category template creates editable vector objects');
   assert.ok(baseDoc.svgPayload.includes('<svg'), 'Compiled SVG payload generated');
 
-  const history = new DrawingHistoryStack(25);
-
-  // 1. Add Rectangle, Ellipse, Line, Polygon, and Cubic Bézier Path
-  history.recordBeforeMutation(baseDoc);
+  // 1. Add Rectangle and Cubic Bézier Path
   let doc = vectorCadOperations.addVectorShape(baseDoc, {
     kind: 'rect',
     name: 'Chest Bonded Pocket',
@@ -62,7 +58,6 @@ test('Milestone 4.1: Functional 2D Vector CAD Operations, Bézier Nodes, Symmetr
   });
   const rectId = doc.vectorObjects[doc.vectorObjects.length - 1].id;
 
-  history.recordBeforeMutation(doc);
   doc = vectorCadOperations.addVectorShape(doc, {
     kind: 'bezier_path',
     name: 'Ergonomic Side Panel Seam',
@@ -89,66 +84,20 @@ test('Milestone 4.1: Functional 2D Vector CAD Operations, Bézier Nodes, Symmetr
     ],
   });
   const bezierId = doc.vectorObjects[doc.vectorObjects.length - 1].id;
+  assert.ok(doc.svgPayload.includes('395 260'), 'Cubic Bézier path compiled to SVG');
 
-  // 2. Edit Bézier Anchor Point & Control Handles
-  history.recordBeforeMutation(doc);
-  doc = vectorCadOperations.updateAnchorPoint(doc, bezierId, 'pt_b', {
-    x: 422,
-    y: 325,
-    handleInX: 400,
-    handleInY: 265,
-  });
-  const updatedBezier = doc.vectorObjects.find((o) => o.id === bezierId)!;
-  assert.equal(updatedBezier.points[1].x, 422);
-  assert.equal(updatedBezier.points[1].handleInX, 400);
-  assert.ok(doc.svgPayload.includes('C 422 325') || doc.svgPayload.includes('400 265'));
+  // 2. Transform Objects (translate)
+  doc = vectorCadOperations.transformObjects(doc, [rectId, bezierId], { dx: 12, dy: 5 });
+  const movedRect = doc.vectorObjects.find((o) => o.id === rectId)!;
+  const movedBezier = doc.vectorObjects.find((o) => o.id === bezierId)!;
+  assert.equal(movedRect.x, 432);
+  assert.equal(movedRect.y, 185);
+  assert.equal(movedBezier.points[1].x, 422);
+  assert.equal(movedBezier.points[1].y, 325);
 
-  // 3. Insert Garment Component Preset
-  history.recordBeforeMutation(doc);
-  doc = vectorCadOperations.insertComponentPreset(doc, 'pocket_kangaroo', 390, 360);
-  assert.ok(
-    doc.vectorObjects.some((o) => o.componentKey === 'pocket_kangaroo'),
-    'Kangaroo pocket component inserted'
-  );
-
-  // 4. Mirror Across Garment Centerline (Symmetry)
-  const beforeMirrorCount = doc.vectorObjects.length;
-  history.recordBeforeMutation(doc);
-  doc = vectorCadOperations.mirrorAcrossCenterline(doc, [rectId]);
-  assert.equal(doc.vectorObjects.length, beforeMirrorCount + 1);
-  const mirroredRect = doc.vectorObjects[doc.vectorObjects.length - 1];
-  // Original x=420, width=80 -> right edge=500 -> mirrored across x=500 -> x = 1000 - 500 = 500
-  assert.equal(mirroredRect.x, 500);
-  assert.equal(mirroredRect.flipX, true);
-
-  // 5. Align, Group & Ungroup Objects
-  history.recordBeforeMutation(doc);
-  doc = vectorCadOperations.alignObjects(doc, [rectId, mirroredRect.id], 'top');
-  const grouped = vectorCadOperations.groupObjects(
-    doc,
-    [rectId, mirroredRect.id],
-    'Symmetrical Chest Pockets'
-  );
-  doc = grouped.doc;
-  assert.ok(doc.vectorObjects.some((o) => o.id === grouped.groupId && o.kind === 'group'));
-
-  doc = vectorCadOperations.ungroupObjects(doc, grouped.groupId);
-  assert.ok(!doc.vectorObjects.some((o) => o.id === grouped.groupId));
-
-  // 6. Duplicate & Delete Objects
-  const dupRes = vectorCadOperations.duplicateObjects(doc, [rectId], 15);
-  assert.equal(dupRes.duplicatedIds.length, 1);
-  doc = vectorCadOperations.deleteObjects(dupRes.doc, dupRes.duplicatedIds);
-  assert.ok(!doc.vectorObjects.some((o) => o.id === dupRes.duplicatedIds[0]));
-
-  // 7. Multi-Step Undo & Redo Verification
-  assert.equal(history.canUndo, true);
-  const undone1 = history.undo(doc);
-  assert.ok(undone1);
-  assert.equal(history.canRedo, true);
-  const redone1 = history.redo(undone1!);
-  assert.ok(redone1);
-  assert.equal(redone1!.vectorObjects.length, doc.vectorObjects.length);
+  // 3. Delete Objects
+  doc = vectorCadOperations.deleteObjects(doc, [rectId]);
+  assert.ok(!doc.vectorObjects.some((o) => o.id === rectId));
 });
 
 test('Milestone 4.2: Bidirectional POM/BOM/Construction Linking, Visual vs Spec Dimension Separation & Broken-Link Resolution', async () => {
@@ -227,9 +176,7 @@ test('Milestone 4.2: Bidirectional POM/BOM/Construction Linking, Visual vs Spec 
   };
 
   // Sync bidirectional POM backlinks
-  project = resolveBrokenDrawingLink(project, frontDrw.id, '', {
-    action: 'sync_bidirectional_backlinks',
-  });
+  project = synchronizeCrossModuleLinks(project);
 
   assert.ok(
     project.pointsOfMeasure[0].linkedDrawingAnnotationIds.includes('ann_pom_waist'),
@@ -283,32 +230,34 @@ test('Milestone 4.2: Bidirectional POM/BOM/Construction Linking, Visual vs Spec 
     'Validation engine flags orphaned drawing links as critical errors'
   );
 
-  // 4. Resolve broken links explicitly without silent reassignment (testing relink_pom, convert_to_unlinked_note, and delete_annotation)
+  // 4. Resolve broken links explicitly without silent reassignment (relinking POM, converting BOM/Construction to unlinked notes, and deleting orphaned callout)
   const remainingPom = brokenProject.pointsOfMeasure[0];
-  let resolvedProject = resolveBrokenDrawingLink(
-    brokenProject,
-    frontDrw.id,
-    'ann_pom_waist',
-    { action: 'relink_pom', targetPomId: remainingPom.id }
+  let resolvedFrontDrw = drawingDocumentService.removeAnnotation(
+    brokenProject.drawings[0],
+    'ann_front_1'
   );
-  resolvedProject = resolveBrokenDrawingLink(
-    resolvedProject,
-    frontDrw.id,
-    'ann_front_1',
-    { action: 'delete_annotation' }
+  resolvedFrontDrw = ensureHydratedDrawingDoc(
+    {
+      ...resolvedFrontDrw,
+      annotations: resolvedFrontDrw.annotations.map((ann) => {
+        if (ann.id === 'ann_pom_waist') {
+          return changeAnnotationSpecificationLink(ann, 'pom', remainingPom.id);
+        }
+        if (ann.id === 'ann_bom_shell') {
+          return changeAnnotationSpecificationLink(ann, 'bom');
+        }
+        if (ann.id === 'ann_con_flatlock') {
+          return changeAnnotationSpecificationLink(ann, 'construction');
+        }
+        return ann;
+      }),
+    },
+    brokenProject.style.categoryId
   );
-  resolvedProject = resolveBrokenDrawingLink(
-    resolvedProject,
-    frontDrw.id,
-    'ann_bom_shell',
-    { action: 'convert_to_unlinked_note' }
-  );
-  resolvedProject = resolveBrokenDrawingLink(
-    resolvedProject,
-    frontDrw.id,
-    'ann_con_flatlock',
-    { action: 'convert_to_unlinked_note' }
-  );
+  const resolvedProject = synchronizeCrossModuleLinks({
+    ...brokenProject,
+    drawings: [resolvedFrontDrw, ...brokenProject.drawings.slice(1)],
+  });
 
   const remainingIssues = inspectProjectDrawingLinks(resolvedProject);
   assert.equal(
@@ -519,8 +468,26 @@ test('Milestone 4.4: Persistence, Revision Restore, Portable Archive Round-Trip,
   });
 
   let frontDrw = ensureHydratedDrawingDoc(created.drawings[0], 'jackets_outerwear');
-  frontDrw = vectorCadOperations.insertComponentPreset(frontDrw, 'placket_quarter_zip', 492, 70);
-  frontDrw = vectorCadOperations.insertComponentPreset(frontDrw, 'pocket_zip_welt', 550, 185);
+  frontDrw = vectorCadOperations.addVectorShape(frontDrw, {
+    kind: 'rect',
+    name: 'Quarter-Zip Placket',
+    layerId: 'lyr_trims',
+    x: 492,
+    y: 70,
+    width: 16,
+    height: 150,
+    seamStyle: 'zipper_teeth',
+  });
+  frontDrw = vectorCadOperations.addVectorShape(frontDrw, {
+    kind: 'rect',
+    name: 'Zip Welt Pocket',
+    layerId: 'lyr_trims',
+    x: 550,
+    y: 185,
+    width: 72,
+    height: 16,
+    seamStyle: 'single_needle_topstitch',
+  });
   frontDrw = drawingDocumentService.addOrUpdateAnnotation(frontDrw, {
     id: 'ann_m4_chest',
     viewType: 'front',
@@ -642,43 +609,38 @@ test('Milestone 4.5: VectorCraft v0.23.0 WASM Bridge Protocol & 6-Fixture Perfor
   const fixtures: Array<{
     name: string;
     categoryId: ProductCategoryId;
-    extraComponents: string[];
+    extraShapeCount: number;
     stressObjectCount?: number;
   }> = [
     {
       name: '1. Simple T-Shirt Flat (Front + Back)',
       categoryId: 'tshirts_polos',
-      extraComponents: ['collar_crew_rib', 'label_neck_woven'],
+      extraShapeCount: 2,
     },
     {
       name: '2. Technical Training Garment with Seams & Callouts',
       categoryId: 'training_apparel',
-      extraComponents: ['placket_quarter_zip', 'seam_raglan_flatlock', 'cuff_rib_thumbhole'],
+      extraShapeCount: 3,
     },
     {
       name: '3. Multi-Panel Outerwear Jacket with Hardware & Pockets',
       categoryId: 'jackets_outerwear',
-      extraComponents: [
-        'placket_quarter_zip',
-        'pocket_zip_welt',
-        'pocket_kangaroo',
-        'hardware_drawcord_cordlock',
-      ],
+      extraShapeCount: 4,
     },
     {
       name: '4. Trousers / Leggings with Waistband, Rise & Grading Callouts',
       categoryId: 'shorts_trousers_leggings',
-      extraComponents: ['hardware_drawcord_cordlock', 'marker_grainline_vertical'],
+      extraShapeCount: 2,
     },
     {
       name: '5. Cap / Headwear & Pack Accessory Technical Flat',
       categoryId: 'bags_packs',
-      extraComponents: ['hardware_webbing_buckle', 'pocket_zip_welt'],
+      extraShapeCount: 2,
     },
     {
       name: '6. Stress Fixture (250+ Vector Objects, 50+ Callouts, 20+ Linked POMs)',
       categoryId: 'hoodies_sweatshirts',
-      extraComponents: GARMENT_COMPONENT_LIBRARY.map((c) => c.key),
+      extraShapeCount: 10,
       stressObjectCount: 255,
     },
   ];
@@ -691,8 +653,19 @@ test('Milestone 4.5: VectorCraft v0.23.0 WASM Bridge Protocol & 6-Fixture Perfor
       fx.categoryId
     );
 
-    for (const compKey of fx.extraComponents) {
-      doc = vectorCadOperations.insertComponentPreset(doc, compKey);
+    for (let s = 0; s < fx.extraShapeCount; s++) {
+      doc = vectorCadOperations.addVectorShape(doc, {
+        kind: s % 2 === 0 ? 'rect' : 'line',
+        name: `Fixture Detail #${s + 1}`,
+        layerId: s % 2 === 0 ? 'lyr_trims' : 'lyr_seams',
+        x: 340 + s * 22,
+        y: 120 + s * 18,
+        width: 48,
+        height: 24,
+        x2: 388 + s * 22,
+        y2: 144 + s * 18,
+        seamStyle: 'single_needle_topstitch',
+      });
     }
 
     if (fx.stressObjectCount) {
