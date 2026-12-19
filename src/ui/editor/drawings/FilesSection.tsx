@@ -8,6 +8,7 @@ import { CheckboxRow } from '../../components/CheckboxRow';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { Select, SelectItem } from '../../components/Select';
 import { StatusChip } from '../../components/StatusChip';
+import { StatusMessage } from '../../components/StatusMessage';
 import { DRAWINGS_STEP } from '../../copy/terms';
 import {
   ACCEPTED_FILE_EXTENSIONS,
@@ -113,15 +114,22 @@ export function FilesSection({
         <p className="text-[15px] text-muted">{DRAWINGS_STEP.filesHelp}</p>
       </div>
 
-      {banner && (
-        <p
-          role={banner.tone === 'err' ? 'alert' : 'status'}
-          aria-live="polite"
-          className={`rounded-card bg-raised p-3 text-[15px] ${banner.tone === 'err' ? 'text-danger' : 'text-accent'}`}
-        >
-          {banner.text}
-        </p>
-      )}
+      <StatusMessage
+        message={banner?.text ?? assetsError ?? null}
+        tone={banner ? (banner.tone === 'err' ? 'error' : 'success') : 'error'}
+        action={
+          !banner && assetsError && onRetryLoadAssets ? (
+            <Button size="small" isDisabled={assetsLoading} onPress={onRetryLoadAssets}>
+              {assetsLoading ? 'Retrying…' : 'Retry'}
+            </Button>
+          ) : undefined
+        }
+        className={
+          !banner && assetsError
+            ? 'flex flex-wrap items-center justify-between gap-3 rounded-card bg-raised p-4 text-[15px] text-danger'
+            : `rounded-card bg-raised p-3 text-[15px] ${banner?.tone === 'err' ? 'text-danger' : 'text-accent'}`
+        }
+      />
 
       {!isReadOnly && (
         <div className="flex flex-col gap-3 rounded-card bg-raised p-4">
@@ -160,20 +168,6 @@ export function FilesSection({
             isSelected={sharedWithStaff}
             onChange={setSharedWithStaff}
           />
-        </div>
-      )}
-
-      {assetsError && (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-raised p-4 text-[15px] text-danger"
-        >
-          <p className="m-0">{assetsError}</p>
-          {onRetryLoadAssets && (
-            <Button size="small" isDisabled={assetsLoading} onPress={onRetryLoadAssets}>
-              {assetsLoading ? 'Retrying…' : 'Retry'}
-            </Button>
-          )}
         </div>
       )}
 

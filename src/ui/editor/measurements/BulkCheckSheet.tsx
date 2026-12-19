@@ -4,6 +4,7 @@ import { Button } from '../../components/Button';
 import { CheckboxRow } from '../../components/CheckboxRow';
 import { Select, SelectItem } from '../../components/Select';
 import { Sheet } from '../../components/Sheet';
+import { StatusMessage } from '../../components/StatusMessage';
 import { TextField } from '../../components/TextField';
 import {
   VERIFICATION_METHOD_LABELS,
@@ -85,16 +86,13 @@ export function BulkCheckSheet({
           Tick the measurements you have checked, say how you checked them, then record the check.
         </p>
 
-        {feedback && (
-          <p
-            role="status"
-            className={`rounded-card bg-wash p-3 text-[15px] ${
-              feedback.tone === 'ok' ? 'text-text' : 'text-danger'
-            }`}
-          >
-            {feedback.text}
-          </p>
-        )}
+        <StatusMessage
+          message={feedback?.text ?? null}
+          tone={feedback?.tone === 'error' ? 'error' : 'success'}
+          className={`rounded-card bg-wash p-3 text-[15px] ${
+            feedback?.tone === 'ok' ? 'text-text' : 'text-danger'
+          }`}
+        />
 
         <div className="flex flex-col gap-3 rounded-card bg-surface p-4">
           <Select

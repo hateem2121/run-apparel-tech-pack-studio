@@ -339,7 +339,8 @@ test('ProjectWorkspace surfaces listProjectAssets failures in FilesSection with 
   await page.screenshot({ path: '/tmp/files-load-error-retry.png' });
 
   await retryBtn.click();
-  await expect(filesSection.getByRole('alert')).toHaveCount(0);
+  await expect(filesSection.getByRole('alert')).toBeEmpty();
+  await expect(filesSection.getByRole('button', { name: 'Retry' })).toHaveCount(0);
   await expect(filesSection).toContainText('factory-pack-sheet.png');
   expect(listAttempts).toBe(2);
 });

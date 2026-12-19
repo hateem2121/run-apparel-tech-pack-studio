@@ -41,6 +41,7 @@ import { DeferredMenu } from '../../components/DeferredMenu';
 import { Select, SelectItem } from '../../components/Select';
 import { Sheet } from '../../components/Sheet';
 import { StatusChip } from '../../components/StatusChip';
+import { StatusMessage } from '../../components/StatusMessage';
 import { PDF_STUDIO } from '../../copy/terms';
 import {
   PdfPageReadingView,
@@ -1020,31 +1021,33 @@ export function FactoryPdfStudio({
         </section>
       )}
 
-      {(stalePrintSettings || staleSavedVersion) && (
-        <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash px-4 py-2.5">
-          <p className="text-[15px] text-text">
-            {stalePrintSettings ? PDF_STUDIO.staleSettings : PDF_STUDIO.stalePack}
-          </p>
+      <StatusMessage
+        message={
+          stalePrintSettings
+            ? PDF_STUDIO.staleSettings
+            : staleSavedVersion
+              ? PDF_STUDIO.stalePack
+              : null
+        }
+        tone="info"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash px-4 py-2.5 text-[15px] text-text"
+        action={
           <Button size="small" onPress={() => void handleGeneratePreview()}>
             {PDF_STUDIO.refreshPreview}
           </Button>
-        </div>
-      )}
+        }
+      />
 
-      {statusMessage && (
-        <div
-          role="status"
-          data-testid="pdf-studio-status-banner"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash px-4 py-2.5"
-        >
-          <p className={`text-[15px] ${statusMessage.type === 'err' ? 'text-danger' : 'text-text'}`}>
-            {statusMessage.text}
-          </p>
-          <Button size="small" variant="quiet" onPress={() => setStatusMessage(null)}>
-            Dismiss
-          </Button>
-        </div>
-      )}
+      <StatusMessage
+        testId="pdf-studio-status-banner"
+        message={statusMessage?.text ?? null}
+        tone={statusMessage?.type === 'err' ? 'error' : 'success'}
+        className={`flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash px-4 py-2.5 text-[15px] ${
+          statusMessage?.type === 'err' ? 'text-danger' : 'text-text'
+        }`}
+        onDismiss={() => setStatusMessage(null)}
+        dismissLabel="Dismiss status message"
+      />
 
       {/* Main layout: settings on desktop (left) + PDF preview (right) */}
       <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-12">

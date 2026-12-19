@@ -18,6 +18,7 @@ import { Select, SelectItem } from '../../components/Select';
 import { SelectWithCustom } from '../../components/SelectWithCustom';
 import { Sheet } from '../../components/Sheet';
 import { StatusChip } from '../../components/StatusChip';
+import { StatusMessage } from '../../components/StatusMessage';
 import { TechnicalDetailsDisclosure } from '../../components/TechnicalDetailsDisclosure';
 import { TextField } from '../../components/TextField';
 import { MATERIALS_STEP } from '../../copy/terms';
@@ -438,11 +439,11 @@ export function ColourSheet({
               </StatusChip>
             </div>
 
-            {uploadStatus && (
-              <p role="status" aria-live="polite" className="rounded-card bg-surface px-4 py-2 text-[15px]">
-                {uploadStatus}
-              </p>
-            )}
+            <StatusMessage
+              message={uploadStatus}
+              tone="info"
+              className="rounded-card bg-surface px-4 py-2 text-[15px]"
+            />
 
             {!isReadOnly && (
               <div>

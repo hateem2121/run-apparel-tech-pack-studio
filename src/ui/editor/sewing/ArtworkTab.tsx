@@ -6,6 +6,7 @@ import { MediaAttachmentStrip } from '../../components/MediaAttachmentStrip';
 import { SelectWithCustom } from '../../components/SelectWithCustom';
 import { Sheet } from '../../components/Sheet';
 import { StatusChip } from '../../components/StatusChip';
+import { StatusMessage } from '../../components/StatusMessage';
 import { TextField } from '../../components/TextField';
 import { SEWING_STEP } from '../../copy/terms';
 import {
@@ -203,11 +204,7 @@ export function ArtworkTab({ project, isReadOnly, actorId, onChange }: ArtworkTa
 
   return (
     <section aria-labelledby="sewing-artwork-title" className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6">
-      {status && (
-        <p role="status" aria-live="polite" className="sr-only">
-          {status}
-        </p>
-      )}
+      <StatusMessage message={status} tone="info" visuallyHidden />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-col gap-1">
           <h3 id="sewing-artwork-title" className="text-body font-bold">

@@ -56,6 +56,11 @@ const CalloutArrowItem = memo(function CalloutArrowItem({
   const minY = Math.min(line.y1, line.y2);
   const lineW = Math.abs(line.x2 - line.x1);
   const lineH = Math.abs(line.y2 - line.y1);
+  const minHitSize = Math.max(72, Math.ceil((46 * viewBoxWidth) / 220));
+  const hitW = Math.max(lineW, minHitSize);
+  const hitH = Math.max(lineH, minHitSize);
+  const hitX = Math.max(0, Math.min(viewBoxWidth - hitW, midX - hitW / 2));
+  const hitY = Math.max(0, Math.min(viewBoxHeight - hitH, midY - hitH / 2));
   const calloutKey = `callout:${pomId}`;
 
   return (
@@ -81,12 +86,12 @@ const CalloutArrowItem = memo(function CalloutArrowItem({
         onSelect(pomId);
       }}
     >
-      {(lineW < 96 || lineH < 96) && (
+      {(lineW < minHitSize || lineH < minHitSize) && (
         <rect
-          x={midX - Math.max(lineW / 2, 48)}
-          y={midY - Math.max(lineH / 2, 48)}
-          width={Math.max(lineW, 96)}
-          height={Math.max(lineH, 96)}
+          x={hitX}
+          y={hitY}
+          width={hitW}
+          height={hitH}
           fill="transparent"
           pointerEvents="none"
         />

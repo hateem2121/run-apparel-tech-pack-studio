@@ -24,6 +24,7 @@ import type { ActorIdentity } from '../services/contracts';
 import type { BufferedDraftEnvelope } from '../services/draftRecoveryService';
 import { AppErrorBoundary } from '../ui/components/AppErrorBoundary';
 import { Button } from '../ui/components/Button';
+import { StatusMessage } from '../ui/components/StatusMessage';
 import { EDITOR, IMPORT_FLOW } from '../ui/copy/terms';
 import { EditorBanners } from '../ui/editor/EditorBanners';
 import { EditorFrame, type EditorPlace, type MoreAction } from '../ui/editor/EditorFrame';
@@ -569,7 +570,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
           )}
         </div>
       )}
-      {migrationStatusBanner && <p role="status">{migrationStatusBanner}</p>}
+      <StatusMessage message={migrationStatusBanner} tone="info" className="text-[15px] text-text" />
     </div>
   );
 
