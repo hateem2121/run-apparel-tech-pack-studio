@@ -1,4 +1,4 @@
-import { ImagePlus, Link2, MousePointer, Trash2, Type } from 'lucide-react';
+import { ImagePlus, Link2, MousePointer, RectangleHorizontal, Slash, Trash2, Type } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import type { ProjectAssetRecord, TechnicalDrawingDoc, TechPackProject } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
@@ -15,7 +15,6 @@ import { DeferredMenu } from '../../components/DeferredMenu';
 import { Select, SelectItem } from '../../components/Select';
 import { StatusChip } from '../../components/StatusChip';
 import { DRAWINGS_STEP } from '../../copy/terms';
-import type { EditorView } from '../EditorFrame';
 import { DrawingCanvas, type SimpleDrawingTool } from './DrawingCanvas';
 import {
   addDrawingView,
@@ -34,7 +33,6 @@ export type DrawingsStepProps = {
   assets: ProjectAssetRecord[];
   isReadOnly: boolean;
   actorId: string;
-  view: EditorView;
   selectedDrawingId: string | null;
   onSelectDrawingId(id: string): void;
   onChange(next: TechPackProject): void;
@@ -54,7 +52,6 @@ export function DrawingsStep({
   assets,
   isReadOnly,
   actorId,
-  view,
   selectedDrawingId,
   onSelectDrawingId,
   onChange,
@@ -232,8 +229,12 @@ export function DrawingsStep({
           <>
             {/* Short calm toolbar */}
             {!isReadOnly && (
-              <div className="flex flex-wrap items-center gap-3" role="toolbar" aria-label="Drawing toolbar">
-                <div className="flex flex-wrap gap-1 rounded-button bg-wash p-1">
+              <div className="flex flex-wrap items-center gap-2" role="toolbar" aria-label="Drawing toolbar">
+                <div
+                  role="group"
+                  aria-label="Primary drawing tools"
+                  className="flex flex-wrap gap-0.5 rounded-button bg-wash p-1"
+                >
                   {(
                     [
                       { id: 'select', label: 'Select', Icon: MousePointer },
@@ -248,7 +249,7 @@ export function DrawingsStep({
                         type="button"
                         aria-pressed={active}
                         onClick={() => setActiveTool(id)}
-                        className={`inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-button px-4 text-body outline-hidden transition-colors duration-(--ui) ease-ui focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+                        className={`inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-button px-2.5 text-[15px] outline-hidden transition-colors duration-(--ui) ease-ui focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
                           active ? 'bg-raised font-semibold text-text' : 'text-muted hover:text-text'
                         }`}
                       >
@@ -258,7 +259,36 @@ export function DrawingsStep({
                     );
                   })}
                 </div>
-                <Button size="small" onPress={() => setPinSheetState({ mode: 'add', kind: 'pin' })}>
+                <div
+                  role="group"
+                  aria-label="Vector shape tools"
+                  className="flex flex-wrap gap-0.5 rounded-button bg-wash p-1"
+                >
+                  {(
+                    [
+                      { id: 'add_line', label: 'Seam line', Icon: Slash },
+                      { id: 'add_rect', label: 'Rectangle', Icon: RectangleHorizontal },
+                    ] as const
+                  ).map(({ id, label, Icon }) => {
+                    const active = activeTool === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setActiveTool(id)}
+                        className={`inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-button px-2.5 text-[15px] outline-hidden transition-colors duration-(--ui) ease-ui focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+                          active ? 'bg-raised font-semibold text-text' : 'text-muted hover:text-text'
+                        }`}
+                      >
+                        <Icon aria-hidden className="size-4" />
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div aria-hidden="true" className="hidden h-6 w-px bg-line sm:block" />
+                <Button size="small" className="px-2.5" onPress={() => setPinSheetState({ mode: 'add', kind: 'pin' })}>
                   {DRAWINGS_STEP.addPin}
                 </Button>
                 <input
@@ -275,6 +305,7 @@ export function DrawingsStep({
                 <Button
                   size="small"
                   variant="quiet"
+                  className="px-2.5"
                   isDisabled={underlayBusy}
                   onPress={() => underlayInputRef.current?.click()}
                 >
@@ -289,42 +320,26 @@ export function DrawingsStep({
                   <Button
                     size="small"
                     variant="quiet"
-                    className="text-danger"
+                    className="px-2.5 text-danger"
                     onPress={() => handleCommitDrawing({ ...activeDrawing, backgroundAssetId: undefined })}
                   >
                     <Trash2 aria-hidden className="size-4" />
                     Clear photo
                   </Button>
                 )}
-                {view === 'expert' && (
-                  <>
-                    <Button
-                      size="small"
-                      variant={activeTool === 'add_line' ? 'secondary' : 'quiet'}
-                      onPress={() => setActiveTool('add_line')}
-                    >
-                      Seam line
-                    </Button>
-                    <Button
-                      size="small"
-                      variant={activeTool === 'add_rect' ? 'secondary' : 'quiet'}
-                      onPress={() => setActiveTool('add_rect')}
-                    >
-                      Rectangle
-                    </Button>
-                    {selectedObjectIds.length > 0 && (
-                      <Button
-                        size="small"
-                        variant="quiet"
-                        onPress={() => {
-                          handleCommitDrawing(vectorCadOperations.deleteObjects(activeDrawing, selectedObjectIds));
-                          setSelectedObjectIds([]);
-                        }}
-                      >
-                        Delete shape
-                      </Button>
-                    )}
-                  </>
+                {selectedObjectIds.length > 0 && (
+                  <Button
+                    size="small"
+                    variant="quiet"
+                    className="px-2.5 sm:ml-auto"
+                    onPress={() => {
+                      handleCommitDrawing(vectorCadOperations.deleteObjects(activeDrawing, selectedObjectIds));
+                      setSelectedObjectIds([]);
+                    }}
+                  >
+                    <Trash2 aria-hidden className="size-4" />
+                    Delete shape
+                  </Button>
                 )}
               </div>
             )}

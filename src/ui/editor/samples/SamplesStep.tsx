@@ -36,7 +36,6 @@ export type SamplesStepProps = {
   project: TechPackProject;
   isReadOnly: boolean;
   actor: { userId: string; displayName: string; role: WorkspaceRole };
-  view?: 'simple' | 'expert';
   onChange(next: TechPackProject): void;
 };
 
@@ -79,7 +78,6 @@ export function SamplesStep({
   project,
   isReadOnly,
   actor,
-  view = 'simple',
   onChange,
 }: SamplesStepProps) {
   const rounds = useMemo(() => sortedSampleRounds(project), [project]);
@@ -311,7 +309,6 @@ export function SamplesStep({
                     project={project}
                     isReadOnly={isReadOnly}
                     isOpen={openRoundId === round.id}
-                    defaultShowAll={view === 'expert'}
                     uploading={uploading}
                     onToggleOpen={() => setOpenRoundId(openRoundId === round.id ? null : round.id)}
                     onOpenDetails={() => setDetailsRoundId(round.id)}

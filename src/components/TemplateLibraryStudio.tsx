@@ -28,7 +28,7 @@ import {
 } from '../domain/templateEngine';
 import { ActorIdentity } from '../services/contracts';
 import { techPackApiClient } from '../services/apiClient';
-import { editorViewFromMode, writeEditorView } from '../ui/editor/viewPreference';
+import { measurementLayoutFromMode, writeMeasurementLayout } from '../ui/editor/viewPreference';
 import { CheckCircle2, Copy, FileCheck2, GitBranch, Plus, Search, Send, Sliders } from 'lucide-react';
 
 export interface TemplateLibraryStudioProps {
@@ -258,8 +258,8 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
         activeComponentBlockIds: activeComponentIds,
       });
       setShowInstantiateModal(false);
-      // The starting view chosen in the form becomes this person's view.
-      writeEditorView(activeActor.userId, editorViewFromMode(instEditingMode));
+      // The starting layout chosen in the form becomes this person's Step 2 measurements layout.
+      writeMeasurementLayout(activeActor.userId, measurementLayoutFromMode(instEditingMode));
       await onProjectInstantiated(res.project);
     } catch (err) {
       setInstError(err instanceof Error ? err.message : 'The pack could not be created. Try again.');

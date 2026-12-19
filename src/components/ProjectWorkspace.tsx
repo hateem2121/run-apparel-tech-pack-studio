@@ -28,7 +28,7 @@ import { createEditorHistory } from '../ui/editor/editorHistory';
 import { stepStatus } from '../ui/editor/stepStatus';
 import { STEP_OF_FEEDBACK_SECTION, STEP_OF_VALIDATION_SECTION, stepName, visibleStepsForProject } from '../ui/editor/steps';
 import { StyleStep } from '../ui/editor/style/StyleStep';
-import { editorViewFromMode, useMeasurementLayout } from '../ui/editor/viewPreference';
+import { measurementLayoutFromMode, useMeasurementLayout } from '../ui/editor/viewPreference';
 
 const LazyMeasurementStep = React.lazy(() =>
   import('../ui/editor/measurements/MeasurementStep').then(module => ({ default: module.MeasurementStep })),
@@ -180,9 +180,8 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   onStatusMessage,
   onCostingDirtyChange,
 }) => {
-  // Simple or Expert is this person's own choice, not the pack's.
+  // Step 2 measurements layout (Cards or Table) is this person's own choice, not the pack's.
   const [measurementLayout, setMeasurementLayout] = useMeasurementLayout(activeActor.userId, project.editingMode);
-  const editorView = measurementLayout === 'table' ? 'expert' : 'simple';
   const visibleStepKeys = useMemo(
     () => visibleStepsForProject(project, submissions.length),
     [project, submissions.length],
@@ -323,7 +322,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   }, [draftConflicts, baseSizeEntry]);
 
   const handleSwitchEditingMode = (nextMode: EditingMode) => {
-    setMeasurementLayout(editorViewFromMode(nextMode) === 'expert' ? 'table' : 'cards');
+    setMeasurementLayout(measurementLayoutFromMode(nextMode));
   };
 
   const updateGrading = (poms: PointOfMeasure[], sizes = project.sizeSystem.sizes, nowIso = new Date().toISOString()) =>
@@ -499,7 +498,6 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
       isReadOnly={isReadOnly}
       onSave={() => void onSaveProject(false)}
       onBack={onBackToDashboard}
-      view={editorView}
       visibleStepKeys={visibleStepKeys}
       place={place}
       onPlaceChange={next => {
@@ -621,7 +619,6 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                 project={project}
                 isReadOnly={isReadOnly}
                 actorId={activeActor.userId}
-                view={editorView}
                 onChange={changeDraft}
               />
             )}
@@ -686,7 +683,6 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                   project={project}
                   isReadOnly={isReadOnly}
                   actorId={activeActor.userId}
-                  view={editorView}
                   onChange={changeDraft}
                 />
               </WorkspaceTool>
@@ -715,7 +711,6 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                   assets={projectAssets}
                   isReadOnly={isReadOnly}
                   actorId={activeActor.userId}
-                  view={editorView}
                   selectedDrawingId={selectedDrawingId}
                   onSelectDrawingId={setSelectedDrawingId}
                   onChange={changeDraft}
@@ -747,7 +742,6 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                   project={project}
                   isReadOnly={isReadOnly}
                   actor={activeActor}
-                  view={editorView}
                   onChange={changeDraft}
                 />
               </WorkspaceTool>

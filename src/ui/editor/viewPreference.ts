@@ -42,24 +42,32 @@ function subscribe(listener: () => void): () => void {
 
 export type MeasurementLayout = 'cards' | 'table';
 
+export function measurementLayoutFromMode(mode?: EditingMode): MeasurementLayout {
+  return mode === 'professional' ? 'table' : 'cards';
+}
+
 export function readMeasurementLayout(userId: string, legacy?: EditingMode): MeasurementLayout {
-  return readEditorView(userId, legacy) === 'expert' ? 'table' : 'cards';
+  const prefs = loadWorkspacePreferences();
+  const stored = prefs.measurementLayoutByUser?.[userId];
+  if (stored === 'cards' || stored === 'table') return stored;
+  const legacyView = prefs.editorViewByUser?.[userId];
+  if (legacyView === 'expert') return 'table';
+  if (legacyView === 'simple') return 'cards';
+  return measurementLayoutFromMode(legacy);
 }
 
 export function writeMeasurementLayout(userId: string, layout: MeasurementLayout): void {
-  writeEditorView(userId, layout === 'table' ? 'expert' : 'simple');
+  const current = loadWorkspacePreferences().measurementLayoutByUser ?? {};
+  saveWorkspacePreferences({ measurementLayoutByUser: { ...current, [userId]: layout } });
+  for (const listener of listeners) listener();
 }
 
 export function useMeasurementLayout(
   userId: string,
   legacy?: EditingMode,
 ): [MeasurementLayout, (layout: MeasurementLayout) => void] {
-  const [view, setView] = useEditorView(userId, legacy);
-  const layout: MeasurementLayout = view === 'expert' ? 'table' : 'cards';
-  const setLayout = useCallback(
-    (next: MeasurementLayout) => setView(next === 'table' ? 'expert' : 'simple'),
-    [setView],
-  );
+  const layout = useSyncExternalStore(subscribe, () => readMeasurementLayout(userId, legacy));
+  const setLayout = useCallback((next: MeasurementLayout) => writeMeasurementLayout(userId, next), [userId]);
   return [layout, setLayout];
 }
 

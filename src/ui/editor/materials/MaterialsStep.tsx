@@ -14,7 +14,6 @@ import { Button } from '../../components/Button';
 import { StatusChip } from '../../components/StatusChip';
 import { TechnicalDetailsDisclosure } from '../../components/TechnicalDetailsDisclosure';
 import { MATERIALS_STEP } from '../../copy/terms';
-import type { EditorView } from '../EditorFrame';
 import { ColourSheet } from './ColourSheet';
 import { ColorwayMatrixSection } from './ColorwayMatrixSection';
 import {
@@ -45,7 +44,6 @@ export type MaterialsStepProps = {
   project: TechPackProject;
   isReadOnly: boolean;
   actorId: string;
-  view?: EditorView;
   onChange(next: TechPackProject): void;
 };
 
