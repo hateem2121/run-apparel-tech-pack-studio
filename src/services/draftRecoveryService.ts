@@ -1,4 +1,19 @@
 import { TechPackProject, TechPackProjectSchema } from '../domain/schemas';
+import {
+  clampPanelWidth,
+  DEFAULT_WORKSPACE_PREFERENCES,
+  loadWorkspacePreferences,
+  saveWorkspacePreferences,
+  type WorkspaceLayoutPreferences,
+} from './workspacePreferences';
+
+export {
+  clampPanelWidth,
+  DEFAULT_WORKSPACE_PREFERENCES,
+  loadWorkspacePreferences,
+  saveWorkspacePreferences,
+  type WorkspaceLayoutPreferences,
+};
 
 /**
  * Local Draft Recovery Buffer & Workspace Layout Preferences Service.
@@ -24,36 +39,7 @@ export interface BufferedDraftEnvelope {
   writerId?: string;
 }
 
-export interface WorkspaceLayoutPreferences {
-  leftNavWidthPx: number;
-  rightInspectorWidthPx: number;
-  isLeftNavCollapsed: boolean;
-  isRightInspectorCollapsed: boolean;
-  tableDensity: 'compact' | 'comfortable';
-  dashboardViewMode: 'table' | 'cards';
-  /** Each person's Simple or Expert view, by user id (src/ui/editor/viewPreference.ts). */
-  editorViewByUser?: Record<string, 'simple' | 'expert'>;
-}
-
-function normalizeEditorViews(value: unknown): Record<string, 'simple' | 'expert'> | undefined {
-  if (!value || typeof value !== 'object') return undefined;
-  const kept = Object.entries(value as Record<string, unknown>).filter(
-    (entry): entry is [string, 'simple' | 'expert'] => entry[1] === 'simple' || entry[1] === 'expert'
-  );
-  return kept.length ? Object.fromEntries(kept) : undefined;
-}
-
-const DEFAULT_WORKSPACE_PREFERENCES: WorkspaceLayoutPreferences = {
-  leftNavWidthPx: 232,
-  rightInspectorWidthPx: 320,
-  isLeftNavCollapsed: false,
-  isRightInspectorCollapsed: false,
-  tableDensity: 'compact',
-  dashboardViewMode: 'cards',
-};
-
 const DRAFT_BUFFER_PREFIX = 'run_tp_draft_buffer_v1_';
-const WORKSPACE_PREFS_KEY = 'run_tp_workspace_prefs_v1';
 
 let pageWriter: { id: string; previousId?: string } | undefined;
 
@@ -92,11 +78,6 @@ function readBuffer(key: string): BufferedDraftEnvelope | null {
 }
 
 
-export function clampPanelWidth(width: number, min: number, max: number): number {
-  if (!Number.isFinite(width)) return min;
-  return Math.max(min, Math.min(max, Math.round(width)));
-}
-
 export function evaluateBufferedDraftStatus(
   envelope: BufferedDraftEnvelope | null,
   serverProject: TechPackProject
@@ -127,61 +108,6 @@ export function evaluateBufferedDraftStatus(
     status: 'recoverable_same_revision',
     envelope,
   };
-}
-
-export function loadWorkspacePreferences(): WorkspaceLayoutPreferences {
-  if (typeof window === 'undefined' || !window.localStorage) {
-    return DEFAULT_WORKSPACE_PREFERENCES;
-  }
-  try {
-    const raw = window.localStorage.getItem(WORKSPACE_PREFS_KEY);
-    if (!raw) return DEFAULT_WORKSPACE_PREFERENCES;
-    const parsed = JSON.parse(raw) as Partial<WorkspaceLayoutPreferences>;
-    return {
-      leftNavWidthPx: clampPanelWidth(
-        parsed.leftNavWidthPx ?? DEFAULT_WORKSPACE_PREFERENCES.leftNavWidthPx,
-        180,
-        340
-      ),
-      rightInspectorWidthPx: clampPanelWidth(
-        parsed.rightInspectorWidthPx ?? DEFAULT_WORKSPACE_PREFERENCES.rightInspectorWidthPx,
-        260,
-        440
-      ),
-      isLeftNavCollapsed: Boolean(parsed.isLeftNavCollapsed),
-      isRightInspectorCollapsed: Boolean(parsed.isRightInspectorCollapsed),
-      tableDensity: parsed.tableDensity === 'comfortable' ? 'comfortable' : 'compact',
-      dashboardViewMode: parsed.dashboardViewMode === 'table' ? 'table' : 'cards',
-      editorViewByUser: normalizeEditorViews(parsed.editorViewByUser),
-    };
-  } catch {
-    return DEFAULT_WORKSPACE_PREFERENCES;
-  }
-}
-
-export function saveWorkspacePreferences(
-  patchOrPrefs: Partial<WorkspaceLayoutPreferences>
-): WorkspaceLayoutPreferences {
-  const current = loadWorkspacePreferences();
-  const merged = { ...current, ...patchOrPrefs };
-  const normalized: WorkspaceLayoutPreferences = {
-    leftNavWidthPx: clampPanelWidth(merged.leftNavWidthPx, 180, 340),
-    rightInspectorWidthPx: clampPanelWidth(merged.rightInspectorWidthPx, 260, 440),
-    isLeftNavCollapsed: Boolean(merged.isLeftNavCollapsed),
-    isRightInspectorCollapsed: Boolean(merged.isRightInspectorCollapsed),
-    tableDensity: merged.tableDensity === 'comfortable' ? 'comfortable' : 'compact',
-    dashboardViewMode: merged.dashboardViewMode === 'table' ? 'table' : 'cards',
-    editorViewByUser: normalizeEditorViews(merged.editorViewByUser),
-  };
-
-  if (typeof window !== 'undefined' && window.localStorage) {
-    try {
-      window.localStorage.setItem(WORKSPACE_PREFS_KEY, JSON.stringify(normalized));
-    } catch {
-      // Ignore storage errors
-    }
-  }
-  return normalized;
 }
 
 export const draftRecoveryService = {

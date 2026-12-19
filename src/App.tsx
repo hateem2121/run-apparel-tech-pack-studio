@@ -1,15 +1,14 @@
-import { backupRestoreService } from './services/backupService';
 import { downloadBlob } from './services/browserDownload';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { AuthModalTab } from './components/AuthWorkspaceModal';
 import type { WorkflowNotificationRecord } from './domain/submissionWorkflowSchemas';
-import {
+import type {
   ProjectRevisionSummary,
   SubmissionSnapshotSummary,
   TechPackProject,
 } from './domain/schemas';
-import { DraftConflict, mergeProjectDraft } from './domain/mergeProjectDraft';
-import { validateTechPackProject, ValidationReadinessReport } from './domain/validationEngine';
+import type { DraftConflict } from './domain/mergeProjectDraft';
+import type { ValidationReadinessReport } from './domain/validationEngine';
 import {
   ApiRequestError,
   getActiveFixtureKey,
@@ -29,7 +28,7 @@ import {
   shouldGuardAlertNavigation,
 } from './ui/editor/autosaveHelpers';
 import { DEV_FIXTURE_IDENTITIES } from './services/authService';
-import { ActorIdentity, CreateProjectInput, ProjectListEntry, ProjectListFilter } from './services/contracts';
+import type { ActorIdentity, CreateProjectInput, ProjectListEntry, ProjectListFilter } from './services/contracts';
 import { AppErrorBoundary } from './ui/components/AppErrorBoundary';
 import { Button } from './ui/components/Button';
 import {
@@ -44,11 +43,7 @@ import { editorViewFromMode, writeEditorView } from './ui/editor/viewPreference'
 import { HomeFrame, HomeTitle, isFirstVisit } from './ui/home/HomeTitle';
 import { AppHeader } from './ui/shell/AppHeader';
 import { useRouteAccessibility } from './ui/shell/useRouteAccessibility';
-import {
-  BufferedDraftEnvelope,
-  draftRecoveryService,
-  evaluateBufferedDraftStatus,
-} from './services/draftRecoveryService';
+import type { BufferedDraftEnvelope } from './services/draftRecoveryService';
 
 const AuthWorkspaceModal = React.lazy(() => import('./components/AuthWorkspaceModal').then(module => ({ default: module.AuthWorkspaceModal })));
 // The editor's code loads outside Suspense: React reveals suspended content at
@@ -77,6 +72,51 @@ const loadProjectsHome = () => (homeLoad ??= import('./ui/home/ProjectsHome').th
   module => (homeModule = module),
   error => {
     homeLoad = null;
+    throw error;
+  },
+));
+// Editor-only domain engines, backup archiving, and draft recovery load on demand
+// so Sign-In, Home, and initial Editor paint stay free of zod and domain tables.
+type BackupServiceModule = typeof import('./services/backupService');
+let backupServiceModule: BackupServiceModule | null = null;
+let backupServiceLoad: Promise<BackupServiceModule> | null = null;
+const loadBackupService = () => (backupServiceLoad ??= import('./services/backupService').then(
+  module => (backupServiceModule = module),
+  error => {
+    backupServiceLoad = null;
+    throw error;
+  },
+));
+
+type MergeProjectDraftModule = typeof import('./domain/mergeProjectDraft');
+let mergeProjectDraftModule: MergeProjectDraftModule | null = null;
+let mergeProjectDraftLoad: Promise<MergeProjectDraftModule> | null = null;
+const loadMergeProjectDraft = () => (mergeProjectDraftLoad ??= import('./domain/mergeProjectDraft').then(
+  module => (mergeProjectDraftModule = module),
+  error => {
+    mergeProjectDraftLoad = null;
+    throw error;
+  },
+));
+
+type ValidationEngineModule = typeof import('./domain/validationEngine');
+let validationEngineModule: ValidationEngineModule | null = null;
+let validationEngineLoad: Promise<ValidationEngineModule> | null = null;
+const loadValidationEngine = () => (validationEngineLoad ??= import('./domain/validationEngine').then(
+  module => (validationEngineModule = module),
+  error => {
+    validationEngineLoad = null;
+    throw error;
+  },
+));
+
+type DraftRecoveryModule = typeof import('./services/draftRecoveryService');
+let draftRecoveryModule: DraftRecoveryModule | null = null;
+let draftRecoveryLoad: Promise<DraftRecoveryModule> | null = null;
+const loadDraftRecovery = () => (draftRecoveryLoad ??= import('./services/draftRecoveryService').then(
+  module => (draftRecoveryModule = module),
+  error => {
+    draftRecoveryLoad = null;
     throw error;
   },
 ));
@@ -316,6 +356,7 @@ export default function App() {
   const savedProjectRef = useRef<TechPackProject | null>(null);
   const latestBufferRef = useRef<BufferedDraftEnvelope | null>(null);
   const currentSaveRef = useRef<Promise<boolean> | null>(null);
+  const draftEditVersionRef = useRef(0);
 
   const showProjectDraft = (project: TechPackProject | null) => {
     projectDraftRef.current = project;
@@ -323,6 +364,7 @@ export default function App() {
   };
 
   const setActiveProject = (project: TechPackProject | null) => {
+    draftEditVersionRef.current++;
     autosaveSchedulerRef.current?.cancel();
     savedProjectRef.current = project;
     latestBufferRef.current = null;
@@ -600,17 +642,7 @@ export default function App() {
       setAutosaveStatus('saved');
       setConflictError(null);
       setDraftConflict(null);
-
-      // Check if an interrupted local draft buffer exists for this project
-      const buffered = draftRecoveryService.loadBufferedDraft(projectId, currentActorRef.current?.userId);
-      const evalStatus = evaluateBufferedDraftStatus(buffered, detail.project);
-      if (evalStatus.status === 'recoverable_same_revision') {
-        setRecoverableDraft(evalStatus.envelope);
-      } else if (evalStatus.status === 'stale_conflict_newer_on_server') {
-        setRecoverableDraft(evalStatus.envelope);
-      } else {
-        setRecoverableDraft(null);
-      }
+      setRecoverableDraft(null);
 
       if (navigate) {
         setActiveNav(
@@ -618,6 +650,45 @@ export default function App() {
           projectId,
           openChanges ? changesSubmissionId(detail.submissions) : undefined,
         );
+      }
+
+      // Warm validation and check for an interrupted local draft buffer once the
+      // browser is idle after painting the editor, so heavy domain engines do
+      // not compete with initial paint on mobile connections.
+      const warmEditorEngines = () => {
+        if (
+          request !== projectOpenRef.current ||
+          accountToken !== accountRequestRef.current ||
+          projectDraftRef.current !== detail.project
+        ) {
+          return;
+        }
+        void loadValidationEngine().catch(() => undefined);
+        void loadDraftRecovery()
+          .then(({ draftRecoveryService, evaluateBufferedDraftStatus }) => {
+            if (
+              request !== projectOpenRef.current ||
+              accountToken !== accountRequestRef.current ||
+              projectDraftRef.current !== detail.project
+            ) {
+              return;
+            }
+            const buffered = draftRecoveryService.loadBufferedDraft(projectId, currentActorRef.current?.userId);
+            const evalStatus = evaluateBufferedDraftStatus(buffered, detail.project);
+            if (evalStatus.status === 'recoverable_same_revision') {
+              setRecoverableDraft(evalStatus.envelope);
+            } else if (evalStatus.status === 'stale_conflict_newer_on_server') {
+              setRecoverableDraft(evalStatus.envelope);
+            } else {
+              setRecoverableDraft(null);
+            }
+          })
+          .catch(() => undefined);
+      };
+      if (typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(warmEditorEngines, { timeout: 300 });
+      } else {
+        window.setTimeout(warmEditorEngines, 50);
       }
     } catch (err) {
       if (request !== projectOpenRef.current || accountToken !== accountRequestRef.current) return;
@@ -641,22 +712,60 @@ export default function App() {
     return () => { projectOpenRef.current++; };
   }, [activeNav, routeProjectId, routeActorId]);
 
-  const keepBrowserDraft = (draft: TechPackProject, base?: TechPackProject) => {
-    const previous = latestBufferRef.current;
-    const next = draftRecoveryService.saveDraftToBuffer(draft, base, currentActorRef.current?.userId);
-    setDraftCopyUnavailable(next === null);
-    if (!next) return;
-    latestBufferRef.current = next;
-    if (previous && previous.writerId !== next.writerId) {
-      draftRecoveryService.clearBufferedDraft(draft.id, previous);
+  const keepBrowserDraft = (draft: TechPackProject, base?: TechPackProject, editVersion?: number) => {
+    const targetVersion = editVersion ?? draftEditVersionRef.current;
+    const actorId = currentActorRef.current?.userId;
+    const run = ({ draftRecoveryService }: DraftRecoveryModule) => {
+      if (targetVersion !== draftEditVersionRef.current) return;
+      const previous = latestBufferRef.current;
+      const next = draftRecoveryService.saveDraftToBuffer(draft, base, actorId);
+      setDraftCopyUnavailable(next === null);
+      if (!next) return;
+      latestBufferRef.current = next;
+      if (previous && previous.writerId !== next.writerId) {
+        draftRecoveryService.clearBufferedDraft(draft.id, previous);
+      }
+    };
+    if (draftRecoveryModule) {
+      run(draftRecoveryModule);
+      return;
     }
+    void loadDraftRecovery().then(run).catch(() => undefined);
+  };
+
+  const clearBrowserDraft = (projectId: string, ownDraft?: BufferedDraftEnvelope | null) => {
+    if (draftRecoveryModule) {
+      draftRecoveryModule.draftRecoveryService.clearBufferedDraft(projectId, ownDraft);
+      return;
+    }
+    void loadDraftRecovery()
+      .then(({ draftRecoveryService }) => {
+        draftRecoveryService.clearBufferedDraft(projectId, ownDraft);
+      })
+      .catch(() => undefined);
+  };
+
+  const runValidationForEdit = (draft: TechPackProject, editVersion: number) => {
+    if (validationEngineModule) {
+      if (editVersion === draftEditVersionRef.current) {
+        setActiveValidation(validationEngineModule.validateTechPackProject(draft));
+      }
+      return;
+    }
+    void loadValidationEngine()
+      .then(({ validateTechPackProject }) => {
+        if (editVersion !== draftEditVersionRef.current) return;
+        setActiveValidation(validateTechPackProject(draft));
+      })
+      .catch(() => undefined);
   };
 
   const stageDraft = (draft: TechPackProject, base: TechPackProject) => {
+    const editVersion = ++draftEditVersionRef.current;
     showProjectDraft(draft);
     savedProjectRef.current = base;
-    setActiveValidation(validateTechPackProject(draft));
-    keepBrowserDraft(draft, base);
+    runValidationForEdit(draft, editVersion);
+    keepBrowserDraft(draft, base, editVersion);
     setAutosaveStatus('unsaved_changes');
   };
 
@@ -674,20 +783,23 @@ export default function App() {
 
   const handleRestoreBufferedDraft = async () => {
     const stored = savedProjectRef.current;
-    if (!recoverableDraft || !stored) return;
-    latestBufferRef.current = recoverableDraft;
-    if (evaluateBufferedDraftStatus(recoverableDraft, stored).status !== 'stale_conflict_newer_on_server') {
-      stageDraft(recoverableDraft.projectDraft, stored);
+    const draftToRestore = recoverableDraft;
+    if (!draftToRestore || !stored) return;
+    const { evaluateBufferedDraftStatus } = draftRecoveryModule ?? await loadDraftRecovery();
+    if (savedProjectRef.current !== stored) return;
+    latestBufferRef.current = draftToRestore;
+    if (evaluateBufferedDraftStatus(draftToRestore, stored).status !== 'stale_conflict_newer_on_server') {
+      stageDraft(draftToRestore.projectDraft, stored);
       setRecoverableDraft(null);
       return;
     }
 
-    showProjectDraft(recoverableDraft.projectDraft);
+    showProjectDraft(draftToRestore.projectDraft);
     setRecoverableDraft(null);
     setAutosaveStatus('error');
 
-    if (recoverableDraft.baseProject) {
-      savedProjectRef.current = recoverableDraft.baseProject;
+    if (draftToRestore.baseProject) {
+      savedProjectRef.current = draftToRestore.baseProject;
     } else {
       savedProjectRef.current = null;
     }
@@ -696,7 +808,7 @@ export default function App() {
 
   const handleDiscardBufferedDraft = () => {
     if (!activeProject || !recoverableDraft) return;
-    draftRecoveryService.clearBufferedDraft(activeProject.id, recoverableDraft);
+    clearBrowserDraft(activeProject.id, recoverableDraft);
     setRecoverableDraft(null);
   };
 
@@ -731,14 +843,32 @@ export default function App() {
   };
 
   const handleChangeProjectDraft = (next: TechPackProject) => {
+    const editVersion = ++draftEditVersionRef.current;
     const base = savedProjectRef.current;
+    const activeConflict = draftConflict;
     showProjectDraft(next);
-    setActiveValidation(validateTechPackProject(next));
-    if (draftConflict) {
-      setDraftConflict({ ...draftConflict, fields: mergeProjectDraft(draftConflict.base, next, draftConflict.latest.project).conflicts });
+    runValidationForEdit(next, editVersion);
+    if (activeConflict) {
+      const applyConflictCheck = ({ mergeProjectDraft }: MergeProjectDraftModule) => {
+        if (editVersion !== draftEditVersionRef.current) return;
+        setDraftConflict(current => {
+          if (!current || current.base !== activeConflict.base || current.latest !== activeConflict.latest) {
+            return current;
+          }
+          return {
+            ...current,
+            fields: mergeProjectDraft(current.base, next, current.latest.project).conflicts,
+          };
+        });
+      };
+      if (mergeProjectDraftModule) {
+        applyConflictCheck(mergeProjectDraftModule);
+      } else {
+        void loadMergeProjectDraft().then(applyConflictCheck).catch(() => undefined);
+      }
     }
     if (!currentSaveRef.current) setAutosaveStatus('unsaved_changes');
-    keepBrowserDraft(next, base ?? undefined);
+    keepBrowserDraft(next, base ?? undefined, editVersion);
     autosaveSchedulerRef.current?.schedule();
   };
 
@@ -751,7 +881,10 @@ export default function App() {
       return;
     }
     try {
-      const latest = await techPackApiClient.getProjectDetail(draft.id);
+      const [latest, { mergeProjectDraft }] = await Promise.all([
+        techPackApiClient.getProjectDetail(draft.id),
+        loadMergeProjectDraft(),
+      ]);
       const currentDraft = projectDraftRef.current;
       if (!currentDraft || currentDraft.id !== draft.id || savedProjectRef.current !== base) return;
       const merged = mergeProjectDraft(base, currentDraft, latest.project);
@@ -767,26 +900,35 @@ export default function App() {
     }
   };
 
-  const handleResolveDraftConflict = (preferDraft: boolean) => {
+  const handleResolveDraftConflict = async (preferDraft: boolean) => {
     const draft = projectDraftRef.current;
-    if (!draftConflict || !draft || draft.id !== draftConflict.latest.project.id) return;
-    const { base, latest } = draftConflict;
-    const merged = mergeProjectDraft(base, draft, latest.project, preferDraft);
-    applyLatestProject(latest, merged.project);
-    if (merged.conflicts.some(conflict => conflict.formulaCodeProtection)) {
-      setStatusBanner({ type: 'success', message: 'The combined draft keeps a code its formulas can use. Review it before saving.' });
-    } else if (merged.conflicts.some(conflict => conflict.linkedRemoval)) {
-      setStatusBanner({ type: 'success', message: 'The combined draft keeps measurements or parts still in use. Review it before saving.' });
+    const activeConflict = draftConflict;
+    if (!activeConflict || !draft || draft.id !== activeConflict.latest.project.id) return;
+    const { base, latest } = activeConflict;
+    try {
+      const { mergeProjectDraft } = mergeProjectDraftModule ?? await loadMergeProjectDraft();
+      const currentDraft = projectDraftRef.current;
+      if (!currentDraft || currentDraft.id !== latest.project.id || savedProjectRef.current !== base) return;
+      const merged = mergeProjectDraft(base, currentDraft, latest.project, preferDraft);
+      applyLatestProject(latest, merged.project);
+      if (merged.conflicts.some(conflict => conflict.formulaCodeProtection)) {
+        setStatusBanner({ type: 'success', message: 'The combined draft keeps a code its formulas can use. Review it before saving.' });
+      } else if (merged.conflicts.some(conflict => conflict.linkedRemoval)) {
+        setStatusBanner({ type: 'success', message: 'The combined draft keeps measurements or parts still in use. Review it before saving.' });
+      }
+    } catch {
+      setConflictError('Could not load the conflict resolver. Your edits are still here. Try again.');
     }
   };
 
-  const handleDownloadLocalDraft = () => {
+  const handleDownloadLocalDraft = async () => {
     const draft = projectDraftRef.current;
     const actor = currentActorRef.current;
     if (!draft || !actor) return;
     let fileName = `${draft.style.styleCode}-unsaved-draft.json`;
     let archive = JSON.stringify(draft, null, 2);
     try {
+      const { backupRestoreService } = backupServiceModule ?? await loadBackupService();
       archive = JSON.stringify(backupRestoreService.createPortableArchive(actor, draft, []), null, 2);
       fileName = `${draft.style.styleCode}-unsaved.runpack.json`;
     } catch {
@@ -826,7 +968,10 @@ export default function App() {
         setActiveRevisions(res.revisions);
         setRecoverableDraft(null);
         if (latest !== draft) {
-          const merged = mergeProjectDraft(draft, latest, res.project, true);
+          const { mergeProjectDraft } = mergeProjectDraftModule ?? await loadMergeProjectDraft();
+          const currentLatest = projectDraftRef.current;
+          if (!currentLatest || currentLatest.id !== draft.id || savedProjectRef.current !== base) return false;
+          const merged = mergeProjectDraft(draft, currentLatest, res.project, true);
           if (merged.conflicts.some(conflict => conflict.measurementCodeConflict || conflict.formulaCodeProtection)) {
             const conflictMessage =
               'Earlier changes saved. Review the measurement codes before combining them with your latest edits.';
@@ -839,7 +984,7 @@ export default function App() {
             setConflictError(conflictMessage);
             lastSaveFailureMessageRef.current = conflictMessage;
             setAutosaveStatus('error');
-            keepBrowserDraft(latest, draft);
+            keepBrowserDraft(currentLatest, draft);
             return false;
           }
           stageDraft(merged.project, res.project);
@@ -861,7 +1006,7 @@ export default function App() {
         setActiveValidation(res.validationReport);
         setAutosaveStatus('saved');
         lastSaveFailureMessageRef.current = null;
-        draftRecoveryService.clearBufferedDraft(res.project.id, bufferedAtStart);
+        clearBrowserDraft(res.project.id, bufferedAtStart);
         void loadProjects();
         setStatusBanner({
           type: 'success',
@@ -892,23 +1037,34 @@ export default function App() {
     return currentSaveRef.current;
   };
 
-  const handleAdoptProject = (
+  const handleAdoptProject = async (
     saved: TechPackProject,
     revisions?: ProjectRevisionSummary[],
-    validationReport = validateTechPackProject(saved)
+    validationReport?: ValidationReadinessReport
   ) => {
     const base = savedProjectRef.current;
     const draft = projectDraftRef.current;
     if (!base || !draft || saved.id !== draft.id) return;
     if (saved.updatedAt < base.updatedAt) return;
+    const resolvedValidation =
+      validationReport ??
+      (validationEngineModule ?? await loadValidationEngine()).validateTechPackProject(saved);
+    const currentBase = savedProjectRef.current;
+    const currentDraft = projectDraftRef.current;
+    if (!currentBase || !currentDraft || saved.id !== currentDraft.id) return;
+    if (saved.updatedAt < currentBase.updatedAt) return;
     const mergedRevisions = revisions ?? activeRevisions;
     setActiveRevisions(mergedRevisions);
-    if (draft !== base) {
-      const merged = mergeProjectDraft(base, draft, saved);
+    if (currentDraft !== currentBase) {
+      const { mergeProjectDraft } = mergeProjectDraftModule ?? await loadMergeProjectDraft();
+      const latestBase = savedProjectRef.current;
+      const latestDraft = projectDraftRef.current;
+      if (!latestBase || !latestDraft || saved.id !== latestDraft.id || saved.updatedAt < latestBase.updatedAt) return;
+      const merged = mergeProjectDraft(latestBase, latestDraft, saved);
       if (merged.conflicts.length) {
         setDraftConflict({
-          base,
-          latest: { project: saved, revisions: mergedRevisions, submissions: activeSubmissions, validationReport },
+          base: latestBase,
+          latest: { project: saved, revisions: mergedRevisions, submissions: activeSubmissions, validationReport: resolvedValidation },
           fields: merged.conflicts,
         });
         setConflictError('Some edits need review before the two versions can be combined.');
@@ -920,7 +1076,7 @@ export default function App() {
       return;
     }
     setActiveProject(saved);
-    setActiveValidation(validationReport);
+    setActiveValidation(resolvedValidation);
     setAutosaveStatus('saved');
   };
 
@@ -1069,7 +1225,7 @@ export default function App() {
       setActiveRevisions(res.revisions);
       setActiveValidation(res.validationReport);
       setAutosaveStatus('saved');
-      draftRecoveryService.clearBufferedDraft(res.project.id);
+      clearBrowserDraft(res.project.id);
       await loadProjects();
       setStatusBanner({
         type: 'success',
@@ -1429,6 +1585,7 @@ export default function App() {
             onDuplicateProject={handleDuplicateProject}
             onCreateSample={async sample => {
               try {
+                const { backupRestoreService } = backupServiceModule ?? await loadBackupService();
                 const archive = backupRestoreService.createPortableArchive(activeActor, sample, []);
                 const result = await techPackApiClient.importBackup(JSON.stringify(archive));
                 await loadProjects();
