@@ -4,6 +4,7 @@ import { Wizard, WizardPanel, WizardPanels, WizardStep, WizardStepList, type Key
 import { Button } from '../components/Button';
 import { DeferredMenu } from '../components/DeferredMenu';
 import { EDITOR, STEP_HELP, STEPS } from '../copy/terms';
+import { translatePlaceHeading, type PortalLanguageCode } from '../../domain/factoryTranslation';
 import { completedSteps, type StepStatus } from './stepStatus';
 import type { StepKey } from './steps';
 
@@ -40,6 +41,8 @@ export type EditorFrameProps = {
   notices?: ReactNode;
   /** A tool open in place of the step, such as "Bring in a file". */
   tool?: { title: string; onClose(): void };
+  /** Display-only language override for overseas factory portal headings (never mutates stored specs). */
+  portalLanguage?: PortalLanguageCode;
   children: ReactNode;
 };
 
@@ -79,12 +82,14 @@ const placeButton =
 export function EditorFrame(props: EditorFrameProps) {
   const {
     packName, styleCode, saveState, hasConflict, isReadOnly, onSave, onBack, view = 'simple', place, onPlaceChange,
-    visibleStepKeys, status, checkSummary, showCosting, costingMode = 'staff', moreActions, onMoreAction, barTools, undoStatus, notices, tool, children,
+    visibleStepKeys, status, checkSummary, showCosting, costingMode = 'staff', moreActions, onMoreAction, barTools, undoStatus, notices, tool,
+    portalLanguage = 'en', children,
   } = props;
   const costingName = costingMode === 'brand' ? EDITOR.brandCosting : EDITOR.costing;
   const costingLine = costingMode === 'brand' ? EDITOR.brandCostingLine : EDITOR.costingLine;
   const costingHelp = costingMode === 'brand' ? STEP_HELP.brandCosting : STEP_HELP.costing;
-  const placeName = (key: EditorPlace) => (key === 'costing' ? costingName : PLACE_NAMES[key]);
+  const rawPlaceName = (key: EditorPlace) => (key === 'costing' ? costingName : PLACE_NAMES[key]);
+  const placeName = (key: EditorPlace) => translatePlaceHeading(key, rawPlaceName(key), portalLanguage);
   const placeLine = (key: EditorPlace) => (key === 'costing' ? costingLine : PLACE_LINES[key]);
   const placeHelp = (key: EditorPlace) => (key === 'costing' ? costingHelp : STEP_HELP[key]);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -146,6 +151,11 @@ export function EditorFrame(props: EditorFrameProps) {
           <h2 id={`${ids}-title`} ref={headingRef} tabIndex={-1} className="text-[22px] leading-tight font-bold text-text outline-hidden">
             {tool ? tool.title : placeName(place)}
           </h2>
+          {!tool && portalLanguage !== 'en' && (
+            <p className="text-[13px] text-muted" data-testid="translated-heading-original">
+              Original: {rawPlaceName(place)}
+            </p>
+          )}
           {!tool && <p className="text-[15px] text-muted">{placeLine(place)}</p>}
         </div>
         {tool ? (
@@ -233,7 +243,7 @@ export function EditorFrame(props: EditorFrameProps) {
                       {isCompleted ? <Check className="size-4" strokeWidth={3} /> : stepNumber}
                     </span>
                     <span className="flex min-w-0 flex-col">
-                      <span data-step-name className={`text-[15px] ${isStepActive ? 'font-semibold' : ''}`}>{step.name}</span>
+                      <span data-step-name className={`text-[15px] ${isStepActive ? 'font-semibold' : ''}`}>{placeName(step.key)}</span>
                       <span id={`${ids}-${step.key}-status`} aria-hidden className="text-[13px] text-muted">
                         {status[step.key].summary}
                       </span>

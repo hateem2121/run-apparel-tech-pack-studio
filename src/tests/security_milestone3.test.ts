@@ -666,19 +666,28 @@ test('Milestone 3.2: Multi-Tenant Isolation, Snapshot-Only Staff Access Boundary
     const submitRev1 = await sendRequest(
       baseUrl,
       'POST',
-      `/api/v1/projects/${projectId}/submit`,
+      `/api/v1/projects/${projectId}/submissions`,
       {
         cookie: cookieA,
         csrfToken: csrfA,
         body: {
           customerNotes: 'Submitting Rev 1 for RUN APPAREL technical review.',
+          confirmedByUser: true,
+          includeSubmissionPdf: false,
         },
       }
     );
     assert.equal(submitRev1.status, 201);
 
     // 8. Customer A now edits their working draft with unsubmitted secret changes!
-    const draftAfterSubmit = submitRev1.body.project;
+    const afterSubmitRes = await sendRequest(
+      baseUrl,
+      'GET',
+      `/api/v1/projects/${projectId}`,
+      { cookie: cookieA }
+    );
+    assert.equal(afterSubmitRes.status, 200);
+    const draftAfterSubmit = afterSubmitRes.body.project;
     draftAfterSubmit.style.styleName = 'UNSUBMITTED SECRET WORKING DRAFT V2';
     const saveDraftV2 = await sendRequest(
       baseUrl,
