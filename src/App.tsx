@@ -1173,6 +1173,7 @@ export default function App() {
             actor={activeActor}
             authMode={authMode}
             emailDeliveryMode={emailDeliveryMode}
+            onActorChanged={refreshAccount}
             onSignedOut={async notice => {
               setActiveProject(null);
               setSignInNotice(notice ?? null);

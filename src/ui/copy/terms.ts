@@ -154,6 +154,7 @@ export const ACCOUNT = {
   changePassword: 'Change password',
   changePasswordHelp: 'We send a code to your email. After you save, you sign in again on every device.',
   sessionsFailed: 'We could not load where you are signed in.',
+  teamFailed: 'We could not load your team list. Check your connection and try again.',
   sampleTitle: 'You are using a sample account',
   sampleHelp: 'Sample accounts are for trying the studio on this Mac. They have no password.',
 } as const;
