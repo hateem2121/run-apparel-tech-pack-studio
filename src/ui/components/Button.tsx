@@ -10,7 +10,7 @@ export type ButtonProps = AriaButtonProps & {
 
 const BASE =
   'inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center gap-2 rounded-button font-semibold ' +
-  'outline-hidden transition-[background-color,transform] duration-(--ui) ease-ui ' +
+  'outline-hidden transition-[background-color,opacity,transform] duration-(--ui) ease-ui ' +
   'data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-offset-2 data-focus-visible:outline-focus ' +
   'data-disabled:cursor-not-allowed data-disabled:opacity-50 motion-safe:data-pressed:scale-[0.96]';
 

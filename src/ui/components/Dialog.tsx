@@ -21,9 +21,9 @@ export function Dialog({ title, children, size = 'regular', ...overlayProps }: D
   return (
     <ModalOverlay
       {...overlayProps}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-text/40 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-text/40 p-4 motion-safe:data-entering:animate-backdrop-in motion-safe:data-exiting:animate-backdrop-out"
     >
-      <Modal className={`flex max-h-[calc(100dvh-2rem)] w-full flex-col rounded-panel bg-raised text-text shadow-2xl ${SIZES[size]}`}>
+      <Modal className={`flex max-h-[calc(100dvh-2rem)] w-full flex-col rounded-panel bg-raised text-text shadow-2xl motion-safe:data-entering:animate-dialog-in motion-safe:data-exiting:animate-dialog-out ${SIZES[size]}`}>
         <AriaDialog className="flex min-h-0 flex-col gap-4 overflow-y-auto p-8 outline-hidden">
           {({ close }) => (
             <>

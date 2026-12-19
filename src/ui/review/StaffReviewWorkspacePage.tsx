@@ -664,7 +664,7 @@ export function StaffReviewWorkspacePage({
                     aria-pressed={active}
                     data-testid={`review-nav-${section.id}`}
                     onClick={() => setActiveTab(section.id)}
-                    className={`flex min-h-11 w-full cursor-pointer items-center rounded-button px-3 py-2 text-left text-[15px] outline-hidden transition-colors focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus ${
+                    className={`flex min-h-11 w-full cursor-pointer items-center rounded-button px-3 py-2 text-left text-[15px] outline-hidden transition-colors duration-(--ui) ease-ui focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus ${
                       active
                         ? 'bg-wash font-bold text-text'
                         : 'text-muted hover:bg-wash/60 hover:text-text'

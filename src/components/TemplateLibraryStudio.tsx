@@ -543,7 +543,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
               return (
                 <article
                   key={tpl.id}
-                  className={`relative rounded-lg border p-3 transition-colors ${
+                  className={`relative rounded-lg border p-3 transition-colors duration-(--ui) ease-ui ${
                     isSelected
                       ? 'border-line bg-raised ring-1 ring-focus'
                       : 'border-hair bg-surface hover:bg-raised'

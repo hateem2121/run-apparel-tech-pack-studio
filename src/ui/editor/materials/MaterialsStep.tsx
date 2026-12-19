@@ -138,7 +138,7 @@ export function MaterialsStep({
   };
 
   const tabButtonClass = (tab: Step3Tab) =>
-    `flex min-h-11 cursor-pointer items-center gap-2 rounded-button px-4 py-2 text-[15px] font-semibold transition-colors outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+    `flex min-h-11 cursor-pointer items-center gap-2 rounded-button px-4 py-2 text-[15px] font-semibold transition-colors duration-(--ui) ease-ui outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
       activeTab === tab
         ? 'bg-raised text-text shadow-xs'
         : 'text-muted hover:text-text'

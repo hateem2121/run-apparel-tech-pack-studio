@@ -133,7 +133,7 @@ export function EditorFrame(props: EditorFrameProps) {
   const more: MoreAction[] = [...moreActions];
 
   const content = (
-    <section key={tool ? `tool:${tool.title}` : place} data-testid="step-panel" aria-labelledby={`${ids}-title`} className={`flex min-w-0 flex-col gap-4 sm:gap-6 ${hasMoved ? 'animate-step-in' : ''}`}>
+    <section key={tool ? `tool:${tool.title}` : place} data-testid="step-panel" aria-labelledby={`${ids}-title`} className={`flex min-w-0 flex-col gap-4 sm:gap-6 ${hasMoved ? 'motion-safe:animate-step-in' : ''}`}>
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <h2 id={`${ids}-title`} ref={headingRef} tabIndex={-1} className="text-[22px] leading-tight font-bold text-text outline-hidden">

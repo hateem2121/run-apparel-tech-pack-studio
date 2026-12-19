@@ -987,7 +987,7 @@ export function FactoryPdfStudio({
             >
               <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 rounded-button px-2 font-semibold text-text outline-hidden hover:bg-wash focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus [&::-webkit-details-marker]:hidden">
                 <span>{PDF_STUDIO.readAsText}</span>
-                <ChevronDown aria-hidden className="size-5 shrink-0 text-muted transition-transform duration-(--ui) group-open:rotate-180" />
+                <ChevronDown aria-hidden className="size-5 shrink-0 text-muted transition-transform duration-(--ui) ease-ui group-open:rotate-180" />
               </summary>
               <div
                 role="region"
