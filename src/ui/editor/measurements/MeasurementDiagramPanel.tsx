@@ -80,12 +80,12 @@ const CalloutArrowItem = memo(function CalloutArrowItem({
         onSelect(pomId);
       }}
     >
-      {(lineW < 72 || lineH < 72) && (
+      {(lineW < 96 || lineH < 96) && (
         <rect
-          x={midX - Math.max(lineW / 2, 36)}
-          y={midY - Math.max(lineH / 2, 36)}
-          width={Math.max(lineW, 72)}
-          height={Math.max(lineH, 72)}
+          x={midX - Math.max(lineW / 2, 48)}
+          y={midY - Math.max(lineH / 2, 48)}
+          width={Math.max(lineW, 96)}
+          height={Math.max(lineH, 96)}
           fill="transparent"
           pointerEvents="none"
         />
