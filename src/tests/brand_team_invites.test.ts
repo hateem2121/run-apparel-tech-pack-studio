@@ -494,10 +494,14 @@ test('Brand RBAC enforces viewer read-only permissions, magic invite URLs, membe
     });
     assert.equal(viewerUpdate.status, 403, 'Viewer must receive 403 on project update');
 
-    const viewerSubmit = await fetch(`${base}/api/v1/projects/${encodeURIComponent(projectId)}/submit`, {
+    const viewerSubmit = await fetch(`${base}/api/v1/projects/${encodeURIComponent(projectId)}/submissions`, {
       method: 'POST',
       headers: { ...originHeaders, Cookie: viewerCookie, 'x-csrf-token': viewerData.csrfToken },
-      body: JSON.stringify({ customerNotes: 'Attempted viewer submit' }),
+      body: JSON.stringify({
+        customerNotes: 'Attempted viewer submit',
+        confirmedByUser: true,
+        includeSubmissionPdf: false,
+      }),
     });
     assert.equal(viewerSubmit.status, 403, 'Viewer must receive 403 on project submission');
 

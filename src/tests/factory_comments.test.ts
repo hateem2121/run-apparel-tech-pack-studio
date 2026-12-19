@@ -163,7 +163,19 @@ test('threaded replies, @mentions, role-based status updates, staff reload overl
     const firstPom = created.pointsOfMeasure[0];
     assert.ok(firstPom, 'project has at least one POM');
 
-    await store.submitProjectToRunApparel(customer, created.id, 'Ready for factory review');
+    const { SubmissionWorkflowService } = await import('../server/submissionWorkflowService');
+    const { EphemeralFilesystemR2Driver } = await import('../server/cloudStorageAbstraction');
+    const { AccountSessionService } = await import('../server/securityService');
+    const workflow = new SubmissionWorkflowService(
+      store,
+      new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2')),
+      new AccountSessionService(store.driver),
+    );
+    await workflow.createSubmission(customer, created.id, {
+      customerNotes: 'Ready for factory review',
+      confirmedByUser: true,
+      includeSubmissionPdf: false,
+    });
     await store.setFactorySharing(staff, created.id, ['org_factory_1']);
 
     // Staff reloading the submitted customer project sees saved factory sharing state!

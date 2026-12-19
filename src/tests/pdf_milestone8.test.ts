@@ -1542,8 +1542,13 @@ test('Milestone 8.11 — Metadata-Only Historical Snapshot Capture, Fail-Closed 
 });
 
 test('Milestone 8.12 — Repository Single-Target Payload Loading, listRevisionMetadata & Staff Snapshot Boundary', async () => {
-  const { store, cleanup } = createTempStore('repo-single-target');
+  const { store, tmpDir, cleanup } = createTempStore('repo-single-target');
   try {
+    const workflowService = new SubmissionWorkflowService(
+      store,
+      new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2')),
+      new AccountSessionService(store.driver)
+    );
     const customer = DEV_FIXTURE_IDENTITIES.customer_alpha;
     const staff = DEV_FIXTURE_IDENTITIES.run_staff;
     const factory = {
@@ -1572,10 +1577,14 @@ test('Milestone 8.12 — Repository Single-Target Payload Loading, listRevisionM
       saveRevisionSnapshot: true,
       revisionNotes: 'Prepare Rev 2 for submission',
     });
-    const { submission } = await store.submitProjectToRunApparel(
+    const { submission } = await workflowService.createSubmission(
       customer,
       created.id,
-      'Submitting Rev 2 for review'
+      {
+        customerNotes: 'Submitting Rev 2 for review',
+        confirmedByUser: true,
+        includeSubmissionPdf: false,
+      }
     );
 
     await store.updateProject(customer, {
