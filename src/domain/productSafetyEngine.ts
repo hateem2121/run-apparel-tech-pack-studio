@@ -10,6 +10,7 @@ import {
 import { labelComponents } from './labelComponents';
 import { resolveFibre } from './fibreNames';
 import type { TechPackProject } from './schemas';
+import { sharedStepName } from './stepNames';
 
 /**
  * Children's wear, flammability, packaging, end-of-life and size-label checks (gap list items 10, 14,
@@ -156,7 +157,7 @@ export function productSafetyFindings(project: TechPackProject): SafetyFinding[]
         severity: 'warning',
         title: 'Drawcord parts in the parts list, but no drawstrings described',
         detail: `${drawcordParts.map((entry) => entry.partCode).join(', ')}: children's drawstring rules depend on where each one sits and how long it is.`,
-        remediationHint: "Describe each drawstring on the Children's wear tab.",
+        remediationHint: `Describe each drawstring in ${sharedStepName('markets')} (children under 14).`,
       });
     }
     for (const drawstring of child.drawstrings) {
@@ -276,7 +277,7 @@ export function productSafetyFindings(project: TechPackProject): SafetyFinding[]
       severity: 'info',
       title: `Size label values missing for ${incompleteSizes.map((line) => line.sizeCode).join(', ')}`,
       detail: 'Each size label should show the body measurements it is for.',
-      remediationHint: 'Fill in the body measurements per size on the Size labels tab.',
+      remediationHint: `Fill in the body measurements per size in ${sharedStepName('sewing')} (Labels & care).`,
     });
   }
   return findings;
