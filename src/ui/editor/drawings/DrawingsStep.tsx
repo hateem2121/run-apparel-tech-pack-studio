@@ -1,4 +1,4 @@
-import { ImagePlus, Link2, MousePointer, Trash2, Type } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ImagePlus, Link2, MousePointer, Plus, Trash2, Type } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import type { ProjectAssetRecord, TechnicalDrawingDoc, TechPackProject } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
@@ -10,7 +10,7 @@ import {
   vectorCadOperations,
   type DrawingLinkIntegrityIssue,
 } from '../../../services/drawingAdapter';
-import { Button } from '../../components/Button';
+import { Button, ToggleButton } from '../../components/Button';
 import { DeferredMenu } from '../../components/DeferredMenu';
 import { Dialog } from '../../components/Dialog';
 import { Select, SelectItem } from '../../components/Select';
@@ -128,6 +128,52 @@ export function DrawingsStep({
   const handleCommitDrawing = (nextDoc: TechnicalDrawingDoc) => {
     if (isReadOnly) return;
     onChange(commitDrawing(project, nextDoc, now()));
+  };
+
+  const handleInsertShapeAtCenter = (tool: 'add_line' | 'add_rect') => {
+    if (!activeDrawing || isReadOnly) return;
+    const layer = activeDrawing.layers.find(l => l.id === activeLayerId);
+    if (!layer?.visible || layer.locked) return;
+    const artW = activeDrawing.artboard?.width || 1000;
+    const artH = activeDrawing.artboard?.height || 620;
+    const cx = Math.round(artW / 2);
+    const cy = Math.round(artH / 2);
+    const next =
+      tool === 'add_line'
+        ? vectorCadOperations.addVectorShape(activeDrawing, {
+            kind: 'line',
+            name: `Seam line (${cx}, ${cy})`,
+            layerId: activeLayerId,
+            x: Math.max(0, cx - 80),
+            y: cy,
+            width: 160,
+            height: 0,
+            x2: Math.min(artW, cx + 80),
+            y2: cy,
+            seamStyle: 'single_needle_topstitch',
+          })
+        : vectorCadOperations.addVectorShape(activeDrawing, {
+            kind: 'rect',
+            name: `Pocket or panel (${cx}, ${cy})`,
+            layerId: activeLayerId,
+            x: cx - 50,
+            y: cy - 40,
+            width: 100,
+            height: 80,
+            radius: 2,
+            seamStyle: 'single_needle_topstitch',
+          });
+    handleCommitDrawing(next);
+    const created = next.vectorObjects[next.vectorObjects.length - 1];
+    if (created) {
+      setSelectedObjectIds([created.id]);
+    }
+    setActiveTool('select');
+  };
+
+  const handleNudgeSelectedShapes = (dx: number, dy: number) => {
+    if (!activeDrawing || isReadOnly || selectedObjectIds.length === 0) return;
+    handleCommitDrawing(vectorCadOperations.transformObjects(activeDrawing, selectedObjectIds, { dx, dy }));
   };
 
   const handleAddView = (viewType: TechnicalDrawingDoc['viewType']) => {
@@ -336,31 +382,79 @@ export function DrawingsStep({
                 )}
                 {view === 'expert' && (
                   <>
-                    <Button
+                    <ToggleButton
                       size="small"
                       variant={activeTool === 'add_line' ? 'secondary' : 'quiet'}
-                      onPress={() => setActiveTool('add_line')}
+                      isSelected={activeTool === 'add_line'}
+                      onChange={selected => setActiveTool(selected ? 'add_line' : 'select')}
                     >
                       Seam line
-                    </Button>
-                    <Button
+                    </ToggleButton>
+                    <ToggleButton
                       size="small"
                       variant={activeTool === 'add_rect' ? 'secondary' : 'quiet'}
-                      onPress={() => setActiveTool('add_rect')}
+                      isSelected={activeTool === 'add_rect'}
+                      onChange={selected => setActiveTool(selected ? 'add_rect' : 'select')}
                     >
                       Rectangle
-                    </Button>
-                    {selectedObjectIds.length > 0 && (
-                      <Button
-                        size="small"
-                        variant="quiet"
-                        onPress={() => {
-                          handleCommitDrawing(vectorCadOperations.deleteObjects(activeDrawing, selectedObjectIds));
-                          setSelectedObjectIds([]);
-                        }}
-                      >
-                        Delete shape
+                    </ToggleButton>
+                    {(activeTool === 'add_line' || activeTool === 'add_rect') && (
+                      <Button size="small" onPress={() => handleInsertShapeAtCenter(activeTool)}>
+                        <Plus aria-hidden className="size-4" />
+                        {activeTool === 'add_line' ? 'Place seam line' : 'Place rectangle'}
                       </Button>
+                    )}
+                    {selectedObjectIds.length > 0 && (
+                      <>
+                        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Nudge selected shape">
+                          <Button
+                            size="small"
+                            variant="quiet"
+                            aria-label="Move shape left"
+                            onPress={() => handleNudgeSelectedShapes(-(activeDrawing.artboard?.gridSize || 20), 0)}
+                          >
+                            <ArrowLeft aria-hidden className="size-4" />
+                            Left
+                          </Button>
+                          <Button
+                            size="small"
+                            variant="quiet"
+                            aria-label="Move shape right"
+                            onPress={() => handleNudgeSelectedShapes(activeDrawing.artboard?.gridSize || 20, 0)}
+                          >
+                            <ArrowRight aria-hidden className="size-4" />
+                            Right
+                          </Button>
+                          <Button
+                            size="small"
+                            variant="quiet"
+                            aria-label="Move shape up"
+                            onPress={() => handleNudgeSelectedShapes(0, -(activeDrawing.artboard?.gridSize || 20))}
+                          >
+                            <ArrowUp aria-hidden className="size-4" />
+                            Up
+                          </Button>
+                          <Button
+                            size="small"
+                            variant="quiet"
+                            aria-label="Move shape down"
+                            onPress={() => handleNudgeSelectedShapes(0, activeDrawing.artboard?.gridSize || 20)}
+                          >
+                            <ArrowDown aria-hidden className="size-4" />
+                            Down
+                          </Button>
+                        </div>
+                        <Button
+                          size="small"
+                          variant="quiet"
+                          onPress={() => {
+                            handleCommitDrawing(vectorCadOperations.deleteObjects(activeDrawing, selectedObjectIds));
+                            setSelectedObjectIds([]);
+                          }}
+                        >
+                          Delete shape
+                        </Button>
+                      </>
                     )}
                   </>
                 )}
