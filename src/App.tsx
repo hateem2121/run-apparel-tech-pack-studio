@@ -273,9 +273,26 @@ export default function App() {
   const accountRequestRef = useRef(0);
   const currentActorRef = useRef<ActorIdentity | null>(null);
 
+  const isTypingSearchOnly = (prev: ProjectListFilter | null, next: ProjectListFilter): boolean => {
+    if (!prev) return false;
+    const prevSearch = prev.searchQuery ?? '';
+    const nextSearch = next.searchQuery ?? '';
+    if (prevSearch === nextSearch || nextSearch === '') return false;
+    return (
+      prev.categoryId === next.categoryId &&
+      prev.lifecycleState === next.lifecycleState &&
+      prev.folder === next.folder &&
+      prev.onlyFavorites === next.onlyFavorites &&
+      prev.sortBy === next.sortBy
+    );
+  };
+
   const setFilter = (nextFilter: ProjectListFilter) => {
     listRequestRef.current++;
     filterRef.current = nextFilter;
+    if (currentActorRef.current && !isTypingSearchOnly(lastRequestedFilter.current, nextFilter)) {
+      setIsLoadingProjects(true);
+    }
     setProjectFilter(nextFilter);
   };
 
@@ -507,6 +524,11 @@ export default function App() {
   }, [activeFixtureKey, refreshAccount]);
 
   useEffect(() => {
+    if (lastRequestedFilter.current === filter) return;
+    if (!isTypingSearchOnly(lastRequestedFilter.current, filter)) {
+      void loadProjects();
+      return;
+    }
     const timer = window.setTimeout(() => {
       if (lastRequestedFilter.current !== filter) void loadProjects();
     }, 250);
