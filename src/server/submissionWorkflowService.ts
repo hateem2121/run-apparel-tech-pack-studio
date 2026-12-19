@@ -5,7 +5,6 @@ import { PDFDocument, rgb } from 'pdf-lib';
 import {
   migrateProjectSchema,
   ProductCategoryId,
-  ProjectRevisionRecord,
   SubmissionSnapshotRecord,
   TechPackProject,
 } from '../domain/schemas';
@@ -17,6 +16,7 @@ import {
   buildTypedDocumentLayoutModel,
   captureConsistentExportSource,
   renderTechPackPdfDocument,
+  type ExportSubmissionMetadata,
   type PdfDocumentLayoutModel,
 } from '../domain/pdfPublishingEngine';
 import {
@@ -1005,8 +1005,8 @@ export class SubmissionWorkflowService {
         input.pdfConfiguration ??
         createDefaultPdfConfigurationForPreset('compact_sample_room');
       pdfConfig.showSupplierNames ??= await this.store.supplierNamesShownByDefault(project.organizationId);
-      const revisions = await this.store.listRevisions(actor, projectId);
-      const submissionRecord: SubmissionSnapshotRecord = {
+      const revisions = await this.store.listRevisionMetadata(actor, projectId);
+      const submissionRecord: ExportSubmissionMetadata = {
         id: submissionId,
         projectId,
         submittedRevision: project.revisionNumber,
@@ -1015,7 +1015,6 @@ export class SubmissionWorkflowService {
         submittedAt: now,
         customerNotes: input.customerNotes,
         reviewStatus: 'pending_staff_review',
-        immutablePayloadJson,
         feedbackEntries: [],
       };
       const captured = captureConsistentExportSource({
@@ -1023,6 +1022,7 @@ export class SubmissionWorkflowService {
         sourceType: 'submitted_snapshot', sourceReferenceId: submissionId,
         submissionSequence: nextSequence,
         explicitSubmissionState: 'submitted_awaiting_review',
+        useProvidedProject: true,
       });
       captured.capturedAt = now;
       const actorLabel = `${actor.displayName} (Submitted Snapshot #${nextSequence})`;
@@ -2881,11 +2881,12 @@ export class SubmissionWorkflowService {
       project, revisions: [], sourceType: 'submitted_snapshot', sourceReferenceId: submissionId,
       submissionSequence: summary.submissionSequence,
       explicitSubmissionState: 'submitted_awaiting_review',
+      useProvidedProject: true,
       submissions: [{
         id: submissionId, projectId: summary.projectId, submittedRevision: summary.submittedRevision,
         submittedByUserId: summary.submittedByUserId, submittedByName: summary.submittedByName,
         submittedAt: summary.submittedAt, customerNotes: summary.customerNotes,
-        reviewStatus: 'pending_staff_review', immutablePayloadJson: JSON.stringify(project), feedbackEntries: [],
+        reviewStatus: 'pending_staff_review', feedbackEntries: [],
       }],
     });
     captured.capturedAt = summary.submittedAt;

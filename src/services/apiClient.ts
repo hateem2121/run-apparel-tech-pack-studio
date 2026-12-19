@@ -5,6 +5,16 @@ import type {
   FactoryEngineeringOverlay,
   StoredFactoryOverlayRecord,
 } from '../domain/factoryOverlaySchemas';
+import type {
+  LibraryColorwayRecord,
+  LibraryColorwaySpec,
+  LibraryItemType,
+  LibraryMaterialRecord,
+  LibraryMaterialSpec,
+  LibraryWhereUsedEntry,
+  PropagateLibraryItemInput,
+  PropagateLibraryItemResult,
+} from '../domain/materialLibrarySchemas';
 import {
   AuditEvent,
   PortableProjectArchive,
@@ -217,15 +227,15 @@ export const techPackApiClient = {
   getSystemStatus(signal?: AbortSignal) {
     return apiRequest<{
       product: string;
-      milestone: string;
-      persistenceAdapter: string;
-      databasePath: string;
-      databaseFile: string;
-      isProductionDurable: boolean;
-      persistenceTier: string;
-      dataLossDisclaimer: string;
-      r2AssetAdapter: string;
-      emailDeliveryAdapter: string;
+      milestone?: string;
+      persistenceAdapter?: string;
+      databasePath?: string;
+      databaseFile?: string;
+      isProductionDurable?: boolean;
+      persistenceTier?: string;
+      dataLossDisclaimer?: string;
+      r2AssetAdapter?: string;
+      emailDeliveryAdapter?: string;
       emailDeliveryMode?: 'email' | 'development_outbox' | 'unavailable';
       invitationTtlHours?: number;
       sessionTtlHours?: number;
@@ -238,15 +248,15 @@ export const techPackApiClient = {
         vectorCraftWasmRuntimeMounted: boolean;
         vectorCraftMountUrl: string;
       };
-      tablesInitialized: string[];
-      appliedMigrations: string[];
+      tablesInitialized?: string[];
+      appliedMigrations?: string[];
       authenticated: boolean;
       authMode: 'session_cookie' | 'development_fixture_preview' | 'unauthenticated';
       csrfToken?: string;
       devAuthFixturesEnabled: boolean;
       bootstrapStatus: {
         isBootstrapped: boolean;
-        adminCount: number;
+        adminCount?: number;
         bootstrapTokenConfigured: boolean;
       };
       activeActor: ActorIdentity | null;
@@ -268,7 +278,7 @@ export const techPackApiClient = {
       devAuthFixturesEnabled: boolean;
       bootstrapStatus: {
         isBootstrapped: boolean;
-        adminCount: number;
+        adminCount?: number;
         bootstrapTokenConfigured: boolean;
       };
     }>('/api/v1/auth/session');
@@ -1406,6 +1416,111 @@ export const techPackApiClient = {
     return apiBinaryDownload(
       `/api/v1/projects/${encodeURIComponent(projectId)}/export/assets.zip`,
       'Artwork_Files.zip',
+    );
+  },
+
+  // Brand-Scoped Shared Material & Colorway Library
+  listLibraryMaterials(filter?: {
+    materialClass?: 'fabric' | 'trim';
+    search?: string;
+    includeArchived?: boolean;
+  }) {
+    const params = new URLSearchParams();
+    if (filter?.materialClass) params.set('materialClass', filter.materialClass);
+    if (filter?.search?.trim()) params.set('search', filter.search.trim());
+    if (filter?.includeArchived) params.set('includeArchived', 'true');
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    return apiRequest<{ materials: LibraryMaterialRecord[] }>(`/api/v1/library/materials${qs}`);
+  },
+
+  getLibraryMaterial(id: string) {
+    return apiRequest<{ material: LibraryMaterialRecord }>(
+      `/api/v1/library/materials/${encodeURIComponent(id)}`
+    );
+  },
+
+  createLibraryMaterial(spec: LibraryMaterialSpec) {
+    return apiRequest<{ material: LibraryMaterialRecord }>('/api/v1/library/materials', {
+      method: 'POST',
+      body: JSON.stringify({ spec }),
+    });
+  },
+
+  updateLibraryMaterial(id: string, spec: LibraryMaterialSpec) {
+    return apiRequest<{ material: LibraryMaterialRecord }>(
+      `/api/v1/library/materials/${encodeURIComponent(id)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ spec }),
+      }
+    );
+  },
+
+  archiveLibraryMaterial(id: string, archived = true) {
+    return apiRequest<{ material: LibraryMaterialRecord }>(
+      `/api/v1/library/materials/${encodeURIComponent(id)}/archive`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ archived }),
+      }
+    );
+  },
+
+  listLibraryColorways(filter?: { search?: string; includeArchived?: boolean }) {
+    const params = new URLSearchParams();
+    if (filter?.search?.trim()) params.set('search', filter.search.trim());
+    if (filter?.includeArchived) params.set('includeArchived', 'true');
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    return apiRequest<{ colorways: LibraryColorwayRecord[] }>(`/api/v1/library/colorways${qs}`);
+  },
+
+  getLibraryColorway(id: string) {
+    return apiRequest<{ colorway: LibraryColorwayRecord }>(
+      `/api/v1/library/colorways/${encodeURIComponent(id)}`
+    );
+  },
+
+  createLibraryColorway(spec: LibraryColorwaySpec) {
+    return apiRequest<{ colorway: LibraryColorwayRecord }>('/api/v1/library/colorways', {
+      method: 'POST',
+      body: JSON.stringify({ spec }),
+    });
+  },
+
+  updateLibraryColorway(id: string, spec: LibraryColorwaySpec) {
+    return apiRequest<{ colorway: LibraryColorwayRecord }>(
+      `/api/v1/library/colorways/${encodeURIComponent(id)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ spec }),
+      }
+    );
+  },
+
+  archiveLibraryColorway(id: string, archived = true) {
+    return apiRequest<{ colorway: LibraryColorwayRecord }>(
+      `/api/v1/library/colorways/${encodeURIComponent(id)}/archive`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ archived }),
+      }
+    );
+  },
+
+  getLibraryItemWhereUsed(id: string, itemType?: LibraryItemType) {
+    const qs = itemType ? `?itemType=${encodeURIComponent(itemType)}` : '';
+    return apiRequest<{ whereUsed: LibraryWhereUsedEntry[] }>(
+      `/api/v1/library/items/${encodeURIComponent(id)}/where-used${qs}`
+    );
+  },
+
+  propagateLibraryItem(id: string, options?: PropagateLibraryItemInput) {
+    return apiRequest<{ result: PropagateLibraryItemResult }>(
+      `/api/v1/library/items/${encodeURIComponent(id)}/propagate`,
+      {
+        method: 'POST',
+        body: JSON.stringify(options ?? {}),
+      }
     );
   },
 };

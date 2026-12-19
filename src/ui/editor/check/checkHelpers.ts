@@ -30,28 +30,6 @@ export const REPLY_STATUS_LABELS: Record<ReplyStatus, string> = {
 /** Focus areas shown in Step 3 of Send for review, using the shared seven STEPS names. */
 export const REQUESTED_REVIEW_AREAS: readonly string[] = STEPS.map(step => step.name);
 
-const LEGACY_STEP_REPLACEMENTS: Array<[RegExp, string]> = [
-  [/\bMeasurements and grading\b/gi, stepName('measurements')],
-  [/\bSamples and approvals\b/gi, stepName('samples')],
-  [/\bMarkets and compliance\b/gi, stepName('markets')],
-  [/\bStyle Identification\b/gi, stepName('style')],
-  [/\bBill of Materials \(BOM\)\b/gi, stepName('materials')],
-  [/\bSeam Construction\b/gi, stepName('sewing')],
-  [/\bWeights and batches tab\b/gi, `${stepName('markets')} (Technical details)`],
-  [/\bChildren['’]s wear tab\b/gi, `${stepName('markets')} (children under 14)`],
-  [/\bSize labels tab\b/gi, `${stepName('sewing')} (Labels & care)`],
-  [/\bLabel sheets\b/gi, `${stepName('sewing')} (Labels & care)`],
-];
-
-/** Translates legacy engine step names inside remediation hints into the shared seven STEPS names. */
-export function translateRemediationHint(hint: string): string {
-  let out = hint;
-  for (const [pattern, replacement] of LEGACY_STEP_REPLACEMENTS) {
-    out = out.replace(pattern, replacement);
-  }
-  return out;
-}
-
 export function feedbackStepName(section: FeedbackSection): string {
   return stepName(STEP_OF_FEEDBACK_SECTION[section]);
 }

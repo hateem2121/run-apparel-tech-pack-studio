@@ -7,7 +7,6 @@ import crypto from 'node:crypto';
 import express, { Express, Request, Response } from 'express';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
-import { migrateProjectSchema } from './src/domain/schemas';
 import { CostingSheetSchema } from './src/domain/costingSchemas';
 import { buildBomCsv, buildTechPackExcelWorkbook } from './src/domain/excelExportEngine';
 import { FactoryEngineeringOverlaySchema } from './src/domain/factoryOverlaySchemas';
@@ -76,7 +75,6 @@ import {
 } from './src/domain/importEngine';
 import {
   BUILT_IN_PDF_PRESETS,
-  createDefaultPdfConfigurationForPreset,
   PdfDocumentConfigurationSchema,
   PdfPublishRequestSchema,
 } from './src/domain/pdfPublishingSchemas';
@@ -418,9 +416,19 @@ export function createTechPackExpressApp(options?: {
     }
   };
 
+  const formatBootstrapStatus = (
+    status: Awaited<ReturnType<typeof activeAccountSvc.getBootstrapStatus>>,
+    includeAdminDetails: boolean
+  ) =>
+    includeAdminDetails
+      ? status
+      : {
+          isBootstrapped: status.isBootstrapped,
+          bootstrapTokenConfigured: status.bootstrapTokenConfigured,
+        };
+
   // 1. System, Database Abstraction & Authentication Status
   app.get('/api/v1/system/status', apiRoute(async (req, res) => {
-    const diag = activeStore.getDiagnostics();
     const bootstrapStatus = await activeAccountSvc.getBootstrapStatus(env);
     const devFixturesEnabled = isDevAuthFixturesAllowed(env);
 
@@ -448,6 +456,30 @@ export function createTechPackExpressApp(options?: {
       authMode = 'development_fixture_preview';
     }
 
+    const isAdmin = activeActor?.role === 'admin';
+    const baseResponse = {
+      product: 'RUN APPAREL Tech Pack Studio',
+      emailDeliveryMode,
+      authenticated: authMode === 'session_cookie',
+      authMode,
+      csrfToken,
+      devAuthFixturesEnabled: devFixturesEnabled,
+      bootstrapStatus: formatBootstrapStatus(bootstrapStatus, isAdmin),
+      activeActor,
+      availableDevFixtures: devFixturesEnabled
+        ? Object.entries(DEV_FIXTURE_IDENTITIES).map(([key, val]) => ({
+            key,
+            ...val,
+          }))
+        : [],
+    };
+
+    if (!isAdmin) {
+      res.json(baseResponse);
+      return;
+    }
+
+    const diag = activeStore.getDiagnostics();
     const configuredInvitationTtlHours = Math.max(
       1,
       Number.parseInt(env.INVITATION_TTL_HOURS || String(DEFAULT_INVITATION_TTL_HOURS), 10) ||
@@ -461,7 +493,7 @@ export function createTechPackExpressApp(options?: {
     const vectorCraftWasmReady = vectorCraftInstalled(vectorCraftDirectory(env));
 
     res.json({
-      product: 'RUN APPAREL Tech Pack Studio',
+      ...baseResponse,
       milestone:
         'Milestone 9 — Secure Customer Submissions, Technical Review, Structured Feedback & Immutable Snapshots',
       templateLibrarySummary: activeStore.getTemplateCatalogSummarySync(),
@@ -473,7 +505,6 @@ export function createTechPackExpressApp(options?: {
       dataLossDisclaimer: diag.dataLossDisclaimer,
       r2AssetAdapter: activeR2.driverName,
       emailDeliveryAdapter: activeAccountSvc.emailAdapter.adapterName,
-      emailDeliveryMode,
       invitationTtlHours: configuredInvitationTtlHours,
       sessionTtlHours: configuredSessionTtlHours,
       drawingEngine: {
@@ -483,18 +514,6 @@ export function createTechPackExpressApp(options?: {
       },
       tablesInitialized: diag.tablesInitialized,
       appliedMigrations: diag.appliedMigrations,
-      authenticated: authMode === 'session_cookie',
-      authMode,
-      csrfToken,
-      devAuthFixturesEnabled: devFixturesEnabled,
-      bootstrapStatus,
-      activeActor,
-      availableDevFixtures: devFixturesEnabled
-        ? Object.entries(DEV_FIXTURE_IDENTITIES).map(([key, val]) => ({
-            key,
-            ...val,
-          }))
-        : [],
     });
   }));
 
@@ -517,7 +536,7 @@ export function createTechPackExpressApp(options?: {
           authenticated: false,
           authMode: 'unauthenticated',
           devAuthFixturesEnabled: devFixturesEnabled,
-          bootstrapStatus,
+          bootstrapStatus: formatBootstrapStatus(bootstrapStatus, false),
           error: 'Session expired, revoked, or account suspended.',
         });
         return;
@@ -530,7 +549,10 @@ export function createTechPackExpressApp(options?: {
         csrfToken: validated.csrfToken,
         activeSessions,
         devAuthFixturesEnabled: devFixturesEnabled,
-        bootstrapStatus,
+        bootstrapStatus: formatBootstrapStatus(
+          bootstrapStatus,
+          validated.actor.role === 'admin'
+        ),
       });
       return;
     }
@@ -544,7 +566,7 @@ export function createTechPackExpressApp(options?: {
         authMode: 'development_fixture_preview',
         actor,
         devAuthFixturesEnabled: true,
-        bootstrapStatus,
+        bootstrapStatus: formatBootstrapStatus(bootstrapStatus, actor.role === 'admin'),
       });
       return;
     }
@@ -553,7 +575,7 @@ export function createTechPackExpressApp(options?: {
       authenticated: false,
       authMode: 'unauthenticated',
       devAuthFixturesEnabled: false,
-      bootstrapStatus,
+      bootstrapStatus: formatBootstrapStatus(bootstrapStatus, false),
     });
   }));
 
@@ -668,7 +690,7 @@ export function createTechPackExpressApp(options?: {
     });
   }));
 
-  app.get('/api/v1/auth/customer-workspaces', authedRoute(async (req, res, actor) => {
+  app.get('/api/v1/auth/customer-workspaces', authedRoute(async (_req, res, actor) => {
     if (actor.role !== 'admin') throw new AuthorizationError('Only administrators can browse customer workspaces.');
     const records = await activeStore.driver
       .prepare("SELECT id, name FROM organizations WHERE organization_type = 'customer' AND status = 'active' ORDER BY name, id")
@@ -676,7 +698,7 @@ export function createTechPackExpressApp(options?: {
     res.json({ workspaces: records });
   }));
 
-  app.get('/api/v1/auth/factory-workspaces', authedRoute(async (req, res, actor) => {
+  app.get('/api/v1/auth/factory-workspaces', authedRoute(async (_req, res, actor) => {
     if (actor.role !== 'staff' && actor.role !== 'admin') {
       throw new AuthorizationError('Only RUN APPAREL staff and administrators can browse factory workspaces.');
     }
@@ -687,7 +709,7 @@ export function createTechPackExpressApp(options?: {
   }));
 
   // List Invitations (Admin Only)
-  app.get('/api/v1/auth/invitations', authedRoute(async (req, res, actor) => {
+  app.get('/api/v1/auth/invitations', authedRoute(async (_req, res, actor) => {
     const invitations = await activeAccountSvc.listInvitations(actor);
     res.json({ invitations });
   }));
@@ -699,7 +721,7 @@ export function createTechPackExpressApp(options?: {
   }));
 
   // Task 17: Brand-Owner Self-Service Team Management (Strictly Scoped to Own Brand Org & customer role)
-  app.get('/api/v1/team/members', authedRoute(async (req, res, actor) => {
+  app.get('/api/v1/team/members', authedRoute(async (_req, res, actor) => {
     const members = await activeAccountSvc.listOrganizationMembers(actor);
     const activeSeatCount = members.filter((m) => m.status === 'active').length;
     res.json({ members, activeSeatCount });
@@ -726,7 +748,7 @@ export function createTechPackExpressApp(options?: {
     res.json(result);
   }));
 
-  app.get('/api/v1/team/invitations', authedRoute(async (req, res, actor) => {
+  app.get('/api/v1/team/invitations', authedRoute(async (_req, res, actor) => {
     const invitations = await activeAccountSvc.listOrganizationInvitations(actor);
     res.json({ invitations });
   }));
@@ -797,7 +819,7 @@ export function createTechPackExpressApp(options?: {
   }));
 
   // List Active Sessions for Current User
-  app.get('/api/v1/auth/sessions', authedRoute(async (req, res, actor) => {
+  app.get('/api/v1/auth/sessions', authedRoute(async (_req, res, actor) => {
     const sessions = await activeAccountSvc.listActiveSessionsForUser(actor);
     res.json({ sessions });
   }));
@@ -809,7 +831,7 @@ export function createTechPackExpressApp(options?: {
   }));
 
   // List User Accounts (Admin Only)
-  app.get('/api/v1/auth/users', authedRoute(async (req, res, actor) => {
+  app.get('/api/v1/auth/users', authedRoute(async (_req, res, actor) => {
     const users = await activeAccountSvc.listUsers(actor);
     res.json({ users });
   }));
@@ -832,7 +854,7 @@ export function createTechPackExpressApp(options?: {
   }));
 
   // Inspect Development Email Capture Outbox (Admin + Non-Production Only)
-  app.get('/api/v1/auth/dev-outbox', authedRoute(async (req, res, actor) => {
+  app.get('/api/v1/auth/dev-outbox', authedRoute(async (_req, res, actor) => {
     const messages = await activeAccountSvc.listDevEmailOutbox(actor, env);
     res.json({ messages });
   }));
@@ -1168,7 +1190,7 @@ export function createTechPackExpressApp(options?: {
     res.json(result);
   }));
 
-  app.post('/api/v1/notifications/read-all', authedRoute(async (req, res, actor) => {
+  app.post('/api/v1/notifications/read-all', authedRoute(async (_req, res, actor) => {
     res.json(await activeWorkflowSvc.markAllNotificationsRead(actor));
   }));
 
@@ -1324,7 +1346,7 @@ export function createTechPackExpressApp(options?: {
   }));
 
   // Automatic backups (gap list item 11): staff and admins see them; admins can start one.
-  app.get('/api/v1/system/backups', authedRoute(async (req, res, actor) => {
+  app.get('/api/v1/system/backups', authedRoute(async (_req, res, actor) => {
     if (actor.role !== 'admin' && actor.role !== 'staff') {
       throw new AuthorizationError('Only RUN APPAREL staff can see the studio backups.');
     }
@@ -1332,10 +1354,11 @@ export function createTechPackExpressApp(options?: {
       res.json({ enabled: false, backups: [] });
       return;
     }
-    res.json({ enabled: true, directory: activeAutoBackup.directory, due: activeAutoBackup.isDue(), backups: activeAutoBackup.list() });
+    const backups = await activeAutoBackup.listAsync();
+    res.json({ enabled: true, directory: activeAutoBackup.directory, due: activeAutoBackup.isDueFromSummaries(backups), backups });
   }));
 
-  app.post('/api/v1/system/backups', authedRoute(async (req, res, actor) => {
+  app.post('/api/v1/system/backups', authedRoute(async (_req, res, actor) => {
     if (actor.role !== 'admin') {
       throw new AuthorizationError('Only administrators can start a backup.');
     }
@@ -1867,6 +1890,92 @@ export function createTechPackExpressApp(options?: {
     });
   }));
 
+  // Brand-Scoped Shared Material & Colorway Library (Migration 0013)
+  app.get('/api/v1/library/materials', authedRoute(async (req, res, actor) => {
+    const rawClass = typeof req.query.materialClass === 'string' ? req.query.materialClass : undefined;
+    const materialClass = rawClass === 'fabric' || rawClass === 'trim' ? rawClass : undefined;
+    const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+    const includeArchived = req.query.includeArchived === 'true';
+    const materials = await activeStore.listLibraryMaterials(actor, {
+      materialClass,
+      search,
+      includeArchived,
+    });
+    res.json({ materials });
+  }));
+
+  app.post('/api/v1/library/materials', authedRoute(async (req, res, actor) => {
+    const material = await activeStore.createLibraryMaterial(actor, {
+      spec: req.body?.spec ?? req.body,
+    });
+    res.status(201).json({ material });
+  }));
+
+  app.get('/api/v1/library/materials/:id', authedRoute(async (req, res, actor) => {
+    const material = await activeStore.getLibraryMaterialById(actor, req.params.id);
+    res.json({ material });
+  }));
+
+  app.put('/api/v1/library/materials/:id', authedRoute(async (req, res, actor) => {
+    const material = await activeStore.updateLibraryMaterial(actor, req.params.id, {
+      spec: req.body?.spec ?? req.body,
+    });
+    res.json({ material });
+  }));
+
+  app.post('/api/v1/library/materials/:id/archive', authedRoute(async (req, res, actor) => {
+    const archived = req.body?.archived !== false;
+    const material = await activeStore.archiveLibraryMaterial(actor, req.params.id, archived);
+    res.json({ material });
+  }));
+
+  app.get('/api/v1/library/colorways', authedRoute(async (req, res, actor) => {
+    const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+    const includeArchived = req.query.includeArchived === 'true';
+    const colorways = await activeStore.listLibraryColorways(actor, {
+      search,
+      includeArchived,
+    });
+    res.json({ colorways });
+  }));
+
+  app.post('/api/v1/library/colorways', authedRoute(async (req, res, actor) => {
+    const colorway = await activeStore.createLibraryColorway(actor, {
+      spec: req.body?.spec ?? req.body,
+    });
+    res.status(201).json({ colorway });
+  }));
+
+  app.get('/api/v1/library/colorways/:id', authedRoute(async (req, res, actor) => {
+    const colorway = await activeStore.getLibraryColorwayById(actor, req.params.id);
+    res.json({ colorway });
+  }));
+
+  app.put('/api/v1/library/colorways/:id', authedRoute(async (req, res, actor) => {
+    const colorway = await activeStore.updateLibraryColorway(actor, req.params.id, {
+      spec: req.body?.spec ?? req.body,
+    });
+    res.json({ colorway });
+  }));
+
+  app.post('/api/v1/library/colorways/:id/archive', authedRoute(async (req, res, actor) => {
+    const archived = req.body?.archived !== false;
+    const colorway = await activeStore.archiveLibraryColorway(actor, req.params.id, archived);
+    res.json({ colorway });
+  }));
+
+  app.get('/api/v1/library/items/:id/where-used', authedRoute(async (req, res, actor) => {
+    const rawType = typeof req.query.itemType === 'string' ? req.query.itemType : undefined;
+    const itemType = rawType === 'material' || rawType === 'colorway' ? rawType : undefined;
+    const whereUsed = await activeStore.getLibraryItemWhereUsed(actor, req.params.id, itemType);
+    res.json({ whereUsed });
+  }));
+
+  app.post('/api/v1/library/items/:id/propagate', authedRoute(async (req, res, actor) => {
+    const result = await activeStore.propagateLibraryItem(actor, req.params.id, req.body ?? {});
+    res.json({ result });
+  }));
+
   app.get('/api/v1/projects/:id/pdf-config', authedRoute(async (req, res, actor) => {
     const config = await activeStore.getProjectPdfConfiguration(actor, req.params.id);
     res.json({ config });
@@ -1884,7 +1993,7 @@ export function createTechPackExpressApp(options?: {
   }));
 
   // List PDF Layout Presets (7 Built-In + Saved Workspace/Shared Presets)
-  app.get('/api/v1/pdf-presets', authedRoute(async (req, res, actor) => {
+  app.get('/api/v1/pdf-presets', authedRoute(async (_req, res, actor) => {
     const savedPresets = await activeStore.listPdfLayoutPresets(actor);
     res.json({
       builtInPresets: BUILT_IN_PDF_PRESETS,
@@ -2145,10 +2254,15 @@ async function startServer() {
   // At shutdown (Ctrl+C, a stop signal or a closed Terminal window) make the last backup first; a second signal stops at once.
   let stopping = false;
   const stop = (signal: NodeJS.Signals) => {
-    if (stopping || !autoBackupService) process.exit(signal === 'SIGINT' ? 130 : signal === 'SIGHUP' ? 129 : 143);
+    if (stopping || !autoBackupService) {
+      if (autoBackupService) void autoBackupService.terminate();
+      process.exit(signal === 'SIGINT' ? 130 : signal === 'SIGHUP' ? 129 : 143);
+    }
     stopping = true;
     console.log('Making the shutdown backup before the studio stops (press Ctrl+C again to skip it)…');
-    const deadline = setTimeout(() => process.exit(1), 120_000);
+    const deadline = setTimeout(() => {
+      void autoBackupService.terminate().finally(() => process.exit(1));
+    }, 120_000);
     deadline.unref();
     void autoBackupService.shutdown().finally(() => process.exit(0));
   };
