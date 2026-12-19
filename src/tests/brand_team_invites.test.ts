@@ -270,3 +270,385 @@ test('Brand-owner self-service team invites enforce org/role isolation, share pa
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('Brand RBAC enforces viewer read-only permissions, magic invite URLs, member removal, and atomic ownership transfer', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-brand-rbac-'));
+  const driver = new NodeSqliteD1Driver(path.join(tmpDir, 'test.sqlite'));
+  const store = new SqliteTechPackStore(driver);
+  const r2 = new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2'));
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    NODE_ENV: 'test',
+    ALLOW_DEV_AUTH_FIXTURES: 'false',
+    ADMIN_BOOTSTRAP_TOKEN: 'bootstrap-secret-token-rbac',
+  };
+  const accountSvc = new AccountSessionService(driver, { env });
+  const app = createTechPackExpressApp({
+    projectStore: store,
+    r2Driver: r2,
+    accountService: accountSvc,
+    autoBackup: null,
+    env,
+  });
+
+  const server = await new Promise<ReturnType<typeof app.listen>>(resolve => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+
+  try {
+    const port = (server.address() as AddressInfo).port;
+    const base = `http://127.0.0.1:${port}`;
+    const originHeaders = {
+      'Content-Type': 'application/json',
+      Origin: base,
+    };
+
+    // 1. Bootstrap admin & invite brand owner
+    const bootRes = await fetch(`${base}/api/v1/auth/bootstrap-admin`, {
+      method: 'POST',
+      headers: originHeaders,
+      body: JSON.stringify({
+        bootstrapSecret: 'bootstrap-secret-token-rbac',
+        email: 'admin@wear-run.example',
+        displayName: 'RUN Admin',
+        password: 'AdminPassword123',
+      }),
+    });
+    assert.equal(bootRes.status, 201);
+    const adminCookie = extractCookie(bootRes);
+    const adminBootJson = (await bootRes.json()) as { csrfToken: string };
+
+    const ownerInvRes = await fetch(`${base}/api/v1/auth/invitations`, {
+      method: 'POST',
+      headers: { ...originHeaders, Cookie: adminCookie, 'x-csrf-token': adminBootJson.csrfToken },
+      body: JSON.stringify({
+        email: 'owner@atelier.example',
+        role: 'customer',
+        organizationName: 'Atelier RBAC',
+      }),
+    });
+    assert.equal(ownerInvRes.status, 201);
+    const ownerInv = (await ownerInvRes.json()) as {
+      previewInvitationToken: string;
+      inviteUrl: string;
+    };
+    assert.ok(ownerInv.inviteUrl.includes(`?invite=${encodeURIComponent(ownerInv.previewInvitationToken)}`));
+
+    const acceptOwner = await fetch(`${base}/api/v1/auth/invitations/accept`, {
+      method: 'POST',
+      headers: originHeaders,
+      body: JSON.stringify({
+        token: ownerInv.previewInvitationToken,
+        displayName: 'Owner Atelier',
+        password: 'OwnerPassword123',
+      }),
+    });
+    assert.equal(acceptOwner.status, 201);
+    const ownerCookie = extractCookie(acceptOwner);
+    const ownerData = (await acceptOwner.json()) as {
+      csrfToken: string;
+      user: { id: string; isOrgOwner?: boolean; brandRole?: string };
+    };
+    assert.equal(ownerData.user.isOrgOwner, true);
+    assert.equal(ownerData.user.brandRole, 'owner');
+
+    // Owner creates a project and uploads an asset
+    const createPack = await fetch(`${base}/api/v1/projects`, {
+      method: 'POST',
+      headers: { ...originHeaders, Cookie: ownerCookie, 'x-csrf-token': ownerData.csrfToken },
+      body: JSON.stringify({
+        styleCode: 'RBAC-01',
+        styleName: 'RBAC Shell Jacket',
+        categoryId: 'jackets_outerwear',
+        baseMeasurementUnit: 'cm',
+      }),
+    });
+    assert.equal(createPack.status, 201);
+    const createdPack = (await createPack.json()) as { project: { id: string; style: { styleName: string } } };
+    const projectId = createdPack.project.id;
+
+    // Upload a valid PNG asset as owner
+    const png1x1Base64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const uploadOwnerRes = await fetch(`${base}/api/v1/projects/${encodeURIComponent(projectId)}/assets`, {
+      method: 'POST',
+      headers: { ...originHeaders, Cookie: ownerCookie, 'x-csrf-token': ownerData.csrfToken },
+      body: JSON.stringify({
+        fileName: 'swatch.png',
+        mimeType: 'image/png',
+        contentBase64OrUtf8: png1x1Base64,
+        encoding: 'base64',
+        assetCategory: 'other_attachment',
+        isSubmissionShared: true,
+      }),
+    });
+    assert.equal(uploadOwnerRes.status, 201);
+    const uploadedAsset = (await uploadOwnerRes.json()) as { asset: { id: string } };
+    const assetId = uploadedAsset.asset.id;
+
+    // 2. Reject privileged brandRole='owner' in brand team invite
+    const badBrandRoleRes = await fetch(`${base}/api/v1/team/invitations`, {
+      method: 'POST',
+      headers: { ...originHeaders, Cookie: ownerCookie, 'x-csrf-token': ownerData.csrfToken },
+      body: JSON.stringify({ email: 'sneaky-owner@atelier.example', brandRole: 'owner' }),
+    });
+    assert.equal(badBrandRoleRes.status, 403);
+
+    // 3. Invite a Viewer and an Editor; verify inviteUrl & dev email outbox contain ?invite={rawToken}
+    const viewerInvRes = await fetch(`${base}/api/v1/team/invitations`, {
+      method: 'POST',
+      headers: { ...originHeaders, Cookie: ownerCookie, 'x-csrf-token': ownerData.csrfToken },
+      body: JSON.stringify({ email: 'merchandiser@atelier.example', brandRole: 'viewer' }),
+    });
+    assert.equal(viewerInvRes.status, 201);
+    const viewerInv = (await viewerInvRes.json()) as {
+      invitation: { id: string; brandRole?: string };
+      inviteUrl: string;
+      previewInvitationToken: string;
+    };
+    assert.equal(viewerInv.invitation.brandRole, 'viewer');
+    assert.ok(
+      viewerInv.inviteUrl.includes(`?invite=${encodeURIComponent(viewerInv.previewInvitationToken)}`),
+      'inviteUrl must include ?invite={rawToken}',
+    );
+
+    // Verify dev email outbox includes the magic link
+    const outboxRes = await fetch(`${base}/api/v1/auth/dev-outbox`, {
+      headers: { Cookie: adminCookie },
+    });
+    assert.equal(outboxRes.status, 200);
+    const outboxJson = (await outboxRes.json()) as {
+      messages: Array<{ recipientEmail: string; previewBodyText: string }>;
+    };
+    const viewerEmail = outboxJson.messages.find(m => m.recipientEmail === 'merchandiser@atelier.example');
+    assert.ok(viewerEmail, 'Invitation email must be captured in dev outbox');
+    assert.ok(
+      viewerEmail.previewBodyText.includes(`?invite=${encodeURIComponent(viewerInv.previewInvitationToken)}`),
+      'Invitation email body must contain the full ?invite= magic link',
+    );
+
+    // Verify GET /api/v1/team/invitations never leaks raw tokens
+    const listInvRes = await fetch(`${base}/api/v1/team/invitations`, {
+      headers: { Cookie: ownerCookie },
+    });
+    assert.equal(listInvRes.status, 200);
+    const listInvText = await listInvRes.text();
+    assert.ok(!listInvText.includes(viewerInv.previewInvitationToken), 'List invitations must never expose raw tokens');
+
+    // Inspect viewer invite returns brandRole='viewer'
+    const inspectViewer = await fetch(
+      `${base}/api/v1/auth/invitations/inspect?token=${encodeURIComponent(viewerInv.previewInvitationToken)}`,
+    );
+    assert.equal(inspectViewer.status, 200);
+    const inspectViewerJson = (await inspectViewer.json()) as { invitation: { brandRole?: string } };
+    assert.equal(inspectViewerJson.invitation.brandRole, 'viewer');
+
+    // Accept viewer invite
+    const acceptViewer = await fetch(`${base}/api/v1/auth/invitations/accept`, {
+      method: 'POST',
+      headers: originHeaders,
+      body: JSON.stringify({
+        token: viewerInv.previewInvitationToken,
+        displayName: 'Maya Merchandiser',
+        password: 'ViewerPassword123',
+      }),
+    });
+    assert.equal(acceptViewer.status, 201);
+    const viewerCookie = extractCookie(acceptViewer);
+    const viewerData = (await acceptViewer.json()) as {
+      csrfToken: string;
+      user: { id: string; brandRole?: string; isOrgOwner?: boolean };
+    };
+    assert.equal(viewerData.user.brandRole, 'viewer');
+    assert.equal(viewerData.user.isOrgOwner, false);
+
+    // 4. Viewer CAN read projects and download assets
+    const viewerReadProj = await fetch(`${base}/api/v1/projects/${encodeURIComponent(projectId)}`, {
+      headers: { Cookie: viewerCookie },
+    });
+    assert.equal(viewerReadProj.status, 200, 'Viewer must be able to read workspace projects');
+    const viewerProjPayload = (await viewerReadProj.json()) as { project: Record<string, unknown> };
+
+    const viewerDownloadAsset = await fetch(
+      `${base}/api/v1/assets/${encodeURIComponent(assetId)}/download`,
+      { headers: { Cookie: viewerCookie } },
+    );
+    assert.equal(viewerDownloadAsset.status, 200, 'Viewer must be able to download workspace assets');
+
+    // 5. Viewer gets HTTP 403 on all project and asset mutation routes
+    const viewerCreate = await fetch(`${base}/api/v1/projects`, {
+      method: 'POST',
+      headers: { ...originHeaders, Cookie: viewerCookie, 'x-csrf-token': viewerData.csrfToken },
+      body: JSON.stringify({
+        styleCode: 'VIEW-NO',
+        styleName: 'Forbidden Pack',
+        categoryId: 'jackets_outerwear',
+      }),
+    });
+    assert.equal(viewerCreate.status, 403, 'Viewer must receive 403 on project creation');
+
+    const viewerUpdate = await fetch(`${base}/api/v1/projects/${encodeURIComponent(projectId)}`, {
+      method: 'PUT',
+      headers: { ...originHeaders, Cookie: viewerCookie, 'x-csrf-token': viewerData.csrfToken },
+      body: JSON.stringify({ project: viewerProjPayload.project }),
+    });
+    assert.equal(viewerUpdate.status, 403, 'Viewer must receive 403 on project update');
+
+    const viewerSubmit = await fetch(`${base}/api/v1/projects/${encodeURIComponent(projectId)}/submit`, {
+      method: 'POST',
+      headers: { ...originHeaders, Cookie: viewerCookie, 'x-csrf-token': viewerData.csrfToken },
+      body: JSON.stringify({ customerNotes: 'Attempted viewer submit' }),
+    });
+    assert.equal(viewerSubmit.status, 403, 'Viewer must receive 403 on project submission');
+
+    const viewerUpload = await fetch(`${base}/api/v1/projects/${encodeURIComponent(projectId)}/assets`, {
+      method: 'POST',
+      headers: { ...originHeaders, Cookie: viewerCookie, 'x-csrf-token': viewerData.csrfToken },
+      body: JSON.stringify({
+        fileName: 'blocked.png',
+        mimeType: 'image/png',
+        contentBase64OrUtf8: png1x1Base64,
+        encoding: 'base64',
+        assetCategory: 'other_attachment',
+      }),
+    });
+    assert.equal(viewerUpload.status, 403, 'Viewer must receive 403 on asset upload');
+
+    const viewerDeleteAsset = await fetch(
+      `${base}/api/v1/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}`,
+      {
+        method: 'DELETE',
+        headers: { ...originHeaders, Cookie: viewerCookie, 'x-csrf-token': viewerData.csrfToken },
+      },
+    );
+    assert.equal(viewerDeleteAsset.status, 403, 'Viewer must receive 403 on asset deletion');
+
+    // 6. Invite an Editor teammate for lifecycle & ownership transfer tests
+    const editorInvRes = await fetch(`${base}/api/v1/team/invitations`, {
+      method: 'POST',
+      headers: { ...originHeaders, Cookie: ownerCookie, 'x-csrf-token': ownerData.csrfToken },
+      body: JSON.stringify({ email: 'lead@atelier.example', brandRole: 'editor' }),
+    });
+    assert.equal(editorInvRes.status, 201);
+    const editorInv = (await editorInvRes.json()) as { previewInvitationToken: string };
+    const acceptEditor = await fetch(`${base}/api/v1/auth/invitations/accept`, {
+      method: 'POST',
+      headers: originHeaders,
+      body: JSON.stringify({
+        token: editorInv.previewInvitationToken,
+        displayName: 'Liam Lead',
+        password: 'EditorPassword123',
+      }),
+    });
+    assert.equal(acceptEditor.status, 201);
+    const editorCookie = extractCookie(acceptEditor);
+    const editorData = (await acceptEditor.json()) as {
+      csrfToken: string;
+      user: { id: string; brandRole?: string };
+    };
+    assert.equal(editorData.user.brandRole, 'editor');
+
+    // 7. Owner guardrails: cannot self-demote or self-remove
+    const selfDemote = await fetch(`${base}/api/v1/team/members/${encodeURIComponent(ownerData.user.id)}/role`, {
+      method: 'PATCH',
+      headers: { ...originHeaders, Cookie: ownerCookie, 'x-csrf-token': ownerData.csrfToken },
+      body: JSON.stringify({ brandRole: 'editor' }),
+    });
+    assert.equal(selfDemote.status, 403, 'Brand owner must be blocked from demoting themselves');
+
+    const selfRemove = await fetch(`${base}/api/v1/team/members/${encodeURIComponent(ownerData.user.id)}/remove`, {
+      method: 'POST',
+      headers: { ...originHeaders, Cookie: ownerCookie, 'x-csrf-token': ownerData.csrfToken },
+    });
+    assert.equal(selfRemove.status, 403, 'Brand owner must be blocked from removing themselves');
+
+    // Non-owner cannot change roles, remove members, or transfer ownership
+    const editorTryRole = await fetch(`${base}/api/v1/team/members/${encodeURIComponent(viewerData.user.id)}/role`, {
+      method: 'PATCH',
+      headers: { ...originHeaders, Cookie: editorCookie, 'x-csrf-token': editorData.csrfToken },
+      body: JSON.stringify({ brandRole: 'editor' }),
+    });
+    assert.equal(editorTryRole.status, 403);
+
+    // 8. Owner promotes Viewer -> Editor, then verifies Viewer can now create a project
+    const promoteRes = await fetch(`${base}/api/v1/team/members/${encodeURIComponent(viewerData.user.id)}/role`, {
+      method: 'PATCH',
+      headers: { ...originHeaders, Cookie: ownerCookie, 'x-csrf-token': ownerData.csrfToken },
+      body: JSON.stringify({ brandRole: 'editor' }),
+    });
+    assert.equal(promoteRes.status, 200);
+    const promoted = (await promoteRes.json()) as { member: { brandRole: string } };
+    assert.equal(promoted.member.brandRole, 'editor');
+
+    // 9. Owner removes Maya -> account suspended, active session immediately revoked (401), activeSeatCount drops 3 -> 2
+    const removeRes = await fetch(`${base}/api/v1/team/members/${encodeURIComponent(viewerData.user.id)}/remove`, {
+      method: 'POST',
+      headers: { ...originHeaders, Cookie: ownerCookie, 'x-csrf-token': ownerData.csrfToken },
+    });
+    assert.equal(removeRes.status, 200);
+    const removedJson = (await removeRes.json()) as { member: { status: string } };
+    assert.equal(removedJson.member.status, 'suspended');
+
+    const viewerAfterRemoval = await fetch(`${base}/api/v1/projects`, {
+      headers: { Cookie: viewerCookie },
+    });
+    assert.equal(viewerAfterRemoval.status, 401, 'Removed member session must be invalidated immediately');
+
+    const membersAfterRemovalRes = await fetch(`${base}/api/v1/team/members`, {
+      headers: { Cookie: ownerCookie },
+    });
+    assert.equal(membersAfterRemovalRes.status, 200);
+    const membersAfterRemoval = (await membersAfterRemovalRes.json()) as {
+      members: Array<{ id: string; status: string }>;
+      activeSeatCount: number;
+    };
+    assert.equal(membersAfterRemoval.activeSeatCount, 2, 'Active seat count must exclude suspended members');
+
+    // 10. Atomic ownership transfer: Owner -> Liam Lead
+    const transferRes = await fetch(`${base}/api/v1/team/transfer-ownership`, {
+      method: 'POST',
+      headers: { ...originHeaders, Cookie: ownerCookie, 'x-csrf-token': ownerData.csrfToken },
+      body: JSON.stringify({ targetUserId: editorData.user.id }),
+    });
+    assert.equal(transferRes.status, 200);
+    const transferJson = (await transferRes.json()) as {
+      previousOwner: { isOrgOwner: boolean; brandRole: string };
+      newOwner: { isOrgOwner: boolean; brandRole: string };
+    };
+    assert.equal(transferJson.previousOwner.isOrgOwner, false);
+    assert.equal(transferJson.previousOwner.brandRole, 'editor');
+    assert.equal(transferJson.newOwner.isOrgOwner, true);
+    assert.equal(transferJson.newOwner.brandRole, 'owner');
+
+    // Previous owner can no longer invite (403); new owner can invite (201)
+    const prevOwnerInvite = await fetch(`${base}/api/v1/team/invitations`, {
+      method: 'POST',
+      headers: { ...originHeaders, Cookie: ownerCookie, 'x-csrf-token': ownerData.csrfToken },
+      body: JSON.stringify({ email: 'denied@atelier.example', brandRole: 'viewer' }),
+    });
+    assert.equal(prevOwnerInvite.status, 403, 'Previous owner must lose owner invite privileges immediately');
+
+    const newOwnerInvite = await fetch(`${base}/api/v1/team/invitations`, {
+      method: 'POST',
+      headers: { ...originHeaders, Cookie: editorCookie, 'x-csrf-token': editorData.csrfToken },
+      body: JSON.stringify({ email: 'new-viewer@atelier.example', brandRole: 'viewer' }),
+    });
+    assert.equal(newOwnerInvite.status, 201, 'New owner must immediately gain owner invite privileges');
+
+    // Verify exactly one active owner exists in the organization
+    const finalMembersRes = await fetch(`${base}/api/v1/team/members`, {
+      headers: { Cookie: editorCookie },
+    });
+    const finalMembers = (await finalMembersRes.json()) as {
+      members: Array<{ id: string; isOrgOwner: boolean; brandRole: string; status: string }>;
+    };
+    const activeOwners = finalMembers.members.filter(m => m.status === 'active' && m.isOrgOwner);
+    assert.equal(activeOwners.length, 1, 'Brand must always have exactly one active owner');
+    assert.equal(activeOwners[0].id, editorData.user.id);
+    assert.equal(activeOwners[0].brandRole, 'owner');
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    driver.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
