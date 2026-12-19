@@ -39,6 +39,7 @@ import { DeferredMenu } from '../../components/DeferredMenu';
 import { Select, SelectItem } from '../../components/Select';
 import { Sheet } from '../../components/Sheet';
 import { StatusChip } from '../../components/StatusChip';
+import { StatusMessage } from '../../components/StatusMessage';
 import { PDF_STUDIO } from '../../copy/terms';
 import {
   PdfPageReadingView,
@@ -858,31 +859,29 @@ export function FactoryPdfStudio({
         </section>
       )}
 
-      {(stalePrintSettings || staleSavedVersion) && (
-        <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash p-4">
-          <p className="text-[15px] text-text">
-            {stalePrintSettings ? PDF_STUDIO.staleSettings : PDF_STUDIO.stalePack}
-          </p>
+      <StatusMessage
+        message={
+          stalePrintSettings
+            ? PDF_STUDIO.staleSettings
+            : staleSavedVersion
+              ? PDF_STUDIO.stalePack
+              : null
+        }
+        tone="info"
+        action={
           <Button size="small" onPress={() => void handleGeneratePreview()}>
             {PDF_STUDIO.refreshPreview}
           </Button>
-        </div>
-      )}
+        }
+      />
 
-      {statusMessage && (
-        <div
-          role="status"
-          data-testid="pdf-studio-status-banner"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash p-4"
-        >
-          <p className={`text-[15px] ${statusMessage.type === 'err' ? 'text-danger' : 'text-text'}`}>
-            {statusMessage.text}
-          </p>
-          <Button size="small" variant="quiet" onPress={() => setStatusMessage(null)}>
-            Dismiss
-          </Button>
-        </div>
-      )}
+      <StatusMessage
+        testId="pdf-studio-status-banner"
+        message={statusMessage?.text ?? null}
+        tone={statusMessage?.type === 'err' ? 'error' : 'success'}
+        onDismiss={() => setStatusMessage(null)}
+        dismissLabel="Dismiss status message"
+      />
 
       {/* Warnings summary */}
       {generatedPdf && generatedPdf.layoutModel.warnings.length > 0 && (

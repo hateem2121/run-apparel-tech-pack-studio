@@ -1,5 +1,6 @@
 import { useModalFocus } from './useModalFocus';
 import React, { useEffect, useRef, useState } from 'react';
+import { StatusMessage } from '../ui/components/StatusMessage';
 import { WorkspaceRole } from '../domain/schemas';
 import { ApiRequestError, techPackApiClient } from '../services/apiClient';
 import {
@@ -507,14 +508,13 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
         </nav>
 
         <div ref={panel} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-5">
-          {statusBanner && (
-            <div role={statusBanner.type === 'error' ? 'alert' : 'status'}
-              className={`mb-3 rounded-lg border p-3 text-sm [overflow-wrap:anywhere] ${statusBanner.type === 'error'
-                ? 'border-danger bg-surface text-danger'
-                : 'border-line-control bg-wash text-text'}`}>
-              {statusBanner.text}
-            </div>
-          )}
+          <StatusMessage
+            message={statusBanner?.text ?? null}
+            tone={statusBanner?.type === 'error' ? 'error' : 'success'}
+            className={`mb-3 rounded-lg border p-3 text-sm [overflow-wrap:anywhere] ${statusBanner?.type === 'error'
+              ? 'border-danger bg-surface text-danger'
+              : 'border-line-control bg-wash text-text'}`}
+          />
 
           {activeTab === 'profile' && (
             <div className="space-y-4">

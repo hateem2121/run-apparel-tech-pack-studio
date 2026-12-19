@@ -22,6 +22,7 @@ import {
 import { sizeLabelLines } from '../../../domain/productSafetyEngine';
 import type { LabelPackagingSpec, TechPackProject } from '../../../domain/schemas';
 import { Button } from '../../components/Button';
+import { StatusMessage } from '../../components/StatusMessage';
 import { CheckboxRow } from '../../components/CheckboxRow';
 import { DecimalCellInput } from '../../components/DecimalField';
 import { MediaAttachmentStrip } from '../../components/MediaAttachmentStrip';
@@ -822,11 +823,7 @@ export function LabelsCareTab({ project, isReadOnly, actorId, onChange }: Labels
 
   return (
     <div className="flex flex-col gap-6">
-      {status && (
-        <p role="status" aria-live="polite" className="sr-only">
-          {status}
-        </p>
-      )}
+      <StatusMessage message={status} tone="info" visuallyHidden />
 
       {/* 1. Garment labels */}
       <section aria-labelledby="sewing-labels-title" className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6">

@@ -8,6 +8,7 @@ import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { Sheet } from '../../components/Sheet';
 import { StatusChip } from '../../components/StatusChip';
+import { StatusMessage } from '../../components/StatusMessage';
 import { IMPORT_FLOW } from '../../copy/terms';
 import { TARGET_DOMAIN_LABELS } from './importHelpers';
 
@@ -96,16 +97,13 @@ export function PastImportsSheet({
       <div className="flex flex-col gap-6" data-testid="import-history-stage">
         <p className="text-[15px] text-muted">{IMPORT_FLOW.pastImportsHelp}</p>
 
-        {message && (
-          <p
-            role="status"
-            className={`rounded-card bg-wash p-3 text-[15px] ${
-              message.tone === 'ok' ? 'text-text' : 'text-danger'
-            }`}
-          >
-            {message.text}
-          </p>
-        )}
+        <StatusMessage
+          message={message?.text ?? null}
+          tone={message?.tone === 'error' ? 'error' : 'success'}
+          className={`rounded-card bg-wash p-3 text-[15px] ${
+            message?.tone === 'ok' ? 'text-text' : 'text-danger'
+          }`}
+        />
 
         {loading ? (
           <p className="text-[15px] text-muted">Loading past imports…</p>

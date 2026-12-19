@@ -9,6 +9,7 @@ import { Button } from '../../components/Button';
 import { MediaAttachmentStrip } from '../../components/MediaAttachmentStrip';
 import { Select, SelectItem } from '../../components/Select';
 import { Sheet } from '../../components/Sheet';
+import { StatusMessage } from '../../components/StatusMessage';
 import { TechnicalDetailsDisclosure } from '../../components/TechnicalDetailsDisclosure';
 import { TextField } from '../../components/TextField';
 import { SEWING_STEP } from '../../copy/terms';
@@ -284,11 +285,7 @@ export function SewingTab({ project, isReadOnly, actorId, onChange }: SewingTabP
 
   return (
     <section aria-labelledby="sewing-ops-title" className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6">
-      {status && (
-        <p role="status" aria-live="polite" className="sr-only">
-          {status}
-        </p>
-      )}
+      <StatusMessage message={status} tone="info" visuallyHidden />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-col gap-1">
           <h3 id="sewing-ops-title" className="text-body font-bold">

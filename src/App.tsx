@@ -27,6 +27,7 @@ import {
 import { DEV_FIXTURE_IDENTITIES } from './services/authService';
 import { ActorIdentity, CreateProjectInput, ProjectListEntry, ProjectListFilter } from './services/contracts';
 import { Button } from './ui/components/Button';
+import { StatusMessage } from './ui/components/StatusMessage';
 import { editorViewFromMode, writeEditorView } from './ui/editor/viewPreference';
 import { HomeFrame, HomeTitle, isFirstVisit } from './ui/home/HomeTitle';
 import { AppHeader } from './ui/shell/AppHeader';
@@ -1122,26 +1123,18 @@ export default function App() {
       />
 
       {/* Feedback Banner */}
-      {statusBanner && (
-        <div
-          role="status"
-          className={`flex items-center justify-between border-b px-6 py-2 text-[14px] ${
-            statusBanner.type === 'error'
-              ? 'border-danger bg-surface text-danger'
-              : 'border-line bg-wash text-text'
-          }`}
-        >
-          <span>{statusBanner.message}</span>
-          <button
-            type="button"
-            onClick={() => setStatusBanner(null)}
-            aria-label="Dismiss notification banner"
-            className="ml-4 inline-flex min-h-11 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-button px-2 font-semibold underline outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
+      <StatusMessage
+        message={statusBanner?.message ?? null}
+        tone={statusBanner?.type === 'error' ? 'error' : 'success'}
+        onDismiss={() => setStatusBanner(null)}
+        dismissLabel="Dismiss notification banner"
+        dismissVariant="link"
+        className={`flex items-center justify-between border-b px-6 py-2 text-[14px] ${
+          statusBanner?.type === 'error'
+            ? 'border-danger bg-surface text-danger'
+            : 'border-line bg-wash text-text'
+        }`}
+      />
 
       {/* Main Content Viewport */}
       <main

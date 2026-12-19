@@ -34,6 +34,7 @@ import { Dialog } from '../../components/Dialog';
 import { Select, SelectItem } from '../../components/Select';
 import { Sheet } from '../../components/Sheet';
 import { StatusChip } from '../../components/StatusChip';
+import { StatusMessage } from '../../components/StatusMessage';
 import { StepFlow, type FlowStep } from '../../components/StepFlow';
 import { TextField } from '../../components/TextField';
 import { IMPORT_FLOW } from '../../copy/terms';
@@ -1280,19 +1281,23 @@ function ImportSteps({
         </p>
       )}
 
-      {statusMessage && (stepKey === 'choose' || !statusMessage.includes('Click Next')) && (
-        <p role="status" className="flex items-center gap-2 rounded-card bg-surface p-3 text-[15px] text-text">
-          <Check className="size-4 shrink-0 text-accent" aria-hidden />
-          {statusMessage}
-        </p>
-      )}
-
-      {errorMessage && (
-        <div role="alert" className="rounded-card bg-wash p-4 text-[15px] text-danger">
-          <p className="font-bold">File needs attention</p>
-          <p className="mt-1">{errorMessage}</p>
-        </div>
-      )}
+      <StatusMessage
+        message={
+          errorMessage
+            ? errorMessage
+            : statusMessage && (stepKey === 'choose' || !statusMessage.includes('Click Next'))
+              ? statusMessage
+              : null
+        }
+        tone={errorMessage ? 'error' : 'success'}
+        title={errorMessage ? 'File needs attention' : undefined}
+        icon={!errorMessage ? <Check className="size-4 shrink-0 text-accent" aria-hidden /> : undefined}
+        className={
+          errorMessage
+            ? 'rounded-card bg-wash p-4 text-[15px] text-danger'
+            : 'rounded-card bg-surface p-3 text-[15px] text-text'
+        }
+      />
 
       <StepFlow
         label={IMPORT_FLOW.title}

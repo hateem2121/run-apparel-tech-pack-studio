@@ -3,6 +3,7 @@ import { Form } from 'react-aria-components';
 import type { WorkspaceRole } from '../../domain/schemas';
 import { ApiRequestError, techPackApiClient } from '../../services/apiClient';
 import { Button } from '../components/Button';
+import { StatusMessage } from '../components/StatusMessage';
 import { TextField } from '../components/TextField';
 import { ACCOUNT } from '../copy/terms';
 
@@ -57,11 +58,11 @@ export function SignInPage({ emailDeliveryMode, bootstrapStatus, onAuthChanged, 
         </h1>
         {mode === 'sign_in' && <p className="text-muted">{ACCOUNT.signInIntro}</p>}
       </div>
-      {message && (
-        <p role={message.tone === 'error' ? 'alert' : 'status'} className="rounded-card bg-wash px-4 py-3">
-          {message.text}
-        </p>
-      )}
+      <StatusMessage
+        message={message?.text ?? null}
+        tone={message?.tone ?? 'info'}
+        className="rounded-card bg-wash px-4 py-3"
+      />
 
       {mode === 'sign_in' && (
         <SignInForm

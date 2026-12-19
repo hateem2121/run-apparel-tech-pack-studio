@@ -6,6 +6,7 @@ import { Button } from '../../components/Button';
 import { CheckboxRow } from '../../components/CheckboxRow';
 import { Select, SelectItem } from '../../components/Select';
 import { StatusChip } from '../../components/StatusChip';
+import { StatusMessage } from '../../components/StatusMessage';
 import { DRAWINGS_STEP } from '../../copy/terms';
 import {
   ACCEPTED_FILE_EXTENSIONS,
@@ -98,15 +99,11 @@ export function FilesSection({
         <p className="text-[15px] text-muted">{DRAWINGS_STEP.filesHelp}</p>
       </div>
 
-      {banner && (
-        <p
-          role={banner.tone === 'err' ? 'alert' : 'status'}
-          aria-live="polite"
-          className={`rounded-card bg-raised p-3 text-[15px] ${banner.tone === 'err' ? 'text-danger' : 'text-accent'}`}
-        >
-          {banner.text}
-        </p>
-      )}
+      <StatusMessage
+        message={banner?.text ?? null}
+        tone={banner?.tone === 'err' ? 'error' : 'success'}
+        className={`rounded-card bg-raised p-3 text-[15px] ${banner?.tone === 'err' ? 'text-danger' : 'text-accent'}`}
+      />
 
       {!isReadOnly && (
         <div className="flex flex-col gap-3 rounded-card bg-raised p-4">

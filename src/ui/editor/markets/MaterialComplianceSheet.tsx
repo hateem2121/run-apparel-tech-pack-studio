@@ -26,6 +26,7 @@ import { COUNTRY_NAMES } from '../../../domain/labelSheetEngine';
 import type { MaterialSpec, TechPackProject } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
 import { Button } from '../../components/Button';
+import { StatusMessage } from '../../components/StatusMessage';
 import { DecimalField } from '../../components/DecimalField';
 import { normalizeOptionalIsoDate, parseMeasureInput } from '../../components/measureInput';
 import { Select, SelectItem } from '../../components/Select';
@@ -149,11 +150,11 @@ export function MaterialComplianceSheet({
     >
       {close => (
         <div className="flex flex-col gap-6">
-          {uploadStatus && (
-            <p role="status" aria-live="polite" className="rounded-card bg-surface px-4 py-2 text-[15px]">
-              {uploadStatus}
-            </p>
-          )}
+          <StatusMessage
+            message={uploadStatus}
+            tone="info"
+            className="rounded-card bg-surface px-4 py-2 text-[15px]"
+          />
 
           {/* Chemical checks */}
           <section className="flex flex-col gap-4 rounded-card bg-surface p-4">

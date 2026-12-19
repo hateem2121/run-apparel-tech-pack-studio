@@ -23,6 +23,7 @@ import { normalizeOptionalIsoDate } from '../../components/measureInput';
 import { Select, SelectItem } from '../../components/Select';
 import { SelectWithCustom } from '../../components/SelectWithCustom';
 import { Sheet } from '../../components/Sheet';
+import { StatusMessage } from '../../components/StatusMessage';
 import { StatusChip } from '../../components/StatusChip';
 import { TextField } from '../../components/TextField';
 import { SEWING_STEP } from '../../copy/terms';
@@ -456,11 +457,7 @@ export function QualityTab({ project, isReadOnly, actorId, onChange }: QualityTa
 
   return (
     <div className="flex flex-col gap-6">
-      {status && (
-        <p role="status" aria-live="polite" className="sr-only">
-          {status}
-        </p>
-      )}
+      <StatusMessage message={status} tone="info" visuallyHidden />
 
       {/* 1. Quality & lab tests */}
       <section aria-labelledby="sewing-qa-title" className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6">

@@ -11,6 +11,7 @@ import {
 } from '../../../domain/schemas';
 import { Button } from '../../components/Button';
 import { DecimalCellInput } from '../../components/DecimalField';
+import { StatusMessage } from '../../components/StatusMessage';
 import { MATERIALS_STEP } from '../../copy/terms';
 import {
   applyPartUnit,
@@ -445,11 +446,7 @@ export function MaterialsExpertTables({
         )}
       </section>
 
-      {status && (
-        <p role="status" aria-live="polite" className="text-[15px] text-muted">
-          {status}
-        </p>
-      )}
+      <StatusMessage message={status} tone="info" className="text-[15px] text-muted" />
     </div>
   );
 }

@@ -9,6 +9,7 @@ import type {
 import { Button } from '../components/Button';
 import { ChoiceCards } from '../components/ChoiceCards';
 import { StatusChip } from '../components/StatusChip';
+import { StatusMessage } from '../components/StatusMessage';
 import { TextField } from '../components/TextField';
 import { ACCOUNT, THEME } from '../copy/terms';
 import { parseThemeChoice, THEME_OPTIONS, useThemeChoice } from '../theme/themePreference';
@@ -158,11 +159,11 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut }:
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-col gap-8 rounded-panel bg-bg p-4 font-display text-body text-text sm:p-8">
       <h1 className="text-[28px] font-bold">{ACCOUNT.accountTitle}</h1>
-      {message && (
-        <p role={message.tone === 'error' ? 'alert' : 'status'} className="rounded-card bg-wash px-4 py-3">
-          {message.text}
-        </p>
-      )}
+      <StatusMessage
+        message={message?.text ?? null}
+        tone={message?.tone ?? 'info'}
+        className="rounded-card bg-wash px-4 py-3"
+      />
 
       <section aria-labelledby="account-who" className="flex flex-col gap-1 rounded-card bg-surface p-5">
         <h2 id="account-who" className="text-[22px] font-bold break-words">{actor.displayName}</h2>

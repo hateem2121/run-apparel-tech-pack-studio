@@ -97,9 +97,11 @@ test('the first administrator is set up once, and the link then goes away', asyn
 test('sign in with a real account; a wrong password says what to do and not whether the email exists', async ({ page }) => {
   await signedOut(page);
   await signIn(page, ADMIN.email, 'Not-the-password-1');
-  const wrongPassword = await page.getByRole('alert').innerText();
+  const signInAlert = page.locator('#main-content').getByRole('alert');
+  await expect(signInAlert).toBeVisible();
+  const wrongPassword = await signInAlert.innerText();
   await signIn(page, 'nobody-here@example.test', 'Not-the-password-1');
-  await expect(page.getByRole('alert')).toHaveText(wrongPassword);
+  await expect(signInAlert).toHaveText(wrongPassword);
   expect(wrongPassword).toMatch(/try again|reset/i);
   expect(wrongPassword).not.toMatch(/not found|no account|unknown|exist/i);
 
@@ -145,7 +147,7 @@ test('reset a password with a code', async ({ page }) => {
   await page.getByRole('heading', SIGN_IN).waitFor();
 
   await signIn(page, CUSTOMER.email, CUSTOMER.password);
-  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(page.locator('#main-content').getByRole('alert')).toBeVisible();
   await signIn(page, CUSTOMER.email, CUSTOMER.newPassword);
   await page.getByRole('heading', { name: 'Your tech packs', level: 1 }).waitFor();
 });

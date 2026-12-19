@@ -12,6 +12,7 @@ import {
 } from '../../../domain/schemas';
 import { Button } from '../../components/Button';
 import { StatusChip } from '../../components/StatusChip';
+import { StatusMessage } from '../../components/StatusMessage';
 import { TechnicalDetailsDisclosure } from '../../components/TechnicalDetailsDisclosure';
 import { MATERIALS_STEP } from '../../copy/terms';
 import type { EditorView } from '../EditorFrame';
@@ -146,11 +147,7 @@ export function MaterialsStep({
 
   return (
     <div className="flex flex-col gap-6" data-testid="materials-step">
-      {announcement && (
-        <p role="status" aria-live="polite" className="sr-only">
-          {announcement}
-        </p>
-      )}
+      <StatusMessage message={announcement} tone="info" visuallyHidden />
 
       {/* 3 clean unified tabs */}
       <div
