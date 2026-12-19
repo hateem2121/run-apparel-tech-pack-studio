@@ -232,7 +232,7 @@ export function MaterialsStep({
           </div>
 
           {!isReadOnly && (
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="hidden flex-wrap items-center gap-2 sm:flex">
               <span className="text-[15px] font-semibold text-muted">Quick add layer:</span>
               {QUICK_LAYER_PRESETS.map(preset => (
                 <button
