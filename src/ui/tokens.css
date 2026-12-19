@@ -66,6 +66,7 @@
 
   --ease-ui: cubic-bezier(0.22, 1, 0.36, 1);
   --ui: 220ms;
+  --ui-exit: 160ms;
 
   /* Sticky chrome offsets for CSS scroll-padding / scroll-margin (WCAG 2.2 SC 2.4.11, Technique C43). */
   --sticky-top-bar: 3.5rem;
@@ -73,11 +74,67 @@
   --sticky-wizard-footer: 8rem;
   --scroll-offset-gap: 0.75rem;
 
-  /* A drawer slides in from the right edge (Sheet). */
+  /* Overlays fade their backdrop in and out cleanly (Dialog, Sheet). */
+  --animate-backdrop-in: backdrop-in var(--ui) var(--ease-ui);
+  @keyframes backdrop-in {
+    from {
+      opacity: 0;
+    }
+  }
+
+  --animate-backdrop-out: backdrop-out var(--ui-exit) var(--ease-ui) forwards;
+  @keyframes backdrop-out {
+    to {
+      opacity: 0;
+    }
+  }
+
+  /* A modal dialog scales and fades gently on enter and exit (Dialog). */
+  --animate-dialog-in: dialog-in var(--ui) var(--ease-ui);
+  @keyframes dialog-in {
+    from {
+      opacity: 0;
+      transform: scale(0.96);
+    }
+  }
+
+  --animate-dialog-out: dialog-out var(--ui-exit) var(--ease-ui) forwards;
+  @keyframes dialog-out {
+    to {
+      opacity: 0;
+      transform: scale(0.96);
+    }
+  }
+
+  /* A drawer slides in from and out to the right edge (Sheet). */
   --animate-sheet-in: sheet-in var(--ui) var(--ease-ui);
   @keyframes sheet-in {
     from {
       transform: translateX(100%);
+    }
+  }
+
+  --animate-sheet-out: sheet-out var(--ui-exit) var(--ease-ui) forwards;
+  @keyframes sheet-out {
+    to {
+      transform: translateX(100%);
+    }
+  }
+
+  /* A popover fades and shifts slightly from its placement anchor (Popover, Menu, Select). */
+  --animate-popover-in: popover-in var(--ui) var(--ease-ui);
+  @keyframes popover-in {
+    from {
+      opacity: 0;
+      transform: var(--popover-enter-transform, translateY(-4px) scale(0.98));
+    }
+  }
+
+  --animate-popover-out: popover-out var(--ui-exit) var(--ease-ui) forwards;
+  @keyframes popover-out {
+    to {
+      opacity: 0;
+      transform: var(--popover-enter-transform, translateY(-4px) scale(0.98));
     }
   }
 

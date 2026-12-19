@@ -910,7 +910,7 @@ export function FactoryPdfStudio({
             <span className="min-w-0">{readinessBreakdown.triggerLabel}</span>
             <ChevronRight
               aria-hidden
-              className={`size-4 shrink-0 text-muted transition-transform duration-(--ui) ${warningsOpen ? 'rotate-90' : ''}`}
+              className={`size-4 shrink-0 text-muted transition-transform duration-(--ui) ease-ui ${warningsOpen ? 'rotate-90' : ''}`}
             />
           </button>
         )}

@@ -134,7 +134,7 @@ export function AppHeader(props: AppHeaderProps) {
             }`}
           >
             Admin tools
-            <ChevronDown aria-hidden className="size-4 transition-transform duration-(--ui) group-open:rotate-180" />
+            <ChevronDown aria-hidden className="size-4 transition-transform duration-(--ui) ease-ui group-open:rotate-180" />
           </summary>
           <div className="z-40 mt-1 flex min-w-48 flex-col rounded-card bg-raised p-2 shadow-lg lg:absolute lg:right-0">
             {adminLinks.map(link => (

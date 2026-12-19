@@ -45,7 +45,7 @@ export function Select({
       value={value}
       onChange={onChange}
       isDisabled={isDisabled}
-      className={hideLabel ? 'flex min-w-0 flex-col' : 'flex flex-col gap-2'}
+      className={hideLabel ? 'group flex min-w-0 flex-col' : 'group flex flex-col gap-2'}
     >
       {!hideLabel && <Label className="text-body font-semibold text-text">{label}</Label>}
       <Button
@@ -55,7 +55,10 @@ export function Select({
         }`}
       >
         <SelectValue className="truncate data-placeholder:text-muted" />
-        <ChevronDown aria-hidden className={compact ? 'size-4 shrink-0 text-muted' : 'size-5 shrink-0 text-muted'} />
+        <ChevronDown
+          aria-hidden
+          className={`${compact ? 'size-4' : 'size-5'} shrink-0 text-muted transition-transform duration-(--ui) ease-ui group-data-open:rotate-180`}
+        />
       </Button>
       {description && <Text slot="description" className="text-[15px] text-muted">{description}</Text>}
       <Popover>

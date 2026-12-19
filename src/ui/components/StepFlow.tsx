@@ -128,7 +128,7 @@ export function StepFlow({
 
       <WizardPanels data-step-flow-panels className="pb-6 short:pb-2">
         {steps.map(each => (
-          <WizardPanel key={each.id} id={each.id} className="flex flex-col gap-6 outline-hidden short:gap-3">
+          <WizardPanel key={each.id} id={each.id} className="flex flex-col gap-6 outline-hidden short:gap-3 motion-safe:animate-step-in">
             <h3 id={`${rootId}-${each.id}`} tabIndex={-1} className="font-display text-[22px] font-bold text-text outline-hidden short:text-[18px]">
               {each.title}
             </h3>

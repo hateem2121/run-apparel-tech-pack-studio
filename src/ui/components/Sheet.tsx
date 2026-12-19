@@ -20,9 +20,13 @@ const WIDTHS = { narrow: 'sm:max-w-md', wide: 'sm:max-w-xl' };
  */
 export function Sheet({ title, children, width = 'narrow', ...overlayProps }: SheetProps) {
   return (
-    <ModalOverlay {...overlayProps} isDismissable className="fixed inset-0 z-50 flex justify-end bg-scrim">
+    <ModalOverlay
+      {...overlayProps}
+      isDismissable
+      className="fixed inset-0 z-50 flex justify-end bg-scrim motion-safe:data-entering:animate-backdrop-in motion-safe:data-exiting:animate-backdrop-out"
+    >
       <Modal
-        className={`flex h-dvh w-full flex-col bg-raised text-text shadow-2xl motion-safe:data-entering:animate-sheet-in ${WIDTHS[width]}`}
+        className={`flex h-dvh w-full flex-col bg-raised text-text shadow-2xl motion-safe:data-entering:animate-sheet-in motion-safe:data-exiting:animate-sheet-out ${WIDTHS[width]}`}
       >
         <AriaDialog className="flex min-h-0 flex-1 flex-col outline-hidden">
           {({ close }) => (

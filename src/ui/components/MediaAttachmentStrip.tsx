@@ -136,7 +136,7 @@ export function MediaAttachmentStrip({
           onDragLeave={() => setDragOver(false)}
           onDrop={handleDrop}
           onClick={() => inputRef.current?.click()}
-          className={`flex min-h-20 cursor-pointer flex-col items-center justify-center gap-1 rounded-card border border-dashed px-4 py-3 text-center text-[15px] text-muted transition-colors ${
+          className={`flex min-h-20 cursor-pointer flex-col items-center justify-center gap-1 rounded-card border border-dashed px-4 py-3 text-center text-[15px] text-muted transition-colors duration-(--ui) ease-ui ${
             dragOver ? 'border-accent bg-wash' : 'border-line-control bg-raised/50 hover:bg-wash/50'
           }`}
         >
@@ -179,7 +179,7 @@ export function MediaAttachmentStrip({
                       onError={() => setNonImageIds(prev => ({ ...prev, [assetId]: true }))}
                       className="size-full object-cover"
                     />
-                    <span className="absolute right-1 bottom-1 rounded-full bg-text/80 p-1 text-bg opacity-0 transition-opacity group-hover:opacity-100">
+                    <span className="absolute right-1 bottom-1 rounded-full bg-text/80 p-1 text-bg opacity-0 transition-opacity duration-(--ui) ease-ui group-hover:opacity-100">
                       <ZoomIn aria-hidden className="size-3.5" />
                     </span>
                   </button>

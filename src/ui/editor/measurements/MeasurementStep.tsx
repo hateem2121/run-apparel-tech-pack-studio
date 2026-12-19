@@ -209,7 +209,7 @@ export function MeasurementStep({
       <details className="group rounded-card bg-wash">
         <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between rounded-card px-4 font-semibold outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus [&::-webkit-details-marker]:hidden">
           All measurements ({rows.length})
-          <span aria-hidden className="transition-transform duration-(--ui) group-open:rotate-180">▾</span>
+          <span aria-hidden className="transition-transform duration-(--ui) ease-ui group-open:rotate-180">▾</span>
         </summary>
         <ol className="flex flex-col gap-1 px-2 pb-2">
           {rows.map((row, rowIndex) => (

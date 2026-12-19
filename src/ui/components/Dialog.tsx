@@ -38,11 +38,11 @@ export function Dialog({
   return (
     <ModalOverlay
       {...overlayProps}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-2 sm:p-4 short:p-2"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-2 sm:p-4 short:p-2 motion-safe:data-entering:animate-backdrop-in motion-safe:data-exiting:animate-backdrop-out"
     >
       <Modal
         data-testid={dataTestId}
-        className={`flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-panel bg-raised text-text shadow-2xl ${SIZES[size]}`}
+        className={`flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-panel bg-raised text-text shadow-2xl motion-safe:data-entering:animate-dialog-in motion-safe:data-exiting:animate-dialog-out ${SIZES[size]}`}
       >
         <AriaDialog
           aria-describedby={ariaDescribedBy}

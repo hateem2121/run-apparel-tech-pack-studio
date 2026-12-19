@@ -60,7 +60,7 @@ export function TabPanel(props: TabPanelProps) {
   return (
     <AriaTabPanel
       {...props}
-      className={composeRenderProps(props.className, extra => `outline-hidden data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-focus ${extra ?? ''}`)}
+      className={composeRenderProps(props.className, extra => `outline-hidden motion-safe:animate-step-in data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-focus ${extra ?? ''}`)}
     />
   );
 }
