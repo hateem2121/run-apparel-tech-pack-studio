@@ -1853,6 +1853,62 @@ test('Milestone 9 — 6. SQLite review queue regression: filters, 5-tier priorit
   }
 });
 
+test('Milestone 9 Backward Compatibility — Legacy SQLite submission rows without submission_records_meta hydrate and transition safely', async () => {
+  const h = createTempHarness();
+  try {
+    const cust = DEV_FIXTURE_IDENTITIES.customer_alpha;
+    const staff = DEV_FIXTURE_IDENTITIES.run_staff;
+    const project = await h.store.createProject(cust, {
+      styleCode: 'RUN-LEG-01',
+      styleName: 'Legacy Milestone 3 Submission Pack',
+      categoryId: 'jackets_outerwear',
+    });
+
+    const legacySubId = 'sub_legacy_m3_backfill_01';
+    const nowIso = new Date().toISOString();
+    await h.store.driver
+      .prepare(
+        `INSERT INTO submissions (
+          id, project_id, organization_id, submitted_revision, submitted_by_user_id,
+          submitted_by_name, submitted_at, customer_notes, review_status, immutable_payload_json, feedback_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_staff_review', ?, '[]')`
+      )
+      .bind(
+        legacySubId,
+        project.id,
+        project.organizationId,
+        project.revisionNumber,
+        cust.userId,
+        cust.displayName,
+        nowIso,
+        'Created before Milestone 9 metadata table existed',
+        JSON.stringify({ ...project, lifecycleState: 'submitted' })
+      )
+      .run();
+
+    // Hydrate via getSubmissionDetail (triggers ensureMetaRowExistsForLegacySubmission)
+    const detail = await h.workflowService.getSubmissionDetail(staff, legacySubId);
+    assert.equal(detail.submission.id, legacySubId);
+    assert.equal(detail.submission.submissionState, 'submitted_awaiting_review');
+    assert.equal(detail.submission.reviewStatus, 'pending_staff_review');
+
+    // Transition via recordReviewDecision
+    const { submission: reviewed } = await h.workflowService.recordReviewDecision(
+      staff,
+      legacySubId,
+      {
+        decision: 'revision_requested',
+        rationale: 'Confirm seam-tape width on legacy submission snapshot.',
+        associatedFeedbackIds: [],
+      }
+    );
+    assert.equal(reviewed.submissionState, 'revision_requested');
+    assert.equal(reviewed.reviewStatus, 'revision_requested');
+  } finally {
+    h.cleanup();
+  }
+});
+
 test('Milestone 9 — 7. SQLite review queue EXPLAIN QUERY PLAN and before-and-after benchmark across 1,000+ historical submissions', async () => {
   const h = createTempHarness();
   try {

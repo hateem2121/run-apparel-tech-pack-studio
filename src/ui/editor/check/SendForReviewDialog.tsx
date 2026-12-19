@@ -1,7 +1,6 @@
 import { CheckCircle2, Download, Eye, FileText, Lock, Paperclip } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Key } from 'react-aria-components';
-import { useMediaQuery } from '../../../components/useMediaQuery';
 import type { ProjectAssetRecord, TechPackProject } from '../../../domain/schemas';
 import type {
   EnrichedSubmissionSummary,
@@ -12,9 +11,8 @@ import { ApiRequestError, techPackApiClient } from '../../../services/apiClient'
 import { downloadBase64File } from '../../../services/browserDownload';
 import { Button } from '../../components/Button';
 import { CheckboxRow } from '../../components/CheckboxRow';
-import { Dialog } from '../../components/Dialog';
+import { ResponsiveDialog } from '../../components/ResponsiveDialog';
 import { Select, SelectItem } from '../../components/Select';
-import { Sheet } from '../../components/Sheet';
 import { StatusChip } from '../../components/StatusChip';
 import { StepFlow, type FlowStep } from '../../components/StepFlow';
 import { TextField } from '../../components/TextField';
@@ -62,7 +60,6 @@ export interface SendForReviewDialogProps {
  */
 export function SendForReviewDialog(props: SendForReviewDialogProps) {
   const { isOpen, onClose } = props;
-  const phone = useMediaQuery('(max-width: 639px)');
   const onOpenChange = (open: boolean) => {
     if (!open) onClose();
   };
@@ -71,12 +68,8 @@ export function SendForReviewDialog(props: SendForReviewDialogProps) {
 
   const body = (close: () => void) => <SendForReviewSteps {...props} onDone={close} />;
 
-  return phone ? (
-    <Sheet title={CHECK_SEND.sendAction} width="wide" isOpen={isOpen} onOpenChange={onOpenChange}>
-      {body}
-    </Sheet>
-  ) : (
-    <Dialog
+  return (
+    <ResponsiveDialog
       title={CHECK_SEND.sendAction}
       size="wide"
       isOpen={isOpen}
@@ -84,7 +77,7 @@ export function SendForReviewDialog(props: SendForReviewDialogProps) {
       isDismissable
     >
       {body}
-    </Dialog>
+    </ResponsiveDialog>
   );
 }
 

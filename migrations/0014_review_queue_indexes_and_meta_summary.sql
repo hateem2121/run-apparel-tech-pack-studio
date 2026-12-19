@@ -1,4 +1,4 @@
--- Migration 0013: Review Queue Indexes & Denormalized Style Summary Columns
+-- Migration 0014: Review Queue Indexes & Denormalized Style Summary Columns
 -- Additive and non-destructive: preserves all immutable submission snapshots
 -- while allowing staff review queue filtering, sorting, and pagination in SQLite/D1
 -- without per-row json_extract(immutable_payload_json) calls or full-table scans.
