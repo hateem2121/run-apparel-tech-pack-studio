@@ -109,9 +109,15 @@ export function guardFactoryCommentsOnSave(
   const result = (incomingComments ?? []).map((incoming): FactoryComment => {
     const before = existingById.get(incoming.id);
     const base: FactoryComment = before
-      ? { ...before, status: incoming.status, response: incoming.response }
+      ? {
+          ...before,
+          status: incoming.status,
+          response: incoming.response,
+          ...(before.replies ? { replies: before.replies } : {}),
+          ...(before.mentions ? { mentions: before.mentions } : {}),
+        }
       : (() => {
-          const { factoryOrganizationId: _org, ...rest } = incoming;
+          const { factoryOrganizationId: _org, replies: _replies, ...rest } = incoming;
           return { ...rest, source: 'reading_copy_file' as const, receivedAt: nowIso, receivedByUserId: actor.userId };
         })();
     const responseChanged = (before?.response ?? '') !== base.response;
