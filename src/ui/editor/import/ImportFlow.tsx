@@ -1182,7 +1182,7 @@ function ImportSteps({
                     <dl className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                       {visibleFields.map((fd) => (
                         <div
-                          key={`${fd.fieldKey}-${fd.fieldLabel}`}
+                          key={`${fd.fieldKey}-${fd.provenance.sourceCellOrRange ?? fd.fieldLabel}`}
                           className="rounded-button bg-raised p-3 text-[15px]"
                         >
                           <dt className="font-semibold text-text [overflow-wrap:anywhere]">{fd.fieldLabel}</dt>

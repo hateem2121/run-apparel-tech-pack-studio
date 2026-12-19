@@ -134,8 +134,8 @@ test('factory PDF studio renders a real PDF preview, reads page text, and downlo
   await expect(canvas).toBeVisible({ timeout: 30_000 });
   await expect.poll(async () => Number(await canvas.getAttribute('data-pdfjs-pages'))).toBeGreaterThan(0);
 
-  // Read this page as text
-  await page.getByText('Read this page as text').click();
+  // Read this page as text via preview toolbar toggle
+  await page.getByTestId('btn-toggle-pdf-page-text').click();
   const reading = page.getByTestId('pdf-page-text');
   await expect(reading).toBeVisible({ timeout: 15_000 });
   await expect(reading).toContainText(pack.style.styleCode);
@@ -146,9 +146,10 @@ test('factory PDF studio renders a real PDF preview, reads page text, and downlo
   const pdfDownload = await pdfDownloadPromise;
   expect(pdfDownload.suggestedFilename()).toMatch(/\.pdf$/i);
 
-  // Download HTML reading copy
+  // Download HTML reading copy from More exports menu
+  await page.getByTestId('btn-pdf-studio-more-exports').click();
   const htmlDownloadPromise = page.waitForEvent('download');
-  await page.getByTestId('btn-download-pdf-reading-copy').click();
+  await page.getByRole('menuitem', { name: 'Download reading copy' }).click();
   const htmlDownload = await htmlDownloadPromise;
   expect(htmlDownload.suggestedFilename()).toMatch(/Reading_copy\.html$/i);
 });

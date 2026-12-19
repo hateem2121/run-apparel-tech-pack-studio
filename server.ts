@@ -347,10 +347,20 @@ export function createTechPackExpressApp(options?: {
     next();
   });
 
+  const formatBootstrapStatus = (
+    status: Awaited<ReturnType<typeof activeAccountSvc.getBootstrapStatus>>,
+    includeAdminDetails: boolean,
+  ) =>
+    includeAdminDetails
+      ? status
+      : {
+          isBootstrapped: status.isBootstrapped,
+          bootstrapTokenConfigured: status.bootstrapTokenConfigured,
+        };
+
   // 1. System, Database Abstraction & Authentication Status
   app.get('/api/v1/system/status', async (req, res) => {
     try {
-      const diag = activeStore.getDiagnostics();
       const bootstrapStatus = await activeAccountSvc.getBootstrapStatus(env);
       const devFixturesEnabled = isDevAuthFixturesAllowed(env);
 
@@ -376,6 +386,30 @@ export function createTechPackExpressApp(options?: {
         authMode = 'development_fixture_preview';
       }
 
+      const isAdmin = activeActor?.role === 'admin';
+      const baseResponse = {
+        product: 'RUN APPAREL Tech Pack Studio',
+        emailDeliveryMode,
+        authenticated: authMode === 'session_cookie',
+        authMode,
+        csrfToken,
+        devAuthFixturesEnabled: devFixturesEnabled,
+        bootstrapStatus: formatBootstrapStatus(bootstrapStatus, isAdmin),
+        activeActor,
+        availableDevFixtures: devFixturesEnabled
+          ? Object.entries(DEV_FIXTURE_IDENTITIES).map(([key, val]) => ({
+              key,
+              ...val,
+            }))
+          : [],
+      };
+
+      if (!isAdmin) {
+        res.json(baseResponse);
+        return;
+      }
+
+      const diag = activeStore.getDiagnostics();
       const configuredInvitationTtlHours = Math.max(
         1,
         Number.parseInt(env.INVITATION_TTL_HOURS || String(DEFAULT_INVITATION_TTL_HOURS), 10) ||
@@ -388,7 +422,7 @@ export function createTechPackExpressApp(options?: {
       const vectorCraftWasmReady = vectorCraftInstalled(vectorCraftDirectory(env));
 
       res.json({
-        product: 'RUN APPAREL Tech Pack Studio',
+        ...baseResponse,
         milestone:
           'Milestone 9 — Secure Customer Submissions, Technical Review, Structured Feedback & Immutable Snapshots',
         templateLibrarySummary: activeStore.getTemplateCatalogSummarySync(),
@@ -400,7 +434,6 @@ export function createTechPackExpressApp(options?: {
         dataLossDisclaimer: diag.dataLossDisclaimer,
         r2AssetAdapter: activeR2.driverName,
         emailDeliveryAdapter: activeAccountSvc.emailAdapter.adapterName,
-        emailDeliveryMode,
         invitationTtlHours: configuredInvitationTtlHours,
         sessionTtlHours: configuredSessionTtlHours,
         drawingEngine: {
@@ -410,18 +443,6 @@ export function createTechPackExpressApp(options?: {
         },
         tablesInitialized: diag.tablesInitialized,
         appliedMigrations: diag.appliedMigrations,
-        authenticated: authMode === 'session_cookie',
-        authMode,
-        csrfToken,
-        devAuthFixturesEnabled: devFixturesEnabled,
-        bootstrapStatus,
-        activeActor,
-        availableDevFixtures: devFixturesEnabled
-          ? Object.entries(DEV_FIXTURE_IDENTITIES).map(([key, val]) => ({
-              key,
-              ...val,
-            }))
-          : [],
       });
     } catch (err) {
       handleApiError(res, err);
@@ -448,7 +469,7 @@ export function createTechPackExpressApp(options?: {
             authenticated: false,
             authMode: 'unauthenticated',
             devAuthFixturesEnabled: devFixturesEnabled,
-            bootstrapStatus,
+            bootstrapStatus: formatBootstrapStatus(bootstrapStatus, false),
             error: 'Session expired, revoked, or account suspended.',
           });
           return;
@@ -461,7 +482,7 @@ export function createTechPackExpressApp(options?: {
           csrfToken: validated.csrfToken,
           activeSessions,
           devAuthFixturesEnabled: devFixturesEnabled,
-          bootstrapStatus,
+          bootstrapStatus: formatBootstrapStatus(bootstrapStatus, validated.actor.role === 'admin'),
         });
         return;
       }
@@ -474,7 +495,7 @@ export function createTechPackExpressApp(options?: {
           authMode: 'development_fixture_preview',
           actor,
           devAuthFixturesEnabled: true,
-          bootstrapStatus,
+          bootstrapStatus: formatBootstrapStatus(bootstrapStatus, actor.role === 'admin'),
         });
         return;
       }
@@ -483,7 +504,7 @@ export function createTechPackExpressApp(options?: {
         authenticated: false,
         authMode: 'unauthenticated',
         devAuthFixturesEnabled: false,
-        bootstrapStatus,
+        bootstrapStatus: formatBootstrapStatus(bootstrapStatus, false),
       });
     } catch (err) {
       handleApiError(res, err);
@@ -636,17 +657,24 @@ export function createTechPackExpressApp(options?: {
         });
         return;
       }
-      const { email, role, organizationId, organizationName, expiresInHours } = req.body ?? {};
+      const { email, role, brandRole, organizationId, organizationName, expiresInHours } = req.body ?? {};
+      const requestBaseUrl =
+        env.PUBLIC_APP_URL ||
+        env.APP_BASE_URL ||
+        (req.header('host') ? `${isRequestHttps(req, env) ? 'https' : 'http'}://${req.header('host')}` : undefined);
       const result = await activeAccountSvc.createInvitation(actor, {
         email: String(email ?? ''),
         role,
+        brandRole,
         organizationId,
         organizationName,
         expiresInHours: expiresInHours !== undefined ? Number(expiresInHours) : undefined,
+        inviteBaseUrl: requestBaseUrl,
       });
 
       res.status(201).json({
         invitation: result.invitation,
+        inviteUrl: result.inviteUrl,
         // Only expose rawToken in response when not in production so local testing & preview works seamlessly
         previewInvitationToken: env.NODE_ENV !== 'production' ? result.rawToken : undefined,
       });
@@ -662,6 +690,23 @@ export function createTechPackExpressApp(options?: {
       const records = await activeStore.driver
         .prepare(
           "SELECT id, name FROM organizations WHERE organization_type = 'customer' AND status = 'active' ORDER BY name, id",
+        )
+        .all<{ id: string; name: string }>();
+      res.json({ workspaces: records });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.get('/api/v1/auth/factory-workspaces', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      if (actor.role !== 'staff' && actor.role !== 'admin') {
+        throw new AuthorizationError('Only RUN APPAREL staff and administrators can browse factory workspaces.');
+      }
+      const records = await activeStore.driver
+        .prepare(
+          "SELECT id, name FROM organizations WHERE organization_type = 'factory' AND status = 'active' ORDER BY name, id",
         )
         .all<{ id: string; name: string }>();
       res.json({ workspaces: records });
@@ -697,7 +742,40 @@ export function createTechPackExpressApp(options?: {
     try {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
       const members = await activeAccountSvc.listOrganizationMembers(actor);
-      res.json({ members });
+      const activeSeatCount = members.filter((m) => m.status === 'active').length;
+      res.json({ members, activeSeatCount });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.patch('/api/v1/team/members/:id/role', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const { brandRole } = req.body ?? {};
+      const member = await activeAccountSvc.updateBrandMemberRole(actor, req.params.id, String(brandRole ?? ''));
+      res.json({ member });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/v1/team/members/:id/remove', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const member = await activeAccountSvc.removeBrandMember(actor, req.params.id);
+      res.json({ member });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/v1/team/transfer-ownership', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const { targetUserId } = req.body ?? {};
+      const result = await activeAccountSvc.transferBrandOwnership(actor, String(targetUserId ?? ''));
+      res.json(result);
     } catch (err) {
       handleApiError(res, err);
     }
@@ -723,15 +801,22 @@ export function createTechPackExpressApp(options?: {
         });
         return;
       }
-      const { email, role, organizationId, expiresInHours } = req.body ?? {};
+      const { email, role, brandRole, organizationId, expiresInHours } = req.body ?? {};
+      const requestBaseUrl =
+        env.PUBLIC_APP_URL ||
+        env.APP_BASE_URL ||
+        (req.header('host') ? `${isRequestHttps(req, env) ? 'https' : 'http'}://${req.header('host')}` : undefined);
       const result = await activeAccountSvc.createBrandTeamInvitation(actor, {
         email: String(email ?? ''),
         role: role !== undefined ? String(role) : undefined,
+        brandRole: brandRole !== undefined ? String(brandRole) : undefined,
         organizationId: organizationId !== undefined ? String(organizationId) : undefined,
         expiresInHours: expiresInHours !== undefined ? Number(expiresInHours) : undefined,
+        inviteBaseUrl: requestBaseUrl,
       });
       res.status(201).json({
         invitation: result.invitation,
+        inviteUrl: result.inviteUrl,
         previewInvitationToken: env.NODE_ENV !== 'production' ? result.rawToken : undefined,
       });
     } catch (err) {
@@ -875,17 +960,20 @@ export function createTechPackExpressApp(options?: {
       };
       const projects = await activeStore.listProjects(actor, filter);
       if (req.query.view === 'summary') {
-        const entries: ProjectListEntry[] = [];
-        for (const project of projects) {
+        // Batch-fetch the newest submission summary for all returned projects in one query
+        // (newest first; empty map with zero queries for factory accounts or empty lists).
+        const latestSubmissions = await activeWorkflowSvc.getLatestSubmissionSummariesByProjectIds(
+          actor,
+          projects.map((project) => project.id),
+        );
+        const entries: ProjectListEntry[] = projects.map((project) => {
           const { id, organizationId, lifecycleState, revisionLabel, updatedAt } = project;
           const { styleCode, styleName, categoryId, customCategoryName, seasonOrCollection, productSummary } =
             project.style;
           const { folder, tags, isFavorite } = project.organization;
           const { errors, verifiedMeasurements, totalMeasurements } = validateTechPackProject(project).counts;
-          // The newest submission, through the same reader and access check as
-          // GET /projects/:id/submissions (newest first; nothing for factory accounts).
-          const [latest] = await activeWorkflowSvc.listProjectSubmissions(actor, id);
-          entries.push({
+          const latest = latestSubmissions.get(id);
+          return {
             id,
             organizationId,
             lifecycleState,
@@ -894,9 +982,9 @@ export function createTechPackExpressApp(options?: {
             style: { styleCode, styleName, categoryId, customCategoryName, seasonOrCollection, productSummary },
             organization: { folder, tags, isFavorite },
             counts: { errors, verifiedMeasurements, totalMeasurements },
-            ...(latest ? { latestSubmission: { state: latest.submissionState, submittedAt: latest.submittedAt } } : {}),
-          });
-        }
+            ...(latest ? { latestSubmission: latest } : {}),
+          };
+        });
         res.json({ projects: entries, actor });
         return;
       }
@@ -1502,11 +1590,12 @@ export function createTechPackExpressApp(options?: {
         res.json({ enabled: false, backups: [] });
         return;
       }
+      const backups = await activeAutoBackup.listAsync();
       res.json({
         enabled: true,
         directory: activeAutoBackup.directory,
-        due: activeAutoBackup.isDue(),
-        backups: activeAutoBackup.list(),
+        due: activeAutoBackup.isDueFromSummaries(backups),
+        backups,
       });
     } catch (err) {
       handleApiError(res, err);
@@ -2124,8 +2213,49 @@ export function createTechPackExpressApp(options?: {
       const comment = await activeStore.addFactoryAccountComment(actor, req.params.id, {
         about: String(req.body?.about ?? ''),
         text: String(req.body?.text ?? ''),
+        mentions: Array.isArray(req.body?.mentions) ? req.body.mentions : undefined,
       });
       res.status(201).json({ comment });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/v1/projects/:id/factory-comments/:commentId/replies', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const comment = await activeStore.addFactoryCommentReply(actor, req.params.id, req.params.commentId, {
+        text: String(req.body?.text ?? ''),
+        mentions: Array.isArray(req.body?.mentions) ? req.body.mentions : undefined,
+        status:
+          req.body?.status !== undefined ? (String(req.body.status) as 'open' | 'answered' | 'resolved') : undefined,
+      });
+      res.status(201).json({ comment });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.patch('/api/v1/projects/:id/factory-comments/:commentId/status', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const comment = await activeStore.updateFactoryCommentStatus(
+        actor,
+        req.params.id,
+        req.params.commentId,
+        String(req.body?.status ?? '') as 'open' | 'answered' | 'resolved',
+      );
+      res.json({ comment });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.get('/api/v1/projects/:id/factory-comments/mentionables', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const members = await activeStore.listMentionableMembersForProject(actor, req.params.id);
+      res.json({ members });
     } catch (err) {
       handleApiError(res, err);
     }
@@ -2178,6 +2308,152 @@ export function createTechPackExpressApp(options?: {
       res.json({
         factoryOverlay: await activeStore.saveProjectFactoryOverlay(actor, req.params.id, overlay, expected),
       });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  // Brand-Scoped Shared Material & Colorway Library (Migration 0013)
+  app.get('/api/v1/library/materials', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const rawClass = typeof req.query.materialClass === 'string' ? req.query.materialClass : undefined;
+      const materialClass = rawClass === 'fabric' || rawClass === 'trim' ? rawClass : undefined;
+      const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+      const includeArchived = req.query.includeArchived === 'true';
+      const materials = await activeStore.listLibraryMaterials(actor, {
+        materialClass,
+        search,
+        includeArchived,
+      });
+      res.json({ materials });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/v1/library/materials', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const material = await activeStore.createLibraryMaterial(actor, {
+        spec: req.body?.spec ?? req.body,
+      });
+      res.status(201).json({ material });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.get('/api/v1/library/materials/:id', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const material = await activeStore.getLibraryMaterialById(actor, req.params.id);
+      res.json({ material });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.put('/api/v1/library/materials/:id', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const material = await activeStore.updateLibraryMaterial(actor, req.params.id, {
+        spec: req.body?.spec ?? req.body,
+      });
+      res.json({ material });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/v1/library/materials/:id/archive', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const archived = req.body?.archived !== false;
+      const material = await activeStore.archiveLibraryMaterial(actor, req.params.id, archived);
+      res.json({ material });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.get('/api/v1/library/colorways', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+      const includeArchived = req.query.includeArchived === 'true';
+      const colorways = await activeStore.listLibraryColorways(actor, {
+        search,
+        includeArchived,
+      });
+      res.json({ colorways });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/v1/library/colorways', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const colorway = await activeStore.createLibraryColorway(actor, {
+        spec: req.body?.spec ?? req.body,
+      });
+      res.status(201).json({ colorway });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.get('/api/v1/library/colorways/:id', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const colorway = await activeStore.getLibraryColorwayById(actor, req.params.id);
+      res.json({ colorway });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.put('/api/v1/library/colorways/:id', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const colorway = await activeStore.updateLibraryColorway(actor, req.params.id, {
+        spec: req.body?.spec ?? req.body,
+      });
+      res.json({ colorway });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/v1/library/colorways/:id/archive', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const archived = req.body?.archived !== false;
+      const colorway = await activeStore.archiveLibraryColorway(actor, req.params.id, archived);
+      res.json({ colorway });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.get('/api/v1/library/items/:id/where-used', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const rawType = typeof req.query.itemType === 'string' ? req.query.itemType : undefined;
+      const itemType = rawType === 'material' || rawType === 'colorway' ? rawType : undefined;
+      const whereUsed = await activeStore.getLibraryItemWhereUsed(actor, req.params.id, itemType);
+      res.json({ whereUsed });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/v1/library/items/:id/propagate', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const result = await activeStore.propagateLibraryItem(actor, req.params.id, req.body ?? {});
+      res.json({ result });
     } catch (err) {
       handleApiError(res, err);
     }
@@ -2510,10 +2786,15 @@ async function startServer() {
   // At shutdown (Ctrl+C, a stop signal or a closed Terminal window) make the last backup first; a second signal stops at once.
   let stopping = false;
   const stop = (signal: NodeJS.Signals) => {
-    if (stopping || !autoBackupService) process.exit(signal === 'SIGINT' ? 130 : signal === 'SIGHUP' ? 129 : 143);
+    if (stopping || !autoBackupService) {
+      if (autoBackupService) void autoBackupService.terminate();
+      process.exit(signal === 'SIGINT' ? 130 : signal === 'SIGHUP' ? 129 : 143);
+    }
     stopping = true;
     console.log('Making the shutdown backup before the studio stops (press Ctrl+C again to skip it)…');
-    const deadline = setTimeout(() => process.exit(1), 120_000);
+    const deadline = setTimeout(() => {
+      void autoBackupService.terminate().finally(() => process.exit(1));
+    }, 120_000);
     deadline.unref();
     void autoBackupService.shutdown().finally(() => process.exit(0));
   };

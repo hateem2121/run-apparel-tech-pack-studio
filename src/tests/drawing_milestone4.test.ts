@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { synchronizeCrossModuleLinks } from '../domain/manufacturingEngine';
 import { createUserTraceableNumber, migrateProjectSchema, type ProductCategoryId } from '../domain/schemas';
 import { validateTechPackProject } from '../domain/validationEngine';
 import { sanitizeSvgContent } from '../server/assetStorageService';
@@ -14,13 +15,11 @@ import { SubmissionWorkflowService } from '../server/submissionWorkflowService';
 import { DEV_FIXTURE_IDENTITIES } from '../services/authService';
 import { backupRestoreService } from '../services/backupService';
 import {
+  changeAnnotationSpecificationLink,
   compileDrawingToSvg,
-  DrawingHistoryStack,
   drawingDocumentService,
   ensureHydratedDrawingDoc,
-  GARMENT_COMPONENT_LIBRARY,
   inspectProjectDrawingLinks,
-  resolveBrokenDrawingLink,
   syncDrawingDocToVectorCraftWasm,
   type VectorCraftWasmGlobal,
   vectorCadOperations,
@@ -30,7 +29,7 @@ import { must } from './testHelpers';
 const alphaActor = DEV_FIXTURE_IDENTITIES.customer_alpha;
 const staffActor = DEV_FIXTURE_IDENTITIES.run_staff;
 
-test('Milestone 4.1: Functional 2D Vector CAD Operations, Bézier Nodes, Symmetry, Grouping, Layers & Undo/Redo', () => {
+test('Milestone 4.1: Functional 2D Vector CAD Operations, Bézier Paths, Transforms, Layers & Deletion', () => {
   const baseDoc = drawingDocumentService.createBlankDrawing(
     'front',
     'RUN-M4-CAD — Front Technical Flat',
@@ -41,10 +40,7 @@ test('Milestone 4.1: Functional 2D Vector CAD Operations, Bézier Nodes, Symmetr
   assert.ok(baseDoc.vectorObjects.length >= 3, 'Category template creates editable vector objects');
   assert.ok(baseDoc.svgPayload.includes('<svg'), 'Compiled SVG payload generated');
 
-  const history = new DrawingHistoryStack(25);
-
-  // 1. Add Rectangle, Ellipse, Line, Polygon, and Cubic Bézier Path
-  history.recordBeforeMutation(baseDoc);
+  // 1. Add Rectangle and Cubic Bézier Path
   let doc = vectorCadOperations.addVectorShape(baseDoc, {
     kind: 'rect',
     name: 'Chest Bonded Pocket',
@@ -59,7 +55,6 @@ test('Milestone 4.1: Functional 2D Vector CAD Operations, Bézier Nodes, Symmetr
   });
   const rectId = doc.vectorObjects[doc.vectorObjects.length - 1].id;
 
-  history.recordBeforeMutation(doc);
   doc = vectorCadOperations.addVectorShape(doc, {
     kind: 'bezier_path',
     name: 'Ergonomic Side Panel Seam',
@@ -86,65 +81,26 @@ test('Milestone 4.1: Functional 2D Vector CAD Operations, Bézier Nodes, Symmetr
     ],
   });
   const bezierId = doc.vectorObjects[doc.vectorObjects.length - 1].id;
+  assert.ok(doc.svgPayload.includes('395 260'), 'Cubic Bézier path compiled to SVG');
 
-  // 2. Edit Bézier Anchor Point & Control Handles
-  history.recordBeforeMutation(doc);
-  doc = vectorCadOperations.updateAnchorPoint(doc, bezierId, 'pt_b', {
-    x: 422,
-    y: 325,
-    handleInX: 400,
-    handleInY: 265,
-  });
-  const updatedBezier = must(
+  // 2. Transform Objects (translate)
+  doc = vectorCadOperations.transformObjects(doc, [rectId, bezierId], { dx: 12, dy: 5 });
+  const movedRect = must(
+    doc.vectorObjects.find((o) => o.id === rectId),
+    'movedRect',
+  );
+  const movedBezier = must(
     doc.vectorObjects.find((o) => o.id === bezierId),
-    'updated bezier',
+    'movedBezier',
   );
-  assert.equal(updatedBezier.points[1].x, 422);
-  assert.equal(updatedBezier.points[1].handleInX, 400);
-  assert.ok(doc.svgPayload.includes('C 422 325') || doc.svgPayload.includes('400 265'));
+  assert.equal(movedRect.x, 432);
+  assert.equal(movedRect.y, 185);
+  assert.equal(movedBezier.points[1].x, 422);
+  assert.equal(movedBezier.points[1].y, 325);
 
-  // 3. Insert Garment Component Preset
-  history.recordBeforeMutation(doc);
-  doc = vectorCadOperations.insertComponentPreset(doc, 'pocket_kangaroo', 390, 360);
-  assert.ok(
-    doc.vectorObjects.some((o) => o.componentKey === 'pocket_kangaroo'),
-    'Kangaroo pocket component inserted',
-  );
-
-  // 4. Mirror Across Garment Centerline (Symmetry)
-  const beforeMirrorCount = doc.vectorObjects.length;
-  history.recordBeforeMutation(doc);
-  doc = vectorCadOperations.mirrorAcrossCenterline(doc, [rectId]);
-  assert.equal(doc.vectorObjects.length, beforeMirrorCount + 1);
-  const mirroredRect = doc.vectorObjects[doc.vectorObjects.length - 1];
-  // Original x=420, width=80 -> right edge=500 -> mirrored across x=500 -> x = 1000 - 500 = 500
-  assert.equal(mirroredRect.x, 500);
-  assert.equal(mirroredRect.flipX, true);
-
-  // 5. Align, Group & Ungroup Objects
-  history.recordBeforeMutation(doc);
-  doc = vectorCadOperations.alignObjects(doc, [rectId, mirroredRect.id], 'top');
-  const grouped = vectorCadOperations.groupObjects(doc, [rectId, mirroredRect.id], 'Symmetrical Chest Pockets');
-  doc = grouped.doc;
-  assert.ok(doc.vectorObjects.some((o) => o.id === grouped.groupId && o.kind === 'group'));
-
-  doc = vectorCadOperations.ungroupObjects(doc, grouped.groupId);
-  assert.ok(!doc.vectorObjects.some((o) => o.id === grouped.groupId));
-
-  // 6. Duplicate & Delete Objects
-  const dupRes = vectorCadOperations.duplicateObjects(doc, [rectId], 15);
-  assert.equal(dupRes.duplicatedIds.length, 1);
-  doc = vectorCadOperations.deleteObjects(dupRes.doc, dupRes.duplicatedIds);
-  assert.ok(!doc.vectorObjects.some((o) => o.id === dupRes.duplicatedIds[0]));
-
-  // 7. Multi-Step Undo & Redo Verification
-  assert.equal(history.canUndo, true);
-  const undone1 = history.undo(doc);
-  assert.ok(undone1);
-  assert.equal(history.canRedo, true);
-  const redone1 = history.redo(must(undone1, 'undone1'));
-  assert.ok(redone1);
-  assert.equal(redone1.vectorObjects.length, doc.vectorObjects.length);
+  // 3. Delete Objects
+  doc = vectorCadOperations.deleteObjects(doc, [rectId]);
+  assert.ok(!doc.vectorObjects.some((o) => o.id === rectId));
 });
 
 test('Milestone 4.2: Bidirectional POM/BOM/Construction Linking, Visual vs Spec Dimension Separation & Broken-Link Resolution', async () => {
@@ -223,9 +179,7 @@ test('Milestone 4.2: Bidirectional POM/BOM/Construction Linking, Visual vs Spec 
   };
 
   // Sync bidirectional POM backlinks
-  project = resolveBrokenDrawingLink(project, frontDrw.id, '', {
-    action: 'sync_bidirectional_backlinks',
-  });
+  project = synchronizeCrossModuleLinks(project);
 
   assert.ok(
     project.pointsOfMeasure[0].linkedDrawingAnnotationIds.includes('ann_pom_waist'),
@@ -235,7 +189,7 @@ test('Milestone 4.2: Bidirectional POM/BOM/Construction Linking, Visual vs Spec 
   // 2. Verify Visual Canvas Distance vs Authoritative Manufacturing POM Value
   const waistAnn = must(
     project.drawings[0].annotations.find((a) => a.id === 'ann_pom_waist'),
-    'waist annotation',
+    'waistAnn',
   );
   assert.equal(waistAnn.visualCanvasDistancePx, 280); // 640 - 360 = 280 px on canvas
   assert.equal(
@@ -280,20 +234,30 @@ test('Milestone 4.2: Bidirectional POM/BOM/Construction Linking, Visual vs Spec 
     'Validation engine flags orphaned drawing links as critical errors',
   );
 
-  // 4. Resolve broken links explicitly without silent reassignment (testing relink_pom, convert_to_unlinked_note, and delete_annotation)
+  // 4. Resolve broken links explicitly without silent reassignment (relinking POM, converting BOM/Construction to unlinked notes, and deleting orphaned callout)
   const remainingPom = brokenProject.pointsOfMeasure[0];
-  let resolvedProject = resolveBrokenDrawingLink(brokenProject, frontDrw.id, 'ann_pom_waist', {
-    action: 'relink_pom',
-    targetPomId: remainingPom.id,
-  });
-  resolvedProject = resolveBrokenDrawingLink(resolvedProject, frontDrw.id, 'ann_front_1', {
-    action: 'delete_annotation',
-  });
-  resolvedProject = resolveBrokenDrawingLink(resolvedProject, frontDrw.id, 'ann_bom_shell', {
-    action: 'convert_to_unlinked_note',
-  });
-  resolvedProject = resolveBrokenDrawingLink(resolvedProject, frontDrw.id, 'ann_con_flatlock', {
-    action: 'convert_to_unlinked_note',
+  let resolvedFrontDrw = drawingDocumentService.removeAnnotation(brokenProject.drawings[0], 'ann_front_1');
+  resolvedFrontDrw = ensureHydratedDrawingDoc(
+    {
+      ...resolvedFrontDrw,
+      annotations: resolvedFrontDrw.annotations.map((ann) => {
+        if (ann.id === 'ann_pom_waist') {
+          return changeAnnotationSpecificationLink(ann, 'pom', remainingPom.id);
+        }
+        if (ann.id === 'ann_bom_shell') {
+          return changeAnnotationSpecificationLink(ann, 'bom');
+        }
+        if (ann.id === 'ann_con_flatlock') {
+          return changeAnnotationSpecificationLink(ann, 'construction');
+        }
+        return ann;
+      }),
+    },
+    brokenProject.style.categoryId,
+  );
+  const resolvedProject = synchronizeCrossModuleLinks({
+    ...brokenProject,
+    drawings: [resolvedFrontDrw, ...brokenProject.drawings.slice(1)],
   });
 
   const remainingIssues = inspectProjectDrawingLinks(resolvedProject);
@@ -349,6 +313,142 @@ test('Milestone 4.3: Deep SVG Security Sanitizer & Malicious Payload Rejection (
   assert.throws(() => sanitizeSvgContent(badPathSvg), /malformed <path d=/);
 });
 
+test('Milestone 4.3b: Parser-Based SVG Allowlist Regression Suite (Bypass Prevention & Apparel Flat Preservation)', () => {
+  // 1. Nested <scr<script/>ipt> reconstruction is rejected as malformed XML
+  const nestedScriptSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+    <scr<script/>ipt>CANARY_NESTED_TAG</scr<script/>ipt>
+  </svg>`;
+  assert.throws(
+    () => sanitizeSvgContent(nestedScriptSvg),
+    /malformed XML/i,
+    'Nested <scr<script/>ipt> tag reconstruction must be rejected',
+  );
+
+  // 2. Slash-delimited <g/onload=...> attribute bypass is rejected as malformed XML
+  const slashHandlerSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+    <g/onload="CANARY_SLASH_HANDLER"/>
+  </svg>`;
+  assert.throws(
+    () => sanitizeSvgContent(slashHandlerSvg),
+    /malformed XML/i,
+    'Slash-delimited /onload= attribute bypass must be rejected',
+  );
+
+  // 3. XML entity-encoded javascript: URIs (hex & decimal) are decoded before URI checking and stripped
+  const entityUriSvg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 100 100">
+    <a href="&#x6a;avascript:CANARY_ENTITY_URI"><text x="5" y="15">link</text></a>
+    <a xlink:href="&#106;avascript:CANARY_DEC_URI"><text x="5" y="35">link2</text></a>
+  </svg>`;
+  const entityAudit = sanitizeSvgContent(entityUriSvg);
+  assert.equal(entityAudit.modified, true);
+  assert.ok(!entityAudit.sanitizedSvg.includes('CANARY_ENTITY_URI'));
+  assert.ok(!entityAudit.sanitizedSvg.includes('CANARY_DEC_URI'));
+  assert.ok(!entityAudit.sanitizedSvg.toLowerCase().includes('javascript:'));
+  assert.ok(entityAudit.sanitizedSvg.includes('<text x="5" y="15">link</text>'));
+  assert.ok(entityAudit.strippedThreats.includes('unsafe_uri_scheme'));
+
+  // 4. <animate> values javascript: URI, <set>, and <handler> elements are dropped
+  const animateSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+    <animate attributeName="href" values="a;javascript:CANARY_ANIMATE_URI"/>
+    <set attributeName="onmouseover" to="alert(1)"/>
+    <handler type="text/ecmascript">alert(1)</handler>
+    <rect x="10" y="10" width="80" height="80" fill="none" stroke="#1C1917"/>
+  </svg>`;
+  const animateAudit = sanitizeSvgContent(animateSvg);
+  assert.equal(animateAudit.modified, true);
+  assert.ok(!animateAudit.sanitizedSvg.includes('<animate'));
+  assert.ok(!animateAudit.sanitizedSvg.includes('<set'));
+  assert.ok(!animateAudit.sanitizedSvg.includes('<handler'));
+  assert.ok(!animateAudit.sanitizedSvg.includes('CANARY_ANIMATE_URI'));
+  assert.ok(animateAudit.sanitizedSvg.includes('<rect x="10" y="10" width="80" height="80"'));
+  assert.ok(animateAudit.strippedThreats.includes('forbidden_embedded_element'));
+  assert.ok(animateAudit.strippedThreats.includes('unsafe_uri_scheme'));
+
+  // 5. data:image/svg+xml URIs are stripped/dropped across <a>, <use>, <image>, and CSS url(...)
+  const dataUriSvg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 100 100">
+    <a href="data:image/svg+xml;base64,PHN2Zz48c2NyaXB0PmFsZXJ0KDEpPC9zY3JpcHQ+PC9zdmc+"><text x="5" y="15">bad</text></a>
+    <use href="data:image/svg+xml,%3Csvg%20id%3D%27x%27/%3E#x"/>
+    <use xlink:href="https://evil.example/sprites.svg#icon"/>
+    <image href="data:image/svg+xml;utf8,&lt;svg/&gt;" width="20" height="20"/>
+    <rect x="5" y="5" width="30" height="30" style="fill: url(data:image/svg+xml;base64,AAAA); stroke: #1C1917;"/>
+  </svg>`;
+  const dataUriAudit = sanitizeSvgContent(dataUriSvg);
+  assert.equal(dataUriAudit.modified, true);
+  assert.ok(!dataUriAudit.sanitizedSvg.includes('data:image/svg+xml'));
+  assert.ok(!dataUriAudit.sanitizedSvg.includes('<use'));
+  assert.ok(!dataUriAudit.sanitizedSvg.includes('<image'));
+  assert.ok(!dataUriAudit.sanitizedSvg.includes('https://evil.example'));
+  assert.ok(dataUriAudit.strippedThreats.includes('unsafe_uri_scheme'));
+  assert.ok(dataUriAudit.strippedThreats.includes('external_resource_reference'));
+
+  // 6. Malformed or truncated XML is rejected cleanly (never falls back to regex)
+  assert.throws(
+    () => sanitizeSvgContent('<svg xmlns="http://www.w3.org/2000/svg"><g><rect width="10" height="10"/></svg>'),
+    /malformed XML/i,
+  );
+  assert.throws(
+    () => sanitizeSvgContent('<svg xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 10 10"'),
+    /malformed XML/i,
+  );
+  assert.throws(
+    () => sanitizeSvgContent('<svg xmlns="http://www.w3.org/2000/svg"><a href="#ok" href="javascript:evil()"/></svg>'),
+    /malformed XML/i,
+  );
+  assert.throws(
+    () => sanitizeSvgContent('<svg xmlns="http://www.w3.org/2000/svg"><text>&unknownEntity;</text></svg>'),
+    /entity/i,
+  );
+
+  // 7. Valid apparel flat-sketch SVG preserves geometry, fills, strokes, layers, text callouts, and internal #fragment refs
+  const validFlatSketch = `<?xml version="1.0" encoding="UTF-8"?>
+  <!-- Exported from VectorCraft -->
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 620" width="1000" height="620" role="img" aria-label="Shell Jacket Front Flat">
+    <title>Alpine Shell Jacket Front Flat</title>
+    <desc>Technical apparel flat sketch</desc>
+    <defs>
+      <linearGradient id="grad1" x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stop-color="#F5F5F4" stop-opacity="1"/>
+        <stop offset="100%" stop-color="#E7E5E4" stop-opacity="1"/>
+      </linearGradient>
+      <clipPath id="clip1">
+        <rect x="200" y="60" width="600" height="500"/>
+      </clipPath>
+      <g id="pocket1">
+        <rect x="520" y="260" width="90" height="110" rx="4" fill="none" stroke="#1C1917" stroke-width="1.5"/>
+      </g>
+    </defs>
+    <style>.stitch { stroke-dasharray: 4 2; fill: url(#grad1); }</style>
+    <g id="layer_silhouette" clip-path="url(#clip1)">
+      <path d="M 320 90 C 380 70 620 70 680 90 L 740 520 L 260 520 Z" fill="url(#grad1)" stroke="#1C1917" stroke-width="2.5"/>
+      <line x1="500" y1="75" x2="500" y2="520" class="stitch" stroke="#44403C" stroke-width="1.5"/>
+      <use href="#pocket1" x="0" y="0"/>
+    </g>
+    <g id="layer_callouts">
+      <a href="#layer_silhouette">
+        <text x="500" y="55" text-anchor="middle" font-size="14" font-family="sans-serif"><tspan>CF ZIPPER PLACKET</tspan></text>
+      </a>
+    </g>
+  </svg>`;
+
+  const validAudit = sanitizeSvgContent(validFlatSketch);
+  assert.equal(validAudit.strippedThreats.length, 0, 'Valid flat sketch must have zero stripped threats');
+  assert.ok(validAudit.sanitizedSvg.includes('fill="url(#grad1)"'), 'Internal gradient url(#grad1) preserved');
+  assert.ok(validAudit.sanitizedSvg.includes('clip-path="url(#clip1)"'), 'Internal clipPath url(#clip1) preserved');
+  assert.ok(validAudit.sanitizedSvg.includes('href="#pocket1"'), 'Internal <use href="#pocket1"> preserved');
+  assert.ok(
+    validAudit.sanitizedSvg.includes('href="#layer_silhouette"'),
+    'Internal <a href="#layer_silhouette"> preserved',
+  );
+  assert.ok(validAudit.sanitizedSvg.includes('<path d="M 320 90 C 380 70 620 70 680 90 L 740 520 L 260 520 Z"'));
+  assert.ok(validAudit.sanitizedSvg.includes('CF ZIPPER PLACKET'));
+
+  // Idempotency: re-sanitizing the output produces identical SVG with modified=false
+  const secondPass = sanitizeSvgContent(validAudit.sanitizedSvg);
+  assert.equal(secondPass.sanitizedSvg, validAudit.sanitizedSvg);
+  assert.equal(secondPass.modified, false);
+  assert.equal(secondPass.strippedThreats.length, 0);
+});
+
 test('Milestone 4.4: Persistence, Revision Restore, Portable Archive Round-Trip, Frozen Submission Snapshots & Non-Destructive Dev Backup', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-m4-store-'));
   const dbPath = path.join(tmpDir, 'm4.sqlite');
@@ -363,8 +463,26 @@ test('Milestone 4.4: Persistence, Revision Restore, Portable Archive Round-Trip,
   });
 
   let frontDrw = ensureHydratedDrawingDoc(created.drawings[0], 'jackets_outerwear');
-  frontDrw = vectorCadOperations.insertComponentPreset(frontDrw, 'placket_quarter_zip', 492, 70);
-  frontDrw = vectorCadOperations.insertComponentPreset(frontDrw, 'pocket_zip_welt', 550, 185);
+  frontDrw = vectorCadOperations.addVectorShape(frontDrw, {
+    kind: 'rect',
+    name: 'Quarter-Zip Placket',
+    layerId: 'lyr_trims',
+    x: 492,
+    y: 70,
+    width: 16,
+    height: 150,
+    seamStyle: 'zipper_teeth',
+  });
+  frontDrw = vectorCadOperations.addVectorShape(frontDrw, {
+    kind: 'rect',
+    name: 'Zip Welt Pocket',
+    layerId: 'lyr_trims',
+    x: 550,
+    y: 185,
+    width: 72,
+    height: 16,
+    seamStyle: 'single_needle_topstitch',
+  });
   frontDrw = drawingDocumentService.addOrUpdateAnnotation(frontDrw, {
     id: 'ann_m4_chest',
     viewType: 'front',
@@ -439,7 +557,7 @@ test('Milestone 4.4: Persistence, Revision Restore, Portable Archive Round-Trip,
   const revisions = await store.listRevisions(alphaActor, rev3Project.id);
   const rev2Record = must(
     revisions.find((r) => r.revisionNumber === 2),
-    'rev2 record',
+    'rev2Record',
   );
   const restoredProject = await store.restoreRevision(alphaActor, rev3Project.id, rev2Record.id);
   assert.equal(restoredProject.drawings[0].vectorObjects.length, rev2ObjectCount);
@@ -477,38 +595,38 @@ test('Milestone 4.5: VectorCraft v0.23.0 WASM Bridge Protocol & 6-Fixture Perfor
   const fixtures: Array<{
     name: string;
     categoryId: ProductCategoryId;
-    extraComponents: string[];
+    extraShapeCount: number;
     stressObjectCount?: number;
   }> = [
     {
       name: '1. Simple T-Shirt Flat (Front + Back)',
       categoryId: 'tshirts_polos',
-      extraComponents: ['collar_crew_rib', 'label_neck_woven'],
+      extraShapeCount: 2,
     },
     {
       name: '2. Technical Training Garment with Seams & Callouts',
       categoryId: 'training_apparel',
-      extraComponents: ['placket_quarter_zip', 'seam_raglan_flatlock', 'cuff_rib_thumbhole'],
+      extraShapeCount: 3,
     },
     {
       name: '3. Multi-Panel Outerwear Jacket with Hardware & Pockets',
       categoryId: 'jackets_outerwear',
-      extraComponents: ['placket_quarter_zip', 'pocket_zip_welt', 'pocket_kangaroo', 'hardware_drawcord_cordlock'],
+      extraShapeCount: 4,
     },
     {
       name: '4. Trousers / Leggings with Waistband, Rise & Grading Callouts',
       categoryId: 'shorts_trousers_leggings',
-      extraComponents: ['hardware_drawcord_cordlock', 'marker_grainline_vertical'],
+      extraShapeCount: 2,
     },
     {
       name: '5. Cap / Headwear & Pack Accessory Technical Flat',
       categoryId: 'bags_packs',
-      extraComponents: ['hardware_webbing_buckle', 'pocket_zip_welt'],
+      extraShapeCount: 2,
     },
     {
       name: '6. Stress Fixture (250+ Vector Objects, 50+ Callouts, 20+ Linked POMs)',
       categoryId: 'hoodies_sweatshirts',
-      extraComponents: GARMENT_COMPONENT_LIBRARY.map((c) => c.key),
+      extraShapeCount: 10,
       stressObjectCount: 255,
     },
   ];
@@ -517,8 +635,19 @@ test('Milestone 4.5: VectorCraft v0.23.0 WASM Bridge Protocol & 6-Fixture Perfor
     const t0 = performance.now();
     let doc = drawingDocumentService.createBlankDrawing('front', `${fx.name} — Front Flat`, fx.categoryId);
 
-    for (const compKey of fx.extraComponents) {
-      doc = vectorCadOperations.insertComponentPreset(doc, compKey);
+    for (let s = 0; s < fx.extraShapeCount; s++) {
+      doc = vectorCadOperations.addVectorShape(doc, {
+        kind: s % 2 === 0 ? 'rect' : 'line',
+        name: `Fixture Detail #${s + 1}`,
+        layerId: s % 2 === 0 ? 'lyr_trims' : 'lyr_seams',
+        x: 340 + s * 22,
+        y: 120 + s * 18,
+        width: 48,
+        height: 24,
+        x2: 388 + s * 22,
+        y2: 144 + s * 18,
+        seamStyle: 'single_needle_topstitch',
+      });
     }
 
     if (fx.stressObjectCount) {
@@ -668,4 +797,248 @@ test('Milestone 4.5: VectorCraft v0.23.0 WASM Bridge Protocol & 6-Fixture Perfor
   const liveRestoreCheck = devBackupRecoveryService.verifyIsolatedRestore(liveBackupCheck.sqliteSnapshotPath);
   assert.equal(liveRestoreCheck.starterProjectPreserved, true);
   assert.equal(liveRestoreCheck.starterProjectOwnerUnchanged, true);
+});
+
+test('Milestone 4.6: Deferred SVG compilation and hashing during live canvas drags', () => {
+  let baseDoc = drawingDocumentService.createBlankDrawing(
+    'front',
+    'RUN-M4-DRAG — Multi-Layer Flat',
+    'hoodies_sweatshirts',
+  );
+  baseDoc = vectorCadOperations.addVectorShape(baseDoc, {
+    kind: 'rect',
+    name: 'Chest Pocket',
+    layerId: 'lyr_trims',
+    x: 400,
+    y: 180,
+    width: 90,
+    height: 100,
+    radius: 4,
+    seamStyle: 'single_needle_topstitch',
+  });
+  const targetObjId = baseDoc.vectorObjects[baseDoc.vectorObjects.length - 1].id;
+  baseDoc = drawingDocumentService.addOrUpdateAnnotation(baseDoc, {
+    id: 'ann_drag_pin',
+    viewType: 'front',
+    label: 'Chest Pocket Placement',
+    annotationKind: 'callout_pom',
+    leaderStyle: 'elbow_arrow',
+    anchorX: 420,
+    anchorY: 200,
+    targetX: 540,
+    targetY: 150,
+    notes: '',
+  });
+
+  // 1. transformObjects with deferRehydration updates geometry without recompiling SVG or hash
+  const deferredMove = vectorCadOperations.transformObjects(
+    baseDoc,
+    [targetObjId],
+    { dx: 40, dy: -20 },
+    '2026-12-18T12:00:00.000Z',
+    { deferRehydration: true },
+  );
+  const movedObj = must(
+    deferredMove.vectorObjects.find((o) => o.id === targetObjId),
+    'movedObj',
+  );
+  assert.equal(movedObj.x, 440);
+  assert.equal(movedObj.y, 160);
+  assert.equal(deferredMove.svgPayload, baseDoc.svgPayload, 'Deferred object drag does not recompile svgPayload');
+  assert.equal(
+    deferredMove.contentSha256,
+    baseDoc.contentSha256,
+    'Deferred object drag does not recompute contentSha256',
+  );
+
+  // Committing via ensureHydratedDrawingDoc matches eager transformObjects byte-for-byte
+  const committedMove = ensureHydratedDrawingDoc(deferredMove, 'hoodies_sweatshirts');
+  const eagerMove = vectorCadOperations.transformObjects(
+    baseDoc,
+    [targetObjId],
+    { dx: 40, dy: -20 },
+    '2026-12-18T12:00:00.000Z',
+  );
+  assert.notEqual(committedMove.svgPayload, baseDoc.svgPayload);
+  assert.notEqual(committedMove.contentSha256, baseDoc.contentSha256);
+  assert.equal(committedMove.svgPayload, eagerMove.svgPayload);
+  assert.equal(committedMove.contentSha256, eagerMove.contentSha256);
+
+  // 2. addOrUpdateAnnotation with deferRehydration updates coordinates without recompiling SVG or hash
+  const existingPin = must(
+    baseDoc.annotations.find((a) => a.id === 'ann_drag_pin'),
+    'existingPin',
+  );
+  const deferredPin = drawingDocumentService.addOrUpdateAnnotation(
+    baseDoc,
+    { ...existingPin, anchorX: 460, anchorY: 230 },
+    { deferRehydration: true },
+  );
+  const movedPin = must(
+    deferredPin.annotations.find((a) => a.id === 'ann_drag_pin'),
+    'movedPin',
+  );
+  assert.equal(movedPin.anchorX, 460);
+  assert.equal(movedPin.anchorY, 230);
+  assert.equal(movedPin.visualCanvasDistancePx, Math.round(Math.hypot(540 - 460, 150 - 230) * 100) / 100);
+  assert.equal(deferredPin.svgPayload, baseDoc.svgPayload, 'Deferred pin drag does not recompile svgPayload');
+  assert.equal(deferredPin.contentSha256, baseDoc.contentSha256, 'Deferred pin drag does not recompute contentSha256');
+
+  // Commit-time validation still rejects invalid annotation payloads when skipValidation is false
+  assert.throws(() => {
+    drawingDocumentService.addOrUpdateAnnotation(
+      baseDoc,
+      { ...existingPin, anchorX: Number.NaN },
+      { deferRehydration: true, skipValidation: false },
+    );
+  });
+
+  const committedPinDraft = drawingDocumentService.addOrUpdateAnnotation(
+    baseDoc,
+    { ...existingPin, anchorX: 460, anchorY: 230 },
+    { deferRehydration: true, skipValidation: false },
+  );
+  assert.equal(committedPinDraft.svgPayload, baseDoc.svgPayload);
+  const committedPin = ensureHydratedDrawingDoc(committedPinDraft, 'hoodies_sweatshirts');
+  const eagerPin = drawingDocumentService.addOrUpdateAnnotation(baseDoc, {
+    ...existingPin,
+    anchorX: 460,
+    anchorY: 230,
+  });
+  assert.equal(committedPin.svgPayload, eagerPin.svgPayload);
+  assert.equal(committedPin.contentSha256, eagerPin.contentSha256);
+
+  // 3. Multi-layer compileDrawingToSvg Map grouping preserves layer order and visibility
+  const multiLayerDoc = ensureHydratedDrawingDoc({
+    ...baseDoc,
+    layers: [
+      { id: 'lyr_b', name: 'Layer B', role: 'seams_stitching', visible: true, locked: false, opacity: 1, order: 2 },
+      { id: 'lyr_a', name: 'Layer A', role: 'silhouette_contour', visible: true, locked: false, opacity: 1, order: 1 },
+      {
+        id: 'lyr_hidden',
+        name: 'Hidden Layer',
+        role: 'trims_hardware',
+        visible: false,
+        locked: false,
+        opacity: 1,
+        order: 0,
+      },
+    ],
+    vectorObjects: [
+      { ...movedObj, id: 'obj_vis_b', layerId: 'lyr_b', visible: true },
+      { ...movedObj, id: 'obj_hid_b', layerId: 'lyr_b', visible: false },
+      { ...movedObj, id: 'obj_vis_a', layerId: 'lyr_a', visible: true },
+      { ...movedObj, id: 'obj_in_hidden_layer', layerId: 'lyr_hidden', visible: true },
+    ],
+  });
+  const compiledMulti = compileDrawingToSvg(multiLayerDoc);
+  const idxA = compiledMulti.indexOf('id="obj_vis_a"');
+  const idxB = compiledMulti.indexOf('id="obj_vis_b"');
+  assert.ok(idxA > 0 && idxB > idxA, 'Visible layers are emitted in ascending order');
+  assert.equal(compiledMulti.includes('id="obj_hid_b"'), false, 'Hidden objects are excluded');
+  assert.equal(compiledMulti.includes('id="obj_in_hidden_layer"'), false, 'Hidden layers are excluded');
+
+  // 4. Multi-layer drag frame timing regression check (60-frame object + pin drags)
+  const benchLayers = Array.from({ length: 12 }, (_, i) => ({
+    id: `lyr_bench_${i}`,
+    name: `Bench Layer ${i}`,
+    role: 'seams_stitching' as const,
+    visible: true,
+    locked: false,
+    opacity: 1,
+    order: i,
+  }));
+  const benchObjects = Array.from({ length: 300 }, (_, i) => ({
+    ...movedObj,
+    id: `obj_bench_${i}`,
+    layerId: `lyr_bench_${i % benchLayers.length}`,
+    name: `Bench Object ${i}`,
+    x: 100 + (i % 20) * 30,
+    y: 80 + Math.floor(i / 20) * 25,
+    visible: true,
+  }));
+  const benchAnnotations = Array.from({ length: 50 }, (_, i) => ({
+    ...existingPin,
+    id: `ann_bench_${i}`,
+    badgeNumber: i + 1,
+    anchorX: 120 + (i % 10) * 40,
+    anchorY: 100 + Math.floor(i / 10) * 50,
+    targetX: 200 + (i % 10) * 40,
+    targetY: 70 + Math.floor(i / 10) * 50,
+  }));
+  const benchDoc = ensureHydratedDrawingDoc({
+    ...baseDoc,
+    layers: benchLayers,
+    vectorObjects: benchObjects,
+    annotations: benchAnnotations,
+  });
+
+  const frames = 60;
+  const eagerObjStart = performance.now();
+  let eagerObjLast = benchDoc;
+  for (let f = 1; f <= frames; f++) {
+    eagerObjLast = vectorCadOperations.transformObjects(benchDoc, ['obj_bench_0'], { dx: f * 2, dy: f });
+  }
+  const eagerObjMs = performance.now() - eagerObjStart;
+
+  const deferredObjStart = performance.now();
+  let deferredObjLast = benchDoc;
+  for (let f = 1; f <= frames; f++) {
+    deferredObjLast = vectorCadOperations.transformObjects(benchDoc, ['obj_bench_0'], { dx: f * 2, dy: f }, undefined, {
+      deferRehydration: true,
+    });
+  }
+  const deferredObjCommitted = ensureHydratedDrawingDoc(deferredObjLast);
+  const deferredObjMs = performance.now() - deferredObjStart;
+
+  assert.equal(deferredObjCommitted.svgPayload, eagerObjLast.svgPayload);
+  assert.equal(deferredObjCommitted.contentSha256, eagerObjLast.contentSha256);
+  assert.ok(
+    deferredObjMs < eagerObjMs,
+    `Deferred object drag (${deferredObjMs.toFixed(2)}ms) should be faster than eager (${eagerObjMs.toFixed(2)}ms)`,
+  );
+
+  const benchPin = benchDoc.annotations[0];
+  const eagerPinStart = performance.now();
+  let eagerPinLast = benchDoc;
+  for (let f = 1; f <= frames; f++) {
+    eagerPinLast = drawingDocumentService.addOrUpdateAnnotation(benchDoc, {
+      ...benchPin,
+      anchorX: benchPin.anchorX + f * 2,
+      anchorY: benchPin.anchorY + f,
+    });
+  }
+  const eagerPinMs = performance.now() - eagerPinStart;
+
+  const deferredPinStart = performance.now();
+  let deferredPinLast = benchDoc;
+  for (let f = 1; f < frames; f++) {
+    deferredPinLast = drawingDocumentService.addOrUpdateAnnotation(
+      benchDoc,
+      {
+        ...benchPin,
+        anchorX: benchPin.anchorX + f * 2,
+        anchorY: benchPin.anchorY + f,
+      },
+      { deferRehydration: true },
+    );
+  }
+  deferredPinLast = drawingDocumentService.addOrUpdateAnnotation(
+    benchDoc,
+    {
+      ...benchPin,
+      anchorX: benchPin.anchorX + frames * 2,
+      anchorY: benchPin.anchorY + frames,
+    },
+    { deferRehydration: true, skipValidation: false },
+  );
+  const deferredPinCommitted = ensureHydratedDrawingDoc(deferredPinLast);
+  const deferredPinMs = performance.now() - deferredPinStart;
+
+  assert.equal(deferredPinCommitted.svgPayload, eagerPinLast.svgPayload);
+  assert.equal(deferredPinCommitted.contentSha256, eagerPinLast.contentSha256);
+  assert.ok(
+    deferredPinMs < eagerPinMs,
+    `Deferred pin drag (${deferredPinMs.toFixed(2)}ms) should be faster than eager (${eagerPinMs.toFixed(2)}ms)`,
+  );
 });

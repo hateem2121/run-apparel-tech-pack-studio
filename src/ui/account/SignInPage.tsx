@@ -1,6 +1,6 @@
-import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Form } from 'react-aria-components';
-import type { WorkspaceRole } from '../../domain/schemas';
+import type { BrandRole, WorkspaceRole } from '../../domain/schemas';
 import { ApiRequestError, techPackApiClient } from '../../services/apiClient';
 import { Button } from '../components/Button';
 import { TextField } from '../components/TextField';
@@ -19,16 +19,42 @@ export type SignInPageProps = {
   notice?: string | null;
 };
 
-const roleWords = (role: WorkspaceRole) =>
-  role === 'customer' ? 'a customer' : role === 'staff' ? 'RUN APPAREL staff' : 'an administrator';
+const roleWords = (role: WorkspaceRole, brandRole?: BrandRole) => {
+  if (role === 'customer') {
+    if (brandRole === 'viewer') return 'a viewer';
+    if (brandRole === 'editor') return 'an editor';
+    if (brandRole === 'owner') return 'a brand owner';
+    return 'a customer';
+  }
+  if (role === 'staff') return 'RUN APPAREL staff';
+  if (role === 'factory') return 'a factory partner';
+  return 'an administrator';
+};
+
+function readInviteTokenFromLocation(): string | null {
+  if (typeof window === 'undefined') return null;
+  const token = new URLSearchParams(window.location.search).get('invite')?.trim();
+  return token || null;
+}
 
 /** The page for someone who is not signed in (Plan 2, Task 8): one short form at a time, reached by links. */
 export function SignInPage({ emailDeliveryMode, bootstrapStatus, onAuthChanged, notice }: SignInPageProps) {
-  const [mode, setMode] = useState<Mode>('sign_in');
+  const [initialInviteToken] = useState<string | null>(() => readInviteTokenFromLocation());
+  const [mode, setMode] = useState<Mode>(() => (initialInviteToken ? 'invite' : 'sign_in'));
   const [message, setMessage] = useState<Message>(notice ? { tone: 'info', text: notice } : null);
   const [email, setEmail] = useState('');
   const heading = useRef<HTMLHeadingElement>(null);
   const firstRender = useRef(true);
+
+  useEffect(() => {
+    if (!initialInviteToken || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (!params.has('invite')) return;
+    params.delete('invite');
+    const remaining = params.toString();
+    const cleanedUrl = `${window.location.pathname}${remaining ? `?${remaining}` : ''}${window.location.hash}`;
+    window.history.replaceState(null, '', cleanedUrl);
+  }, [initialInviteToken]);
 
   useEffect(() => {
     if (notice) setMessage({ tone: 'info', text: notice });
@@ -89,7 +115,9 @@ export function SignInPage({ emailDeliveryMode, bootstrapStatus, onAuthChanged, 
           onDone={async () => go('sign_in', { tone: 'info', text: ACCOUNT.passwordChanged })}
         />
       )}
-      {mode === 'invite' && <InviteForm onMessage={setMessage} onJoined={onAuthChanged} />}
+      {mode === 'invite' && (
+        <InviteForm initialCode={initialInviteToken ?? undefined} onMessage={setMessage} onJoined={onAuthChanged} />
+      )}
       {mode === 'first_admin' && <FirstAdminForm onMessage={setMessage} onReady={onAuthChanged} />}
 
       <nav aria-label="Other ways in" className="flex flex-col items-start gap-1">
@@ -265,34 +293,60 @@ export function ResetForm({
   );
 }
 
-function InviteForm({ onMessage, onJoined }: { onMessage(message: Message): void; onJoined(): Promise<void> }) {
-  const [code, setCode] = useState('');
+function InviteForm({
+  initialCode,
+  onMessage,
+  onJoined,
+}: {
+  initialCode?: string;
+  onMessage(message: Message): void;
+  onJoined(): Promise<void>;
+}) {
+  const [code, setCode] = useState(initialCode ?? '');
   const [invite, setInvite] = useState<{
     email: string;
     role: WorkspaceRole;
+    brandRole?: BrandRole;
     organizationName: string;
     status: string;
   } | null>(null);
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
+  const autoCheckedRef = useRef(false);
   const ready = invite?.status === 'pending';
+
+  const checkToken = useCallback(
+    async (rawCode: string) => {
+      const trimmed = rawCode.trim();
+      if (!trimmed) return;
+      setBusy(true);
+      setInvite(null);
+      onMessage(null);
+      try {
+        const { invitation } = await techPackApiClient.inspectInvitation(trimmed);
+        setInvite(invitation);
+        if (invitation.status !== 'pending') {
+          onMessage({ tone: 'error', text: ACCOUNT.inviteNotUsable(invitation.status) });
+        }
+      } catch {
+        onMessage({ tone: 'error', text: ACCOUNT.inviteCodeFailed });
+      } finally {
+        setBusy(false);
+      }
+    },
+    [onMessage],
+  );
+
+  useEffect(() => {
+    if (!initialCode || autoCheckedRef.current) return;
+    autoCheckedRef.current = true;
+    void checkToken(initialCode);
+  }, [initialCode, checkToken]);
 
   const check = async (event: FormEvent) => {
     event.preventDefault();
-    setBusy(true);
-    setInvite(null);
-    onMessage(null);
-    try {
-      const { invitation } = await techPackApiClient.inspectInvitation(code.trim());
-      setInvite(invitation);
-      if (invitation.status !== 'pending')
-        onMessage({ tone: 'error', text: ACCOUNT.inviteNotUsable(invitation.status) });
-    } catch {
-      onMessage({ tone: 'error', text: ACCOUNT.inviteCodeFailed });
-    } finally {
-      setBusy(false);
-    }
+    await checkToken(code);
   };
   const join = async (event: FormEvent) => {
     event.preventDefault();
@@ -335,8 +389,8 @@ function InviteForm({ onMessage, onJoined }: { onMessage(message: Message): void
       {ready && invite && (
         <Form onSubmit={join} className="flex flex-col gap-5">
           <p className="break-words">
-            Join <span className="font-semibold">{invite.organizationName}</span> as {roleWords(invite.role)}, with{' '}
-            {invite.email}.
+            Join <span className="font-semibold">{invite.organizationName}</span> as{' '}
+            {roleWords(invite.role, invite.brandRole)}, with {invite.email}.
           </p>
           <TextField label="Full name" autoComplete="name" isRequired value={name} onChange={setName} />
           <TextField

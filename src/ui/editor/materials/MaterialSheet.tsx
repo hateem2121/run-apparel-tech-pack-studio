@@ -1,5 +1,6 @@
-import { Trash2 } from 'lucide-react';
+import { BookMarked, Link2, Trash2, Unlink } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { extractLibraryMaterialSpec } from '../../../domain/materialLibrarySync';
 import { getDuplicateMaterialCodes, normalizeMaterialCode } from '../../../domain/materialReferences';
 import { convertFabricWeight } from '../../../domain/measurementEngine';
 import {
@@ -11,6 +12,7 @@ import {
   type MaterialType,
   type TechPackProject,
 } from '../../../domain/schemas';
+import { techPackApiClient } from '../../../services/apiClient';
 import { Button } from '../../components/Button';
 import { MediaAttachmentStrip } from '../../components/MediaAttachmentStrip';
 import { parseMeasureInput } from '../../components/measureInput';
@@ -37,12 +39,15 @@ const now = () => new Date().toISOString();
 export function MaterialSheet({ project, material, isReadOnly, actorId, onChange, onClose }: MaterialSheetProps) {
   const [weightDraft, setWeightDraft] = useState<string | null>(null);
   const [widthDraft, setWidthDraft] = useState<string | null>(null);
+  const [librarySaving, setLibrarySaving] = useState(false);
+  const [libraryNotice, setLibraryNotice] = useState<string | null>(null);
 
   const materialId = material?.id ?? null;
   useEffect(() => {
     void materialId;
     setWeightDraft(null);
     setWidthDraft(null);
+    setLibraryNotice(null);
   }, [materialId]);
 
   if (!material) return null;
@@ -80,6 +85,88 @@ export function MaterialSheet({ project, material, isReadOnly, actorId, onChange
     >
       {(close) => (
         <div className="flex flex-col gap-6">
+          <div
+            className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-line bg-surface px-4 py-3"
+            data-testid="material-library-banner"
+          >
+            <div className="flex items-center gap-2 text-[14px]">
+              {material.libraryItemId && material.syncMode !== 'detached' ? (
+                <>
+                  <Link2 aria-hidden className="size-4 text-accent" />
+                  <span>
+                    <strong>Linked to brand library</strong> (v{material.libraryVersion ?? 1})
+                  </span>
+                </>
+              ) : material.syncMode === 'detached' ? (
+                <>
+                  <Unlink aria-hidden className="size-4 text-muted" />
+                  <span className="text-muted">
+                    <strong>Local copy</strong> — detached from brand library updates
+                  </span>
+                </>
+              ) : (
+                <>
+                  <BookMarked aria-hidden className="size-4 text-muted" />
+                  <span className="text-muted">Project-local fabric</span>
+                </>
+              )}
+            </div>
+            {!isReadOnly && (
+              <div className="flex flex-wrap items-center gap-2">
+                {material.libraryItemId && material.syncMode !== 'detached' ? (
+                  <Button
+                    size="small"
+                    variant="quiet"
+                    data-testid="btn-detach-library-material"
+                    onPress={() => {
+                      patchMaterial((m) => ({ ...m, syncMode: 'detached' }));
+                      setLibraryNotice('Detached from library. Future library updates will skip this style.');
+                    }}
+                  >
+                    <Unlink aria-hidden className="size-4" />
+                    Detach from library
+                  </Button>
+                ) : (
+                  <Button
+                    size="small"
+                    isDisabled={librarySaving}
+                    data-testid="btn-save-library-material"
+                    onPress={async () => {
+                      setLibrarySaving(true);
+                      setLibraryNotice(null);
+                      try {
+                        const { material: saved } = await techPackApiClient.createLibraryMaterial(
+                          extractLibraryMaterialSpec(material),
+                        );
+                        patchMaterial((m) => ({
+                          ...m,
+                          libraryItemId: saved.id,
+                          libraryVersion: saved.version,
+                          syncMode: 'linked',
+                        }));
+                        setLibraryNotice(`Saved to brand library (v${saved.version}) and linked.`);
+                      } catch (err) {
+                        setLibraryNotice(
+                          err instanceof Error ? err.message : 'Could not save fabric to brand library.',
+                        );
+                      } finally {
+                        setLibrarySaving(false);
+                      }
+                    }}
+                  >
+                    <BookMarked aria-hidden className="size-4" />
+                    {librarySaving ? 'Saving…' : 'Save to library'}
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
+          {libraryNotice && (
+            <p role="status" className="text-[14px] text-muted">
+              {libraryNotice}
+            </p>
+          )}
+
           <div className="grid gap-4 sm:grid-cols-2">
             <TextField
               label="Material code"

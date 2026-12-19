@@ -3,6 +3,7 @@ import { PDFDocument, rgb } from 'pdf-lib';
 import {
   buildTypedDocumentLayoutModel,
   captureConsistentExportSource,
+  type ExportSubmissionMetadata,
   type PdfDocumentLayoutModel,
   renderTechPackPdfDocument,
 } from '../domain/pdfPublishingEngine';
@@ -21,12 +22,7 @@ import {
   measurePdfText,
   preparePdfText,
 } from '../domain/pdfText';
-import {
-  migrateProjectSchema,
-  type ProductCategoryId,
-  type SubmissionSnapshotRecord,
-  type TechPackProject,
-} from '../domain/schemas';
+import { migrateProjectSchema, type ProductCategoryId, type TechPackProject } from '../domain/schemas';
 import { compareSubmissionSnapshots, type SubmissionComparisonReport } from '../domain/submissionComparisonEngine';
 import {
   computeExplicitQueuePriority,
@@ -364,6 +360,14 @@ export class SubmissionWorkflowService {
     if (actor.accountStatus && actor.accountStatus !== 'active') {
       throw new AuthorizationError('Account is suspended or inactive.');
     }
+  }
+
+  private async requireSummaryByIdInternal(submissionId: string) {
+    const summary = await this.getSummaryByIdInternal(submissionId);
+    if (!summary) {
+      throw new NotFoundError(`Submission "${submissionId}" was not found.`);
+    }
+    return summary;
   }
 
   private async ensureMetaRowExistsForLegacySubmission(submissionId: string): Promise<void> {
@@ -986,8 +990,8 @@ export class SubmissionWorkflowService {
       const pdfConfig: PdfDocumentConfiguration =
         input.pdfConfiguration ?? createDefaultPdfConfigurationForPreset('compact_sample_room');
       pdfConfig.showSupplierNames ??= await this.store.supplierNamesShownByDefault(project.organizationId);
-      const revisions = await this.store.listRevisions(actor, projectId);
-      const submissionRecord: SubmissionSnapshotRecord = {
+      const revisions = await this.store.listRevisionMetadata(actor, projectId);
+      const submissionRecord: ExportSubmissionMetadata = {
         id: submissionId,
         projectId,
         submittedRevision: project.revisionNumber,
@@ -996,7 +1000,6 @@ export class SubmissionWorkflowService {
         submittedAt: now,
         customerNotes: input.customerNotes,
         reviewStatus: 'pending_staff_review',
-        immutablePayloadJson,
         feedbackEntries: [],
       };
       const captured = captureConsistentExportSource({
@@ -1007,6 +1010,7 @@ export class SubmissionWorkflowService {
         sourceReferenceId: submissionId,
         submissionSequence: nextSequence,
         explicitSubmissionState: 'submitted_awaiting_review',
+        useProvidedProject: true,
       });
       captured.capturedAt = now;
       const actorLabel = `${actor.displayName} (Submitted Snapshot #${nextSequence})`;
@@ -1421,6 +1425,77 @@ export class SubmissionWorkflowService {
     return rows.map(hydrateSummaryRow);
   }
 
+  async getLatestSubmissionSummariesByProjectIds(
+    actor: ActorIdentity,
+    projectIds: string[],
+  ): Promise<Map<string, { state: SubmissionWorkflowState; submittedAt: string }>> {
+    this.assertActiveActor(actor);
+
+    const summaries = new Map<string, { state: SubmissionWorkflowState; submittedAt: string }>();
+    // Factory accounts do not receive submission workflow summaries.
+    if (actor.role === 'factory') {
+      return summaries;
+    }
+
+    const uniqueProjectIds = Array.from(new Set(projectIds));
+    if (uniqueProjectIds.length === 0) {
+      return summaries;
+    }
+
+    if (actor.role !== 'customer' && actor.role !== 'staff' && actor.role !== 'admin') {
+      return summaries;
+    }
+
+    const CHUNK_SIZE = 500;
+    const isCustomer = actor.role === 'customer';
+
+    for (let i = 0; i < uniqueProjectIds.length; i += CHUNK_SIZE) {
+      const chunk = uniqueProjectIds.slice(i, i + CHUNK_SIZE);
+      const placeholders = chunk.map(() => '?').join(', ');
+      const orgFilterSql = isCustomer ? ' AND s.organization_id = ?' : '';
+      const bindings = isCustomer ? [...chunk, actor.organizationId] : chunk;
+
+      const rows = await this.store.driver
+        .prepare(
+          `SELECT project_id, submitted_at, review_status, meta_submission_state
+           FROM (
+             SELECT
+               s.project_id,
+               s.submitted_at,
+               s.review_status,
+               m.submission_state AS meta_submission_state,
+               ROW_NUMBER() OVER (
+                 PARTITION BY s.project_id
+                 ORDER BY COALESCE(m.submission_sequence, 0) DESC, s.submitted_at DESC
+               ) AS rn
+             FROM submissions s
+             LEFT JOIN submission_records_meta m ON m.submission_id = s.id
+             WHERE s.project_id IN (${placeholders})${orgFilterSql}
+           )
+           WHERE rn = 1`,
+        )
+        .bind(...bindings)
+        .all<{
+          project_id: string;
+          submitted_at: string;
+          review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
+          meta_submission_state: string | null;
+        }>();
+
+      for (const row of rows) {
+        const state: SubmissionWorkflowState = row.meta_submission_state
+          ? (row.meta_submission_state as SubmissionWorkflowState)
+          : mapLegacyStatusToWorkflowState(row.review_status);
+        summaries.set(row.project_id, {
+          state,
+          submittedAt: row.submitted_at,
+        });
+      }
+    }
+
+    return summaries;
+  }
+
   // ============================================================================
   // 3. STAFF TECHNICAL REVIEW QUEUE (PAGINATED, FILTERED, LIGHTWEIGHT)
   // ============================================================================
@@ -1787,8 +1862,7 @@ export class SubmissionWorkflowService {
       idempotencyKey: `notif:review_started:${submissionId}:${decisionId}`,
     });
 
-    const updated = await this.getSummaryByIdInternal(submissionId);
-    if (!updated) throw new Error(`Submission ${submissionId} not found after starting review.`);
+    const updated = await this.requireSummaryByIdInternal(submissionId);
     const decisions = await this.listDecisionsInternal(submissionId);
     return {
       submission: updated,
@@ -1928,9 +2002,7 @@ export class SubmissionWorkflowService {
       });
     }
 
-    const updated = await this.getSummaryByIdInternal(submissionId);
-    if (!updated) throw new Error(`Submission ${submissionId} not found after assignment.`);
-    return updated;
+    return await this.requireSummaryByIdInternal(submissionId);
   }
 
   async recordReviewDecision(
@@ -2130,8 +2202,7 @@ export class SubmissionWorkflowService {
       idempotencyKey: `notif:decision:${submissionId}:${decisionId}`,
     });
 
-    const updated = await this.getSummaryByIdInternal(submissionId);
-    if (!updated) throw new Error(`Submission ${submissionId} not found after recording decision.`);
+    const updated = await this.requireSummaryByIdInternal(submissionId);
     const decisions = await this.listDecisionsInternal(submissionId);
     return {
       submission: updated,
@@ -2253,9 +2324,7 @@ export class SubmissionWorkflowService {
       idempotencyKey: `notif:withdrawn:${submissionId}:${decisionId}`,
     });
 
-    const updated = await this.getSummaryByIdInternal(submissionId);
-    if (!updated) throw new Error(`Submission ${submissionId} not found after withdrawal.`);
-    return updated;
+    return await this.requireSummaryByIdInternal(submissionId);
   }
 
   async archiveSubmission(
@@ -2356,9 +2425,7 @@ export class SubmissionWorkflowService {
       metadata: { submissionId },
     });
 
-    const updated = await this.getSummaryByIdInternal(submissionId);
-    if (!updated) throw new Error(`Submission ${submissionId} not found after archiving.`);
-    return updated;
+    return await this.requireSummaryByIdInternal(submissionId);
   }
 
   // ============================================================================
@@ -2390,16 +2457,16 @@ export class SubmissionWorkflowService {
     const snapshotProject = migrateProjectSchema(JSON.parse(immutablePayloadJson));
 
     // Validate drawing reference exists in the frozen snapshot (NEVER mutates drawing geometry)
-    if (input.drawingRef) {
-      const drawingId = input.drawingRef.drawingId;
-      const targetDrawing = snapshotProject.drawings.find((d) => d.id === drawingId);
+    const { drawingRef } = input;
+    if (drawingRef) {
+      const targetDrawing = snapshotProject.drawings.find((d) => d.id === drawingRef.drawingId);
       if (!targetDrawing) {
         throw new Error(
-          `Referenced drawing "${input.drawingRef.drawingId}" was not found in Submission #${summary.submissionSequence}.`,
+          `Referenced drawing "${drawingRef.drawingId}" was not found in Submission #${summary.submissionSequence}.`,
         );
       }
-      if (!input.drawingRef.drawingTitle) {
-        input.drawingRef.drawingTitle = targetDrawing.title;
+      if (!drawingRef.drawingTitle) {
+        drawingRef.drawingTitle = targetDrawing.title;
       }
     }
 
@@ -2507,7 +2574,9 @@ export class SubmissionWorkflowService {
 
     const items = await this.listFeedbackInternal(submissionId);
     const created = items.find((f) => f.id === feedbackId);
-    if (!created) throw new Error(`Feedback item ${feedbackId} not found after creation.`);
+    if (!created) {
+      throw new NotFoundError(`Feedback item "${feedbackId}" was not found after creation.`);
+    }
     return created;
   }
 
@@ -2632,9 +2701,11 @@ export class SubmissionWorkflowService {
     });
 
     const refreshed = await this.listFeedbackInternal(submissionId);
-    const refreshedItem = refreshed.find((f) => f.id === feedbackId);
-    if (!refreshedItem) throw new Error(`Feedback item ${feedbackId} not found after response.`);
-    return refreshedItem;
+    const feedbackItem = refreshed.find((f) => f.id === feedbackId);
+    if (!feedbackItem) {
+      throw new NotFoundError(`Feedback item "${feedbackId}" was not found after response.`);
+    }
+    return feedbackItem;
   }
 
   async verifyFeedbackItem(
@@ -2728,9 +2799,11 @@ export class SubmissionWorkflowService {
     });
 
     const refreshed = await this.listFeedbackInternal(submissionId);
-    const verified = refreshed.find((f) => f.id === feedbackId);
-    if (!verified) throw new Error(`Feedback item ${feedbackId} not found after verification.`);
-    return verified;
+    const feedbackItem = refreshed.find((f) => f.id === feedbackId);
+    if (!feedbackItem) {
+      throw new NotFoundError(`Feedback item "${feedbackId}" was not found after verification.`);
+    }
+    return feedbackItem;
   }
 
   // ============================================================================
@@ -2776,6 +2849,7 @@ export class SubmissionWorkflowService {
       sourceReferenceId: submissionId,
       submissionSequence: summary.submissionSequence,
       explicitSubmissionState: 'submitted_awaiting_review',
+      useProvidedProject: true,
       submissions: [
         {
           id: submissionId,
@@ -2786,7 +2860,6 @@ export class SubmissionWorkflowService {
           submittedAt: summary.submittedAt,
           customerNotes: summary.customerNotes,
           reviewStatus: 'pending_staff_review',
-          immutablePayloadJson: JSON.stringify(project),
           feedbackEntries: [],
         },
       ],
@@ -2932,7 +3005,7 @@ export class SubmissionWorkflowService {
       const words = clean.split(/\s+/);
       let line = '';
       for (const w of words) {
-        if (measurePdfText(font, `${line} ${w}`.trim(), size) > maxWidth && line.length > 0) {
+        if (measurePdfText(font, (line + ' ' + w).trim(), size) > maxWidth && line.length > 0) {
           ensureSpace(size + 5);
           drawPdfText(page, line, { x: margin + indent, y, size, font, color, role: opts?.role });
           y -= size + 4;

@@ -1,6 +1,7 @@
 import { CheckCircle2, Copy, FileCheck2, GitBranch, Plus, Search, Send, Sliders } from 'lucide-react';
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ToggleButton } from 'react-aria-components';
 import type { EditingMode, MeasurementUnit, ProductCategoryId, TechPackProject } from '../domain/schemas';
 import { POM_TEMPLATE_LIBRARY, REUSABLE_COMPONENT_BLOCK_LIBRARY } from '../domain/templateComponentsAndPoms';
 import {
@@ -20,6 +21,7 @@ import {
 } from '../domain/templateSchemas';
 import { techPackApiClient } from '../services/apiClient';
 import type { ActorIdentity } from '../services/contracts';
+import { Button } from '../ui/components/Button';
 import { editorViewFromMode, writeEditorView } from '../ui/editor/viewPreference';
 import { useMediaQuery } from './useMediaQuery';
 import { useModalFocus } from './useModalFocus';
@@ -62,7 +64,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({ ac
   const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null);
   const [loadedTemplate, setLoadedTemplate] = useState<ProductTemplateBlueprint | null>(null);
   const selectedTemplate = loadedTemplate?.id === selectedTemplateId ? loadedTemplate : null;
-  const detailRegionRef = useRef<HTMLDivElement>(null);
+  const detailRegionRef = useRef<HTMLElement>(null);
   const templateButtonRef = useRef<HTMLButtonElement | null>(null);
   const listRequestRef = useRef(0);
   const [templateVersions, setTemplateVersions] = useState<TemplateVersionSnapshot[]>([]);
@@ -77,7 +79,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({ ac
   const [instStyleCode, setInstStyleCode] = useState<string>('');
   const [instStyleName, setInstStyleName] = useState<string>('');
   const [instSeason, setInstSeason] = useState<string>('');
-  const [instEditingMode] = useState<EditingMode>('guided');
+  const instEditingMode: EditingMode = 'guided';
   const [instBaseUnit, setInstBaseUnit] = useState<MeasurementUnit>('cm');
   const [instSubmitting, setInstSubmitting] = useState<boolean>(false);
   const [instError, setInstError] = useState<string | null>(null);
@@ -88,7 +90,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({ ac
   const [draftFamilyInput, setDraftFamilyInput] = useState<TemplateProductFamilyId>('tshirts_polos_knit_tops');
   const [draftCategoryInput, setDraftCategoryInput] = useState<ProductCategoryId>('tshirts_polos');
   const [draftProductTypeInput, setDraftProductTypeInput] = useState<string>('T-Shirt');
-  const [draftSubtypeInput] = useState<string>('Custom Variant');
+  const draftSubtypeInput = 'Custom Variant';
   const [draftDescriptionInput, setDraftDescriptionInput] = useState<string>('');
   const [draftSourceTemplateId, setDraftSourceTemplateId] = useState<string>('');
   const [draftSubmitting, setDraftSubmitting] = useState(false);
@@ -160,7 +162,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({ ac
     return () => {
       current = false;
     };
-  }, [selectedTemplateId, templates, setTemplateDetail]);
+  }, [selectedTemplateId, setTemplateDetail, templates]);
 
   // Client-side search & tag filtering
   const filteredTemplates = useMemo(() => {
@@ -436,7 +438,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({ ac
                 type="button"
                 onClick={() => {
                   setDraftSourceTemplateId(selectedTemplate?.id || '');
-                  setDraftNameInput(selectedTemplate ? `${selectedTemplate.name} Variant` : '');
+                  setDraftNameInput(selectedTemplate ? selectedTemplate.name + ' Variant' : '');
                   setDraftError(null);
                   setShowCreateDraftModal(true);
                 }}
@@ -530,7 +532,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({ ac
             ? 'Loading templates…'
             : filteredTemplates.length === 1
               ? '1 template'
-              : `${filteredTemplates.length} templates`}
+              : filteredTemplates.length + ' templates'}
         </p>
       </section>
 
@@ -774,7 +776,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({ ac
                   >
                     <div className="font-bold uppercase">Component Composition Conflict Detected:</div>
                     {composedResult.conflictReport.issues.map((iss) => (
-                      <div key={iss.message}>• {iss.message}</div>
+                      <div key={`${iss.code}:${iss.message}`}>• {iss.message}</div>
                     ))}
                   </div>
                 )}
@@ -793,22 +795,18 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({ ac
                       Details, Callout Pins
                     </p>
                   </div>
-                  <div className="flex items-center gap-1">
+                  <fieldset aria-label="Drawing view" className="m-0 flex flex-wrap items-center gap-1 border-0 p-0">
                     {(['front', 'back'] as const).map((v) => (
-                      <button
+                      <ToggleButton
                         key={v}
-                        type="button"
-                        onClick={() => setActiveDrawingView(v)}
-                        className={`px-2.5 py-1 font-mono text-[10px] font-bold uppercase cursor-pointer ${
-                          activeDrawingView === v
-                            ? 'bg-accent text-on-accent'
-                            : 'border border-hair bg-raised text-text'
-                        }`}
+                        isSelected={activeDrawingView === v}
+                        onChange={() => setActiveDrawingView(v)}
+                        className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-button border border-line-control bg-raised px-3 font-mono text-xs font-bold uppercase text-text outline-hidden data-hovered:bg-wash data-selected:border-accent data-selected:bg-accent data-selected:text-on-accent data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-offset-2 data-focus-visible:outline-focus"
                       >
                         {v} View
-                      </button>
+                      </ToggleButton>
                     ))}
-                  </div>
+                  </fieldset>
                 </div>
 
                 <div
@@ -986,74 +984,77 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({ ac
 
                   <div className="flex flex-wrap items-center gap-2">
                     {selectedTemplate.lifecycleState === 'published' ? (
-                      <button
-                        type="button"
-                        onClick={() => handleSaveTemplateDraftChanges(true)}
+                      <Button
+                        variant="secondary"
+                        size="small"
+                        onPress={() => handleSaveTemplateDraftChanges(true)}
                         data-testid="btn-branch-new-draft-version"
-                        className="inline-flex items-center gap-1.5 border border-line bg-surface px-3 py-1.5 font-mono text-xs font-bold text-text hover:bg-wash cursor-pointer"
                       >
-                        <GitBranch className="h-3.5 w-3.5" />
+                        <GitBranch aria-hidden className="h-3.5 w-3.5" />
                         Branch New Draft Version (v{selectedTemplate.versionNumber + 1}.0.0-draft)
-                      </button>
+                      </Button>
                     ) : (
                       <>
-                        <button
-                          type="button"
-                          onClick={() => handleSaveTemplateDraftChanges(false)}
+                        <Button
+                          variant="secondary"
+                          size="small"
+                          onPress={() => handleSaveTemplateDraftChanges(false)}
                           data-testid="btn-save-template-draft"
-                          className="inline-flex items-center gap-1.5 border border-line bg-surface px-3 py-1.5 font-mono text-xs font-bold text-text hover:bg-wash cursor-pointer"
                         >
                           Save Draft Changes
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleSubmitForReview}
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          size="small"
+                          onPress={handleSubmitForReview}
                           data-testid="btn-submit-template-review"
-                          className="inline-flex items-center gap-1.5 border border-line bg-surface px-3 py-1.5 font-mono text-xs font-bold text-text cursor-pointer"
                         >
-                          <Send className="h-3.5 w-3.5" />
+                          <Send aria-hidden className="h-3.5 w-3.5" />
                           Submit for Admin Review
-                        </button>
+                        </Button>
                       </>
                     )}
 
                     {isAdmin && (
                       <>
                         {selectedTemplate.lifecycleState !== 'published' && (
-                          <button
-                            type="button"
-                            onClick={handlePublishTemplate}
+                          <Button
+                            variant="primary"
+                            size="small"
+                            onPress={handlePublishTemplate}
                             data-testid="btn-admin-publish-template"
-                            className="inline-flex items-center gap-1.5 bg-done px-3 py-1.5 font-mono text-xs font-bold text-white cursor-pointer"
                           >
-                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            <CheckCircle2 aria-hidden className="h-3.5 w-3.5" />
                             Publish Version (Admin)
-                          </button>
+                          </Button>
                         )}
                         {selectedTemplate.lifecycleState === 'published' && (
-                          <button
-                            type="button"
-                            onClick={() => handleLifecycleAction('unpublish')}
+                          <Button
+                            variant="secondary"
+                            size="small"
+                            onPress={() => handleLifecycleAction('unpublish')}
                             data-testid="btn-admin-unpublish-template"
-                            className="border border-warning bg-surface px-2.5 py-1.5 font-mono text-xs font-semibold text-warning cursor-pointer"
+                            className="border-warning bg-surface text-warning"
                           >
                             Unpublish
-                          </button>
+                          </Button>
                         )}
-                        <button
-                          type="button"
-                          onClick={() => handleLifecycleAction('deprecate')}
-                          className="border border-hair bg-raised px-2.5 py-1.5 font-mono text-xs text-muted cursor-pointer"
+                        <Button
+                          variant="secondary"
+                          size="small"
+                          onPress={() => handleLifecycleAction('deprecate')}
+                          className="text-muted"
                         >
                           Deprecate
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleLifecycleAction('archive')}
-                          className="border border-danger bg-surface px-2.5 py-1.5 font-mono text-xs text-danger cursor-pointer"
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          size="small"
+                          onPress={() => handleLifecycleAction('archive')}
+                          className="border-danger bg-surface text-danger"
                         >
                           Archive
-                        </button>
+                        </Button>
                       </>
                     )}
                   </div>

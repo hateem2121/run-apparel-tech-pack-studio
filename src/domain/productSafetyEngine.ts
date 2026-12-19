@@ -10,6 +10,7 @@ import {
 import { resolveFibre } from './fibreNames';
 import { labelComponents } from './labelComponents';
 import type { TechPackProject } from './schemas';
+import { sharedStepName } from './stepNames';
 
 /**
  * Children's wear, flammability, packaging, end-of-life and size-label checks (gap list items 10, 14,
@@ -47,10 +48,7 @@ export function childRangeOverlaps(child: ChildSafety, from: ChildSize, to: Chil
   return youngest <= sizeIndex(to) && oldest >= sizeIndex(from);
 }
 
-export function trackingLabelLines(
-  _project: TechPackProject,
-  profile: ComplianceProfile,
-): Array<{ label: string; text: string; ok: boolean }> {
+export function trackingLabelLines(profile: ComplianceProfile): Array<{ label: string; text: string; ok: boolean }> {
   const order = profile.productionOrders.find((entry) => entry.batchOrLotNumber.trim()) ?? profile.productionOrders[0];
   const maker = profile.manufacturer?.name.trim() || profile.usCompanyName.trim();
   const location = order ? [order.factoryName.trim(), order.factoryCountryCode].filter(Boolean).join(', ') : '';
@@ -167,7 +165,7 @@ export function productSafetyFindings(project: TechPackProject): SafetyFinding[]
         severity: 'warning',
         title: 'Drawcord parts in the parts list, but no drawstrings described',
         detail: `${drawcordParts.map((entry) => entry.partCode).join(', ')}: children's drawstring rules depend on where each one sits and how long it is.`,
-        remediationHint: "Describe each drawstring on the Children's wear tab.",
+        remediationHint: `Describe each drawstring in ${sharedStepName('markets')} (children under 14).`,
       });
     }
     for (const drawstring of child.drawstrings) {
@@ -233,7 +231,7 @@ export function productSafetyFindings(project: TechPackProject): SafetyFinding[]
       });
     }
     if (markets.has('US')) {
-      const tracking = trackingLabelLines(project, profile).filter((line) => !line.ok);
+      const tracking = trackingLabelLines(profile).filter((line) => !line.ok);
       if (tracking.length > 0) {
         push({
           ruleId: 'KID-005',
@@ -314,7 +312,7 @@ export function productSafetyFindings(project: TechPackProject): SafetyFinding[]
       severity: 'info',
       title: `Size label values missing for ${incompleteSizes.map((line) => line.sizeCode).join(', ')}`,
       detail: 'Each size label should show the body measurements it is for.',
-      remediationHint: 'Fill in the body measurements per size on the Size labels tab.',
+      remediationHint: `Fill in the body measurements per size in ${sharedStepName('sewing')} (Labels & care).`,
     });
   }
   return findings;

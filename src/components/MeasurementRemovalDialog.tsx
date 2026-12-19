@@ -1,6 +1,7 @@
 import { useId } from 'react';
 import { createPortal } from 'react-dom';
 import type { MeasurementRemovalPlan } from '../domain/measurementRemoval';
+import { Button } from '../ui/components/Button';
 import { useModalFocus } from './useModalFocus';
 
 export function MeasurementRemovalDialog({
@@ -53,14 +54,14 @@ export function MeasurementRemovalDialog({
                   <span className="min-w-0 font-medium [overflow-wrap:anywhere]">
                     {row.pomCode} · {row.name}
                   </span>
-                  <button
-                    type="button"
-                    className="studio-secondary text-xs"
+                  <Button
+                    variant="secondary"
+                    size="small"
                     aria-label={`Edit formula for ${row.pomCode}`}
-                    onClick={() => onEditFormula(row.id)}
+                    onPress={() => onEditFormula(row.id)}
                   >
                     Edit formula
-                  </button>
+                  </Button>
                 </li>
               ))}
             </ul>
@@ -74,7 +75,7 @@ export function MeasurementRemovalDialog({
               {hasQualityChecks && <p>The listed quality checks will need another review.</p>}
               <ul className="divide-y divide-hair rounded-card border border-hair bg-surface">
                 {references.map(({ kind, label, location }) => (
-                  <li key={`${kind}-${label}-${location ?? ''}`} className="px-3 py-2 [overflow-wrap:anywhere]">
+                  <li key={`${kind}:${label}:${location ?? ''}`} className="px-3 py-2 [overflow-wrap:anywhere]">
                     <span className="font-medium">{kind}</span> · {label}
                     {location && <span className="block text-muted">{location}</span>}
                   </li>
@@ -84,17 +85,13 @@ export function MeasurementRemovalDialog({
           )}
         </div>
         <footer className="flex flex-wrap justify-end gap-2 border-t border-hair px-4 py-3 sm:px-5">
-          <button type="button" data-cancel-removal className="studio-secondary text-sm" onClick={onClose}>
+          <Button variant="secondary" data-cancel-removal onPress={onClose}>
             Cancel
-          </button>
+          </Button>
           {!hasFormulas && (
-            <button
-              type="button"
-              className="studio-secondary border-danger text-sm font-semibold text-danger"
-              onClick={onRemove}
-            >
+            <Button variant="danger" onPress={onRemove}>
               Remove from draft
-            </button>
+            </Button>
           )}
         </footer>
       </div>

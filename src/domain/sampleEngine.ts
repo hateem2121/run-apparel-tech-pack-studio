@@ -7,6 +7,7 @@ import {
   type TraceableNumber,
   updateTraceableNumberWithInvalidation,
 } from './schemas';
+import { sharedStepName } from './stepNames';
 
 export type SampleMeasurementStatus = 'within' | 'over' | 'under' | 'not_measured' | 'no_spec' | 'no_tolerance';
 
@@ -868,7 +869,7 @@ export function signOffFindings(
       section: 'samples',
       entityId: release.ppRound?.id ?? 'bulk',
       title: 'Production orders recorded without an approved pre-production sample',
-      detail: `${BULK_RELEASE_LABELS[release.status]}. ${orders.length} order${orders.length === 1 ? '' : 's'} on the Weights and batches tab.`,
+      detail: `${BULK_RELEASE_LABELS[release.status]}. ${orders.length} order${orders.length === 1 ? '' : 's'} in ${sharedStepName('markets')} (Technical details).`,
       remediationHint: 'Approve a pre-production (PP) sample before bulk cutting.',
     });
   }

@@ -33,7 +33,7 @@ interface AuthWorkspaceModalProps {
   emailDeliveryMode: 'email' | 'development_outbox' | 'unavailable';
   bootstrapStatus?: {
     isBootstrapped: boolean;
-    adminCount: number;
+    adminCount?: number;
     bootstrapTokenConfigured: boolean;
   };
   onClose: () => void;

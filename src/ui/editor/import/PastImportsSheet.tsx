@@ -5,6 +5,7 @@ import type { ProjectRevisionRecord, TechPackProject } from '../../../domain/sch
 import type { ValidationReadinessReport } from '../../../domain/validationEngine';
 import { techPackApiClient } from '../../../services/apiClient';
 import { Button } from '../../components/Button';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { Dialog } from '../../components/Dialog';
 import { Sheet } from '../../components/Sheet';
 import { StatusChip } from '../../components/StatusChip';
@@ -45,6 +46,8 @@ export function PastImportsSheet({
     job: ImportHistoryJobRecord;
     revision: ProjectRevisionRecord;
   } | null>(null);
+  const [confirmDeleteProfile, setConfirmDeleteProfile] = useState<SavedMappingProfile | null>(null);
+  const [deletingProfileId, setDeletingProfileId] = useState<string | null>(null);
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
@@ -91,6 +94,27 @@ export function PastImportsSheet({
     }
   };
 
+  const handleDeleteProfile = async () => {
+    if (!confirmDeleteProfile || deletingProfileId || isReadOnly) return;
+    const target = confirmDeleteProfile;
+    setDeletingProfileId(target.id);
+    setMessage(null);
+    try {
+      await techPackApiClient.deleteMappingProfile(target.id);
+      setProfiles((prev) => prev.filter((p) => p.id !== target.id));
+      setMessage({ tone: 'ok', text: `Removed saved column match "${target.name}".` });
+      setConfirmDeleteProfile(null);
+    } catch (error) {
+      setMessage({
+        tone: 'error',
+        text: error instanceof Error ? error.message : `Could not remove "${target.name}". Try again.`,
+      });
+      setConfirmDeleteProfile(null);
+    } finally {
+      setDeletingProfileId(null);
+    }
+  };
+
   return (
     <Sheet isOpen={isOpen} onOpenChange={onOpenChange} title={IMPORT_FLOW.pastImports} width="wide">
       <div className="flex flex-col gap-6" data-testid="import-history-stage">
@@ -98,7 +122,7 @@ export function PastImportsSheet({
 
         {message && (
           <p
-            role="status"
+            role={message.tone === 'error' ? 'alert' : 'status'}
             className={`rounded-card bg-wash p-3 text-[15px] ${message.tone === 'ok' ? 'text-text' : 'text-danger'}`}
           >
             {message.text}
@@ -176,14 +200,13 @@ export function PastImportsSheet({
                   {!isReadOnly && (
                     <Button
                       variant="quiet"
+                      className="text-danger"
                       aria-label={`Remove ${prof.name}`}
-                      onPress={async () => {
-                        await techPackApiClient.deleteMappingProfile(prof.id);
-                        setProfiles((prev) => prev.filter((p) => p.id !== prof.id));
-                      }}
+                      isDisabled={deletingProfileId === prof.id}
+                      onPress={() => setConfirmDeleteProfile(prof)}
                     >
                       <Trash2 className="size-4" aria-hidden />
-                      Remove
+                      {deletingProfileId === prof.id ? 'Removing…' : 'Remove'}
                     </Button>
                   )}
                 </li>
@@ -223,6 +246,20 @@ export function PastImportsSheet({
           </div>
         )}
       </Dialog>
+      <ConfirmDialog
+        isOpen={confirmDeleteProfile !== null}
+        title="Remove saved column match?"
+        itemName={confirmDeleteProfile?.name ?? ''}
+        warningText="This permanently deletes this saved column mapping profile. This cannot be undone."
+        confirmLabel="Remove permanently"
+        pendingLabel="Removing…"
+        cancelLabel="Keep profile"
+        isPending={deletingProfileId !== null}
+        onConfirm={() => void handleDeleteProfile()}
+        onCancel={() => {
+          if (!deletingProfileId) setConfirmDeleteProfile(null);
+        }}
+      />
     </Sheet>
   );
 }

@@ -28,7 +28,14 @@ import { StatusChip } from '../../components/StatusChip';
 import { DRAWINGS_STEP } from '../../copy/terms';
 import type { EditorView } from '../EditorFrame';
 import { DrawingCanvas, type SimpleDrawingTool } from './DrawingCanvas';
-import { addDrawingView, canRepairLinkIssue, commitDrawing, describePinLink, VIEW_TYPE_NAMES } from './drawingChanges';
+import {
+  addDrawingView,
+  canRepairLinkIssue,
+  commitDrawing,
+  describePinLink,
+  MAX_FILE_BYTES,
+  VIEW_TYPE_NAMES,
+} from './drawingChanges';
 import { ExtraDetailsSection } from './ExtraDetailsSection';
 import { FilesSection } from './FilesSection';
 import { PinSheet, RepairLinkDialog } from './PinSheet';
@@ -37,6 +44,8 @@ import { VectorCraftSheet } from './VectorCraftSheet';
 export type DrawingsStepProps = {
   project: TechPackProject;
   assets: ProjectAssetRecord[];
+  assetsLoading?: boolean;
+  assetsError?: string | null;
   isReadOnly: boolean;
   actorId: string;
   view: EditorView;
@@ -45,6 +54,7 @@ export type DrawingsStepProps = {
   onChange(next: TechPackProject): void;
   onAssetsChange(next: ProjectAssetRecord[]): void;
   onProjectUpdated?(next: TechPackProject): void;
+  onRetryLoadAssets?: () => void;
 };
 
 const now = () => new Date().toISOString();
@@ -57,6 +67,8 @@ const now = () => new Date().toISOString();
 export function DrawingsStep({
   project,
   assets,
+  assetsLoading = false,
+  assetsError = null,
   isReadOnly,
   actorId,
   view,
@@ -65,6 +77,7 @@ export function DrawingsStep({
   onChange,
   onAssetsChange,
   onProjectUpdated,
+  onRetryLoadAssets,
 }: DrawingsStepProps) {
   const [activeTool, setActiveTool] = useState<SimpleDrawingTool>('select');
   const [zoomPercent, setZoomPercent] = useState(100);
@@ -79,10 +92,16 @@ export function DrawingsStep({
   const [repairIssue, setRepairIssue] = useState<DrawingLinkIntegrityIssue | null>(null);
   const [vectorCraftOpen, setVectorCraftOpen] = useState(false);
   const [underlayBusy, setUnderlayBusy] = useState(false);
+  const [underlayError, setUnderlayError] = useState<string | null>(null);
   const underlayInputRef = useRef<HTMLInputElement>(null);
 
   const handleUploadUnderlay = async (file: File | undefined) => {
     if (!file || !activeDrawing || isReadOnly) return;
+    if (file.size > MAX_FILE_BYTES) {
+      setUnderlayError(`${file.name} is larger than 5 MB. Pick a smaller file.`);
+      return;
+    }
+    setUnderlayError(null);
     setUnderlayBusy(true);
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
@@ -100,6 +119,8 @@ export function DrawingsStep({
       });
       onAssetsChange([res.asset, ...assets]);
       handleCommitDrawing({ ...activeDrawing, backgroundAssetId: res.asset.id });
+    } catch (err) {
+      setUnderlayError(err instanceof Error ? err.message : 'That sketch or photo could not be uploaded.');
     } finally {
       setUnderlayBusy(false);
     }
@@ -339,7 +360,10 @@ export function DrawingsStep({
                     size="small"
                     variant="quiet"
                     className="text-danger"
-                    onPress={() => handleCommitDrawing({ ...activeDrawing, backgroundAssetId: undefined })}
+                    onPress={() => {
+                      setUnderlayError(null);
+                      handleCommitDrawing({ ...activeDrawing, backgroundAssetId: undefined });
+                    }}
                   >
                     <Trash2 aria-hidden className="size-4" />
                     Clear photo
@@ -371,7 +395,10 @@ export function DrawingsStep({
                     )}
                     {selectedObjectIds.length > 0 && (
                       <>
-                        <fieldset className="flex flex-wrap items-center gap-1" aria-label="Nudge selected shape">
+                        <fieldset
+                          className="m-0 flex flex-wrap items-center gap-1 border-0 p-0"
+                          aria-label="Nudge selected shape"
+                        >
                           <Button
                             size="small"
                             variant="quiet"
@@ -426,6 +453,12 @@ export function DrawingsStep({
               </div>
             )}
 
+            {underlayError && (
+              <p role="alert" className="m-0 rounded-card bg-raised p-3 text-[15px] text-danger">
+                {underlayError}
+              </p>
+            )}
+
             {/* Broken link warnings */}
             {linkIssues.length > 0 && (
               <div className="flex flex-col gap-2 rounded-card bg-raised p-4">
@@ -434,10 +467,7 @@ export function DrawingsStep({
                 </p>
                 <ul className="flex flex-col gap-2">
                   {linkIssues.map((issue) => (
-                    <li
-                      key={`${issue.annotationId}-${issue.annotationLabel}`}
-                      className="flex flex-wrap items-center justify-between gap-2 text-[15px]"
-                    >
+                    <li key={issue.id} className="flex flex-wrap items-center justify-between gap-2 text-[15px]">
                       <span>{issue.annotationLabel}</span>
                       {!isReadOnly && canRepairLinkIssue(issue) && (
                         <Button size="small" onPress={() => setRepairIssue(issue)}>
@@ -524,9 +554,12 @@ export function DrawingsStep({
       <FilesSection
         projectId={project.id}
         assets={assets}
+        assetsLoading={assetsLoading}
+        assetsError={assetsError}
         isReadOnly={isReadOnly}
         onAssetsChange={onAssetsChange}
         onProjectUpdated={onProjectUpdated}
+        onRetryLoadAssets={onRetryLoadAssets}
       />
 
       <PinSheet

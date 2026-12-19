@@ -26,7 +26,7 @@ import { getScanRecognitionAvailability } from '../server/scanRecognition';
 import { OptimisticConcurrencyError, SqliteTechPackStore } from '../server/sqliteRepository';
 import { AuthorizationError, DEV_FIXTURE_IDENTITIES } from '../services/authService';
 import { backupRestoreService } from '../services/backupService';
-import { must } from './testHelpers.ts';
+import { must } from './testHelpers';
 
 test('Measurement input reads clear regional numbers and holds ambiguous separators', async () => {
   const read = (value: string) => readMeasurementNumber(normalizeMeasurementNumberText(value), 'auto');
@@ -270,13 +270,13 @@ test('A changed supplier blend requires a new check and preserves the supplied p
       return { records: previewPlan.records, commit };
     }
     const findBlend = (project: typeof initial, code = 'FAB-01') =>
-      must(project.materials).find((material) => material.materialCode === code);
+      must(project.materials, 'project.materials').find((material) => material.materialCode === code);
     const project = (await prepare(initial, 'FAB-01;Shell;95% Cotton / 5% Elastane')).commit();
-    const checked = must(findBlend(project));
+    const checked = must(findBlend(project), 'FAB-01');
     checked.verificationStatus = 'customer_checked';
     checked.compositionMarkedComplete = true;
     const same = await prepare(project, 'FAB-01;Shell;Elastane 5% / COTTON 95%');
-    const unchanged = must(findBlend(same.commit()));
+    const unchanged = must(findBlend(same.commit()), 'FAB-01');
     assert.equal(same.records[0].invalidatesVerifiedData, false);
     assert.deepEqual(unchanged.compositionFibers, checked.compositionFibers);
     assert.equal(unchanged.verificationStatus, 'customer_checked');
@@ -297,7 +297,7 @@ test('A changed supplier blend requires a new check and preserves the supplied p
     assert.match(automatic.records[4].validationErrors[0], /two possible meanings/);
     const confirmed = await prepare(project, csv, 'decimal_comma');
     const updated = confirmed.commit(true, true);
-    const blend = must(findBlend(updated));
+    const blend = must(findBlend(updated), 'FAB-01');
     assert.deepEqual(
       blend.compositionFibers.map((fiber) => fiber.percentage),
       [95.5, 4.5],
@@ -307,17 +307,17 @@ test('A changed supplier blend requires a new check and preserves the supplied p
     assert.equal(blend.compositionSummary.importProvenance?.originalExtractedValue, '95,5 % Cotton / 4,5 % Elastane');
     assert.equal(findBlend(updated, 'FAB-02'), undefined);
     assert.deepEqual(
-      must(findBlend(updated, 'FAB-03')).compositionFibers.map((fiber) => fiber.percentage),
+      must(findBlend(updated, 'FAB-03'), 'FAB-03').compositionFibers.map((fiber) => fiber.percentage),
       [60, 20],
     );
-    assert.equal(must(findBlend(updated, 'FAB-04')).compositionSummary.value, 'Recycled Polyester');
-    assert.deepEqual(must(findBlend(updated, 'FAB-04')).compositionFibers, []);
+    assert.equal(must(findBlend(updated, 'FAB-04'), 'FAB-04').compositionSummary.value, 'Recycled Polyester');
+    assert.deepEqual(must(findBlend(updated, 'FAB-04'), 'FAB-04').compositionFibers, []);
     assert.deepEqual(
-      must(findBlend(updated, 'FAB-05')).compositionFibers.map((fiber) => fiber.percentage),
+      must(findBlend(updated, 'FAB-05'), 'FAB-05').compositionFibers.map((fiber) => fiber.percentage),
       [99.125, 0.875],
     );
     assert.deepEqual(
-      must(findBlend(updated, 'FAB-06')).compositionFibers.map((fiber) => fiber.percentage),
+      must(findBlend(updated, 'FAB-06'), 'FAB-06').compositionFibers.map((fiber) => fiber.percentage),
       [87.5, 12.5],
     );
   } finally {
@@ -591,7 +591,7 @@ test('localized supplier headings keep the right rows, sizes, units, and origina
     const plans = [];
     for (const file of files) {
       const parsedDoc = await parseUploadedDocumentBuffer({
-        importSessionId: `localized-${file.label}`,
+        importSessionId: 'localized-' + file.label,
         projectId: project.id,
         sourceAssetId: file.label,
         fileName: file.label,
@@ -798,14 +798,14 @@ test('Milestone 7 §3: PDF import preserves actual page numbers, dimensions, tex
     ['POM-P02', 'Sleeve length', '64.0'],
   ];
   for (const [rowIndex, row] of chart.entries()) {
-    for (const [column, cell] of row.entries()) {
+    row.forEach((cell, column) => {
       page.drawText(cell, {
         x: [30, 210, 425][column],
         y: 370 - rowIndex * 24,
         size: 14,
         font,
       });
-    }
+    });
   }
 
   const singlePage = await parsePdfBuffer(Buffer.from(await searchable.save()));
@@ -852,9 +852,9 @@ test('PDF charts keep a blank between sizes and separate multiple charts on one 
   const columns = [35, 145, 335, 415, 495, 575];
   const headings = ['POM Code', 'Point of Measure', 'S (cm)', 'M (cm)', 'L (cm)'];
   function drawChart(top: number, row: string[]) {
-    for (const x of columns) {
+    columns.forEach((x) => {
       page.drawLine({ start: { x, y: top }, end: { x, y: top - 48 } });
-    }
+    });
     for (const y of [top, top - 24, top - 48]) {
       page.drawLine({ start: { x: columns[0], y }, end: { x: columns[5], y } });
     }
@@ -872,9 +872,9 @@ test('PDF charts keep a blank between sizes and separate multiple charts on one 
   drawChart(380, ['TEST-A01', 'Épaule à épaule', '40.5', '', '44.5']);
   drawChart(250, ['TEST-A02', 'Cuff', '', '12.5', '13.5']);
   const unclear = pdf.addPage([640, 280]);
-  for (const [i, heading] of headings.entries()) {
+  headings.forEach((heading, i) => {
     unclear.drawText(heading, { x: columns[i] + 8, y: 215, size: 11, font });
-  }
+  });
   unclear.drawText('TEST-B01', { x: 43, y: 191, size: 11, font });
   unclear.drawText('Unclear spot', { x: 153, y: 191, size: 11, font });
   unclear.drawText('41', { x: 399, y: 191, size: 11, font });
@@ -1365,7 +1365,10 @@ test('Replacing a checked part quantity or its unit requires confirmation and cl
     store.seedDevelopmentStarterIfEmpty();
     const actor = DEV_FIXTURE_IDENTITIES.customer_alpha;
     const project = await store.getProjectById(actor, 'prj_dev_starter_01');
-    const part = must(project.bomEntries.find((entry) => entry.consumptionUnit === 'm'));
+    const part = must(
+      project.bomEntries.find((entry) => entry.consumptionUnit === 'm'),
+      'bom entry with unit m',
+    );
     part.verificationStatus = 'customer_checked';
     part.consumptionPerUnit = createUserTraceableNumber(2.5, actor.userId);
     const parsedDoc = await parseUploadedDocumentBuffer({
@@ -1396,7 +1399,10 @@ test('Replacing a checked part quantity or its unit requires confirmation and cl
         },
       });
     assert.throws(() => apply(false), /explicitly confirm verification invalidation/);
-    const updated = must(apply(true).updatedProject.bomEntries.find((entry) => entry.id === part.id));
+    const updated = must(
+      apply(true).updatedProject.bomEntries.find((entry) => entry.id === part.id),
+      'updated bom entry',
+    );
     assert.equal(updated.consumptionPerUnit.value, 5);
     assert.equal(updated.consumptionUnit, 'pcs');
     assert.equal(updated.verificationStatus, 'unverified');

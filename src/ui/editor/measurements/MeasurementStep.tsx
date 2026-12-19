@@ -12,6 +12,8 @@ export type MeasurementStepProps = {
   project: TechPackProject;
   isReadOnly: boolean;
   actorId: string;
+  focusedPomId?: string | null;
+  onFocusedPomHandled?: () => void;
   onChangeProjectDraft(next: TechPackProject): void;
   /** Switch to spreadsheet Table view for grading formulas or bulk checks. */
   onOpenExpert?: () => void;
@@ -25,6 +27,8 @@ export function MeasurementStep({
   project,
   isReadOnly,
   actorId,
+  focusedPomId,
+  onFocusedPomHandled,
   onChangeProjectDraft,
   onOpenExpert,
 }: MeasurementStepProps) {
@@ -42,6 +46,16 @@ export function MeasurementStep({
   useEffect(() => {
     if (index !== clampedIndex) setIndex(clampedIndex);
   }, [index, clampedIndex]);
+
+  useEffect(() => {
+    if (!focusedPomId) return;
+    const targetIdx = rows.findIndex((r) => r.id === focusedPomId);
+    if (targetIdx >= 0) {
+      setIndex(targetIdx);
+      setMoved(true);
+    }
+    onFocusedPomHandled?.();
+  }, [focusedPomId, rows, onFocusedPomHandled]);
 
   useEffect(() => {
     void index;

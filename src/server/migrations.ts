@@ -49,35 +49,3 @@ export function runSynchronousMigrations(driver: ID1CompatibleSqlDriver): string
 
   return Array.from(appliedSet);
 }
-
-/**
- * Asynchronous migration runner for Cloudflare Workers D1 bindings (`CloudflareD1WorkerDriver`).
- */
-export async function runAsyncMigrations(driver: ID1CompatibleSqlDriver): Promise<string[]> {
-  await driver.execAsync(`
-    CREATE TABLE IF NOT EXISTS schema_migrations (
-      version TEXT PRIMARY KEY,
-      description TEXT NOT NULL,
-      applied_at TEXT NOT NULL
-    );
-  `);
-
-  const appliedRows = await driver
-    .prepare('SELECT version FROM schema_migrations ORDER BY version ASC')
-    .all<{ version: string }>();
-  const appliedSet = new Set(appliedRows.map((r) => r.version));
-
-  for (const migration of migrations) {
-    if (appliedSet.has(migration.version)) {
-      continue;
-    }
-    await driver.execAsync(migration.upSql);
-    await driver
-      .prepare('INSERT INTO schema_migrations (version, description, applied_at) VALUES (?, ?, ?)')
-      .bind(migration.version, migration.description, new Date().toISOString())
-      .run();
-    appliedSet.add(migration.version);
-  }
-
-  return Array.from(appliedSet);
-}

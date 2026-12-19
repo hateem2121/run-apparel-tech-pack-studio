@@ -1,5 +1,5 @@
 import { expect, type Page, test } from '@playwright/test';
-import { axeViolations, measureScreen } from './support/metrics.ts';
+import { axeViolations, measureScreen, waitForStillScreen } from './support/metrics.ts';
 import { must, setTheme } from './support/studio.ts';
 
 // Plan 1, Task 4: the building blocks on React Aria Components, checked on a
@@ -42,7 +42,7 @@ test('MeasureField turns 52,5 into 52.5 cm', async ({ page }) => {
   await expect(box).toHaveValue('52.5');
   await expect(page.getByTestId('chest-width-unit')).toHaveText('cm');
   await expect(page.getByTestId('chest-width-value')).toHaveText('52.5');
-  const size = must(await box.boundingBox(), 'box boundingBox');
+  const size = must(await box.boundingBox(), 'MeasureField boundingBox');
   expect(size.width).toBeGreaterThanOrEqual(72);
   expect(size.height).toBeGreaterThanOrEqual(56);
 });
@@ -225,6 +225,127 @@ test('ChoiceCards: arrow keys move between cards and the whole card is the targe
   expect(outline).not.toBe('none');
 });
 
+for (const theme of ['light', 'dark', 'high-contrast'] as const) {
+  test(`contrast & focus outlines: MenuItem, SelectItem, and ChoiceCards meet WCAG 2.2 in ${theme}`, async ({
+    page,
+  }) => {
+    await openKit2(page);
+    await setTheme(page, theme);
+
+    const parseRgba = (css: string): [number, number, number, number] => {
+      const match = css.match(/rgba?\(([^)]+)\)/);
+      if (!match) throw new Error(`Unexpected color: ${css}`);
+      const parts = match[1]
+        .split(/[\s,/]+/)
+        .filter(Boolean)
+        .map(Number);
+      return [parts[0], parts[1], parts[2], parts[3] ?? 1];
+    };
+    const composite = (
+      fg: [number, number, number, number],
+      bg: [number, number, number, number],
+    ): [number, number, number] => {
+      const a = fg[3];
+      return [fg[0] * a + bg[0] * (1 - a), fg[1] * a + bg[1] * (1 - a), fg[2] * a + bg[2] * (1 - a)];
+    };
+    const luminance = ([r, g, b]: [number, number, number]) => {
+      const channel = (v: number) => {
+        const s = v / 255;
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+    };
+    const ratio = (c1: [number, number, number], c2: [number, number, number]) => {
+      const l1 = luminance(c1);
+      const l2 = luminance(c2);
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    };
+    const resolveToken = async (token: string) => {
+      const color = await page.evaluate((t) => {
+        const probe = document.createElement('div');
+        probe.style.color = `var(${t})`;
+        document.body.appendChild(probe);
+        const resolved = getComputedStyle(probe).color;
+        probe.remove();
+        return resolved;
+      }, token);
+      return parseRgba(color);
+    };
+
+    const raised = await resolveToken('--color-raised');
+    const surface = await resolveToken('--color-surface');
+
+    // 1. MenuItem keyboard focus outline
+    const menuTrigger = page.getByRole('button', { name: 'More for Trail hoodie' });
+    await menuTrigger.focus();
+    await page.keyboard.press('Enter');
+    await page.getByRole('menu').waitFor();
+    await page.keyboard.press('ArrowDown');
+    await waitForStillScreen(page);
+    const menuRaw = await page.evaluate(() => {
+      const active = document.activeElement as HTMLElement | null;
+      if (active?.getAttribute('role') !== 'menuitem') return null;
+      const cs = getComputedStyle(active);
+      return {
+        outlineStyle: cs.outlineStyle,
+        outlineWidth: parseFloat(cs.outlineWidth),
+        outlineOffset: cs.outlineOffset,
+        outlineColor: cs.outlineColor,
+      };
+    });
+    const menuResult = must(menuRaw, 'focused menuitem');
+    const menuOutlineColor = composite(parseRgba(menuResult.outlineColor), raised);
+    expect(menuResult.outlineStyle).toBe('solid');
+    expect(menuResult.outlineWidth).toBeGreaterThanOrEqual(2);
+    expect(menuResult.outlineOffset).toBe('-2px');
+    expect(ratio(menuOutlineColor, [raised[0], raised[1], raised[2]])).toBeGreaterThanOrEqual(3);
+    await page.keyboard.press('Escape');
+
+    // 2. SelectItem keyboard focus outline
+    const selectTrigger = page.getByRole('button', { name: /Sort by/ });
+    await selectTrigger.focus();
+    await page.keyboard.press('ArrowDown');
+    await page.getByRole('listbox').waitFor();
+    await page.keyboard.press('ArrowDown');
+    await waitForStillScreen(page);
+    const selectRaw = await page.evaluate(() => {
+      const active = document.activeElement as HTMLElement | null;
+      if (active?.getAttribute('role') !== 'option') return null;
+      const cs = getComputedStyle(active);
+      return {
+        outlineStyle: cs.outlineStyle,
+        outlineWidth: parseFloat(cs.outlineWidth),
+        outlineOffset: cs.outlineOffset,
+        outlineColor: cs.outlineColor,
+      };
+    });
+    const selectResult = must(selectRaw, 'focused select option');
+    const selectOutlineColor = composite(parseRgba(selectResult.outlineColor), raised);
+    expect(selectResult.outlineStyle).toBe('solid');
+    expect(selectResult.outlineWidth).toBeGreaterThanOrEqual(2);
+    expect(selectResult.outlineOffset).toBe('-2px');
+    expect(ratio(selectOutlineColor, [raised[0], raised[1], raised[2]])).toBeGreaterThanOrEqual(3);
+    await page.keyboard.press('Escape');
+
+    // 3. ChoiceCards unselected border contrast against both bg-raised and bg-surface
+    const group = page.getByRole('radiogroup', { name: 'What are you making?' });
+    const cardLabel = group.locator('label').first();
+    const cardResult = await cardLabel.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return {
+        borderStyle: cs.borderTopStyle,
+        borderWidth: parseFloat(cs.borderTopWidth),
+        borderTopColor: cs.borderTopColor,
+      };
+    });
+    const borderRaw = parseRgba(cardResult.borderTopColor);
+    expect(cardResult.borderStyle).toBe('solid');
+    expect(cardResult.borderWidth).toBeGreaterThanOrEqual(1);
+    expect(ratio(composite(borderRaw, raised), [raised[0], raised[1], raised[2]])).toBeGreaterThanOrEqual(3);
+    expect(ratio(composite(borderRaw, surface), [surface[0], surface[1], surface[2]])).toBeGreaterThanOrEqual(3);
+  });
+}
+
 test('Sheet: has a title, Escape closes it and focus goes back', async ({ page }, testInfo) => {
   await openKit2(page);
   const opener = page.getByRole('button', { name: 'Open alerts' });
@@ -232,7 +353,7 @@ test('Sheet: has a title, Escape closes it and focus goes back', async ({ page }
   const sheet = page.getByRole('dialog', { name: 'Alerts' });
   await expect(sheet).toBeVisible();
   const box = must(await sheet.boundingBox(), 'sheet boundingBox');
-  const viewport = must(page.viewportSize(), 'viewport size');
+  const viewport = must(page.viewportSize(), 'viewportSize');
   if (testInfo.project.name === 'phone') expect(box.width).toBe(viewport.width);
   else expect(box.width).toBeLessThan(viewport.width / 2);
   await expectCalm(page, '[role=dialog]');

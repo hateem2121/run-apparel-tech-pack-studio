@@ -114,17 +114,25 @@ export function PdfSettingsPanel({
   };
 
   return (
-    <Tabs defaultSelectedKey="page">
-      <TabList aria-label={PDF_STUDIO.printSettings}>
-        <Tab id="page">{PDF_STUDIO.pageTab}</Tab>
-        <Tab id="sections">{PDF_STUDIO.sectionsTab}</Tab>
-        <Tab id="brand">{PDF_STUDIO.brandTab}</Tab>
-        <Tab id="history">{PDF_STUDIO.historyTab}</Tab>
+    <Tabs compact defaultSelectedKey="page">
+      <TabList compact aria-label={PDF_STUDIO.printSettings}>
+        <Tab compact id="page">
+          {PDF_STUDIO.pageTab}
+        </Tab>
+        <Tab compact id="sections">
+          {PDF_STUDIO.sectionsTab}
+        </Tab>
+        <Tab compact id="brand">
+          {PDF_STUDIO.brandTab}
+        </Tab>
+        <Tab compact id="history">
+          {PDF_STUDIO.historyTab}
+        </Tab>
       </TabList>
 
       {/* TAB 1: PAGE, PRESETS & SOURCE */}
       <TabPanel id="page">
-        <div className="flex flex-col gap-5 pt-4">
+        <div className="flex flex-col gap-4 pt-1">
           <div className="flex flex-col gap-3 rounded-card bg-surface p-4">
             <Select
               label="Print layout"
@@ -313,7 +321,7 @@ export function PdfSettingsPanel({
 
       {/* TAB 2: SECTIONS GROUPED BY THE SEVEN SHARED STEPS */}
       <TabPanel id="sections">
-        <div className="flex flex-col gap-4 pt-4">
+        <div className="flex flex-col gap-4 pt-1">
           {PDF_SECTION_GROUPS.map((group) => (
             <div key={group.name} className="flex flex-col gap-2 rounded-card bg-surface p-4">
               <h4 className="text-[15px] font-bold text-text">{group.name}</h4>
@@ -408,7 +416,7 @@ export function PdfSettingsPanel({
 
       {/* TAB 3: BRAND, COVER & RUNNING HEADERS */}
       <TabPanel id="brand">
-        <div className="flex flex-col gap-4 pt-4">
+        <div className="flex flex-col gap-4 pt-1">
           <div className="flex flex-col gap-4 rounded-card bg-surface p-4">
             <Select
               label="Header brand"
@@ -532,7 +540,7 @@ export function PdfSettingsPanel({
 
       {/* TAB 4: EXPORT HISTORY */}
       <TabPanel id="history">
-        <div className="flex flex-col gap-3 pt-4">
+        <div className="flex flex-col gap-3 pt-1">
           {exportHistory.length === 0 ? (
             <p className="rounded-card bg-surface p-4 text-[15px] text-muted">{PDF_STUDIO.noHistory}</p>
           ) : (

@@ -1,6 +1,7 @@
 import { ArrowLeft, Check } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { type Key, Wizard, WizardPanel, WizardPanels, WizardStep, WizardStepList } from 'react-aria-components';
+import { type PortalLanguageCode, translatePlaceHeading } from '../../domain/factoryTranslation';
 import { Button } from '../components/Button';
 import { DeferredMenu } from '../components/DeferredMenu';
 import { EDITOR, STEP_HELP, STEPS } from '../copy/terms';
@@ -39,6 +40,8 @@ export type EditorFrameProps = {
   notices?: ReactNode;
   /** A tool open in place of the step, such as "Bring in a file". */
   tool?: { title: string; onClose(): void };
+  /** Display-only language override for overseas factory portal headings (never mutates stored specs). */
+  portalLanguage?: PortalLanguageCode;
   children: ReactNode;
 };
 
@@ -97,8 +100,10 @@ export function EditorFrame(props: EditorFrameProps) {
     undoStatus,
     notices,
     tool,
+    portalLanguage = 'en',
     children,
   } = props;
+  const placeName = (key: EditorPlace) => translatePlaceHeading(key, PLACE_NAMES[key], portalLanguage);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   // The fade marks a change of step; the editor's first screen paints at once, so its
@@ -170,8 +175,13 @@ export function EditorFrame(props: EditorFrameProps) {
             tabIndex={-1}
             className="text-[22px] leading-tight font-bold text-text outline-hidden"
           >
-            {tool ? tool.title : PLACE_NAMES[place]}
+            {tool ? tool.title : placeName(place)}
           </h2>
+          {!tool && portalLanguage !== 'en' && (
+            <p className="text-[13px] text-muted" data-testid="translated-heading-original">
+              Original: {PLACE_NAMES[place]}
+            </p>
+          )}
           {!tool && <p className="text-[15px] text-muted">{PLACE_LINES[place]}</p>}
         </div>
         {tool ? (
@@ -264,7 +274,7 @@ export function EditorFrame(props: EditorFrameProps) {
                     </span>
                     <span className="flex min-w-0 flex-col">
                       <span data-step-name className={`text-[15px] ${isStepActive ? 'font-semibold' : ''}`}>
-                        {step.name}
+                        {placeName(step.key)}
                       </span>
                       <span id={`${ids}-${step.key}-status`} aria-hidden className="text-[13px] text-muted">
                         {status[step.key].summary}
@@ -287,7 +297,7 @@ export function EditorFrame(props: EditorFrameProps) {
                 onClick={() => onPlaceChange(key)}
                 className={placeButton}
               >
-                <span className="text-[15px]">{PLACE_NAMES[key]}</span>
+                <span className="text-[15px]">{placeName(key)}</span>
                 <span className="text-[13px] font-normal text-muted">
                   {key === 'check' ? checkSummary : EDITOR.costingLine}
                 </span>

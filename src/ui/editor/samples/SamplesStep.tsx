@@ -1,5 +1,7 @@
 import { Plus } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import type { FactoryComment } from '../../../domain/factoryCommentSchemas';
+import type { PortalLanguageCode } from '../../../domain/factoryTranslation';
 import {
   applySampleRoundChanges,
   BULK_RELEASE_LABELS,
@@ -37,8 +39,14 @@ import { ThreeDSection } from './ThreeDSection';
 export type SamplesStepProps = {
   project: TechPackProject;
   isReadOnly: boolean;
+  canPostLiveFactoryComments?: boolean;
+  canReplyFactoryComments?: boolean;
   actor: { userId: string; displayName: string; role: WorkspaceRole };
   view?: 'simple' | 'expert';
+  portalLanguage?: PortalLanguageCode;
+  onPortalLanguageChange?: (lang: PortalLanguageCode) => void;
+  onFactoryCommentUpdated?: (comment: FactoryComment) => void;
+  onNavigateToPom?: (pomId: string) => void;
   onChange(next: TechPackProject): void;
 };
 
@@ -77,7 +85,19 @@ async function photoToJpegBase64(file: File): Promise<string> {
  * Each sample round is a card with a step-by-step measurer beside the spec,
  * out-of-range status in plain words, and a preview Dialog before applying agreed changes.
  */
-export function SamplesStep({ project, isReadOnly, actor, view = 'simple', onChange }: SamplesStepProps) {
+export function SamplesStep({
+  project,
+  isReadOnly,
+  canPostLiveFactoryComments,
+  canReplyFactoryComments,
+  actor,
+  view = 'simple',
+  portalLanguage,
+  onPortalLanguageChange,
+  onFactoryCommentUpdated,
+  onNavigateToPom,
+  onChange,
+}: SamplesStepProps) {
   const rounds = useMemo(() => sortedSampleRounds(project), [project]);
   const base = baseSizeCode(project);
   const allSizeCodes = useMemo(() => project.sizeSystem.sizes.map((s) => s.code), [project.sizeSystem.sizes]);
@@ -291,7 +311,7 @@ export function SamplesStep({ project, isReadOnly, actor, view = 'simple', onCha
                 <fieldset
                   aria-label="Sizes measured"
                   data-testid="size-set-selector"
-                  className="flex min-h-11 flex-wrap items-center gap-1.5 rounded-button border border-line-control bg-raised p-1.5"
+                  className="m-0 flex min-h-11 flex-wrap items-center gap-1.5 rounded-button border border-line-control bg-raised p-1.5"
                 >
                   {project.sizeSystem.sizes.map((size) => {
                     const checked = effectiveSelectedSizes.includes(size.code);
@@ -403,7 +423,19 @@ export function SamplesStep({ project, isReadOnly, actor, view = 'simple', onCha
       </section>
 
       {/* 2. Factory comments */}
-      <FactoryCommentsSection project={project} isReadOnly={isReadOnly} actorId={actor.userId} onChange={onChange} />
+      <FactoryCommentsSection
+        project={project}
+        isReadOnly={isReadOnly}
+        canPostLiveFactoryComments={canPostLiveFactoryComments}
+        canReplyFactoryComments={canReplyFactoryComments}
+        actorId={actor.userId}
+        actorRole={actor.role}
+        portalLanguage={portalLanguage}
+        onPortalLanguageChange={onPortalLanguageChange}
+        onFactoryCommentUpdated={onFactoryCommentUpdated}
+        onNavigateToPom={onNavigateToPom}
+        onChange={onChange}
+      />
 
       {/* 3. 3D files */}
       <ThreeDSection project={project} isReadOnly={isReadOnly} actorId={actor.userId} onChange={onChange} />

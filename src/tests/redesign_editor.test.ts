@@ -3,7 +3,7 @@ import test from 'node:test';
 import { PDF_SECTION_CATALOG, PdfSectionIdSchema } from '../domain/pdfPublishingSchemas.ts';
 import { pdfSectionStepName } from '../domain/stepNames.ts';
 import { FeedbackSectionSchema } from '../domain/submissionWorkflowSchemas.ts';
-import { must } from './testHelpers.ts';
+import { must } from './testHelpers';
 
 // Plan 3: the editor's other steps. One list of seven names that every screen
 // reads (programme rule "one name per place"), and each step's own words held
@@ -260,7 +260,7 @@ test('the 101st change drops the oldest; a new change clears redo', () => {
 
   const fresh = createEditorHistory();
   fresh.record(states[0], { place: 'style', target: {}, at: 0 });
-  const back = must(fresh.undo(states[1]));
+  const back = must(fresh.undo(states[1]), 'fresh.undo');
   assert.ok(fresh.canRedo());
   fresh.record(back.project, { place: 'style', target: {}, at: 20_000 });
   assert.equal(fresh.canRedo(), false);
@@ -271,9 +271,9 @@ test('undo goes back to the step where the change was made, and redo comes forwa
   const history = createEditorHistory();
   history.record(p0, { place: 'materials', target: {}, at: 0 });
   const changed = withName(p0, 'Changed');
-  const back = must(history.undo(changed));
+  const back = must(history.undo(changed), 'history.undo');
   assert.equal(back.place, 'materials');
-  const forward = must(history.redo(back.project));
+  const forward = must(history.redo(back.project), 'history.redo');
   assert.equal(forward.place, 'materials');
   assert.equal(forward.project.style.styleName, 'Changed');
 });
@@ -283,7 +283,7 @@ test('an undone pack keeps the version the studio saved last, so a save cannot c
   const history = createEditorHistory();
   history.record(p0, { place: 'style', target: {}, at: 0 });
   const saved = { ...withName(p0, 'Saved name'), revisionNumber: p0.revisionNumber + 1, revisionLabel: 'Rev 2' };
-  const back = must(history.undo(saved));
+  const back = must(history.undo(saved), 'history.undo saved');
   assert.equal(back.project.style.styleName, p0.style.styleName);
   assert.equal(back.project.revisionNumber, saved.revisionNumber);
   assert.equal(back.project.revisionLabel, 'Rev 2');
@@ -326,8 +326,14 @@ test('adding a size takes a new code, in capitals, and works out every measureme
 
 test('the starting size and the last size cannot be removed', () => {
   const project = demo();
-  const base = must(project.sizeSystem.sizes.find((size) => size.isBaseSize));
-  const other = must(project.sizeSystem.sizes.find((size) => !size.isBaseSize));
+  const base = must(
+    project.sizeSystem.sizes.find((size) => size.isBaseSize),
+    'base size',
+  );
+  const other = must(
+    project.sizeSystem.sizes.find((size) => !size.isBaseSize),
+    'other size',
+  );
   assert.ok('error' in style.removeSize(project, base.id, 'usr_cust_alpha_01', NOW));
   const removed = style.removeSize(project, other.id, 'usr_cust_alpha_01', NOW);
   assert.ok('project' in removed);
@@ -376,7 +382,10 @@ test('step 3 adds, renames, and protects linked materials while keeping fibre ch
   assert.ok('project' in f1);
   const f2 = materials.addMaterialFiber(f1.project, mat.id, 'Polyester', 20, 'usr_cust_alpha_01', NOW);
   assert.ok('project' in f2);
-  const savedMat = must(must(f2.project.materials).find((m) => m.id === mat.id));
+  const savedMat = must(
+    must(f2.project.materials, 'f2.project.materials').find((m) => m.id === mat.id),
+    'savedMat',
+  );
   assert.equal(validateMaterialFiberComposition(savedMat).status, 'valid_complete_100');
 
   // Linking a part blocks deleting the material and syncs its code on rename.
@@ -412,7 +421,10 @@ test('step 3 asks before changing a part unit or removing a part, with no window
     }),
     NOW,
   );
-  const partWithQty = must(withQty.bomEntries.find((e) => e.id === added.created.id));
+  const partWithQty = must(
+    withQty.bomEntries.find((e) => e.id === added.created.id),
+    'partWithQty',
+  );
   assert.equal(materials.needsPartUnitConfirm(partWithQty, 'cm'), true, 'part with saved amount asks first');
   const changed = materials.applyPartUnit(withQty, partWithQty.id, 'cm', 'usr_cust_alpha_01', NOW);
   assert.equal(changed.bomEntries.find((e) => e.id === partWithQty.id)?.consumptionUnit, 'cm');
@@ -454,9 +466,10 @@ test('step 3 Expert tables paste tab-separated cells from Excel into parts and m
     NOW,
   );
   assert.ok(pastedMats.changed > 0);
-  assert.equal(must(pastedMats.project.materials)[idx].materialName, 'Brushed French Terry');
-  assert.equal(must(pastedMats.project.materials)[idx].weightSpec.value, 360);
-  assert.equal(must(pastedMats.project.materials)[idx].usableWidth.value, 165);
+  const pastedList = must(pastedMats.project.materials, 'pastedMats.project.materials');
+  assert.equal(pastedList[idx].materialName, 'Brushed French Terry');
+  assert.equal(pastedList[idx].weightSpec.value, 360);
+  assert.equal(pastedList[idx].usableWidth.value, 165);
 });
 
 test('step 3 adds colours, references and lab-dip rounds cleanly', async () => {
@@ -472,7 +485,10 @@ test('step 3 adds colours, references and lab-dip rounds cleanly', async () => {
     NOW,
   );
   const withDip = materials.addLabDip(withRef, added.created.id, 'usr_cust_alpha_01', NOW);
-  const colour = must(withDip.colorways.find((c) => c.id === added.created.id));
+  const colour = must(
+    withDip.colorways.find((c) => c.id === added.created.id),
+    'colour',
+  );
   assert.equal(colour.pantoneOrColorRef.value, '19-4006 TCX');
   assert.equal(colour.labDips?.length, 1);
 });
@@ -507,7 +523,10 @@ test('step 4 names stitch types in plain words first with ISO code after, and ad
   const added = sewing.addSewingStep(p0, 'usr_cust_alpha_01', NOW);
   const spec = ConstructionSpecSchema.parse(added.created);
   const updated = sewing.updateSewingStep(added.project, spec.id, { stitchTypeIsoCode: '514' }, NOW);
-  const saved = must(updated.constructionSpecs.find((s) => s.id === spec.id));
+  const saved = must(
+    updated.constructionSpecs.find((s) => s.id === spec.id),
+    'saved spec',
+  );
   assert.equal(saved.stitchTypeIsoCode, '514');
   assert.equal(saved.iso4915Verified, false);
   const removed = sewing.removeSewingStep(updated, spec.id, NOW);
@@ -566,8 +585,14 @@ test('step 4 label sheets keep legal languages for EU and Saudi Arabia', async (
     NOW,
   );
   const sheets = buildLabelSheets(withProfile);
-  const eu = must(sheets.find((s) => s.market === 'EU'));
-  const sa = must(sheets.find((s) => s.market === 'SA'));
+  const eu = must(
+    sheets.find((s) => s.market === 'EU'),
+    'EU sheet',
+  );
+  const sa = must(
+    sheets.find((s) => s.market === 'SA'),
+    'SA sheet',
+  );
   const euLangs = new Set(
     eu.sections
       .flatMap((s) => s.lines)
@@ -723,7 +748,10 @@ test('step 7 starts a round, flags out-of-range measurements in words, previews 
   const { SampleRoundSchema } = await import('../domain/sampleSchemas.ts');
   const { ThreeDLinkSchema } = await import('../domain/threeDSchemas.ts');
   const p0 = demo();
-  const base = must(p0.sizeSystem.sizes.find((s) => s.isBaseSize));
+  const base = must(
+    p0.sizeSystem.sizes.find((s) => s.isBaseSize),
+    'base size',
+  );
   const pom = p0.pointsOfMeasure[0];
   // Give the first measurement a clear spec and tolerance so we can test out-of-range status words.
   const pWithSpec = {
@@ -756,8 +784,11 @@ test('step 7 starts a round, flags out-of-range measurements in words, previews 
     { measuredValue: 53, requestedSpecValue: 51.5 },
     NOW,
   );
-  const round = must(measured.sampleRounds)[0];
-  const row = must(round.measurements.find((m) => m.pomId === pom.id));
+  const round = must(measured.sampleRounds, 'measured.sampleRounds')[0];
+  const row = must(
+    round.measurements.find((m) => m.pomId === pom.id),
+    'sample measurement row',
+  );
   const check = samples.describeSampleMeasurement(row);
   assert.equal(check.status, 'over');
   assert.match(check.label, /over allowed difference/i);
@@ -903,7 +934,10 @@ test('Expert measurement helpers add rows, apply code changes with formulas, app
     { applyVerification: { method: 'customer_self_check', basis: 'Measured flat sample' } },
     NOW,
   );
-  const row = must(checked.project.pointsOfMeasure.find((p) => p.id === added.created.id));
+  const row = must(
+    checked.project.pointsOfMeasure.find((p) => p.id === added.created.id),
+    'checked pom row',
+  );
   assert.equal(row.baseSizeValue.verificationStatus, 'customer_checked');
 
   const renamed = expertMeasure.applyMeasurementCodeChange(
@@ -976,31 +1010,81 @@ test('Plan 4 Task 4: PDF studio helpers group sections under the seven STEPS nam
   }
 });
 
-// Plan 4, Task 5: Check and send helpers, plain engine hint translation & reading level
-test('Plan 4 Task 5: check helpers translate engine hints to the seven STEPS names, group findings, and keep copy at grade 6', async () => {
+// Plan 4, Task 5: Check and send helpers, canonical domain step names & reading level
+test('Plan 4 Task 5: domain engines emit the seven STEPS names directly, helpers group findings, and copy stays at grade 6', async () => {
   const { CHECK_SEND } = await import('../ui/copy/terms.ts');
   const check = await import('../ui/editor/check/checkHelpers.ts');
+  const { factoryCommentFindings } = await import('../domain/factoryCommentEngine.ts');
+  const { FactoryCommentSchema } = await import('../domain/factoryCommentSchemas.ts');
+  const { recalculateAllProjectPoms } = await import('../domain/measurementEngine.ts');
+  const { createUserTraceableNumber } = await import('../domain/schemas.ts');
 
-  assert.equal(
-    check.translateRemediationHint(
-      'Open Measurements and grading, choose Recalculate sizes, review the numbers, then save the pack.',
+  const p0 = demo();
+  const applicableSizes = p0.sizeSystem.sizes.filter((s) => s.applicable !== false);
+  const nonBaseSize = must(
+    applicableSizes.find((s) => !s.isBaseSize),
+    'nonBaseSize',
+  ).code;
+  const { poms: recalculated } = recalculateAllProjectPoms(
+    p0.pointsOfMeasure.map((pom, idx) =>
+      idx === 0 ? { ...pom, baseSizeValue: createUserTraceableNumber(50, 'usr_1', NOW) } : pom,
     ),
+    applicableSizes,
+    'usr_1',
+    1,
+    NOW,
+  );
+  const customStyleReport = validateTechPackProject(
+    {
+      ...p0,
+      style: { ...p0.style, categoryId: 'custom_category', customCategoryName: '' },
+      pointsOfMeasure: recalculated.map((pom, idx) =>
+        idx === 0
+          ? {
+              ...pom,
+              gradedValues: {
+                ...pom.gradedValues,
+                [nonBaseSize]: {
+                  ...pom.gradedValues[nonBaseSize],
+                  value: (pom.gradedValues[nonBaseSize]?.value ?? 50) + 5,
+                  origin: 'calculated' as const,
+                },
+              },
+            }
+          : pom,
+      ),
+    },
+    NOW,
+  );
+  assert.equal(
+    customStyleReport.findings.find((f) => f.ruleId === 'VAL-GRD-006')?.remediationHint,
     'Open Measurements (POM), choose Recalculate sizes, review the numbers, then save the pack.',
   );
   assert.equal(
-    check.translateRemediationHint('Open Samples and approvals, then Factory comments.'),
-    'Open Samples and fit, then Factory comments.',
+    customStyleReport.findings.find((f) => f.ruleId === 'VAL-ID-002')?.remediationHint,
+    'Specify a descriptive custom product category name in Style and sizes.',
   );
   assert.equal(
-    check.translateRemediationHint('Specify a descriptive custom product category name in Style Identification.'),
-    'Specify a descriptive custom product category name in Style and sizes.',
+    factoryCommentFindings({
+      factoryComments: [
+        FactoryCommentSchema.parse({
+          id: 'fc_plan4',
+          source: 'reading_copy_file',
+          author: 'Factory',
+          about: 'Fit',
+          text: 'Confirm sleeve length.',
+          receivedAt: NOW,
+          receivedByUserId: 'usr_1',
+        }),
+      ],
+    })[0]?.remediationHint,
+    'Open Samples and fit, then Factory comments.',
   );
 
   assert.equal(check.feedbackStepName('measurements'), 'Measurements (POM)');
   assert.equal(check.feedbackStepName('bom'), 'Materials (BOM) and colours');
   assert.equal(check.feedbackStepName('general'), 'Whole pack');
 
-  const p0 = demo();
   const report = validateTechPackProject(p0, NOW);
   const summary = check.readinessSummary(report);
   assert.equal(summary.ready, report.counts.errors === 0);

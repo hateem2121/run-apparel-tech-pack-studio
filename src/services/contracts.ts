@@ -1,5 +1,6 @@
 import type {
   AuditEvent,
+  BrandRole,
   EditingMode,
   MeasurementUnit,
   PortableProjectArchive,
@@ -26,6 +27,7 @@ export interface ActorIdentity {
   displayName: string;
   email: string;
   role: WorkspaceRole;
+  brandRole?: BrandRole;
   organizationId: string;
   organizationName: string;
   isDevelopmentFixture: boolean;
@@ -39,6 +41,7 @@ export interface AccountProfileRecord {
   email: string;
   displayName: string;
   role: WorkspaceRole;
+  brandRole?: BrandRole;
   organizationId: string;
   organizationName: string;
   isOrgOwner?: boolean;
@@ -53,6 +56,7 @@ export interface TeamMemberSummary {
   email: string;
   displayName: string;
   role: WorkspaceRole;
+  brandRole: BrandRole;
   status: 'active' | 'suspended' | 'pending_activation';
   isOrgOwner: boolean;
   createdAt: string;
@@ -63,6 +67,7 @@ export interface InvitationRecord {
   id: string;
   email: string;
   role: WorkspaceRole;
+  brandRole?: BrandRole;
   organizationId: string;
   organizationName: string;
   invitedByUserId: string;

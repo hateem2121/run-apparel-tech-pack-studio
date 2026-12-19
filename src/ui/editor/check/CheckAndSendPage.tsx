@@ -22,8 +22,8 @@ import {
   severityTone,
   submissionStateShortLabel,
   submissionStatusTone,
-  translateRemediationHint,
 } from './checkHelpers';
+import { FactorySharingPanel } from './FactorySharingPanel';
 import { SendForReviewDialog } from './SendForReviewDialog';
 import { SubmissionDetailSheet } from './SubmissionDetailSheet';
 
@@ -44,6 +44,7 @@ export interface CheckAndSendPageProps {
   responseDrafts: Record<string, CustomerReplyDraft>;
   setResponseDrafts: React.Dispatch<React.SetStateAction<Record<string, CustomerReplyDraft>>>;
   onSubmissionCommitted?: () => Promise<void> | void;
+  onFactorySharingUpdated?: (organizationIds: string[]) => void;
   onStatusMessage?: (type: 'success' | 'error', message: string) => void;
 }
 
@@ -71,6 +72,7 @@ export function CheckAndSendPage({
   responseDrafts,
   setResponseDrafts,
   onSubmissionCommitted,
+  onFactorySharingUpdated,
   onStatusMessage,
 }: CheckAndSendPageProps) {
   const [submissions, setSubmissions] = useState<EnrichedSubmissionSummary[]>([]);
@@ -368,6 +370,16 @@ export function CheckAndSendPage({
         </div>
       </section>
 
+      {/* 1b. Factory Workspace Sharing (Staff & Admin only) */}
+      {(activeActor.role === 'staff' || activeActor.role === 'admin') && (
+        <FactorySharingPanel
+          project={project}
+          hasSubmittedSnapshot={submissions.length > 0}
+          onSharedUpdated={onFactorySharingUpdated}
+          onStatusMessage={onStatusMessage}
+        />
+      )}
+
       {/* 2. What Is Still Missing */}
       <section
         aria-label={CHECK_SEND.missingHeading}
@@ -403,9 +415,7 @@ export function CheckAndSendPage({
                             </StatusChip>
                             <span className="text-[15px] font-semibold text-text">{finding.title}</span>
                           </div>
-                          <span className="text-[15px] text-muted">
-                            {translateRemediationHint(finding.remediationHint)}
-                          </span>
+                          <span className="text-[15px] text-muted">{finding.remediationHint}</span>
                         </div>
                         <ArrowUpRight aria-hidden className="mt-1 size-5 shrink-0 text-muted" />
                       </button>
@@ -441,9 +451,7 @@ export function CheckAndSendPage({
                   >
                     <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                       <span className="text-[15px] font-semibold text-text">{finding.title}</span>
-                      <span className="text-[15px] text-muted">
-                        {translateRemediationHint(finding.remediationHint)}
-                      </span>
+                      <span className="text-[15px] text-muted">{finding.remediationHint}</span>
                     </div>
                     <ArrowUpRight aria-hidden className="mt-1 size-4 shrink-0 text-muted" />
                   </button>

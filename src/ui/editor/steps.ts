@@ -1,5 +1,5 @@
 import type { PdfSectionId } from '../../domain/pdfPublishingSchemas';
-import type { TechPackProject } from '../../domain/schemas';
+import type { TechPackProject, WorkspaceRole } from '../../domain/schemas';
 import { PDF_SECTION_STEP_KEY } from '../../domain/stepNames';
 import type { FieldChangeEntry } from '../../domain/submissionComparisonEngine';
 import type { FeedbackSection } from '../../domain/submissionWorkflowSchemas';
@@ -8,8 +8,8 @@ import { STEPS, WHOLE_PACK } from '../copy/terms';
 
 /**
  * Where every part of a pack lives among the steps. Samples stays hidden on
- * brand-new drafts until the pack is submitted or a sample round exists so
- * new drafts do not look permanently unfinished.
+ * brand-new drafts until the pack is submitted, a sample round or factory comment exists,
+ * or a factory account is viewing the shared pack.
  */
 export type StepKey = (typeof STEPS)[number]['key'];
 export type StepOrWholePack = StepKey | 'whole_pack';
@@ -17,17 +17,28 @@ export type StepOrWholePack = StepKey | 'whole_pack';
 export const STEP_ORDER: StepKey[] = STEPS.map((step) => step.key);
 
 export function isSamplesVisibleForProject(
-  project: Pick<TechPackProject, 'sampleRounds'>,
+  project: Pick<TechPackProject, 'sampleRounds'> & Partial<Pick<TechPackProject, 'factoryComments' | 'lifecycleState'>>,
   submissionCount: number,
+  actorRole?: WorkspaceRole,
 ): boolean {
-  return submissionCount > 0 || (project.sampleRounds?.length ?? 0) > 0;
+  return (
+    actorRole === 'factory' ||
+    submissionCount > 0 ||
+    project.lifecycleState === 'submitted' ||
+    project.lifecycleState === 'reviewed' ||
+    (project.sampleRounds?.length ?? 0) > 0 ||
+    (project.factoryComments?.length ?? 0) > 0
+  );
 }
 
 export function visibleStepsForProject(
-  project: Pick<TechPackProject, 'sampleRounds'>,
+  project: Pick<TechPackProject, 'sampleRounds'> & Partial<Pick<TechPackProject, 'factoryComments' | 'lifecycleState'>>,
   submissionCount: number,
+  actorRole?: WorkspaceRole,
 ): StepKey[] {
-  return STEP_ORDER.filter((key) => key !== 'samples' || isSamplesVisibleForProject(project, submissionCount));
+  return STEP_ORDER.filter(
+    (key) => key !== 'samples' || isSamplesVisibleForProject(project, submissionCount, actorRole),
+  );
 }
 
 export function stepName(key: StepOrWholePack): string {
