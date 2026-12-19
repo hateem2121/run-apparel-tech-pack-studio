@@ -17,11 +17,12 @@ test('desktop auto-selects the first template with plain copy and zero legacy ja
   await expect(page.getByTestId('btn-start-custom-blank-product')).toHaveCount(0);
   await expect(page.getByTestId('modal-instantiate-template')).toHaveCount(0);
 
-  // Switch flat drawing tabs between Front and Back.
-  await inspector.getByRole('tab', { name: 'Back' }).click();
-  await expect(inspector.getByRole('tab', { name: 'Back' })).toHaveAttribute('aria-selected', 'true');
-  await inspector.getByRole('tab', { name: 'Front' }).click();
-  await expect(inspector.getByRole('tab', { name: 'Front' })).toHaveAttribute('aria-selected', 'true');
+  // Switch flat drawing view between Front and Back.
+  const viewGroup = inspector.getByRole('group', { name: 'Drawing view' });
+  await viewGroup.getByRole('button', { name: /back view/i }).click();
+  await expect(viewGroup.getByRole('button', { name: /back view/i })).toHaveAttribute('aria-pressed', 'true');
+  await viewGroup.getByRole('button', { name: /front view/i }).click();
+  await expect(viewGroup.getByRole('button', { name: /front view/i })).toHaveAttribute('aria-pressed', 'true');
 
   // Technical details disclosure is collapsed by default.
   const disclosure = inspector.getByTestId('technical-details-disclosure');

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ToggleButton } from 'react-aria-components';
 import type { Key } from 'react-aria-components';
 import {
   ArrowLeft,
@@ -42,7 +43,6 @@ import { EmptyState } from '../ui/components/EmptyState';
 import { SearchField } from '../ui/components/SearchField';
 import { Select, SelectItem } from '../ui/components/Select';
 import { StatusChip, type StatusTone } from '../ui/components/StatusChip';
-import { Tab, TabList, TabPanel, Tabs } from '../ui/components/Tabs';
 import { TechnicalDetailsDisclosure } from '../ui/components/TechnicalDetailsDisclosure';
 import { TextField } from '../ui/components/TextField';
 import { TEMPLATE_LIBRARY } from '../ui/copy/terms';
@@ -926,36 +926,38 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
 
                 {/* Flat Drawing Section */}
                 <div className="space-y-4 border-t border-line pt-6">
-                  <Tabs
-                    selectedKey={activeDrawingView}
-                    onSelectionChange={(key) => setActiveDrawingView(key as 'front' | 'back')}
-                    className="gap-4"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <h3 className="text-[16px] font-semibold text-text">
-                        {TEMPLATE_LIBRARY.drawingTitle}
-                      </h3>
-                      <TabList aria-label={TEMPLATE_LIBRARY.drawingViewLabel}>
-                        <Tab id="front">{TEMPLATE_LIBRARY.frontTab}</Tab>
-                        <Tab id="back">{TEMPLATE_LIBRARY.backTab}</Tab>
-                      </TabList>
-                    </div>
-
-                    {/* Flat drawing paper canvas — stays light paper for crisp monochrome line art */}
-                    {(['front', 'back'] as const).map((viewKey) => (
-                      <TabPanel key={viewKey} id={viewKey}>
-                        <div
-                          className="flex items-center justify-center overflow-hidden rounded-panel bg-[#FAF9F6] p-6 text-[#1D1F1A]"
-                          data-testid="template-svg-preview"
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <h3 className="text-[16px] font-semibold text-text">
+                      {TEMPLATE_LIBRARY.drawingTitle}
+                    </h3>
+                    <div
+                      role="group"
+                      aria-label="Drawing view"
+                      className="flex flex-wrap items-center gap-1"
+                    >
+                      {(['front', 'back'] as const).map((v) => (
+                        <ToggleButton
+                          key={v}
+                          isSelected={activeDrawingView === v}
+                          onChange={() => setActiveDrawingView(v)}
+                          className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-button border border-line-control bg-raised px-3 text-[14px] font-semibold text-text outline-hidden transition-colors duration-(--ui) ease-ui data-hovered:bg-wash data-selected:border-accent data-selected:bg-accent data-selected:text-on-accent data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-offset-2 data-focus-visible:outline-focus"
                         >
-                          <div
-                            className="w-full max-w-[520px] [&_svg]:block [&_svg]:h-auto [&_svg]:w-full [&_svg]:max-w-full"
-                            dangerouslySetInnerHTML={{ __html: previewSvg }}
-                          />
-                        </div>
-                      </TabPanel>
-                    ))}
-                  </Tabs>
+                          {v === 'front' ? 'Front view' : 'Back view'}
+                        </ToggleButton>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Flat drawing paper canvas — stays light paper for crisp monochrome line art */}
+                  <div
+                    className="flex items-center justify-center overflow-hidden rounded-panel bg-[#FAF9F6] p-6 text-[#1D1F1A]"
+                    data-testid="template-svg-preview"
+                  >
+                    <div
+                      className="w-full max-w-[520px] [&_svg]:block [&_svg]:h-auto [&_svg]:w-full [&_svg]:max-w-full"
+                      dangerouslySetInnerHTML={{ __html: previewSvg }}
+                    />
+                  </div>
 
                   <TechnicalDetailsDisclosure
                     title={TEMPLATE_LIBRARY.drawingDetailsTitle}
@@ -1137,12 +1139,12 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                         <>
                           {selectedTemplate.lifecycleState !== 'published' && (
                             <Button
-                              variant="secondary"
+                              variant="primary"
                               size="small"
                               onPress={() => void handlePublishTemplate()}
                               data-testid="btn-admin-publish-template"
                             >
-                              <CheckCircle2 aria-hidden className="size-4 text-done" />
+                              <CheckCircle2 aria-hidden className="size-4" />
                               Publish version (Admin)
                             </Button>
                           )}
