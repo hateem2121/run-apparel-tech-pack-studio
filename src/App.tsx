@@ -23,14 +23,26 @@ import { Dialog } from './ui/components/Dialog';
 import {
   createDebouncedAutosaveScheduler,
   createOnlineAutosaveRecovery,
+  executeLeaveSave,
+  handlePopstateWithUnsavedGuard,
   shouldBlockNavigationForUnsaved,
+  shouldGuardAlertNavigation,
 } from './ui/editor/autosaveHelpers';
 import { DEV_FIXTURE_IDENTITIES } from './services/authService';
 import { ActorIdentity, CreateProjectInput, ProjectListEntry, ProjectListFilter } from './services/contracts';
 import { Button } from './ui/components/Button';
+import {
+  SkeletonCardGrid,
+  SkeletonModalOverlay,
+  SkeletonSheetOverlay,
+  SkeletonShell,
+  SkeletonViewport,
+} from './ui/components/Skeleton';
+import { ToastRegion, type ToastMessage } from './ui/components/ToastRegion';
 import { editorViewFromMode, writeEditorView } from './ui/editor/viewPreference';
 import { HomeFrame, HomeTitle, isFirstVisit } from './ui/home/HomeTitle';
 import { AppHeader } from './ui/shell/AppHeader';
+import { useRouteAccessibility } from './ui/shell/useRouteAccessibility';
 import {
   BufferedDraftEnvelope,
   draftRecoveryService,
@@ -126,6 +138,11 @@ export default function App() {
   const [routeProjectId, setRouteProjectId] = useState(initialRoute.projectId);
   const [routeSubmissionId, setRouteSubmissionId] = useState(initialRoute.submissionId);
   const [reviewOpenRequest, setReviewOpenRequest] = useState(0);
+  const activeNavRef = useRef<TopNavView>(initialRoute.nav);
+  const routeProjectIdRef = useRef<string | null>(initialRoute.projectId);
+  const lastCommittedHrefRef = useRef<string>(window.location.href);
+  activeNavRef.current = activeNav;
+  routeProjectIdRef.current = routeProjectId;
 
   const setActiveNav = (view: TopNavView, projectId?: string, submissionId?: string) => {
     const id = view === 'active_spec' ? (projectId ?? projectDraftRef.current?.id ?? null) : null;
@@ -136,6 +153,7 @@ export default function App() {
       window.scrollTo(0, 0);
       setStatusBanner(null);
     }
+    lastCommittedHrefRef.current = url.href;
     setNavigationState(view);
     setRouteProjectId(id);
     setRouteSubmissionId(submissionId ?? null);
@@ -143,12 +161,43 @@ export default function App() {
   };
 
   useEffect(() => {
-    const update = () => {
-      const next = resolveInitialNavFromUrl();
+    const applyRoute = (next: ReturnType<typeof resolveInitialNavFromUrl>, targetHref: string) => {
+      const targetUrl = new URL(targetHref, window.location.href);
+      if (targetUrl.href !== window.location.href) {
+        window.history.pushState({}, '', targetUrl);
+        window.scrollTo(0, 0);
+        setStatusBanner(null);
+      }
+      lastCommittedHrefRef.current = targetUrl.href;
       setNavigationState(next.nav);
       setRouteProjectId(next.projectId);
       setRouteSubmissionId(next.submissionId);
       if (next.submissionId) setReviewOpenRequest(request => request + 1);
+    };
+
+    const update = () => {
+      const nextHref = window.location.href;
+      const next = resolveInitialNavFromUrl();
+      handlePopstateWithUnsavedGuard({
+        currentNav: activeNavRef.current,
+        currentProjectId: projectDraftRef.current?.id ?? routeProjectIdRef.current,
+        currentHref: lastCommittedHrefRef.current,
+        nextHref,
+        nextRoute: next,
+        autosaveStatus: autosaveStatusRef.current,
+        costingDirty: costingDirtyRef.current,
+        isSavePending: isLeavingSavePendingRef.current,
+        restoreHref: href => {
+          if (href !== window.location.href) {
+            window.history.pushState({}, '', href);
+          }
+        },
+        applyRoute,
+        requestLeaveConfirmation: confirmAction => {
+          setLeaveSaveError(null);
+          setPendingLeaveAction(() => confirmAction);
+        },
+      });
     };
     window.addEventListener('popstate', update);
     return () => window.removeEventListener('popstate', update);
@@ -162,11 +211,10 @@ export default function App() {
   const [emailDeliveryMode, setEmailDeliveryMode] = useState<'email' | 'development_outbox' | 'unavailable'>('unavailable');
   const [bootstrapStatus, setBootstrapStatus] = useState<{
     isBootstrapped: boolean;
-    adminCount: number;
+    adminCount?: number;
     bootstrapTokenConfigured: boolean;
   }>({
     isBootstrapped: false,
-    adminCount: 0,
     bootstrapTokenConfigured: true,
   });
   const [availableFixtures, setAvailableFixtures] = useState<Array<ActorIdentity & { key: string }>>(
@@ -261,6 +309,15 @@ export default function App() {
   const [draftCopyUnavailable, setDraftCopyUnavailable] = useState(false);
   const [costingDirty, setCostingDirty] = useState(false);
   const [pendingLeaveAction, setPendingLeaveAction] = useState<(() => void) | null>(null);
+  const [isLeavingSavePending, setIsLeavingSavePending] = useState(false);
+  const [leaveSaveError, setLeaveSaveError] = useState<string | null>(null);
+  const autosaveStatusRef = useRef(autosaveStatus);
+  const costingDirtyRef = useRef(costingDirty);
+  const isLeavingSavePendingRef = useRef(isLeavingSavePending);
+  const lastSaveFailureMessageRef = useRef<string | null>(null);
+  autosaveStatusRef.current = autosaveStatus;
+  costingDirtyRef.current = costingDirty;
+  isLeavingSavePendingRef.current = isLeavingSavePending;
   const [sessionExpiredOpen, setSessionExpiredOpen] = useState(false);
   const autosaveSchedulerRef = useRef<ReturnType<typeof createDebouncedAutosaveScheduler> | null>(null);
   const [conflictError, setConflictError] = useState<string | null>(null);
@@ -273,10 +330,8 @@ export default function App() {
   // Modals & Notifications
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [projectToRename, setProjectToRename] = useState<ProjectListEntry | null>(null);
-  const [statusBanner, setStatusBanner] = useState<{
-    type: 'success' | 'error';
-    message: string;
-  } | null>(null);
+  const [statusBanner, setStatusBanner] = useState<ToastMessage | null>(null);
+  const dismissStatusBanner = useCallback(() => setStatusBanner(null), []);
 
   // Milestone 9: Staff Review Workspace & Tenant-Isolated Workflow Notifications
   const [notifications, setNotifications] = useState<WorkflowNotificationRecord[]>([]);
@@ -688,7 +743,12 @@ export default function App() {
     if (currentSaveRef.current) return currentSaveRef.current;
     const draft = projectDraftRef.current;
     const base = savedProjectRef.current;
-    if (!draft || !base || conflictError) return Promise.resolve(false);
+    if (!draft || !base || conflictError) {
+      lastSaveFailureMessageRef.current =
+        conflictError || 'Your changes could not be saved right now.';
+      return Promise.resolve(false);
+    }
+    lastSaveFailureMessageRef.current = null;
     const bufferedAtStart = latestBufferRef.current;
     setAutosaveStatus('saving');
 
@@ -702,19 +762,25 @@ export default function App() {
           revisionNotes,
         });
         const latest = projectDraftRef.current;
-        if (!latest || latest.id !== draft.id || savedProjectRef.current !== base) return false;
+        if (!latest || latest.id !== draft.id || savedProjectRef.current !== base) {
+          lastSaveFailureMessageRef.current = 'Your changes could not be saved because the active pack changed.';
+          return false;
+        }
         setActiveRevisions(res.revisions);
         setRecoverableDraft(null);
         if (latest !== draft) {
           const merged = mergeProjectDraft(draft, latest, res.project, true);
           if (merged.conflicts.some(conflict => conflict.measurementCodeConflict || conflict.formulaCodeProtection)) {
+            const conflictMessage =
+              'Earlier changes saved. Review the measurement codes before combining them with your latest edits.';
             savedProjectRef.current = draft;
             setDraftConflict({
               base: draft,
               latest: { project: res.project, revisions: res.revisions, submissions: activeSubmissions, validationReport: res.validationReport },
               fields: merged.conflicts,
             });
-            setConflictError('Earlier changes saved. Review the measurement codes before combining them with your latest edits.');
+            setConflictError(conflictMessage);
+            lastSaveFailureMessageRef.current = conflictMessage;
             setAutosaveStatus('error');
             keepBrowserDraft(latest, draft);
             return false;
@@ -724,17 +790,20 @@ export default function App() {
           if (!hasLinkedRemoval) {
             autosaveSchedulerRef.current?.schedule();
           }
+          const followUpMessage = hasLinkedRemoval
+            ? 'Earlier changes saved. The draft keeps measurements or parts that newer edits still use. Review it before saving.'
+            : 'Earlier changes saved. Your latest edits still need saving.';
+          lastSaveFailureMessageRef.current = followUpMessage;
           setStatusBanner({
             type: 'success',
-            message: hasLinkedRemoval
-              ? 'Earlier changes saved. The draft keeps measurements or parts that newer edits still use. Review it before saving.'
-              : 'Earlier changes saved. Your latest edits still need saving.',
+            message: followUpMessage,
           });
           return false;
         }
         setActiveProject(res.project);
         setActiveValidation(res.validationReport);
         setAutosaveStatus('saved');
+        lastSaveFailureMessageRef.current = null;
         draftRecoveryService.clearBufferedDraft(res.project.id, bufferedAtStart);
         void loadProjects();
         setStatusBanner({
@@ -745,8 +814,12 @@ export default function App() {
         });
         return true;
       } catch (err) {
-        if (projectDraftRef.current?.id !== draft.id || savedProjectRef.current !== base) return false;
+        if (projectDraftRef.current?.id !== draft.id || savedProjectRef.current !== base) {
+          lastSaveFailureMessageRef.current = 'Your changes could not be saved because the active pack changed.';
+          return false;
+        }
         const message = err instanceof Error ? err.message : 'Failed to save project.';
+        lastSaveFailureMessageRef.current = message;
         setAutosaveStatus('error');
         if (err instanceof ApiRequestError && err.code === 'CONFLICT') {
           setConflictError(message);
@@ -953,50 +1026,6 @@ export default function App() {
     }
   };
 
-  const handleSubmitToRunApparel = async (customerNotes: string) => {
-    if (!activeProject) return;
-    try {
-      const res = await techPackApiClient.submitProject(activeProject.id, customerNotes);
-      setActiveProject(res.project);
-      setActiveSubmissions(res.submissions);
-      draftRecoveryService.clearBufferedDraft(res.project.id);
-      await loadProjects();
-      setStatusBanner({
-        type: 'success',
-        message: `Submitted immutable snapshot (${res.project.revisionLabel}) to RUN APPAREL Technical Development.`,
-      });
-    } catch (err) {
-      setStatusBanner({
-        type: 'error',
-        message: err instanceof Error ? err.message : 'Failed to submit project.',
-      });
-    }
-  };
-
-  const handleRecordStaffReview = async (
-    submissionId: string,
-    decision: 'accepted' | 'revision_requested' | 'comment_only',
-    summaryNotes: string
-  ) => {
-    if (!activeProject) return;
-    try {
-      await techPackApiClient.reviewSubmission(submissionId, decision, summaryNotes);
-      const detail = await techPackApiClient.getProjectDetail(activeProject.id);
-      setActiveProject(detail.project);
-      setActiveSubmissions(detail.submissions);
-      await loadProjects();
-      setStatusBanner({
-        type: 'success',
-        message: `Recorded RUN APPAREL Staff review decision (${decision}).`,
-      });
-    } catch (err) {
-      setStatusBanner({
-        type: 'error',
-        message: err instanceof Error ? err.message : 'Failed to record staff review.',
-      });
-    }
-  };
-
   // Everyone the server lets start a pack: not factory accounts (createProject, 30 Nov decision).
   const canCreatePacks = Boolean(activeActor) && activeActor?.role !== 'factory';
 
@@ -1059,13 +1088,34 @@ export default function App() {
 
   const navigateWithUnsavedGuard = (action: () => void) => {
     if (activeNav === 'active_spec' && shouldBlockNavigationForUnsaved(autosaveStatus, costingDirty)) {
-      setPendingLeaveAction(() => action);
+      if (!isLeavingSavePendingRef.current) {
+        setLeaveSaveError(null);
+        setPendingLeaveAction(() => action);
+      }
       return;
     }
     action();
   };
 
-  if (!accountKnown) return <div aria-busy="true" className="min-h-screen bg-bg" />;
+  const isStaffAuthorized = activeActor?.role === 'staff' || activeActor?.role === 'admin';
+  const routeKey = `${activeNav}:${routeProjectId ?? ''}:${routeSubmissionId ?? ''}`;
+  const activePackTitleName =
+    activeNav === 'active_spec' &&
+    activeProject &&
+    (!routeProjectId || activeProject.id === routeProjectId)
+      ? activeProject.style.styleName.trim() || activeProject.style.styleCode.trim()
+      : null;
+
+  useRouteAccessibility({
+    activeNav,
+    routeKey,
+    activePackName: activePackTitleName,
+    isStaffAuthorized,
+    isAuthenticated: !accountKnown || Boolean(activeActor),
+    hasActiveSubmission: Boolean(routeSubmissionId),
+  });
+
+  if (!accountKnown) return <SkeletonShell />;
 
   return (
     <div className="min-h-screen flex flex-col bg-bg text-text">
@@ -1111,7 +1161,7 @@ export default function App() {
         onOpenAccount={() => navigateWithUnsavedGuard(() => setActiveNav(activeActor ? 'account' : 'workspace'))}
         onSignOut={
           authMode === 'session_cookie' && activeActor
-            ? () => {
+            ? () =>
                 navigateWithUnsavedGuard(() => {
                   void (async () => {
                     try {
@@ -1124,8 +1174,7 @@ export default function App() {
                       setStatusBanner({ type: 'error', message: err instanceof Error ? err.message : 'Sign out failed.' });
                     }
                   })();
-                });
-              }
+                })
             : undefined
         }
         onNewPack={
@@ -1138,36 +1187,17 @@ export default function App() {
         }
       />
 
-      {/* Feedback Banner */}
-      {statusBanner && (
-        <div
-          role="status"
-          className={`flex items-center justify-between border-b px-6 py-2 text-[14px] ${
-            statusBanner.type === 'error'
-              ? 'border-danger bg-surface text-danger'
-              : 'border-line bg-wash text-text'
-          }`}
-        >
-          <span>{statusBanner.message}</span>
-          <button
-            type="button"
-            onClick={() => setStatusBanner(null)}
-            aria-label="Dismiss notification banner"
-            className="ml-4 inline-flex min-h-11 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-button px-2 font-semibold underline outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
+      {/* Floating Toast Notification Region */}
+      <ToastRegion toast={statusBanner} onDismiss={dismissStatusBanner} />
 
       {/* Main Content Viewport */}
       <main
         id="main-content"
         tabIndex={-1}
         // The editor brings its own spacing; on phones it uses the full width (Plan 3).
-        className={`mx-auto w-full max-w-[1600px] flex-1 ${activeNav === 'active_spec' ? 'sm:px-6 sm:py-6' : 'px-4 py-6 sm:px-6'}`}
+        className={`mx-auto w-full max-w-[1600px] flex-1 outline-hidden ${activeNav === 'active_spec' ? 'sm:px-6 sm:py-6' : 'px-4 py-6 sm:px-6'}`}
       >
-        <React.Suspense fallback={<p role="status" className="p-4 text-[15px] text-muted">Opening the studio…</p>}>
+        <React.Suspense fallback={<SkeletonViewport label="Opening the studio…" />}>
         {(activeNav === 'workspace' || activeNav === 'active_spec' || activeNav === 'review_queue' || activeNav === 'account') && !activeActor && (
           isLoadingProjects ? <p role="status">Opening your workspace…</p> : (
             <>
@@ -1190,6 +1220,7 @@ export default function App() {
             actor={activeActor}
             authMode={authMode}
             emailDeliveryMode={emailDeliveryMode}
+            onActorChanged={refreshAccount}
             onSignedOut={async notice => {
               setActiveProject(null);
               setSignInNotice(notice ?? null);
@@ -1233,7 +1264,10 @@ export default function App() {
                   <Button onPress={() => setHomeLoadFailed(false)}>Try again</Button>
                 </section>
               ) : !home ? (
-                <p role="status" className="text-[15px] text-muted">Opening your tech packs…</p>
+                <div aria-busy="true" className="flex flex-col gap-5">
+                  <p role="status" className="text-[15px] text-muted">Opening your tech packs…</p>
+                  <SkeletonCardGrid />
+                </div>
               ) : (
                 <home.ProjectsHome
                   projects={projects}
@@ -1326,8 +1360,6 @@ export default function App() {
             onChangeProjectDraft={handleChangeProjectDraft}
             onSaveProject={handleSaveProject}
             onRestoreRevision={handleRestoreRevision}
-            onSubmitToRunApparel={handleSubmitToRunApparel}
-            onRecordStaffReview={handleRecordStaffReview}
             onDuplicateProject={handleDuplicateProject}
             onCreateSample={async sample => {
               try {
@@ -1403,7 +1435,7 @@ export default function App() {
               aria-label="Staff access required"
               className="mx-auto flex max-w-lg flex-col items-start gap-3 rounded-panel bg-surface p-6 text-text"
             >
-              <h2 className="text-[20px] font-bold text-text">Staff access required</h2>
+              <h1 className="text-[20px] font-bold text-text">Staff access required</h1>
               <p className="text-[15px] text-muted">
                 System status and audit history are available to RUN APPAREL staff and administrators only.
               </p>
@@ -1415,7 +1447,7 @@ export default function App() {
       </main>
 
       {/* Create, Rename & Auth Modals */}
-      {openedDialogs.create && <React.Suspense fallback={isCreateModalOpen ? <p role="status" className="p-3">Opening the new pack form…</p> : null}>
+      {openedDialogs.create && <React.Suspense fallback={isCreateModalOpen ? <SkeletonModalOverlay size="wide" label="Opening the new pack form…" /> : null}>
       <NewPackFlow
         isOpen={isCreateModalOpen}
         onClose={() => setIsCreateModalOpen(false)}
@@ -1427,7 +1459,7 @@ export default function App() {
       />
       </React.Suspense>}
 
-      {openedDialogs.rename && <React.Suspense fallback={projectToRename ? <p role="status" className="p-3">Opening rename…</p> : null}>
+      {openedDialogs.rename && <React.Suspense fallback={projectToRename ? <SkeletonModalOverlay label="Opening rename…" /> : null}>
       <RenameDialog
         project={projectToRename}
         onClose={() => setProjectToRename(null)}
@@ -1435,7 +1467,7 @@ export default function App() {
       />
       </React.Suspense>}
 
-      {isAuthModalOpen && <React.Suspense fallback={<p role="status" className="p-3">Opening your account…</p>}>
+      {isAuthModalOpen && <React.Suspense fallback={<SkeletonModalOverlay size="wide" label="Opening your account…" />}>
       <div className="text-text">
         <AuthWorkspaceModal
           isOpen
@@ -1453,7 +1485,7 @@ export default function App() {
       </div>
       </React.Suspense>}
 
-      {openedDialogs.alerts && <React.Suspense fallback={isNotificationsOpen ? <p role="status" className="p-3">Opening alerts…</p> : null}>
+      {openedDialogs.alerts && <React.Suspense fallback={isNotificationsOpen ? <SkeletonSheetOverlay label="Opening alerts…" /> : null}>
       <AlertsSheet
         isOpen={isNotificationsOpen}
         notifications={notifications}
@@ -1473,8 +1505,9 @@ export default function App() {
           ? navigationHref('review_queue', null, ntf.submissionId)
           : navigationHref('active_spec', ntf.projectId, ntf.submissionId)}
         onNavigateToNotification={ntf => {
-          navigateWithUnsavedGuard(() => {
-            if (activeActor?.role === 'staff' || activeActor?.role === 'admin') {
+          const isStaff = activeActor?.role === 'staff' || activeActor?.role === 'admin';
+          const openAlertTarget = () => {
+            if (isStaff) {
               setActiveNav('review_queue', undefined, ntf.submissionId);
             } else {
               setActiveNav('active_spec', ntf.projectId, ntf.submissionId);
@@ -1483,7 +1516,20 @@ export default function App() {
               void markAlertsRead(ntf.id)
                 .catch(() => setStatusBanner({ type: 'error', message: 'Couldn’t mark the alert as read. You can try again from Alerts.' }));
             }
-          });
+          };
+
+          if (
+            shouldGuardAlertNavigation({
+              activeNav,
+              currentProjectId: projectDraftRef.current?.id ?? routeProjectId,
+              isStaff,
+              notificationProjectId: ntf.projectId,
+            })
+          ) {
+            navigateWithUnsavedGuard(openAlertTarget);
+            return;
+          }
+          openAlertTarget();
         }}
       />
       </React.Suspense>}
@@ -1504,9 +1550,13 @@ export default function App() {
       <Dialog
         title="You have unsaved changes"
         isOpen={pendingLeaveAction !== null}
-        isDismissable
+        isDismissable={!isLeavingSavePending}
+        isKeyboardDismissDisabled={isLeavingSavePending}
         onOpenChange={open => {
-          if (!open) setPendingLeaveAction(null);
+          if (!open && !isLeavingSavePending) {
+            setPendingLeaveAction(null);
+            setLeaveSaveError(null);
+          }
         }}
       >
         {close => (
@@ -1515,15 +1565,25 @@ export default function App() {
               {costingDirty
                 ? 'Your costing sheet has unsaved changes. Save before leaving or your costing edits will be lost.'
                 : autosaveStatus === 'error'
-                  ? 'Your last save failed and your latest edits are not saved yet. Would you like to try saving again before leaving this pack?'
+                  ? 'Your latest edits could not be saved yet. Would you like to try saving before leaving this pack?'
                   : 'Your latest edits are still saving. Would you like to save before leaving this pack?'}
             </p>
+            {leaveSaveError && (
+              <p
+                role="alert"
+                className="rounded-card border border-danger bg-surface px-4 py-3 text-[14px] text-danger"
+              >
+                {leaveSaveError}
+              </p>
+            )}
             <div className="flex flex-wrap justify-end gap-3">
               <Button
                 variant="quiet"
+                isDisabled={isLeavingSavePending}
                 onPress={() => {
                   const next = pendingLeaveAction;
                   setPendingLeaveAction(null);
+                  setLeaveSaveError(null);
                   setCostingDirty(false);
                   close();
                   next?.();
@@ -1532,8 +1592,10 @@ export default function App() {
                 Leave without saving
               </Button>
               <Button
+                isDisabled={isLeavingSavePending}
                 onPress={() => {
                   setPendingLeaveAction(null);
+                  setLeaveSaveError(null);
                   close();
                 }}
               >
@@ -1542,17 +1604,31 @@ export default function App() {
               {!costingDirty && (
                 <Button
                   variant="primary"
+                  isDisabled={isLeavingSavePending}
                   onPress={async () => {
+                    if (isLeavingSavePendingRef.current) return;
                     const next = pendingLeaveAction;
-                    const ok = await handleSaveProject(false);
-                    if (ok) {
-                      setPendingLeaveAction(null);
-                      close();
-                      next?.();
+                    setIsLeavingSavePending(true);
+                    setLeaveSaveError(null);
+                    try {
+                      const result = await executeLeaveSave({
+                        saveProject: () => handleSaveProject(false),
+                        getFailureMessage: () => lastSaveFailureMessageRef.current || conflictError,
+                      });
+                      if (result.status === 'saved') {
+                        setPendingLeaveAction(null);
+                        setLeaveSaveError(null);
+                        close();
+                        next?.();
+                      } else {
+                        setLeaveSaveError(result.errorMessage);
+                      }
+                    } finally {
+                      setIsLeavingSavePending(false);
                     }
                   }}
                 >
-                  Save and leave
+                  {isLeavingSavePending ? 'Saving…' : 'Save and leave'}
                 </Button>
               )}
             </div>

@@ -34,44 +34,6 @@ import { SqliteTechPackStore, OptimisticConcurrencyError } from '../server/sqlit
 import { AuthorizationError, DEV_FIXTURE_IDENTITIES } from '../services/authService';
 import { backupRestoreService } from '../services/backupService';
 
-// Helper to create a valid minimal 1x1 PNG buffer with optional tEXt chunk
-function createTestPngBuffer(options: {
-  width?: number;
-  height?: number;
-  textChunks?: Array<{ keyword: string; text: string }>;
-} = {}): Buffer {
-  const width = options.width ?? 400;
-  const height = options.height ?? 300;
-  const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-
-  const makeChunk = (type: string, data: Buffer) => {
-    const lenBuf = Buffer.alloc(4);
-    lenBuf.writeUInt32BE(data.byteLength, 0);
-    const typeBuf = Buffer.from(type, 'ascii');
-    const crcBuf = Buffer.alloc(4);
-    crcBuf.writeUInt32BE(0, 0);
-    return Buffer.concat([lenBuf, typeBuf, data, crcBuf]);
-  };
-
-  const ihdrData = Buffer.alloc(13);
-  ihdrData.writeUInt32BE(width, 0);
-  ihdrData.writeUInt32BE(height, 4);
-  ihdrData[8] = 8; // bit depth
-  ihdrData[9] = 2; // color type RGB
-
-  const chunks: Buffer[] = [signature, makeChunk('IHDR', ihdrData)];
-  for (const tc of options.textChunks ?? []) {
-    const payload = Buffer.concat([
-      Buffer.from(tc.keyword, 'utf8'),
-      Buffer.from([0x00]),
-      Buffer.from(tc.text, 'utf8'),
-    ]);
-    chunks.push(makeChunk('tEXt', payload));
-  }
-  chunks.push(makeChunk('IEND', Buffer.alloc(0)));
-  return Buffer.concat(chunks);
-}
-
 test('Measurement input reads clear regional numbers and holds ambiguous separators', async () => {
   const read = (value: string) => readMeasurementNumber(normalizeMeasurementNumberText(value), 'auto');
   for (const [input, expected] of [
@@ -788,7 +750,6 @@ test('Milestone 7 §6: Rule-Based Field Mapping, Unit Confirmation Gate, Fixed-P
   const store = new SqliteTechPackStore(':memory:');
   store.seedDevelopmentStarterIfEmpty();
   const actorAlpha = DEV_FIXTURE_IDENTITIES.customer_alpha;
-  const actorStaff = DEV_FIXTURE_IDENTITIES.run_staff;
 
   const projects = await store.listProjects(actorAlpha);
   const starter = projects[0];

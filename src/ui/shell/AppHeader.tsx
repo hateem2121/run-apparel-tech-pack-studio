@@ -74,6 +74,8 @@ export function AppHeader(props: AppHeaderProps) {
   const [themeChoice, setThemeChoice] = useThemeChoice();
   const adminRef = useRef<HTMLDetailsElement>(null);
   const themeWrapRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const menuButtonRef = useRef<HTMLSpanElement>(null);
   const adminIsCurrent = ADMIN_PLACES.includes(activeNav);
   const supportUrl = getSupportUrl();
   const supportIsExternal = isExternalSupportUrl(supportUrl);
@@ -101,8 +103,17 @@ export function AppHeader(props: AppHeaderProps) {
       }
     };
     const onPointerDown = (event: PointerEvent) => {
-      if (themeOpen && themeWrapRef.current && !themeWrapRef.current.contains(event.target as Node)) {
+      const target = event.target as Node;
+      if (themeOpen && themeWrapRef.current && !themeWrapRef.current.contains(target)) {
         setThemeOpen(false);
+      }
+      if (
+        menuOpen &&
+        menuRef.current &&
+        !menuRef.current.contains(target) &&
+        (!menuButtonRef.current || !menuButtonRef.current.contains(target))
+      ) {
+        setMenuOpen(false);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -228,8 +239,9 @@ export function AppHeader(props: AppHeaderProps) {
 
         {/* One set of links: in the row from 1024px, in the Menu panel below that. */}
         <div
+          ref={menuRef}
           id="studio-menu"
-          className={`${menuOpen ? 'flex' : 'hidden'} absolute inset-x-0 top-full flex-col gap-2 bg-surface px-4 pb-4 shadow-lg lg:static lg:flex lg:flex-1 lg:flex-row lg:items-center lg:bg-transparent lg:p-0 lg:shadow-none`}
+          className={`${menuOpen ? 'flex' : 'hidden'} absolute inset-x-0 top-full max-h-[calc(100dvh-4rem)] flex-col gap-2 overflow-y-auto bg-surface px-4 pb-4 shadow-lg lg:static lg:flex lg:max-h-none lg:flex-1 lg:flex-row lg:items-center lg:overflow-visible lg:bg-transparent lg:p-0 lg:shadow-none`}
         >
           <nav aria-label="Primary Navigation" className="flex flex-col lg:flex-row lg:items-center lg:gap-1">
             {links}
@@ -249,7 +261,7 @@ export function AppHeader(props: AppHeaderProps) {
               </span>
             </Button>
           )}
-          <span className="inline-flex lg:hidden">
+          <span ref={menuButtonRef} className="inline-flex lg:hidden">
             <Button
               variant="secondary"
               size="small"

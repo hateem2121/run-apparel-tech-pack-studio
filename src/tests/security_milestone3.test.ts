@@ -666,19 +666,28 @@ test('Milestone 3.2: Multi-Tenant Isolation, Snapshot-Only Staff Access Boundary
     const submitRev1 = await sendRequest(
       baseUrl,
       'POST',
-      `/api/v1/projects/${projectId}/submit`,
+      `/api/v1/projects/${projectId}/submissions`,
       {
         cookie: cookieA,
         csrfToken: csrfA,
         body: {
           customerNotes: 'Submitting Rev 1 for RUN APPAREL technical review.',
+          confirmedByUser: true,
+          includeSubmissionPdf: false,
         },
       }
     );
     assert.equal(submitRev1.status, 201);
 
     // 8. Customer A now edits their working draft with unsubmitted secret changes!
-    const draftAfterSubmit = submitRev1.body.project;
+    const afterSubmitRes = await sendRequest(
+      baseUrl,
+      'GET',
+      `/api/v1/projects/${projectId}`,
+      { cookie: cookieA }
+    );
+    assert.equal(afterSubmitRes.status, 200);
+    const draftAfterSubmit = afterSubmitRes.body.project;
     draftAfterSubmit.style.styleName = 'UNSUBMITTED SECRET WORKING DRAFT V2';
     const saveDraftV2 = await sendRequest(
       baseUrl,
@@ -988,5 +997,302 @@ test('Milestone 3.3: Verification Provenance, Invalidation on Edit, Production F
     assert.ok(diag.appliedMigrations.includes('0002_auth_sessions_rbac_assets'));
   } finally {
     fs.rmSync(tmpMigDir, { recursive: true, force: true });
+  }
+});
+
+test('System status diagnostics and bootstrapStatus.adminCount are restricted to admin actors', async () => {
+  const adminOnlyStatusFields = [
+    'milestone',
+    'templateLibrarySummary',
+    'persistenceAdapter',
+    'databaseFile',
+    'databasePath',
+    'isProductionDurable',
+    'persistenceTier',
+    'dataLossDisclaimer',
+    'r2AssetAdapter',
+    'emailDeliveryAdapter',
+    'invitationTtlHours',
+    'sessionTtlHours',
+    'drawingEngine',
+    'tablesInitialized',
+    'appliedMigrations',
+  ] as const;
+
+  const assertNoAdminDiagnostics = (body: Record<string, any>, label: string) => {
+    for (const field of adminOnlyStatusFields) {
+      assert.equal(body[field], undefined, `${label} must not expose ${field}`);
+    }
+    assert.ok(body.bootstrapStatus, `${label} must include bootstrapStatus`);
+    assert.equal(
+      typeof body.bootstrapStatus.isBootstrapped,
+      'boolean',
+      `${label} must include bootstrapStatus.isBootstrapped`
+    );
+    assert.equal(
+      typeof body.bootstrapStatus.bootstrapTokenConfigured,
+      'boolean',
+      `${label} must include bootstrapStatus.bootstrapTokenConfigured`
+    );
+    assert.equal(
+      body.bootstrapStatus.adminCount,
+      undefined,
+      `${label} must not expose bootstrapStatus.adminCount`
+    );
+  };
+
+  const assertHasAdminDiagnostics = (body: Record<string, any>, label: string) => {
+    for (const field of adminOnlyStatusFields) {
+      assert.notEqual(body[field], undefined, `${label} must include ${field}`);
+    }
+    assert.ok(Array.isArray(body.tablesInitialized), `${label} tablesInitialized must be array`);
+    assert.ok(Array.isArray(body.appliedMigrations), `${label} appliedMigrations must be array`);
+    assert.equal(
+      typeof body.bootstrapStatus?.adminCount,
+      'number',
+      `${label} must include bootstrapStatus.adminCount`
+    );
+  };
+
+  // 1. Production mode (NODE_ENV=production, ALLOW_DEV_AUTH_FIXTURES=false):
+  //    unauthenticated callers get minimal status; bootstrapped admin gets full diagnostics
+  const prodTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-status-diag-prod-'));
+  const prodStore = new SqliteTechPackStore(path.join(prodTmpDir, 'studio.sqlite'));
+  const prodR2 = new EphemeralFilesystemR2Driver(path.join(prodTmpDir, 'r2'));
+  const prodApp = createTechPackExpressApp({
+    projectStore: prodStore,
+    r2Driver: prodR2,
+    env: {
+      NODE_ENV: 'production',
+      ALLOW_DEV_AUTH_FIXTURES: 'false',
+      ADMIN_BOOTSTRAP_TOKEN: 'status-diag-prod-secret-2026',
+    },
+  });
+  const prodServer = http.createServer(prodApp);
+  await new Promise<void>((resolve) => prodServer.listen(0, '127.0.0.1', resolve));
+  const prodBaseUrl = `http://127.0.0.1:${(prodServer.address() as { port: number }).port}`;
+
+  try {
+    const unauthProdStatus = await sendRequest(prodBaseUrl, 'GET', '/api/v1/system/status');
+    assert.equal(unauthProdStatus.status, 200);
+    assert.equal(unauthProdStatus.body.product, 'RUN APPAREL Tech Pack Studio');
+    assert.equal(unauthProdStatus.body.authenticated, false);
+    assert.equal(unauthProdStatus.body.authMode, 'unauthenticated');
+    assert.equal(unauthProdStatus.body.activeActor, null);
+    assert.equal(unauthProdStatus.body.devAuthFixturesEnabled, false);
+    assert.deepEqual(unauthProdStatus.body.availableDevFixtures, []);
+    assert.ok(unauthProdStatus.body.emailDeliveryMode);
+    assertNoAdminDiagnostics(unauthProdStatus.body, 'production unauthenticated /api/v1/system/status');
+
+    const unauthProdSession = await sendRequest(prodBaseUrl, 'GET', '/api/v1/auth/session');
+    assert.equal(unauthProdSession.status, 401);
+    assert.equal(unauthProdSession.body.bootstrapStatus.adminCount, undefined);
+    assert.equal(unauthProdSession.body.bootstrapStatus.isBootstrapped, false);
+    assert.equal(unauthProdSession.body.bootstrapStatus.bootstrapTokenConfigured, true);
+
+    const prodBootstrap = await sendRequest(prodBaseUrl, 'POST', '/api/v1/auth/bootstrap-admin', {
+      body: {
+        bootstrapSecret: 'status-diag-prod-secret-2026',
+        email: 'prod-admin@runapparel.example',
+        displayName: 'Production Admin',
+        password: 'ProdAdminDiagPassword!2026',
+      },
+    });
+    assert.equal(prodBootstrap.status, 201);
+    const prodAdminStatus = await sendRequest(prodBaseUrl, 'GET', '/api/v1/system/status', {
+      cookie: prodBootstrap.cookieHeader!,
+    });
+    assert.equal(prodAdminStatus.status, 200);
+    assertHasAdminDiagnostics(prodAdminStatus.body, 'production admin /api/v1/system/status');
+    assert.equal(prodAdminStatus.body.bootstrapStatus.adminCount, 1);
+  } finally {
+    await new Promise<void>((resolve) => prodServer.close(() => resolve()));
+    prodStore.driver.close?.();
+    fs.rmSync(prodTmpDir, { recursive: true, force: true });
+  }
+
+  // 2. Session-cookie mode (ALLOW_DEV_AUTH_FIXTURES=false): customer, staff, and admin sessions
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-status-diag-roles-'));
+  const testStore = new SqliteTechPackStore(path.join(tmpDir, 'studio.sqlite'));
+  const testR2 = new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2'));
+  const app = createTechPackExpressApp({
+    projectStore: testStore,
+    r2Driver: testR2,
+    env: {
+      NODE_ENV: 'development',
+      ALLOW_DEV_AUTH_FIXTURES: 'false',
+      ADMIN_BOOTSTRAP_TOKEN: 'status-diag-bootstrap-secret-2026',
+    },
+  });
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+
+  try {
+    // Unauthenticated requests
+    const unauthStatus = await sendRequest(baseUrl, 'GET', '/api/v1/system/status');
+    assert.equal(unauthStatus.status, 200);
+    assert.equal(unauthStatus.body.product, 'RUN APPAREL Tech Pack Studio');
+    assert.equal(unauthStatus.body.authenticated, false);
+    assert.equal(unauthStatus.body.authMode, 'unauthenticated');
+    assert.equal(unauthStatus.body.activeActor, null);
+    assert.equal(unauthStatus.body.devAuthFixturesEnabled, false);
+    assert.deepEqual(unauthStatus.body.availableDevFixtures, []);
+    assert.ok(unauthStatus.body.emailDeliveryMode);
+    assertNoAdminDiagnostics(unauthStatus.body, 'unauthenticated /api/v1/system/status');
+
+    const unauthSession = await sendRequest(baseUrl, 'GET', '/api/v1/auth/session');
+    assert.equal(unauthSession.status, 401);
+    assert.equal(unauthSession.body.bootstrapStatus.adminCount, undefined);
+    assert.equal(unauthSession.body.bootstrapStatus.isBootstrapped, false);
+    assert.equal(unauthSession.body.bootstrapStatus.bootstrapTokenConfigured, true);
+
+    // Bootstrap admin
+    const bootstrapRes = await sendRequest(baseUrl, 'POST', '/api/v1/auth/bootstrap-admin', {
+      body: {
+        bootstrapSecret: 'status-diag-bootstrap-secret-2026',
+        email: 'admin@runapparel.example',
+        displayName: 'Studio Admin',
+        password: 'AdminDiagPassword!2026',
+      },
+    });
+    assert.equal(bootstrapRes.status, 201);
+    const adminCookie = bootstrapRes.cookieHeader!;
+    const adminCsrf = bootstrapRes.body.csrfToken as string;
+
+    // Admin sees full diagnostics and adminCount
+    const adminStatus = await sendRequest(baseUrl, 'GET', '/api/v1/system/status', {
+      cookie: adminCookie,
+    });
+    assert.equal(adminStatus.status, 200);
+    assert.equal(adminStatus.body.authenticated, true);
+    assert.equal(adminStatus.body.activeActor?.role, 'admin');
+    assertHasAdminDiagnostics(adminStatus.body, 'admin /api/v1/system/status');
+    assert.equal(adminStatus.body.bootstrapStatus.adminCount, 1);
+
+    const adminSession = await sendRequest(baseUrl, 'GET', '/api/v1/auth/session', {
+      cookie: adminCookie,
+    });
+    assert.equal(adminSession.status, 200);
+    assert.equal(adminSession.body.bootstrapStatus.adminCount, 1);
+
+    // Invite and activate non-admin users (customer and staff)
+    for (const nonAdmin of [
+      {
+        email: 'customer@brand.example',
+        role: 'customer',
+        organizationId: 'org_brand',
+        organizationName: 'Brand Co',
+        displayName: 'Brand Customer',
+        password: 'CustomerDiagPassword!2026',
+      },
+      {
+        email: 'staff@runapparel.example',
+        role: 'staff',
+        organizationId: 'org_run_apparel_internal',
+        organizationName: 'RUN APPAREL Studio',
+        displayName: 'Studio Staff',
+        password: 'StaffDiagPassword!2026',
+      },
+    ]) {
+      const inviteRes = await sendRequest(baseUrl, 'POST', '/api/v1/auth/invitations', {
+        cookie: adminCookie,
+        csrfToken: adminCsrf,
+        body: {
+          email: nonAdmin.email,
+          role: nonAdmin.role,
+          organizationId: nonAdmin.organizationId,
+          organizationName: nonAdmin.organizationName,
+        },
+      });
+      assert.equal(inviteRes.status, 201);
+
+      const acceptRes = await sendRequest(baseUrl, 'POST', '/api/v1/auth/invitations/accept', {
+        body: {
+          token: inviteRes.body.previewInvitationToken,
+          displayName: nonAdmin.displayName,
+          password: nonAdmin.password,
+        },
+      });
+      assert.equal(acceptRes.status, 201);
+      const userCookie = acceptRes.cookieHeader!;
+
+      const userStatus = await sendRequest(baseUrl, 'GET', '/api/v1/system/status', {
+        cookie: userCookie,
+      });
+      assert.equal(userStatus.status, 200);
+      assert.equal(userStatus.body.authenticated, true);
+      assert.equal(userStatus.body.activeActor?.role, nonAdmin.role);
+      assert.ok(userStatus.body.csrfToken);
+      assertNoAdminDiagnostics(userStatus.body, `${nonAdmin.role} /api/v1/system/status`);
+
+      const userSession = await sendRequest(baseUrl, 'GET', '/api/v1/auth/session', {
+        cookie: userCookie,
+      });
+      assert.equal(userSession.status, 200);
+      assert.equal(userSession.body.actor?.role, nonAdmin.role);
+      assert.equal(
+        userSession.body.bootstrapStatus.adminCount,
+        undefined,
+        `${nonAdmin.role} /api/v1/auth/session must not expose bootstrapStatus.adminCount`
+      );
+    }
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    testStore.driver.close?.();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 2. Development fixture mode: only admin fixture receives diagnostics and adminCount
+  const devTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-status-diag-dev-'));
+  const devStore = new SqliteTechPackStore(path.join(devTmpDir, 'studio.sqlite'));
+  const devR2 = new EphemeralFilesystemR2Driver(path.join(devTmpDir, 'r2'));
+  const devApp = createTechPackExpressApp({
+    projectStore: devStore,
+    r2Driver: devR2,
+    env: {
+      NODE_ENV: 'development',
+      ALLOW_DEV_AUTH_FIXTURES: 'true',
+    },
+  });
+  const devServer = http.createServer(devApp);
+  await new Promise<void>((resolve) => devServer.listen(0, '127.0.0.1', resolve));
+  const devBaseUrl = `http://127.0.0.1:${(devServer.address() as { port: number }).port}`;
+
+  try {
+    for (const fixture of ['customer_alpha', 'run_staff']) {
+      const statusRes = await sendRequest(devBaseUrl, 'GET', '/api/v1/system/status', {
+        devFixture: fixture,
+      });
+      assert.equal(statusRes.status, 200);
+      assert.equal(statusRes.body.authMode, 'development_fixture_preview');
+      assertNoAdminDiagnostics(statusRes.body, `dev fixture ${fixture} /api/v1/system/status`);
+
+      const sessionRes = await sendRequest(devBaseUrl, 'GET', '/api/v1/auth/session', {
+        devFixture: fixture,
+      });
+      assert.equal(sessionRes.status, 200);
+      assert.equal(sessionRes.body.bootstrapStatus.adminCount, undefined);
+    }
+
+    const adminFixtureStatus = await sendRequest(devBaseUrl, 'GET', '/api/v1/system/status', {
+      devFixture: 'run_admin',
+    });
+    assert.equal(adminFixtureStatus.status, 200);
+    assert.equal(adminFixtureStatus.body.activeActor?.role, 'admin');
+    assertHasAdminDiagnostics(
+      adminFixtureStatus.body,
+      'dev fixture run_admin /api/v1/system/status'
+    );
+
+    const adminFixtureSession = await sendRequest(devBaseUrl, 'GET', '/api/v1/auth/session', {
+      devFixture: 'run_admin',
+    });
+    assert.equal(adminFixtureSession.status, 200);
+    assert.equal(typeof adminFixtureSession.body.bootstrapStatus.adminCount, 'number');
+  } finally {
+    await new Promise<void>((resolve) => devServer.close(() => resolve()));
+    devStore.driver.close?.();
+    fs.rmSync(devTmpDir, { recursive: true, force: true });
   }
 });
