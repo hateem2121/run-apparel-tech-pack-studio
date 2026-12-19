@@ -14,16 +14,26 @@ import {
   ColorwayVariant,
   ColorwayStatusSchema,
   ConstructionSpec,
+  DecorationMethod,
+  DecorationMethodSchema,
+  DecorationSpec,
   DrawingAnnotation,
   DrawingVectorObject,
   FiberComponent,
   IMPORTED_EXTRA_FIELDS_SECTION_ID,
   ImportFieldProvenance,
+  LabelPackagingSpec,
+  LabelPackagingSpecSchema,
   MaterialSpec,
   MaterialTypeSchema,
   MeasurementUnit,
   PointOfMeasure,
   PortableProjectArchive,
+  ProductCategoryId,
+  QualityRequirementCategory,
+  QualityRequirementCategorySchema,
+  QualityTestRequirement,
+  StyleIdentificationSchema,
   TechPackProject,
   TechnicalDrawingDoc,
   TraceableNumber,
@@ -36,6 +46,10 @@ import {
   updateColorwayReference,
 } from './schemas';
 import {
+  BatchImportCommitRequest,
+  BatchImportPreviewPlan,
+  BatchImportPreviewPlanSchema,
+  BatchSheetPreviewPlan,
   ColumnMappingRule,
   ColumnMappingTargetField,
   ExtractedCell,
@@ -56,10 +70,14 @@ import {
   OcrExtractionResult,
   OcrExtractionResultSchema,
   OcrRecognitionLine,
+  OnboardingImportInspection,
+  OnboardingImportInspectionSchema,
   ParsedImportDocument,
   ParsedImportDocumentSchema,
   ReconciledFieldDiff,
   ReconciledImportRecord,
+  SuggestedWorkbookSheetMapping,
+  SuggestedWorkbookSheetMappingSchema,
   canApplyImportRow,
 } from './importSchemas';
 import {
@@ -88,6 +106,7 @@ import { collectPdfMarkedText, normalizePdfCjkGlyphs } from './pdfMarkedText';
 
 export const IMPORT_PARSER_VERSION = '1.3.0-m7';
 export const IMPORT_PREVIEW_ID_PREFIX = 'prv_v7_';
+export const IMPORT_BATCH_PREVIEW_ID_PREFIX = 'bprv_v7_';
 export const MAX_XLSX_UNCOMPRESSED_BYTES = 15 * 1024 * 1024; // 15 MB
 export const MAX_XLSX_ZIP_ENTRIES = 250;
 export const MAX_XLSX_SHEET_ID = 10_000;
@@ -619,7 +638,7 @@ export function columnIndexToExcelAlpha(colIndex: number): string {
   return str || 'A';
 }
 
-export function classifyCandidateTableSheet(headers: string[]): {
+export function classifyCandidateTableSheet(headers: string[], _sheetName?: string): {
   candidateTableType: ExtractedTableSheet['candidateTableType'];
   candidateConfidenceReason: string;
 } {
@@ -645,6 +664,42 @@ export function classifyCandidateTableSheet(headers: string[]): {
       candidateTableType: 'pom_long_table',
       candidateConfidenceReason:
         'Detected Point of Measure / tolerance headers suitable for POM specification mapping.',
+    };
+  }
+  if (
+    lower.some((h) => /\b(style code|style name|product summary|customer reference|target gender|fit description)\b/i.test(h))
+  ) {
+    return {
+      candidateTableType: 'project_metadata_table',
+      candidateConfidenceReason:
+        'Detected Style & Product Metadata headers (style code, style name, season, summary).',
+    };
+  }
+  if (
+    lower.some((h) => /\b(artwork|decoration|print method|embroidery|graphic|artwork code|print placement)\b/i.test(h))
+  ) {
+    return {
+      candidateTableType: 'artwork_table',
+      candidateConfidenceReason:
+        'Detected Artwork & Decoration headers (artwork code, method, placement, dimensions).',
+    };
+  }
+  if (
+    lower.some((h) => /\b(label type|care text|care label|care instructions|hangtag|polybag|attachment method|label material|country of origin|packaging)\b/i.test(h))
+  ) {
+    return {
+      candidateTableType: 'labels_packaging_table',
+      candidateConfidenceReason:
+        'Detected Labels & Packaging headers (label type, placement, care text, attachment).',
+    };
+  }
+  if (
+    lower.some((h) => /\b(test method|acceptance criteria|qc code|quality requirement|planned test|actual result|lab test|colorfastness|shrinkage|test standard)\b/i.test(h))
+  ) {
+    return {
+      candidateTableType: 'quality_table',
+      candidateConfidenceReason:
+        'Detected Quality & Test Requirement headers (test method, acceptance criteria, spec).',
     };
   }
   if (
@@ -954,7 +1009,7 @@ export function buildExtractedSheetFromGrid(params: {
     );
   }
 
-  const classification = classifyCandidateTableSheet(headers);
+  const classification = classifyCandidateTableSheet(headers, params.sheetName);
 
   return {
     sheet: {
@@ -2059,10 +2114,184 @@ const DOMAIN_HEADER_RULES: Record<ImportTargetDomain, HeaderAliasRule[]> = {
       aliasPatterns: [/^(colou?r(?:way)?|planning)\s+status$/i],
     },
   ],
-  artwork_decoration: [],
-  labels_packaging: [],
-  quality: [],
-  project_metadata: [],
+  artwork_decoration: [
+    {
+      targetField: 'artwork_code',
+      exactMatches: ['artwork code', 'art code', 'decoration code', 'graphic code', 'print code', 'code'],
+      aliasPatterns: [/^(art(work)?|decoration|graphic|print)\s*code$/i],
+    },
+    {
+      targetField: 'artwork_name',
+      exactMatches: ['artwork name', 'artwork', 'decoration', 'graphic', 'graphic name', 'print name', 'logo', 'name'],
+      aliasPatterns: [/^(art(work)?|decoration|graphic|print|logo)(\s*name)?$/i],
+    },
+    {
+      targetField: 'artwork_method',
+      exactMatches: ['method', 'print method', 'decoration method', 'technique', 'application', 'type'],
+      aliasPatterns: [/(print|decoration|art(work)?)\s*(method|technique|type)|^method$|^technique$/i],
+    },
+    {
+      targetField: 'artwork_placement',
+      exactMatches: ['placement', 'print placement', 'location', 'position', 'artwork placement'],
+      aliasPatterns: [/placement|location|position/i],
+    },
+    {
+      targetField: 'artwork_dimensions',
+      exactMatches: ['dimensions', 'size', 'artwork size', 'print size', 'width x height', 'dimensions spec'],
+      aliasPatterns: [/dimension|size|width.*height/i],
+    },
+    {
+      targetField: 'artwork_colors',
+      exactMatches: ['colors', 'colours', 'artwork colors', 'artwork colours', 'ink colors', 'pantone', 'colorway note'],
+      aliasPatterns: [/colou?rs?|ink|pantone/i],
+    },
+    {
+      targetField: 'artwork_notes',
+      exactMatches: ['notes', 'production notes', 'remarks', 'comments', 'instructions'],
+      aliasPatterns: [/^(production\s*)?(notes|remarks|comments|instructions)$/i],
+    },
+  ],
+  labels_packaging: [
+    {
+      targetField: 'label_type',
+      exactMatches: ['label type', 'type', 'label', 'packaging type', 'item type', 'label name'],
+      aliasPatterns: [/^(label|packaging|packing)(\s*type|\s*name)?$|^type$/i],
+    },
+    {
+      targetField: 'label_material',
+      exactMatches: ['label material', 'material', 'substrate', 'fabric'],
+      aliasPatterns: [/^(label\s*)?(material|substrate)$/i],
+    },
+    {
+      targetField: 'label_placement',
+      exactMatches: ['placement', 'label placement', 'location', 'position'],
+      aliasPatterns: [/placement|location|position/i],
+    },
+    {
+      targetField: 'label_attachment_method',
+      exactMatches: ['attachment', 'attachment method', 'sewing method', 'application', 'how attached'],
+      aliasPatterns: [/attach(ment)?|sewing\s*method|application/i],
+    },
+    {
+      targetField: 'label_care_content_text',
+      exactMatches: ['care text', 'care instructions', 'care or content text', 'content text', 'care label text', 'wording', 'text'],
+      aliasPatterns: [/care|content\s*text|wording/i],
+    },
+    {
+      targetField: 'label_country_of_origin',
+      exactMatches: ['country of origin', 'origin', 'coo', 'made in'],
+      aliasPatterns: [/country\s*of\s*origin|\bcoo\b|made\s*in/i],
+    },
+    {
+      targetField: 'label_dimensions',
+      exactMatches: ['dimensions', 'size', 'label size', 'dimensions spec'],
+      aliasPatterns: [/dimension|size/i],
+    },
+    {
+      targetField: 'label_notes',
+      exactMatches: ['notes', 'remarks', 'comments', 'packing notes'],
+      aliasPatterns: [/^(packing\s*)?(notes|remarks|comments)$/i],
+    },
+  ],
+  quality: [
+    {
+      targetField: 'quality_code',
+      exactMatches: ['qc code', 'quality code', 'test code', 'check code', 'code'],
+      aliasPatterns: [/^(qc|quality|test|check)\s*code$/i],
+    },
+    {
+      targetField: 'quality_category',
+      exactMatches: ['category', 'test category', 'quality category', 'check type', 'type'],
+      aliasPatterns: [/^(quality|test|check)?\s*category$/i],
+    },
+    {
+      targetField: 'quality_required_spec',
+      exactMatches: ['required specification', 'requirement', 'specification', 'quality requirement', 'check', 'parameter', 'name'],
+      aliasPatterns: [/required\s*spec|requirement|parameter|quality\s*check/i],
+    },
+    {
+      targetField: 'quality_planned_test',
+      exactMatches: ['planned test', 'test', 'test name', 'lab test', 'inspection'],
+      aliasPatterns: [/planned\s*test|lab\s*test|^test(\s*name)?$/i],
+    },
+    {
+      targetField: 'quality_test_method',
+      exactMatches: ['test method', 'standard', 'test standard', 'iso standard', 'method', 'astm'],
+      aliasPatterns: [/test\s*(method|standard)|^standard$|\biso\b|\bastm\b/i],
+    },
+    {
+      targetField: 'quality_acceptance_criteria',
+      exactMatches: ['acceptance criteria', 'pass criteria', 'criteria', 'target', 'tolerance', 'standard limit'],
+      aliasPatterns: [/acceptance|pass\s*criteria|criteria|limit/i],
+    },
+    {
+      targetField: 'quality_actual_result',
+      exactMatches: ['actual result', 'result', 'test result', 'observed result'],
+      aliasPatterns: [/actual\s*result|test\s*result|^result$/i],
+    },
+    {
+      targetField: 'quality_notes',
+      exactMatches: ['notes', 'remarks', 'comments'],
+      aliasPatterns: [/^(notes|remarks|comments)$/i],
+    },
+  ],
+  project_metadata: [
+    {
+      targetField: 'style_code',
+      exactMatches: ['style code', 'style #', 'style no', 'style number', 'sku', 'code'],
+      aliasPatterns: [/^style\s*(code|#|no\.?|number)$|^sku$/i],
+    },
+    {
+      targetField: 'style_name',
+      exactMatches: ['style name', 'product name', 'style', 'garment name', 'title', 'name'],
+      aliasPatterns: [/^(style|product|garment)\s*name$/i],
+    },
+    {
+      targetField: 'style_season',
+      exactMatches: ['season', 'collection', 'season or collection', 'drop'],
+      aliasPatterns: [/season|collection/i],
+    },
+    {
+      targetField: 'style_customer_reference',
+      exactMatches: ['customer reference', 'customer ref', 'reference', 'buyer ref', 'po ref'],
+      aliasPatterns: [/(customer|buyer|client)\s*ref(erence)?|^reference$/i],
+    },
+    {
+      targetField: 'style_subcategory',
+      exactMatches: ['subcategory', 'product subcategory', 'product type', 'garment type'],
+      aliasPatterns: [/sub\s*category|(product|garment)\s*type/i],
+    },
+    {
+      targetField: 'style_summary',
+      exactMatches: ['product summary', 'summary', 'description', 'style description'],
+      aliasPatterns: [/^(product\s*)?summary$|^(style\s*)?description$/i],
+    },
+    {
+      targetField: 'style_intended_use',
+      exactMatches: ['intended use', 'end use', 'use case', 'sport', 'activity'],
+      aliasPatterns: [/intended\s*use|end\s*use/i],
+    },
+    {
+      targetField: 'style_fit_description',
+      exactMatches: ['fit', 'fit description', 'block', 'silhouette'],
+      aliasPatterns: [/^fit(\s*description)?$|silhouette/i],
+    },
+    {
+      targetField: 'style_target_gender',
+      exactMatches: ['gender', 'target gender', 'target gender or fit', 'department', 'size group'],
+      aliasPatterns: [/gender|department/i],
+    },
+    {
+      targetField: 'style_country_of_origin',
+      exactMatches: ['country of origin', 'made in', 'origin', 'coo'],
+      aliasPatterns: [/country\s*of\s*origin|made\s*in|\bcoo\b/i],
+    },
+    {
+      targetField: 'style_technical_notes',
+      exactMatches: ['technical notes', 'notes', 'remarks', 'comments'],
+      aliasPatterns: [/^(technical\s*)?(notes|remarks|comments)$/i],
+    },
+  ],
   drawing_svg_or_reference: [],
 };
 
@@ -2213,22 +2442,38 @@ function isKnownSheetHeader(cells: string[]) {
  * Proposes deterministic, rule-based column mappings for an extracted table sheet.
  * Never guesses; unmatched columns default to `unmapped_ignore`.
  */
+export function inferDomainFromCandidateTableType(
+  candidateTableType: ExtractedTableSheet['candidateTableType'],
+): ImportTargetDomain {
+  switch (candidateTableType) {
+    case 'bom_table':
+      return 'bom';
+    case 'materials_table':
+      return 'materials';
+    case 'construction_table':
+      return 'construction';
+    case 'colorways_table':
+      return 'colorways';
+    case 'artwork_table':
+      return 'artwork_decoration';
+    case 'labels_packaging_table':
+      return 'labels_packaging';
+    case 'quality_table':
+      return 'quality';
+    case 'project_metadata_table':
+      return 'project_metadata';
+    default:
+      return 'measurements_pom';
+  }
+}
+
 export function proposeColumnMappings(params: {
   sheet: ExtractedTableSheet;
   targetDomain?: ImportTargetDomain;
   project?: TechPackProject;
 }): ImportMappingConfiguration {
   const inferredDomain: ImportTargetDomain =
-    params.targetDomain ??
-    (params.sheet.candidateTableType === 'bom_table'
-      ? 'bom'
-      : params.sheet.candidateTableType === 'materials_table'
-        ? 'materials'
-        : params.sheet.candidateTableType === 'construction_table'
-          ? 'construction'
-          : params.sheet.candidateTableType === 'colorways_table'
-            ? 'colorways'
-            : 'measurements_pom');
+    params.targetDomain ?? inferDomainFromCandidateTableType(params.sheet.candidateTableType);
 
   const rulesForDomain = DOMAIN_HEADER_RULES[inferredDomain] ?? [];
   const projectSizeCodes = new Map<string, Set<string>>();
@@ -2329,6 +2574,196 @@ export function proposeColumnMappings(params: {
     preserveImportedGradedValuesAsManual: true,
     columnRules,
   };
+}
+
+function normalizeDecorationMethod(raw: string): { method: DecorationMethod; customMethodLabel?: string } {
+  const cleaned = raw.trim().toLowerCase().replace(/[\s/-]+/g, '_');
+  const direct = DecorationMethodSchema.safeParse(cleaned);
+  if (direct.success) return { method: direct.data };
+  if (/screen|silk/.test(cleaned)) return { method: 'screen_print' };
+  if (/heat|vinyl|htv/.test(cleaned)) return { method: 'heat_transfer' };
+  if (/sublim/.test(cleaned)) return { method: 'sublimation' };
+  if (/embroider/.test(cleaned)) return { method: 'embroidery' };
+  if (/\bdtg\b|direct_to_garment/.test(cleaned)) return { method: 'other', customMethodLabel: 'DTG' };
+  if (/\bdtf\b|direct_to_film/.test(cleaned)) return { method: 'heat_transfer', customMethodLabel: 'DTF' };
+  if (/silicon|silicone|puff|hd_print/.test(cleaned)) return { method: 'silicon_print' };
+  if (/woven_patch/.test(cleaned)) return { method: 'woven_patch' };
+  if (/patch|badge/.test(cleaned)) return { method: 'patch' };
+  if (/applique/.test(cleaned)) return { method: 'applique' };
+  if (/reflect/.test(cleaned)) return { method: 'reflective_transfer' };
+  if (/deboss|emboss/.test(cleaned)) return { method: 'deboss_emboss' };
+  return { method: 'other', customMethodLabel: raw.trim().slice(0, 120) || undefined };
+}
+
+type LabelPackagingType = LabelPackagingSpec['type'];
+
+function normalizeLabelPackagingType(raw: string): { type: LabelPackagingType; customLabelTypeLabel?: string } {
+  const cleaned = raw.trim().toLowerCase().replace(/[\s/-]+/g, '_');
+  const direct = LabelPackagingSpecSchema.shape.type.safeParse(cleaned);
+  if (direct.success) return { type: direct.data };
+  if (/main|brand|neck/.test(cleaned)) return { type: 'main_brand_label' };
+  if (/size/.test(cleaned)) return { type: 'size_label' };
+  if (/care/.test(cleaned)) return { type: 'care_content_label' };
+  if (/compos|fiber|fibre|content/.test(cleaned)) return { type: 'composition_label' };
+  if (/origin|coo|made_in/.test(cleaned)) return { type: 'country_of_origin_label' };
+  if (/hang_?tag|swing_?tag/.test(cleaned)) return { type: 'hangtag' };
+  if (/poly_?bag|bag/.test(cleaned)) return { type: 'polybag' };
+  if (/carton|box|pack/.test(cleaned)) return { type: 'carton_packing' };
+  if (/compliance|legal|regulat/.test(cleaned)) return { type: 'regional_compliance' };
+  return { type: 'custom_label', customLabelTypeLabel: raw.trim().slice(0, 120) || undefined };
+}
+
+function normalizeQualityCategory(raw: string): QualityRequirementCategory {
+  const cleaned = raw.trim().toLowerCase().replace(/[\s/-]+/g, '_');
+  const direct = QualityRequirementCategorySchema.safeParse(cleaned);
+  if (direct.success) return direct.data;
+  if (/dimens|measur/.test(cleaned)) return 'dimensional_inspection';
+  if (/toleran/.test(cleaned)) return 'tolerance_checks';
+  if (/seam|tensile|strength/.test(cleaned)) return 'seam_strength';
+  if (/stitch/.test(cleaned)) return 'stitch_quality';
+  if (/fabric|pilling|abrasion|gsm/.test(cleaned)) return 'fabric_performance';
+  if (/colou?rfast|crock|rub|wash_fast/.test(cleaned)) return 'colorfastness';
+  if (/shrink|stability|skew|torque/.test(cleaned)) return 'shrinkage';
+  if (/print|wash_durab|cracking/.test(cleaned)) return 'print_durability';
+  if (/art|logo|placement/.test(cleaned)) return 'artwork_placement';
+  if (/label|care/.test(cleaned)) return 'label_accuracy';
+  if (/attach|pull|button|zip|trim/.test(cleaned)) return 'component_attachment';
+  if (/pack|carton|polybag/.test(cleaned)) return 'packaging_inspection';
+  return 'visual_workmanship';
+}
+
+function normalizeTargetGender(raw: string): TechPackProject['style']['targetGenderOrFit'] | null {
+  const cleaned = raw.trim().toLowerCase().replace(/[\s/-]+/g, '_');
+  const direct = StyleIdentificationSchema.shape.targetGenderOrFit.safeParse(cleaned);
+  if (direct.success) return direct.data;
+  if (/unisex|all/.test(cleaned)) return 'unisex';
+  if (/men|male/.test(cleaned)) return 'mens';
+  if (/women|female|ladies/.test(cleaned)) return 'womens';
+  if (/youth|kid|child|junior/.test(cleaned)) return 'youth';
+  if (/one_size|accessory|os/.test(cleaned)) return 'accessory_one_size';
+  if (/n_a|not_applicable|none/.test(cleaned)) return 'not_applicable';
+  return null;
+}
+
+/**
+ * Proposes per-sheet mappings for an entire parsed workbook.
+ * Unrecognized (`generic_unclassified`), hidden, or empty sheets are marked skipped (`included: false`) by default.
+ */
+export function proposeWorkbookSheetMappings(params: {
+  parsedDoc: ParsedImportDocument;
+  project?: TechPackProject;
+}): SuggestedWorkbookSheetMapping[] {
+  return params.parsedDoc.sheets.map(sheet => {
+    const mappingConfig = proposeColumnMappings({ sheet, project: params.project });
+    const recognized = sheet.candidateTableType !== 'generic_unclassified';
+    const included = !sheet.isHiddenSheet && sheet.totalRowCount > 0 && recognized;
+    return SuggestedWorkbookSheetMappingSchema.parse({
+      sheetId: sheet.sheetId,
+      sheetName: sheet.sheetName,
+      included,
+      isHiddenSheet: sheet.isHiddenSheet,
+      totalRowCount: sheet.totalRowCount,
+      candidateTableType: sheet.candidateTableType,
+      candidateConfidenceReason: sheet.candidateConfidenceReason,
+      mappingConfig,
+    });
+  });
+}
+
+function inferCategoryFromText(text: string): ProductCategoryId | null {
+  const lower = text.toLowerCase();
+  if (/hoodie|sweatshirt|fleece|pullover/.test(lower)) return 'hoodies_sweatshirts';
+  if (/jacket|shell|coat|puffer|windbreaker|outerwear|parka/.test(lower)) return 'jackets_outerwear';
+  if (/jersey|uniform|kit/.test(lower)) return 'jerseys_uniforms';
+  if (/short|trouser|pant|legging|jogger|tight/.test(lower)) return 'shorts_trousers_leggings';
+  if (/active|compression|bra|base\s*layer/.test(lower)) return 'activewear_compression';
+  if (/train|warm\s*up|track/.test(lower)) return 'training_apparel';
+  if (/cap|hat|visor|beanie|headband/.test(lower)) return 'caps_headwear';
+  if (/bag|pack|duffel|tote/.test(lower)) return 'bags_packs';
+  if (/sock|glove|sleeve|scarf|accessor/.test(lower)) return 'sewn_accessories';
+  if (/tee|t-?shirt|polo|crew/.test(lower)) return 'tshirts_polos';
+  return null;
+}
+
+/**
+ * Extracts minimal pack identity defaults from an uploaded document for onboarding
+ * without requiring a pre-existing project.
+ */
+export function inspectOnboardingImportDocument(parsedDoc: ParsedImportDocument): OnboardingImportInspection {
+  const baseName = parsedDoc.fileName
+    .replace(/\.[^.]+$/, '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  let suggestedStyleName = baseName
+    ? baseName.replace(/\b\w/g, ch => ch.toUpperCase()).slice(0, 120)
+    : 'Imported Tech Pack';
+  let suggestedStyleCode = baseName
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 32) || 'IMP-STYLE-01';
+  let suggestedSeason = '';
+  let suggestedCategoryId: ProductCategoryId | null = inferCategoryFromText(baseName);
+  let suggestedUnit: MeasurementUnit | null = null;
+
+  const metaSheet = parsedDoc.sheets.find(
+    sheet => !sheet.isHiddenSheet && sheet.totalRowCount > 0 && sheet.candidateTableType === 'project_metadata_table',
+  );
+  if (metaSheet) {
+    const mapping = proposeColumnMappings({ sheet: metaSheet, targetDomain: 'project_metadata' });
+    const firstRow = metaSheet.rows[0];
+    if (firstRow) {
+      const getVal = (field: ColumnMappingTargetField) => {
+        const rule = mapping.columnRules.find(r => r.targetField === field);
+        if (!rule) return '';
+        return firstRow.cells.find(c => c.colIndex === rule.sourceColIndex)?.rawValue.trim() ?? '';
+      };
+      const code = getVal('style_code');
+      const name = getVal('style_name');
+      const season = getVal('style_season');
+      const subcat = getVal('style_subcategory');
+      const summary = getVal('style_summary');
+      if (code) suggestedStyleCode = code.slice(0, 48);
+      if (name) suggestedStyleName = name.slice(0, 140);
+      if (season) suggestedSeason = season.slice(0, 64);
+      suggestedCategoryId =
+        inferCategoryFromText(`${name} ${subcat} ${summary}`) ?? suggestedCategoryId;
+    }
+  }
+
+  for (const sheet of parsedDoc.sheets) {
+    if (sheet.candidateTableType === 'pom_wide_matrix' || sheet.candidateTableType === 'pom_long_table') {
+      for (const h of sheet.originalHeaders ?? sheet.headers) {
+        const u = measurementHeadingUnit(h);
+        if (u) {
+          suggestedUnit = u;
+          break;
+        }
+      }
+      if (suggestedUnit) break;
+    }
+  }
+
+  return OnboardingImportInspectionSchema.parse({
+    fileName: parsedDoc.fileName,
+    detectedFormat: parsedDoc.detectedFormat,
+    suggestedStyleName,
+    suggestedStyleCode,
+    suggestedCategoryId,
+    suggestedSeason,
+    suggestedUnit,
+    sheetCount: parsedDoc.sheets.length,
+    sheets: parsedDoc.sheets.map(sheet => ({
+      sheetId: sheet.sheetId,
+      sheetName: sheet.sheetName,
+      rowCount: sheet.totalRowCount,
+      suggestedDomain: inferDomainFromCandidateTableType(sheet.candidateTableType),
+      recognized: sheet.candidateTableType !== 'generic_unclassified',
+    })),
+    warnings: parsedDoc.warnings,
+  });
 }
 
 // ============================================================================
@@ -2831,11 +3266,18 @@ export function buildImportPreviewPlan(params: {
     bom: 'bom_part_code',
     construction: 'construction_op_code',
     colorways: 'colorway_code',
+    artwork_decoration: 'artwork_code',
+    labels_packaging: 'label_type',
+    quality: 'quality_code',
+    project_metadata: 'style_code',
   };
   const codeColumn = mappingConfig.columnRules.find(rule =>
     rule.targetField === codeFields[mappingConfig.targetDomain])?.sourceColIndex;
   const hasStructuredFields = [...mappedDestinations.keys()].some(destination =>
-    !destination.startsWith('extra:') && destination !== codeFields[mappingConfig.targetDomain]);
+    !destination.startsWith('extra:') &&
+    (mappingConfig.targetDomain === 'project_metadata' ||
+      mappingConfig.targetDomain === 'labels_packaging' ||
+      destination !== codeFields[mappingConfig.targetDomain]));
   const extraFieldsOnly = !codeFields[mappingConfig.targetDomain] || (extraFieldLabels.size > 0 && !hasStructuredFields);
   if (extraFieldsOnly && !extraFieldLabels.size) {
     blockingErrors.push('Match at least one column to an extra field.');
@@ -2867,6 +3309,10 @@ export function buildImportPreviewPlan(params: {
     row => row.operationCode, row => row.areaOrSeam, 'OP', explicitCodes);
   const colorIdentity = makeImportRowMatcher(mappingConfig.targetDomain === 'colorways' ? project.colorways : [],
     row => row.code, row => row.name, 'CW', explicitCodes);
+  const artworkIdentity = makeImportRowMatcher(mappingConfig.targetDomain === 'artwork_decoration' ? (project.decorationSpecs ?? []) : [],
+    row => row.code, row => row.name, 'ART', explicitCodes);
+  const qualityIdentity = makeImportRowMatcher(mappingConfig.targetDomain === 'quality' ? (project.qualityRequirements ?? []) : [],
+    row => row.code, row => row.requiredSpecification, 'QC', explicitCodes);
 
   const records: ReconciledImportRecord[] = [];
   const existingExtraFields = new Map(project.customSections.find(section => section.id === IMPORTED_EXTRA_FIELDS_SECTION_ID)
@@ -4104,6 +4550,589 @@ export function buildImportPreviewPlan(params: {
         validationWarnings: rowValidationWarnings,
       });
     }
+
+    // Domain: ARTWORK & DECORATION
+    if (mappingConfig.targetDomain === 'artwork_decoration') {
+      const codeCell = getMappedCell('artwork_code');
+      const nameCell = getMappedCell('artwork_name');
+      const methodCell = getMappedCell('artwork_method');
+      const placementCell = getMappedCell('artwork_placement');
+      const dimensionsCell = getMappedCell('artwork_dimensions');
+      const colorsCell = getMappedCell('artwork_colors');
+      const notesCell = getMappedCell('artwork_notes');
+
+      const rawCode = (codeCell?.rawValue ?? '').trim();
+      const rawName = (nameCell?.rawValue ?? '').trim();
+      if (!rawCode && !rawName) {
+        rowValidationErrors.push('Artwork row requires at least an Artwork Code or Artwork Name.');
+      }
+      const { existing: existingArt, entityKeyCode, entityDisplayName } =
+        artworkIdentity.match(rawCode, rawName, rowValidationErrors);
+
+      let invalidatesVerifiedData = false;
+      const existingArtVerified = Boolean(
+        existingArt &&
+        ((existingArt.verificationStatus && existingArt.verificationStatus !== 'unverified') ||
+          existingArt.dimensionsSpec.verificationStatus !== 'unverified'),
+      );
+
+      if (rawName) {
+        fieldDiffs.push({
+          fieldKey: 'name',
+          fieldLabel: 'Artwork name',
+          existingValue: existingArt?.name ?? null,
+          incomingRawValue: rawName,
+          incomingNormalizedValue: rawName.slice(0, 120),
+          hasConflictWithExisting: Boolean(existingArt && existingArt.name !== rawName.slice(0, 120)),
+          invalidatesPriorVerification: false,
+          provenance: makeProvenance(nameCell, rawName.slice(0, 120)),
+        });
+      }
+      const rawMethod = (methodCell?.rawValue ?? '').trim();
+      if (rawMethod || !existingArt) {
+        const normalized = rawMethod ? normalizeDecorationMethod(rawMethod) : { method: 'screen_print' as DecorationMethod };
+        const changed = Boolean(existingArt && existingArt.method !== normalized.method);
+        if (changed && existingArtVerified) invalidatesVerifiedData = true;
+        fieldDiffs.push({
+          fieldKey: 'method',
+          fieldLabel: 'Print or decoration method',
+          existingValue: existingArt?.method ?? null,
+          incomingRawValue: rawMethod || null,
+          incomingNormalizedValue: normalized.method,
+          hasConflictWithExisting: changed,
+          invalidatesPriorVerification: changed && existingArtVerified,
+          provenance: makeProvenance(methodCell, normalized.method),
+        });
+        if (normalized.customMethodLabel) {
+          fieldDiffs.push({
+            fieldKey: 'customMethodLabel',
+            fieldLabel: 'Custom method label',
+            existingValue: existingArt?.customMethodLabel ?? null,
+            incomingRawValue: rawMethod,
+            incomingNormalizedValue: normalized.customMethodLabel,
+            hasConflictWithExisting: Boolean(existingArt && existingArt.customMethodLabel !== normalized.customMethodLabel),
+            invalidatesPriorVerification: false,
+            provenance: makeProvenance(methodCell, normalized.customMethodLabel),
+          });
+        }
+      }
+      if (placementCell && placementCell.rawValue.trim()) {
+        const val = placementCell.rawValue.trim().slice(0, 160);
+        const changed = Boolean(existingArt && existingArt.placement !== val);
+        if (changed && existingArtVerified) invalidatesVerifiedData = true;
+        fieldDiffs.push({
+          fieldKey: 'placement',
+          fieldLabel: 'Placement',
+          existingValue: existingArt?.placement ?? null,
+          incomingRawValue: placementCell.rawValue.trim(),
+          incomingNormalizedValue: val,
+          hasConflictWithExisting: changed,
+          invalidatesPriorVerification: changed && existingArtVerified,
+          provenance: makeProvenance(placementCell, val),
+        });
+      }
+      if (dimensionsCell && dimensionsCell.rawValue.trim()) {
+        const val = dimensionsCell.rawValue.trim();
+        const changed = Boolean(existingArt && existingArt.dimensionsSpec.value !== val);
+        const invalidatesDim = changed && Boolean(existingArt && existingArt.dimensionsSpec.verificationStatus !== 'unverified');
+        if (invalidatesDim) invalidatesVerifiedData = true;
+        fieldDiffs.push({
+          fieldKey: 'dimensionsSpec',
+          fieldLabel: 'Dimensions',
+          existingValue: existingArt?.dimensionsSpec.value ?? null,
+          incomingRawValue: val,
+          incomingNormalizedValue: val,
+          hasConflictWithExisting: changed,
+          invalidatesPriorVerification: invalidatesDim,
+          priorVerificationStatus: existingArt?.dimensionsSpec.verificationStatus,
+          provenance: makeProvenance(dimensionsCell, val),
+        });
+      }
+      if (colorsCell && colorsCell.rawValue.trim()) {
+        const val = colorsCell.rawValue.trim().slice(0, 240);
+        fieldDiffs.push({
+          fieldKey: 'colorwayNote',
+          fieldLabel: 'Artwork colours',
+          existingValue: existingArt?.colorwayNote ?? null,
+          incomingRawValue: colorsCell.rawValue.trim(),
+          incomingNormalizedValue: val,
+          hasConflictWithExisting: Boolean(existingArt && existingArt.colorwayNote !== val),
+          invalidatesPriorVerification: false,
+          provenance: makeProvenance(colorsCell, val),
+        });
+      }
+      if (notesCell && notesCell.rawValue.trim()) {
+        const val = notesCell.rawValue.trim().slice(0, 400);
+        fieldDiffs.push({
+          fieldKey: 'productionNotes',
+          fieldLabel: 'Production notes',
+          existingValue: existingArt?.productionNotes ?? null,
+          incomingRawValue: notesCell.rawValue.trim(),
+          incomingNormalizedValue: val,
+          hasConflictWithExisting: Boolean(existingArt && existingArt.productionNotes !== val),
+          invalidatesPriorVerification: false,
+          provenance: makeProvenance(notesCell, val),
+        });
+      }
+
+      const recommendedAction: ImportRowActionDecision =
+        rowValidationErrors.length > 0
+          ? 'reject_invalid'
+          : existingArt
+            ? invalidatesVerifiedData ? 'keep_existing_skip' : 'update_existing'
+            : 'add_new';
+
+      appendRecord({
+        recordIndex: records.length,
+        sourceRowIndex: row.rowIndex,
+        sourceLocationLabel: `${sheet.sheetName} · Row ${row.rowIndex + 1}`,
+        entityKeyCode,
+        entityDisplayName,
+        targetDomain: 'artwork_decoration',
+        existingEntityId: existingArt?.id ?? null,
+        recommendedAction,
+        userSelectedAction: recommendedAction,
+        hasConflict: fieldDiffs.some(diff => diff.hasConflictWithExisting),
+        invalidatesVerifiedData,
+        affectedDrawingAnnotationIds: [],
+        affectedFormulaPomCodes: [],
+        fieldDiffs,
+        unmappedCells,
+        validationErrors: rowValidationErrors,
+        validationWarnings: rowValidationWarnings,
+      });
+    }
+
+    // Domain: LABELS & PACKAGING
+    if (mappingConfig.targetDomain === 'labels_packaging') {
+      const typeCell = getMappedCell('label_type');
+      const materialCell = getMappedCell('label_material');
+      const placementCell = getMappedCell('label_placement');
+      const attachmentCell = getMappedCell('label_attachment_method');
+      const careCell = getMappedCell('label_care_content_text');
+      const originCell = getMappedCell('label_country_of_origin');
+      const dimensionsCell = getMappedCell('label_dimensions');
+      const notesCell = getMappedCell('label_notes');
+
+      const rawType = (typeCell?.rawValue ?? '').trim();
+      const rawPlacement = (placementCell?.rawValue ?? '').trim();
+      const rawCare = (careCell?.rawValue ?? '').trim();
+      if (!rawType && !rawPlacement && !rawCare) {
+        rowValidationErrors.push('Label row requires at least a Label Type, Placement, or Care text.');
+      }
+
+      const normalizedType = rawType
+        ? normalizeLabelPackagingType(rawType)
+        : { type: 'custom_label' as LabelPackagingType, customLabelTypeLabel: rawPlacement || `Label ${row.rowIndex + 1}` };
+      const existingLabel = (project.labelPackagingSpecs ?? []).find(
+        item =>
+          item.type === normalizedType.type &&
+          (normalizedType.type !== 'custom_label' ||
+            (item.customLabelTypeLabel ?? '').toLowerCase() === (normalizedType.customLabelTypeLabel ?? '').toLowerCase()) &&
+          (!rawPlacement || item.placement.toLowerCase() === rawPlacement.toLowerCase()),
+      );
+
+      let invalidatesVerifiedData = false;
+      const existingLabelVerified = Boolean(
+        existingLabel &&
+        ((existingLabel.verificationStatus && existingLabel.verificationStatus !== 'unverified') ||
+          existingLabel.dimensionsSpec.verificationStatus !== 'unverified'),
+      );
+
+      fieldDiffs.push({
+        fieldKey: 'type',
+        fieldLabel: 'Label type',
+        existingValue: existingLabel?.type ?? null,
+        incomingRawValue: rawType || null,
+        incomingNormalizedValue: normalizedType.type,
+        hasConflictWithExisting: Boolean(existingLabel && existingLabel.type !== normalizedType.type),
+        invalidatesPriorVerification: false,
+        provenance: makeProvenance(typeCell, normalizedType.type),
+      });
+      if (normalizedType.customLabelTypeLabel) {
+        fieldDiffs.push({
+          fieldKey: 'customLabelTypeLabel',
+          fieldLabel: 'Custom label name',
+          existingValue: existingLabel?.customLabelTypeLabel ?? null,
+          incomingRawValue: rawType || normalizedType.customLabelTypeLabel,
+          incomingNormalizedValue: normalizedType.customLabelTypeLabel,
+          hasConflictWithExisting: Boolean(existingLabel && existingLabel.customLabelTypeLabel !== normalizedType.customLabelTypeLabel),
+          invalidatesPriorVerification: false,
+          provenance: makeProvenance(typeCell, normalizedType.customLabelTypeLabel),
+        });
+      }
+      if (materialCell && materialCell.rawValue.trim()) {
+        const val = materialCell.rawValue.trim().slice(0, 160);
+        fieldDiffs.push({
+          fieldKey: 'labelMaterial',
+          fieldLabel: 'Label material',
+          existingValue: existingLabel?.labelMaterial ?? null,
+          incomingRawValue: materialCell.rawValue.trim(),
+          incomingNormalizedValue: val,
+          hasConflictWithExisting: Boolean(existingLabel && existingLabel.labelMaterial !== val),
+          invalidatesPriorVerification: false,
+          provenance: makeProvenance(materialCell, val),
+        });
+      }
+      if (rawPlacement) {
+        const val = rawPlacement.slice(0, 160);
+        fieldDiffs.push({
+          fieldKey: 'placement',
+          fieldLabel: 'Placement',
+          existingValue: existingLabel?.placement ?? null,
+          incomingRawValue: rawPlacement,
+          incomingNormalizedValue: val,
+          hasConflictWithExisting: Boolean(existingLabel && existingLabel.placement !== val),
+          invalidatesPriorVerification: false,
+          provenance: makeProvenance(placementCell, val),
+        });
+      }
+      if (attachmentCell && attachmentCell.rawValue.trim()) {
+        const val = attachmentCell.rawValue.trim().slice(0, 160);
+        fieldDiffs.push({
+          fieldKey: 'attachmentMethod',
+          fieldLabel: 'Attachment method',
+          existingValue: existingLabel?.attachmentMethod ?? null,
+          incomingRawValue: attachmentCell.rawValue.trim(),
+          incomingNormalizedValue: val,
+          hasConflictWithExisting: Boolean(existingLabel && existingLabel.attachmentMethod !== val),
+          invalidatesPriorVerification: false,
+          provenance: makeProvenance(attachmentCell, val),
+        });
+      }
+      if (rawCare) {
+        const val = rawCare.slice(0, 500);
+        const changed = Boolean(existingLabel && existingLabel.careOrContentText !== val);
+        if (changed && existingLabelVerified) invalidatesVerifiedData = true;
+        fieldDiffs.push({
+          fieldKey: 'careOrContentText',
+          fieldLabel: 'Care or content text',
+          existingValue: existingLabel?.careOrContentText ?? null,
+          incomingRawValue: rawCare,
+          incomingNormalizedValue: val,
+          hasConflictWithExisting: changed,
+          invalidatesPriorVerification: changed && existingLabelVerified,
+          provenance: makeProvenance(careCell, val),
+        });
+      }
+      if (originCell && originCell.rawValue.trim()) {
+        const val = originCell.rawValue.trim().slice(0, 100);
+        fieldDiffs.push({
+          fieldKey: 'countryOfOriginText',
+          fieldLabel: 'Country of origin',
+          existingValue: existingLabel?.countryOfOriginText ?? null,
+          incomingRawValue: originCell.rawValue.trim(),
+          incomingNormalizedValue: val,
+          hasConflictWithExisting: Boolean(existingLabel && existingLabel.countryOfOriginText !== val),
+          invalidatesPriorVerification: false,
+          provenance: makeProvenance(originCell, val),
+        });
+      }
+      if (dimensionsCell && dimensionsCell.rawValue.trim()) {
+        const val = dimensionsCell.rawValue.trim();
+        const changed = Boolean(existingLabel && existingLabel.dimensionsSpec.value !== val);
+        const invalidatesDim = changed && Boolean(existingLabel && existingLabel.dimensionsSpec.verificationStatus !== 'unverified');
+        if (invalidatesDim) invalidatesVerifiedData = true;
+        fieldDiffs.push({
+          fieldKey: 'dimensionsSpec',
+          fieldLabel: 'Dimensions',
+          existingValue: existingLabel?.dimensionsSpec.value ?? null,
+          incomingRawValue: val,
+          incomingNormalizedValue: val,
+          hasConflictWithExisting: changed,
+          invalidatesPriorVerification: invalidatesDim,
+          priorVerificationStatus: existingLabel?.dimensionsSpec.verificationStatus,
+          provenance: makeProvenance(dimensionsCell, val),
+        });
+      }
+      if (notesCell && notesCell.rawValue.trim()) {
+        const val = notesCell.rawValue.trim().slice(0, 400);
+        fieldDiffs.push({
+          fieldKey: 'notes',
+          fieldLabel: 'Notes',
+          existingValue: existingLabel?.notes ?? null,
+          incomingRawValue: notesCell.rawValue.trim(),
+          incomingNormalizedValue: val,
+          hasConflictWithExisting: Boolean(existingLabel && existingLabel.notes !== val),
+          invalidatesPriorVerification: false,
+          provenance: makeProvenance(notesCell, val),
+        });
+      }
+
+      const entityKeyCode = `LBL-${String(row.rowIndex + 1).padStart(2, '0')}`;
+      const entityDisplayName = rawType || normalizedType.customLabelTypeLabel || normalizedType.type;
+      const recommendedAction: ImportRowActionDecision =
+        rowValidationErrors.length > 0
+          ? 'reject_invalid'
+          : existingLabel
+            ? invalidatesVerifiedData ? 'keep_existing_skip' : 'update_existing'
+            : 'add_new';
+
+      appendRecord({
+        recordIndex: records.length,
+        sourceRowIndex: row.rowIndex,
+        sourceLocationLabel: `${sheet.sheetName} · Row ${row.rowIndex + 1}`,
+        entityKeyCode,
+        entityDisplayName,
+        targetDomain: 'labels_packaging',
+        existingEntityId: existingLabel?.id ?? null,
+        recommendedAction,
+        userSelectedAction: recommendedAction,
+        hasConflict: fieldDiffs.some(diff => diff.hasConflictWithExisting),
+        invalidatesVerifiedData,
+        affectedDrawingAnnotationIds: [],
+        affectedFormulaPomCodes: [],
+        fieldDiffs,
+        unmappedCells,
+        validationErrors: rowValidationErrors,
+        validationWarnings: rowValidationWarnings,
+      });
+    }
+
+    // Domain: QUALITY & TEST REQUIREMENTS
+    if (mappingConfig.targetDomain === 'quality') {
+      const codeCell = getMappedCell('quality_code');
+      const categoryCell = getMappedCell('quality_category');
+      const specCell = getMappedCell('quality_required_spec');
+      const testCell = getMappedCell('quality_planned_test');
+      const methodCell = getMappedCell('quality_test_method');
+      const criteriaCell = getMappedCell('quality_acceptance_criteria');
+      const resultCell = getMappedCell('quality_actual_result');
+      const notesCell = getMappedCell('quality_notes');
+
+      const rawCode = (codeCell?.rawValue ?? '').trim();
+      const rawSpec = (specCell?.rawValue ?? '').trim();
+      const rawTest = (testCell?.rawValue ?? '').trim();
+      if (!rawCode && !rawSpec && !rawTest) {
+        rowValidationErrors.push('Quality row requires at least a QC Code, Required Specification, or Planned Test.');
+      }
+      const { existing: existingQc, entityKeyCode, entityDisplayName } =
+        qualityIdentity.match(rawCode, rawSpec || rawTest, rowValidationErrors);
+
+      let invalidatesVerifiedData = false;
+      const existingQcVerified = Boolean(
+        existingQc &&
+        (existingQc.reviewDecision === 'accepted_verified' ||
+          existingQc.acceptanceCriteria.verificationStatus !== 'unverified'),
+      );
+
+      const rawCategory = (categoryCell?.rawValue ?? '').trim();
+      if (rawCategory || !existingQc) {
+        const category = rawCategory
+          ? normalizeQualityCategory(rawCategory)
+          : normalizeQualityCategory(`${rawSpec} ${rawTest}`);
+        fieldDiffs.push({
+          fieldKey: 'category',
+          fieldLabel: 'Quality category',
+          existingValue: existingQc?.category ?? null,
+          incomingRawValue: rawCategory || null,
+          incomingNormalizedValue: category,
+          hasConflictWithExisting: Boolean(existingQc && existingQc.category !== category),
+          invalidatesPriorVerification: false,
+          provenance: makeProvenance(categoryCell, category),
+        });
+      }
+      if (rawSpec) {
+        const val = rawSpec.slice(0, 300);
+        fieldDiffs.push({
+          fieldKey: 'requiredSpecification',
+          fieldLabel: 'Required specification',
+          existingValue: existingQc?.requiredSpecification ?? null,
+          incomingRawValue: rawSpec,
+          incomingNormalizedValue: val,
+          hasConflictWithExisting: Boolean(existingQc && existingQc.requiredSpecification !== val),
+          invalidatesPriorVerification: false,
+          provenance: makeProvenance(specCell, val),
+        });
+      }
+      if (rawTest) {
+        const val = rawTest.slice(0, 240);
+        fieldDiffs.push({
+          fieldKey: 'plannedTest',
+          fieldLabel: 'Planned test',
+          existingValue: existingQc?.plannedTest ?? null,
+          incomingRawValue: rawTest,
+          incomingNormalizedValue: val,
+          hasConflictWithExisting: Boolean(existingQc && existingQc.plannedTest !== val),
+          invalidatesPriorVerification: false,
+          provenance: makeProvenance(testCell, val),
+        });
+      }
+      if (methodCell && methodCell.rawValue.trim()) {
+        const val = methodCell.rawValue.trim().slice(0, 160);
+        fieldDiffs.push({
+          fieldKey: 'testMethodStandard',
+          fieldLabel: 'Test method standard',
+          existingValue: existingQc?.testMethodStandard ?? null,
+          incomingRawValue: methodCell.rawValue.trim(),
+          incomingNormalizedValue: val,
+          hasConflictWithExisting: Boolean(existingQc && existingQc.testMethodStandard !== val),
+          invalidatesPriorVerification: false,
+          provenance: makeProvenance(methodCell, val),
+        });
+      }
+      if (criteriaCell && criteriaCell.rawValue.trim()) {
+        const val = criteriaCell.rawValue.trim();
+        const changed = Boolean(existingQc && existingQc.acceptanceCriteria.value !== val);
+        const invalidates = changed && existingQcVerified;
+        if (invalidates) invalidatesVerifiedData = true;
+        fieldDiffs.push({
+          fieldKey: 'acceptanceCriteria',
+          fieldLabel: 'Acceptance criteria',
+          existingValue: existingQc?.acceptanceCriteria.value ?? null,
+          incomingRawValue: val,
+          incomingNormalizedValue: val,
+          hasConflictWithExisting: changed,
+          invalidatesPriorVerification: invalidates,
+          priorVerificationStatus: existingQc?.acceptanceCriteria.verificationStatus,
+          provenance: makeProvenance(criteriaCell, val),
+        });
+      }
+      if (resultCell && resultCell.rawValue.trim()) {
+        const val = resultCell.rawValue.trim();
+        const changed = Boolean(existingQc && existingQc.actualResult.value !== val);
+        fieldDiffs.push({
+          fieldKey: 'actualResult',
+          fieldLabel: 'Actual result',
+          existingValue: existingQc?.actualResult.value ?? null,
+          incomingRawValue: val,
+          incomingNormalizedValue: val,
+          hasConflictWithExisting: changed,
+          invalidatesPriorVerification: false,
+          provenance: makeProvenance(resultCell, val),
+        });
+      }
+      if (notesCell && notesCell.rawValue.trim()) {
+        const val = notesCell.rawValue.trim().slice(0, 400);
+        fieldDiffs.push({
+          fieldKey: 'notes',
+          fieldLabel: 'Notes',
+          existingValue: existingQc?.notes ?? null,
+          incomingRawValue: notesCell.rawValue.trim(),
+          incomingNormalizedValue: val,
+          hasConflictWithExisting: Boolean(existingQc && existingQc.notes !== val),
+          invalidatesPriorVerification: false,
+          provenance: makeProvenance(notesCell, val),
+        });
+      }
+
+      const recommendedAction: ImportRowActionDecision =
+        rowValidationErrors.length > 0
+          ? 'reject_invalid'
+          : existingQc
+            ? invalidatesVerifiedData ? 'keep_existing_skip' : 'update_existing'
+            : 'add_new';
+
+      appendRecord({
+        recordIndex: records.length,
+        sourceRowIndex: row.rowIndex,
+        sourceLocationLabel: `${sheet.sheetName} · Row ${row.rowIndex + 1}`,
+        entityKeyCode,
+        entityDisplayName,
+        targetDomain: 'quality',
+        existingEntityId: existingQc?.id ?? null,
+        recommendedAction,
+        userSelectedAction: recommendedAction,
+        hasConflict: fieldDiffs.some(diff => diff.hasConflictWithExisting),
+        invalidatesVerifiedData,
+        affectedDrawingAnnotationIds: [],
+        affectedFormulaPomCodes: [],
+        fieldDiffs,
+        unmappedCells,
+        validationErrors: rowValidationErrors,
+        validationWarnings: rowValidationWarnings,
+      });
+    }
+
+    // Domain: PROJECT / STYLE METADATA
+    if (mappingConfig.targetDomain === 'project_metadata') {
+      const stylePairs: Array<{
+        target: ColumnMappingTargetField;
+        fieldKey: string;
+        fieldLabel: string;
+        existingValue: string | null;
+        maxLen: number;
+      }> = [
+        { target: 'style_code', fieldKey: 'styleCode', fieldLabel: 'Style code', existingValue: project.style.styleCode, maxLen: 48 },
+        { target: 'style_name', fieldKey: 'styleName', fieldLabel: 'Style name', existingValue: project.style.styleName, maxLen: 140 },
+        { target: 'style_season', fieldKey: 'seasonOrCollection', fieldLabel: 'Season or collection', existingValue: project.style.seasonOrCollection || null, maxLen: 64 },
+        { target: 'style_customer_reference', fieldKey: 'customerReference', fieldLabel: 'Customer reference', existingValue: project.style.customerReference || null, maxLen: 80 },
+        { target: 'style_subcategory', fieldKey: 'productSubcategory', fieldLabel: 'Subcategory', existingValue: project.style.productSubcategory ?? null, maxLen: 100 },
+        { target: 'style_summary', fieldKey: 'productSummary', fieldLabel: 'Product summary', existingValue: project.style.productSummary || null, maxLen: 1000 },
+        { target: 'style_intended_use', fieldKey: 'intendedUse', fieldLabel: 'Intended use', existingValue: project.style.intendedUse ?? null, maxLen: 400 },
+        { target: 'style_fit_description', fieldKey: 'fitDescription', fieldLabel: 'Fit description', existingValue: project.style.fitDescription ?? null, maxLen: 400 },
+        { target: 'style_country_of_origin', fieldKey: 'countryOfOriginTarget', fieldLabel: 'Country of origin', existingValue: project.style.countryOfOriginTarget || null, maxLen: 64 },
+        { target: 'style_technical_notes', fieldKey: 'technicalNotes', fieldLabel: 'Technical notes', existingValue: project.style.technicalNotes ?? null, maxLen: 1000 },
+      ];
+
+      for (const pair of stylePairs) {
+        const cell = getMappedCell(pair.target);
+        const raw = cell?.rawValue.trim() ?? '';
+        if (!raw) continue;
+        const val = raw.slice(0, pair.maxLen);
+        fieldDiffs.push({
+          fieldKey: pair.fieldKey,
+          fieldLabel: pair.fieldLabel,
+          existingValue: pair.existingValue,
+          incomingRawValue: raw,
+          incomingNormalizedValue: val,
+          hasConflictWithExisting: Boolean(pair.existingValue && pair.existingValue !== val),
+          invalidatesPriorVerification: false,
+          provenance: makeProvenance(cell, val),
+        });
+      }
+
+      const genderCell = getMappedCell('style_target_gender');
+      const rawGender = genderCell?.rawValue.trim() ?? '';
+      if (rawGender) {
+        const normalizedGender = normalizeTargetGender(rawGender);
+        if (!normalizedGender) {
+          rowValidationErrors.push(
+            `Target gender (${genderCell?.cellAddress}). Use Unisex, Mens, Womens, Youth, or One Size.`,
+          );
+        } else {
+          fieldDiffs.push({
+            fieldKey: 'targetGenderOrFit',
+            fieldLabel: 'Target gender or fit',
+            existingValue: project.style.targetGenderOrFit,
+            incomingRawValue: rawGender,
+            incomingNormalizedValue: normalizedGender,
+            hasConflictWithExisting: project.style.targetGenderOrFit !== normalizedGender,
+            invalidatesPriorVerification: false,
+            provenance: makeProvenance(genderCell, normalizedGender),
+          });
+        }
+      }
+
+      if (fieldDiffs.length === 0 && rowValidationErrors.length === 0) {
+        rowValidationErrors.push('Style details row has no mapped values to update.');
+      }
+
+      const incomingCode = getMappedCell('style_code')?.rawValue.trim() || project.style.styleCode;
+      const incomingName = getMappedCell('style_name')?.rawValue.trim() || project.style.styleName;
+      const recommendedAction: ImportRowActionDecision =
+        rowValidationErrors.length > 0 ? 'reject_invalid' : 'update_existing';
+
+      appendRecord({
+        recordIndex: records.length,
+        sourceRowIndex: row.rowIndex,
+        sourceLocationLabel: `${sheet.sheetName} · Row ${row.rowIndex + 1}`,
+        entityKeyCode: incomingCode,
+        entityDisplayName: incomingName,
+        targetDomain: 'project_metadata',
+        existingEntityId: project.id,
+        recommendedAction,
+        userSelectedAction: recommendedAction,
+        hasConflict: fieldDiffs.some(diff => diff.hasConflictWithExisting),
+        invalidatesVerifiedData: false,
+        affectedDrawingAnnotationIds: [],
+        affectedFormulaPomCodes: [],
+        fieldDiffs,
+        unmappedCells,
+        validationErrors: rowValidationErrors,
+        validationWarnings: rowValidationWarnings,
+      });
+    }
   }
 
   holdRepeatedImportRows(records, record => measurementImport ? measurementCodeKey(record.entityKeyCode) : record.entityKeyCode.toUpperCase(),
@@ -4935,6 +5964,330 @@ export function applyImportPlanToProject(params: {
         acceptedRecordsCount += 1;
         appliedChangesSummary.push(`Added Colorway "${newCw.code} — ${newCw.name}"`);
       }
+      continue;
+    }
+
+    if (previewPlan.targetDomain === 'artwork_decoration') {
+      const getDiff = (key: string) => record.fieldDiffs.find((d) => d.fieldKey === key);
+      const methodDiff = getDiff('method');
+      const customMethodDiff = getDiff('customMethodLabel');
+      const placementDiff = getDiff('placement');
+      const dimensionsDiff = getDiff('dimensionsSpec');
+      const colorsDiff = getDiff('colorwayNote');
+      const notesDiff = getDiff('productionNotes');
+
+      const existingArt = record.existingEntityId
+        ? cloned.decorationSpecs.find((d) => d.id === record.existingEntityId)
+        : undefined;
+
+      const parsedMethod = DecorationMethodSchema.safeParse(methodDiff?.incomingNormalizedValue);
+      const nextColorsStr = typeof colorsDiff?.incomingNormalizedValue === 'string' ? colorsDiff.incomingNormalizedValue : undefined;
+      const splitColors = nextColorsStr
+        ? nextColorsStr.split(/[,;/]+/).map(s => s.trim()).filter(Boolean).slice(0, 12)
+        : undefined;
+
+      if (existingArt && effectiveAction === 'update_existing') {
+        existingArt.name = record.entityDisplayName.slice(0, 120);
+        if (parsedMethod.success) existingArt.method = parsedMethod.data;
+        if (typeof customMethodDiff?.incomingNormalizedValue === 'string') {
+          existingArt.customMethodLabel = customMethodDiff.incomingNormalizedValue;
+        }
+        if (typeof placementDiff?.incomingNormalizedValue === 'string') {
+          existingArt.placement = placementDiff.incomingNormalizedValue;
+        }
+        if (dimensionsDiff && typeof dimensionsDiff.incomingNormalizedValue === 'string') {
+          existingArt.dimensionsSpec = makeImportedTraceableString(
+            dimensionsDiff.incomingNormalizedValue,
+            actor.userId,
+            nowIso,
+            dimensionsDiff.provenance,
+          );
+        }
+        if (nextColorsStr !== undefined) {
+          existingArt.colorwayNote = nextColorsStr;
+          if (splitColors?.length) existingArt.artworkColors = splitColors;
+        }
+        if (typeof notesDiff?.incomingNormalizedValue === 'string') {
+          existingArt.productionNotes = notesDiff.incomingNormalizedValue;
+        }
+        existingArt.verificationStatus = 'unverified';
+        acceptedRecordsCount += 1;
+        appliedChangesSummary.push(`Updated Artwork "${existingArt.code} — ${existingArt.name}"`);
+      } else {
+        const newArt: DecorationSpec = {
+          id: `art_imp_${Date.now()}_${record.recordIndex}`,
+          code: record.entityKeyCode.slice(0, 32),
+          name: record.entityDisplayName.slice(0, 120),
+          method: parsedMethod.success ? parsedMethod.data : 'screen_print',
+          customMethodLabel:
+            typeof customMethodDiff?.incomingNormalizedValue === 'string'
+              ? customMethodDiff.incomingNormalizedValue
+              : undefined,
+          placement:
+            typeof placementDiff?.incomingNormalizedValue === 'string'
+              ? placementDiff.incomingNormalizedValue
+              : '',
+          dimensionsSpec:
+            dimensionsDiff && typeof dimensionsDiff.incomingNormalizedValue === 'string'
+              ? makeImportedTraceableString(
+                  dimensionsDiff.incomingNormalizedValue,
+                  actor.userId,
+                  nowIso,
+                  dimensionsDiff.provenance,
+                )
+              : createMissingTraceableString(actor.userId, nowIso),
+          artworkColors: splitColors?.length ? splitColors : undefined,
+          colorwayNote: nextColorsStr ?? '',
+          productionNotes:
+            typeof notesDiff?.incomingNormalizedValue === 'string'
+              ? notesDiff.incomingNormalizedValue
+              : `Imported from ${parsedDoc.fileName}`,
+          verificationStatus: 'unverified',
+        };
+        cloned.decorationSpecs.push(newArt);
+        acceptedRecordsCount += 1;
+        appliedChangesSummary.push(`Added Artwork "${newArt.code} — ${newArt.name}"`);
+      }
+      continue;
+    }
+
+    if (previewPlan.targetDomain === 'labels_packaging') {
+      const getDiff = (key: string) => record.fieldDiffs.find((d) => d.fieldKey === key);
+      const typeDiff = getDiff('type');
+      const customTypeDiff = getDiff('customLabelTypeLabel');
+      const materialDiff = getDiff('labelMaterial');
+      const placementDiff = getDiff('placement');
+      const attachmentDiff = getDiff('attachmentMethod');
+      const careDiff = getDiff('careOrContentText');
+      const originDiff = getDiff('countryOfOriginText');
+      const dimensionsDiff = getDiff('dimensionsSpec');
+      const notesDiff = getDiff('notes');
+
+      const existingLabel = record.existingEntityId
+        ? cloned.labelPackagingSpecs.find((l) => l.id === record.existingEntityId)
+        : undefined;
+      const parsedType = LabelPackagingSpecSchema.shape.type.safeParse(typeDiff?.incomingNormalizedValue);
+
+      if (existingLabel && effectiveAction === 'update_existing') {
+        if (parsedType.success) existingLabel.type = parsedType.data;
+        if (typeof customTypeDiff?.incomingNormalizedValue === 'string') {
+          existingLabel.customLabelTypeLabel = customTypeDiff.incomingNormalizedValue;
+        }
+        if (typeof materialDiff?.incomingNormalizedValue === 'string') {
+          existingLabel.labelMaterial = materialDiff.incomingNormalizedValue;
+        }
+        if (typeof placementDiff?.incomingNormalizedValue === 'string') {
+          existingLabel.placement = placementDiff.incomingNormalizedValue;
+        }
+        if (typeof attachmentDiff?.incomingNormalizedValue === 'string') {
+          existingLabel.attachmentMethod = attachmentDiff.incomingNormalizedValue;
+        }
+        if (typeof careDiff?.incomingNormalizedValue === 'string') {
+          existingLabel.careOrContentText = careDiff.incomingNormalizedValue;
+        }
+        if (typeof originDiff?.incomingNormalizedValue === 'string') {
+          existingLabel.countryOfOriginText = originDiff.incomingNormalizedValue;
+        }
+        if (dimensionsDiff && typeof dimensionsDiff.incomingNormalizedValue === 'string') {
+          existingLabel.dimensionsSpec = makeImportedTraceableString(
+            dimensionsDiff.incomingNormalizedValue,
+            actor.userId,
+            nowIso,
+            dimensionsDiff.provenance,
+          );
+        }
+        if (typeof notesDiff?.incomingNormalizedValue === 'string') {
+          existingLabel.notes = notesDiff.incomingNormalizedValue;
+        }
+        existingLabel.verificationStatus = 'unverified';
+        acceptedRecordsCount += 1;
+        appliedChangesSummary.push(`Updated Label/Packaging "${existingLabel.type}"`);
+      } else {
+        const newLabel: LabelPackagingSpec = {
+          id: `lbl_imp_${Date.now()}_${record.recordIndex}`,
+          type: parsedType.success ? parsedType.data : 'custom_label',
+          customLabelTypeLabel:
+            typeof customTypeDiff?.incomingNormalizedValue === 'string'
+              ? customTypeDiff.incomingNormalizedValue
+              : undefined,
+          labelMaterial:
+            typeof materialDiff?.incomingNormalizedValue === 'string'
+              ? materialDiff.incomingNormalizedValue
+              : undefined,
+          placement:
+            typeof placementDiff?.incomingNormalizedValue === 'string'
+              ? placementDiff.incomingNormalizedValue
+              : '',
+          attachmentMethod:
+            typeof attachmentDiff?.incomingNormalizedValue === 'string'
+              ? attachmentDiff.incomingNormalizedValue
+              : '',
+          careOrContentText:
+            typeof careDiff?.incomingNormalizedValue === 'string'
+              ? careDiff.incomingNormalizedValue
+              : '',
+          countryOfOriginText:
+            typeof originDiff?.incomingNormalizedValue === 'string'
+              ? originDiff.incomingNormalizedValue
+              : undefined,
+          dimensionsSpec:
+            dimensionsDiff && typeof dimensionsDiff.incomingNormalizedValue === 'string'
+              ? makeImportedTraceableString(
+                  dimensionsDiff.incomingNormalizedValue,
+                  actor.userId,
+                  nowIso,
+                  dimensionsDiff.provenance,
+                )
+              : createMissingTraceableString(actor.userId, nowIso),
+          verificationStatus: 'unverified',
+          notes:
+            typeof notesDiff?.incomingNormalizedValue === 'string'
+              ? notesDiff.incomingNormalizedValue
+              : `Imported from ${parsedDoc.fileName}`,
+        };
+        cloned.labelPackagingSpecs.push(newLabel);
+        acceptedRecordsCount += 1;
+        appliedChangesSummary.push(`Added Label/Packaging "${newLabel.type}"`);
+      }
+      continue;
+    }
+
+    if (previewPlan.targetDomain === 'quality') {
+      const getDiff = (key: string) => record.fieldDiffs.find((d) => d.fieldKey === key);
+      const categoryDiff = getDiff('category');
+      const specDiff = getDiff('requiredSpecification');
+      const testDiff = getDiff('plannedTest');
+      const methodDiff = getDiff('testMethodStandard');
+      const criteriaDiff = getDiff('acceptanceCriteria');
+      const resultDiff = getDiff('actualResult');
+      const notesDiff = getDiff('notes');
+
+      if (!cloned.qualityRequirements) {
+        cloned.qualityRequirements = [];
+      }
+      const existingQc = record.existingEntityId
+        ? cloned.qualityRequirements.find((q) => q.id === record.existingEntityId)
+        : undefined;
+      const parsedCategory = QualityRequirementCategorySchema.safeParse(categoryDiff?.incomingNormalizedValue);
+
+      if (existingQc && effectiveAction === 'update_existing') {
+        if (parsedCategory.success) existingQc.category = parsedCategory.data;
+        if (typeof specDiff?.incomingNormalizedValue === 'string') {
+          existingQc.requiredSpecification = specDiff.incomingNormalizedValue;
+        }
+        if (typeof testDiff?.incomingNormalizedValue === 'string') {
+          existingQc.plannedTest = testDiff.incomingNormalizedValue;
+        }
+        if (typeof methodDiff?.incomingNormalizedValue === 'string') {
+          existingQc.testMethodStandard = methodDiff.incomingNormalizedValue;
+        }
+        if (criteriaDiff && typeof criteriaDiff.incomingNormalizedValue === 'string') {
+          existingQc.acceptanceCriteria = makeImportedTraceableString(
+            criteriaDiff.incomingNormalizedValue,
+            actor.userId,
+            nowIso,
+            criteriaDiff.provenance,
+          );
+        }
+        if (resultDiff && typeof resultDiff.incomingNormalizedValue === 'string') {
+          existingQc.actualResult = makeImportedTraceableString(
+            resultDiff.incomingNormalizedValue,
+            actor.userId,
+            nowIso,
+            resultDiff.provenance,
+          );
+        }
+        if (typeof notesDiff?.incomingNormalizedValue === 'string') {
+          existingQc.notes = notesDiff.incomingNormalizedValue;
+        }
+        existingQc.reviewDecision = 'pending';
+        acceptedRecordsCount += 1;
+        appliedChangesSummary.push(`Updated Quality check "${existingQc.code}"`);
+      } else {
+        const newQc: QualityTestRequirement = {
+          id: `qc_imp_${Date.now()}_${record.recordIndex}`,
+          code: record.entityKeyCode.slice(0, 32),
+          category: parsedCategory.success ? parsedCategory.data : 'visual_workmanship',
+          requiredSpecification:
+            typeof specDiff?.incomingNormalizedValue === 'string'
+              ? specDiff.incomingNormalizedValue
+              : record.entityDisplayName.slice(0, 300),
+          plannedTest:
+            typeof testDiff?.incomingNormalizedValue === 'string'
+              ? testDiff.incomingNormalizedValue
+              : '',
+          testMethodStandard:
+            typeof methodDiff?.incomingNormalizedValue === 'string'
+              ? methodDiff.incomingNormalizedValue
+              : '',
+          standardApplicabilityJustification: '',
+          acceptanceCriteria:
+            criteriaDiff && typeof criteriaDiff.incomingNormalizedValue === 'string'
+              ? makeImportedTraceableString(
+                  criteriaDiff.incomingNormalizedValue,
+                  actor.userId,
+                  nowIso,
+                  criteriaDiff.provenance,
+                )
+              : createMissingTraceableString(actor.userId, nowIso),
+          actualResult:
+            resultDiff && typeof resultDiff.incomingNormalizedValue === 'string'
+              ? makeImportedTraceableString(
+                  resultDiff.incomingNormalizedValue,
+                  actor.userId,
+                  nowIso,
+                  resultDiff.provenance,
+                )
+              : createMissingTraceableString(actor.userId, nowIso),
+          supportingEvidenceNote: '',
+          supportingEvidenceAssetIds: [],
+          reviewDecision: 'pending',
+          linkedEntitySection: 'none',
+          notes:
+            typeof notesDiff?.incomingNormalizedValue === 'string'
+              ? notesDiff.incomingNormalizedValue
+              : `Imported from ${parsedDoc.fileName}`,
+        };
+        cloned.qualityRequirements.push(newQc);
+        acceptedRecordsCount += 1;
+        appliedChangesSummary.push(`Added Quality check "${newQc.code}"`);
+      }
+      continue;
+    }
+
+    if (previewPlan.targetDomain === 'project_metadata') {
+      const getStr = (key: string) => {
+        const val = record.fieldDiffs.find((d) => d.fieldKey === key)?.incomingNormalizedValue;
+        return typeof val === 'string' ? val.trim() : '';
+      };
+      const nextCode = getStr('styleCode');
+      const nextName = getStr('styleName');
+      const nextSeason = getStr('seasonOrCollection');
+      const nextRef = getStr('customerReference');
+      const nextSubcat = getStr('productSubcategory');
+      const nextSummary = getStr('productSummary');
+      const nextUse = getStr('intendedUse');
+      const nextFit = getStr('fitDescription');
+      const nextGender = getStr('targetGenderOrFit');
+      const nextOrigin = getStr('countryOfOriginTarget');
+      const nextNotes = getStr('technicalNotes');
+
+      if (nextCode) cloned.style.styleCode = nextCode.slice(0, 48);
+      if (nextName) cloned.style.styleName = nextName.slice(0, 140);
+      if (nextSeason) cloned.style.seasonOrCollection = nextSeason.slice(0, 64);
+      if (nextRef) cloned.style.customerReference = nextRef.slice(0, 80);
+      if (nextSubcat) cloned.style.productSubcategory = nextSubcat.slice(0, 100);
+      if (nextSummary) cloned.style.productSummary = nextSummary.slice(0, 1000);
+      if (nextUse) cloned.style.intendedUse = nextUse.slice(0, 400);
+      if (nextFit) cloned.style.fitDescription = nextFit.slice(0, 400);
+      const parsedGender = StyleIdentificationSchema.shape.targetGenderOrFit.safeParse(nextGender);
+      if (parsedGender.success) cloned.style.targetGenderOrFit = parsedGender.data;
+      if (nextOrigin) cloned.style.countryOfOriginTarget = nextOrigin.slice(0, 64);
+      if (nextNotes) cloned.style.technicalNotes = nextNotes.slice(0, 1000);
+
+      acceptedRecordsCount += 1;
+      appliedChangesSummary.push(`Updated Style details "${cloned.style.styleCode} — ${cloned.style.styleName}"`);
+      continue;
     }
   }
 
@@ -4979,6 +6332,176 @@ export function applyImportPlanToProject(params: {
     acceptedRecordsCount,
     rejectedRecordsCount,
     appliedChangesSummary,
+  };
+}
+
+/**
+ * Generates a grouped dry-run preview plan across multiple sheets of a workbook.
+ */
+export function buildBatchImportPreviewPlan(params: {
+  actor: ActorIdentity;
+  project: TechPackProject;
+  parsedDoc: ParsedImportDocument;
+  sheetMappings: ImportMappingConfiguration[];
+  previouslyImportedSheetNames?: string[];
+}): BatchImportPreviewPlan {
+  const { actor, project, parsedDoc, sheetMappings } = params;
+  const nowIso = new Date().toISOString();
+  const batchPreviewPlanId = `${IMPORT_BATCH_PREVIEW_ID_PREFIX}${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+  const prevSheetSet = new Set((params.previouslyImportedSheetNames ?? []).map(s => s.toLowerCase()));
+
+  const blockingErrors: string[] = [];
+  const warnings: string[] = [...parsedDoc.warnings];
+  const sheetPlans: BatchSheetPreviewPlan[] = [];
+  const seenSheetIds = new Set<string>();
+
+  if (sheetMappings.length === 0) {
+    blockingErrors.push('Select at least one sheet to import.');
+  }
+
+  for (const mappingConfig of sheetMappings) {
+    if (seenSheetIds.has(mappingConfig.sheetId)) {
+      blockingErrors.push(`Sheet "${mappingConfig.sheetId}" was included more than once.`);
+      continue;
+    }
+    seenSheetIds.add(mappingConfig.sheetId);
+
+    const sheet = parsedDoc.sheets.find(s => s.sheetId === mappingConfig.sheetId);
+    const sheetName = sheet?.sheetName ?? mappingConfig.sheetId;
+    const sheetPreviouslyImported = prevSheetSet.has(sheetName.toLowerCase()) ? 1 : 0;
+
+    const previewPlan = buildImportPreviewPlan({
+      actor,
+      project,
+      parsedDoc,
+      mappingConfig,
+      previouslyImportedSameFileCount: sheetPreviouslyImported,
+    });
+
+    if (sheetPreviouslyImported > 0) {
+      warnings.push(
+        `Sheet "${sheetName}" from this file was previously imported into this project. Review its row diffs carefully.`,
+      );
+    }
+    for (const err of previewPlan.blockingErrors) {
+      blockingErrors.push(`[${sheetName}] ${err}`);
+    }
+
+    sheetPlans.push({
+      sheetId: mappingConfig.sheetId,
+      sheetName,
+      targetDomain: mappingConfig.targetDomain,
+      previewPlan,
+    });
+  }
+
+  const summaryCounts = {
+    includedSheetsCount: sheetPlans.length,
+    totalCandidateRows: sheetPlans.reduce((sum, sp) => sum + sp.previewPlan.summaryCounts.totalCandidateRows, 0),
+    newEntitiesCount: sheetPlans.reduce((sum, sp) => sum + sp.previewPlan.summaryCounts.newEntitiesCount, 0),
+    updatedEntitiesCount: sheetPlans.reduce((sum, sp) => sum + sp.previewPlan.summaryCounts.updatedEntitiesCount, 0),
+    unchangedOrSkippedCount: sheetPlans.reduce((sum, sp) => sum + sp.previewPlan.summaryCounts.unchangedOrSkippedCount, 0),
+    conflictingEntitiesCount: sheetPlans.reduce((sum, sp) => sum + sp.previewPlan.summaryCounts.conflictingEntitiesCount, 0),
+    verificationInvalidationsCount: sheetPlans.reduce(
+      (sum, sp) => sum + sp.previewPlan.summaryCounts.verificationInvalidationsCount,
+      0,
+    ),
+    rejectedRowsCount: sheetPlans.reduce((sum, sp) => sum + sp.previewPlan.summaryCounts.rejectedRowsCount, 0),
+  };
+
+  return BatchImportPreviewPlanSchema.parse({
+    batchPreviewPlanId,
+    importSessionId: parsedDoc.importSessionId,
+    projectId: project.id,
+    basedOnProjectRevision: project.revisionNumber,
+    basedOnProjectUpdatedAt: project.updatedAt,
+    sourceAssetId: parsedDoc.sourceAssetId,
+    fileName: parsedDoc.fileName,
+    fileSha256Hex: parsedDoc.sha256Hex,
+    generatedAt: nowIso,
+    previouslyImportedSheetNames: params.previouslyImportedSheetNames ?? [],
+    sheetPlans,
+    summaryCounts,
+    blockingErrors,
+    warnings: Array.from(new Set(warnings)),
+  });
+}
+
+/**
+ * Applies all approved sheets in a batch preview plan onto a single cloned project.
+ * Throws before returning if any sheet has blocking errors, missing unit confirmation,
+ * or unconfirmed verification invalidation (all-or-nothing).
+ */
+export function applyBatchImportPlanToProject(params: {
+  actor: ActorIdentity;
+  project: TechPackProject;
+  parsedDoc: ParsedImportDocument;
+  batchPreviewPlan: BatchImportPreviewPlan;
+  commitRequest: BatchImportCommitRequest;
+}): {
+  updatedProject: TechPackProject;
+  acceptedRecordsCount: number;
+  rejectedRecordsCount: number;
+  appliedChangesSummary: string[];
+  committedSheetNames: string[];
+} {
+  const { actor, project, parsedDoc, batchPreviewPlan, commitRequest } = params;
+
+  if (!commitRequest.userConfirmedCommit) {
+    throw new Error('Explicit user confirmation is required before committing a batch import plan.');
+  }
+  if (batchPreviewPlan.blockingErrors.length > 0) {
+    throw new Error(
+      `Cannot commit batch import plan with blocking errors: ${batchPreviewPlan.blockingErrors.join(' ')}`,
+    );
+  }
+  for (const sheetPlan of batchPreviewPlan.sheetPlans) {
+    if (sheetPlan.targetDomain === 'measurements_pom' && !sheetPlan.previewPlan.unitConfirmed) {
+      throw new Error(
+        `Cannot commit measurement sheet "${sheetPlan.sheetName}" without explicit source unit confirmation (cm, mm, or in).`,
+      );
+    }
+  }
+
+  let currentProject: TechPackProject = JSON.parse(JSON.stringify(project));
+  let totalAccepted = 0;
+  let totalRejected = 0;
+  const appliedChangesSummary: string[] = [];
+  const committedSheetNames: string[] = [];
+
+  for (const sheetPlan of batchPreviewPlan.sheetPlans) {
+    const overrides = commitRequest.rowActionOverridesBySheet[sheetPlan.sheetId] ?? {};
+    const sheetResult = applyImportPlanToProject({
+      actor,
+      project: currentProject,
+      parsedDoc,
+      previewPlan: sheetPlan.previewPlan,
+      commitRequest: {
+        previewPlanId: sheetPlan.previewPlan.previewPlanId,
+        expectedProjectRevision: commitRequest.expectedProjectRevision,
+        idempotencyKey: `${commitRequest.idempotencyKey}_${sheetPlan.sheetId}`,
+        userConfirmedCommit: commitRequest.userConfirmedCommit,
+        userConfirmedVerificationInvalidation: commitRequest.userConfirmedVerificationInvalidation,
+        rowActionOverrides: overrides,
+      },
+    });
+    currentProject = sheetResult.updatedProject;
+    totalAccepted += sheetResult.acceptedRecordsCount;
+    totalRejected += sheetResult.rejectedRecordsCount;
+    if (sheetResult.acceptedRecordsCount > 0) {
+      committedSheetNames.push(sheetPlan.sheetName);
+      appliedChangesSummary.push(
+        `[${sheetPlan.sheetName}] ${sheetResult.appliedChangesSummary.join('; ')}`,
+      );
+    }
+  }
+
+  return {
+    updatedProject: currentProject,
+    acceptedRecordsCount: totalAccepted,
+    rejectedRecordsCount: totalRejected,
+    appliedChangesSummary,
+    committedSheetNames,
   };
 }
 

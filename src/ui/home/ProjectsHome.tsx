@@ -33,6 +33,7 @@ export type ProjectsHomeProps = {
   onOpenProject(projectId: string, openChanges?: boolean): void;
   /** Present for everyone allowed to start a pack (not factory accounts). */
   onNewPack?: () => void;
+  onImportPack?: () => void;
   onOpenRenameModal(project: ProjectListEntry): void;
   onDuplicateProject(projectId: string): Promise<void>;
   onArchiveProject(projectId: string): Promise<void>;
@@ -64,7 +65,7 @@ const CLEARED: ProjectListFilter = {
  * the home owns that button (Hateem, 4 Dec 2026), so App hides the header's copy here.
  */
 export function ProjectsHome(props: ProjectsHomeProps) {
-  const { projects, isLoading, error, filter, onFilterChange, activeActor, onNewPack } = props;
+  const { projects, isLoading, error, filter, onFilterChange, activeActor, onNewPack, onImportPack } = props;
   const phone = useMediaQuery('(max-width: 639px)');
   // The table is a desktop choice: below 1024px it would scroll sideways inside itself, and its switch did not fit the row (gate 2).
   const tableFits = useMediaQuery('(min-width: 1024px)');
@@ -294,6 +295,8 @@ export function ProjectsHome(props: ProjectsHomeProps) {
             message={HOME.emptyMessage}
             actionLabel={HOME.emptyAction}
             onAction={onNewPack}
+            secondaryActionLabel={onImportPack ? HOME.importPack : undefined}
+            onSecondaryAction={onImportPack}
           >
             <ol className="flex list-inside list-decimal flex-col gap-1 text-left text-muted">
               {HOME.emptySteps.map(step => <li key={step}>{step}</li>)}
@@ -342,10 +345,12 @@ export function ProjectsHome(props: ProjectsHomeProps) {
             <Menu
               label="More for your tech packs"
               onAction={key => {
+                if (key === 'import-pack') onImportPack?.();
                 if (key === 'restore-backup') fileInput.current?.click();
               }}
               trigger={<Button variant="quiet">More</Button>}
             >
+              {onImportPack && <MenuItem id="import-pack">{HOME.importPack}</MenuItem>}
               <MenuItem id="restore-backup">Restore a backup</MenuItem>
             </Menu>
             <input ref={fileInput} type="file" accept=".json,.runpack.json" hidden onChange={restoreBackup} aria-label="Backup file" />

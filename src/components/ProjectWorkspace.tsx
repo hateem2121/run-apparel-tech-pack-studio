@@ -127,6 +127,13 @@ export interface ProjectWorkspaceProps {
   onExportBackup: (projectId: string) => Promise<void>;
   initialSelectedSubmissionId?: string | null;
   reviewOpenRequest?: number;
+  initialImportFile?: {
+    fileName: string;
+    mimeType: string;
+    contentBase64OrUtf8: string;
+    encoding: 'base64' | 'utf8';
+  } | null;
+  onConsumeInitialImportFile?: () => void;
   onSubmissionCommitted?: () => Promise<void> | void;
   onStatusMessage?: (type: 'success' | 'error', message: string) => void;
   onCostingDirtyChange?: (dirty: boolean) => void;
@@ -160,6 +167,8 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   onExportBackup,
   initialSelectedSubmissionId,
   reviewOpenRequest,
+  initialImportFile,
+  onConsumeInitialImportFile,
   onSubmissionCommitted,
   onStatusMessage,
   onCostingDirtyChange,
@@ -215,8 +224,14 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   );
 
   const [activeTool, setActiveTool] = useState<'pdf_publisher' | null>(null);
-  const [importOpen, setImportOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(Boolean(initialImportFile));
   const [pastImportsOpen, setPastImportsOpen] = useState(false);
+
+  useEffect(() => {
+    if (initialImportFile) {
+      setImportOpen(true);
+    }
+  }, [initialImportFile]);
   const toolOpenerRef = useRef<HTMLButtonElement | null>(null);
   const mainSectionRef = useRef<HTMLDivElement>(null);
 
@@ -660,7 +675,12 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
           <WorkspaceTool projectId={project.id} label="the import tool">
             <LazyImportFlow
               isOpen={importOpen}
-              onClose={() => setImportOpen(false)}
+              onClose={() => {
+                setImportOpen(false);
+                if (initialImportFile) onConsumeInitialImportFile?.();
+              }}
+              initialFilePayload={initialImportFile ?? undefined}
+              onConsumeInitialFile={onConsumeInitialImportFile}
               project={project}
               readOnly={isReadOnly}
               hasUnsavedChanges={autosaveStatus !== 'saved'}

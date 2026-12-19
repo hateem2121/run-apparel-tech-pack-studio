@@ -19,6 +19,7 @@ export type NewPackFlowProps = {
   /** Creates the pack and opens it; throws with a message the person can read. */
   onCreate(input: CreateProjectInput): Promise<void>;
   onOpenTemplateLibrary?: () => void;
+  onImportPack?: () => void;
 };
 
 const KIND_CHOICES: Choice[] = (Object.keys(KIND_NAMES) as ProductCategoryId[]).map(id => ({
@@ -33,7 +34,7 @@ const KIND_CHOICES: Choice[] = (Object.keys(KIND_NAMES) as ProductCategoryId[]).
  * to start. A drawer on phones, a centred window on bigger screens. The
  * server checks the same fields as before.
  */
-export function NewPackFlow({ isOpen, onClose, onCreate, onOpenTemplateLibrary }: NewPackFlowProps) {
+export function NewPackFlow({ isOpen, onClose, onCreate, onOpenTemplateLibrary, onImportPack }: NewPackFlowProps) {
   const onOpenChange = (open: boolean) => {
     if (!open) onClose();
   };
@@ -52,6 +53,14 @@ export function NewPackFlow({ isOpen, onClose, onCreate, onOpenTemplateLibrary }
             }
           : undefined
       }
+      onImportPack={
+        onImportPack
+          ? () => {
+              close();
+              onImportPack();
+            }
+          : undefined
+      }
     />
   );
   return (
@@ -66,10 +75,12 @@ function NewPackSteps({
   onCancel,
   onCreate,
   onOpenTemplateLibrary,
+  onImportPack,
 }: {
   onCancel(): void;
   onCreate(input: CreateProjectInput): Promise<void>;
   onOpenTemplateLibrary?: () => void;
+  onImportPack?: () => void;
 }) {
   const [kind, setKind] = useState<ProductCategoryId | null>(null);
   const [customName, setCustomName] = useState('');
@@ -146,11 +157,18 @@ function NewPackSteps({
                 {kind === 'custom_category' && (
                   <TextField label={NEW_PACK.customName} value={customName} onChange={setCustomName} description="For example, Dog harness." />
                 )}
-                {onOpenTemplateLibrary && (
-                  <div>
-                    <Button variant="link" onPress={onOpenTemplateLibrary}>
-                      {NEW_PACK.template}
-                    </Button>
+                {(onOpenTemplateLibrary || onImportPack) && (
+                  <div className="flex flex-wrap gap-4">
+                    {onOpenTemplateLibrary && (
+                      <Button variant="link" onPress={onOpenTemplateLibrary}>
+                        {NEW_PACK.template}
+                      </Button>
+                    )}
+                    {onImportPack && (
+                      <Button variant="link" onPress={onImportPack}>
+                        {NEW_PACK.importPack}
+                      </Button>
+                    )}
                   </div>
                 )}
               </div>

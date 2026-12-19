@@ -156,7 +156,10 @@ export function PastImportsSheet({
                   </div>
 
                   <p className="text-[15px] text-muted">
-                    {TARGET_DOMAIN_LABELS[job.targetDomain]} · Added or updated{' '}
+                    {job.sheetNames && job.sheetNames.length > 1
+                      ? `${job.sheetNames.length} sheets (${job.sheetNames.join(', ')})`
+                      : TARGET_DOMAIN_LABELS[job.targetDomain]}{' '}
+                    · Added or updated{' '}
                     <strong className="text-text">{job.acceptedRecordsCount}</strong>{' '}
                     {job.acceptedRecordsCount === 1 ? 'row' : 'rows'}
                     {job.rejectedRecordsCount > 0 ? ` · ${job.rejectedRecordsCount} held back` : ''}
