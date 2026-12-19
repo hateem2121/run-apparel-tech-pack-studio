@@ -1,0 +1,601 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { AddressInfo } from 'node:net';
+import { createTechPackExpressApp } from '../../server';
+import {
+  createMissingTraceableNumber,
+  createMissingTraceableString,
+  createUserTraceableNumber,
+  createUserTraceableString,
+  type TechPackProject,
+} from '../domain/schemas';
+import type {
+  LibraryColorwayRecord,
+  LibraryMaterialRecord,
+  PropagateLibraryItemResult,
+} from '../domain/materialLibrarySchemas';
+import {
+  instantiateColorwayFromLibrary,
+  instantiateMaterialFromLibrary,
+} from '../domain/materialLibrarySync';
+import { EphemeralFilesystemR2Driver, NodeSqliteD1Driver } from '../server/cloudStorageAbstraction';
+import { AccountSessionService } from '../server/securityService';
+import { SqliteTechPackStore } from '../server/sqliteRepository';
+import { DEV_FIXTURE_IDENTITIES } from '../services/authService';
+
+function extractCookie(res: Response): string {
+  const raw = res.headers.get('set-cookie') ?? '';
+  const match = raw.match(/run_tp_session=[^;]+/);
+  return match ? match[0] : '';
+}
+
+function makeFabricSpec(overrides: Partial<{
+  materialCode: string;
+  materialName: string;
+  composition: string;
+  weightGsm: number;
+  supplierRef: string;
+  supplierMaterialCode: string;
+  finishTreatment: string;
+  shrinkage: string;
+}> = {}) {
+  const ts = new Date().toISOString();
+  return {
+    materialCode: overrides.materialCode ?? 'LIB-FAB-01',
+    materialName: overrides.materialName ?? 'Heavyweight Organic French Terry',
+    materialClass: 'fabric' as const,
+    garmentLayer: 'outer_shell' as const,
+    materialType: 'knit_fabric' as const,
+    knitOrWoven: 'knit' as const,
+    structureDescription: '3-end loop-back terry',
+    compositionFibers: [{ fiberName: 'Organic Cotton', percentage: 100 }],
+    compositionSummary: createUserTraceableString(overrides.composition ?? '100% Organic Cotton', 'usr_test', ts),
+    weightSpec: createUserTraceableNumber(overrides.weightGsm ?? 420, 'usr_test', ts),
+    weightUnit: 'gsm' as const,
+    fullWidth: createMissingTraceableNumber('usr_test', ts),
+    usableWidth: createUserTraceableNumber(175, 'usr_test', ts),
+    widthUnit: 'cm' as const,
+    colorOrShadeNote: 'PFD ready for garment dye',
+    finishTreatment: overrides.finishTreatment ?? 'Enzyme wash',
+    coatingOrLamination: '',
+    stretchProperties: '',
+    shrinkageRequirement: createUserTraceableString(overrides.shrinkage ?? '±3% warp/weft', 'usr_test', ts),
+    performanceProperties: '',
+    placementUsage: 'Body & sleeves',
+    supplierRef: overrides.supplierRef ?? 'Mill Alpha Textiles',
+    supplierMaterialCode: overrides.supplierMaterialCode ?? 'MA-FT-420',
+    approvedAlternatives: [],
+    testingRequirements: '',
+    supportingAssetIds: [],
+    verificationStatus: 'unverified' as const,
+    notes: 'Core seasonal hoodie shell',
+  };
+}
+
+function makeTrimSpec(overrides: Partial<{
+  materialCode: string;
+  materialName: string;
+  supplierRef: string;
+  supplierMaterialCode: string;
+  finishTreatment: string;
+}> = {}) {
+  const ts = new Date().toISOString();
+  return {
+    materialCode: overrides.materialCode ?? 'LIB-ZIP-01',
+    materialName: overrides.materialName ?? 'YKK #5 AquaGuard Centre-Front Zipper',
+    materialClass: 'trim' as const,
+    trimSpecs: {
+      subtype: 'zipper' as const,
+      sizeOrGauge: '#5 coil',
+      lengthSpec: '68 cm open-end',
+      finishNote: 'Matte black PU',
+    },
+    materialType: 'hardware_metal_plastic' as const,
+    knitOrWoven: 'not_applicable' as const,
+    structureDescription: '',
+    compositionFibers: [],
+    compositionSummary: createUserTraceableString('Matte black alloy + recycled nylon tape', 'usr_test', ts),
+    weightSpec: createMissingTraceableNumber('usr_test', ts),
+    weightUnit: 'not_applicable' as const,
+    fullWidth: createMissingTraceableNumber('usr_test', ts),
+    usableWidth: createMissingTraceableNumber('usr_test', ts),
+    widthUnit: 'not_applicable' as const,
+    colorOrShadeNote: '',
+    finishTreatment: overrides.finishTreatment ?? 'Matte black waterproof',
+    coatingOrLamination: '',
+    stretchProperties: '',
+    shrinkageRequirement: createMissingTraceableString('usr_test', ts),
+    performanceProperties: '',
+    placementUsage: 'Centre front opening',
+    supplierRef: overrides.supplierRef ?? 'YKK Japan',
+    supplierMaterialCode: overrides.supplierMaterialCode ?? 'YKK-5AQ-BLK-01',
+    approvedAlternatives: [],
+    testingRequirements: '',
+    supportingAssetIds: [],
+    verificationStatus: 'unverified' as const,
+    notes: '',
+  };
+}
+
+function makeColorwaySpec(overrides: Partial<{
+  code: string;
+  name: string;
+  pantone: string;
+  hexPreview: string;
+}> = {}) {
+  const ts = new Date().toISOString();
+  return {
+    code: overrides.code ?? 'LIB-OBS',
+    name: overrides.name ?? 'Obsidian Black',
+    pantoneOrColorRef: createUserTraceableString(overrides.pantone ?? '19-4006 TCX', 'usr_test', ts),
+    colorStandardSystem: 'pantone_tcx' as const,
+    hexPreview: overrides.hexPreview ?? '#1D1F1A',
+    status: 'active' as const,
+    notes: 'Core brand black',
+  };
+}
+
+test('Brand-scoped SQLite material library enforces org isolation, CSRF, where-used counts, draft propagation, BOM sync, detach, and immutable submissions', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-material-library-'));
+  const dbPath = path.join(tmpDir, 'studio.sqlite');
+  const driver = new NodeSqliteD1Driver(dbPath);
+  const store = new SqliteTechPackStore(driver);
+  // Seed legacy projects to verify migration 0013 preserves existing data cleanly
+  store.seedDevelopmentStarterIfEmpty();
+
+  const r2 = new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2'));
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    NODE_ENV: 'test',
+    ALLOW_DEV_AUTH_FIXTURES: 'false',
+    ADMIN_BOOTSTRAP_TOKEN: 'bootstrap-library-secret-1234',
+  };
+  const accountSvc = new AccountSessionService(driver, { env });
+  const app = createTechPackExpressApp({
+    projectStore: store,
+    r2Driver: r2,
+    accountService: accountSvc,
+    autoBackup: null,
+    env,
+  });
+
+  const server = await new Promise<ReturnType<typeof app.listen>>(resolve => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+
+  try {
+    const port = (server.address() as AddressInfo).port;
+    const base = `http://127.0.0.1:${port}`;
+    const originHeaders = { 'Content-Type': 'application/json', Origin: base };
+
+    // 1. Bootstrap admin & create Brand A and Brand B accounts
+    const bootRes = await fetch(`${base}/api/v1/auth/bootstrap-admin`, {
+      method: 'POST',
+      headers: originHeaders,
+      body: JSON.stringify({
+        bootstrapSecret: 'bootstrap-library-secret-1234',
+        email: 'admin@wear-run.example',
+        displayName: 'RUN Admin',
+        password: 'AdminPassword123',
+      }),
+    });
+    assert.equal(bootRes.status, 201);
+    const adminCookie = extractCookie(bootRes);
+    const { csrfToken: adminCsrf } = (await bootRes.json()) as { csrfToken: string };
+
+    const createBrandSession = async (email: string, orgName: string, displayName: string) => {
+      const invRes = await fetch(`${base}/api/v1/auth/invitations`, {
+        method: 'POST',
+        headers: { ...originHeaders, Cookie: adminCookie, 'x-csrf-token': adminCsrf },
+        body: JSON.stringify({ email, role: 'customer', organizationName: orgName }),
+      });
+      assert.equal(invRes.status, 201);
+      const { previewInvitationToken } = (await invRes.json()) as { previewInvitationToken: string };
+
+      const accRes = await fetch(`${base}/api/v1/auth/invitations/accept`, {
+        method: 'POST',
+        headers: originHeaders,
+        body: JSON.stringify({ token: previewInvitationToken, displayName, password: 'BrandPassword123' }),
+      });
+      assert.equal(accRes.status, 201);
+      const cookie = extractCookie(accRes);
+      const body = (await accRes.json()) as { csrfToken: string; user: { id: string; organizationId: string } };
+      return {
+        cookie,
+        csrf: body.csrfToken,
+        userId: body.user.id,
+        orgId: body.user.organizationId,
+        headers: { ...originHeaders, Cookie: cookie, 'x-csrf-token': body.csrfToken },
+      };
+    };
+
+    const brandA = await createBrandSession('designer@alpha.example', 'Brand Alpha', 'Alpha Designer');
+    const brandB = await createBrandSession('designer@beta.example', 'Brand Beta', 'Beta Designer');
+
+    // 2. CSRF protection check: missing x-csrf-token must be rejected with 403
+    const csrfFail = await fetch(`${base}/api/v1/library/materials`, {
+      method: 'POST',
+      headers: { ...originHeaders, Cookie: brandA.cookie },
+      body: JSON.stringify({ spec: makeFabricSpec() }),
+    });
+    assert.equal(csrfFail.status, 403, 'POST /api/v1/library/materials must enforce CSRF token');
+
+    // 3. Brand A creates a library fabric, trim, and colorway
+    const createFabRes = await fetch(`${base}/api/v1/library/materials`, {
+      method: 'POST',
+      headers: brandA.headers,
+      body: JSON.stringify({ spec: makeFabricSpec() }),
+    });
+    assert.equal(createFabRes.status, 201);
+    const { material: libFabric } = (await createFabRes.json()) as { material: LibraryMaterialRecord };
+    assert.equal(libFabric.version, 1);
+    assert.equal(libFabric.materialClass, 'fabric');
+    assert.equal(libFabric.organizationId, brandA.orgId);
+
+    const createTrimRes = await fetch(`${base}/api/v1/library/materials`, {
+      method: 'POST',
+      headers: brandA.headers,
+      body: JSON.stringify({ spec: makeTrimSpec() }),
+    });
+    assert.equal(createTrimRes.status, 201);
+    const { material: libTrim } = (await createTrimRes.json()) as { material: LibraryMaterialRecord };
+    assert.equal(libTrim.materialClass, 'trim');
+
+    const createCwRes = await fetch(`${base}/api/v1/library/colorways`, {
+      method: 'POST',
+      headers: brandA.headers,
+      body: JSON.stringify({ spec: makeColorwaySpec() }),
+    });
+    assert.equal(createCwRes.status, 201);
+    const { colorway: libCw } = (await createCwRes.json()) as { colorway: LibraryColorwayRecord };
+    assert.equal(libCw.version, 1);
+
+    // 4. Brand isolation: Brand B sees 0 items and gets 404 when reading/updating/propagating Brand A's items
+    const listBMat = await fetch(`${base}/api/v1/library/materials`, { headers: brandB.headers });
+    assert.equal(listBMat.status, 200);
+    assert.equal(((await listBMat.json()) as { materials: unknown[] }).materials.length, 0);
+
+    const listBCw = await fetch(`${base}/api/v1/library/colorways`, { headers: brandB.headers });
+    assert.equal(listBCw.status, 200);
+    assert.equal(((await listBCw.json()) as { colorways: unknown[] }).colorways.length, 0);
+
+    const readCross = await fetch(`${base}/api/v1/library/materials/${libFabric.id}`, { headers: brandB.headers });
+    assert.equal(readCross.status, 404, 'Brand B must not read Brand A library material');
+
+    const updateCross = await fetch(`${base}/api/v1/library/materials/${libFabric.id}`, {
+      method: 'PUT',
+      headers: brandB.headers,
+      body: JSON.stringify({ spec: makeFabricSpec({ materialName: 'Hijacked' }) }),
+    });
+    assert.equal(updateCross.status, 404, 'Brand B must not update Brand A library material');
+
+    const propCross = await fetch(`${base}/api/v1/library/items/${libFabric.id}/propagate`, {
+      method: 'POST',
+      headers: brandB.headers,
+      body: JSON.stringify({ itemType: 'material' }),
+    });
+    assert.equal(propCross.status, 404, 'Brand B must not propagate Brand A library material');
+
+    // Search & filter check for Brand A
+    const searchFab = await fetch(`${base}/api/v1/library/materials?materialClass=fabric&search=French%20Terry`, {
+      headers: brandA.headers,
+    });
+    assert.equal(searchFab.status, 200);
+    assert.equal(((await searchFab.json()) as { materials: LibraryMaterialRecord[] }).materials.length, 1);
+
+    // 5. Create 3 Brand A projects:
+    //    - Style 1 (draft): linked fabric + linked trim + linked colorway, with custom BOM consumption
+    //    - Style 2 (draft): detached fabric copy + linked trim (then detached later)
+    //    - Style 3 (submitted): linked fabric + linked trim -> submitted snapshot MUST stay immutable!
+    const createProject = async (styleCode: string, styleName: string): Promise<TechPackProject> => {
+      const res = await fetch(`${base}/api/v1/projects`, {
+        method: 'POST',
+        headers: brandA.headers,
+        body: JSON.stringify({ styleCode, styleName, categoryId: 'hoodies_sweatshirts' }),
+      });
+      assert.equal(res.status, 201);
+      return ((await res.json()) as { project: TechPackProject }).project;
+    };
+
+    const saveProject = async (
+      project: TechPackProject,
+      expectedUpdatedAt: string,
+    ): Promise<TechPackProject> => {
+      const res = await fetch(`${base}/api/v1/projects/${project.id}`, {
+        method: 'PUT',
+        headers: brandA.headers,
+        body: JSON.stringify({
+          project,
+          expectedRevision: project.revisionNumber,
+          expectedUpdatedAt,
+          saveRevisionSnapshot: false,
+        }),
+      });
+      assert.equal(res.status, 200);
+      return ((await res.json()) as { project: TechPackProject }).project;
+    };
+
+    let style1 = await createProject('HD-101', 'Core Pullover Hoodie');
+    let style2 = await createProject('HD-102', 'Detached Override Hoodie');
+    let style3 = await createProject('HD-103', 'Submitted Archive Hoodie');
+
+    // Attach linked fabric, linked trim, and linked colorway to Style 1
+    let res1 = instantiateMaterialFromLibrary(style1, libFabric, 'linked', brandA.userId);
+    const style1FabId = res1.created.id;
+    // Set custom factory BOM consumption on Style 1's synced BOM row to ensure propagation preserves it
+    res1.project = {
+      ...res1.project,
+      bomEntries: res1.project.bomEntries.map(b =>
+        b.materialId === style1FabId
+          ? { ...b, consumptionPerUnit: createUserTraceableNumber(1.65, brandA.userId, new Date().toISOString()) }
+          : b,
+      ),
+    };
+    const res1Trim = instantiateMaterialFromLibrary(res1.project, libTrim, 'linked', brandA.userId);
+    const res1Cw = instantiateColorwayFromLibrary(res1Trim.project, libCw, 'linked');
+    style1 = await saveProject(res1Cw.project, style1.updatedAt);
+
+    // Attach detached fabric and linked trim to Style 2
+    const res2Fab = instantiateMaterialFromLibrary(style2, libFabric, 'detached', brandA.userId);
+    const res2Trim = instantiateMaterialFromLibrary(res2Fab.project, libTrim, 'linked', brandA.userId);
+    const style2TrimId = res2Trim.created.id;
+    style2 = await saveProject(res2Trim.project, style2.updatedAt);
+
+    // Attach linked fabric and linked trim to Style 3, then submit Style 3
+    const res3Fab = instantiateMaterialFromLibrary(style3, libFabric, 'linked', brandA.userId);
+    const res3Trim = instantiateMaterialFromLibrary(res3Fab.project, libTrim, 'linked', brandA.userId);
+    style3 = await saveProject(res3Trim.project, style3.updatedAt);
+
+    const submitRes = await fetch(`${base}/api/v1/projects/${style3.id}/submit`, {
+      method: 'POST',
+      headers: brandA.headers,
+      body: JSON.stringify({ customerNotes: 'Frozen production submission' }),
+    });
+    assert.equal(submitRes.status, 201);
+    const { submission: style3Submission } = (await submitRes.json()) as {
+      submission: { id: string; immutablePayloadJson: string };
+    };
+    const originalSubmissionPayload = style3Submission.immutablePayloadJson;
+    const revRowBefore = await driver
+      .prepare('SELECT snapshot_json FROM project_revisions WHERE project_id = ? ORDER BY revision_number DESC LIMIT 1')
+      .bind(style3.id)
+      .first<{ snapshot_json: string }>();
+    assert.ok(revRowBefore?.snapshot_json);
+
+    // 6. Verify where-used counts before propagation
+    //    libFabric is linked in Style 1 (draft) and Style 3 (submitted), detached in Style 2
+    const fabDetailRes = await fetch(`${base}/api/v1/library/materials/${libFabric.id}`, {
+      headers: brandA.headers,
+    });
+    assert.equal(fabDetailRes.status, 200);
+    const { material: fabDetail } = (await fabDetailRes.json()) as { material: LibraryMaterialRecord };
+    assert.equal(fabDetail.whereUsedCount, 2, 'Linked count excludes detached copy');
+    assert.equal(fabDetail.linkedDraftCount, 1, 'Only Style 1 is a linked draft');
+
+    // 7. Update library fabric to v2 (new weight 460 GSM, new supplier code) and propagate
+    const updateFabRes = await fetch(`${base}/api/v1/library/materials/${libFabric.id}`, {
+      method: 'PUT',
+      headers: brandA.headers,
+      body: JSON.stringify({
+        spec: makeFabricSpec({
+          materialName: 'Heavyweight Organic French Terry 460',
+          weightGsm: 460,
+          supplierRef: 'Mill Alpha Updated',
+          supplierMaterialCode: 'MA-FT-460-V2',
+          finishTreatment: 'Brushed + Enzyme Wash',
+        }),
+      }),
+    });
+    assert.equal(updateFabRes.status, 200);
+    const { material: fabV2 } = (await updateFabRes.json()) as { material: LibraryMaterialRecord };
+    assert.equal(fabV2.version, 2);
+
+    const propFabRes = await fetch(`${base}/api/v1/library/items/${libFabric.id}/propagate`, {
+      method: 'POST',
+      headers: brandA.headers,
+      body: JSON.stringify({ itemType: 'material' }),
+    });
+    assert.equal(propFabRes.status, 200);
+    const { result: propFabResult } = (await propFabRes.json()) as { result: PropagateLibraryItemResult };
+
+    assert.deepEqual(propFabResult.updatedProjectIds, [style1.id]);
+    assert.equal(propFabResult.libraryVersion, 2);
+    const skippedReasons = new Map(propFabResult.skippedProjects.map(s => [s.projectId, s.reason]));
+    assert.equal(skippedReasons.get(style2.id), 'detached', 'Detached copy on Style 2 must be skipped');
+    assert.equal(skippedReasons.get(style3.id), 'not_draft', 'Submitted Style 3 must be skipped');
+
+    // Verify Style 1 updated fabric AND synced BOM while preserving factory consumption
+    const reloadStyle1 = (
+      (await (await fetch(`${base}/api/v1/projects/${style1.id}`, { headers: brandA.headers })).json()) as {
+        project: TechPackProject;
+      }
+    ).project;
+    const updatedMat1 = reloadStyle1.materials?.find(m => m.id === style1FabId);
+    assert.ok(updatedMat1);
+    assert.equal(updatedMat1.libraryVersion, 2);
+    assert.equal(updatedMat1.weightSpec.value, 460);
+    assert.equal(updatedMat1.supplierMaterialCode, 'MA-FT-460-V2');
+    const syncedBom1 = reloadStyle1.bomEntries.find(b => b.materialId === style1FabId);
+    assert.ok(syncedBom1);
+    assert.equal(syncedBom1.weightSpec.value, '460 gsm');
+    assert.equal(syncedBom1.supplierRef, 'Mill Alpha Updated');
+    assert.equal(syncedBom1.consumptionPerUnit.value, 1.65, 'BOM sync must preserve factory consumption');
+
+    // Verify Style 2 detached fabric was untouched (still 420 GSM)
+    const reloadStyle2 = (
+      (await (await fetch(`${base}/api/v1/projects/${style2.id}`, { headers: brandA.headers })).json()) as {
+        project: TechPackProject;
+      }
+    ).project;
+    const detachedMat2 = reloadStyle2.materials?.find(m => m.libraryItemId === libFabric.id);
+    assert.ok(detachedMat2);
+    assert.equal(detachedMat2.weightSpec.value, 420);
+    assert.equal(detachedMat2.syncMode, 'detached');
+
+    // Verify Style 3 submitted snapshot AND revision snapshot are byte-for-byte untouched
+    const subRowAfter = await driver
+      .prepare('SELECT immutable_payload_json FROM submissions WHERE id = ?')
+      .bind(style3Submission.id)
+      .first<{ immutable_payload_json: string }>();
+    assert.equal(subRowAfter?.immutable_payload_json, originalSubmissionPayload);
+    const revRowAfter = await driver
+      .prepare('SELECT snapshot_json FROM project_revisions WHERE project_id = ? ORDER BY revision_number DESC LIMIT 1')
+      .bind(style3.id)
+      .first<{ snapshot_json: string }>();
+    assert.equal(revRowAfter?.snapshot_json, revRowBefore.snapshot_json);
+
+    // 8. Detach behavior: detach linked trim on Style 2, then update trim in library and propagate
+    const style2WithDetachedTrim: TechPackProject = {
+      ...reloadStyle2,
+      materials: (reloadStyle2.materials ?? []).map(m =>
+        m.id === style2TrimId ? { ...m, syncMode: 'detached' as const } : m,
+      ),
+    };
+    style2 = await saveProject(style2WithDetachedTrim, reloadStyle2.updatedAt);
+
+    const updateTrimRes = await fetch(`${base}/api/v1/library/materials/${libTrim.id}`, {
+      method: 'PUT',
+      headers: brandA.headers,
+      body: JSON.stringify({
+        spec: makeTrimSpec({ supplierMaterialCode: 'YKK-5AQ-BLK-V2' }),
+      }),
+    });
+    assert.equal(updateTrimRes.status, 200);
+
+    const propTrimRes = await fetch(`${base}/api/v1/library/items/${libTrim.id}/propagate`, {
+      method: 'POST',
+      headers: brandA.headers,
+      body: JSON.stringify({ itemType: 'material' }),
+    });
+    assert.equal(propTrimRes.status, 200);
+    const { result: propTrimResult } = (await propTrimRes.json()) as { result: PropagateLibraryItemResult };
+    assert.deepEqual(propTrimResult.updatedProjectIds, [style1.id]);
+
+    const reloadStyle2AfterTrim = (
+      (await (await fetch(`${base}/api/v1/projects/${style2.id}`, { headers: brandA.headers })).json()) as {
+        project: TechPackProject;
+      }
+    ).project;
+    const trimOnStyle2 = reloadStyle2AfterTrim.materials?.find(m => m.id === style2TrimId);
+    assert.equal(trimOnStyle2?.supplierMaterialCode, 'YKK-5AQ-BLK-01', 'Detached trim must skip propagation');
+
+    // 9. Colorway propagation check
+    const updateCwRes = await fetch(`${base}/api/v1/library/colorways/${libCw.id}`, {
+      method: 'PUT',
+      headers: brandA.headers,
+      body: JSON.stringify({
+        spec: makeColorwaySpec({ name: 'Obsidian Black Rev 2', pantone: '19-0303 TCX' }),
+      }),
+    });
+    assert.equal(updateCwRes.status, 200);
+    const propCwRes = await fetch(`${base}/api/v1/library/items/${libCw.id}/propagate`, {
+      method: 'POST',
+      headers: brandA.headers,
+      body: JSON.stringify({ itemType: 'colorway' }),
+    });
+    assert.equal(propCwRes.status, 200);
+    const reloadStyle1AfterCw = (
+      (await (await fetch(`${base}/api/v1/projects/${style1.id}`, { headers: brandA.headers })).json()) as {
+        project: TechPackProject;
+      }
+    ).project;
+    const syncedCw1 = reloadStyle1AfterCw.colorways.find(c => c.libraryItemId === libCw.id);
+    assert.equal(syncedCw1?.name, 'Obsidian Black Rev 2');
+    assert.equal(syncedCw1?.pantoneOrColorRef.value, '19-0303 TCX');
+    assert.equal(syncedCw1?.libraryVersion, 2);
+
+    // 10. Verify audit event was recorded for propagation
+    const auditRows = await driver
+      .prepare("SELECT action, summary FROM audit_events WHERE organization_id = ? AND action = 'library.item_propagated'")
+      .bind(brandA.orgId)
+      .all<{ action: string; summary: string }>();
+    assert.equal(auditRows.length, 3, 'Expected 3 propagation audit events (fabric, trim, colorway)');
+
+    // 11. Archive hides item from default list, includeArchived=true shows it
+    const archRes = await fetch(`${base}/api/v1/library/materials/${libFabric.id}/archive`, {
+      method: 'POST',
+      headers: brandA.headers,
+      body: JSON.stringify({ archived: true }),
+    });
+    assert.equal(archRes.status, 200);
+    const activeAfterArch = (
+      (await (await fetch(`${base}/api/v1/library/materials?materialClass=fabric`, { headers: brandA.headers })).json()) as {
+        materials: LibraryMaterialRecord[];
+      }
+    ).materials;
+    assert.equal(activeAfterArch.length, 0);
+    const allAfterArch = (
+      (await (
+        await fetch(`${base}/api/v1/library/materials?materialClass=fabric&includeArchived=true`, {
+          headers: brandA.headers,
+        })
+      ).json()) as { materials: LibraryMaterialRecord[] }
+    ).materials;
+    assert.equal(allAfterArch.length, 1);
+    assert.equal(allAfterArch[0].isArchived, true);
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    driver.close?.();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Migration 0013 runs cleanly on an existing pre-0013 SQLite database and preserves legacy projects', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-migration-0013-'));
+  const dbPath = path.join(tmpDir, 'legacy.sqlite');
+  const driver = new NodeSqliteD1Driver(dbPath);
+  try {
+    // Apply only migrations 0001..0012 manually to simulate an existing production DB
+    driver.exec(`
+      CREATE TABLE IF NOT EXISTS schema_migrations (
+        version TEXT PRIMARY KEY,
+        description TEXT NOT NULL,
+        applied_at TEXT NOT NULL
+      );
+    `);
+    const migDir = path.resolve(process.cwd(), 'migrations');
+    const legacyFiles = fs
+      .readdirSync(migDir)
+      .filter(f => /^\d{4}_.*\.sql$/.test(f) && !f.startsWith('0013_'))
+      .sort();
+    for (const file of legacyFiles) {
+      driver.exec(fs.readFileSync(path.join(migDir, file), 'utf8'));
+      const version = file.slice(0, -4);
+      driver
+        .prepare('INSERT INTO schema_migrations (version, description, applied_at) VALUES (?, ?, ?)')
+        .bind(version, version.slice(5).replaceAll('_', ' '), new Date().toISOString())
+        .runSync();
+    }
+
+    // Now open SqliteTechPackStore which runs migration 0013 non-destructively
+    const store = new SqliteTechPackStore(driver);
+    store.seedDevelopmentStarterIfEmpty();
+
+    const tables = driver
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('library_materials', 'library_colorways', 'project_library_links') ORDER BY name ASC",
+      )
+      .allSync<{ name: string }>()
+      .map(r => r.name);
+    assert.deepEqual(tables, ['library_colorways', 'library_materials', 'project_library_links']);
+
+    // Verify existing seeded legacy projects load and save cleanly without linkage fields
+    const actor = DEV_FIXTURE_IDENTITIES.customer_alpha;
+    const projects = await store.listProjects(actor);
+    assert.ok(projects.length > 0, 'Legacy seeded projects must load cleanly');
+    const first = projects[0];
+    const saved = await store.updateProject(actor, {
+      project: { ...first, revisionNotes: 'Verified after 0013 migration' },
+      expectedRevision: first.revisionNumber,
+      expectedUpdatedAt: first.updatedAt,
+      saveRevisionSnapshot: false,
+    });
+    assert.equal(saved.revisionNotes, 'Verified after 0013 migration');
+  } finally {
+    driver.close?.();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

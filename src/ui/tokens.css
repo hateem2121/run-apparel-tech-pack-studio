@@ -22,6 +22,13 @@
   }
 }
 
+/* Short viewports such as mobile phones in landscape orientation (e.g. 844x390). */
+@custom-variant short {
+  @media (max-height: 500px) {
+    @slot;
+  }
+}
+
 @theme static {
   --color-bg: #f1efea;
   --color-surface: #faf9f6;
@@ -39,7 +46,9 @@
   --color-focus: #586c05;
   /* Accent words, dimension lines and the "done" tick: the website's --serif-accent. */
   --color-accent: #586c05;
+  --color-on-accent: #ffffff;
   --color-done: #586c05;
+  --color-on-done: #ffffff;
   --color-warning: #8a5300;
 
   --radius-chip: 6px;
@@ -90,7 +99,9 @@
   --color-btn-text: #1d1f1a;
   --color-focus: #cdf345;
   --color-accent: #cdf345;
+  --color-on-accent: #1d1f1a;
   --color-done: #cdf345;
+  --color-on-done: #1d1f1a;
   --color-warning: #f6c465;
 }
 
@@ -109,7 +120,9 @@
     --color-btn-text: #1d1f1a;
     --color-focus: #cdf345;
     --color-accent: #cdf345;
+    --color-on-accent: #1d1f1a;
     --color-done: #cdf345;
+    --color-on-done: #1d1f1a;
     --color-warning: #f6c465;
   }
 }
@@ -127,7 +140,9 @@
   --color-line-control: rgb(29 31 26 / 0.65);
   --color-focus: #3c4e00;
   --color-accent: #3c4e00;
+  --color-on-accent: #ffffff;
   --color-done: #3c4e00;
+  --color-on-done: #ffffff;
   --color-warning: #704000;
 }
 
@@ -141,7 +156,9 @@
     --color-line-control: rgb(29 31 26 / 0.65);
     --color-focus: #3c4e00;
     --color-accent: #3c4e00;
+    --color-on-accent: #ffffff;
     --color-done: #3c4e00;
+    --color-on-done: #ffffff;
     --color-warning: #704000;
   }
 
@@ -149,6 +166,8 @@
     --color-muted: #cfd2c2;
     --color-volt-deep: #3c4e00;
     --color-line: rgb(236 235 228 / 0.55);
+    --color-on-accent: #1d1f1a;
+    --color-on-done: #1d1f1a;
   }
 }
 
@@ -161,5 +180,8 @@
     --color-line-control: rgb(236 235 228 / 0.55);
     --color-focus: #cdf345;
     --color-accent: #cdf345;
+    --color-on-accent: #1d1f1a;
+    --color-done: #cdf345;
+    --color-on-done: #1d1f1a;
   }
 }

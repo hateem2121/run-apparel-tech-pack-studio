@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Redo2, Undo2 } from 'lucide-react';
+import { Languages, Redo2, Undo2 } from 'lucide-react';
+import type { FactoryComment } from '../domain/factoryCommentSchemas';
+import { PORTAL_LANGUAGES, type PortalLanguageCode } from '../domain/factoryTranslation';
 import {
   IMPORTED_EXTRA_FIELDS_SECTION_ID,
   type EditingMode,
@@ -132,12 +134,6 @@ export interface ProjectWorkspaceProps {
   onChangeProjectDraft: (next: TechPackProject) => void;
   onSaveProject: (saveRevisionSnapshot: boolean, revisionNotes?: string) => Promise<boolean>;
   onRestoreRevision: (revisionId: string) => Promise<void>;
-  onSubmitToRunApparel: (customerNotes: string) => Promise<void>;
-  onRecordStaffReview: (
-    submissionId: string,
-    decision: 'accepted' | 'revision_requested' | 'comment_only',
-    summaryNotes: string,
-  ) => Promise<void>;
   onDuplicateProject: (projectId: string) => Promise<void>;
   onCreateSample: (project: TechPackProject) => Promise<void>;
   onExportBackup: (projectId: string) => Promise<void>;
@@ -184,8 +180,8 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   const [measurementLayout, setMeasurementLayout] = useMeasurementLayout(activeActor.userId, project.editingMode);
   const editorView = measurementLayout === 'table' ? 'expert' : 'simple';
   const visibleStepKeys = useMemo(
-    () => visibleStepsForProject(project, submissions.length),
-    [project, submissions.length],
+    () => visibleStepsForProject(project, submissions.length, activeActor.role),
+    [project, submissions.length, activeActor.role],
   );
 
   // Where the person is: one of the seven steps, "Check and send" or (staff) "Costing".
@@ -239,8 +235,14 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   const [customerReplyDrafts, setCustomerReplyDrafts] = useState<Record<string, CustomerReplyDraft>>({});
   const [selectedDrawingId, setSelectedDrawingId] = useState<string | null>(project.drawings[0]?.id || null);
   const [projectAssets, setProjectAssets] = useState<ProjectAssetRecord[]>([]);
+  const [projectAssetsLoading, setProjectAssetsLoading] = useState(false);
+  const [projectAssetsError, setProjectAssetsError] = useState<string | null>(null);
+  const [assetsReloadTick, setAssetsReloadTick] = useState(0);
+  const assetsKeyRef = useRef<string>('');
   const [migrationDiffPreview, setMigrationDiffPreview] = useState<TemplateMigrationDiffReport | null>(null);
   const [migrationStatusBanner, setMigrationStatusBanner] = useState<string | null>(null);
+  const [portalLanguage, setPortalLanguage] = useState<PortalLanguageCode>('en');
+  const [focusedPomId, setFocusedPomId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!initialSelectedSubmissionId) return;
@@ -248,12 +250,37 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
     setPlace('check');
   }, [initialSelectedSubmissionId, reviewOpenRequest]);
 
+  const handleRetryLoadAssets = useCallback(() => {
+    setAssetsReloadTick(tick => tick + 1);
+  }, []);
+
   useEffect(() => {
+    let cancelled = false;
+    const key = `${project.id}:${activeActor.userId}`;
+    if (assetsKeyRef.current !== key) {
+      assetsKeyRef.current = key;
+      setProjectAssets([]);
+    }
+    setProjectAssetsLoading(true);
+    setProjectAssetsError(null);
     techPackApiClient
       .listProjectAssets(project.id)
-      .then(res => setProjectAssets(res.assets))
-      .catch(() => setProjectAssets([]));
-  }, [project.id, activeActor.userId]);
+      .then(res => {
+        if (cancelled) return;
+        setProjectAssets(res.assets);
+        setProjectAssetsError(null);
+      })
+      .catch(err => {
+        if (cancelled) return;
+        setProjectAssetsError(err instanceof Error ? err.message : 'Could not load project files. Try again.');
+      })
+      .finally(() => {
+        if (!cancelled) setProjectAssetsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [project.id, activeActor.userId, assetsReloadTick]);
 
   const focusSection = (fieldId?: string) => {
     requestAnimationFrame(() => {
@@ -286,6 +313,48 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
     (activeActor.role === 'staff' || activeActor.role === 'admin');
   const isReadOnly =
     project.lifecycleState === 'archived' || isExternalStaffSnapshotReader || activeActor.role === 'factory';
+  const canPostLiveFactoryComments =
+    project.lifecycleState !== 'archived' &&
+    (activeActor.role === 'factory' || activeActor.role === 'staff' || activeActor.role === 'admin');
+  const canReplyFactoryComments =
+    project.lifecycleState !== 'archived' &&
+    (activeActor.role === 'factory' ||
+      activeActor.role === 'staff' ||
+      activeActor.role === 'admin' ||
+      activeActor.role === 'customer');
+
+  const handleFactoryCommentUpdated = useCallback(
+    (updated: FactoryComment) => {
+      const current = projectRef.current;
+      const existing = current.factoryComments ?? [];
+      const exists = existing.some(c => c.id === updated.id);
+      const nextComments = exists
+        ? existing.map(c => (c.id === updated.id ? updated : c))
+        : [...existing, updated];
+      onAdoptProject({
+        ...current,
+        factoryComments: nextComments,
+      });
+    },
+    [onAdoptProject],
+  );
+
+  const handleFactorySharingUpdated = useCallback(
+    (organizationIds: string[]) => {
+      const current = projectRef.current;
+      onAdoptProject({
+        ...current,
+        sharedWithFactoryOrganizationIds: organizationIds,
+      });
+    },
+    [onAdoptProject],
+  );
+
+  const handleNavigateToPom = useCallback((pomId: string) => {
+    setActiveTool(null);
+    setFocusedPomId(pomId);
+    setPlace('measurements');
+  }, []);
 
   // Keyboard shortcut Ctrl+S / Cmd+S to save changes (flushing any active focused input first)
   useEffect(() => {
@@ -516,31 +585,55 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
       moreActions={moreActions}
       onMoreAction={handleMoreAction}
       undoStatus={undoStatus}
+      portalLanguage={portalLanguage}
       barTools={
-        !isReadOnly && (
-          <>
-            <Button
-              size="small"
-              variant="quiet"
-              aria-label={EDITOR.undo}
-              isDisabled={!historyRef.current.canUndo()}
-              onPress={() => applyHistory(false)}
-            >
-              <Undo2 aria-hidden className="size-5" />
-            </Button>
-            <span className="max-sm:hidden">
+        <>
+          {activeActor.role === 'factory' && (
+            <div className="flex items-center gap-1.5" data-testid="factory-portal-header-translate">
+              <Languages className="size-4 text-muted" aria-hidden />
+              <label htmlFor="factory-portal-header-lang" className="sr-only">
+                Translate portal
+              </label>
+              <select
+                id="factory-portal-header-lang"
+                data-testid="factory-portal-language-select"
+                value={portalLanguage}
+                onChange={e => setPortalLanguage(e.target.value as PortalLanguageCode)}
+                className="min-h-9 rounded-button border border-line-control bg-raised px-2 py-1 text-[13px] text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
+              >
+                {PORTAL_LANGUAGES.map(lang => (
+                  <option key={lang.code} value={lang.code}>
+                    {lang.nativeLabel}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          {!isReadOnly && (
+            <>
               <Button
                 size="small"
                 variant="quiet"
-                aria-label={EDITOR.redo}
-                isDisabled={!historyRef.current.canRedo()}
-                onPress={() => applyHistory(true)}
+                aria-label={EDITOR.undo}
+                isDisabled={!historyRef.current.canUndo()}
+                onPress={() => applyHistory(false)}
               >
-                <Redo2 aria-hidden className="size-5" />
+                <Undo2 aria-hidden className="size-5" />
               </Button>
-            </span>
-          </>
-        )
+              <span className="max-sm:hidden">
+                <Button
+                  size="small"
+                  variant="quiet"
+                  aria-label={EDITOR.redo}
+                  isDisabled={!historyRef.current.canRedo()}
+                  onPress={() => applyHistory(true)}
+                >
+                  <Redo2 aria-hidden className="size-5" />
+                </Button>
+              </span>
+            </>
+          )}
+        </>
       }
       notices={
         <>
@@ -654,6 +747,8 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                       project={project}
                       isReadOnly={isReadOnly}
                       actorId={activeActor.userId}
+                      focusedPomId={focusedPomId}
+                      onFocusedPomHandled={() => setFocusedPomId(null)}
                       onChangeProjectDraft={changeDraft}
                       onOpenExpert={() => handleSwitchEditingMode('professional')}
                     />
@@ -670,6 +765,8 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                         actorId={activeActor.userId}
                         actor={activeActor}
                         validationFindings={validationReport.findings}
+                        focusedPomId={focusedPomId}
+                        onFocusedPomHandled={() => setFocusedPomId(null)}
                         onChangeProjectDraft={changeDraft}
                         onOpenDrawings={() => setPlace('drawings')}
                       />
@@ -688,6 +785,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                   actorId={activeActor.userId}
                   view={editorView}
                   onChange={changeDraft}
+                  onReloadProject={onReloadFromServer}
                 />
               </WorkspaceTool>
             )}
@@ -713,6 +811,8 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                 <LazyDrawingsStep
                   project={project}
                   assets={projectAssets}
+                  assetsLoading={projectAssetsLoading}
+                  assetsError={projectAssetsError}
                   isReadOnly={isReadOnly}
                   actorId={activeActor.userId}
                   view={editorView}
@@ -721,6 +821,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                   onChange={changeDraft}
                   onAssetsChange={setProjectAssets}
                   onProjectUpdated={onAdoptProject}
+                  onRetryLoadAssets={handleRetryLoadAssets}
                 />
               </WorkspaceTool>
             )}
@@ -746,8 +847,14 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                 <LazySamplesStep
                   project={project}
                   isReadOnly={isReadOnly}
+                  canPostLiveFactoryComments={canPostLiveFactoryComments}
+                  canReplyFactoryComments={canReplyFactoryComments}
                   actor={activeActor}
                   view={editorView}
+                  portalLanguage={portalLanguage}
+                  onPortalLanguageChange={setPortalLanguage}
+                  onFactoryCommentUpdated={handleFactoryCommentUpdated}
+                  onNavigateToPom={handleNavigateToPom}
                   onChange={changeDraft}
                 />
               </WorkspaceTool>
@@ -784,6 +891,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                   responseDrafts={customerReplyDrafts}
                   setResponseDrafts={setCustomerReplyDrafts}
                   onSubmissionCommitted={onSubmissionCommitted}
+                  onFactorySharingUpdated={handleFactorySharingUpdated}
                   onStatusMessage={onStatusMessage}
                 />
               </WorkspaceTool>
