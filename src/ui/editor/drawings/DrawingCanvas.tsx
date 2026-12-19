@@ -7,6 +7,7 @@ import {
   snapCoordinateToGrid,
   vectorCadOperations,
 } from '../../../services/drawingAdapter';
+import { ScrollableRegion } from '../../components/ScrollableRegion';
 import { clampArtboardPoint, useSvgCanvasKeyboard } from '../useSvgCanvasKeyboard';
 
 export type SimpleDrawingTool = 'select' | 'pin' | 'text' | 'add_line' | 'add_rect' | 'add_ellipse';
@@ -332,7 +333,10 @@ export function DrawingCanvas({
     (Boolean(ann.linkedConstructionId) && !project.constructionSpecs.some(c => c.id === ann.linkedConstructionId));
 
   return (
-    <div className="overflow-auto rounded-card bg-wash p-3">
+    <ScrollableRegion
+      aria-label={`${drawing.title} drawing viewport`}
+      className="rounded-card bg-wash p-3"
+    >
       <div className="mx-auto rounded-card bg-raised" style={{ width: `${zoomPercent}%` }}>
         <svg
           ref={svgRef}
@@ -948,6 +952,6 @@ export function DrawingCanvas({
           })}
         </svg>
       </div>
-    </div>
+    </ScrollableRegion>
   );
 }

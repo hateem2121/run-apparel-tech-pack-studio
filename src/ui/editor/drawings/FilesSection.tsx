@@ -6,6 +6,7 @@ import { blobToBase64, resolveUploadMimeType } from '../../../services/browserUp
 import { Button } from '../../components/Button';
 import { CheckboxRow } from '../../components/CheckboxRow';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { FileUploadButton } from '../../components/FileUploadButton';
 import { Select, SelectItem } from '../../components/Select';
 import { StatusChip } from '../../components/StatusChip';
 import { StatusMessage } from '../../components/StatusMessage';
@@ -146,21 +147,17 @@ export function FilesSection({
               ))}
             </Select>
             <div className="flex items-end">
-              <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-button border border-line-control bg-surface px-4 text-[15px] font-semibold text-text outline-hidden focus-within:outline-3 focus-within:outline-solid focus-within:outline-focus">
+              <FileUploadButton
+                size="small"
+                accept={ACCEPTED_FILE_EXTENSIONS}
+                isDisabled={busy}
+                onFilesSelected={([file]) => {
+                  void handleUpload(file);
+                }}
+              >
                 <Paperclip aria-hidden className="size-4" />
-                <span>{busy ? 'Uploading…' : DRAWINGS_STEP.uploadFile}</span>
-                <input
-                  type="file"
-                  accept={ACCEPTED_FILE_EXTENSIONS}
-                  disabled={busy}
-                  className="sr-only"
-                  onChange={e => {
-                    const file = e.target.files?.[0];
-                    e.target.value = '';
-                    void handleUpload(file);
-                  }}
-                />
-              </label>
+                {busy ? 'Uploading…' : DRAWINGS_STEP.uploadFile}
+              </FileUploadButton>
             </div>
           </div>
           <CheckboxRow

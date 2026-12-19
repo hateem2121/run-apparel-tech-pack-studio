@@ -29,6 +29,7 @@ import { blobToBase64 } from '../../../services/browserUpload';
 import { Button } from '../../components/Button';
 import { StatusMessage } from '../../components/StatusMessage';
 import { DecimalField } from '../../components/DecimalField';
+import { FileUploadButton } from '../../components/FileUploadButton';
 import { normalizeOptionalIsoDate } from '../../components/measureInput';
 import { Select, SelectItem } from '../../components/Select';
 import { SelectWithCustom } from '../../components/SelectWithCustom';
@@ -378,20 +379,17 @@ export function MaterialComplianceSheet({
                         <Paperclip aria-hidden className="size-4" /> View file
                       </a>
                     ) : !isReadOnly ? (
-                      <label className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-button border border-line-control bg-surface px-3 text-[15px] font-semibold">
-                        <Paperclip aria-hidden className="size-4" /> Attach file
-                        <input
-                          type="file"
-                          accept="application/pdf,image/png,image/jpeg"
-                          className="sr-only"
-                          onChange={async e => {
-                            const f = e.target.files?.[0];
-                            e.target.value = '';
-                            const assetId = await attachFile(f);
-                            if (assetId) patchCert(cert.id, { assetId });
-                          }}
-                        />
-                      </label>
+                      <FileUploadButton
+                        size="small"
+                        accept="application/pdf,image/png,image/jpeg"
+                        onFilesSelected={async ([file]) => {
+                          const assetId = await attachFile(file);
+                          if (assetId) patchCert(cert.id, { assetId });
+                        }}
+                      >
+                        <Paperclip aria-hidden className="size-4" />
+                        Attach file
+                      </FileUploadButton>
                     ) : (
                       <span />
                     )}
