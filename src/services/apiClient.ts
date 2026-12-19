@@ -38,6 +38,8 @@ import {
 } from '../domain/templateSchemas';
 import { TemplateMigrationDiffReport } from '../domain/templateEngine';
 import {
+  BatchImportCommitRequest,
+  BatchImportPreviewPlan,
   FormatCapabilityMatrixEntry,
   ImportCommitRequest,
   ImportFileFormat,
@@ -46,8 +48,10 @@ import {
   ImportPreviewPlan,
   ImportTargetDomain,
   OcrExtractionResult,
+  OnboardingImportInspection,
   ParsedImportDocument,
   SavedMappingProfile,
+  SuggestedWorkbookSheetMapping,
 } from '../domain/importSchemas';
 import {
   BuiltInPdfPresetDefinition,
@@ -887,6 +891,18 @@ export const techPackApiClient = {
     );
   },
 
+  inspectOnboardingImport(input: {
+    fileName: string;
+    mimeType: string;
+    contentBase64OrUtf8: string;
+    encoding?: 'base64' | 'utf8';
+  }) {
+    return apiRequest<{ inspection: OnboardingImportInspection }>('/api/v1/imports/inspect-onboarding', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
   uploadAndParseImportDocument(
     projectId: string,
     input: {
@@ -902,7 +918,9 @@ export const techPackApiClient = {
       asset: ProjectAssetRecord;
       parsedDoc: ParsedImportDocument;
       suggestedMapping: ImportMappingConfiguration;
+      suggestedBatchMappings: SuggestedWorkbookSheetMapping[];
       previouslyImportedSameFileCount: number;
+      previouslyImportedSheetNames: string[];
     }>(`/api/v1/projects/${encodeURIComponent(projectId)}/imports/upload-and-parse`, {
       method: 'POST',
       body: JSON.stringify(input),
@@ -919,6 +937,7 @@ export const techPackApiClient = {
     return apiRequest<{
       parsedDoc: ParsedImportDocument;
       latestPreviewPlan: ImportPreviewPlan | null;
+      latestBatchPreviewPlan?: BatchImportPreviewPlan | null;
       status: string;
     }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/imports/${encodeURIComponent(sessionId)}`
@@ -970,6 +989,36 @@ export const techPackApiClient = {
       validationReport: ValidationReadinessReport;
     }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/imports/${encodeURIComponent(sessionId)}/commit`,
+      {
+        method: 'POST',
+        body: JSON.stringify(commitRequest),
+      }
+    );
+  },
+
+  generateBatchImportPreviewPlan(
+    projectId: string,
+    sessionId: string,
+    sheetMappings: ImportMappingConfiguration[]
+  ) {
+    return apiRequest<{ batchPreviewPlan: BatchImportPreviewPlan }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/imports/${encodeURIComponent(sessionId)}/batch-preview`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ sheetMappings }),
+      }
+    );
+  },
+
+  commitBatchImportPlan(projectId: string, sessionId: string, commitRequest: BatchImportCommitRequest) {
+    return apiRequest<{
+      project: TechPackProject;
+      importJob: ImportHistoryJobRecord;
+      wasIdempotentReplay: boolean;
+      revisions: ProjectRevisionRecord[];
+      validationReport: ValidationReadinessReport;
+    }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/imports/${encodeURIComponent(sessionId)}/batch-commit`,
       {
         method: 'POST',
         body: JSON.stringify(commitRequest),

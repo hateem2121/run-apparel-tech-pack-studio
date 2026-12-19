@@ -63,14 +63,18 @@ import {
   DEFAULT_SESSION_TTL_HOURS,
 } from './src/server/securityService';
 import {
+  BatchImportCommitRequestSchema,
+  BatchImportPreviewRequestSchema,
   IMPORT_FORMAT_CAPABILITY_MATRIX,
   ImportCommitRequestSchema,
   ImportMappingConfigurationSchema,
   ImportTargetDomainSchema,
+  MAX_IMPORT_FILE_BYTES,
 } from './src/domain/importSchemas';
 import {
   decodeSpreadsheetText,
   executeNonAiOcr,
+  inspectOnboardingImportDocument,
   parseUploadedDocumentBuffer,
   proposeColumnMappings,
 } from './src/domain/importEngine';
@@ -1908,6 +1912,37 @@ export function createTechPackExpressApp(options?: {
     }
   });
 
+  // Inspect an uploaded spreadsheet/document during onboarding to prefill draft pack identity
+  app.post('/api/v1/imports/inspect-onboarding', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      if (actor.role === 'factory') {
+        throw new AuthorizationError('Factory users cannot create new tech packs from imports.');
+      }
+      const { fileName, mimeType, contentBase64OrUtf8, encoding } = req.body ?? {};
+      const enc = encoding === 'utf8' ? 'utf8' : 'base64';
+      const rawBuffer =
+        enc === 'utf8'
+          ? Buffer.from(String(contentBase64OrUtf8 ?? ''), 'utf8')
+          : Buffer.from(String(contentBase64OrUtf8 ?? ''), 'base64');
+      if (rawBuffer.byteLength > MAX_IMPORT_FILE_BYTES) {
+        throw new Error(`Uploaded file exceeds the ${Math.round(MAX_IMPORT_FILE_BYTES / (1024 * 1024))} MB limit.`);
+      }
+      const parsedDoc = await parseUploadedDocumentBuffer({
+        importSessionId: `onboard_${Date.now()}`,
+        projectId: 'onboarding_draft',
+        sourceAssetId: 'onboarding_draft',
+        fileName: String(fileName ?? ''),
+        mimeType: String(mimeType ?? ''),
+        buffer: rawBuffer,
+      });
+      const inspection = inspectOnboardingImportDocument(parsedDoc);
+      res.json({ inspection });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
   // Upload & Parse Source Document for Import Session
   app.post('/api/v1/projects/:id/imports/upload-and-parse', async (req, res) => {
     try {
@@ -1970,7 +2005,9 @@ export function createTechPackExpressApp(options?: {
         asset,
         parsedDoc: saved.parsedDoc,
         suggestedMapping: saved.suggestedMapping,
+        suggestedBatchMappings: saved.suggestedBatchMappings,
         previouslyImportedSameFileCount: saved.previouslyImportedSameFileCount,
+        previouslyImportedSheetNames: saved.previouslyImportedSheetNames,
       });
     } catch (err) {
       handleApiError(res, err);
@@ -1992,12 +2029,12 @@ export function createTechPackExpressApp(options?: {
   app.get('/api/v1/projects/:id/imports/:sessionId', async (req, res) => {
     try {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
-      const { parsedDoc, latestPreviewPlan, status } = await activeStore.getImportSession(
+      const { parsedDoc, latestPreviewPlan, latestBatchPreviewPlan, status } = await activeStore.getImportSession(
         actor,
         req.params.id,
         req.params.sessionId
       );
-      res.json({ parsedDoc, latestPreviewPlan, status });
+      res.json({ parsedDoc, latestPreviewPlan, latestBatchPreviewPlan, status });
     } catch (err) {
       handleApiError(res, err);
     }
@@ -2176,6 +2213,46 @@ export function createTechPackExpressApp(options?: {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
       const commitReq = ImportCommitRequestSchema.parse(req.body ?? {});
       const result = await activeStore.commitImportPlanTransactionally(
+        actor,
+        req.params.id,
+        req.params.sessionId,
+        commitReq
+      );
+      const revisions = await activeStore.listRevisions(actor, req.params.id);
+      const validationReport = validateTechPackProject(result.project);
+      res.json({
+        ...result,
+        revisions,
+        validationReport,
+      });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  // Generate Dry-Run Multi-Sheet Batch Import Preview Plan
+  app.post('/api/v1/projects/:id/imports/:sessionId/batch-preview', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const { sheetMappings } = BatchImportPreviewRequestSchema.parse(req.body ?? {});
+      const batchPreviewPlan = await activeStore.generateAndSaveBatchImportPreview(
+        actor,
+        req.params.id,
+        req.params.sessionId,
+        sheetMappings
+      );
+      res.json({ batchPreviewPlan });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  // Commit Approved Multi-Sheet Batch Import Plan Transactionally
+  app.post('/api/v1/projects/:id/imports/:sessionId/batch-commit', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const commitReq = BatchImportCommitRequestSchema.parse(req.body ?? {});
+      const result = await activeStore.commitBatchImportPlanTransactionally(
         actor,
         req.params.id,
         req.params.sessionId,

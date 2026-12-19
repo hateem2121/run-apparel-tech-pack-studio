@@ -74,8 +74,10 @@ const StaffReviewWorkspacePage = React.lazy(() => import('./ui/review/StaffRevie
 const SignInPage = React.lazy(() => import('./ui/account/SignInPage').then(module => ({ default: module.SignInPage })));
 const AccountPage = React.lazy(() => import('./ui/account/AccountPage').then(module => ({ default: module.AccountPage })));
 const NewPackFlow = React.lazy(() => import('./ui/newpack/NewPackFlow').then(module => ({ default: module.NewPackFlow })));
+const ImportNewPackDialog = React.lazy(() => import('./ui/home/ImportNewPackDialog').then(module => ({ default: module.ImportNewPackDialog })));
 const RenameDialog = React.lazy(() => import('./ui/home/RenameDialog').then(module => ({ default: module.RenameDialog })));
 const AlertsSheet = React.lazy(() => import('./ui/shell/AlertsSheet').then(module => ({ default: module.AlertsSheet })));
+import type { OnboardingImportFilePayload, PendingOnboardingImportFile } from './ui/home/ImportNewPackDialog';
 
 type TopNavView =
   | 'workspace'
@@ -283,14 +285,18 @@ export default function App() {
   const [isNotificationsOpen, setIsNotificationsOpen] = useState<boolean>(false);
   // Each dialog is mounted from its first opening onwards (state adjusted during render, as React's
   // "You Might Not Need an Effect" guide describes), so its code stays out of the first download.
-  const [openedDialogs, setOpenedDialogs] = useState({ create: false, rename: false, alerts: false });
+  const [isImportNewPackOpen, setIsImportNewPackOpen] = useState<boolean>(false);
+  const [pendingOnboardingImport, setPendingOnboardingImport] = useState<PendingOnboardingImportFile | null>(null);
+  const [openedDialogs, setOpenedDialogs] = useState({ create: false, importPack: false, rename: false, alerts: false });
   if (
     (isCreateModalOpen && !openedDialogs.create) ||
+    (isImportNewPackOpen && !openedDialogs.importPack) ||
     (projectToRename && !openedDialogs.rename) ||
     (isNotificationsOpen && !openedDialogs.alerts)
   ) {
     setOpenedDialogs({
       create: openedDialogs.create || isCreateModalOpen,
+      importPack: openedDialogs.importPack || isImportNewPackOpen,
       rename: openedDialogs.rename || Boolean(projectToRename),
       alerts: openedDialogs.alerts || isNotificationsOpen,
     });
@@ -614,6 +620,24 @@ export default function App() {
     setStatusBanner({
       type: 'success',
       message: `Created project ${res.project.style.styleCode} (${res.project.style.styleName}).`,
+    });
+  };
+
+  const handleCreateAndImportProject = async (
+    input: CreateProjectInput,
+    filePayload: OnboardingImportFilePayload,
+  ) => {
+    const res = await techPackApiClient.createProject(input);
+    if (input.editingMode && activeActor) writeEditorView(activeActor.userId, editorViewFromMode(input.editingMode));
+    setPendingOnboardingImport({
+      projectId: res.project.id,
+      ...filePayload,
+    });
+    await loadProjects();
+    await handleOpenProject(res.project.id);
+    setStatusBanner({
+      type: 'success',
+      message: `Created draft pack ${res.project.style.styleCode}. Opening import mapper for "${filePayload.fileName}".`,
     });
   };
 
@@ -1209,6 +1233,7 @@ export default function App() {
               <HomeTitle
                 organizationName={activeActor.organizationName}
                 onNewPack={canCreatePacks && !isFirstVisit(projects, isLoadingProjects, dashboardError, filter) ? () => setIsCreateModalOpen(true) : undefined}
+                onImportPack={canCreatePacks && !isFirstVisit(projects, isLoadingProjects, dashboardError, filter) ? () => setIsImportNewPackOpen(true) : undefined}
               />
               {homeLoadFailed ? (
                 <section role="alert" className="flex flex-col items-start gap-3 rounded-card bg-surface p-5 text-text">
@@ -1226,6 +1251,7 @@ export default function App() {
                   onFilterChange={setFilter}
                   onOpenProject={(projectId, openChanges) => void handleOpenProject(projectId, true, false, openChanges)}
                   onNewPack={canCreatePacks ? () => setIsCreateModalOpen(true) : undefined}
+                  onImportPack={canCreatePacks ? () => setIsImportNewPackOpen(true) : undefined}
                   onOpenRenameModal={(prj) => setProjectToRename(prj)}
                   onDuplicateProject={handleDuplicateProject}
                   onArchiveProject={handleArchiveProject}
@@ -1296,6 +1322,8 @@ export default function App() {
             onAdoptProject={handleAdoptProject}
             initialSelectedSubmissionId={activeSubmissions.some(submission => submission.id === routeSubmissionId) ? routeSubmissionId : null}
             reviewOpenRequest={reviewOpenRequest}
+            initialImportFile={pendingOnboardingImport?.projectId === activeProject.id ? pendingOnboardingImport : null}
+            onConsumeInitialImportFile={() => setPendingOnboardingImport(null)}
             onRestoreBufferedDraft={handleRestoreBufferedDraft}
             onDiscardBufferedDraft={handleDiscardBufferedDraft}
             onReloadFromServer={() => void handleReviewLatestSave()}
@@ -1407,6 +1435,19 @@ export default function App() {
           setIsCreateModalOpen(false);
           setActiveNav('templates');
         }}
+        onImportPack={() => {
+          setIsCreateModalOpen(false);
+          setIsImportNewPackOpen(true);
+        }}
+      />
+      </React.Suspense>}
+
+      {openedDialogs.importPack && <React.Suspense fallback={isImportNewPackOpen ? <p role="status" className="p-3">Opening the import form…</p> : null}>
+      <ImportNewPackDialog
+        isOpen={isImportNewPackOpen}
+        onClose={() => setIsImportNewPackOpen(false)}
+        onCreateAndImport={handleCreateAndImportProject}
+        onImportBackupFile={handleImportBackupFile}
       />
       </React.Suspense>}
 

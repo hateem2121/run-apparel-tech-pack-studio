@@ -106,6 +106,7 @@ export const NEW_PACK = {
   create: 'Create tech pack',
   creating: 'Creating…',
   template: 'Start from a template instead',
+  importPack: 'Import a tech pack instead',
 } as const;
 
 /** The words on the sign-in page and "Your account" (Plan 2, Task 8). Help texts are held to grade 6. */
@@ -606,6 +607,7 @@ export const STAFF_REVIEW = {
 export const HOME = {
   title: 'Your tech packs',
   newPack: 'New tech pack',
+  importPack: 'Import tech pack',
   emptyMessage: 'You have no tech packs yet.',
   emptyAction: 'Start your first tech pack',
   emptySteps: ['Pick what you are making.', 'Give it a name and a code.', 'Choose your unit, then start.'],

@@ -90,10 +90,6 @@ export const COLUMN_MATCH_LABELS: Record<ColumnMappingRule['matchedByRule'], str
 };
 
 const EXTRA_FIELD_CHOICE = { value: 'custom_field', label: 'Save as extra field' } as const;
-const EXTRA_FIELD_OPTIONS = [
-  { value: 'unmapped_ignore', label: 'Ignore this column' },
-  EXTRA_FIELD_CHOICE,
-] satisfies Array<{ value: ColumnMappingTargetField; label: string }>;
 
 export const TARGET_FIELD_OPTIONS_BY_DOMAIN: Record<
   ImportTargetDomain,
@@ -167,10 +163,60 @@ export const TARGET_FIELD_OPTIONS_BY_DOMAIN: Record<
     EXTRA_FIELD_CHOICE,
   ],
   drawing_svg_or_reference: [{ value: 'unmapped_ignore', label: 'Flat drawing shapes' }],
-  artwork_decoration: EXTRA_FIELD_OPTIONS,
-  labels_packaging: EXTRA_FIELD_OPTIONS,
-  quality: EXTRA_FIELD_OPTIONS,
-  project_metadata: EXTRA_FIELD_OPTIONS,
+  artwork_decoration: [
+    { value: 'unmapped_ignore', label: 'Ignore this column' },
+    { value: 'needs_review_hold', label: 'Hold for review' },
+    { value: 'artwork_code', label: 'Artwork code' },
+    { value: 'artwork_name', label: 'Artwork name' },
+    { value: 'artwork_method', label: 'Print or embroidery method' },
+    { value: 'artwork_placement', label: 'Placement on garment' },
+    { value: 'artwork_dimensions', label: 'Artwork size or dimensions' },
+    { value: 'artwork_colors', label: 'Artwork colours' },
+    { value: 'artwork_notes', label: 'Production notes' },
+    EXTRA_FIELD_CHOICE,
+  ],
+  labels_packaging: [
+    { value: 'unmapped_ignore', label: 'Ignore this column' },
+    { value: 'needs_review_hold', label: 'Hold for review' },
+    { value: 'label_type', label: 'Label or packing type' },
+    { value: 'label_material', label: 'Label material' },
+    { value: 'label_placement', label: 'Placement' },
+    { value: 'label_attachment_method', label: 'Attachment method' },
+    { value: 'label_care_content_text', label: 'Care and fibre text' },
+    { value: 'label_country_of_origin', label: 'Country of origin' },
+    { value: 'label_dimensions', label: 'Dimensions' },
+    { value: 'label_notes', label: 'Label or packing notes' },
+    EXTRA_FIELD_CHOICE,
+  ],
+  quality: [
+    { value: 'unmapped_ignore', label: 'Ignore this column' },
+    { value: 'needs_review_hold', label: 'Hold for review' },
+    { value: 'quality_code', label: 'Check code' },
+    { value: 'quality_category', label: 'Check category' },
+    { value: 'quality_required_spec', label: 'Required specification' },
+    { value: 'quality_planned_test', label: 'Planned test' },
+    { value: 'quality_test_method', label: 'Test standard (ISO / AATCC)' },
+    { value: 'quality_acceptance_criteria', label: 'Pass criteria' },
+    { value: 'quality_actual_result', label: 'Test result' },
+    { value: 'quality_notes', label: 'Quality notes' },
+    EXTRA_FIELD_CHOICE,
+  ],
+  project_metadata: [
+    { value: 'unmapped_ignore', label: 'Ignore this column' },
+    { value: 'needs_review_hold', label: 'Hold for review' },
+    { value: 'style_code', label: 'Style code' },
+    { value: 'style_name', label: 'Style name' },
+    { value: 'style_season', label: 'Season or collection' },
+    { value: 'style_customer_reference', label: 'Customer reference' },
+    { value: 'style_subcategory', label: 'Subcategory' },
+    { value: 'style_summary', label: 'Product summary' },
+    { value: 'style_intended_use', label: 'Intended use' },
+    { value: 'style_fit_description', label: 'Fit description' },
+    { value: 'style_target_gender', label: 'Target gender or fit' },
+    { value: 'style_country_of_origin', label: 'Country of origin' },
+    { value: 'style_technical_notes', label: 'Technical notes' },
+    EXTRA_FIELD_CHOICE,
+  ],
 };
 
 export const NUMBER_FORMAT_LABELS: Partial<Record<ImportTargetDomain, string>> = {

@@ -216,6 +216,10 @@ export const ExtractedTableSheetSchema = z.object({
     'materials_table',
     'construction_table',
     'colorways_table',
+    'artwork_table',
+    'labels_packaging_table',
+    'quality_table',
+    'project_metadata_table',
     'generic_unclassified',
   ]),
   candidateConfidenceReason: z.string(),
@@ -378,6 +382,44 @@ export const ColumnMappingTargetFieldSchema = z.enum([
   'colorway_pantone_ref',
   'colorway_hex',
   'colorway_status',
+  // Artwork & Decoration fields
+  'artwork_code',
+  'artwork_name',
+  'artwork_method',
+  'artwork_placement',
+  'artwork_dimensions',
+  'artwork_colors',
+  'artwork_notes',
+  // Labels & Packaging fields
+  'label_type',
+  'label_material',
+  'label_placement',
+  'label_attachment_method',
+  'label_care_content_text',
+  'label_country_of_origin',
+  'label_dimensions',
+  'label_notes',
+  // Quality & Test Requirement fields
+  'quality_code',
+  'quality_category',
+  'quality_required_spec',
+  'quality_planned_test',
+  'quality_test_method',
+  'quality_acceptance_criteria',
+  'quality_actual_result',
+  'quality_notes',
+  // Project / Style Metadata fields
+  'style_code',
+  'style_name',
+  'style_season',
+  'style_customer_reference',
+  'style_subcategory',
+  'style_summary',
+  'style_intended_use',
+  'style_fit_description',
+  'style_target_gender',
+  'style_country_of_origin',
+  'style_technical_notes',
 ]);
 export type ColumnMappingTargetField = z.infer<typeof ColumnMappingTargetFieldSchema>;
 
@@ -570,7 +612,98 @@ export const ImportHistoryJobRecordSchema = z.object({
   warningsCount: z.number().int().min(0),
   appliedChangesSummary: z.array(z.string()).default([]),
   warnings: z.array(z.string()).default([]),
+  sheetNames: z.array(z.string()).default([]),
   createdAt: z.string(),
   committedAt: z.string().nullable().default(null),
 });
 export type ImportHistoryJobRecord = z.infer<typeof ImportHistoryJobRecordSchema>;
+
+// ============================================================================
+// 5. MULTI-SHEET WORKBOOK BATCH IMPORT & ONBOARDING INSPECTION SCHEMAS
+// ============================================================================
+
+export const SuggestedWorkbookSheetMappingSchema = z.object({
+  sheetId: z.string().min(1),
+  sheetName: z.string().min(1),
+  included: z.boolean(),
+  isHiddenSheet: z.boolean().default(false),
+  totalRowCount: z.number().int().min(0),
+  candidateTableType: ExtractedTableSheetSchema.shape.candidateTableType,
+  candidateConfidenceReason: z.string(),
+  mappingConfig: ImportMappingConfigurationSchema,
+});
+export type SuggestedWorkbookSheetMapping = z.infer<typeof SuggestedWorkbookSheetMappingSchema>;
+
+export const BatchImportPreviewRequestSchema = z.object({
+  sheetMappings: z.array(ImportMappingConfigurationSchema).min(1),
+});
+export type BatchImportPreviewRequest = z.infer<typeof BatchImportPreviewRequestSchema>;
+
+export const BatchSheetPreviewPlanSchema = z.object({
+  sheetId: z.string().min(1),
+  sheetName: z.string().min(1),
+  targetDomain: ImportTargetDomainSchema,
+  previewPlan: ImportPreviewPlanSchema,
+});
+export type BatchSheetPreviewPlan = z.infer<typeof BatchSheetPreviewPlanSchema>;
+
+export const BatchImportPreviewPlanSchema = z.object({
+  batchPreviewPlanId: z.string().min(1),
+  importSessionId: z.string().min(1),
+  projectId: z.string().min(1),
+  basedOnProjectRevision: z.number().int().min(1),
+  basedOnProjectUpdatedAt: z.string().optional(),
+  sourceAssetId: z.string().min(1),
+  fileName: z.string().min(1),
+  fileSha256Hex: z.string().min(8),
+  generatedAt: z.string(),
+  previouslyImportedSheetNames: z.array(z.string()).default([]),
+  sheetPlans: z.array(BatchSheetPreviewPlanSchema),
+  summaryCounts: z.object({
+    includedSheetsCount: z.number().int().min(0),
+    totalCandidateRows: z.number().int().min(0),
+    newEntitiesCount: z.number().int().min(0),
+    updatedEntitiesCount: z.number().int().min(0),
+    unchangedOrSkippedCount: z.number().int().min(0),
+    conflictingEntitiesCount: z.number().int().min(0),
+    verificationInvalidationsCount: z.number().int().min(0),
+    rejectedRowsCount: z.number().int().min(0),
+  }),
+  blockingErrors: z.array(z.string()),
+  warnings: z.array(z.string()),
+});
+export type BatchImportPreviewPlan = z.infer<typeof BatchImportPreviewPlanSchema>;
+
+export const BatchImportCommitRequestSchema = z.object({
+  batchPreviewPlanId: z.string().min(1),
+  expectedProjectRevision: z.number().int().min(1),
+  idempotencyKey: z.string().min(4).max(120),
+  userConfirmedCommit: z.boolean(),
+  userConfirmedVerificationInvalidation: z.boolean().default(false),
+  rowActionOverridesBySheet: z
+    .record(z.string(), z.record(z.string(), ImportRowActionDecisionSchema))
+    .default({}),
+});
+export type BatchImportCommitRequest = z.infer<typeof BatchImportCommitRequestSchema>;
+
+export const OnboardingImportInspectionSchema = z.object({
+  fileName: z.string().min(1),
+  detectedFormat: ImportFileFormatSchema,
+  suggestedStyleName: z.string(),
+  suggestedStyleCode: z.string(),
+  suggestedCategoryId: z.string().nullable().default(null),
+  suggestedSeason: z.string().default(''),
+  suggestedUnit: MeasurementUnitSchema.nullable().default(null),
+  sheetCount: z.number().int().min(0),
+  sheets: z.array(
+    z.object({
+      sheetId: z.string(),
+      sheetName: z.string(),
+      rowCount: z.number().int().min(0),
+      suggestedDomain: ImportTargetDomainSchema,
+      recognized: z.boolean(),
+    })
+  ),
+  warnings: z.array(z.string()).default([]),
+});
+export type OnboardingImportInspection = z.infer<typeof OnboardingImportInspectionSchema>;

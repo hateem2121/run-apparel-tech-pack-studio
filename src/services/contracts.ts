@@ -375,6 +375,8 @@ export interface ITemplateLibraryRepository {
 }
 
 import {
+  BatchImportCommitRequest,
+  BatchImportPreviewPlan,
   ImportCommitRequest,
   ImportHistoryJobRecord,
   ImportMappingConfiguration,
@@ -382,6 +384,7 @@ import {
   ImportTargetDomain,
   ParsedImportDocument,
   SavedMappingProfile,
+  SuggestedWorkbookSheetMapping,
 } from '../domain/importSchemas';
 
 /**
@@ -395,7 +398,9 @@ export interface IDocumentImportRepository {
   ): Promise<{
     parsedDoc: ParsedImportDocument;
     suggestedMapping: ImportMappingConfiguration;
+    suggestedBatchMappings: SuggestedWorkbookSheetMapping[];
     previouslyImportedSameFileCount: number;
+    previouslyImportedSheetNames: string[];
   }>;
   getImportSession(
     actor: ActorIdentity,
@@ -404,6 +409,7 @@ export interface IDocumentImportRepository {
   ): Promise<{
     parsedDoc: ParsedImportDocument;
     latestPreviewPlan: ImportPreviewPlan | null;
+    latestBatchPreviewPlan: BatchImportPreviewPlan | null;
     status: string;
   }>;
   updateImportSessionParsedDoc(
@@ -424,6 +430,22 @@ export interface IDocumentImportRepository {
     projectId: string,
     importSessionId: string,
     commitRequest: ImportCommitRequest
+  ): Promise<{
+    project: TechPackProject;
+    importJob: ImportHistoryJobRecord;
+    wasIdempotentReplay: boolean;
+  }>;
+  generateAndSaveBatchImportPreview(
+    actor: ActorIdentity,
+    projectId: string,
+    importSessionId: string,
+    sheetMappings: ImportMappingConfiguration[]
+  ): Promise<BatchImportPreviewPlan>;
+  commitBatchImportPlanTransactionally(
+    actor: ActorIdentity,
+    projectId: string,
+    importSessionId: string,
+    commitRequest: BatchImportCommitRequest
   ): Promise<{
     project: TechPackProject;
     importJob: ImportHistoryJobRecord;
