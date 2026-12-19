@@ -15,6 +15,7 @@ import {
 } from '../../../domain/sampleSchemas';
 import type { TechPackProject, WorkspaceRole } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
+import { blobToBase64 } from '../../../services/browserUpload';
 import { Button } from '../../components/Button';
 import { Select, SelectItem } from '../../components/Select';
 import { SAMPLES_STEP } from '../../copy/terms';
@@ -62,12 +63,7 @@ async function photoToJpegBase64(file: File): Promise<string> {
   bitmap.close();
   const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.85));
   if (!blob) throw new Error('This browser cannot prepare the photo.');
-  const bytes = new Uint8Array(await blob.arrayBuffer());
-  let binary = '';
-  for (let index = 0; index < bytes.length; index += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
-  }
-  return btoa(binary);
+  return blobToBase64(blob);
 }
 
 /**

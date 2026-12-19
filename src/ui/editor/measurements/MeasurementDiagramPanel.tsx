@@ -2,6 +2,7 @@ import { Camera, Crosshair, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import type { PointOfMeasure, TechPackProject } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
+import { blobToBase64 } from '../../../services/browserUpload';
 import {
   getCategoryDiagramSpec,
   mapDiagramPointToArtboard,
@@ -17,15 +18,6 @@ export type MeasurementDiagramPanelProps = {
   onSelectPom(pomId: string): void;
   onChangeProjectDraft(next: TechPackProject): void;
 };
-
-async function fileToBase64(file: File): Promise<string> {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  }
-  return btoa(binary);
-}
 
 /**
  * Interactive visual measurement guide shown in BOTH Card and Table views.
@@ -80,7 +72,7 @@ export function MeasurementDiagramPanel({
       const { asset } = await techPackApiClient.uploadProjectAsset(project.id, {
         fileName: file.name,
         mimeType: file.type || 'image/png',
-        contentBase64OrUtf8: await fileToBase64(file),
+        contentBase64OrUtf8: await blobToBase64(file),
         encoding: 'base64',
         assetCategory: 'technical_drawing',
         isSubmissionShared: true,

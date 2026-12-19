@@ -3,6 +3,7 @@ import { useMemo, useRef, useState } from 'react';
 import type { ProjectAssetRecord, TechnicalDrawingDoc, TechPackProject } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
 import { downloadBlob } from '../../../services/browserDownload';
+import { blobToBase64 } from '../../../services/browserUpload';
 import {
   drawingDocumentService,
   ensureHydratedDrawingDoc,
@@ -80,15 +81,10 @@ export function DrawingsStep({
     if (!file || !activeDrawing || isReadOnly) return;
     setUnderlayBusy(true);
     try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      let binary = '';
-      for (let i = 0; i < bytes.length; i += 0x8000) {
-        binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-      }
       const res = await techPackApiClient.uploadProjectAsset(project.id, {
         fileName: file.name,
         mimeType: file.type || 'image/png',
-        contentBase64OrUtf8: btoa(binary),
+        contentBase64OrUtf8: await blobToBase64(file),
         encoding: 'base64',
         assetCategory: 'technical_drawing',
         isSubmissionShared: true,
