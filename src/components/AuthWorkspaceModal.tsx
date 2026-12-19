@@ -3,6 +3,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { StatusMessage } from '../ui/components/StatusMessage';
 import { WorkspaceRole } from '../domain/schemas';
 import { ApiRequestError, techPackApiClient } from '../services/apiClient';
+import { getSupportUrl, isExternalSupportUrl } from '../ui/shell/supportLink';
 import {
   AccountProfileRecord,
   ActiveSessionSummary,
@@ -624,7 +625,18 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
             <section className="mx-auto max-w-lg space-y-4 rounded-lg border border-hair bg-raised p-4 sm:p-5">
               <h3 className="text-lg font-semibold">Reset your password</h3>
               {emailDeliveryMode === 'unavailable' ? (
-                <p className="text-sm text-muted">Password reset email is unavailable. Contact your workspace administrator for help.</p>
+                <p className="text-sm text-muted">
+                  Password reset email is unavailable. Contact your workspace administrator or{' '}
+                  <a
+                    href={getSupportUrl()}
+                    target={isExternalSupportUrl(getSupportUrl()) ? '_blank' : undefined}
+                    rel={isExternalSupportUrl(getSupportUrl()) ? 'noopener noreferrer' : undefined}
+                    className="font-semibold text-text underline underline-offset-4 decoration-line-control hover:decoration-text"
+                  >
+                    contact support
+                  </a>{' '}
+                  for help.
+                </p>
               ) : (
                 <form onSubmit={handleRequestRecovery} className="space-y-3">
                   <div>

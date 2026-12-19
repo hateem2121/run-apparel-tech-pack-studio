@@ -70,6 +70,34 @@ export function shouldBlockNavigationForUnsaved(
   );
 }
 
+export type OnlineAutosaveRecoveryOptions = {
+  canRetry(): boolean;
+  onRetry(): Promise<unknown> | void;
+  target?: Pick<EventTarget, 'addEventListener' | 'removeEventListener'> | null;
+};
+
+/**
+ * Listens for browser `online` events and triggers a single recovery save when
+ * `canRetry()` returns true (e.g. `autosaveStatus === 'error'` and no conflict or
+ * session expiry dialog is blocking).
+ */
+export function createOnlineAutosaveRecovery({
+  canRetry,
+  onRetry,
+  target = typeof window !== 'undefined' ? window : null,
+}: OnlineAutosaveRecoveryOptions): () => void {
+  if (!target) return () => undefined;
+  const onOnline = () => {
+    if (canRetry()) {
+      void onRetry();
+    }
+  };
+  target.addEventListener('online', onOnline);
+  return () => {
+    target.removeEventListener('online', onOnline);
+  };
+}
+
 export function shouldGuardAlertNavigation(params: {
   activeNav: string;
   currentProjectId: string | null;

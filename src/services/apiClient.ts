@@ -155,43 +155,176 @@ function takeEarlyRequest(path: string, method: string, options: RequestInit): P
   return pending;
 }
 
-async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
+export const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+export const DEFAULT_MAX_RETRIES = 2;
+export const DEFAULT_RETRY_BASE_DELAY_MS = 250;
+
+export interface ApiRequestOptions extends RequestInit {
+  timeoutMs?: number;
+  maxRetries?: number;
+  retryBaseDelayMs?: number;
+}
+
+function hasIdempotencyKey(headers: Record<string, string>): boolean {
+  return Object.entries(headers).some(
+    ([key, value]) => /^(x-)?idempotency-key$/i.test(key) && typeof value === 'string' && value.trim().length > 0,
+  );
+}
+
+function isRetryableMethod(method: string, headers: Record<string, string>): boolean {
+  return (
+    method === 'GET' ||
+    method === 'HEAD' ||
+    method === 'PUT' ||
+    method === 'DELETE' ||
+    method === 'OPTIONS' ||
+    hasIdempotencyKey(headers)
+  );
+}
+
+function createAbortError(reason?: unknown): Error {
+  if (reason instanceof Error) return reason;
+  const err = new Error('The operation was aborted.');
+  err.name = 'AbortError';
+  return err;
+}
+
+function sleepWithSignal(delayMs: number, signal?: AbortSignal | null): Promise<void> {
+  if (delayMs <= 0) {
+    if (signal?.aborted) return Promise.reject(createAbortError(signal.reason));
+    return Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(createAbortError(signal.reason));
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(createAbortError(signal?.reason));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, delayMs);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+export async function apiRequest<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
+  const {
+    timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+    maxRetries = DEFAULT_MAX_RETRIES,
+    retryBaseDelayMs = DEFAULT_RETRY_BASE_DELAY_MS,
+    signal: callerSignal,
+    ...fetchOptions
+  } = options;
+
   const fixtureKey = getActiveFixtureKey();
-  const method = (options.method || 'GET').toUpperCase();
+  const method = (fetchOptions.method || 'GET').toUpperCase();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     'x-dev-actor-fixture': fixtureKey,
-    ...(options.headers as Record<string, string>),
+    ...(fetchOptions.headers as Record<string, string>),
   };
 
   if (inMemoryCsrfToken && method !== 'GET' && method !== 'HEAD') {
     headers['x-csrf-token'] = inMemoryCsrfToken;
   }
 
-  const early = takeEarlyRequest(path, method, options);
-  const response = await (early ?? fetch(path, {
-    ...options,
-    credentials: 'same-origin',
-    headers,
-  }));
+  const maxAttempts = 1 + (isRetryableMethod(method, headers) ? Math.max(0, maxRetries) : 0);
 
-  const data = await response.json().catch(() => {
-    if (response.ok) {
-      throw new ApiRequestError('The studio received an incomplete reply. Please try again.', response.status);
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    if (callerSignal?.aborted) {
+      throw createAbortError(callerSignal.reason);
     }
-    return null;
-  });
-  if (data && typeof data.csrfToken === 'string') {
-    inMemoryCsrfToken = data.csrfToken;
+
+    const attemptController = new AbortController();
+    let timedOut = false;
+    const onCallerAbort = () => {
+      attemptController.abort(callerSignal?.reason);
+    };
+    callerSignal?.addEventListener('abort', onCallerAbort, { once: true });
+
+    const timeoutId =
+      timeoutMs > 0
+        ? setTimeout(() => {
+            timedOut = true;
+            attemptController.abort(new Error('Request timed out'));
+          }, timeoutMs)
+        : null;
+
+    let shouldRetry = false;
+    try {
+      const early = attempt === 0 && !callerSignal ? takeEarlyRequest(path, method, fetchOptions) : undefined;
+      const response = await (early ??
+        fetch(path, {
+          ...fetchOptions,
+          credentials: 'same-origin',
+          headers,
+          signal: attemptController.signal,
+        }));
+
+      const data = await response.json().catch(() => {
+        if (response.ok) {
+          throw new ApiRequestError('The studio received an incomplete reply. Please try again.', response.status);
+        }
+        return null;
+      });
+      if (data && typeof data.csrfToken === 'string') {
+        inMemoryCsrfToken = data.csrfToken;
+      }
+
+      if (!response.ok) {
+        if (response.status === 401 && shouldNotifyUnauthorized(path)) {
+          for (const listener of unauthorizedListeners) listener();
+        }
+        const err = new ApiRequestError(
+          data?.error || `Request failed with status ${response.status}`,
+          response.status,
+          data?.code,
+        );
+        if (response.status >= 500 && response.status < 600 && attempt + 1 < maxAttempts) {
+          shouldRetry = true;
+        } else {
+          throw err;
+        }
+      } else {
+        return data as T;
+      }
+    } catch (err) {
+      if (callerSignal?.aborted) {
+        throw err;
+      }
+      if (timedOut) {
+        const timeoutError = new ApiRequestError(
+          'The request timed out. Please check your connection and try again.',
+          408,
+          'TIMEOUT',
+        );
+        if (attempt + 1 < maxAttempts) {
+          shouldRetry = true;
+        } else {
+          throw timeoutError;
+        }
+      } else if (err instanceof ApiRequestError) {
+        throw err;
+      } else if (attempt + 1 < maxAttempts) {
+        shouldRetry = true;
+      } else {
+        throw err;
+      }
+    } finally {
+      if (timeoutId !== null) clearTimeout(timeoutId);
+      callerSignal?.removeEventListener('abort', onCallerAbort);
+    }
+
+    if (shouldRetry) {
+      await sleepWithSignal(retryBaseDelayMs * (attempt + 1), callerSignal);
+    }
   }
 
-  if (!response.ok) {
-    if (response.status === 401 && shouldNotifyUnauthorized(path)) {
-      for (const listener of unauthorizedListeners) listener();
-    }
-    throw new ApiRequestError(data?.error || `Request failed with status ${response.status}`, response.status, data?.code);
-  }
-  return data as T;
+  throw new ApiRequestError('Request failed after retries.', 503);
 }
 
 async function apiBinaryDownload(

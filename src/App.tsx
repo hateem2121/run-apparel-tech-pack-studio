@@ -22,6 +22,7 @@ import { SessionReauthDialog } from './ui/account/SessionReauthDialog';
 import { Dialog } from './ui/components/Dialog';
 import {
   createDebouncedAutosaveScheduler,
+  createOnlineAutosaveRecovery,
   executeLeaveSave,
   handlePopstateWithUnsavedGuard,
   shouldBlockNavigationForUnsaved,
@@ -1088,20 +1089,25 @@ export default function App() {
   const handleSaveProjectRef = useRef(handleSaveProject);
   handleSaveProjectRef.current = handleSaveProject;
 
+  const canAutosaveNow = useCallback(
+    () =>
+      Boolean(projectDraftRef.current && savedProjectRef.current) &&
+      !conflictError &&
+      !currentSaveRef.current &&
+      !sessionExpiredOpen &&
+      projectDraftRef.current?.lifecycleState !== 'archived' &&
+      currentActorRef.current?.role !== 'factory' &&
+      !(
+        (currentActorRef.current?.role === 'staff' || currentActorRef.current?.role === 'admin') &&
+        projectDraftRef.current?.organizationId !== currentActorRef.current?.organizationId
+      ),
+    [conflictError, sessionExpiredOpen],
+  );
+
   useEffect(() => {
     const scheduler = createDebouncedAutosaveScheduler({
       delayMs: 2500,
-      canSave: () =>
-        Boolean(projectDraftRef.current && savedProjectRef.current) &&
-        !conflictError &&
-        !currentSaveRef.current &&
-        !sessionExpiredOpen &&
-        projectDraftRef.current?.lifecycleState !== 'archived' &&
-        currentActorRef.current?.role !== 'factory' &&
-        !(
-          (currentActorRef.current?.role === 'staff' || currentActorRef.current?.role === 'admin') &&
-          projectDraftRef.current?.organizationId !== currentActorRef.current?.organizationId
-        ),
+      canSave: canAutosaveNow,
       onSave: () => handleSaveProjectRef.current(false),
     });
     autosaveSchedulerRef.current = scheduler;
@@ -1109,7 +1115,14 @@ export default function App() {
       scheduler.cancel();
       autosaveSchedulerRef.current = null;
     };
-  }, [conflictError, sessionExpiredOpen]);
+  }, [canAutosaveNow]);
+
+  useEffect(() => {
+    return createOnlineAutosaveRecovery({
+      canRetry: () => autosaveStatus === 'error' && canAutosaveNow(),
+      onRetry: () => handleSaveProjectRef.current(false),
+    });
+  }, [autosaveStatus, canAutosaveNow]);
 
   useEffect(() => {
     return registerUnauthorizedHandler(() => {
