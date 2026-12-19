@@ -1065,7 +1065,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
 
       {/* Modal: Instantiate Project from Template */}
       {showInstantiateModal && selectedTemplate && (
-        <div ref={instantiateDialog} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Create project from template" className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4">
+        <div ref={instantiateDialog} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Create project from template" className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-scrim p-4">
           <div
             className="max-h-[calc(100dvh-2rem)] w-full max-w-xl overflow-y-auto rounded-xl border border-line-control bg-raised p-4 shadow-xl sm:p-6"
             data-testid="modal-instantiate-template"
@@ -1165,7 +1165,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
 
       {/* Modal: Staff / Admin Create Master Template Draft */}
       {showCreateDraftModal && isStaffOrAdmin && (
-        <div ref={createDraftDialog} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Create template draft" className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4">
+        <div ref={createDraftDialog} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Create template draft" className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-scrim p-4">
           <div
             className="max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto rounded-xl border border-line-control bg-raised p-4 shadow-xl sm:p-6"
             data-testid="modal-create-template-draft"

@@ -18,7 +18,7 @@ export function MeasurementRemovalDialog({ plan, onClose, onEditFormula, onRemov
 
   return createPortal(
     <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={descriptionId}
-      className="fixed inset-0 z-[70] grid place-items-center bg-black/55 p-3">
+      className="fixed inset-0 z-[70] grid place-items-center bg-scrim p-3">
       <div className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-lg flex-col rounded-panel border border-line bg-raised text-text shadow-xl">
         <header className="border-b border-hair px-4 py-3 sm:px-5">
           <h2 id={titleId} className="text-lg font-semibold text-text">Remove measurement</h2>

@@ -489,7 +489,7 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-2 sm:p-4"
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-2 sm:p-4"
       ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="auth-workspace-modal-title">
       <div className="flex max-h-[calc(100dvh-1rem)] w-full min-w-0 max-w-4xl flex-col overflow-hidden rounded-xl border border-line-control bg-surface text-text shadow-xl sm:max-h-[90dvh]">
         <header className="flex flex-wrap items-center justify-between gap-2 border-b border-hair bg-raised p-3 sm:p-4">

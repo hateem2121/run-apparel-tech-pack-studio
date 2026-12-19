@@ -31,6 +31,7 @@
   --color-muted: #62655a;
   --color-line: rgb(29 31 26 / 0.18);
   --color-line-control: rgb(29 31 26 / 0.55);
+  --color-scrim: rgb(29 31 26 / 0.45);
   --color-volt: #cdf345;
   --color-volt-deep: #586c05;
   --color-danger: #b3261e;
@@ -75,8 +76,14 @@
   }
 }
 
+:root,
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
 /* The Night Shift: chosen, or the system's choice when nothing is chosen. */
 :root[data-theme='dark'] {
+  color-scheme: dark;
   --color-bg: #1c1f18;
   --color-surface: #23271f;
   --color-wash: #2c3126;
@@ -85,6 +92,7 @@
   --color-muted: #a2a695;
   --color-line: rgb(236 235 228 / 0.18);
   --color-line-control: rgb(236 235 228 / 0.55);
+  --color-scrim: rgb(10 12 8 / 0.72);
   --color-danger: #f2b8b5;
   --color-btn-bg: #cdf345;
   --color-btn-text: #1d1f1a;
@@ -96,6 +104,7 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
+    color-scheme: dark;
     --color-bg: #1c1f18;
     --color-surface: #23271f;
     --color-wash: #2c3126;
@@ -104,6 +113,7 @@
     --color-muted: #a2a695;
     --color-line: rgb(236 235 228 / 0.18);
     --color-line-control: rgb(236 235 228 / 0.55);
+    --color-scrim: rgb(10 12 8 / 0.72);
     --color-danger: #f2b8b5;
     --color-btn-bg: #cdf345;
     --color-btn-text: #1d1f1a;
@@ -120,11 +130,13 @@
  * rise to ink at 50% and 65% so they reach 3:1 (WCAG 1.4.11).
  */
 :root[data-theme='high-contrast'] {
+  color-scheme: light;
   --color-muted: #47493f;
   --color-volt-deep: #3c4e00;
   --color-danger: #950000;
   --color-line: rgb(29 31 26 / 0.5);
   --color-line-control: rgb(29 31 26 / 0.65);
+  --color-scrim: rgb(29 31 26 / 0.65);
   --color-focus: #3c4e00;
   --color-accent: #3c4e00;
   --color-done: #3c4e00;
@@ -139,6 +151,7 @@
     --color-danger: #950000;
     --color-line: rgb(29 31 26 / 0.5);
     --color-line-control: rgb(29 31 26 / 0.65);
+    --color-scrim: rgb(29 31 26 / 0.65);
     --color-focus: #3c4e00;
     --color-accent: #3c4e00;
     --color-done: #3c4e00;
@@ -149,6 +162,7 @@
     --color-muted: #cfd2c2;
     --color-volt-deep: #3c4e00;
     --color-line: rgb(236 235 228 / 0.55);
+    --color-scrim: rgb(0 0 0 / 0.80);
   }
 }
 
@@ -159,7 +173,30 @@
     --color-danger: #f2b8b5;
     --color-line: rgb(236 235 228 / 0.55);
     --color-line-control: rgb(236 235 228 / 0.55);
+    --color-scrim: rgb(0 0 0 / 0.80);
     --color-focus: #cdf345;
     --color-accent: #cdf345;
+    --color-done: #cdf345;
+    --color-warning: #f6c465;
+  }
+}
+
+@media (forced-colors: active) {
+  :root[data-theme],
+  :root:not([data-theme]) {
+    --color-bg: Canvas;
+    --color-surface: Canvas;
+    --color-wash: Canvas;
+    --color-raised: Canvas;
+    --color-text: CanvasText;
+    --color-muted: GrayText;
+    --color-line: ButtonBorder;
+    --color-line-control: ButtonBorder;
+    --color-focus: Highlight;
+    --color-accent: Highlight;
+  }
+
+  [role='dialog'] {
+    border: 1px solid CanvasText;
   }
 }

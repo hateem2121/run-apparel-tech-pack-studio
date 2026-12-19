@@ -29,7 +29,7 @@ export function MeasurementCodeDialog({ rows, source, onApply, onClose }: {
 
   return createPortal(
     <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={title}
-      className="fixed inset-0 z-[70] grid place-items-center bg-black/55 p-3">
+      className="fixed inset-0 z-[70] grid place-items-center bg-scrim p-3">
       <form className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-lg flex-col rounded-panel border border-line bg-raised text-text shadow-xl"
         onSubmit={event => { event.preventDefault(); if (canApply) onApply(plan.code, plan.changedFormulas); }}>
         <header className="border-b border-hair px-4 py-3 sm:px-5">

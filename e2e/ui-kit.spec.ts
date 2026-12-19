@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { axeViolations, measureScreen } from './support/metrics.ts';
+import { axeViolations, measureScreen, waitForStillScreen } from './support/metrics.ts';
 import { setTheme } from './support/studio.ts';
 
 // Plan 1, Task 4: the building blocks on React Aria Components, checked on a
@@ -288,3 +288,74 @@ test('StepFlow: Next waits until the step is complete and says why', async ({ pa
   await expect(flow).toBeHidden();
   await expect(page.getByTestId('flow-result')).toHaveText('Trail hoodie, cm');
 });
+
+test('scrim token, color-scheme, dark high-contrast tokens, and forced-colors fallbacks', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'Token and media-query checks are width-independent.');
+  await openKit(page);
+
+  // Meta tag is present in <head>.
+  await expect(page.locator('head meta[name="color-scheme"]')).toHaveAttribute('content', 'light dark');
+
+  // Light theme: color-scheme is light, Dialog backdrop uses light scrim.
+  await setTheme(page, 'light');
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe('light');
+  await page.getByRole('button', { name: 'Open a dialog' }).click();
+  await page.getByRole('dialog', { name: 'Remove this measurement?' }).waitFor();
+  expect(await page.locator('.bg-scrim').evaluate(el => getComputedStyle(el).backgroundColor)).toBe('rgba(29, 31, 26, 0.45)');
+  await page.keyboard.press('Escape');
+
+  // Explicit dark theme: color-scheme is dark, Dialog backdrop uses dark scrim.
+  await setTheme(page, 'dark');
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe('dark');
+  await page.getByRole('button', { name: 'Open a dialog' }).click();
+  await page.getByRole('dialog', { name: 'Remove this measurement?' }).waitFor();
+  expect(await page.locator('.bg-scrim').evaluate(el => getComputedStyle(el).backgroundColor)).toBe('rgba(10, 12, 8, 0.72)');
+  await page.keyboard.press('Escape');
+
+  // High-contrast light theme: color-scheme is light, scrim is high-contrast light.
+  await setTheme(page, 'high-contrast');
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe('light');
+  await page.getByRole('button', { name: 'Open a dialog' }).click();
+  await page.getByRole('dialog', { name: 'Remove this measurement?' }).waitFor();
+  expect(await page.locator('.bg-scrim').evaluate(el => getComputedStyle(el).backgroundColor)).toBe('rgba(29, 31, 26, 0.65)');
+  await page.keyboard.press('Escape');
+
+  // System dark mode (no data-theme) + Sheet backdrop + dark high-contrast status tokens.
+  await openKit2(page);
+  await page.evaluate(() => delete document.documentElement.dataset.theme);
+  await page.emulateMedia({ colorScheme: 'dark', contrast: 'no-preference' });
+  await waitForStillScreen(page);
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe('dark');
+  await page.getByRole('button', { name: 'Open alerts' }).click();
+  await page.getByRole('dialog', { name: 'Alerts' }).waitFor();
+  expect(await page.locator('.bg-scrim').evaluate(el => getComputedStyle(el).backgroundColor)).toBe('rgba(10, 12, 8, 0.72)');
+
+  // Dark + prefers-contrast: more restores --color-done and --color-warning and dark HC scrim.
+  await page.emulateMedia({ colorScheme: 'dark', contrast: 'more' });
+  await waitForStillScreen(page);
+  const darkHcTokens = await page.evaluate(() => {
+    const cs = getComputedStyle(document.documentElement);
+    return {
+      matches: window.matchMedia('(prefers-contrast: more) and (prefers-color-scheme: dark)').matches,
+      done: cs.getPropertyValue('--color-done').trim().toLowerCase(),
+      warning: cs.getPropertyValue('--color-warning').trim().toLowerCase(),
+      scrimVar: cs.getPropertyValue('--color-scrim').trim(),
+      scrimBg: getComputedStyle(document.querySelector('.bg-scrim')!).backgroundColor,
+    };
+  });
+  expect(darkHcTokens.matches).toBe(true);
+  expect(darkHcTokens.done).toBe('#cdf345');
+  expect(darkHcTokens.warning).toBe('#f6c465');
+  expect(darkHcTokens.scrimBg).toBe('rgba(0, 0, 0, 0.8)');
+
+  // Forced colors mode: [role="dialog"] renders a visible 1px solid border.
+  await page.emulateMedia({ forcedColors: 'active' });
+  await waitForStillScreen(page);
+  const dialogBorder = await page.getByRole('dialog', { name: 'Alerts' }).evaluate(el => {
+    const cs = getComputedStyle(el);
+    return { width: cs.borderTopWidth, style: cs.borderTopStyle };
+  });
+  expect(dialogBorder.width).toBe('1px');
+  expect(dialogBorder.style).toBe('solid');
+});
+

@@ -20,7 +20,7 @@ const WIDTHS = { narrow: 'sm:max-w-md', wide: 'sm:max-w-xl' };
  */
 export function Sheet({ title, children, width = 'narrow', ...overlayProps }: SheetProps) {
   return (
-    <ModalOverlay {...overlayProps} isDismissable className="fixed inset-0 z-50 flex justify-end bg-text/40">
+    <ModalOverlay {...overlayProps} isDismissable className="fixed inset-0 z-50 flex justify-end bg-scrim">
       <Modal
         className={`flex h-dvh w-full flex-col bg-raised text-text shadow-2xl motion-safe:data-entering:animate-sheet-in ${WIDTHS[width]}`}
       >
