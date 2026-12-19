@@ -13,7 +13,7 @@ import { labelComponents, type LabelComponent } from './labelComponents';
 import { sizeLabelLines, trackingLabelLines } from './productSafetyEngine';
 import { sharedStepName } from './stepNames';
 
-export { labelComponents, type LabelComponent };
+export { labelComponents,  };
 
 /**
  * Label sheets per market (gap list item 2). Each sheet lists what the label must say and what is
@@ -32,7 +32,7 @@ export { labelComponents, type LabelComponent };
  * - UK and UAE: not read at the source; the sheets follow the EU (UK) and Saudi (UAE) pattern and say so.
  */
 
-export type LabelLineStatus = 'ok' | 'missing' | 'draft';
+type LabelLineStatus = 'ok' | 'missing' | 'draft';
 
 export interface LabelLine {
   label?: string;
@@ -42,7 +42,7 @@ export interface LabelLine {
   status: LabelLineStatus;
 }
 
-export interface LabelSheetSection {
+interface LabelSheetSection {
   heading: string;
   lines: LabelLine[];
 }
@@ -67,7 +67,7 @@ export const COUNTRY_NAMES: Record<string, string> = {
 };
 
 /** Drafted Arabic country names, shown as drafts until someone checks them. */
-export const ARABIC_COUNTRY_NAMES_DRAFT: Record<string, string> = {
+const ARABIC_COUNTRY_NAMES_DRAFT: Record<string, string> = {
   PK: 'باكستان', CN: 'الصين', BD: 'بنغلاديش', IN: 'الهند', TR: 'تركيا', VN: 'فيتنام', LK: 'سريلانكا',
   ID: 'إندونيسيا', KH: 'كمبوديا', EG: 'مصر', MA: 'المغرب', JO: 'الأردن', PT: 'البرتغال', IT: 'إيطاليا',
   SA: 'المملكة العربية السعودية', AE: 'الإمارات العربية المتحدة',

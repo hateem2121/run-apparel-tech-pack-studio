@@ -12,7 +12,7 @@ import { ActorIdentity, IBackupRestoreService } from './contracts';
  * Deterministic portable checksum (FNV-1a 64-bit / dual-lane hex digest)
  * Works identically in browser and Node/Cloudflare Workers without requiring native OpenSSL.
  */
-export function computeDeterministicChecksum(payload: string): string {
+function computeDeterministicChecksum(payload: string): string {
   let h1 = 0xdeadbeef ^ payload.length;
   let h2 = 0x41c6ce57 ^ payload.length;
   for (let i = 0, ch; i < payload.length; i++) {
@@ -27,7 +27,7 @@ export function computeDeterministicChecksum(payload: string): string {
   return `fnv64-${hex1}${hex2}`;
 }
 
-export class BackupRestoreService implements IBackupRestoreService {
+class BackupRestoreService implements IBackupRestoreService {
   createPortableArchive(
     actor: ActorIdentity,
     project: TechPackProject,

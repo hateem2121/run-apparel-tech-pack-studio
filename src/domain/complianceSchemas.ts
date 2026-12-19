@@ -43,7 +43,7 @@ export const TARGET_MARKET_LABELS: Record<TargetMarket, string> = {
 };
 
 /** ISO 3166-1 alpha-2, or empty while unknown. */
-export const CountryCodeSchema = z.union([z.literal(''), z.string().regex(/^[A-Z]{2}$/, 'Use a two-letter country code such as PK')]);
+const CountryCodeSchema = z.union([z.literal(''), z.string().regex(/^[A-Z]{2}$/, 'Use a two-letter country code such as PK')]);
 
 export const EconomicOperatorSchema = z.object({
   name: z.string().max(140).default(''),
@@ -57,7 +57,7 @@ export const EconomicOperatorSchema = z.object({
 });
 export type EconomicOperator = z.infer<typeof EconomicOperatorSchema>;
 
-export const ProductionOrderSchema = z.object({
+const ProductionOrderSchema = z.object({
   id: z.string().min(1),
   orderReference: z.string().max(60).default(''),
   batchOrLotNumber: z.string().max(60).default(''),
@@ -199,9 +199,8 @@ export const PFAS_STATUS_LABELS: Record<PfasStatus, string> = {
 };
 
 export const RslStatusSchema = z.enum(['not_assessed', 'conforms', 'does_not_conform']);
-export type RslStatus = z.infer<typeof RslStatusSchema>;
 
-export const FiberSourcingSchema = z.object({
+const FiberSourcingSchema = z.object({
   /** Must match a fibre name in the material's composition. */
   fiberName: z.string().min(1).max(80),
   recycledPct: z.number().min(0).max(100).default(0),
@@ -209,7 +208,6 @@ export const FiberSourcingSchema = z.object({
   organicPct: z.number().min(0).max(100).default(0),
   certificateId: z.string().optional(),
 });
-export type FiberSourcing = z.infer<typeof FiberSourcingSchema>;
 
 export const SupplyChainTierSchema = z.enum([
   'garment_assembly',
@@ -234,7 +232,7 @@ export const SUPPLY_CHAIN_TIER_LABELS: Record<SupplyChainTier, string> = {
   trim_supplier: 'Trim supplier',
 };
 
-export const SupplyChainEntrySchema = z.object({
+const SupplyChainEntrySchema = z.object({
   id: z.string().min(1),
   tier: SupplyChainTierSchema,
   name: z.string().max(140).default(''),
@@ -355,7 +353,7 @@ export const BODY_DIMENSION_LABELS: Record<BodyDimension, string> = {
   inside_leg_length: 'Inside leg', neck_girth: 'Neck', head_girth: 'Head', hand_girth: 'Hand', foot_length: 'Foot',
 };
 
-export const BodyRangeSchema = z.object({ min: z.number().positive().nullable().default(null), max: z.number().positive().nullable().default(null) });
+const BodyRangeSchema = z.object({ min: z.number().positive().nullable().default(null), max: z.number().positive().nullable().default(null) });
 
 /** Size label body dimensions in centimetres, chosen by the user (the ISO 8559-2:2025 text was not read). */
 export const SizeLabelSchema = z.object({

@@ -19,7 +19,7 @@ import {
   SubmissionFrozenAsset,
 } from './submissionWorkflowSchemas';
 
-export type ComparisonChangeKind = 'added' | 'removed' | 'modified';
+type ComparisonChangeKind = 'added' | 'removed' | 'modified';
 
 export interface FieldChangeEntry {
   section:

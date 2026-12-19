@@ -7,7 +7,7 @@ const toScaled = (value: number) => Math.round(value * SCALE);
 const fromScaled = (scaled: number) => scaled / SCALE;
 export const roundMoney = (value: number) => Math.round(value * 100) / 100;
 
-export interface CostLineResult {
+interface CostLineResult {
   id: string;
   cost: number | null;
   missing: string[];
@@ -63,7 +63,7 @@ export interface CostingResult {
   quotes: Array<{ id: string; price: number | null; differencePct: number | null }>;
 }
 
-export function costLine(line: CostLine): CostLineResult {
+function costLine(line: CostLine): CostLineResult {
   const missing: string[] = [];
   if (line.consumption === null) missing.push('consumption');
   if (line.unitPrice === null) missing.push('price');

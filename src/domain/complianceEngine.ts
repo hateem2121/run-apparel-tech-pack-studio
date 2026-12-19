@@ -7,7 +7,7 @@ import { productSafetyFindings } from './productSafetyEngine';
 
 export type CertificateState = 'valid' | 'expiring' | 'expired' | 'no_expiry';
 
-export const CERTIFICATE_EXPIRY_WARNING_DAYS = 60;
+const CERTIFICATE_EXPIRY_WARNING_DAYS = 60;
 
 /** Types that are never textile. Everything else, including "other", is treated as possibly textile. */
 const NON_TEXTILE_MATERIAL_TYPES = new Set<MaterialSpec['materialType']>([
@@ -50,7 +50,7 @@ export function normalizeFiberKey(name: string): string {
   return name.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
-export function targetMarkets(project: Pick<TechPackProject, 'compliance'>): Set<TargetMarket> {
+function targetMarkets(project: Pick<TechPackProject, 'compliance'>): Set<TargetMarket> {
   return new Set(project.compliance?.targetMarkets ?? []);
 }
 

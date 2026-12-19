@@ -1096,7 +1096,7 @@ export function compileDrawingToSvg(
 // BIDIRECTIONAL SPECIFICATION LINKING & BROKEN-LINK INTEGRITY ENGINE (§8 & §9)
 // ============================================================================
 
-export type DrawingLinkIssueKind =
+type DrawingLinkIssueKind =
   | 'orphaned_pom_link'
   | 'orphaned_bom_link'
   | 'orphaned_construction_link'
@@ -1645,7 +1645,7 @@ export async function readVectorCraftWasmDrawing(
 /**
  * Primary `IDrawingDocumentService` implementation (`svg_native_v1` + `vectorcraft_wasm_v023` bridge).
  */
-export class NativeSvgDrawingAdapter implements IDrawingDocumentService {
+class NativeSvgDrawingAdapter implements IDrawingDocumentService {
   readonly adapterName = 'svg_native_v1' as const;
 
   getEngineStatus() {

@@ -23,10 +23,11 @@ Git pre-commit hooks are managed by [Lefthook](https://github.com/evilmartians/l
   - `bun run lint` (`tsc --noEmit`) — runs automatically whenever staged files match `*.{ts,tsx,mts,cts}` or `tsconfig.json`.
 - **Never bypass hooks**: Do not pass `--no-verify` to `git commit` (or disable Lefthook locally) to skip pre-commit checks. Fix the underlying issue before committing.
 
-## Data Safety & Environment Files
+## Data Safety & Repository Guardrails
 
 - `.data/` holds real private studio projects and attachments. **Never commit, upload, or delete `.data/`.**
 - Never commit `.env*` files other than `.env.example`.
+- **Migrations**: Never edit an already-applied migration in `migrations/`; always add the next numbered file.
 - Both `npm test` and Playwright E2E runs automatically create isolated temporary directories (`STUDIO_E2E_DATA_DIR` and `STUDIO_E2E_AUTH_DATA_DIR`) and start isolated servers on ports `3996` and `3997` without touching `.data/`.
 
 ## Required Verification Commands
@@ -37,7 +38,12 @@ Run these checks locally before opening or updating a pull request:
    ```bash
    bunx lefthook run pre-commit
    ```
-2. **Type-check / lint**:
+2. **Dead-code check** (strict Knip via `knip.json`, matching `.github/workflows/dead-code.yml`; fix reported unused files, dependencies, exports, or types rather than weakening `knip.json`):
+   ```bash
+   bun run check:unused
+   # or: npm run check:unused
+   ```
+3. **Type-check / lint**:
    ```bash
    bun run lint
    ```

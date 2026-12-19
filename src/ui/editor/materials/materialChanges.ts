@@ -284,10 +284,6 @@ export function updateMaterialCode(
   };
 }
 
-export function linkedPartsForMaterial(project: TechPackProject, matId: string): string[] {
-  return project.bomEntries.filter(part => part.materialId === matId).map(part => part.partCode);
-}
-
 export function deleteMaterial(
   project: TechPackProject,
   matId: string,
@@ -448,20 +444,6 @@ export function removeMaterialFiber(
     now,
   );
   return syncBomEntriesFromMaterials(updated, actorId, now);
-}
-
-export function setMaterialFibersComplete(
-  project: TechPackProject,
-  matId: string,
-  complete: boolean,
-  now = new Date().toISOString(),
-): TechPackProject {
-  return updateMaterial(
-    project,
-    matId,
-    material => ({ ...material, compositionMarkedComplete: complete }),
-    now,
-  );
 }
 
 export function pasteMaterialsFromGrid(

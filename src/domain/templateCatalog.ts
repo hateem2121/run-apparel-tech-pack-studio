@@ -2706,7 +2706,7 @@ export const BUILTIN_PRODUCT_TEMPLATE_CATALOG: ProductTemplateBlueprint[] =
     ProductTemplateBlueprintSchema.parse(expandSeedToBlueprint(seed))
   );
 
-export const BUILTIN_TEMPLATES_BY_ID: Record<string, ProductTemplateBlueprint> = Object.fromEntries(
+const BUILTIN_TEMPLATES_BY_ID: Record<string, ProductTemplateBlueprint> = Object.fromEntries(
   BUILTIN_PRODUCT_TEMPLATE_CATALOG.map((tpl) => [tpl.id, tpl])
 );
 
@@ -2737,5 +2737,5 @@ export function getTemplateCatalogCoverageSummary(): {
   };
 }
 
-export { TEMPLATE_PRODUCT_FAMILY_METADATA };
+;
 

@@ -1,6 +1,6 @@
 import type { HTMLAttributes } from 'react';
 
-export type SkeletonProps = HTMLAttributes<HTMLDivElement> & {
+type SkeletonProps = HTMLAttributes<HTMLDivElement> & {
   variant?: 'block' | 'text' | 'circle';
 };
 
@@ -15,7 +15,7 @@ const VARIANT_CLASSES: Record<NonNullable<SkeletonProps['variant']>, string> = {
  * Uses `.skeleton-shimmer` for motion-safe shimmer and falls back to a static
  * `bg-wash` placeholder under `prefers-reduced-motion: reduce`.
  */
-export function Skeleton({ variant = 'block', className = '', ...props }: SkeletonProps) {
+function Skeleton({ variant = 'block', className = '', ...props }: SkeletonProps) {
   return (
     <div
       aria-hidden="true"
@@ -25,12 +25,8 @@ export function Skeleton({ variant = 'block', className = '', ...props }: Skelet
   );
 }
 
-export function SkeletonText({ className = 'w-full', ...props }: HTMLAttributes<HTMLDivElement>) {
+function SkeletonText({ className = 'w-full', ...props }: HTMLAttributes<HTMLDivElement>) {
   return <Skeleton variant="text" className={className} {...props} />;
-}
-
-export function SkeletonCircle({ className = 'size-10', ...props }: HTMLAttributes<HTMLDivElement>) {
-  return <Skeleton variant="circle" className={className} {...props} />;
 }
 
 /**

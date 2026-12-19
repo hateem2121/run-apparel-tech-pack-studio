@@ -225,28 +225,3 @@ export const NUMBER_FORMAT_LABELS: Partial<Record<ImportTargetDomain, string>> =
   construction: 'Number format for stitches and seam widths',
   bom: 'Number format for amounts and waste',
 };
-
-export const SAMPLE_CSV_POM_CM = `POM Code,Point of Measure,How to Measure,Tol -,Tol +,XS,S,M,L,XL,Notes
-POM-A01,1/2 Chest Width (1 inch below armhole),Measure flat across chest 2.5cm below armhole seam,0.8,0.8,48.5,50.5,52.5,55.0,57.5,Updated customer fit block
-POM-A02,Center Back Length (HPS to Hem),Measure from high point shoulder to bottom hem edge,1.0,1.0,67.0,69.0,71.0,73.0,75.0,Verify after wash test
-POM-009,Neckband Rib Height,Measure collar rib height at center back,0.2,0.2,1.8,1.8,1.8,2.0,2.0,Preserves leading zeros in code`;
-
-export const SAMPLE_CSV_BOM = `Part Code,Component Name,Placement,Consumption,Unit,Wastage %,Supplier,Notes
-BOM-FAB-01,AeroMesh Recycled Interlock 145gsm,Main Front & Back Body Panels,1.18,m,4.5,Formosa Performance Mills,Primary moisture-wicking shell
-BOM-TRM-02,Reflective Heat-Transfer Chest Bar,Left Chest 4cm above hem,2,pcs,2.0,Avery Dennison Sports,ISO 20471 retroreflective trim
-BOM-THD-03,Core-Spun Recycled Polyester Thread Tex 27,All Structural Overlock Seams,165,m,5.0,Coats Epic EcoVerde,Match body colorway`;
-
-export const SAMPLE_SVG_DRAWING = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 620" width="1000" height="620">
-  <rect x="340" y="90" width="320" height="430" rx="14" stroke="#1C1917" stroke-width="3" fill="none" />
-  <path d="M 340 120 L 235 215 L 270 265 L 340 195 Z" stroke="#1C1917" stroke-width="2.5" fill="none" />
-  <path d="M 660 120 L 765 215 L 730 265 L 660 195 Z" stroke="#1C1917" stroke-width="2.5" fill="none" />
-  <line x1="340" y1="210" x2="660" y2="210" stroke="#0F766E" stroke-width="2" />
-  <text x="430" y="202" font-size="14">POM-A01 Chest Width Callout</text>
-  <text x="440" y="545" font-size="14">Imported Raglan Training Shell Flat</text>
-</svg>`;
-
-export const SAMPLE_PDF_CHART = [
-  'POM Code | Point of Measure | Tol - | Tol + | S | M | L',
-  'POM-PDF01 | Across Shoulder Seam to Seam | 0.5 | 0.5 | 43.0 | 45.0 | 47.0',
-  'POM-PDF02 | Sleeve Opening Half Width | 0.4 | 0.4 | 15.5 | 16.5 | 17.5',
-];

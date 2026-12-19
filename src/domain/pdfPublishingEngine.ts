@@ -100,16 +100,16 @@ import {
 // 1. PAPER GEOMETRY & TYPOGRAPHIC CONSTANTS (Prompt 08 §§8–10)
 // ============================================================================
 
-export const PAPER_DIMENSIONS_PT: Record<PdfPaperSize, { widthPt: number; heightPt: number }> = {
+const PAPER_DIMENSIONS_PT: Record<PdfPaperSize, { widthPt: number; heightPt: number }> = {
   A4: { widthPt: 595.28, heightPt: 841.89 },
   LETTER: { widthPt: 612.0, heightPt: 792.0 },
 };
 
-export const PAGE_MARGIN_PT = 36;
-export const HEADER_ZONE_HEIGHT_PT = 40;
-export const FOOTER_ZONE_HEIGHT_PT = 30;
+const PAGE_MARGIN_PT = 36;
+const HEADER_ZONE_HEIGHT_PT = 40;
+const FOOTER_ZONE_HEIGHT_PT = 30;
 
-export function getPageDimensionsPt(
+function getPageDimensionsPt(
   paperSize: PdfPaperSize,
   orientation: PdfPageOrientation
 ): { widthPt: number; heightPt: number; contentWidthPt: number; contentTopY: number; contentBottomY: number } {
@@ -127,14 +127,14 @@ export function getPageDimensionsPt(
  * Strips any internal server filesystem paths (`/tmp/...`), database IDs, or tokens
  * from import provenance filenames or notes (Prompt 08 §22).
  */
-export function sanitizeProvenanceFilename(rawName?: string | null): string {
+function sanitizeProvenanceFilename(rawName?: string | null): string {
   if (!rawName) return 'Unspecified Source';
   const cleaned = rawName.replace(/\\/g, '/');
   const base = path.posix.basename(cleaned);
   return preparePdfText(base || 'Source Document');
 }
 
-export function formatVerificationBadge(
+function formatVerificationBadge(
   status?: VerificationStatus,
   importProvenance?: ImportFieldProvenance,
   isManualOverride?: boolean
@@ -168,7 +168,7 @@ export function formatVerificationBadge(
   return tags.join(' · ');
 }
 
-export function formatTraceableStringForPdf(
+function formatTraceableStringForPdf(
   ts: TraceableString | undefined | null,
   includeProvenance = false
 ): string {
@@ -180,7 +180,7 @@ export function formatTraceableStringForPdf(
   return `${base} [${formatVerificationBadge(ts.verificationStatus, ts.importProvenance)}]`;
 }
 
-export function formatTraceableNumberForPdf(
+function formatTraceableNumberForPdf(
   tn: TraceableNumber | undefined | null,
   precisionDecimals = 2,
   unit?: string,
@@ -246,7 +246,7 @@ export interface CapturedExportSourceSnapshot {
   omitRevisionHistory?: boolean;
 }
 
-export function computeAuthoritativeDocumentStatus(
+function computeAuthoritativeDocumentStatus(
   project: TechPackProject,
   submissions: ExportSubmissionMetadata[],
   sourceType: PdfExportSourceType,
@@ -505,7 +505,7 @@ export function captureConsistentExportSource(params: {
 // 3. CATEGORY-AWARE SECTION APPLICABILITY & READINESS AUDIT (Prompt 08 §§7, 13, 20)
 // ============================================================================
 
-export interface SectionApplicabilityEvaluation {
+interface SectionApplicabilityEvaluation {
   sectionId: PdfSectionId;
   includedInOutput: boolean;
   reason: string;
@@ -514,7 +514,7 @@ export interface SectionApplicabilityEvaluation {
   listedInGapSummary?: boolean;
 }
 
-export function evaluateCategoryAwareSections(
+function evaluateCategoryAwareSections(
   project: TechPackProject,
   config: PdfDocumentConfiguration
 ): SectionApplicabilityEvaluation[] {
@@ -683,7 +683,7 @@ export function evaluateCategoryAwareSections(
 // 4. VECTOR DRAWING & CALLOUT LINK RESOLUTION (Prompt 08 §§12–13)
 // ============================================================================
 
-export interface ResolvedDrawingCalloutLegendEntry {
+interface ResolvedDrawingCalloutLegendEntry {
   annotationId: string;
   badgeNumber: number;
   annotationKind: DrawingAnnotation['annotationKind'];
@@ -700,7 +700,7 @@ export interface ResolvedDrawingCalloutLegendEntry {
   brokenLinkDetail?: string;
 }
 
-export interface PdfVectorPrimitive {
+interface PdfVectorPrimitive {
   kind: 'rect' | 'ellipse' | 'line' | 'polygon' | 'svg_path' | 'text';
   x: number;
   y: number;
@@ -1327,7 +1327,7 @@ export function resolveDrawingForPdf(
 // 5. TYPED DOCUMENT LAYOUT & PAGINATION MODEL (Prompt 08 §§5, 9, 10, 11)
 // ============================================================================
 
-export interface PdfTableColumnModel {
+interface PdfTableColumnModel {
   key: string;
   header: string;
   widthPt: number;
@@ -1347,7 +1347,7 @@ export interface PdfTableBlockModel {
   rowLanguages?: Array<Partial<Record<string, string>>>;
 }
 
-export interface PdfKeyValueGridBlockModel {
+interface PdfKeyValueGridBlockModel {
   kind: 'key_value_grid';
   title?: string;
   showsPackIdentity?: true;
@@ -1355,25 +1355,25 @@ export interface PdfKeyValueGridBlockModel {
   columnsCount: 1 | 2 | 3 | 4;
 }
 
-export interface PdfWarningCalloutBlockModel {
+interface PdfWarningCalloutBlockModel {
   kind: 'warning_box';
   title: string;
   items: string[];
 }
 
-export interface PdfDrawingBlockModel {
+interface PdfDrawingBlockModel {
   kind: 'drawing_panel';
   drawing: ResolvedPdfTechnicalDrawing;
   notesInDrawingsSection?: boolean;
 }
 
-export interface PdfImageGalleryItemModel {
+interface PdfImageGalleryItemModel {
   assetId: string;
   caption: string;
   subcaption?: string;
 }
 
-export interface PdfImageGalleryBlockModel {
+interface PdfImageGalleryBlockModel {
   kind: 'image_gallery';
   title: string;
   items: PdfImageGalleryItemModel[];
@@ -1417,7 +1417,7 @@ export type PdfSectionContentBlock =
   | PdfDrawingBlockModel
   | PdfImageGalleryBlockModel;
 
-export interface PdfLogicalSectionModel {
+interface PdfLogicalSectionModel {
   sectionId: PdfSectionId;
   sectionCode: string;
   stepName: string;
@@ -1427,7 +1427,7 @@ export interface PdfLogicalSectionModel {
   blocks: PdfSectionContentBlock[];
 }
 
-export type PdfPublishWarningCategory =
+type PdfPublishWarningCategory =
   | 'validation_error'
   | 'validation_warning'
   | 'missing_section'
@@ -1441,7 +1441,7 @@ export interface PdfPublishWarningItem {
   message: string;
 }
 
-export interface PdfPublishWarningSummary {
+interface PdfPublishWarningSummary {
   validationErrors: number;
   validationWarnings: number;
   missingSections: number;
@@ -3635,7 +3635,7 @@ function fitSingleLineToWidth(
   return `${out}...`;
 }
 
-export interface PdfResolvedBinaryAsset {
+interface PdfResolvedBinaryAsset {
   assetId: string;
   fileName: string;
   mimeType: string;

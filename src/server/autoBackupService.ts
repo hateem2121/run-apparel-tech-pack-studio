@@ -23,11 +23,11 @@ import type { AutoBackupWorkerData, AutoBackupWorkerResult } from './autoBackupW
  */
 
 export const AUTO_BACKUP_FORMAT = 'run-apparel-studio-backup-v1';
-export const KEEP_GOOD_BACKUPS = 14;
-export const KEEP_FAILED_BACKUPS = 5;
+const KEEP_GOOD_BACKUPS = 14;
+const KEEP_FAILED_BACKUPS = 5;
 export const BACKUP_INTERVAL_MS = 6 * 60 * 60 * 1000;
 /** Checked against the wall clock, so time the Mac spends asleep still counts towards the 6 hours. */
-export const SCHEDULE_CHECK_MS = 15 * 60 * 1000;
+const SCHEDULE_CHECK_MS = 15 * 60 * 1000;
 export const IN_PROGRESS_PREFIX = '.in-progress-';
 export const STALE_IN_PROGRESS_MS = 24 * 60 * 60 * 1000;
 const FOLDER_PATTERN = /^\d{4}-\d{2}-\d{2}_\d{6}_(start|scheduled|shutdown|manual)(-\d+)?(_FAILED)?$/;

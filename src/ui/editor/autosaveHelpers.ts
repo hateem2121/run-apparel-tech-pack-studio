@@ -81,7 +81,7 @@ export function shouldGuardAlertNavigation(params: {
   return params.currentProjectId !== params.notificationProjectId;
 }
 
-export function shouldGuardHistoryNavigation(params: {
+function shouldGuardHistoryNavigation(params: {
   activeNav: string;
   currentProjectId: string | null;
   nextNav: string;

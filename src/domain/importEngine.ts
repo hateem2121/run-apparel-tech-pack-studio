@@ -104,17 +104,17 @@ import { ActorIdentity } from '../services/contracts';
 import { readPositionedPdfTables, readTaggedPdfTables, type PdfImportTable, type PdfTableReadContext } from './pdfImportTables';
 import { collectPdfMarkedText, normalizePdfCjkGlyphs } from './pdfMarkedText';
 
-export const IMPORT_PARSER_VERSION = '1.3.0-m7';
+const IMPORT_PARSER_VERSION = '1.3.0-m7';
 export const IMPORT_PREVIEW_ID_PREFIX = 'prv_v7_';
 export const IMPORT_BATCH_PREVIEW_ID_PREFIX = 'bprv_v7_';
-export const MAX_XLSX_UNCOMPRESSED_BYTES = 15 * 1024 * 1024; // 15 MB
-export const MAX_XLSX_ZIP_ENTRIES = 250;
-export const MAX_XLSX_SHEET_ID = 10_000;
-export const MAX_XLSX_ROW_NUMBER = 50_000;
-export const MAX_XLSX_DRAWING_COL = 500;
-export const MAX_XLSX_FORMULA_LENGTH = 4_096;
-export const MAX_XLSX_XML_ENTRY_BYTES = 10 * 1024 * 1024; // 10 MB per XML part
-export const MAX_RASTER_DIMENSION_PX = 12000;
+const MAX_XLSX_UNCOMPRESSED_BYTES = 15 * 1024 * 1024; // 15 MB
+const MAX_XLSX_ZIP_ENTRIES = 250;
+const MAX_XLSX_SHEET_ID = 10_000;
+const MAX_XLSX_ROW_NUMBER = 50_000;
+const MAX_XLSX_DRAWING_COL = 500;
+const MAX_XLSX_FORMULA_LENGTH = 4_096;
+const MAX_XLSX_XML_ENTRY_BYTES = 10 * 1024 * 1024; // 10 MB per XML part
+const MAX_RASTER_DIMENSION_PX = 12000;
 
 // ============================================================================
 // 1. FORMULA INJECTION & MAGIC-BYTE SECURITY GATES (Prompt 07 §§4, 19)
@@ -162,7 +162,7 @@ export function neutralizeFormulaInjectionForExport(raw: string): string {
 /**
  * Inspects a ZIP buffer (.xlsx) for decompression bomb limits and prohibited macro payloads (`vbaProject.bin`).
  */
-export function inspectZipArchiveSafety(buffer: Buffer): {
+function inspectZipArchiveSafety(buffer: Buffer): {
   entryCount: number;
   totalUncompressedBytes: number;
   entryNames: string[];
@@ -627,7 +627,7 @@ export function detectAndValidateImportFormat(input: {
 // 2. CANDIDATE TABLE CLASSIFICATION & COLUMN ADDRESSING HELPERS
 // ============================================================================
 
-export function columnIndexToExcelAlpha(colIndex: number): string {
+function columnIndexToExcelAlpha(colIndex: number): string {
   let n = colIndex + 1;
   let str = '';
   while (n > 0) {
@@ -773,7 +773,7 @@ export function decodeSpreadsheetText(buffer: Buffer): string {
   return text;
 }
 
-export function detectCsvDelimiter(sampleText: string): CsvDelimiter {
+function detectCsvDelimiter(sampleText: string): CsvDelimiter {
   const text = sampleText.replace(/^\uFEFF/, '');
   let winner: CsvDelimiter = ',';
   let bestScore = 0;
@@ -800,7 +800,7 @@ export function detectCsvDelimiter(sampleText: string): CsvDelimiter {
  * Parses an RFC 4180 CSV string into a 2D array of raw string cells,
  * handling UTF-8 BOM, quoted commas, quoted multiline strings, and escaped quotes `""`.
  */
-export function parseRfc4180CsvGrid(rawText: string, delimiter?: CsvDelimiter): string[][] {
+function parseRfc4180CsvGrid(rawText: string, delimiter?: CsvDelimiter): string[][] {
   const cleaned = rawText.replace(/^\uFEFF/, '');
   const directive = /^(?:sep=([^\r\n])|"sep=([^\r\n])")[ \t]*(?:\r\n|[\r\n]|$)/iu.exec(cleaned);
   if (directive) {
@@ -871,7 +871,7 @@ function readCsvRecords(cleaned: string, delimiter: CsvDelimiter, limit = Infini
   return rows;
 }
 
-export function buildExtractedSheetFromGrid(params: {
+function buildExtractedSheetFromGrid(params: {
   sheetId: string;
   sheetName: string;
   grid: string[][];
@@ -1196,7 +1196,7 @@ export async function parseXlsxBuffer(
 /**
  * Tokenizes a line of extracted PDF or OCR text into tabular cells if it resembles a specification row.
  */
-export function tokenizeTextLineIntoCells(line: string): string[] {
+function tokenizeTextLineIntoCells(line: string): string[] {
   const trimmed = line.trim();
   if (!trimmed) return [];
 

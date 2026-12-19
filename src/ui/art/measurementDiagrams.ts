@@ -1,6 +1,6 @@
 import type { PointOfMeasure, ProductCategoryId } from '../../domain/schemas';
 
-export interface DiagramSvgPath {
+interface DiagramSvgPath {
   d: string;
   kind: 'outline' | 'seam' | 'trim' | 'dashed';
 }
@@ -93,7 +93,7 @@ const ACCESSORY_ZONES: Record<string, PomCalloutCoords> = {
   opening: { x1: 92, y1: 140, x2: 308, y2: 140, view: 'front', zone: 'opening' },
 };
 
-export const CATEGORY_DIAGRAM_SPECS: Record<ProductCategoryId, CategoryDiagramSpec> = {
+const CATEGORY_DIAGRAM_SPECS: Record<ProductCategoryId, CategoryDiagramSpec> = {
   tshirts_polos: {
     categoryId: 'tshirts_polos',
     title: 'T-Shirt / Polo Flat',

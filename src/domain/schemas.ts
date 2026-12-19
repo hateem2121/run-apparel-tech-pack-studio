@@ -14,16 +14,15 @@ export type WorkspaceRole = z.infer<typeof WorkspaceRoleSchema>;
 export const BrandRoleSchema = z.enum(['owner', 'editor', 'viewer']);
 export type BrandRole = z.infer<typeof BrandRoleSchema>;
 
-export const DataOriginSchema = z.enum([
+const DataOriginSchema = z.enum([
   'missing',
   'user_supplied',
   'calculated',
   'reference_derived',
   'verified',
 ]);
-export type DataOrigin = z.infer<typeof DataOriginSchema>;
 
-export const VerificationStatusSchema = z.enum([
+const VerificationStatusSchema = z.enum([
   'unverified',
   'customer_checked',
   'pending_review',
@@ -34,7 +33,7 @@ export const VerificationStatusSchema = z.enum([
 ]);
 export type VerificationStatus = z.infer<typeof VerificationStatusSchema>;
 
-export const VerificationMethodSchema = z.enum([
+const VerificationMethodSchema = z.enum([
   'customer_self_check',
   'sample_garment_measure',
   'pattern_cad_check',
@@ -45,7 +44,7 @@ export const VerificationMethodSchema = z.enum([
 ]);
 export type VerificationMethod = z.infer<typeof VerificationMethodSchema>;
 
-export const VerificationProvenanceMetaSchema = z.object({
+const VerificationProvenanceMetaSchema = z.object({
   verifiedBy: z.string(),
   verifiedByName: z.string().optional(),
   verifiedByRole: WorkspaceRoleSchema,
@@ -60,9 +59,8 @@ export const VerificationProvenanceMetaSchema = z.object({
   invalidatedBy: z.string().optional(),
   invalidationReason: z.string().optional(),
 });
-export type VerificationProvenanceMeta = z.infer<typeof VerificationProvenanceMetaSchema>;
 
-export const CalculationMetadataSchema = z.object({
+const CalculationMetadataSchema = z.object({
   method: z.enum([
     'manual',
     'incremental_step',
@@ -76,7 +74,6 @@ export const CalculationMetadataSchema = z.object({
   sourceRevision: z.number().int().min(1),
   calculatedAt: z.string(),
 });
-export type CalculationMetadata = z.infer<typeof CalculationMetadataSchema>;
 
 export const ImportFieldProvenanceSchema = z.object({
   sourceAssetId: z.string().min(1),
@@ -102,7 +99,7 @@ export const ImportFieldProvenanceSchema = z.object({
 });
 export type ImportFieldProvenance = z.infer<typeof ImportFieldProvenanceSchema>;
 
-export function createTraceableValueSchema<T extends z.ZodTypeAny>(valueSchema: T) {
+function createTraceableValueSchema<T extends z.ZodTypeAny>(valueSchema: T) {
   return z.object({
     value: valueSchema.nullable(),
     origin: DataOriginSchema,
@@ -118,10 +115,10 @@ export function createTraceableValueSchema<T extends z.ZodTypeAny>(valueSchema: 
   });
 }
 
-export const TraceableNumberSchema = createTraceableValueSchema(z.number());
+const TraceableNumberSchema = createTraceableValueSchema(z.number());
 export type TraceableNumber = z.infer<typeof TraceableNumberSchema>;
 
-export const TraceableStringSchema = createTraceableValueSchema(z.string());
+const TraceableStringSchema = createTraceableValueSchema(z.string());
 export type TraceableString = z.infer<typeof TraceableStringSchema>;
 
 export const ProductCategoryIdSchema = z.enum([
@@ -148,7 +145,7 @@ export const ProjectLifecycleStateSchema = z.enum([
 ]);
 export type ProjectLifecycleState = z.infer<typeof ProjectLifecycleStateSchema>;
 
-export const EditingModeSchema = z.enum(['guided', 'professional']);
+const EditingModeSchema = z.enum(['guided', 'professional']);
 export type EditingMode = z.infer<typeof EditingModeSchema>;
 
 export const MeasurementUnitSchema = z.enum(['cm', 'mm', 'in']);
@@ -174,7 +171,7 @@ export type DimensionType = z.infer<typeof DimensionTypeSchema>;
 /**
  * Prompt 05 §6: Complete Size Grading Engine methods.
  */
-export const GradingMethodSchema = z.enum([
+const GradingMethodSchema = z.enum([
   'manual',
   'incremental',
   'asymmetric_per_size',
@@ -183,7 +180,7 @@ export const GradingMethodSchema = z.enum([
 ]);
 export type GradingMethod = z.infer<typeof GradingMethodSchema>;
 
-export const SizeEntrySchema = z.object({
+const SizeEntrySchema = z.object({
   id: z.string().min(1),
   code: z.string().min(1).max(24),
   label: z.string().min(1).max(64),
@@ -199,7 +196,7 @@ export const SizeEntrySchema = z.object({
 });
 export type SizeEntry = z.infer<typeof SizeEntrySchema>;
 
-export const SizeSystemSchema = z.object({
+const SizeSystemSchema = z.object({
   systemName: z.string().min(1).max(100),
   sizeType: z
     .enum(['alphabetic', 'numeric', 'dimensional', 'one_size', 'custom'])
@@ -218,7 +215,7 @@ export type SizeSystem = z.infer<typeof SizeSystemSchema>;
 export const MEASUREMENT_CODE_LIMIT = 32;
 export const MEASUREMENT_FORMULA_LIMIT = 240;
 
-export const PointOfMeasureSchema = z.object({
+const PointOfMeasureSchema = z.object({
   id: z.string().min(1),
   pomCode: z.string().min(1).max(MEASUREMENT_CODE_LIMIT),
   name: z.string().min(1).max(140),
@@ -286,7 +283,7 @@ export type MaterialType = z.infer<typeof MaterialTypeSchema>;
 export const MaterialClassSchema = z.enum(['fabric', 'trim']);
 export type MaterialClass = z.infer<typeof MaterialClassSchema>;
 
-export const GarmentLayerSchema = z.enum([
+const GarmentLayerSchema = z.enum([
   'outer_shell',
   'lining',
   'insulation_fill',
@@ -313,7 +310,7 @@ export const GARMENT_LAYER_LABELS: Record<GarmentLayer, string> = {
   other_layer: 'Other garment layer',
 };
 
-export const TrimSubtypeSchema = z.enum([
+const TrimSubtypeSchema = z.enum([
   'zipper',
   'button',
   'snap_stud',
@@ -344,7 +341,7 @@ export const TRIM_SUBTYPE_LABELS: Record<TrimSubtype, string> = {
   hardware_other: 'Other trim or hardware',
 };
 
-export const TrimSpecsSchema = z.object({
+const TrimSpecsSchema = z.object({
   subtype: TrimSubtypeSchema.default('hardware_other'),
   customSubtypeLabel: z.string().max(120).optional(),
   sizeOrGauge: z.string().max(80).optional(),
@@ -352,7 +349,6 @@ export const TrimSpecsSchema = z.object({
   finishNote: z.string().max(140).optional(),
   attachmentNote: z.string().max(200).optional(),
 });
-export type TrimSpecs = z.infer<typeof TrimSpecsSchema>;
 
 export const LibrarySyncModeSchema = z.enum(['linked', 'detached']);
 export type LibrarySyncMode = z.infer<typeof LibrarySyncModeSchema>;
@@ -526,13 +522,12 @@ export const BomConsumptionUnitSchema = z.enum([
 ]);
 export type BomConsumptionUnit = z.infer<typeof BomConsumptionUnitSchema>;
 
-export const BomSizeVariantSpecSchema = z.object({
+const BomSizeVariantSpecSchema = z.object({
   sizeCode: z.string().min(1),
   quantityOverride: z.number().nullable().optional(),
   dimensionOrLengthSpec: z.string().max(100).optional(),
   partCodeOverride: z.string().max(48).optional(),
 });
-export type BomSizeVariantSpec = z.infer<typeof BomSizeVariantSpecSchema>;
 
 export const BomEntrySchema = z.object({
   id: z.string().min(1),
@@ -751,7 +746,7 @@ export const QualityRequirementCategorySchema = z.enum([
 ]);
 export type QualityRequirementCategory = z.infer<typeof QualityRequirementCategorySchema>;
 
-export const QualityReviewDecisionSchema = z.enum([
+const QualityReviewDecisionSchema = z.enum([
   'pending',
   'accepted_verified',
   'conditional_waiver',
@@ -808,7 +803,7 @@ export type QualityTestRequirement = z.infer<typeof QualityTestRequirementSchema
 // 2D TECHNICAL DRAWING & VECTOR CAD SCHEMAS (Milestone 4 — Preserved)
 // ============================================================================
 
-export const VectorAnchorPointSchema = z.object({
+const VectorAnchorPointSchema = z.object({
   id: z.string().min(1),
   x: z.number(),
   y: z.number(),
@@ -820,7 +815,7 @@ export const VectorAnchorPointSchema = z.object({
 });
 export type VectorAnchorPoint = z.infer<typeof VectorAnchorPointSchema>;
 
-export const SeamStitchStyleSchema = z.enum([
+const SeamStitchStyleSchema = z.enum([
   'solid_contour',
   'single_needle_topstitch',
   'double_needle_coverstitch',
@@ -834,7 +829,7 @@ export const SeamStitchStyleSchema = z.enum([
 ]);
 export type SeamStitchStyle = z.infer<typeof SeamStitchStyleSchema>;
 
-export const VectorObjectKindSchema = z.enum([
+const VectorObjectKindSchema = z.enum([
   'rect',
   'ellipse',
   'line',
@@ -847,7 +842,7 @@ export const VectorObjectKindSchema = z.enum([
 ]);
 export type VectorObjectKind = z.infer<typeof VectorObjectKindSchema>;
 
-export const DrawingVectorObjectSchema = z.object({
+const DrawingVectorObjectSchema = z.object({
   id: z.string().min(1),
   layerId: z.string().min(1).default('lyr_silhouette'),
   name: z.string().min(1).max(140),
@@ -886,7 +881,7 @@ export const DrawingVectorObjectSchema = z.object({
 });
 export type DrawingVectorObject = z.infer<typeof DrawingVectorObjectSchema>;
 
-export const DrawingLayerSchema = z.object({
+const DrawingLayerSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1).max(100),
   role: z
@@ -905,7 +900,7 @@ export const DrawingLayerSchema = z.object({
 });
 export type DrawingLayer = z.infer<typeof DrawingLayerSchema>;
 
-export const DrawingArtboardConfigSchema = z.object({
+const DrawingArtboardConfigSchema = z.object({
   width: z.number().int().min(200).max(4000).default(1000),
   height: z.number().int().min(200).max(4000).default(620),
   units: z.enum(['px', 'mm', 'cm', 'in']).default('px'),
@@ -919,9 +914,8 @@ export const DrawingArtboardConfigSchema = z.object({
       'Illustrative 2D Technical Flat — Visual canvas coordinates are not graded production patterns.'
     ),
 });
-export type DrawingArtboardConfig = z.infer<typeof DrawingArtboardConfigSchema>;
 
-export const DrawingAnnotationKindSchema = z.enum([
+const DrawingAnnotationKindSchema = z.enum([
   'callout_pom',
   'callout_bom',
   'callout_construction',
@@ -931,7 +925,7 @@ export const DrawingAnnotationKindSchema = z.enum([
 ]);
 export type DrawingAnnotationKind = z.infer<typeof DrawingAnnotationKindSchema>;
 
-export const DrawingLeaderStyleSchema = z.enum([
+const DrawingLeaderStyleSchema = z.enum([
   'elbow_arrow',
   'straight_arrow',
   'double_dimension_arrow',
@@ -995,7 +989,7 @@ export type TechnicalDrawingDoc = z.infer<typeof TechnicalDrawingDocSchema>;
 // ADVANCED CUSTOM SECTIONS & FIELDS (Prompt 05 §15)
 // ============================================================================
 
-export const CustomFieldTypeSchema = z.enum([
+const CustomFieldTypeSchema = z.enum([
   'text',
   'number',
   'unit_measure',
@@ -1007,7 +1001,6 @@ export const CustomFieldTypeSchema = z.enum([
   'notes',
   'entity_ref',
 ]);
-export type CustomFieldType = z.infer<typeof CustomFieldTypeSchema>;
 
 export const CustomFieldSchema = z.looseObject({
   id: z.string().min(1),
@@ -1074,17 +1067,15 @@ export const StyleIdentificationSchema = z.object({
   externalReferenceUrls: z.array(z.string().max(300)).optional(),
   customMetadata: z.record(z.string(), z.string()).optional(),
 });
-export type StyleIdentification = z.infer<typeof StyleIdentificationSchema>;
 
-export const ProjectOrganizationMetaSchema = z.object({
+const ProjectOrganizationMetaSchema = z.object({
   folder: z.string().min(1).max(64).default('General Development'),
   collectionName: z.string().max(64).default(''),
   tags: z.array(z.string().min(1).max(32)).max(15).default([]),
   isFavorite: z.boolean().default(false),
 });
-export type ProjectOrganizationMeta = z.infer<typeof ProjectOrganizationMetaSchema>;
 
-export const StaffReviewFeedbackSchema = z.object({
+const StaffReviewFeedbackSchema = z.object({
   id: z.string().min(1),
   submissionId: z.string().min(1),
   projectRevision: z.number().int().min(1),
@@ -1094,9 +1085,8 @@ export const StaffReviewFeedbackSchema = z.object({
   summaryNotes: z.string().min(1).max(2000),
   createdAt: z.string(),
 });
-export type StaffReviewFeedback = z.infer<typeof StaffReviewFeedbackSchema>;
 
-export const SubmissionSnapshotRecordSchema = z.object({
+const SubmissionSnapshotRecordSchema = z.object({
   id: z.string().min(1),
   projectId: z.string().min(1),
   submittedRevision: z.number().int().min(1),
@@ -1125,7 +1115,7 @@ export const SectionApplicabilityLevelSchema = z.enum([
 ]);
 export type SectionApplicabilityLevel = z.infer<typeof SectionApplicabilityLevelSchema>;
 
-export const ProjectTemplateProvenanceSchema = z.object({
+const ProjectTemplateProvenanceSchema = z.object({
   templateId: z.string().min(1),
   templateName: z.string().min(1),
   templateVersion: z.number().int().min(1),
@@ -1143,9 +1133,8 @@ export const ProjectTemplateProvenanceSchema = z.object({
     'custom_product_blank',
   ]),
 });
-export type ProjectTemplateProvenance = z.infer<typeof ProjectTemplateProvenanceSchema>;
 
-export const OrderQuantitiesSchema = z.object({
+const OrderQuantitiesSchema = z.object({
   byColorwaySize: z.record(z.string(), z.record(z.string(), z.number().int().min(0))).default({}),
   targetTotalUnits: z.number().int().min(0).optional(),
   notes: z.string().max(400).optional(),
@@ -1217,7 +1206,7 @@ export const ProjectRevisionSummarySchema = ProjectRevisionRecordSchema.omit({
 });
 export type ProjectRevisionSummary = z.infer<typeof ProjectRevisionSummarySchema>;
 
-export const AuditActionSchema = z.enum([
+const AuditActionSchema = z.enum([
   'project.created',
   'project.updated',
   'project.renamed',

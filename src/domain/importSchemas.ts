@@ -10,7 +10,7 @@ import {
 // 1. SUPPORTED IMPORT FORMATS & CAPABILITY MATRIX (Prompt 07 §§4–5, 19, 30.C)
 // ============================================================================
 
-export const ImportFileFormatSchema = z.enum([
+const ImportFileFormatSchema = z.enum([
   'csv',
   'xlsx',
   'pdf_searchable',
@@ -22,13 +22,13 @@ export const ImportFileFormatSchema = z.enum([
 ]);
 export type ImportFileFormat = z.infer<typeof ImportFileFormatSchema>;
 
-export const FormatCapabilityStatusSchema = z.enum([
+const FormatCapabilityStatusSchema = z.enum([
   'supported_verified',
   'supported_with_user_confirmation',
   'attachment_and_preview_only',
   'not_supported_in_v1',
 ]);
-export type FormatCapabilityStatus = z.infer<typeof FormatCapabilityStatusSchema>;
+type FormatCapabilityStatus = z.infer<typeof FormatCapabilityStatusSchema>;
 
 export interface FormatCapabilityMatrixEntry {
   format: ImportFileFormat;
@@ -175,7 +175,7 @@ export const IMPORT_PICKER_ACCEPT = [...new Set(
 // 2. EXTRACTED INTERMEDIATE REPRESENTATIONS (Prompt 07 §§4, 5, 7, 9)
 // ============================================================================
 
-export const ExtractedCellSchema = z.object({
+const ExtractedCellSchema = z.object({
   colIndex: z.number().int().min(0),
   colHeader: z.string(),
   cellAddress: z.string(), // e.g., "B14" or "Row 3, Col 2"
@@ -188,14 +188,14 @@ export const ExtractedCellSchema = z.object({
 });
 export type ExtractedCell = z.infer<typeof ExtractedCellSchema>;
 
-export const ExtractedTableRowSchema = z.object({
+const ExtractedTableRowSchema = z.object({
   rowIndex: z.number().int().min(0),
   isHiddenRow: z.boolean().default(false),
   cells: z.array(ExtractedCellSchema),
 });
 export type ExtractedTableRow = z.infer<typeof ExtractedTableRowSchema>;
 
-export const ExtractedTableSheetSchema = z.object({
+const ExtractedTableSheetSchema = z.object({
   sheetId: z.string(),
   sheetName: z.string(),
   isHiddenSheet: z.boolean().default(false),
@@ -226,7 +226,7 @@ export const ExtractedTableSheetSchema = z.object({
 });
 export type ExtractedTableSheet = z.infer<typeof ExtractedTableSheetSchema>;
 
-export const ExtractedPdfPageSchema = z.object({
+const ExtractedPdfPageSchema = z.object({
   pageNumber: z.number().int().min(1),
   hasDigitalTextLayer: z.boolean(),
   extractedText: z.string(),
@@ -239,7 +239,7 @@ export const ExtractedPdfPageSchema = z.object({
 });
 export type ExtractedPdfPage = z.infer<typeof ExtractedPdfPageSchema>;
 
-export const ExtractedSvgSummarySchema = z.object({
+const ExtractedSvgSummarySchema = z.object({
   viewBox: z.string(),
   width: z.number(),
   height: z.number(),
@@ -251,7 +251,7 @@ export const ExtractedSvgSummarySchema = z.object({
 });
 export type ExtractedSvgSummary = z.infer<typeof ExtractedSvgSummarySchema>;
 
-export const OcrRecognitionLineSchema = z.object({
+const OcrRecognitionLineSchema = z.object({
   lineIndex: z.number().int().min(0),
   text: z.string(),
   confidencePct: z.number().min(0).max(100).nullable(),
@@ -329,7 +329,7 @@ export const ImportTargetDomainSchema = z.enum([
 ]);
 export type ImportTargetDomain = z.infer<typeof ImportTargetDomainSchema>;
 
-export const ColumnMappingTargetFieldSchema = z.enum([
+const ColumnMappingTargetFieldSchema = z.enum([
   // Unmapped / Needs Review / Custom
   'unmapped_ignore',
   'needs_review_hold',
@@ -423,7 +423,7 @@ export const ColumnMappingTargetFieldSchema = z.enum([
 ]);
 export type ColumnMappingTargetField = z.infer<typeof ColumnMappingTargetFieldSchema>;
 
-export const ColumnMappingRuleSchema = z.object({
+const ColumnMappingRuleSchema = z.object({
   sourceColIndex: z.number().int().min(0),
   sourceHeader: z.string(),
   targetField: ColumnMappingTargetFieldSchema,
@@ -437,7 +437,7 @@ export const ColumnMappingRuleSchema = z.object({
 });
 export type ColumnMappingRule = z.infer<typeof ColumnMappingRuleSchema>;
 
-export const ImportNumberStyleSchema = z.enum(['auto', 'decimal_point', 'decimal_comma']);
+const ImportNumberStyleSchema = z.enum(['auto', 'decimal_point', 'decimal_comma']);
 export type ImportNumberStyle = z.infer<typeof ImportNumberStyleSchema>;
 
 export const ImportMappingConfigurationSchema = z.object({
@@ -476,7 +476,7 @@ export type SavedMappingProfile = z.infer<typeof SavedMappingProfileSchema>;
 // 4. DRY-RUN RECONCILIATION PREVIEW & CONFLICT MODEL (Prompt 07 §§14–16)
 // ============================================================================
 
-export const ImportRowActionDecisionSchema = z.enum([
+const ImportRowActionDecisionSchema = z.enum([
   'add_new',
   'update_existing',
   'keep_existing_skip',
@@ -485,7 +485,7 @@ export const ImportRowActionDecisionSchema = z.enum([
 ]);
 export type ImportRowActionDecision = z.infer<typeof ImportRowActionDecisionSchema>;
 
-export const ReconciledFieldDiffSchema = z.object({
+const ReconciledFieldDiffSchema = z.object({
   fieldKey: z.string(),
   fieldLabel: z.string(),
   existingValue: z.union([z.string(), z.number(), z.null()]),
@@ -504,7 +504,7 @@ export const ReconciledFieldDiffSchema = z.object({
 });
 export type ReconciledFieldDiff = z.infer<typeof ReconciledFieldDiffSchema>;
 
-export const ReconciledImportRecordSchema = z.object({
+const ReconciledImportRecordSchema = z.object({
   recordIndex: z.number().int().min(0),
   sourceRowIndex: z.number().int().min(0),
   sourceLocationLabel: z.string(), // e.g., "Sheet 'POM Spec' · Row 4"

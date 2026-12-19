@@ -67,7 +67,7 @@ export const SASO_ARABIC_NAMES: readonly (string | null)[] = [
 ];
 
 /** SASO entry 2 split in the same order as the EU list (alpaca … otter). */
-export const SASO_ARABIC_ANIMAL_HAIR_NAMES: readonly string[] = [
+const SASO_ARABIC_ANIMAL_HAIR_NAMES: readonly string[] = [
   'الألبكة', 'اللاما', 'الجمل', 'الكشمير', 'الموهير', 'الأنجورا', 'فيكونا', 'الياق', 'غواناكو', 'كاشغورا', 'سمور', 'ثعالب',
 ];
 

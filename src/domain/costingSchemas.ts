@@ -7,11 +7,11 @@ import { IsoDateSchema } from './sampleSchemas';
  * quote currency at a rate typed by hand with its date (no paid rate feed).
  */
 
-export const CurrencyCodeSchema = z.string().regex(/^[A-Z]{3}$/, 'Use a three-letter currency code such as PKR');
+const CurrencyCodeSchema = z.string().regex(/^[A-Z]{3}$/, 'Use a three-letter currency code such as PKR');
 
 const money = z.number().min(0).nullable().default(null);
 
-export const CostLineSchema = z.object({
+const CostLineSchema = z.object({
   id: z.string().min(1),
   bomEntryId: z.string().optional(),
   description: z.string().max(140).default(''),

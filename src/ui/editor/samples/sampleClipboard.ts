@@ -16,7 +16,7 @@ export type SampleCellEdit = {
   value: number | null;
 };
 
-export type SampleRejectedCell = {
+type SampleRejectedCell = {
   row: number;
   column: number;
   pomCode: string;

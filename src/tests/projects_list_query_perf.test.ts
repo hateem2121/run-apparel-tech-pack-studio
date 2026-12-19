@@ -357,8 +357,18 @@ test('2. Bounded SQL query counts across customer, staff, admin, and factory rol
             customerNotes: 'Revised',
           });
         } else {
-          await h.store.submitProjectToRunApparel(custAlpha, p.id, `Initial ${i}`);
-          await h.store.submitProjectToRunApparel(custAlpha, p.id, `Revised ${i}`);
+          await h.workflowService.createSubmission(custAlpha, p.id, {
+            confirmedByUser: true,
+            title: `Initial ${i}`,
+            customerNotes: `Initial ${i}`,
+            includeSubmissionPdf: false,
+          });
+          await h.workflowService.createSubmission(custAlpha, p.id, {
+            confirmedByUser: true,
+            title: `Revised ${i}`,
+            customerNotes: `Revised ${i}`,
+            includeSubmissionPdf: false,
+          });
         }
         if (i < 10) {
           await h.store.setFactorySharing(staff, p.id, ['org_factory_perf']);
@@ -375,7 +385,12 @@ test('2. Bounded SQL query counts across customer, staff, admin, and factory rol
         folder: 'Beta Collection',
       });
       if (i < 5) {
-        await h.store.submitProjectToRunApparel(custBeta, p.id, `Beta review ${i}`);
+        await h.workflowService.createSubmission(custBeta, p.id, {
+          confirmedByUser: true,
+          title: `Beta review ${i}`,
+          customerNotes: `Beta review ${i}`,
+          includeSubmissionPdf: false,
+        });
       }
     }
 
@@ -561,7 +576,16 @@ test('3. Exact field-for-field parity across roles, filters, sorts, snapshot div
       categoryId: 'tshirts_polos',
       folder: 'Legacy',
     });
-    await h.store.submitProjectToRunApparel(custAlpha, p3.id, 'Legacy submission');
+    await h.workflowService.createSubmission(custAlpha, p3.id, {
+      confirmedByUser: true,
+      title: 'Legacy submission',
+      customerNotes: 'Legacy submission',
+      includeSubmissionPdf: false,
+    });
+    h.store.driver
+      .prepare(`DELETE FROM submission_records_meta WHERE project_id = ?`)
+      .bind(p3.id)
+      .runSync();
     h.store.driver
       .prepare(`UPDATE submissions SET review_status = 'accepted' WHERE project_id = ?`)
       .bind(p3.id)
@@ -574,7 +598,16 @@ test('3. Exact field-for-field parity across roles, filters, sorts, snapshot div
       categoryId: 'shorts_trousers_leggings',
       folder: 'Beta Legacy',
     });
-    await h.store.submitProjectToRunApparel(custBeta, p4.id, 'Legacy beta submission');
+    await h.workflowService.createSubmission(custBeta, p4.id, {
+      confirmedByUser: true,
+      title: 'Legacy beta submission',
+      customerNotes: 'Legacy beta submission',
+      includeSubmissionPdf: false,
+    });
+    h.store.driver
+      .prepare(`DELETE FROM submission_records_meta WHERE project_id = ?`)
+      .bind(p4.id)
+      .runSync();
     h.store.driver
       .prepare(`UPDATE submissions SET review_status = 'revision_requested' WHERE project_id = ?`)
       .bind(p4.id)

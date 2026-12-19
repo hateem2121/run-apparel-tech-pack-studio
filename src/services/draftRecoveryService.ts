@@ -43,7 +43,7 @@ function normalizeEditorViews(value: unknown): Record<string, 'simple' | 'expert
   return kept.length ? Object.fromEntries(kept) : undefined;
 }
 
-export const DEFAULT_WORKSPACE_PREFERENCES: WorkspaceLayoutPreferences = {
+const DEFAULT_WORKSPACE_PREFERENCES: WorkspaceLayoutPreferences = {
   leftNavWidthPx: 232,
   rightInspectorWidthPx: 320,
   isLeftNavCollapsed: false,
