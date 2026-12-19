@@ -968,6 +968,9 @@ export class SqliteTechPackStore
   /** Factory accounts read and comment; they never create or import packs. */
   private assertNotFactory(actor: ActorIdentity, action: string): void {
     if (actor.role === 'factory') throw new AuthorizationError(`Factory accounts cannot ${action}.`);
+    if (actor.role === 'customer' && actor.brandRole === 'viewer') {
+      throw new AuthorizationError(`Viewer accounts cannot ${action}.`);
+    }
   }
 
   async createProject(actor: ActorIdentity, input: CreateProjectInput): Promise<TechPackProject> {

@@ -315,6 +315,7 @@ export const techPackApiClient = {
         id: string;
         email: string;
         role: WorkspaceRole;
+        brandRole?: 'owner' | 'editor' | 'viewer';
         organizationId: string;
         organizationName: string;
         status: 'pending' | 'accepted' | 'cancelled' | 'expired';
@@ -492,20 +493,21 @@ export const techPackApiClient = {
   },
 
   listTeamMembers() {
-    return apiRequest<{ members: TeamMemberSummary[] }>('/api/v1/team/members');
+    return apiRequest<{ members: TeamMemberSummary[]; activeSeatCount?: number }>('/api/v1/team/members');
   },
 
   listTeamInvitations() {
     return apiRequest<{ invitations: InvitationRecord[] }>('/api/v1/team/invitations');
   },
 
-  createTeamInvitation(email: string) {
+  createTeamInvitation(email: string, brandRole: 'editor' | 'viewer' = 'editor') {
     return apiRequest<{
       invitation: InvitationRecord;
+      inviteUrl?: string;
       previewInvitationToken?: string;
     }>('/api/v1/team/invitations', {
       method: 'POST',
-      body: JSON.stringify({ email }),
+      body: JSON.stringify({ email, brandRole }),
     });
   },
 
@@ -513,6 +515,33 @@ export const techPackApiClient = {
     return apiRequest<{ invitation: InvitationRecord }>(
       `/api/v1/team/invitations/${encodeURIComponent(invitationId)}/revoke`,
       { method: 'POST' },
+    );
+  },
+
+  updateTeamMemberRole(userId: string, brandRole: 'editor' | 'viewer') {
+    return apiRequest<{ member: TeamMemberSummary }>(
+      `/api/v1/team/members/${encodeURIComponent(userId)}/role`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ brandRole }),
+      },
+    );
+  },
+
+  removeTeamMember(userId: string) {
+    return apiRequest<{ member: TeamMemberSummary }>(
+      `/api/v1/team/members/${encodeURIComponent(userId)}/remove`,
+      { method: 'POST' },
+    );
+  },
+
+  transferBrandOwnership(targetUserId: string) {
+    return apiRequest<{ previousOwner: TeamMemberSummary; newOwner: TeamMemberSummary }>(
+      '/api/v1/team/transfer-ownership',
+      {
+        method: 'POST',
+        body: JSON.stringify({ targetUserId }),
+      },
     );
   },
 

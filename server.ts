@@ -650,17 +650,24 @@ export function createTechPackExpressApp(options?: {
         res.status(503).json({ error: 'Invitation email is unavailable. Set up email delivery before inviting someone.', code: 'EMAIL_UNAVAILABLE' });
         return;
       }
-      const { email, role, organizationId, organizationName, expiresInHours } = req.body ?? {};
+      const { email, role, brandRole, organizationId, organizationName, expiresInHours } = req.body ?? {};
+      const requestBaseUrl =
+        env.PUBLIC_APP_URL ||
+        env.APP_BASE_URL ||
+        (req.header('host') ? `${isRequestHttps(req, env) ? 'https' : 'http'}://${req.header('host')}` : undefined);
       const result = await activeAccountSvc.createInvitation(actor, {
         email: String(email ?? ''),
         role,
+        brandRole,
         organizationId,
         organizationName,
         expiresInHours: expiresInHours !== undefined ? Number(expiresInHours) : undefined,
+        inviteBaseUrl: requestBaseUrl,
       });
 
       res.status(201).json({
         invitation: result.invitation,
+        inviteUrl: result.inviteUrl,
         // Only expose rawToken in response when not in production so local testing & preview works seamlessly
         previewInvitationToken: env.NODE_ENV !== 'production' ? result.rawToken : undefined,
       });
@@ -724,7 +731,44 @@ export function createTechPackExpressApp(options?: {
     try {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
       const members = await activeAccountSvc.listOrganizationMembers(actor);
-      res.json({ members });
+      const activeSeatCount = members.filter((m) => m.status === 'active').length;
+      res.json({ members, activeSeatCount });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.patch('/api/v1/team/members/:id/role', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const { brandRole } = req.body ?? {};
+      const member = await activeAccountSvc.updateBrandMemberRole(
+        actor,
+        req.params.id,
+        String(brandRole ?? '')
+      );
+      res.json({ member });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/v1/team/members/:id/remove', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const member = await activeAccountSvc.removeBrandMember(actor, req.params.id);
+      res.json({ member });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/v1/team/transfer-ownership', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const { targetUserId } = req.body ?? {};
+      const result = await activeAccountSvc.transferBrandOwnership(actor, String(targetUserId ?? ''));
+      res.json(result);
     } catch (err) {
       handleApiError(res, err);
     }
@@ -750,15 +794,22 @@ export function createTechPackExpressApp(options?: {
         });
         return;
       }
-      const { email, role, organizationId, expiresInHours } = req.body ?? {};
+      const { email, role, brandRole, organizationId, expiresInHours } = req.body ?? {};
+      const requestBaseUrl =
+        env.PUBLIC_APP_URL ||
+        env.APP_BASE_URL ||
+        (req.header('host') ? `${isRequestHttps(req, env) ? 'https' : 'http'}://${req.header('host')}` : undefined);
       const result = await activeAccountSvc.createBrandTeamInvitation(actor, {
         email: String(email ?? ''),
         role: role !== undefined ? String(role) : undefined,
+        brandRole: brandRole !== undefined ? String(brandRole) : undefined,
         organizationId: organizationId !== undefined ? String(organizationId) : undefined,
         expiresInHours: expiresInHours !== undefined ? Number(expiresInHours) : undefined,
+        inviteBaseUrl: requestBaseUrl,
       });
       res.status(201).json({
         invitation: result.invitation,
+        inviteUrl: result.inviteUrl,
         previewInvitationToken: env.NODE_ENV !== 'production' ? result.rawToken : undefined,
       });
     } catch (err) {
