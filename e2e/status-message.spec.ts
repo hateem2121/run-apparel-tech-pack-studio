@@ -46,9 +46,9 @@ test.describe('StatusMessage persistent live regions', () => {
     await page.goto('/');
     await page.getByRole('heading', { name: 'Your tech packs', level: 1 }).waitFor();
 
-    // Global StatusMessage renders directly after app-header as siblings of <main>.
-    const globalStatus = page.locator('[data-testid="app-header"] ~ [role="status"]').first();
-    const globalAlert = page.locator('[data-testid="app-header"] ~ [role="alert"]').first();
+    // Global ToastRegion renders persistent StatusMessage live regions inside [data-testid="toast-region"].
+    const globalStatus = page.locator('[data-testid="toast-region"] [role="status"]').first();
+    const globalAlert = page.locator('[data-testid="toast-region"] [role="alert"]').first();
 
     const statusMetrics = await expectZeroHeightIdle(globalStatus);
     expect(statusMetrics.ariaLive).toBe('polite');

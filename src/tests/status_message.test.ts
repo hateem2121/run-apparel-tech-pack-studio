@@ -140,7 +140,7 @@ test('StatusMessage renders dismiss button with accessible label and custom acti
 
 test('All 19 migrated surfaces use StatusMessage and FilesSection has no polite override on role="alert"', () => {
   const migratedFiles = [
-    'src/App.tsx',
+    'src/ui/components/ToastRegion.tsx',
     'src/ui/account/AccountPage.tsx',
     'src/ui/account/SignInPage.tsx',
     'src/components/AuthWorkspaceModal.tsx',
@@ -166,6 +166,9 @@ test('All 19 migrated surfaces use StatusMessage and FilesSection has no polite 
     assert.match(content, /import\s+\{\s*StatusMessage\s*\}\s+from/, `${relPath} must import StatusMessage`);
     assert.match(content, /<StatusMessage\b/, `${relPath} must render <StatusMessage>`);
   }
+
+  const appSource = fs.readFileSync(path.resolve('src/App.tsx'), 'utf8');
+  assert.match(appSource, /<ToastRegion\b/, 'src/App.tsx must render <ToastRegion>');
 
   const filesSection = fs.readFileSync(path.resolve('src/ui/editor/drawings/FilesSection.tsx'), 'utf8');
   assert.doesNotMatch(filesSection, /role=\{[^}]*alert[^}]*\}[\s\S]*aria-live="polite"/);

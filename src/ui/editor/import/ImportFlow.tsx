@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Download, FileSpreadsheet, Image as ImageIcon, Upload } from 'lucide-react';
 import type { Key } from 'react-aria-components';
-import { useMediaQuery } from '../../../components/useMediaQuery';
 import {
   canApplyImportRow,
   IMPORT_FORMAT_CAPABILITY_MATRIX,
@@ -30,9 +29,8 @@ import { backupRestoreService } from '../../../services/backupService';
 import { downloadBase64File } from '../../../services/browserDownload';
 import { Button } from '../../components/Button';
 import { CheckboxRow } from '../../components/CheckboxRow';
-import { Dialog } from '../../components/Dialog';
+import { ResponsiveDialog } from '../../components/ResponsiveDialog';
 import { Select, SelectItem } from '../../components/Select';
-import { Sheet } from '../../components/Sheet';
 import { StatusChip } from '../../components/StatusChip';
 import { StatusMessage } from '../../components/StatusMessage';
 import { StepFlow, type FlowStep } from '../../components/StepFlow';
@@ -73,20 +71,15 @@ export type ImportFlowProps = {
  */
 export function ImportFlow(props: ImportFlowProps) {
   const { isOpen, onClose } = props;
-  const phone = useMediaQuery('(max-width: 639px)');
   const onOpenChange = (open: boolean) => {
     if (!open) onClose();
   };
   const body = (close: () => void) => <ImportSteps {...props} onDone={close} />;
 
-  return phone ? (
-    <Sheet title={IMPORT_FLOW.title} width="wide" isOpen={isOpen} onOpenChange={onOpenChange}>
+  return (
+    <ResponsiveDialog title={IMPORT_FLOW.title} size="wide" isOpen={isOpen} onOpenChange={onOpenChange} isDismissable>
       {body}
-    </Sheet>
-  ) : (
-    <Dialog title={IMPORT_FLOW.title} size="wide" isOpen={isOpen} onOpenChange={onOpenChange} isDismissable>
-      {body}
-    </Dialog>
+    </ResponsiveDialog>
   );
 }
 
