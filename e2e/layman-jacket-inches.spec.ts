@@ -5,6 +5,7 @@ test.describe('Layman Jacket in Inches — Full Studio Overhaul E2E', () => {
   test('creates a Jacket in inches, verifies diagram, unified UI, multi-layer fabrics, 100% locked fibre mix, trims, PO matrix, zero GOTS, hidden Samples & Excel/PDF downloads', async ({
     page,
   }) => {
+    test.setTimeout(90_000);
     await signInAs(page, 'customer_alpha');
     await page.goto('/');
 

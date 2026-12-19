@@ -558,6 +558,15 @@ export default function App() {
     return () => { projectOpenRef.current++; };
   }, [activeNav, routeProjectId, routeActorId]);
 
+  const draftSyncTimerRef = useRef<number | null>(null);
+
+  const cancelPendingDraftSync = () => {
+    if (draftSyncTimerRef.current !== null) {
+      window.clearTimeout(draftSyncTimerRef.current);
+      draftSyncTimerRef.current = null;
+    }
+  };
+
   const keepBrowserDraft = (draft: TechPackProject, base?: TechPackProject) => {
     const previous = latestBufferRef.current;
     const next = draftRecoveryService.saveDraftToBuffer(draft, base, currentActorRef.current?.userId);
@@ -569,7 +578,17 @@ export default function App() {
     }
   };
 
+  const flushPendingDraftSync = () => {
+    if (draftSyncTimerRef.current === null) return;
+    cancelPendingDraftSync();
+    const draft = projectDraftRef.current;
+    if (!draft) return;
+    setActiveValidation(validateTechPackProject(draft));
+    keepBrowserDraft(draft, savedProjectRef.current ?? undefined);
+  };
+
   const stageDraft = (draft: TechPackProject, base: TechPackProject) => {
+    cancelPendingDraftSync();
     showProjectDraft(draft);
     savedProjectRef.current = base;
     setActiveValidation(validateTechPackProject(draft));
@@ -648,14 +667,19 @@ export default function App() {
   };
 
   const handleChangeProjectDraft = (next: TechPackProject) => {
-    const base = savedProjectRef.current;
     showProjectDraft(next);
-    setActiveValidation(validateTechPackProject(next));
     if (draftConflict) {
       setDraftConflict({ ...draftConflict, fields: mergeProjectDraft(draftConflict.base, next, draftConflict.latest.project).conflicts });
     }
     if (!currentSaveRef.current) setAutosaveStatus('unsaved_changes');
-    keepBrowserDraft(next, base ?? undefined);
+    cancelPendingDraftSync();
+    draftSyncTimerRef.current = window.setTimeout(() => {
+      draftSyncTimerRef.current = null;
+      const latest = projectDraftRef.current;
+      if (!latest || latest.id !== next.id) return;
+      setActiveValidation(validateTechPackProject(latest));
+      keepBrowserDraft(latest, savedProjectRef.current ?? undefined);
+    }, 120);
     autosaveSchedulerRef.current?.schedule();
   };
 
@@ -713,6 +737,7 @@ export default function App() {
   };
 
   const handleSaveProject = (saveRevisionSnapshot: boolean, revisionNotes?: string): Promise<boolean> => {
+    flushPendingDraftSync();
     autosaveSchedulerRef.current?.cancel();
     if (currentSaveRef.current) return currentSaveRef.current;
     const draft = projectDraftRef.current;
@@ -1019,10 +1044,13 @@ export default function App() {
     });
   }, [authMode]);
 
+  useEffect(() => () => cancelPendingDraftSync(), []);
+
   useEffect(() => {
     const hasUnsaved = activeNav === 'active_spec' && shouldBlockNavigationForUnsaved(autosaveStatus, costingDirty);
     if (!hasUnsaved) return;
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      flushPendingDraftSync();
       event.preventDefault();
       event.returnValue = '';
     };
