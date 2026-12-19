@@ -889,7 +889,7 @@ export function FactoryPdfStudio({
             type="button"
             data-testid="pdf-readiness-trigger"
             aria-expanded={warningsOpen}
-            aria-controls="pdf-readiness-panel"
+            aria-controls={warningsOpen ? 'pdf-readiness-panel' : undefined}
             onClick={() => setWarningsOpen(open => !open)}
             className="inline-flex min-h-11 max-w-full cursor-pointer items-center gap-1.5 rounded-button bg-wash px-2.5 py-1.5 text-left text-[13px] font-semibold text-text outline-hidden transition-colors duration-(--ui) ease-ui hover:bg-raised focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus xl:shrink-0 xl:whitespace-nowrap"
           >
@@ -897,7 +897,7 @@ export function FactoryPdfStudio({
             <span className="min-w-0">{readinessBreakdown.triggerLabel}</span>
             <ChevronRight
               aria-hidden
-              className={`size-4 shrink-0 text-muted transition-transform duration-(--ui) ${warningsOpen ? 'rotate-90' : ''}`}
+              className={`size-4 shrink-0 text-muted transition-transform duration-(--ui) ease-ui ${warningsOpen ? 'rotate-90' : ''}`}
             />
           </button>
         )}
@@ -1116,7 +1116,7 @@ export function FactoryPdfStudio({
                   size="small"
                   variant={showPageText ? 'secondary' : 'quiet'}
                   aria-pressed={showPageText}
-                  aria-controls="pdf-page-text-region"
+                  aria-controls={showPageText ? 'pdf-page-text-region' : undefined}
                   data-testid="btn-toggle-pdf-page-text"
                   className="shrink-0 whitespace-nowrap"
                   onPress={() => setShowPageText(open => !open)}
