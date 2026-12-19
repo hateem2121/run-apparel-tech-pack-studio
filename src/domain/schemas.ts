@@ -1101,6 +1101,11 @@ export const SubmissionSnapshotRecordSchema = z.object({
 });
 export type SubmissionSnapshotRecord = z.infer<typeof SubmissionSnapshotRecordSchema>;
 
+export const SubmissionSnapshotSummarySchema = SubmissionSnapshotRecordSchema.omit({
+  immutablePayloadJson: true,
+});
+export type SubmissionSnapshotSummary = z.infer<typeof SubmissionSnapshotSummarySchema>;
+
 export const SectionApplicabilityLevelSchema = z.enum([
   'required',
   'optional',
@@ -1195,6 +1200,11 @@ export const ProjectRevisionRecordSchema = z.object({
   snapshotJson: z.string(),
 });
 export type ProjectRevisionRecord = z.infer<typeof ProjectRevisionRecordSchema>;
+
+export const ProjectRevisionSummarySchema = ProjectRevisionRecordSchema.omit({
+  snapshotJson: true,
+});
+export type ProjectRevisionSummary = z.infer<typeof ProjectRevisionSummarySchema>;
 
 export const AuditActionSchema = z.enum([
   'project.created',

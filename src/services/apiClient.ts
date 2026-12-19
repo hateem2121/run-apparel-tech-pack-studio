@@ -10,7 +10,9 @@ import {
   ProjectAssetCategory,
   ProjectAssetRecord,
   ProjectRevisionRecord,
+  ProjectRevisionSummary,
   SubmissionSnapshotRecord,
+  SubmissionSnapshotSummary,
   TechPackProject,
   WorkspaceRole,
 } from '../domain/schemas';
@@ -473,8 +475,8 @@ export const techPackApiClient = {
   getProjectDetail(projectId: string, signal?: AbortSignal) {
     return apiRequest<{
       project: TechPackProject;
-      revisions: ProjectRevisionRecord[];
-      submissions: SubmissionSnapshotRecord[];
+      revisions: ProjectRevisionSummary[];
+      submissions: SubmissionSnapshotSummary[];
       validationReport: ValidationReadinessReport;
     }>(`/api/v1/projects/${encodeURIComponent(projectId)}`, { signal });
   },
@@ -492,7 +494,7 @@ export const techPackApiClient = {
   updateProject(input: UpdateProjectInput) {
     return apiRequest<{
       project: TechPackProject;
-      revisions: ProjectRevisionRecord[];
+      revisions: ProjectRevisionSummary[];
       validationReport: ValidationReadinessReport;
     }>(`/api/v1/projects/${encodeURIComponent(input.project.id)}`, {
       method: 'PUT',
@@ -556,10 +558,19 @@ export const techPackApiClient = {
     );
   },
 
+  getProjectRevision(projectId: string, revisionId: string, signal?: AbortSignal) {
+    return apiRequest<{
+      revision: ProjectRevisionRecord;
+    }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/revisions/${encodeURIComponent(revisionId)}`,
+      { signal }
+    );
+  },
+
   restoreRevision(projectId: string, revisionId: string) {
     return apiRequest<{
       project: TechPackProject;
-      revisions: ProjectRevisionRecord[];
+      revisions: ProjectRevisionSummary[];
       validationReport: ValidationReadinessReport;
     }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/revisions/${encodeURIComponent(revisionId)}/restore`,
@@ -572,8 +583,8 @@ export const techPackApiClient = {
   submitProject(projectId: string, customerNotes: string) {
     return apiRequest<{
       project: TechPackProject;
-      submission: SubmissionSnapshotRecord;
-      submissions: SubmissionSnapshotRecord[];
+      submission: SubmissionSnapshotSummary;
+      submissions: SubmissionSnapshotSummary[];
     }>(`/api/v1/projects/${encodeURIComponent(projectId)}/submit`, {
       method: 'POST',
       body: JSON.stringify({ customerNotes }),
@@ -826,7 +837,7 @@ export const techPackApiClient = {
     return apiRequest<{
       project: TechPackProject;
       diff: TemplateMigrationDiffReport;
-      revisions: ProjectRevisionRecord[];
+      revisions: ProjectRevisionSummary[];
       validationReport: ValidationReadinessReport;
     }>(`/api/v1/projects/${encodeURIComponent(projectId)}/template-migration`, {
       method: 'POST',
@@ -966,7 +977,7 @@ export const techPackApiClient = {
       project: TechPackProject;
       importJob: ImportHistoryJobRecord;
       wasIdempotentReplay: boolean;
-      revisions: ProjectRevisionRecord[];
+      revisions: ProjectRevisionSummary[];
       validationReport: ValidationReadinessReport;
     }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/imports/${encodeURIComponent(sessionId)}/commit`,

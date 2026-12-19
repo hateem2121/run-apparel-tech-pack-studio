@@ -6,8 +6,8 @@ import {
   type MeasurementUnit,
   type PointOfMeasure,
   type ProjectAssetRecord,
-  type ProjectRevisionRecord,
-  type SubmissionSnapshotRecord,
+  type ProjectRevisionSummary,
+  type SubmissionSnapshotSummary,
   type TechPackProject,
 } from '../domain/schemas';
 import type { FeedbackSection } from '../domain/submissionWorkflowSchemas';
@@ -107,8 +107,8 @@ class WorkspaceTool extends React.Component<WorkspaceToolProps, { failed: boolea
 
 export interface ProjectWorkspaceProps {
   project: TechPackProject;
-  revisions: ProjectRevisionRecord[];
-  submissions: SubmissionSnapshotRecord[];
+  revisions: ProjectRevisionSummary[];
+  submissions: SubmissionSnapshotSummary[];
   validationReport: ValidationReadinessReport;
   savedProjectUpdatedAt?: string;
   activeActor: ActorIdentity;
@@ -122,7 +122,7 @@ export interface ProjectWorkspaceProps {
   onReopenSavedPack?: () => void;
   onAdoptProject: (
     project: TechPackProject,
-    revisions?: ProjectRevisionRecord[],
+    revisions?: ProjectRevisionSummary[],
     validation?: ValidationReadinessReport,
   ) => void;
   onRestoreBufferedDraft?: () => void;

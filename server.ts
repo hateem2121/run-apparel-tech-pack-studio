@@ -916,13 +916,13 @@ export function createTechPackExpressApp(options?: {
     }
   });
 
-  // 3. Get Single Project + Revisions + Submissions + Validation Report
+  // 3. Get Single Project + Revision Summaries + Submission Summaries + Validation Report
   app.get('/api/v1/projects/:id', async (req, res) => {
     try {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
       const project = await activeStore.getProjectById(actor, req.params.id);
-      const revisions = await activeStore.listRevisions(actor, req.params.id);
-      const submissions = await activeStore.listSubmissionsForProject(actor, req.params.id);
+      const revisions = await activeStore.listRevisionSummaries(actor, req.params.id);
+      const submissions = await activeStore.listSubmissionSummariesForProject(actor, req.params.id);
       const validationReport = validateTechPackProject(project);
       res.json({ project, revisions, submissions, validationReport });
     } catch (err) {
@@ -954,7 +954,7 @@ export function createTechPackExpressApp(options?: {
         saveRevisionSnapshot,
         revisionNotes,
       });
-      const revisions = await activeStore.listRevisions(actor, req.params.id);
+      const revisions = await activeStore.listRevisionSummaries(actor, req.params.id);
       const validationReport = validateTechPackProject(updated);
       res.json({ project: updated, revisions, validationReport });
     } catch (err) {
@@ -1034,12 +1034,23 @@ export function createTechPackExpressApp(options?: {
     }
   });
 
+  // 10a. Get Single Full Historical Revision Snapshot On Demand
+  app.get('/api/v1/projects/:id/revisions/:revisionId', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const revision = await activeStore.getRevisionById(actor, req.params.id, req.params.revisionId);
+      res.json({ revision });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
   // 10. Restore Historical Revision
   app.post('/api/v1/projects/:id/revisions/:revisionId/restore', async (req, res) => {
     try {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
       const restored = await activeStore.restoreRevision(actor, req.params.id, req.params.revisionId);
-      const revisions = await activeStore.listRevisions(actor, req.params.id);
+      const revisions = await activeStore.listRevisionSummaries(actor, req.params.id);
       const validationReport = validateTechPackProject(restored);
       res.json({ project: restored, revisions, validationReport });
     } catch (err) {
@@ -1057,8 +1068,13 @@ export function createTechPackExpressApp(options?: {
         req.params.id,
         customerNotes ?? ''
       );
-      const submissions = await activeStore.listSubmissionsForProject(actor, req.params.id);
-      res.status(201).json({ ...result, submissions });
+      const { immutablePayloadJson: _omittedPayload, ...submissionSummary } = result.submission;
+      const submissions = await activeStore.listSubmissionSummariesForProject(actor, req.params.id);
+      res.status(201).json({
+        project: result.project,
+        submission: submissionSummary,
+        submissions,
+      });
     } catch (err) {
       handleApiError(res, err);
     }
@@ -1846,7 +1862,7 @@ export function createTechPackExpressApp(options?: {
         String(targetTemplateId ?? ''),
         Boolean(userConfirmedMigration)
       );
-      const revisions = await activeStore.listRevisions(actor, req.params.id);
+      const revisions = await activeStore.listRevisionSummaries(actor, req.params.id);
       const validationReport = validateTechPackProject(project);
       res.json({ project, diff, revisions, validationReport });
     } catch (err) {
@@ -2181,7 +2197,7 @@ export function createTechPackExpressApp(options?: {
         req.params.sessionId,
         commitReq
       );
-      const revisions = await activeStore.listRevisions(actor, req.params.id);
+      const revisions = await activeStore.listRevisionSummaries(actor, req.params.id);
       const validationReport = validateTechPackProject(result.project);
       res.json({
         ...result,
