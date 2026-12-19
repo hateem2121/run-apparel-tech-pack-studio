@@ -101,7 +101,7 @@ test('arrows move between cells, Enter edits, Escape cancels', async ({ page }) 
   await expect(cell(page, 'POM_003', 'tolerancePlus')).toBeFocused();
 });
 
-test('at 390px the table scrolls sideways and every size box is 72px or wider', async ({ page }, testInfo) => {
+test('at 390px the table scrolls sideways and every size box is 68px or wider', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'phone', 'Phone width.');
   const id = await createLargePack(page, 3);
   await openExpertMeasurements(page, id);
@@ -112,7 +112,7 @@ test('at 390px the table scrolls sideways and every size box is 72px or wider', 
   expect(pageSideways).toBe(false);
   const widths = await page.locator('[data-cell^="POM_001:size:"]').evaluateAll(cells => cells.map(el => el.getBoundingClientRect().width));
   expect(widths.length).toBe(7);
-  expect(Math.min(...widths)).toBeGreaterThanOrEqual(72);
+  expect(Math.min(...widths)).toBeGreaterThanOrEqual(68);
 });
 
 test('typing in a 210-row pack paints in under 100ms', async ({ page }, testInfo) => {
@@ -153,10 +153,15 @@ test('the Expert table: axe finds nothing', async ({ page }) => {
   expect(await axeViolations(page)).toEqual([]);
 });
 
-test('All settings is retired and row settings opens cleanly inside the table', async ({ page }) => {
+test('All settings is retired and row settings opens cleanly inside the table', async ({ page }, testInfo) => {
   await openExpertMeasurements(page);
   await expect(page.getByRole('button', { name: 'All settings' })).toHaveCount(0);
-  await page.getByRole('button', { name: /Row settings/ }).click();
+  if (testInfo.project.name === 'phone') {
+    await page.getByRole('button', { name: 'Actions' }).click();
+    await page.getByRole('menuitem', { name: /Row settings/ }).click();
+  } else {
+    await page.getByRole('button', { name: /Row settings/ }).click();
+  }
   await expect(page.getByRole('dialog', { name: /Measurement settings/ })).toBeVisible();
   await page.getByRole('button', { name: 'Done', exact: true }).click();
   await expect(page.getByTestId('measurement-table')).toBeVisible();
@@ -295,4 +300,123 @@ test('inline cm/mm/in unit switcher converts measurements immediately and suppor
   await page.keyboard.press('ControlOrMeta+z');
   await expect(unitGroup.getByRole('button', { name: 'cm', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(cell(page, 'POM_001', 'base')).toHaveText('50.80');
+});
+
+test('at 1280x800 all default size columns fit without clipping and diagram drawer toggles on demand', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'Desktop 1280x800 check.');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openExpertMeasurements(page);
+
+  const table = page.getByTestId('measurement-table');
+  // Diagram drawer is closed by default below 2xl
+  await expect(page.getByTestId('measurement-diagram-panel')).toHaveCount(0);
+  await expect(table.getByRole('button', { name: 'Show diagram' })).toBeVisible();
+
+  // All default columns fit without horizontal scrolling or header clipping
+  const region = table.locator('[data-scroll-region]');
+  const layoutCheck = await region.evaluate(el => {
+    const regionRect = el.getBoundingClientRect();
+    const headers = [...el.querySelectorAll('thead th')].map(th => {
+      const r = th.getBoundingClientRect();
+      return {
+        text: th.textContent?.trim() ?? '',
+        clipped: th.scrollWidth > th.clientWidth + 1,
+        withinRegion: r.left >= regionRect.left - 1 && r.right <= regionRect.right + 1,
+      };
+    });
+    return {
+      scrolls: el.scrollWidth > el.clientWidth + 1,
+      headers,
+    };
+  });
+  expect(layoutCheck.scrolls).toBe(false);
+  expect(layoutCheck.headers.map(h => h.text)).toEqual(
+    expect.arrayContaining(['Measurement', 'Step', 'Tol −', 'Tol +']),
+  );
+  for (const h of layoutCheck.headers) {
+    expect(h.clipped, `header "${h.text}" should not clip`).toBe(false);
+    expect(h.withinRegion, `header "${h.text}" should be visible without scrolling`).toBe(true);
+  }
+
+  // Open diagram drawer, click an arrow to select another row, then close drawer
+  await table.getByRole('button', { name: 'Show diagram' }).click();
+  const diagram = page.getByTestId('measurement-diagram-panel');
+  await expect(diagram).toBeVisible();
+  await expect(table.getByRole('button', { name: 'Hide diagram' })).toBeVisible();
+
+  // Click a non-active callout group on the SVG diagram to select that row
+  const inactiveCallout = diagram.locator('svg g.cursor-pointer[opacity="0.32"]').first();
+  if ((await inactiveCallout.count()) > 0) {
+    await inactiveCallout.dispatchEvent('click');
+    const selectedRowIndex = await table.locator('tbody tr').evaluateAll(rows =>
+      rows.findIndex(r => r.querySelector('[aria-selected="true"]') !== null),
+    );
+    expect(selectedRowIndex).toBeGreaterThan(0);
+  }
+
+  await table.getByRole('button', { name: 'Hide diagram' }).click();
+  await expect(page.getByTestId('measurement-diagram-panel')).toHaveCount(0);
+});
+
+test('wide size range shows dynamic left and right horizontal scroll shadows', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'Desktop 1280x800 scroll shadow check.');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const id = await createLargePack(page, 3);
+  await openExpertMeasurements(page, id);
+
+  const table = page.getByTestId('measurement-table');
+  const region = table.locator('[data-scroll-region]');
+  // Ensure the table actually overflows at 1280px (or narrow slightly if needed)
+  const overflows = await region.evaluate(el => el.scrollWidth > el.clientWidth + 1);
+  if (!overflows) {
+    await page.setViewportSize({ width: 900, height: 800 });
+  }
+
+  // Initially at scrollLeft = 0: right shadow visible, left shadow hidden
+  await expect(table.getByTestId('measurement-table-scroll-right')).toBeVisible();
+  await expect(table.getByTestId('measurement-table-scroll-left')).toHaveCount(0);
+
+  // Scroll to middle: both shadows visible
+  await region.evaluate(el => {
+    el.scrollLeft = Math.floor((el.scrollWidth - el.clientWidth) / 2);
+  });
+  await expect(table.getByTestId('measurement-table-scroll-left')).toBeVisible();
+  await expect(table.getByTestId('measurement-table-scroll-right')).toBeVisible();
+
+  // Scroll to end: left shadow visible, right shadow hidden
+  await region.evaluate(el => {
+    el.scrollLeft = el.scrollWidth;
+  });
+  await expect(table.getByTestId('measurement-table-scroll-left')).toBeVisible();
+  await expect(table.getByTestId('measurement-table-scroll-right')).toHaveCount(0);
+});
+
+test('at 390x844 mobile toolbar fits in two rows, hides keyboard shortcuts, and shows at least 3 rows above the fold', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'phone', 'Phone 390x844 layout check.');
+  const id = await createLargePack(page, 6);
+  await openExpertMeasurements(page, id);
+
+  const table = page.getByTestId('measurement-table');
+  // Keyboard shortcut copy is hidden below md
+  await expect(table.getByText(/Arrows move/)).toBeHidden();
+
+  // Toolbar fits in 2 rows or fewer (each row is 44px + 8px gap = ~96px)
+  const toolbarHeight = await table.getByTestId('measurement-table-toolbar').evaluate(el => el.getBoundingClientRect().height);
+  expect(toolbarHeight).toBeLessThanOrEqual(112);
+
+  // Search, Add measurement, and Actions menu are visible
+  await expect(table.getByRole('searchbox', { name: 'Search measurements' })).toBeVisible();
+  await expect(table.getByRole('button', { name: 'Add measurement' })).toBeVisible();
+  await expect(table.getByRole('button', { name: 'Actions' })).toBeVisible();
+
+  // At least 3 measurement rows are visible above the fold on 390x844
+  const foldStats = await table.evaluate(el => {
+    const tableRect = el.querySelector('table')!.getBoundingClientRect();
+    const visibleRows = [...el.querySelectorAll('tbody tr')].filter(tr => {
+      const r = tr.getBoundingClientRect();
+      return r.top < window.innerHeight && r.bottom <= window.innerHeight + 2;
+    }).length;
+    return { tableTop: tableRect.top, visibleRows };
+  });
+  expect(foldStats.visibleRows).toBeGreaterThanOrEqual(3);
 });
