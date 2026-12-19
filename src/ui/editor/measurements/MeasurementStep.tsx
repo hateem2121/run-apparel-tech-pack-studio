@@ -38,10 +38,11 @@ export function MeasurementStep({
   );
   const [index, setIndex] = useState(0);
   const [moved, setMoved] = useState(false);
+  const [listOpen, setListOpen] = useState(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const clampedIndex = rows.length === 0 ? 0 : Math.max(0, Math.min(index, rows.length - 1));
   const current = rows[clampedIndex];
-  const ready = rows.filter(isMeasurementFilled).length;
+  const ready = useMemo(() => rows.filter(isMeasurementFilled).length, [rows]);
 
   useEffect(() => {
     if (index !== clampedIndex) setIndex(clampedIndex);
@@ -162,26 +163,31 @@ export function MeasurementStep({
         </div>
       </div>
 
-      <details className="group rounded-card bg-wash">
+      <details
+        className="group rounded-card bg-wash"
+        onToggle={event => setListOpen(event.currentTarget.open)}
+      >
         <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between rounded-card px-4 font-semibold outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus [&::-webkit-details-marker]:hidden">
           All measurements ({rows.length})
           <span aria-hidden className="transition-transform duration-(--ui) group-open:rotate-180">▾</span>
         </summary>
-        <ol className="flex flex-col gap-1 px-2 pb-2">
-          {rows.map((row, rowIndex) => (
-            <li key={row.id}>
-              <button
-                type="button"
-                aria-current={rowIndex === clampedIndex ? 'step' : undefined}
-                onClick={() => go(rowIndex)}
-                className="flex min-h-11 w-full items-center justify-between gap-3 rounded-button px-3 text-left outline-hidden hover:bg-raised focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus aria-[current=step]:bg-raised aria-[current=step]:font-semibold"
-              >
-                <span className="[overflow-wrap:anywhere]" dir="auto">{row.name}</span>
-                <span className="shrink-0 text-[15px] text-muted">{isMeasurementFilled(row) ? 'Filled in' : 'To fill in'}</span>
-              </button>
-            </li>
-          ))}
-        </ol>
+        {listOpen && (
+          <ol className="flex flex-col gap-1 px-2 pb-2">
+            {rows.map((row, rowIndex) => (
+              <li key={row.id}>
+                <button
+                  type="button"
+                  aria-current={rowIndex === clampedIndex ? 'step' : undefined}
+                  onClick={() => go(rowIndex)}
+                  className="flex min-h-11 w-full items-center justify-between gap-3 rounded-button px-3 text-left outline-hidden hover:bg-raised focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus aria-[current=step]:bg-raised aria-[current=step]:font-semibold"
+                >
+                  <span className="[overflow-wrap:anywhere]" dir="auto">{row.name}</span>
+                  <span className="shrink-0 text-[15px] text-muted">{isMeasurementFilled(row) ? 'Filled in' : 'To fill in'}</span>
+                </button>
+              </li>
+            ))}
+          </ol>
+        )}
       </details>
 
       {onOpenExpert && (

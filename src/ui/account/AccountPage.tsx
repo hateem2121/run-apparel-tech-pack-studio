@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { BrandRole } from '../../domain/schemas';
 import { techPackApiClient } from '../../services/apiClient';
 import type {
@@ -67,19 +67,24 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
 
   const activeSeatCount = teamMembers.filter(member => member.status === 'active').length;
 
-  const loadTeam = useCallback(async () => {
+  const teamLoadSeqRef = useRef(0);
+  const loadTeam = useCallback(async (includeInvitations: boolean = Boolean(actor.isOrgOwner)) => {
     if (!isCustomerTeamView) return;
+    const seq = ++teamLoadSeqRef.current;
     setTeamFailed(false);
     try {
       const mRes = await techPackApiClient.listTeamMembers();
+      if (seq !== teamLoadSeqRef.current) return;
       setTeamMembers(mRes.members);
-      if (actor.isOrgOwner) {
+      if (includeInvitations) {
         const iRes = await techPackApiClient.listTeamInvitations();
+        if (seq !== teamLoadSeqRef.current) return;
         setTeamInvitations(iRes.invitations);
       } else {
         setTeamInvitations([]);
       }
     } catch {
+      if (seq !== teamLoadSeqRef.current) return;
       setTeamFailed(true);
     }
   }, [isCustomerTeamView, actor.isOrgOwner]);
@@ -211,7 +216,7 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
       if (onActorChanged) {
         await onActorChanged();
       }
-      await loadTeam();
+      await loadTeam(false);
     } catch (err) {
       setMessage({
         tone: 'error',
