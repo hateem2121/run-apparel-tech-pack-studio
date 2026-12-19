@@ -11,6 +11,7 @@ import {
 import type { MaterialSpec, TechPackProject } from './schemas';
 import { labelComponents, type LabelComponent } from './labelComponents';
 import { sizeLabelLines, trackingLabelLines } from './productSafetyEngine';
+import { sharedStepName } from './stepNames';
 
 export { labelComponents, type LabelComponent };
 
@@ -296,7 +297,7 @@ export function buildMarketLabelSheet(project: TechPackProject, market: TargetMa
     if (!rn && !company) missing.push('RN number or company name (16 CFR 303.16)');
     if (!origin) missing.push('Country of origin (16 CFR 303.16)');
     if (profile.childSafety?.isChildrensProduct) {
-      const tracking = trackingLabelLines(project, profile);
+      const tracking = trackingLabelLines(profile);
       sections.push({
         heading: "Tracking label (children's product, CPSIA section 103)",
         lines: tracking.map((line) => ({ label: line.label, text: line.text, lang: 'en', status: line.ok ? 'ok' as const : 'missing' as const })),
@@ -404,7 +405,7 @@ export function buildMarketLabelSheet(project: TechPackProject, market: TargetMa
       heading: 'Size designation (body measurements, cm)',
       lines: sizes.map((line) => ({ text: line.text, status: line.complete ? 'ok' as const : 'missing' as const })),
     });
-    notes.push('Size designations use the body measurements chosen on the Size labels tab; the ISO 8559-2:2025 text was not read for this sheet.');
+    notes.push(`Size designations use the body measurements chosen in ${sharedStepName('sewing')} (Labels & care); the ISO 8559-2:2025 text was not read for this sheet.`);
   }
 
   return { market, title: `${TARGET_MARKET_LABELS[market]} label`, sections, missing, notes };
@@ -433,7 +434,7 @@ export function labelSheetFindings(project: TechPackProject): Array<{
       section: 'compliance' as const,
       title: `${sheet.title}: ${item}`,
       detail: `The ${TARGET_MARKET_LABELS[sheet.market]} label sheet cannot be completed without it.`,
-      remediationHint: 'Open Markets and compliance, then Label sheets.',
+      remediationHint: `Open ${sharedStepName('markets')}, then ${sharedStepName('sewing')} (Labels & care).`,
     }))
   );
 }
