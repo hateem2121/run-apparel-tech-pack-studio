@@ -10,14 +10,19 @@ import {
   applySampleRoundChanges,
   createSampleRound,
   evaluateSampleMeasurement,
+  evaluateSampleMeasurementForSize,
+  getSampleSizeMeasurement,
   latestSampleRound,
+  roundSizeCodes,
   summarizeSampleRound,
 } from '../domain/sampleEngine';
+import { scrubDeletedAssetReferences } from '../domain/assetReferences';
 import type { SampleRound } from '../domain/sampleSchemas';
 import { migrateProjectSchema, type TechPackProject } from '../domain/schemas';
 import { validateTechPackProject } from '../domain/validationEngine';
 import { completePdfSectionConfiguration, createDefaultPdfConfigurationForPreset } from '../domain/pdfPublishingSchemas';
 import { captureConsistentExportSource, renderTechPackPdfDocument, verifyGeneratedPdfBuffer } from '../domain/pdfPublishingEngine';
+import { applySamplePasteEdits, planSamplePaste } from '../ui/editor/samples/sampleClipboard';
 
 const NOW = '2026-11-29T10:00:00.000Z';
 let counter = 0;
@@ -383,4 +388,252 @@ test('the factory PDF prints the latest round, open comments and agreed changes 
       .sections.find(section => section.sectionId === 'samples')?.included,
     false
   );
+});
+
+test('multi-size size_set round snapshots every size, summarizes across all sizes, and applies base re-grade before graded overrides', () => {
+  let project = jacket();
+  const round = createSampleRound(
+    project,
+    { stage: 'size_set', sizeCodes: ['XL', 'S', 'L', 'M'], factoryName: 'Line 5' },
+    'usr_staff_01',
+    NOW,
+    ids
+  );
+  // Preserves pack size order: S, M, L, XL
+  assert.deepEqual(roundSizeCodes(round), ['S', 'M', 'L', 'XL']);
+  assert.equal(round.sizeCode, 'S');
+  const chest = round.measurements.find(m => m.pomCode === 'POM-O01')!;
+  assert.equal(chest.bySize?.S.specValue, 50);
+  assert.equal(chest.bySize?.M.specValue, 52);
+  assert.equal(chest.bySize?.L.specValue, 54);
+  assert.equal(chest.bySize?.XL.specValue, 56);
+
+  // Round-trip through schema migration preserves bySize and sizeCodes.
+  const reloaded = migrateProjectSchema(JSON.parse(JSON.stringify(withRound(project, round))));
+  assert.deepEqual(reloaded.sampleRounds?.[0], round);
+
+  // Request both a base-size (M: 52 -> 53, which re-grades XL to 57) AND an explicit graded-size fix on XL (56 -> 58).
+  const editedRound: SampleRound = {
+    ...round,
+    decision: 'approved_with_changes',
+    measurements: round.measurements.map(m =>
+      m.pomCode !== 'POM-O01'
+        ? m
+        : {
+            ...m,
+            measuredValue: 50.2,
+            bySize: {
+              ...m.bySize!,
+              S: { ...m.bySize!.S, measuredValue: 50.2 },
+              M: { ...m.bySize!.M, measuredValue: 53.0, requestedSpecValue: 53 },
+              L: { ...m.bySize!.L, measuredValue: 54.0 },
+              XL: { ...m.bySize!.XL, measuredValue: 57.8, requestedSpecValue: 58 },
+            },
+          }
+    ),
+  };
+
+  const summary = summarizeSampleRound(editedRound);
+  assert.equal(summary.total, round.measurements.length * 4);
+  assert.equal(summary.measured, 4);
+  assert.equal(summary.within, 2); // S (50.2 vs 50 +/-0.5) and L (54 vs 54)
+  assert.equal(summary.outOfTolerance, 2); // M (+1.0) and XL (+1.8)
+  assert.equal(summary.pendingChanges, 2);
+
+  project = withRound(project, editedRound);
+  const result = applySampleRoundChanges(project, editedRound.id, 'usr_staff_01', NOW);
+  assert.deepEqual(
+    result.applied.map(c => [c.pomCode, c.sizeCode, c.toValue]),
+    [['POM-O01', 'M', 53], ['POM-O01', 'XL', 58]]
+  );
+  const updatedPom = result.project.pointsOfMeasure.find(p => p.pomCode === 'POM-O01')!;
+  assert.equal(updatedPom.baseSizeValue.value, 53);
+  assert.equal(updatedPom.gradedValues.S.value, 51, 'S re-grades from new base M=53');
+  assert.equal(updatedPom.gradedValues.L.value, 55, 'L re-grades from new base M=53');
+  assert.equal(updatedPom.gradedValues.XL.value, 58, 'XL manual override survives base re-grading');
+  assert.equal(updatedPom.manualSizeOverrides?.XL, true);
+
+  const afterSummary = summarizeSampleRound(result.project.sampleRounds![0]);
+  assert.equal(afterSummary.pendingChanges, 0);
+  assert.equal(afterSummary.appliedChanges, 2);
+});
+
+test('TSV clipboard paste populates a 4-size grid, ignores out-of-bounds cells, and reports rejected cells without discarding valid ones', () => {
+  const project = jacket();
+  const round = createSampleRound(project, { stage: 'size_set', sizeCodes: ['S', 'M', 'L', 'XL'] }, 'usr_staff_01', NOW, ids);
+  // 2 rows x 5 cols (5th col is past the right edge of S, M, L, XL), with one non-numeric cell ("bad")
+  const tsv = [
+    '50.2\t52.8\t54.0\t56.1\t99.9',
+    '68.0\tbad\t72.0\t74.5',
+  ].join('\r\n');
+
+  const plan = planSamplePaste(tsv, round, 0, 0, 'measuredValue');
+  assert.equal(plan.edits.length, 7, 'all 7 valid numeric cells are kept');
+  assert.equal(plan.rejected.length, 1, 'only the single non-numeric cell is rejected');
+  assert.equal(plan.rejected[0].sizeCode, 'M');
+  assert.equal(plan.rejected[0].text, 'bad');
+  assert.equal(plan.ignoredOutOfBounds, 1, 'the 5th column beyond XL is ignored');
+
+  const updated = applySamplePasteEdits(round, plan.edits);
+  const row0 = updated.measurements[0];
+  assert.equal(getSampleSizeMeasurement(row0, 'S', updated.sizeCode).measuredValue, 50.2);
+  assert.equal(row0.measuredValue, 50.2, 'primary size top-level measuredValue stays synced');
+  assert.equal(getSampleSizeMeasurement(row0, 'M', updated.sizeCode).measuredValue, 52.8);
+  assert.equal(getSampleSizeMeasurement(row0, 'L', updated.sizeCode).measuredValue, 54.0);
+  assert.equal(getSampleSizeMeasurement(row0, 'XL', updated.sizeCode).measuredValue, 56.1);
+  assert.equal(evaluateSampleMeasurementForSize(row0, 'M', updated.sizeCode).status, 'over');
+  assert.equal(evaluateSampleMeasurementForSize(row0, 'S', updated.sizeCode).status, 'within');
+
+  // Row 1 valid cells were applied while the rejected M cell remains null.
+  const row1 = updated.measurements[1];
+  assert.equal(getSampleSizeMeasurement(row1, 'S', updated.sizeCode).measuredValue, 68.0);
+  assert.equal(getSampleSizeMeasurement(row1, 'M', updated.sizeCode).measuredValue, null);
+  assert.equal(getSampleSizeMeasurement(row1, 'L', updated.sizeCode).measuredValue, 72.0);
+  assert.equal(getSampleSizeMeasurement(row1, 'XL', updated.sizeCode).measuredValue, 74.5);
+});
+
+test('multi-size save guards keep per-size snapshots immutable, log post-decision edits, and persist photo annotations in SQLite', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-sample-multisize-'));
+  const store = new SqliteTechPackStore(path.join(tmpDir, 'studio.sqlite'));
+  store.seedDevelopmentStarterIfEmpty();
+  const customer = DEV_FIXTURE_IDENTITIES.customer_alpha;
+  try {
+    const created = await store.createProject(customer, {
+      styleCode: 'RUN-MS-01',
+      styleName: 'Multi-size guard & photo markup',
+      categoryId: 'jackets_outerwear',
+    });
+    const sizes = created.sizeSystem.sizes.map(s => s.code);
+    const draft = createSampleRound(created, { stage: 'size_set', sizeCodes: sizes }, customer.userId, NOW, ids);
+    const withMarkup: SampleRound = {
+      ...draft,
+      decision: 'approved',
+      photoAssetIds: ['ast_round_1'],
+      photoAnnotations: {
+        ast_round_1: [
+          { id: 'ann_1', kind: 'pin', number: 1, x: 24.5, y: 31.25, note: 'Collar gaping 1 cm' },
+          { id: 'ann_2', kind: 'arrow', number: 2, x: 60, y: 40, x2: 75, y2: 55, note: 'Sleeve twisting forward' },
+        ],
+      },
+      comments: [
+        {
+          id: 'fitc_photo_1',
+          section: 'Collar',
+          issue: 'Collar stands away at center back',
+          requestedChange: 'Tighten neckline 0.8 cm',
+          priority: 'high',
+          category: 'fit',
+          photoAssetIds: ['ast_comment_1'],
+          photoAnnotations: {
+            ast_comment_1: [{ id: 'ann_c1', kind: 'pin', number: 1, x: 50, y: 20, note: 'Center back neck' }],
+          },
+          status: 'open',
+        },
+      ],
+    };
+
+    const saved = await store.updateProject(customer, { project: { ...created, sampleRounds: [withMarkup] } });
+    const reloaded = await store.getProjectById(customer, created.id);
+    const savedRound = reloaded.sampleRounds![0];
+    assert.deepEqual(savedRound.sizeCodes, sizes);
+    assert.deepEqual(savedRound.photoAnnotations?.ast_round_1, withMarkup.photoAnnotations!.ast_round_1);
+    assert.deepEqual(savedRound.comments[0].photoAnnotations?.ast_comment_1, withMarkup.comments[0].photoAnnotations!.ast_comment_1);
+
+    // Tamper with per-size specValue and edit a non-primary size measuredValue after decision.
+    const secondSize = sizes[1];
+    const tampered: SampleRound = {
+      ...savedRound,
+      sizeCodes: [sizes[0]],
+      measurements: savedRound.measurements.map((m, idx) =>
+        idx !== 0
+          ? m
+          : {
+              ...m,
+              bySize: {
+                ...m.bySize!,
+                [secondSize]: {
+                  ...m.bySize![secondSize],
+                  specValue: 999,
+                  measuredValue: 51.5,
+                },
+              },
+            }
+      ),
+    };
+    const resaved = await store.updateProject(customer, { project: { ...saved, sampleRounds: [tampered] } });
+    const kept = resaved.sampleRounds![0];
+    assert.deepEqual(kept.sizeCodes, sizes, 'sizeCodes stay immutable');
+    assert.equal(
+      kept.measurements[0].bySize?.[secondSize].specValue,
+      savedRound.measurements[0].bySize?.[secondSize].specValue,
+      'per-size specValue snapshot stays immutable'
+    );
+    assert.equal(kept.measurements[0].bySize?.[secondSize].measuredValue, 51.5, 'measuredValue edit is saved');
+    assert.match(
+      kept.decisionHistory.at(-1)?.note ?? '',
+      /Measurements changed after the decision/,
+      'post-decision edit on a non-primary size is logged in decisionHistory'
+    );
+
+    // Deleting a photo asset cleans up its annotations too.
+    const cleaned = scrubDeletedAssetReferences(resaved, 'ast_round_1', NOW);
+    assert.equal(cleaned.sampleRounds![0].photoAssetIds.includes('ast_round_1'), false);
+    assert.equal(cleaned.sampleRounds![0].photoAnnotations, undefined);
+  } finally {
+    store.driver.close?.();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('the factory PDF prints multi-size measurement matrices and numbered photo callout legends', async () => {
+  let project = jacket();
+  const round = createSampleRound(
+    project,
+    { stage: 'size_set', sizeCodes: ['S', 'M', 'L', 'XL'], factoryName: 'Line 8' },
+    'usr_staff_01',
+    NOW,
+    ids
+  );
+  const annotatedRound: SampleRound = {
+    ...round,
+    decision: 'approved_with_changes',
+    decidedByName: 'QA Lead',
+    decidedAt: NOW,
+    photoAssetIds: ['ast_fit_1'],
+    photoAnnotations: {
+      ast_fit_1: [
+        { id: 'ann_1', kind: 'pin', number: 1, x: 30, y: 25, note: 'Collar gaping' },
+        { id: 'ann_2', kind: 'arrow', number: 2, x: 55, y: 40, x2: 70, y2: 50, note: 'Rotate sleeve pitch' },
+      ],
+    },
+    measurements: round.measurements.map(m =>
+      m.pomCode !== 'POM-O01'
+        ? m
+        : {
+            ...m,
+            measuredValue: 50.0,
+            bySize: {
+              ...m.bySize!,
+              S: { ...m.bySize!.S, measuredValue: 50.0 },
+              M: { ...m.bySize!.M, measuredValue: 53.2, requestedSpecValue: 53 },
+              L: { ...m.bySize!.L, measuredValue: 54.0 },
+              XL: { ...m.bySize!.XL, measuredValue: 56.0 },
+            },
+          }
+    ),
+  };
+  project = withRound(project, annotatedRound);
+
+  const snapshot = captureConsistentExportSource({ project, revisions: [], submissions: [] });
+  const result = await renderTechPackPdfDocument(snapshot, createDefaultPdfConfigurationForPreset('comprehensive_factory_tech_pack'));
+  const report = await verifyGeneratedPdfBuffer(result.pdfBytes);
+  assert.equal(report.isValidPdf, true, report.errors.join('; '));
+  const text = (await pdfText(result.pdfBytes)).replace(/\s+/g, ' ');
+  assert.match(text, /Sizes measured/i);
+  assert.match(text, /S, M, L, XL/);
+  assert.match(text, /Measured against spec, sizes S, M, L, XL/);
+  assert.match(text, /OVER/);
+  assert.match(text, /Photo callout legend, round 1/);
+  assert.match(text, /Collar gaping/);
+  assert.match(text, /Rotate sleeve pitch/);
 });
