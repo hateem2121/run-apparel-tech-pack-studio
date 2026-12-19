@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { goToStep, openPack, signInAs } from './support/studio.ts';
+import { goToStep, signInAs } from './support/studio.ts';
 
 test.describe('Layman Jacket in Inches — Full Studio Overhaul E2E', () => {
   test('creates a Jacket in inches, verifies diagram, unified UI, multi-layer fabrics, 100% locked fibre mix, trims, PO matrix, zero GOTS, hidden Samples & Excel/PDF downloads', async ({
