@@ -27,6 +27,14 @@ import {
 import { DEV_FIXTURE_IDENTITIES } from './services/authService';
 import { ActorIdentity, CreateProjectInput, ProjectListEntry, ProjectListFilter } from './services/contracts';
 import { Button } from './ui/components/Button';
+import {
+  SkeletonCardGrid,
+  SkeletonModalOverlay,
+  SkeletonSheetOverlay,
+  SkeletonShell,
+  SkeletonViewport,
+} from './ui/components/Skeleton';
+import { ToastRegion, type ToastMessage } from './ui/components/ToastRegion';
 import { editorViewFromMode, writeEditorView } from './ui/editor/viewPreference';
 import { HomeFrame, HomeTitle, isFirstVisit } from './ui/home/HomeTitle';
 import { AppHeader } from './ui/shell/AppHeader';
@@ -272,10 +280,8 @@ export default function App() {
   // Modals & Notifications
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [projectToRename, setProjectToRename] = useState<ProjectListEntry | null>(null);
-  const [statusBanner, setStatusBanner] = useState<{
-    type: 'success' | 'error';
-    message: string;
-  } | null>(null);
+  const [statusBanner, setStatusBanner] = useState<ToastMessage | null>(null);
+  const dismissStatusBanner = useCallback(() => setStatusBanner(null), []);
 
   // Milestone 9: Staff Review Workspace & Tenant-Isolated Workflow Notifications
   const [notifications, setNotifications] = useState<WorkflowNotificationRecord[]>([]);
@@ -952,50 +958,6 @@ export default function App() {
     }
   };
 
-  const handleSubmitToRunApparel = async (customerNotes: string) => {
-    if (!activeProject) return;
-    try {
-      const res = await techPackApiClient.submitProject(activeProject.id, customerNotes);
-      setActiveProject(res.project);
-      setActiveSubmissions(res.submissions);
-      draftRecoveryService.clearBufferedDraft(res.project.id);
-      await loadProjects();
-      setStatusBanner({
-        type: 'success',
-        message: `Submitted immutable snapshot (${res.project.revisionLabel}) to RUN APPAREL Technical Development.`,
-      });
-    } catch (err) {
-      setStatusBanner({
-        type: 'error',
-        message: err instanceof Error ? err.message : 'Failed to submit project.',
-      });
-    }
-  };
-
-  const handleRecordStaffReview = async (
-    submissionId: string,
-    decision: 'accepted' | 'revision_requested' | 'comment_only',
-    summaryNotes: string
-  ) => {
-    if (!activeProject) return;
-    try {
-      await techPackApiClient.reviewSubmission(submissionId, decision, summaryNotes);
-      const detail = await techPackApiClient.getProjectDetail(activeProject.id);
-      setActiveProject(detail.project);
-      setActiveSubmissions(detail.submissions);
-      await loadProjects();
-      setStatusBanner({
-        type: 'success',
-        message: `Recorded RUN APPAREL Staff review decision (${decision}).`,
-      });
-    } catch (err) {
-      setStatusBanner({
-        type: 'error',
-        message: err instanceof Error ? err.message : 'Failed to record staff review.',
-      });
-    }
-  };
-
   // Everyone the server lets start a pack: not factory accounts (createProject, 30 Nov decision).
   const canCreatePacks = Boolean(activeActor) && activeActor?.role !== 'factory';
 
@@ -1052,7 +1014,7 @@ export default function App() {
     action();
   };
 
-  if (!accountKnown) return <div aria-busy="true" className="min-h-screen bg-bg" />;
+  if (!accountKnown) return <SkeletonShell />;
 
   return (
     <div className="min-h-screen flex flex-col bg-bg text-text">
@@ -1121,27 +1083,8 @@ export default function App() {
         }
       />
 
-      {/* Feedback Banner */}
-      {statusBanner && (
-        <div
-          role="status"
-          className={`flex items-center justify-between border-b px-6 py-2 text-[14px] ${
-            statusBanner.type === 'error'
-              ? 'border-danger bg-surface text-danger'
-              : 'border-line bg-wash text-text'
-          }`}
-        >
-          <span>{statusBanner.message}</span>
-          <button
-            type="button"
-            onClick={() => setStatusBanner(null)}
-            aria-label="Dismiss notification banner"
-            className="ml-4 inline-flex min-h-11 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-button px-2 font-semibold underline outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
+      {/* Floating Toast Notification Region */}
+      <ToastRegion toast={statusBanner} onDismiss={dismissStatusBanner} />
 
       {/* Main Content Viewport */}
       <main
@@ -1150,7 +1093,7 @@ export default function App() {
         // The editor brings its own spacing; on phones it uses the full width (Plan 3).
         className={`mx-auto w-full max-w-[1600px] flex-1 ${activeNav === 'active_spec' ? 'sm:px-6 sm:py-6' : 'px-4 py-6 sm:px-6'}`}
       >
-        <React.Suspense fallback={<p role="status" className="p-4 text-[15px] text-muted">Opening the studio…</p>}>
+        <React.Suspense fallback={<SkeletonViewport label="Opening the studio…" />}>
         {(activeNav === 'workspace' || activeNav === 'active_spec' || activeNav === 'review_queue' || activeNav === 'account') && !activeActor && (
           isLoadingProjects ? <p role="status">Opening your workspace…</p> : (
             <>
@@ -1173,6 +1116,7 @@ export default function App() {
             actor={activeActor}
             authMode={authMode}
             emailDeliveryMode={emailDeliveryMode}
+            onActorChanged={refreshAccount}
             onSignedOut={async notice => {
               setActiveProject(null);
               setSignInNotice(notice ?? null);
@@ -1216,7 +1160,10 @@ export default function App() {
                   <Button onPress={() => setHomeLoadFailed(false)}>Try again</Button>
                 </section>
               ) : !home ? (
-                <p role="status" className="text-[15px] text-muted">Opening your tech packs…</p>
+                <div aria-busy="true" className="flex flex-col gap-5">
+                  <p role="status" className="text-[15px] text-muted">Opening your tech packs…</p>
+                  <SkeletonCardGrid />
+                </div>
               ) : (
                 <home.ProjectsHome
                   projects={projects}
@@ -1309,8 +1256,6 @@ export default function App() {
             onChangeProjectDraft={handleChangeProjectDraft}
             onSaveProject={handleSaveProject}
             onRestoreRevision={handleRestoreRevision}
-            onSubmitToRunApparel={handleSubmitToRunApparel}
-            onRecordStaffReview={handleRecordStaffReview}
             onDuplicateProject={handleDuplicateProject}
             onCreateSample={async sample => {
               try {
@@ -1398,7 +1343,7 @@ export default function App() {
       </main>
 
       {/* Create, Rename & Auth Modals */}
-      {openedDialogs.create && <React.Suspense fallback={isCreateModalOpen ? <p role="status" className="p-3">Opening the new pack form…</p> : null}>
+      {openedDialogs.create && <React.Suspense fallback={isCreateModalOpen ? <SkeletonModalOverlay size="wide" label="Opening the new pack form…" /> : null}>
       <NewPackFlow
         isOpen={isCreateModalOpen}
         onClose={() => setIsCreateModalOpen(false)}
@@ -1410,7 +1355,7 @@ export default function App() {
       />
       </React.Suspense>}
 
-      {openedDialogs.rename && <React.Suspense fallback={projectToRename ? <p role="status" className="p-3">Opening rename…</p> : null}>
+      {openedDialogs.rename && <React.Suspense fallback={projectToRename ? <SkeletonModalOverlay label="Opening rename…" /> : null}>
       <RenameDialog
         project={projectToRename}
         onClose={() => setProjectToRename(null)}
@@ -1418,7 +1363,7 @@ export default function App() {
       />
       </React.Suspense>}
 
-      {isAuthModalOpen && <React.Suspense fallback={<p role="status" className="p-3">Opening your account…</p>}>
+      {isAuthModalOpen && <React.Suspense fallback={<SkeletonModalOverlay size="wide" label="Opening your account…" />}>
       <div className="text-text">
         <AuthWorkspaceModal
           isOpen
@@ -1436,7 +1381,7 @@ export default function App() {
       </div>
       </React.Suspense>}
 
-      {openedDialogs.alerts && <React.Suspense fallback={isNotificationsOpen ? <p role="status" className="p-3">Opening alerts…</p> : null}>
+      {openedDialogs.alerts && <React.Suspense fallback={isNotificationsOpen ? <SkeletonSheetOverlay label="Opening alerts…" /> : null}>
       <AlertsSheet
         isOpen={isNotificationsOpen}
         notifications={notifications}
