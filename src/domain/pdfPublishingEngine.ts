@@ -30,7 +30,6 @@ import {
   BOM_COMPONENT_CATEGORY_LABELS,
   BomEntry,
   ConstructionSpec,
-  CustomSection,
   DecorationSpec,
   DimensionType,
   DrawingAnnotation,
@@ -225,14 +224,22 @@ export function formatImperialFractionDisplay(decimalInches: number): string {
 // 2. IMMUTABLE EXPORT INPUT & DOCUMENT STATUS RESOLUTION (Prompt 08 §§19–20)
 // ============================================================================
 
+export type ExportRevisionMetadata = Omit<ProjectRevisionRecord, 'snapshotJson'> & {
+  snapshotJson?: string;
+};
+
+export type ExportSubmissionMetadata = Omit<SubmissionSnapshotRecord, 'immutablePayloadJson'> & {
+  immutablePayloadJson?: string;
+};
+
 export interface CapturedExportSourceSnapshot {
   capturedAt: string;
   sourceType: PdfExportSourceType;
   sourceReferenceId: string | null;
   submissionSequence: number | null;
   project: TechPackProject;
-  revisions: ProjectRevisionRecord[];
-  submissions: SubmissionSnapshotRecord[];
+  revisions: ExportRevisionMetadata[];
+  submissions: ExportSubmissionMetadata[];
   documentStatusLabel: PdfDocumentStatusLabel;
   statusJustification: string;
   isDraftOrUnapproved: boolean;
@@ -241,7 +248,7 @@ export interface CapturedExportSourceSnapshot {
 
 export function computeAuthoritativeDocumentStatus(
   project: TechPackProject,
-  submissions: SubmissionSnapshotRecord[],
+  submissions: ExportSubmissionMetadata[],
   sourceType: PdfExportSourceType,
   options?: {
     sourceReferenceId?: string | null;
@@ -362,46 +369,89 @@ export function computeAuthoritativeDocumentStatus(
   };
 }
 
+function cloneExportRevisionMetadata(revision: ExportRevisionMetadata): ExportRevisionMetadata {
+  return {
+    id: revision.id,
+    projectId: revision.projectId,
+    organizationId: revision.organizationId,
+    revisionNumber: revision.revisionNumber,
+    revisionLabel: revision.revisionLabel,
+    revisionNotes: revision.revisionNotes,
+    createdByUserId: revision.createdByUserId,
+    createdAt: revision.createdAt,
+  };
+}
+
+function cloneExportSubmissionMetadata(submission: ExportSubmissionMetadata): ExportSubmissionMetadata {
+  return {
+    id: submission.id,
+    projectId: submission.projectId,
+    submittedRevision: submission.submittedRevision,
+    submittedByUserId: submission.submittedByUserId,
+    submittedByName: submission.submittedByName,
+    submittedAt: submission.submittedAt,
+    customerNotes: submission.customerNotes,
+    reviewStatus: submission.reviewStatus,
+    feedbackEntries: (submission.feedbackEntries ?? []).map((entry) => ({ ...entry })),
+  };
+}
+
 export function captureConsistentExportSource(params: {
   project: TechPackProject;
-  revisions: ProjectRevisionRecord[];
-  submissions: SubmissionSnapshotRecord[];
+  revisions: ExportRevisionMetadata[];
+  submissions: ExportSubmissionMetadata[];
   sourceType?: PdfExportSourceType;
   sourceReferenceId?: string;
   submissionSequence?: number | null;
   explicitSubmissionState?: string | null;
   explicitFactoryApprovalStatus?: 'not_approved' | 'factory_approved' | null;
+  useProvidedProject?: boolean;
   useProvidedProjectSnapshot?: boolean;
   omitRevisionHistory?: boolean;
 }): CapturedExportSourceSnapshot {
   const sourceType = params.sourceType ?? 'live_draft';
-  const clonedRevisions: ProjectRevisionRecord[] = JSON.parse(JSON.stringify(params.revisions));
-  const clonedSubmissions: SubmissionSnapshotRecord[] = JSON.parse(
-    JSON.stringify(params.submissions)
-  );
+  const useProvidedProject = params.useProvidedProject ?? false;
 
   let resolvedProject: TechPackProject;
   let sourceReferenceId: string | null = params.sourceReferenceId ?? null;
 
   if (sourceType === 'revision_snapshot') {
     const rev = params.sourceReferenceId
-      ? clonedRevisions.find((r) => r.id === params.sourceReferenceId)
-      : clonedRevisions[0];
+      ? params.revisions.find((r) => r.id === params.sourceReferenceId)
+      : params.revisions[0];
     if (!rev) {
       throw new Error(
         `Requested project revision snapshot "${params.sourceReferenceId ?? 'latest'}" was not found.`
       );
     }
-    resolvedProject = JSON.parse(rev.snapshotJson) as TechPackProject;
+    if (useProvidedProject) {
+      resolvedProject = JSON.parse(JSON.stringify(params.project)) as TechPackProject;
+    } else {
+      if (typeof rev.snapshotJson !== 'string' || rev.snapshotJson.length === 0) {
+        throw new Error(
+          `Requested project revision snapshot "${rev.id}" is missing its snapshot payload.`
+        );
+      }
+      resolvedProject = JSON.parse(rev.snapshotJson) as TechPackProject;
+    }
     sourceReferenceId = rev.id;
   } else if (sourceType === 'submitted_snapshot') {
     const sub = params.sourceReferenceId
-      ? clonedSubmissions.find((s) => s.id === params.sourceReferenceId)
-      : clonedSubmissions[0];
+      ? params.submissions.find((s) => s.id === params.sourceReferenceId)
+      : params.submissions[0];
     if (sub) {
-      resolvedProject = JSON.parse(sub.immutablePayloadJson) as TechPackProject;
+      if (useProvidedProject) {
+        resolvedProject = JSON.parse(JSON.stringify(params.project)) as TechPackProject;
+      } else {
+        if (typeof sub.immutablePayloadJson !== 'string' || sub.immutablePayloadJson.length === 0) {
+          throw new Error(
+            `Requested submitted project snapshot "${sub.id}" is missing its immutable payload.`
+          );
+        }
+        resolvedProject = JSON.parse(sub.immutablePayloadJson) as TechPackProject;
+      }
       sourceReferenceId = sub.id;
-    } else if (params.useProvidedProjectSnapshot && clonedSubmissions.length === 0) {
+    } else if (params.useProvidedProjectSnapshot && params.submissions.length === 0) {
       resolvedProject = JSON.parse(JSON.stringify(params.project)) as TechPackProject;
     } else {
       throw new Error(
@@ -411,6 +461,11 @@ export function captureConsistentExportSource(params: {
   } else {
     resolvedProject = JSON.parse(JSON.stringify(params.project)) as TechPackProject;
   }
+
+  const clonedRevisions: ExportRevisionMetadata[] = params.revisions.map(cloneExportRevisionMetadata);
+  const clonedSubmissions: ExportSubmissionMetadata[] = params.submissions.map(
+    cloneExportSubmissionMetadata
+  );
 
   const statusInfo = computeAuthoritativeDocumentStatus(
     resolvedProject,
@@ -3412,7 +3467,7 @@ export function buildTypedDocumentLayoutModel(
             }
           }
 
-          // Preserve any unknown custom properties attached via .passthrough() (Prompt 08 §6.N)
+          // Preserve any unknown custom properties attached via z.looseObject() (Prompt 08 §6.N)
           const knownSectionKeys = new Set([
             'id',
             'title',
@@ -3732,8 +3787,7 @@ export async function renderTechPackPdfDocument(
     contentWidthPt: number,
     topY: number,
     sec: PdfLogicalSectionModel,
-    isContinuation: boolean,
-    pageIndex: number
+    isContinuation: boolean
   ) => {
     const bannerHeight = sectionBannerHeight;
     markPdfDecoration(page, () => {
@@ -3810,7 +3864,7 @@ export async function renderTechPackPdfDocument(
       sectionTitles: [sec.sectionTitle],
     });
 
-    let cursorY = drawSectionBanner(page, geom.contentWidthPt, geom.contentTopY, sec, isContinuation, pageIndex);
+    let cursorY = drawSectionBanner(page, geom.contentWidthPt, geom.contentTopY, sec, isContinuation);
     if (pageIndex === 1 && layoutModel.effectiveWatermarkText) {
       drawPdfText(page, layoutModel.effectiveWatermarkText, {
         x: PAGE_MARGIN_PT,
@@ -3856,7 +3910,7 @@ export async function renderTechPackPdfDocument(
       ? {
           tracked: previous!,
           cursorY: drawSectionBanner(
-            previous!.page, previous!.contentWidthPt, previousSectionEnd! - 14, sec, false, trackedPages.length
+            previous!.page, previous!.contentWidthPt, previousSectionEnd! - 14, sec, false
           ),
         }
       : createNewPage(sec.preferredOrientation, sec, false);
