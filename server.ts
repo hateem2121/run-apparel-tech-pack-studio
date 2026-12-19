@@ -1606,7 +1606,8 @@ export function createTechPackExpressApp(options?: {
         res.json({ enabled: false, backups: [] });
         return;
       }
-      res.json({ enabled: true, directory: activeAutoBackup.directory, due: activeAutoBackup.isDue(), backups: activeAutoBackup.list() });
+      const backups = await activeAutoBackup.listAsync();
+      res.json({ enabled: true, directory: activeAutoBackup.directory, due: activeAutoBackup.isDueFromSummaries(backups), backups });
     } catch (err) {
       handleApiError(res, err);
     }
@@ -2620,10 +2621,15 @@ async function startServer() {
   // At shutdown (Ctrl+C, a stop signal or a closed Terminal window) make the last backup first; a second signal stops at once.
   let stopping = false;
   const stop = (signal: NodeJS.Signals) => {
-    if (stopping || !autoBackupService) process.exit(signal === 'SIGINT' ? 130 : signal === 'SIGHUP' ? 129 : 143);
+    if (stopping || !autoBackupService) {
+      if (autoBackupService) void autoBackupService.terminate();
+      process.exit(signal === 'SIGINT' ? 130 : signal === 'SIGHUP' ? 129 : 143);
+    }
     stopping = true;
     console.log('Making the shutdown backup before the studio stops (press Ctrl+C again to skip it)…');
-    const deadline = setTimeout(() => process.exit(1), 120_000);
+    const deadline = setTimeout(() => {
+      void autoBackupService.terminate().finally(() => process.exit(1));
+    }, 120_000);
     deadline.unref();
     void autoBackupService.shutdown().finally(() => process.exit(0));
   };
