@@ -1,5 +1,5 @@
 import type { TemplateCatalogEntry } from '../domain/templateSchemas';
-import type { CostingSheet, StoredCosting } from '../domain/costingSchemas';
+import type { CostingSheetLike, StoredCosting } from '../domain/costingSchemas';
 import type {
   FactoryEngineeringOverlay,
   StoredFactoryOverlayRecord,
@@ -594,13 +594,13 @@ export const techPackApiClient = {
     );
   },
 
-  /** Costing is staff and admin only; the server refuses customers. */
+  /** Full costing for staff/admin; brand-filtered target costing for customers on owned projects. */
   getProjectCosting(projectId: string) {
-    return apiRequest<{ costing: StoredCosting }>(`/api/v1/projects/${encodeURIComponent(projectId)}/costing`);
+    return apiRequest<{ costing: StoredCosting<CostingSheetLike> }>(`/api/v1/projects/${encodeURIComponent(projectId)}/costing`);
   },
 
-  saveProjectCosting(projectId: string, sheet: CostingSheet, expectedStateVersion: number) {
-    return apiRequest<{ costing: StoredCosting }>(`/api/v1/projects/${encodeURIComponent(projectId)}/costing`, {
+  saveProjectCosting(projectId: string, sheet: CostingSheetLike, expectedStateVersion: number) {
+    return apiRequest<{ costing: StoredCosting<CostingSheetLike> }>(`/api/v1/projects/${encodeURIComponent(projectId)}/costing`, {
       method: 'PUT',
       body: JSON.stringify({ sheet, expectedStateVersion }),
     });

@@ -67,7 +67,7 @@ test('costing is clean under axe in three looks', async ({ page }) => {
   }
 });
 
-test('staff saves costing with totals in words and numbers, and a customer never sees costing (and API returns 403)', async ({ page }, testInfo) => {
+test('staff saves full costing, and a brand customer sees target costing with MOQ tiers and landed costs without staff-only fields', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'API and role check; once is enough');
   await signInAs(page, 'run_staff');
   const staffPack = await makePack(page, 'run_staff');
@@ -83,13 +83,27 @@ test('staff saves costing with totals in words and numbers, and a customer never
   await expect(panel.getByRole('status')).toContainText('Costing saved');
   await expect(panel.getByTestId('costing-totals-words')).toContainText('600.00');
 
-  // Switch to customer: costing place is absent from navigation and API returns 403.
+  // Switch to customer: sees Target costing on own pack, API returns 200 without staff-only fields, and cross-org stays 403.
   await signInAs(page, 'customer_alpha');
   const custPack = await makePack(page, 'customer_alpha');
   await openPack(page, custPack.id);
-  await expect(page.getByRole('button', { name: /Costing/ })).toHaveCount(0);
-  const res = await page.request.get(`/api/v1/projects/${custPack.id}/costing`, {
+  await goToStep(page, 'Target costing');
+  await expect(panel).toBeVisible();
+  await expect(panel.getByLabel('Overhead percent')).toHaveCount(0);
+  await expect(panel.getByLabel('Margin percent')).toHaveCount(0);
+  await expect(panel.getByLabel('Cut, make and trim')).toHaveCount(0);
+
+  const ownRes = await page.request.get(`/api/v1/projects/${custPack.id}/costing`, {
     headers: devHeaders('customer_alpha'),
   });
-  expect(res.status()).toBe(403);
+  expect(ownRes.status()).toBe(200);
+  const ownText = await ownRes.text();
+  expect(ownText).not.toContain('labourCmt');
+  expect(ownText).not.toContain('overheadPct');
+  expect(ownText).not.toContain('marginPct');
+
+  const otherRes = await page.request.get(`/api/v1/projects/${staffPack.id}/costing`, {
+    headers: devHeaders('customer_alpha'),
+  });
+  expect(otherRes.status()).toBe(403);
 });
