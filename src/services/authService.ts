@@ -65,6 +65,8 @@ export const DEV_FIXTURE_IDENTITIES: Record<string, ActorIdentity> = {
     displayName: 'Elena Vance (Atelier Nord)',
     email: 'elena@atelier-nord.example',
     role: 'customer',
+    brandRole: 'owner',
+    isOrgOwner: true,
     organizationId: 'org_customer_alpha',
     organizationName: 'Atelier Nord Athletics',
     isDevelopmentFixture: true,
@@ -75,6 +77,8 @@ export const DEV_FIXTURE_IDENTITIES: Record<string, ActorIdentity> = {
     displayName: 'Marcus Chen (Vertex Track Club)',
     email: 'marcus@vertextrack.example',
     role: 'customer',
+    brandRole: 'owner',
+    isOrgOwner: true,
     organizationId: 'org_customer_beta',
     organizationName: 'Vertex Track Club',
     isDevelopmentFixture: true,
@@ -143,6 +147,20 @@ export class IdentityAccessService implements IIdentityAccessService {
     return true;
   }
 
+  private isBrandViewer(actor: ActorIdentity): boolean {
+    return actor.role === 'customer' && actor.brandRole === 'viewer';
+  }
+
+  canCreateProject(actor: ActorIdentity): boolean {
+    if (!this.isActiveActor(actor)) {
+      return false;
+    }
+    if (actor.role === 'factory' || this.isBrandViewer(actor)) {
+      return false;
+    }
+    return true;
+  }
+
   canReadWorkingDraft(actor: ActorIdentity, project: TechPackProject): boolean {
     if (!this.isActiveActor(actor)) {
       return false;
@@ -179,12 +197,15 @@ export class IdentityAccessService implements IIdentityAccessService {
     if (!this.isActiveActor(actor)) {
       return false;
     }
-    if (actor.role === 'factory') return false;
+    if (actor.role === 'factory' || this.isBrandViewer(actor)) return false;
     return project.organizationId === actor.organizationId;
   }
 
   canSubmitProject(actor: ActorIdentity, project: TechPackProject): boolean {
     if (!this.isActiveActor(actor)) {
+      return false;
+    }
+    if (this.isBrandViewer(actor)) {
       return false;
     }
     return (
@@ -215,11 +236,17 @@ export class IdentityAccessService implements IIdentityAccessService {
     if (!this.isActiveActor(actor)) {
       return false;
     }
+    if (actor.role === 'factory' || this.isBrandViewer(actor)) {
+      return false;
+    }
     return project.organizationId === actor.organizationId;
   }
 
   canDeleteProjectAsset(actor: ActorIdentity, project: TechPackProject): boolean {
     if (!this.isActiveActor(actor)) {
+      return false;
+    }
+    if (actor.role === 'factory' || this.isBrandViewer(actor)) {
       return false;
     }
     return project.organizationId === actor.organizationId;

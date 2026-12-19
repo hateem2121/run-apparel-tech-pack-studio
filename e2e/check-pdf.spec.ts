@@ -69,13 +69,77 @@ test('factory PDF studio is clean under axe in three looks and reads page text c
   await setView(page, 'simple');
   await openPdfStudio(page);
 
-  await page.getByText('Read this page as text').click();
+  await page.getByTestId('btn-toggle-pdf-page-text').click();
   await expect(page.getByTestId('pdf-page-text')).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId('pdf-page-text')).toContainText(pack.style.styleCode);
 
   for (const theme of ['light', 'dark', 'high-contrast'] as const) {
     await setTheme(page, theme);
     expect(await axeViolations(page, [PANEL]), `factory PDF ${theme}`).toEqual([]);
+  }
+});
+
+test('factory PDF studio keeps canvas above 800px fold, tabs and toolbar single-row, and reconciles readiness counts at 1280x800', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'desktop layout check');
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await signInAs(page, 'customer_alpha');
+  const pack = await makePack(page);
+  await openPack(page, pack.id);
+  await setView(page, 'simple');
+
+  // Check missing count shown in Check and send
+  await page.getByRole('button', { name: /Check and send/i }).first().click();
+  await expect(page.getByTestId('customer-submission-studio')).toBeVisible({ timeout: 15_000 });
+  const checkSummary = await page.getByTestId('customer-submission-studio').innerText();
+  const missingMatch = checkSummary.match(/(\d+)\s+missing/);
+  expect(missingMatch, 'Check and send should display missing count').not.toBeNull();
+  const expectedMissing = Number(missingMatch![1]);
+
+  // Open Factory PDF Studio
+  await openPdfStudio(page);
+
+  // 1. Canvas starts above y = 440px and renders at least 320px above the 800px fold
+  const canvasBox = await page.getByTestId('pdf-preview-canvas').boundingBox();
+  expect(canvasBox).not.toBeNull();
+  expect(canvasBox!.y, `canvas y=${canvasBox!.y} should be < 440`).toBeLessThan(440);
+  const visibleHeightAboveFold = Math.min(canvasBox!.y + canvasBox!.height, 800) - canvasBox!.y;
+  expect(visibleHeightAboveFold, `visible canvas height above fold=${visibleHeightAboveFold}`).toBeGreaterThanOrEqual(320);
+
+  // 2. All four settings tabs sit on one horizontal row
+  const tabNames = ['Page', 'Sections', 'Brand', 'History'];
+  const tabBoxes = await Promise.all(
+    tabNames.map(name => page.getByRole('tab', { name, exact: true }).boundingBox()),
+  );
+  for (const [i, box] of tabBoxes.entries()) {
+    expect(box, `tab ${tabNames[i]} missing`).not.toBeNull();
+    expect(Math.abs(box!.y - tabBoxes[0]!.y), `tab ${tabNames[i]} wrapped to another row`).toBeLessThanOrEqual(4);
+  }
+
+  // 3. Preview toolbar controls align on one horizontal row
+  const toolbarControls = [
+    page.getByTestId('btn-pdf-prev-page'),
+    page.getByTestId('pdf-preview-toolbar').locator('button[aria-label="Page"]'),
+    page.getByTestId('btn-pdf-next-page'),
+    page.getByTestId('pdf-paper-chip'),
+    page.getByTestId('pdf-preview-toolbar').locator('button[aria-label="Zoom"]'),
+    page.getByTestId('btn-toggle-pdf-page-text'),
+  ];
+  const toolbarBoxes = await Promise.all(toolbarControls.map(loc => loc.boundingBox()));
+  for (const [i, box] of toolbarBoxes.entries()) {
+    expect(box, `toolbar control #${i} missing`).not.toBeNull();
+    expect(Math.abs(box!.y + box!.height / 2 - (toolbarBoxes[0]!.y + toolbarBoxes[0]!.height / 2)), `toolbar control #${i} wrapped`).toBeLessThanOrEqual(6);
+  }
+
+  // 4. Readiness trigger reconciles missing count and opens grouped panel
+  if (expectedMissing > 0) {
+    const trigger = page.getByTestId('pdf-readiness-trigger');
+    await expect(trigger).toBeVisible();
+    await expect(trigger).toContainText(`${expectedMissing} missing`);
+    await trigger.click();
+    const panel = page.getByTestId('pdf-export-warnings-banner');
+    await expect(panel).toBeVisible();
+    await expect(panel).toContainText(`Missing in pack (${expectedMissing} missing)`);
   }
 });
 
