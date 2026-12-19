@@ -285,6 +285,16 @@ export default function App() {
   const savedProjectRef = useRef<TechPackProject | null>(null);
   const latestBufferRef = useRef<BufferedDraftEnvelope | null>(null);
   const currentSaveRef = useRef<Promise<boolean> | null>(null);
+  const draftSideEffectTimerRef = useRef<number | null>(null);
+  const pendingDraftSideEffectRef = useRef<{ draft: TechPackProject; base?: TechPackProject } | null>(null);
+
+  const cancelPendingDraftSideEffects = () => {
+    if (draftSideEffectTimerRef.current !== null) {
+      window.clearTimeout(draftSideEffectTimerRef.current);
+      draftSideEffectTimerRef.current = null;
+    }
+    pendingDraftSideEffectRef.current = null;
+  };
 
   const showProjectDraft = (project: TechPackProject | null) => {
     projectDraftRef.current = project;
@@ -293,6 +303,7 @@ export default function App() {
 
   const setActiveProject = (project: TechPackProject | null) => {
     autosaveSchedulerRef.current?.cancel();
+    cancelPendingDraftSideEffects();
     savedProjectRef.current = project;
     latestBufferRef.current = null;
     setDraftCopyUnavailable(false);
@@ -612,7 +623,34 @@ export default function App() {
     }
   };
 
+  const flushPendingDraftSideEffects = (includeValidation = true) => {
+    if (draftSideEffectTimerRef.current !== null) {
+      window.clearTimeout(draftSideEffectTimerRef.current);
+      draftSideEffectTimerRef.current = null;
+    }
+    const pending = pendingDraftSideEffectRef.current;
+    pendingDraftSideEffectRef.current = null;
+    if (!pending || projectDraftRef.current !== pending.draft) return;
+    if (includeValidation) {
+      setActiveValidation(validateTechPackProject(pending.draft));
+    }
+    keepBrowserDraft(pending.draft, pending.base);
+  };
+  const flushPendingDraftSideEffectsRef = useRef(flushPendingDraftSideEffects);
+  flushPendingDraftSideEffectsRef.current = flushPendingDraftSideEffects;
+
+  const scheduleDraftSideEffects = (draft: TechPackProject, base?: TechPackProject) => {
+    pendingDraftSideEffectRef.current = { draft, base };
+    if (draftSideEffectTimerRef.current !== null) {
+      window.clearTimeout(draftSideEffectTimerRef.current);
+    }
+    draftSideEffectTimerRef.current = window.setTimeout(() => {
+      flushPendingDraftSideEffectsRef.current(true);
+    }, 120);
+  };
+
   const stageDraft = (draft: TechPackProject, base: TechPackProject) => {
+    cancelPendingDraftSideEffects();
     showProjectDraft(draft);
     savedProjectRef.current = base;
     setActiveValidation(validateTechPackProject(draft));
@@ -675,12 +713,11 @@ export default function App() {
   const handleChangeProjectDraft = (next: TechPackProject) => {
     const base = savedProjectRef.current;
     showProjectDraft(next);
-    setActiveValidation(validateTechPackProject(next));
     if (draftConflict) {
       setDraftConflict({ ...draftConflict, fields: mergeProjectDraft(draftConflict.base, next, draftConflict.latest.project).conflicts });
     }
     if (!currentSaveRef.current) setAutosaveStatus('unsaved_changes');
-    keepBrowserDraft(next, base ?? undefined);
+    scheduleDraftSideEffects(next, base ?? undefined);
     autosaveSchedulerRef.current?.schedule();
   };
 
@@ -743,10 +780,12 @@ export default function App() {
     const draft = projectDraftRef.current;
     const base = savedProjectRef.current;
     if (!draft || !base || conflictError) {
+      flushPendingDraftSideEffects(false);
       lastSaveFailureMessageRef.current =
         conflictError || 'Your changes could not be saved right now.';
       return Promise.resolve(false);
     }
+    cancelPendingDraftSideEffects();
     lastSaveFailureMessageRef.current = null;
     const bufferedAtStart = latestBufferRef.current;
     setAutosaveStatus('saving');
@@ -820,6 +859,9 @@ export default function App() {
         const message = err instanceof Error ? err.message : 'Failed to save project.';
         lastSaveFailureMessageRef.current = message;
         setAutosaveStatus('error');
+        if (projectDraftRef.current === draft) {
+          keepBrowserDraft(draft, base);
+        }
         if (err instanceof ApiRequestError && err.code === 'CONFLICT') {
           setConflictError(message);
         }
@@ -1063,9 +1105,19 @@ export default function App() {
   }, [authMode]);
 
   useEffect(() => {
+    const flushOnLeave = () => flushPendingDraftSideEffectsRef.current(false);
+    window.addEventListener('pagehide', flushOnLeave);
+    return () => {
+      window.removeEventListener('pagehide', flushOnLeave);
+      cancelPendingDraftSideEffects();
+    };
+  }, []);
+
+  useEffect(() => {
     const hasUnsaved = activeNav === 'active_spec' && shouldBlockNavigationForUnsaved(autosaveStatus, costingDirty);
     if (!hasUnsaved) return;
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      flushPendingDraftSideEffectsRef.current(false);
       event.preventDefault();
       event.returnValue = '';
     };

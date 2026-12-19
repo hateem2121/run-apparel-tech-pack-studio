@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Disclosure, DisclosurePanel, Label, RadioButton, RadioField, RadioGroup, Text } from 'react-aria-components';
 import { planBaseSizeChange } from '../../../domain/measurementEngine';
 import type { TechPackProject } from '../../../domain/schemas';
@@ -6,7 +6,7 @@ import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { MediaAttachmentStrip } from '../../components/MediaAttachmentStrip';
 import { SelectWithCustom } from '../../components/SelectWithCustom';
-import { TextField } from '../../components/TextField';
+import { TextField, type TextFieldProps } from '../../components/TextField';
 import { KIND_NAMES, STYLE_STEP, termLabel } from '../../copy/terms';
 import { addSize, FIT_NAMES, moveSize, removeSize, setStyleField, type StyleField } from './styleChanges';
 
@@ -18,6 +18,61 @@ export type StyleStepProps = {
 };
 
 const now = () => new Date().toISOString();
+const STYLE_INPUT_DEBOUNCE_MS = 120;
+
+type BufferedStyleTextFieldProps = Omit<TextFieldProps, 'value' | 'onChange' | 'errorMessage'> & {
+  value: string;
+  onCommit(value: string): void;
+  errorFor?: (value: string) => string | null;
+};
+
+function BufferedStyleTextField({ value, onCommit, errorFor, onBlur, ...props }: BufferedStyleTextFieldProps) {
+  const [draft, setDraft] = useState(value);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const lastCommittedRef = useRef(value);
+  const timerRef = useRef<number | null>(null);
+  const onCommitRef = useRef(onCommit);
+  onCommitRef.current = onCommit;
+
+  useEffect(() => {
+    if (value !== lastCommittedRef.current) {
+      lastCommittedRef.current = value;
+      setDraft(value);
+    }
+  }, [value]);
+
+  const flush = () => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    if (draftRef.current !== lastCommittedRef.current) {
+      lastCommittedRef.current = draftRef.current;
+      onCommitRef.current(draftRef.current);
+    }
+  };
+
+  useEffect(() => () => flush(), []);
+
+  return (
+    <TextField
+      {...props}
+      value={draft}
+      errorMessage={errorFor ? errorFor(draft) : null}
+      onChange={next => {
+        setDraft(next);
+        draftRef.current = next;
+        if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+        timerRef.current = window.setTimeout(flush, STYLE_INPUT_DEBOUNCE_MS);
+      }}
+      onBlur={event => {
+        flush();
+        onBlur?.(event);
+      }}
+    />
+  );
+}
 
 /**
  * Step 1, Style and sizes (Plan 3, Task 4): the product's name, code and short
@@ -85,36 +140,36 @@ export function StyleStep({ project, isReadOnly, actorId, onChange }: StyleStepP
       )}
 
       <div className="grid gap-6 sm:grid-cols-2">
-        <TextField
+        <BufferedStyleTextField
           label="Product name"
           value={style.styleName}
-          onChange={set('styleName')}
+          onCommit={set('styleName')}
           isReadOnly={isReadOnly}
           isRequired
-          errorMessage={style.styleName.trim() ? null : STYLE_STEP.needName}
+          errorFor={val => (val.trim() ? null : STYLE_STEP.needName)}
         />
-        <TextField
+        <BufferedStyleTextField
           label="Style code"
           value={style.styleCode}
-          onChange={set('styleCode')}
+          onCommit={set('styleCode')}
           isReadOnly={isReadOnly}
           isRequired
-          errorMessage={style.styleCode.trim() ? null : STYLE_STEP.needCode}
+          errorFor={val => (val.trim() ? null : STYLE_STEP.needCode)}
         />
         <div className="sm:col-span-2">
-          <TextField
+          <BufferedStyleTextField
             label={STYLE_STEP.summary}
             description={STYLE_STEP.summaryHelp}
             multiline
             value={style.productSummary}
-            onChange={value => {
+            onCommit={value => {
               setSummaryTouched(true);
               set('productSummary')(value);
             }}
             onBlur={() => setSummaryTouched(true)}
             isReadOnly={isReadOnly}
             isRequired
-            errorMessage={summaryTouched && !style.productSummary.trim() ? STYLE_STEP.needSummary : null}
+            errorFor={val => (summaryTouched && !val.trim() ? STYLE_STEP.needSummary : null)}
           />
         </div>
       </div>
