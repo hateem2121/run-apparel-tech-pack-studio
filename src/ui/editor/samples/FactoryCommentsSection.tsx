@@ -129,7 +129,7 @@ export function FactoryCommentsSection({
           <h3 id="samples-factory-title" className="text-body font-bold">
             {SAMPLES_STEP.factoryTitle} ({comments.length})
           </h3>
-          <p className="text-[15px] text-muted">{SAMPLES_STEP.factoryHelp}</p>
+          <p className="text-label text-muted">{SAMPLES_STEP.factoryHelp}</p>
         </div>
         {!isReadOnly && (
           <div className="flex flex-wrap gap-2">
@@ -167,7 +167,7 @@ export function FactoryCommentsSection({
           data-testid="manual-factory-comment-form"
           className="flex flex-col gap-3 rounded-card border border-hair bg-raised p-4"
         >
-          <p className="text-[15px] font-semibold text-text">Add a factory or sample-room comment</p>
+          <p className="text-label font-semibold text-text">Add a factory or sample-room comment</p>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <TextField
               label="From (name)"
@@ -216,7 +216,7 @@ export function FactoryCommentsSection({
       <div role="status" aria-live="polite">
         {message && (
           <p
-            className={`rounded-card bg-wash p-3 text-[15px] ${
+            className={`rounded-card bg-wash p-3 text-label ${
               message.tone === 'ok' ? 'text-text' : 'text-danger'
             }`}
           >
@@ -227,18 +227,18 @@ export function FactoryCommentsSection({
 
       {pending && (
         <div className="flex flex-col gap-3 rounded-card bg-raised p-4">
-          <p className="text-[15px] text-text">
+          <p className="text-label text-text">
             <strong>{pending.fileName}</strong>: {pending.file.comments.length} comment
             {pending.file.comments.length === 1 ? '' : 's'} from {pending.file.author}
             {pending.file.factory ? `, ${pending.file.factory}` : ''}, written on{' '}
             {pending.file.revisionLabel || 'an unknown version'}.
           </p>
           {pending.file.styleCode !== project.style.styleCode && (
-            <p className="rounded-button bg-wash p-3 text-[15px] text-danger">
+            <p className="rounded-button bg-wash p-3 text-label text-danger">
               This file is for style {pending.file.styleCode}, not {project.style.styleCode}. Check you opened the right pack.
             </p>
           )}
-          <ul className="flex list-disc flex-col gap-1 pl-5 text-[15px] text-text">
+          <ul className="flex list-disc flex-col gap-1 pl-5 text-label text-text">
             {pending.file.comments.slice(0, 5).map((comment, idx) => (
               <li key={idx}>
                 <strong>{comment.about}:</strong> {comment.text}
@@ -255,7 +255,7 @@ export function FactoryCommentsSection({
       )}
 
       {ordered.length === 0 ? (
-        <p className="text-[15px] text-muted">{SAMPLES_STEP.noFactoryComments}</p>
+        <p className="text-label text-muted">{SAMPLES_STEP.noFactoryComments}</p>
       ) : (
         <ul className="flex flex-col gap-3">
           {ordered.map(comment => {
@@ -271,7 +271,7 @@ export function FactoryCommentsSection({
                     {comment.source === 'factory_account' ? 'Factory account' : 'Comment file'}
                   </StatusChip>
                 </div>
-                <p className="text-[15px] text-muted">
+                <p className="text-label text-muted">
                   <strong className="text-text">{comment.about}</strong> · {comment.author}
                   {comment.factory ? `, ${comment.factory}` : ''} · read{' '}
                   {comment.revisionLabel || 'unknown version'} · received {comment.receivedAt.slice(0, 10)}
@@ -318,7 +318,7 @@ export function FactoryCommentsSection({
                       }
                     />
                     {comment.respondedByName && comment.respondedAt && (
-                      <p className="mt-1 text-[13px] text-muted">
+                      <p className="mt-1 text-meta text-muted">
                         Replied by {comment.respondedByName} on {comment.respondedAt.slice(0, 10)}.
                       </p>
                     )}

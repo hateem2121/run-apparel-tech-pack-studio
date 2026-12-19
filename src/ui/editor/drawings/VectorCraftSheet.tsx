@@ -94,13 +94,13 @@ export function VectorCraftSheet({
       {close => (
         <div className="flex flex-col gap-4">
           {available === false ? (
-            <p className="rounded-card bg-surface p-4 text-[15px] text-muted">
+            <p className="rounded-card bg-surface p-4 text-label text-muted">
               The advanced vector editor is not enabled on this studio. You can upload your own flat sketch, photo, SVG, PDF, or Adobe Illustrator (.ai) file directly in the Drawings or Files section instead.
             </p>
           ) : (
             <>
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <p role="status" aria-live="polite" className="text-[15px] text-muted">
+                <p role="status" aria-live="polite" className="text-label text-muted">
                   {syncState.message}
                 </p>
                 <div className="flex flex-wrap gap-2">

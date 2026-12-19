@@ -722,10 +722,10 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                             className="mt-0.5"
                           />
                           <div>
-                            <div className="font-mono text-[11px] font-bold text-text">
+                            <div className="font-mono text-micro font-bold text-text">
                               {block.name}
                             </div>
-                            <div className="font-mono text-[10px] text-muted">
+                            <div className="font-mono text-micro text-muted">
                               Category: {block.category.replace(/_/g, ' ')} · +{block.pomDefinitionIds.length}{' '}
                               POM · +{block.bomSlots.length} BOM · +{block.constructionBlocks.length}{' '}
                               Seam
@@ -761,7 +761,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                     <h3 className="font-mono text-xs font-bold uppercase tracking-wider text-text">
                       2D Technical Flat Blueprint Preview ({activeDrawingView.toUpperCase()} VIEW)
                     </h3>
-                    <p className="font-mono text-[10px] text-muted">
+                    <p className="font-mono text-micro text-muted">
                       Asset Provenance: {selectedTemplate.drawingProvenance.sourceType} · License:{' '}
                       {selectedTemplate.drawingProvenance.license} · Editable Layers: Silhouette,
                       Seamwork, Construction Details, Callout Pins
@@ -773,7 +773,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                         key={v}
                         type="button"
                         onClick={() => setActiveDrawingView(v)}
-                        className={`px-2.5 py-1 font-mono text-[10px] font-bold uppercase cursor-pointer ${
+                        className={`px-2.5 py-1 font-mono text-micro font-bold uppercase cursor-pointer ${
                           activeDrawingView === v
                             ? 'bg-accent text-on-accent'
                             : 'border border-hair bg-raised text-text'
@@ -802,7 +802,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                   <h4 className="font-mono text-xs font-bold uppercase text-text">
                     Measurement points ({composedResult.composedTemplate.pomDefinitionIds.length})
                   </h4>
-                  <ul data-scroll-region tabIndex={0} aria-label="Measurement points" className="space-y-1 font-mono text-[11px] text-text max-h-48 overflow-y-auto">
+                  <ul data-scroll-region tabIndex={0} aria-label="Measurement points" className="space-y-1 font-mono text-micro text-text max-h-48 overflow-y-auto">
                     {composedResult.composedTemplate.pomDefinitionIds.map((pomId) => {
                       const pom = POM_TEMPLATE_LIBRARY[pomId];
                       return (
@@ -810,7 +810,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                           <span>
                             <strong>{pom?.pomCode ?? pomId}</strong> · {pom?.name ?? pomId}
                           </span>
-                          <span className="text-[10px] text-warning">value: missing</span>
+                          <span className="text-micro text-warning">value: missing</span>
                         </li>
                       );
                     })}
@@ -823,7 +823,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                     {composedResult.composedTemplate.bomSlots.length} materials ·{' '}
                     {composedResult.composedTemplate.constructionBlocks.length} seams)
                   </h4>
-                  <ul data-scroll-region tabIndex={0} aria-label="Materials and construction details" className="space-y-1 font-mono text-[11px] text-text max-h-48 overflow-y-auto">
+                  <ul data-scroll-region tabIndex={0} aria-label="Materials and construction details" className="space-y-1 font-mono text-micro text-text max-h-48 overflow-y-auto">
                     {composedResult.composedTemplate.bomSlots.map((slot) => (
                       <li
                         key={slot.slotId}
@@ -832,7 +832,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                         <span>
                           <strong>{slot.partCode}</strong> · {slot.componentName}
                         </span>
-                        <span className="text-[10px] text-muted">
+                        <span className="text-micro text-muted">
                           {slot.consumptionUnit} (missing)
                         </span>
                       </li>
@@ -845,7 +845,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                         <span>
                           <strong>{con.operationCode}</strong> · {con.areaOrSeam}
                         </span>
-                        <span className="text-[10px] text-text">
+                        <span className="text-micro text-text">
                           {con.suggestedStitchTypeIso}
                         </span>
                       </li>
@@ -860,7 +860,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                   <h4 className="font-mono text-xs font-bold uppercase text-text">
                     Category Section Applicability Rules
                   </h4>
-                  <div className="grid grid-cols-2 gap-1.5 font-mono text-[10px]">
+                  <div className="grid grid-cols-2 gap-1.5 font-mono text-micro">
                     {Object.entries(selectedTemplate.sectionApplicability).map(([sec, level]) => (
                       <div
                         key={sec}
@@ -887,7 +887,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                   <h4 className="font-mono text-xs font-bold uppercase text-warning">
                     What Must Still Be Supplied After Instantiation
                   </h4>
-                  <ul className="space-y-1 font-mono text-[11px] text-warning">
+                  <ul className="space-y-1 font-mono text-micro text-warning">
                     <li>• Base-size garment/product dimensions &amp; +/- QC tolerances</li>
                     <li>• Per-size grading increments or grading formulas</li>
                     <li>• Exact fabric fiber composition %, GSM weight &amp; cuttable width</li>
@@ -909,7 +909,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                         Staff &amp; Administrator Template Governance (Role:{' '}
                         {activeActor.role.toUpperCase()})
                       </h3>
-                      <p className="font-mono text-[11px] text-muted">
+                      <p className="font-mono text-micro text-muted">
                         Published template versions are immutable. Editing a published template
                         branches a new draft version; only Administrators can publish to customers.
                       </p>
@@ -1035,10 +1035,10 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                   {/* Immutable Version History */}
                   {templateVersions.length > 0 && (
                     <div className="border border-hair bg-surface p-3">
-                      <div className="font-mono text-[10px] font-bold uppercase text-muted mb-1.5">
+                      <div className="font-mono text-micro font-bold uppercase text-muted mb-1.5">
                         Immutable Published Version Snapshots ({templateVersions.length})
                       </div>
-                      <div className="space-y-1 font-mono text-[11px]">
+                      <div className="space-y-1 font-mono text-micro">
                         {templateVersions.map((ver) => (
                           <div
                             key={ver.id}
@@ -1048,7 +1048,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                               <strong>v{ver.versionLabel}</strong> ({ver.lifecycleState}) —{' '}
                               {ver.changeSummary}
                             </span>
-                            <span className="text-[10px] text-muted">
+                            <span className="text-micro text-muted">
                               By {ver.publishedByUserId || ver.createdByUserId}
                             </span>
                           </div>

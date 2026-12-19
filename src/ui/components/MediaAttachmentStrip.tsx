@@ -114,8 +114,8 @@ export function MediaAttachmentStrip({
     <div className="flex flex-col gap-3 rounded-card bg-wash p-4" data-testid="media-attachment-strip">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-col gap-0.5">
-          <p className="m-0 text-[15px] font-semibold text-text">{label}</p>
-          {helpText && <p className="m-0 text-[15px] text-muted">{helpText}</p>}
+          <p className="m-0 text-label font-semibold text-text">{label}</p>
+          {helpText && <p className="m-0 text-label text-muted">{helpText}</p>}
         </div>
         {!isReadOnly && assetIds.length < maxFiles && (
           <>
@@ -151,12 +151,12 @@ export function MediaAttachmentStrip({
           onDragLeave={() => setDragOver(false)}
           onDrop={handleDrop}
           onClick={() => inputRef.current?.click()}
-          className={`flex min-h-20 cursor-pointer flex-col items-center justify-center gap-1 rounded-card border border-dashed px-4 py-3 text-center text-[15px] text-muted transition-colors ${
+          className={`flex min-h-20 cursor-pointer flex-col items-center justify-center gap-1 rounded-card border border-dashed px-4 py-3 text-center text-label text-muted transition-colors ${
             dragOver ? 'border-accent bg-wash' : 'border-line-control bg-raised/50 hover:bg-wash/50'
           }`}
         >
           <span>Drag and drop images or files here, or click to browse</span>
-          <span className="text-[15px]">PNG, JPG, WebP, SVG, PDF, AI, EPS, DST, EMB, PSD (up to 5 MB)</span>
+          <span className="text-label">PNG, JPG, WebP, SVG, PDF, AI, EPS, DST, EMB, PSD (up to 5 MB)</span>
         </div>
       )}
 
@@ -175,7 +175,7 @@ export function MediaAttachmentStrip({
                     href={url}
                     target="_blank"
                     rel="noreferrer"
-                    className="flex size-24 flex-col items-center justify-center gap-1 rounded-button bg-wash p-2 text-center text-[12px] font-semibold text-text underline"
+                    className="flex size-24 flex-col items-center justify-center gap-1 rounded-button bg-wash p-2 text-center text-micro font-semibold text-text underline"
                   >
                     <FileText aria-hidden className="size-6 text-muted" />
                     <span>File {idx + 1}</span>
@@ -205,7 +205,7 @@ export function MediaAttachmentStrip({
                     onClick={() => {
                       onChange(assetIds.filter(id => id !== assetId));
                     }}
-                    className="inline-flex cursor-pointer items-center gap-1 text-[12px] font-semibold text-danger hover:underline"
+                    className="inline-flex cursor-pointer items-center gap-1 text-micro font-semibold text-danger hover:underline"
                   >
                     <Trash2 aria-hidden className="size-3.5" />
                     Remove
@@ -218,7 +218,7 @@ export function MediaAttachmentStrip({
       )}
 
       {error && (
-        <p role="alert" className="m-0 text-[14px] text-danger">
+        <p role="alert" className="m-0 text-compact text-danger">
           {error}
         </p>
       )}
@@ -246,7 +246,7 @@ export function MediaAttachmentStrip({
                   href={`/api/v1/assets/${encodeURIComponent(lightboxAssetId)}/download`}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex min-h-11 items-center rounded-button border border-line-control bg-raised px-4 text-[15px] font-semibold text-text"
+                  className="inline-flex min-h-11 items-center rounded-button border border-line-control bg-raised px-4 text-label font-semibold text-text"
                 >
                   Download original
                 </a>

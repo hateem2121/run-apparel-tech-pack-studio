@@ -194,7 +194,7 @@ export function ProjectsHome(props: ProjectsHomeProps) {
                   <ToggleButton
                     key={id}
                     id={id}
-                    className="flex min-h-11 cursor-pointer items-center gap-2 rounded-button px-3 text-[15px] text-muted outline-hidden data-hovered:text-text data-selected:bg-raised data-selected:font-semibold data-selected:text-text data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-focus"
+                    className="flex min-h-11 cursor-pointer items-center gap-2 rounded-button px-3 text-label text-muted outline-hidden data-hovered:text-text data-selected:bg-raised data-selected:font-semibold data-selected:text-text data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-focus"
                   >
                     {id === 'cards' ? <LayoutGrid aria-hidden className="size-4" /> : <Rows3 aria-hidden className="size-4" />}
                     {id === 'cards' ? 'Cards' : 'Table'}
@@ -227,7 +227,7 @@ export function ProjectsHome(props: ProjectsHomeProps) {
 
       {!isFirstVisit && (
         <>
-          <p ref={countLine} tabIndex={-1} aria-live="polite" className="text-[15px] text-muted outline-hidden">
+          <p ref={countLine} tabIndex={-1} aria-live="polite" className="text-label text-muted outline-hidden">
             {isLoading ? 'Loading your tech packs…' : pageCount > 1 ? `${countText} · page ${currentPage} of ${pageCount}` : countText}
           </p>
 
@@ -260,7 +260,7 @@ export function ProjectsHome(props: ProjectsHomeProps) {
 
       {props.availableFixtures.length > 0 && (
         <section aria-label="Sample accounts" className="flex flex-col gap-3 rounded-card bg-wash p-5">
-          <p className="font-mono text-[13px] text-muted">[ Development only ]</p>
+          <p className="font-mono text-meta text-muted">[ Development only ]</p>
           <div className="max-w-sm">
             <Select label="Sample account" value={props.activeFixtureKey} onChange={key => key && props.onSwitchFixture(String(key))}>
               {props.availableFixtures.map(fixture => (

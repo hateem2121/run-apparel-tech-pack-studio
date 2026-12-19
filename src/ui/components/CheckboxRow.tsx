@@ -31,7 +31,7 @@ export function CheckboxRow({ label, isSelected, onChange, description, isDisabl
       </span>
       <span className="flex flex-col gap-0.5">
         <span className="text-body text-text">{label}</span>
-        {description && <span className="text-[15px] text-muted">{description}</span>}
+        {description && <span className="text-label text-muted">{description}</span>}
       </span>
     </label>
   );

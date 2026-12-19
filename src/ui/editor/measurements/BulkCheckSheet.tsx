@@ -81,14 +81,14 @@ export function BulkCheckSheet({
       width="wide"
     >
       <div className="flex flex-col gap-5">
-        <p className="text-[15px] text-muted">
+        <p className="text-label text-muted">
           Tick the measurements you have checked, say how you checked them, then record the check.
         </p>
 
         {feedback && (
           <p
             role="status"
-            className={`rounded-card bg-wash p-3 text-[15px] ${
+            className={`rounded-card bg-wash p-3 text-label ${
               feedback.tone === 'ok' ? 'text-text' : 'text-danger'
             }`}
           >

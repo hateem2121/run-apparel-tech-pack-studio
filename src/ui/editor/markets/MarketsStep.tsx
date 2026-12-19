@@ -83,7 +83,7 @@ export function MarketsStep({
           <h3 id="markets-where-title" className="text-body font-bold">
             {MARKETS_STEP.whereTitle}
           </h3>
-          <p className="text-[15px] text-muted">{MARKETS_STEP.whereHelp}</p>
+          <p className="text-label text-muted">{MARKETS_STEP.whereHelp}</p>
         </div>
 
         <div className="grid gap-1 sm:grid-cols-2 lg:grid-cols-3">
@@ -115,7 +115,7 @@ export function MarketsStep({
           />
         )}
 
-        {!req.hasAnyMarket && <p className="text-[15px] text-muted">{MARKETS_STEP.noMarkets}</p>}
+        {!req.hasAnyMarket && <p className="text-label text-muted">{MARKETS_STEP.noMarkets}</p>}
 
         <div className="pt-2">
           <CheckboxRow
@@ -153,7 +153,7 @@ export function MarketsStep({
             <h3 id="markets-weights-title" className="text-body font-bold">
               {MARKETS_STEP.weightsTitle}
             </h3>
-            <p className="text-[15px] text-muted">{MARKETS_STEP.weightsWhy}</p>
+            <p className="text-label text-muted">{MARKETS_STEP.weightsWhy}</p>
           </div>
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
             {sizes.map(code => {
@@ -192,13 +192,13 @@ export function MarketsStep({
             <h3 id="markets-materials-title" className="text-body font-bold">
               {MARKETS_STEP.materialsTitle} ({materials.length})
             </h3>
-            <p className="text-[15px] text-muted">
+            <p className="text-label text-muted">
               {req.needsPfas ? MARKETS_STEP.pfasWhy : MARKETS_STEP.rslWhy}
             </p>
           </div>
 
           {materials.length === 0 ? (
-            <p className="text-[15px] text-muted">{MARKETS_STEP.noMaterials}</p>
+            <p className="text-label text-muted">{MARKETS_STEP.noMaterials}</p>
           ) : (
             <div className="flex flex-col gap-4">
               {materials.map(material => {
@@ -267,7 +267,7 @@ export function MarketsStep({
                       )}
                     </div>
 
-                    <p className="text-[15px] text-muted">
+                    <p className="text-label text-muted">
                       {record.certificates.length} certificates · {record.testReports.length} lab reports ·{' '}
                       {record.supplyChain.length} suppliers
                       {req.needsCottonOrigin && hasCotton ? ' · Needs raw cotton origin' : ''}
@@ -288,7 +288,7 @@ export function MarketsStep({
               <h3 id="markets-batches-title" className="text-body font-bold">
                 {MARKETS_STEP.batchesTitle} ({profile.productionOrders.length})
               </h3>
-              <p className="text-[15px] text-muted">{MARKETS_STEP.batchesWhy}</p>
+              <p className="text-label text-muted">{MARKETS_STEP.batchesWhy}</p>
             </div>
             {!isReadOnly && (
               <Button size="small" onPress={() => onChange(addProductionOrder(project, now()))}>
@@ -298,7 +298,7 @@ export function MarketsStep({
           </div>
 
           {profile.productionOrders.length === 0 ? (
-            <p className="text-[15px] text-muted">{MARKETS_STEP.noOrders}</p>
+            <p className="text-label text-muted">{MARKETS_STEP.noOrders}</p>
           ) : (
             <div className="flex flex-col gap-4">
               {profile.productionOrders.map((order, idx) => (
@@ -399,7 +399,7 @@ export function MarketsStep({
               <h3 id="markets-passport-title" className="text-body font-bold">
                 {MARKETS_STEP.passportTitle}
               </h3>
-              <p className="text-[15px] text-muted">{MARKETS_STEP.passportWhy}</p>
+              <p className="text-label text-muted">{MARKETS_STEP.passportWhy}</p>
             </div>
             <div className="flex flex-wrap gap-2">
               <Button size="small" onPress={() => setPassportOpen(true)}>
@@ -431,7 +431,7 @@ export function MarketsStep({
               isSelected={showSupplierNames}
               onChange={setShowSupplierNames}
             />
-            <p className="text-[15px] text-muted">
+            <p className="text-label text-muted">
               {passport.annexIII.e_complianceDocumentation.length} documents ·{' '}
               {passport.annexIII.i_facilities.length} facilities ·{' '}
               {passport.product.batches.length} batch numbers
@@ -449,11 +449,11 @@ export function MarketsStep({
             {MARKETS_STEP.findingsTitle} ({findings.length})
           </h3>
           {findings.length === 0 ? (
-            <p className="text-[15px] text-accent">{MARKETS_STEP.allClear}</p>
+            <p className="text-label text-accent">{MARKETS_STEP.allClear}</p>
           ) : (
             <ul className="flex flex-col gap-2">
               {findings.map(item => (
-                <li key={item.id} className="flex flex-col gap-1 rounded-card bg-raised p-4 text-[15px]">
+                <li key={item.id} className="flex flex-col gap-1 rounded-card bg-raised p-4 text-label">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-semibold text-text">{item.title}</span>
                     <StatusChip

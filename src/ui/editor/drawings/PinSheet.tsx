@@ -331,7 +331,7 @@ export function RepairLinkDialog({
     >
       {close => (
         <div className="flex flex-col gap-4">
-          <p className="text-[15px] text-muted">
+          <p className="text-label text-muted">
             {issue.annotationLabel} ({issue.drawingTitle}). The pin stays on the drawing — pick what it should point to.
           </p>
           <Select label="Link this pin to" value={choice} onChange={v => v && setChoice(String(v))}>

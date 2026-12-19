@@ -141,7 +141,7 @@ export function SampleRoundCard({
             <p className="text-body font-bold text-text">
               <span className="font-mono">{m.pomCode}</span> {m.pomName}
             </p>
-            <p className="text-[15px] text-muted">
+            <p className="text-label text-muted">
               Spec: <strong className="font-mono text-text">{formatDimensionDisplay(m.specValue, precision)} {m.unit}</strong>
               {' · '}Allowed difference: <span className="font-mono text-text">{tolText}</span>
               {previous && (
@@ -150,7 +150,7 @@ export function SampleRoundCard({
                 </>
               )}
             </p>
-            {removed && <p className="text-[15px] text-danger">This measurement was removed from the pack.</p>}
+            {removed && <p className="text-label text-danger">This measurement was removed from the pack.</p>}
           </div>
           <StatusChip tone={info.tone === 'ok' ? 'done' : info.tone === 'warn' ? 'error' : 'todo'}>
             {info.label}
@@ -159,7 +159,7 @@ export function SampleRoundCard({
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <label className="flex flex-col gap-1.5">
-            <span className="text-[15px] font-semibold text-text">Measured ({m.unit})</span>
+            <span className="text-label font-semibold text-text">Measured ({m.unit})</span>
             <input
               type="text"
               inputMode="decimal"
@@ -179,21 +179,21 @@ export function SampleRoundCard({
                   return next;
                 })
               }
-              className="min-h-12 w-full min-w-[96px] rounded-button border border-line-control bg-raised px-3 font-mono text-[20px] text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus disabled:opacity-50"
+              className="min-h-12 w-full min-w-[96px] rounded-button border border-line-control bg-raised px-3 font-mono text-heading text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus disabled:opacity-50"
             />
           </label>
 
           <div className="flex flex-col gap-1.5">
             {m.changeAppliedAt ? (
               <>
-                <span className="text-[15px] font-semibold text-text">New spec ({m.unit})</span>
-                <p className="flex min-h-12 items-center text-[15px] text-accent">
+                <span className="text-label font-semibold text-text">New spec ({m.unit})</span>
+                <p className="flex min-h-12 items-center text-label text-accent">
                   {formatDimensionDisplay(m.requestedSpecValue, precision)} {m.unit} (in pack since {m.changeAppliedAt.slice(0, 10)})
                 </p>
               </>
             ) : (
               <label className="flex flex-col gap-1.5">
-                <span className="text-[15px] font-semibold text-text">New spec ({m.unit})</span>
+                <span className="text-label font-semibold text-text">New spec ({m.unit})</span>
                 <input
                   type="text"
                   inputMode="decimal"
@@ -213,9 +213,9 @@ export function SampleRoundCard({
                       return next;
                     })
                   }
-                  className="min-h-12 w-full min-w-[96px] rounded-button border border-line-control bg-raised px-3 font-mono text-[20px] text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus disabled:opacity-50"
+                  className="min-h-12 w-full min-w-[96px] rounded-button border border-line-control bg-raised px-3 font-mono text-heading text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus disabled:opacity-50"
                 />
-                {rowPending && <span className="text-[13px] text-danger">Waiting to apply to pack</span>}
+                {rowPending && <span className="text-meta text-danger">Waiting to apply to pack</span>}
               </label>
             )}
           </div>
@@ -240,7 +240,7 @@ export function SampleRoundCard({
           <h4 className="text-body font-bold text-text">
             Round {round.roundNumber}: {round.label || SAMPLE_STAGE_LABELS[round.stage]}, size {round.sizeCode}
           </h4>
-          <p className="text-[15px] text-muted">
+          <p className="text-label text-muted">
             Cut from {round.cutFromRevisionLabel || `revision ${round.cutFromRevisionNumber}`}
             {round.factoryName ? ` · ${round.factoryName}` : ''}
             {colorway ? ` · ${colorway.code} ${colorway.name}` : ''}
@@ -293,7 +293,7 @@ export function SampleRoundCard({
                     type="button"
                     aria-pressed={viewMode === 'one'}
                     onClick={() => setViewMode('one')}
-                    className={`min-h-11 cursor-pointer rounded-button px-3 text-[15px] outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+                    className={`min-h-11 cursor-pointer rounded-button px-3 text-label outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
                       viewMode === 'one' ? 'bg-raised font-semibold text-text' : 'text-muted'
                     }`}
                   >
@@ -303,7 +303,7 @@ export function SampleRoundCard({
                     type="button"
                     aria-pressed={viewMode === 'all'}
                     onClick={() => setViewMode('all')}
-                    className={`min-h-11 cursor-pointer rounded-button px-3 text-[15px] outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+                    className={`min-h-11 cursor-pointer rounded-button px-3 text-label outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
                       viewMode === 'all' ? 'bg-raised font-semibold text-text' : 'text-muted'
                     }`}
                   >
@@ -313,7 +313,7 @@ export function SampleRoundCard({
 
                 {viewMode === 'one' && (
                   <div className="flex items-center gap-2">
-                    <span className="font-mono text-[13px] text-muted">
+                    <span className="font-mono text-meta text-muted">
                       Measurement {safeIndex + 1} of {round.measurements.length}
                     </span>
                     <Button
@@ -358,7 +358,7 @@ export function SampleRoundCard({
             </div>
 
             {round.comments.length === 0 ? (
-              <p className="text-[15px] text-muted">{SAMPLES_STEP.noFitComments}</p>
+              <p className="text-label text-muted">{SAMPLES_STEP.noFitComments}</p>
             ) : (
               <ul className="flex flex-col gap-3">
                 {round.comments.map(comment => (
@@ -503,7 +503,7 @@ export function SampleRoundCard({
 
             <div className="flex flex-wrap items-center justify-between gap-3">
               {!sampleDecisionAllowsChanges(round) && pending.length > 0 ? (
-                <p className="text-[15px] text-muted">
+                <p className="text-label text-muted">
                   Pick &ldquo;Approved with changes&rdquo; or &ldquo;Rejected&rdquo; to apply the new spec values.
                 </p>
               ) : (
@@ -526,10 +526,10 @@ export function SampleRoundCard({
         title={SAMPLES_STEP.applyDialogTitle}
       >
         <div className="flex flex-col gap-4">
-          <p className="text-[15px] text-muted">{SAMPLES_STEP.applyDialogHelp}</p>
+          <p className="text-label text-muted">{SAMPLES_STEP.applyDialogHelp}</p>
           <ul className="flex flex-col gap-2">
             {pending.map(item => (
-              <li key={item.pomId} className="rounded-card bg-surface p-3 text-[15px]">
+              <li key={item.pomId} className="rounded-card bg-surface p-3 text-label">
                 <span className="font-mono font-bold">{item.pomCode}</span> {item.pomName}:{' '}
                 <span className="font-mono">
                   {item.fromValue ?? '—'} → {item.toValue} {item.unit}
@@ -593,11 +593,11 @@ function FitCommentItem({
         {pomCode && <StatusChip tone="todo">{pomCode}</StatusChip>}
         {comment.carriedFromCommentId && <StatusChip tone="warning">From previous round</StatusChip>}
       </div>
-      <p className="text-[15px] text-text">
+      <p className="text-label text-text">
         <strong>{comment.section || 'General'}:</strong> {comment.issue}
       </p>
       {comment.requestedChange && (
-        <p className="text-[15px] text-muted">
+        <p className="text-label text-muted">
           <strong className="text-text">Change:</strong> {comment.requestedChange}
         </p>
       )}
@@ -655,7 +655,7 @@ function FitCommentItem({
                 <button
                   type="button"
                   onClick={() => onRemovePhoto(assetId)}
-                  className="cursor-pointer text-[12px] font-semibold text-danger underline"
+                  className="cursor-pointer text-micro font-semibold text-danger underline"
                 >
                   Remove
                 </button>

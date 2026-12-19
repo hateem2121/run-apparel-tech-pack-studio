@@ -435,7 +435,7 @@ export function StaffReviewWorkspacePage({
   if (isLoading && !detail) {
     return (
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 rounded-panel bg-bg p-6 font-display text-body text-text">
-        <p role="status" className="text-[15px] text-muted">
+        <p role="status" className="text-label text-muted">
           Opening the locked customer copy…
         </p>
       </div>
@@ -449,7 +449,7 @@ export function StaffReviewWorkspacePage({
           <ArrowLeft aria-hidden className="size-4" />
           {STAFF_REVIEW.backToQueue}
         </Button>
-        <div role="alert" className="w-full rounded-panel bg-surface p-5 text-[15px] text-danger">
+        <div role="alert" className="w-full rounded-panel bg-surface p-5 text-label text-danger">
           {error || 'We could not find this sent copy.'}
         </div>
       </div>
@@ -471,7 +471,7 @@ export function StaffReviewWorkspacePage({
 
   const downloadsControl = (
     <details className="rounded-card bg-wash px-3 py-1">
-      <summary className="flex min-h-11 cursor-pointer items-center text-[15px] font-semibold text-text">
+      <summary className="flex min-h-11 cursor-pointer items-center text-label font-semibold text-text">
         {STAFF_REVIEW.downloads}
       </summary>
       <div className="flex flex-wrap gap-2 pb-3 pt-1">
@@ -549,15 +549,15 @@ export function StaffReviewWorkspacePage({
             <ArrowLeft aria-hidden className="size-4" />
             {STAFF_REVIEW.backToQueue}
           </Button>
-          <span className="inline-flex items-center gap-1.5 font-mono text-[13px] text-muted">
+          <span className="inline-flex items-center gap-1.5 font-mono text-meta text-muted">
             <Lock aria-hidden className="size-4 shrink-0" />
             {STAFF_REVIEW.lockedCopy}
           </span>
         </div>
 
         <div className="flex min-w-0 flex-col gap-1.5 [overflow-wrap:anywhere]">
-          <h1 className="text-[28px] leading-tight font-bold text-text">{submission.styleName}</h1>
-          <p className="font-mono text-[13px] text-muted tabular-nums">
+          <h1 className="text-display leading-tight font-bold text-text">{submission.styleName}</h1>
+          <p className="font-mono text-meta text-muted tabular-nums">
             {submission.styleCode} · Submission #{submission.submissionSequence} · Rev{' '}
             {submission.submittedRevision} · {submission.organizationName}
           </p>
@@ -611,7 +611,7 @@ export function StaffReviewWorkspacePage({
       {conflictBanner && (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-panel bg-wash p-4 text-[15px] text-danger"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-panel bg-wash p-4 text-label text-danger"
         >
           <span>{conflictBanner}</span>
           <Button size="small" onPress={() => void loadDetail()} isDisabled={isLoading}>
@@ -624,7 +624,7 @@ export function StaffReviewWorkspacePage({
       {error && (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-panel bg-wash p-4 text-[15px] text-danger"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-panel bg-wash p-4 text-label text-danger"
         >
           <span>Could not refresh this review. {error}</span>
           <Button size="small" onPress={() => void loadDetail()} isDisabled={isLoading}>
@@ -638,7 +638,7 @@ export function StaffReviewWorkspacePage({
         {/* Zone 1: Section Navigation + Downloads */}
         <aside className="flex min-w-0 flex-col gap-3 rounded-panel bg-surface p-4">
           {compact ? (
-            <label className="block text-[15px] font-semibold text-text">
+            <label className="block text-label font-semibold text-text">
               Review section
               <select
                 aria-label="Review section"
@@ -664,7 +664,7 @@ export function StaffReviewWorkspacePage({
                     aria-pressed={active}
                     data-testid={`review-nav-${section.id}`}
                     onClick={() => setActiveTab(section.id)}
-                    className={`flex min-h-11 w-full cursor-pointer items-center rounded-button px-3 py-2 text-left text-[15px] outline-hidden transition-colors focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus ${
+                    className={`flex min-h-11 w-full cursor-pointer items-center rounded-button px-3 py-2 text-left text-label outline-hidden transition-colors focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus ${
                       active
                         ? 'bg-wash font-bold text-text'
                         : 'text-muted hover:bg-wash/60 hover:text-text'
@@ -772,7 +772,7 @@ export function StaffReviewWorkspacePage({
         onOpenChange={setArchiveDialogOpen}
       >
         <div className="flex flex-col gap-5">
-          <p className="text-[15px] text-muted">{STAFF_REVIEW.archiveHelp}</p>
+          <p className="text-label text-muted">{STAFF_REVIEW.archiveHelp}</p>
           <div className="flex flex-wrap justify-end gap-2">
             <Button
               variant="quiet"

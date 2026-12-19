@@ -385,24 +385,24 @@ export function MeasurementTable({
       </div>
 
       {hasOutOfSyncGrading && (
-        <p className="rounded-card bg-wash p-3 text-[15px] text-text">
+        <p className="rounded-card bg-wash p-3 text-label text-text">
           Some saved sizes no longer match their grading rules. Click Recalculate sizes, check the numbers, then save.
         </p>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[15px] text-muted">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-label text-muted">
         <p className="m-0">
           Arrows move · Enter or F2 to type · Esc to cancel · paste from a spreadsheet · Cmd/Ctrl+Z to undo
           <span className="lg:hidden"> · Scroll the table sideways to see all sizes.</span>
         </p>
-        <p className="m-0 font-mono text-[14px] font-semibold text-text" data-testid="measurement-table-unit">
+        <p className="m-0 font-mono text-compact font-semibold text-text" data-testid="measurement-table-unit">
           Unit: {project.baseMeasurementUnit === 'in' ? 'Inches (in)' : project.baseMeasurementUnit === 'mm' ? 'Millimetres (mm)' : 'Centimetres (cm)'}
           {project.pointsOfMeasure.some(p => p.unit !== project.baseMeasurementUnit) ? ' · mixed rows' : ''}
         </p>
       </div>
 
       {rows.length === 0 ? (
-        <p className="rounded-card bg-raised p-4 text-[15px] text-muted">
+        <p className="rounded-card bg-raised p-4 text-label text-muted">
           {searchQuery.trim() ? 'No measurements match your search.' : 'No measurements added yet.'}
         </p>
       ) : (
@@ -419,14 +419,14 @@ export function MeasurementTable({
           >
             <thead>
               <tr role="row" aria-rowindex={1}>
-                <th scope="col" className="sticky left-0 z-10 min-w-56 bg-wash px-4 py-3 text-[15px] font-semibold">
+                <th scope="col" className="sticky left-0 z-10 min-w-56 bg-wash px-4 py-3 text-label font-semibold">
                   <table.FlexRender header={table.getHeaderGroups()[0].headers[0]} />
                 </th>
                 {headings.map((heading, index) => (
                   <th
                     key={heading}
                     scope="col"
-                    className={`bg-wash px-3 py-3 text-right text-[15px] font-semibold ${index >= 3 ? 'min-w-[88px]' : 'min-w-28'}`}
+                    className={`bg-wash px-3 py-3 text-right text-label font-semibold ${index >= 3 ? 'min-w-[88px]' : 'min-w-28'}`}
                   >
                     {heading}
                   </th>
@@ -470,9 +470,9 @@ export function MeasurementTable({
                           className="sticky left-0 z-10 min-w-56 max-w-80 bg-surface px-4 py-2 font-normal outline-hidden focus:outline-3 focus:outline-solid focus:-outline-offset-3 focus:outline-focus"
                         >
                           <span className="flex items-center gap-2">
-                            <span className="font-mono text-[13px] text-muted">{pom.pomCode}</span>
+                            <span className="font-mono text-meta text-muted">{pom.pomCode}</span>
                             {pom.linkedDrawingAnnotationIds.length > 0 && (
-                              <span className="inline-flex items-center gap-1 font-mono text-[13px] text-accent">
+                              <span className="inline-flex items-center gap-1 font-mono text-meta text-accent">
                                 <Link2 className="size-3.5" aria-hidden />
                                 Pin ({pom.linkedDrawingAnnotationIds.length})
                               </span>
@@ -524,7 +524,7 @@ export function MeasurementTable({
                               className="h-11 w-full min-w-[72px] rounded-button border border-line-control bg-raised px-2 text-right font-mono text-body outline-hidden focus:outline-3 focus:outline-solid focus:outline-focus"
                             />
                             {editing.error && (
-                              <span className="max-w-56 text-left font-display text-[13px] text-danger">
+                              <span className="max-w-56 text-left font-display text-meta text-danger">
                                 {editing.error}
                               </span>
                             )}
@@ -555,7 +555,7 @@ export function MeasurementTable({
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p role="status" aria-live="polite" className="text-[15px] text-muted">
+        <p role="status" aria-live="polite" className="text-label text-muted">
           {message}
         </p>
         {pageCount > 1 && (
@@ -563,7 +563,7 @@ export function MeasurementTable({
             <Button size="small" isDisabled={!table.getCanPreviousPage()} onPress={() => table.previousPage()}>
               ← Previous 50
             </Button>
-            <span className="text-[15px] text-muted">
+            <span className="text-label text-muted">
               Page {table.state.pagination.pageIndex + 1} of {pageCount}
             </span>
             <Button size="small" isDisabled={!table.getCanNextPage()} onPress={() => table.nextPage()}>

@@ -13,7 +13,7 @@ const TONES: Record<StatusTone, { icon: typeof Check; className: string }> = {
 export function StatusChip({ tone, children }: { tone: StatusTone; children: string }) {
   const { icon: Icon, className } = TONES[tone];
   return (
-    <span className={`inline-flex items-center gap-1.5 rounded-chip bg-wash px-2.5 py-1 font-mono text-[13px] ${className}`}>
+    <span className={`inline-flex items-center gap-1.5 rounded-chip bg-wash px-2.5 py-1 font-mono text-meta ${className}`}>
       <Icon aria-hidden className="size-4 shrink-0" strokeWidth={2.5} />
       {children}
     </span>

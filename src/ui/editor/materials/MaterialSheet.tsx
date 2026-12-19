@@ -183,7 +183,7 @@ export function MaterialSheet({
               </div>
               {material.weightSpec.value !== null &&
                 (material.weightUnit === 'gsm' || material.weightUnit === 'oz_yd2') && (
-                  <p className="font-mono text-[13px] text-muted" data-testid="fabric-weight-conversion">
+                  <p className="font-mono text-meta text-muted" data-testid="fabric-weight-conversion">
                     {material.weightUnit === 'oz_yd2'
                       ? `${material.weightSpec.value} oz/yd² ≈ ${convertFabricWeight(material.weightSpec.value, 'oz_yd2', 'gsm')} GSM`
                       : `${material.weightSpec.value} GSM ≈ ${convertFabricWeight(material.weightSpec.value, 'gsm', 'oz_yd2')} oz/yd²`}

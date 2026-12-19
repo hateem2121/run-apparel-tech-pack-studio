@@ -112,7 +112,7 @@ export function FibreMixEditor({
           <StatusChip tone={fiberTone}>{fiberStatusText}</StatusChip>
         </div>
       </div>
-      <p className="text-[15px] text-muted">
+      <p className="text-label text-muted">
         Pick each fibre in this fabric. Percentages lock automatically once they add up to 100%.
       </p>
 
@@ -199,7 +199,7 @@ export function FibreMixEditor({
                     }
                   }}
                 />
-                <label className="flex flex-col gap-1 text-[14px] font-semibold text-text">
+                <label className="flex flex-col gap-1 text-compact font-semibold text-text">
                   <span>%</span>
                   <input
                     type="text"
@@ -234,7 +234,7 @@ export function FibreMixEditor({
                         return next;
                       })
                     }
-                    className="h-11 w-full rounded-button border border-line-control bg-surface px-3 font-mono text-[15px] text-text tabular-nums outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
+                    className="h-11 w-full rounded-button border border-line-control bg-surface px-3 font-mono text-label text-text tabular-nums outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
                   />
                 </label>
                 {!isReadOnly && (
@@ -289,7 +289,7 @@ export function FibreMixEditor({
               setError(null);
             }}
           />
-          <label className="flex flex-col gap-1 text-[14px] font-semibold text-text">
+          <label className="flex flex-col gap-1 text-compact font-semibold text-text">
             <span>%</span>
             <input
               type="text"
@@ -306,7 +306,7 @@ export function FibreMixEditor({
                   commitNewFibre(newCustomText, newPctText);
                 }
               }}
-              className="h-11 w-full rounded-button border border-line-control bg-raised px-3 font-mono text-[15px] text-text tabular-nums outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
+              className="h-11 w-full rounded-button border border-line-control bg-raised px-3 font-mono text-label text-text tabular-nums outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
             />
           </label>
           {newSelectedKey === '__custom__' && (
@@ -322,7 +322,7 @@ export function FibreMixEditor({
       )}
 
       {error && (
-        <p role="alert" className="text-[15px] text-danger">
+        <p role="alert" className="text-label text-danger">
           {error}
         </p>
       )}

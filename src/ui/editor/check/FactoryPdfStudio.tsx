@@ -825,12 +825,12 @@ export function FactoryPdfStudio({
           aria-labelledby="pdf-save-choice-title"
           className="flex flex-col gap-3 rounded-panel bg-wash p-5"
         >
-          <h3 id="pdf-save-choice-title" className="text-[18px] font-bold text-text">
+          <h3 id="pdf-save-choice-title" className="text-subhead font-bold text-text">
             {PDF_STUDIO.unsavedTitle}
           </h3>
-          <p className="text-[15px] text-muted">{PDF_STUDIO.unsavedHelp}</p>
+          <p className="text-label text-muted">{PDF_STUDIO.unsavedHelp}</p>
           {useLastSave && generatedPdf && (
-            <p role="status" className="text-[15px] text-text">
+            <p role="status" className="text-label text-text">
               This preview uses your last saved pack.
             </p>
           )}
@@ -860,7 +860,7 @@ export function FactoryPdfStudio({
 
       {(stalePrintSettings || staleSavedVersion) && (
         <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash p-4">
-          <p className="text-[15px] text-text">
+          <p className="text-label text-text">
             {stalePrintSettings ? PDF_STUDIO.staleSettings : PDF_STUDIO.stalePack}
           </p>
           <Button size="small" onPress={() => void handleGeneratePreview()}>
@@ -875,7 +875,7 @@ export function FactoryPdfStudio({
           data-testid="pdf-studio-status-banner"
           className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash p-4"
         >
-          <p className={`text-[15px] ${statusMessage.type === 'err' ? 'text-danger' : 'text-text'}`}>
+          <p className={`text-label ${statusMessage.type === 'err' ? 'text-danger' : 'text-text'}`}>
             {statusMessage.text}
           </p>
           <Button size="small" variant="quiet" onPress={() => setStatusMessage(null)}>
@@ -899,8 +899,8 @@ export function FactoryPdfStudio({
             </span>
           </summary>
           <div className="mt-3 flex flex-col gap-2">
-            <p className="text-[15px] text-muted">{PDF_STUDIO.warningsHelp}</p>
-            <ul className="list-disc space-y-1.5 pl-5 text-[15px] text-text [overflow-wrap:anywhere]">
+            <p className="text-label text-muted">{PDF_STUDIO.warningsHelp}</p>
+            <ul className="list-disc space-y-1.5 pl-5 text-label text-text [overflow-wrap:anywhere]">
               {generatedPdf.layoutModel.warnings.map((warning, index) => (
                 <li key={`${warning.code}-${index}`}>{warning.message}</li>
               ))}
@@ -995,7 +995,7 @@ export function FactoryPdfStudio({
                 className="mt-3"
               >
                 {!currentPageText ? (
-                  <p role="status" className="text-[15px] text-muted">
+                  <p role="status" className="text-label text-muted">
                     Reading page {activePageNumber}…
                   </p>
                 ) : currentPageText.reading ? (
@@ -1005,7 +1005,7 @@ export function FactoryPdfStudio({
                     tableHeaderLabels={generatedPdf.tableHeaderLabels}
                   />
                 ) : (
-                  <p role="status" className="text-[15px] text-muted">
+                  <p role="status" className="text-label text-muted">
                     {PDF_STUDIO.readPageError}
                   </p>
                 )}
@@ -1019,19 +1019,19 @@ export function FactoryPdfStudio({
             className="min-w-0 overflow-auto rounded-panel bg-wash p-4"
           >
             {pdfJsRenderError && (
-              <p role="alert" className="mb-3 rounded-card bg-surface p-3 text-[15px] text-danger">
+              <p role="alert" className="mb-3 rounded-card bg-surface p-3 text-label text-danger">
                 {pdfJsRenderError}
               </p>
             )}
 
             {isGenerating && !generatedPdf ? (
-              <p role="status" className="rounded-card bg-surface p-8 text-center text-[15px] text-muted">
+              <p role="status" className="rounded-card bg-surface p-8 text-center text-label text-muted">
                 {PDF_STUDIO.preparingPdf}
               </p>
             ) : (
               <div className="relative mx-auto w-fit rounded-chip bg-raised shadow-md">
                 {isRenderingPageCanvas && (
-                  <p className="absolute top-2 right-2 rounded-chip bg-btn-bg px-2.5 py-1 font-mono text-[13px] text-btn-text">
+                  <p className="absolute top-2 right-2 rounded-chip bg-btn-bg px-2.5 py-1 font-mono text-meta text-btn-text">
                     Page {activePageNumber}…
                   </p>
                 )}

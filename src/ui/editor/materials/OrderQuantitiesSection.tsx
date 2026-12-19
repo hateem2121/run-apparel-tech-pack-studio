@@ -35,22 +35,22 @@ export function OrderQuantitiesSection({
           <h3 id="po-quantities-title" className="text-body font-bold">
             Order quantities by colour &amp; size (optional)
           </h3>
-          <p className="text-[15px] text-muted">
+          <p className="text-label text-muted">
             Enter how many pieces you plan to order per colour and size. Helps RUN APPAREL quote fabric minimums and plan cutting.
           </p>
         </div>
-        <span className="rounded-chip bg-wash px-3 py-1 font-mono text-[14px] font-bold text-text tabular-nums" data-testid="po-grand-total">
+        <span className="rounded-chip bg-wash px-3 py-1 font-mono text-compact font-bold text-text tabular-nums" data-testid="po-grand-total">
           Total: {summary.grandTotal.toLocaleString()} pcs
         </span>
       </div>
 
       {colours.length === 0 || sizes.length === 0 ? (
-        <p className="text-[15px] text-muted">
+        <p className="text-label text-muted">
           Add at least one colourway above and one size in Step 1 (Style) to enter your order quantity breakdown.
         </p>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left text-[15px]">
+          <table className="w-full border-collapse text-left text-label">
             <thead>
               <tr className="border-b border-line text-muted">
                 <th scope="col" className="py-2 pr-3 font-semibold">Colourway</th>
@@ -72,7 +72,7 @@ export function OrderQuantitiesSection({
                         className="size-4 shrink-0 rounded-full border border-line"
                         style={colour.hexPreview ? { backgroundColor: colour.hexPreview } : undefined}
                       />
-                      <span className="font-mono text-[13px] text-muted">{colour.code}</span>
+                      <span className="font-mono text-meta text-muted">{colour.code}</span>
                       <span>{colour.name}</span>
                     </div>
                   </th>
@@ -100,7 +100,7 @@ export function OrderQuantitiesSection({
                               onChange(setOrderQuantityCell(project, colour.id, size.code, parsed, now()));
                             }
                           }}
-                          className="h-11 w-20 rounded-button border border-line-control bg-raised px-2 text-center font-mono text-[15px] text-text tabular-nums outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
+                          className="h-11 w-20 rounded-button border border-line-control bg-raised px-2 text-center font-mono text-label text-text tabular-nums outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
                         />
                       </td>
                     );

@@ -167,7 +167,7 @@ export function ColourSheet({
           </div>
 
           <div className="flex flex-wrap items-center gap-4 rounded-card bg-surface p-4">
-            <label className="flex min-h-11 cursor-pointer items-center gap-3 text-[15px] font-semibold">
+            <label className="flex min-h-11 cursor-pointer items-center gap-3 text-label font-semibold">
               <input
                 type="color"
                 disabled={isReadOnly}
@@ -338,7 +338,7 @@ export function ColourSheet({
                 <h3 id="colour-labdips-title" className="text-body font-bold">
                   Lab dips ({rounds.length})
                 </h3>
-                <p className="text-[15px] text-muted">{MATERIALS_STEP.labDipsHelp}</p>
+                <p className="text-label text-muted">{MATERIALS_STEP.labDipsHelp}</p>
               </div>
               <StatusChip tone={approved ? 'done' : 'todo'}>
                 {approved
@@ -348,7 +348,7 @@ export function ColourSheet({
             </div>
 
             {uploadStatus && (
-              <p role="status" aria-live="polite" className="rounded-card bg-surface px-4 py-2 text-[15px]">
+              <p role="status" aria-live="polite" className="rounded-card bg-surface px-4 py-2 text-label">
                 {uploadStatus}
               </p>
             )}
@@ -452,14 +452,14 @@ export function ColourSheet({
                         <a
                           key={assetId}
                           href={`/api/v1/assets/${encodeURIComponent(assetId)}/download`}
-                          className="inline-flex min-h-11 items-center gap-1.5 text-[15px] underline"
+                          className="inline-flex min-h-11 items-center gap-1.5 text-label underline"
                         >
                           <Paperclip aria-hidden className="size-4" />
                           File {idx + 1}
                         </a>
                       ))}
                       {!isReadOnly && (
-                        <label className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-button border border-line-control bg-raised px-3 text-[15px] font-semibold">
+                        <label className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-button border border-line-control bg-raised px-3 text-label font-semibold">
                           <Paperclip aria-hidden className="size-4" />
                           <span>Attach file</span>
                           <input
@@ -478,7 +478,7 @@ export function ColourSheet({
                   </div>
 
                   <div className="overflow-x-auto">
-                    <table className="w-full border-collapse text-left text-[15px]">
+                    <table className="w-full border-collapse text-left text-label">
                       <thead>
                         <tr className="border-b border-line text-muted">
                           <th scope="col" className="px-2 py-2 font-semibold">Option</th>
@@ -519,7 +519,7 @@ export function ColourSheet({
                                       );
                                     }
                                   }}
-                                  className="min-h-11 w-20 rounded-button border border-line-control bg-raised px-2 font-mono text-[15px] text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
+                                  className="min-h-11 w-20 rounded-button border border-line-control bg-raised px-2 font-mono text-label text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
                                 />
                               </td>
                               <td className="px-2 py-2">
@@ -545,7 +545,7 @@ export function ColourSheet({
                                       );
                                     }
                                   }}
-                                  className="min-h-11 w-20 rounded-button border border-line-control bg-raised px-2 font-mono text-[15px] text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
+                                  className="min-h-11 w-20 rounded-button border border-line-control bg-raised px-2 font-mono text-label text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
                                 />
                               </td>
                               <td
@@ -574,7 +574,7 @@ export function ColourSheet({
                                       ),
                                     )
                                   }
-                                  className="min-h-11 w-full min-w-32 rounded-button border border-line-control bg-raised px-2 text-[15px] text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
+                                  className="min-h-11 w-full min-w-32 rounded-button border border-line-control bg-raised px-2 text-label text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
                                 />
                               </td>
                             </tr>
@@ -639,7 +639,7 @@ export function ColourSheet({
                   {round.decisionHistory.length > 0 && (
                     <ol
                       aria-label={`Decision history for lab-dip round ${round.roundNumber}`}
-                      className="flex flex-col gap-1 text-[13px] text-muted"
+                      className="flex flex-col gap-1 text-meta text-muted"
                     >
                       {round.decisionHistory.map((ev, idx) => (
                         <li key={`${ev.at}-${idx}`}>

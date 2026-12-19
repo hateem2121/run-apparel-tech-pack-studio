@@ -28,7 +28,7 @@ const when = (iso: string) =>
   new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 const LINK =
-  'inline-flex min-h-11 items-center gap-2 rounded-button border border-line-control bg-raised px-4 text-[15px] font-semibold text-text outline-hidden data-hovered:bg-wash hover:bg-wash focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus';
+  'inline-flex min-h-11 items-center gap-2 rounded-button border border-line-control bg-raised px-4 text-label font-semibold text-text outline-hidden data-hovered:bg-wash hover:bg-wash focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus';
 
 /**
  * Alerts in a drawer (Plan 2, Task 9), replacing NotificationsDrawer. Unread
@@ -103,11 +103,11 @@ export function AlertsSheet(props: AlertsSheetProps) {
                   className={`flex flex-col gap-2 rounded-card p-4 break-words ${alert.isRead ? 'bg-surface' : 'bg-wash'}`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <time dateTime={alert.createdAt} className="font-mono text-[13px] text-muted">{when(alert.createdAt)}</time>
+                    <time dateTime={alert.createdAt} className="font-mono text-meta text-muted">{when(alert.createdAt)}</time>
                     {!alert.isRead && <StatusChip tone="warning">Unread</StatusChip>}
                   </div>
                   <h3 className="font-semibold">{alert.title}</h3>
-                  <p className="text-[15px] text-muted">{alert.message}</p>
+                  <p className="text-label text-muted">{alert.message}</p>
                   <div className="flex flex-wrap items-center gap-2">
                     <a
                       href={props.alertHref(alert)}

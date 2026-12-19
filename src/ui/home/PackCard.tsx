@@ -63,7 +63,7 @@ export function PackMenu({ entry, canChange, actions }: { entry: ProjectListEntr
 
 export function FavouriteMark() {
   return (
-    <span className="inline-flex items-center gap-1.5 text-[15px] text-muted">
+    <span className="inline-flex items-center gap-1.5 text-label text-muted">
       <Star aria-hidden className="size-4 fill-current" />
       Favourite
     </span>
@@ -80,15 +80,15 @@ export function PackCard({ entry, canChange, actions }: { entry: ProjectListEntr
         <GarmentPicture categoryId={entry.style.categoryId} decorative className="size-16 shrink-0 text-text" />
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <h2 className="text-body font-semibold break-words text-text">{name}</h2>
-          <p className="font-mono text-[13px] break-all text-muted">{entry.style.styleCode}</p>
-          <p className="text-[15px] text-muted">{kindName(entry)}</p>
+          <p className="font-mono text-meta break-all text-muted">{entry.style.styleCode}</p>
+          <p className="text-label text-muted">{kindName(entry)}</p>
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <StatusChip tone={status.tone}>{status.label}</StatusChip>
         {entry.organization.isFavorite && <FavouriteMark />}
       </div>
-      <p className="text-[15px] text-muted">{progressText(entry.counts)}</p>
+      <p className="text-label text-muted">{progressText(entry.counts)}</p>
       <div className="mt-auto flex items-center justify-between gap-2">
         <Button aria-label={`${status.nextAction} ${name}`} data-testid={`open-project-${entry.id}`} onPress={() => actions.onOpen(entry)}>
           {status.nextAction}

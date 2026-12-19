@@ -27,7 +27,7 @@ export function Dialog({ title, children, size = 'regular', ...overlayProps }: D
         <AriaDialog className="flex min-h-0 flex-col gap-4 overflow-y-auto p-8 outline-hidden">
           {({ close }) => (
             <>
-              <Heading slot="title" className="font-display text-[22px] font-bold">
+              <Heading slot="title" className="font-display text-title font-bold">
                 {title}
               </Heading>
               {typeof children === 'function' ? children(close) : children}

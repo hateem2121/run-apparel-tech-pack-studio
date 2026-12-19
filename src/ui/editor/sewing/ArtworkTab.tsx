@@ -213,7 +213,7 @@ export function ArtworkTab({ project, isReadOnly, actorId, onChange }: ArtworkTa
           <h3 id="sewing-artwork-title" className="text-body font-bold">
             {SEWING_STEP.artworkTitle} ({project.decorationSpecs.length})
           </h3>
-          <p className="text-[15px] text-muted">{SEWING_STEP.artworkHelp}</p>
+          <p className="text-label text-muted">{SEWING_STEP.artworkHelp}</p>
         </div>
         {!isReadOnly && (
           <Button
@@ -231,7 +231,7 @@ export function ArtworkTab({ project, isReadOnly, actorId, onChange }: ArtworkTa
       </div>
 
       {project.decorationSpecs.length === 0 ? (
-        <p className="text-[15px] text-muted">{SEWING_STEP.noArtwork}</p>
+        <p className="text-label text-muted">{SEWING_STEP.noArtwork}</p>
       ) : (
         <ul className="grid gap-3 sm:grid-cols-2">
           {project.decorationSpecs.map(dec => (
@@ -240,10 +240,10 @@ export function ArtworkTab({ project, isReadOnly, actorId, onChange }: ArtworkTa
                 <p className="font-semibold text-body [overflow-wrap:anywhere]">
                   <span className="font-mono">{dec.code}</span> · {dec.name}
                 </p>
-                <p className="text-[15px] text-muted [overflow-wrap:anywhere]">
+                <p className="text-label text-muted [overflow-wrap:anywhere]">
                   {DECORATION_METHOD_NAMES[dec.method]} · {dec.placement || 'Placement not set'}
                 </p>
-                <p className="text-[15px] text-muted [overflow-wrap:anywhere]">
+                <p className="text-label text-muted [overflow-wrap:anywhere]">
                   {dec.dimensionsSpec.value || 'Size not set'}
                 </p>
               </div>

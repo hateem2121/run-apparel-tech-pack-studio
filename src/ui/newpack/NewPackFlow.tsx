@@ -228,7 +228,7 @@ function NewPackSteps({
                   <dt className="text-muted">Unit</dt>
                   <dd>{unit === 'in' ? 'Inches (in)' : unit === 'mm' ? 'Millimetres (mm)' : 'Centimetres (cm)'}</dd>
                 </dl>
-                <p className="m-0 text-[15px] text-muted">
+                <p className="m-0 text-label text-muted">
                   Your new pack opens in 6 clear steps. Samples and fit tracking appear automatically after you send your pack to RUN APPAREL.
                 </p>
               </div>

@@ -62,7 +62,7 @@ function RenameForm({
       {error && <p role="alert" className="rounded-card bg-wash px-4 py-3">{error}</p>}
       <TextField label={NEW_PACK.productName} value={name} onChange={setName} />
       <TextField label={NEW_PACK.styleCode} description="Changing it changes the code on new sheets and labels." value={code} onChange={setCode} />
-      {!complete && <p className="text-[15px] text-muted" aria-live="polite">Type a product name and a style code.</p>}
+      {!complete && <p className="text-label text-muted" aria-live="polite">Type a product name and a style code.</p>}
       <div className="flex flex-wrap justify-end gap-3">
         <Button onPress={onCancel}>Cancel</Button>
         <Button type="submit" variant="primary" isDisabled={!complete || saving}>

@@ -21,7 +21,7 @@ export function EmptyState({ picture, pictureLabel, message, actionLabel, onActi
       <div role="img" aria-label={pictureLabel} className="flex size-28 items-center justify-center text-text">
         {picture}
       </div>
-      <h2 className="max-w-md font-display text-[22px] font-bold text-text">{message}</h2>
+      <h2 className="max-w-md font-display text-title font-bold text-text">{message}</h2>
       {children}
       <Button variant="primary" onPress={onAction}>
         {actionLabel}

@@ -64,7 +64,7 @@ export function SessionReauthDialog({
     >
       {close => (
         <form onSubmit={e => void submit(e)} className="flex flex-col gap-5">
-          <p className="text-[15px] text-muted">
+          <p className="text-label text-muted">
             Your unsaved edits are still safely held on this page. Sign in again to resume saving.
           </p>
           <TextField
@@ -82,7 +82,7 @@ export function SessionReauthDialog({
             onChange={setPassword}
           />
           {error && (
-            <p role="alert" className="text-[15px] text-danger">
+            <p role="alert" className="text-label text-danger">
               {error}
             </p>
           )}

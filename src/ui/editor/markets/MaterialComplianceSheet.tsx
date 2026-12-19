@@ -150,7 +150,7 @@ export function MaterialComplianceSheet({
       {close => (
         <div className="flex flex-col gap-6">
           {uploadStatus && (
-            <p role="status" aria-live="polite" className="rounded-card bg-surface px-4 py-2 text-[15px]">
+            <p role="status" aria-live="polite" className="rounded-card bg-surface px-4 py-2 text-label">
               {uploadStatus}
             </p>
           )}
@@ -380,12 +380,12 @@ export function MaterialComplianceSheet({
                     {cert.assetId ? (
                       <a
                         href={`/api/v1/assets/${encodeURIComponent(cert.assetId)}/download`}
-                        className="inline-flex min-h-11 items-center gap-1.5 text-[15px] underline"
+                        className="inline-flex min-h-11 items-center gap-1.5 text-label underline"
                       >
                         <Paperclip aria-hidden className="size-4" /> View file
                       </a>
                     ) : !isReadOnly ? (
-                      <label className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-button border border-line-control bg-surface px-3 text-[15px] font-semibold">
+                      <label className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-button border border-line-control bg-surface px-3 text-label font-semibold">
                         <Paperclip aria-hidden className="size-4" /> Attach file
                         <input
                           type="file"
@@ -515,7 +515,7 @@ export function MaterialComplianceSheet({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-col gap-1">
                 <h3 className="text-body font-bold">Supply chain ({record.supplyChain.length})</h3>
-                <p className="text-[15px] text-muted">{MARKETS_STEP.supplyChainWhy}</p>
+                <p className="text-label text-muted">{MARKETS_STEP.supplyChainWhy}</p>
               </div>
               {!isReadOnly && (
                 <Button

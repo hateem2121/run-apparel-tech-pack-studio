@@ -211,7 +211,7 @@ export function SamplesStep({
       {showReleaseBanner && (
         <p
           data-testid="bulk-release-status"
-          className={`rounded-card bg-wash p-4 text-[15px] ${
+          className={`rounded-card bg-wash p-4 text-label ${
             release.status === 'released' ? 'text-accent' : 'text-text'
           }`}
         >
@@ -231,7 +231,7 @@ export function SamplesStep({
           <h3 id="samples-rounds-title" className="text-body font-bold">
             {SAMPLES_STEP.roundsTitle} ({rounds.length})
           </h3>
-          <p className="text-[15px] text-muted">{SAMPLES_STEP.roundsHelp}</p>
+          <p className="text-label text-muted">{SAMPLES_STEP.roundsHelp}</p>
         </div>
 
         {!isReadOnly && (
@@ -277,13 +277,13 @@ export function SamplesStep({
         )}
 
         {project.pointsOfMeasure.length === 0 && (
-          <p className="text-[15px] text-danger">{SAMPLES_STEP.needMeasurements}</p>
+          <p className="text-label text-danger">{SAMPLES_STEP.needMeasurements}</p>
         )}
 
         <div role="status" aria-live="polite">
           {message && (
             <p
-              className={`rounded-card bg-wash p-3 text-[15px] ${
+              className={`rounded-card bg-wash p-3 text-label ${
                 message.tone === 'ok' ? 'text-text' : 'text-danger'
               }`}
             >
@@ -293,7 +293,7 @@ export function SamplesStep({
         </div>
 
         {newestFirst.length === 0 ? (
-          <p className="text-[15px] text-muted">{SAMPLES_STEP.noRounds}</p>
+          <p className="text-label text-muted">{SAMPLES_STEP.noRounds}</p>
         ) : (
           <ol className="flex flex-col gap-4" reversed>
             {newestFirst.map(round => {

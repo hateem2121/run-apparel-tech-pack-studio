@@ -79,7 +79,7 @@ export function MeasurementStep({ project, isReadOnly, actorId, onChangeProjectD
   return (
     <div className="flex flex-col gap-4 rounded-panel bg-surface p-4 font-display text-body text-text sm:gap-8 sm:p-8" data-testid="measurement-step">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="m-0 font-mono text-[13px] text-muted" aria-live="polite">
+        <p className="m-0 font-mono text-meta text-muted" aria-live="polite">
           Measurement {clampedIndex + 1} of {rows.length} · {ready} filled in
         </p>
         {!isReadOnly && (
@@ -135,7 +135,7 @@ export function MeasurementStep({ project, isReadOnly, actorId, onChangeProjectD
               Next measurement →
             </Button>
           ) : (
-            <p className="m-0 text-[15px] font-semibold text-accent" data-testid="measurements-last-done">
+            <p className="m-0 text-label font-semibold text-accent" data-testid="measurements-last-done">
               {ready === rows.length ? 'All measurements filled in' : 'Last measurement'}
             </p>
           )}
@@ -157,7 +157,7 @@ export function MeasurementStep({ project, isReadOnly, actorId, onChangeProjectD
                 className="flex min-h-11 w-full items-center justify-between gap-3 rounded-button px-3 text-left outline-hidden hover:bg-raised focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus aria-[current=step]:bg-raised aria-[current=step]:font-semibold"
               >
                 <span className="[overflow-wrap:anywhere]" dir="auto">{row.name}</span>
-                <span className="shrink-0 text-[15px] text-muted">{isMeasurementFilled(row) ? 'Filled in' : 'To fill in'}</span>
+                <span className="shrink-0 text-label text-muted">{isMeasurementFilled(row) ? 'Filled in' : 'To fill in'}</span>
               </button>
             </li>
           ))}
@@ -165,7 +165,7 @@ export function MeasurementStep({ project, isReadOnly, actorId, onChangeProjectD
       </details>
 
       {onOpenExpert && (
-        <p className="text-[15px] text-muted">
+        <p className="text-label text-muted">
           Prefer a spreadsheet grid for grading formulas or bulk checks?{' '}
           <button type="button" onClick={onOpenExpert} className="min-h-11 font-semibold text-text underline underline-offset-4 outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus">
             Switch to Table view

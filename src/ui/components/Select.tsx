@@ -31,7 +31,7 @@ export function Select({ label, value, onChange, children, description, isDisabl
         <SelectValue className="truncate data-placeholder:text-muted" />
         <ChevronDown aria-hidden className="size-5 shrink-0 text-muted" />
       </Button>
-      {description && <Text slot="description" className="text-[15px] text-muted">{description}</Text>}
+      {description && <Text slot="description" className="text-label text-muted">{description}</Text>}
       <Popover>
         <ListBox className="flex flex-col outline-hidden">{children}</ListBox>
       </Popover>

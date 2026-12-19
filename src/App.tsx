@@ -1125,7 +1125,7 @@ export default function App() {
       {statusBanner && (
         <div
           role="status"
-          className={`flex items-center justify-between border-b px-6 py-2 text-[14px] ${
+          className={`flex items-center justify-between border-b px-6 py-2 text-compact ${
             statusBanner.type === 'error'
               ? 'border-danger bg-surface text-danger'
               : 'border-line bg-wash text-text'
@@ -1150,7 +1150,7 @@ export default function App() {
         // The editor brings its own spacing; on phones it uses the full width (Plan 3).
         className={`mx-auto w-full max-w-[1600px] flex-1 ${activeNav === 'active_spec' ? 'sm:px-6 sm:py-6' : 'px-4 py-6 sm:px-6'}`}
       >
-        <React.Suspense fallback={<p role="status" className="p-4 text-[15px] text-muted">Opening the studio…</p>}>
+        <React.Suspense fallback={<p role="status" className="p-4 text-label text-muted">Opening the studio…</p>}>
         {(activeNav === 'workspace' || activeNav === 'active_spec' || activeNav === 'review_queue' || activeNav === 'account') && !activeActor && (
           isLoadingProjects ? <p role="status">Opening your workspace…</p> : (
             <>
@@ -1186,7 +1186,7 @@ export default function App() {
           <div className="space-y-6">
             {activeActor.role === 'admin' && (
               <section aria-label="Administration" className="space-y-3 rounded-card bg-surface p-4 text-text sm:p-5">
-                <h2 className="text-[18px] font-semibold text-text">Administration</h2>
+                <h2 className="text-subhead font-semibold text-text">Administration</h2>
                 <div className="flex flex-wrap gap-2">
                   <Button
                     variant="secondary"
@@ -1216,7 +1216,7 @@ export default function App() {
                   <Button onPress={() => setHomeLoadFailed(false)}>Try again</Button>
                 </section>
               ) : !home ? (
-                <p role="status" className="text-[15px] text-muted">Opening your tech packs…</p>
+                <p role="status" className="text-label text-muted">Opening your tech packs…</p>
               ) : (
                 <home.ProjectsHome
                   projects={projects}
@@ -1339,8 +1339,8 @@ export default function App() {
 
         {activeNav === 'review_queue' && activeActor?.role === 'customer' && (
           <section className="mx-auto flex max-w-lg flex-col items-start gap-3 rounded-panel bg-surface p-6 font-display text-body text-text">
-            <h1 className="text-[22px] font-bold text-text">Staff review page</h1>
-            <p className="text-[15px] text-muted">
+            <h1 className="text-title font-bold text-text">Staff review page</h1>
+            <p className="text-label text-muted">
               Open a pack from Projects to see your sent rounds and notes.
             </p>
             <Button onPress={() => setActiveNav('workspace')}>Go to Projects</Button>
@@ -1386,8 +1386,8 @@ export default function App() {
               aria-label="Staff access required"
               className="mx-auto flex max-w-lg flex-col items-start gap-3 rounded-panel bg-surface p-6 text-text"
             >
-              <h2 className="text-[20px] font-bold text-text">Staff access required</h2>
-              <p className="text-[15px] text-muted">
+              <h2 className="text-heading font-bold text-text">Staff access required</h2>
+              <p className="text-label text-muted">
                 System status and audit history are available to RUN APPAREL staff and administrators only.
               </p>
               <Button onPress={() => setActiveNav('workspace')}>Back to your packs</Button>
@@ -1492,7 +1492,7 @@ export default function App() {
       >
         {close => (
           <div className="flex flex-col gap-5">
-            <p className="text-[15px] text-muted">
+            <p className="text-label text-muted">
               {costingDirty
                 ? 'Your costing sheet has unsaved changes. Save before leaving or your costing edits will be lost.'
                 : 'Your latest edits are still saving. Would you like to save before leaving this pack?'}

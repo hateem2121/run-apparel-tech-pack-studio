@@ -138,7 +138,7 @@ export function MaterialsStep({
   };
 
   const tabButtonClass = (tab: Step3Tab) =>
-    `flex min-h-11 cursor-pointer items-center gap-2 rounded-button px-4 py-2 text-[15px] font-semibold transition-colors outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+    `flex min-h-11 cursor-pointer items-center gap-2 rounded-button px-4 py-2 text-label font-semibold transition-colors outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
       activeTab === tab
         ? 'bg-raised text-text shadow-xs'
         : 'text-muted hover:text-text'
@@ -204,7 +204,7 @@ export function MaterialsStep({
               <h3 id="fabrics-layers-title" className="text-body font-bold">
                 Fabrics &amp; Garment Layers ({fabrics.length})
               </h3>
-              <p className="text-[15px] text-muted">
+              <p className="text-label text-muted">
                 Add your outer shell, inner lining, insulation, ribbing, or pocket fabric. Each fabric automatically updates the factory BOM.
               </p>
             </div>
@@ -218,13 +218,13 @@ export function MaterialsStep({
 
           {!isReadOnly && (
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[15px] font-semibold text-muted">Quick add layer:</span>
+              <span className="text-label font-semibold text-muted">Quick add layer:</span>
               {QUICK_LAYER_PRESETS.map(preset => (
                 <button
                   key={preset.layer}
                   type="button"
                   onClick={() => handleAddFabric(preset.layer, preset.defaultName)}
-                  className="min-h-11 cursor-pointer rounded-chip border border-line-control bg-raised px-3 text-[15px] font-medium text-text hover:bg-wash"
+                  className="min-h-11 cursor-pointer rounded-chip border border-line-control bg-raised px-3 text-label font-medium text-text hover:bg-wash"
                 >
                   {preset.label}
                 </button>
@@ -233,7 +233,7 @@ export function MaterialsStep({
           )}
 
           {fabrics.length === 0 ? (
-            <p className="text-[15px] text-muted">
+            <p className="text-label text-muted">
               No fabrics added yet. Pick a layer button above to add your main shell or lining fabric.
             </p>
           ) : (
@@ -261,18 +261,18 @@ export function MaterialsStep({
                   >
                     <div className="flex flex-col gap-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="rounded-chip bg-wash px-2 py-0.5 text-[12px] font-semibold text-muted">
+                        <span className="rounded-chip bg-wash px-2 py-0.5 text-micro font-semibold text-muted">
                           {layerLabel}
                         </span>
-                        <span className="font-mono text-[13px] text-muted">{mat.materialCode}</span>
+                        <span className="font-mono text-meta text-muted">{mat.materialCode}</span>
                       </div>
                       <p className="font-semibold text-body [overflow-wrap:anywhere]">
                         {mat.materialName}
                       </p>
-                      <p className="text-[15px] text-muted [overflow-wrap:anywhere]">
+                      <p className="text-label text-muted [overflow-wrap:anywhere]">
                         {MATERIAL_TYPE_NAMES[mat.materialType]} · {weightLine}
                       </p>
-                      <p className="text-[15px] text-muted [overflow-wrap:anywhere]">{fibreLine}</p>
+                      <p className="text-label text-muted [overflow-wrap:anywhere]">{fibreLine}</p>
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <StatusChip
@@ -333,7 +333,7 @@ export function MaterialsStep({
               <h3 id="trims-hardware-title" className="text-body font-bold">
                 Trims &amp; Hardware ({trims.length})
               </h3>
-              <p className="text-[15px] text-muted">
+              <p className="text-label text-muted">
                 Zippers, buttons, snaps, drawcords, cord locks, elastic, eyelets, and sewing thread.
               </p>
             </div>
@@ -346,7 +346,7 @@ export function MaterialsStep({
           </div>
 
           {trims.length === 0 ? (
-            <p className="text-[15px] text-muted">
+            <p className="text-label text-muted">
               No trims or hardware added yet. Click “Add trim / hardware” to specify zippers, buttons, cords, or buckles.
             </p>
           ) : (
@@ -370,19 +370,19 @@ export function MaterialsStep({
                   >
                     <div className="flex flex-col gap-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="rounded-chip bg-wash px-2 py-0.5 text-[12px] font-semibold text-muted">
+                        <span className="rounded-chip bg-wash px-2 py-0.5 text-micro font-semibold text-muted">
                           {kindLabel}
                         </span>
-                        <span className="font-mono text-[13px] text-muted">{trim.materialCode}</span>
+                        <span className="font-mono text-meta text-muted">{trim.materialCode}</span>
                       </div>
                       <p className="font-semibold text-body [overflow-wrap:anywhere]">
                         {trim.materialName}
                       </p>
-                      <p className="text-[15px] text-muted [overflow-wrap:anywhere]">
+                      <p className="text-label text-muted [overflow-wrap:anywhere]">
                         {trim.placementUsage || 'Placement not set'}
                       </p>
                       {specBits.length > 0 && (
-                        <p className="text-[14px] text-muted [overflow-wrap:anywhere]">
+                        <p className="text-compact text-muted [overflow-wrap:anywhere]">
                           {specBits.join(' · ')}
                         </p>
                       )}
@@ -430,7 +430,7 @@ export function MaterialsStep({
                 <h3 id="materials-colours-title" className="text-body font-bold">
                   {MATERIALS_STEP.coloursTitle} ({colours.length})
                 </h3>
-                <p className="text-[15px] text-muted">{MATERIALS_STEP.coloursHelp}</p>
+                <p className="text-label text-muted">{MATERIALS_STEP.coloursHelp}</p>
               </div>
               {!isReadOnly && (
                 <Button size="small" onPress={handleAddColour} data-testid="btn-add-colour">
@@ -441,7 +441,7 @@ export function MaterialsStep({
             </div>
 
             {colours.length === 0 ? (
-              <p className="text-[15px] text-muted">{MATERIALS_STEP.noColours}</p>
+              <p className="text-label text-muted">{MATERIALS_STEP.noColours}</p>
             ) : (
               <ul className="grid gap-3 sm:grid-cols-2">
                 {colours.map(colour => {
@@ -467,7 +467,7 @@ export function MaterialsStep({
                           <p className="font-semibold text-body [overflow-wrap:anywhere]">
                             <span className="font-mono">{colour.code}</span> · {colour.name}
                           </p>
-                          <p className="text-[15px] text-muted [overflow-wrap:anywhere]">
+                          <p className="text-label text-muted [overflow-wrap:anywhere]">
                             {colour.pantoneOrColorRef.value
                               ? `Reference: ${colour.pantoneOrColorRef.value}`
                               : 'No colour reference yet'}

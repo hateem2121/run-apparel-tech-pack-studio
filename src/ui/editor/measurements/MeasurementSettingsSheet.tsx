@@ -93,7 +93,7 @@ export function MeasurementSettingsSheet({
         {/* Code and pins */}
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-surface p-4">
           <div className="flex flex-col gap-1">
-            <span className="text-[13px] text-muted">Measurement code</span>
+            <span className="text-meta text-muted">Measurement code</span>
             <span className="font-mono text-body font-bold text-text">{pom.pomCode}</span>
           </div>
           {!isReadOnly && (
@@ -192,7 +192,7 @@ export function MeasurementSettingsSheet({
 
           {pom.gradingMethod === 'asymmetric_per_size' && (
             <div className="flex flex-col gap-3">
-              <p className="text-[15px] text-muted">
+              <p className="text-label text-muted">
                 Enter the change from the next size closer to the starting size. Use a minus sign for smaller steps.
               </p>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
@@ -234,7 +234,7 @@ export function MeasurementSettingsSheet({
                     );
                   })}
               </div>
-              {gradingIssue && <p className="text-[15px] text-danger">{gradingIssue}</p>}
+              {gradingIssue && <p className="text-label text-danger">{gradingIssue}</p>}
             </div>
           )}
         </div>
@@ -242,7 +242,7 @@ export function MeasurementSettingsSheet({
         {/* Verification status */}
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-surface p-4">
           <div className="flex flex-col gap-1">
-            <span className="text-[13px] text-muted">Check status</span>
+            <span className="text-meta text-muted">Check status</span>
             <StatusChip
               tone={pom.baseSizeValue.verificationStatus === 'unverified' ? 'todo' : 'done'}
             >
@@ -266,7 +266,7 @@ export function MeasurementSettingsSheet({
 
         {/* Drawing pins */}
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-surface p-4">
-          <div className="flex items-center gap-2 text-[15px] text-text">
+          <div className="flex items-center gap-2 text-label text-text">
             <Link2 className="size-4 text-accent" aria-hidden />
             <span>
               {pom.linkedDrawingAnnotationIds.length === 0

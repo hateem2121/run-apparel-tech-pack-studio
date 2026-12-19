@@ -38,7 +38,7 @@ function DrawingPreviewCard({
   const [failed, setFailed] = useState(false);
   return (
     <figure className="flex min-w-0 flex-col gap-2 rounded-card bg-raised p-4">
-      <figcaption className="text-[15px] font-semibold text-text">{label}</figcaption>
+      <figcaption className="text-label font-semibold text-text">{label}</figcaption>
       {drawing?.svgPayload && !failed && (
         <img
           src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(drawing.svgPayload)}`}
@@ -52,16 +52,16 @@ function DrawingPreviewCard({
       {drawing ? (
         <>
           {(!drawing.svgPayload || failed) && (
-            <p className="text-[15px] text-muted">{COMPARE_VIEW.drawingUnavailable}</p>
+            <p className="text-label text-muted">{COMPARE_VIEW.drawingUnavailable}</p>
           )}
-          <p className="text-[15px] text-muted">
+          <p className="text-label text-muted">
             {drawing.vectorObjectsCount} {drawing.vectorObjectsCount === 1 ? 'object' : 'objects'}
             {' · '}
             {drawing.annotationsCount} {drawing.annotationsCount === 1 ? 'pin' : 'pins'}
           </p>
         </>
       ) : (
-        <p className="text-[15px] text-muted">{COMPARE_VIEW.noDrawing}</p>
+        <p className="text-label text-muted">{COMPARE_VIEW.noDrawing}</p>
       )}
     </figure>
   );
@@ -151,11 +151,11 @@ export function CompareVersionsPanel({
           <h3
             ref={headingRef}
             tabIndex={panelId ? -1 : undefined}
-            className="scroll-mt-24 text-[20px] font-bold text-text outline-hidden"
+            className="scroll-mt-24 text-heading font-bold text-text outline-hidden"
           >
             {COMPARE_VIEW.title}
           </h3>
-          <p className="text-[15px] text-muted">{COMPARE_VIEW.help}</p>
+          <p className="text-label text-muted">{COMPARE_VIEW.help}</p>
         </div>
         {onClose && (
           <Button size="small" onPress={onClose}>
@@ -204,7 +204,7 @@ export function CompareVersionsPanel({
         </div>
       </div>
 
-      <p className="text-[15px] text-muted" role="status" aria-live="polite">
+      <p className="text-label text-muted" role="status" aria-live="polite">
         {sameSubmission && COMPARE_VIEW.chooseTwo}
         {isLoading && COMPARE_VIEW.loading}
         {report && (
@@ -221,7 +221,7 @@ export function CompareVersionsPanel({
 
       {currentResult && !report && (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash p-4">
-          <p className="text-[15px] text-danger">{COMPARE_VIEW.loadFailed}</p>
+          <p className="text-label text-danger">{COMPARE_VIEW.loadFailed}</p>
           <Button size="small" onPress={() => setAttempt(n => n + 1)}>
             {COMPARE_VIEW.tryAgain}
           </Button>
@@ -233,7 +233,7 @@ export function CompareVersionsPanel({
           {report.isIdenticalTechnicalContent && (
             <p
               data-testid="unchanged-resubmission-warning"
-              className="rounded-card bg-wash p-4 text-[15px] text-text"
+              className="rounded-card bg-wash p-4 text-label text-text"
             >
               {COMPARE_VIEW.noChanges}
             </p>
@@ -242,7 +242,7 @@ export function CompareVersionsPanel({
           {report.changes.some(entry => entry.unitMismatchWarning) && (
             <p
               data-testid="unit-mismatch-warning"
-              className="rounded-card bg-wash p-4 text-[15px] text-text"
+              className="rounded-card bg-wash p-4 text-label text-text"
             >
               {COMPARE_VIEW.unitMismatch}
             </p>
@@ -283,28 +283,28 @@ export function CompareVersionsPanel({
                         <StatusChip tone="warning">{COMPARE_VIEW.unitChanged}</StatusChip>
                       )}
                     </div>
-                    <p className="text-[15px] text-muted">
+                    <p className="text-label text-muted">
                       {COMPARISON_SECTION_LABELS[entry.section]}
                     </p>
                     <p className="font-semibold text-text">
                       {entry.entityCode ? `${entry.entityCode} · ` : ''}
                       {entry.entityLabel}
                     </p>
-                    <p className="text-[15px] text-text">
+                    <p className="text-label text-text">
                       {formatCompareFieldLabel(entry.fieldPath)}
                     </p>
                   </div>
 
                   <dl className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:col-span-2">
                     <div className="min-w-0 rounded-card bg-surface p-3">
-                      <dt className="text-[13px] text-muted">{fromLabel}</dt>
-                      <dd className="mt-1 whitespace-pre-line font-mono text-[15px] text-text tabular-nums">
+                      <dt className="text-meta text-muted">{fromLabel}</dt>
+                      <dd className="mt-1 whitespace-pre-line font-mono text-label text-text tabular-nums">
                         {formatCompareValue(entry.fieldPath, entry.previousValue, entry.previousUnit)}
                       </dd>
                     </div>
                     <div className="min-w-0 rounded-card bg-wash p-3">
-                      <dt className="text-[13px] text-muted">{toLabel}</dt>
-                      <dd className="mt-1 whitespace-pre-line font-mono text-[15px] font-semibold text-text tabular-nums">
+                      <dt className="text-meta text-muted">{toLabel}</dt>
+                      <dd className="mt-1 whitespace-pre-line font-mono text-label font-semibold text-text tabular-nums">
                         {formatCompareValue(entry.fieldPath, entry.currentValue, entry.currentUnit)}
                       </dd>
                     </div>
@@ -314,13 +314,13 @@ export function CompareVersionsPanel({
             </ul>
           ) : (
             activeSection !== 'all' && (
-              <p className="text-[15px] text-muted">{COMPARE_VIEW.noSectionChanges}</p>
+              <p className="text-label text-muted">{COMPARE_VIEW.noSectionChanges}</p>
             )
           )}
 
           {drawings.length > 0 && (
             <div className="flex flex-col gap-4">
-              <h4 className="text-[18px] font-bold text-text">{COMPARE_VIEW.drawingsHeading}</h4>
+              <h4 className="text-subhead font-bold text-text">{COMPARE_VIEW.drawingsHeading}</h4>
               {drawings.map(drawing => (
                 <div
                   key={`${requestKey}-${drawing.drawingId}`}

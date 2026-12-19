@@ -34,7 +34,7 @@ export function ReviewDrawingOverlay({
 
   if (drawings.length === 0 || !activeDrawing) {
     return (
-      <div className="rounded-card bg-wash p-5 text-[15px] text-muted">
+      <div className="rounded-card bg-wash p-5 text-label text-muted">
         No 2D technical drawings were included in this copy.
       </div>
     );
@@ -73,8 +73,8 @@ export function ReviewDrawingOverlay({
     <div className="flex min-w-0 flex-col gap-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1">
-          <h2 className="text-[20px] font-bold text-text">Drawings</h2>
-          <p className="text-[15px] text-muted">{STAFF_REVIEW.drawingPinHelp}</p>
+          <h2 className="text-heading font-bold text-text">Drawings</h2>
+          <p className="text-label text-muted">{STAFF_REVIEW.drawingPinHelp}</p>
         </div>
         <Button size="small" onPress={handleKeyboardPin}>
           <MapPin aria-hidden className="size-4" />
@@ -252,7 +252,7 @@ export function ReviewDrawingOverlay({
             )}
         </svg>
 
-        <p className="flex flex-wrap items-center justify-between gap-2 font-mono text-[13px] text-muted tabular-nums">
+        <p className="flex flex-wrap items-center justify-between gap-2 font-mono text-meta text-muted tabular-nums">
           <span>
             {(activeDrawing.vectorObjects ?? []).length}{' '}
             {(activeDrawing.vectorObjects ?? []).length === 1 ? 'shape' : 'shapes'} ·{' '}

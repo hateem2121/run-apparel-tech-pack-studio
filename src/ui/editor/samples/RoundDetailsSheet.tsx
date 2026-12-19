@@ -69,7 +69,7 @@ export function RoundDetailsSheet({
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           {DATE_FIELDS.map(([key, label]) => (
             <label key={key} className="flex flex-col gap-1.5">
-              <span className="text-[15px] font-semibold text-text">{label}</span>
+              <span className="text-label font-semibold text-text">{label}</span>
               <input
                 type="date"
                 disabled={isReadOnly}
@@ -143,7 +143,7 @@ export function RoundDetailsSheet({
             )}
           </div>
           {round.photoAssetIds.length === 0 ? (
-            <p className="text-[15px] text-muted">No sample photos uploaded yet.</p>
+            <p className="text-label text-muted">No sample photos uploaded yet.</p>
           ) : (
             <ul className="flex flex-wrap gap-2">
               {round.photoAssetIds.map((assetId, idx) => (
@@ -197,7 +197,7 @@ export function RoundDetailsSheet({
               ))}
             </div>
             {round.signOffHistory.length > 0 && (
-              <ol className="flex flex-col gap-1 text-[13px] text-muted" aria-label={`Sign-off history for round ${round.roundNumber}`}>
+              <ol className="flex flex-col gap-1 text-meta text-muted" aria-label={`Sign-off history for round ${round.roundNumber}`}>
                 {round.signOffHistory.map((ev, idx) => (
                   <li key={`${ev.at}-${ev.area}-${idx}`}>
                     {SIGN_OFF_AREA_LABELS[ev.area as keyof typeof SIGN_OFF_AREA_LABELS] ?? ev.area}:{' '}
@@ -238,7 +238,7 @@ export function RoundDetailsSheet({
             onChange={decisionNote => onUpdate(cur => ({ ...cur, decisionNote: decisionNote.slice(0, 600) }))}
           />
           {round.decisionHistory.length > 0 && (
-            <ol className="flex flex-col gap-1 text-[13px] text-muted" aria-label={`Decision history for round ${round.roundNumber}`}>
+            <ol className="flex flex-col gap-1 text-meta text-muted" aria-label={`Decision history for round ${round.roundNumber}`}>
               {round.decisionHistory.map((ev, idx) => (
                 <li key={`${ev.at}-${idx}`}>
                   {SAMPLE_DECISION_LABELS[ev.decision]}: {ev.byName}, {ev.at.slice(0, 10)}

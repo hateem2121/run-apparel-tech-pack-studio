@@ -85,7 +85,7 @@ class WorkspaceTool extends React.Component<WorkspaceToolProps, { failed: boolea
     const { label, children, loadingTestId } = this.props;
     if (this.state.failed) {
       return (
-        <div role="alert" className="rounded-card bg-wash p-4 text-[15px] text-danger">
+        <div role="alert" className="rounded-card bg-wash p-4 text-label text-danger">
           <p className="font-semibold">Couldn’t load {label}.</p>
           <p>You can keep editing the pack. Reload the studio to try this tool again.</p>
         </div>
@@ -94,7 +94,7 @@ class WorkspaceTool extends React.Component<WorkspaceToolProps, { failed: boolea
     return (
       <React.Suspense
         fallback={
-          <p role="status" data-testid={loadingTestId} className="rounded-card bg-surface p-4 text-[15px] text-muted">
+          <p role="status" data-testid={loadingTestId} className="rounded-card bg-surface p-4 text-label text-muted">
             Loading {label}…
           </p>
         }
@@ -461,7 +461,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
       className="mx-3 mt-3 flex flex-col gap-3 rounded-card bg-wash p-4 sm:mx-6"
       data-testid="project-source-template-banner"
     >
-      <p className="text-[15px]">
+      <p className="text-label">
         {EDITOR.template(project.sourceTemplate.templateName, project.sourceTemplate.templateVersionLabel)}
       </p>
       {migrationDiffPreview && (
@@ -630,7 +630,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
             {place === 'measurements' && (
               <div className="flex flex-col gap-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <p className="m-0 text-[15px] text-muted">
+                  <p className="m-0 text-label text-muted">
                     Choose how to view and edit measurements — both views edit the exact same spec.
                   </p>
                   <div role="group" aria-label="Measurements layout" className="flex rounded-button bg-wash p-0.5">

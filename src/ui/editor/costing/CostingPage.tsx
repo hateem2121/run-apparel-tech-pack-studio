@@ -200,7 +200,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
       {/* Header action bar */}
       <section className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <p className="max-w-prose text-[15px] text-muted">{COSTING_PAGE.help}</p>
+          <p className="max-w-prose text-label text-muted">{COSTING_PAGE.help}</p>
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="quiet" isDisabled={!sheet} onPress={downloadCsv}>
               <Download className="size-4" aria-hidden />
@@ -215,7 +215,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
         <div role="status" aria-live="polite">
           {message && (
             <p
-              className={`rounded-card bg-wash p-3 text-[15px] ${
+              className={`rounded-card bg-wash p-3 text-label ${
                 message.tone === 'ok' ? 'text-text' : 'text-danger'
               }`}
             >
@@ -226,7 +226,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
       </section>
 
       {!sheet || !result ? (
-        !message && <p className="text-[15px] text-muted">Loading the costing…</p>
+        !message && <p className="text-label text-muted">Loading the costing…</p>
       ) : (
         <>
           {/* Totals in words and numbers */}
@@ -253,13 +253,13 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                 [`Price (${sheet.quoteCurrency})`, formatMoney(result.quotePrice, sheet.quoteCurrency)],
               ].map(([label, val]) => (
                 <div key={label} className="rounded-card bg-raised p-3">
-                  <dt className="text-[13px] text-muted">{label}</dt>
+                  <dt className="text-meta text-muted">{label}</dt>
                   <dd className="mt-1 font-mono text-body font-bold text-text">{val}</dd>
                 </div>
               ))}
             </dl>
             {result.missing.length > 0 && (
-              <p className="rounded-card bg-wash p-3 text-[15px] text-text">
+              <p className="rounded-card bg-wash p-3 text-label text-text">
                 Still needed for a full cost: {result.missing.join('; ')}.
               </p>
             )}
@@ -372,12 +372,12 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
             </div>
 
             {sheet.materialLines.length === 0 ? (
-              <p className="text-[15px] text-muted">{COSTING_PAGE.noLines}</p>
+              <p className="text-label text-muted">{COSTING_PAGE.noLines}</p>
             ) : desktop ? (
               <div className="max-w-full overflow-x-auto rounded-card bg-raised" data-scroll-region>
                 <table className="w-full min-w-[760px] border-collapse text-left">
                   <thead>
-                    <tr className="bg-wash text-[15px] font-semibold text-text">
+                    <tr className="bg-wash text-label font-semibold text-text">
                       <th scope="col" className="px-3 py-3">Line</th>
                       <th scope="col" className="w-28 px-3 py-3">Amount</th>
                       <th scope="col" className="w-24 px-3 py-3">Unit</th>
@@ -457,7 +457,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                               onBlur={() => onNumBlur(`${line.id}-price`)}
                             />
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2 font-mono text-[15px] text-text">
+                          <td className="whitespace-nowrap px-3 py-2 font-mono text-label text-text">
                             {lineResult.cost === null
                               ? `Needs ${lineResult.missing.join(' and ')}`
                               : formatMoney(lineResult.cost, sheet.costCurrency)}
@@ -488,7 +488,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                   return (
                     <li key={line.id} className="flex flex-col gap-3 rounded-card bg-raised p-4">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-[15px] font-bold text-text">
+                        <span className="font-mono text-label font-bold text-text">
                           Line {index + 1}:{' '}
                           {lineResult.cost === null
                             ? `Needs ${lineResult.missing.join(' and ')}`
@@ -513,7 +513,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                       />
                       <div className="grid grid-cols-2 gap-3">
                         <label className="flex flex-col gap-1.5">
-                          <span className="text-[15px] font-semibold text-text">Amount</span>
+                          <span className="text-label font-semibold text-text">Amount</span>
                           <input
                             type="text"
                             inputMode="decimal"
@@ -529,7 +529,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                           />
                         </label>
                         <label className="flex flex-col gap-1.5">
-                          <span className="text-[15px] font-semibold text-text">Unit</span>
+                          <span className="text-label font-semibold text-text">Unit</span>
                           <input
                             type="text"
                             aria-label={`Line ${index + 1} unit`}
@@ -540,7 +540,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                           />
                         </label>
                         <label className="flex flex-col gap-1.5">
-                          <span className="text-[15px] font-semibold text-text">Waste %</span>
+                          <span className="text-label font-semibold text-text">Waste %</span>
                           <input
                             type="text"
                             inputMode="decimal"
@@ -556,7 +556,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                           />
                         </label>
                         <label className="flex flex-col gap-1.5">
-                          <span className="text-[15px] font-semibold text-text">
+                          <span className="text-label font-semibold text-text">
                             Price ({sheet.costCurrency})
                           </span>
                           <input
@@ -668,7 +668,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
             </div>
 
             {sheet.quotes.length === 0 ? (
-              <p className="text-[15px] text-muted">{COSTING_PAGE.noQuotes}</p>
+              <p className="text-label text-muted">{COSTING_PAGE.noQuotes}</p>
             ) : (
               <ul className="flex flex-col gap-3">
                 {sheet.quotes.map((quote, index) => {
@@ -676,7 +676,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                   return (
                     <li key={quote.id} className="flex flex-col gap-3 rounded-card bg-raised p-4">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-mono text-[15px] text-text">
+                        <span className="font-mono text-label text-text">
                           Quote {index + 1}
                           {comparison?.differencePct !== null && comparison?.differencePct !== undefined
                             ? ` · ${comparison.differencePct > 0 ? '+' : ''}${comparison.differencePct.toFixed(1)}% vs target`
