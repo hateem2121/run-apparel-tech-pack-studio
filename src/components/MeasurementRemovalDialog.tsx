@@ -1,6 +1,7 @@
 import { useId } from 'react';
 import { Heading } from 'react-aria-components';
 import type { MeasurementRemovalPlan } from '../domain/measurementRemoval';
+import { Button } from '../ui/components/Button';
 import { Dialog } from '../ui/components/Dialog';
 
 export function MeasurementRemovalDialog({ plan, onClose, onEditFormula, onRemove }: {
@@ -23,7 +24,7 @@ export function MeasurementRemovalDialog({ plan, onClose, onEditFormula, onRemov
       onOpenChange={open => { if (!open) onClose(); }}
       dialogClassName="flex min-h-0 flex-1 flex-col overflow-hidden p-0 outline-hidden"
       header={
-        <header className="border-b border-hair px-4 py-3 sm:px-5">
+        <header className="shrink-0 border-b border-hair px-4 py-3 sm:px-5">
           <Heading slot="title" className="text-lg font-semibold text-text">Remove measurement</Heading>
           <p className="mt-1 text-sm text-muted [overflow-wrap:anywhere]">{measurement.pomCode} · {measurement.name}</p>
         </header>
@@ -31,7 +32,7 @@ export function MeasurementRemovalDialog({ plan, onClose, onEditFormula, onRemov
     >
       {close => (
         <>
-          <div className="min-h-0 space-y-4 overflow-y-auto px-4 py-4 sm:px-5">
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-5">
             <p id={descriptionId} className="text-sm text-text">
               {hasFormulas
                 ? 'Change these size formulas before removing this measurement. They still use its value.'
@@ -42,10 +43,14 @@ export function MeasurementRemovalDialog({ plan, onClose, onEditFormula, onRemov
                 {formulaUsers.map(row => (
                   <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
                     <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{row.pomCode} · {row.name}</span>
-                    <button type="button" className="studio-secondary text-xs"
-                      aria-label={`Edit formula for ${row.pomCode}`} onClick={() => onEditFormula(row.id)}>
+                    <Button
+                      variant="secondary"
+                      size="small"
+                      aria-label={`Edit formula for ${row.pomCode}`}
+                      onPress={() => onEditFormula(row.id)}
+                    >
                       Edit formula
-                    </button>
+                    </Button>
                   </li>
                 ))}
               </ul>
@@ -65,10 +70,15 @@ export function MeasurementRemovalDialog({ plan, onClose, onEditFormula, onRemov
               </div>
             )}
           </div>
-          <footer className="flex flex-wrap justify-end gap-2 border-t border-hair px-4 py-3 sm:px-5">
-            <button type="button" autoFocus data-cancel-removal className="studio-secondary text-sm" onClick={close}>Cancel</button>
-            {!hasFormulas && <button type="button" className="studio-secondary border-danger text-sm font-semibold text-danger"
-              onClick={onRemove}>Remove from draft</button>}
+          <footer className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-hair px-4 py-3 sm:px-5">
+            <Button variant="secondary" autoFocus data-cancel-removal onPress={close}>
+              Cancel
+            </Button>
+            {!hasFormulas && (
+              <Button variant="danger" onPress={onRemove}>
+                Remove from draft
+              </Button>
+            )}
           </footer>
         </>
       )}

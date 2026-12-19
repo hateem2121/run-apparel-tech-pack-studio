@@ -496,13 +496,13 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
       onOpenChange={open => { if (!open) onClose(); }}
       dialogClassName="flex min-h-0 flex-1 flex-col overflow-hidden rounded-panel bg-surface p-0 outline-hidden"
       header={close => (
-        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-hair bg-raised p-3 sm:p-4">
-          <Heading slot="title" id="auth-workspace-modal-title" className="text-xl font-semibold">Account</Heading>
+        <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-hair bg-raised p-3 sm:p-4 short:px-3 short:py-1.5">
+          <Heading slot="title" id="auth-workspace-modal-title" className="text-xl font-semibold short:text-lg">Account</Heading>
           <button type="button" onClick={close} className="studio-secondary text-sm">Close account</button>
         </header>
       )}
     >
-      <nav className="flex flex-wrap gap-2 border-b border-hair p-3 sm:p-4" aria-label="Account sections">
+      <nav className="flex shrink-0 flex-wrap gap-2 border-b border-hair p-3 sm:p-4 short:gap-1.5 short:px-3 short:py-1.5" aria-label="Account sections">
           {accountTabs.map(tab => (
             <button key={tab.id} type="button" aria-pressed={activeTab === tab.id} disabled={busy}
               onClick={() => openTab(tab.id)} className={`min-h-11 rounded-lg border px-3 text-sm font-semibold ${activeTab === tab.id ? 'border-line-control bg-wash' : 'border-hair bg-raised hover:bg-wash'}`}>
@@ -511,7 +511,7 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
           ))}
         </nav>
 
-        <div ref={panel} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-5">
+        <div ref={panel} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-5 short:p-3">
           {statusBanner && (
             <div role={statusBanner.type === 'error' ? 'alert' : 'status'}
               className={`mb-3 rounded-lg border p-3 text-sm [overflow-wrap:anywhere] ${statusBanner.type === 'error'
@@ -705,8 +705,8 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
           )}
 
           {activeTab === 'admin_console' && actor?.role === 'admin' && (
-            <div className="min-w-0 space-y-4">
-              <nav className="flex flex-wrap gap-2" aria-label="Access management">
+            <div className="min-w-0 space-y-4 short:space-y-2.5">
+              <nav className="flex flex-wrap gap-2 short:gap-1.5" aria-label="Access management">
                 {accessSections.filter(section => section.id !== 'test_inbox' || emailDeliveryMode === 'development_outbox')
                   .map(section => (
                     <button key={section.id} type="button" aria-pressed={accessSection === section.id}
@@ -730,12 +730,12 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
               {/* Issue Invitation Form */}
               <form
                 onSubmit={handleCreateInvitation}
-                className="rounded-xl border border-hair bg-raised p-4"
+                className="rounded-xl border border-hair bg-raised p-4 short:p-3"
               >
                 <h3 className="text-base font-semibold text-text">
                   Invite someone
                 </h3>
-                <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-4">
+                <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-4 short:mt-2 short:gap-2">
                   <div>
                     <label
                       htmlFor="admin-invite-email"
@@ -793,7 +793,7 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
                   )}
                 </div>
 
-                <div className="mt-3 flex flex-wrap items-end justify-between gap-3">
+                <div className="mt-3 flex flex-wrap items-end justify-between gap-3 short:mt-2 short:gap-2">
                   <div className="max-w-40">
                     <label htmlFor="admin-invite-ttl" className="block text-sm font-semibold">Hours until it expires</label>
                     <input id="admin-invite-ttl" type="number" min={1} max={720} required

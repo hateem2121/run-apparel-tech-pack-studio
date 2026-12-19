@@ -18,10 +18,13 @@ import {
   TechPackProjectSchema,
 } from '../domain/schemas';
 import { validateTechPackProject } from '../domain/validationEngine';
+import { EphemeralFilesystemR2Driver } from '../server/cloudStorageAbstraction';
+import { AccountSessionService } from '../server/securityService';
 import {
   OptimisticConcurrencyError,
   SqliteTechPackStore,
 } from '../server/sqliteRepository';
+import { SubmissionWorkflowService } from '../server/submissionWorkflowService';
 import {
   AuthorizationError,
   DEV_FIXTURE_IDENTITIES,
@@ -233,7 +236,14 @@ test('4. Full project CRUD, rename, duplicate, archive/restore, and reload persi
 });
 
 test('5. Tenant isolation, RBAC enforcement, and immutable submission snapshots', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-foundation-sub-'));
   const store = new SqliteTechPackStore(':memory:');
+  const workflowService = new SubmissionWorkflowService(
+    store,
+    new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2')),
+    new AccountSessionService(store.driver)
+  );
+  try {
   const alpha = DEV_FIXTURE_IDENTITIES.customer_alpha;
   const beta = DEV_FIXTURE_IDENTITIES.customer_beta;
   const staff = DEV_FIXTURE_IDENTITIES.run_staff;
@@ -264,11 +274,12 @@ test('5. Tenant isolation, RBAC enforcement, and immutable submission snapshots'
   );
 
   // Customer Alpha submits immutable revision snapshot to RUN APPAREL
-  const { project: submittedPrj, submission } = await store.submitProjectToRunApparel(
-    alpha,
-    alphaProject.id,
-    'Ready for initial technical review.'
-  );
+  const { submission } = await workflowService.createSubmission(alpha, alphaProject.id, {
+    customerNotes: 'Ready for initial technical review.',
+    confirmedByUser: true,
+    includeSubmissionPdf: false,
+  });
+  const submittedPrj = await store.getProjectById(alpha, alphaProject.id);
   assert.equal(submittedPrj.lifecycleState, 'submitted');
 
   await assert.rejects(store.setProjectFavorite(beta, alphaProject.id, true), AuthorizationError);
@@ -294,14 +305,18 @@ test('5. Tenant isolation, RBAC enforcement, and immutable submission snapshots'
   );
 
   // Staff records official review feedback
-  const reviewedSub = await store.recordStaffReview(
+  const { submission: reviewedSub } = await workflowService.recordReviewDecision(
     staff,
     submission.id,
-    'revision_requested',
-    'Please specify seam-tape width and hydrostatic head requirement on FAB-01.'
+    {
+      decision: 'revision_requested',
+      rationale: 'Please specify seam-tape width and hydrostatic head requirement on FAB-01.',
+      associatedFeedbackIds: [],
+    }
   );
   assert.equal(reviewedSub.reviewStatus, 'revision_requested');
-  assert.equal(reviewedSub.feedbackEntries.length, 1);
+  const reviewedRecord = await store.getSubmissionById(staff, submission.id);
+  assert.equal(reviewedRecord.feedbackEntries.length, 1);
 
   // Customer Alpha edits project later; previous submission snapshot remains untouched & immutable (§5.13)
   await store.renameProject(alpha, alphaProject.id, 'AN-PRIV-01', 'Private Shell Jacket (Revised)');
@@ -311,6 +326,9 @@ test('5. Tenant isolation, RBAC enforcement, and immutable submission snapshots'
   assert.equal(originalSnapshot.organization.isFavorite, false);
   const staffList = await store.listProjects(staff);
   assert.equal(staffList.find(project => project.id === alphaProject.id)?.style.styleName, 'Private Shell Jacket');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 test('6. Specification validation engine and portable backup integrity check', async () => {

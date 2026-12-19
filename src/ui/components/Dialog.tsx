@@ -38,28 +38,37 @@ export function Dialog({
   return (
     <ModalOverlay
       {...overlayProps}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-text/40 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-text/40 p-2 sm:p-4 short:p-2"
     >
       <Modal
         data-testid={dataTestId}
-        className={`flex max-h-[calc(100dvh-2rem)] w-full flex-col rounded-panel bg-raised text-text shadow-2xl ${SIZES[size]}`}
+        className={`flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-panel bg-raised text-text shadow-2xl ${SIZES[size]}`}
       >
         <AriaDialog
           aria-describedby={ariaDescribedBy}
-          className={dialogClassName ?? 'flex min-h-0 flex-col gap-4 overflow-y-auto p-8 outline-hidden'}
+          className={dialogClassName ?? 'flex min-h-0 flex-1 flex-col gap-4 p-4 outline-hidden sm:p-8 short:gap-2 short:px-5 short:py-3'}
         >
-          {({ close }) => (
-            <>
-              {header !== undefined ? (
-                typeof header === 'function' ? header(close) : header
-              ) : (
-                <Heading slot="title" className="font-display text-[22px] font-bold">
-                  {title}
-                </Heading>
-              )}
-              {typeof children === 'function' ? children(close) : children}
-            </>
-          )}
+          {({ close }) => {
+            const content = typeof children === 'function' ? children(close) : children;
+            return (
+              <>
+                {header !== undefined ? (
+                  typeof header === 'function' ? header(close) : header
+                ) : (
+                  <Heading slot="title" className="shrink-0 font-display text-[22px] font-bold short:text-[18px]">
+                    {title}
+                  </Heading>
+                )}
+                {dialogClassName !== undefined ? (
+                  content
+                ) : (
+                  <div className="-mx-1 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-1 short:gap-2">
+                    {content}
+                  </div>
+                )}
+              </>
+            );
+          }}
         </AriaDialog>
       </Modal>
     </ModalOverlay>

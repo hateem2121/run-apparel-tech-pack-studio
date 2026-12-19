@@ -73,7 +73,7 @@ export function MenuItem({ children, ...props }: MenuItemProps) {
       className={composeRenderProps(
         props.className,
         extra =>
-          `flex min-h-11 cursor-pointer items-center gap-3 rounded-button px-3 text-body text-text outline-hidden data-focused:bg-wash data-disabled:cursor-not-allowed data-disabled:opacity-50 ${extra ?? ''}`,
+          `flex min-h-11 cursor-pointer items-center gap-3 rounded-button px-3 text-body text-text outline-hidden data-focused:bg-wash data-focus-visible:outline-2 data-focus-visible:outline-solid data-focus-visible:-outline-offset-2 data-focus-visible:outline-focus data-disabled:cursor-not-allowed data-disabled:opacity-50 ${extra ?? ''}`,
       )}
     >
       {composeRenderProps(children, (content, { isSelected }) => (
