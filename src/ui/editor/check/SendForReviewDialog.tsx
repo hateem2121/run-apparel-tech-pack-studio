@@ -10,7 +10,7 @@ import type { ValidationReadinessReport } from '../../../domain/validationEngine
 import { ApiRequestError, techPackApiClient } from '../../../services/apiClient';
 import { downloadBase64File } from '../../../services/browserDownload';
 import { Button } from '../../components/Button';
-import { CheckboxRow } from '../../components/CheckboxRow';
+import { CheckboxGroup, CheckboxRow } from '../../components/CheckboxRow';
 import { ResponsiveDialog } from '../../components/ResponsiveDialog';
 import { Select, SelectItem } from '../../components/Select';
 import { StatusChip } from '../../components/StatusChip';
@@ -418,11 +418,12 @@ function SendForReviewSteps({
             placeholder="For example: Can you suggest an alternate brushed fleece mill?"
           />
 
-          <div className="flex flex-col gap-2 rounded-card bg-surface p-4">
-            <h4 className="text-[15px] font-semibold text-text">
-              Which steps should staff check first? (optional)
-            </h4>
-            <div className="grid gap-1 sm:grid-cols-2">
+          <div className="rounded-card bg-surface p-4">
+            <CheckboxGroup
+              legend="Which steps should staff check first? (optional)"
+              legendClassName="mb-2"
+              className="grid gap-1 sm:grid-cols-2"
+            >
               {REQUESTED_REVIEW_AREAS.map(area => (
                 <CheckboxRow
                   key={area}
@@ -435,7 +436,7 @@ function SendForReviewSteps({
                   }
                 />
               ))}
-            </div>
+            </CheckboxGroup>
           </div>
 
           {submissions.length > 0 && (

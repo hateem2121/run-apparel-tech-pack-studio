@@ -1,4 +1,48 @@
+import type { ReactNode } from 'react';
 import { Check } from 'lucide-react';
+
+export type CheckboxGroupProps = {
+  legend: string;
+  /** Keeps the legend for screen readers only, when a heading above already says it. */
+  hideLegend?: boolean;
+  /** Optional description rendered below the legend. */
+  description?: string;
+  /** Layout classes applied to the inner container (never directly to <fieldset>). */
+  className?: string;
+  /** Extra classes for the visible <legend> element (defaults to bottom spacing). */
+  legendClassName?: string;
+  children: ReactNode;
+};
+
+/**
+ * Groups related CheckboxRow controls inside a native <fieldset> and <legend>
+ * (WCAG 2.2 Technique H71). Layout classes are applied to an inner <div>
+ * because Chromium and Safari mishandle CSS Grid/Flexbox directly on <fieldset>.
+ */
+export function CheckboxGroup({
+  legend,
+  hideLegend,
+  description,
+  className = 'flex flex-col gap-1',
+  legendClassName,
+  children,
+}: CheckboxGroupProps) {
+  return (
+    <fieldset className="m-0 min-w-0 border-0 p-0">
+      <legend
+        className={
+          hideLegend
+            ? 'sr-only'
+            : `block w-full p-0 text-[15px] font-semibold text-text ${legendClassName ?? 'mb-1'}`
+        }
+      >
+        {legend}
+      </legend>
+      {description && <p className="mb-2 text-[15px] text-muted">{description}</p>}
+      <div className={className}>{children}</div>
+    </fieldset>
+  );
+}
 
 export type CheckboxRowProps = {
   label: string;

@@ -23,7 +23,7 @@ import type {
   TechPackProject,
 } from '../../../domain/schemas';
 import { Button } from '../../components/Button';
-import { CheckboxRow } from '../../components/CheckboxRow';
+import { CheckboxGroup, CheckboxRow } from '../../components/CheckboxRow';
 import { Select, SelectItem } from '../../components/Select';
 import { StatusChip } from '../../components/StatusChip';
 import { Tab, TabList, TabPanel, Tabs } from '../../components/Tabs';
@@ -313,8 +313,7 @@ export function PdfSettingsPanel({
               ))}
             </Select>
 
-            <div className="flex flex-col gap-1">
-              <p className="text-[15px] font-semibold text-text">Drawing views to print</p>
+            <CheckboxGroup legend="Drawing views to print">
               {DRAWING_VIEWS.map(view => (
                 <CheckboxRow
                   key={view}
@@ -323,7 +322,7 @@ export function PdfSettingsPanel({
                   onChange={() => onChangeConfig(toggleDrawingView(config, view), true)}
                 />
               ))}
-            </div>
+            </CheckboxGroup>
           </div>
         </div>
       </TabPanel>
@@ -543,27 +542,28 @@ export function PdfSettingsPanel({
             />
           </div>
 
-          <div className="flex flex-col gap-1 rounded-card bg-surface p-4">
-            <p className="px-3 text-[15px] font-semibold text-text">Top and bottom bars</p>
-            {PDF_HEADER_FOOTER_FIELDS.map(field => (
-              <CheckboxRow
-                key={field.key}
-                label={field.label}
-                isSelected={config.headerFooterConfig[field.key]}
-                onChange={checked =>
-                  onChangeConfig(
-                    {
-                      ...config,
-                      headerFooterConfig: {
-                        ...config.headerFooterConfig,
-                        [field.key]: checked,
+          <div className="rounded-card bg-surface p-4">
+            <CheckboxGroup legend="Top and bottom bars" legendClassName="mb-1 px-3">
+              {PDF_HEADER_FOOTER_FIELDS.map(field => (
+                <CheckboxRow
+                  key={field.key}
+                  label={field.label}
+                  isSelected={config.headerFooterConfig[field.key]}
+                  onChange={checked =>
+                    onChangeConfig(
+                      {
+                        ...config,
+                        headerFooterConfig: {
+                          ...config.headerFooterConfig,
+                          [field.key]: checked,
+                        },
                       },
-                    },
-                    true,
-                  )
-                }
-              />
-            ))}
+                      true,
+                    )
+                  }
+                />
+              ))}
+            </CheckboxGroup>
           </div>
         </div>
       </TabPanel>
