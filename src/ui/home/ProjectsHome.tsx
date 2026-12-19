@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { Disclosure, ToggleButton, ToggleButtonGroup, type Key } from 'react-aria-components';
 import { useMediaQuery } from '../../components/useMediaQuery';
 import type { ActorIdentity, ProjectListEntry, ProjectListFilter } from '../../services/contracts';
-import { draftRecoveryService } from '../../services/draftRecoveryService';
+import { loadWorkspacePreferences, saveWorkspacePreferences } from '../../services/workspacePreferences';
 import { GarmentPicture } from '../art/garments';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
@@ -61,7 +61,7 @@ export function ProjectsHome(props: ProjectsHomeProps) {
   const phone = useMediaQuery('(max-width: 639px)');
   // The table is a desktop choice: below 1024px it would scroll sideways inside itself, and its switch did not fit the row (gate 2).
   const tableFits = useMediaQuery('(min-width: 1024px)');
-  const [savedView, setSavedView] = useState(() => draftRecoveryService.loadWorkspacePreferences().dashboardViewMode);
+  const [savedView, setSavedView] = useState(() => loadWorkspacePreferences().dashboardViewMode);
   const view = tableFits ? savedView : 'cards';
   const [status, setStatus] = useState<StatusChoice>(filter.lifecycleState ?? 'all_active');
   const [pendingArchive, setPendingArchive] = useState<ProjectListEntry | null>(null);
@@ -105,7 +105,7 @@ export function ProjectsHome(props: ProjectsHomeProps) {
   const chooseView = (keys: Set<Key>) => {
     const next = [...keys][0] === 'table' ? 'table' : 'cards';
     setSavedView(next);
-    draftRecoveryService.saveWorkspacePreferences({ ...draftRecoveryService.loadWorkspacePreferences(), dashboardViewMode: next });
+    saveWorkspacePreferences({ ...loadWorkspacePreferences(), dashboardViewMode: next });
   };
   const goToPage = (next: number) => {
     setPage(next);

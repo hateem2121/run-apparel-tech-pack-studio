@@ -1,6 +1,6 @@
 import { useCallback, useSyncExternalStore } from 'react';
 import type { EditingMode } from '../../domain/schemas';
-import { loadWorkspacePreferences, saveWorkspacePreferences } from '../../services/draftRecoveryService';
+import { loadWorkspacePreferences, saveWorkspacePreferences } from '../../services/workspacePreferences';
 
 /**
  * Simple (shown today as "Guided") or Expert ("Professional"). Each person's
