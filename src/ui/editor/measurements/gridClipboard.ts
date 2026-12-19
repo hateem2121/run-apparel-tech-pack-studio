@@ -9,7 +9,7 @@ import {
 import { parseMeasureInput } from '../../components/measureInput';
 
 /** A number column of the Expert table. Sizes other than the starting size are `{ size }`. */
-export type MeasurementColumn = 'toleranceMinus' | 'tolerancePlus' | 'base' | { size: string };
+export type MeasurementColumn = 'stepIncrement' | 'toleranceMinus' | 'tolerancePlus' | 'base' | { size: string };
 /** One cell to write; `value` is what the pack stores (the lower allowed difference is a minus). */
 export type CellEdit = { pomId: string; column: MeasurementColumn; value: number | null };
 export type CellPosition = { row: number; column: number };
@@ -71,6 +71,7 @@ export function columnKey(column: MeasurementColumn): string {
 
 /** The number a cell shows now (the lower allowed difference as stored, a minus). */
 export function cellValue(pom: PointOfMeasure, column: MeasurementColumn): number | null {
+  if (column === 'stepIncrement') return pom.stepIncrement;
   if (column === 'toleranceMinus') return pom.toleranceMinus.value;
   if (column === 'tolerancePlus') return pom.tolerancePlus.value;
   if (column === 'base') return pom.baseSizeValue.value;
@@ -79,13 +80,18 @@ export function cellValue(pom: PointOfMeasure, column: MeasurementColumn): numbe
 
 /** Why a cell cannot be typed in, or null when it can. */
 export function lockedReason(pom: PointOfMeasure, column: MeasurementColumn): string | null {
+  if (column === 'stepIncrement') {
+    if (pom.gradingMethod === 'incremental') return null;
+    return 'Step (+/-) can only be edited when the grading rule uses the same step between sizes. Open row settings to change the rule.';
+  }
   if (typeof column === 'string') return null;
   if (pom.gradingMethod === 'manual' || isSizeMeasurementOverride(pom, column.size)) return null;
   return 'This size is worked out from the measurement’s rule. Open row settings to change the rule.';
 }
 
 function readCell(text: string, pom: PointOfMeasure, column: MeasurementColumn): number | null | { error: string } {
-  const negativeAllowed = column === 'toleranceMinus' || pom.allowNegativeValues === true;
+  const negativeAllowed =
+    column === 'toleranceMinus' || column === 'stepIncrement' || pom.allowNegativeValues === true;
   const result = parseMeasureInput(text, negativeAllowed);
   if ('error' in result) return result;
   if (column === 'toleranceMinus' && result.value !== null) return -Math.abs(result.value);
@@ -135,6 +141,7 @@ export function planFillDown(from: CellPosition, toRow: number, rows: PointOfMea
   const source = rows[from.row];
   const column = columns[from.column];
   if (!source || !column) return [];
+  if (column === 'stepIncrement' && lockedReason(source, column)) return [];
   const value = cellValue(source, column);
   const edits: CellEdit[] = [];
   for (let rowIndex = from.row + 1; rowIndex <= Math.min(toRow, rows.length - 1); rowIndex++) {
@@ -163,7 +170,12 @@ export function applyCellEdits(project: TechPackProject, edits: CellEdit[], acto
     if (!own) return pom;
     let next = pom;
     for (const { column, value } of own) {
-      if (column === 'base') {
+      if (column === 'stepIncrement') {
+        if (!lockedReason(next, column) && next.stepIncrement !== value) {
+          next = { ...next, stepIncrement: value };
+          regrade = true;
+        }
+      } else if (column === 'base') {
         const baseSizeValue = writeNumber(next.baseSizeValue, value, actorId, nowIso);
         if (baseSizeValue !== next.baseSizeValue) {
           next = { ...next, baseSizeValue };

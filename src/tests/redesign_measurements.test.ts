@@ -191,3 +191,172 @@ test('one allowed difference sets both sides, the lower one as a minus', async (
   assert.equal(cleared.toleranceMinus.value, null);
   assert.equal(cleared.tolerancePlus.value, null);
 });
+
+test('stepIncrement column supports inline paste, negative steps, fill-down, and recalculates graded sizes', async () => {
+  const { applyCellEdits, cellValue, lockedReason, planFillDown, planPaste } = await import(
+    '../ui/editor/measurements/gridClipboard.ts'
+  );
+  const project = packWithFourSizes();
+  const incA = {
+    ...project.pointsOfMeasure[0],
+    gradingMethod: 'incremental' as const,
+    stepIncrement: 1.5,
+    baseSizeValue: createUserTraceableNumber(50, ACTOR, NOW),
+  };
+  const manualRow = { ...project.pointsOfMeasure[1], gradingMethod: 'manual' as const, stepIncrement: null };
+  const incB = {
+    ...project.pointsOfMeasure[2],
+    gradingMethod: 'incremental' as const,
+    stepIncrement: 1,
+    baseSizeValue: createUserTraceableNumber(60, ACTOR, NOW),
+  };
+  const rows = [incA, manualRow, incB];
+
+  assert.equal(cellValue(incA, 'stepIncrement'), 1.5);
+  assert.equal(lockedReason(incA, 'stepIncrement'), null);
+  assert.ok(lockedReason(manualRow, 'stepIncrement'));
+
+  const pasted = planPaste({ row: 0, column: 0 }, [['-2,5'], ['3'], ['2']], rows, ['stepIncrement']);
+  assert.deepEqual(pasted.edits, [
+    { pomId: incA.id, column: 'stepIncrement', value: -2.5 },
+    { pomId: incB.id, column: 'stepIncrement', value: 2 },
+  ]);
+  assert.equal(pasted.rejected.length, 1);
+  assert.equal(pasted.rejected[0].row, 1);
+
+  const filled = planFillDown({ row: 0, column: 0 }, 2, rows, ['stepIncrement']);
+  assert.deepEqual(filled, [{ pomId: incB.id, column: 'stepIncrement', value: 1.5 }]);
+  assert.deepEqual(planFillDown({ row: 1, column: 0 }, 2, rows, ['stepIncrement']), []);
+
+  const seeded = { ...project, pointsOfMeasure: rows };
+  const updated = applyCellEdits(seeded, [{ pomId: incA.id, column: 'stepIncrement', value: 2.5 }], ACTOR, NOW);
+  const savedA = updated.pointsOfMeasure.find(p => p.id === incA.id)!;
+  assert.equal(savedA.stepIncrement, 2.5);
+  assert.equal(savedA.gradedValues.S?.value, 47.5);
+  assert.equal(savedA.gradedValues.L?.value, 52.5);
+  assert.equal(savedA.gradedValues.XL?.value, 55);
+});
+
+test('applyPomUpdate recalculates graded size when manualSizeOverrides entry is removed', () => {
+  const project = packWithFourSizes();
+  const row = incrementalRow(project);
+  const withStep = applyPomUpdate(
+    project,
+    row.id,
+    pom => ({ ...pom, stepIncrement: 2, baseSizeValue: createUserTraceableNumber(50, ACTOR, NOW) }),
+    ACTOR,
+    NOW,
+  );
+  // Unlock XL and set a custom value of 60 (rule value is 54)
+  const overridden = applyPomUpdate(
+    withStep,
+    row.id,
+    pom => ({
+      ...pom,
+      manualSizeOverrides: { ...(pom.manualSizeOverrides ?? {}), XL: true },
+      gradedValues: { ...pom.gradedValues, XL: createUserTraceableNumber(60, ACTOR, NOW) },
+    }),
+    ACTOR,
+    NOW,
+  );
+  assert.equal(overridden.pointsOfMeasure.find(p => p.id === row.id)!.gradedValues.XL?.value, 60);
+
+  // Revert XL override -> must recalculate back to 54
+  const reverted = applyPomUpdate(
+    overridden,
+    row.id,
+    pom => {
+      const nextOverrides = { ...(pom.manualSizeOverrides ?? {}) };
+      delete nextOverrides.XL;
+      return { ...pom, manualSizeOverrides: nextOverrides };
+    },
+    ACTOR,
+    NOW,
+  );
+  const revertedRow = reverted.pointsOfMeasure.find(p => p.id === row.id)!;
+  assert.equal(revertedRow.manualSizeOverrides?.XL, undefined);
+  assert.equal(revertedRow.gradedValues.XL?.value, 54);
+});
+
+test('applyBulkMeasurementUpdate applies tolerances and grading rule/step with single recalculation', async () => {
+  const { applyBulkMeasurementUpdate } = await import('../ui/editor/measurements/measurementTableHelpers.ts');
+  const project = packWithFourSizes();
+  const targets = project.pointsOfMeasure.slice(0, 2);
+  const seeded: TechPackProject = {
+    ...project,
+    pointsOfMeasure: project.pointsOfMeasure.map((pom, idx) =>
+      idx < 2 ? { ...pom, gradingMethod: 'manual', baseSizeValue: createUserTraceableNumber(40 + idx * 10, ACTOR, NOW) } : pom,
+    ),
+  };
+
+  const actor = { userId: ACTOR, displayName: 'Designer', role: 'customer' as const };
+  const tolRes = applyBulkMeasurementUpdate(
+    seeded,
+    targets.map(p => p.id),
+    actor,
+    { toleranceMinus: 0.75, tolerancePlus: 1.25 },
+    NOW,
+  );
+  assert.equal(tolRes.updatedCount, 2);
+  assert.equal(tolRes.project.pointsOfMeasure[0].toleranceMinus.value, -0.75);
+  assert.equal(tolRes.project.pointsOfMeasure[0].tolerancePlus.value, 1.25);
+  assert.equal(tolRes.project.pointsOfMeasure[1].toleranceMinus.value, -0.75);
+  assert.equal(tolRes.project.pointsOfMeasure[1].tolerancePlus.value, 1.25);
+
+  const gradRes = applyBulkMeasurementUpdate(
+    tolRes.project,
+    targets.map(p => p.id),
+    actor,
+    { gradingMethod: 'incremental', stepIncrement: 2 },
+    NOW,
+  );
+  assert.equal(gradRes.updatedCount, 2);
+  assert.equal(gradRes.project.pointsOfMeasure[0].gradingMethod, 'incremental');
+  assert.equal(gradRes.project.pointsOfMeasure[0].stepIncrement, 2);
+  assert.equal(gradRes.project.pointsOfMeasure[0].gradedValues.L?.value, 42);
+  assert.equal(gradRes.project.pointsOfMeasure[1].gradedValues.L?.value, 52);
+});
+
+test('reorderMeasurementRow swaps adjacent rows and normalizes sortOrder', async () => {
+  const { reorderMeasurementRow } = await import('../ui/editor/measurements/measurementTableHelpers.ts');
+  const project = packWithFourSizes();
+  const initial = [...project.pointsOfMeasure].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+  assert.ok(initial.length >= 2);
+
+  // Boundary no-op: moving first row up returns same project
+  assert.equal(reorderMeasurementRow(project, initial[0].id, 'up', NOW), project);
+
+  const movedDown = reorderMeasurementRow(project, initial[0].id, 'down', NOW);
+  assert.equal(movedDown.pointsOfMeasure[0].id, initial[1].id);
+  assert.equal(movedDown.pointsOfMeasure[1].id, initial[0].id);
+  assert.deepEqual(
+    movedDown.pointsOfMeasure.map(p => p.sortOrder),
+    movedDown.pointsOfMeasure.map((_, idx) => idx),
+  );
+
+  const movedBackUp = reorderMeasurementRow(movedDown, initial[0].id, 'up', NOW);
+  assert.equal(movedBackUp.pointsOfMeasure[0].id, initial[0].id);
+});
+
+test('duplicateMeasurementRow creates unique pomCode, clears pins, and inserts after source', async () => {
+  const { duplicateMeasurementRow } = await import('../ui/editor/measurements/measurementTableHelpers.ts');
+  const base = packWithFourSizes();
+  const sorted = [...base.pointsOfMeasure].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+  const project: TechPackProject = {
+    ...base,
+    pointsOfMeasure: sorted.map((pom, idx) =>
+      idx === 0 ? { ...pom, sortOrder: idx, linkedDrawingAnnotationIds: ['ann_1', 'ann_2'] } : { ...pom, sortOrder: idx },
+    ),
+  };
+
+  const { project: next, created } = duplicateMeasurementRow(project, sorted[0].id, ACTOR, NOW);
+  assert.ok(created);
+  assert.equal(next.pointsOfMeasure.length, project.pointsOfMeasure.length + 1);
+  assert.equal(next.pointsOfMeasure[1].id, created.id);
+  assert.notEqual(created.pomCode, sorted[0].pomCode);
+  assert.deepEqual(created.linkedDrawingAnnotationIds, []);
+  assert.deepEqual(
+    next.pointsOfMeasure.map(p => p.sortOrder),
+    next.pointsOfMeasure.map((_, idx) => idx),
+  );
+});

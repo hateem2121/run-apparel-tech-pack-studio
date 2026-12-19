@@ -671,6 +671,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                         actor={activeActor}
                         validationFindings={validationReport.findings}
                         onChangeProjectDraft={changeDraft}
+                        onConvertProjectUnit={handleConvertProjectUnit}
                         onOpenDrawings={() => setPlace('drawings')}
                       />
                     </WorkspaceTool>

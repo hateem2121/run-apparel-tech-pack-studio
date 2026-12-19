@@ -1,12 +1,30 @@
 import { createColumnHelper, createPaginatedRowModel, rowPaginationFeature, tableFeatures, useTable } from '@tanstack/react-table';
-import { Calculator, CheckSquare, Link2, Plus, SlidersHorizontal } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Calculator,
+  CheckSquare,
+  Copy,
+  Link2,
+  LockOpen,
+  Plus,
+  RotateCcw,
+  SlidersHorizontal,
+} from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
 import { MeasurementCodeDialog } from '../../../components/MeasurementCodeDialog';
 import { MeasurementRemovalDialog } from '../../../components/MeasurementRemovalDialog';
 import { filterMeasurements } from '../../../domain/measurementList';
-import { formatDimensionDisplay } from '../../../domain/measurementEngine';
+import { formatDimensionDisplay, isSizeMeasurementOverride } from '../../../domain/measurementEngine';
 import { planMeasurementRemoval, removeMeasurementFromDraft } from '../../../domain/measurementRemoval';
-import type { PointOfMeasure, TechPackProject, VerificationMethod, WorkspaceRole } from '../../../domain/schemas';
+import type {
+  GradingMethod,
+  MeasurementUnit,
+  PointOfMeasure,
+  TechPackProject,
+  VerificationMethod,
+  WorkspaceRole,
+} from '../../../domain/schemas';
 import type { ValidationFinding } from '../../../domain/validationEngine';
 import { Button } from '../../components/Button';
 import { SearchField } from '../../components/SearchField';
@@ -30,7 +48,10 @@ import {
   addMeasurementRow,
   applyBulkMeasurementUpdate,
   applyMeasurementCodeChange,
+  duplicateMeasurementRow,
+  GRADING_METHOD_SHORT_LABELS,
   recalculateProjectMeasurements,
+  reorderMeasurementRow,
 } from './measurementTableHelpers';
 
 export type MeasurementTableProps = {
@@ -40,6 +61,7 @@ export type MeasurementTableProps = {
   actor?: { userId: string; displayName: string; role: WorkspaceRole };
   validationFindings?: ValidationFinding[];
   onChangeProjectDraft(next: TechPackProject): void;
+  onConvertProjectUnit?: (unit: MeasurementUnit) => void;
   onOpenDrawings?: () => void;
 };
 
@@ -52,6 +74,73 @@ function shown(pom: PointOfMeasure, column: MeasurementColumn): string {
   const value = cellValue(pom, column);
   if (value === null) return '';
   return formatDimensionDisplay(column === 'toleranceMinus' ? Math.abs(value) : value, pom.precisionDecimals);
+}
+
+/**
+ * Isolated inline editor for the active cell so typing keystrokes only re-render
+ * this single input rather than all 50 rows on the page.
+ */
+function ActiveCellEditor({
+  initialText,
+  ariaLabel,
+  onCommit,
+  onCancel,
+}: {
+  initialText: string;
+  ariaLabel: string;
+  onCommit: (text: string, move: 0 | 1) => string | null;
+  onCancel: () => void;
+}) {
+  const [text, setText] = useState(initialText);
+  const [error, setError] = useState<string | null>(null);
+  const doneRef = useRef(false);
+
+  const submit = (move: 0 | 1) => {
+    if (doneRef.current) return;
+    const err = onCommit(text, move);
+    if (err) {
+      setError(err);
+      return;
+    }
+    doneRef.current = true;
+  };
+
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <input
+        data-own-undo
+        autoFocus
+        inputMode="decimal"
+        aria-label={ariaLabel}
+        aria-invalid={error ? true : undefined}
+        value={text}
+        onChange={event => {
+          setText(event.target.value);
+          if (error) setError(null);
+        }}
+        onKeyDown={event => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            submit(1);
+          } else if (event.key === 'Escape') {
+            event.preventDefault();
+            doneRef.current = true;
+            onCancel();
+          } else if (event.key === 'Tab') {
+            submit(0);
+          }
+        }}
+        onBlur={() => submit(0)}
+        className="h-11 w-full min-w-[72px] rounded-button border border-line-control bg-raised px-2 text-right font-mono text-body outline-hidden focus:outline-3 focus:outline-solid focus:outline-focus"
+      />
+      {error && (
+        <span className="max-w-56 text-left font-display text-[13px] text-danger">
+          {error}
+        </span>
+      )}
+    </div>
+  );
 }
 
 /**
@@ -68,6 +157,7 @@ export function MeasurementTable({
   actor,
   validationFindings = [],
   onChangeProjectDraft,
+  onConvertProjectUnit,
   onOpenDrawings,
 }: MeasurementTableProps) {
   const [searchQuery, setSearchQuery] = useState('');
@@ -94,11 +184,18 @@ export function MeasurementTable({
   );
   const base = sizes.find(size => size.isBaseSize);
   const columns = useMemo<MeasurementColumn[]>(
-    () => ['toleranceMinus', 'tolerancePlus', 'base', ...sizes.filter(size => !size.isBaseSize).map(size => ({ size: size.code }))],
+    () => [
+      'stepIncrement',
+      'toleranceMinus',
+      'tolerancePlus',
+      'base',
+      ...sizes.filter(size => !size.isBaseSize).map(size => ({ size: size.code })),
+    ],
     [sizes],
   );
   const headings = useMemo(
     () => [
+      'Step (+/-)',
       'Smaller by (−)',
       'Larger by (+)',
       `${TERMS.startingSize.plain} (${base?.code ?? '—'})`,
@@ -175,24 +272,25 @@ export function MeasurementTable({
     setEditing({ text: text ?? shown(pom, column) });
   };
 
-  const finishEditing = (move: 0 | 1) => {
+  const finishEditing = (text: string, move: 0 | 1): string | null => {
     const column = columnAt(active.column);
     const pom = pageRows[activeRow];
-    if (!editing || !editOpen.current || !column || !pom) return;
-    const plan = planPaste({ row: 0, column: 0 }, [[editing.text]], [pom], [column]);
+    if (!editing || !editOpen.current || !column || !pom) return null;
+    const plan = planPaste({ row: 0, column: 0 }, [[text]], [pom], [column]);
     if (plan.rejected.length > 0) {
-      setEditing({ ...editing, error: plan.rejected[0].reason });
-      return;
+      return plan.rejected[0].reason;
     }
     editOpen.current = false;
     setEditing(null);
     focusWanted.current = true;
     commit(plan.edits, `${pom.name}, ${headings[active.column - 1]}: saved in the draft.`);
     if (move) setActive({ row: Math.min(activeRow + 1, pageRows.length - 1), column: active.column });
+    return null;
   };
 
   const onGridKeyDown = (event: KeyboardEvent) => {
     if (editing) return;
+    if (event.target instanceof HTMLButtonElement && (event.key === 'Enter' || event.key === ' ')) return;
     const mod = event.metaKey || event.ctrlKey;
     if (mod && event.key.toLowerCase() === 'd') {
       event.preventDefault();
@@ -269,9 +367,98 @@ export function MeasurementTable({
     if (next !== project) onChangeProjectDraft(next);
   };
 
+  const handleUnlockSizeOverride = (pom: PointOfMeasure, sizeCode: string) => {
+    if (isReadOnly) return;
+    const nowIso = new Date().toISOString();
+    const next = applyPomUpdate(
+      project,
+      pom.id,
+      cur => ({
+        ...cur,
+        manualSizeOverrides: { ...(cur.manualSizeOverrides ?? {}), [sizeCode]: true },
+      }),
+      actorId,
+      nowIso,
+    );
+    change(next, `Unlocked ${pom.pomCode} (${sizeCode}) for manual override.`);
+    editOpen.current = true;
+    setEditing({ text: shown(pom, { size: sizeCode }) });
+  };
+
+  const handleRevertSizeOverride = (pom: PointOfMeasure, sizeCode: string) => {
+    if (isReadOnly) return;
+    const nowIso = new Date().toISOString();
+    const next = applyPomUpdate(
+      project,
+      pom.id,
+      cur => {
+        const nextOverrides = { ...(cur.manualSizeOverrides ?? {}) };
+        const cell = cur.gradedValues[sizeCode];
+        if (cell?.origin === 'reference_derived' && cell.importProvenance) {
+          nextOverrides[sizeCode] = false;
+        } else {
+          delete nextOverrides[sizeCode];
+        }
+        return { ...cur, manualSizeOverrides: nextOverrides };
+      },
+      actorId,
+      nowIso,
+    );
+    focusWanted.current = true;
+    change(next, `Reverted ${pom.pomCode} (${sizeCode}) to grading rule.`);
+  };
+
+  const isSearchFiltered = Boolean(searchQuery.trim());
+  const activeGlobalIndex = useMemo(
+    () => (activePom ? sortedRows.findIndex(r => r.id === activePom.id) : -1),
+    [sortedRows, activePom],
+  );
+  const hasMixedUnits = useMemo(
+    () => project.pointsOfMeasure.some(p => p.unit !== project.baseMeasurementUnit),
+    [project.pointsOfMeasure, project.baseMeasurementUnit],
+  );
+
+  const handleMoveRow = (direction: 'up' | 'down') => {
+    if (isReadOnly || !activePom || isSearchFiltered || activeGlobalIndex === -1) return;
+    const nextGlobalIndex = direction === 'up' ? activeGlobalIndex - 1 : activeGlobalIndex + 1;
+    if (nextGlobalIndex < 0 || nextGlobalIndex >= sortedRows.length) return;
+    const next = reorderMeasurementRow(project, activePom.id, direction, new Date().toISOString());
+    if (next === project) return;
+    table.setPageIndex(Math.floor(nextGlobalIndex / PAGE_SIZE));
+    setActive(prev => ({ ...prev, row: nextGlobalIndex % PAGE_SIZE }));
+    change(next, `Moved ${activePom.pomCode} ${direction}.`);
+  };
+
+  const handleDuplicateRow = () => {
+    if (isReadOnly || !activePom) return;
+    const { project: next, created } = duplicateMeasurementRow(project, activePom.id, actorId, new Date().toISOString());
+    if (!created || next === project) return;
+    setSearchQuery('');
+    const nextGlobalIndex = Math.max(0, activeGlobalIndex + 1);
+    table.setPageIndex(Math.floor(nextGlobalIndex / PAGE_SIZE));
+    setActive(prev => ({ ...prev, row: nextGlobalIndex % PAGE_SIZE }));
+    change(next, `Duplicated ${activePom.pomCode} as ${created.pomCode}.`);
+  };
+
   const handleRecalculateAll = () => {
     if (isReadOnly) return;
     change(recalculateProjectMeasurements(project, actorId, new Date().toISOString()), 'Recalculated sizes from rules.');
+  };
+
+  const handleBulkTolerances = (
+    pomIds: string[],
+    patch: { toleranceMinus?: number | null; tolerancePlus?: number | null },
+  ) => {
+    const res = applyBulkMeasurementUpdate(project, pomIds, resolvedActor, patch, new Date().toISOString());
+    change(res.project, `Updated tolerances on ${res.updatedCount} rows.`);
+  };
+
+  const handleBulkGrading = (
+    pomIds: string[],
+    patch: { gradingMethod?: GradingMethod; stepIncrement?: number | null },
+  ) => {
+    const res = applyBulkMeasurementUpdate(project, pomIds, resolvedActor, patch, new Date().toISOString());
+    change(res.project, `Updated grading on ${res.updatedCount} rows.`);
   };
 
   const handleBulkRecordCheck = (pomIds: string[], method: VerificationMethod, basis: string): string | null => {
@@ -366,6 +553,33 @@ export function MeasurementTable({
               <Button
                 size="small"
                 variant="quiet"
+                isDisabled={!activePom || isSearchFiltered || activeGlobalIndex <= 0}
+                onPress={() => handleMoveRow('up')}
+              >
+                <ArrowUp className="size-4" aria-hidden />
+                Move up
+              </Button>
+              <Button
+                size="small"
+                variant="quiet"
+                isDisabled={
+                  !activePom ||
+                  isSearchFiltered ||
+                  activeGlobalIndex < 0 ||
+                  activeGlobalIndex >= sortedRows.length - 1
+                }
+                onPress={() => handleMoveRow('down')}
+              >
+                <ArrowDown className="size-4" aria-hidden />
+                Move down
+              </Button>
+              <Button size="small" variant="quiet" isDisabled={!activePom} onPress={handleDuplicateRow}>
+                <Copy className="size-4" aria-hidden />
+                Duplicate row
+              </Button>
+              <Button
+                size="small"
+                variant="quiet"
                 isDisabled={rows.length === 0}
                 onPress={() => {
                   setBulkInitialIds([]);
@@ -395,10 +609,34 @@ export function MeasurementTable({
           Arrows move · Enter or F2 to type · Esc to cancel · paste from a spreadsheet · Cmd/Ctrl+Z to undo
           <span className="lg:hidden"> · Scroll the table sideways to see all sizes.</span>
         </p>
-        <p className="m-0 font-mono text-[14px] font-semibold text-text" data-testid="measurement-table-unit">
-          Unit: {project.baseMeasurementUnit === 'in' ? 'Inches (in)' : project.baseMeasurementUnit === 'mm' ? 'Millimetres (mm)' : 'Centimetres (cm)'}
-          {project.pointsOfMeasure.some(p => p.unit !== project.baseMeasurementUnit) ? ' · mixed rows' : ''}
-        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            role="group"
+            aria-label="Measurement unit"
+            data-testid="measurement-table-unit"
+            className="flex items-center rounded-button bg-wash p-0.5"
+          >
+            {(['cm', 'mm', 'in'] as const).map(unit => {
+              const isCurrent = project.baseMeasurementUnit === unit;
+              return (
+                <Button
+                  key={unit}
+                  size="small"
+                  variant={isCurrent ? 'secondary' : 'quiet'}
+                  aria-pressed={isCurrent}
+                  isDisabled={isReadOnly || !onConvertProjectUnit || (isCurrent && !hasMixedUnits)}
+                  onPress={() => onConvertProjectUnit?.(unit)}
+                  className="font-mono"
+                >
+                  {unit}
+                </Button>
+              );
+            })}
+          </div>
+          {hasMixedUnits && (
+            <span className="font-mono text-[13px] text-muted">mixed rows</span>
+          )}
+        </div>
       </div>
 
       {rows.length === 0 ? (
@@ -426,7 +664,7 @@ export function MeasurementTable({
                   <th
                     key={heading}
                     scope="col"
-                    className={`bg-wash px-3 py-3 text-right text-[15px] font-semibold ${index >= 3 ? 'min-w-[88px]' : 'min-w-28'}`}
+                    className={`bg-wash px-3 py-3 text-right text-[15px] font-semibold ${index >= 4 ? 'min-w-[88px]' : 'min-w-28'}`}
                   >
                     {heading}
                   </th>
@@ -484,6 +722,14 @@ export function MeasurementTable({
                         </th>
                       );
                     }
+                    const isSizeCol = typeof column !== 'string';
+                    const isOverridden =
+                      isSizeCol &&
+                      pom.gradingMethod !== 'manual' &&
+                      pom.gradingMethod !== 'not_applicable' &&
+                      isSizeMeasurementOverride(pom, column.size);
+                    const isReadOnlyStep = column === 'stepIncrement' && pom.gradingMethod !== 'incremental';
+
                     return (
                       <td
                         key={columnKey(column)}
@@ -491,42 +737,66 @@ export function MeasurementTable({
                         {...common}
                         aria-readonly={isReadOnly || locked !== null || undefined}
                         data-cell={`${pom.pomCode}:${columnKey(column)}`}
+                        data-overridden={isOverridden ? 'true' : undefined}
                         className={`h-14 px-2 text-right font-mono tabular-nums outline-hidden focus:outline-3 focus:outline-solid focus:-outline-offset-3 focus:outline-focus ${
                           locked ? 'text-muted' : ''
-                        } ${columnIndex >= 4 ? 'min-w-[88px]' : 'min-w-28'}`}
-                        title={locked ?? undefined}
+                        } ${isSizeCol ? 'min-w-[88px]' : 'min-w-28'}`}
+                        title={locked ?? (isOverridden ? 'Manual override for this size' : undefined)}
                       >
                         {isEditing ? (
-                          <div className="flex flex-col items-end gap-1">
-                            <input
-                              data-own-undo
-                              autoFocus
-                              inputMode="decimal"
-                              aria-label={`${pom.name}, ${headings[columnIndex - 1]}`}
-                              aria-invalid={editing.error ? true : undefined}
-                              value={editing.text}
-                              onChange={event => setEditing({ text: event.target.value })}
-                              onKeyDown={event => {
-                                if (event.key === 'Enter') {
-                                  event.preventDefault();
-                                  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-                                  finishEditing(1);
-                                } else if (event.key === 'Escape') {
-                                  event.preventDefault();
-                                  editOpen.current = false;
-                                  setEditing(null);
-                                  focusWanted.current = true;
-                                } else if (event.key === 'Tab') {
-                                  finishEditing(0);
-                                }
-                              }}
-                              onBlur={() => finishEditing(0)}
-                              className="h-11 w-full min-w-[72px] rounded-button border border-line-control bg-raised px-2 text-right font-mono text-body outline-hidden focus:outline-3 focus:outline-solid focus:outline-focus"
-                            />
-                            {editing.error && (
-                              <span className="max-w-56 text-left font-display text-[13px] text-danger">
-                                {editing.error}
-                              </span>
+                          <ActiveCellEditor
+                            key={`${pom.id}:${columnKey(column)}`}
+                            initialText={editing.text}
+                            ariaLabel={`${pom.name}, ${headings[columnIndex - 1]}`}
+                            onCommit={finishEditing}
+                            onCancel={() => {
+                              editOpen.current = false;
+                              setEditing(null);
+                              focusWanted.current = true;
+                            }}
+                          />
+                        ) : isReadOnlyStep ? (
+                          <span className="font-display text-[13px] text-muted">
+                            {GRADING_METHOD_SHORT_LABELS[pom.gradingMethod]}
+                          </span>
+                        ) : isOverridden || (isActive && !isReadOnly && isSizeCol && locked !== null) ? (
+                          <div className="flex flex-col items-end justify-center gap-0.5">
+                            <span className="inline-flex items-center gap-1">
+                              {isOverridden && (
+                                <span
+                                  aria-label="Overridden"
+                                  className="inline-block size-2 rounded-full bg-accent"
+                                />
+                              )}
+                              <span>{shown(pom, column)}</span>
+                            </span>
+                            {isActive && !isReadOnly && isSizeCol && locked !== null && (
+                              <button
+                                type="button"
+                                aria-label={`Unlock ${pom.name} ${column.size} override`}
+                                onClick={event => {
+                                  event.stopPropagation();
+                                  handleUnlockSizeOverride(pom, column.size);
+                                }}
+                                className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-display text-[12px] font-semibold text-text bg-wash hover:bg-raised focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus"
+                              >
+                                <LockOpen className="size-3" aria-hidden />
+                                Unlock
+                              </button>
+                            )}
+                            {isActive && !isReadOnly && isSizeCol && isOverridden && (
+                              <button
+                                type="button"
+                                aria-label={`Revert ${pom.name} ${column.size} to grading rule`}
+                                onClick={event => {
+                                  event.stopPropagation();
+                                  handleRevertSizeOverride(pom, column.size);
+                                }}
+                                className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-display text-[12px] font-semibold text-text bg-wash hover:bg-raised focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus"
+                              >
+                                <RotateCcw className="size-3" aria-hidden />
+                                Revert
+                              </button>
                             )}
                           </div>
                         ) : (
@@ -613,11 +883,14 @@ export function MeasurementTable({
           isOpen
           onOpenChange={setBulkOpen}
           rows={rows}
+          unit={project.baseMeasurementUnit}
           initialSelectedIds={bulkInitialIds}
           actorRole={resolvedActor.role}
           onRecordCheck={handleBulkRecordCheck}
           onSetFinishedGarment={handleBulkFinishedGarment}
           onResetChecks={handleBulkResetChecks}
+          onApplyTolerances={handleBulkTolerances}
+          onApplyGrading={handleBulkGrading}
         />
       )}
 
