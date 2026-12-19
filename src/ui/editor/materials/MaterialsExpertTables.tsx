@@ -266,7 +266,6 @@ export function MaterialsExpertTables({
               </thead>
               <tbody>
                 {partRows.map((part, rowIndex) => {
-                  const amount = part.consumptionPerUnit.value ?? part.quantityPerUnit?.value ?? '';
                   return (
                     <tr key={part.id} className="border-b border-line">
                       <td className="px-2 py-2">

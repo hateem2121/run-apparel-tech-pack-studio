@@ -28,7 +28,7 @@ import { techPackApiClient } from '../../../services/apiClient';
 import { Button } from '../../components/Button';
 import { StatusMessage } from '../../components/StatusMessage';
 import { DecimalField } from '../../components/DecimalField';
-import { normalizeOptionalIsoDate, parseMeasureInput } from '../../components/measureInput';
+import { normalizeOptionalIsoDate } from '../../components/measureInput';
 import { Select, SelectItem } from '../../components/Select';
 import { SelectWithCustom } from '../../components/SelectWithCustom';
 import { Sheet } from '../../components/Sheet';

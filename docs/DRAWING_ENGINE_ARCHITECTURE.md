@@ -14,25 +14,24 @@ The RUN APPAREL 2D Technical Drawing Engine is isolated behind the `IDrawingDocu
 └────────────────────┼───────────────────────────────────┼──────────────────┘
                      └─────────────────┬─────────────────┘
                                        ▼
-                     ┌───────────────────────────────────┐
-                     │     IDrawingDocumentService       │
-                     │   (src/services/drawingAdapter)   │
-                     ├───────────────────────────────────┤
-                     │ • vectorCadOperations             │
-                     │ • DrawingHistoryStack (Undo/Redo) │
-                     │ • compileDrawingToSvg()           │
-                     │ • inspectProjectDrawingLinks()    │
-                     │ • resolveBrokenDrawingLink()      │
-                     └────────┬─────────────────┬────────┘
-                              │                 │
-         ┌────────────────────┘                 └────────────────────┐
-         ▼                                                           ▼
+                     ┌─────────────────────────────────────────┐
+                     │        IDrawingDocumentService          │
+                     │      (src/services/drawingAdapter)      │
+                     ├─────────────────────────────────────────┤
+                     │ • vectorCadOperations                   │
+                     │ • compileDrawingToSvg()                 │
+                     │ • inspectProjectDrawingLinks()          │
+                     │ • changeAnnotationSpecificationLink()   │
+                     └───────────┬─────────────────┬───────────┘
+                                 │                 │
+            ┌────────────────────┘                 └────────────────────┐
+            ▼                                                           ▼
 ┌──────────────────────────────────────┐   ┌──────────────────────────────────────┐
 │ Primary Accessible SVG CAD Engine    │   │ VectorCraft v0.23.0 WASM Co-Processor│
 │ (`svg_native_v1`)                    │   │ (`vectorcraft_wasm_v1` via RPC)      │
 │ • Interactive DOM SVG + ARIA         │   │ • Official Rust/WASM L1/L2 Engine    │
-│ • Cubic Bézier node & handle editing │   │ • `window.vectorcraft.execute(...)`  │
-│ • Apparel stitch & component library │   │ • Native `.vcr` JSON & SVG export    │
+│ • Vector shapes, paths & transforms  │   │ • `window.vectorcraft.execute(...)`  │
+│ • Apparel stitch styles & layers     │   │ • Native `.vcr` JSON & SVG export    │
 │ • Bidirectional POM/BOM/Con callouts │   │ • Mounted at `/vendor/vectorcraft/`  │
 └──────────────────────────────────────┘   └──────────────────────────────────────┘
 ```
@@ -40,21 +39,18 @@ The RUN APPAREL 2D Technical Drawing Engine is isolated behind the `IDrawingDocu
 ## 2. Core Functional Capabilities
 
 1. **Multi-View Artboard Management**:
-   - Supports `front`, `back`, `side`, `interior`, and `detail` views with configurable artboard dimensions (`1000 × 700` default), grid spacing, snap-to-grid, and garment centerline symmetry guide (`centerlineX: 500`).
+   - Supports `front`, `back`, `side`, `interior`, and `detail` views with configurable artboard dimensions (`1000 × 700` default), grid spacing, snap-to-grid (`snapCoordinateToGrid`), and garment centerline symmetry guide (`centerlineX: 500`).
 2. **Four-Layer Apparel CAD Hierarchy**:
    - `lyr_silhouette` (`Garment Silhouette`)
    - `lyr_seams` (`Seams & Stitch Lines`)
    - `lyr_trims` (`Pockets, Plackets & Hardware`)
    - `lyr_callouts` (`POM, BOM & Construction Callouts`)
    - Each layer supports visibility toggling, locking, opacity control, and ordering.
-3. **Vector Shapes, Paths & Cubic Bézier Node Editing**:
+3. **Vector Shapes, Paths & Transformations (`vectorCadOperations`)**:
    - Primitives: `rect`, `ellipse`, `line`, `polygon`, `polyline`, `bezier_path`, and `group`.
-   - Direct anchor-point (`x`, `y`) and cubic Bézier control handle (`handleInX`, `handleInY`, `handleOutX`, `handleOutY`) editing with `corner`, `smooth`, and `symmetric` node modes.
+   - Active pure CAD operations: `addVectorShape`, `transformObjects`, and `deleteObjects`.
 4. **Apparel Seam & Stitch Presets**:
    - `solid_contour`, `single_needle_topstitch` (ISO 301), `double_needle_coverstitch` (ISO 406), `flatlock_seam` (ISO 607), `overlock_serge` (ISO 504), `bartack_reinforcement`, `rib_knit_texture`, `zipper_teeth`, and `centerline_guide`.
-5. **Reusable Garment Component Library (`GARMENT_COMPONENT_LIBRARY`)**:
-   - 10 parameterized apparel/accessory vector presets (`collar_crew_rib`, `placket_quarter_zip`, `cuff_rib_thumbhole`, `pocket_kangaroo`, `pocket_zip_welt`, `seam_raglan_flatlock`, `hardware_drawcord_cordlock`, `hardware_webbing_buckle`, `label_neck_woven`, `marker_grainline_vertical`).
-6. **Symmetry, Alignment, Grouping & Undo/Redo**:
-   - `mirrorAcrossCenterline` reflects any selected geometry across `artboard.centerlineX` (including anchor points and Bézier handles).
-   - `alignObjects` (`left`, `center_horizontal`, `right`, `top`, `center_vertical`, `bottom`).
-   - `groupObjects` / `ungroupObjects`, `duplicateObjects`, `deleteObjects`, and `DrawingHistoryStack` (50-step per-view undo/redo stack).
+5. **Specification Links & Workspace Undo/Redo**:
+   - Annotation specification links are updated explicitly via `changeAnnotationSpecificationLink()` (`src/services/drawingAdapter.ts`) and `repairBrokenLink()` (`src/ui/editor/drawings/drawingChanges.ts`).
+   - Workspace-wide undo/redo across all editor steps (including drawing edits) is managed by `createEditorHistory()` in `src/ui/editor/editorHistory.ts` (100-step pack history).

@@ -150,7 +150,7 @@ test.describe('StatusMessage persistent live regions', () => {
     // Factory PDF Studio -> persistent stale-preview & statusMessage live regions
     await page.getByTestId('editor-bar').getByRole('button', { name: 'More', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Factory PDF' }).click();
-    await page.getByRole('button', { name: /Preview|Refresh preview/i }).first().waitFor();
+    await expect(page.getByTestId('pdf-publishing-studio')).toBeVisible();
 
     const pdfAlerts = page.locator('#main-content [role="alert"][aria-live="assertive"][aria-atomic="true"]');
     expect(await pdfAlerts.count()).toBeGreaterThanOrEqual(2);

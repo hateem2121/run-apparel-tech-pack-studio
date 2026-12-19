@@ -154,6 +154,7 @@ export const ACCOUNT = {
   changePassword: 'Change password',
   changePasswordHelp: 'We send a code to your email. After you save, you sign in again on every device.',
   sessionsFailed: 'We could not load where you are signed in.',
+  teamFailed: 'We could not load your team list. Check your connection and try again.',
   sampleTitle: 'You are using a sample account',
   sampleHelp: 'Sample accounts are for trying the studio on this Mac. They have no password.',
 } as const;
@@ -493,9 +494,12 @@ export const COMPARE_VIEW = {
 export const PDF_STUDIO = {
   downloadPdf: 'Download PDF',
   downloadReading: 'Download reading copy',
+  moreExports: 'More exports',
   refreshPreview: 'Refresh preview',
+  refreshShort: 'Refresh',
   preparingPdf: 'Preparing PDF…',
   saveSettings: 'Save print settings',
+  saveSettingsShort: 'Save settings',
   saving: 'Saving…',
   openToPrint: 'Open PDF to print',
   printSettings: 'Print settings',
@@ -507,6 +511,7 @@ export const PDF_STUDIO = {
   stalePack: 'The pack was saved again. Refresh the preview before you download.',
   warningsHelp: 'Check these items before you send the file to a factory.',
   readAsText: 'Read this page as text',
+  pageText: 'Page text',
   readPageError: 'We could not read this page. Open the PDF instead.',
   noHistory: 'No PDF files have been made for this pack yet.',
   presetName: 'Preset name',
