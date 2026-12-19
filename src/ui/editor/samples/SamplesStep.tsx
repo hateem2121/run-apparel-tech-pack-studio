@@ -14,6 +14,8 @@ import {
   type SampleRound,
   type SampleStage,
 } from '../../../domain/sampleSchemas';
+import type { FactoryComment } from '../../../domain/factoryCommentSchemas';
+import type { PortalLanguageCode } from '../../../domain/factoryTranslation';
 import type { TechPackProject, WorkspaceRole } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
 import { Button } from '../../components/Button';
@@ -37,8 +39,14 @@ import {
 export type SamplesStepProps = {
   project: TechPackProject;
   isReadOnly: boolean;
+  canPostLiveFactoryComments?: boolean;
+  canReplyFactoryComments?: boolean;
   actor: { userId: string; displayName: string; role: WorkspaceRole };
   view?: 'simple' | 'expert';
+  portalLanguage?: PortalLanguageCode;
+  onPortalLanguageChange?: (lang: PortalLanguageCode) => void;
+  onFactoryCommentUpdated?: (comment: FactoryComment) => void;
+  onNavigateToPom?: (pomId: string) => void;
   onChange(next: TechPackProject): void;
 };
 
@@ -80,8 +88,14 @@ async function photoToJpegBase64(file: File): Promise<string> {
 export function SamplesStep({
   project,
   isReadOnly,
+  canPostLiveFactoryComments,
+  canReplyFactoryComments,
   actor,
   view = 'simple',
+  portalLanguage,
+  onPortalLanguageChange,
+  onFactoryCommentUpdated,
+  onNavigateToPom,
   onChange,
 }: SamplesStepProps) {
   const rounds = useMemo(() => sortedSampleRounds(project), [project]);
@@ -426,7 +440,14 @@ export function SamplesStep({
       <FactoryCommentsSection
         project={project}
         isReadOnly={isReadOnly}
+        canPostLiveFactoryComments={canPostLiveFactoryComments}
+        canReplyFactoryComments={canReplyFactoryComments}
         actorId={actor.userId}
+        actorRole={actor.role}
+        portalLanguage={portalLanguage}
+        onPortalLanguageChange={onPortalLanguageChange}
+        onFactoryCommentUpdated={onFactoryCommentUpdated}
+        onNavigateToPom={onNavigateToPom}
         onChange={onChange}
       />
 

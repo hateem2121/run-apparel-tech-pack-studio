@@ -1,5 +1,6 @@
 import type { TemplateCatalogEntry } from '../domain/templateSchemas';
 import type { CostingSheet, StoredCosting } from '../domain/costingSchemas';
+import type { FactoryComment, FactoryCommentMention } from '../domain/factoryCommentSchemas';
 import type {
   FactoryEngineeringOverlay,
   StoredFactoryOverlayRecord,
@@ -355,6 +356,72 @@ export const techPackApiClient = {
 
   listCustomerWorkspaces() {
     return apiRequest<{ workspaces: Array<{ id: string; name: string }> }>('/api/v1/auth/customer-workspaces');
+  },
+
+  listFactoryWorkspaces() {
+    return apiRequest<{ workspaces: Array<{ id: string; name: string }> }>('/api/v1/auth/factory-workspaces');
+  },
+
+  setProjectFactorySharing(projectId: string, organizationIds: string[]) {
+    return apiRequest<{ sharedWithFactoryOrganizationIds: string[] }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/factory-sharing`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ organizationIds }),
+      }
+    );
+  },
+
+  addProjectFactoryComment(
+    projectId: string,
+    input: { about: string; text: string; mentions?: FactoryCommentMention[] }
+  ) {
+    return apiRequest<{ comment: FactoryComment }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/factory-comments`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }
+    );
+  },
+
+  addProjectFactoryCommentReply(
+    projectId: string,
+    commentId: string,
+    input: { text: string; mentions?: FactoryCommentMention[]; status?: FactoryComment['status'] }
+  ) {
+    return apiRequest<{ comment: FactoryComment }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/factory-comments/${encodeURIComponent(commentId)}/replies`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }
+    );
+  },
+
+  updateProjectFactoryCommentStatus(
+    projectId: string,
+    commentId: string,
+    status: FactoryComment['status']
+  ) {
+    return apiRequest<{ comment: FactoryComment }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/factory-comments/${encodeURIComponent(commentId)}/status`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      }
+    );
+  },
+
+  listProjectMentionableMembers(projectId: string) {
+    return apiRequest<{
+      members: Array<{
+        userId: string;
+        displayName: string;
+        role: WorkspaceRole;
+        organizationName: string;
+      }>;
+    }>(`/api/v1/projects/${encodeURIComponent(projectId)}/factory-comments/mentionables`);
   },
 
   cancelInvitation(invitationId: string) {
