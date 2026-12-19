@@ -239,6 +239,10 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   const [customerReplyDrafts, setCustomerReplyDrafts] = useState<Record<string, CustomerReplyDraft>>({});
   const [selectedDrawingId, setSelectedDrawingId] = useState<string | null>(project.drawings[0]?.id || null);
   const [projectAssets, setProjectAssets] = useState<ProjectAssetRecord[]>([]);
+  const [projectAssetsLoading, setProjectAssetsLoading] = useState(false);
+  const [projectAssetsError, setProjectAssetsError] = useState<string | null>(null);
+  const [assetsReloadTick, setAssetsReloadTick] = useState(0);
+  const assetsKeyRef = useRef<string>('');
   const [migrationDiffPreview, setMigrationDiffPreview] = useState<TemplateMigrationDiffReport | null>(null);
   const [migrationStatusBanner, setMigrationStatusBanner] = useState<string | null>(null);
 
@@ -248,12 +252,37 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
     setPlace('check');
   }, [initialSelectedSubmissionId, reviewOpenRequest]);
 
+  const handleRetryLoadAssets = useCallback(() => {
+    setAssetsReloadTick(tick => tick + 1);
+  }, []);
+
   useEffect(() => {
+    let cancelled = false;
+    const key = `${project.id}:${activeActor.userId}`;
+    if (assetsKeyRef.current !== key) {
+      assetsKeyRef.current = key;
+      setProjectAssets([]);
+    }
+    setProjectAssetsLoading(true);
+    setProjectAssetsError(null);
     techPackApiClient
       .listProjectAssets(project.id)
-      .then(res => setProjectAssets(res.assets))
-      .catch(() => setProjectAssets([]));
-  }, [project.id, activeActor.userId]);
+      .then(res => {
+        if (cancelled) return;
+        setProjectAssets(res.assets);
+        setProjectAssetsError(null);
+      })
+      .catch(err => {
+        if (cancelled) return;
+        setProjectAssetsError(err instanceof Error ? err.message : 'Could not load project files. Try again.');
+      })
+      .finally(() => {
+        if (!cancelled) setProjectAssetsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [project.id, activeActor.userId, assetsReloadTick]);
 
   const focusSection = (fieldId?: string) => {
     requestAnimationFrame(() => {
@@ -713,6 +742,8 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                 <LazyDrawingsStep
                   project={project}
                   assets={projectAssets}
+                  assetsLoading={projectAssetsLoading}
+                  assetsError={projectAssetsError}
                   isReadOnly={isReadOnly}
                   actorId={activeActor.userId}
                   view={editorView}
@@ -721,6 +752,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                   onChange={changeDraft}
                   onAssetsChange={setProjectAssets}
                   onProjectUpdated={onAdoptProject}
+                  onRetryLoadAssets={handleRetryLoadAssets}
                 />
               </WorkspaceTool>
             )}
