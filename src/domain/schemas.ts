@@ -10,6 +10,10 @@ export const CURRENT_SCHEMA_VERSION = '1.0.0' as const;
 export const WorkspaceRoleSchema = z.enum(['customer', 'staff', 'admin', 'factory']);
 export type WorkspaceRole = z.infer<typeof WorkspaceRoleSchema>;
 
+/** Brand-level sub-roles for `customer` workspace accounts. */
+export const BrandRoleSchema = z.enum(['owner', 'editor', 'viewer']);
+export type BrandRole = z.infer<typeof BrandRoleSchema>;
+
 export const DataOriginSchema = z.enum([
   'missing',
   'user_supplied',
@@ -350,6 +354,9 @@ export const TrimSpecsSchema = z.object({
 });
 export type TrimSpecs = z.infer<typeof TrimSpecsSchema>;
 
+export const LibrarySyncModeSchema = z.enum(['linked', 'detached']);
+export type LibrarySyncMode = z.infer<typeof LibrarySyncModeSchema>;
+
 export const MaterialSpecSchema = z.object({
   id: z.string().min(1),
   materialCode: z.string().min(1).max(48),
@@ -388,6 +395,10 @@ export const MaterialSpecSchema = z.object({
   compliance: MaterialComplianceSchema.optional(),
   /** The fabric's U3M 3D material file, when one was imported (gap list item 18). */
   threeDMaterial: ThreeDMaterialSchema.optional(),
+  /** Optional brand material library linkage fields (additive for legacy compatibility). */
+  libraryItemId: z.string().min(1).optional(),
+  libraryVersion: z.number().int().min(1).optional(),
+  syncMode: LibrarySyncModeSchema.optional(),
 });
 export type MaterialSpec = z.infer<typeof MaterialSpecSchema>;
 
@@ -432,6 +443,10 @@ export const ColorwayVariantSchema = z.object({
   /** Buyer colour tolerance and lab-dip rounds (gap list item 8). */
   colourTolerance: ColourToleranceSchema.optional(),
   labDips: z.array(LabDipRoundSchema).optional(),
+  /** Optional brand colorway library linkage fields (additive for legacy compatibility). */
+  libraryItemId: z.string().min(1).optional(),
+  libraryVersion: z.number().int().min(1).optional(),
+  syncMode: LibrarySyncModeSchema.optional(),
 });
 export type ColorwayVariant = z.infer<typeof ColorwayVariantSchema>;
 
@@ -1225,6 +1240,8 @@ export const AuditActionSchema = z.enum([
   'auth.account_suspended',
   'auth.account_activated',
   'auth.role_changed',
+  'auth.member_removed',
+  'auth.ownership_transferred',
   'auth.csrf_rejected',
   'auth.rate_limited',
   'asset.uploaded',
@@ -1282,6 +1299,13 @@ export const AuditActionSchema = z.enum([
   'submission.invalid_transition_rejected',
   'costing.saved',
   'factory_overlay.saved',
+  'library.material_created',
+  'library.material_updated',
+  'library.material_archived',
+  'library.colorway_created',
+  'library.colorway_updated',
+  'library.colorway_archived',
+  'library.item_propagated',
 ]);
 export type AuditAction = z.infer<typeof AuditActionSchema>;
 
