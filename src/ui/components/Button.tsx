@@ -6,7 +6,7 @@ import {
   type ToggleButtonProps as AriaToggleButtonProps,
 } from 'react-aria-components';
 
-type ButtonVariant = 'primary' | 'secondary' | 'quiet' | 'link';
+type ButtonVariant = 'primary' | 'secondary' | 'quiet' | 'link' | 'danger';
 
 export type ButtonProps = AriaButtonProps & {
   variant?: ButtonVariant;
@@ -37,6 +37,7 @@ const VARIANTS: Record<ButtonVariant, string> = {
   quiet: 'bg-transparent text-text data-hovered:bg-wash',
   /** Reads as a link: underlined, no side padding, still 44px tall. */
   link: 'bg-transparent text-text underline underline-offset-4 decoration-line-control data-hovered:decoration-text',
+  danger: 'border border-danger bg-raised text-danger data-hovered:bg-wash',
 };
 
 /**
