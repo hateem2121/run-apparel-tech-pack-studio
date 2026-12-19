@@ -67,7 +67,10 @@ import {
   BULK_RELEASE_LABELS,
   bulkReleaseStatus,
   evaluateSampleMeasurement,
-  isPendingSampleChange,
+  evaluateSampleMeasurementForSize,
+  getSampleSizeMeasurement,
+  isPendingSampleChangeForSize,
+  roundSizeCodes,
   sampleDecisionAllowsChanges,
   sortedSampleRounds,
   summarizeSampleRound,
@@ -2900,6 +2903,8 @@ export function buildTypedDocumentLayoutModel(
         } as PdfSectionContentBlock);
       }
       if (latest) {
+        const latestSizes = roundSizeCodes(latest);
+        const latestIsMultiSize = latestSizes.length > 1;
         const summary = summarizeSampleRound(latest);
         const roundName = (round: typeof latest) => round.label || SAMPLE_STAGE_LABELS[round.stage];
         const decisionText = `${SAMPLE_DECISION_LABELS[latest.decision]}${
@@ -2910,7 +2915,11 @@ export function buildTypedDocumentLayoutModel(
           title: preparePdfText(`Latest sample: round ${latest.roundNumber}, ${roundName(latest)}`),
           columnsCount: 3,
           items: [
-            { label: 'Size measured', value: preparePdfText(latest.sizeCode), isMonospace: true },
+            {
+              label: latestIsMultiSize ? 'Sizes measured' : 'Size measured',
+              value: preparePdfText(latestSizes.join(', ')),
+              isMonospace: true,
+            },
             { label: 'Cut from', value: preparePdfText(latest.cutFromRevisionLabel || `Revision ${latest.cutFromRevisionNumber}`) },
             { label: 'Factory', value: preparePdfText(supplierName(latest.factoryName, 'Not stated')) },
             { label: 'Received', value: preparePdfText(latest.receivedOn ?? 'Not recorded') },
@@ -2925,60 +2934,131 @@ export function buildTypedDocumentLayoutModel(
           ],
         });
 
-        const pending = rounds.flatMap((round) =>
-          sampleDecisionAllowsChanges(round)
-            ? round.measurements.filter(isPendingSampleChange).map((measurement) => ({ round, measurement }))
-            : []
-        );
+        const pending = rounds.flatMap((round) => {
+          if (!sampleDecisionAllowsChanges(round)) return [];
+          const rSizes = roundSizeCodes(round);
+          return round.measurements.flatMap((measurement) =>
+            rSizes
+              .map((sz) => ({ round, measurement, sizeCode: sz, cell: getSampleSizeMeasurement(measurement, sz, round.sizeCode) }))
+              .filter(({ cell }) => isPendingSampleChangeForSize(cell))
+          );
+        });
         if (pending.length > 0) {
           blocks.push({
             kind: 'warning_box',
             title: 'Agreed changes not yet in this pack',
-            items: pending.map(({ round, measurement }) =>
+            items: pending.map(({ round, measurement, sizeCode: sz, cell }) =>
               preparePdfText(
-                `${measurement.pomCode} ${measurement.pomName}, size ${round.sizeCode}: change to ${formatDimensionDisplay(measurement.requestedSpecValue, precisionFor(measurement.pomId))} ${measurement.unit} (round ${round.roundNumber}). The measurement pages still show the old value.`
+                `${measurement.pomCode} ${measurement.pomName}, size ${sz}: change to ${formatDimensionDisplay(cell.requestedSpecValue, precisionFor(measurement.pomId))} ${measurement.unit} (round ${round.roundNumber}). The measurement pages still show the old value.`
               )
             ),
           });
         }
 
-        blocks.push({
-          kind: 'table',
-          tableTitle: preparePdfText(`Measured against spec, size ${latest.sizeCode} (round ${latest.roundNumber})`),
-          tableSubtitle: 'Spec and tolerance as they were when the sample was cut. New spec is the value agreed after this sample.',
-          columns: [
-            { key: 'code', header: 'Code', widthPt: contentWidthPt * 0.1, align: 'left', isMonospace: true, isRowHeader: true },
-            { key: 'name', header: 'Measurement', widthPt: contentWidthPt * 0.25, align: 'left' },
-            { key: 'spec', header: 'Spec', widthPt: contentWidthPt * 0.11, align: 'right', isMonospace: true },
-            { key: 'tol', header: 'Tolerance', widthPt: contentWidthPt * 0.12, align: 'right', isMonospace: true },
-            { key: 'measured', header: 'Measured', widthPt: contentWidthPt * 0.11, align: 'right', isMonospace: true },
-            { key: 'diff', header: 'Diff.', widthPt: contentWidthPt * 0.09, align: 'right', isMonospace: true },
-            { key: 'result', header: 'Result', widthPt: contentWidthPt * 0.1, align: 'left' },
-            { key: 'next', header: 'New spec', widthPt: contentWidthPt * 0.12, align: 'right', isMonospace: true },
-          ],
-          rows: latest.measurements.map((measurement) => {
-            const precision = precisionFor(measurement.pomId);
-            const evaluation = evaluateSampleMeasurement(measurement);
-            return {
-              code: preparePdfText(measurement.pomCode),
-              name: preparePdfText(measurement.note ? `${measurement.pomName} (${measurement.note})` : measurement.pomName),
-              spec: preparePdfText(`${formatDimensionDisplay(measurement.specValue, precision)} ${measurement.unit}`),
-              tol: preparePdfText(
-                `${measurement.toleranceMinus === null ? '-' : `-${formatDimensionDisplay(measurement.toleranceMinus, precision)}`} / ${
-                  measurement.tolerancePlus === null ? '-' : `+${formatDimensionDisplay(measurement.tolerancePlus, precision)}`
-                }`
+        if (latestIsMultiSize) {
+          // Chunk multi-size matrices to at most 5 sizes per table so cells remain legible on portrait pages.
+          const MAX_SIZES_PER_TABLE = 5;
+          for (let offset = 0; offset < latestSizes.length; offset += MAX_SIZES_PER_TABLE) {
+            const chunk = latestSizes.slice(offset, offset + MAX_SIZES_PER_TABLE);
+            const codeW = contentWidthPt * 0.09;
+            const nameW = contentWidthPt * 0.22;
+            const tolW = contentWidthPt * 0.11;
+            const sizeW = (contentWidthPt - codeW - nameW - tolW) / chunk.length;
+            blocks.push({
+              kind: 'table',
+              tableTitle: preparePdfText(
+                `Measured against spec, sizes ${chunk.join(', ')} (round ${latest.roundNumber})`
               ),
-              measured: preparePdfText(formatDimensionDisplay(measurement.measuredValue, precision)),
-              diff: preparePdfText(signed(evaluation.deviation, precision)),
-              result: preparePdfText(resultText[evaluation.status]),
-              next: preparePdfText(
-                measurement.requestedSpecValue === null
-                  ? '-'
-                  : `${formatDimensionDisplay(measurement.requestedSpecValue, precision)}${measurement.changeAppliedAt ? ' (in pack)' : ''}`
-              ),
-            };
-          }),
-        });
+              tableSubtitle: 'Format per size: Spec / Measured (Diff, status). "-> value" shows agreed new spec.',
+              columns: [
+                { key: 'code', header: 'Code', widthPt: codeW, align: 'left', isMonospace: true, isRowHeader: true },
+                { key: 'name', header: 'Measurement', widthPt: nameW, align: 'left' },
+                { key: 'tol', header: 'Tolerance', widthPt: tolW, align: 'right', isMonospace: true },
+                ...chunk.map((sz) => ({
+                  key: `sz_${sz}`,
+                  header: `Size ${sz}`,
+                  widthPt: sizeW,
+                  align: 'right' as const,
+                  isMonospace: true,
+                })),
+              ],
+              rows: latest.measurements.map((measurement) => {
+                const precision = precisionFor(measurement.pomId);
+                const row: Record<string, string> = {
+                  code: preparePdfText(measurement.pomCode),
+                  name: preparePdfText(
+                    measurement.note
+                      ? `${measurement.pomName} (${measurement.unit}; ${measurement.note})`
+                      : `${measurement.pomName} (${measurement.unit})`
+                  ),
+                  tol: preparePdfText(
+                    `${measurement.toleranceMinus === null ? '-' : `-${formatDimensionDisplay(measurement.toleranceMinus, precision)}`} / ${
+                      measurement.tolerancePlus === null ? '-' : `+${formatDimensionDisplay(measurement.tolerancePlus, precision)}`
+                    }`
+                  ),
+                };
+                for (const sz of chunk) {
+                  const cell = getSampleSizeMeasurement(measurement, sz, latest.sizeCode);
+                  const evaluation = evaluateSampleMeasurementForSize(measurement, sz, latest.sizeCode);
+                  const specStr = formatDimensionDisplay(cell.specValue, precision);
+                  const measStr = cell.measuredValue === null ? '-' : formatDimensionDisplay(cell.measuredValue, precision);
+                  const statusFlag =
+                    evaluation.status === 'over'
+                      ? ` ${signed(evaluation.deviation, precision)} OVER`
+                      : evaluation.status === 'under'
+                        ? ` ${signed(evaluation.deviation, precision)} UNDER`
+                        : evaluation.status === 'within'
+                          ? ` (${signed(evaluation.deviation, precision)})`
+                          : '';
+                  const nextStr =
+                    cell.requestedSpecValue !== null
+                      ? ` -> ${formatDimensionDisplay(cell.requestedSpecValue, precision)}${cell.changeAppliedAt ? ' (in pack)' : ''}`
+                      : '';
+                  row[`sz_${sz}`] = preparePdfText(`${specStr} / ${measStr}${statusFlag}${nextStr}`);
+                }
+                return row;
+              }),
+            });
+          }
+        } else {
+          blocks.push({
+            kind: 'table',
+            tableTitle: preparePdfText(`Measured against spec, size ${latest.sizeCode} (round ${latest.roundNumber})`),
+            tableSubtitle: 'Spec and tolerance as they were when the sample was cut. New spec is the value agreed after this sample.',
+            columns: [
+              { key: 'code', header: 'Code', widthPt: contentWidthPt * 0.1, align: 'left', isMonospace: true, isRowHeader: true },
+              { key: 'name', header: 'Measurement', widthPt: contentWidthPt * 0.25, align: 'left' },
+              { key: 'spec', header: 'Spec', widthPt: contentWidthPt * 0.11, align: 'right', isMonospace: true },
+              { key: 'tol', header: 'Tolerance', widthPt: contentWidthPt * 0.12, align: 'right', isMonospace: true },
+              { key: 'measured', header: 'Measured', widthPt: contentWidthPt * 0.11, align: 'right', isMonospace: true },
+              { key: 'diff', header: 'Diff.', widthPt: contentWidthPt * 0.09, align: 'right', isMonospace: true },
+              { key: 'result', header: 'Result', widthPt: contentWidthPt * 0.1, align: 'left' },
+              { key: 'next', header: 'New spec', widthPt: contentWidthPt * 0.12, align: 'right', isMonospace: true },
+            ],
+            rows: latest.measurements.map((measurement) => {
+              const precision = precisionFor(measurement.pomId);
+              const evaluation = evaluateSampleMeasurement(measurement);
+              return {
+                code: preparePdfText(measurement.pomCode),
+                name: preparePdfText(measurement.note ? `${measurement.pomName} (${measurement.note})` : measurement.pomName),
+                spec: preparePdfText(`${formatDimensionDisplay(measurement.specValue, precision)} ${measurement.unit}`),
+                tol: preparePdfText(
+                  `${measurement.toleranceMinus === null ? '-' : `-${formatDimensionDisplay(measurement.toleranceMinus, precision)}`} / ${
+                    measurement.tolerancePlus === null ? '-' : `+${formatDimensionDisplay(measurement.tolerancePlus, precision)}`
+                  }`
+                ),
+                measured: preparePdfText(formatDimensionDisplay(measurement.measuredValue, precision)),
+                diff: preparePdfText(signed(evaluation.deviation, precision)),
+                result: preparePdfText(resultText[evaluation.status]),
+                next: preparePdfText(
+                  measurement.requestedSpecValue === null
+                    ? '-'
+                    : `${formatDimensionDisplay(measurement.requestedSpecValue, precision)}${measurement.changeAppliedAt ? ' (in pack)' : ''}`
+                ),
+              };
+            }),
+          });
+        }
 
         if (latest.comments.length > 0) {
           blocks.push({
@@ -3006,6 +3086,55 @@ export function buildTypedDocumentLayoutModel(
           });
         }
 
+        const calloutRows: Array<{ photo: string; num: string; kind: string; position: string; note: string }> = [];
+        latest.photoAssetIds.forEach((assetId, idx) => {
+          const list = latest.photoAnnotations?.[assetId] ?? [];
+          for (const ann of [...list].sort((a, b) => a.number - b.number)) {
+            calloutRows.push({
+              photo: preparePdfText(`Round ${latest.roundNumber} photo ${idx + 1}`),
+              num: `#${ann.number}`,
+              kind: ann.kind === 'arrow' ? 'Arrow' : 'Pin',
+              position:
+                ann.kind === 'arrow' && ann.x2 !== undefined && ann.y2 !== undefined
+                  ? `${Math.round(ann.x)}%,${Math.round(ann.y)}% -> ${Math.round(ann.x2)}%,${Math.round(ann.y2)}%`
+                  : `${Math.round(ann.x)}%,${Math.round(ann.y)}%`,
+              note: preparePdfText(ann.note || '-'),
+            });
+          }
+        });
+        latest.comments.forEach((comment) => {
+          comment.photoAssetIds.forEach((assetId, idx) => {
+            const list = comment.photoAnnotations?.[assetId] ?? [];
+            for (const ann of [...list].sort((a, b) => a.number - b.number)) {
+              calloutRows.push({
+                photo: preparePdfText(`Comment (${comment.section || 'General'}) photo ${idx + 1}`),
+                num: `#${ann.number}`,
+                kind: ann.kind === 'arrow' ? 'Arrow' : 'Pin',
+                position:
+                  ann.kind === 'arrow' && ann.x2 !== undefined && ann.y2 !== undefined
+                    ? `${Math.round(ann.x)}%,${Math.round(ann.y)}% -> ${Math.round(ann.x2)}%,${Math.round(ann.y2)}%`
+                    : `${Math.round(ann.x)}%,${Math.round(ann.y)}%`,
+                note: preparePdfText(ann.note || '-'),
+              });
+            }
+          });
+        });
+        if (calloutRows.length > 0) {
+          blocks.push({
+            kind: 'table',
+            tableTitle: preparePdfText(`Photo callout legend, round ${latest.roundNumber} (${calloutRows.length})`),
+            tableSubtitle: 'Normalized photo coordinates (0-100%) matching the interactive markup markers in the studio.',
+            columns: [
+              { key: 'photo', header: 'Photo', widthPt: contentWidthPt * 0.24, align: 'left', isRowHeader: true },
+              { key: 'num', header: '#', widthPt: contentWidthPt * 0.07, align: 'left', isMonospace: true },
+              { key: 'kind', header: 'Type', widthPt: contentWidthPt * 0.09, align: 'left' },
+              { key: 'position', header: 'Position', widthPt: contentWidthPt * 0.2, align: 'left', isMonospace: true },
+              { key: 'note', header: 'Callout note', widthPt: contentWidthPt * 0.4, align: 'left' },
+            ],
+            rows: calloutRows,
+          });
+        }
+
         const signedRound = [...rounds].reverse().find((round) => (round.stage === 'pre_production' || round.stage === 'top_of_production') && round.signOff && Object.keys(round.signOff).length > 0);
         if (signedRound) {
           const labels: Record<string, string> = { pending: 'NOT CHECKED', ok: 'OK', not_ok: 'NOT OK', not_applicable: 'Not applicable' };
@@ -3025,11 +3154,11 @@ export function buildTypedDocumentLayoutModel(
             tableTitle: `Sample history (${rounds.length} rounds)`,
             columns: [
               { key: 'round', header: 'Round', widthPt: contentWidthPt * 0.08, align: 'left', isMonospace: true, isRowHeader: true },
-              { key: 'sample', header: 'Sample', widthPt: contentWidthPt * 0.22, align: 'left' },
-              { key: 'size', header: 'Size', widthPt: contentWidthPt * 0.08, align: 'left', isMonospace: true },
+              { key: 'sample', header: 'Sample', widthPt: contentWidthPt * 0.2, align: 'left' },
+              { key: 'size', header: 'Size(s)', widthPt: contentWidthPt * 0.12, align: 'left', isMonospace: true },
               { key: 'cut', header: 'Cut from', widthPt: contentWidthPt * 0.14, align: 'left' },
               { key: 'received', header: 'Received', widthPt: contentWidthPt * 0.12, align: 'left', isMonospace: true },
-              { key: 'decision', header: 'Decision', widthPt: contentWidthPt * 0.2, align: 'left' },
+              { key: 'decision', header: 'Decision', widthPt: contentWidthPt * 0.18, align: 'left' },
               { key: 'result', header: 'Out of tol.', widthPt: contentWidthPt * 0.16, align: 'left' },
             ],
             rows: rounds.map((round) => {
@@ -3037,7 +3166,7 @@ export function buildTypedDocumentLayoutModel(
               return {
                 round: String(round.roundNumber),
                 sample: preparePdfText(roundName(round)),
-                size: preparePdfText(round.sizeCode),
+                size: preparePdfText(roundSizeCodes(round).join(', ')),
                 cut: preparePdfText(round.cutFromRevisionLabel || `Revision ${round.cutFromRevisionNumber}`),
                 received: preparePdfText(round.receivedOn ?? '-'),
                 decision: preparePdfText(SAMPLE_DECISION_LABELS[round.decision]),
