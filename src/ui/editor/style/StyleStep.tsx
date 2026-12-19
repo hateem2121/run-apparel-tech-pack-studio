@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Disclosure, DisclosurePanel, Label, RadioButton, RadioField, RadioGroup, Text } from 'react-aria-components';
 import { planBaseSizeChange } from '../../../domain/measurementEngine';
 import type { TechPackProject } from '../../../domain/schemas';
@@ -6,10 +6,109 @@ import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { MediaAttachmentStrip } from '../../components/MediaAttachmentStrip';
 import { SelectWithCustom } from '../../components/SelectWithCustom';
-import { TextField } from '../../components/TextField';
+import { TextField, type TextFieldProps } from '../../components/TextField';
 import { KIND_NAMES, STYLE_STEP, termLabel } from '../../copy/terms';
 import type { EditorView } from '../EditorFrame';
 import { addSize, FIT_NAMES, moveSize, removeSize, setStyleField, type StyleField } from './styleChanges';
+
+type BufferedStyleTextFieldProps = Omit<TextFieldProps, 'value' | 'onChange' | 'errorMessage'> & {
+  value: string;
+  onCommit(value: string): void;
+  getErrorMessage?(value: string): string | null;
+  onLocalChange?(value: string): void;
+  delayMs?: number;
+};
+
+/**
+ * Buffers rapid keystrokes locally so typing into Step 1 text inputs paints on
+ * the next frame without re-rendering the whole App/Wizard tree on every
+ * character, while flushing synchronously on blur, unmount, or Cmd/Ctrl+S/Z/Y.
+ */
+function BufferedStyleTextField({
+  value,
+  onCommit,
+  getErrorMessage,
+  onLocalChange,
+  onBlur,
+  onKeyDown,
+  delayMs = 120,
+  ...rest
+}: BufferedStyleTextFieldProps) {
+  const [localValue, setLocalValue] = useState(value);
+  const latestValueRef = useRef(value);
+  const committedValueRef = useRef(value);
+  const onCommitRef = useRef(onCommit);
+  onCommitRef.current = onCommit;
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (value !== committedValueRef.current) {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      committedValueRef.current = value;
+      latestValueRef.current = value;
+      setLocalValue(value);
+    }
+  }, [value]);
+
+  const flush = () => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    if (latestValueRef.current !== committedValueRef.current) {
+      committedValueRef.current = latestValueRef.current;
+      onCommitRef.current(latestValueRef.current);
+    }
+  };
+
+  useEffect(
+    () => () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      if (latestValueRef.current !== committedValueRef.current) {
+        committedValueRef.current = latestValueRef.current;
+        onCommitRef.current(latestValueRef.current);
+      }
+    },
+    [],
+  );
+
+  return (
+    <TextField
+      {...rest}
+      value={localValue}
+      errorMessage={getErrorMessage ? getErrorMessage(localValue) : undefined}
+      onChange={next => {
+        latestValueRef.current = next;
+        setLocalValue(next);
+        onLocalChange?.(next);
+        if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+        timerRef.current = window.setTimeout(() => {
+          timerRef.current = null;
+          if (latestValueRef.current !== committedValueRef.current) {
+            committedValueRef.current = latestValueRef.current;
+            onCommitRef.current(latestValueRef.current);
+          }
+        }, delayMs);
+      }}
+      onBlur={event => {
+        flush();
+        onBlur?.(event);
+      }}
+      onKeyDown={event => {
+        if ((event.metaKey || event.ctrlKey) && ['s', 'z', 'y'].includes(event.key.toLowerCase())) {
+          flush();
+        }
+        onKeyDown?.(event);
+      }}
+    />
+  );
+}
 
 export type StyleStepProps = {
   project: TechPackProject;
@@ -87,36 +186,34 @@ export function StyleStep({ project, isReadOnly, actorId, view, onChange }: Styl
       )}
 
       <div className="grid gap-6 sm:grid-cols-2">
-        <TextField
+        <BufferedStyleTextField
           label="Product name"
           value={style.styleName}
-          onChange={set('styleName')}
+          onCommit={set('styleName')}
           isReadOnly={isReadOnly}
           isRequired
-          errorMessage={style.styleName.trim() ? null : STYLE_STEP.needName}
+          getErrorMessage={val => (val.trim() ? null : STYLE_STEP.needName)}
         />
-        <TextField
+        <BufferedStyleTextField
           label="Style code"
           value={style.styleCode}
-          onChange={set('styleCode')}
+          onCommit={set('styleCode')}
           isReadOnly={isReadOnly}
           isRequired
-          errorMessage={style.styleCode.trim() ? null : STYLE_STEP.needCode}
+          getErrorMessage={val => (val.trim() ? null : STYLE_STEP.needCode)}
         />
         <div className="sm:col-span-2">
-          <TextField
+          <BufferedStyleTextField
             label={STYLE_STEP.summary}
             description={STYLE_STEP.summaryHelp}
             multiline
             value={style.productSummary}
-            onChange={value => {
-              setSummaryTouched(true);
-              set('productSummary')(value);
-            }}
+            onLocalChange={() => setSummaryTouched(true)}
+            onCommit={set('productSummary')}
             onBlur={() => setSummaryTouched(true)}
             isReadOnly={isReadOnly}
             isRequired
-            errorMessage={summaryTouched && !style.productSummary.trim() ? STYLE_STEP.needSummary : null}
+            getErrorMessage={val => (summaryTouched && !val.trim() ? STYLE_STEP.needSummary : null)}
           />
         </div>
       </div>
