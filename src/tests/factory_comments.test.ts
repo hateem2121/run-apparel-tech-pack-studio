@@ -78,7 +78,15 @@ test('factory accounts read only shared, submitted packs, never edit them, and a
 
     // Not shared and not submitted: no access.
     await assert.rejects(store.getProjectById(factory, created.id), AuthorizationError);
-    await store.submitProjectToRunApparel(customer, created.id, 'Please review');
+    const { SubmissionWorkflowService } = await import('../server/submissionWorkflowService');
+    const { EphemeralFilesystemR2Driver } = await import('../server/cloudStorageAbstraction');
+    const { AccountSessionService } = await import('../server/securityService');
+    const workflow = new SubmissionWorkflowService(store, new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2')), new AccountSessionService(store.driver));
+    await workflow.createSubmission(customer, created.id, {
+      customerNotes: 'Please review',
+      confirmedByUser: true,
+      includeSubmissionPdf: false,
+    });
     await assert.rejects(store.getProjectById(factory, created.id), AuthorizationError, 'submitted but not shared');
 
     await assert.rejects(store.setFactorySharing(customer, created.id, ['org_factory_1']), AuthorizationError);
@@ -109,10 +117,6 @@ test('factory accounts read only shared, submitted packs, never edit them, and a
     assert.deepEqual(await store.listRevisions(factory, created.id), []);
     await assert.rejects(store.createProject(factory, { styleCode: 'F-1', styleName: 'Factory pack', categoryId: 'jackets_outerwear' }), AuthorizationError);
     await assert.rejects(store.importPortableProject(factory, working), AuthorizationError);
-    const { SubmissionWorkflowService } = await import('../server/submissionWorkflowService');
-    const { EphemeralFilesystemR2Driver } = await import('../server/cloudStorageAbstraction');
-    const { AccountSessionService } = await import('../server/securityService');
-    const workflow = new SubmissionWorkflowService(store, new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2')), new AccountSessionService(store.driver));
     assert.deepEqual(await workflow.listProjectSubmissions(factory, created.id), []);
 
     const other = factoryActor('org_factory_2');

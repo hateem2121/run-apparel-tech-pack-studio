@@ -20,7 +20,6 @@ import {
   CURRENT_SCHEMA_VERSION,
   migrateProjectSchema,
   ProjectRevisionRecord,
-  StaffReviewFeedback,
   SubmissionSnapshotRecord,
   TechPackProject,
   TechPackProjectSchema,
@@ -1516,77 +1515,6 @@ export class SqliteTechPackStore
     return restoredProject;
   }
 
-  async submitProjectToRunApparel(
-    actor: ActorIdentity,
-    projectId: string,
-    customerNotes: string
-  ): Promise<{ project: TechPackProject; submission: SubmissionSnapshotRecord }> {
-    const existing = await this.getProjectById(actor, projectId);
-    if (!identityAccessService.canSubmitProject(actor, existing)) {
-      throw new AuthorizationError(
-        'Only the owning customer organization can submit an active project to RUN APPAREL.'
-      );
-    }
-
-    const nowIso = new Date().toISOString();
-    const updatedProject: TechPackProject = TechPackProjectSchema.parse({
-      ...existing,
-      lifecycleState: 'submitted',
-      updatedAt: nowIso,
-      lastSavedByUserId: actor.userId,
-    });
-
-    const submission: SubmissionSnapshotRecord = {
-      id: `sub_${projectId}_r${updatedProject.revisionNumber}_${Date.now()}`,
-      projectId,
-      submittedRevision: updatedProject.revisionNumber,
-      submittedByUserId: actor.userId,
-      submittedByName: actor.displayName,
-      submittedAt: nowIso,
-      customerNotes: customerNotes.trim(),
-      reviewStatus: 'pending_staff_review',
-      immutablePayloadJson: JSON.stringify(updatedProject),
-      feedbackEntries: [],
-    };
-
-    const savePrjStmt = this.buildSaveProjectStatement(updatedProject);
-    const { stmt: insertRevStmt } = this.buildInsertRevisionStatement(updatedProject, actor.userId);
-    const insertSubStmt = this.driver
-      .prepare(
-        `INSERT INTO submissions (
-          id, project_id, organization_id, submitted_revision, submitted_by_user_id,
-          submitted_by_name, submitted_at, customer_notes, review_status, immutable_payload_json, feedback_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .bind(
-        submission.id,
-        submission.projectId,
-        updatedProject.organizationId,
-        submission.submittedRevision,
-        submission.submittedByUserId,
-        submission.submittedByName,
-        submission.submittedAt,
-        submission.customerNotes,
-        submission.reviewStatus,
-        submission.immutablePayloadJson,
-        JSON.stringify(submission.feedbackEntries)
-      );
-
-    await this.driver.batch([savePrjStmt, insertRevStmt, insertSubStmt]);
-
-    await this.recordEvent({
-      actorUserId: actor.userId,
-      actorRole: actor.role,
-      organizationId: actor.organizationId,
-      action: 'project.submitted',
-      targetProjectId: projectId,
-      summary: `Submitted immutable snapshot ${updatedProject.revisionLabel} of ${updatedProject.style.styleCode} to RUN APPAREL`,
-      metadata: { submissionId: submission.id, revisionNumber: updatedProject.revisionNumber },
-    });
-
-    return { project: updatedProject, submission };
-  }
-
   async listSubmissionsForProject(
     actor: ActorIdentity,
     projectId: string
@@ -1602,25 +1530,6 @@ export class SqliteTechPackStore
          ORDER BY submitted_at DESC`
       )
       .bind(projectId)
-      .all<SubmissionRow>();
-
-    return rows.map(parseSubmissionRow);
-  }
-
-  /**
-   * Lists all submitted snapshots across customer workspaces for authorized RUN APPAREL Staff or Administrators.
-   */
-  async listAllSubmissionsForStaff(actor: ActorIdentity): Promise<SubmissionSnapshotRecord[]> {
-    if (!identityAccessService.canReviewSubmission(actor)) {
-      throw new AuthorizationError('Only RUN APPAREL Staff or Administrators can access the global submissions queue.');
-    }
-
-    const rows = await this.driver
-      .prepare(
-        `SELECT ${submissionColumns}
-         FROM submissions
-         ORDER BY submitted_at DESC`
-      )
       .all<SubmissionRow>();
 
     return rows.map(parseSubmissionRow);
@@ -1662,84 +1571,6 @@ export class SqliteTechPackStore
     }
 
     return parseSubmissionRow(subRow);
-  }
-
-  async recordStaffReview(
-    actor: ActorIdentity,
-    submissionId: string,
-    decision: 'accepted' | 'revision_requested' | 'comment_only',
-    summaryNotes: string
-  ): Promise<SubmissionSnapshotRecord> {
-    if (!identityAccessService.canReviewSubmission(actor)) {
-      throw new AuthorizationError('Only RUN APPAREL Staff or Administrators can record submission reviews.');
-    }
-
-    const subRow = await this.driver
-      .prepare(
-        `SELECT ${submissionColumns}
-         FROM submissions WHERE id = ?`
-      )
-      .bind(submissionId)
-      .first<SubmissionRow>();
-
-    if (!subRow) {
-      throw new NotFoundError(`Submission "${submissionId}" not found.`);
-    }
-
-    const nowIso = new Date().toISOString();
-    const feedback: StaffReviewFeedback = {
-      id: `fb_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      submissionId,
-      projectRevision: subRow.submitted_revision,
-      reviewerUserId: actor.userId,
-      reviewerName: actor.displayName,
-      decision,
-      summaryNotes: summaryNotes.trim(),
-      createdAt: nowIso,
-    };
-
-    const submission = parseSubmissionRow(subRow);
-    const updatedFeedback = [feedback, ...submission.feedbackEntries];
-    const nextReviewStatus =
-      decision === 'comment_only' ? subRow.review_status : decision;
-
-    const updateSubStmt = this.driver
-      .prepare('UPDATE submissions SET review_status = ?, feedback_json = ? WHERE id = ?')
-      .bind(nextReviewStatus, JSON.stringify(updatedFeedback), submissionId);
-
-    const prjRow = await this.driver
-      .prepare('SELECT payload_json FROM projects WHERE id = ?')
-      .bind(subRow.project_id)
-      .first<{ payload_json: string }>();
-
-    if (prjRow) {
-      const prj = migrateProjectSchema(JSON.parse(prjRow.payload_json));
-      if (prj.lifecycleState === 'submitted') {
-        const updatedPrj: TechPackProject = {
-          ...prj,
-          lifecycleState: 'reviewed',
-          updatedAt: nowIso,
-        };
-        const savePrjStmt = this.buildSaveProjectStatement(updatedPrj);
-        await this.driver.batch([updateSubStmt, savePrjStmt]);
-      } else {
-        await updateSubStmt.run();
-      }
-    } else {
-      await updateSubStmt.run();
-    }
-
-    await this.recordEvent({
-      actorUserId: actor.userId,
-      actorRole: actor.role,
-      organizationId: actor.organizationId,
-      action: 'project.reviewed',
-      targetProjectId: subRow.project_id,
-      summary: `Staff review (${decision}) recorded on submission ${submissionId}`,
-      metadata: { submissionId, decision },
-    });
-
-    return { ...submission, reviewStatus: nextReviewStatus, feedbackEntries: updatedFeedback };
   }
 
   async importPortableProject(

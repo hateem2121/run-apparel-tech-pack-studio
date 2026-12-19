@@ -952,50 +952,6 @@ export default function App() {
     }
   };
 
-  const handleSubmitToRunApparel = async (customerNotes: string) => {
-    if (!activeProject) return;
-    try {
-      const res = await techPackApiClient.submitProject(activeProject.id, customerNotes);
-      setActiveProject(res.project);
-      setActiveSubmissions(res.submissions);
-      draftRecoveryService.clearBufferedDraft(res.project.id);
-      await loadProjects();
-      setStatusBanner({
-        type: 'success',
-        message: `Submitted immutable snapshot (${res.project.revisionLabel}) to RUN APPAREL Technical Development.`,
-      });
-    } catch (err) {
-      setStatusBanner({
-        type: 'error',
-        message: err instanceof Error ? err.message : 'Failed to submit project.',
-      });
-    }
-  };
-
-  const handleRecordStaffReview = async (
-    submissionId: string,
-    decision: 'accepted' | 'revision_requested' | 'comment_only',
-    summaryNotes: string
-  ) => {
-    if (!activeProject) return;
-    try {
-      await techPackApiClient.reviewSubmission(submissionId, decision, summaryNotes);
-      const detail = await techPackApiClient.getProjectDetail(activeProject.id);
-      setActiveProject(detail.project);
-      setActiveSubmissions(detail.submissions);
-      await loadProjects();
-      setStatusBanner({
-        type: 'success',
-        message: `Recorded RUN APPAREL Staff review decision (${decision}).`,
-      });
-    } catch (err) {
-      setStatusBanner({
-        type: 'error',
-        message: err instanceof Error ? err.message : 'Failed to record staff review.',
-      });
-    }
-  };
-
   // Everyone the server lets start a pack: not factory accounts (createProject, 30 Nov decision).
   const canCreatePacks = Boolean(activeActor) && activeActor?.role !== 'factory';
 
@@ -1309,8 +1265,6 @@ export default function App() {
             onChangeProjectDraft={handleChangeProjectDraft}
             onSaveProject={handleSaveProject}
             onRestoreRevision={handleRestoreRevision}
-            onSubmitToRunApparel={handleSubmitToRunApparel}
-            onRecordStaffReview={handleRecordStaffReview}
             onDuplicateProject={handleDuplicateProject}
             onCreateSample={async sample => {
               try {

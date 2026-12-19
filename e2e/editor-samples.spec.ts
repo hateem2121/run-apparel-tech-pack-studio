@@ -50,12 +50,12 @@ async function makePack(page: Page) {
   });
   expect(put.status(), await put.text()).toBe(200);
   // Submit once so Step 7 (Samples and fit) is unlocked per A5.
-  const sub = await page.request.post(`/api/v1/projects/${created.id}/submit`, {
+  const sub = await page.request.post(`/api/v1/projects/${created.id}/submissions`, {
     headers: devHeaders('customer_alpha'),
-    data: { customerNotes: 'Sample round setup' },
+    data: { customerNotes: 'Sample round setup', confirmedByUser: true, includeSubmissionPdf: false },
   });
   expect(sub.status(), await sub.text()).toBe(201);
-  return ((await sub.json()) as { project: TechPackProject }).project;
+  return readPack(page, created.id);
 }
 
 const readPack = async (page: Page, id: string) =>
