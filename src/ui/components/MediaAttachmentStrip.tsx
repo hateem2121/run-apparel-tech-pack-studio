@@ -51,31 +51,38 @@ export function MediaAttachmentStrip({
     setUploading(true);
     setError(null);
     const added: string[] = [];
+    const failures: string[] = [];
     try {
       for (const file of list) {
         if (file.size > 5 * 1024 * 1024) {
-          setError(`"${file.name}" exceeds the 5 MB limit.`);
+          failures.push(`"${file.name}" exceeds the 5 MB limit.`);
           continue;
         }
-        const mimeType = resolveUploadMimeType(file);
-        const isSvg = mimeType === 'image/svg+xml' || file.name.toLowerCase().endsWith('.svg');
-        const content = isSvg ? await file.text() : await blobToBase64(file);
-        const { asset } = await techPackApiClient.uploadProjectAsset(projectId, {
-          fileName: file.name,
-          mimeType,
-          contentBase64OrUtf8: content,
-          encoding: isSvg ? 'utf8' : 'base64',
-          assetCategory: category,
-          isSubmissionShared: true,
-        });
-        added.push(asset.id);
+        try {
+          const mimeType = resolveUploadMimeType(file);
+          const isSvg = mimeType === 'image/svg+xml' || file.name.toLowerCase().endsWith('.svg');
+          const content = isSvg ? await file.text() : await blobToBase64(file);
+          const { asset } = await techPackApiClient.uploadProjectAsset(projectId, {
+            fileName: file.name,
+            mimeType,
+            contentBase64OrUtf8: content,
+            encoding: isSvg ? 'utf8' : 'base64',
+            assetCategory: category,
+            isSubmissionShared: true,
+          });
+          added.push(asset.id);
+        } catch (err) {
+          const reason = err instanceof Error ? err.message : 'Upload failed. Please try another file.';
+          failures.push(`"${file.name}": ${reason}`);
+        }
       }
+    } finally {
       if (added.length > 0) {
         onChange([...assetIds, ...added]);
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Upload failed. Please try another file.');
-    } finally {
+      if (failures.length > 0) {
+        setError(failures.join(' '));
+      }
       setUploading(false);
     }
   };
