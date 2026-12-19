@@ -13,7 +13,6 @@ import type { TechPackProject } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
 import { downloadBlob } from '../../../services/browserDownload';
 import { Button } from '../../components/Button';
-import { Select, SelectItem } from '../../components/Select';
 import { SelectWithCustom } from '../../components/SelectWithCustom';
 import { TextField } from '../../components/TextField';
 import { COSTING_PAGE } from '../../copy/terms';

@@ -20,16 +20,39 @@ export type SelectProps = {
   children: ReactNode;
   description?: string;
   isDisabled?: boolean;
+  /** Hides the visible stacked label and applies `label` as `aria-label` for compact toolbars. */
+  hideLabel?: boolean;
+  /** Uses tighter horizontal padding and 15px text while preserving the 44px touch target. */
+  compact?: boolean;
 };
 
 /** Choose one from a short list. The button and every option are at least 44px tall. */
-export function Select({ label, value, onChange, children, description, isDisabled }: SelectProps) {
+export function Select({
+  label,
+  value,
+  onChange,
+  children,
+  description,
+  isDisabled,
+  hideLabel,
+  compact,
+}: SelectProps) {
   return (
-    <AriaSelect value={value} onChange={onChange} isDisabled={isDisabled} className="flex flex-col gap-2">
-      <Label className="text-body font-semibold text-text">{label}</Label>
-      <Button className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 rounded-button border border-line-control bg-raised px-4 text-left text-body text-text outline-hidden data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-offset-2 data-focus-visible:outline-focus data-disabled:cursor-not-allowed data-disabled:opacity-50">
+    <AriaSelect
+      aria-label={hideLabel ? label : undefined}
+      value={value}
+      onChange={onChange}
+      isDisabled={isDisabled}
+      className={hideLabel ? 'flex min-w-0 flex-col' : 'flex flex-col gap-2'}
+    >
+      {!hideLabel && <Label className="text-body font-semibold text-text">{label}</Label>}
+      <Button
+        className={`flex min-h-11 w-full cursor-pointer items-center justify-between rounded-button border border-line-control bg-raised text-left text-text outline-hidden data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-offset-2 data-focus-visible:outline-focus data-disabled:cursor-not-allowed data-disabled:opacity-50 ${
+          compact ? 'gap-2 px-3 text-label' : 'gap-3 px-4 text-body'
+        }`}
+      >
         <SelectValue className="truncate data-placeholder:text-muted" />
-        <ChevronDown aria-hidden className="size-5 shrink-0 text-muted" />
+        <ChevronDown aria-hidden className={compact ? 'size-4 shrink-0 text-muted' : 'size-5 shrink-0 text-muted'} />
       </Button>
       {description && <Text slot="description" className="text-label text-muted">{description}</Text>}
       <Popover>
@@ -44,7 +67,7 @@ export function SelectItem(props: ListBoxItemProps & { children: string }) {
     <ListBoxItem
       textValue={props.children}
       {...props}
-      className="group flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-button px-3 text-body text-text outline-hidden data-focused:bg-wash data-selected:font-semibold"
+      className="group flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-button px-3 text-body text-text outline-hidden data-focused:bg-wash data-focus-visible:outline-2 data-focus-visible:outline-solid data-focus-visible:-outline-offset-2 data-focus-visible:outline-focus data-selected:font-semibold"
     >
       {props.children}
       <Check aria-hidden className="hidden size-5 text-accent group-data-selected:block" />

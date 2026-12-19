@@ -24,7 +24,6 @@ import {
   severityLabel,
   severityTone,
   submissionStateShortLabel,
-  translateRemediationHint,
 } from './checkHelpers';
 import { SubmittedReadingCopyAction } from './SubmittedReadingCopyAction';
 
@@ -299,7 +298,7 @@ function SendForReviewSteps({
                     </div>
                     <span className="text-label font-semibold text-text">{finding.title}</span>
                     <span className="text-label text-muted">
-                      {translateRemediationHint(finding.remediationHint)}
+                      {finding.remediationHint}
                     </span>
                   </li>
                 ))}

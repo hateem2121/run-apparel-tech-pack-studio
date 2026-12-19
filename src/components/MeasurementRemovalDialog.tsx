@@ -1,6 +1,7 @@
 import { useId } from 'react';
 import { createPortal } from 'react-dom';
 import type { MeasurementRemovalPlan } from '../domain/measurementRemoval';
+import { Button } from '../ui/components/Button';
 import { useModalFocus } from './useModalFocus';
 
 export function MeasurementRemovalDialog({ plan, onClose, onEditFormula, onRemove }: {
@@ -35,10 +36,14 @@ export function MeasurementRemovalDialog({ plan, onClose, onEditFormula, onRemov
               {formulaUsers.map(row => (
                 <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
                   <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{row.pomCode} · {row.name}</span>
-                  <button type="button" className="studio-secondary text-xs"
-                    aria-label={`Edit formula for ${row.pomCode}`} onClick={() => onEditFormula(row.id)}>
+                  <Button
+                    variant="secondary"
+                    size="small"
+                    aria-label={`Edit formula for ${row.pomCode}`}
+                    onPress={() => onEditFormula(row.id)}
+                  >
                     Edit formula
-                  </button>
+                  </Button>
                 </li>
               ))}
             </ul>
@@ -59,9 +64,14 @@ export function MeasurementRemovalDialog({ plan, onClose, onEditFormula, onRemov
           )}
         </div>
         <footer className="flex flex-wrap justify-end gap-2 border-t border-hair px-4 py-3 sm:px-5">
-          <button type="button" data-cancel-removal className="studio-secondary text-sm" onClick={onClose}>Cancel</button>
-          {!hasFormulas && <button type="button" className="studio-secondary border-danger text-sm font-semibold text-danger"
-            onClick={onRemove}>Remove from draft</button>}
+          <Button variant="secondary" data-cancel-removal onPress={onClose}>
+            Cancel
+          </Button>
+          {!hasFormulas && (
+            <Button variant="danger" onPress={onRemove}>
+              Remove from draft
+            </Button>
+          )}
         </footer>
       </div>
     </div>, document.body,
