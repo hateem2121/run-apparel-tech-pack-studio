@@ -1,4 +1,4 @@
-import { MoreHorizontal, Star } from 'lucide-react';
+import { Check, MoreHorizontal, Star } from 'lucide-react';
 import type { Key } from 'react-aria-components';
 import type { ProjectListEntry } from '../../services/contracts';
 import { GarmentPicture } from '../art/garments';
@@ -71,18 +71,54 @@ export function FavouriteMark() {
 }
 
 /** One pack: its picture, name, code, status in words, how far it has got, and the one thing to do next. */
-export function PackCard({ entry, canChange, actions }: { entry: ProjectListEntry; canChange: boolean; actions: PackActions }) {
+export function PackCard({
+  entry,
+  canChange,
+  actions,
+  isSelected = false,
+  onToggleSelect,
+}: {
+  entry: ProjectListEntry;
+  canChange: boolean;
+  actions: PackActions;
+  isSelected?: boolean;
+  onToggleSelect?: (entry: ProjectListEntry) => void;
+}) {
   const status = packStatus(entry, canChange);
   const name = entry.style.styleName;
   return (
-    <article className="flex min-w-0 flex-col gap-4 rounded-card bg-surface p-5">
-      <div className="flex gap-4">
+    <article
+      className={`flex min-w-0 flex-col gap-4 rounded-card bg-surface p-5 transition-shadow ${
+        isSelected ? 'ring-2 ring-text' : ''
+      }`}
+    >
+      <div className="flex items-start gap-3">
         <GarmentPicture categoryId={entry.style.categoryId} decorative className="size-16 shrink-0 text-text" />
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <h2 className="text-body font-semibold break-words text-text">{name}</h2>
           <p className="font-mono text-[13px] break-all text-muted">{entry.style.styleCode}</p>
           <p className="text-[15px] text-muted">{kindName(entry)}</p>
         </div>
+        {onToggleSelect && (
+          <label className="relative -mt-1.5 -mr-1.5 flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-button outline-hidden hover:bg-wash has-[:focus-visible]:outline-3 has-[:focus-visible]:outline-solid has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus">
+            <input
+              type="checkbox"
+              checked={isSelected}
+              onChange={() => onToggleSelect(entry)}
+              aria-label={`Select ${name}`}
+              data-testid={`select-project-${entry.id}`}
+              className="absolute inset-0 z-10 m-0 size-full cursor-pointer appearance-none border-0 bg-transparent outline-hidden"
+            />
+            <span
+              aria-hidden
+              className={`flex size-6 items-center justify-center rounded-chip border-2 ${
+                isSelected ? 'border-btn-bg bg-btn-bg' : 'border-line-control bg-raised'
+              }`}
+            >
+              {isSelected && <Check className="size-4 text-btn-text" strokeWidth={3} />}
+            </span>
+          </label>
+        )}
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <StatusChip tone={status.tone}>{status.label}</StatusChip>

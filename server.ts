@@ -8,10 +8,19 @@ import express, { Express, Request, Response } from 'express';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
 import { CostingSheetSchema } from './src/domain/costingSchemas';
-import { buildBomCsv, buildTechPackExcelWorkbook } from './src/domain/excelExportEngine';
+import {
+  buildBomCsv,
+  buildPomCsv,
+  buildTechPackExcelWorkbook,
+} from './src/domain/excelExportEngine';
 import { FactoryEngineeringOverlaySchema } from './src/domain/factoryOverlaySchemas';
 import { validateTechPackProject } from './src/domain/validationEngine';
 import { buildProjectAssetsZip } from './src/server/artworkBundleService';
+import {
+  buildBatchCollectionSummaryExcel,
+  buildBatchExportZip,
+  buildBatchLineSheetPdf,
+} from './src/server/batchExportService';
 import { ProjectAssetStorageService } from './src/server/assetStorageService';
 import {
   EphemeralFilesystemR2Driver,
@@ -2117,6 +2126,104 @@ export function createTechPackExpressApp(options?: {
     res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
     res.send(Buffer.from(csvText, 'utf8'));
   }));
+
+  // Export RFC-4180 POM CSV (.csv)
+  app.get('/api/v1/projects/:id/export/pom.csv', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const { project, factoryOverlay, showSupplierNames } =
+        await activeStore.resolveAuthorizedStructuredExport(actor, req.params.id);
+      const csvText = buildPomCsv(project, {
+        factoryOverlay,
+        showSupplierNames,
+      });
+      const safeStyle = project.style.styleCode.replace(/[^A-Za-z0-9_-]/g, '_') || 'TechPack';
+      const datePart = new Date().toISOString().slice(0, 10);
+      const fileName = `${safeStyle}_POM_Rev${project.revisionNumber}_${datePart}.csv`;
+
+      res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+      res.send(Buffer.from(csvText, 'utf8'));
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  // Batch Visual Line Sheet PDF (.pdf)
+  app.post('/api/v1/projects/batch/line-sheet.pdf', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const rawBody = req.body ?? {};
+      const layout = rawBody.layout === 'list' ? 'list' : 'grid';
+      const title = typeof rawBody.title === 'string' ? rawBody.title : undefined;
+      const result = await buildBatchLineSheetPdf(
+        actor,
+        rawBody.projectIds,
+        { layout, title },
+        activeStore,
+        activeAssetSvc,
+        activeR2,
+      );
+      res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${result.fileName}"`);
+      res.send(Buffer.from(result.pdfBytes));
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  // Batch Collection Overview Excel (.xlsx)
+  app.post('/api/v1/projects/batch/summary.xlsx', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const rawBody = req.body ?? {};
+      const title = typeof rawBody.title === 'string' ? rawBody.title : undefined;
+      const result = await buildBatchCollectionSummaryExcel(
+        actor,
+        rawBody.projectIds,
+        { title },
+        activeStore,
+      );
+      res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      );
+      res.setHeader('Content-Disposition', `attachment; filename="${result.fileName}"`);
+      res.send(Buffer.from(result.xlsxBytes));
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  // Batch Collection Export ZIP (.zip)
+  app.post('/api/v1/projects/batch/export.zip', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const rawBody = req.body ?? {};
+      const includeFactoryPdfs = Boolean(rawBody.includeFactoryPdfs);
+      const title = typeof rawBody.title === 'string' ? rawBody.title : undefined;
+      const result = await buildBatchExportZip(
+        actor,
+        rawBody.projectIds,
+        { includeFactoryPdfs, title },
+        activeStore,
+        activeR2,
+      );
+      res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', `attachment; filename="${result.fileName}"`);
+      res.send(Buffer.from(result.zipBytes));
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
 
   // Task 15: Export Project Artwork & Uploaded Files ZIP Archive (.zip)
   app.get('/api/v1/projects/:id/export/assets.zip', authedRoute(async (req, res, actor) => {

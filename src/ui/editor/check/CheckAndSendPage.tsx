@@ -117,9 +117,9 @@ export function CheckAndSendPage({
   const [withdrawReason, setWithdrawReason] = useState('');
   const [withdrawError, setWithdrawError] = useState<string | null>(null);
   const [isWithdrawing, setIsWithdrawing] = useState(false);
-  const [downloadingFormat, setDownloadingFormat] = useState<'xlsx' | 'csv' | 'zip' | null>(null);
+  const [downloadingFormat, setDownloadingFormat] = useState<'xlsx' | 'csv' | 'pom-csv' | 'zip' | null>(null);
 
-  const handleDownloadStructuredExport = async (format: 'xlsx' | 'csv' | 'zip') => {
+  const handleDownloadStructuredExport = async (format: 'xlsx' | 'csv' | 'pom-csv' | 'zip') => {
     if (downloadingFormat) return;
     setDownloadingFormat(format);
     try {
@@ -128,7 +128,9 @@ export function CheckAndSendPage({
           ? await techPackApiClient.downloadProjectExcel(project.id)
           : format === 'csv'
             ? await techPackApiClient.downloadProjectBomCsv(project.id)
-            : await techPackApiClient.downloadProjectAssetsZip(project.id);
+            : format === 'pom-csv'
+              ? await techPackApiClient.downloadProjectPomCsv(project.id)
+              : await techPackApiClient.downloadProjectAssetsZip(project.id);
       downloadBlob(result.blob, result.fileName);
       onStatusMessage?.('success', `Downloaded ${result.fileName}.`);
     } catch (err) {
@@ -338,7 +340,7 @@ export function CheckAndSendPage({
                 </Button>
               }
               onAction={key => {
-                if (key === 'xlsx' || key === 'csv' || key === 'zip') {
+                if (key === 'xlsx' || key === 'csv' || key === 'pom-csv' || key === 'zip') {
                   void handleDownloadStructuredExport(key);
                 }
               }}
@@ -352,6 +354,11 @@ export function CheckAndSendPage({
                   id: 'csv',
                   textValue: 'Materials & trims CSV (.csv)',
                   content: 'Materials & trims CSV (.csv)',
+                },
+                {
+                  id: 'pom-csv',
+                  textValue: 'Measurements (POM) CSV (.csv)',
+                  content: 'Measurements (POM) CSV (.csv)',
                 },
                 {
                   id: 'zip',
