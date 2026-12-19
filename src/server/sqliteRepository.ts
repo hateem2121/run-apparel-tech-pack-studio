@@ -1,4 +1,29 @@
 import { requireValidProjectDimensions } from '../domain/measurementBounds';
+import { inferMaterialClass, syncBomEntriesFromMaterials } from '../domain/bomSyncEngine';
+import {
+  CreateLibraryColorwayInputSchema,
+  CreateLibraryMaterialInputSchema,
+  LibraryColorwayRecordSchema,
+  LibraryMaterialRecordSchema,
+  PropagateLibraryItemInputSchema,
+  UpdateLibraryColorwayInputSchema,
+  UpdateLibraryMaterialInputSchema,
+  type CreateLibraryColorwayInput,
+  type CreateLibraryMaterialInput,
+  type LibraryColorwayRecord,
+  type LibraryItemType,
+  type LibraryMaterialRecord,
+  type LibraryWhereUsedEntry,
+  type PropagateLibraryItemInput,
+  type PropagateLibraryItemResult,
+  type UpdateLibraryColorwayInput,
+  type UpdateLibraryMaterialInput,
+} from '../domain/materialLibrarySchemas';
+import {
+  applyLibraryColorwayToLinkedItem,
+  applyLibraryMaterialToLinkedItem,
+  isProjectEligibleForPropagation,
+} from '../domain/materialLibrarySync';
 import { convertTraceableDimension } from '../domain/measurementEngine';
 import { guardSampleRoundsOnSave } from '../domain/sampleEngine';
 import { guardLabDipsOnSave } from '../domain/colourApprovalEngine';
@@ -1202,6 +1227,7 @@ export class SqliteTechPackStore
     const insertPrjStmt = this.buildInsertProjectStatement(newProject);
     const { stmt: insertRevStmt } = this.buildInsertRevisionStatement(newProject, actor.userId);
     await this.driver.batch([insertPrjStmt, insertRevStmt]);
+    await this.syncProjectLibraryLinks(newProject);
 
     await this.recordEvent({
       actorUserId: actor.userId,
@@ -1479,6 +1505,8 @@ export class SqliteTechPackStore
       });
     }
 
+    await this.syncProjectLibraryLinks(updatedProject);
+
     return updatedProject;
   }
 
@@ -1624,6 +1652,7 @@ export class SqliteTechPackStore
     const insertPrjStmt = this.buildInsertProjectStatement(duplicated);
     const { stmt: insertRevStmt } = this.buildInsertRevisionStatement(duplicated, actor.userId);
     await this.driver.batch([insertPrjStmt, insertRevStmt]);
+    await this.syncProjectLibraryLinks(duplicated);
 
     await this.recordEvent({
       actorUserId: actor.userId,
@@ -1707,6 +1736,7 @@ export class SqliteTechPackStore
       this.driver.prepare('DELETE FROM project_assets WHERE project_id = ?').bind(projectId),
       this.driver.prepare('DELETE FROM project_costings WHERE project_id = ?').bind(projectId),
       this.driver.prepare('DELETE FROM project_factory_overlays WHERE project_id = ?').bind(projectId),
+      this.driver.prepare('DELETE FROM project_library_links WHERE project_id = ?').bind(projectId),
       this.driver.prepare('DELETE FROM projects WHERE id = ?').bind(projectId),
     ]);
     await this.recordEvent({
@@ -4795,5 +4825,925 @@ export class SqliteTechPackStore
       }
     }
     return out;
+  }
+
+  // ==========================================================================
+  // BRAND-SCOPED SHARED MATERIAL & COLORWAY LIBRARY (Migration 0013)
+  // ==========================================================================
+
+  private async syncProjectLibraryLinks(project: TechPackProject): Promise<void> {
+    const nowIso = new Date().toISOString();
+    const statements = [
+      this.driver.prepare('DELETE FROM project_library_links WHERE project_id = ?').bind(project.id),
+    ];
+
+    for (const mat of project.materials ?? []) {
+      if (!mat.libraryItemId) continue;
+      const syncMode = mat.syncMode ?? 'linked';
+      const linkedVersion = mat.libraryVersion ?? 1;
+      const linkId = `plink_mat_${project.id}_${mat.id}`;
+      statements.push(
+        this.driver
+          .prepare(
+            `INSERT INTO project_library_links (
+              id, organization_id, project_id, item_type, library_item_id,
+              project_item_id, linked_version, sync_mode, updated_at
+            ) VALUES (?, ?, ?, 'material', ?, ?, ?, ?, ?)`
+          )
+          .bind(
+            linkId,
+            project.organizationId,
+            project.id,
+            mat.libraryItemId,
+            mat.id,
+            linkedVersion,
+            syncMode,
+            nowIso
+          )
+      );
+    }
+
+    for (const cw of project.colorways ?? []) {
+      if (!cw.libraryItemId) continue;
+      const syncMode = cw.syncMode ?? 'linked';
+      const linkedVersion = cw.libraryVersion ?? 1;
+      const linkId = `plink_cw_${project.id}_${cw.id}`;
+      statements.push(
+        this.driver
+          .prepare(
+            `INSERT INTO project_library_links (
+              id, organization_id, project_id, item_type, library_item_id,
+              project_item_id, linked_version, sync_mode, updated_at
+            ) VALUES (?, ?, ?, 'colorway', ?, ?, ?, ?, ?)`
+          )
+          .bind(
+            linkId,
+            project.organizationId,
+            project.id,
+            cw.libraryItemId,
+            cw.id,
+            linkedVersion,
+            syncMode,
+            nowIso
+          )
+      );
+    }
+
+    await this.driver.batch(statements);
+  }
+
+  private async computeLibraryUsageCounts(
+    organizationId: string,
+    itemType: LibraryItemType
+  ): Promise<Map<string, { whereUsedCount: number; linkedDraftCount: number }>> {
+    const rows = await this.driver
+      .prepare(
+        `SELECT l.library_item_id, l.project_id, p.lifecycle_state
+         FROM project_library_links l
+         INNER JOIN projects p ON p.id = l.project_id
+         WHERE l.organization_id = ?
+           AND p.organization_id = ?
+           AND l.item_type = ?
+           AND l.sync_mode = 'linked'`
+      )
+      .bind(organizationId, organizationId, itemType)
+      .all<{
+        library_item_id: string;
+        project_id: string;
+        lifecycle_state: string;
+      }>();
+
+    const perItem = new Map<string, { allProjects: Set<string>; draftProjects: Set<string> }>();
+    for (const r of rows) {
+      let bucket = perItem.get(r.library_item_id);
+      if (!bucket) {
+        bucket = { allProjects: new Set(), draftProjects: new Set() };
+        perItem.set(r.library_item_id, bucket);
+      }
+      bucket.allProjects.add(r.project_id);
+      if (r.lifecycle_state === 'draft' || r.lifecycle_state === 'in_progress') {
+        bucket.draftProjects.add(r.project_id);
+      }
+    }
+
+    const result = new Map<string, { whereUsedCount: number; linkedDraftCount: number }>();
+    for (const [id, bucket] of perItem.entries()) {
+      result.set(id, {
+        whereUsedCount: bucket.allProjects.size,
+        linkedDraftCount: bucket.draftProjects.size,
+      });
+    }
+    return result;
+  }
+
+  async getLibraryItemWhereUsed(
+    actor: ActorIdentity,
+    libraryItemId: string,
+    itemType?: LibraryItemType
+  ): Promise<LibraryWhereUsedEntry[]> {
+    const typeClause = itemType ? 'AND l.item_type = ?' : '';
+    const params = itemType
+      ? [actor.organizationId, actor.organizationId, libraryItemId, itemType]
+      : [actor.organizationId, actor.organizationId, libraryItemId];
+
+    const rows = await this.driver
+      .prepare(
+        `SELECT
+           l.project_id,
+           l.item_type,
+           l.project_item_id,
+           l.linked_version,
+           l.sync_mode,
+           l.updated_at,
+           p.style_code,
+           p.style_name,
+           p.lifecycle_state,
+           p.payload_json,
+           (SELECT COUNT(*) FROM submissions s WHERE s.project_id = p.id) AS submission_count
+         FROM project_library_links l
+         INNER JOIN projects p ON p.id = l.project_id
+         WHERE l.organization_id = ?
+           AND p.organization_id = ?
+           AND l.library_item_id = ?
+           ${typeClause}
+         ORDER BY p.updated_at DESC`
+      )
+      .bind(...params)
+      .all<{
+        project_id: string;
+        item_type: LibraryItemType;
+        project_item_id: string;
+        linked_version: number;
+        sync_mode: 'linked' | 'detached';
+        updated_at: string;
+        style_code: string;
+        style_name: string;
+        lifecycle_state: TechPackProject['lifecycleState'];
+        payload_json: string;
+        submission_count: number;
+      }>();
+
+    const entries: LibraryWhereUsedEntry[] = [];
+    for (const r of rows) {
+      let projectItemCode = '';
+      try {
+        const parsed = JSON.parse(r.payload_json) as Partial<TechPackProject>;
+        if (r.item_type === 'material') {
+          const found = (parsed.materials ?? []).find(m => m.id === r.project_item_id);
+          projectItemCode = found?.materialCode ?? '';
+        } else {
+          const found = (parsed.colorways ?? []).find(c => c.id === r.project_item_id);
+          projectItemCode = found?.code ?? '';
+        }
+      } catch {
+        projectItemCode = '';
+      }
+
+      const isDraftEligible =
+        r.sync_mode === 'linked' &&
+        (r.lifecycle_state === 'draft' || r.lifecycle_state === 'in_progress');
+
+      entries.push({
+        projectId: r.project_id,
+        styleCode: r.style_code,
+        styleName: r.style_name,
+        lifecycleState: r.lifecycle_state,
+        isDraftEligible,
+        hasSubmittedSnapshot: Number(r.submission_count ?? 0) > 0,
+        projectItemId: r.project_item_id,
+        projectItemCode,
+        linkedVersion: Number(r.linked_version),
+        syncMode: r.sync_mode,
+        updatedAt: r.updated_at,
+      });
+    }
+    return entries;
+  }
+
+  async listLibraryMaterials(
+    actor: ActorIdentity,
+    filter?: { materialClass?: 'fabric' | 'trim'; search?: string; includeArchived?: boolean }
+  ): Promise<LibraryMaterialRecord[]> {
+    const clauses = ['organization_id = ?'];
+    const params: Array<string | number> = [actor.organizationId];
+
+    if (!filter?.includeArchived) {
+      clauses.push('is_archived = 0');
+    }
+    if (filter?.materialClass) {
+      clauses.push('material_class = ?');
+      params.push(filter.materialClass);
+    }
+
+    const rows = await this.driver
+      .prepare(
+        `SELECT id, organization_id, material_class, material_code, material_name,
+                version, is_archived, spec_json, created_by_user_id, updated_by_user_id,
+                created_at, updated_at
+         FROM library_materials
+         WHERE ${clauses.join(' AND ')}
+         ORDER BY updated_at DESC`
+      )
+      .bind(...params)
+      .all<{
+        id: string;
+        organization_id: string;
+        material_class: 'fabric' | 'trim';
+        material_code: string;
+        material_name: string;
+        version: number;
+        is_archived: number;
+        spec_json: string;
+        created_by_user_id: string;
+        updated_by_user_id: string;
+        created_at: string;
+        updated_at: string;
+      }>();
+
+    const counts = await this.computeLibraryUsageCounts(actor.organizationId, 'material');
+    const q = filter?.search?.trim().toLowerCase() ?? '';
+    const out: LibraryMaterialRecord[] = [];
+
+    for (const r of rows) {
+      const spec = JSON.parse(r.spec_json);
+      const usage = counts.get(r.id) ?? { whereUsedCount: 0, linkedDraftCount: 0 };
+      const record = LibraryMaterialRecordSchema.parse({
+        id: r.id,
+        organizationId: r.organization_id,
+        materialClass: r.material_class,
+        materialCode: r.material_code,
+        materialName: r.material_name,
+        version: Number(r.version),
+        isArchived: Boolean(r.is_archived),
+        spec,
+        createdByUserId: r.created_by_user_id,
+        updatedByUserId: r.updated_by_user_id,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+        whereUsedCount: usage.whereUsedCount,
+        linkedDraftCount: usage.linkedDraftCount,
+      });
+
+      if (q) {
+        const haystack = [
+          record.materialCode,
+          record.materialName,
+          record.spec.supplierRef,
+          record.spec.supplierMaterialCode,
+          record.spec.compositionSummary.value ?? '',
+          record.spec.finishTreatment,
+          record.spec.notes,
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(q)) continue;
+      }
+      out.push(record);
+    }
+
+    return out;
+  }
+
+  async getLibraryMaterialById(
+    actor: ActorIdentity,
+    id: string
+  ): Promise<LibraryMaterialRecord> {
+    const row = await this.driver
+      .prepare(
+        `SELECT id, organization_id, material_class, material_code, material_name,
+                version, is_archived, spec_json, created_by_user_id, updated_by_user_id,
+                created_at, updated_at
+         FROM library_materials
+         WHERE id = ? AND organization_id = ?`
+      )
+      .bind(id, actor.organizationId)
+      .first<{
+        id: string;
+        organization_id: string;
+        material_class: 'fabric' | 'trim';
+        material_code: string;
+        material_name: string;
+        version: number;
+        is_archived: number;
+        spec_json: string;
+        created_by_user_id: string;
+        updated_by_user_id: string;
+        created_at: string;
+        updated_at: string;
+      }>();
+
+    if (!row) {
+      throw new NotFoundError(`Library material "${id}" was not found.`);
+    }
+
+    const whereUsed = await this.getLibraryItemWhereUsed(actor, id, 'material');
+    const linked = whereUsed.filter(w => w.syncMode === 'linked');
+    const uniqueProjects = new Set(linked.map(w => w.projectId));
+    const uniqueDrafts = new Set(linked.filter(w => w.isDraftEligible).map(w => w.projectId));
+
+    return LibraryMaterialRecordSchema.parse({
+      id: row.id,
+      organizationId: row.organization_id,
+      materialClass: row.material_class,
+      materialCode: row.material_code,
+      materialName: row.material_name,
+      version: Number(row.version),
+      isArchived: Boolean(row.is_archived),
+      spec: JSON.parse(row.spec_json),
+      createdByUserId: row.created_by_user_id,
+      updatedByUserId: row.updated_by_user_id,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      whereUsedCount: uniqueProjects.size,
+      linkedDraftCount: uniqueDrafts.size,
+      whereUsed,
+    });
+  }
+
+  async createLibraryMaterial(
+    actor: ActorIdentity,
+    input: CreateLibraryMaterialInput
+  ): Promise<LibraryMaterialRecord> {
+    const parsed = CreateLibraryMaterialInputSchema.parse(input);
+    const materialClass = inferMaterialClass(parsed.spec);
+    const normalizedSpec = {
+      ...parsed.spec,
+      materialClass,
+      supportingAssetIds: [],
+    };
+    const nowIso = new Date().toISOString();
+    const id = `libmat_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+    await this.driver
+      .prepare(
+        `INSERT INTO library_materials (
+          id, organization_id, material_class, material_code, material_name,
+          version, is_archived, spec_json, created_by_user_id, updated_by_user_id,
+          created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        id,
+        actor.organizationId,
+        materialClass,
+        normalizedSpec.materialCode.trim(),
+        normalizedSpec.materialName.trim(),
+        JSON.stringify(normalizedSpec),
+        actor.userId,
+        actor.userId,
+        nowIso,
+        nowIso
+      )
+      .run();
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'library.material_created',
+      summary: `Saved ${materialClass} ${normalizedSpec.materialCode} (${normalizedSpec.materialName}) to brand library`,
+      metadata: { libraryItemId: id, materialClass, materialCode: normalizedSpec.materialCode, version: 1 },
+    });
+
+    return this.getLibraryMaterialById(actor, id);
+  }
+
+  async updateLibraryMaterial(
+    actor: ActorIdentity,
+    id: string,
+    input: UpdateLibraryMaterialInput
+  ): Promise<LibraryMaterialRecord> {
+    const existing = await this.getLibraryMaterialById(actor, id);
+    const parsed = UpdateLibraryMaterialInputSchema.parse(input);
+    const materialClass = inferMaterialClass(parsed.spec);
+    const normalizedSpec = {
+      ...parsed.spec,
+      materialClass,
+      supportingAssetIds: [],
+    };
+    const nextVersion = existing.version + 1;
+    const nowIso = new Date().toISOString();
+
+    await this.driver
+      .prepare(
+        `UPDATE library_materials
+         SET material_class = ?,
+             material_code = ?,
+             material_name = ?,
+             version = ?,
+             spec_json = ?,
+             updated_by_user_id = ?,
+             updated_at = ?
+         WHERE id = ? AND organization_id = ?`
+      )
+      .bind(
+        materialClass,
+        normalizedSpec.materialCode.trim(),
+        normalizedSpec.materialName.trim(),
+        nextVersion,
+        JSON.stringify(normalizedSpec),
+        actor.userId,
+        nowIso,
+        id,
+        actor.organizationId
+      )
+      .run();
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'library.material_updated',
+      summary: `Updated library ${materialClass} ${normalizedSpec.materialCode} to v${nextVersion}`,
+      metadata: { libraryItemId: id, materialClass, version: nextVersion },
+    });
+
+    return this.getLibraryMaterialById(actor, id);
+  }
+
+  async archiveLibraryMaterial(
+    actor: ActorIdentity,
+    id: string,
+    archived = true
+  ): Promise<LibraryMaterialRecord> {
+    const existing = await this.getLibraryMaterialById(actor, id);
+    const nowIso = new Date().toISOString();
+
+    await this.driver
+      .prepare(
+        `UPDATE library_materials
+         SET is_archived = ?, updated_by_user_id = ?, updated_at = ?
+         WHERE id = ? AND organization_id = ?`
+      )
+      .bind(archived ? 1 : 0, actor.userId, nowIso, id, actor.organizationId)
+      .run();
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'library.material_archived',
+      summary: `${archived ? 'Archived' : 'Restored'} library material ${existing.materialCode}`,
+      metadata: { libraryItemId: id, archived },
+    });
+
+    return this.getLibraryMaterialById(actor, id);
+  }
+
+  async listLibraryColorways(
+    actor: ActorIdentity,
+    filter?: { search?: string; includeArchived?: boolean }
+  ): Promise<LibraryColorwayRecord[]> {
+    const clauses = ['organization_id = ?'];
+    const params: Array<string | number> = [actor.organizationId];
+
+    if (!filter?.includeArchived) {
+      clauses.push('is_archived = 0');
+    }
+
+    const rows = await this.driver
+      .prepare(
+        `SELECT id, organization_id, code, name, pantone_or_color_ref, hex_preview,
+                version, is_archived, spec_json, created_by_user_id, updated_by_user_id,
+                created_at, updated_at
+         FROM library_colorways
+         WHERE ${clauses.join(' AND ')}
+         ORDER BY updated_at DESC`
+      )
+      .bind(...params)
+      .all<{
+        id: string;
+        organization_id: string;
+        code: string;
+        name: string;
+        pantone_or_color_ref: string;
+        hex_preview: string | null;
+        version: number;
+        is_archived: number;
+        spec_json: string;
+        created_by_user_id: string;
+        updated_by_user_id: string;
+        created_at: string;
+        updated_at: string;
+      }>();
+
+    const counts = await this.computeLibraryUsageCounts(actor.organizationId, 'colorway');
+    const q = filter?.search?.trim().toLowerCase() ?? '';
+    const out: LibraryColorwayRecord[] = [];
+
+    for (const r of rows) {
+      const spec = JSON.parse(r.spec_json);
+      const usage = counts.get(r.id) ?? { whereUsedCount: 0, linkedDraftCount: 0 };
+      const record = LibraryColorwayRecordSchema.parse({
+        id: r.id,
+        organizationId: r.organization_id,
+        code: r.code,
+        name: r.name,
+        pantoneOrColorRef: r.pantone_or_color_ref,
+        hexPreview: r.hex_preview,
+        version: Number(r.version),
+        isArchived: Boolean(r.is_archived),
+        spec,
+        createdByUserId: r.created_by_user_id,
+        updatedByUserId: r.updated_by_user_id,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+        whereUsedCount: usage.whereUsedCount,
+        linkedDraftCount: usage.linkedDraftCount,
+      });
+
+      if (q) {
+        const haystack = [
+          record.code,
+          record.name,
+          record.pantoneOrColorRef,
+          record.spec.notes,
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(q)) continue;
+      }
+      out.push(record);
+    }
+
+    return out;
+  }
+
+  async getLibraryColorwayById(
+    actor: ActorIdentity,
+    id: string
+  ): Promise<LibraryColorwayRecord> {
+    const row = await this.driver
+      .prepare(
+        `SELECT id, organization_id, code, name, pantone_or_color_ref, hex_preview,
+                version, is_archived, spec_json, created_by_user_id, updated_by_user_id,
+                created_at, updated_at
+         FROM library_colorways
+         WHERE id = ? AND organization_id = ?`
+      )
+      .bind(id, actor.organizationId)
+      .first<{
+        id: string;
+        organization_id: string;
+        code: string;
+        name: string;
+        pantone_or_color_ref: string;
+        hex_preview: string | null;
+        version: number;
+        is_archived: number;
+        spec_json: string;
+        created_by_user_id: string;
+        updated_by_user_id: string;
+        created_at: string;
+        updated_at: string;
+      }>();
+
+    if (!row) {
+      throw new NotFoundError(`Library colorway "${id}" was not found.`);
+    }
+
+    const whereUsed = await this.getLibraryItemWhereUsed(actor, id, 'colorway');
+    const linked = whereUsed.filter(w => w.syncMode === 'linked');
+    const uniqueProjects = new Set(linked.map(w => w.projectId));
+    const uniqueDrafts = new Set(linked.filter(w => w.isDraftEligible).map(w => w.projectId));
+
+    return LibraryColorwayRecordSchema.parse({
+      id: row.id,
+      organizationId: row.organization_id,
+      code: row.code,
+      name: row.name,
+      pantoneOrColorRef: row.pantone_or_color_ref,
+      hexPreview: row.hex_preview,
+      version: Number(row.version),
+      isArchived: Boolean(row.is_archived),
+      spec: JSON.parse(row.spec_json),
+      createdByUserId: row.created_by_user_id,
+      updatedByUserId: row.updated_by_user_id,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      whereUsedCount: uniqueProjects.size,
+      linkedDraftCount: uniqueDrafts.size,
+      whereUsed,
+    });
+  }
+
+  async createLibraryColorway(
+    actor: ActorIdentity,
+    input: CreateLibraryColorwayInput
+  ): Promise<LibraryColorwayRecord> {
+    const parsed = CreateLibraryColorwayInputSchema.parse(input);
+    const normalizedSpec = {
+      ...parsed.spec,
+      materialColorMappings: undefined,
+      trimColorMappings: undefined,
+      labDips: undefined,
+      supportingAssetIds: undefined,
+    };
+    const nowIso = new Date().toISOString();
+    const id = `libcw_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+    await this.driver
+      .prepare(
+        `INSERT INTO library_colorways (
+          id, organization_id, code, name, pantone_or_color_ref, hex_preview,
+          version, is_archived, spec_json, created_by_user_id, updated_by_user_id,
+          created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        id,
+        actor.organizationId,
+        normalizedSpec.code.trim(),
+        normalizedSpec.name.trim(),
+        normalizedSpec.pantoneOrColorRef.value ?? '',
+        normalizedSpec.hexPreview ?? null,
+        JSON.stringify(normalizedSpec),
+        actor.userId,
+        actor.userId,
+        nowIso,
+        nowIso
+      )
+      .run();
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'library.colorway_created',
+      summary: `Saved colorway ${normalizedSpec.code} (${normalizedSpec.name}) to brand library`,
+      metadata: { libraryItemId: id, code: normalizedSpec.code, version: 1 },
+    });
+
+    return this.getLibraryColorwayById(actor, id);
+  }
+
+  async updateLibraryColorway(
+    actor: ActorIdentity,
+    id: string,
+    input: UpdateLibraryColorwayInput
+  ): Promise<LibraryColorwayRecord> {
+    const existing = await this.getLibraryColorwayById(actor, id);
+    const parsed = UpdateLibraryColorwayInputSchema.parse(input);
+    const normalizedSpec = {
+      ...parsed.spec,
+      materialColorMappings: undefined,
+      trimColorMappings: undefined,
+      labDips: undefined,
+      supportingAssetIds: undefined,
+    };
+    const nextVersion = existing.version + 1;
+    const nowIso = new Date().toISOString();
+
+    await this.driver
+      .prepare(
+        `UPDATE library_colorways
+         SET code = ?,
+             name = ?,
+             pantone_or_color_ref = ?,
+             hex_preview = ?,
+             version = ?,
+             spec_json = ?,
+             updated_by_user_id = ?,
+             updated_at = ?
+         WHERE id = ? AND organization_id = ?`
+      )
+      .bind(
+        normalizedSpec.code.trim(),
+        normalizedSpec.name.trim(),
+        normalizedSpec.pantoneOrColorRef.value ?? '',
+        normalizedSpec.hexPreview ?? null,
+        nextVersion,
+        JSON.stringify(normalizedSpec),
+        actor.userId,
+        nowIso,
+        id,
+        actor.organizationId
+      )
+      .run();
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'library.colorway_updated',
+      summary: `Updated library colorway ${normalizedSpec.code} to v${nextVersion}`,
+      metadata: { libraryItemId: id, version: nextVersion },
+    });
+
+    return this.getLibraryColorwayById(actor, id);
+  }
+
+  async archiveLibraryColorway(
+    actor: ActorIdentity,
+    id: string,
+    archived = true
+  ): Promise<LibraryColorwayRecord> {
+    const existing = await this.getLibraryColorwayById(actor, id);
+    const nowIso = new Date().toISOString();
+
+    await this.driver
+      .prepare(
+        `UPDATE library_colorways
+         SET is_archived = ?, updated_by_user_id = ?, updated_at = ?
+         WHERE id = ? AND organization_id = ?`
+      )
+      .bind(archived ? 1 : 0, actor.userId, nowIso, id, actor.organizationId)
+      .run();
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'library.colorway_archived',
+      summary: `${archived ? 'Archived' : 'Restored'} library colorway ${existing.code}`,
+      metadata: { libraryItemId: id, archived },
+    });
+
+    return this.getLibraryColorwayById(actor, id);
+  }
+
+  /**
+   * Propagates a brand library material or colorway to all linked draft (`draft` / `in_progress`)
+   * tech packs in `actor.organizationId`. Respects optimistic concurrency via `updateProject`,
+   * refreshes synced BOM entries for materials, skips detached copies and submitted/reviewed/archived
+   * projects, and NEVER modifies `submissions.immutable_payload_json` or `project_revisions.snapshot_json`.
+   */
+  async propagateLibraryItem(
+    actor: ActorIdentity,
+    libraryItemId: string,
+    options?: PropagateLibraryItemInput
+  ): Promise<PropagateLibraryItemResult> {
+    const parsedOptions = PropagateLibraryItemInputSchema.parse(options ?? {});
+
+    let itemType: LibraryItemType | null = parsedOptions.itemType ?? null;
+    let materialRecord: LibraryMaterialRecord | null = null;
+    let colorwayRecord: LibraryColorwayRecord | null = null;
+
+    if (!itemType || itemType === 'material') {
+      try {
+        materialRecord = await this.getLibraryMaterialById(actor, libraryItemId);
+        itemType = 'material';
+      } catch (err) {
+        if (!(err instanceof NotFoundError) || itemType === 'material') throw err;
+      }
+    }
+
+    if (!materialRecord && (!itemType || itemType === 'colorway')) {
+      colorwayRecord = await this.getLibraryColorwayById(actor, libraryItemId);
+      itemType = 'colorway';
+    }
+
+    if (!itemType || (!materialRecord && !colorwayRecord)) {
+      throw new NotFoundError(`Library item "${libraryItemId}" was not found.`);
+    }
+
+    const libraryVersion = materialRecord ? materialRecord.version : colorwayRecord!.version;
+    const whereUsed = await this.getLibraryItemWhereUsed(actor, libraryItemId, itemType);
+    const targetProjectFilter = parsedOptions.projectIds ? new Set(parsedOptions.projectIds) : null;
+
+    // Deduplicate by projectId while tracking whether any linked entry exists
+    const projectIds = Array.from(
+      new Set(
+        whereUsed
+          .map(w => w.projectId)
+          .filter(pid => !targetProjectFilter || targetProjectFilter.has(pid))
+      )
+    );
+
+    const updatedProjectIds: string[] = [];
+    const skippedProjects: PropagateLibraryItemResult['skippedProjects'] = [];
+
+    for (const projectId of projectIds) {
+      const row = await this.driver
+        .prepare('SELECT payload_json FROM projects WHERE id = ? AND organization_id = ?')
+        .bind(projectId, actor.organizationId)
+        .first<{ payload_json: string }>();
+
+      if (!row) {
+        skippedProjects.push({ projectId, styleCode: '', reason: 'not_found' });
+        continue;
+      }
+
+      const existing = migrateProjectSchema(JSON.parse(row.payload_json));
+      if (existing.organizationId !== actor.organizationId || !identityAccessService.canMutateProject(actor, existing)) {
+        skippedProjects.push({
+          projectId,
+          styleCode: existing.style.styleCode,
+          reason: 'unauthorized',
+        });
+        continue;
+      }
+
+      if (!isProjectEligibleForPropagation(existing)) {
+        skippedProjects.push({
+          projectId,
+          styleCode: existing.style.styleCode,
+          reason: 'not_draft',
+        });
+        continue;
+      }
+
+      const nowIso = new Date().toISOString();
+      let nextProject: TechPackProject | null = null;
+
+      if (itemType === 'material' && materialRecord) {
+        let matchedLinked = 0;
+        const nextMaterials = (existing.materials ?? []).map(mat => {
+          if (mat.libraryItemId === libraryItemId && mat.syncMode !== 'detached') {
+            matchedLinked += 1;
+            return applyLibraryMaterialToLinkedItem(mat, materialRecord!);
+          }
+          return mat;
+        });
+
+        if (matchedLinked === 0) {
+          skippedProjects.push({
+            projectId,
+            styleCode: existing.style.styleCode,
+            reason: 'detached',
+          });
+          continue;
+        }
+
+        nextProject = syncBomEntriesFromMaterials(
+          {
+            ...existing,
+            materials: nextMaterials,
+            updatedAt: nowIso,
+          },
+          actor.userId,
+          nowIso
+        );
+      } else if (itemType === 'colorway' && colorwayRecord) {
+        let matchedLinked = 0;
+        const nextColorways = (existing.colorways ?? []).map(cw => {
+          if (cw.libraryItemId === libraryItemId && cw.syncMode !== 'detached') {
+            matchedLinked += 1;
+            return applyLibraryColorwayToLinkedItem(cw, colorwayRecord!);
+          }
+          return cw;
+        });
+
+        if (matchedLinked === 0) {
+          skippedProjects.push({
+            projectId,
+            styleCode: existing.style.styleCode,
+            reason: 'detached',
+          });
+          continue;
+        }
+
+        nextProject = {
+          ...existing,
+          colorways: nextColorways,
+          updatedAt: nowIso,
+        };
+      }
+
+      if (!nextProject) continue;
+
+      try {
+        await this.updateProject(actor, {
+          project: nextProject,
+          expectedRevision: existing.revisionNumber,
+          expectedUpdatedAt: existing.updatedAt,
+          saveRevisionSnapshot: false,
+        });
+        updatedProjectIds.push(projectId);
+      } catch (err) {
+        if (err instanceof OptimisticConcurrencyError) {
+          skippedProjects.push({
+            projectId,
+            styleCode: existing.style.styleCode,
+            reason: 'concurrency_conflict',
+          });
+        } else {
+          throw err;
+        }
+      }
+    }
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'library.item_propagated',
+      summary: `Propagated library ${itemType} ${libraryItemId} (v${libraryVersion}) to ${updatedProjectIds.length} draft style(s)`,
+      metadata: {
+        libraryItemId,
+        itemType,
+        libraryVersion,
+        updatedProjectIds,
+        skippedProjects,
+      },
+    });
+
+    return {
+      libraryItemId,
+      itemType,
+      libraryVersion,
+      updatedProjectIds,
+      skippedProjects,
+    };
   }
 }
