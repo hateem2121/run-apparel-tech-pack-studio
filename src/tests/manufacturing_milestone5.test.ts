@@ -608,7 +608,7 @@ test('Milestone 5 §§15, 20 & 24.5: All 6 fictional product archetypes pass val
     );
     assert.equal(fixture.isDemoFixture, true);
 
-    // Add an unknown custom property on a custom field to verify schema preservation (.passthrough())
+    // Add an unknown custom property on a custom field to verify schema preservation (z.looseObject())
     const withCustomUnknownProp = migrateProjectSchema({
       ...fixture,
       customSections: fixture.customSections.map((sec) => ({
