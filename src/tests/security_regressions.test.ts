@@ -323,11 +323,15 @@ test('GET /api/v1/projects/:id/pdf-exports scopes export history by role and sou
     assert.equal(created.status, 201);
     const projectId: string = created.body.project.id;
 
-    const submitted = await api(`/api/v1/projects/${projectId}/submit`, {
+    const submitted = await api(`/api/v1/projects/${projectId}/submissions`, {
       method: 'POST',
       cookie: customer.cookie,
       csrf: customer.csrf,
-      body: { customerNotes: 'Submitting Rev 1' },
+      body: {
+        customerNotes: 'Submitting Rev 1',
+        confirmedByUser: true,
+        includeSubmissionPdf: false,
+      },
     });
     assert.equal(submitted.status, 201, JSON.stringify(submitted.body));
 

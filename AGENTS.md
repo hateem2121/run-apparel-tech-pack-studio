@@ -2,9 +2,9 @@
 
 ## Runtime & Dependencies
 
-- **Node.js**: `>=24` (declared in `package.json` `engines.node`; CI uses Node `24`)
-- **Package manager**: `bun@1.4.5` (`bun.lock` is the authoritative lockfile)
-- Install dependencies cleanly:
+- **Node.js**: `>=24` (`engines.node: ">=24"` in `package.json`; CI uses Node `24`, required for built-in `node:sqlite` imports in server modules)
+- **Package manager**: `bun@1.4.5` (`packageManager: "bun@1.4.5"` in `package.json`)
+- Install dependencies cleanly with the committed lockfile:
   ```bash
   bun install --frozen-lockfile
   ```
@@ -28,11 +28,11 @@ Git pre-commit hooks are managed by [Lefthook](https://github.com/evilmartians/l
 - `.data/` holds real private studio projects and attachments. **Never commit, upload, or delete `.data/`.**
 - Never commit `.env*` files other than `.env.example`.
 - **Migrations**: Never edit an already-applied migration in `migrations/`; always add the next numbered file.
-- Both `npm test` and Playwright E2E runs automatically create isolated temporary directories (`STUDIO_E2E_DATA_DIR` and `STUDIO_E2E_AUTH_DATA_DIR`) and start isolated servers on ports `3996` and `3997` without touching `.data/`.
+- Both `bun run test` / `npm test` and Playwright E2E runs automatically create isolated temporary directories (`STUDIO_E2E_DATA_DIR` and `STUDIO_E2E_AUTH_DATA_DIR`) and start isolated servers on ports `3996` and `3997` without touching `.data/`.
 
 ## Required Verification Commands
 
-Run these checks locally before opening or updating a pull request:
+Run these checks locally before opening or updating a pull request (matching CI):
 
 1. **Pre-commit hooks** (run manually against currently staged changes):
    ```bash
@@ -43,17 +43,17 @@ Run these checks locally before opening or updating a pull request:
    bun run check:unused
    # or: npm run check:unused
    ```
-3. **Type-check / lint**:
+3. **Type-check / lint** (`tsc --noEmit`):
    ```bash
-   bun run lint
+   bun run lint   # or: npm run lint
    ```
-3. **Unit and server tests** (always run via `npm test`, never a single test file alone, so the temporary database is initialized properly):
+4. **Unit and server tests** (always run through `bun run test` or `npm test`, which invokes `node --import tsx scripts/test-local.mjs` to provision an isolated temporary SQLite database and run all `src/tests/*.test.ts` files sequentially—never run individual test files directly against the working database, as noted in `CLAUDE.md`):
    ```bash
-   npm test
+   bun run test   # or: npm test
    ```
-4. **Production build**:
+5. **Production build** (`vite build`):
    ```bash
-   npm run build
+   bun run build  # or: npm run build
    ```
 5. **Playwright E2E tests** (41 specs across `desktop` 1440×900 and `phone` 390×844 Chromium projects):
    - **Fast local E2E run** (38 parallel-safe specs with multiple workers, followed by 3 serial specs with 1 worker):
@@ -68,6 +68,12 @@ Run these checks locally before opening or updating a pull request:
      ```bash
      STUDIO_E2E_TRACE=retain-on-failure npm run test:e2e:fast
      ```
+
+## Matching the Core CI Workflow (`.github/workflows/ci.yml`)
+
+- `.github/workflows/ci.yml` runs `lint` (`bun run lint`), `test` (`bun run test`), and `build` (`bun run build`) as three independent parallel jobs on every `pull_request` and `push` to `main`.
+- Each job uses `.github/actions/setup-runtime` to install Node.js 24 and Bun 1.4.5, cache `~/.bun/install/cache`, and run `bun install --frozen-lockfile`.
+- Browser E2E tests require Playwright browser binaries and are handled separately by `.github/workflows/e2e.yml`.
 
 ## Matching the CI E2E Workflow (`.github/workflows/e2e.yml`)
 

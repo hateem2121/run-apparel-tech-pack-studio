@@ -349,16 +349,25 @@ test('Brand-scoped SQLite material library enforces org isolation, CSRF, where-u
     const res3Trim = instantiateMaterialFromLibrary(res3Fab.project, libTrim, 'linked', brandA.userId);
     style3 = await saveProject(res3Trim.project, style3.updatedAt);
 
-    const submitRes = await fetch(`${base}/api/v1/projects/${style3.id}/submit`, {
+    const submitRes = await fetch(`${base}/api/v1/projects/${style3.id}/submissions`, {
       method: 'POST',
       headers: brandA.headers,
-      body: JSON.stringify({ customerNotes: 'Frozen production submission' }),
+      body: JSON.stringify({
+        customerNotes: 'Frozen production submission',
+        confirmedByUser: true,
+        includeSubmissionPdf: false,
+      }),
     });
     assert.equal(submitRes.status, 201);
     const { submission: style3Submission } = (await submitRes.json()) as {
-      submission: { id: string; immutablePayloadJson: string };
+      submission: { id: string };
     };
-    const originalSubmissionPayload = style3Submission.immutablePayloadJson;
+    const subRowBefore = await driver
+      .prepare('SELECT immutable_payload_json FROM submissions WHERE id = ?')
+      .bind(style3Submission.id)
+      .first<{ immutable_payload_json: string }>();
+    assert.ok(subRowBefore?.immutable_payload_json);
+    const originalSubmissionPayload = subRowBefore.immutable_payload_json;
     const revRowBefore = await driver
       .prepare('SELECT snapshot_json FROM project_revisions WHERE project_id = ? ORDER BY revision_number DESC LIMIT 1')
       .bind(style3.id)
