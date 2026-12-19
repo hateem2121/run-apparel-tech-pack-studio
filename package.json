@@ -1,0 +1,58 @@
+{
+  "name": "run-apparel-tech-pack-studio",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx server.ts",
+    "start": "node --import tsx server.ts",
+    "build": "vite build",
+    "preview": "vite preview",
+    "clean": "rm -rf dist server.js",
+    "lint": "tsc --noEmit",
+    "test": "node --import tsx scripts/test-local.mjs",
+    "test:e2e": "playwright test",
+    "test:e2e:fast": "node scripts/test-e2e-fast.mjs",
+    "check:speed": "node --import tsx scripts/check-phone-speed.mts",
+    "setup:vectorcraft": "sh scripts/setup-vectorcraft.sh"
+  },
+  "dependencies": {
+    "@pdf-lib/fontkit": "^1.1.1",
+    "@tailwindcss/vite": "^4.3.3",
+    "@tanstack/react-table": "9.3.1",
+    "@vitejs/plugin-react": "^6.1.1",
+    "bidi-js": "1.0.3",
+    "compression": "^1.8.2",
+    "dotenv": "^17.2.3",
+    "exceljs": "^4.4.0",
+    "express": "^5.3.0",
+    "fflate": "^0.8.4",
+    "lucide-react": "^0.546.0",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^6.5.438",
+    "qrcode": "^1.5.4",
+    "react": "^19.3.1",
+    "react-aria-components": "1.23.0",
+    "react-dom": "^19.3.1",
+    "vite": "^8.4.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.65.2",
+    "@types/compression": "^1.8.1",
+    "@types/express": "^5.0.6",
+    "@types/node": "^22.14.0",
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "^0.25.0",
+    "tailwindcss": "^4.3.3",
+    "tsx": "^4.21.0",
+    "typescript": "^7.0.2"
+  },
+  "packageManager": "bun@1.4.5",
+  "engines": {
+    "node": ">=24"
+  }
+}

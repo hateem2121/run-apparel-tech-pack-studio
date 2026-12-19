@@ -1,0 +1,120 @@
+{
+  "desktop": {
+    "recordedAt": "2026-11-30T09:42:29.471Z",
+    "viewport": {
+      "width": 1440,
+      "height": 900
+    },
+    "screens": {
+      "projects": {
+        "controls": 30,
+        "controlsUnder44": 5,
+        "controlsUnder24": 2,
+        "controlsOnFirstScreen": 30,
+        "pctTextUnder12": 32,
+        "pctTextUnder14": 54,
+        "sideways": false,
+        "axe": []
+      },
+      "new-pack": {
+        "controls": 45,
+        "controlsUnder44": 17,
+        "controlsUnder24": 3,
+        "controlsOnFirstScreen": 43,
+        "pctTextUnder12": 49,
+        "pctTextUnder14": 85,
+        "sideways": false,
+        "axe": []
+      },
+      "editor-simple": {
+        "controls": 50,
+        "controlsUnder44": 21,
+        "controlsUnder24": 0,
+        "controlsOnFirstScreen": 36,
+        "pctTextUnder12": 14,
+        "pctTextUnder14": 71,
+        "sideways": false,
+        "axe": []
+      },
+      "editor-expert": {
+        "controls": 67,
+        "controlsUnder44": 36,
+        "controlsUnder24": 5,
+        "controlsOnFirstScreen": 61,
+        "pctTextUnder12": 47,
+        "pctTextUnder14": 82,
+        "sideways": false,
+        "axe": []
+      },
+      "measurements": {
+        "controls": 81,
+        "controlsUnder44": 49,
+        "controlsUnder24": 9,
+        "controlsOnFirstScreen": 53,
+        "pctTextUnder12": 26,
+        "pctTextUnder14": 76,
+        "sideways": false,
+        "axe": []
+      }
+    }
+  },
+  "phone": {
+    "recordedAt": "2026-11-30T09:42:38.615Z",
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "screens": {
+      "projects": {
+        "controls": 23,
+        "controlsUnder44": 2,
+        "controlsUnder24": 1,
+        "controlsOnFirstScreen": 20,
+        "pctTextUnder12": 2,
+        "pctTextUnder14": 58,
+        "sideways": false,
+        "axe": []
+      },
+      "new-pack": {
+        "controls": 38,
+        "controlsUnder44": 3,
+        "controlsUnder24": 1,
+        "controlsOnFirstScreen": 26,
+        "pctTextUnder12": 41,
+        "pctTextUnder14": 87,
+        "sideways": false,
+        "axe": []
+      },
+      "editor-simple": {
+        "controls": 45,
+        "controlsUnder44": 1,
+        "controlsUnder24": 0,
+        "controlsOnFirstScreen": 23,
+        "pctTextUnder12": 19,
+        "pctTextUnder14": 60,
+        "sideways": false,
+        "axe": []
+      },
+      "editor-expert": {
+        "controls": 37,
+        "controlsUnder44": 1,
+        "controlsUnder24": 0,
+        "controlsOnFirstScreen": 21,
+        "pctTextUnder12": 13,
+        "pctTextUnder14": 65,
+        "sideways": false,
+        "axe": []
+      },
+      "measurements": {
+        "controls": 76,
+        "controlsUnder44": 13,
+        "controlsUnder24": 13,
+        "controlsOnFirstScreen": 17,
+        "pctTextUnder12": 42,
+        "pctTextUnder14": 64,
+        "sideways": false,
+        "axe": []
+      }
+    }
+  }
+}

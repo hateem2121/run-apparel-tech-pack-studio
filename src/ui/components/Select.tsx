@@ -1,0 +1,53 @@
+import { Check, ChevronDown } from 'lucide-react';
+import type { ReactNode } from 'react';
+import {
+  Button,
+  Label,
+  ListBox,
+  ListBoxItem,
+  Select as AriaSelect,
+  SelectValue,
+  Text,
+  type Key,
+  type ListBoxItemProps,
+} from 'react-aria-components';
+import { Popover } from './Popover';
+
+export type SelectProps = {
+  label: string;
+  value: Key | null;
+  onChange(value: Key | null): void;
+  children: ReactNode;
+  description?: string;
+  isDisabled?: boolean;
+};
+
+/** Choose one from a short list. The button and every option are at least 44px tall. */
+export function Select({ label, value, onChange, children, description, isDisabled }: SelectProps) {
+  return (
+    <AriaSelect value={value} onChange={onChange} isDisabled={isDisabled} className="flex flex-col gap-2">
+      <Label className="text-body font-semibold text-text">{label}</Label>
+      <Button className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 rounded-button border border-line-control bg-raised px-4 text-left text-body text-text outline-hidden data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-offset-2 data-focus-visible:outline-focus data-disabled:cursor-not-allowed data-disabled:opacity-50">
+        <SelectValue className="truncate data-placeholder:text-muted" />
+        <ChevronDown aria-hidden className="size-5 shrink-0 text-muted" />
+      </Button>
+      {description && <Text slot="description" className="text-[15px] text-muted">{description}</Text>}
+      <Popover>
+        <ListBox className="flex flex-col outline-hidden">{children}</ListBox>
+      </Popover>
+    </AriaSelect>
+  );
+}
+
+export function SelectItem(props: ListBoxItemProps & { children: string }) {
+  return (
+    <ListBoxItem
+      textValue={props.children}
+      {...props}
+      className="group flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-button px-3 text-body text-text outline-hidden data-focused:bg-wash data-selected:font-semibold"
+    >
+      {props.children}
+      <Check aria-hidden className="hidden size-5 text-accent group-data-selected:block" />
+    </ListBoxItem>
+  );
+}

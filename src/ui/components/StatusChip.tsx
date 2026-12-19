@@ -1,0 +1,21 @@
+import { AlertTriangle, Check, Circle, X } from 'lucide-react';
+
+export type StatusTone = 'done' | 'todo' | 'warning' | 'error';
+
+const TONES: Record<StatusTone, { icon: typeof Check; className: string }> = {
+  done: { icon: Check, className: 'text-accent' },
+  todo: { icon: Circle, className: 'text-muted' },
+  warning: { icon: AlertTriangle, className: 'text-text' },
+  error: { icon: X, className: 'text-danger' },
+};
+
+/** A word and an icon, never colour alone. */
+export function StatusChip({ tone, children }: { tone: StatusTone; children: string }) {
+  const { icon: Icon, className } = TONES[tone];
+  return (
+    <span className={`inline-flex items-center gap-1.5 rounded-chip bg-wash px-2.5 py-1 font-mono text-[13px] ${className}`}>
+      <Icon aria-hidden className="size-4 shrink-0" strokeWidth={2.5} />
+      {children}
+    </span>
+  );
+}

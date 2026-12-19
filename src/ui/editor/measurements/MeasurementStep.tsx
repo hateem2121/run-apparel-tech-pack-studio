@@ -1,0 +1,178 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Plus } from 'lucide-react';
+import { removeMeasurementFromDraft } from '../../../domain/measurementRemoval';
+import { addMeasurementRow } from './measurementTableHelpers';
+import type { TechPackProject } from '../../../domain/schemas';
+import { Button } from '../../components/Button';
+import { applyPomUpdate } from './applyPomUpdate';
+import { isMeasurementFilled, MeasurementCard } from './MeasurementCard';
+import { MeasurementDiagramPanel } from './MeasurementDiagramPanel';
+
+export type MeasurementStepProps = {
+  project: TechPackProject;
+  isReadOnly: boolean;
+  actorId: string;
+  onChangeProjectDraft(next: TechPackProject): void;
+  /** Switch to spreadsheet Table view for grading formulas or bulk checks. */
+  onOpenExpert?: () => void;
+};
+
+/**
+ * The Card view of the Measurements step: one measurement at a time alongside
+ * the interactive garment measurement diagram, with Back/Next and quick jump list.
+ */
+export function MeasurementStep({ project, isReadOnly, actorId, onChangeProjectDraft, onOpenExpert }: MeasurementStepProps) {
+  const rows = useMemo(
+    () => project.pointsOfMeasure.toSorted((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
+    [project.pointsOfMeasure],
+  );
+  const [index, setIndex] = useState(0);
+  const [moved, setMoved] = useState(false);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const clampedIndex = rows.length === 0 ? 0 : Math.max(0, Math.min(index, rows.length - 1));
+  const current = rows[clampedIndex];
+  const ready = rows.filter(isMeasurementFilled).length;
+
+  useEffect(() => {
+    if (index !== clampedIndex) setIndex(clampedIndex);
+  }, [index, clampedIndex]);
+
+  useEffect(() => {
+    if (moved) headingRef.current?.focus();
+  }, [index, moved]);
+
+  const handleAddMeasurement = () => {
+    if (isReadOnly) return;
+    const { project: next } = addMeasurementRow(project, actorId, new Date().toISOString());
+    onChangeProjectDraft(next);
+    setIndex(next.pointsOfMeasure.length - 1);
+    setMoved(true);
+  };
+
+  const handleDeleteCurrent = () => {
+    if (isReadOnly || !current) return;
+    const next = removeMeasurementFromDraft(project, current.id, new Date().toISOString());
+    if (!next) return;
+    onChangeProjectDraft(next);
+    setIndex(prev => Math.max(0, Math.min(prev, next.pointsOfMeasure.length - 1)));
+  };
+
+  if (!current) {
+    return (
+      <div className="flex flex-col items-start gap-4 rounded-panel bg-surface p-6">
+        <p className="text-muted">This pack has no measurements yet.</p>
+        {!isReadOnly && (
+          <Button variant="primary" onPress={handleAddMeasurement}>
+            <Plus className="size-4" aria-hidden />
+            Add first measurement
+          </Button>
+        )}
+      </div>
+    );
+  }
+
+  const go = (next: number) => {
+    setIndex(Math.max(0, Math.min(rows.length - 1, next)));
+    setMoved(true);
+  };
+
+  return (
+    <div className="flex flex-col gap-4 rounded-panel bg-surface p-4 font-display text-body text-text sm:gap-8 sm:p-8" data-testid="measurement-step">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="m-0 font-mono text-[13px] text-muted" aria-live="polite">
+          Measurement {clampedIndex + 1} of {rows.length} · {ready} filled in
+        </p>
+        {!isReadOnly && (
+          <Button size="small" className="hidden sm:inline-flex" onPress={handleAddMeasurement}>
+            <Plus className="size-4" aria-hidden />
+            Add measurement
+          </Button>
+        )}
+      </div>
+
+      <div className="grid gap-6 sm:gap-8 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start">
+        <MeasurementCard
+          key={current.id}
+          ref={headingRef}
+          pom={current}
+          sizes={project.sizeSystem.sizes}
+          isReadOnly={isReadOnly}
+          actorId={actorId}
+          onDelete={rows.length > 1 ? handleDeleteCurrent : undefined}
+          onChange={next => {
+            const updated = applyPomUpdate(project, current.id, () => next, actorId, new Date().toISOString());
+            if (updated !== project) onChangeProjectDraft(updated);
+          }}
+        />
+        <MeasurementDiagramPanel
+          project={project}
+          rows={rows}
+          activePom={current}
+          isReadOnly={isReadOnly}
+          onSelectPom={pomId => {
+            const targetIdx = rows.findIndex(r => r.id === pomId);
+            if (targetIdx >= 0) go(targetIdx);
+          }}
+          onChangeProjectDraft={onChangeProjectDraft}
+        />
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        {clampedIndex > 0 ? (
+          <Button onPress={() => go(clampedIndex - 1)}>← Back</Button>
+        ) : (
+          <span />
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {!isReadOnly && (
+            <Button size="small" className="sm:hidden" onPress={handleAddMeasurement}>
+              <Plus className="size-4" aria-hidden />
+              Add measurement
+            </Button>
+          )}
+          {clampedIndex < rows.length - 1 ? (
+            <Button onPress={() => go(clampedIndex + 1)}>
+              Next measurement →
+            </Button>
+          ) : (
+            <p className="m-0 text-[15px] font-semibold text-accent" data-testid="measurements-last-done">
+              {ready === rows.length ? 'All measurements filled in' : 'Last measurement'}
+            </p>
+          )}
+        </div>
+      </div>
+
+      <details className="group rounded-card bg-wash">
+        <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between rounded-card px-4 font-semibold outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus [&::-webkit-details-marker]:hidden">
+          All measurements ({rows.length})
+          <span aria-hidden className="transition-transform duration-(--ui) group-open:rotate-180">▾</span>
+        </summary>
+        <ol className="flex flex-col gap-1 px-2 pb-2">
+          {rows.map((row, rowIndex) => (
+            <li key={row.id}>
+              <button
+                type="button"
+                aria-current={rowIndex === clampedIndex ? 'step' : undefined}
+                onClick={() => go(rowIndex)}
+                className="flex min-h-11 w-full items-center justify-between gap-3 rounded-button px-3 text-left outline-hidden hover:bg-raised focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus aria-[current=step]:bg-raised aria-[current=step]:font-semibold"
+              >
+                <span className="[overflow-wrap:anywhere]" dir="auto">{row.name}</span>
+                <span className="shrink-0 text-[15px] text-muted">{isMeasurementFilled(row) ? 'Filled in' : 'To fill in'}</span>
+              </button>
+            </li>
+          ))}
+        </ol>
+      </details>
+
+      {onOpenExpert && (
+        <p className="text-[15px] text-muted">
+          Prefer a spreadsheet grid for grading formulas or bulk checks?{' '}
+          <button type="button" onClick={onOpenExpert} className="min-h-11 font-semibold text-text underline underline-offset-4 outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus">
+            Switch to Table view
+          </button>
+          .
+        </p>
+      )}
+    </div>
+  );
+}

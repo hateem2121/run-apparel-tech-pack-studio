@@ -1,0 +1,56 @@
+<!doctype html>
+<!-- Paper & Ink themes unlocked (Final Gate): follows device colour/contrast unless a saved theme is chosen. -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="preload" href="/src/assets/fonts/archivo-latin-wdth-100-125.woff2" as="font" type="font/woff2" crossorigin />
+    <title>RUN APPAREL Tech Pack Studio</title>
+    <script>
+      // Restore saved theme before first paint (Final Gate) and start the first
+      // requests while the app's code downloads (Plan 2, Task 2): the account
+      // check, and the pack when the address names one. The app takes these
+      // answers once (src/services/apiClient.ts takeEarlyRequest).
+      (function () {
+        try {
+          var savedTheme = localStorage.getItem('run_techpack_theme');
+          if (savedTheme === 'light' || savedTheme === 'dark' || savedTheme === 'high-contrast') {
+            document.documentElement.dataset.theme = savedTheme;
+          }
+          var headers = {
+            'Content-Type': 'application/json',
+            'x-dev-actor-fixture': localStorage.getItem('run_techpack_dev_actor_fixture') || 'customer_alpha'
+          };
+          var get = function (path) { return fetch(path, { credentials: 'same-origin', headers: headers }); };
+          var early = { '/api/v1/system/status': get('/api/v1/system/status') };
+          var query = new URLSearchParams(location.search);
+          if (query.get('view') === 'specification' && query.get('project')) {
+            var pack = '/api/v1/projects/' + encodeURIComponent(query.get('project'));
+            early[pack] = get(pack);
+            // The editor's code too; the build fills in its file names (vite.config.ts).
+            var editorCode = /*EDITOR_CODE*/[];
+            editorCode.forEach(function (href) {
+              var link = document.createElement('link');
+              link.rel = 'modulepreload';
+              link.href = href;
+              document.head.appendChild(link);
+            });
+          }
+          window.__studioEarly = early;
+        } catch (error) {
+          window.__studioEarly = {};
+        }
+      })();
+    </script>
+    <meta name="description" content="Standalone manufacturing specification and tech pack engineering system for apparel and sewn products." />
+    <meta property="og:title" content="RUN APPAREL Tech Pack Studio" />
+    <meta property="og:description" content="Standalone manufacturing specification and tech pack engineering system for apparel and sewn products." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+  </head>
+  <body class="bg-bg text-text antialiased selection:bg-btn-bg selection:text-btn-text">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+

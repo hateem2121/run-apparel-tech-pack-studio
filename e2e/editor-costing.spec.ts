@@ -1,0 +1,95 @@
+import { expect, test, type Page } from '@playwright/test';
+import { axeViolations, measureScreen, type ScreenMetrics } from './support/metrics.ts';
+import { devHeaders, goToStep, openPack, setTheme, signInAs } from './support/studio.ts';
+import type { TechPackProject } from '../src/domain/schemas.ts';
+
+// Plan 3, Task 11: Costing (staff only).
+
+const PANEL = '[data-testid="step-panel"]';
+const WIDTHS = [320, 390, 640, 768, 1280, 1440];
+
+function expectCalm(m: ScreenMetrics, label: string) {
+  expect.soft(m.controlsUnder44, `${label}: controls under 44px`).toBe(0);
+  expect.soft(m.pctTextUnder12, `${label}: text under 12px`).toBe(0);
+  expect.soft(m.nestedBorders, `${label}: boxes inside boxes`).toBe(0);
+  expect.soft(m.borderColours, `${label}: line colours`).toBeLessThanOrEqual(3);
+  expect.soft(m.fontSizes, `${label}: text sizes`).toBeLessThanOrEqual(5);
+  expect.soft(m.primaryButtons, `${label}: main buttons`).toBeLessThanOrEqual(1);
+  expect.soft(m.pctUppercaseText, `${label}: text in capitals`).toBeLessThanOrEqual(10);
+  expect.soft(m.sideways, `${label}: page scrolls sideways`).toBe(false);
+}
+
+let counter = 0;
+async function makePack(page: Page, role: 'run_staff' | 'customer_alpha') {
+  counter += 1;
+  const res = await page.request.post('/api/v1/projects', {
+    headers: devHeaders(role),
+    data: {
+      styleCode: `CST-${Date.now().toString(36).toUpperCase()}-${counter}`,
+      styleName: `Costing hoodie ${counter}`,
+      categoryId: 'hoodies_sweatshirts',
+    },
+  });
+  expect(res.status(), await res.text()).toBe(201);
+  return ((await res.json()) as { project: TechPackProject }).project;
+}
+
+test('costing meets the rules at six widths with zero sideways scroll at 320px', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'widths are set here');
+  test.setTimeout(120_000);
+  await signInAs(page, 'run_staff');
+  const pack = await makePack(page, 'run_staff');
+
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: width < 640 ? 844 : 900 });
+    await openPack(page, pack.id);
+    await goToStep(page, 'Costing (staff only)');
+    await expect(page.getByTestId('costing-panel')).toBeVisible();
+    if (width === 320) {
+      await page.getByTestId('costing-panel').getByRole('button', { name: 'Add line' }).click();
+    }
+    const m = await measureScreen(page, PANEL);
+    expectCalm(m, `costing at ${width}px`);
+    const pageSideways = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    expect(pageSideways, `page sideways scroll at ${width}px`).toBe(false);
+  }
+});
+
+test('costing is clean under axe in three looks', async ({ page }) => {
+  await signInAs(page, 'run_staff');
+  const pack = await makePack(page, 'run_staff');
+  await openPack(page, pack.id);
+  await goToStep(page, 'Costing (staff only)');
+  await page.getByTestId('costing-panel').getByRole('button', { name: 'Add line' }).click();
+  for (const theme of ['light', 'dark', 'high-contrast'] as const) {
+    await setTheme(page, theme);
+    expect(await axeViolations(page, [PANEL]), `costing ${theme}`).toEqual([]);
+  }
+});
+
+test('staff saves costing with totals in words and numbers, and a customer never sees costing (and API returns 403)', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'API and role check; once is enough');
+  await signInAs(page, 'run_staff');
+  const staffPack = await makePack(page, 'run_staff');
+  await openPack(page, staffPack.id);
+  await goToStep(page, 'Costing (staff only)');
+
+  const panel = page.getByTestId('costing-panel');
+  await panel.getByRole('button', { name: 'Add line' }).click();
+  await panel.getByLabel('Line 1 description').fill('Heavy fleece 420 gsm');
+  await panel.getByLabel('Line 1 consumption').fill('1.5');
+  await panel.getByLabel('Line 1 unit price').fill('400');
+  await panel.getByRole('button', { name: 'Save costing' }).click();
+  await expect(panel.getByRole('status')).toContainText('Costing saved');
+  await expect(panel.getByTestId('costing-totals-words')).toContainText('600.00');
+
+  // Switch to customer: costing place is absent from navigation and API returns 403.
+  await signInAs(page, 'customer_alpha');
+  const custPack = await makePack(page, 'customer_alpha');
+  await openPack(page, custPack.id);
+  await expect(page.getByRole('button', { name: /Costing/ })).toHaveCount(0);
+  const res = await page.request.get(`/api/v1/projects/${custPack.id}/costing`, {
+    headers: devHeaders('customer_alpha'),
+  });
+  expect(res.status()).toBe(403);
+});

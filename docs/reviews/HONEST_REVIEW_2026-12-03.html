@@ -1,0 +1,528 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tech Pack Studio: an honest check-up (3 Dec 2026)</title>
+<style>
+  :root{
+    --bg:#f1efea;--surface:#faf9f6;--wash:#e4e1d8;--raised:#ffffff;--text:#1d1f1a;--muted:#62655a;
+    --line:rgba(29,31,26,.18);--line-control:rgba(29,31,26,.55);--volt:#cdf345;--volt-deep:#586c05;--danger:#b3261e;
+    --amber:#8a5a00;--good:#3c5a06;
+    --display:'Archivo',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+    --serif:'Instrument Serif',Georgia,serif;
+    --mono:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
+  }
+  @media (prefers-color-scheme:dark){:root{
+    --bg:#1c1f18;--surface:#23271f;--wash:#2c3126;--raised:#363c2f;--text:#ecebe4;--muted:#a2a695;
+    --line:rgba(236,235,228,.18);--line-control:rgba(236,235,228,.55);--volt-deep:#cdf345;--danger:#f2b8b5;--amber:#f0c36b;--good:#cdf345;}}
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important;animation:none!important}}
+  body{margin:0;background:var(--bg);color:var(--text);font:17px/1.55 var(--display)}
+  ::selection{background:var(--volt);color:#1d1f1a}
+  a{color:inherit;text-decoration-color:var(--volt-deep);text-underline-offset:3px}
+  a:focus-visible,button:focus-visible,summary:focus-visible{outline:3px solid var(--volt-deep);outline-offset:3px;border-radius:6px}
+  .wrap{max-width:1080px;margin:0 auto;padding:0 24px}
+  header.top{padding:64px 0 40px}
+  .kicker{font:500 13px/1.4 var(--mono);text-transform:uppercase;letter-spacing:.1em;color:var(--muted)}
+  h1{font-weight:860;font-stretch:122%;text-transform:uppercase;line-height:.95;font-size:clamp(36px,6vw,64px);margin:12px 0 18px;letter-spacing:-.01em}
+  h1 em,h2 em{font-family:var(--serif);font-style:italic;font-weight:400;text-transform:none;letter-spacing:0}
+  h2{font-weight:820;font-stretch:115%;text-transform:uppercase;font-size:clamp(26px,3.6vw,38px);line-height:1;margin:0 0 8px}
+  h3{font-size:21px;margin:28px 0 8px;line-height:1.25}
+  p{max-width:68ch;margin:0 0 14px}
+  .lead{font-size:20px;max-width:60ch}
+  section{padding:56px 0;border-top:1px solid var(--line)}
+  .num{font:500 13px var(--mono);color:var(--volt-deep);letter-spacing:.08em}
+  nav.toc{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}
+  nav.toc a{font:500 13px var(--mono);text-transform:uppercase;letter-spacing:.06em;text-decoration:none;padding:12px 14px;min-height:44px;display:inline-flex;align-items:center;background:var(--surface);border-radius:10px}
+  nav.toc a:hover{background:var(--wash)}
+  .grid{display:grid;gap:18px}
+  .g2{grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+  .g3{grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}
+  .card{background:var(--surface);border-radius:12px;padding:22px}
+  .card h3{margin-top:0}
+  .light{display:inline-flex;align-items:center;gap:8px;font:600 13px var(--mono);text-transform:uppercase;letter-spacing:.06em;padding:6px 10px;border-radius:6px;background:var(--wash)}
+  .dot{width:12px;height:12px;border-radius:50%}
+  .red .dot{background:var(--danger)} .amber .dot{background:#d99a00} .green .dot{background:#6f8f00}
+  .big{font-weight:820;font-size:40px;line-height:1;font-stretch:115%}
+  .small{font-size:15px;color:var(--muted)}
+  table{width:100%;border-collapse:collapse;font-size:16px}
+  th{font:600 12px/1.3 var(--mono);text-transform:uppercase;letter-spacing:.06em;color:var(--muted);text-align:left;padding:12px 10px}
+  td{padding:14px 10px;vertical-align:top;border-top:1px solid var(--line)}
+  .scroll{overflow-x:auto;background:var(--surface);border-radius:12px;padding:6px 8px}
+  .tag{display:inline-block;font:600 12px var(--mono);padding:3px 8px;border-radius:6px;white-space:nowrap}
+  .t-high{background:#f6d6d3;color:#7a1712} .t-med{background:#f4e3b8;color:#5a3d00} .t-low{background:var(--wash);color:var(--text)}
+  .t-yes{background:#e3efc0;color:#2f4300} .t-part{background:#f4e3b8;color:#5a3d00} .t-no{background:#f6d6d3;color:#7a1712}
+  code{font:14px var(--mono);background:var(--wash);padding:1px 6px;border-radius:6px;word-break:break-word}
+  .note{background:var(--wash);border-radius:12px;padding:16px 18px;margin:18px 0}
+  .note strong{font-family:var(--mono);font-size:13px;text-transform:uppercase;letter-spacing:.06em}
+  ul.clean{padding-left:20px;margin:0 0 14px}
+  ul.clean li{margin:6px 0;max-width:70ch}
+
+  /* before / after drawings */
+  .ba{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:18px;margin:18px 0 8px}
+  .frame{border-radius:12px;overflow:hidden;background:var(--surface)}
+  .frame .cap{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;font:600 12px var(--mono);text-transform:uppercase;letter-spacing:.08em}
+  .frame.before .cap{background:#f6d6d3;color:#7a1712}
+  .frame.after .cap{background:#e3efc0;color:#2f4300}
+  .stage{padding:16px;min-height:220px}
+  .draw-note{font-size:14px;color:var(--muted);margin-top:6px}
+
+  /* "before" look: cramped, boxed, tiny caps (drawn from measured facts) */
+  .old{font-family:var(--display);color:#1C1917;background:#FAF9F5;border:1px solid #1C1917;padding:4px}
+  .old *{box-sizing:border-box}
+  .old .bx{border:1px solid #D6D3CD;padding:4px;margin:3px 0;background:#fff}
+  .old .bx2{border:1px solid #A8A29E;padding:3px;margin:2px 0}
+  .old .cap10{font:700 10px/1.2 var(--mono);text-transform:uppercase;letter-spacing:.08em;color:#57534E}
+  .old .cap11{font:700 11px/1.2 var(--mono);text-transform:uppercase;letter-spacing:.06em}
+  .old .row{display:flex;flex-wrap:wrap;gap:3px;align-items:center}
+  .old .btn{border:1px solid #1C1917;font:700 10px var(--mono);text-transform:uppercase;padding:3px 5px;background:#fff}
+  .old .btn.ink{background:#141413;color:#FAF9F5}
+  .old .tiny{width:14px;height:18px;border:1px solid #A8A29E;display:inline-block;background:#fff;vertical-align:middle}
+  .old .tol{width:30px;height:18px;border:1px solid #A8A29E;display:inline-block;background:#fff;vertical-align:middle}
+  .old table{font-size:10px}
+  .old td,.old th{border:1px solid #D6D3CD;padding:2px 3px;font-size:10px}
+
+  /* "after" look: roomy */
+  .new{font-family:var(--display);color:var(--text)}
+  .new .panel{background:var(--raised);border-radius:12px;padding:20px}
+  .new .band{background:var(--wash);border-radius:12px;padding:16px;margin-top:14px}
+  .new label{display:block;font-size:15px;color:var(--muted);margin-bottom:6px}
+  .new .field{display:flex;align-items:center;gap:10px;margin-bottom:14px}
+  .new .input{min-width:96px;height:56px;border:1px solid var(--line-control);border-radius:10px;display:inline-flex;align-items:center;padding:0 14px;font:600 22px var(--mono);background:var(--raised)}
+  .new .unit{font:500 16px var(--mono);color:var(--muted)}
+  .new .pbtn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 20px;border-radius:10px;background:#1d1f1a;color:var(--volt);font-weight:700}
+  .new .sbtn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 18px;border-radius:10px;background:var(--wash);font-weight:600}
+  .new h4{margin:0 0 4px;font-size:22px}
+  .new .step{font:500 13px var(--mono);color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+  .chip{display:inline-flex;gap:6px;align-items:center;font:600 13px var(--mono);padding:4px 10px;border-radius:6px;background:var(--wash)}
+  .phone{width:240px;margin:0 auto;border-radius:28px;padding:12px;background:#1d1f1a}
+  .phone .screen{border-radius:18px;overflow:hidden;min-height:420px;background:var(--bg)}
+  .barchart{display:grid;gap:10px}
+  .bar{display:grid;grid-template-columns:150px 1fr 60px;gap:10px;align-items:center;font-size:15px}
+  .bar .track{height:14px;background:var(--wash);border-radius:7px;overflow:hidden}
+  .bar .fill{height:100%;background:var(--danger)}
+  .bar .fill.ok{background:#6f8f00}
+  footer{padding:48px 0 80px;color:var(--muted);font-size:15px;border-top:1px solid var(--line)}
+  @media (max-width:520px){.wrap{padding:0 16px}.bar{grid-template-columns:110px 1fr 48px}body{font-size:16px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="top">
+  <div class="kicker">[ RUN APPAREL · Tech Pack Studio ] · Honest check-up · Thursday 3 December 2026</div>
+  <h1>Strong engine. Hard <em>screens.</em></h1>
+  <p class="lead">I looked at the studio the way a school nurse looks at a pupil: I measured it, tested it and listened. This page tells you what I found in simple words. Pictures show how things look now and how they should look.</p>
+  <p class="small">Branch checked: <code>feature/redesign-1</code> at commit <code>7c4809d</code>. Everything here comes from a file I opened, a test I ran, a page I measured or a web page I read today. Anything I could not check says <strong>"not checked"</strong>.</p>
+  <nav class="toc" aria-label="Sections">
+    <a href="#answers">№01 Short answers</a>
+    <a href="#checked">№02 What I checked</a>
+    <a href="#good">№03 Good news</a>
+    <a href="#pain">№04 Pain points</a>
+    <a href="#easy">№05 Easy to use?</a>
+    <a href="#look">№06 Look and feel</a>
+    <a href="#bugs">№07 Bugs and clean-up</a>
+    <a href="#help">№08 Free helpers</a>
+    <a href="#plan">№09 The fix plan</a>
+    <a href="#notchecked">№10 Not checked</a>
+    <a href="#questions">№11 Your decisions</a>
+  </nav>
+</header>
+
+<!-- 01 -->
+<section id="answers">
+  <div class="num">№01</div>
+  <h2>The short <em>answers.</em></h2>
+  <p>You asked five questions. Here are five plain answers.</p>
+  <div class="grid g2">
+    <div class="card">
+      <span class="light amber"><span class="dot"></span>Partly</span>
+      <h3>1. Is the tech pack system complete?</h3>
+      <p><strong>The engine is almost complete. The screens are not, and nobody outside this Mac can use it yet.</strong></p>
+      <p class="small">Think of a car with a great engine but a dashboard full of tiny switches with no labels. It drives, but only the person who built it can drive it. Also, it only lives in your garage: the studio runs on this Mac only. Putting it online is parked (<code>docs/IMPLEMENTATION_STATUS.md</code>).</p>
+    </div>
+    <div class="card">
+      <span class="light amber"><span class="dot"></span>Half</span>
+      <h3>2. Does it fix what people complain about?</h3>
+      <p><strong>It fixes most of the problems people have with the paper itself. It does not yet fix the problems they have with the tool.</strong></p>
+      <p class="small">Paper problems (missing tolerances, no grading, vague seams, old versions): mostly covered. Tool problems (hard to learn, small buttons, can't use it on a phone, factories can't log in, no undo, no paste from Excel): not covered yet. See №04.</p>
+    </div>
+    <div class="card">
+      <span class="light red"><span class="dot"></span>No, and nobody can</span>
+      <h3>3. Did I read every discussion online?</h3>
+      <p><strong>No. Nobody can read everything.</strong> Today I read 9 sources: factory and agency articles, review sites with 28 Techpacker reviews, Centric PLM reviews, and Reddit threads.</p>
+      <p class="small">Reddit blocked my page reader, so for Reddit I only saw titles and the top lines of comments. The list of sources is in №08.</p>
+    </div>
+    <div class="card">
+      <span class="light amber"><span class="dot"></span>Half</span>
+      <h3>4. Industrial grade, and easy enough for a 5th grader?</h3>
+      <p><strong>Industrial grade on the inside: mostly yes. Easy for a 5th grader: no, not yet.</strong></p>
+      <p class="small">160 of 160 tests pass. But the "New tech pack" window opens with words like "SCHEMA v1.0.0" and "origin = missing". One help sentence reads at grade 14.6, which is university level. See №05.</p>
+    </div>
+    <div class="card" style="grid-column:1/-1">
+      <span class="light red"><span class="dot"></span>You are right</span>
+      <h3>5. Are the look, feel and motion perfect?</h3>
+      <p><strong>No. I agree with you: the screens need a full makeover.</strong> They have boxes inside boxes, tiny capital letters everywhere, and number boxes only 14 pixels wide on a laptop and on a phone. The Menu button even shows on a big desktop screen. Movement is almost absent: there are 7 colour fades, 2 pulsing loaders and nothing else. There is no dark mode. The numbers and pictures are in №06.</p>
+    </div>
+  </div>
+</section>
+
+<!-- 02 -->
+<section id="checked">
+  <div class="num">№02</div>
+  <h2>What I <em>checked.</em></h2>
+  <p>I did not only read the code. I ran it and measured it. All tests used a throwaway copy of the studio (port 3995, a temporary data folder). Your real data in <code>.data/storage</code> was not touched. When I finished I stopped that copy.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Check</th><th>Result</th><th>What it means</th></tr></thead>
+    <tbody>
+      <tr><td>All automatic tests (<code>npm test</code>)</td><td><span class="tag t-yes">160 of 160 pass</span> in 33.8 s</td><td>The engine works the way its tests say.</td></tr>
+      <tr><td>Type check (<code>tsc --noEmit</code>)</td><td><span class="tag t-yes">exit 0</span></td><td>No code-spelling mistakes the computer can find.</td></tr>
+      <tr><td>Production build (into a temporary folder)</td><td><span class="tag t-yes">exit 0</span>, 276 ms</td><td>It builds. The biggest pieces are the PDF reader (444 KB) and the main code (401 KB, 123 KB zipped).</td></tr>
+      <tr><td>7 screens × 5 sizes (1440, 1024, 768, 390, 320 px wide)</td><td>35 measurements</td><td>Boxes, text sizes, buttons, sideways scrolling and console errors. <span class="tag t-yes">0 console errors</span> on all 35.</td></tr>
+      <tr><td>Accessibility robot (axe)</td><td><span class="tag t-yes">0 problems</span> on 5 screens</td><td>From your 30 Nov record in <code>e2e/baseline.json</code>. I did not re-run axe today.</td></tr>
+      <tr><td>Code scan</td><td>counts in №06 and №07</td><td>Borders, tiny text, capitals, colours, unused code, duplicates.</td></tr>
+      <tr><td>Reading level</td><td>grade 3.7 to 14.7</td><td>I scored 4 help sentences with the same formula your redesign plan uses.</td></tr>
+      <tr><td>Web research</td><td>9 sources</td><td>Listed in №08 with dates.</td></tr>
+    </tbody>
+  </table></div>
+  <div class="note"><strong>Why there are drawings, not screenshots:</strong> this conversation is in Plan mode, which stops me saving files outside the plan folder, and that includes screenshots. So the "now" pictures below are drawings based on the measured numbers, and each one says so. Switch me to Build mode and I can add real screenshots.</div>
+</section>
+
+<!-- 03 -->
+<section id="good">
+  <div class="num">№03</div>
+  <h2>The good <em>news.</em></h2>
+  <p>Before the hard part: a lot here is better than most paid tools.</p>
+  <div class="grid g3">
+    <div class="card"><h3>It never guesses numbers</h3><p class="small">Empty boxes stay empty and are marked "missing". Factories say a wrong number is worse than a blank one. A blank gets a question; a wrong value gets sewn (HLN Apparel template, 2026).</p></div>
+    <div class="card"><h3>Deep garment knowledge</h3><p class="small">79 templates, 75 standard measurements, 5 grading methods, ISO seam and stitch types, label sheets for EU, UK, US, Canada, Saudi Arabia and UAE, kids' safety, packaging, costing, lab dips and sample rounds.</p></div>
+    <div class="card"><h3>Safe saving</h3><p class="small">Two people can't overwrite each other's work by accident. Backups run at start, every 6 hours and at shutdown, and each one is test-restored.</p></div>
+    <div class="card"><h3>Clean PDFs</h3><p class="small">The PDF passes 105 of 106 PDF/UA rules (veraPDF 1.30.0). The compact sample-room pack is 10 pages instead of 14.</p></div>
+    <div class="card"><h3>Version proof</h3><p class="small">Every sent pack is frozen with a fingerprint (SHA-256), so nobody can quietly change it later.</p></div>
+    <div class="card"><h3>A plan already exists</h3><p class="small"><code>docs/REDESIGN_PLAN_2026-11-30.md</code> points the right way. Only Task 1 of 9 is done (the test harness).</p></div>
+  </div>
+</section>
+
+<!-- 04 -->
+<section id="pain">
+  <div class="num">№04</div>
+  <h2>What people <em>complain</em> about.</h2>
+  <p>I grouped what factories, designers and software reviewers complain about. Then I checked whether the studio fixes each problem.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>People say…</th><th>Who said it</th><th>Studio today</th><th>Proof</th></tr></thead>
+    <tbody>
+      <tr><td>"No tolerance on measurements, so the factory picks its own."</td><td>Genpire (Aug 2026), Franky Dune, Fexwear: 35% of rejects</td><td><span class="tag t-yes">Fixed</span></td><td>Tolerance on every measurement; missing ones are flagged.</td></tr>
+      <tr><td>"The pack doesn't say <em>how</em> to measure."</td><td>Franky Dune (Nov 2025)</td><td><span class="tag t-yes">Fixed</span></td><td>Each measurement has a method, and a pin can link it to the drawing.</td></tr>
+      <tr><td>"No grading, or wrong jumps between sizes."</td><td>Genpire, Skema3D, Fexwear: 22% of rejects</td><td><span class="tag t-yes">Fixed</span></td><td>5 grading methods, with a warning for loops in formulas.</td></tr>
+      <tr><td>"'Overlock' could mean five different seams."</td><td>Franky Dune; Fexwear: 48% of rejects</td><td><span class="tag t-part">Partly</span></td><td>ISO 4915/4916 seam and stitch types exist. Nothing checks that the factory owns that machine.</td></tr>
+      <tr><td>"The factory used the old file."</td><td>Techpacker co-founder (Reddit, Mar 2026), Hook &amp; Eye</td><td><span class="tag t-part">Partly</span></td><td>Frozen versions with fingerprints. But "Rev 1.0" and the submission number confuse people (your plan, Plan 4).</td></tr>
+      <tr><td>"Pages contradict each other."</td><td>Hook &amp; Eye, Trade With Viet</td><td><span class="tag t-yes">Fixed</span></td><td>One set of data prints every page, so the pages can't disagree.</td></tr>
+      <tr><td>"Sample rounds go 4 or 5 deep."</td><td>Techpacker co-founder (Reddit, May 2026)</td><td><span class="tag t-part">Built, untried</span></td><td>Sample rounds, fit comments and decisions exist (29 Nov). No real person has used them yet.</td></tr>
+      <tr><td>"It's hard to learn; the words aren't clear; too many clicks."</td><td>Centric PLM reviews (G2, Capterra 2026), FlexPLM users</td><td><span class="tag t-no">Not fixed</span></td><td>Trade words and short forms on most screens (№05). The editor shows 36 to 61 controls on its first screen.</td></tr>
+      <tr><td>"Controls are invisible or tiny."</td><td>Techpacker review (Capterra, May 2025)</td><td><span class="tag t-no">Not fixed</span></td><td>Number boxes are 14 px wide on a laptop and a phone. Small text classes are used 486 times.</td></tr>
+      <tr><td>"I can't use it on my phone."</td><td>Techpacker review (Capterra, Nov 2020)</td><td><span class="tag t-no">Not fixed</span></td><td>Measurements can't be typed on a phone; the design-concepts page scrolls sideways.</td></tr>
+      <tr><td>"Lost my work" / "slow" / "glitches when I type fast."</td><td>Techpacker reviews 2019–2025</td><td><span class="tag t-yes">Mostly fixed</span></td><td>Safe saving, conflict warnings and tested backups. No undo button in the pack editor yet.</td></tr>
+      <tr><td>"Copying from Excel doesn't work well."</td><td>Techpacker review (Mar 2025), Centric reviews (bulk import)</td><td><span class="tag t-part">Partly</span></td><td>You can import CSV or XLSX files, but you can't paste a block of cells into the measurement table.</td></tr>
+      <tr><td>"The factory speaks another language."</td><td>Trade With Viet; the open-source techpack-ai-builder prints Spanish, English and Chinese</td><td><span class="tag t-no">By your choice</span></td><td>Your 29 Nov decision: factory text stays in English. Label sheets do have legal languages.</td></tr>
+      <tr><td>"Factories and customers can't log in from where they are."</td><td>Techpacker reviews (cloud praised; offline wished for)</td><td><span class="tag t-no">Not yet</span></td><td>The studio runs on this Mac only; hosting is parked. Factories reply by sending a file back.</td></tr>
+      <tr><td>"Packaging, labels and care symbols get forgotten."</td><td>Trade With Viet, Skema3D</td><td><span class="tag t-yes">Fixed</span></td><td>Label sheets per market, care symbols, packaging parts.</td></tr>
+      <tr><td>"Artwork says 'centre chest' instead of measured positions."</td><td>Genpire: "the most common cause of a reprint"</td><td><span class="tag t-low">Not checked</span></td><td>The artwork feature exists (<code>docs/ARTWORK_AND_DECORATION.md</code>); I did not test whether it forces a measured position.</td></tr>
+    </tbody>
+  </table></div>
+  <p class="small" style="margin-top:12px">In one line: <strong>the studio has answered the factories. It has not yet answered the people who have to use it.</strong></p>
+</section>
+
+<!-- 05 -->
+<section id="easy">
+  <div class="num">№05</div>
+  <h2>Could a 5th grader <em>use it?</em></h2>
+  <p>Not today. The engine is grown-up, and that is good. But the screens talk like the engine. Here is what the screen says now, and what it should say.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>The screen says now</th><th>Where</th><th>It should say</th></tr></thead>
+    <tbody>
+      <tr><td><code>NEW SPECIFICATION DOSSIER · SCHEMA v1.0.0</code></td><td>New-pack window, <code>CreateProjectModal.tsx:123</code></td><td>New tech pack</td></tr>
+      <tr><td>"Initializes structural Points of Measure (POM), Bill of Materials (BOM), and Construction slots with origin="missing"—zero invented factory values." <span class="tag t-high">grade 14.6</span></td><td><code>CreateProjectModal.tsx:132</code></td><td>"We start you with empty boxes. We never guess a number for you." <span class="tag t-yes">grade 2</span></td></tr>
+      <tr><td>"Docked specification tree, multi-size sticky POM matrix, formula bar, and provenance inspector." <span class="tag t-high">grade 14.7</span></td><td>New-pack window</td><td>"Expert view: every size side by side in one big table."</td></tr>
+      <tr><td>"Can be converted losslessly (`cm`, `mm`, `in`) anytime." (the back-ticks show on screen)</td><td><code>CreateProjectModal.tsx:305</code></td><td>"You can switch between cm, mm and inches later."</td></tr>
+      <tr><td><code>0/3 POMS SPECIFIED</code></td><td>Editor side list</td><td>0 of 3 measurements filled in</td></tr>
+      <tr><td><code>0/2 BOM · 2 CW</code></td><td>Editor side list</td><td>0 of 2 materials · 2 colours</td></tr>
+      <tr><td><code>3 CRITICAL GAPS</code></td><td>Editor side list</td><td>3 things to fix before sending</td></tr>
+      <tr><td><code>Step Δ · Asymmetric · Formula · Manual · N/A (1-Size)</code></td><td>Measurements, <code>ProjectWorkspace.tsx:3441</code></td><td>Same jump each size · Different jumps · Use a rule · Type each size · One size only</td></tr>
+      <tr><td><code>MISS</code></td><td>Measurement cells, <code>ProjectWorkspace.tsx:1333</code></td><td>Empty</td></tr>
+      <tr><td><code>TOL -/+</code></td><td>Measurement table header</td><td>Allowed difference (±)</td></tr>
+      <tr><td><code>Workspace Editing Mode: GUIDED / PROFESSIONAL</code></td><td>Editor top bar</td><td>View: Simple / Expert</td></tr>
+    </tbody>
+  </table></div>
+  <div class="note"><strong>Good sign:</strong> one help line already reads at grade 3.7: "The base size is the one you start from when calculating other sizes." Every screen should sound like that. The rule should be: the plain word first, then the trade word, small, after it: "Measurements (POM)".</div>
+  <h3>Too many buttons at once</h3>
+  <p>Your own goal (30 Nov plan) is <strong>15 controls or fewer</strong> on a beginner's first screen. Today's count, measured:</p>
+  <div class="barchart" role="img" aria-label="Controls on the first screen compared with the target of 15">
+    <div class="bar"><span>Goal</span><span class="track"><span class="fill ok" style="width:24%;display:block"></span></span><b>15</b></div>
+    <div class="bar"><span>Projects</span><span class="track"><span class="fill" style="width:43%;display:block"></span></span><b>27</b></div>
+    <div class="bar"><span>Editor, Guided</span><span class="track"><span class="fill" style="width:57%;display:block"></span></span><b>36</b></div>
+    <div class="bar"><span>New pack</span><span class="track"><span class="fill" style="width:69%;display:block"></span></span><b>43</b></div>
+    <div class="bar"><span>Measurements</span><span class="track"><span class="fill" style="width:84%;display:block"></span></span><b>53</b></div>
+    <div class="bar"><span>Editor, Expert</span><span class="track"><span class="fill" style="width:97%;display:block"></span></span><b>61</b></div>
+  </div>
+  <p class="small" style="margin-top:10px">Desktop, 1440 × 900. Projects and Editor (Guided) were measured today; the others come from <code>e2e/baseline.json</code> (30 Nov).</p>
+</section>
+
+<!-- 06 -->
+<section id="look">
+  <div class="num">№06</div>
+  <h2>Look, feel and <em>movement.</em></h2>
+  <p>You said it feels crowded and the borders choke the page. The numbers agree.</p>
+  <div class="grid g3">
+    <div class="card"><div class="big">1,028</div><p class="small">places in the code that draw a plain border line, plus 30 divider rules. The Editor shows <strong>47 boxed things</strong> on its first desktop screen, in <strong>10 different border colours</strong>.</p></div>
+    <div class="card"><div class="big">486</div><p class="small">uses of tiny text (9, 10 or 11 px). Your brand says reading text is 17 px and nothing people read goes below 12 px. On the Projects screen, 32% of the text is under 12 px (30 Nov record).</p></div>
+    <div class="card"><div class="big">301</div><p class="small">places that turn words into CAPITAL LETTERS. Capitals are slower to read and look like shouting.</p></div>
+    <div class="card"><div class="big">14 px</div><p class="small">is the width of the boxes where you type a size's measurement, at laptop (1024) and phone (390) widths. A typed "52.5" can't be seen. At 1440 they are 63 px.</p></div>
+    <div class="card"><div class="big">2 rows</div><p class="small">The top bar wraps to 113 px at 1024 px wide, and to 217 px on the Projects screen at 320 px. The Menu button shows at 1024 <em>and</em> 1440 px, where it should be hidden.</p></div>
+    <div class="card"><div class="big">2 systems</div><p class="small">for colour that fight each other: hard-coded colours (<code>#1C1917</code> appears 89 times in one file) and 919 Tailwind grey classes. The proper tokens exist but are skipped.</p></div>
+    <div class="card"><div class="big">9</div><p class="small">pieces of movement in the whole app: 7 colour fades and 2 pulsing loaders. Nothing helps your eye follow what changed. Reduced motion is respected, which is good.</p></div>
+    <div class="card"><div class="big">0</div><p class="small">dark mode or high-contrast mode. Your brand has both: The Night Shift and High Contrast.</p></div>
+    <div class="card"><div class="big">20</div><p class="small">phone screens tall: the Templates page on a 320 px phone (2,788 words). The Design-concepts page scrolls sideways on phones.</p></div>
+  </div>
+
+  <h3>Picture 1: Boxes inside boxes, or space</h3>
+  <div class="ba">
+    <div class="frame before"><div class="cap"><span>Now</span><span>drawing from measured facts</span></div>
+      <div class="stage">
+        <div class="old">
+          <div class="bx"><div class="cap10">Chapter 01 · Guided editor</div><div class="cap11">STYLE AND SIZES</div>
+            <div class="bx2"><div class="cap11">STYLE AND SIZES</div>
+              <div class="bx"><div class="cap10">STYLE CODE *</div><div class="bx2" style="height:16px"></div></div>
+              <div class="bx"><div class="cap10">PRODUCT / STYLE NAME *</div><div class="bx2" style="height:16px"></div></div>
+              <div class="row"><div class="bx" style="flex:1"><div class="cap10">SEASON / COLLECTION</div></div><div class="bx" style="flex:1"><div class="cap10">TARGET GENDER / FIT BLOCK</div></div></div>
+              <div class="bx"><div class="cap10">PRODUCT SILHOUETTE &amp; TECHNICAL CONSTRUCTION SUMMARY *</div><div class="bx2" style="height:22px"></div></div>
+            </div>
+          </div>
+        </div>
+        <p class="draw-note">The same heading twice, a box in a box in a box, capitals at 10–11 px.</p>
+      </div>
+    </div>
+    <div class="frame after"><div class="cap"><span>Should be</span><span>roomy</span></div>
+      <div class="stage new">
+        <div class="step">Step 1 of 7 · What it is</div>
+        <h4>Tell us about the garment</h4>
+        <p class="small" style="margin:0 0 14px">Only the first two are needed now.</p>
+        <label>Style code</label><div class="field"><span class="input" style="min-width:200px;font-size:18px">RUN-DEV-101</span></div>
+        <label>Name</label><div class="field"><span class="input" style="min-width:260px;font-size:18px;font-family:var(--display);font-weight:500">Quarter-zip midlayer</span></div>
+        <div class="band"><strong>More details</strong> <span class="small">(season, fit, country…)</span> →</div>
+      </div>
+    </div>
+  </div>
+  <p class="small">The rule: <strong>space first, a soft background band second, a line last.</strong> At most one line around any group. One heading per step. (Refactoring UI, "Use fewer borders".)</p>
+
+  <h3>Picture 2: Typing a measurement</h3>
+  <div class="ba">
+    <div class="frame before"><div class="cap"><span>Now, laptop 1024 px</span><span>drawing from measured facts</span></div>
+      <div class="stage">
+        <div class="old" style="overflow:hidden">
+          <table><tr><th class="cap10">MEASUREMENT CODE</th><th class="cap10">POINT OF MEASURE &amp; METHOD</th><th class="cap10">TOL -/+</th><th class="cap10">GRADE RULE</th><th class="cap10">S</th><th class="cap10">M</th><th class="cap10">L</th></tr>
+          <tr><td>POM-T01<br><span class="btn">Pin (1)</span></td><td>Chest Width (1/2)</td><td><span class="tol"></span>/<span class="tol"></span></td><td><span class="btn">Step Δ ▾</span></td><td><span class="tiny"></span></td><td><span class="tiny"></span><br><span class="cap10">BASE</span></td><td><span class="tiny"></span></td></tr>
+          <tr><td>POM-T02</td><td>Center Front Zipper…</td><td><span class="tol"></span>/<span class="tol"></span></td><td><span class="btn">Step Δ ▾</span></td><td>MISS</td><td>MISS</td><td>—</td></tr></table>
+        </div>
+        <p class="draw-note">Size boxes are 14 px wide (measured), so a typed number disappears. The table is 964 px inside a 338 px phone screen.</p>
+      </div>
+    </div>
+    <div class="frame after"><div class="cap"><span>Should be, Simple view</span><span>one at a time</span></div>
+      <div class="stage new">
+        <div class="step">Measurement 1 of 3</div>
+        <h4>Chest width</h4>
+        <p class="small" style="margin:0 0 12px">Lay flat. Measure 2 cm below the armhole, side to side.</p>
+        <label>Size M (your starting size)</label>
+        <div class="field"><span class="input">52.5</span><span class="unit">cm</span></div>
+        <label>Allowed difference</label>
+        <div class="field"><span class="input">1.0</span><span class="unit">± cm</span></div>
+        <p class="small">Other sizes are worked out for you: S 50 · L 55 · XL 57.5</p>
+        <div style="display:flex;gap:10px;flex-wrap:wrap"><span class="sbtn">← Back</span><span class="pbtn">Next measurement →</span></div>
+      </div>
+    </div>
+  </div>
+  <p class="small">Experts get a real spreadsheet view: they can paste from Excel, copy a value down, undo with Cmd+Z, and move with the arrow keys. Each person chooses Simple or Expert for themselves, and the choice is not saved in the pack.</p>
+
+  <h3>Picture 3: The top bar</h3>
+  <div class="ba">
+    <div class="frame before"><div class="cap"><span>Now</span><span>drawing from measured facts</span></div>
+      <div class="stage">
+        <div class="old">
+          <div class="row"><b style="font-size:12px">RUN APPAREL Tech Pack Studio</b><span class="btn">Menu</span><span class="btn">Projects</span><span class="btn">Templates</span><span class="btn">Spec Editor</span><span class="btn">Admin tools ▾</span><span class="btn">ALERTS</span><span class="btn">SIGN IN</span><span class="btn ink">New Tech Pack</span></div>
+          <div class="row" style="margin-top:4px"><span class="cap10">RUN-DEV-101 · REV 1.0 · IN PROGRESS · Saved · 3 required items missing · 5 warnings · 0/3 measurements checked</span></div>
+          <div class="row" style="margin-top:4px"><span class="btn ink">GUIDED</span><span class="btn">PROFESSIONAL</span><span class="btn ink">CM</span><span class="btn">MM</span><span class="btn">IN</span><span class="btn">DUPLICATE</span><span class="btn">BACKUP</span><span class="btn">IMPORT SPECIFICATIONS</span><span class="btn">FACTORY PDF</span><span class="btn">SAVED</span></div>
+        </div>
+        <p class="draw-note">The Menu button shows on desktop. "Saved" appears twice. 10 controls in the pack bar alone.</p>
+      </div>
+    </div>
+    <div class="frame after"><div class="cap"><span>Should be</span><span>one row, clear</span></div>
+      <div class="stage new">
+        <div class="panel" style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+          <b style="font-weight:800;letter-spacing:.02em">RUN APPAREL</b>
+          <span class="chip" style="background:var(--volt);color:#1d1f1a">Projects</span><span class="chip">Templates</span>
+          <span style="flex:1"></span><span class="chip">Alerts · 2</span><span class="chip">Elena ▾</span>
+        </div>
+        <div style="margin-top:14px;display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+          <div><div class="step">RUN-DEV-101 · Submission 3</div><h4 style="margin:0">Quarter-zip midlayer</h4></div>
+          <span style="flex:1"></span><span class="chip">✓ Saved</span><span class="sbtn">More ▾</span><span class="pbtn">Get factory PDF</span>
+        </div>
+        <p class="small" style="margin-top:12px">"You are here" is always shown. Rarely used buttons (Duplicate, Backup, Import, units) go under More.</p>
+      </div>
+    </div>
+  </div>
+
+  <h3>Picture 4: On a phone</h3>
+  <div class="ba">
+    <div class="frame before"><div class="cap"><span>Now, 390 px</span><span>drawing from measured facts</span></div>
+      <div class="stage"><div class="phone"><div class="screen old" style="border:0;padding:6px">
+        <div class="bx" style="height:70px"><div class="cap10">Top bar · 113 px tall</div></div>
+        <div class="bx"><div class="cap11">MEASUREMENTS AND GRADING</div><div class="cap11">MEASUREMENTS AND GRADING</div></div>
+        <div class="bx" style="overflow:hidden;white-space:nowrap"><div class="cap10">CODE · POINT OF MEASURE · TOL · GRADE · S M L XL →→→</div>
+          <div><span class="tol"></span><span class="tol"></span><span class="tiny"></span><span class="tiny"></span><span class="tiny"></span> → 964 px wide</div></div>
+        <div class="bx"><div class="cap10">13 controls under 24 px (30 Nov)</div></div>
+      </div></div></div>
+    </div>
+    <div class="frame after"><div class="cap"><span>Should be</span><span>thumb-friendly</span></div>
+      <div class="stage new"><div class="phone"><div class="screen" style="padding:14px">
+        <div class="step">2 of 7 · Measurements</div>
+        <h4 style="font-size:20px">Chest width</h4>
+        <label>Size M</label><div class="field"><span class="input">52.5</span><span class="unit">cm</span></div>
+        <label>Allowed difference</label><div class="field"><span class="input">1.0</span><span class="unit">±</span></div>
+        <div style="margin-top:40px"><span class="pbtn" style="width:100%">Next →</span></div>
+      </div></div></div>
+    </div>
+  </div>
+
+  <h3>How it should feel: 10 simple rules</h3>
+  <ul class="clean">
+    <li><strong>Room to breathe.</strong> Use one spacing scale (your brand: 4, 8, 12, 16, 24, 64 px). Leave more space around a group than inside it.</li>
+    <li><strong>One line at most</strong> around a group. Separate things with space and soft bands (<code>surface</code>, <code>wash</code>) instead.</li>
+    <li><strong>Readable text:</strong> 17 px body and nothing under 12 px. Write in normal sentences, not capitals. Capitals only for small labels in brackets.</li>
+    <li><strong>Big targets:</strong> every button at least 44 × 44 px, and number boxes at least 72 px wide.</li>
+    <li><strong>One main button per screen</strong>, in ink and volt. Everything else is quieter.</li>
+    <li><strong>One thing at a time</strong> in Simple view (steps). Everything at once in Expert view (table).</li>
+    <li><strong>Always show where you are:</strong> the step name, "2 of 7", and a check mark when a step is done.</li>
+    <li><strong>Gentle movement that means something:</strong> 220 ms slides when a step changes, a tick when something is saved, a brief highlight on a changed cell. All of it switches off for people who ask for less motion.</li>
+    <li><strong>Three looks:</strong> light (The Workshop), dark (The Night Shift) and High Contrast.</li>
+    <li><strong>Fits every size:</strong> check at 320, 390, 768, 1024, 1280 and 1440 px, and at 200% zoom, with nothing scrolling sideways except the expert table.</li>
+  </ul>
+</section>
+
+<!-- 07 -->
+<section id="bugs">
+  <div class="num">№07</div>
+  <h2>Bugs, duplicates and <em>leftovers.</em></h2>
+  <p>"High" means someone can't do their job. "Medium" means it confuses or slows people. "Low" means it is untidy.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>#</th><th>What's wrong</th><th>Where</th><th>How bad</th><th>How I know</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td>The boxes for typing a measurement are 14 px wide, so typed numbers can't be seen.</td><td>Measurements step, laptop 1024 px and phone 390 px</td><td><span class="tag t-high">High</span></td><td>Measured today</td></tr>
+      <tr><td>2</td><td>Switching Guided/Professional writes into the pack, which can show "unsaved changes" and block sending.</td><td><code>ProjectWorkspace.tsx</code> (plan Task 3)</td><td><span class="tag t-high">High</span></td><td>From your 30 Nov report. <strong>Not re-tested today.</strong></td></tr>
+      <tr><td>3</td><td>The Menu button shows on big screens, at 1024 and also at 1440 px.</td><td><code>src/index.css</code> header rule beats <code>md:hidden</code></td><td><span class="tag t-med">Medium</span></td><td>Measured today</td></tr>
+      <tr><td>4</td><td>The top bar wraps to 2 rows (113 px) at 1024 px, and to 217 px on Projects at 320 px.</td><td><code>App.tsx</code> header</td><td><span class="tag t-med">Medium</span></td><td>Measured today</td></tr>
+      <tr><td>5</td><td>The new-pack window promises "5 step-by-step chapters", but the editor says "Step 01 of 7".</td><td><code>CreateProjectModal.tsx:377</code>; code comment at <code>ProjectWorkspace.tsx:1854</code></td><td><span class="tag t-med">Medium</span></td><td>Read on screen</td></tr>
+      <tr><td>6</td><td>Developer words on a customer screen ("SCHEMA v1.0.0", <code>origin="missing"</code>).</td><td><code>CreateProjectModal.tsx:123, 132</code></td><td><span class="tag t-med">Medium</span></td><td>Read on screen</td></tr>
+      <tr><td>7</td><td>No undo or redo in the pack editor (only in the drawing editor).</td><td>Pack editor</td><td><span class="tag t-med">Medium</span></td><td>Code search</td></tr>
+      <tr><td>8</td><td>You can't paste a block of cells from Excel into the measurement table.</td><td>Measurements</td><td><span class="tag t-med">Medium</span></td><td>Code search (no paste handler)</td></tr>
+      <tr><td>9</td><td>Each step shows its heading twice; screen readers read it twice.</td><td>"Style and sizes", "Measurements and grading"</td><td><span class="tag t-low">Low</span></td><td>Accessibility tree</td></tr>
+      <tr><td>10</td><td>"Saved" appears twice: as status text and as a "SAVED" button.</td><td>Editor top bar</td><td><span class="tag t-low">Low</span></td><td>Accessibility tree</td></tr>
+      <tr><td>11</td><td>Back-ticks show on screen: (`cm`, `mm`, `in`).</td><td><code>CreateProjectModal.tsx:305</code></td><td><span class="tag t-low">Low</span></td><td>Read on screen</td></tr>
+      <tr><td>12</td><td>Repeated words in the category list: "Caps &amp; Headwear (Headwear &amp; Bags)".</td><td>New-pack window</td><td><span class="tag t-low">Low</span></td><td>Read on screen</td></tr>
+      <tr><td>13</td><td>The old prototype page "Three Visual Design Directions…" is still in the app, and it scrolls sideways on phones (a line runs to 567 px on a 390 px screen).</td><td><code>DesignExplorationStudio.tsx:317</code>, seen as a staff account</td><td><span class="tag t-low">Low</span></td><td>Measured today</td></tr>
+      <tr><td>14</td><td>Two plain browser pop-ups ask "are you sure?" They can't be styled and can't be undone.</td><td><code>ProjectWorkspace.tsx:1101, 1116</code></td><td><span class="tag t-low">Low</span></td><td>Code search</td></tr>
+      <tr><td>15</td><td>The top bar says "Sign in" while a sample account is in use.</td><td><code>App.tsx:1031</code> (development only)</td><td><span class="tag t-low">Low</span></td><td>Accessibility tree</td></tr>
+      <tr><td>16</td><td>One screen file is 4,981 lines with 47 separate memory slots, which makes it hard to change safely.</td><td><code>src/components/ProjectWorkspace.tsx</code></td><td><span class="tag t-med">Medium</span></td><td>Line count</td></tr>
+      <tr><td>17</td><td>Two colour systems are used side by side (hard-coded colours and Tailwind greys), so dark mode is impossible as things stand.</td><td>All screen files</td><td><span class="tag t-med">Medium</span></td><td>Code search</td></tr>
+      <tr><td>18</td><td>About 36 shared names in the app code are never used, and 9 more are used only by tests.</td><td>Mostly <code>src/domain/*Schemas.ts</code>, <code>contracts.ts</code></td><td><span class="tag t-low">Low</span></td><td>My own search. <strong>Not confirmed with Knip</strong> (a tool that finds unused code).</td></tr>
+      <tr><td>19</td><td>Whole old copies of the studio are kept in git: 890 files, 43 MB.</td><td><code>archive/</code></td><td><span class="tag t-low">Low</span></td><td><code>git ls-files</code></td></tr>
+      <tr><td>20</td><td>Docs overlap and are out of date: 118 files; old "45/45" and "50/50" test tables (today it's 160); notes about the old temporary storage; hype words like "Factory-Grade" and "COMPLETE". Pairs that overlap: <code>MIGRATIONS.md</code> and <code>DATABASE_MIGRATIONS.md</code>; three files about permissions; two about backups.</td><td><code>docs/</code></td><td><span class="tag t-low">Low</span></td><td>Read</td></tr>
+      <tr><td>21</td><td>Newer versions exist than the plan pins: React Aria Components 1.23.0 (2 Dec 2026; plan says 1.22.1) and Playwright 1.65.2 (pinned 1.65.1).</td><td><code>REDESIGN_PLAN_2026-11-30.md</code>, <code>package.json</code></td><td><span class="tag t-low">Low</span></td><td>npm registry today. Playwright's release notes not read.</td></tr>
+      <tr><td>22</td><td>A leftover launch file points at temporary folders from older sessions, and git doesn't track it.</td><td><code>.claude/launch.json</code></td><td><span class="tag t-low">Low</span></td><td><code>git status</code></td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<!-- 08 -->
+<section id="help">
+  <div class="num">№08</div>
+  <h2>Free <em>helpers</em> I found.</h2>
+  <p>All of these are free. Nothing here needs a paid service.</p>
+  <div class="grid g2">
+    <div class="card"><h3>React Aria Components 1.23.0</h3><p class="small">Released 2 December 2026. It adds <strong>Wizard</strong> and <strong>ProgressList</strong>: ready-made, accessible step-by-step flows, exactly what the 7-step editor needs. It also fixes number typing in Arabic-digit locales. Your plan pins 1.22.1, so I suggest 1.23.0 (release notes read today, react-aria.adobe.com).</p></div>
+    <div class="card"><h3>TanStack Table 9.3.1</h3><p class="small">Still the newest version. It powers the expert measurement table, which needs paste, fill-down and undo. Your plan already includes it.</p></div>
+    <div class="card"><h3>Playwright and axe</h3><p class="small">Already installed. They test every screen at every size and theme automatically. Playwright 1.65.2 is out; release notes not read yet.</p></div>
+    <div class="card"><h3>Knip 6.50.0</h3><p class="small">Finds unused files, names and packages. It confirms item 18 properly. It's a check tool and is not shipped in the app.</p></div>
+    <div class="card"><h3>HLN Apparel tech pack template</h3><p class="small">A free Excel and PDF template written by a factory (CC BY 4.0, Sept 2026), with "what the factory needs" for each field. Good for checking that our fields and words match what factories expect.</p></div>
+    <div class="card"><h3>Open tech pack formats</h3><p class="small"><code>kobo-labs-open-source/fashion-tech-pack-schema</code> (JSON Schema, Apr 2026) and <code>coatsdigital/opentechpack</code> (2021). Both are tiny (1–2 stars), so use them as ideas only. Our data model is already richer.</p></div>
+    <div class="card"><h3>techpack-ai-builder (MIT)</h3><p class="small">An open-source tool that prints tech packs in Spanish, English and Chinese. Worth a look only if you change the "English only for factories" decision.</p></div>
+    <div class="card"><h3>Skills on this Mac</h3><p class="small"><code>run-brand-guidelines</code> and <code>run-theme-factory</code> (Paper &amp; Ink in light, dark and High Contrast), <code>archify</code> (flow diagrams), <code>gstack</code> and the in-app browser (screen tests).</p></div>
+  </div>
+  <h3>What I read today (3 Dec 2026)</h3>
+  <ul class="clean small">
+    <li>Franky Dune, "Why your tech packs are sabotaging your production" (3 Nov 2025)</li>
+    <li>Genpire, "Tech pack checklist: 14 checks" (31 Aug 2026)</li>
+    <li>Fexwear, "What 5 sportswear factories rejected" (17 Jul 2026)</li>
+    <li>Hook &amp; Eye, Trade With Viet, Skema3D, Ninghow: common tech pack mistakes (2025–2026)</li>
+    <li>Capterra: Techpacker reviews (28 reviews, updated 15 Oct 2026)</li>
+    <li>G2, Capterra and Software Advice: Centric PLM reviews (2024–Nov 2026); a FlexPLM user write-up (2013)</li>
+    <li>Reddit, r/CLO3D, r/ClothingStartups, r/fashiondesigner, r/SaaS, r/AMA (2025–2026): <strong>titles and top lines only</strong>, because Reddit blocked full reading</li>
+    <li>Refactoring UI, "Use fewer borders" (Wathan and Schoger); Nielsen Norman Group, "Progressive disclosure" (Nielsen, 2006)</li>
+    <li>React Aria Components 1.23.0 release notes (2 Dec 2026); npm registry versions (today)</li>
+  </ul>
+</section>
+
+<!-- 09 -->
+<section id="plan">
+  <div class="num">№09</div>
+  <h2>The fix <em>plan.</em></h2>
+  <p><strong>The goal behind it all:</strong> a brand founder makes their first tech pack and gets the factory PDF in under 15 minutes on a laptop or a phone, and a factory can read it without calling us. Your 30 Nov plan already aims at this. My suggestion keeps the engine as it is and rebuilds every screen.</p>
+  <div class="grid g2">
+    <div class="card"><span class="kicker">Stage A · days</span><h3>Fix what's broken now</h3><p class="small">Bugs 1, 3, 5, 6, 9, 10, 11 and 12. They are small, safe and easy to undo, and each one gets a test that fails before the fix.</p></div>
+    <div class="card"><span class="kicker">Stage B · foundation</span><h3>New look underneath</h3><p class="small">One set of colour tokens (light, dark, High Contrast), one type scale, one spacing scale, the one-line rule, a motion style, and building blocks from React Aria 1.23. This is your plan's Tasks 2 to 6.</p></div>
+    <div class="card"><span class="kicker">Stage C · screens</span><h3>Rebuild screen by screen</h3><p class="small">Measurements first (Simple cards, Expert table with paste and undo), then Home, the new pack in 3 short steps with garment pictures, the other 6 steps using Wizard, Check and send, and the factory reading view on a phone.</p></div>
+    <div class="card"><span class="kicker">Stage D · words</span><h3>Plain words everywhere</h3><p class="small">One word list ("Measurements (POM)"), a reading-level test in the build (grade 6 or lower for help text), sentence case instead of capitals, and British spelling.</p></div>
+    <div class="card"><span class="kicker">Stage E · tidy up</span><h3>Clean the house</h3><p class="small">Split the 4,981-line file, remove unused code (after a Knip check), retire overlapping and old docs, move <code>archive/</code> out of the main history if you agree, and remove the prototype page.</p></div>
+    <div class="card"><span class="kicker">Stage F · prove it</span><h3>Checks that aren't me</h3><p class="small">Pass marks: 0 axe problems at 6 widths × 3 themes; no control under 44 px; no text under 12 px; 15 or fewer controls on a beginner's first screen; Lighthouse accessibility 100; and <strong>5 real people</strong> (a founder, a RUN staff member, a factory person) each finishing a task, with at least 4 of 5 doing it in under 15 minutes.</p></div>
+  </div>
+  <div class="note"><strong>A bigger goal to consider:</strong> the best screens in the world won't help customers who can't reach the studio. While hosting stays parked, every customer and factory has to go through you. You may want to decide when hosting comes back, so the new screens are built for it (logins, factory accounts, phone use on the factory floor). This is your decision; I ask about it in №11.</div>
+</section>
+
+<!-- 10 -->
+<section id="notchecked">
+  <div class="num">№10</div>
+  <h2>What I did <em>not</em> check.</h2>
+  <ul class="clean">
+    <li>Real screenshots (Plan mode blocked saving them), so the "now" pictures are drawings from the measured numbers.</li>
+    <li>How the printed PDF looks today, and the paper print test (still your task from 29 Nov).</li>
+    <li>The Professional view in depth, staff review, the drawing editor, the import studio, costing, label sheets and sample rounds screens.</li>
+    <li>Bug 2 (the view switch) again; I took it from the 30 Nov report.</li>
+    <li>Safari, Firefox, a real phone, a real tablet with touch, a screen reader, Lighthouse.</li>
+    <li>Any real person using it: no customer, staff member or factory test has been run.</li>
+    <li>Full Reddit threads (blocked), and the Report Card v3 artifact on claude.ai (I can't open it from here).</li>
+    <li>Whether the artwork feature forces a measured position (the most common cause of reprints, according to Genpire).</li>
+  </ul>
+</section>
+
+<!-- 11 -->
+<section id="questions">
+  <div class="num">№11</div>
+  <h2>Your <em>decisions.</em></h2>
+  <p>You answered these in the chat on 3 December 2026.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Question</th><th>Your decision (3 Dec 2026)</th></tr></thead>
+    <tbody>
+      <tr><td>How big should the makeover be?</td><td><strong>Every screen.</strong> Widen the 30 Nov plan with the same new rules everywhere. The engine stays as it is.</td></tr>
+      <tr><td>Borders or space?</td><td><strong>Space first.</strong> Then a soft background band, then at most one line around a group. Shadows only on floating panels.</td></tr>
+      <tr><td>Hosting?</td><td><strong>Plan it after Measurements.</strong> Keep it parked for now, but build the new screens ready for logins and factory phones.</td></tr>
+      <tr><td>Factory language?</td><td><strong>Keep English only.</strong> No change from 29 Nov.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<footer>
+  Prepared 3 December 2026 for Hateem Jamshaid, RUN APPAREL (PVT) LTD. The studio code was not changed. A throwaway copy ran on port 3995 with a temporary data folder, and I stopped it afterwards.
+</footer>
+</div>
+</body>
+</html>

@@ -1,0 +1,246 @@
+import { ChevronDown } from 'lucide-react';
+import { useState } from 'react';
+import { Button as AriaButton, Disclosure, DisclosurePanel, Heading, type Key } from 'react-aria-components';
+import { useMediaQuery } from '../../components/useMediaQuery';
+import { PRODUCT_CATEGORY_CATALOG } from '../../domain/categories';
+import type { MeasurementUnit, ProductCategoryId } from '../../domain/schemas';
+import type { CreateProjectInput } from '../../services/contracts';
+import { GarmentPicture } from '../art/garments';
+import { Button } from '../components/Button';
+import { ChoiceCards, type Choice } from '../components/ChoiceCards';
+import { Dialog } from '../components/Dialog';
+import { Select, SelectItem } from '../components/Select';
+import { Sheet } from '../components/Sheet';
+import { StepFlow } from '../components/StepFlow';
+import { TextField } from '../components/TextField';
+import { KIND_HELP, KIND_NAMES, NEW_PACK } from '../copy/terms';
+
+export type NewPackFlowProps = {
+  isOpen: boolean;
+  onClose(): void;
+  /** Creates the pack and opens it; throws with a message the person can read. */
+  onCreate(input: CreateProjectInput): Promise<void>;
+  onOpenTemplateLibrary?: () => void;
+};
+
+const KIND_CHOICES: Choice[] = (Object.keys(KIND_NAMES) as ProductCategoryId[]).map(id => ({
+  id,
+  name: KIND_NAMES[id],
+  help: KIND_HELP[id],
+  picture: <GarmentPicture categoryId={id} decorative className="size-20 text-text" />,
+}));
+
+const VIEW_CHOICES: Choice[] = [
+  { id: 'guided', name: NEW_PACK.simple, help: NEW_PACK.simpleHelp },
+  { id: 'professional', name: NEW_PACK.expert, help: NEW_PACK.expertHelp },
+];
+
+/**
+ * The new-pack flow (Plan 2, Task 7): what you are making, its name, then how
+ * to start. A drawer on phones, a centred window on bigger screens. The
+ * server checks the same fields as before.
+ */
+export function NewPackFlow({ isOpen, onClose, onCreate, onOpenTemplateLibrary }: NewPackFlowProps) {
+  const phone = useMediaQuery('(max-width: 639px)');
+  const onOpenChange = (open: boolean) => {
+    if (!open) onClose();
+  };
+  const steps = (close: () => void) => (
+    <NewPackSteps
+      onCancel={close}
+      onCreate={async input => {
+        await onCreate(input);
+        close();
+      }}
+      onOpenTemplateLibrary={
+        onOpenTemplateLibrary
+          ? () => {
+              close();
+              onOpenTemplateLibrary();
+            }
+          : undefined
+      }
+    />
+  );
+  return phone ? (
+    <Sheet title={NEW_PACK.title} width="wide" isOpen={isOpen} onOpenChange={onOpenChange}>
+      {steps}
+    </Sheet>
+  ) : (
+    <Dialog title={NEW_PACK.title} size="wide" isOpen={isOpen} onOpenChange={onOpenChange} isDismissable>
+      {steps}
+    </Dialog>
+  );
+}
+
+/** Lives inside the open window, so every opening starts empty. */
+function NewPackSteps({
+  onCancel,
+  onCreate,
+  onOpenTemplateLibrary,
+}: {
+  onCancel(): void;
+  onCreate(input: CreateProjectInput): Promise<void>;
+  onOpenTemplateLibrary?: () => void;
+}) {
+  const [kind, setKind] = useState<ProductCategoryId | null>(null);
+  const [customName, setCustomName] = useState('');
+  const [name, setName] = useState('');
+  const [code, setCode] = useState('');
+  const [unit, setUnit] = useState<MeasurementUnit>('cm');
+  const [unitChosenByUser, setUnitChosenByUser] = useState(false);
+  const [view, setView] = useState<'guided' | 'professional'>('guided');
+  const [season, setSeason] = useState('');
+  const [folder, setFolder] = useState('');
+  const [reference, setReference] = useState('');
+  const [summary, setSummary] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [isCreating, setIsCreating] = useState(false);
+
+  const kindComplete = kind !== null && (kind !== 'custom_category' || customName.trim() !== '');
+  const nameComplete = name.trim() !== '' && code.trim() !== '';
+  const whyNameIncomplete =
+    name.trim() === '' && code.trim() === '' ? NEW_PACK.needNameAndCode : name.trim() === '' ? NEW_PACK.needName : NEW_PACK.needCode;
+  const kindLabel = kind === 'custom_category' ? customName.trim() || KIND_NAMES.custom_category : kind ? KIND_NAMES[kind] : '';
+
+  const chooseKind = (next: string) => {
+    const id = next as ProductCategoryId;
+    setKind(id);
+    if (!unitChosenByUser) {
+      setUnit(PRODUCT_CATEGORY_CATALOG[id]?.recommendedBaseUnit ?? 'cm');
+    }
+  };
+
+  const create = async () => {
+    if (!kind || !kindComplete || !nameComplete) return;
+    setError(null);
+    setIsCreating(true);
+    try {
+      await onCreate({
+        styleCode: code.trim(),
+        styleName: name.trim(),
+        categoryId: kind,
+        customCategoryName: kind === 'custom_category' ? customName.trim() : undefined,
+        seasonOrCollection: season.trim(),
+        customerReference: reference.trim(),
+        folder: folder.trim() || 'General Development',
+        baseMeasurementUnit: unit,
+        editingMode: view,
+        productSummary: summary.trim(),
+      });
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'The pack was not created. Please try again.');
+      setIsCreating(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-6">
+      <StepFlow
+        label={NEW_PACK.title}
+        finishLabel={isCreating ? NEW_PACK.creating : NEW_PACK.create}
+        onFinish={() => void create()}
+        isFinishing={isCreating}
+        extraAction={
+          <Button variant="quiet" onPress={onCancel}>
+            Cancel
+          </Button>
+        }
+        steps={[
+          {
+            id: 'kind',
+            title: NEW_PACK.steps.kind,
+            isComplete: kindComplete,
+            whyNotComplete: kind === 'custom_category' ? NEW_PACK.needCustomName : NEW_PACK.needKind,
+            content: (
+              <div className="flex flex-col gap-6">
+                <ChoiceCards label={NEW_PACK.steps.kind} hideLabel choices={KIND_CHOICES} value={kind} onChange={chooseKind} />
+                {kind === 'custom_category' && (
+                  <TextField label={NEW_PACK.customName} value={customName} onChange={setCustomName} description="For example, Dog harness." />
+                )}
+                {onOpenTemplateLibrary && (
+                  <div>
+                    <Button variant="link" onPress={onOpenTemplateLibrary}>
+                      {NEW_PACK.template}
+                    </Button>
+                  </div>
+                )}
+              </div>
+            ),
+          },
+          {
+            id: 'name',
+            title: NEW_PACK.steps.name,
+            isComplete: nameComplete,
+            whyNotComplete: whyNameIncomplete,
+            content: (
+              <div className="flex flex-col gap-6">
+                <TextField label={NEW_PACK.productName} description={NEW_PACK.productNameHelp} value={name} onChange={setName} />
+                <TextField label={NEW_PACK.styleCode} description={NEW_PACK.styleCodeHelp} value={code} onChange={setCode} />
+              </div>
+            ),
+          },
+          {
+            id: 'start',
+            title: NEW_PACK.steps.start,
+            content: (
+              <div className="flex flex-col gap-6">
+                <Select
+                  label={NEW_PACK.unit}
+                  description={NEW_PACK.unitHelp}
+                  value={unit}
+                  onChange={(key: Key | null) => {
+                    if (!key) return;
+                    setUnitChosenByUser(true);
+                    setUnit(key as MeasurementUnit);
+                  }}
+                >
+                  <SelectItem id="cm">Centimetres (cm)</SelectItem>
+                  <SelectItem id="in">Inches (in)</SelectItem>
+                  <SelectItem id="mm">Millimetres (mm)</SelectItem>
+                </Select>
+                <Disclosure className="flex flex-col data-expanded:gap-4">
+                  <Heading level={4} className="m-0">
+                    <AriaButton
+                      slot="trigger"
+                      className="group flex min-h-11 cursor-pointer items-center gap-2 rounded-button text-body font-semibold text-text outline-hidden data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-focus"
+                    >
+                      <ChevronDown aria-hidden className="size-5 transition-transform duration-(--ui) ease-ui group-aria-expanded:rotate-180" />
+                      {NEW_PACK.moreDetails}
+                    </AriaButton>
+                  </Heading>
+                  <DisclosurePanel>
+                    <div className="grid gap-6 sm:grid-cols-2">
+                      <TextField label={NEW_PACK.season} description="For example, Winter 2026." value={season} onChange={setSeason} />
+                      <TextField label={NEW_PACK.folder} description={NEW_PACK.folderHelp} value={folder} onChange={setFolder} />
+                      <TextField label={NEW_PACK.customerReference} description="An order number or your own code." value={reference} onChange={setReference} />
+                      <TextField label={NEW_PACK.summary} description="What it is for, in a few words." value={summary} onChange={setSummary} />
+                    </div>
+                  </DisclosurePanel>
+                </Disclosure>
+                <dl data-testid="new-pack-summary" className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 rounded-card bg-surface p-5">
+                  <dt className="text-muted">Making</dt>
+                  <dd>{kindLabel}</dd>
+                  <dt className="text-muted">Name</dt>
+                  <dd className="break-words">{name.trim()}</dd>
+                  <dt className="text-muted">Code</dt>
+                  <dd className="font-mono break-all">{code.trim()}</dd>
+                  <dt className="text-muted">Unit</dt>
+                  <dd>{unit === 'in' ? 'Inches (in)' : unit === 'mm' ? 'Millimetres (mm)' : 'Centimetres (cm)'}</dd>
+                </dl>
+                <p className="m-0 text-[15px] text-muted">
+                  Your new pack opens in 6 clear steps. Samples and fit tracking appear automatically after you send your pack to RUN APPAREL.
+                </p>
+              </div>
+            ),
+          },
+        ]}
+      />
+      {error && (
+        <p role="alert" className="rounded-card bg-wash px-5 py-4">
+          <span className="font-semibold text-danger">The pack was not created.</span> {error}
+        </p>
+      )}
+    </div>
+  );
+}

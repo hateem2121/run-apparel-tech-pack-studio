@@ -1,0 +1,19 @@
+# Import Format Capability Matrix (Milestone 7)
+
+## 1. Supported Formats & Truthful V1 Capabilities
+All capabilities below are enforced in `IMPORT_FORMAT_CAPABILITY_MATRIX` (`src/domain/importSchemas.ts`) and exposed via `GET /api/v1/imports/capability-matrix`.
+
+| Format Key | Extensions | Structured Parse | Non-AI OCR | Spec Mapping | Editable Vectors | Truthful Capability & Security Note |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `csv` | `.csv`, `.tsv`, `.txt` | `supported_verified` | `not_supported_in_v1` | `supported_verified` | `not_supported_in_v1` | Reads commas, semicolons or tabs. Accepts UTF-8 and UTF-16 with a byte-order mark, preserves leading zeros and quoted notes, and treats formula text as text. |
+| `xlsx` | `.xlsx` | `supported_verified` | `not_supported_in_v1` | `supported_verified` | `not_supported_in_v1` | Multi-sheet `.xlsx` parsing via ExcelJS. Macros (`.xlsm` / `vbaProject.bin`) and legacy `.xls` are rejected. Formulas are never executed; cached results are surfaced with formula provenance. |
+| `pdf_searchable` | `.pdf` | `supported_with_user_confirmation` | `supported_with_user_confirmation` | `supported_with_user_confirmation` | `not_supported_in_v1` | Extracts embedded PDF text streams (`BT/ET`, `Tj`, `TJ`, `FlateDecode`) page-by-page into candidate rows requiring user mapping and unit confirmation. |
+| `pdf_scanned_or_mixed` | `.pdf` | `supported_with_user_confirmation` | `supported_with_user_confirmation` | `supported_with_user_confirmation` | `not_supported_in_v1` | Pages lacking digital text layers are flagged with `requiresOcrForText: true` for conventional Non-AI OCR or visual reference attachment. |
+| `svg` | `.svg` | `supported_verified` | `not_supported_in_v1` | `supported_with_user_confirmation` | `supported_verified` | Deep security sanitization (`sanitizeSvgContent`). Extracts `<path>`, `<rect>`, `<line>`, `<circle>`, `<ellipse>`, `<text>` into editable `DrawingVectorObject` shapes; complex filters/masks fall back to reference layer. |
+| `raster_image` | `.png`, `.jpg`, `.jpeg`, `.webp` | `supported_with_user_confirmation` | `supported_verified` | `supported_with_user_confirmation` | `not_supported_in_v1` | Attaches as reference sketch/artwork and supports Non-AI OCR for printed spec charts. Never invents garment measurements from product photographs. |
+| `runpack_archive` | `.runpack.json`, `.json` | `supported_verified` | `not_supported_in_v1` | `supported_verified` | `supported_verified` | Verifies `fnv64` checksum, validates schema, remaps all entity IDs, and clones into the importing tenant without overwriting existing projects. |
+| `cad_reference_only` | `.dxf`, `.rul` | `not_supported_in_v1` | `not_supported_in_v1` | `not_supported_in_v1` | `not_supported_in_v1` | Stored securely as an authorized `pattern_cad` attachment with SHA-256 checksum. Full ASTM/AAMA cutting-pattern geometry conversion is outside Version 1. |
+
+If a text file cannot be decoded, save a fresh `.xlsx` or CSV UTF-8 copy from the original spreadsheet. The import keeps the original file bytes with the pack for accepted text files. [Microsoft Excel text export guide](https://support.microsoft.com/en-us/excel/get-started/import-or-export-text-txt-or-csv-files) · [Unicode guidance on file markers](https://unicode.org/faq/utf_bom.html)
+
+For measurements, fabric weights and widths, trim quantities and waste, seam allowances, and stitch counts, the studio reads clear decimals, digit groups and fractions. An entry such as `1,234` can mean `1.234` or `1234`. Choose the decimal point or decimal comma under **Number format** in **Match fields**, then review the updated amounts. Excel cells saved as actual numbers keep their stored values. [Unicode guidance on number symbols](https://cldr.unicode.org/translation/number-currency-formats/number-symbols)

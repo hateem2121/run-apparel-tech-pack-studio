@@ -1,0 +1,2033 @@
+import crypto from 'node:crypto';
+import { AuditAction, AuditEvent, AuditEventSchema, WorkspaceRole, WorkspaceRoleSchema } from '../domain/schemas';
+import {
+  AuthenticationError,
+  AuthorizationError,
+  CsrfValidationError,
+  RateLimitError,
+} from '../services/authService';
+import {
+  AccountProfileRecord,
+  ActiveSessionSummary,
+  ActorIdentity,
+  DevOutboxEmailRecord,
+  InvitationRecord,
+  TeamMemberSummary,
+} from '../services/contracts';
+import { ID1CompatibleSqlDriver } from './cloudStorageAbstraction';
+
+export const SESSION_COOKIE_NAME = 'run_tp_session';
+export const DEFAULT_SESSION_TTL_HOURS = Math.max(
+  1,
+  Number.parseInt(process.env.SESSION_TTL_HOURS || '24', 10) || 24
+);
+export const DEFAULT_INVITATION_TTL_HOURS = Math.max(
+  1,
+  Number.parseInt(process.env.INVITATION_TTL_HOURS || '72', 10) || 72
+);
+export const DEFAULT_RECOVERY_TTL_MINUTES = 30;
+
+/**
+ * Generates a cryptographically secure random base64url token (default 32 bytes = 256 bits).
+ */
+export function generateSecureOpaqueToken(byteLength = 32): string {
+  return crypto.randomBytes(byteLength).toString('base64url');
+}
+
+/**
+ * Computes SHA-256 hex digest of an opaque token so raw session/invitation/recovery
+ * tokens are never persisted in SQLite or Cloudflare D1.
+ */
+export function hashOpaqueToken(rawToken: string): string {
+  return crypto.createHash('sha256').update(rawToken, 'utf8').digest('hex');
+}
+
+/**
+ * Constant-time string comparison using `crypto.timingSafeEqual`.
+ */
+export function timingSafeStringEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.byteLength !== bufB.byteLength) {
+    // Perform dummy comparison of equal lengths to avoid leaking length timing
+    crypto.timingSafeEqual(bufA, bufA);
+    return false;
+  }
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+/**
+ * Validates password strength requirements.
+ */
+export function validatePasswordStrength(password: string): void {
+  if (typeof password !== 'string' || password.length < 10) {
+    throw new Error('Password must be at least 10 characters long.');
+  }
+  if (password.length > 128) {
+    throw new Error('Password must not exceed 128 characters.');
+  }
+  if (!/[a-zA-Z]/.test(password) || !/[0-9]/.test(password)) {
+    throw new Error('Password must contain at least one letter and one number.');
+  }
+}
+
+/**
+ * Hashes a password with a per-user 16-byte cryptographic salt using `crypto.scrypt`.
+ */
+export async function hashPasswordScrypt(
+  password: string,
+  existingSaltHex?: string
+): Promise<{ passwordHashHex: string; saltHex: string }> {
+  const saltHex = existingSaltHex || crypto.randomBytes(16).toString('hex');
+  const derivedKey = await new Promise<Buffer>((resolve, reject) => {
+    crypto.scrypt(password, Buffer.from(saltHex, 'hex'), 64, { N: 16384, r: 8, p: 1 }, (err, key) => {
+      if (err) reject(err);
+      else resolve(key);
+    });
+  });
+  return {
+    passwordHashHex: derivedKey.toString('hex'),
+    saltHex,
+  };
+}
+
+/**
+ * Verifies a password against a stored `scrypt` hex hash and salt in constant time.
+ */
+export async function verifyPasswordScrypt(
+  password: string,
+  storedHashHex: string,
+  storedSaltHex: string
+): Promise<boolean> {
+  const { passwordHashHex } = await hashPasswordScrypt(password, storedSaltHex);
+  return timingSafeStringEqual(passwordHashHex, storedHashHex);
+}
+
+/**
+ * Serializes the `run_tp_session` HTTP-only cookie with explicit security attributes.
+ */
+export function serializeSessionCookie(
+  rawSessionToken: string,
+  options: { maxAgeSeconds?: number; isSecureContext?: boolean } = {}
+): string {
+  const maxAge = options.maxAgeSeconds ?? DEFAULT_SESSION_TTL_HOURS * 3600;
+  const isSecure = options.isSecureContext ?? process.env.NODE_ENV === 'production';
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(rawSessionToken)}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${maxAge}`,
+  ];
+  if (isSecure) {
+    parts.push('Secure');
+  }
+  return parts.join('; ');
+}
+
+/**
+ * Serializes an expired cookie header to clear `run_tp_session` on logout or invalidation.
+ */
+export function serializeClearSessionCookie(isSecureContext = process.env.NODE_ENV === 'production'): string {
+  const parts = [
+    `${SESSION_COOKIE_NAME}=`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    'Max-Age=0',
+    'Expires=Thu, 01 Jan 1970 00:00:00 GMT',
+  ];
+  if (isSecureContext) {
+    parts.push('Secure');
+  }
+  return parts.join('; ');
+}
+
+/**
+ * Parses a raw `Cookie` header string into key-value pairs.
+ */
+export function parseCookiesHeader(cookieHeader?: string | null): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!cookieHeader) return out;
+  const pairs = cookieHeader.split(';');
+  for (const pair of pairs) {
+    const idx = pair.indexOf('=');
+    if (idx === -1) continue;
+    const key = pair.slice(0, idx).trim();
+    const val = pair.slice(idx + 1).trim();
+    if (key) {
+      try {
+        out[key] = decodeURIComponent(val);
+      } catch {
+        out[key] = val;
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Sliding-window in-memory authentication rate limiter (Prompt 03 §4 & §18).
+ */
+export class AuthRateLimiter {
+  private readonly buckets = new Map<string, number[]>();
+
+  constructor(
+    private readonly maxAttempts = 6,
+    private readonly windowMs = 60_000
+  ) {}
+
+  public checkAndRecordAttempt(bucketKey: string, nowMs = Date.now()): void {
+    const key = bucketKey.toLowerCase().trim();
+    const existing = this.buckets.get(key) ?? [];
+    const cutoff = nowMs - this.windowMs;
+    const recent = existing.filter((ts) => ts > cutoff);
+    if (recent.length >= this.maxAttempts) {
+      const retrySeconds = Math.max(1, Math.ceil((recent[0] + this.windowMs - nowMs) / 1000));
+      throw new RateLimitError(
+        `Too many authentication attempts. Please wait ${retrySeconds} seconds before retrying.`,
+        retrySeconds
+      );
+    }
+    recent.push(nowMs);
+    this.buckets.set(key, recent);
+  }
+
+  public resetBucket(bucketKey: string): void {
+    this.buckets.delete(bucketKey.toLowerCase().trim());
+  }
+}
+
+/**
+ * Email Delivery Adapter Interface (Prompt 03 §3).
+ *
+ * - In local/dev preview without external SMTP/API credentials, `SqliteDevEmailCaptureAdapter`
+ *   captures outgoing invitation and recovery emails in `dev_email_outbox` so developers and
+ *   automated tests can inspect and accept invitations without external paid email keys.
+ * - In production (`NODE_ENV === 'production'`), raw tokens are NEVER stored in `dev_email_outbox`
+ *   or logged to console.
+ */
+export interface IEmailDeliveryAdapter {
+  readonly adapterName: string;
+  readonly isProductionProviderVerified: boolean;
+  sendInvitationEmail(params: {
+    recipientEmail: string;
+    organizationName: string;
+    role: WorkspaceRole;
+    rawToken: string;
+    expiresAt: string;
+  }): Promise<void>;
+  sendPasswordRecoveryEmail(params: {
+    recipientEmail: string;
+    rawToken: string;
+    expiresAt: string;
+  }): Promise<void>;
+  sendWorkflowNotificationEmail(params: {
+    recipientEmail: string;
+    subject: string;
+    bodyText: string;
+  }): Promise<void>;
+}
+
+export class SqliteDevEmailCaptureAdapter implements IEmailDeliveryAdapter {
+  public readonly adapterName = 'SqliteDevEmailCaptureAdapter (Development Outbox Only — No External Provider Verified)';
+  public readonly isProductionProviderVerified = false as const;
+
+  constructor(
+    private readonly driver: ID1CompatibleSqlDriver,
+    private readonly env: NodeJS.ProcessEnv = process.env
+  ) {}
+
+  async sendInvitationEmail(params: {
+    recipientEmail: string;
+    organizationName: string;
+    role: WorkspaceRole;
+    rawToken: string;
+    expiresAt: string;
+  }): Promise<void> {
+    if (this.env.NODE_ENV === 'production') {
+      // Never persist or log raw authentication tokens in production mode
+      return;
+    }
+    const id = `eml_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const subject = `RUN APPAREL Tech Pack Studio — Workspace Invitation (${params.organizationName})`;
+    const body = `You have been invited to join ${params.organizationName} as "${params.role}". Single-use invitation expires at ${params.expiresAt}.`;
+    await this.driver
+      .prepare(
+        `INSERT INTO dev_email_outbox (
+          id, recipient_email, subject, template_type, preview_body_text, action_token_preview_only, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        id,
+        params.recipientEmail.toLowerCase().trim(),
+        subject,
+        'invitation',
+        body,
+        params.rawToken,
+        new Date().toISOString()
+      )
+      .run();
+  }
+
+  async sendPasswordRecoveryEmail(params: {
+    recipientEmail: string;
+    rawToken: string;
+    expiresAt: string;
+  }): Promise<void> {
+    if (this.env.NODE_ENV === 'production') {
+      return;
+    }
+    const id = `eml_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const subject = 'RUN APPAREL Tech Pack Studio — Single-Use Password Recovery';
+    const body = `A password reset was requested for ${params.recipientEmail}. Single-use recovery token expires at ${params.expiresAt}.`;
+    await this.driver
+      .prepare(
+        `INSERT INTO dev_email_outbox (
+          id, recipient_email, subject, template_type, preview_body_text, action_token_preview_only, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        id,
+        params.recipientEmail.toLowerCase().trim(),
+        subject,
+        'password_recovery',
+        body,
+        params.rawToken,
+        new Date().toISOString()
+      )
+      .run();
+  }
+
+  /**
+   * Captures safe workflow notification email previews in local/dev outbox only.
+   * Contains NO confidential BOM/POM payload values and NO raw auth tokens.
+   * No external email provider is configured or claimed.
+   */
+  async sendWorkflowNotificationEmail(params: {
+    recipientEmail: string;
+    subject: string;
+    bodyText: string;
+  }): Promise<void> {
+    if (this.env.NODE_ENV === 'production') {
+      return;
+    }
+    const id = `eml_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    await this.driver
+      .prepare(
+        `INSERT INTO dev_email_outbox (
+          id, recipient_email, subject, template_type, preview_body_text, action_token_preview_only, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        id,
+        params.recipientEmail.toLowerCase().trim(),
+        params.subject.slice(0, 220),
+        'workflow_notification',
+        params.bodyText.slice(0, 800),
+        null,
+        new Date().toISOString()
+      )
+      .run();
+  }
+}
+
+/**
+ * Validates CSRF token and optional Origin/Referer header on state-changing requests.
+ */
+export function verifyCsrfAndOrigin(params: {
+  method: string;
+  expectedCsrfToken: string;
+  providedCsrfHeader?: string | null;
+  originHeader?: string | null;
+  hostHeader?: string | null;
+}): void {
+  const safeMethods = new Set(['GET', 'HEAD', 'OPTIONS']);
+  if (safeMethods.has(params.method.toUpperCase())) {
+    return;
+  }
+
+  if (!params.providedCsrfHeader || !timingSafeStringEqual(params.providedCsrfHeader, params.expectedCsrfToken)) {
+    throw new CsrfValidationError('CSRF token validation failed: missing or invalid x-csrf-token header.');
+  }
+
+  if (params.originHeader && params.hostHeader) {
+    try {
+      const parsedOrigin = new URL(params.originHeader);
+      const expectedHost = params.hostHeader.split(',')[0].trim();
+      if (parsedOrigin.host !== expectedHost) {
+        throw new CsrfValidationError(
+          `Cross-origin state-changing request rejected: Origin "${parsedOrigin.host}" does not match Host "${expectedHost}".`
+        );
+      }
+    } catch (err) {
+      if (err instanceof CsrfValidationError) throw err;
+      throw new CsrfValidationError('Malformed Origin header on state-changing request.');
+    }
+  }
+}
+
+/**
+ * Production-Grade Invitation, Account, Session & Bootstrap Service (Prompt 03 §3, §4, §5, §13).
+ */
+export class AccountSessionService {
+  public readonly emailAdapter: IEmailDeliveryAdapter;
+  public readonly rateLimiter: AuthRateLimiter;
+
+  constructor(
+    private readonly driver: ID1CompatibleSqlDriver,
+    options?: {
+      emailAdapter?: IEmailDeliveryAdapter;
+      rateLimiter?: AuthRateLimiter;
+      env?: NodeJS.ProcessEnv;
+    }
+  ) {
+    this.emailAdapter =
+      options?.emailAdapter ?? new SqliteDevEmailCaptureAdapter(driver, options?.env ?? process.env);
+    this.rateLimiter = options?.rateLimiter ?? new AuthRateLimiter(6, 60_000);
+  }
+
+  private async recordAudit(event: {
+    actorUserId: string;
+    actorRole: WorkspaceRole;
+    organizationId: string;
+    action: AuditAction;
+    summary: string;
+    metadata?: Record<string, unknown>;
+  }): Promise<AuditEvent> {
+    const fullEvent: AuditEvent = AuditEventSchema.parse({
+      id: `aud_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
+      timestamp: new Date().toISOString(),
+      actorUserId: event.actorUserId,
+      actorRole: event.actorRole,
+      organizationId: event.organizationId,
+      action: event.action,
+      summary: event.summary,
+      metadata: event.metadata ?? {},
+    });
+
+    await this.driver
+      .prepare(
+        `INSERT INTO audit_events (
+          id, timestamp, actor_user_id, actor_role, organization_id,
+          action, target_project_id, summary, metadata_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        fullEvent.id,
+        fullEvent.timestamp,
+        fullEvent.actorUserId,
+        fullEvent.actorRole,
+        fullEvent.organizationId,
+        fullEvent.action,
+        null,
+        fullEvent.summary,
+        JSON.stringify(fullEvent.metadata)
+      )
+      .run();
+
+    return fullEvent;
+  }
+
+  /**
+   * Checks whether First-Admin Bootstrap is available or permanently locked.
+   */
+  async getBootstrapStatus(env: NodeJS.ProcessEnv = process.env): Promise<{
+    isBootstrapped: boolean;
+    adminCount: number;
+    bootstrapTokenConfigured: boolean;
+  }> {
+    const adminRow = await this.driver
+      .prepare("SELECT COUNT(*) as cnt FROM users WHERE role = 'admin'")
+      .first<{ cnt: number }>();
+    const settingRow = await this.driver
+      .prepare("SELECT value_json FROM system_settings WHERE key = 'admin_bootstrap_completed'")
+      .first<{ value_json: string }>();
+
+    const adminCount = Number(adminRow?.cnt ?? 0);
+    const isBootstrapped = adminCount > 0 || Boolean(settingRow);
+    const configuredSecret = (env.ADMIN_BOOTSTRAP_TOKEN ?? '').trim();
+
+    return {
+      isBootstrapped,
+      adminCount,
+      bootstrapTokenConfigured: configuredSecret.length > 0,
+    };
+  }
+
+  /**
+   * One-time guarded First-Admin Bootstrap (Prompt 03 §5).
+   * Permanently locks once the first administrator account is provisioned.
+   */
+  async bootstrapFirstAdmin(
+    input: {
+      bootstrapSecret: string;
+      email: string;
+      displayName: string;
+      password: string;
+      ipAddress?: string;
+      userAgent?: string;
+    },
+    env: NodeJS.ProcessEnv = process.env
+  ): Promise<{
+    user: AccountProfileRecord;
+    rawSessionToken: string;
+    csrfToken: string;
+    sessionId: string;
+  }> {
+    this.rateLimiter.checkAndRecordAttempt(`bootstrap:${input.ipAddress || 'local'}`);
+
+    const status = await this.getBootstrapStatus(env);
+    if (status.isBootstrapped) {
+      throw new AuthorizationError(
+        'First-admin bootstrap is permanently locked because an administrator account has already been initialized.'
+      );
+    }
+
+    const configuredSecret = (env.ADMIN_BOOTSTRAP_TOKEN ?? '').trim();
+    if (!configuredSecret) {
+      throw new AuthorizationError(
+        'First-admin bootstrap requires ADMIN_BOOTSTRAP_TOKEN to be configured in the server environment.'
+      );
+    }
+
+    if (!input.bootstrapSecret || !timingSafeStringEqual(input.bootstrapSecret.trim(), configuredSecret)) {
+      await this.recordAudit({
+        actorUserId: 'anonymous_bootstrap',
+        actorRole: 'customer',
+        organizationId: 'org_run_apparel_internal',
+        action: 'auth.unauthorized_rejected',
+        summary: 'Rejected first-admin bootstrap attempt with invalid ADMIN_BOOTSTRAP_TOKEN.',
+        metadata: { ipAddress: input.ipAddress || '127.0.0.1' },
+      });
+      throw new AuthorizationError('Invalid ADMIN_BOOTSTRAP_TOKEN secret.');
+    }
+
+    const email = input.email.trim().toLowerCase();
+    const displayName = input.displayName.trim();
+    if (!email || !email.includes('@') || displayName.length < 2) {
+      throw new Error('Valid administrator email and display name are required.');
+    }
+    validatePasswordStrength(input.password);
+
+    const { passwordHashHex, saltHex } = await hashPasswordScrypt(input.password);
+    const nowIso = new Date().toISOString();
+    const userId = `usr_admin_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const orgId = 'org_run_apparel_internal';
+    const orgName = 'RUN APPAREL Operations & Governance';
+
+    await this.driver.batch([
+      this.driver
+        .prepare(
+          `INSERT INTO organizations (id, name, slug, organization_type, status, created_at, updated_at)
+           VALUES (?, ?, 'run-apparel-internal', 'internal', 'active', ?, ?)
+           ON CONFLICT(id) DO NOTHING`
+        )
+        .bind(orgId, orgName, nowIso, nowIso),
+      this.driver
+        .prepare(
+          `INSERT INTO users (
+            id, email, display_name, password_hash, password_salt, role,
+            organization_id, organization_name, status, created_at, updated_at, last_login_at
+          ) VALUES (?, ?, ?, ?, ?, 'admin', ?, ?, 'active', ?, ?, ?)`
+        )
+        .bind(userId, email, displayName, passwordHashHex, saltHex, orgId, orgName, nowIso, nowIso, nowIso),
+      this.driver
+        .prepare(
+          `INSERT INTO system_settings (key, value_json, updated_at)
+           VALUES ('admin_bootstrap_completed', ?, ?)`
+        )
+        .bind(JSON.stringify({ bootstrappedByUserId: userId, completedAt: nowIso }), nowIso),
+    ]);
+
+    await this.recordAudit({
+      actorUserId: userId,
+      actorRole: 'admin',
+      organizationId: orgId,
+      action: 'auth.admin_bootstrapped',
+      summary: `First administrator account (${email}) bootstrapped and one-time bootstrap permanently locked.`,
+      metadata: { userId, email },
+    });
+
+    const session = await this.createSessionInternal({
+      userId,
+      role: 'admin',
+      organizationId: orgId,
+      ipAddress: input.ipAddress,
+      userAgent: input.userAgent,
+    });
+
+    return {
+      user: {
+        id: userId,
+        email,
+        displayName,
+        role: 'admin',
+        organizationId: orgId,
+        organizationName: orgName,
+        status: 'active',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        lastLoginAt: nowIso,
+      },
+      ...session,
+    };
+  }
+
+  /**
+   * Creates a single-use, time-limited invitation (Prompt 03 §3).
+   * Only Administrators may issue invitations or assign `staff` / `admin` roles.
+   */
+  async createInvitation(
+    actor: ActorIdentity,
+    input: {
+      email: string;
+      role: WorkspaceRole;
+      organizationId?: string;
+      organizationName?: string;
+      expiresInHours?: number;
+    }
+  ): Promise<{ invitation: InvitationRecord; rawToken: string }> {
+    if (actor.role !== 'admin') {
+      await this.recordAudit({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'auth.unauthorized_rejected',
+        summary: `Rejected unauthorized invitation creation attempt by ${actor.userId} (${actor.role})`,
+        metadata: { requestedRole: input.role, targetEmail: input.email },
+      });
+      throw new AuthorizationError('Only Administrators are authorized to issue account invitations.');
+    }
+
+    const parsedRole = WorkspaceRoleSchema.parse(input.role);
+    const email = input.email.trim().toLowerCase();
+    if (!email || !email.includes('@')) {
+      throw new Error('A valid recipient email address is required.');
+    }
+
+    const isInternalRole = parsedRole === 'staff' || parsedRole === 'admin';
+    const workspaceType = isInternalRole ? 'internal' : parsedRole === 'factory' ? 'factory' : 'customer';
+    const targetOrgId = isInternalRole
+      ? 'org_run_apparel_internal'
+      : input.organizationId?.trim() || `org_cust_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const existingOrganization = await this.driver
+      .prepare('SELECT name, organization_type, status FROM organizations WHERE id = ?')
+      .bind(targetOrgId)
+      .first<{ name: string; organization_type: string; status: string }>();
+    if (!isInternalRole && existingOrganization &&
+      (existingOrganization.organization_type !== workspaceType || existingOrganization.status !== 'active')) {
+      throw new Error(`Choose an active ${workspaceType} workspace.`);
+    }
+    if (!isInternalRole && !existingOrganization && !input.organizationName?.trim()) {
+      throw new Error(`Enter a name for the new ${workspaceType} workspace.`);
+    }
+    const targetOrgName = existingOrganization?.name ?? (isInternalRole
+      ? 'RUN APPAREL Technical Development'
+      : input.organizationName!.trim());
+
+    const expiresInHours = input.expiresInHours ?? DEFAULT_INVITATION_TTL_HOURS;
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const expiresAtIso = new Date(now.getTime() + expiresInHours * 3600 * 1000).toISOString();
+
+    const rawToken = `inv_${generateSecureOpaqueToken(32)}`;
+    const tokenHash = hashOpaqueToken(rawToken);
+    const invitationId = `invrec_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const slug = targetOrgId.replace(/[^a-z0-9-]/gi, '-').toLowerCase();
+
+    await this.driver.batch([
+      this.driver
+        .prepare(
+          `INSERT INTO organizations (id, name, slug, organization_type, status, created_at, updated_at)
+           VALUES (?, ?, ?, ?, 'active', ?, ?)
+           ON CONFLICT(id) DO NOTHING`
+        )
+        .bind(
+          targetOrgId,
+          targetOrgName,
+          slug,
+          workspaceType,
+          nowIso,
+          nowIso
+        ),
+      this.driver
+        .prepare(
+          `INSERT INTO invitations (
+            id, token_hash, email, role, organization_id, organization_name,
+            invited_by_user_id, status, expires_at, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
+        )
+        .bind(
+          invitationId,
+          tokenHash,
+          email,
+          parsedRole,
+          targetOrgId,
+          targetOrgName,
+          actor.userId,
+          expiresAtIso,
+          nowIso
+        ),
+    ]);
+
+    await this.emailAdapter.sendInvitationEmail({
+      recipientEmail: email,
+      organizationName: targetOrgName,
+      role: parsedRole,
+      rawToken,
+      expiresAt: expiresAtIso,
+    });
+
+    await this.recordAudit({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'auth.invitation_created',
+      summary: `Issued ${parsedRole} invitation to ${email} for organization ${targetOrgName}`,
+      metadata: { invitationId, role: parsedRole, targetOrganizationId: targetOrgId, expiresAt: expiresAtIso },
+    });
+
+    return {
+      invitation: {
+        id: invitationId,
+        email,
+        role: parsedRole,
+        organizationId: targetOrgId,
+        organizationName: targetOrgName,
+        invitedByUserId: actor.userId,
+        status: 'pending',
+        expiresAt: expiresAtIso,
+        acceptedAt: null,
+        acceptedByUserId: null,
+        createdAt: nowIso,
+      },
+      rawToken,
+    };
+  }
+
+  /**
+   * Inspects an invitation token without consuming it.
+   */
+  async inspectInvitationByToken(rawToken: string): Promise<{
+    id: string;
+    email: string;
+    role: WorkspaceRole;
+    organizationId: string;
+    organizationName: string;
+    status: 'pending' | 'accepted' | 'cancelled' | 'expired';
+    expiresAt: string;
+  }> {
+    if (!rawToken || rawToken.trim().length < 10) {
+      throw new AuthenticationError('Invalid or missing invitation token.');
+    }
+    const tokenHash = hashOpaqueToken(rawToken.trim());
+    const row = await this.driver
+      .prepare(
+        `SELECT id, email, role, organization_id, organization_name, status, expires_at
+         FROM invitations WHERE token_hash = ?`
+      )
+      .bind(tokenHash)
+      .first<{
+        id: string;
+        email: string;
+        role: WorkspaceRole;
+        organization_id: string;
+        organization_name: string;
+        status: 'pending' | 'accepted' | 'cancelled' | 'expired';
+        expires_at: string;
+      }>();
+
+    if (!row) {
+      throw new AuthenticationError('Invitation token is invalid or does not exist.');
+    }
+
+    let status = row.status;
+    if (status === 'pending' && new Date(row.expires_at).getTime() <= Date.now()) {
+      status = 'expired';
+      await this.driver
+        .prepare("UPDATE invitations SET status = 'expired' WHERE id = ?")
+        .bind(row.id)
+        .run();
+    }
+
+    return {
+      id: row.id,
+      email: row.email,
+      role: row.role,
+      organizationId: row.organization_id,
+      organizationName: row.organization_name,
+      status,
+      expiresAt: row.expires_at,
+    };
+  }
+
+  /**
+   * Accepts a single-use invitation, activates the user account, and establishes an authenticated session.
+   * Any client-supplied role parameter is ignored; the role and organization come strictly from the server invitation row.
+   */
+  async acceptInvitation(input: {
+    rawToken: string;
+    displayName: string;
+    password: string;
+    ipAddress?: string;
+    userAgent?: string;
+  }): Promise<{
+    user: AccountProfileRecord;
+    rawSessionToken: string;
+    csrfToken: string;
+    sessionId: string;
+  }> {
+    this.rateLimiter.checkAndRecordAttempt(`invite-accept:${input.ipAddress || 'local'}`);
+
+    const inspected = await this.inspectInvitationByToken(input.rawToken);
+    if (inspected.status === 'expired') {
+      await this.recordAudit({
+        actorUserId: 'anonymous_invitee',
+        actorRole: inspected.role,
+        organizationId: inspected.organizationId,
+        action: 'auth.invitation_rejected',
+        summary: `Rejected expired invitation acceptance for ${inspected.email}`,
+        metadata: { invitationId: inspected.id, reason: 'expired' },
+      });
+      throw new AuthenticationError('This invitation has expired. Please request a new invitation from an administrator.');
+    }
+    if (inspected.status === 'accepted') {
+      await this.recordAudit({
+        actorUserId: 'anonymous_invitee',
+        actorRole: inspected.role,
+        organizationId: inspected.organizationId,
+        action: 'auth.invitation_rejected',
+        summary: `Rejected reused single-use invitation for ${inspected.email}`,
+        metadata: { invitationId: inspected.id, reason: 'already_used' },
+      });
+      throw new AuthenticationError('This single-use invitation has already been accepted and cannot be reused.');
+    }
+    if (inspected.status === 'cancelled') {
+      await this.recordAudit({
+        actorUserId: 'anonymous_invitee',
+        actorRole: inspected.role,
+        organizationId: inspected.organizationId,
+        action: 'auth.invitation_rejected',
+        summary: `Rejected cancelled invitation for ${inspected.email}`,
+        metadata: { invitationId: inspected.id, reason: 'cancelled' },
+      });
+      throw new AuthenticationError('This invitation was cancelled by an administrator.');
+    }
+
+    const displayName = input.displayName.trim();
+    if (displayName.length < 2 || displayName.length > 120) {
+      throw new Error('Display name must be between 2 and 120 characters.');
+    }
+    validatePasswordStrength(input.password);
+
+    const existingUser = await this.driver
+      .prepare('SELECT id FROM users WHERE email = ?')
+      .bind(inspected.email)
+      .first<{ id: string }>();
+    if (existingUser) {
+      throw new Error('An active account with this email address already exists.');
+    }
+
+    // Preserve predetermined fixture userId if email matches a known starter owner so existing project ownership links seamlessly
+    const knownEmailUserIdMap: Record<string, string> = {
+      'elena@atelier-nord.example': 'usr_cust_alpha_01',
+      'marcus@vertextrack.example': 'usr_cust_beta_01',
+      'sora.takahashi@wear-run.example': 'usr_run_staff_01',
+    };
+    const userId =
+      knownEmailUserIdMap[inspected.email] ||
+      `usr_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+
+    const { passwordHashHex, saltHex } = await hashPasswordScrypt(input.password);
+    const nowIso = new Date().toISOString();
+
+    // First customer in a brand organization becomes that brand's owner (`is_org_owner = 1`).
+    let isOrgOwnerFlag = 0;
+    if (inspected.role === 'customer') {
+      const existingOrgCustomer = await this.driver
+        .prepare("SELECT COUNT(*) as cnt FROM users WHERE organization_id = ? AND role = 'customer'")
+        .bind(inspected.organizationId)
+        .first<{ cnt: number }>();
+      if (Number(existingOrgCustomer?.cnt ?? 0) === 0) {
+        isOrgOwnerFlag = 1;
+      }
+    }
+
+    await this.driver.batch([
+      this.driver
+        .prepare(
+          `INSERT INTO users (
+            id, email, display_name, password_hash, password_salt, role,
+            organization_id, organization_name, status, is_org_owner, created_at, updated_at, last_login_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)`
+        )
+        .bind(
+          userId,
+          inspected.email,
+          displayName,
+          passwordHashHex,
+          saltHex,
+          inspected.role,
+          inspected.organizationId,
+          inspected.organizationName,
+          isOrgOwnerFlag,
+          nowIso,
+          nowIso,
+          nowIso
+        ),
+      this.driver
+        .prepare(
+          `UPDATE invitations
+           SET status = 'accepted', accepted_at = ?, accepted_by_user_id = ?
+           WHERE id = ? AND status = 'pending'`
+        )
+        .bind(nowIso, userId, inspected.id),
+    ]);
+
+    await this.recordAudit({
+      actorUserId: userId,
+      actorRole: inspected.role,
+      organizationId: inspected.organizationId,
+      action: 'auth.invitation_accepted',
+      summary: `Accepted invitation and activated ${inspected.role} account for ${inspected.email}`,
+      metadata: { invitationId: inspected.id, isOrgOwner: isOrgOwnerFlag === 1 },
+    });
+
+    const session = await this.createSessionInternal({
+      userId,
+      role: inspected.role,
+      organizationId: inspected.organizationId,
+      ipAddress: input.ipAddress,
+      userAgent: input.userAgent,
+    });
+
+    return {
+      user: {
+        id: userId,
+        email: inspected.email,
+        displayName,
+        role: inspected.role,
+        organizationId: inspected.organizationId,
+        organizationName: inspected.organizationName,
+        isOrgOwner: isOrgOwnerFlag === 1,
+        status: 'active',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        lastLoginAt: nowIso,
+      },
+      ...session,
+    };
+  }
+
+  /**
+   * Cancels a pending invitation (Admin only).
+   */
+  async cancelInvitation(actor: ActorIdentity, invitationId: string): Promise<InvitationRecord> {
+    if (actor.role !== 'admin') {
+      throw new AuthorizationError('Only Administrators can cancel invitations.');
+    }
+
+    const row = await this.driver
+      .prepare('SELECT * FROM invitations WHERE id = ?')
+      .bind(invitationId)
+      .first<{
+        id: string;
+        email: string;
+        role: WorkspaceRole;
+        organization_id: string;
+        organization_name: string;
+        invited_by_user_id: string;
+        status: 'pending' | 'accepted' | 'cancelled' | 'expired';
+        expires_at: string;
+        accepted_at: string | null;
+        accepted_by_user_id: string | null;
+        created_at: string;
+      }>();
+
+    if (!row) {
+      throw new Error('Invitation not found.');
+    }
+    if (row.status !== 'pending') {
+      throw new Error(`Cannot cancel invitation with status "${row.status}".`);
+    }
+
+    await this.driver
+      .prepare("UPDATE invitations SET status = 'cancelled' WHERE id = ?")
+      .bind(invitationId)
+      .run();
+
+    await this.recordAudit({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'auth.invitation_cancelled',
+      summary: `Cancelled pending invitation for ${row.email}`,
+      metadata: { invitationId },
+    });
+
+    return {
+      id: row.id,
+      email: row.email,
+      role: row.role,
+      organizationId: row.organization_id,
+      organizationName: row.organization_name,
+      invitedByUserId: row.invited_by_user_id,
+      status: 'cancelled',
+      expiresAt: row.expires_at,
+      acceptedAt: row.accepted_at,
+      acceptedByUserId: row.accepted_by_user_id,
+      createdAt: row.created_at,
+    };
+  }
+
+  /**
+   * Authenticates a user with email & password, rotating any pre-existing session to prevent session fixation.
+   */
+  async loginWithPassword(input: {
+    email: string;
+    password: string;
+    existingSessionToken?: string | null;
+    ipAddress?: string;
+    userAgent?: string;
+  }): Promise<{
+    user: AccountProfileRecord;
+    rawSessionToken: string;
+    csrfToken: string;
+    sessionId: string;
+  }> {
+    const email = (input.email ?? '').trim().toLowerCase();
+    const rateKey = `login:${email}:${input.ipAddress || 'local'}`;
+    this.rateLimiter.checkAndRecordAttempt(rateKey);
+
+    const row = await this.driver
+      .prepare(
+        `SELECT id, email, display_name, password_hash, password_salt, role,
+                organization_id, organization_name, status, is_org_owner, created_at, updated_at, last_login_at
+         FROM users WHERE email = ?`
+      )
+      .bind(email)
+      .first<{
+        id: string;
+        email: string;
+        display_name: string;
+        password_hash: string;
+        password_salt: string;
+        role: WorkspaceRole;
+        organization_id: string;
+        organization_name: string;
+        status: 'active' | 'suspended' | 'pending_activation';
+        is_org_owner?: number;
+        created_at: string;
+        updated_at: string;
+        last_login_at: string | null;
+      }>();
+
+    if (!row) {
+      // Perform dummy scrypt computation to prevent user enumeration timing leaks
+      await hashPasswordScrypt(input.password || 'dummy_password');
+      await this.recordAudit({
+        actorUserId: 'anonymous',
+        actorRole: 'customer',
+        organizationId: 'org_run_apparel_internal',
+        action: 'auth.login_failed',
+        summary: 'Authentication failed: invalid credentials.',
+        metadata: { ipAddress: input.ipAddress || '127.0.0.1' },
+      });
+      throw new AuthenticationError('Invalid email address or password.');
+    }
+
+    const passwordValid = await verifyPasswordScrypt(
+      input.password || '',
+      row.password_hash,
+      row.password_salt
+    );
+
+    if (!passwordValid) {
+      await this.recordAudit({
+        actorUserId: row.id,
+        actorRole: row.role,
+        organizationId: row.organization_id,
+        action: 'auth.login_failed',
+        summary: `Failed password login attempt for account ${row.id}`,
+        metadata: { ipAddress: input.ipAddress || '127.0.0.1' },
+      });
+      throw new AuthenticationError('Invalid email address or password.');
+    }
+
+    if (row.status === 'suspended') {
+      await this.recordAudit({
+        actorUserId: row.id,
+        actorRole: row.role,
+        organizationId: row.organization_id,
+        action: 'auth.login_failed',
+        summary: `Blocked login attempt for suspended account ${row.id}`,
+        metadata: { status: 'suspended' },
+      });
+      throw new AuthorizationError('This account has been suspended by an administrator.');
+    }
+
+    if (row.status !== 'active') {
+      throw new AuthorizationError(`Account is not active (current status: ${row.status}).`);
+    }
+
+    // Session fixation defense: immediately revoke any pre-existing session cookie token
+    if (input.existingSessionToken) {
+      await this.revokeSessionByRawToken(input.existingSessionToken);
+    }
+
+    this.rateLimiter.resetBucket(rateKey);
+
+    const nowIso = new Date().toISOString();
+    await this.driver
+      .prepare('UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ?')
+      .bind(nowIso, nowIso, row.id)
+      .run();
+
+    const session = await this.createSessionInternal({
+      userId: row.id,
+      role: row.role,
+      organizationId: row.organization_id,
+      ipAddress: input.ipAddress,
+      userAgent: input.userAgent,
+    });
+
+    await this.recordAudit({
+      actorUserId: row.id,
+      actorRole: row.role,
+      organizationId: row.organization_id,
+      action: 'auth.login_succeeded',
+      summary: `User ${row.display_name} (${row.role}) signed in and established session ${session.sessionId}`,
+      metadata: { sessionId: session.sessionId },
+    });
+
+    return {
+      user: {
+        id: row.id,
+        email: row.email,
+        displayName: row.display_name,
+        role: row.role,
+        organizationId: row.organization_id,
+        organizationName: row.organization_name,
+        isOrgOwner: Boolean(row.is_org_owner),
+        status: row.status,
+        createdAt: row.created_at,
+        updatedAt: nowIso,
+        lastLoginAt: nowIso,
+      },
+      ...session,
+    };
+  }
+
+  private async createSessionInternal(params: {
+    userId: string;
+    role: WorkspaceRole;
+    organizationId: string;
+    ipAddress?: string;
+    userAgent?: string;
+    ttlHours?: number;
+  }): Promise<{ rawSessionToken: string; csrfToken: string; sessionId: string }> {
+    const rawSessionToken = `sess_${generateSecureOpaqueToken(32)}`;
+    const tokenHash = hashOpaqueToken(rawSessionToken);
+    const csrfToken = `csrf_${generateSecureOpaqueToken(24)}`;
+    const sessionId = `sid_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const ttlHours = params.ttlHours ?? DEFAULT_SESSION_TTL_HOURS;
+    const expiresAtIso = new Date(now.getTime() + ttlHours * 3600 * 1000).toISOString();
+
+    await this.driver
+      .prepare(
+        `INSERT INTO sessions (
+          id, token_hash, csrf_token, user_id, organization_id, role,
+          ip_address, user_agent, created_at, expires_at, last_active_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        sessionId,
+        tokenHash,
+        csrfToken,
+        params.userId,
+        params.organizationId,
+        params.role,
+        params.ipAddress || '127.0.0.1',
+        (params.userAgent || 'unknown').slice(0, 240),
+        nowIso,
+        expiresAtIso,
+        nowIso
+      )
+      .run();
+
+    return { rawSessionToken, csrfToken, sessionId };
+  }
+
+  /**
+   * Validates an opaque session token against the server database.
+   * Rejects expired, revoked, or suspended user sessions.
+   */
+  async validateSessionToken(rawSessionToken?: string | null): Promise<{
+    actor: ActorIdentity;
+    csrfToken: string;
+    sessionId: string;
+    expiresAt: string;
+  } | null> {
+    if (!rawSessionToken || !rawSessionToken.trim()) {
+      return null;
+    }
+
+    const tokenHash = hashOpaqueToken(rawSessionToken.trim());
+    const row = await this.driver
+      .prepare(
+        `SELECT
+          s.id as session_id,
+          s.csrf_token,
+          s.expires_at,
+          s.revoked_at,
+          u.id as user_id,
+          u.email,
+          u.display_name,
+          u.role,
+          u.organization_id,
+          u.organization_name,
+          u.is_org_owner,
+          u.status as user_status
+         FROM sessions s
+         INNER JOIN users u ON u.id = s.user_id
+         WHERE s.token_hash = ?`
+      )
+      .bind(tokenHash)
+      .first<{
+        session_id: string;
+        csrf_token: string;
+        expires_at: string;
+        revoked_at: string | null;
+        user_id: string;
+        email: string;
+        display_name: string;
+        role: WorkspaceRole;
+        organization_id: string;
+        organization_name: string;
+        is_org_owner?: number;
+        user_status: 'active' | 'suspended' | 'pending_activation';
+      }>();
+
+    if (!row) {
+      return null;
+    }
+
+    if (row.revoked_at) {
+      return null;
+    }
+
+    if (new Date(row.expires_at).getTime() <= Date.now()) {
+      await this.driver
+        .prepare('UPDATE sessions SET revoked_at = ? WHERE id = ?')
+        .bind(new Date().toISOString(), row.session_id)
+        .run();
+      return null;
+    }
+
+    if (row.user_status !== 'active') {
+      return null;
+    }
+
+    const nowIso = new Date().toISOString();
+    await this.driver
+      .prepare('UPDATE sessions SET last_active_at = ? WHERE id = ?')
+      .bind(nowIso, row.session_id)
+      .run();
+
+    return {
+      actor: {
+        userId: row.user_id,
+        displayName: row.display_name,
+        email: row.email,
+        role: row.role,
+        organizationId: row.organization_id,
+        organizationName: row.organization_name,
+        isDevelopmentFixture: false,
+        isOrgOwner: Boolean(row.is_org_owner),
+        sessionId: row.session_id,
+        accountStatus: row.user_status,
+      },
+      csrfToken: row.csrf_token,
+      sessionId: row.session_id,
+      expiresAt: row.expires_at,
+    };
+  }
+
+  /**
+   * Revokes a session by its raw opaque token (e.g. on logout).
+   */
+  async revokeSessionByRawToken(rawSessionToken: string, actor?: ActorIdentity): Promise<boolean> {
+    const tokenHash = hashOpaqueToken(rawSessionToken.trim());
+    const existing = await this.driver
+      .prepare('SELECT id, user_id, role, organization_id FROM sessions WHERE token_hash = ?')
+      .bind(tokenHash)
+      .first<{ id: string; user_id: string; role: WorkspaceRole; organization_id: string }>();
+
+    if (!existing) {
+      return false;
+    }
+
+    const nowIso = new Date().toISOString();
+    await this.driver
+      .prepare('UPDATE sessions SET revoked_at = ? WHERE id = ?')
+      .bind(nowIso, existing.id)
+      .run();
+
+    await this.recordAudit({
+      actorUserId: actor?.userId || existing.user_id,
+      actorRole: actor?.role || existing.role,
+      organizationId: actor?.organizationId || existing.organization_id,
+      action: 'auth.logout',
+      summary: `Ended and invalidated session ${existing.id}`,
+      metadata: { sessionId: existing.id },
+    });
+
+    return true;
+  }
+
+  /**
+   * Revokes a specific session by ID (permitted for the session owner or an Administrator).
+   */
+  async revokeSessionById(actor: ActorIdentity, sessionId: string): Promise<void> {
+    const row = await this.driver
+      .prepare('SELECT id, user_id, organization_id FROM sessions WHERE id = ?')
+      .bind(sessionId)
+      .first<{ id: string; user_id: string; organization_id: string }>();
+
+    if (!row) {
+      throw new Error('Session not found.');
+    }
+
+    if (actor.role !== 'admin' && row.user_id !== actor.userId) {
+      throw new AuthorizationError('You can only revoke your own sessions.');
+    }
+
+    await this.driver
+      .prepare('UPDATE sessions SET revoked_at = ? WHERE id = ?')
+      .bind(new Date().toISOString(), sessionId)
+      .run();
+
+    await this.recordAudit({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'auth.session_revoked',
+      summary: `Revoked session ${sessionId} for user ${row.user_id}`,
+      metadata: { sessionId, targetUserId: row.user_id },
+    });
+  }
+
+  /**
+   * Lists active (non-revoked, non-expired) sessions for a user.
+   */
+  async listActiveSessionsForUser(
+    actor: ActorIdentity,
+    targetUserId = actor.userId
+  ): Promise<ActiveSessionSummary[]> {
+    if (actor.role !== 'admin' && targetUserId !== actor.userId) {
+      throw new AuthorizationError('Cannot inspect sessions belonging to another user.');
+    }
+
+    const nowIso = new Date().toISOString();
+    const rows = await this.driver
+      .prepare(
+        `SELECT id, user_id, role, organization_id, ip_address, user_agent,
+                created_at, expires_at, last_active_at
+         FROM sessions
+         WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?
+         ORDER BY last_active_at DESC`
+      )
+      .bind(targetUserId, nowIso)
+      .all<{
+        id: string;
+        user_id: string;
+        role: WorkspaceRole;
+        organization_id: string;
+        ip_address: string;
+        user_agent: string;
+        created_at: string;
+        expires_at: string;
+        last_active_at: string;
+      }>();
+
+    return rows.map((r) => ({
+      id: r.id,
+      userId: r.user_id,
+      role: r.role,
+      organizationId: r.organization_id,
+      ipAddress: r.ip_address,
+      userAgent: r.user_agent,
+      createdAt: r.created_at,
+      expiresAt: r.expires_at,
+      lastActiveAt: r.last_active_at,
+      isCurrent: r.id === actor.sessionId,
+    }));
+  }
+
+  /**
+   * Suspends a user account and immediately revokes all of its active sessions (Prompt 03 §3 & §18).
+   */
+  async suspendUserAccount(
+    actor: ActorIdentity,
+    targetUserId: string,
+    reason = 'Administrative suspension'
+  ): Promise<AccountProfileRecord> {
+    if (actor.role !== 'admin') {
+      throw new AuthorizationError('Only Administrators can suspend user accounts.');
+    }
+    if (targetUserId === actor.userId) {
+      throw new Error('Administrators cannot suspend their own currently active account.');
+    }
+
+    const nowIso = new Date().toISOString();
+    await this.driver.batch([
+      this.driver
+        .prepare("UPDATE users SET status = 'suspended', updated_at = ? WHERE id = ?")
+        .bind(nowIso, targetUserId),
+      this.driver
+        .prepare('UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL')
+        .bind(nowIso, targetUserId),
+    ]);
+
+    const updated = await this.getAccountProfile(actor, targetUserId);
+    await this.recordAudit({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'auth.account_suspended',
+      summary: `Suspended account ${updated.email} and revoked all active sessions`,
+      metadata: { targetUserId, reason },
+    });
+
+    return updated;
+  }
+
+  /**
+   * Reactivates a suspended user account (Admin only).
+   */
+  async reactivateUserAccount(
+    actor: ActorIdentity,
+    targetUserId: string
+  ): Promise<AccountProfileRecord> {
+    if (actor.role !== 'admin') {
+      throw new AuthorizationError('Only Administrators can reactivate user accounts.');
+    }
+
+    const nowIso = new Date().toISOString();
+    await this.driver
+      .prepare("UPDATE users SET status = 'active', updated_at = ? WHERE id = ?")
+      .bind(nowIso, targetUserId)
+      .run();
+
+    const updated = await this.getAccountProfile(actor, targetUserId);
+    await this.recordAudit({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'auth.account_activated',
+      summary: `Reactivated user account ${updated.email}`,
+      metadata: { targetUserId },
+    });
+
+    return updated;
+  }
+
+  /**
+   * Requests a single-use, time-limited password recovery token.
+   * Never discloses whether an email address exists in the database.
+   */
+  async requestPasswordRecovery(
+    email: string,
+    ipAddress = '127.0.0.1'
+  ): Promise<{ accepted: true; devTokenForTestingOnly?: string }> {
+    const cleanEmail = (email ?? '').trim().toLowerCase();
+    this.rateLimiter.checkAndRecordAttempt(`recovery:${cleanEmail}:${ipAddress}`);
+
+    const userRow = await this.driver
+      .prepare("SELECT id, email, role, organization_id, status FROM users WHERE email = ? AND status = 'active'")
+      .bind(cleanEmail)
+      .first<{
+        id: string;
+        email: string;
+        role: WorkspaceRole;
+        organization_id: string;
+        status: string;
+      }>();
+
+    if (!userRow) {
+      return { accepted: true };
+    }
+
+    const rawToken = `rec_${generateSecureOpaqueToken(32)}`;
+    const tokenHash = hashOpaqueToken(rawToken);
+    const id = `prt_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const expiresAtIso = new Date(
+      now.getTime() + DEFAULT_RECOVERY_TTL_MINUTES * 60 * 1000
+    ).toISOString();
+
+    await this.driver
+      .prepare(
+        `INSERT INTO password_recovery_tokens (id, token_hash, user_id, expires_at, created_at)
+         VALUES (?, ?, ?, ?, ?)`
+      )
+      .bind(id, tokenHash, userRow.id, expiresAtIso, nowIso)
+      .run();
+
+    await this.emailAdapter.sendPasswordRecoveryEmail({
+      recipientEmail: userRow.email,
+      rawToken,
+      expiresAt: expiresAtIso,
+    });
+
+    await this.recordAudit({
+      actorUserId: userRow.id,
+      actorRole: userRow.role,
+      organizationId: userRow.organization_id,
+      action: 'auth.password_recovery_requested',
+      summary: `Issued single-use password recovery token for ${userRow.id}`,
+      metadata: { expiresAt: expiresAtIso },
+    });
+
+    return {
+      accepted: true,
+      devTokenForTestingOnly: process.env.NODE_ENV !== 'production' ? rawToken : undefined,
+    };
+  }
+
+  /**
+   * Resets a user's password using a valid single-use recovery token and revokes all existing sessions.
+   */
+  async resetPasswordWithToken(input: {
+    rawToken: string;
+    newPassword: string;
+    ipAddress?: string;
+  }): Promise<void> {
+    this.rateLimiter.checkAndRecordAttempt(`reset:${input.ipAddress || 'local'}`);
+    if (!input.rawToken || input.rawToken.trim().length < 10) {
+      throw new AuthenticationError('Invalid or expired password recovery token.');
+    }
+    validatePasswordStrength(input.newPassword);
+
+    const tokenHash = hashOpaqueToken(input.rawToken.trim());
+    const recRow = await this.driver
+      .prepare(
+        `SELECT id, user_id, expires_at, used_at
+         FROM password_recovery_tokens WHERE token_hash = ?`
+      )
+      .bind(tokenHash)
+      .first<{ id: string; user_id: string; expires_at: string; used_at: string | null }>();
+
+    if (!recRow || recRow.used_at || new Date(recRow.expires_at).getTime() <= Date.now()) {
+      throw new AuthenticationError('Invalid, already used, or expired password recovery token.');
+    }
+
+    const userRow = await this.driver
+      .prepare('SELECT id, role, organization_id, status FROM users WHERE id = ?')
+      .bind(recRow.user_id)
+      .first<{ id: string; role: WorkspaceRole; organization_id: string; status: string }>();
+
+    if (!userRow || userRow.status !== 'active') {
+      throw new AuthorizationError('Cannot reset password for an inactive or suspended account.');
+    }
+
+    const { passwordHashHex, saltHex } = await hashPasswordScrypt(input.newPassword);
+    const nowIso = new Date().toISOString();
+
+    await this.driver.batch([
+      this.driver
+        .prepare('UPDATE password_recovery_tokens SET used_at = ? WHERE id = ?')
+        .bind(nowIso, recRow.id),
+      this.driver
+        .prepare('UPDATE users SET password_hash = ?, password_salt = ?, updated_at = ? WHERE id = ?')
+        .bind(passwordHashHex, saltHex, nowIso, userRow.id),
+      this.driver
+        .prepare('UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL')
+        .bind(nowIso, userRow.id),
+    ]);
+
+    await this.recordAudit({
+      actorUserId: userRow.id,
+      actorRole: userRow.role,
+      organizationId: userRow.organization_id,
+      action: 'auth.password_reset_completed',
+      summary: `Completed single-use password reset and revoked existing sessions for ${userRow.id}`,
+      metadata: { recoveryTokenId: recRow.id },
+    });
+  }
+
+  /**
+   * Returns a user's account profile (own profile or Admin inspection).
+   */
+  async getAccountProfile(
+    actor: ActorIdentity,
+    targetUserId = actor.userId
+  ): Promise<AccountProfileRecord> {
+    if (actor.role !== 'admin' && targetUserId !== actor.userId) {
+      throw new AuthorizationError('You do not have permission to view another user profile.');
+    }
+
+    const row = await this.driver
+      .prepare(
+        `SELECT id, email, display_name, role, organization_id, organization_name,
+                status, created_at, updated_at, last_login_at
+         FROM users WHERE id = ?`
+      )
+      .bind(targetUserId)
+      .first<{
+        id: string;
+        email: string;
+        display_name: string;
+        role: WorkspaceRole;
+        organization_id: string;
+        organization_name: string;
+        status: 'active' | 'suspended' | 'pending_activation';
+        created_at: string;
+        updated_at: string;
+        last_login_at: string | null;
+      }>();
+
+    if (!row) {
+      throw new Error(`Account "${targetUserId}" not found.`);
+    }
+
+    return {
+      id: row.id,
+      email: row.email,
+      displayName: row.display_name,
+      role: row.role,
+      organizationId: row.organization_id,
+      organizationName: row.organization_name,
+      status: row.status,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      lastLoginAt: row.last_login_at,
+    };
+  }
+
+  /**
+   * Lists all user accounts (Admin only).
+   */
+  async listUsers(actor: ActorIdentity): Promise<AccountProfileRecord[]> {
+    if (actor.role !== 'admin') {
+      throw new AuthorizationError('Only Administrators can list user accounts.');
+    }
+
+    const rows = await this.driver
+      .prepare(
+        `SELECT id, email, display_name, role, organization_id, organization_name,
+                status, created_at, updated_at, last_login_at
+         FROM users ORDER BY created_at DESC`
+      )
+      .all<{
+        id: string;
+        email: string;
+        display_name: string;
+        role: WorkspaceRole;
+        organization_id: string;
+        organization_name: string;
+        status: 'active' | 'suspended' | 'pending_activation';
+        created_at: string;
+        updated_at: string;
+        last_login_at: string | null;
+      }>();
+
+    return rows.map((r) => ({
+      id: r.id,
+      email: r.email,
+      displayName: r.display_name,
+      role: r.role,
+      organizationId: r.organization_id,
+      organizationName: r.organization_name,
+      status: r.status,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+      lastLoginAt: r.last_login_at,
+    }));
+  }
+
+  /**
+   * Lists invitations (Admin only).
+   */
+  async listInvitations(actor: ActorIdentity): Promise<InvitationRecord[]> {
+    if (actor.role !== 'admin') {
+      throw new AuthorizationError('Only Administrators can list invitations.');
+    }
+
+    const rows = await this.driver
+      .prepare(
+        `SELECT id, email, role, organization_id, organization_name,
+                invited_by_user_id, status, expires_at, accepted_at, accepted_by_user_id, created_at
+         FROM invitations ORDER BY created_at DESC`
+      )
+      .all<{
+        id: string;
+        email: string;
+        role: WorkspaceRole;
+        organization_id: string;
+        organization_name: string;
+        invited_by_user_id: string;
+        status: 'pending' | 'accepted' | 'cancelled' | 'expired';
+        expires_at: string;
+        accepted_at: string | null;
+        accepted_by_user_id: string | null;
+        created_at: string;
+      }>();
+
+    const nowMs = Date.now();
+    return rows.map((r) => ({
+      id: r.id,
+      email: r.email,
+      role: r.role,
+      organizationId: r.organization_id,
+      organizationName: r.organization_name,
+      invitedByUserId: r.invited_by_user_id,
+      status: r.status === 'pending' && new Date(r.expires_at).getTime() <= nowMs ? 'expired' : r.status,
+      expiresAt: r.expires_at,
+      acceptedAt: r.accepted_at,
+      acceptedByUserId: r.accepted_by_user_id,
+      createdAt: r.created_at,
+    }));
+  }
+
+  /**
+   * Lists captured development emails (Admin or non-production preview only).
+   */
+  async listDevEmailOutbox(
+    actor: ActorIdentity,
+    env: NodeJS.ProcessEnv = process.env
+  ): Promise<DevOutboxEmailRecord[]> {
+    if (env.NODE_ENV === 'production') {
+      throw new AuthorizationError('Development email capture outbox is disabled in production.');
+    }
+    if (actor.role !== 'admin') {
+      throw new AuthorizationError('Only Administrators can inspect the development email outbox.');
+    }
+
+    const rows = await this.driver
+      .prepare(
+        `SELECT id, recipient_email, subject, template_type, preview_body_text,
+                action_token_preview_only, created_at
+         FROM dev_email_outbox ORDER BY created_at DESC LIMIT 50`
+      )
+      .all<{
+        id: string;
+        recipient_email: string;
+        subject: string;
+        template_type: 'invitation' | 'password_recovery';
+        preview_body_text: string;
+        action_token_preview_only: string | null;
+        created_at: string;
+      }>();
+
+    return rows.map((r) => ({
+      id: r.id,
+      recipientEmail: r.recipient_email,
+      subject: r.subject,
+      templateType: r.template_type,
+      previewBodyText: r.preview_body_text,
+      actionTokenPreviewOnly: r.action_token_preview_only ?? undefined,
+      createdAt: r.created_at,
+    }));
+  }
+
+  // ============================================================================
+  // TASK 17: BRAND-OWNER SELF-SERVICE TEAM INVITATIONS (STRICT OWN-ORG CUSTOMER SCOPE)
+  // ============================================================================
+
+  private async verifyActiveBrandOwner(actor: ActorIdentity): Promise<void> {
+    if (actor.role !== 'customer' || actor.accountStatus === 'suspended') {
+      throw new AuthorizationError('Only a brand account owner can manage team invitations.');
+    }
+    const row = await this.driver
+      .prepare("SELECT is_org_owner, status, organization_id FROM users WHERE id = ?")
+      .bind(actor.userId)
+      .first<{ is_org_owner?: number; status: string; organization_id: string }>();
+
+    const isOwner =
+      row !== null &&
+      row !== undefined &&
+      row.status === 'active' &&
+      row.organization_id === actor.organizationId &&
+      Number(row.is_org_owner ?? 0) === 1;
+
+    if (!isOwner) {
+      await this.recordAudit({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'auth.unauthorized_rejected',
+        summary: `Rejected non-owner team invitation action by ${actor.userId}`,
+      });
+      throw new AuthorizationError('Only the brand account owner can invite or revoke teammates.');
+    }
+  }
+
+  async listOrganizationMembers(actor: ActorIdentity): Promise<TeamMemberSummary[]> {
+    if (actor.role !== 'customer' || actor.accountStatus === 'suspended') {
+      throw new AuthorizationError('Only members of a brand workspace can view their team list.');
+    }
+    const rows = await this.driver
+      .prepare(
+        `SELECT id, email, display_name, role, status, is_org_owner, created_at, last_login_at
+         FROM users
+         WHERE organization_id = ? AND role = 'customer'
+         ORDER BY is_org_owner DESC, created_at ASC`
+      )
+      .bind(actor.organizationId)
+      .all<{
+        id: string;
+        email: string;
+        display_name: string;
+        role: WorkspaceRole;
+        status: 'active' | 'suspended' | 'pending_activation';
+        is_org_owner?: number;
+        created_at: string;
+        last_login_at: string | null;
+      }>();
+
+    return rows.map((r) => ({
+      id: r.id,
+      email: r.email,
+      displayName: r.display_name,
+      role: r.role,
+      status: r.status,
+      isOrgOwner: Number(r.is_org_owner ?? 0) === 1,
+      createdAt: r.created_at,
+      lastLoginAt: r.last_login_at,
+    }));
+  }
+
+  async listOrganizationInvitations(actor: ActorIdentity): Promise<InvitationRecord[]> {
+    await this.verifyActiveBrandOwner(actor);
+
+    const rows = await this.driver
+      .prepare(
+        `SELECT id, email, role, organization_id, organization_name, invited_by_user_id,
+                status, expires_at, accepted_at, accepted_by_user_id, created_at
+         FROM invitations
+         WHERE organization_id = ? AND role = 'customer'
+         ORDER BY created_at DESC`
+      )
+      .bind(actor.organizationId)
+      .all<{
+        id: string;
+        email: string;
+        role: WorkspaceRole;
+        organization_id: string;
+        organization_name: string;
+        invited_by_user_id: string;
+        status: 'pending' | 'accepted' | 'cancelled' | 'expired';
+        expires_at: string;
+        accepted_at: string | null;
+        accepted_by_user_id: string | null;
+        created_at: string;
+      }>();
+
+    const nowMs = Date.now();
+    return rows.map((r) => ({
+      id: r.id,
+      email: r.email,
+      role: r.role,
+      organizationId: r.organization_id,
+      organizationName: r.organization_name,
+      invitedByUserId: r.invited_by_user_id,
+      status: r.status === 'pending' && new Date(r.expires_at).getTime() <= nowMs ? 'expired' : r.status,
+      expiresAt: r.expires_at,
+      acceptedAt: r.accepted_at,
+      acceptedByUserId: r.accepted_by_user_id,
+      createdAt: r.created_at,
+    }));
+  }
+
+  async createBrandTeamInvitation(
+    actor: ActorIdentity,
+    input: {
+      email: string;
+      role?: string;
+      organizationId?: string;
+      expiresInHours?: number;
+    }
+  ): Promise<{ invitation: InvitationRecord; rawToken: string }> {
+    await this.verifyActiveBrandOwner(actor);
+
+    // Block any privilege-escalation or cross-organization attempt explicitly with 403
+    if (input.role !== undefined && input.role !== 'customer') {
+      await this.recordAudit({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'auth.unauthorized_rejected',
+        summary: `Rejected role escalation attempt (${input.role}) in brand team invite by ${actor.userId}`,
+        metadata: { requestedRole: input.role },
+      });
+      throw new AuthorizationError('Brand team invitations are restricted to customer teammates only.');
+    }
+    if (input.organizationId !== undefined && input.organizationId.trim() !== actor.organizationId) {
+      await this.recordAudit({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'auth.unauthorized_rejected',
+        summary: `Rejected cross-organization team invite attempt (${input.organizationId}) by ${actor.userId}`,
+        metadata: { requestedOrganizationId: input.organizationId },
+      });
+      throw new AuthorizationError('You can only invite teammates into your own brand workspace.');
+    }
+
+    const email = input.email.trim().toLowerCase();
+    if (!email || !email.includes('@')) {
+      throw new Error('Enter a valid teammate email address.');
+    }
+
+    const existingUser = await this.driver
+      .prepare('SELECT id FROM users WHERE email = ?')
+      .bind(email)
+      .first<{ id: string }>();
+    if (existingUser) {
+      throw new Error('An account with that email address already exists.');
+    }
+
+    if (input.expiresInHours !== undefined && !Number.isFinite(input.expiresInHours)) {
+      throw new Error('Invitation expiry must be a valid number of hours between 1 and 168.');
+    }
+    const expiresInHours = Math.max(1, Math.min(168, input.expiresInHours ?? DEFAULT_INVITATION_TTL_HOURS));
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const expiresAtIso = new Date(now.getTime() + expiresInHours * 3600 * 1000).toISOString();
+
+    const rawToken = `inv_${generateSecureOpaqueToken(32)}`;
+    const tokenHash = hashOpaqueToken(rawToken);
+    const invitationId = `invrec_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+
+    await this.driver
+      .prepare(
+        `INSERT INTO invitations (
+          id, token_hash, email, role, organization_id, organization_name,
+          invited_by_user_id, status, expires_at, created_at
+        ) VALUES (?, ?, ?, 'customer', ?, ?, ?, 'pending', ?, ?)`
+      )
+      .bind(
+        invitationId,
+        tokenHash,
+        email,
+        actor.organizationId,
+        actor.organizationName,
+        actor.userId,
+        expiresAtIso,
+        nowIso
+      )
+      .run();
+
+    await this.emailAdapter.sendInvitationEmail({
+      recipientEmail: email,
+      organizationName: actor.organizationName,
+      role: 'customer',
+      rawToken,
+      expiresAt: expiresAtIso,
+    });
+
+    await this.recordAudit({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'auth.invitation_created',
+      summary: `Brand owner ${actor.displayName} invited teammate ${email} to ${actor.organizationName}`,
+      metadata: { invitationId, role: 'customer', targetOrganizationId: actor.organizationId },
+    });
+
+    return {
+      invitation: {
+        id: invitationId,
+        email,
+        role: 'customer',
+        organizationId: actor.organizationId,
+        organizationName: actor.organizationName,
+        invitedByUserId: actor.userId,
+        status: 'pending',
+        expiresAt: expiresAtIso,
+        acceptedAt: null,
+        acceptedByUserId: null,
+        createdAt: nowIso,
+      },
+      rawToken,
+    };
+  }
+
+  async revokeBrandTeamInvitation(
+    actor: ActorIdentity,
+    invitationId: string
+  ): Promise<InvitationRecord> {
+    await this.verifyActiveBrandOwner(actor);
+
+    const row = await this.driver
+      .prepare(
+        `SELECT id, email, role, organization_id, organization_name, invited_by_user_id,
+                status, expires_at, accepted_at, accepted_by_user_id, created_at
+         FROM invitations WHERE id = ?`
+      )
+      .bind(invitationId)
+      .first<{
+        id: string;
+        email: string;
+        role: WorkspaceRole;
+        organization_id: string;
+        organization_name: string;
+        invited_by_user_id: string;
+        status: 'pending' | 'accepted' | 'cancelled' | 'expired';
+        expires_at: string;
+        accepted_at: string | null;
+        accepted_by_user_id: string | null;
+        created_at: string;
+      }>();
+
+    if (!row) {
+      throw new Error(`Invitation "${invitationId}" not found.`);
+    }
+    if (row.organization_id !== actor.organizationId || row.role !== 'customer') {
+      await this.recordAudit({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'auth.unauthorized_rejected',
+        summary: `Rejected cross-organization invitation revocation attempt (${invitationId}) by ${actor.userId}`,
+      });
+      throw new AuthorizationError('You can only revoke invitations belonging to your own brand workspace.');
+    }
+    if (row.status !== 'pending') {
+      throw new Error(`Only pending invitations can be revoked (current status: ${row.status}).`);
+    }
+
+    await this.driver
+      .prepare("UPDATE invitations SET status = 'cancelled' WHERE id = ?")
+      .bind(invitationId)
+      .run();
+
+    await this.recordAudit({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'auth.invitation_cancelled',
+      summary: `Brand owner ${actor.displayName} revoked teammate invitation ${invitationId} (${row.email})`,
+      metadata: { invitationId, email: row.email },
+    });
+
+    return {
+      id: row.id,
+      email: row.email,
+      role: row.role,
+      organizationId: row.organization_id,
+      organizationName: row.organization_name,
+      invitedByUserId: row.invited_by_user_id,
+      status: 'cancelled',
+      expiresAt: row.expires_at,
+      acceptedAt: row.accepted_at,
+      acceptedByUserId: row.accepted_by_user_id,
+      createdAt: row.created_at,
+    };
+  }
+}

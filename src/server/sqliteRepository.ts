@@ -1,0 +1,4601 @@
+import { requireValidProjectDimensions } from '../domain/measurementBounds';
+import { convertTraceableDimension } from '../domain/measurementEngine';
+import { guardSampleRoundsOnSave } from '../domain/sampleEngine';
+import { guardLabDipsOnSave } from '../domain/colourApprovalEngine';
+import { guardFactoryCommentsOnSave, pomForTopic } from '../domain/factoryCommentEngine';
+import { stampThreeDImportsOnSave } from '../domain/threeDEngine';
+import { stampArabicReviewOnSave } from '../domain/complianceSchemas';
+import type { FactoryComment } from '../domain/factoryCommentSchemas';
+import { collectReferencedAssetIds } from '../domain/assetReferences';
+import { CostingSheetSchema, type CostingSheet, type StoredCosting } from '../domain/costingSchemas';
+import {
+  FactoryEngineeringOverlaySchema,
+  type FactoryEngineeringOverlay,
+  type StoredFactoryOverlayRecord,
+} from '../domain/factoryOverlaySchemas';
+import { buildInitialCategoryStructures } from '../domain/categories';
+import {
+  AuditEvent,
+  AuditEventSchema,
+  CURRENT_SCHEMA_VERSION,
+  migrateProjectSchema,
+  ProjectRevisionRecord,
+  StaffReviewFeedback,
+  SubmissionSnapshotRecord,
+  TechPackProject,
+  TechPackProjectSchema,
+  TraceableNumber,
+  updateTraceableNumberWithInvalidation,
+} from '../domain/schemas';
+import {
+  ProductTemplateBlueprint,
+  ProductTemplateBlueprintSchema,
+  TemplateValidationReport,
+  TemplateVersionSnapshot,
+  TemplateVersionSnapshotSchema,
+} from '../domain/templateSchemas';
+import { BUILTIN_PRODUCT_TEMPLATE_CATALOG } from '../domain/templateCatalog';
+import {
+  applyNonDestructiveTemplateMigration,
+  compareProjectWithTemplateVersion,
+  composeTemplateBlueprint,
+  instantiateProjectFromTemplate as instantiateProjectFromTemplateEngine,
+  TemplateMigrationDiffReport,
+  validateTemplateBlueprint,
+} from '../domain/templateEngine';
+import {
+  AuthorizationError,
+  DEV_FIXTURE_IDENTITIES,
+  identityAccessService,
+  RateLimitError,
+} from '../services/authService';
+import {
+  ActorIdentity,
+  CreateProjectInput,
+  CreateTemplateDraftInput,
+  IAuditLogService,
+  IDocumentImportRepository,
+  InstantiateProjectFromTemplateInput,
+  IPdfPublishingRepository,
+  IProjectRepository,
+  ITemplateLibraryRepository,
+  ProjectListFilter,
+  TemplateListFilter,
+  UpdateProjectInput,
+  UpdateTemplateDraftInput,
+} from '../services/contracts';
+import {
+  ImportCommitRequest,
+  ImportCommitRequestSchema,
+  ImportHistoryJobRecord,
+  ImportHistoryJobRecordSchema,
+  ImportMappingConfiguration,
+  ImportMappingConfigurationSchema,
+  ImportPreviewPlan,
+  ImportPreviewPlanSchema,
+  ImportTargetDomain,
+  ParsedImportDocument,
+  ParsedImportDocumentSchema,
+  SavedMappingProfile,
+  SavedMappingProfileSchema,
+} from '../domain/importSchemas';
+import {
+  IMPORT_PREVIEW_ID_PREFIX,
+  applyImportPlanToProject,
+  buildImportPreviewPlan,
+  preparePortableArchiveClone,
+  proposeColumnMappings,
+} from '../domain/importEngine';
+import {
+  createDefaultPdfConfigurationForPreset,
+  CURRENT_PDF_CONFIG_SCHEMA_VERSION,
+  PDF_PUBLISHING_ENGINE_VERSION,
+  PdfDocumentConfiguration,
+  PdfDocumentConfigurationSchema,
+  PdfExportAuditRecord,
+  PdfExportAuditRecordSchema,
+  PdfPublishRequestInput,
+  PdfPublishRequestSchema,
+  SavedPdfLayoutPresetRecord,
+  SavedPdfLayoutPresetRecordSchema,
+} from '../domain/pdfPublishingSchemas';
+import {
+  captureConsistentExportSource,
+  PdfResolvedBinaryAssets,
+  RenderedPdfDocumentResult,
+  renderTechPackPdfDocument,
+} from '../domain/pdfPublishingEngine';
+import { ID1CompatibleSqlDriver, ID1PreparedStatement, NodeSqliteD1Driver } from './cloudStorageAbstraction';
+import { runSynchronousMigrations } from './migrations';
+import { decodeHistoryCursor, encodeHistoryCursor } from './historyCursor';
+
+type SubmissionRow = {
+  id: string;
+  project_id: string;
+  submitted_revision: number;
+  submitted_by_user_id: string;
+  submitted_by_name: string;
+  submitted_at: string;
+  customer_notes: string;
+  review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
+  immutable_payload_json: string;
+  feedback_json: string;
+};
+
+const submissionColumns = `
+  id, project_id, submitted_revision, submitted_by_user_id, submitted_by_name,
+  submitted_at, customer_notes, review_status, immutable_payload_json, feedback_json`;
+
+function parseSubmissionRow(row: SubmissionRow): SubmissionSnapshotRecord {
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    submittedRevision: row.submitted_revision,
+    submittedByUserId: row.submitted_by_user_id,
+    submittedByName: row.submitted_by_name,
+    submittedAt: row.submitted_at,
+    customerNotes: row.customer_notes,
+    reviewStatus: row.review_status,
+    immutablePayloadJson: row.immutable_payload_json,
+    feedbackEntries: JSON.parse(row.feedback_json),
+  };
+}
+
+type ImportJobRow = {
+  id: string;
+  project_id: string;
+  organization_id: string;
+  actor_user_id: string;
+  actor_display_name: string;
+  source_asset_id: string;
+  file_name: string;
+  file_sha256_hex: string;
+  detected_format: string;
+  target_domain: string;
+  parser_version: string;
+  mapping_profile_id: string | null;
+  status: string;
+  idempotency_key: string | null;
+  based_on_revision: number;
+  created_revision_number: number | null;
+  accepted_records_count: number;
+  rejected_records_count: number;
+  warnings_count: number;
+  applied_changes_json: string;
+  warnings_json: string;
+  created_at: string;
+  committed_at: string | null;
+};
+
+const importJobColumns = `
+  id, project_id, organization_id, actor_user_id, actor_display_name,
+  source_asset_id, file_name, file_sha256_hex, detected_format,
+  target_domain, parser_version, mapping_profile_id, status,
+  idempotency_key, based_on_revision, created_revision_number,
+  accepted_records_count, rejected_records_count, warnings_count,
+  applied_changes_json, warnings_json, created_at, committed_at`;
+
+function parseImportJob(row: ImportJobRow): ImportHistoryJobRecord {
+  return ImportHistoryJobRecordSchema.parse({
+    id: row.id,
+    projectId: row.project_id,
+    organizationId: row.organization_id,
+    actorUserId: row.actor_user_id,
+    actorDisplayName: row.actor_display_name,
+    sourceAssetId: row.source_asset_id,
+    fileName: row.file_name,
+    fileSha256Hex: row.file_sha256_hex,
+    detectedFormat: row.detected_format,
+    targetDomain: row.target_domain,
+    parserVersion: row.parser_version,
+    mappingProfileId: row.mapping_profile_id,
+    status: row.status,
+    idempotencyKey: row.idempotency_key,
+    basedOnRevision: row.based_on_revision,
+    createdRevisionNumber: row.created_revision_number,
+    acceptedRecordsCount: row.accepted_records_count,
+    rejectedRecordsCount: row.rejected_records_count,
+    warningsCount: row.warnings_count,
+    appliedChangesSummary: JSON.parse(row.applied_changes_json),
+    warnings: JSON.parse(row.warnings_json),
+    createdAt: row.created_at,
+    committedAt: row.committed_at,
+  });
+}
+
+export class OptimisticConcurrencyError extends Error {
+  public readonly statusCode = 409;
+  constructor(message: string) {
+    super(message);
+    this.name = 'OptimisticConcurrencyError';
+  }
+}
+
+export class NotFoundError extends Error {
+  public readonly statusCode = 404;
+  constructor(message: string) {
+    super(message);
+    this.name = 'NotFoundError';
+  }
+}
+
+/**
+ * SQLite / Cloudflare D1-Compatible Repository & Audit Log Service (Prompt 03 §7, §8 & Prompt 06 §§13–15, 22 & Prompt 07 §§14–18 & Prompt 08).
+ *
+ * Operates through `ID1CompatibleSqlDriver` using asynchronous prepared statements (`await stmt.all()`,
+ * `await stmt.first()`, `await stmt.run()`) and atomic batch transactions (`await driver.batch([...])`).
+ */
+export class SqliteTechPackStore
+  implements
+    IProjectRepository,
+    IAuditLogService,
+    ITemplateLibraryRepository,
+    IDocumentImportRepository,
+    IPdfPublishingRepository
+{
+  public readonly driver: ID1CompatibleSqlDriver;
+  public readonly dbPath: string;
+  public readonly appliedMigrations: string[];
+  private readonly exportWindowBuckets = new Map<string, number[]>();
+
+  constructor(driverOrFilePath: string | ID1CompatibleSqlDriver = ':memory:') {
+    if (typeof driverOrFilePath === 'string') {
+      this.driver = new NodeSqliteD1Driver(driverOrFilePath);
+    } else {
+      this.driver = driverOrFilePath;
+    }
+    this.dbPath = this.driver.storageLocation;
+    this.appliedMigrations = runSynchronousMigrations(this.driver);
+    this.seedBuiltinTemplatesIfEmpty();
+  }
+
+  public getDiagnostics(): {
+    driverName: string;
+    storageLocation: string;
+    isProductionDurable: boolean;
+    persistenceTier: string;
+    dataLossDisclaimer: string;
+    tablesInitialized: string[];
+    appliedMigrations: string[];
+    projectCount: number;
+  } {
+    const tableRows = this.driver
+      .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name ASC")
+      .allSync<{ name: string }>();
+    const countRow = this.driver
+      .prepare('SELECT COUNT(*) as cnt FROM projects')
+      .firstSync<{ cnt: number }>();
+
+    return {
+      driverName: this.driver.driverName,
+      storageLocation: this.driver.storageLocation,
+      isProductionDurable: this.driver.isProductionDurable,
+      persistenceTier: this.driver.persistenceTier,
+      dataLossDisclaimer: this.driver.dataLossDisclaimer,
+      tablesInitialized: tableRows.map((r) => r.name),
+      appliedMigrations: this.appliedMigrations,
+      projectCount: countRow?.cnt ?? 0,
+    };
+  }
+
+  public seedDevelopmentStarterIfEmpty(): void {
+    const countRow = this.driver
+      .prepare('SELECT COUNT(*) as cnt FROM projects')
+      .firstSync<{ cnt: number }>();
+    if ((countRow?.cnt ?? 0) > 0) {
+      return;
+    }
+
+    const alphaActor = DEV_FIXTURE_IDENTITIES.customer_alpha;
+    const nowIso = new Date().toISOString();
+    const structures = buildInitialCategoryStructures('training_apparel', alphaActor.userId, nowIso);
+
+    const starterProject: TechPackProject = {
+      id: 'prj_dev_starter_01',
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      organizationId: alphaActor.organizationId,
+      ownerUserId: alphaActor.userId,
+      lifecycleState: 'in_progress',
+      editingMode: 'guided',
+      revisionNumber: 1,
+      revisionLabel: 'Rev 1.0',
+      revisionNotes: 'Initial structural specification setup (unverified draft dimensions).',
+      style: {
+        styleCode: 'RUN-DEV-101',
+        styleName: 'AeroGrid Quarter-Zip Training Midlayer',
+        seasonOrCollection: 'FW26 Core Endurance',
+        customerReference: 'AN-2026-QZ01',
+        categoryId: 'training_apparel',
+        productSummary:
+          'Lightweight articulated quarter-zip training midlayer with reverse-coil center front zipper and flatlock raglan sleeve seams. Values require pattern verification prior to factory release.',
+        targetGenderOrFit: 'unisex',
+        countryOfOriginTarget: 'Portugal',
+      },
+      organization: {
+        folder: 'FW26 Endurance Capsule',
+        collectionName: 'Core Training',
+        tags: ['quarter-zip', 'midlayer', 'unverified-draft'],
+        isFavorite: true,
+      },
+      baseMeasurementUnit: 'cm',
+      sizeSystem: structures.sizeSystem,
+      colorways: [
+        {
+          id: 'cw_starter_1',
+          code: 'BLK-01',
+          name: 'Carbon Ink',
+          pantoneOrColorRef: {
+            value: 'PANTONE 19-4006 TCX (Reference Only)',
+            origin: 'user_supplied',
+            verificationStatus: 'unverified',
+            updatedAt: nowIso,
+            updatedBy: alphaActor.userId,
+          },
+          hexPreview: '#1C1917',
+          status: 'active',
+          notes: 'Lab dip pending mill confirmation.',
+        },
+        {
+          id: 'cw_starter_2',
+          code: 'STN-02',
+          name: 'Raw Limestone',
+          pantoneOrColorRef: {
+            value: 'PANTONE 12-0304 TCX (Reference Only)',
+            origin: 'user_supplied',
+            verificationStatus: 'unverified',
+            updatedAt: nowIso,
+            updatedBy: alphaActor.userId,
+          },
+          hexPreview: '#D6D3D1',
+          status: 'planned',
+          notes: 'Secondary colorway.',
+        },
+      ],
+      pointsOfMeasure: structures.pointsOfMeasure,
+      bomEntries: structures.bomEntries,
+      constructionSpecs: structures.constructionSpecs,
+      decorationSpecs: [],
+      labelPackagingSpecs: [],
+      drawings: structures.drawings,
+      customSections: [],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      lastSavedByUserId: alphaActor.userId,
+    };
+
+    const insertPrjStmt = this.buildInsertProjectStatement(starterProject);
+    const { stmt: insertRevStmt } = this.buildInsertRevisionStatement(starterProject, alphaActor.userId);
+    insertPrjStmt.runSync();
+    insertRevStmt.runSync();
+    this.recordEventSync({
+      actorUserId: alphaActor.userId,
+      actorRole: alphaActor.role,
+      organizationId: alphaActor.organizationId,
+      action: 'project.created',
+      targetProjectId: starterProject.id,
+      summary: `Initialized development starter project ${starterProject.style.styleCode} (${starterProject.style.styleName})`,
+      metadata: { source: 'development_fixture_seed' },
+    });
+  }
+
+  public async hasSubmittedSnapshotAsync(projectId: string): Promise<boolean> {
+    const row = await this.driver
+      .prepare('SELECT COUNT(*) as cnt FROM submissions WHERE project_id = ?')
+      .bind(projectId)
+      .first<{ cnt: number }>();
+    return Number(row?.cnt ?? 0) > 0;
+  }
+
+  private async getLatestSubmissionRowAsync(projectId: string): Promise<{
+    id: string;
+    submitted_revision: number;
+    review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
+    immutable_payload_json: string;
+  } | null> {
+    const row = await this.driver
+      .prepare(
+        `SELECT id, submitted_revision, review_status, immutable_payload_json
+         FROM submissions
+         WHERE project_id = ?
+         ORDER BY submitted_at DESC
+         LIMIT 1`
+      )
+      .bind(projectId)
+      .first<{
+        id: string;
+        submitted_revision: number;
+        review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
+        immutable_payload_json: string;
+      }>();
+    return row ?? null;
+  }
+
+  private buildInsertProjectStatement(project: TechPackProject): ID1PreparedStatement {
+    const validated = TechPackProjectSchema.parse(project);
+    return this.driver
+      .prepare(
+        `INSERT INTO projects (
+          id, organization_id, owner_user_id, style_code, style_name, category_id,
+          lifecycle_state, folder, is_favorite, revision_number, updated_at, created_at, payload_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        validated.id,
+        validated.organizationId,
+        validated.ownerUserId,
+        validated.style.styleCode,
+        validated.style.styleName,
+        validated.style.categoryId,
+        validated.lifecycleState,
+        validated.organization.folder,
+        validated.organization.isFavorite ? 1 : 0,
+        validated.revisionNumber,
+        validated.updatedAt,
+        validated.createdAt,
+        JSON.stringify(validated)
+      );
+  }
+
+  private nextProjectSaveTime(previous: TechPackProject): string {
+    const priorTime = Date.parse(previous.updatedAt);
+    const currentTime = Date.now();
+    return new Date(priorTime >= currentTime ? priorTime + 1 : currentTime).toISOString();
+  }
+
+  private buildSaveProjectStatement(project: TechPackProject, priorPayload?: string, importJobId?: string): ID1PreparedStatement {
+    const validated = TechPackProjectSchema.parse(project);
+    return this.driver
+      .prepare(
+        `UPDATE projects SET
+          style_code = ?,
+          style_name = ?,
+          category_id = ?,
+          lifecycle_state = ?,
+          folder = ?,
+          is_favorite = ?,
+          revision_number = ?,
+          updated_at = ?,
+          payload_json = ?
+        WHERE id = ?${priorPayload === undefined ? '' : ' AND payload_json = ?'}
+          ${importJobId === undefined ? '' : 'AND EXISTS (SELECT 1 FROM import_jobs WHERE id = ?)'}`
+      )
+      .bind(
+        validated.style.styleCode,
+        validated.style.styleName,
+        validated.style.categoryId,
+        validated.lifecycleState,
+        validated.organization.folder,
+        validated.organization.isFavorite ? 1 : 0,
+        validated.revisionNumber,
+        validated.updatedAt,
+        JSON.stringify(validated),
+        validated.id,
+        ...(priorPayload === undefined ? [] : [priorPayload]),
+        ...(importJobId === undefined ? [] : [importJobId])
+      );
+  }
+
+  private buildInsertRevisionStatement(
+    project: TechPackProject,
+    actorUserId: string,
+    priorPayload?: string,
+    importJobId?: string
+  ): { revRecord: ProjectRevisionRecord; stmt: ID1PreparedStatement } {
+    const revRecord: ProjectRevisionRecord = {
+      id: `rev_${project.id}_r${project.revisionNumber}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      projectId: project.id,
+      organizationId: project.organizationId,
+      revisionNumber: project.revisionNumber,
+      revisionLabel: project.revisionLabel,
+      revisionNotes: project.revisionNotes,
+      createdByUserId: actorUserId,
+      createdAt: project.updatedAt,
+      snapshotJson: JSON.stringify(project),
+    };
+
+    const stmt = this.driver
+      .prepare(
+        `INSERT INTO project_revisions (
+          id, project_id, organization_id, revision_number, revision_label,
+          revision_notes, created_by_user_id, created_at, snapshot_json
+        ) ${priorPayload === undefined && importJobId === undefined
+          ? 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          : `SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE 1 = 1
+              ${priorPayload === undefined ? '' : 'AND EXISTS (SELECT 1 FROM projects WHERE id = ? AND payload_json = ?)'}
+              ${importJobId === undefined ? '' : 'AND EXISTS (SELECT 1 FROM import_jobs WHERE id = ?)'}`}`
+      )
+      .bind(
+        revRecord.id,
+        revRecord.projectId,
+        revRecord.organizationId,
+        revRecord.revisionNumber,
+        revRecord.revisionLabel,
+        revRecord.revisionNotes,
+        revRecord.createdByUserId,
+        revRecord.createdAt,
+        revRecord.snapshotJson,
+        ...(priorPayload === undefined ? [] : [project.id, priorPayload]),
+        ...(importJobId === undefined ? [] : [importJobId])
+      );
+
+    return { revRecord, stmt };
+  }
+
+  async listProjects(actor: ActorIdentity, filter?: ProjectListFilter): Promise<TechPackProject[]> {
+    const rows = await this.driver
+      .prepare('SELECT id, payload_json FROM projects ORDER BY updated_at DESC')
+      .all<{ id: string; payload_json: string }>();
+
+    const accessibleProjects: TechPackProject[] = [];
+    for (const row of rows) {
+      let project = migrateProjectSchema(JSON.parse(row.payload_json));
+      const canReadDraft = identityAccessService.canReadWorkingDraft(actor, project);
+      const latestSub = !canReadDraft && identityAccessService.canReadProject(actor, project, true)
+        ? await this.getLatestSubmissionRowAsync(project.id)
+        : null;
+
+      if (!identityAccessService.canReadProject(actor, project, latestSub !== null)) {
+        continue;
+      }
+
+      // CRITICAL SECURITY ENFORCEMENT (Prompt 03 §6 & §12):
+      // If actor is RUN APPAREL Staff/Admin reading an external customer project,
+      // serve ONLY the immutable submitted snapshot, NEVER the customer's unsubmitted working draft edits!
+      if (!canReadDraft) {
+        if (!latestSub) {
+          continue;
+        }
+        const submittedSnapshot = migrateProjectSchema(JSON.parse(latestSub.immutable_payload_json));
+        const workingComments = project.factoryComments ?? [];
+        project = {
+          ...submittedSnapshot,
+          lifecycleState:
+            latestSub.review_status === 'pending_staff_review' ? 'submitted' : 'reviewed',
+        };
+        if (actor.role === 'factory') {
+          project = {
+            ...project,
+            factoryComments: workingComments.filter((comment) => comment.factoryOrganizationId === actor.organizationId),
+            sharedWithFactoryOrganizationIds: undefined,
+          };
+        }
+      }
+
+      if (filter) {
+        if (filter.lifecycleState === 'all_active' && project.lifecycleState === 'archived') {
+          continue;
+        } else if (
+          filter.lifecycleState &&
+          filter.lifecycleState !== 'all' &&
+          filter.lifecycleState !== 'all_active' &&
+          project.lifecycleState !== filter.lifecycleState
+        ) {
+          continue;
+        }
+
+        if (filter.categoryId && filter.categoryId !== 'all' && project.style.categoryId !== filter.categoryId) {
+          continue;
+        }
+
+        if (filter.folder && filter.folder !== 'all' && project.organization.folder !== filter.folder) {
+          continue;
+        }
+
+        if (filter.onlyFavorites && !project.organization.isFavorite) {
+          continue;
+        }
+
+        if (filter.searchQuery && filter.searchQuery.trim().length > 0) {
+          const q = filter.searchQuery.trim().toLowerCase();
+          const hay = [
+            project.style.styleCode,
+            project.style.styleName,
+            project.style.seasonOrCollection,
+            project.style.customerReference,
+            project.organization.folder,
+            ...project.organization.tags,
+          ]
+            .join(' ')
+            .toLowerCase();
+          if (!hay.includes(q)) {
+            continue;
+          }
+        }
+      }
+
+      accessibleProjects.push(project);
+    }
+
+    const sortBy = filter?.sortBy ?? 'updated_desc';
+    accessibleProjects.sort((a, b) => {
+      if (sortBy === 'updated_asc') return a.updatedAt.localeCompare(b.updatedAt);
+      if (sortBy === 'name_asc') return a.style.styleName.localeCompare(b.style.styleName);
+      if (sortBy === 'code_asc') return a.style.styleCode.localeCompare(b.style.styleCode);
+      return b.updatedAt.localeCompare(a.updatedAt);
+    });
+
+    return accessibleProjects;
+  }
+
+  async getProjectById(actor: ActorIdentity, projectId: string): Promise<TechPackProject> {
+    const row = await this.driver
+      .prepare('SELECT payload_json FROM projects WHERE id = ?')
+      .bind(projectId)
+      .first<{ payload_json: string }>();
+
+    if (!row) {
+      throw new NotFoundError(`Project "${projectId}" was not found.`);
+    }
+
+    const workingProject = migrateProjectSchema(JSON.parse(row.payload_json));
+    const latestSub = await this.getLatestSubmissionRowAsync(projectId);
+    const hasSubmission = latestSub !== null;
+
+    if (!identityAccessService.canReadProject(actor, workingProject, hasSubmission)) {
+      await this.recordEvent({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'auth.unauthorized_rejected',
+        targetProjectId: projectId,
+        summary: `Rejected unauthorized read attempt by ${actor.userId} (${actor.role}) on project ${projectId}`,
+        metadata: { projectOrganizationId: workingProject.organizationId },
+      });
+      throw new AuthorizationError(
+        `Access denied: role "${actor.role}" in organization "${actor.organizationId}" cannot access private project "${projectId}".`
+      );
+    }
+
+    // If actor is NOT a member of the owning organization (e.g. RUN APPAREL Staff reviewing a submission),
+    // return the immutable submitted snapshot rather than the customer's unsubmitted working draft!
+    if (!identityAccessService.canReadWorkingDraft(actor, workingProject)) {
+      if (!latestSub) {
+        throw new AuthorizationError('Access denied: no submitted snapshot is available for staff inspection.');
+      }
+      const submittedSnapshot = migrateProjectSchema(JSON.parse(latestSub.immutable_payload_json));
+      const snapshot: TechPackProject = {
+        ...submittedSnapshot,
+        lifecycleState:
+          latestSub.review_status === 'pending_staff_review' ? 'submitted' : 'reviewed',
+      };
+      // A factory sees its own comments only, and not who else the pack is shared with.
+      if (actor.role === 'factory') {
+        return {
+          ...snapshot,
+          factoryComments: (workingProject.factoryComments ?? []).filter((comment) => comment.factoryOrganizationId === actor.organizationId),
+          sharedWithFactoryOrganizationIds: undefined,
+        };
+      }
+      return snapshot;
+    }
+
+    return workingProject;
+  }
+
+  /**
+   * Supplier, factory and certificate-holder names print by default on customer packs (their own
+   * names) and are withheld by default on RUN APPAREL's own packs (Hateem, 29 Nov 2026).
+   */
+  async supplierNamesShownByDefault(organizationId: string): Promise<boolean> {
+    const org = await this.driver
+      .prepare('SELECT organization_type FROM organizations WHERE id = ?')
+      .bind(organizationId)
+      .first<{ organization_type: string }>();
+    return Boolean(org) && org!.organization_type !== 'internal';
+  }
+
+  /** Staff choose which factory workspaces may read the submitted pack once hosting exists. */
+  async setFactorySharing(actor: ActorIdentity, projectId: string, organizationIds: string[]): Promise<string[]> {
+    if (actor.role !== 'staff' && actor.role !== 'admin') {
+      throw new AuthorizationError('Only RUN APPAREL staff and admin can share packs with factories.');
+    }
+    await this.getProjectById(actor, projectId);
+    const unique = [...new Set(organizationIds.map((id) => id.trim()).filter(Boolean))];
+    for (const id of unique) {
+      const org = await this.driver
+        .prepare('SELECT organization_type, status FROM organizations WHERE id = ?')
+        .bind(id)
+        .first<{ organization_type: string; status: string }>();
+      if (!org || org.organization_type !== 'factory' || org.status !== 'active') {
+        throw new NotFoundError(`"${id}" is not an active factory workspace.`);
+      }
+    }
+    const row = await this.driver.prepare('SELECT payload_json FROM projects WHERE id = ?').bind(projectId).first<{ payload_json: string }>();
+    if (!row) throw new NotFoundError(`Project "${projectId}" was not found.`);
+    const working = migrateProjectSchema(JSON.parse(row.payload_json));
+    const next = TechPackProjectSchema.parse({ ...working, sharedWithFactoryOrganizationIds: unique });
+    const result = await this.driver
+      .prepare('UPDATE projects SET payload_json = ? WHERE id = ? AND payload_json = ?')
+      .bind(JSON.stringify(next), projectId, row.payload_json)
+      .run();
+    if (Number(result.changes) !== 1) throw new OptimisticConcurrencyError('The pack changed while sharing was saved. Try again.');
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'project.updated',
+      targetProjectId: projectId,
+      summary: `Shared ${working.style.styleCode} with ${unique.length} factory workspace${unique.length === 1 ? '' : 's'}`,
+      metadata: { sharedWithFactoryOrganizationIds: unique },
+    });
+    return unique;
+  }
+
+  /** A factory account (or staff) adds a comment to a pack it can read. The server writes every stamp. */
+  async addFactoryAccountComment(actor: ActorIdentity, projectId: string, input: { about: string; text: string }): Promise<FactoryComment> {
+    if (actor.role !== 'factory' && actor.role !== 'staff' && actor.role !== 'admin') {
+      throw new AuthorizationError('Only factory accounts and RUN APPAREL staff can add factory comments.');
+    }
+    const visible = await this.getProjectById(actor, projectId);
+    const text = input.text.trim().slice(0, 2000);
+    if (!text) throw new Error('Write a comment first.');
+    const about = (input.about.trim() || 'General').slice(0, 160);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const row = await this.driver.prepare('SELECT payload_json FROM projects WHERE id = ?').bind(projectId).first<{ payload_json: string }>();
+      if (!row) throw new NotFoundError(`Project "${projectId}" was not found.`);
+      const working = migrateProjectSchema(JSON.parse(row.payload_json));
+      const pomId = pomForTopic(working, about);
+      const comment: FactoryComment = {
+        id: `fcm_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        source: 'factory_account',
+        author: actor.displayName.slice(0, 120),
+        factory: actor.organizationName.slice(0, 140),
+        ...(actor.role === 'factory' ? { factoryOrganizationId: actor.organizationId } : {}),
+        about,
+        ...(pomId ? { pomId } : {}),
+        text,
+        revisionLabel: visible.revisionLabel,
+        receivedAt: new Date().toISOString(),
+        receivedByUserId: actor.userId,
+        status: 'open',
+        response: '',
+      };
+      const next = TechPackProjectSchema.parse({ ...working, factoryComments: [...(working.factoryComments ?? []), comment] });
+      const result = await this.driver
+        .prepare('UPDATE projects SET payload_json = ? WHERE id = ? AND payload_json = ?')
+        .bind(JSON.stringify(next), projectId, row.payload_json)
+        .run();
+      if (Number(result.changes) === 1) {
+        await this.recordEvent({
+          actorUserId: actor.userId,
+          actorRole: actor.role,
+          organizationId: actor.organizationId,
+          action: 'project.updated',
+          targetProjectId: projectId,
+          summary: `Factory comment from ${comment.factory || comment.author} on ${about}`,
+          metadata: { commentId: comment.id },
+        });
+        return comment;
+      }
+    }
+    throw new OptimisticConcurrencyError('The pack changed while the comment was saved. Try again.');
+  }
+
+  /** Factory accounts read and comment; they never create or import packs. */
+  private assertNotFactory(actor: ActorIdentity, action: string): void {
+    if (actor.role === 'factory') throw new AuthorizationError(`Factory accounts cannot ${action}.`);
+  }
+
+  async createProject(actor: ActorIdentity, input: CreateProjectInput): Promise<TechPackProject> {
+    this.assertNotFactory(actor, 'create packs');
+    if (actor.accountStatus && actor.accountStatus !== 'active') {
+      throw new AuthorizationError('Suspended or inactive accounts cannot create projects.');
+    }
+    const nowIso = new Date().toISOString();
+    const projectId = `prj_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const structures = buildInitialCategoryStructures(
+      input.categoryId,
+      actor.userId,
+      nowIso,
+      input.baseMeasurementUnit,
+    );
+
+    const newProject: TechPackProject = TechPackProjectSchema.parse({
+      id: projectId,
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      organizationId: actor.organizationId,
+      ownerUserId: actor.userId,
+      lifecycleState: 'draft',
+      editingMode: input.editingMode ?? 'guided',
+      revisionNumber: 1,
+      revisionLabel: 'Rev 1.0',
+      revisionNotes: 'Initial project created.',
+      style: {
+        styleCode: input.styleCode.trim(),
+        styleName: input.styleName.trim(),
+        seasonOrCollection: input.seasonOrCollection?.trim() ?? '',
+        customerReference: input.customerReference?.trim() ?? '',
+        categoryId: input.categoryId,
+        customCategoryName: input.customCategoryName?.trim(),
+        productSummary: input.productSummary?.trim() ?? '',
+        targetGenderOrFit: 'unisex',
+        countryOfOriginTarget: '',
+      },
+      organization: {
+        folder: input.folder?.trim() || 'General Development',
+        collectionName: input.seasonOrCollection?.trim() ?? '',
+        tags: [],
+        isFavorite: false,
+      },
+      baseMeasurementUnit: input.baseMeasurementUnit ?? structures.pointsOfMeasure[0]?.unit ?? 'cm',
+      sizeSystem: structures.sizeSystem,
+      colorways: [],
+      materials: structures.materials,
+      pointsOfMeasure: structures.pointsOfMeasure,
+      bomEntries: structures.bomEntries,
+      constructionSpecs: structures.constructionSpecs,
+      decorationSpecs: [],
+      labelPackagingSpecs: [],
+      drawings: structures.drawings,
+      customSections: [],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      lastSavedByUserId: actor.userId,
+    });
+
+    const insertPrjStmt = this.buildInsertProjectStatement(newProject);
+    const { stmt: insertRevStmt } = this.buildInsertRevisionStatement(newProject, actor.userId);
+    await this.driver.batch([insertPrjStmt, insertRevStmt]);
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'project.created',
+      targetProjectId: newProject.id,
+      summary: `Created project ${newProject.style.styleCode} — ${newProject.style.styleName}`,
+      metadata: { categoryId: newProject.style.categoryId },
+    });
+
+    return newProject;
+  }
+
+  async updateProject(actor: ActorIdentity, input: UpdateProjectInput): Promise<TechPackProject> {
+    const row = await this.driver
+      .prepare('SELECT payload_json FROM projects WHERE id = ?')
+      .bind(input.project.id)
+      .first<{ payload_json: string }>();
+
+    if (!row) {
+      throw new NotFoundError(`Project "${input.project.id}" was not found.`);
+    }
+
+    const existing = migrateProjectSchema(JSON.parse(row.payload_json));
+
+    if (!identityAccessService.canMutateProject(actor, existing)) {
+      await this.recordEvent({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'auth.unauthorized_rejected',
+        targetProjectId: existing.id,
+        summary: `Rejected unauthorized update attempt by ${actor.userId} on project ${existing.id}`,
+        metadata: {},
+      });
+      throw new AuthorizationError('You do not have permission to modify this project.');
+    }
+
+    if (
+      (input.expectedRevision !== undefined && input.expectedRevision !== existing.revisionNumber) ||
+      (input.expectedUpdatedAt !== undefined && input.expectedUpdatedAt !== existing.updatedAt)
+    ) {
+      throw new OptimisticConcurrencyError(
+        'This pack was saved elsewhere. Review the latest changes before saving.' 
+      );
+    }
+
+    const nowIso = this.nextProjectSaveTime(existing);
+    const nextRevisionNumber = input.saveRevisionSnapshot
+      ? existing.revisionNumber + 1
+      : existing.revisionNumber;
+
+    let nextLifecycle = input.project.lifecycleState;
+    if (existing.lifecycleState === 'submitted' || existing.lifecycleState === 'reviewed') {
+      if (input.project.lifecycleState === existing.lifecycleState) {
+        nextLifecycle = 'in_progress';
+      }
+    }
+
+    // Server-side enforcement of measurement verification permissions, basis requirements, and edit invalidation (Prompt 03 §11)
+    const existingPomMap = new Map(existing.pointsOfMeasure.map((p) => [p.id, p]));
+    const previousBaseCode = existing.sizeSystem.sizes.find(size => size.isBaseSize)?.code;
+    const nextBaseCode = input.project.sizeSystem.sizes.find(size => size.isBaseSize)?.code;
+    const newlyVerifiedPoms: Array<{
+      pomCode: string;
+      status: string;
+      method: string;
+      basis: string;
+    }> = [];
+    const invalidatedPoms: Array<{
+      pomCode: string;
+      previousStatus: string;
+      oldValue: number | null;
+      newValue: number | null;
+    }> = [];
+
+    const sanitizedPoms = (input.project.pointsOfMeasure ?? []).map((pom) => {
+      const existingPom = existingPomMap.get(pom.id);
+      const storedSize = (code: string | undefined) => {
+        if (!existingPom || code === undefined) return undefined;
+        return code === previousBaseCode ? existingPom.baseSizeValue : existingPom.gradedValues[code];
+      };
+      const convertFromStored = (measurement: TraceableNumber | undefined) =>
+        existingPom && measurement
+          ? convertTraceableDimension(measurement, existingPom.unit, pom.unit, actor.userId, nextRevisionNumber, nowIso)
+          : undefined;
+      const unitChanged = Boolean(existingPom && existingPom.unit !== pom.unit);
+      const previousBaseForSize = storedSize(nextBaseCode);
+      const comparableBase = convertFromStored(previousBaseForSize);
+      let nextBase = pom.baseSizeValue;
+      const freshCheckOnCurrentValue = nextBase.verifiedAt &&
+        nextBase.verifiedAt !== previousBaseForSize?.verifiedAt &&
+        nextBase.verifiedBy === actor.userId &&
+        nextBase.verificationMeta?.verifiedValueSnapshot === nextBase.value;
+
+      // Compare the same physical size in the new unit. The saved record supplies the proof.
+      if (comparableBase && nextBase.value === comparableBase.value && (unitChanged || nextBaseCode !== previousBaseCode) && !freshCheckOnCurrentValue) {
+        nextBase = comparableBase;
+      } else if (comparableBase && nextBase.value !== comparableBase.value) {
+        if (comparableBase.verificationStatus !== 'unverified') {
+          invalidatedPoms.push({
+            pomCode: pom.pomCode,
+            previousStatus: comparableBase.verificationStatus,
+            oldValue: comparableBase.value,
+            newValue: pom.baseSizeValue.value,
+          });
+        }
+        nextBase = updateTraceableNumberWithInvalidation(
+          comparableBase,
+          pom.baseSizeValue.value,
+          actor.userId,
+          nowIso
+        );
+        if (pom.baseSizeValue.origin === 'calculated' && pom.baseSizeValue.calculationMeta?.method !== 'unit_conversion') {
+          nextBase = { ...nextBase, origin: 'calculated', calculationMeta: pom.baseSizeValue.calculationMeta };
+        }
+      } else if (nextBase.verificationStatus !== 'unverified') {
+        // 2. If verification status is newly applied or changed, enforce permissions and basis
+        const isVerificationChanged =
+          !previousBaseForSize ||
+          nextBase.verificationStatus !== previousBaseForSize.verificationStatus ||
+          nextBase.verifiedAt !== previousBaseForSize.verifiedAt;
+
+        if (isVerificationChanged) {
+          if (nextBase.value === null) {
+            throw new AuthorizationError(
+              `Cannot verify missing (null) measurement on ${pom.pomCode}.`
+            );
+          }
+          const basis = nextBase.verificationMeta?.verificationBasis?.trim() ?? '';
+          const method = nextBase.verificationMeta?.verificationMethod;
+          if (!method || basis.length < 3) {
+            throw new AuthorizationError(
+              `A declared verification basis (minimum 3 characters) and method are required to record verification on ${pom.pomCode}.`
+            );
+          }
+
+          if (actor.role === 'customer') {
+            if (
+              nextBase.verificationStatus !== 'customer_checked' ||
+              nextBase.origin === 'verified' ||
+              nextBase.verificationMeta?.isFactoryApproved === true ||
+              method === 'staff_technical_review' ||
+              method === 'factory_pp_sample'
+            ) {
+              throw new AuthorizationError(
+                `Role "customer" cannot convert measurement ${pom.pomCode} into manufacturer/staff-verified status ("${nextBase.verificationStatus}"). Customers may only record "customer_checked" provenance with an appropriate verification basis.`
+              );
+            }
+          }
+
+          newlyVerifiedPoms.push({
+            pomCode: pom.pomCode,
+            status: nextBase.verificationStatus,
+            method,
+            basis,
+          });
+        }
+      }
+
+      // 3. Also invalidate any graded cell whose value changed compared to stored record
+      const nextGraded = { ...(pom.gradedValues ?? {}) };
+      if (existingPom) {
+        for (const [sizeCode, cell] of Object.entries(nextGraded)) {
+          if (sizeCode === nextBaseCode) {
+            nextGraded[sizeCode] = nextBase;
+            continue;
+          }
+          const prevCell = convertFromStored(storedSize(sizeCode));
+          if (prevCell && prevCell.value === cell.value && (unitChanged || sizeCode === previousBaseCode)) {
+            nextGraded[sizeCode] = prevCell;
+          } else if (prevCell && prevCell.value !== cell.value && prevCell.verificationStatus !== 'unverified') {
+            nextGraded[sizeCode] = updateTraceableNumberWithInvalidation(
+              prevCell,
+              cell.value,
+              actor.userId,
+              nowIso
+            );
+            if (cell.origin === 'calculated' && cell.calculationMeta?.method !== 'unit_conversion') {
+              nextGraded[sizeCode] = { ...nextGraded[sizeCode], origin: 'calculated', calculationMeta: cell.calculationMeta };
+            }
+          }
+        }
+      }
+
+      return {
+        ...pom,
+        baseSizeValue: nextBase,
+        gradedValues: nextGraded,
+      };
+    });
+
+    const updatedProject: TechPackProject = TechPackProjectSchema.parse({
+      ...input.project,
+      pointsOfMeasure: sanitizedPoms,
+      sampleRounds: guardSampleRoundsOnSave(existing.sampleRounds, input.project.sampleRounds, actor, nowIso),
+      colorways: guardLabDipsOnSave(existing.colorways, input.project.colorways ?? [], actor, nowIso),
+      factoryComments: guardFactoryCommentsOnSave(existing.factoryComments, input.project.factoryComments, actor, nowIso),
+      materials: stampThreeDImportsOnSave(existing.materials, input.project.materials ?? [], actor.userId, nowIso),
+      compliance: stampArabicReviewOnSave(existing.compliance, input.project.compliance, actor.userId, nowIso),
+      // Factory sharing is set by staff through its own endpoint, never by a pack save.
+      sharedWithFactoryOrganizationIds: existing.sharedWithFactoryOrganizationIds,
+      organizationId: existing.organizationId,
+      ownerUserId: existing.ownerUserId,
+      lifecycleState: nextLifecycle,
+      revisionNumber: nextRevisionNumber,
+      revisionLabel: input.saveRevisionSnapshot
+        ? `Rev ${nextRevisionNumber}.0`
+        : input.project.revisionLabel,
+      revisionNotes: input.revisionNotes?.trim() || input.project.revisionNotes,
+      createdAt: existing.createdAt,
+      updatedAt: nowIso,
+      lastSavedByUserId: actor.userId,
+    });
+
+    requireValidProjectDimensions(updatedProject);
+
+    const savePrjStmt = this.buildSaveProjectStatement(updatedProject, row.payload_json);
+    const ensureSaved = (changes: number | bigint) => {
+      if (Number(changes) !== 1) {
+        throw new OptimisticConcurrencyError('This pack was saved elsewhere. Review the latest changes before saving.');
+      }
+    };
+
+    if (input.saveRevisionSnapshot) {
+      const { stmt: insertRevStmt } = this.buildInsertRevisionStatement(
+        updatedProject, actor.userId, row.payload_json
+      );
+      const [, update] = await this.driver.batch([insertRevStmt, savePrjStmt]);
+      ensureSaved(update.changes);
+      await this.recordEvent({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'project.revision_saved',
+        targetProjectId: updatedProject.id,
+        summary: `Saved ${updatedProject.revisionLabel} for ${updatedProject.style.styleCode}`,
+        metadata: { revisionNumber: updatedProject.revisionNumber, notes: updatedProject.revisionNotes },
+      });
+    } else {
+      ensureSaved((await savePrjStmt.run()).changes);
+      await this.recordEvent({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'project.updated',
+        targetProjectId: updatedProject.id,
+        summary: `Updated specification for ${updatedProject.style.styleCode} (${updatedProject.style.styleName})`,
+        metadata: { revisionNumber: updatedProject.revisionNumber },
+      });
+    }
+
+    if (newlyVerifiedPoms.length > 0) {
+      await this.recordEvent({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'measurement.verified',
+        targetProjectId: updatedProject.id,
+        summary: `Recorded ${newlyVerifiedPoms[0].status} provenance (${newlyVerifiedPoms[0].method}) on ${newlyVerifiedPoms.length} POM(s): ${newlyVerifiedPoms.map((p) => p.pomCode).join(', ')}`,
+        metadata: { verifiedPoms: newlyVerifiedPoms, revisionNumber: updatedProject.revisionNumber },
+      });
+    }
+
+    if (invalidatedPoms.length > 0) {
+      await this.recordEvent({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'measurement.verification_invalidated',
+        targetProjectId: updatedProject.id,
+        summary: `Invalidated prior verification on ${invalidatedPoms.length} edited POM(s): ${invalidatedPoms.map((p) => p.pomCode).join(', ')}`,
+        metadata: { invalidatedPoms, revisionNumber: updatedProject.revisionNumber },
+      });
+    }
+
+    return updatedProject;
+  }
+
+  async setProjectFavorite(actor: ActorIdentity, projectId: string, isFavorite: boolean): Promise<void> {
+    const row = await this.driver
+      .prepare('SELECT payload_json FROM projects WHERE id = ?')
+      .bind(projectId)
+      .first<{ payload_json: string }>();
+    if (!row) throw new NotFoundError(`Project "${projectId}" was not found.`);
+
+    const project = migrateProjectSchema(JSON.parse(row.payload_json));
+    if (!identityAccessService.canMutateProject(actor, project)) {
+      throw new AuthorizationError('You do not have permission to change this favorite.');
+    }
+    if (project.organization.isFavorite === isFavorite) return;
+
+    const updated = {
+      ...project,
+      organization: { ...project.organization, isFavorite },
+      updatedAt: this.nextProjectSaveTime(project),
+      lastSavedByUserId: actor.userId,
+    };
+    const result = await this.buildSaveProjectStatement(updated, row.payload_json).run();
+    if (Number(result.changes) !== 1) {
+      throw new OptimisticConcurrencyError('This pack changed. Refresh the project list and try again.');
+    }
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'project.updated',
+      targetProjectId: projectId,
+      summary: isFavorite ? 'Added project to favorites' : 'Removed project from favorites',
+      metadata: { isFavorite },
+    });
+  }
+
+  async renameProject(
+    actor: ActorIdentity,
+    projectId: string,
+    newStyleCode: string,
+    newStyleName: string
+  ): Promise<TechPackProject> {
+    const row = await this.driver
+      .prepare('SELECT payload_json FROM projects WHERE id = ?')
+      .bind(projectId)
+      .first<{ payload_json: string }>();
+
+    if (!row) {
+      throw new NotFoundError(`Project "${projectId}" was not found.`);
+    }
+
+    const existing = migrateProjectSchema(JSON.parse(row.payload_json));
+    if (!identityAccessService.canMutateProject(actor, existing)) {
+      await this.recordEvent({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'auth.unauthorized_rejected',
+        targetProjectId: projectId,
+        summary: `Rejected unauthorized rename attempt by ${actor.userId} on project ${projectId}`,
+        metadata: {},
+      });
+      throw new AuthorizationError('You do not have permission to rename this project.');
+    }
+
+    const trimmedCode = newStyleCode.trim();
+    const trimmedName = newStyleName.trim();
+    if (!trimmedCode || !trimmedName) {
+      throw new Error('Both Style Code and Style Name are required to rename a project.');
+    }
+
+    const nowIso = this.nextProjectSaveTime(existing);
+    const renamed: TechPackProject = TechPackProjectSchema.parse({
+      ...existing,
+      style: {
+        ...existing.style,
+        styleCode: trimmedCode,
+        styleName: trimmedName,
+      },
+      updatedAt: nowIso,
+      lastSavedByUserId: actor.userId,
+    });
+
+    const result = await this.buildSaveProjectStatement(renamed, row.payload_json).run();
+    if (Number(result.changes) !== 1) {
+      throw new OptimisticConcurrencyError('This pack changed. Open the latest version and try again.');
+    }
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'project.renamed',
+      targetProjectId: renamed.id,
+      summary: `Renamed project to ${trimmedCode} — ${trimmedName}`,
+      metadata: {
+        previousStyleCode: existing.style.styleCode,
+        previousStyleName: existing.style.styleName,
+      },
+    });
+
+    return renamed;
+  }
+
+  async duplicateProject(
+    actor: ActorIdentity,
+    projectId: string,
+    overrideName?: string
+  ): Promise<TechPackProject> {
+    const source = await this.getProjectById(actor, projectId);
+    if (!identityAccessService.canMutateProject(actor, source)) {
+      throw new AuthorizationError('You do not have permission to duplicate this project.');
+    }
+
+    const nowIso = new Date().toISOString();
+    const duplicatedId = `prj_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+    const duplicated: TechPackProject = TechPackProjectSchema.parse({
+      ...source,
+      id: duplicatedId,
+      organizationId: actor.organizationId,
+      ownerUserId: actor.userId,
+      lifecycleState: 'draft',
+      previousLifecycleState: undefined,
+      revisionNumber: 1,
+      revisionLabel: 'Rev 1.0',
+      revisionNotes: `Duplicated from ${source.style.styleCode} (${source.id} Rev ${source.revisionNumber}).`,
+      // Sample and lab-dip history belongs to the original style, not to the copy.
+      sampleRounds: undefined,
+      colorways: source.colorways.map(({ labDips: _labDips, ...colorway }) => colorway),
+      factoryComments: undefined,
+      sharedWithFactoryOrganizationIds: undefined,
+      style: {
+        ...source.style,
+        styleCode: `${source.style.styleCode}-COPY`,
+        styleName: overrideName?.trim() || `${source.style.styleName} (Copy)`,
+      },
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      lastSavedByUserId: actor.userId,
+    });
+
+    const insertPrjStmt = this.buildInsertProjectStatement(duplicated);
+    const { stmt: insertRevStmt } = this.buildInsertRevisionStatement(duplicated, actor.userId);
+    await this.driver.batch([insertPrjStmt, insertRevStmt]);
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'project.duplicated',
+      targetProjectId: duplicated.id,
+      summary: `Duplicated project ${source.style.styleCode} into ${duplicated.style.styleCode}`,
+      metadata: { sourceProjectId: source.id },
+    });
+
+    return duplicated;
+  }
+
+  async archiveProject(actor: ActorIdentity, projectId: string): Promise<TechPackProject> {
+    const row = await this.driver
+      .prepare('SELECT payload_json FROM projects WHERE id = ?')
+      .bind(projectId)
+      .first<{ payload_json: string }>();
+    if (!row) {
+      throw new NotFoundError(`Project "${projectId}" was not found.`);
+    }
+    const existing = migrateProjectSchema(JSON.parse(row.payload_json));
+    if (!identityAccessService.canMutateProject(actor, existing)) {
+      throw new AuthorizationError('You do not have permission to archive this project.');
+    }
+    if (existing.lifecycleState === 'archived') {
+      return existing;
+    }
+
+    const nowIso = this.nextProjectSaveTime(existing);
+    const archived: TechPackProject = TechPackProjectSchema.parse({
+      ...existing,
+      previousLifecycleState: existing.lifecycleState,
+      lifecycleState: 'archived',
+      updatedAt: nowIso,
+      lastSavedByUserId: actor.userId,
+    });
+
+    const result = await this.buildSaveProjectStatement(archived, row.payload_json).run();
+    if (Number(result.changes) !== 1) {
+      throw new OptimisticConcurrencyError('This pack changed. Open the latest version and try again.');
+    }
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'project.archived',
+      targetProjectId: archived.id,
+      summary: `Archived project ${archived.style.styleCode} (${archived.style.styleName})`,
+      metadata: { previousState: existing.lifecycleState },
+    });
+
+    return archived;
+  }
+
+  /** Permanently deletes an unsubmitted draft pack owned by the actor's organisation. */
+  async deleteDraftProject(actor: ActorIdentity, projectId: string): Promise<{ deletedProjectId: string }> {
+    const row = await this.driver
+      .prepare('SELECT payload_json FROM projects WHERE id = ?')
+      .bind(projectId)
+      .first<{ payload_json: string }>();
+    if (!row) {
+      throw new NotFoundError(`Project "${projectId}" was not found.`);
+    }
+    const existing = migrateProjectSchema(JSON.parse(row.payload_json));
+    if (!identityAccessService.canMutateProject(actor, existing)) {
+      throw new AuthorizationError('You do not have permission to delete this project.');
+    }
+    const subCount = await this.driver
+      .prepare('SELECT COUNT(*) AS cnt FROM submissions WHERE project_id = ?')
+      .bind(projectId)
+      .first<{ cnt: number }>();
+    if (Number(subCount?.cnt ?? 0) > 0) {
+      throw new OptimisticConcurrencyError(
+        'Submitted tech packs cannot be permanently deleted. Archive this pack instead.',
+      );
+    }
+    await this.driver.batch([
+      this.driver.prepare('DELETE FROM project_revisions WHERE project_id = ?').bind(projectId),
+      this.driver.prepare('DELETE FROM project_assets WHERE project_id = ?').bind(projectId),
+      this.driver.prepare('DELETE FROM project_costings WHERE project_id = ?').bind(projectId),
+      this.driver.prepare('DELETE FROM project_factory_overlays WHERE project_id = ?').bind(projectId),
+      this.driver.prepare('DELETE FROM projects WHERE id = ?').bind(projectId),
+    ]);
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: existing.organizationId,
+      targetProjectId: projectId,
+      action: 'project.deleted_draft',
+      summary: `Permanently deleted unsubmitted draft ${existing.style.styleCode} (${existing.style.styleName}).`,
+      metadata: { styleCode: existing.style.styleCode },
+    });
+    return { deletedProjectId: projectId };
+  }
+
+  async restoreProject(actor: ActorIdentity, projectId: string): Promise<TechPackProject> {
+    const row = await this.driver
+      .prepare('SELECT payload_json FROM projects WHERE id = ?')
+      .bind(projectId)
+      .first<{ payload_json: string }>();
+    if (!row) {
+      throw new NotFoundError(`Project "${projectId}" was not found.`);
+    }
+    const existing = migrateProjectSchema(JSON.parse(row.payload_json));
+    if (!identityAccessService.canMutateProject(actor, existing)) {
+      throw new AuthorizationError('You do not have permission to restore this project.');
+    }
+    if (existing.lifecycleState !== 'archived') {
+      return existing;
+    }
+
+    const nowIso = this.nextProjectSaveTime(existing);
+    const restoredState =
+      existing.previousLifecycleState && existing.previousLifecycleState !== 'archived'
+        ? existing.previousLifecycleState
+        : 'draft';
+
+    const restored: TechPackProject = TechPackProjectSchema.parse({
+      ...existing,
+      lifecycleState: restoredState,
+      previousLifecycleState: undefined,
+      updatedAt: nowIso,
+      lastSavedByUserId: actor.userId,
+    });
+
+    const result = await this.buildSaveProjectStatement(restored, row.payload_json).run();
+    if (Number(result.changes) !== 1) {
+      throw new OptimisticConcurrencyError('This pack changed. Open the latest version and try again.');
+    }
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'project.restored',
+      targetProjectId: restored.id,
+      summary: `Restored project ${restored.style.styleCode} to ${restoredState} state`,
+      metadata: {},
+    });
+
+    return restored;
+  }
+
+  async listRevisions(actor: ActorIdentity, projectId: string): Promise<ProjectRevisionRecord[]> {
+    const project = await this.getProjectById(actor, projectId);
+    // Revision snapshots carry every factory's comments and the sharing list; factories read the submitted copy only.
+    if (actor.role === 'factory') return [];
+    const isWorkingDraftOwner = identityAccessService.canReadWorkingDraft(actor, project);
+
+    const rows = await this.driver
+      .prepare(
+        isWorkingDraftOwner
+          ? `SELECT id, project_id, organization_id, revision_number, revision_label,
+                    revision_notes, created_by_user_id, created_at, snapshot_json
+             FROM project_revisions
+             WHERE project_id = ?
+             ORDER BY revision_number DESC, created_at DESC`
+          : `SELECT id, project_id, organization_id, revision_number, revision_label,
+                    revision_notes, created_by_user_id, created_at, snapshot_json
+             FROM project_revisions
+             WHERE project_id = ?
+               AND revision_number IN (SELECT submitted_revision FROM submissions WHERE project_id = ?)
+             ORDER BY revision_number DESC, created_at DESC`
+      )
+      .bind(...(isWorkingDraftOwner ? [projectId] : [projectId, projectId]))
+      .all<{
+        id: string;
+        project_id: string;
+        organization_id: string;
+        revision_number: number;
+        revision_label: string;
+        revision_notes: string;
+        created_by_user_id: string;
+        created_at: string;
+        snapshot_json: string;
+      }>();
+
+    return rows.map((r) => ({
+      id: r.id,
+      projectId: r.project_id,
+      organizationId: r.organization_id,
+      revisionNumber: r.revision_number,
+      revisionLabel: r.revision_label,
+      revisionNotes: r.revision_notes,
+      createdByUserId: r.created_by_user_id,
+      createdAt: r.created_at,
+      snapshotJson: r.snapshot_json,
+    }));
+  }
+
+  async restoreRevision(
+    actor: ActorIdentity,
+    projectId: string,
+    revisionId: string
+  ): Promise<TechPackProject> {
+    const current = await this.getProjectById(actor, projectId);
+    if (!identityAccessService.canMutateProject(actor, current)) {
+      throw new AuthorizationError('You do not have permission to restore a revision for this project.');
+    }
+
+    const row = await this.driver
+      .prepare('SELECT snapshot_json, revision_number FROM project_revisions WHERE id = ? AND project_id = ?')
+      .bind(revisionId, projectId)
+      .first<{ snapshot_json: string; revision_number: number }>();
+
+    if (!row) {
+      throw new NotFoundError(`Revision "${revisionId}" not found for project "${projectId}".`);
+    }
+
+    const snapshotProject = migrateProjectSchema(JSON.parse(row.snapshot_json));
+    const nextRevNumber = current.revisionNumber + 1;
+    const nowIso = new Date().toISOString();
+
+    const restoredProject: TechPackProject = TechPackProjectSchema.parse({
+      ...snapshotProject,
+      id: current.id,
+      organizationId: current.organizationId,
+      ownerUserId: current.ownerUserId,
+      revisionNumber: nextRevNumber,
+      revisionLabel: `Rev ${nextRevNumber}.0`,
+      revisionNotes: `Restored from historical Revision ${row.revision_number}`,
+      // Restoring an older spec never rolls back the sample or lab-dip history recorded since.
+      sampleRounds: current.sampleRounds,
+      factoryComments: current.factoryComments,
+      sharedWithFactoryOrganizationIds: current.sharedWithFactoryOrganizationIds,
+      materials: stampThreeDImportsOnSave(current.materials, snapshotProject.materials ?? [], actor.userId, nowIso),
+      compliance: stampArabicReviewOnSave(current.compliance, snapshotProject.compliance, actor.userId, nowIso),
+      colorways: guardLabDipsOnSave(
+        current.colorways,
+        snapshotProject.colorways.map((colorway) => {
+          const now = current.colorways.find((entry) => entry.id === colorway.id);
+          return now?.labDips ? { ...colorway, labDips: now.labDips } : colorway;
+        }),
+        actor,
+        nowIso
+      ),
+      updatedAt: nowIso,
+      lastSavedByUserId: actor.userId,
+    });
+
+    const savePrjStmt = this.buildSaveProjectStatement(restoredProject);
+    const { stmt: insertRevStmt } = this.buildInsertRevisionStatement(restoredProject, actor.userId);
+    await this.driver.batch([savePrjStmt, insertRevStmt]);
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'project.revision_restored',
+      targetProjectId: projectId,
+      summary: `Restored Revision ${row.revision_number} as new Revision ${nextRevNumber}`,
+      metadata: { sourceRevisionId: revisionId, sourceRevisionNumber: row.revision_number },
+    });
+
+    return restoredProject;
+  }
+
+  async submitProjectToRunApparel(
+    actor: ActorIdentity,
+    projectId: string,
+    customerNotes: string
+  ): Promise<{ project: TechPackProject; submission: SubmissionSnapshotRecord }> {
+    const existing = await this.getProjectById(actor, projectId);
+    if (!identityAccessService.canSubmitProject(actor, existing)) {
+      throw new AuthorizationError(
+        'Only the owning customer organization can submit an active project to RUN APPAREL.'
+      );
+    }
+
+    const nowIso = new Date().toISOString();
+    const updatedProject: TechPackProject = TechPackProjectSchema.parse({
+      ...existing,
+      lifecycleState: 'submitted',
+      updatedAt: nowIso,
+      lastSavedByUserId: actor.userId,
+    });
+
+    const submission: SubmissionSnapshotRecord = {
+      id: `sub_${projectId}_r${updatedProject.revisionNumber}_${Date.now()}`,
+      projectId,
+      submittedRevision: updatedProject.revisionNumber,
+      submittedByUserId: actor.userId,
+      submittedByName: actor.displayName,
+      submittedAt: nowIso,
+      customerNotes: customerNotes.trim(),
+      reviewStatus: 'pending_staff_review',
+      immutablePayloadJson: JSON.stringify(updatedProject),
+      feedbackEntries: [],
+    };
+
+    const savePrjStmt = this.buildSaveProjectStatement(updatedProject);
+    const { stmt: insertRevStmt } = this.buildInsertRevisionStatement(updatedProject, actor.userId);
+    const insertSubStmt = this.driver
+      .prepare(
+        `INSERT INTO submissions (
+          id, project_id, organization_id, submitted_revision, submitted_by_user_id,
+          submitted_by_name, submitted_at, customer_notes, review_status, immutable_payload_json, feedback_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        submission.id,
+        submission.projectId,
+        updatedProject.organizationId,
+        submission.submittedRevision,
+        submission.submittedByUserId,
+        submission.submittedByName,
+        submission.submittedAt,
+        submission.customerNotes,
+        submission.reviewStatus,
+        submission.immutablePayloadJson,
+        JSON.stringify(submission.feedbackEntries)
+      );
+
+    await this.driver.batch([savePrjStmt, insertRevStmt, insertSubStmt]);
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'project.submitted',
+      targetProjectId: projectId,
+      summary: `Submitted immutable snapshot ${updatedProject.revisionLabel} of ${updatedProject.style.styleCode} to RUN APPAREL`,
+      metadata: { submissionId: submission.id, revisionNumber: updatedProject.revisionNumber },
+    });
+
+    return { project: updatedProject, submission };
+  }
+
+  async listSubmissionsForProject(
+    actor: ActorIdentity,
+    projectId: string
+  ): Promise<SubmissionSnapshotRecord[]> {
+    await this.getProjectById(actor, projectId);
+    // Submission records carry staff review notes; factory accounts do not receive them.
+    if (actor.role === 'factory') return [];
+    const rows = await this.driver
+      .prepare(
+        `SELECT ${submissionColumns}
+         FROM submissions
+         WHERE project_id = ?
+         ORDER BY submitted_at DESC`
+      )
+      .bind(projectId)
+      .all<SubmissionRow>();
+
+    return rows.map(parseSubmissionRow);
+  }
+
+  /**
+   * Lists all submitted snapshots across customer workspaces for authorized RUN APPAREL Staff or Administrators.
+   */
+  async listAllSubmissionsForStaff(actor: ActorIdentity): Promise<SubmissionSnapshotRecord[]> {
+    if (!identityAccessService.canReviewSubmission(actor)) {
+      throw new AuthorizationError('Only RUN APPAREL Staff or Administrators can access the global submissions queue.');
+    }
+
+    const rows = await this.driver
+      .prepare(
+        `SELECT ${submissionColumns}
+         FROM submissions
+         ORDER BY submitted_at DESC`
+      )
+      .all<SubmissionRow>();
+
+    return rows.map(parseSubmissionRow);
+  }
+
+  /**
+   * Retrieves a single immutable submission snapshot by ID for either the owning customer organization or RUN APPAREL Staff.
+   */
+  async getSubmissionById(
+    actor: ActorIdentity,
+    submissionId: string
+  ): Promise<SubmissionSnapshotRecord> {
+    const subRow = await this.driver
+      .prepare(
+        `SELECT organization_id, ${submissionColumns}
+         FROM submissions WHERE id = ?`
+      )
+      .bind(submissionId)
+      .first<SubmissionRow & { organization_id: string }>();
+
+    if (!subRow) {
+      throw new NotFoundError(`Submission "${submissionId}" not found.`);
+    }
+
+    const isOwnerOrg = subRow.organization_id === actor.organizationId;
+    const isStaffReviewer = identityAccessService.canReviewSubmission(actor);
+
+    if (!isOwnerOrg && !isStaffReviewer) {
+      await this.recordEvent({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'auth.unauthorized_rejected',
+        targetProjectId: subRow.project_id,
+        summary: `Rejected unauthorized submission snapshot read attempt by ${actor.userId} on ${submissionId}`,
+        metadata: { submissionId },
+      });
+      throw new AuthorizationError('Access denied: you cannot view this submission snapshot.');
+    }
+
+    return parseSubmissionRow(subRow);
+  }
+
+  async recordStaffReview(
+    actor: ActorIdentity,
+    submissionId: string,
+    decision: 'accepted' | 'revision_requested' | 'comment_only',
+    summaryNotes: string
+  ): Promise<SubmissionSnapshotRecord> {
+    if (!identityAccessService.canReviewSubmission(actor)) {
+      throw new AuthorizationError('Only RUN APPAREL Staff or Administrators can record submission reviews.');
+    }
+
+    const subRow = await this.driver
+      .prepare(
+        `SELECT ${submissionColumns}
+         FROM submissions WHERE id = ?`
+      )
+      .bind(submissionId)
+      .first<SubmissionRow>();
+
+    if (!subRow) {
+      throw new NotFoundError(`Submission "${submissionId}" not found.`);
+    }
+
+    const nowIso = new Date().toISOString();
+    const feedback: StaffReviewFeedback = {
+      id: `fb_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      submissionId,
+      projectRevision: subRow.submitted_revision,
+      reviewerUserId: actor.userId,
+      reviewerName: actor.displayName,
+      decision,
+      summaryNotes: summaryNotes.trim(),
+      createdAt: nowIso,
+    };
+
+    const submission = parseSubmissionRow(subRow);
+    const updatedFeedback = [feedback, ...submission.feedbackEntries];
+    const nextReviewStatus =
+      decision === 'comment_only' ? subRow.review_status : decision;
+
+    const updateSubStmt = this.driver
+      .prepare('UPDATE submissions SET review_status = ?, feedback_json = ? WHERE id = ?')
+      .bind(nextReviewStatus, JSON.stringify(updatedFeedback), submissionId);
+
+    const prjRow = await this.driver
+      .prepare('SELECT payload_json FROM projects WHERE id = ?')
+      .bind(subRow.project_id)
+      .first<{ payload_json: string }>();
+
+    if (prjRow) {
+      const prj = migrateProjectSchema(JSON.parse(prjRow.payload_json));
+      if (prj.lifecycleState === 'submitted') {
+        const updatedPrj: TechPackProject = {
+          ...prj,
+          lifecycleState: 'reviewed',
+          updatedAt: nowIso,
+        };
+        const savePrjStmt = this.buildSaveProjectStatement(updatedPrj);
+        await this.driver.batch([updateSubStmt, savePrjStmt]);
+      } else {
+        await updateSubStmt.run();
+      }
+    } else {
+      await updateSubStmt.run();
+    }
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'project.reviewed',
+      targetProjectId: subRow.project_id,
+      summary: `Staff review (${decision}) recorded on submission ${submissionId}`,
+      metadata: { submissionId, decision },
+    });
+
+    return { ...submission, reviewStatus: nextReviewStatus, feedbackEntries: updatedFeedback };
+  }
+
+  async importPortableProject(
+    actor: ActorIdentity,
+    archivedProject: TechPackProject
+  ): Promise<TechPackProject> {
+    this.assertNotFactory(actor, 'import packs');
+    if (actor.accountStatus && actor.accountStatus !== 'active') {
+      throw new AuthorizationError('Suspended or inactive accounts cannot import project archives.');
+    }
+    const nowIso = new Date().toISOString();
+    const importedId = `prj_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+    const imported: TechPackProject = TechPackProjectSchema.parse({
+      ...archivedProject,
+      id: importedId,
+      organizationId: actor.organizationId,
+      ownerUserId: actor.userId,
+      lifecycleState: 'draft',
+      previousLifecycleState: undefined,
+      revisionNumber: 1,
+      revisionLabel: 'Rev 1.0',
+      revisionNotes: `Restored from portable backup archive (${archivedProject.style.styleCode} Rev ${archivedProject.revisionNumber}).`,
+      // Decisions in a backup file are re-recorded as the importing person's, with a note.
+      sampleRounds: guardSampleRoundsOnSave(undefined, archivedProject.sampleRounds, actor, nowIso, {
+        historyNote: 'Imported from a backup file',
+      }),
+      colorways: guardLabDipsOnSave([], archivedProject.colorways, actor, nowIso, { historyNote: 'Imported from a backup file' }),
+      factoryComments: guardFactoryCommentsOnSave(undefined, archivedProject.factoryComments, actor, nowIso),
+      materials: stampThreeDImportsOnSave(undefined, archivedProject.materials ?? [], actor.userId, nowIso),
+      compliance: stampArabicReviewOnSave(undefined, archivedProject.compliance, actor.userId, nowIso),
+      sharedWithFactoryOrganizationIds: undefined,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      lastSavedByUserId: actor.userId,
+    });
+
+    const insertPrjStmt = this.buildInsertProjectStatement(imported);
+    const { stmt: insertRevStmt } = this.buildInsertRevisionStatement(imported, actor.userId);
+    await this.driver.batch([insertPrjStmt, insertRevStmt]);
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'project.backup_imported',
+      targetProjectId: imported.id,
+      summary: `Imported portable archive as project ${imported.style.styleCode} (${imported.id})`,
+      metadata: { originalProjectId: archivedProject.id },
+    });
+
+    return imported;
+  }
+
+  public recordEventSync(event: Omit<AuditEvent, 'id' | 'timestamp'>): AuditEvent {
+    const fullEvent: AuditEvent = AuditEventSchema.parse({
+      ...event,
+      id: `aud_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      timestamp: new Date().toISOString(),
+    });
+
+    this.driver
+      .prepare(
+        `INSERT INTO audit_events (
+          id, timestamp, actor_user_id, actor_role, organization_id,
+          action, target_project_id, summary, metadata_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        fullEvent.id,
+        fullEvent.timestamp,
+        fullEvent.actorUserId,
+        fullEvent.actorRole,
+        fullEvent.organizationId,
+        fullEvent.action,
+        fullEvent.targetProjectId ?? null,
+        fullEvent.summary,
+        JSON.stringify(fullEvent.metadata ?? {})
+      )
+      .runSync();
+
+    return fullEvent;
+  }
+
+  async recordEvent(event: Omit<AuditEvent, 'id' | 'timestamp'>): Promise<AuditEvent> {
+    const fullEvent: AuditEvent = AuditEventSchema.parse({
+      ...event,
+      id: `aud_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      timestamp: new Date().toISOString(),
+    });
+
+    await this.driver
+      .prepare(
+        `INSERT INTO audit_events (
+          id, timestamp, actor_user_id, actor_role, organization_id,
+          action, target_project_id, summary, metadata_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        fullEvent.id,
+        fullEvent.timestamp,
+        fullEvent.actorUserId,
+        fullEvent.actorRole,
+        fullEvent.organizationId,
+        fullEvent.action,
+        fullEvent.targetProjectId ?? null,
+        fullEvent.summary,
+        JSON.stringify(fullEvent.metadata ?? {})
+      )
+      .run();
+
+    return fullEvent;
+  }
+
+  async listEvents(actor: ActorIdentity, projectId?: string, limit = 50): Promise<AuditEvent[]> {
+    return (await this.listEventPage(actor, { projectId, limit })).events;
+  }
+
+  async listEventPage(
+    actor: ActorIdentity,
+    { projectId, limit = 50, search, before }: { projectId?: string; limit?: number; search?: string; before?: string } = {},
+  ): Promise<{ events: AuditEvent[]; nextBefore: string | null }> {
+    const scope: string[] = [];
+    const parameters: Array<string | number> = [];
+    if (actor.role !== 'admin') {
+      scope.push('organization_id = ?');
+      parameters.push(actor.organizationId);
+    }
+    if (projectId) {
+      scope.push('target_project_id = ?');
+      parameters.push(projectId);
+    }
+    const query = search?.trim().toLowerCase();
+    if (query) {
+      scope.push(`instr(lower(summary || ' ' || replace(replace(action, '_', ' '), '.', ' ') || ' ' ||
+        actor_user_id || ' ' || actor_role || ' ' || organization_id || ' ' ||
+        coalesce(target_project_id, '') || ' ' || timestamp), ?) > 0`);
+      parameters.push(query);
+    }
+    const cursor = decodeHistoryCursor(before);
+    if (cursor) {
+      scope.push('(timestamp, id) < (?, ?)');
+      parameters.push(...cursor);
+    }
+
+    const rows = await this.driver
+      .prepare(`SELECT id, timestamp, actor_user_id, actor_role, organization_id, action,
+                      target_project_id, summary, metadata_json
+                FROM audit_events
+                ${scope.length ? 'WHERE ' + scope.join(' AND ') : ''}
+                ORDER BY timestamp DESC, id DESC LIMIT ?`)
+      .bind(...parameters, limit + 1)
+      .all<{
+        id: string;
+        timestamp: string;
+        actor_user_id: string;
+        actor_role: 'customer' | 'staff' | 'admin';
+        organization_id: string;
+        action: AuditEvent['action'];
+        target_project_id: string | null;
+        summary: string;
+        metadata_json: string;
+      }>();
+
+    const page = rows.slice(0, limit);
+    const last = page.at(-1);
+    return {
+      events: page.map(row => ({
+        id: row.id,
+        timestamp: row.timestamp,
+        actorUserId: row.actor_user_id,
+        actorRole: row.actor_role,
+        organizationId: row.organization_id,
+        action: row.action,
+        targetProjectId: row.target_project_id ?? undefined,
+        summary: row.summary,
+        metadata: JSON.parse(row.metadata_json),
+      })),
+      nextBefore: last && rows.length > limit ? encodeHistoryCursor(last.timestamp, last.id) : null,
+    };
+  }
+
+  // ============================================================================
+  // MILESTONE 6: PRODUCT TEMPLATE LIBRARY, VERSIONING & GOVERNANCE (§§13–15, 22)
+  // ============================================================================
+
+  public seedBuiltinTemplatesIfEmpty(): void {
+    const countRow = this.driver
+      .prepare('SELECT COUNT(*) as cnt FROM product_templates')
+      .firstSync<{ cnt: number }>();
+    if ((countRow?.cnt ?? 0) >= BUILTIN_PRODUCT_TEMPLATE_CATALOG.length) {
+      return;
+    }
+
+    const insertTplStmt = this.driver.prepare(
+      `INSERT OR IGNORE INTO product_templates (
+        id, slug, name, family_id, canonical_category_id, product_type, product_subtype,
+        lifecycle_state, version_number, version_label, is_builtin,
+        created_by_user_id, updated_by_user_id, published_by_user_id, published_at,
+        created_at, updated_at, payload_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+
+    const insertVerStmt = this.driver.prepare(
+      `INSERT OR IGNORE INTO template_versions (
+        id, template_id, version_number, version_label, lifecycle_state, change_summary,
+        created_by_user_id, published_by_user_id, created_at, published_at, snapshot_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+
+    for (const rawTpl of BUILTIN_PRODUCT_TEMPLATE_CATALOG) {
+      const tpl = ProductTemplateBlueprintSchema.parse(rawTpl);
+      insertTplStmt
+        .bind(
+          tpl.id,
+          tpl.slug,
+          tpl.name,
+          tpl.familyId,
+          tpl.canonicalCategoryId,
+          tpl.productType,
+          tpl.productSubtype,
+          tpl.lifecycleState,
+          tpl.versionNumber,
+          tpl.versionLabel,
+          tpl.isBuiltin ? 1 : 0,
+          tpl.createdByUserId,
+          tpl.updatedByUserId,
+          tpl.publishedByUserId ?? null,
+          tpl.publishedAt ?? null,
+          tpl.createdAt,
+          tpl.updatedAt,
+          JSON.stringify(tpl)
+        )
+        .runSync();
+
+      const verId = `tver_${tpl.id}_v${tpl.versionNumber}`;
+      insertVerStmt
+        .bind(
+          verId,
+          tpl.id,
+          tpl.versionNumber,
+          tpl.versionLabel,
+          tpl.lifecycleState,
+          tpl.changeSummary || 'Initial built-in template release.',
+          tpl.createdByUserId,
+          tpl.publishedByUserId ?? null,
+          tpl.createdAt,
+          tpl.publishedAt ?? null,
+          JSON.stringify(tpl)
+        )
+        .runSync();
+    }
+  }
+
+  public getTemplateCatalogSummarySync(): {
+    totalTemplates: number;
+    publishedTemplates: number;
+    draftOrPendingTemplates: number;
+    byFamily: Record<string, number>;
+  } {
+    const rows = this.driver
+      .prepare('SELECT family_id, lifecycle_state, COUNT(*) as cnt FROM product_templates GROUP BY family_id, lifecycle_state')
+      .allSync<{ family_id: string; lifecycle_state: string; cnt: number }>();
+
+    let totalTemplates = 0;
+    let publishedTemplates = 0;
+    let draftOrPendingTemplates = 0;
+    const byFamily: Record<string, number> = {};
+
+    for (const r of rows) {
+      totalTemplates += r.cnt;
+      if (r.lifecycle_state === 'published') {
+        publishedTemplates += r.cnt;
+        byFamily[r.family_id] = (byFamily[r.family_id] ?? 0) + r.cnt;
+      } else {
+        draftOrPendingTemplates += r.cnt;
+      }
+    }
+
+    return {
+      totalTemplates,
+      publishedTemplates,
+      draftOrPendingTemplates,
+      byFamily,
+    };
+  }
+
+  async listTemplates(
+    actor: ActorIdentity,
+    filter?: TemplateListFilter
+  ): Promise<ProductTemplateBlueprint[]> {
+    const isStaffOrAdmin = actor.role === 'staff' || actor.role === 'admin';
+    const rows = await this.driver
+      .prepare('SELECT payload_json, lifecycle_state FROM product_templates ORDER BY family_id ASC, id ASC')
+      .all<{ payload_json: string; lifecycle_state: string }>();
+
+    let templates = rows.map((r) => ProductTemplateBlueprintSchema.parse(JSON.parse(r.payload_json)));
+
+    // Security Enforcement (Prompt 06 §22): Customers can ONLY see published templates
+    if (!isStaffOrAdmin) {
+      templates = templates.filter((t) => t.lifecycleState === 'published');
+    } else if (filter?.lifecycleState && filter.lifecycleState !== 'all') {
+      templates = templates.filter((t) => t.lifecycleState === filter.lifecycleState);
+    }
+
+    if (filter?.familyId && filter.familyId !== 'all') {
+      templates = templates.filter((t) => t.familyId === filter.familyId);
+    }
+    if (filter?.categoryId && filter.categoryId !== 'all') {
+      templates = templates.filter((t) => t.canonicalCategoryId === filter.categoryId);
+    }
+    if (filter?.productType && filter.productType.trim()) {
+      const pt = filter.productType.trim().toLowerCase();
+      templates = templates.filter(
+        (t) =>
+          t.productType.toLowerCase().includes(pt) ||
+          t.productSubtype.toLowerCase().includes(pt)
+      );
+    }
+    if (filter?.tag && filter.tag.trim()) {
+      const tg = filter.tag.trim().toLowerCase();
+      templates = templates.filter((t) => t.tags.some((tag) => tag.toLowerCase() === tg));
+    }
+    if (filter?.search && filter.search.trim()) {
+      const q = filter.search.trim().toLowerCase();
+      templates = templates.filter(
+        (t) =>
+          t.name.toLowerCase().includes(q) ||
+          t.slug.toLowerCase().includes(q) ||
+          t.productType.toLowerCase().includes(q) ||
+          t.productSubtype.toLowerCase().includes(q) ||
+          t.description.toLowerCase().includes(q) ||
+          t.tags.some((tag) => tag.toLowerCase().includes(q))
+      );
+    }
+
+    return templates;
+  }
+
+  async getTemplateById(
+    actor: ActorIdentity,
+    templateId: string
+  ): Promise<{
+    template: ProductTemplateBlueprint;
+    versions: TemplateVersionSnapshot[];
+    validation: TemplateValidationReport;
+  }> {
+    const row = await this.driver
+      .prepare('SELECT payload_json, lifecycle_state FROM product_templates WHERE id = ? OR slug = ?')
+      .bind(templateId, templateId)
+      .first<{ payload_json: string; lifecycle_state: string }>();
+
+    if (!row) {
+      throw new NotFoundError(`Template "${templateId}" not found.`);
+    }
+
+    const template = ProductTemplateBlueprintSchema.parse(JSON.parse(row.payload_json));
+    const isStaffOrAdmin = actor.role === 'staff' || actor.role === 'admin';
+
+    if (!isStaffOrAdmin && template.lifecycleState !== 'published') {
+      await this.recordEvent({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'auth.unauthorized_rejected',
+        summary: `Rejected customer attempt to access non-published template "${template.id}" (state: ${template.lifecycleState})`,
+        metadata: { templateId: template.id, lifecycleState: template.lifecycleState },
+      });
+      throw new AuthorizationError(
+        'Customers can only access published product templates. Private staff drafts and unpublished templates are restricted.'
+      );
+    }
+
+    const verRows = await this.driver
+      .prepare(
+        `SELECT id, template_id, version_number, version_label, lifecycle_state,
+                change_summary, created_by_user_id, published_by_user_id, created_at, published_at, snapshot_json
+         FROM template_versions
+         WHERE template_id = ?
+         ORDER BY version_number DESC`
+      )
+      .bind(template.id)
+      .all<{
+        id: string;
+        template_id: string;
+        version_number: number;
+        version_label: string;
+        lifecycle_state: string;
+        change_summary: string;
+        created_by_user_id: string;
+        published_by_user_id: string | null;
+        created_at: string;
+        published_at: string | null;
+        snapshot_json: string;
+      }>();
+
+    const versions: TemplateVersionSnapshot[] = verRows
+      .filter((v) => isStaffOrAdmin || v.lifecycle_state === 'published')
+      .map((v) =>
+        TemplateVersionSnapshotSchema.parse({
+          id: v.id,
+          templateId: v.template_id,
+          versionNumber: v.version_number,
+          versionLabel: v.version_label,
+          lifecycleState: v.lifecycle_state,
+          changeSummary: v.change_summary,
+          createdByUserId: v.created_by_user_id,
+          publishedByUserId: v.published_by_user_id ?? undefined,
+          createdAt: v.created_at,
+          publishedAt: v.published_at ?? undefined,
+          snapshotPayload: JSON.parse(v.snapshot_json),
+        })
+      );
+
+    const validation = validateTemplateBlueprint(template);
+    return { template, versions, validation };
+  }
+
+  private async upsertTemplateRow(template: ProductTemplateBlueprint): Promise<void> {
+    const validated = ProductTemplateBlueprintSchema.parse(template);
+    await this.driver
+      .prepare(
+        `INSERT INTO product_templates (
+          id, slug, name, family_id, canonical_category_id, product_type, product_subtype,
+          lifecycle_state, version_number, version_label, is_builtin,
+          created_by_user_id, updated_by_user_id, published_by_user_id, published_at,
+          created_at, updated_at, payload_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          slug = excluded.slug,
+          name = excluded.name,
+          family_id = excluded.family_id,
+          canonical_category_id = excluded.canonical_category_id,
+          product_type = excluded.product_type,
+          product_subtype = excluded.product_subtype,
+          lifecycle_state = excluded.lifecycle_state,
+          version_number = excluded.version_number,
+          version_label = excluded.version_label,
+          updated_by_user_id = excluded.updated_by_user_id,
+          published_by_user_id = excluded.published_by_user_id,
+          published_at = excluded.published_at,
+          updated_at = excluded.updated_at,
+          payload_json = excluded.payload_json`
+      )
+      .bind(
+        validated.id,
+        validated.slug,
+        validated.name,
+        validated.familyId,
+        validated.canonicalCategoryId,
+        validated.productType,
+        validated.productSubtype,
+        validated.lifecycleState,
+        validated.versionNumber,
+        validated.versionLabel,
+        validated.isBuiltin ? 1 : 0,
+        validated.createdByUserId,
+        validated.updatedByUserId,
+        validated.publishedByUserId ?? null,
+        validated.publishedAt ?? null,
+        validated.createdAt,
+        validated.updatedAt,
+        JSON.stringify(validated)
+      )
+      .run();
+  }
+
+  async createTemplateDraft(
+    actor: ActorIdentity,
+    input: CreateTemplateDraftInput
+  ): Promise<ProductTemplateBlueprint> {
+    if (actor.role !== 'staff' && actor.role !== 'admin') {
+      await this.recordEvent({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'auth.unauthorized_rejected',
+        summary: `Rejected unauthorized template draft creation attempt by customer ${actor.userId}`,
+        metadata: { name: input.name },
+      });
+      throw new AuthorizationError('Only RUN APPAREL Staff or Administrators can create master template drafts.');
+    }
+
+    const nowIso = new Date().toISOString();
+    const baseTemplate = input.sourceTemplateId
+      ? (await this.getTemplateById(actor, input.sourceTemplateId)).template
+      : BUILTIN_PRODUCT_TEMPLATE_CATALOG.find((t) => t.familyId === input.familyId) ||
+        BUILTIN_PRODUCT_TEMPLATE_CATALOG[0];
+
+    const newId = `tpl_custom_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const slugBase =
+      (input.slug || input.name)
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') || 'custom-template';
+    const slug = `${slugBase}-${Date.now().toString(36).slice(-4)}`;
+
+    const draft: ProductTemplateBlueprint = ProductTemplateBlueprintSchema.parse({
+      ...JSON.parse(JSON.stringify(baseTemplate)),
+      id: newId,
+      slug,
+      name: input.name.trim(),
+      familyId: input.familyId,
+      canonicalCategoryId: input.canonicalCategoryId,
+      productType: input.productType.trim(),
+      productSubtype: input.productSubtype.trim(),
+      description: input.description.trim(),
+      intendedUse: input.intendedUse?.trim() || baseTemplate.intendedUse,
+      tags: input.tags && input.tags.length > 0 ? input.tags : baseTemplate.tags,
+      defaultComponentBlockIds:
+        input.activeComponentBlockIds ?? baseTemplate.defaultComponentBlockIds,
+      versionNumber: 1,
+      versionLabel: '1.0.0-draft',
+      lifecycleState: 'draft',
+      isBuiltin: false,
+      createdByUserId: actor.userId,
+      updatedByUserId: actor.userId,
+      publishedByUserId: undefined,
+      publishedAt: undefined,
+      changeSummary: input.sourceTemplateId
+        ? `Cloned draft from template ${input.sourceTemplateId}`
+        : 'Created new staff master template draft.',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+
+    await this.upsertTemplateRow(draft);
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'template.created',
+      summary: `Created master template draft "${draft.name}" (${draft.id})`,
+      metadata: { templateId: draft.id, sourceTemplateId: input.sourceTemplateId ?? null },
+    });
+
+    return draft;
+  }
+
+  async updateTemplateDraft(
+    actor: ActorIdentity,
+    templateId: string,
+    input: UpdateTemplateDraftInput
+  ): Promise<ProductTemplateBlueprint> {
+    if (actor.role !== 'staff' && actor.role !== 'admin') {
+      await this.recordEvent({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'auth.unauthorized_rejected',
+        summary: `Rejected unauthorized template update attempt by customer ${actor.userId} on ${templateId}`,
+        metadata: { templateId },
+      });
+      throw new AuthorizationError('Only RUN APPAREL Staff or Administrators can edit master template blueprints.');
+    }
+
+    const { template: current } = await this.getTemplateById(actor, templateId);
+
+    // Prompt 06 §14 & §23.4: Published template versions are immutable!
+    // Attempting to overwrite a published template in place without branching a new draft version is rejected.
+    if (current.lifecycleState === 'published' && !input.branchNewDraftVersion) {
+      throw new OptimisticConcurrencyError(
+        `Template "${current.id}" v${current.versionLabel} is currently published and immutable. Pass branchNewDraftVersion=true to branch a new draft version (v${current.versionNumber + 1}.0.0-draft) before editing.`
+      );
+    }
+
+    const nowIso = new Date().toISOString();
+    const isBranchingNewVersion =
+      current.lifecycleState === 'published' && Boolean(input.branchNewDraftVersion);
+    const nextVersionNumber = isBranchingNewVersion
+      ? current.versionNumber + 1
+      : current.versionNumber;
+    const nextVersionLabel = isBranchingNewVersion
+      ? `${nextVersionNumber}.0.0-draft`
+      : current.versionLabel.endsWith('-draft')
+        ? current.versionLabel
+        : `${nextVersionNumber}.0.0-draft`;
+
+    const nextDefaultComponents =
+      input.defaultComponentBlockIds ?? current.defaultComponentBlockIds;
+    const nextCompatibleComponents =
+      input.compatibleComponentBlockIds ??
+      Array.from(new Set([...current.compatibleComponentBlockIds, ...nextDefaultComponents]));
+
+    // Verify component composition does not have blocking conflicts
+    const candidate: ProductTemplateBlueprint = ProductTemplateBlueprintSchema.parse({
+      ...current,
+      name: input.name !== undefined ? input.name.trim() : current.name,
+      description:
+        input.description !== undefined ? input.description.trim() : current.description,
+      intendedUse:
+        input.intendedUse !== undefined ? input.intendedUse.trim() : current.intendedUse,
+      productType:
+        input.productType !== undefined ? input.productType.trim() : current.productType,
+      productSubtype:
+        input.productSubtype !== undefined ? input.productSubtype.trim() : current.productSubtype,
+      tags: input.tags ?? current.tags,
+      defaultComponentBlockIds: nextDefaultComponents,
+      compatibleComponentBlockIds: nextCompatibleComponents,
+      pomDefinitionIds: input.pomDefinitionIds ?? current.pomDefinitionIds,
+      sectionApplicability: input.sectionApplicability ?? current.sectionApplicability,
+      versionNumber: nextVersionNumber,
+      versionLabel: nextVersionLabel,
+      lifecycleState: 'draft',
+      updatedByUserId: actor.userId,
+      changeSummary:
+        input.changeSummary?.trim() ||
+        (isBranchingNewVersion
+          ? `Branched new draft v${nextVersionNumber}.0.0-draft from v${current.versionLabel}`
+          : current.changeSummary),
+      updatedAt: nowIso,
+    });
+
+    const composedCheck = composeTemplateBlueprint(candidate, candidate.defaultComponentBlockIds);
+    if (composedCheck.conflictReport.hasBlockingConflicts) {
+      const msg = composedCheck.conflictReport.issues
+        .filter((i) => i.severity === 'error')
+        .map((i) => i.message)
+        .join(' ');
+      throw new Error(`Invalid component composition on template "${candidate.id}": ${msg}`);
+    }
+
+    await this.upsertTemplateRow(candidate);
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'template.updated',
+      summary: `Updated template draft "${candidate.name}" (${candidate.id} v${candidate.versionLabel})`,
+      metadata: {
+        templateId: candidate.id,
+        versionNumber: candidate.versionNumber,
+        branchedNewVersion: isBranchingNewVersion,
+      },
+    });
+
+    return candidate;
+  }
+
+  async submitTemplateForReview(
+    actor: ActorIdentity,
+    templateId: string,
+    reviewNotes?: string
+  ): Promise<ProductTemplateBlueprint> {
+    if (actor.role !== 'staff' && actor.role !== 'admin') {
+      await this.recordEvent({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'auth.unauthorized_rejected',
+        summary: `Rejected unauthorized template review submission by ${actor.userId} on ${templateId}`,
+        metadata: { templateId },
+      });
+      throw new AuthorizationError('Only RUN APPAREL Staff or Administrators can submit templates for publication review.');
+    }
+
+    const { template: current } = await this.getTemplateById(actor, templateId);
+    const validation = validateTemplateBlueprint(current);
+    if (!validation.isValidForPublish) {
+      throw new Error(
+        `Template "${current.id}" has validation errors and cannot be submitted for publication: ${validation.errors.join('; ')}`
+      );
+    }
+
+    const nowIso = new Date().toISOString();
+    const updated: ProductTemplateBlueprint = ProductTemplateBlueprintSchema.parse({
+      ...current,
+      lifecycleState: 'pending_review',
+      updatedByUserId: actor.userId,
+      changeSummary: reviewNotes?.trim() || current.changeSummary,
+      updatedAt: nowIso,
+    });
+
+    await this.upsertTemplateRow(updated);
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'template.submitted_for_review',
+      summary: `Submitted template "${updated.name}" (${updated.id} v${updated.versionLabel}) for administrator publication review`,
+      metadata: { templateId: updated.id, versionNumber: updated.versionNumber },
+    });
+
+    return updated;
+  }
+
+  async publishTemplate(
+    actor: ActorIdentity,
+    templateId: string,
+    changeSummary?: string
+  ): Promise<{ template: ProductTemplateBlueprint; versionSnapshot: TemplateVersionSnapshot }> {
+    // Prompt 06 §15.3 & §22: Strictly Administrator-only publication control!
+    if (actor.role !== 'admin') {
+      await this.recordEvent({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'auth.unauthorized_rejected',
+        summary: `Rejected non-admin attempt by ${actor.userId} (${actor.role}) to publish master template "${templateId}"`,
+        metadata: { templateId, actorRole: actor.role },
+      });
+      throw new AuthorizationError('Only Administrators can publish master templates to the customer catalog.');
+    }
+
+    const { template: current, versions } = await this.getTemplateById(actor, templateId);
+    const validation = validateTemplateBlueprint(current);
+    if (!validation.isValidForPublish) {
+      throw new Error(
+        `Cannot publish template "${current.id}": ${validation.errors.join('; ')}`
+      );
+    }
+
+    const nowIso = new Date().toISOString();
+    const highestPublishedVer = versions.reduce(
+      (max, v) => Math.max(max, v.versionNumber),
+      0
+    );
+    const nextVersionNumber =
+      current.lifecycleState === 'published'
+        ? current.versionNumber + 1
+        : Math.max(current.versionNumber, highestPublishedVer + 1);
+    const cleanVersionLabel = `${nextVersionNumber}.0.0`;
+
+    const publishedTemplate: ProductTemplateBlueprint = ProductTemplateBlueprintSchema.parse({
+      ...current,
+      versionNumber: nextVersionNumber,
+      versionLabel: cleanVersionLabel,
+      lifecycleState: 'published',
+      updatedByUserId: actor.userId,
+      publishedByUserId: actor.userId,
+      publishedAt: nowIso,
+      changeSummary:
+        changeSummary?.trim() ||
+        current.changeSummary ||
+        `Published version ${cleanVersionLabel}`,
+      updatedAt: nowIso,
+      qualityPillars: {
+        ...current.qualityPillars,
+        schemaValidity: validation.pillars.schemaValidity,
+        structuralCompleteness: validation.pillars.structuralCompleteness,
+        implementationCorrectness: validation.pillars.implementationCorrectness,
+      },
+    });
+
+    await this.upsertTemplateRow(publishedTemplate);
+
+    const verSnapshot: TemplateVersionSnapshot = TemplateVersionSnapshotSchema.parse({
+      id: `tver_${publishedTemplate.id}_v${publishedTemplate.versionNumber}_${Date.now()}`,
+      templateId: publishedTemplate.id,
+      versionNumber: publishedTemplate.versionNumber,
+      versionLabel: publishedTemplate.versionLabel,
+      lifecycleState: 'published',
+      changeSummary: publishedTemplate.changeSummary,
+      createdByUserId: publishedTemplate.createdByUserId,
+      publishedByUserId: actor.userId,
+      createdAt: nowIso,
+      publishedAt: nowIso,
+      snapshotPayload: publishedTemplate,
+    });
+
+    await this.driver
+      .prepare(
+        `INSERT INTO template_versions (
+          id, template_id, version_number, version_label, lifecycle_state, change_summary,
+          created_by_user_id, published_by_user_id, created_at, published_at, snapshot_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        verSnapshot.id,
+        verSnapshot.templateId,
+        verSnapshot.versionNumber,
+        verSnapshot.versionLabel,
+        verSnapshot.lifecycleState,
+        verSnapshot.changeSummary,
+        verSnapshot.createdByUserId,
+        verSnapshot.publishedByUserId ?? null,
+        verSnapshot.createdAt,
+        verSnapshot.publishedAt ?? null,
+        JSON.stringify(verSnapshot.snapshotPayload)
+      )
+      .run();
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'template.published',
+      summary: `Published master template "${publishedTemplate.name}" (${publishedTemplate.id} v${publishedTemplate.versionLabel})`,
+      metadata: {
+        templateId: publishedTemplate.id,
+        versionNumber: publishedTemplate.versionNumber,
+        versionLabel: publishedTemplate.versionLabel,
+      },
+    });
+
+    return { template: publishedTemplate, versionSnapshot: verSnapshot };
+  }
+
+  async unpublishTemplate(
+    actor: ActorIdentity,
+    templateId: string,
+    reason?: string
+  ): Promise<ProductTemplateBlueprint> {
+    if (actor.role !== 'admin') {
+      await this.recordEvent({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'auth.unauthorized_rejected',
+        summary: `Rejected non-admin attempt by ${actor.userId} to unpublish template "${templateId}"`,
+        metadata: { templateId },
+      });
+      throw new AuthorizationError('Only Administrators can unpublish templates.');
+    }
+
+    const { template: current } = await this.getTemplateById(actor, templateId);
+    const nowIso = new Date().toISOString();
+    const updated: ProductTemplateBlueprint = ProductTemplateBlueprintSchema.parse({
+      ...current,
+      lifecycleState: 'unpublished',
+      updatedByUserId: actor.userId,
+      changeSummary: reason?.trim() || current.changeSummary,
+      updatedAt: nowIso,
+    });
+
+    await this.upsertTemplateRow(updated);
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'template.unpublished',
+      summary: `Unpublished template "${updated.name}" (${updated.id})`,
+      metadata: { templateId: updated.id, reason: reason ?? '' },
+    });
+    return updated;
+  }
+
+  async archiveTemplate(
+    actor: ActorIdentity,
+    templateId: string,
+    reason?: string
+  ): Promise<ProductTemplateBlueprint> {
+    if (actor.role !== 'admin') {
+      await this.recordEvent({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'auth.unauthorized_rejected',
+        summary: `Rejected non-admin attempt by ${actor.userId} to archive template "${templateId}"`,
+        metadata: { templateId },
+      });
+      throw new AuthorizationError('Only Administrators can archive templates.');
+    }
+
+    const { template: current } = await this.getTemplateById(actor, templateId);
+    const nowIso = new Date().toISOString();
+    const updated: ProductTemplateBlueprint = ProductTemplateBlueprintSchema.parse({
+      ...current,
+      lifecycleState: 'archived',
+      updatedByUserId: actor.userId,
+      changeSummary: reason?.trim() || current.changeSummary,
+      updatedAt: nowIso,
+    });
+
+    await this.upsertTemplateRow(updated);
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'template.archived',
+      summary: `Archived template "${updated.name}" (${updated.id})`,
+      metadata: { templateId: updated.id, reason: reason ?? '' },
+    });
+    return updated;
+  }
+
+  async deprecateTemplate(
+    actor: ActorIdentity,
+    templateId: string,
+    reason?: string
+  ): Promise<ProductTemplateBlueprint> {
+    if (actor.role !== 'admin') {
+      await this.recordEvent({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'auth.unauthorized_rejected',
+        summary: `Rejected non-admin attempt by ${actor.userId} to deprecate template "${templateId}"`,
+        metadata: { templateId },
+      });
+      throw new AuthorizationError('Only Administrators can deprecate templates.');
+    }
+
+    const { template: current } = await this.getTemplateById(actor, templateId);
+    const nowIso = new Date().toISOString();
+    const updated: ProductTemplateBlueprint = ProductTemplateBlueprintSchema.parse({
+      ...current,
+      lifecycleState: 'deprecated',
+      updatedByUserId: actor.userId,
+      changeSummary: reason?.trim() || current.changeSummary,
+      updatedAt: nowIso,
+    });
+
+    await this.upsertTemplateRow(updated);
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'template.deprecated',
+      summary: `Deprecated template "${updated.name}" (${updated.id})`,
+      metadata: { templateId: updated.id, reason: reason ?? '' },
+    });
+    return updated;
+  }
+
+  async instantiateProjectFromTemplate(
+    actor: ActorIdentity,
+    input: InstantiateProjectFromTemplateInput
+  ): Promise<TechPackProject> {
+    this.assertNotFactory(actor, 'create packs from templates');
+    if (actor.accountStatus && actor.accountStatus !== 'active') {
+      throw new AuthorizationError('Suspended or inactive accounts cannot instantiate projects.');
+    }
+
+    const { template } = await this.getTemplateById(actor, input.templateId);
+    const nowIso = new Date().toISOString();
+    const projectId = `prj_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+    const project = instantiateProjectFromTemplateEngine({
+      template,
+      projectId,
+      organizationId: actor.organizationId,
+      ownerUserId: actor.userId,
+      styleCode: input.styleCode,
+      styleName: input.styleName,
+      seasonOrCollection: input.seasonOrCollection,
+      customerReference: input.customerReference,
+      folder: input.folder,
+      editingMode: input.editingMode,
+      baseMeasurementUnit: input.baseMeasurementUnit,
+      activeComponentBlockIds: input.activeComponentBlockIds,
+      excludedSectionIds: input.excludedSectionIds,
+      nowIso,
+    });
+
+    const insertPrjStmt = this.buildInsertProjectStatement(project);
+    const { stmt: insertRevStmt } = this.buildInsertRevisionStatement(project, actor.userId);
+    await this.driver.batch([insertPrjStmt, insertRevStmt]);
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'template.instantiated',
+      targetProjectId: project.id,
+      summary: `Instantiated project ${project.style.styleCode} (${project.style.styleName}) from template "${template.name}" v${template.versionLabel}`,
+      metadata: {
+        templateId: template.id,
+        templateVersionNumber: template.versionNumber,
+        templateVersionLabel: template.versionLabel,
+        activeComponentBlockIds: project.activeComponentBlockIds ?? [],
+      },
+    });
+
+    return project;
+  }
+
+  async previewProjectTemplateMigration(
+    actor: ActorIdentity,
+    projectId: string,
+    targetTemplateId?: string
+  ): Promise<TemplateMigrationDiffReport> {
+    const project = await this.getProjectById(actor, projectId);
+    const tplId = targetTemplateId || project.sourceTemplate?.templateId;
+    if (!tplId) {
+      throw new Error('Project was not created from a product template and no targetTemplateId was specified.');
+    }
+    const { template } = await this.getTemplateById(actor, tplId);
+    return compareProjectWithTemplateVersion(project, template);
+  }
+
+  async migrateProjectToTemplateVersion(
+    actor: ActorIdentity,
+    projectId: string,
+    targetTemplateId: string,
+    userConfirmedMigration: boolean
+  ): Promise<{ project: TechPackProject; diff: TemplateMigrationDiffReport }> {
+    if (!userConfirmedMigration) {
+      throw new Error('Explicit user confirmation (userConfirmedMigration=true) is required to apply a template version migration.');
+    }
+
+    const existing = await this.getProjectById(actor, projectId);
+    if (!identityAccessService.canMutateProject(actor, existing)) {
+      throw new AuthorizationError('You do not have permission to migrate this project.');
+    }
+
+    const { template } = await this.getTemplateById(actor, targetTemplateId);
+    const nowIso = new Date().toISOString();
+    const { updatedProject: migratedDraft, diffReport } = applyNonDestructiveTemplateMigration({
+      project: existing,
+      targetTemplate: template,
+      actorUserId: actor.userId,
+      nowIso,
+    });
+
+    const nextRevNumber = existing.revisionNumber + 1;
+    const savedProject: TechPackProject = TechPackProjectSchema.parse({
+      ...migratedDraft,
+      revisionNumber: nextRevNumber,
+      revisionLabel: `Rev ${nextRevNumber}.0`,
+      revisionNotes: `Non-destructively migrated template structure to "${template.name}" v${template.versionLabel} (all user values preserved).`,
+      updatedAt: nowIso,
+      lastSavedByUserId: actor.userId,
+    });
+
+    const savePrjStmt = this.buildSaveProjectStatement(savedProject);
+    const { stmt: insertRevStmt } = this.buildInsertRevisionStatement(savedProject, actor.userId);
+    await this.driver.batch([savePrjStmt, insertRevStmt]);
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'template.migrated_to_project',
+      targetProjectId: savedProject.id,
+      summary: `Non-destructively migrated project ${savedProject.style.styleCode} to template "${template.name}" v${template.versionLabel}`,
+      metadata: {
+        templateId: template.id,
+        fromVersion: diffReport.fromVersionNumber,
+        toVersion: diffReport.toVersionNumber,
+        addedPomCount: diffReport.addedPomDefinitions.length,
+        addedBomSlotCount: diffReport.addedBomSlots.length,
+        addedConstructionBlockCount: diffReport.addedConstructionBlocks.length,
+      },
+    });
+
+    return { project: savedProject, diff: diffReport };
+  }
+
+  // ==========================================================================
+  // MILESTONE 7: DOCUMENT IMPORT, MAPPING PROFILES & TRANSACTIONAL COMMITS
+  // ==========================================================================
+
+  async saveImportSession(
+    actor: ActorIdentity,
+    projectId: string,
+    parsedDoc: ParsedImportDocument
+  ): Promise<{
+    parsedDoc: ParsedImportDocument;
+    suggestedMapping: ImportMappingConfiguration;
+    previouslyImportedSameFileCount: number;
+  }> {
+    const project = await this.getProjectById(actor, projectId);
+    if (!identityAccessService.canMutateProject(actor, project)) {
+      throw new AuthorizationError('You do not have permission to import documents into this project.');
+    }
+
+    const validatedDoc = ParsedImportDocumentSchema.parse(parsedDoc);
+    const nowIso = new Date().toISOString();
+
+    const prevCountRow = await this.driver
+      .prepare(
+        `SELECT COUNT(*) as cnt
+         FROM import_jobs
+         WHERE project_id = ? AND file_sha256_hex = ? AND status = 'committed'`
+      )
+      .bind(projectId, validatedDoc.sha256Hex)
+      .first<{ cnt: number }>();
+    const previouslyImportedSameFileCount = prevCountRow?.cnt ?? 0;
+
+    await this.driver
+      .prepare(
+        `INSERT OR REPLACE INTO import_sessions (
+          id, project_id, organization_id, actor_user_id, source_asset_id,
+          file_name, file_sha256_hex, detected_format, parsed_doc_json,
+          latest_preview_plan_json, status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'parsed', ?, ?)`
+      )
+      .bind(
+        validatedDoc.importSessionId,
+        project.id,
+        project.organizationId,
+        actor.userId,
+        validatedDoc.sourceAssetId,
+        validatedDoc.fileName,
+        validatedDoc.sha256Hex,
+        validatedDoc.detectedFormat,
+        JSON.stringify(validatedDoc),
+        nowIso,
+        nowIso
+      )
+      .run();
+
+    const firstSheet = validatedDoc.sheets.find(sheet => !sheet.isHiddenSheet && sheet.totalRowCount > 0 &&
+      sheet.candidateTableType !== 'generic_unclassified')
+      ?? validatedDoc.sheets.find(sheet => !sheet.isHiddenSheet && sheet.totalRowCount > 0)
+      ?? validatedDoc.sheets.find(sheet => !sheet.isHiddenSheet)
+      ?? validatedDoc.sheets[0];
+    const suggestedMapping: ImportMappingConfiguration = firstSheet
+      ? proposeColumnMappings({ sheet: firstSheet, project })
+      : {
+          targetDomain:
+            validatedDoc.detectedFormat === 'svg'
+              ? 'drawing_svg_or_reference'
+              : 'measurements_pom',
+          sheetId: 'sheet_0',
+          headerRowIndex: 0,
+          sourceMeasurementUnit: null,
+          convertToProjectBaseUnit: true,
+          defaultDimensionType: 'finished_garment',
+          preserveImportedGradedValuesAsManual: true,
+          columnRules: [],
+        };
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'import.file_parsed',
+      targetProjectId: project.id,
+      summary: `Parsed import document "${validatedDoc.fileName}" (${validatedDoc.detectedFormat}) for project ${project.style.styleCode}`,
+      metadata: {
+        importSessionId: validatedDoc.importSessionId,
+        sourceAssetId: validatedDoc.sourceAssetId,
+        detectedFormat: validatedDoc.detectedFormat,
+        sha256Hex: validatedDoc.sha256Hex,
+        sheetCount: validatedDoc.sheets.length,
+        pdfPageCount: validatedDoc.pdfPages.length,
+      },
+    });
+
+    return {
+      parsedDoc: validatedDoc,
+      suggestedMapping,
+      previouslyImportedSameFileCount,
+    };
+  }
+
+  async getImportSession(
+    actor: ActorIdentity,
+    projectId: string,
+    importSessionId: string
+  ): Promise<{
+    parsedDoc: ParsedImportDocument;
+    latestPreviewPlan: ImportPreviewPlan | null;
+    status: string;
+    parsedDocumentJson: string;
+    previewPlanJson: string | null;
+  }> {
+    const project = await this.getProjectById(actor, projectId);
+    if (!identityAccessService.canReadWorkingDraft(actor, project)) {
+      throw new AuthorizationError('You do not have permission to view import sessions for this project.');
+    }
+
+    const row = await this.driver
+      .prepare(
+        `SELECT parsed_doc_json, latest_preview_plan_json, status
+         FROM import_sessions
+         WHERE id = ? AND project_id = ?`
+      )
+      .bind(importSessionId, projectId)
+      .first<{
+        parsed_doc_json: string;
+        latest_preview_plan_json: string | null;
+        status: string;
+      }>();
+
+    if (!row) {
+      throw new NotFoundError(`Import session "${importSessionId}" not found for project "${projectId}".`);
+    }
+
+    return {
+      parsedDoc: ParsedImportDocumentSchema.parse(JSON.parse(row.parsed_doc_json)),
+      latestPreviewPlan: row.latest_preview_plan_json
+        ? ImportPreviewPlanSchema.parse(JSON.parse(row.latest_preview_plan_json))
+        : null,
+      status: row.status,
+      parsedDocumentJson: row.parsed_doc_json,
+      previewPlanJson: row.latest_preview_plan_json,
+    };
+  }
+
+  async updateImportSessionParsedDoc(
+    actor: ActorIdentity,
+    projectId: string,
+    importSessionId: string,
+    updatedParsedDoc: ParsedImportDocument,
+    expectedParsedDocumentJson: string
+  ): Promise<ParsedImportDocument> {
+    const project = await this.getProjectById(actor, projectId);
+    if (!identityAccessService.canMutateProject(actor, project)) {
+      throw new AuthorizationError('You do not have permission to update this import session.');
+    }
+
+    const validated = ParsedImportDocumentSchema.parse(updatedParsedDoc);
+    const nowIso = new Date().toISOString();
+
+    const stored = await this.driver
+      .prepare(
+        `UPDATE import_sessions
+         SET parsed_doc_json = ?, latest_preview_plan_json = NULL, status = 'parsed', updated_at = ?
+         WHERE id = ? AND project_id = ? AND parsed_doc_json = ?`
+      )
+      .bind(JSON.stringify(validated), nowIso, importSessionId, projectId, expectedParsedDocumentJson)
+      .run();
+    if (Number(stored.changes) !== 1) {
+      throw new OptimisticConcurrencyError('The source file changed while you were reading it. Try again.');
+    }
+
+    return validated;
+  }
+
+  async generateAndSaveImportPreview(
+    actor: ActorIdentity,
+    projectId: string,
+    importSessionId: string,
+    mappingConfig: ImportMappingConfiguration
+  ): Promise<ImportPreviewPlan> {
+    const project = await this.getProjectById(actor, projectId);
+    if (!identityAccessService.canMutateProject(actor, project)) {
+      throw new AuthorizationError('You do not have permission to preview imports on this project.');
+    }
+
+    const session = await this.getImportSession(actor, projectId, importSessionId);
+    const validatedConfig = ImportMappingConfigurationSchema.parse(mappingConfig);
+
+    const prevCountRow = await this.driver
+      .prepare(
+        `SELECT COUNT(*) as cnt
+         FROM import_jobs
+         WHERE project_id = ? AND file_sha256_hex = ? AND status = 'committed'`
+      )
+      .bind(projectId, session.parsedDoc.sha256Hex)
+      .first<{ cnt: number }>();
+
+    const previewPlan = buildImportPreviewPlan({
+      actor,
+      project,
+      parsedDoc: session.parsedDoc,
+      mappingConfig: validatedConfig,
+      previouslyImportedSameFileCount: prevCountRow?.cnt ?? 0,
+    });
+
+    const nowIso = new Date().toISOString();
+    const storedPreview = await this.driver
+      .prepare(
+        `UPDATE import_sessions
+         SET latest_preview_plan_json = ?, status = 'preview_ready', updated_at = ?
+         WHERE id = ? AND project_id = ? AND parsed_doc_json = ?`
+      )
+      .bind(JSON.stringify(previewPlan), nowIso, importSessionId, projectId, session.parsedDocumentJson)
+      .run();
+    if (Number(storedPreview.changes) !== 1) {
+      throw new OptimisticConcurrencyError('The source document changed. Review a new import preview.');
+    }
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'import.preview_generated',
+      targetProjectId: project.id,
+      summary: `Generated dry-run import preview (${previewPlan.summaryCounts.totalCandidateRows} candidate rows) for "${session.parsedDoc.fileName}"`,
+      metadata: {
+        importSessionId,
+        previewPlanId: previewPlan.previewPlanId,
+        targetDomain: previewPlan.targetDomain,
+        summaryCounts: previewPlan.summaryCounts,
+      },
+    });
+
+    return previewPlan;
+  }
+
+  async commitImportPlanTransactionally(
+    actor: ActorIdentity,
+    projectId: string,
+    importSessionId: string,
+    commitRequest: ImportCommitRequest
+  ): Promise<{
+    project: TechPackProject;
+    importJob: ImportHistoryJobRecord;
+    wasIdempotentReplay: boolean;
+  }> {
+    const validatedReq = ImportCommitRequestSchema.parse(commitRequest);
+    const existingProject = await this.getProjectById(actor, projectId);
+
+    if (!identityAccessService.canMutateProject(actor, existingProject)) {
+      throw new AuthorizationError('You do not have permission to commit imports to this project.');
+    }
+
+    // 1. Check idempotency key first so duplicate clicks/retries return the exact committed result without re-applying
+    const existingJobRow = await this.driver
+      .prepare(
+        `SELECT ${importJobColumns}
+         FROM import_jobs
+         WHERE project_id = ? AND idempotency_key = ?`
+      )
+      .bind(projectId, validatedReq.idempotencyKey)
+      .first<ImportJobRow>();
+
+    if (existingJobRow) {
+      return {
+        project: existingProject,
+        importJob: parseImportJob(existingJobRow),
+        wasIdempotentReplay: true,
+      };
+    }
+
+    // 2. Enforce Optimistic Concurrency Check (Prompt 07 §16)
+    if (validatedReq.expectedProjectRevision !== existingProject.revisionNumber) {
+      throw new OptimisticConcurrencyError(
+        `Project was modified by another operation since the import preview was generated (expected Revision ${validatedReq.expectedProjectRevision}, current is Revision ${existingProject.revisionNumber}). Regenerate the import preview before committing.`
+      );
+    }
+
+    const session = await this.getImportSession(actor, projectId, importSessionId);
+    if (!session.latestPreviewPlan || !session.previewPlanJson) {
+      throw new OptimisticConcurrencyError('This import needs a new preview before applying any rows.');
+    }
+    if (session.latestPreviewPlan.previewPlanId !== validatedReq.previewPlanId) {
+      throw new OptimisticConcurrencyError('A newer preview replaced this import preview. Review the new one before applying any rows.');
+    }
+    if (!validatedReq.previewPlanId.startsWith(IMPORT_PREVIEW_ID_PREFIX)) {
+      throw new OptimisticConcurrencyError('This preview uses older import rules. Review a new preview before applying rows.');
+    }
+
+    const sourceVersion = session.latestPreviewPlan.basedOnProjectUpdatedAt;
+    if (!sourceVersion || sourceVersion !== existingProject.updatedAt) {
+      throw new OptimisticConcurrencyError('This pack changed since the import preview. Review a new preview before applying it.');
+    }
+    const stored = await this.driver.prepare('SELECT payload_json FROM projects WHERE id = ? AND updated_at = ?')
+      .bind(projectId, sourceVersion).first<{ payload_json: string }>();
+    if (!stored) throw new OptimisticConcurrencyError('This pack changed. Review a new import preview.');
+
+    const applied = applyImportPlanToProject({
+      actor,
+      project: existingProject,
+      parsedDoc: session.parsedDoc,
+      previewPlan: session.latestPreviewPlan,
+      commitRequest: validatedReq,
+    });
+    if (applied.acceptedRecordsCount === 0) {
+      throw new Error('No rows were ready to apply. Check the file or change the column matches.');
+    }
+
+    const nowIso = this.nextProjectSaveTime(existingProject);
+    const nextRevNumber = existingProject.revisionNumber + 1;
+
+    // If project was in 'submitted' state, editing/importing transitions the working draft to 'in_progress'
+    // while keeping the historical submission snapshot in `submissions` 100% immutable!
+    const nextLifecycleState =
+      existingProject.lifecycleState === 'submitted'
+        ? 'in_progress'
+        : existingProject.lifecycleState;
+
+    const updatedProject: TechPackProject = TechPackProjectSchema.parse({
+      ...applied.updatedProject,
+      lifecycleState: nextLifecycleState,
+      revisionNumber: nextRevNumber,
+      revisionLabel: `Rev ${nextRevNumber}.0`,
+      revisionNotes: `Imported ${applied.acceptedRecordsCount} specification record(s) from "${session.parsedDoc.fileName}" (${session.latestPreviewPlan.targetDomain}).`,
+      updatedAt: nowIso,
+      lastSavedByUserId: actor.userId,
+    });
+
+    requireValidProjectDimensions(updatedProject);
+
+    const jobId = `imp_job_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const importJob = ImportHistoryJobRecordSchema.parse({
+      id: jobId,
+      projectId: existingProject.id,
+      organizationId: existingProject.organizationId,
+      actorUserId: actor.userId,
+      actorDisplayName: actor.displayName,
+      sourceAssetId: session.parsedDoc.sourceAssetId,
+      fileName: session.parsedDoc.fileName,
+      fileSha256Hex: session.parsedDoc.sha256Hex,
+      detectedFormat: session.parsedDoc.detectedFormat,
+      targetDomain: session.latestPreviewPlan.targetDomain,
+      parserVersion: session.parsedDoc.parserVersion,
+      mappingProfileId: null,
+      status: 'committed',
+      idempotencyKey: validatedReq.idempotencyKey,
+      basedOnRevision: existingProject.revisionNumber,
+      createdRevisionNumber: nextRevNumber,
+      acceptedRecordsCount: applied.acceptedRecordsCount,
+      rejectedRecordsCount: applied.rejectedRecordsCount,
+      warningsCount: session.latestPreviewPlan.warnings.length,
+      appliedChangesSummary: applied.appliedChangesSummary,
+      warnings: session.latestPreviewPlan.warnings,
+      createdAt: nowIso,
+      committedAt: nowIso,
+    });
+
+    const savePrjStmt = this.buildSaveProjectStatement(updatedProject, stored.payload_json, importJob.id);
+    const { stmt: insertRevStmt } = this.buildInsertRevisionStatement(updatedProject, actor.userId, stored.payload_json, importJob.id);
+    const insertJobStmt = this.driver
+      .prepare(
+        `INSERT INTO import_jobs (
+          id, project_id, organization_id, actor_user_id, actor_display_name,
+          source_asset_id, file_name, file_sha256_hex, detected_format,
+          target_domain, parser_version, mapping_profile_id, status,
+          idempotency_key, based_on_revision, created_revision_number,
+          accepted_records_count, rejected_records_count, warnings_count,
+          applied_changes_json, warnings_json, created_at, committed_at
+        ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+          WHERE EXISTS (SELECT 1 FROM projects WHERE id = ? AND payload_json = ?)
+            AND EXISTS (SELECT 1 FROM import_sessions WHERE id = ? AND latest_preview_plan_json = ?)`
+      )
+      .bind(
+        importJob.id,
+        importJob.projectId,
+        importJob.organizationId,
+        importJob.actorUserId,
+        importJob.actorDisplayName,
+        importJob.sourceAssetId,
+        importJob.fileName,
+        importJob.fileSha256Hex,
+        importJob.detectedFormat,
+        importJob.targetDomain,
+        importJob.parserVersion,
+        importJob.mappingProfileId,
+        importJob.status,
+        importJob.idempotencyKey,
+        importJob.basedOnRevision,
+        importJob.createdRevisionNumber,
+        importJob.acceptedRecordsCount,
+        importJob.rejectedRecordsCount,
+        importJob.warningsCount,
+        JSON.stringify(importJob.appliedChangesSummary),
+        JSON.stringify(importJob.warnings),
+        importJob.createdAt,
+        importJob.committedAt,
+        projectId,
+        stored.payload_json,
+        importSessionId,
+        session.previewPlanJson
+      );
+
+    const updateSessionStmt = this.driver
+      .prepare(
+        `UPDATE import_sessions
+         SET status = 'committed', updated_at = ?
+         WHERE id = ? AND project_id = ?
+           AND EXISTS (SELECT 1 FROM import_jobs WHERE id = ?)`
+      )
+      .bind(nowIso, importSessionId, projectId, importJob.id);
+
+    // Insert the job only while both the pack and approved preview still match.
+    const [, , , saved] = await this.driver.batch([insertJobStmt, insertRevStmt, updateSessionStmt, savePrjStmt]);
+    if (Number(saved.changes) !== 1) {
+      throw new OptimisticConcurrencyError('This pack changed. Review a new import preview.');
+    }
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'import.committed',
+      targetProjectId: updatedProject.id,
+      summary: `Committed import "${importJob.fileName}" (${importJob.acceptedRecordsCount} accepted, ${importJob.rejectedRecordsCount} rejected) creating Revision ${nextRevNumber}`,
+      metadata: {
+        importJobId: importJob.id,
+        importSessionId,
+        sourceAssetId: importJob.sourceAssetId,
+        fileSha256Hex: importJob.fileSha256Hex,
+        targetDomain: importJob.targetDomain,
+        basedOnRevision: importJob.basedOnRevision,
+        createdRevisionNumber: importJob.createdRevisionNumber,
+        acceptedRecordsCount: importJob.acceptedRecordsCount,
+        rejectedRecordsCount: importJob.rejectedRecordsCount,
+      },
+    });
+
+    return {
+      project: updatedProject,
+      importJob,
+      wasIdempotentReplay: false,
+    };
+  }
+
+  async listImportHistoryForProject(
+    actor: ActorIdentity,
+    projectId: string
+  ): Promise<ImportHistoryJobRecord[]> {
+    const project = await this.getProjectById(actor, projectId);
+    if (!identityAccessService.canReadWorkingDraft(actor, project)) {
+      throw new AuthorizationError('You do not have permission to view import history for this project.');
+    }
+
+    const rows = await this.driver
+      .prepare(
+        `SELECT ${importJobColumns}
+         FROM import_jobs
+         WHERE project_id = ?
+         ORDER BY created_at DESC`
+      )
+      .bind(projectId)
+      .all<ImportJobRow>();
+
+    return rows.map(parseImportJob);
+  }
+
+  async listSavedMappingProfiles(
+    actor: ActorIdentity,
+    targetDomain?: ImportTargetDomain
+  ): Promise<SavedMappingProfile[]> {
+    const rows = await this.driver
+      .prepare(
+        targetDomain
+          ? `SELECT id, organization_id, created_by_user_id, name, description,
+                    target_domain, version, config_json, created_at, updated_at
+             FROM import_mapping_profiles
+             WHERE organization_id = ? AND target_domain = ?
+             ORDER BY updated_at DESC`
+          : `SELECT id, organization_id, created_by_user_id, name, description,
+                    target_domain, version, config_json, created_at, updated_at
+             FROM import_mapping_profiles
+             WHERE organization_id = ?
+             ORDER BY updated_at DESC`
+      )
+      .bind(...(targetDomain ? [actor.organizationId, targetDomain] : [actor.organizationId]))
+      .all<{
+        id: string;
+        organization_id: string;
+        created_by_user_id: string;
+        name: string;
+        description: string;
+        target_domain: string;
+        version: number;
+        config_json: string;
+        created_at: string;
+        updated_at: string;
+      }>();
+
+    return rows.map((r) =>
+      SavedMappingProfileSchema.parse({
+        id: r.id,
+        organizationId: r.organization_id,
+        createdByUserId: r.created_by_user_id,
+        name: r.name,
+        description: r.description,
+        targetDomain: r.target_domain,
+        version: r.version,
+        config: JSON.parse(r.config_json),
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+      })
+    );
+  }
+
+  async saveMappingProfile(
+    actor: ActorIdentity,
+    input: {
+      id?: string;
+      name: string;
+      description?: string;
+      targetDomain: ImportTargetDomain;
+      config: ImportMappingConfiguration;
+    }
+  ): Promise<SavedMappingProfile> {
+    const nowIso = new Date().toISOString();
+    const validatedConfig = ImportMappingConfigurationSchema.parse(input.config);
+    let version = 1;
+    let createdAt = nowIso;
+    const profileId =
+      input.id?.trim() || `mprof_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+    if (input.id) {
+      const existing = await this.driver
+        .prepare(
+          'SELECT organization_id, version, created_at FROM import_mapping_profiles WHERE id = ?'
+        )
+        .bind(input.id)
+        .first<{ organization_id: string; version: number; created_at: string }>();
+
+      if (existing) {
+        if (existing.organization_id !== actor.organizationId) {
+          throw new AuthorizationError('Cannot modify a mapping profile belonging to another organization.');
+        }
+        version = existing.version + 1;
+        createdAt = existing.created_at;
+      }
+    }
+
+    const profile = SavedMappingProfileSchema.parse({
+      id: profileId,
+      organizationId: actor.organizationId,
+      createdByUserId: actor.userId,
+      name: input.name.trim(),
+      description: (input.description ?? '').trim(),
+      targetDomain: input.targetDomain,
+      version,
+      config: validatedConfig,
+      createdAt,
+      updatedAt: nowIso,
+    });
+
+    await this.driver
+      .prepare(
+        `INSERT OR REPLACE INTO import_mapping_profiles (
+          id, organization_id, created_by_user_id, name, description,
+          target_domain, version, config_json, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        profile.id,
+        profile.organizationId,
+        profile.createdByUserId,
+        profile.name,
+        profile.description,
+        profile.targetDomain,
+        profile.version,
+        JSON.stringify(profile.config),
+        profile.createdAt,
+        profile.updatedAt
+      )
+      .run();
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'import.mapping_profile_saved',
+      summary: `Saved reusable import mapping profile "${profile.name}" (v${profile.version}) for ${profile.targetDomain}`,
+      metadata: {
+        profileId: profile.id,
+        targetDomain: profile.targetDomain,
+        version: profile.version,
+      },
+    });
+
+    return profile;
+  }
+
+  async deleteMappingProfile(actor: ActorIdentity, profileId: string): Promise<void> {
+    const existing = await this.driver
+      .prepare('SELECT id, organization_id, name FROM import_mapping_profiles WHERE id = ?')
+      .bind(profileId)
+      .first<{ id: string; organization_id: string; name: string }>();
+
+    if (!existing) {
+      throw new NotFoundError(`Mapping profile "${profileId}" not found.`);
+    }
+    if (existing.organization_id !== actor.organizationId) {
+      throw new AuthorizationError('You do not have permission to delete this mapping profile.');
+    }
+
+    await this.driver
+      .prepare('DELETE FROM import_mapping_profiles WHERE id = ? AND organization_id = ?')
+      .bind(profileId, actor.organizationId)
+      .run();
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'import.mapping_profile_deleted',
+      summary: `Deleted import mapping profile "${existing.name}" (${profileId})`,
+      metadata: { profileId },
+    });
+  }
+
+  async importPortableArchiveAsNewProject(
+    actor: ActorIdentity,
+    input: {
+      rawArchiveJson: string;
+      customStyleCode?: string;
+      customStyleName?: string;
+    }
+  ): Promise<{
+    project: TechPackProject;
+    remappedEntitiesSummary: {
+      originalProjectId: string;
+      newProjectId: string;
+      remappedPomsCount: number;
+      remappedMaterialsCount: number;
+      remappedBomCount: number;
+      remappedDrawingsCount: number;
+      externalBinaryAssetsDisclosedCount: number;
+    };
+  }> {
+    this.assertNotFactory(actor, 'import packs');
+    if (actor.accountStatus && actor.accountStatus !== 'active') {
+      throw new AuthorizationError('Suspended or inactive accounts cannot import project archives.');
+    }
+
+    const { clonedProject, remappedEntitiesSummary } = preparePortableArchiveClone({
+      actor,
+      rawArchiveJson: input.rawArchiveJson,
+      customStyleCode: input.customStyleCode,
+      customStyleName: input.customStyleName,
+    });
+
+    // A clone is a new style: its sample history stays with the original.
+    delete clonedProject.sampleRounds;
+    delete clonedProject.factoryComments;
+    delete clonedProject.sharedWithFactoryOrganizationIds;
+    clonedProject.colorways = clonedProject.colorways.map(({ labDips: _labDips, ...colorway }) => colorway);
+    // A 3D fabric link in the file is re-stamped as linked by the person importing it.
+    clonedProject.materials = stampThreeDImportsOnSave(undefined, clonedProject.materials ?? [], actor.userId, new Date().toISOString());
+    clonedProject.compliance = stampArabicReviewOnSave(undefined, clonedProject.compliance, actor.userId, new Date().toISOString());
+    const insertPrjStmt = this.buildInsertProjectStatement(clonedProject);
+    const { stmt: insertRevStmt } = this.buildInsertRevisionStatement(clonedProject, actor.userId);
+    await this.driver.batch([insertPrjStmt, insertRevStmt]);
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'project.archive_imported',
+      targetProjectId: clonedProject.id,
+      summary: `Imported portable project archive as new project ${clonedProject.style.styleCode} (${clonedProject.style.styleName})`,
+      metadata: remappedEntitiesSummary,
+    });
+
+    return {
+      project: clonedProject,
+      remappedEntitiesSummary,
+    };
+  }
+
+  // ============================================================================
+  // MILESTONE 8: FACTORY-GRADE PDF TECH-PACK PUBLISHING & AUDIT REPOSITORY
+  // ============================================================================
+
+  private checkExportRateLimit(actorUserId: string, maxExportsPerMinute = 20): void {
+    const now = Date.now();
+    const cutoff = now - 60_000;
+    const prev = this.exportWindowBuckets.get(actorUserId) ?? [];
+    const active = prev.filter((ts) => ts > cutoff);
+    if (active.length >= maxExportsPerMinute) {
+      const retryAfter = Math.max(1, Math.ceil((active[0] + 60_000 - now) / 1000));
+      throw new RateLimitError(
+        `PDF export rate limit exceeded (${maxExportsPerMinute} exports/min). Please wait ${retryAfter}s before generating another PDF.`,
+        retryAfter
+      );
+    }
+    active.push(now);
+    this.exportWindowBuckets.set(actorUserId, active);
+  }
+
+  public resetPdfExportRateLimit(actorUserId?: string): void {
+    if (actorUserId) {
+      this.exportWindowBuckets.delete(actorUserId);
+    } else {
+      this.exportWindowBuckets.clear();
+    }
+  }
+
+  /** Costing is for RUN APPAREL staff and admin only (Hateem, 29 Nov 2026). */
+  private async requireCostingAccess(actor: ActorIdentity, projectId: string): Promise<TechPackProject> {
+    if (actor.role !== 'staff' && actor.role !== 'admin') {
+      await this.recordEvent({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'auth.unauthorized_rejected',
+        targetProjectId: projectId,
+        summary: `Rejected costing access by ${actor.userId} (${actor.role}) on project ${projectId}`,
+        metadata: {},
+      });
+      throw new AuthorizationError('Costing is available to RUN APPAREL staff and admin only.');
+    }
+    return this.getProjectById(actor, projectId);
+  }
+
+  async getProjectCosting(actor: ActorIdentity, projectId: string): Promise<StoredCosting> {
+    await this.requireCostingAccess(actor, projectId);
+    const row = await this.driver
+      .prepare('SELECT costing_json, state_version, updated_at, updated_by_user_id FROM project_costings WHERE project_id = ?')
+      .bind(projectId)
+      .first<{ costing_json: string; state_version: number; updated_at: string; updated_by_user_id: string }>();
+    if (!row) {
+      return { projectId, sheet: CostingSheetSchema.parse({}), stateVersion: 0, updatedAt: null, updatedByUserId: null };
+    }
+    return {
+      projectId,
+      sheet: CostingSheetSchema.parse(JSON.parse(row.costing_json)),
+      stateVersion: Number(row.state_version),
+      updatedAt: row.updated_at,
+      updatedByUserId: row.updated_by_user_id,
+    };
+  }
+
+  async saveProjectCosting(
+    actor: ActorIdentity,
+    projectId: string,
+    sheet: CostingSheet,
+    expectedStateVersion: number
+  ): Promise<StoredCosting> {
+    const project = await this.requireCostingAccess(actor, projectId);
+    const validated = CostingSheetSchema.parse(sheet);
+    const nowIso = new Date().toISOString();
+    const json = JSON.stringify(validated);
+    const result = expectedStateVersion === 0
+      ? await this.driver
+          .prepare(
+            `INSERT INTO project_costings (project_id, organization_id, costing_json, state_version, updated_by_user_id, updated_at)
+             SELECT ?, ?, ?, 1, ?, ? WHERE NOT EXISTS (SELECT 1 FROM project_costings WHERE project_id = ?)`
+          )
+          .bind(projectId, project.organizationId, json, actor.userId, nowIso, projectId)
+          .run()
+      : await this.driver
+          .prepare(
+            `UPDATE project_costings SET costing_json = ?, state_version = state_version + 1, updated_by_user_id = ?, updated_at = ?
+             WHERE project_id = ? AND state_version = ?`
+          )
+          .bind(json, actor.userId, nowIso, projectId, expectedStateVersion)
+          .run();
+    if (Number(result.changes) !== 1) {
+      throw new OptimisticConcurrencyError('This costing was saved elsewhere. Reload it before saving again.');
+    }
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'costing.saved',
+      targetProjectId: projectId,
+      summary: `Saved the costing for ${project.style.styleCode}`,
+      metadata: { stateVersion: expectedStateVersion + 1 },
+    });
+    return this.getProjectCosting(actor, projectId);
+  }
+
+  /** Staff Factory-Engineering Overlay is editable by RUN APPAREL staff and admin only. */
+  private async requireFactoryOverlayAccess(actor: ActorIdentity, projectId: string): Promise<TechPackProject> {
+    if (actor.role !== 'staff' && actor.role !== 'admin') {
+      await this.recordEvent({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'auth.unauthorized_rejected',
+        targetProjectId: projectId,
+        summary: `Rejected factory overlay access by ${actor.userId} (${actor.role}) on project ${projectId}`,
+        metadata: {},
+      });
+      throw new AuthorizationError('RUN factory engineering specs are available to RUN APPAREL staff and admin only.');
+    }
+    return this.getProjectById(actor, projectId);
+  }
+
+  async getProjectFactoryOverlay(
+    actor: ActorIdentity,
+    projectId: string,
+  ): Promise<StoredFactoryOverlayRecord> {
+    const project = await this.requireFactoryOverlayAccess(actor, projectId);
+    const row = await this.driver
+      .prepare(
+        'SELECT overlay_json, state_version, updated_at, updated_by_user_id FROM project_factory_overlays WHERE project_id = ?',
+      )
+      .bind(projectId)
+      .first<{
+        overlay_json: string;
+        state_version: number;
+        updated_at: string;
+        updated_by_user_id: string;
+      }>();
+    if (!row) {
+      return {
+        projectId,
+        organizationId: project.organizationId,
+        overlay: FactoryEngineeringOverlaySchema.parse({}),
+        stateVersion: 0,
+        updatedAt: null,
+        updatedByUserId: null,
+      };
+    }
+    return {
+      projectId,
+      organizationId: project.organizationId,
+      overlay: FactoryEngineeringOverlaySchema.parse(JSON.parse(row.overlay_json)),
+      stateVersion: Number(row.state_version),
+      updatedAt: row.updated_at,
+      updatedByUserId: row.updated_by_user_id,
+    };
+  }
+
+  /** Internal helper used when building factory PDFs or Excel exports (returns null if none saved). */
+  async readStoredFactoryOverlayIfPresent(projectId: string): Promise<FactoryEngineeringOverlay | null> {
+    const row = await this.driver
+      .prepare('SELECT overlay_json FROM project_factory_overlays WHERE project_id = ?')
+      .bind(projectId)
+      .first<{ overlay_json: string }>();
+    if (!row) return null;
+    return FactoryEngineeringOverlaySchema.parse(JSON.parse(row.overlay_json));
+  }
+
+  async saveProjectFactoryOverlay(
+    actor: ActorIdentity,
+    projectId: string,
+    overlay: FactoryEngineeringOverlay,
+    expectedStateVersion: number,
+  ): Promise<StoredFactoryOverlayRecord> {
+    const project = await this.requireFactoryOverlayAccess(actor, projectId);
+    const validated = FactoryEngineeringOverlaySchema.parse(overlay);
+    const nowIso = new Date().toISOString();
+    const json = JSON.stringify(validated);
+    const result =
+      expectedStateVersion === 0
+        ? await this.driver
+            .prepare(
+              `INSERT INTO project_factory_overlays (project_id, organization_id, overlay_json, state_version, updated_by_user_id, updated_at)
+               SELECT ?, ?, ?, 1, ?, ? WHERE NOT EXISTS (SELECT 1 FROM project_factory_overlays WHERE project_id = ?)`,
+            )
+            .bind(projectId, project.organizationId, json, actor.userId, nowIso, projectId)
+            .run()
+        : await this.driver
+            .prepare(
+              `UPDATE project_factory_overlays SET overlay_json = ?, state_version = state_version + 1, updated_by_user_id = ?, updated_at = ?
+               WHERE project_id = ? AND state_version = ?`,
+            )
+            .bind(json, actor.userId, nowIso, projectId, expectedStateVersion)
+            .run();
+    if (Number(result.changes) !== 1) {
+      throw new OptimisticConcurrencyError(
+        'Factory engineering specs were updated elsewhere. Reload before saving again.',
+      );
+    }
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'factory_overlay.saved',
+      targetProjectId: projectId,
+      summary: `Saved RUN factory engineering specs for ${project.style.styleCode}`,
+      metadata: { stateVersion: expectedStateVersion + 1 },
+    });
+    return this.getProjectFactoryOverlay(actor, projectId);
+  }
+
+  async getProjectPdfConfiguration(
+    actor: ActorIdentity,
+    projectId: string
+  ): Promise<PdfDocumentConfiguration> {
+    // Verify read authorization on the project (or submitted snapshot)
+    await this.getProjectById(actor, projectId);
+
+    const row = await this.driver
+      .prepare('SELECT config_json FROM project_pdf_configs WHERE project_id = ?')
+      .bind(projectId)
+      .first<{ config_json: string }>();
+
+    if (!row) {
+      return createDefaultPdfConfigurationForPreset('compact_sample_room');
+    }
+
+    try {
+      return PdfDocumentConfigurationSchema.parse(JSON.parse(row.config_json));
+    } catch {
+      return createDefaultPdfConfigurationForPreset('compact_sample_room');
+    }
+  }
+
+  async saveProjectPdfConfiguration(
+    actor: ActorIdentity,
+    projectId: string,
+    configuration: PdfDocumentConfiguration
+  ): Promise<PdfDocumentConfiguration> {
+    const project = await this.getProjectById(actor, projectId);
+
+    // Customers can save configs on their own projects; Staff/Admin can save configs on internal projects or authorized workspace reviews
+    // Deny by default: owners and RUN APPAREL staff only (factory accounts never write).
+    if (!identityAccessService.canMutateProject(actor, project) && actor.role !== 'staff' && actor.role !== 'admin') {
+      throw new AuthorizationError('You are not authorized to save PDF configurations for this project.');
+    }
+
+    const validatedConfig = PdfDocumentConfigurationSchema.parse(configuration);
+
+    // If a customerLogoAssetId is referenced, verify asset belongs to the project's organization
+    if (validatedConfig.customerLogoAssetId) {
+      const assetRow = await this.driver
+        .prepare(
+          'SELECT id, organization_id, deleted_at FROM project_assets WHERE id = ?'
+        )
+        .bind(validatedConfig.customerLogoAssetId)
+        .first<{ id: string; organization_id: string; deleted_at: string | null }>();
+      if (!assetRow || assetRow.deleted_at) {
+        throw new NotFoundError(
+          `Referenced branding logo asset "${validatedConfig.customerLogoAssetId}" was not found.`
+        );
+      }
+      if (assetRow.organization_id !== project.organizationId) {
+        throw new AuthorizationError(
+          'Cross-tenant branding asset reference rejected: logo asset belongs to another organization.'
+        );
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    await this.driver
+      .prepare(
+        `INSERT OR REPLACE INTO project_pdf_configs (
+          project_id, organization_id, updated_by_user_id, schema_version, config_json, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        projectId,
+        project.organizationId,
+        actor.userId,
+        CURRENT_PDF_CONFIG_SCHEMA_VERSION,
+        JSON.stringify(validatedConfig),
+        nowIso
+      )
+      .run();
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'pdf.config_saved',
+      targetProjectId: projectId,
+      summary: `Saved PDF document layout configuration (preset: ${validatedConfig.presetId}, ${validatedConfig.paperSize} ${validatedConfig.orientationMode}) for project ${project.style.styleCode}`,
+      metadata: {
+        presetId: validatedConfig.presetId,
+        paperSize: validatedConfig.paperSize,
+        orientationMode: validatedConfig.orientationMode,
+      },
+    });
+
+    return validatedConfig;
+  }
+
+  async listPdfLayoutPresets(actor: ActorIdentity): Promise<SavedPdfLayoutPresetRecord[]> {
+    const rows = await this.driver
+      .prepare(
+        `SELECT * FROM pdf_layout_presets
+         WHERE organization_id = ? OR scope = 'system_shared'
+         ORDER BY updated_at DESC`
+      )
+      .bind(actor.organizationId)
+      .all<{
+        id: string;
+        organization_id: string;
+        created_by_user_id: string;
+        name: string;
+        description: string;
+        scope: 'workspace' | 'system_shared';
+        version: number;
+        config_json: string;
+        created_at: string;
+        updated_at: string;
+      }>();
+
+    const out: SavedPdfLayoutPresetRecord[] = [];
+    for (const r of rows) {
+      try {
+        out.push(
+          SavedPdfLayoutPresetRecordSchema.parse({
+            id: r.id,
+            organizationId: r.organization_id,
+            createdByUserId: r.created_by_user_id,
+            name: r.name,
+            description: r.description,
+            scope: r.scope,
+            version: r.version,
+            configuration: JSON.parse(r.config_json),
+            createdAt: r.created_at,
+            updatedAt: r.updated_at,
+          })
+        );
+      } catch {
+        // Skip malformed preset
+      }
+    }
+    return out;
+  }
+
+  async savePdfLayoutPreset(
+    actor: ActorIdentity,
+    input: {
+      id?: string;
+      name: string;
+      description?: string;
+      scope?: 'workspace' | 'system_shared';
+      configuration: PdfDocumentConfiguration;
+    }
+  ): Promise<SavedPdfLayoutPresetRecord> {
+    this.assertNotFactory(actor, 'save PDF presets');
+    const requestedScope = input.scope ?? 'workspace';
+    if (requestedScope === 'system_shared' && actor.role !== 'staff' && actor.role !== 'admin') {
+      throw new AuthorizationError(
+        'Only RUN APPAREL Staff or Administrators may create or update system_shared master layout presets.'
+      );
+    }
+
+    const validatedConfig = PdfDocumentConfigurationSchema.parse(input.configuration);
+    const nowIso = new Date().toISOString();
+    let presetId = input.id?.trim() || `pdfpre_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    let version = 1;
+    let createdAt = nowIso;
+
+    if (input.id) {
+      const existing = await this.driver
+        .prepare('SELECT * FROM pdf_layout_presets WHERE id = ?')
+        .bind(input.id)
+        .first<{
+          id: string;
+          organization_id: string;
+          scope: 'workspace' | 'system_shared';
+          version: number;
+          created_at: string;
+        }>();
+      if (existing) {
+        if (existing.organization_id !== actor.organizationId && actor.role !== 'admin') {
+          throw new AuthorizationError('Cannot modify a layout preset belonging to another workspace.');
+        }
+        version = existing.version + 1;
+        createdAt = existing.created_at;
+        presetId = existing.id;
+      }
+    }
+
+    const record = SavedPdfLayoutPresetRecordSchema.parse({
+      id: presetId,
+      organizationId: actor.organizationId,
+      createdByUserId: actor.userId,
+      name: input.name.trim(),
+      description: (input.description ?? '').trim(),
+      scope: requestedScope,
+      version,
+      configuration: validatedConfig,
+      createdAt,
+      updatedAt: nowIso,
+    });
+
+    await this.driver
+      .prepare(
+        `INSERT OR REPLACE INTO pdf_layout_presets (
+          id, organization_id, created_by_user_id, name, description,
+          scope, version, config_json, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        record.id,
+        record.organizationId,
+        record.createdByUserId,
+        record.name,
+        record.description,
+        record.scope,
+        record.version,
+        JSON.stringify(record.configuration),
+        record.createdAt,
+        record.updatedAt
+      )
+      .run();
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'pdf.preset_saved',
+      summary: `Saved reusable PDF layout preset "${record.name}" (v${record.version}, scope: ${record.scope})`,
+      metadata: { presetId: record.id, version: record.version, scope: record.scope },
+    });
+
+    return record;
+  }
+
+  async deletePdfLayoutPreset(actor: ActorIdentity, presetId: string): Promise<void> {
+    const existing = await this.driver
+      .prepare('SELECT id, organization_id, name, scope FROM pdf_layout_presets WHERE id = ?')
+      .bind(presetId)
+      .first<{ id: string; organization_id: string; name: string; scope: string }>();
+
+    if (!existing) {
+      throw new NotFoundError(`PDF layout preset "${presetId}" not found.`);
+    }
+    if (existing.organization_id !== actor.organizationId && actor.role !== 'admin') {
+      throw new AuthorizationError('You do not have permission to delete this PDF layout preset.');
+    }
+
+    await this.driver
+      .prepare('DELETE FROM pdf_layout_presets WHERE id = ?')
+      .bind(presetId)
+      .run();
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'pdf.preset_deleted',
+      summary: `Deleted PDF layout preset "${existing.name}" (${presetId})`,
+      metadata: { presetId },
+    });
+  }
+
+  /**
+   * Resolves an authorized project snapshot + optional RUN Staff Factory-Engineering Overlay
+   * for structured exports (.xlsx, BOM .csv), enforcing zero-trust tenancy, export rate limiting,
+   * and snapshot-only isolation for external RUN staff.
+   */
+  async resolveAuthorizedStructuredExport(
+    actor: ActorIdentity,
+    projectId: string
+  ): Promise<{
+    project: TechPackProject;
+    factoryOverlay: FactoryEngineeringOverlay | null;
+    showSupplierNames: boolean;
+  }> {
+    if (!actor || !actor.userId) {
+      throw new AuthorizationError('Authentication required to export tech pack files.');
+    }
+    if (actor.accountStatus && actor.accountStatus !== 'active') {
+      throw new AuthorizationError('Suspended or inactive accounts cannot export tech pack files.');
+    }
+
+    this.checkExportRateLimit(actor.userId);
+
+    const project = await this.getProjectById(actor, projectId);
+    const showSupplierNames = await this.supplierNamesShownByDefault(project.organizationId);
+    const factoryOverlay =
+      actor.role === 'staff' || actor.role === 'admin' || actor.role === 'factory'
+        ? await this.readStoredFactoryOverlayIfPresent(projectId)
+        : null;
+
+    return {
+      project,
+      factoryOverlay,
+      showSupplierNames,
+    };
+  }
+
+  /**
+   * Resolves the authorized project and exact asset download scope for `/export/assets.zip`.
+   * Enforces active actor, export rate limiting, `canDownloadProjectAsset` RBAC (blocking
+   * factory accounts), and strict snapshot isolation so post-submission working-draft uploads
+   * never leak to external RUN staff/admins.
+   */
+  async resolveAuthorizedAssetsZipScope(
+    actor: ActorIdentity,
+    projectId: string
+  ): Promise<{
+    project: TechPackProject;
+    canReadLiveWorkingDraft: boolean;
+    hasSubmittedSnapshot: boolean;
+    frozenAssets: Array<{
+      id: string;
+      sourceAssetId: string;
+      fileName: string;
+      sanitizedName: string;
+      mimeType: string;
+      sizeBytes: number;
+      sha256Hex: string;
+      r2ObjectKey: string;
+      assetCategory: import('../domain/schemas').ProjectAssetCategory;
+    }>;
+  }> {
+    if (!actor || !actor.userId) {
+      throw new AuthorizationError('Authentication required to export project asset archives.');
+    }
+    if (actor.accountStatus && actor.accountStatus !== 'active') {
+      throw new AuthorizationError('Suspended or inactive accounts cannot export project asset archives.');
+    }
+    if (actor.role === 'factory') {
+      throw new AuthorizationError('Factory accounts are not authorized to download project asset archives.');
+    }
+
+    this.checkExportRateLimit(actor.userId);
+
+    const project = await this.getProjectById(actor, projectId);
+    const canReadLiveWorkingDraft = identityAccessService.canReadWorkingDraft(actor, project);
+    const hasSubmittedSnapshot = await this.hasSubmittedSnapshotAsync(projectId);
+
+    if (canReadLiveWorkingDraft) {
+      return {
+        project,
+        canReadLiveWorkingDraft: true,
+        hasSubmittedSnapshot,
+        frozenAssets: [],
+      };
+    }
+
+    // External staff/admin: isolate strictly to the latest immutable submission snapshot.
+    const latestSub = await this.driver
+      .prepare(
+        `SELECT id FROM submissions
+         WHERE project_id = ?
+         ORDER BY submitted_at DESC
+         LIMIT 1`
+      )
+      .bind(projectId)
+      .first<{ id: string }>();
+
+    if (!latestSub) {
+      throw new AuthorizationError('No submitted snapshot is available for external asset download.');
+    }
+
+    const frozenRows = await this.driver
+      .prepare(
+        `SELECT id, source_asset_id, file_name, sanitized_name, mime_type, size_bytes,
+                sha256_hex, immutable_r2_key, asset_category
+         FROM submission_frozen_assets
+         WHERE submission_id = ? AND project_id = ? AND sharing_scope = 'submission_shared'
+         ORDER BY preserved_at ASC, file_name ASC`
+      )
+      .bind(latestSub.id, projectId)
+      .all<{
+        id: string;
+        source_asset_id: string;
+        file_name: string;
+        sanitized_name: string;
+        mime_type: string;
+        size_bytes: number;
+        sha256_hex: string;
+        immutable_r2_key: string;
+        asset_category: import('../domain/schemas').ProjectAssetCategory;
+      }>();
+
+    return {
+      project,
+      canReadLiveWorkingDraft: false,
+      hasSubmittedSnapshot: true,
+      frozenAssets: frozenRows.map((r) => ({
+        id: r.id,
+        sourceAssetId: r.source_asset_id,
+        fileName: r.file_name,
+        sanitizedName: r.sanitized_name,
+        mimeType: r.mime_type,
+        sizeBytes: r.size_bytes,
+        sha256Hex: r.sha256_hex,
+        r2ObjectKey: r.immutable_r2_key,
+        assetCategory: r.asset_category,
+      })),
+    };
+  }
+
+  async publishProjectTechPackPdf(
+    actor: ActorIdentity,
+    projectId: string,
+    rawRequest: PdfPublishRequestInput,
+    loadAuthorizedAssetBytes?: (r2ObjectKey: string) => Promise<Uint8Array | null>
+  ): Promise<{
+    rendered: RenderedPdfDocumentResult;
+    auditRecord: PdfExportAuditRecord;
+  }> {
+    if (!actor || !actor.userId) {
+      throw new AuthorizationError('Authentication required to export PDF documents.');
+    }
+    if (actor.accountStatus && actor.accountStatus !== 'active') {
+      throw new AuthorizationError('Suspended or inactive accounts cannot export PDF documents.');
+    }
+
+    // 1. Rate limit protection against repeated export resource exhaustion (Prompt 08 §25 & §29)
+    this.checkExportRateLimit(actor.userId);
+
+    // 2. Validate request contract
+    const parsedReq = PdfPublishRequestSchema.parse(rawRequest);
+    const config = parsedReq.configuration;
+
+    // 3. Load raw project row and submission history to enforce strict tenant & snapshot boundaries
+    const rawRow = await this.driver
+      .prepare('SELECT id, organization_id, payload_json FROM projects WHERE id = ?')
+      .bind(projectId)
+      .first<{ id: string; organization_id: string; payload_json: string }>();
+
+    if (!rawRow) {
+      throw new NotFoundError(`Project "${projectId}" not found.`);
+    }
+
+    const rawLiveProject = migrateProjectSchema(JSON.parse(rawRow.payload_json));
+    config.showSupplierNames ??= await this.supplierNamesShownByDefault(rawRow.organization_id);
+    const allSubRows = await this.driver
+      .prepare(
+        `SELECT id, project_id, submitted_revision, submitted_by_user_id, submitted_by_name,
+                submitted_at, customer_notes, review_status, immutable_payload_json, feedback_json
+         FROM submissions WHERE project_id = ? ORDER BY submitted_at DESC`
+      )
+      .bind(projectId)
+      .all<{
+        id: string;
+        project_id: string;
+        submitted_revision: number;
+        submitted_by_user_id: string;
+        submitted_by_name: string;
+        submitted_at: string;
+        customer_notes: string;
+        review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
+        immutable_payload_json: string;
+        feedback_json: string;
+      }>();
+
+    const submissions: SubmissionSnapshotRecord[] = allSubRows.map((s) => ({
+      id: s.id,
+      projectId: s.project_id,
+      submittedRevision: s.submitted_revision,
+      submittedByUserId: s.submitted_by_user_id,
+      submittedByName: s.submitted_by_name,
+      submittedAt: s.submitted_at,
+      customerNotes: s.customer_notes,
+      reviewStatus: s.review_status,
+      immutablePayloadJson: s.immutable_payload_json,
+      feedbackEntries: JSON.parse(s.feedback_json || '[]'),
+    }));
+
+    const hasSubmittedSnapshot = submissions.length > 0;
+    if (!identityAccessService.canReadProject(actor, rawLiveProject, hasSubmittedSnapshot)) {
+      await this.recordEvent({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'auth.unauthorized_rejected',
+        targetProjectId: projectId,
+        summary: `Rejected unauthorized PDF export attempt on project ${projectId} by ${actor.userId} (${actor.role})`,
+        metadata: { requestedSourceType: parsedReq.sourceType },
+      });
+      throw new AuthorizationError(
+        'Access denied: you are not authorized to export a PDF for this project.'
+      );
+    }
+
+    // 4. Enforce Snapshot-Only Staff Access Boundary on external customer projects (Prompt 08 §§18–19)
+    const canReadLiveWorkingDraft = identityAccessService.canReadWorkingDraft(actor, rawLiveProject);
+    let effectiveSourceType = parsedReq.sourceType;
+    let effectiveSourceReferenceId = parsedReq.sourceReferenceId;
+
+    if (!canReadLiveWorkingDraft) {
+      if (!hasSubmittedSnapshot) {
+        throw new AuthorizationError(
+          'RUN APPAREL Staff cannot export unsubmitted private customer drafts.'
+        );
+      }
+      if (parsedReq.sourceType === 'revision_snapshot') {
+        throw new AuthorizationError(
+          'RUN APPAREL Staff may only export authorized submitted customer snapshots, not private working revision snapshots.'
+        );
+      }
+      effectiveSourceType = 'submitted_snapshot';
+      if (!effectiveSourceReferenceId) {
+        effectiveSourceReferenceId = submissions[0].id;
+      }
+    }
+
+    // 5. Verify any referenced branding logo asset belongs to the project's organization & respects staff snapshot visibility (Prompt 08 §15 & §18)
+    let resolvedAssets: PdfResolvedBinaryAssets | undefined;
+    if (config.customerLogoAssetId) {
+      const assetRow = await this.driver
+        .prepare(
+          `SELECT id, organization_id, file_name, mime_type, r2_object_key, is_submission_shared, deleted_at
+           FROM project_assets WHERE id = ?`
+        )
+        .bind(config.customerLogoAssetId)
+        .first<{
+          id: string;
+          organization_id: string;
+          file_name: string;
+          mime_type: string;
+          r2_object_key: string;
+          is_submission_shared: number;
+          deleted_at: string | null;
+        }>();
+      if (!assetRow || assetRow.deleted_at) {
+        throw new NotFoundError(
+          `Referenced branding logo asset "${config.customerLogoAssetId}" was not found.`
+        );
+      }
+      if (assetRow.organization_id !== rawLiveProject.organizationId) {
+        await this.recordEvent({
+          actorUserId: actor.userId,
+          actorRole: actor.role,
+          organizationId: actor.organizationId,
+          action: 'asset.access_rejected',
+          targetProjectId: projectId,
+          summary: `Rejected cross-tenant branding asset "${config.customerLogoAssetId}" during PDF export`,
+          metadata: { assetId: config.customerLogoAssetId },
+        });
+        throw new AuthorizationError(
+          'Cross-tenant asset access rejected: cannot embed another customer organization logo in PDF.'
+        );
+      }
+      if (!canReadLiveWorkingDraft && assetRow.is_submission_shared !== 1) {
+        await this.recordEvent({
+          actorUserId: actor.userId,
+          actorRole: actor.role,
+          organizationId: actor.organizationId,
+          action: 'asset.access_rejected',
+          targetProjectId: projectId,
+          summary: `Rejected private unshared branding asset "${config.customerLogoAssetId}" for external staff PDF export`,
+          metadata: { assetId: config.customerLogoAssetId },
+        });
+        throw new AuthorizationError(
+          'Access denied: referenced branding asset is private and not shared with submitted snapshots.'
+        );
+      }
+      if (loadAuthorizedAssetBytes) {
+        const bytes = await loadAuthorizedAssetBytes(assetRow.r2_object_key);
+        if (bytes && bytes.byteLength > 0) {
+          resolvedAssets = {
+            customerLogo: {
+              assetId: assetRow.id,
+              fileName: assetRow.file_name,
+              mimeType: assetRow.mime_type,
+              bytes,
+            },
+          };
+        }
+      }
+    }
+
+    // 6. Load revision records (filtered to submitted revision if staff viewing external customer project)
+    const revRows = await this.driver
+      .prepare(
+        `SELECT id, project_id, organization_id, revision_number, revision_label,
+                revision_notes, created_by_user_id, created_at, snapshot_json
+         FROM project_revisions WHERE project_id = ? ORDER BY revision_number DESC`
+      )
+      .bind(projectId)
+      .all<{
+        id: string;
+        project_id: string;
+        organization_id: string;
+        revision_number: number;
+        revision_label: string;
+        revision_notes: string;
+        created_by_user_id: string;
+        created_at: string;
+        snapshot_json: string;
+      }>();
+
+    const allRevisions: ProjectRevisionRecord[] = revRows.map((r) => ({
+      id: r.id,
+      projectId: r.project_id,
+      organizationId: r.organization_id,
+      revisionNumber: r.revision_number,
+      revisionLabel: r.revision_label,
+      revisionNotes: r.revision_notes,
+      createdByUserId: r.created_by_user_id,
+      createdAt: r.created_at,
+      snapshotJson: r.snapshot_json,
+    }));
+
+    const maxAllowedRev = canReadLiveWorkingDraft
+      ? Infinity
+      : Math.max(...submissions.map((s) => s.submittedRevision), 0);
+    const visibleRevisions = allRevisions.filter((r) => r.revisionNumber <= maxAllowedRev);
+
+    const exportId = `pdfexp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const nowIso = new Date().toISOString();
+
+    try {
+      // 7. Capture consistent immutable export snapshot (synced with Milestone 9 submission state & factory approval boundary)
+      let explicitSubmissionState:
+        | 'submitted_awaiting_review'
+        | 'in_technical_review'
+        | 'revision_requested'
+        | 'staff_accepted'
+        | 'withdrawn'
+        | 'superseded'
+        | 'archived'
+        | undefined;
+      let explicitFactoryApprovalStatus: 'not_approved' | 'factory_approved' | undefined;
+      let resolvedSubmissionSequence: number | null = null;
+
+      const targetSubId =
+        effectiveSourceType === 'submitted_snapshot'
+          ? effectiveSourceReferenceId || submissions[0]?.id
+          : undefined;
+      if (targetSubId) {
+        const metaRow = await this.driver
+          .prepare(
+            `SELECT submission_state, factory_approval_status, submission_sequence
+             FROM submission_records_meta WHERE submission_id = ?`
+          )
+          .bind(targetSubId)
+          .first<{
+            submission_state: string;
+            factory_approval_status: string;
+            submission_sequence: number | null;
+          }>();
+        if (metaRow) {
+          explicitSubmissionState = metaRow.submission_state as typeof explicitSubmissionState;
+          explicitFactoryApprovalStatus =
+            metaRow.factory_approval_status === 'factory_approved'
+              ? 'factory_approved'
+              : 'not_approved';
+          resolvedSubmissionSequence = metaRow.submission_sequence ?? null;
+        }
+      }
+
+      const capturedSnapshot = captureConsistentExportSource({
+        project: canReadLiveWorkingDraft
+          ? rawLiveProject
+          : migrateProjectSchema(JSON.parse(submissions[0].immutablePayloadJson)),
+        revisions: visibleRevisions,
+        submissions,
+        sourceType: effectiveSourceType,
+        sourceReferenceId: effectiveSourceReferenceId,
+        submissionSequence: resolvedSubmissionSequence,
+        explicitSubmissionState,
+        explicitFactoryApprovalStatus,
+      });
+
+      // Resolve all authorized section media assets (style photos, swatches, artwork, drawings, samples)
+      // plus active RUN Staff Factory-Engineering Overlay and Factory-Floor QR verification URL.
+      const embeddedAssets: Record<string, { assetId: string; fileName: string; mimeType: string; bytes: Uint8Array }> = {};
+      if (loadAuthorizedAssetBytes) {
+        const referencedIds = collectReferencedAssetIds(capturedSnapshot.project);
+        for (const assetId of referencedIds) {
+          const row = await this.driver
+            .prepare(
+              `SELECT id, organization_id, file_name, mime_type, r2_object_key, is_submission_shared, deleted_at
+               FROM project_assets WHERE id = ? AND project_id = ?`,
+            )
+            .bind(assetId, projectId)
+            .first<{
+              id: string;
+              organization_id: string;
+              file_name: string;
+              mime_type: string;
+              r2_object_key: string;
+              is_submission_shared: number;
+              deleted_at: string | null;
+            }>();
+          if (!row || row.deleted_at) continue;
+          if (row.organization_id !== rawLiveProject.organizationId) continue;
+          if (!canReadLiveWorkingDraft && row.is_submission_shared !== 1) continue;
+          try {
+            const bytes = await loadAuthorizedAssetBytes(row.r2_object_key);
+            if (bytes && bytes.byteLength > 0) {
+              embeddedAssets[row.id] = {
+                assetId: row.id,
+                fileName: row.file_name,
+                mimeType: row.mime_type,
+                bytes,
+              };
+            }
+          } catch {
+            // Skip unreadable asset gracefully so PDF generation still succeeds
+          }
+        }
+      }
+
+      const factoryOverlay =
+        actor.role === 'staff' || actor.role === 'admin' || actor.role === 'factory'
+          ? await this.readStoredFactoryOverlayIfPresent(projectId)
+          : null;
+
+      const publicBaseUrl = (process.env.STUDIO_PUBLIC_URL || 'https://studio.wear-run.com').replace(/\/+$/, '');
+      const verificationQrUrl = `${publicBaseUrl}/?project=${encodeURIComponent(projectId)}&rev=${capturedSnapshot.project.revisionNumber}`;
+
+      const mergedResolvedAssets = {
+        ...(resolvedAssets ?? {}),
+        embeddedAssets,
+        factoryOverlay,
+        verificationQrUrl,
+      };
+
+      // 8. Render native PDF document
+      const rendered = await renderTechPackPdfDocument(
+        capturedSnapshot,
+        config,
+        `${actor.displayName} (${actor.role})`,
+        mergedResolvedAssets
+      );
+
+      // 9. Persist export audit record ONLY after PDF generation succeeds (Prompt 08 §24)
+      const auditRecord = PdfExportAuditRecordSchema.parse({
+        id: exportId,
+        projectId,
+        organizationId: rawLiveProject.organizationId,
+        projectRevision: capturedSnapshot.project.revisionNumber,
+        sourceType: capturedSnapshot.sourceType,
+        sourceReferenceId: capturedSnapshot.sourceReferenceId,
+        actorUserId: actor.userId,
+        actorDisplayName: actor.displayName,
+        actorRole: actor.role,
+        exportedAt: nowIso,
+        configSchemaVersion: CURRENT_PDF_CONFIG_SCHEMA_VERSION,
+        publishingEngineVersion: PDF_PUBLISHING_ENGINE_VERSION,
+        presetId: config.presetId,
+        documentStatusLabel: capturedSnapshot.documentStatusLabel,
+        resultStatus: 'succeeded',
+        fileSha256Hex: rendered.fileSha256Hex,
+        fileSizeBytes: rendered.fileSizeBytes,
+        pageCount: rendered.pageCount,
+        warningsCount: rendered.layoutModel.warnings.length,
+        failureReason: null,
+        configurationSnapshot: config,
+      });
+
+      if (parsedReq.recordAuditEvent !== false) {
+        await this.driver
+          .prepare(
+            `INSERT INTO pdf_export_audits (
+              id, project_id, organization_id, project_revision, source_type, source_reference_id,
+              actor_user_id, actor_display_name, actor_role, exported_at, config_schema_version,
+              publishing_engine_version, preset_id, document_status_label, result_status,
+              file_sha256_hex, file_size_bytes, page_count, warnings_count, failure_reason, config_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .bind(
+            auditRecord.id,
+            auditRecord.projectId,
+            auditRecord.organizationId,
+            auditRecord.projectRevision,
+            auditRecord.sourceType,
+            auditRecord.sourceReferenceId,
+            auditRecord.actorUserId,
+            auditRecord.actorDisplayName,
+            auditRecord.actorRole,
+            auditRecord.exportedAt,
+            auditRecord.configSchemaVersion,
+            auditRecord.publishingEngineVersion,
+            auditRecord.presetId,
+            auditRecord.documentStatusLabel,
+            auditRecord.resultStatus,
+            auditRecord.fileSha256Hex,
+            auditRecord.fileSizeBytes,
+            auditRecord.pageCount,
+            auditRecord.warningsCount,
+            auditRecord.failureReason,
+            JSON.stringify(auditRecord.configurationSnapshot)
+          )
+          .run();
+
+        await this.recordEvent({
+          actorUserId: actor.userId,
+          actorRole: actor.role,
+          organizationId: rawLiveProject.organizationId,
+          action: 'pdf.exported',
+          targetProjectId: projectId,
+          summary: `Published factory PDF tech pack for ${capturedSnapshot.project.style.styleCode} (${capturedSnapshot.project.revisionLabel}, ${rendered.pageCount} pages, status: ${capturedSnapshot.documentStatusLabel})`,
+          metadata: {
+            exportId: auditRecord.id,
+            projectRevision: auditRecord.projectRevision,
+            sourceType: auditRecord.sourceType,
+            presetId: auditRecord.presetId,
+            pageCount: auditRecord.pageCount,
+            fileSizeBytes: auditRecord.fileSizeBytes,
+            fileSha256Hex: auditRecord.fileSha256Hex,
+            documentStatusLabel: auditRecord.documentStatusLabel,
+          },
+        });
+      }
+
+      return { rendered, auditRecord };
+    } catch (err) {
+      const failureReason = err instanceof Error ? err.message : 'PDF generation failed';
+      await this.driver
+        .prepare(
+          `INSERT INTO pdf_export_audits (
+            id, project_id, organization_id, project_revision, source_type, source_reference_id,
+            actor_user_id, actor_display_name, actor_role, exported_at, config_schema_version,
+            publishing_engine_version, preset_id, document_status_label, result_status,
+            file_sha256_hex, file_size_bytes, page_count, warnings_count, failure_reason, config_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'failed', NULL, NULL, NULL, 0, ?, ?)`
+        )
+        .bind(
+          exportId,
+          projectId,
+          rawLiveProject.organizationId,
+          rawLiveProject.revisionNumber,
+          effectiveSourceType,
+          effectiveSourceReferenceId ?? null,
+          actor.userId,
+          actor.displayName,
+          actor.role,
+          nowIso,
+          CURRENT_PDF_CONFIG_SCHEMA_VERSION,
+          PDF_PUBLISHING_ENGINE_VERSION,
+          config.presetId,
+          'Draft',
+          failureReason,
+          JSON.stringify(config)
+        )
+        .run();
+
+      await this.recordEvent({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: rawLiveProject.organizationId,
+        action: 'pdf.export_failed',
+        targetProjectId: projectId,
+        summary: `Failed PDF tech pack export for ${rawLiveProject.style.styleCode}: ${failureReason}`,
+        metadata: { exportId, failureReason },
+      });
+
+      throw err;
+    }
+  }
+
+  async listPdfExportHistoryForProject(
+    actor: ActorIdentity,
+    projectId: string
+  ): Promise<PdfExportAuditRecord[]> {
+    // Verify actor can read project (or submitted snapshot)
+    await this.getProjectById(actor, projectId);
+
+    const rows = await this.driver
+      .prepare(
+        `SELECT * FROM pdf_export_audits
+         WHERE project_id = ?
+         ORDER BY exported_at DESC
+         LIMIT 50`
+      )
+      .bind(projectId)
+      .all<{
+        id: string;
+        project_id: string;
+        organization_id: string;
+        project_revision: number;
+        source_type: 'live_draft' | 'revision_snapshot' | 'submitted_snapshot';
+        source_reference_id: string | null;
+        actor_user_id: string;
+        actor_display_name: string;
+        actor_role: 'customer' | 'staff' | 'admin';
+        exported_at: string;
+        config_schema_version: string;
+        publishing_engine_version: string;
+        preset_id: string;
+        document_status_label: string;
+        result_status: 'succeeded' | 'failed';
+        file_sha256_hex: string | null;
+        file_size_bytes: number | null;
+        page_count: number | null;
+        warnings_count: number;
+        failure_reason: string | null;
+        config_json: string;
+      }>();
+
+    const out: PdfExportAuditRecord[] = [];
+    for (const r of rows) {
+      try {
+        out.push(
+          PdfExportAuditRecordSchema.parse({
+            id: r.id,
+            projectId: r.project_id,
+            organizationId: r.organization_id,
+            projectRevision: r.project_revision,
+            sourceType: r.source_type,
+            sourceReferenceId: r.source_reference_id,
+            actorUserId: r.actor_user_id,
+            actorDisplayName: r.actor_display_name,
+            actorRole: r.actor_role,
+            exportedAt: r.exported_at,
+            configSchemaVersion: r.config_schema_version,
+            publishingEngineVersion: r.publishing_engine_version,
+            presetId: r.preset_id,
+            documentStatusLabel: r.document_status_label,
+            resultStatus: r.result_status,
+            fileSha256Hex: r.file_sha256_hex,
+            fileSizeBytes: r.file_size_bytes,
+            pageCount: r.page_count,
+            warningsCount: r.warnings_count,
+            failureReason: r.failure_reason,
+            configurationSnapshot: JSON.parse(r.config_json),
+          })
+        );
+      } catch {
+        // Ignore malformed legacy row
+      }
+    }
+    return out;
+  }
+}

@@ -1,0 +1,803 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Redo2, Undo2 } from 'lucide-react';
+import {
+  IMPORTED_EXTRA_FIELDS_SECTION_ID,
+  type EditingMode,
+  type MeasurementUnit,
+  type PointOfMeasure,
+  type ProjectAssetRecord,
+  type ProjectRevisionRecord,
+  type SubmissionSnapshotRecord,
+  type TechPackProject,
+} from '../domain/schemas';
+import type { FeedbackSection } from '../domain/submissionWorkflowSchemas';
+import type { CustomerReplyDraft } from '../ui/editor/check/checkHelpers';
+import type { TemplateMigrationDiffReport } from '../domain/templateEngine';
+import { hasMixedPomUnits } from '../domain/categories';
+import { convertPomUnit, recalculateAllProjectPoms } from '../domain/measurementEngine';
+import type { ValidationFinding, ValidationReadinessReport } from '../domain/validationEngine';
+import type { DraftConflict } from '../domain/mergeProjectDraft';
+import { techPackApiClient } from '../services/apiClient';
+import type { ActorIdentity } from '../services/contracts';
+import type { BufferedDraftEnvelope } from '../services/draftRecoveryService';
+import { Button } from '../ui/components/Button';
+import { EDITOR, IMPORT_FLOW } from '../ui/copy/terms';
+import { EditorBanners } from '../ui/editor/EditorBanners';
+import { EditorFrame, type EditorPlace, type MoreAction } from '../ui/editor/EditorFrame';
+import { createEditorHistory } from '../ui/editor/editorHistory';
+import { stepStatus } from '../ui/editor/stepStatus';
+import { STEP_OF_FEEDBACK_SECTION, STEP_OF_VALIDATION_SECTION, stepName, visibleStepsForProject } from '../ui/editor/steps';
+import { StyleStep } from '../ui/editor/style/StyleStep';
+import { editorViewFromMode, useMeasurementLayout } from '../ui/editor/viewPreference';
+
+const LazyMeasurementStep = React.lazy(() =>
+  import('../ui/editor/measurements/MeasurementStep').then(module => ({ default: module.MeasurementStep })),
+);
+const LazyMeasurementTable = React.lazy(() =>
+  import('../ui/editor/measurements/MeasurementTable').then(module => ({ default: module.MeasurementTable })),
+);
+
+const LazyDrawingsStep = React.lazy(() =>
+  import('../ui/editor/drawings/DrawingsStep').then(module => ({ default: module.DrawingsStep })),
+);
+const LazyImportFlow = React.lazy(() =>
+  import('../ui/editor/import/ImportFlow').then(module => ({ default: module.ImportFlow })),
+);
+const LazyPastImportsSheet = React.lazy(() =>
+  import('../ui/editor/import/PastImportsSheet').then(module => ({ default: module.PastImportsSheet })),
+);
+const LazyCheckAndSendPage = React.lazy(() =>
+  import('../ui/editor/check/CheckAndSendPage').then(module => ({ default: module.CheckAndSendPage })),
+);
+const LazyFactoryPdfStudio = React.lazy(() =>
+  import('../ui/editor/check/FactoryPdfStudio').then(module => ({ default: module.FactoryPdfStudio })),
+);
+const LazyMaterialsStep = React.lazy(() =>
+  import('../ui/editor/materials/MaterialsStep').then(module => ({ default: module.MaterialsStep })),
+);
+const LazySewingStep = React.lazy(() =>
+  import('../ui/editor/sewing/SewingStep').then(module => ({ default: module.SewingStep })),
+);
+const LazySamplesStep = React.lazy(() =>
+  import('../ui/editor/samples/SamplesStep').then(module => ({ default: module.SamplesStep })),
+);
+const LazyCostingPage = React.lazy(() =>
+  import('../ui/editor/costing/CostingPage').then(module => ({ default: module.CostingPage })),
+);
+const LazyMarketsStep = React.lazy(() =>
+  import('../ui/editor/markets/MarketsStep').then(module => ({ default: module.MarketsStep })),
+);
+
+interface WorkspaceToolProps {
+  label: string;
+  children: React.ReactNode;
+  loadingTestId?: string;
+}
+
+class WorkspaceTool extends React.Component<WorkspaceToolProps, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    const { label, children, loadingTestId } = this.props;
+    if (this.state.failed) {
+      return (
+        <div role="alert" className="rounded-card bg-wash p-4 text-[15px] text-danger">
+          <p className="font-semibold">Couldn’t load {label}.</p>
+          <p>You can keep editing the pack. Reload the studio to try this tool again.</p>
+        </div>
+      );
+    }
+    return (
+      <React.Suspense
+        fallback={
+          <p role="status" data-testid={loadingTestId} className="rounded-card bg-surface p-4 text-[15px] text-muted">
+            Loading {label}…
+          </p>
+        }
+      >
+        {children}
+      </React.Suspense>
+    );
+  }
+}
+
+export interface ProjectWorkspaceProps {
+  project: TechPackProject;
+  revisions: ProjectRevisionRecord[];
+  submissions: SubmissionSnapshotRecord[];
+  validationReport: ValidationReadinessReport;
+  savedProjectUpdatedAt?: string;
+  activeActor: ActorIdentity;
+  autosaveStatus: 'saved' | 'unsaved_changes' | 'saving' | 'error';
+  recoverableDraft?: BufferedDraftEnvelope | null;
+  draftCopyUnavailable?: boolean;
+  conflictError?: string | null;
+  draftConflicts?: DraftConflict[];
+  onResolveDraftConflict?: (preferDraft: boolean) => void;
+  onDownloadLocalDraft?: () => void;
+  onReopenSavedPack?: () => void;
+  onAdoptProject: (
+    project: TechPackProject,
+    revisions?: ProjectRevisionRecord[],
+    validation?: ValidationReadinessReport,
+  ) => void;
+  onRestoreBufferedDraft?: () => void;
+  onDiscardBufferedDraft?: () => void;
+  onReloadFromServer?: () => void;
+  onBackToDashboard: () => void;
+  onChangeProjectDraft: (next: TechPackProject) => void;
+  onSaveProject: (saveRevisionSnapshot: boolean, revisionNotes?: string) => Promise<boolean>;
+  onRestoreRevision: (revisionId: string) => Promise<void>;
+  onSubmitToRunApparel: (customerNotes: string) => Promise<void>;
+  onRecordStaffReview: (
+    submissionId: string,
+    decision: 'accepted' | 'revision_requested' | 'comment_only',
+    summaryNotes: string,
+  ) => Promise<void>;
+  onDuplicateProject: (projectId: string) => Promise<void>;
+  onCreateSample: (project: TechPackProject) => Promise<void>;
+  onExportBackup: (projectId: string) => Promise<void>;
+  initialSelectedSubmissionId?: string | null;
+  reviewOpenRequest?: number;
+  onSubmissionCommitted?: () => Promise<void> | void;
+  onStatusMessage?: (type: 'success' | 'error', message: string) => void;
+  onCostingDirtyChange?: (dirty: boolean) => void;
+}
+
+export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
+  project,
+  revisions,
+  submissions,
+  validationReport,
+  savedProjectUpdatedAt,
+  activeActor,
+  autosaveStatus,
+  recoverableDraft,
+  draftCopyUnavailable,
+  conflictError,
+  draftConflicts,
+  onResolveDraftConflict,
+  onDownloadLocalDraft,
+  onReopenSavedPack,
+  onAdoptProject,
+  onRestoreBufferedDraft,
+  onDiscardBufferedDraft,
+  onReloadFromServer,
+  onBackToDashboard,
+  onChangeProjectDraft: commitDraft,
+  onSaveProject,
+  onRestoreRevision,
+  onDuplicateProject,
+  onCreateSample,
+  onExportBackup,
+  initialSelectedSubmissionId,
+  reviewOpenRequest,
+  onSubmissionCommitted,
+  onStatusMessage,
+  onCostingDirtyChange,
+}) => {
+  // Simple or Expert is this person's own choice, not the pack's.
+  const [measurementLayout, setMeasurementLayout] = useMeasurementLayout(activeActor.userId, project.editingMode);
+  const editorView = measurementLayout === 'table' ? 'expert' : 'simple';
+  const visibleStepKeys = useMemo(
+    () => visibleStepsForProject(project, submissions.length),
+    [project, submissions.length],
+  );
+
+  // Where the person is: one of the seven steps, "Check and send" or (staff) "Costing".
+  const [place, setPlace] = useState<EditorPlace>('style');
+
+  // One undo list for the whole pack (Plan 3, Task 3).
+  const historyRef = useRef(createEditorHistory());
+  const [, setHistoryTick] = useState(0);
+  const [undoStatus, setUndoStatus] = useState('');
+  const projectRef = useRef(project);
+  projectRef.current = project;
+  const placeRef = useRef(place);
+  placeRef.current = place;
+
+  useEffect(() => {
+    historyRef.current = createEditorHistory();
+    setHistoryTick(tick => tick + 1);
+    setUndoStatus('');
+  }, [project.id]);
+
+  useEffect(() => {
+    if (autosaveStatus === 'saved') setUndoStatus('');
+  }, [autosaveStatus]);
+
+  const changeDraft = useCallback(
+    (next: TechPackProject) => {
+      if (next === projectRef.current) return;
+      const focused = document.activeElement;
+      const typing =
+        focused instanceof HTMLTextAreaElement ||
+        (focused instanceof HTMLInputElement &&
+          !['checkbox', 'radio', 'button', 'submit', 'color', 'file'].includes(focused.type));
+      historyRef.current.record(projectRef.current, {
+        place: placeRef.current,
+        target: typing ? focused : null,
+        at: Date.now(),
+      });
+      setHistoryTick(tick => tick + 1);
+      setUndoStatus('');
+      commitDraft(next);
+    },
+    [commitDraft],
+  );
+
+  const [activeTool, setActiveTool] = useState<'pdf_publisher' | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [pastImportsOpen, setPastImportsOpen] = useState(false);
+  const toolOpenerRef = useRef<HTMLButtonElement | null>(null);
+  const mainSectionRef = useRef<HTMLDivElement>(null);
+
+  const [customerReplyDrafts, setCustomerReplyDrafts] = useState<Record<string, CustomerReplyDraft>>({});
+  const [selectedDrawingId, setSelectedDrawingId] = useState<string | null>(project.drawings[0]?.id || null);
+  const [projectAssets, setProjectAssets] = useState<ProjectAssetRecord[]>([]);
+  const [migrationDiffPreview, setMigrationDiffPreview] = useState<TemplateMigrationDiffReport | null>(null);
+  const [migrationStatusBanner, setMigrationStatusBanner] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!initialSelectedSubmissionId) return;
+    setActiveTool(null);
+    setPlace('check');
+  }, [initialSelectedSubmissionId, reviewOpenRequest]);
+
+  useEffect(() => {
+    techPackApiClient
+      .listProjectAssets(project.id)
+      .then(res => setProjectAssets(res.assets))
+      .catch(() => setProjectAssets([]));
+  }, [project.id, activeActor.userId]);
+
+  const focusSection = (fieldId?: string) => {
+    requestAnimationFrame(() => {
+      const field = fieldId ? document.getElementById(fieldId) : null;
+      if (
+        field &&
+        ((field instanceof HTMLInputElement && !field.disabled) || field.id === IMPORTED_EXTRA_FIELDS_SECTION_ID)
+      ) {
+        field.focus({ preventScroll: true });
+        field.scrollIntoView({ block: 'center', inline: 'center' });
+        return;
+      }
+      mainSectionRef.current?.focus({ preventScroll: true });
+      mainSectionRef.current?.scrollIntoView({ block: 'start' });
+    });
+  };
+
+  const closeTool = () => {
+    setActiveTool(null);
+    requestAnimationFrame(() => toolOpenerRef.current?.focus());
+  };
+
+  const resolveDraftConflict = (preferDraft: boolean) => {
+    onResolveDraftConflict?.(preferDraft);
+    focusSection();
+  };
+
+  const isExternalStaffSnapshotReader =
+    project.organizationId !== activeActor.organizationId &&
+    (activeActor.role === 'staff' || activeActor.role === 'admin');
+  const isReadOnly =
+    project.lifecycleState === 'archived' || isExternalStaffSnapshotReader || activeActor.role === 'factory';
+
+  // Keyboard shortcut Ctrl+S / Cmd+S to save changes (flushing any active focused input first)
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+        if (placeRef.current === 'costing') return;
+        e.preventDefault();
+        if (document.activeElement instanceof HTMLElement) {
+          document.activeElement.blur();
+        }
+        if (!isReadOnly && autosaveStatus !== 'saving') {
+          window.setTimeout(() => void onSaveProject(false), 0);
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isReadOnly, autosaveStatus, onSaveProject]);
+
+  const baseSizeEntry = useMemo(() => {
+    const ordered = [...project.sizeSystem.sizes].sort((a, b) => a.sortOrder - b.sortOrder);
+    return ordered.find(s => s.isBaseSize) || ordered[0];
+  }, [project.sizeSystem.sizes]);
+
+  const visibleDraftConflicts = useMemo(() => {
+    if (!draftConflicts) return undefined;
+    const conflictsByField = new Map(draftConflicts.map(conflict => [conflict.field, conflict]));
+    return draftConflicts.filter(conflict => {
+      if (!baseSizeEntry || !conflict.field.startsWith('pointsOfMeasure.')) return true;
+      const mirror = `.gradedValues.${baseSizeEntry.code}`;
+      if (!conflict.field.endsWith(mirror)) return true;
+      const primary = conflictsByField.get(`${conflict.field.slice(0, -mirror.length)}.baseSizeValue`);
+      return !primary || primary.saved !== conflict.saved || primary.draft !== conflict.draft;
+    });
+  }, [draftConflicts, baseSizeEntry]);
+
+  const handleSwitchEditingMode = (nextMode: EditingMode) => {
+    setMeasurementLayout(editorViewFromMode(nextMode) === 'expert' ? 'table' : 'cards');
+  };
+
+  const updateGrading = (poms: PointOfMeasure[], sizes = project.sizeSystem.sizes, nowIso = new Date().toISOString()) =>
+    recalculateAllProjectPoms(poms, sizes, activeActor.userId, project.revisionNumber, nowIso).poms;
+
+  const mixedUnits = hasMixedPomUnits(project);
+
+  const handleConvertProjectUnit = (nextUnit: MeasurementUnit) => {
+    if (isReadOnly || (nextUnit === project.baseMeasurementUnit && !mixedUnits)) return;
+    const nowIso = new Date().toISOString();
+    const convertedPoms = project.pointsOfMeasure.map(pom =>
+      pom.unit === nextUnit
+        ? pom
+        : convertPomUnit(pom, nextUnit, activeActor.userId, project.revisionNumber, nowIso),
+    );
+    changeDraft({
+      ...project,
+      baseMeasurementUnit: nextUnit,
+      pointsOfMeasure: updateGrading(convertedPoms, project.sizeSystem.sizes, nowIso),
+      updatedAt: nowIso,
+    });
+  };
+
+  const handlePreviewTemplateMigration = async () => {
+    if (!project.sourceTemplate) return;
+    setMigrationStatusBanner(null);
+    try {
+      const res = await techPackApiClient.previewProjectTemplateMigration(
+        project.id,
+        project.sourceTemplate.templateId,
+      );
+      setMigrationDiffPreview(res.diff);
+    } catch (err) {
+      setMigrationStatusBanner(err instanceof Error ? err.message : 'Unable to preview template migration.');
+    }
+  };
+
+  const handleApplyTemplateMigration = async () => {
+    if (!project.sourceTemplate) return;
+    setMigrationStatusBanner(null);
+    try {
+      const res = await techPackApiClient.migrateProjectToTemplateVersion(
+        project.id,
+        project.sourceTemplate.templateId,
+        true,
+      );
+      onAdoptProject(res.project);
+      setMigrationDiffPreview(res.diff);
+      setMigrationStatusBanner(
+        `Updated to template version ${res.diff.toVersionLabel}. Everything you entered was kept.`,
+      );
+    } catch (err) {
+      setMigrationStatusBanner(err instanceof Error ? err.message : 'Unable to apply template migration.');
+    }
+  };
+
+  const handleJumpToFinding = (finding: ValidationFinding) => {
+    setActiveTool(null);
+    setPlace(STEP_OF_VALIDATION_SECTION[finding.section]);
+    focusSection();
+  };
+
+  const canSeeCosting = activeActor.role === 'staff' || activeActor.role === 'admin';
+  const status = useMemo(() => stepStatus(project, validationReport), [project, validationReport]);
+
+  const applyHistory = (redo: boolean) => {
+    if (isReadOnly) return;
+    const step = redo ? historyRef.current.redo(projectRef.current) : historyRef.current.undo(projectRef.current);
+    if (!step) return;
+    setHistoryTick(tick => tick + 1);
+    commitDraft(step.project);
+    const moved = step.place !== placeRef.current;
+    if (moved) {
+      setActiveTool(null);
+      setPlace(step.place);
+    }
+    const where =
+      step.place === 'check' ? EDITOR.check : step.place === 'costing' ? EDITOR.costing : stepName(step.place);
+    setUndoStatus(`${redo ? EDITOR.redone : EDITOR.undone}${moved ? ` ${EDITOR.backIn(where)}` : ''}`);
+  };
+  const applyHistoryRef = useRef(applyHistory);
+  applyHistoryRef.current = applyHistory;
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
+      const key = event.key.toLowerCase();
+      const redo =
+        (key === 'z' && event.shiftKey) || (key === 'y' && event.ctrlKey && !event.metaKey && !event.shiftKey);
+      if (key !== 'z' && !redo) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest('[role="dialog"], [data-own-undo]')) return;
+      event.preventDefault();
+      applyHistoryRef.current(redo);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const moreActions: MoreAction[] = [
+    ...(historyRef.current.canRedo() ? [{ key: 'redo', label: EDITOR.redo }] : []),
+    ...(['cm', 'mm', 'in'] as const).map(unit => {
+      const activeAndUniform = project.baseMeasurementUnit === unit && !mixedUnits;
+      return {
+        key: `unit:${unit}`,
+        label: activeAndUniform
+          ? `${EDITOR.units[unit]}, in use`
+          : project.baseMeasurementUnit === unit && mixedUnits
+            ? `${EDITOR.units[unit]} (convert all rows)`
+            : EDITOR.units[unit],
+        isDisabled: isReadOnly || activeAndUniform,
+      };
+    }),
+    { key: 'import', label: EDITOR.bringInFile },
+    { key: 'past_imports', label: IMPORT_FLOW.pastImports },
+    { key: 'pdf', label: EDITOR.factoryPdf },
+    { key: 'duplicate', label: EDITOR.duplicate },
+    { key: 'download', label: EDITOR.download },
+    ...(project.sourceTemplate && !isReadOnly ? [{ key: 'template', label: EDITOR.newerTemplate }] : []),
+  ];
+
+  const handleMoreAction = (key: string) => {
+    if (key.startsWith('unit:')) handleConvertProjectUnit(key.slice(5) as MeasurementUnit);
+    else if (key === 'import') setImportOpen(true);
+    else if (key === 'past_imports') setPastImportsOpen(true);
+    else if (key === 'pdf') setActiveTool('pdf_publisher');
+    else if (key === 'duplicate') void onDuplicateProject(project.id);
+    else if (key === 'download') void onExportBackup(project.id);
+    else if (key === 'template') void handlePreviewTemplateMigration();
+    else if (key === 'redo') applyHistory(true);
+  };
+
+  const templateNotice = project.sourceTemplate && (
+    <div
+      className="mx-3 mt-3 flex flex-col gap-3 rounded-card bg-wash p-4 sm:mx-6"
+      data-testid="project-source-template-banner"
+    >
+      <p className="text-[15px]">
+        {EDITOR.template(project.sourceTemplate.templateName, project.sourceTemplate.templateVersionLabel)}
+      </p>
+      {migrationDiffPreview && (
+        <div className="flex flex-col gap-2" data-testid="template-migration-diff-panel">
+          <p>
+            Version {migrationDiffPreview.toVersionLabel} adds {migrationDiffPreview.addedPomDefinitions.length}{' '}
+            measurements, {migrationDiffPreview.addedBomSlots.length} parts and{' '}
+            {migrationDiffPreview.addedConstructionBlocks.length} sewing steps. Everything you entered stays.
+          </p>
+          {!isReadOnly && (
+            <div>
+              <Button
+                size="small"
+                onPress={() => void handleApplyTemplateMigration()}
+                data-testid="btn-apply-template-migration"
+              >
+                Update to version {migrationDiffPreview.toVersionLabel}
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+      {migrationStatusBanner && <p role="status">{migrationStatusBanner}</p>}
+    </div>
+  );
+
+  const toolTitle = activeTool === 'pdf_publisher' ? EDITOR.factoryPdf : null;
+
+  return (
+    <EditorFrame
+      packName={project.style.styleName || project.style.styleCode}
+      styleCode={project.style.styleCode}
+      saveState={autosaveStatus}
+      hasConflict={Boolean(conflictError)}
+      isReadOnly={isReadOnly}
+      onSave={() => void onSaveProject(false)}
+      onBack={onBackToDashboard}
+      view={editorView}
+      visibleStepKeys={visibleStepKeys}
+      place={place}
+      onPlaceChange={next => {
+        setActiveTool(null);
+        setPlace(next);
+      }}
+      status={status}
+      checkSummary={
+        validationReport.counts.errors === 0
+          ? 'Ready to send'
+          : `${validationReport.counts.errors} ${validationReport.counts.errors === 1 ? 'thing' : 'things'} missing`
+      }
+      showCosting={canSeeCosting}
+      moreActions={moreActions}
+      onMoreAction={handleMoreAction}
+      undoStatus={undoStatus}
+      barTools={
+        !isReadOnly && (
+          <>
+            <Button
+              size="small"
+              variant="quiet"
+              aria-label={EDITOR.undo}
+              isDisabled={!historyRef.current.canUndo()}
+              onPress={() => applyHistory(false)}
+            >
+              <Undo2 aria-hidden className="size-5" />
+            </Button>
+            <span className="max-sm:hidden">
+              <Button
+                size="small"
+                variant="quiet"
+                aria-label={EDITOR.redo}
+                isDisabled={!historyRef.current.canRedo()}
+                onPress={() => applyHistory(true)}
+              >
+                <Redo2 aria-hidden className="size-5" />
+              </Button>
+            </span>
+          </>
+        )
+      }
+      notices={
+        <>
+          {templateNotice}
+          <EditorBanners
+            project={project}
+            draftCopyUnavailable={draftCopyUnavailable}
+            onDownloadLocalDraft={onDownloadLocalDraft}
+            recoverableDraft={recoverableDraft}
+            onRestoreBufferedDraft={onRestoreBufferedDraft}
+            onDiscardBufferedDraft={onDiscardBufferedDraft}
+            conflictError={conflictError}
+            conflicts={visibleDraftConflicts}
+            onResolveConflict={resolveDraftConflict}
+            onReloadFromServer={onReloadFromServer}
+            onReopenSavedPack={onReopenSavedPack}
+          />
+        </>
+      }
+      tool={toolTitle ? { title: toolTitle, onClose: closeTool } : undefined}
+    >
+      <div
+        ref={mainSectionRef}
+        tabIndex={-1}
+        aria-label="Project work area"
+        className="flex min-w-0 flex-col gap-6 outline-hidden"
+      >
+        {importOpen && (
+          <WorkspaceTool label="the import tool">
+            <LazyImportFlow
+              isOpen={importOpen}
+              onClose={() => setImportOpen(false)}
+              project={project}
+              readOnly={isReadOnly}
+              hasUnsavedChanges={autosaveStatus !== 'saved'}
+              onProjectUpdated={onAdoptProject}
+              onGoToProjects={onBackToDashboard}
+              onNavigateToStep={(targetStep, extraFields) => {
+                setPlace(targetStep);
+                focusSection(extraFields ? IMPORTED_EXTRA_FIELDS_SECTION_ID : undefined);
+              }}
+            />
+          </WorkspaceTool>
+        )}
+
+        {pastImportsOpen && (
+          <WorkspaceTool label="past imports">
+            <LazyPastImportsSheet
+              isOpen={pastImportsOpen}
+              onOpenChange={setPastImportsOpen}
+              project={project}
+              revisions={revisions}
+              isReadOnly={isReadOnly}
+              onProjectUpdated={onAdoptProject}
+            />
+          </WorkspaceTool>
+        )}
+
+        {activeTool === 'pdf_publisher' && (
+          <WorkspaceTool label="the print preview" loadingTestId="pdf-studio-loading-fallback">
+            <LazyFactoryPdfStudio
+              project={project}
+              revisions={revisions}
+              submissions={submissions}
+              activeActor={activeActor}
+              autosaveStatus={autosaveStatus}
+              savedProjectUpdatedAt={savedProjectUpdatedAt}
+              onSaveProjectBeforeExport={() => onSaveProject(false)}
+            />
+          </WorkspaceTool>
+        )}
+
+        {!activeTool && (
+          <>
+            {/* STEP 1: STYLE AND SIZES */}
+            {place === 'style' && (
+              <StyleStep
+                project={project}
+                isReadOnly={isReadOnly}
+                actorId={activeActor.userId}
+                view={editorView}
+                onChange={changeDraft}
+              />
+            )}
+
+            {/* STEP 2: MEASUREMENTS */}
+            {place === 'measurements' && (
+              <div className="flex flex-col gap-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="m-0 text-[15px] text-muted">
+                    Choose how to view and edit measurements — both views edit the exact same spec.
+                  </p>
+                  <div role="group" aria-label="Measurements layout" className="flex rounded-button bg-wash p-0.5">
+                    {(['cards', 'table'] as const).map(option => (
+                      <Button
+                        key={option}
+                        size="small"
+                        variant={measurementLayout === option ? 'secondary' : 'quiet'}
+                        aria-pressed={measurementLayout === option}
+                        onPress={() => setMeasurementLayout(option)}
+                      >
+                        {option === 'cards' ? 'Cards' : 'Table'}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+
+                {measurementLayout === 'cards' ? (
+                  <WorkspaceTool label="measurements">
+                    <LazyMeasurementStep
+                      project={project}
+                      isReadOnly={isReadOnly}
+                      actorId={activeActor.userId}
+                      onChangeProjectDraft={changeDraft}
+                      onOpenExpert={() => handleSwitchEditingMode('professional')}
+                    />
+                  </WorkspaceTool>
+                ) : (
+                  <section
+                    className="flex flex-col gap-4 rounded-panel bg-surface p-5 sm:p-8"
+                    aria-label="Measurements table"
+                  >
+                    <WorkspaceTool label="measurements table">
+                      <LazyMeasurementTable
+                        project={project}
+                        isReadOnly={isReadOnly}
+                        actorId={activeActor.userId}
+                        actor={activeActor}
+                        validationFindings={validationReport.findings}
+                        onChangeProjectDraft={changeDraft}
+                        onOpenDrawings={() => setPlace('drawings')}
+                      />
+                    </WorkspaceTool>
+                  </section>
+                )}
+              </div>
+            )}
+
+            {/* STEP 3: MATERIALS (BOM) AND COLOURS */}
+            {place === 'materials' && (
+              <WorkspaceTool label="materials and colours">
+                <LazyMaterialsStep
+                  project={project}
+                  isReadOnly={isReadOnly}
+                  actorId={activeActor.userId}
+                  view={editorView}
+                  onChange={changeDraft}
+                />
+              </WorkspaceTool>
+            )}
+
+            {/* STEP 4: SEWING, ARTWORK AND LABELS */}
+            {place === 'sewing' && (
+              <WorkspaceTool label="sewing, artwork and labels">
+                <LazySewingStep
+                  project={project}
+                  isReadOnly={isReadOnly}
+                  actorId={activeActor.userId}
+                  onChange={changeDraft}
+                  onCreateSample={
+                    activeActor.isDevelopmentFixture && activeActor.role === 'customer' ? onCreateSample : undefined
+                  }
+                />
+              </WorkspaceTool>
+            )}
+
+            {/* STEP 5: DRAWINGS */}
+            {place === 'drawings' && (
+              <WorkspaceTool label="drawings and files">
+                <LazyDrawingsStep
+                  project={project}
+                  assets={projectAssets}
+                  isReadOnly={isReadOnly}
+                  actorId={activeActor.userId}
+                  view={editorView}
+                  selectedDrawingId={selectedDrawingId}
+                  onSelectDrawingId={setSelectedDrawingId}
+                  onChange={changeDraft}
+                  onAssetsChange={setProjectAssets}
+                  onProjectUpdated={onAdoptProject}
+                />
+              </WorkspaceTool>
+            )}
+
+            {/* STEP 6: MARKETS AND RULES */}
+            {place === 'markets' && (
+              <WorkspaceTool label="markets and rules">
+                <LazyMarketsStep
+                  project={project}
+                  isReadOnly={isReadOnly}
+                  onChange={changeDraft}
+                  isRunApparelPack={
+                    (activeActor.role === 'staff' || activeActor.role === 'admin') &&
+                    project.organizationId === activeActor.organizationId
+                  }
+                />
+              </WorkspaceTool>
+            )}
+
+            {/* STEP 7: SAMPLES AND FIT */}
+            {place === 'samples' && (
+              <WorkspaceTool label="samples and fit">
+                <LazySamplesStep
+                  project={project}
+                  isReadOnly={isReadOnly}
+                  actor={activeActor}
+                  view={editorView}
+                  onChange={changeDraft}
+                />
+              </WorkspaceTool>
+            )}
+
+            {/* CHECK AND SEND */}
+            {place === 'check' && (
+              <WorkspaceTool label="check and send">
+                <LazyCheckAndSendPage
+                  project={project}
+                  revisions={revisions}
+                  activeActor={activeActor}
+                  validationReport={validationReport}
+                  isReadOnly={isReadOnly}
+                  autosaveStatus={autosaveStatus}
+                  onSaveProject={onSaveProject}
+                  onRestoreRevision={onRestoreRevision}
+                  onJumpToFinding={handleJumpToFinding}
+                  onJumpToWorkingDraftSection={(section: FeedbackSection, entityId) => {
+                    const target = STEP_OF_FEEDBACK_SECTION[section];
+                    setPlace(target === 'whole_pack' ? 'style' : target);
+                    if (
+                      (section === 'drawings' || section === 'attachments') &&
+                      entityId &&
+                      project.drawings.some(d => d.id === entityId)
+                    ) {
+                      setSelectedDrawingId(entityId);
+                    }
+                    focusSection();
+                  }}
+                  onOpenPdfPublisher={() => setActiveTool('pdf_publisher')}
+                  initialSelectedSubmissionId={initialSelectedSubmissionId}
+                  reviewOpenRequest={reviewOpenRequest}
+                  responseDrafts={customerReplyDrafts}
+                  setResponseDrafts={setCustomerReplyDrafts}
+                  onSubmissionCommitted={onSubmissionCommitted}
+                  onStatusMessage={onStatusMessage}
+                />
+              </WorkspaceTool>
+            )}
+
+            {/* COSTING (STAFF ONLY) */}
+            {canSeeCosting && place === 'costing' && (
+              <WorkspaceTool label="costing">
+                <LazyCostingPage project={project} onDirtyChange={onCostingDirtyChange} />
+              </WorkspaceTool>
+            )}
+          </>
+        )}
+      </div>
+    </EditorFrame>
+  );
+};

@@ -1,0 +1,467 @@
+import { ImagePlus, Link2, MousePointer, Trash2, Type } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
+import type { ProjectAssetRecord, TechnicalDrawingDoc, TechPackProject } from '../../../domain/schemas';
+import { techPackApiClient } from '../../../services/apiClient';
+import { downloadBlob } from '../../../services/browserDownload';
+import {
+  drawingDocumentService,
+  ensureHydratedDrawingDoc,
+  inspectProjectDrawingLinks,
+  vectorCadOperations,
+  type DrawingLinkIntegrityIssue,
+} from '../../../services/drawingAdapter';
+import { Button } from '../../components/Button';
+import { DeferredMenu } from '../../components/DeferredMenu';
+import { Select, SelectItem } from '../../components/Select';
+import { StatusChip } from '../../components/StatusChip';
+import { DRAWINGS_STEP } from '../../copy/terms';
+import type { EditorView } from '../EditorFrame';
+import { DrawingCanvas, type SimpleDrawingTool } from './DrawingCanvas';
+import {
+  addDrawingView,
+  canRepairLinkIssue,
+  commitDrawing,
+  describePinLink,
+  VIEW_TYPE_NAMES,
+} from './drawingChanges';
+import { ExtraDetailsSection } from './ExtraDetailsSection';
+import { FilesSection } from './FilesSection';
+import { PinSheet, RepairLinkDialog } from './PinSheet';
+import { VectorCraftSheet } from './VectorCraftSheet';
+
+export type DrawingsStepProps = {
+  project: TechPackProject;
+  assets: ProjectAssetRecord[];
+  isReadOnly: boolean;
+  actorId: string;
+  view: EditorView;
+  selectedDrawingId: string | null;
+  onSelectDrawingId(id: string): void;
+  onChange(next: TechPackProject): void;
+  onAssetsChange(next: ProjectAssetRecord[]): void;
+  onProjectUpdated?(next: TechPackProject): void;
+};
+
+const now = () => new Date().toISOString();
+
+/**
+ * Step 5, Drawings, pins, extra details and files (Plan 3, Task 7).
+ * Large flat drawing, short toolbar, numbered pin list beside or under it,
+ * keyboard-only pin placement, Extra details, and plain-English Files section.
+ */
+export function DrawingsStep({
+  project,
+  assets,
+  isReadOnly,
+  actorId,
+  view,
+  selectedDrawingId,
+  onSelectDrawingId,
+  onChange,
+  onAssetsChange,
+  onProjectUpdated,
+}: DrawingsStepProps) {
+  const [activeTool, setActiveTool] = useState<SimpleDrawingTool>('select');
+  const [zoomPercent, setZoomPercent] = useState(100);
+  const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
+  const [selectedObjectIds, setSelectedObjectIds] = useState<string[]>([]);
+  const [pinSheetState, setPinSheetState] = useState<{
+    mode: 'add' | 'edit';
+    pinId?: string;
+    kind?: 'pin' | 'text';
+    coords?: { anchorX: number; anchorY: number; targetX: number; targetY: number };
+  } | null>(null);
+  const [repairIssue, setRepairIssue] = useState<DrawingLinkIntegrityIssue | null>(null);
+  const [vectorCraftOpen, setVectorCraftOpen] = useState(false);
+  const [underlayBusy, setUnderlayBusy] = useState(false);
+  const underlayInputRef = useRef<HTMLInputElement>(null);
+
+  const handleUploadUnderlay = async (file: File | undefined) => {
+    if (!file || !activeDrawing || isReadOnly) return;
+    setUnderlayBusy(true);
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      let binary = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      }
+      const res = await techPackApiClient.uploadProjectAsset(project.id, {
+        fileName: file.name,
+        mimeType: file.type || 'image/png',
+        contentBase64OrUtf8: btoa(binary),
+        encoding: 'base64',
+        assetCategory: 'technical_drawing',
+        isSubmissionShared: true,
+      });
+      onAssetsChange([res.asset, ...assets]);
+      handleCommitDrawing({ ...activeDrawing, backgroundAssetId: res.asset.id });
+    } finally {
+      setUnderlayBusy(false);
+    }
+  };
+
+  const rawDrawing = useMemo(
+    () => project.drawings.find(d => d.id === selectedDrawingId) ?? project.drawings[0] ?? null,
+    [project.drawings, selectedDrawingId],
+  );
+  const activeDrawing = useMemo(
+    () => (rawDrawing ? ensureHydratedDrawingDoc(rawDrawing, project.style.categoryId) : null),
+    [rawDrawing, project.style.categoryId],
+  );
+  const activeLayerId = activeDrawing?.layers.find(l => l.visible && !l.locked)?.id ?? activeDrawing?.layers[0]?.id ?? 'lyr_seams';
+  const linkIssues = useMemo(() => inspectProjectDrawingLinks(project), [project]);
+
+  const editingPin =
+    pinSheetState?.mode === 'edit' && activeDrawing
+      ? activeDrawing.annotations.find(a => a.id === pinSheetState.pinId) ?? null
+      : null;
+
+  const handleCommitDrawing = (nextDoc: TechnicalDrawingDoc) => {
+    if (isReadOnly) return;
+    onChange(commitDrawing(project, nextDoc, now()));
+  };
+
+  const handleAddView = (viewType: TechnicalDrawingDoc['viewType']) => {
+    if (isReadOnly) return;
+    const { project: next, created } = addDrawingView(project, viewType, now());
+    onChange(next);
+    onSelectDrawingId(created.id);
+  };
+
+  const toolActions: Record<string, () => void> = {
+    'zoom-in': () => setZoomPercent(z => Math.min(200, z + 25)),
+    'zoom-fit': () => setZoomPercent(100),
+    'zoom-out': () => setZoomPercent(z => Math.max(50, z - 25)),
+    'toggle-grid': () => {
+      if (!activeDrawing) return;
+      handleCommitDrawing({
+        ...activeDrawing,
+        artboard: { ...activeDrawing.artboard, showGrid: !activeDrawing.artboard?.showGrid },
+      });
+    },
+    'add-front': () => handleAddView('front'),
+    'add-back': () => handleAddView('back'),
+    'add-detail': () => handleAddView('detail'),
+    'export-svg': () => {
+      if (!activeDrawing) return;
+      const svg = drawingDocumentService.exportStandaloneSvg(activeDrawing);
+      downloadBlob(
+        new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }),
+        `${project.style.styleCode}-${activeDrawing.viewType}-flat.svg`,
+      );
+    },
+    'open-vectorcraft': () => setVectorCraftOpen(true),
+  };
+
+  const toolMenuItems = [
+    { id: 'zoom-in', textValue: 'Zoom in', content: `Zoom in (${Math.min(200, zoomPercent + 25)}%)` },
+    { id: 'zoom-fit', textValue: 'Fit drawing', content: 'Fit drawing to width (100%)' },
+    { id: 'zoom-out', textValue: 'Zoom out', content: `Zoom out (${Math.max(50, zoomPercent - 25)}%)` },
+    ...(activeDrawing && !isReadOnly
+      ? [
+          {
+            id: 'toggle-grid',
+            textValue: activeDrawing.artboard?.showGrid ? 'Hide grid' : 'Show grid',
+            content: activeDrawing.artboard?.showGrid ? 'Hide grid' : 'Show grid',
+          },
+          { id: 'add-front', textValue: 'Add Front view', content: 'Add Front view' },
+          { id: 'add-back', textValue: 'Add Back view', content: 'Add Back view' },
+          { id: 'add-detail', textValue: 'Add Detail view', content: 'Add Detail view' },
+        ]
+      : []),
+    ...(activeDrawing
+      ? [
+          { id: 'export-svg', textValue: 'Download SVG', content: 'Download drawing (SVG)' },
+          { id: 'open-vectorcraft', textValue: 'VectorCraft', content: 'Open VectorCraft CAD editor' },
+        ]
+      : []),
+  ];
+
+  const disabledToolKeys = [
+    ...(zoomPercent >= 200 ? ['zoom-in'] : []),
+    ...(zoomPercent <= 50 ? ['zoom-out'] : []),
+  ];
+
+  return (
+    <div className="flex flex-col gap-8" data-testid="drawings-step">
+      {/* 1. Flat drawings & numbered pins */}
+      <section aria-labelledby="drawings-main-title" className="flex flex-col gap-5 rounded-card bg-surface p-5 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex flex-col gap-1">
+            <h3 id="drawings-main-title" className="text-body font-bold">
+              {DRAWINGS_STEP.drawingsTitle} ({project.drawings.length})
+            </h3>
+            <p className="text-[15px] text-muted">{DRAWINGS_STEP.drawingsHelp}</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {project.drawings.length > 1 && activeDrawing && (
+              <div className="min-w-44">
+                <Select
+                  label="Drawing view"
+                  value={activeDrawing.id}
+                  onChange={v => v && onSelectDrawingId(String(v))}
+                >
+                  {project.drawings.map(d => (
+                    <SelectItem key={d.id} id={d.id}>
+                      {`${VIEW_TYPE_NAMES[d.viewType]} · ${d.annotations.length} pins`}
+                    </SelectItem>
+                  ))}
+                </Select>
+              </div>
+            )}
+            <DeferredMenu
+              label={DRAWINGS_STEP.toolsMenu}
+              trigger={<Button size="small">{DRAWINGS_STEP.toolsMenu}</Button>}
+              items={toolMenuItems}
+              disabledKeys={disabledToolKeys}
+              onAction={key => toolActions[String(key)]?.()}
+            />
+          </div>
+        </div>
+
+        {!activeDrawing ? (
+          <div className="flex flex-col items-start gap-3 rounded-card bg-raised p-5">
+            <p className="text-[15px] text-muted">{DRAWINGS_STEP.noDrawings}</p>
+            {!isReadOnly && (
+              <Button size="small" onPress={() => handleAddView('front')}>
+                Add Front view
+              </Button>
+            )}
+          </div>
+        ) : (
+          <>
+            {/* Short calm toolbar */}
+            {!isReadOnly && (
+              <div className="flex flex-wrap items-center gap-3" role="toolbar" aria-label="Drawing toolbar">
+                <div className="flex flex-wrap gap-1 rounded-button bg-wash p-1">
+                  {(
+                    [
+                      { id: 'select', label: 'Select', Icon: MousePointer },
+                      { id: 'pin', label: 'Pin', Icon: Link2 },
+                      { id: 'text', label: 'Note', Icon: Type },
+                    ] as const
+                  ).map(({ id, label, Icon }) => {
+                    const active = activeTool === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setActiveTool(id)}
+                        className={`inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-button px-4 text-body outline-hidden transition-colors duration-(--ui) ease-ui focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+                          active ? 'bg-raised font-semibold text-text' : 'text-muted hover:text-text'
+                        }`}
+                      >
+                        <Icon aria-hidden className="size-4" />
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <Button size="small" onPress={() => setPinSheetState({ mode: 'add', kind: 'pin' })}>
+                  {DRAWINGS_STEP.addPin}
+                </Button>
+                <input
+                  ref={underlayInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                  className="hidden"
+                  onChange={e => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    void handleUploadUnderlay(file);
+                  }}
+                />
+                <Button
+                  size="small"
+                  variant="quiet"
+                  isDisabled={underlayBusy}
+                  onPress={() => underlayInputRef.current?.click()}
+                >
+                  <ImagePlus aria-hidden className="size-4" />
+                  {underlayBusy
+                    ? 'Uploading…'
+                    : activeDrawing.backgroundAssetId
+                      ? 'Replace sketch / photo'
+                      : 'Upload sketch / photo'}
+                </Button>
+                {activeDrawing.backgroundAssetId && (
+                  <Button
+                    size="small"
+                    variant="quiet"
+                    className="text-danger"
+                    onPress={() => handleCommitDrawing({ ...activeDrawing, backgroundAssetId: undefined })}
+                  >
+                    <Trash2 aria-hidden className="size-4" />
+                    Clear photo
+                  </Button>
+                )}
+                {view === 'expert' && (
+                  <>
+                    <Button
+                      size="small"
+                      variant={activeTool === 'add_line' ? 'secondary' : 'quiet'}
+                      onPress={() => setActiveTool('add_line')}
+                    >
+                      Seam line
+                    </Button>
+                    <Button
+                      size="small"
+                      variant={activeTool === 'add_rect' ? 'secondary' : 'quiet'}
+                      onPress={() => setActiveTool('add_rect')}
+                    >
+                      Rectangle
+                    </Button>
+                    {selectedObjectIds.length > 0 && (
+                      <Button
+                        size="small"
+                        variant="quiet"
+                        onPress={() => {
+                          handleCommitDrawing(vectorCadOperations.deleteObjects(activeDrawing, selectedObjectIds));
+                          setSelectedObjectIds([]);
+                        }}
+                      >
+                        Delete shape
+                      </Button>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* Broken link warnings */}
+            {linkIssues.length > 0 && (
+              <div className="flex flex-col gap-2 rounded-card bg-raised p-4">
+                <p className="text-[15px] font-semibold text-danger">
+                  {linkIssues.length} {linkIssues.length === 1 ? 'pin link needs fixing' : 'pin links need fixing'}
+                </p>
+                <ul className="flex flex-col gap-2">
+                  {linkIssues.map((issue, idx) => (
+                    <li key={`${issue.annotationId}-${idx}`} className="flex flex-wrap items-center justify-between gap-2 text-[15px]">
+                      <span>{issue.annotationLabel}</span>
+                      {!isReadOnly && canRepairLinkIssue(issue) && (
+                        <Button size="small" onPress={() => setRepairIssue(issue)}>
+                          Fix link
+                        </Button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {/* Canvas + Numbered Pins side by side on desktop, stacked on phone/tablet */}
+            <div className="grid gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] lg:items-start">
+              <DrawingCanvas
+                project={project}
+                drawing={activeDrawing}
+                activeTool={activeTool}
+                activeLayerId={activeLayerId}
+                zoomPercent={zoomPercent}
+                isReadOnly={isReadOnly}
+                selectedPinId={selectedPinId}
+                selectedObjectIds={selectedObjectIds}
+                onSelectPin={setSelectedPinId}
+                onSelectObjects={setSelectedObjectIds}
+                onSpotChosen={(coords, kind) => {
+                  setPinSheetState({ mode: 'add', coords, kind });
+                  setActiveTool('select');
+                }}
+                onCommitDrawing={handleCommitDrawing}
+              />
+
+              <div className="flex flex-col gap-3 rounded-card bg-raised p-4">
+                <div className="flex flex-col gap-1">
+                  <h4 className="text-body font-bold">
+                    {DRAWINGS_STEP.pinsTitle} ({activeDrawing.annotations.length})
+                  </h4>
+                  <p className="text-[15px] text-muted">{DRAWINGS_STEP.pinsHelp}</p>
+                </div>
+
+                {activeDrawing.annotations.length === 0 ? (
+                  <p className="text-[15px] text-muted">{DRAWINGS_STEP.noPins}</p>
+                ) : (
+                  <ol className="flex flex-col gap-3">
+                    {activeDrawing.annotations.map((ann, idx) => {
+                      const num = ann.badgeNumber ?? idx + 1;
+                      const linkText = describePinLink(project, ann);
+                      const isBroken = linkText.startsWith('broken');
+                      return (
+                        <li
+                          key={ann.id}
+                          className="flex flex-col gap-2 rounded-card bg-surface p-3"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="font-semibold text-body [overflow-wrap:anywhere]">
+                              <span className="font-mono">{num}</span> · {ann.label}
+                            </p>
+                            {isBroken && <StatusChip tone="error">Broken link</StatusChip>}
+                          </div>
+                          <p className="text-[15px] text-muted [overflow-wrap:anywhere]">{linkText}</p>
+                          <div className="flex justify-end">
+                            <Button
+                              size="small"
+                              onPress={() => {
+                                setSelectedPinId(ann.id);
+                                setPinSheetState({ mode: 'edit', pinId: ann.id });
+                              }}
+                            >
+                              Edit pin {num}
+                            </Button>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                )}
+              </div>
+            </div>
+          </>
+        )}
+      </section>
+
+      {/* 2. Extra details (custom sections) */}
+      <ExtraDetailsSection
+        project={project}
+        isReadOnly={isReadOnly}
+        actorId={actorId}
+        onChange={onChange}
+      />
+
+      {/* 3. Files (attachments) */}
+      <FilesSection
+        projectId={project.id}
+        assets={assets}
+        isReadOnly={isReadOnly}
+        onAssetsChange={onAssetsChange}
+        onProjectUpdated={onProjectUpdated}
+      />
+
+      <PinSheet
+        project={project}
+        drawing={activeDrawing}
+        mode={pinSheetState?.mode ?? null}
+        pin={editingPin}
+        initialKind={pinSheetState?.kind ?? 'pin'}
+        initialCoords={pinSheetState?.coords ?? null}
+        isReadOnly={isReadOnly}
+        onChange={onChange}
+        onClose={() => setPinSheetState(null)}
+      />
+
+      <RepairLinkDialog
+        project={project}
+        issue={repairIssue}
+        onChange={onChange}
+        onClose={() => setRepairIssue(null)}
+      />
+
+      <VectorCraftSheet
+        project={project}
+        drawing={activeDrawing}
+        isOpen={vectorCraftOpen}
+        onClose={() => setVectorCraftOpen(false)}
+      />
+    </div>
+  );
+}

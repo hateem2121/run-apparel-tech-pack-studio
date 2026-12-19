@@ -1,0 +1,165 @@
+/*
+ * Paper & Ink tokens for the rebuilt screens (Plan 1, Task 2).
+ *
+ * Values follow the website's packages/ui/src/tokens.css (Model-Viewer-main,
+ * commit fb49fd61, 29 Nov 2026), which the brand names as its source, read
+ * 3 Dec 2026. Light is "The Workshop", dark "The Night Shift". Old screens keep
+ * their own colours until each one is rebuilt.
+ *
+ * The theme follows data-theme on <html> ("light", "dark", "high-contrast");
+ * with no data-theme, the system's colour scheme and contrast setting decide.
+ * `static` keeps every variable in the output, used by a class or not.
+ */
+
+@custom-variant dark {
+  &:where([data-theme='dark'], [data-theme='dark'] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not([data-theme]) *) {
+      @slot;
+    }
+  }
+}
+
+@theme static {
+  --color-bg: #f1efea;
+  --color-surface: #faf9f6;
+  --color-wash: #e4e1d8;
+  --color-raised: #ffffff;
+  --color-text: #1d1f1a;
+  --color-muted: #62655a;
+  --color-line: rgb(29 31 26 / 0.18);
+  --color-line-control: rgb(29 31 26 / 0.55);
+  --color-volt: #cdf345;
+  --color-volt-deep: #586c05;
+  --color-danger: #b3261e;
+  --color-btn-bg: #1d1f1a;
+  --color-btn-text: #cdf345;
+  --color-focus: #586c05;
+  /* Accent words, dimension lines and the "done" tick: the website's --serif-accent. */
+  --color-accent: #586c05;
+  --color-done: #586c05;
+  --color-warning: #8a5300;
+
+  --radius-chip: 6px;
+  --radius-button: 10px;
+  --radius-card: 12px;
+  --radius-panel: 18px;
+
+  --font-display: 'Archivo', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-serif: 'Instrument Serif', Georgia, serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+
+  --text-body: 17px;
+  --text-body--line-height: 1.55;
+
+  --ease-ui: cubic-bezier(0.22, 1, 0.36, 1);
+  --ui: 220ms;
+
+  /* A drawer slides in from the right edge (Sheet). */
+  --animate-sheet-in: sheet-in var(--ui) var(--ease-ui);
+  @keyframes sheet-in {
+    from {
+      transform: translateX(100%);
+    }
+  }
+
+  /* A new step fades in and rises a little (Plan 3, Task 2). */
+  --animate-step-in: step-in var(--ui) var(--ease-ui);
+  @keyframes step-in {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
+}
+
+/* The Night Shift: chosen, or the system's choice when nothing is chosen. */
+:root[data-theme='dark'] {
+  --color-bg: #1c1f18;
+  --color-surface: #23271f;
+  --color-wash: #2c3126;
+  --color-raised: #363c2f;
+  --color-text: #ecebe4;
+  --color-muted: #a2a695;
+  --color-line: rgb(236 235 228 / 0.18);
+  --color-line-control: rgb(236 235 228 / 0.55);
+  --color-danger: #f2b8b5;
+  --color-btn-bg: #cdf345;
+  --color-btn-text: #1d1f1a;
+  --color-focus: #cdf345;
+  --color-accent: #cdf345;
+  --color-done: #cdf345;
+  --color-warning: #f6c465;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --color-bg: #1c1f18;
+    --color-surface: #23271f;
+    --color-wash: #2c3126;
+    --color-raised: #363c2f;
+    --color-text: #ecebe4;
+    --color-muted: #a2a695;
+    --color-line: rgb(236 235 228 / 0.18);
+    --color-line-control: rgb(236 235 228 / 0.55);
+    --color-danger: #f2b8b5;
+    --color-btn-bg: #cdf345;
+    --color-btn-text: #1d1f1a;
+    --color-focus: #cdf345;
+    --color-accent: #cdf345;
+    --color-done: #cdf345;
+    --color-warning: #f6c465;
+  }
+}
+
+/*
+ * High Contrast, light: chosen, or the system asks for more contrast. The
+ * values and their measured ratios are in the website's tokens.css; the lines
+ * rise to ink at 50% and 65% so they reach 3:1 (WCAG 1.4.11).
+ */
+:root[data-theme='high-contrast'] {
+  --color-muted: #47493f;
+  --color-volt-deep: #3c4e00;
+  --color-danger: #950000;
+  --color-line: rgb(29 31 26 / 0.5);
+  --color-line-control: rgb(29 31 26 / 0.65);
+  --color-focus: #3c4e00;
+  --color-accent: #3c4e00;
+  --color-done: #3c4e00;
+  --color-warning: #704000;
+}
+
+@media (prefers-contrast: more) {
+  :root:not([data-theme]),
+  :root[data-theme='light'] {
+    --color-muted: #47493f;
+    --color-volt-deep: #3c4e00;
+    --color-danger: #950000;
+    --color-line: rgb(29 31 26 / 0.5);
+    --color-line-control: rgb(29 31 26 / 0.65);
+    --color-focus: #3c4e00;
+    --color-accent: #3c4e00;
+    --color-done: #3c4e00;
+    --color-warning: #704000;
+  }
+
+  :root[data-theme='dark'] {
+    --color-muted: #cfd2c2;
+    --color-volt-deep: #3c4e00;
+    --color-line: rgb(236 235 228 / 0.55);
+  }
+}
+
+@media (prefers-contrast: more) and (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --color-muted: #cfd2c2;
+    --color-volt-deep: #3c4e00;
+    --color-danger: #f2b8b5;
+    --color-line: rgb(236 235 228 / 0.55);
+    --color-line-control: rgb(236 235 228 / 0.55);
+    --color-focus: #cdf345;
+    --color-accent: #cdf345;
+  }
+}

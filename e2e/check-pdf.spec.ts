@@ -1,0 +1,102 @@
+import { expect, test, type Page } from '@playwright/test';
+import { axeViolations, measureScreen, type ScreenMetrics } from './support/metrics.ts';
+import { devHeaders, openPack, setTheme, setView, signInAs } from './support/studio.ts';
+import type { TechPackProject } from '../src/domain/schemas.ts';
+
+// Plan 4, Task 4: Factory PDF Studio rebuilt on Paper & Ink building blocks.
+
+const PANEL = '[data-testid="step-panel"]';
+const FRAME = '[data-testid="editor-frame"]';
+const WIDTHS = [320, 390, 640, 768, 1280, 1440];
+
+function expectCalm(m: ScreenMetrics, label: string) {
+  expect.soft(m.controlsUnder44, `${label}: controls under 44px`).toBe(0);
+  expect.soft(m.pctTextUnder12, `${label}: text under 12px`).toBe(0);
+  expect.soft(m.nestedBorders, `${label}: boxes inside boxes`).toBe(0);
+  expect.soft(m.borderColours, `${label}: line colours`).toBeLessThanOrEqual(3);
+  expect.soft(m.fontSizes, `${label}: text sizes`).toBeLessThanOrEqual(5);
+  expect.soft(m.primaryButtons, `${label}: main buttons`).toBeLessThanOrEqual(1);
+  expect.soft(m.pctUppercaseText, `${label}: text in capitals`).toBeLessThanOrEqual(10);
+  expect.soft(m.sideways, `${label}: page scrolls sideways`).toBe(false);
+}
+
+let counter = 0;
+async function makePack(page: Page) {
+  counter += 1;
+  const code = `PDF4-${Date.now().toString(36).toUpperCase()}-${counter}`;
+  const res = await page.request.post('/api/v1/projects', {
+    headers: devHeaders('customer_alpha'),
+    data: { styleCode: code, styleName: `Factory PDF Hoodie ${counter}`, categoryId: 'hoodies_sweatshirts' },
+  });
+  expect(res.status(), await res.text()).toBe(201);
+  return ((await res.json()) as { project: TechPackProject }).project;
+}
+
+async function openPdfStudio(page: Page) {
+  await page.getByTestId('editor-bar').getByRole('button', { name: 'More', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Factory PDF' }).click();
+  await expect(page.getByTestId('pdf-publishing-studio')).toBeVisible();
+  const canvas = page.getByTestId('pdf-preview-canvas');
+  await expect(canvas).toBeVisible({ timeout: 30_000 });
+  await expect.poll(async () => Number(await canvas.getAttribute('data-pdfjs-pages'))).toBeGreaterThan(0);
+  await page.evaluate(() => window.scrollTo(0, 0));
+}
+
+test('factory PDF studio meets the rules at six widths with 15 or fewer controls on phones', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'widths are set here');
+  test.setTimeout(180_000);
+  await signInAs(page, 'customer_alpha');
+  const pack = await makePack(page);
+
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: width < 640 ? 844 : 900 });
+    await openPack(page, pack.id);
+    await setView(page, 'simple');
+    await openPdfStudio(page);
+    expectCalm(await measureScreen(page, PANEL), `factory PDF at ${width}px`);
+    if (width <= 390) {
+      const frame = await measureScreen(page, FRAME);
+      expect.soft(frame.controlsOnFirstScreen, `factory PDF at ${width}px: phone first screen`).toBeLessThanOrEqual(15);
+    }
+  }
+});
+
+test('factory PDF studio is clean under axe in three looks and reads page text cleanly', async ({ page }) => {
+  test.setTimeout(90_000);
+  await signInAs(page, 'customer_alpha');
+  const pack = await makePack(page);
+  await openPack(page, pack.id);
+  await setView(page, 'simple');
+  await openPdfStudio(page);
+
+  await page.getByText('Read this page as text').click();
+  await expect(page.getByTestId('pdf-page-text')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('pdf-page-text')).toContainText(pack.style.styleCode);
+
+  for (const theme of ['light', 'dark', 'high-contrast'] as const) {
+    await setTheme(page, theme);
+    expect(await axeViolations(page, [PANEL]), `factory PDF ${theme}`).toEqual([]);
+  }
+});
+
+test('factory PDF studio prints settings grouped under the seven step names, switches presets and downloads PDF', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'once is enough');
+  test.setTimeout(90_000);
+  await signInAs(page, 'customer_alpha');
+  const pack = await makePack(page);
+  await openPack(page, pack.id);
+  await setView(page, 'simple');
+  await openPdfStudio(page);
+
+  // Open Sections tab inside Print settings and verify shared 7-step group names
+  await page.getByRole('tab', { name: 'Sections', exact: true }).click();
+  const studio = page.getByTestId('pdf-publishing-studio');
+  await expect(studio).toContainText('Style and sizes');
+  await expect(studio).toContainText('Measurements (POM)');
+  await expect(studio).toContainText('Materials (BOM) and colours');
+
+  const downloadPromise = page.waitForEvent('download');
+  await page.getByTestId('btn-download-pdf-binary').click();
+  const dl = await downloadPromise;
+  expect(dl.suggestedFilename()).toMatch(/\.pdf$/i);
+});

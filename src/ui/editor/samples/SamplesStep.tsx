@@ -1,0 +1,383 @@
+import { useMemo, useState } from 'react';
+import { Plus } from 'lucide-react';
+import {
+  applySampleRoundChanges,
+  baseSizeCode,
+  BULK_RELEASE_LABELS,
+  bulkReleaseStatus,
+  sortedSampleRounds,
+} from '../../../domain/sampleEngine';
+import {
+  SAMPLE_STAGE_LABELS,
+  SampleStageSchema,
+  type SampleRound,
+  type SampleStage,
+} from '../../../domain/sampleSchemas';
+import type { TechPackProject, WorkspaceRole } from '../../../domain/schemas';
+import { techPackApiClient } from '../../../services/apiClient';
+import { Button } from '../../components/Button';
+import { Select, SelectItem } from '../../components/Select';
+import { SAMPLES_STEP } from '../../copy/terms';
+import { FactoryCommentsSection } from './FactoryCommentsSection';
+import { RoundDetailsSheet } from './RoundDetailsSheet';
+import { SampleRoundCard } from './SampleRoundCard';
+import { ThreeDSection } from './ThreeDSection';
+import {
+  addFitComment,
+  removeFitComment,
+  removeSampleRound,
+  startSampleRound,
+  updateFitComment,
+  updateRoundMeasurement,
+  updateSampleRound,
+} from './sampleChanges';
+
+export type SamplesStepProps = {
+  project: TechPackProject;
+  isReadOnly: boolean;
+  actor: { userId: string; displayName: string; role: WorkspaceRole };
+  view?: 'simple' | 'expert';
+  onChange(next: TechPackProject): void;
+};
+
+const MAX_PHOTO_EDGE = 2000;
+const now = () => new Date().toISOString();
+
+function todayIso(): string {
+  const d = new Date();
+  const local = new Date(d.getTime() - d.getTimezoneOffset() * 60_000);
+  return local.toISOString().slice(0, 10);
+}
+
+/** Shrinks phone photos to a JPEG no larger than 2,000 px on the long edge so they fit the 5 MB cap. */
+async function photoToJpegBase64(file: File): Promise<string> {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, MAX_PHOTO_EDGE / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('This browser cannot prepare the photo.');
+  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+  if (!blob) throw new Error('This browser cannot prepare the photo.');
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = '';
+  for (let index = 0; index < bytes.length; index += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
+  }
+  return btoa(binary);
+}
+
+/**
+ * Step 7, Samples and fit, factory comments and 3D (Plan 3, Task 9).
+ * Each sample round is a card with a step-by-step measurer beside the spec,
+ * out-of-range status in plain words, and a preview Dialog before applying agreed changes.
+ */
+export function SamplesStep({
+  project,
+  isReadOnly,
+  actor,
+  view = 'simple',
+  onChange,
+}: SamplesStepProps) {
+  const rounds = useMemo(() => sortedSampleRounds(project), [project]);
+  const base = baseSizeCode(project);
+  const [stage, setStage] = useState<SampleStage>(rounds.length === 0 ? 'proto' : 'fit');
+  const [sizeCode, setSizeCode] = useState(base ?? project.sizeSystem.sizes[0]?.code ?? '');
+  const [openRoundId, setOpenRoundId] = useState<string | null>(rounds[rounds.length - 1]?.id ?? null);
+  const [detailsRoundId, setDetailsRoundId] = useState<string | null>(null);
+  const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const [uploading, setUploading] = useState<string | null>(null);
+
+  const release = useMemo(() => bulkReleaseStatus(project), [project]);
+  const showReleaseBanner =
+    release.status !== 'no_pp_sample' || (project.compliance?.productionOrders ?? []).length > 0;
+  const detailsRound = rounds.find(r => r.id === detailsRoundId) ?? null;
+
+  const handleStartRound = () => {
+    try {
+      const { project: next, created } = startSampleRound(
+        project,
+        {
+          stage,
+          sizeCode: sizeCode || base || project.sizeSystem.sizes[0]?.code || '',
+          factoryName: rounds[rounds.length - 1]?.factoryName ?? '',
+          requestedOn: todayIso(),
+        },
+        actor.userId,
+        now(),
+      );
+      onChange(next);
+      setOpenRoundId(created.id);
+      setMessage({
+        tone: 'ok',
+        text: `Round ${created.roundNumber} started for size ${created.sizeCode}. Type the measured values below.`,
+      });
+    } catch (error) {
+      setMessage({
+        tone: 'error',
+        text: error instanceof Error ? error.message : 'The round could not be started.',
+      });
+    }
+  };
+
+  const handleApplyRound = (round: SampleRound) => {
+    try {
+      const result = applySampleRoundChanges(project, round.id, actor.userId);
+      onChange(result.project);
+      const appliedText =
+        result.applied.length === 0
+          ? 'No measurement changes were waiting.'
+          : `Updated ${result.applied
+              .map(c => `${c.pomCode} ${c.fromValue ?? '—'} → ${c.toValue} ${c.unit}`)
+              .join(', ')} for size ${round.sizeCode}.`;
+      const skippedText =
+        result.skipped.length === 0
+          ? ''
+          : ` Not applied: ${result.skipped.map(s => `${s.pomCode} (${s.reason})`).join(', ')}.`;
+      setMessage({
+        tone: result.skipped.length ? 'error' : 'ok',
+        text: `${appliedText}${skippedText} Save the pack to keep these changes.`,
+      });
+    } catch (error) {
+      setMessage({
+        tone: 'error',
+        text: error instanceof Error ? error.message : 'The changes could not be applied.',
+      });
+    }
+  };
+
+  const handleUploadPhotos = async (
+    files: FileList | null,
+    target: { roundId: string; commentId?: string },
+  ) => {
+    if (!files || files.length === 0) return;
+    setUploading(target.commentId ?? target.roundId);
+    setMessage(null);
+    const uploadedIds: string[] = [];
+    try {
+      for (const file of Array.from(files)) {
+        const contentBase64OrUtf8 = await photoToJpegBase64(file);
+        const baseName = file.name.replace(/\.[^.]+$/, '') || 'sample-photo';
+        const { asset } = await techPackApiClient.uploadProjectAsset(project.id, {
+          fileName: `${baseName}.jpg`,
+          mimeType: 'image/jpeg',
+          contentBase64OrUtf8,
+          encoding: 'base64',
+          assetCategory: 'reference_image',
+          isSubmissionShared: true,
+        });
+        uploadedIds.push(asset.id);
+      }
+      onChange(
+        updateSampleRound(
+          project,
+          target.roundId,
+          round =>
+            target.commentId
+              ? {
+                  ...round,
+                  comments: round.comments.map(c =>
+                    c.id === target.commentId
+                      ? { ...c, photoAssetIds: [...c.photoAssetIds, ...uploadedIds] }
+                      : c,
+                  ),
+                }
+              : { ...round, photoAssetIds: [...round.photoAssetIds, ...uploadedIds] },
+          now(),
+        ),
+      );
+      setMessage({
+        tone: 'ok',
+        text: `Added ${uploadedIds.length} photo${uploadedIds.length === 1 ? '' : 's'}. Save the pack to keep them.`,
+      });
+    } catch (error) {
+      setMessage({
+        tone: 'error',
+        text: error instanceof Error ? error.message : 'The photo could not be uploaded.',
+      });
+    } finally {
+      setUploading(null);
+    }
+  };
+
+  const newestFirst = [...rounds].reverse();
+
+  return (
+    <div className="flex flex-col gap-8" data-testid="samples-step">
+      {/* Bulk release status banner */}
+      {showReleaseBanner && (
+        <p
+          data-testid="bulk-release-status"
+          className={`rounded-card bg-wash p-4 text-[15px] ${
+            release.status === 'released' ? 'text-accent' : 'text-text'
+          }`}
+        >
+          <strong>{BULK_RELEASE_LABELS[release.status]}.</strong>
+          {release.openItems.length > 0 && ` Open: ${release.openItems.join(', ')}.`}
+          {release.topApproved && ' Top-of-production sample approved.'}
+        </p>
+      )}
+
+      {/* 1. Sample rounds */}
+      <section
+        aria-labelledby="samples-rounds-title"
+        data-testid="sample-rounds-panel"
+        className="flex flex-col gap-5 rounded-card bg-surface p-5 sm:p-6"
+      >
+        <div className="flex flex-col gap-1">
+          <h3 id="samples-rounds-title" className="text-body font-bold">
+            {SAMPLES_STEP.roundsTitle} ({rounds.length})
+          </h3>
+          <p className="text-[15px] text-muted">{SAMPLES_STEP.roundsHelp}</p>
+        </div>
+
+        {!isReadOnly && (
+          <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-3">
+            <Select
+              label="Sample type"
+              value={stage}
+              onChange={key => {
+                if (key !== null) setStage(SampleStageSchema.parse(String(key)));
+              }}
+            >
+              {SampleStageSchema.options.map(option => (
+                <SelectItem key={option} id={option}>
+                  {SAMPLE_STAGE_LABELS[option]}
+                </SelectItem>
+              ))}
+            </Select>
+
+            <Select
+              label="Size measured"
+              value={sizeCode}
+              onChange={key => {
+                if (key !== null) setSizeCode(String(key));
+              }}
+            >
+              {project.sizeSystem.sizes.map(size => (
+                <SelectItem key={size.id} id={size.code}>
+                  {`${size.code}${size.isBaseSize ? ' (starting size)' : ''}`}
+                </SelectItem>
+              ))}
+            </Select>
+
+            <div>
+              <Button
+                isDisabled={!sizeCode || project.pointsOfMeasure.length === 0}
+                onPress={handleStartRound}
+              >
+                <Plus className="size-4" aria-hidden />
+                {SAMPLES_STEP.startRound}
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {project.pointsOfMeasure.length === 0 && (
+          <p className="text-[15px] text-danger">{SAMPLES_STEP.needMeasurements}</p>
+        )}
+
+        <div role="status" aria-live="polite">
+          {message && (
+            <p
+              className={`rounded-card bg-wash p-3 text-[15px] ${
+                message.tone === 'ok' ? 'text-text' : 'text-danger'
+              }`}
+            >
+              {message.text}
+            </p>
+          )}
+        </div>
+
+        {newestFirst.length === 0 ? (
+          <p className="text-[15px] text-muted">{SAMPLES_STEP.noRounds}</p>
+        ) : (
+          <ol className="flex flex-col gap-4" reversed>
+            {newestFirst.map(round => {
+              const previous = newestFirst.find(
+                entry =>
+                  entry.roundNumber < round.roundNumber &&
+                  entry.sizeCode === round.sizeCode &&
+                  entry.decision !== 'cancelled',
+              );
+              return (
+                <li key={round.id}>
+                  <SampleRoundCard
+                    round={round}
+                    previous={previous}
+                    project={project}
+                    isReadOnly={isReadOnly}
+                    isOpen={openRoundId === round.id}
+                    defaultShowAll={view === 'expert'}
+                    uploading={uploading}
+                    onToggleOpen={() => setOpenRoundId(openRoundId === round.id ? null : round.id)}
+                    onOpenDetails={() => setDetailsRoundId(round.id)}
+                    onUpdate={change => onChange(updateSampleRound(project, round.id, change, now()))}
+                    onUpdateMeasurement={(pomId, patch) =>
+                      onChange(updateRoundMeasurement(project, round.id, pomId, patch, now()))
+                    }
+                    onAddComment={draft => onChange(addFitComment(project, round.id, draft, now()))}
+                    onUpdateComment={(commentId, patch) =>
+                      onChange(updateFitComment(project, round.id, commentId, patch, now()))
+                    }
+                    onRemoveComment={commentId =>
+                      onChange(removeFitComment(project, round.id, commentId, now()))
+                    }
+                    onUploadPhotos={(files, commentId) =>
+                      handleUploadPhotos(files, { roundId: round.id, commentId })
+                    }
+                    onConfirmApply={() => handleApplyRound(round)}
+                  />
+                </li>
+              );
+            })}
+          </ol>
+        )}
+      </section>
+
+      {/* 2. Factory comments */}
+      <FactoryCommentsSection
+        project={project}
+        isReadOnly={isReadOnly}
+        actorId={actor.userId}
+        onChange={onChange}
+      />
+
+      {/* 3. 3D files */}
+      <ThreeDSection
+        project={project}
+        isReadOnly={isReadOnly}
+        actorId={actor.userId}
+        onChange={onChange}
+      />
+
+      {/* Round details drawer */}
+      <RoundDetailsSheet
+        isOpen={detailsRound !== null}
+        onOpenChange={open => {
+          if (!open) setDetailsRoundId(null);
+        }}
+        round={detailsRound}
+        project={project}
+        isReadOnly={isReadOnly}
+        uploading={uploading}
+        onUpdate={change => {
+          if (!detailsRound) return;
+          onChange(updateSampleRound(project, detailsRound.id, change, now()));
+        }}
+        onUploadPhotos={files => {
+          if (!detailsRound) return;
+          handleUploadPhotos(files, { roundId: detailsRound.id });
+        }}
+        onRemove={() => {
+          if (!detailsRound) return;
+          onChange(removeSampleRound(project, detailsRound.id, now()));
+          setMessage({ tone: 'ok', text: `Round ${detailsRound.roundNumber} removed.` });
+        }}
+      />
+    </div>
+  );
+}

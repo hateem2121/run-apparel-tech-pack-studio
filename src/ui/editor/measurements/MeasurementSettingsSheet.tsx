@@ -1,0 +1,313 @@
+import { useEffect, useRef, useState } from 'react';
+import { Link2, Pencil, Trash2 } from 'lucide-react';
+import {
+  MEASUREMENT_FORMULA_LIMIT,
+  type DimensionType,
+  type GradingMethod,
+  type PointOfMeasure,
+  type TechPackProject,
+} from '../../../domain/schemas';
+import { Button } from '../../components/Button';
+import { Select, SelectItem } from '../../components/Select';
+import { Sheet } from '../../components/Sheet';
+import { StatusChip } from '../../components/StatusChip';
+import { TextField } from '../../components/TextField';
+import {
+  DIMENSION_TYPE_LABELS,
+  GRADING_METHOD_LABELS,
+  VERIFICATION_STATUS_LABELS,
+} from './measurementTableHelpers';
+
+export type MeasurementSettingsSheetProps = {
+  isOpen: boolean;
+  onOpenChange(open: boolean): void;
+  pom: PointOfMeasure | null;
+  project: TechPackProject;
+  isReadOnly: boolean;
+  gradingIssue?: string;
+  focusFormula?: boolean;
+  onUpdatePom(pomId: string, updater: (pom: PointOfMeasure) => PointOfMeasure): void;
+  onOpenCodeDialog(pomId: string): void;
+  onOpenRemoveDialog(pomId: string): void;
+  onOpenBulkCheck(pomId: string): void;
+  onResetCheck(pomId: string): void;
+  onOpenDrawings?: () => void;
+};
+
+function parseSignedDecimal(text: string): number | null {
+  const trimmed = text.trim().replace(',', '.').replace('−', '-');
+  if (!trimmed || trimmed === '-' || trimmed === '.' || trimmed === '-.') return null;
+  const val = Number(trimmed);
+  return Number.isFinite(val) ? val : null;
+}
+
+export function MeasurementSettingsSheet({
+  isOpen,
+  onOpenChange,
+  pom,
+  project,
+  isReadOnly,
+  gradingIssue,
+  focusFormula,
+  onUpdatePom,
+  onOpenCodeDialog,
+  onOpenRemoveDialog,
+  onOpenBulkCheck,
+  onResetCheck,
+  onOpenDrawings,
+}: MeasurementSettingsSheetProps) {
+  const [stepDraft, setStepDraft] = useState<string | null>(null);
+  const [perSizeDrafts, setPerSizeDrafts] = useState<Record<string, string>>({});
+  const formulaWrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setStepDraft(null);
+    setPerSizeDrafts({});
+  }, [pom?.id, isOpen]);
+
+  useEffect(() => {
+    if (isOpen && focusFormula) {
+      requestAnimationFrame(() => {
+        const input = formulaWrapRef.current?.querySelector('input');
+        input?.focus();
+      });
+    }
+  }, [isOpen, focusFormula, pom?.id]);
+
+  if (!pom) return null;
+
+  const orderedSizes = [...project.sizeSystem.sizes]
+    .filter(s => s.applicable !== false)
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+
+  const stepDisplay = stepDraft !== null ? stepDraft : pom.stepIncrement === null ? '' : String(pom.stepIncrement);
+
+  return (
+    <Sheet
+      isOpen={isOpen}
+      onOpenChange={onOpenChange}
+      title={`Measurement settings · ${pom.pomCode}`}
+      width="wide"
+    >
+      <div className="flex flex-col gap-6">
+        {/* Code and pins */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-surface p-4">
+          <div className="flex flex-col gap-1">
+            <span className="text-[13px] text-muted">Measurement code</span>
+            <span className="font-mono text-body font-bold text-text">{pom.pomCode}</span>
+          </div>
+          {!isReadOnly && (
+            <Button onPress={() => onOpenCodeDialog(pom.id)}>
+              <Pencil className="size-4" aria-hidden />
+              Change code
+            </Button>
+          )}
+        </div>
+
+        {/* Name & how to measure */}
+        <TextField
+          label="Measurement name"
+          value={pom.name}
+          isReadOnly={isReadOnly}
+          onChange={name => onUpdatePom(pom.id, cur => ({ ...cur, name }))}
+        />
+
+        <TextField
+          label="How to measure"
+          multiline
+          placeholder="Say where to place the tape on the flat garment"
+          value={pom.measurementMethod}
+          isReadOnly={isReadOnly}
+          onChange={measurementMethod => onUpdatePom(pom.id, cur => ({ ...cur, measurementMethod }))}
+        />
+
+        {/* Type */}
+        <Select
+          label="Dimension type"
+          value={pom.dimensionType}
+          isDisabled={isReadOnly}
+          onChange={key => {
+            if (key !== null) {
+              onUpdatePom(pom.id, cur => ({ ...cur, dimensionType: String(key) as DimensionType }));
+            }
+          }}
+        >
+          {(Object.entries(DIMENSION_TYPE_LABELS) as Array<[DimensionType, string]>).map(([val, text]) => (
+            <SelectItem key={val} id={val}>
+              {text}
+            </SelectItem>
+          ))}
+        </Select>
+
+        {/* Grading rule, step and formula */}
+        <div className="flex flex-col gap-4 rounded-card bg-surface p-4">
+          <Select
+            label="Grading rule"
+            value={pom.gradingMethod}
+            isDisabled={isReadOnly}
+            onChange={key => {
+              if (key !== null) {
+                onUpdatePom(pom.id, cur => ({ ...cur, gradingMethod: String(key) as GradingMethod }));
+              }
+            }}
+          >
+            {(Object.entries(GRADING_METHOD_LABELS) as Array<[GradingMethod, string]>).map(([val, text]) => (
+              <SelectItem key={val} id={val}>
+                {text}
+              </SelectItem>
+            ))}
+          </Select>
+
+          {pom.gradingMethod !== 'manual' && (
+            <TextField
+              label={`Step (${pom.unit})`}
+              inputMode="decimal"
+              value={stepDisplay}
+              isReadOnly={isReadOnly}
+              onChange={raw => {
+                setStepDraft(raw);
+                onUpdatePom(pom.id, cur => ({ ...cur, stepIncrement: parseSignedDecimal(raw) }));
+              }}
+              onBlur={() => setStepDraft(null)}
+            />
+          )}
+
+          {pom.gradingMethod === 'formula' && (
+            <div ref={formulaWrapRef} className="flex flex-col gap-2">
+              <TextField
+                label={`Formula (${pom.gradingFormulaUnit ?? pom.unit})`}
+                description="Try BASE + INDEX * STEP. Use underscores in place of dashes for another code."
+                errorMessage={gradingIssue ?? null}
+                value={pom.gradingFormula ?? ''}
+                isReadOnly={isReadOnly}
+                onChange={raw =>
+                  onUpdatePom(pom.id, cur => ({
+                    ...cur,
+                    gradingFormula: raw.slice(0, MEASUREMENT_FORMULA_LIMIT),
+                  }))
+                }
+              />
+            </div>
+          )}
+
+          {pom.gradingMethod === 'asymmetric_per_size' && (
+            <div className="flex flex-col gap-3">
+              <p className="text-[15px] text-muted">
+                Enter the change from the next size closer to the starting size. Use a minus sign for smaller steps.
+              </p>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                {orderedSizes
+                  .filter(size => !size.isBaseSize)
+                  .map(size => {
+                    const saved = pom.perSizeStepIncrements?.[size.code];
+                    const shown =
+                      size.code in perSizeDrafts
+                        ? perSizeDrafts[size.code]
+                        : saved === undefined
+                          ? ''
+                          : String(saved);
+                    return (
+                      <TextField
+                        key={size.id}
+                        label={`Step to ${size.code}`}
+                        inputMode="decimal"
+                        value={shown}
+                        isReadOnly={isReadOnly}
+                        onChange={raw => {
+                          setPerSizeDrafts(prev => ({ ...prev, [size.code]: raw }));
+                          const parsed = parseSignedDecimal(raw);
+                          onUpdatePom(pom.id, cur => {
+                            const nextSteps = { ...(cur.perSizeStepIncrements ?? {}) };
+                            if (parsed === null) delete nextSteps[size.code];
+                            else nextSteps[size.code] = parsed;
+                            return { ...cur, perSizeStepIncrements: nextSteps };
+                          });
+                        }}
+                        onBlur={() =>
+                          setPerSizeDrafts(prev => {
+                            const next = { ...prev };
+                            delete next[size.code];
+                            return next;
+                          })
+                        }
+                      />
+                    );
+                  })}
+              </div>
+              {gradingIssue && <p className="text-[15px] text-danger">{gradingIssue}</p>}
+            </div>
+          )}
+        </div>
+
+        {/* Verification status */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-surface p-4">
+          <div className="flex flex-col gap-1">
+            <span className="text-[13px] text-muted">Check status</span>
+            <StatusChip
+              tone={pom.baseSizeValue.verificationStatus === 'unverified' ? 'todo' : 'done'}
+            >
+              {VERIFICATION_STATUS_LABELS[pom.baseSizeValue.verificationStatus]}
+            </StatusChip>
+          </div>
+          {!isReadOnly && (
+            <div className="flex flex-wrap gap-2">
+              {pom.baseSizeValue.verificationStatus !== 'unverified' ? (
+                <Button variant="quiet" onPress={() => onResetCheck(pom.id)}>
+                  Reset check
+                </Button>
+              ) : (
+                <Button variant="quiet" onPress={() => onOpenBulkCheck(pom.id)}>
+                  Record check
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Drawing pins */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-surface p-4">
+          <div className="flex items-center gap-2 text-[15px] text-text">
+            <Link2 className="size-4 text-accent" aria-hidden />
+            <span>
+              {pom.linkedDrawingAnnotationIds.length === 0
+                ? 'Not pinned to a drawing yet.'
+                : `Pinned to ${pom.linkedDrawingAnnotationIds.length} drawing ${
+                    pom.linkedDrawingAnnotationIds.length === 1 ? 'pin' : 'pins'
+                  }.`}
+            </span>
+          </div>
+          {onOpenDrawings && (
+            <Button
+              variant="quiet"
+              onPress={() => {
+                onOpenChange(false);
+                onOpenDrawings();
+              }}
+            >
+              Open drawings
+            </Button>
+          )}
+        </div>
+
+        {/* Footer actions */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+          {!isReadOnly ? (
+            <Button
+              variant="quiet"
+              className="text-danger"
+              onPress={() => onOpenRemoveDialog(pom.id)}
+            >
+              <Trash2 className="size-4" aria-hidden />
+              Remove measurement
+            </Button>
+          ) : (
+            <span />
+          )}
+          <Button variant="primary" onPress={() => onOpenChange(false)}>
+            Done
+          </Button>
+        </div>
+      </div>
+    </Sheet>
+  );
+}

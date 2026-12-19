@@ -1,0 +1,100 @@
+import { MoreHorizontal, Star } from 'lucide-react';
+import type { Key } from 'react-aria-components';
+import type { ProjectListEntry } from '../../services/contracts';
+import { GarmentPicture } from '../art/garments';
+import { Button } from '../components/Button';
+import { Menu, MenuItem } from '../components/Menu';
+import { StatusChip } from '../components/StatusChip';
+import { KIND_NAMES } from '../copy/terms';
+import { packStatus, progressText } from './packStatus';
+
+export type PackActions = {
+  onOpen(entry: ProjectListEntry): void;
+  onRename(entry: ProjectListEntry): void;
+  onDuplicate(entry: ProjectListEntry): void;
+  onDownload(entry: ProjectListEntry): void;
+  onArchive(entry: ProjectListEntry): void;
+  onRestore(entry: ProjectListEntry): void;
+  onDelete?(entry: ProjectListEntry): void;
+  onToggleFavourite(entry: ProjectListEntry): void;
+};
+
+export function kindName(entry: ProjectListEntry): string {
+  if (entry.style.categoryId === 'custom_category' && entry.style.customCategoryName) return entry.style.customCategoryName;
+  return KIND_NAMES[entry.style.categoryId] ?? KIND_NAMES.custom_category;
+}
+
+/** Rename, duplicate, download, archive or restore, and favourite: one menu, the same in cards and the table. */
+export function PackMenu({ entry, canChange, actions }: { entry: ProjectListEntry; canChange: boolean; actions: PackActions }) {
+  const name = entry.style.styleName;
+  const isArchived = entry.lifecycleState === 'archived';
+  const run = (key: Key) => {
+    if (key === 'rename') actions.onRename(entry);
+    if (key === 'duplicate') actions.onDuplicate(entry);
+    if (key === 'download') actions.onDownload(entry);
+    if (key === 'archive') actions.onArchive(entry);
+    if (key === 'restore') actions.onRestore(entry);
+    if (key === 'delete') actions.onDelete?.(entry);
+    if (key === 'favourite') actions.onToggleFavourite(entry);
+  };
+  return (
+    <Menu
+      label={`More for ${name}`}
+      onAction={run}
+      trigger={
+        <Button variant="quiet" aria-label={`More for ${name}`} className="px-0">
+          <MoreHorizontal aria-hidden className="size-6" />
+        </Button>
+      }
+    >
+      {canChange && <MenuItem id="rename">Rename</MenuItem>}
+      <MenuItem id="duplicate">Duplicate</MenuItem>
+      <MenuItem id="download">Download a copy</MenuItem>
+      {canChange && (
+        <MenuItem id="favourite">{entry.organization.isFavorite ? 'Remove from favourites' : 'Add to favourites'}</MenuItem>
+      )}
+      {canChange && (isArchived ? <MenuItem id="restore">Restore</MenuItem> : <MenuItem id="archive">Archive</MenuItem>)}
+      {canChange && !entry.latestSubmission && actions.onDelete && (
+        <MenuItem id="delete">Delete draft permanently</MenuItem>
+      )}
+    </Menu>
+  );
+}
+
+export function FavouriteMark() {
+  return (
+    <span className="inline-flex items-center gap-1.5 text-[15px] text-muted">
+      <Star aria-hidden className="size-4 fill-current" />
+      Favourite
+    </span>
+  );
+}
+
+/** One pack: its picture, name, code, status in words, how far it has got, and the one thing to do next. */
+export function PackCard({ entry, canChange, actions }: { entry: ProjectListEntry; canChange: boolean; actions: PackActions }) {
+  const status = packStatus(entry, canChange);
+  const name = entry.style.styleName;
+  return (
+    <article className="flex min-w-0 flex-col gap-4 rounded-card bg-surface p-5">
+      <div className="flex gap-4">
+        <GarmentPicture categoryId={entry.style.categoryId} decorative className="size-16 shrink-0 text-text" />
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <h2 className="text-body font-semibold break-words text-text">{name}</h2>
+          <p className="font-mono text-[13px] break-all text-muted">{entry.style.styleCode}</p>
+          <p className="text-[15px] text-muted">{kindName(entry)}</p>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <StatusChip tone={status.tone}>{status.label}</StatusChip>
+        {entry.organization.isFavorite && <FavouriteMark />}
+      </div>
+      <p className="text-[15px] text-muted">{progressText(entry.counts)}</p>
+      <div className="mt-auto flex items-center justify-between gap-2">
+        <Button aria-label={`${status.nextAction} ${name}`} data-testid={`open-project-${entry.id}`} onPress={() => actions.onOpen(entry)}>
+          {status.nextAction}
+        </Button>
+        <PackMenu entry={entry} canChange={canChange} actions={actions} />
+      </div>
+    </article>
+  );
+}

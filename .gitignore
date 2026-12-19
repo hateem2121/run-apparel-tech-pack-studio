@@ -1,0 +1,15 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+.data/
+.claude/
+.playwright-cli/
+.dev-checkpoints/
+
+test-results/
+playwright-report/
