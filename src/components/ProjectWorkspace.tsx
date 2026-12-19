@@ -667,7 +667,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
         ref={mainSectionRef}
         tabIndex={-1}
         aria-label="Project work area"
-        className="flex min-w-0 flex-col gap-6 outline-hidden"
+        className="flex min-w-0 scroll-mt-[var(--scroll-offset-gap)] flex-col gap-6 outline-hidden"
       >
         {importOpen && (
           <WorkspaceTool label="the import tool">
