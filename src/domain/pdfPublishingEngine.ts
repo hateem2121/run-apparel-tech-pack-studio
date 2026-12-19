@@ -30,7 +30,6 @@ import {
   BOM_COMPONENT_CATEGORY_LABELS,
   BomEntry,
   ConstructionSpec,
-  CustomSection,
   DecorationSpec,
   DimensionType,
   DrawingAnnotation,
@@ -3558,8 +3557,7 @@ export async function renderTechPackPdfDocument(
     contentWidthPt: number,
     topY: number,
     sec: PdfLogicalSectionModel,
-    isContinuation: boolean,
-    pageIndex: number
+    isContinuation: boolean
   ) => {
     const bannerHeight = sectionBannerHeight;
     markPdfDecoration(page, () => {
@@ -3636,7 +3634,7 @@ export async function renderTechPackPdfDocument(
       sectionTitles: [sec.sectionTitle],
     });
 
-    let cursorY = drawSectionBanner(page, geom.contentWidthPt, geom.contentTopY, sec, isContinuation, pageIndex);
+    let cursorY = drawSectionBanner(page, geom.contentWidthPt, geom.contentTopY, sec, isContinuation);
     if (pageIndex === 1 && layoutModel.effectiveWatermarkText) {
       drawPdfText(page, layoutModel.effectiveWatermarkText, {
         x: PAGE_MARGIN_PT,
@@ -3682,7 +3680,7 @@ export async function renderTechPackPdfDocument(
       ? {
           tracked: previous!,
           cursorY: drawSectionBanner(
-            previous!.page, previous!.contentWidthPt, previousSectionEnd! - 14, sec, false, trackedPages.length
+            previous!.page, previous!.contentWidthPt, previousSectionEnd! - 14, sec, false
           ),
         }
       : createNewPage(sec.preferredOrientation, sec, false);

@@ -296,7 +296,7 @@ export function buildMarketLabelSheet(project: TechPackProject, market: TargetMa
     if (!rn && !company) missing.push('RN number or company name (16 CFR 303.16)');
     if (!origin) missing.push('Country of origin (16 CFR 303.16)');
     if (profile.childSafety?.isChildrensProduct) {
-      const tracking = trackingLabelLines(project, profile);
+      const tracking = trackingLabelLines(profile);
       sections.push({
         heading: "Tracking label (children's product, CPSIA section 103)",
         lines: tracking.map((line) => ({ label: line.label, text: line.text, lang: 'en', status: line.ok ? 'ok' as const : 'missing' as const })),

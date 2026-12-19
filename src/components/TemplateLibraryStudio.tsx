@@ -87,7 +87,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
   const [instStyleCode, setInstStyleCode] = useState<string>('');
   const [instStyleName, setInstStyleName] = useState<string>('');
   const [instSeason, setInstSeason] = useState<string>('');
-  const [instEditingMode, setInstEditingMode] = useState<EditingMode>('guided');
+  const instEditingMode: EditingMode = 'guided';
   const [instBaseUnit, setInstBaseUnit] = useState<MeasurementUnit>('cm');
   const [instSubmitting, setInstSubmitting] = useState<boolean>(false);
   const [instError, setInstError] = useState<string | null>(null);
@@ -100,7 +100,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
   );
   const [draftCategoryInput, setDraftCategoryInput] = useState<ProductCategoryId>('tshirts_polos');
   const [draftProductTypeInput, setDraftProductTypeInput] = useState<string>('T-Shirt');
-  const [draftSubtypeInput, setDraftSubtypeInput] = useState<string>('Custom Variant');
+  const draftSubtypeInput = 'Custom Variant';
   const [draftDescriptionInput, setDraftDescriptionInput] = useState<string>('');
   const [draftSourceTemplateId, setDraftSourceTemplateId] = useState<string>('');
   const [draftSubmitting, setDraftSubmitting] = useState(false);

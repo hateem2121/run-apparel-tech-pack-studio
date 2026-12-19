@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Download, FileSpreadsheet, Image as ImageIcon, Upload } from 'lucide-react';
+import { Check, Download, Image as ImageIcon, Upload } from 'lucide-react';
 import type { Key } from 'react-aria-components';
 import { useMediaQuery } from '../../../components/useMediaQuery';
 import {
