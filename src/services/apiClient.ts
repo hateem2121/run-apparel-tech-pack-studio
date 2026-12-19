@@ -216,15 +216,15 @@ export const techPackApiClient = {
   getSystemStatus(signal?: AbortSignal) {
     return apiRequest<{
       product: string;
-      milestone: string;
-      persistenceAdapter: string;
-      databasePath: string;
-      databaseFile: string;
-      isProductionDurable: boolean;
-      persistenceTier: string;
-      dataLossDisclaimer: string;
-      r2AssetAdapter: string;
-      emailDeliveryAdapter: string;
+      milestone?: string;
+      persistenceAdapter?: string;
+      databasePath?: string;
+      databaseFile?: string;
+      isProductionDurable?: boolean;
+      persistenceTier?: string;
+      dataLossDisclaimer?: string;
+      r2AssetAdapter?: string;
+      emailDeliveryAdapter?: string;
       emailDeliveryMode?: 'email' | 'development_outbox' | 'unavailable';
       invitationTtlHours?: number;
       sessionTtlHours?: number;
@@ -237,15 +237,15 @@ export const techPackApiClient = {
         vectorCraftWasmRuntimeMounted: boolean;
         vectorCraftMountUrl: string;
       };
-      tablesInitialized: string[];
-      appliedMigrations: string[];
+      tablesInitialized?: string[];
+      appliedMigrations?: string[];
       authenticated: boolean;
       authMode: 'session_cookie' | 'development_fixture_preview' | 'unauthenticated';
       csrfToken?: string;
       devAuthFixturesEnabled: boolean;
       bootstrapStatus: {
         isBootstrapped: boolean;
-        adminCount: number;
+        adminCount?: number;
         bootstrapTokenConfigured: boolean;
       };
       activeActor: ActorIdentity | null;
@@ -267,7 +267,7 @@ export const techPackApiClient = {
       devAuthFixturesEnabled: boolean;
       bootstrapStatus: {
         isBootstrapped: boolean;
-        adminCount: number;
+        adminCount?: number;
         bootstrapTokenConfigured: boolean;
       };
     }>('/api/v1/auth/session');
