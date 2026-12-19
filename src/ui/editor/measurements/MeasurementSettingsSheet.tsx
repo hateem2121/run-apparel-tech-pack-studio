@@ -13,6 +13,12 @@ import { Sheet } from '../../components/Sheet';
 import { StatusChip } from '../../components/StatusChip';
 import { TextField } from '../../components/TextField';
 import {
+  focusElementSafely,
+  VALIDATION_HIGHLIGHT_MS,
+  VALIDATION_HIGHLIGHT_RING,
+  type MeasurementSettingsFocusField,
+} from '../focusTarget';
+import {
   DIMENSION_TYPE_LABELS,
   GRADING_METHOD_LABELS,
   VERIFICATION_STATUS_LABELS,
@@ -26,6 +32,7 @@ export type MeasurementSettingsSheetProps = {
   isReadOnly: boolean;
   gradingIssue?: string;
   focusFormula?: boolean;
+  focusField?: MeasurementSettingsFocusField | null;
   onUpdatePom(pomId: string, updater: (pom: PointOfMeasure) => PointOfMeasure): void;
   onOpenCodeDialog(pomId: string): void;
   onOpenRemoveDialog(pomId: string): void;
@@ -49,6 +56,7 @@ export function MeasurementSettingsSheet({
   isReadOnly,
   gradingIssue,
   focusFormula,
+  focusField,
   onUpdatePom,
   onOpenCodeDialog,
   onOpenRemoveDialog,
@@ -58,7 +66,10 @@ export function MeasurementSettingsSheet({
 }: MeasurementSettingsSheetProps) {
   const [stepDraft, setStepDraft] = useState<string | null>(null);
   const [perSizeDrafts, setPerSizeDrafts] = useState<Record<string, string>>({});
+  const [highlightedField, setHighlightedField] = useState<MeasurementSettingsFocusField | null>(null);
   const formulaWrapRef = useRef<HTMLDivElement>(null);
+  const stepWrapRef = useRef<HTMLDivElement>(null);
+  const methodWrapRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setStepDraft(null);
@@ -66,13 +77,28 @@ export function MeasurementSettingsSheet({
   }, [pom?.id, isOpen]);
 
   useEffect(() => {
-    if (isOpen && focusFormula) {
-      requestAnimationFrame(() => {
-        const input = formulaWrapRef.current?.querySelector('input');
-        input?.focus();
-      });
-    }
-  }, [isOpen, focusFormula, pom?.id]);
+    if (!highlightedField) return;
+    const timer = window.setTimeout(() => setHighlightedField(null), VALIDATION_HIGHLIGHT_MS);
+    return () => window.clearTimeout(timer);
+  }, [highlightedField]);
+
+  const effectiveFocusField: MeasurementSettingsFocusField | null =
+    focusField ?? (focusFormula ? 'gradingFormula' : null);
+
+  useEffect(() => {
+    if (!isOpen || !effectiveFocusField) return;
+    setHighlightedField(effectiveFocusField);
+    const frame = requestAnimationFrame(() => {
+      const wrap =
+        effectiveFocusField === 'gradingFormula'
+          ? formulaWrapRef.current
+          : effectiveFocusField === 'stepIncrement'
+            ? stepWrapRef.current
+            : methodWrapRef.current;
+      focusElementSafely(wrap, { isReadOnly, fallbackEl: wrap });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [isOpen, effectiveFocusField, isReadOnly, pom?.id]);
 
   if (!pom) return null;
 
@@ -112,14 +138,24 @@ export function MeasurementSettingsSheet({
           onChange={name => onUpdatePom(pom.id, cur => ({ ...cur, name }))}
         />
 
-        <TextField
-          label="How to measure"
-          multiline
-          placeholder="Say where to place the tape on the flat garment"
-          value={pom.measurementMethod}
-          isReadOnly={isReadOnly}
-          onChange={measurementMethod => onUpdatePom(pom.id, cur => ({ ...cur, measurementMethod }))}
-        />
+        <div
+          ref={methodWrapRef}
+          tabIndex={-1}
+          data-validation-highlight={highlightedField === 'measurementMethod' ? 'true' : undefined}
+          onBlur={() => {
+            if (highlightedField === 'measurementMethod') setHighlightedField(null);
+          }}
+          className={`rounded-card outline-hidden ${highlightedField === 'measurementMethod' ? `${VALIDATION_HIGHLIGHT_RING} p-2` : ''}`}
+        >
+          <TextField
+            label="How to measure"
+            multiline
+            placeholder="Say where to place the tape on the flat garment"
+            value={pom.measurementMethod}
+            isReadOnly={isReadOnly}
+            onChange={measurementMethod => onUpdatePom(pom.id, cur => ({ ...cur, measurementMethod }))}
+          />
+        </div>
 
         {/* Type */}
         <Select
@@ -159,21 +195,39 @@ export function MeasurementSettingsSheet({
           </Select>
 
           {pom.gradingMethod !== 'manual' && (
-            <TextField
-              label={`Step (${pom.unit})`}
-              inputMode="decimal"
-              value={stepDisplay}
-              isReadOnly={isReadOnly}
-              onChange={raw => {
-                setStepDraft(raw);
-                onUpdatePom(pom.id, cur => ({ ...cur, stepIncrement: parseSignedDecimal(raw) }));
+            <div
+              ref={stepWrapRef}
+              tabIndex={-1}
+              data-validation-highlight={highlightedField === 'stepIncrement' ? 'true' : undefined}
+              onBlur={() => {
+                if (highlightedField === 'stepIncrement') setHighlightedField(null);
               }}
-              onBlur={() => setStepDraft(null)}
-            />
+              className={`rounded-card outline-hidden ${highlightedField === 'stepIncrement' ? `${VALIDATION_HIGHLIGHT_RING} p-2` : ''}`}
+            >
+              <TextField
+                label={`Step (${pom.unit})`}
+                inputMode="decimal"
+                value={stepDisplay}
+                isReadOnly={isReadOnly}
+                onChange={raw => {
+                  setStepDraft(raw);
+                  onUpdatePom(pom.id, cur => ({ ...cur, stepIncrement: parseSignedDecimal(raw) }));
+                }}
+                onBlur={() => setStepDraft(null)}
+              />
+            </div>
           )}
 
           {pom.gradingMethod === 'formula' && (
-            <div ref={formulaWrapRef} className="flex flex-col gap-2">
+            <div
+              ref={formulaWrapRef}
+              tabIndex={-1}
+              data-validation-highlight={highlightedField === 'gradingFormula' ? 'true' : undefined}
+              onBlur={() => {
+                if (highlightedField === 'gradingFormula') setHighlightedField(null);
+              }}
+              className={`flex flex-col gap-2 rounded-card outline-hidden ${highlightedField === 'gradingFormula' ? `${VALIDATION_HIGHLIGHT_RING} p-2` : ''}`}
+            >
               <TextField
                 label={`Formula (${pom.gradingFormulaUnit ?? pom.unit})`}
                 description="Try BASE + INDEX * STEP. Use underscores in place of dashes for another code."

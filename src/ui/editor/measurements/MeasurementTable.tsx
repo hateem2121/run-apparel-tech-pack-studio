@@ -12,6 +12,13 @@ import { Button } from '../../components/Button';
 import { DeferredMenu } from '../../components/DeferredMenu';
 import { SearchField } from '../../components/SearchField';
 import { TERMS } from '../../copy/terms';
+import {
+  resolveMeasurementTableAction,
+  VALIDATION_HIGHLIGHT_MS,
+  type ConsumeFocusTarget,
+  type MeasurementSettingsFocusField,
+  type PendingFocusTarget,
+} from '../focusTarget';
 import { applyPomUpdate } from './applyPomUpdate';
 import { BulkCheckSheet } from './BulkCheckSheet';
 import {
@@ -44,6 +51,8 @@ export type MeasurementTableProps = {
   onFocusedPomHandled?: () => void;
   onChangeProjectDraft(next: TechPackProject): void;
   onOpenDrawings?: () => void;
+  focusTarget?: PendingFocusTarget | null;
+  onConsumeFocusTarget?: ConsumeFocusTarget;
 };
 
 const PAGE_SIZE = 50;
@@ -74,11 +83,15 @@ export function MeasurementTable({
   onFocusedPomHandled,
   onChangeProjectDraft,
   onOpenDrawings,
+  focusTarget,
+  onConsumeFocusTarget,
 }: MeasurementTableProps) {
   const editErrorId = useId();
   const [searchQuery, setSearchQuery] = useState('');
   const [settingsPomId, setSettingsPomId] = useState<string | null>(null);
   const [focusFormula, setFocusFormula] = useState(false);
+  const [settingsFocusField, setSettingsFocusField] = useState<MeasurementSettingsFocusField | null>(null);
+  const [highlightedCell, setHighlightedCell] = useState<{ pomId: string; columnIndex: number } | null>(null);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkInitialIds, setBulkInitialIds] = useState<string[] | undefined>(undefined);
   const [codePomId, setCodePomId] = useState<string | null>(null);
@@ -88,6 +101,7 @@ export function MeasurementTable({
   );
   const [scrollShadows, setScrollShadows] = useState({ left: false, right: false });
   const scrollRegionRef = useRef<HTMLDivElement | null>(null);
+  const lastConsumedNonceRef = useRef<number | null>(null);
 
   const resolvedActor = actor ?? { userId: actorId, displayName: 'User', role: 'customer' as WorkspaceRole };
 
@@ -163,10 +177,105 @@ export function MeasurementTable({
   useEffect(() => {
     setSearchQuery('');
     setSettingsPomId(null);
+    setSettingsFocusField(null);
+    setHighlightedCell(null);
     setBulkOpen(false);
     setCodePomId(null);
     setRemovePomId(null);
   }, [project.id]);
+
+  useEffect(() => {
+    if (!highlightedCell) return;
+    const timer = window.setTimeout(() => setHighlightedCell(null), VALIDATION_HIGHLIGHT_MS);
+    return () => window.clearTimeout(timer);
+  }, [highlightedCell]);
+
+  const nonBaseSizeCodes = useMemo(
+    () => sizes.filter(size => !size.isBaseSize).map(size => size.code),
+    [sizes],
+  );
+
+  useEffect(() => {
+    if (!focusTarget) return;
+    if (focusTarget.section !== 'measurements' && focusTarget.section !== 'grading') return;
+    if (lastConsumedNonceRef.current === focusTarget.nonce) return;
+
+    if (!focusTarget.entityId) {
+      lastConsumedNonceRef.current = focusTarget.nonce;
+      onConsumeFocusTarget?.(focusTarget.nonce, true);
+      return;
+    }
+
+    const sortedIdx = sortedRows.findIndex(r => r.id === focusTarget.entityId);
+    if (sortedIdx < 0) {
+      lastConsumedNonceRef.current = focusTarget.nonce;
+      onConsumeFocusTarget?.(focusTarget.nonce, true);
+      return;
+    }
+
+    const visibleIdx = rows.findIndex(r => r.id === focusTarget.entityId);
+    if (visibleIdx < 0) {
+      if (searchQuery.trim()) {
+        setSearchQuery('');
+        return;
+      }
+      lastConsumedNonceRef.current = focusTarget.nonce;
+      onConsumeFocusTarget?.(focusTarget.nonce, true);
+      return;
+    }
+
+    const targetPage = Math.floor(visibleIdx / PAGE_SIZE);
+    if (table.state.pagination.pageIndex !== targetPage) {
+      table.setPageIndex(targetPage);
+      return;
+    }
+
+    const rowOnPage = visibleIdx % PAGE_SIZE;
+    const targetPom = pageRows[rowOnPage];
+    if (!targetPom || targetPom.id !== focusTarget.entityId) return;
+
+    lastConsumedNonceRef.current = focusTarget.nonce;
+    const action = resolveMeasurementTableAction(focusTarget, nonBaseSizeCodes);
+
+    if (action.type === 'settings') {
+      setActive({ row: rowOnPage, column: 0 });
+      setHighlightedCell({ pomId: targetPom.id, columnIndex: 0 });
+      setFocusFormula(action.focusField === 'gradingFormula');
+      setSettingsFocusField(action.focusField);
+      setSettingsPomId(targetPom.id);
+      requestAnimationFrame(() => {
+        cellRefs.current.get(key(rowOnPage, 0))?.scrollIntoView({ block: 'center', inline: 'center' });
+      });
+    } else {
+      const clampedCol = Math.max(0, Math.min(columns.length, action.columnIndex));
+      setSettingsPomId(null);
+      setSettingsFocusField(null);
+      setFocusFormula(false);
+      editOpen.current = false;
+      setEditing(null);
+      focusWanted.current = true;
+      setActive({ row: rowOnPage, column: clampedCol });
+      setHighlightedCell({ pomId: targetPom.id, columnIndex: clampedCol });
+      requestAnimationFrame(() => {
+        const cell = cellRefs.current.get(key(rowOnPage, clampedCol));
+        cell?.scrollIntoView({ block: 'center', inline: 'center' });
+        cell?.focus({ preventScroll: true });
+      });
+    }
+
+    onConsumeFocusTarget?.(focusTarget.nonce, false);
+  }, [
+    columns.length,
+    focusTarget,
+    nonBaseSizeCodes,
+    onConsumeFocusTarget,
+    pageRows,
+    rows,
+    searchQuery,
+    sortedRows,
+    table,
+    table.state.pagination.pageIndex,
+  ]);
 
   useEffect(() => {
     if (focusWanted.current && !editing) {
@@ -748,6 +857,7 @@ export function MeasurementTable({
             if (!open) {
               setSettingsPomId(null);
               setFocusFormula(false);
+              setSettingsFocusField(null);
             }
           }}
           pom={settingsPom}
@@ -755,6 +865,7 @@ export function MeasurementTable({
           isReadOnly={isReadOnly}
           gradingIssue={settingsGradingIssue}
           focusFormula={focusFormula}
+          focusField={settingsFocusField}
           onUpdatePom={handleUpdatePom}
           onOpenCodeDialog={id => {
             setSettingsPomId(null);
