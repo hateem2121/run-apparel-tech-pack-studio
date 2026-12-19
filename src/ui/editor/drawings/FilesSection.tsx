@@ -133,9 +133,20 @@ export function FilesSection({
       </div>
 
       <StatusMessage
-        message={banner?.text ?? null}
-        tone={banner?.tone === 'err' ? 'error' : 'success'}
-        className={`rounded-card bg-raised p-3 text-[15px] ${banner?.tone === 'err' ? 'text-danger' : 'text-accent'}`}
+        message={banner?.text ?? assetsError ?? null}
+        tone={banner ? (banner.tone === 'err' ? 'error' : 'success') : 'error'}
+        action={
+          !banner && assetsError && onRetryLoadAssets ? (
+            <Button size="small" isDisabled={assetsLoading} onPress={onRetryLoadAssets}>
+              {assetsLoading ? 'Retrying…' : 'Retry'}
+            </Button>
+          ) : undefined
+        }
+        className={
+          !banner && assetsError
+            ? 'flex flex-wrap items-center justify-between gap-3 rounded-card bg-raised p-4 text-[15px] text-danger'
+            : `rounded-card bg-raised p-3 text-[15px] ${banner?.tone === 'err' ? 'text-danger' : 'text-accent'}`
+        }
       />
 
       {!isReadOnly && (
@@ -175,20 +186,6 @@ export function FilesSection({
             isSelected={sharedWithStaff}
             onChange={setSharedWithStaff}
           />
-        </div>
-      )}
-
-      {assetsError && (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-raised p-4 text-[15px] text-danger"
-        >
-          <p className="m-0">{assetsError}</p>
-          {onRetryLoadAssets && (
-            <Button size="small" isDisabled={assetsLoading} onPress={onRetryLoadAssets}>
-              {assetsLoading ? 'Retrying…' : 'Retry'}
-            </Button>
-          )}
         </div>
       )}
 
