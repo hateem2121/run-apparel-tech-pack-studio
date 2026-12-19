@@ -12,6 +12,8 @@ export type MeasurementStepProps = {
   project: TechPackProject;
   isReadOnly: boolean;
   actorId: string;
+  focusedPomId?: string | null;
+  onFocusedPomHandled?: () => void;
   onChangeProjectDraft(next: TechPackProject): void;
   /** Switch to spreadsheet Table view for grading formulas or bulk checks. */
   onOpenExpert?: () => void;
@@ -21,7 +23,15 @@ export type MeasurementStepProps = {
  * The Card view of the Measurements step: one measurement at a time alongside
  * the interactive garment measurement diagram, with Back/Next and quick jump list.
  */
-export function MeasurementStep({ project, isReadOnly, actorId, onChangeProjectDraft, onOpenExpert }: MeasurementStepProps) {
+export function MeasurementStep({
+  project,
+  isReadOnly,
+  actorId,
+  focusedPomId,
+  onFocusedPomHandled,
+  onChangeProjectDraft,
+  onOpenExpert,
+}: MeasurementStepProps) {
   const rows = useMemo(
     () => project.pointsOfMeasure.toSorted((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
     [project.pointsOfMeasure],
@@ -36,6 +46,16 @@ export function MeasurementStep({ project, isReadOnly, actorId, onChangeProjectD
   useEffect(() => {
     if (index !== clampedIndex) setIndex(clampedIndex);
   }, [index, clampedIndex]);
+
+  useEffect(() => {
+    if (!focusedPomId) return;
+    const targetIdx = rows.findIndex(r => r.id === focusedPomId);
+    if (targetIdx >= 0) {
+      setIndex(targetIdx);
+      setMoved(true);
+    }
+    onFocusedPomHandled?.();
+  }, [focusedPomId, rows, onFocusedPomHandled]);
 
   useEffect(() => {
     if (moved) headingRef.current?.focus();

@@ -1,5 +1,6 @@
-import { useRef } from 'react';
-import { Camera, Trash2 } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { Camera, MapPin, Trash2 } from 'lucide-react';
+import { formatRoundSizes } from '../../../domain/sampleEngine';
 import {
   SAMPLE_DECISION_LABELS,
   SAMPLE_STAGE_LABELS,
@@ -15,6 +16,8 @@ import { Select, SelectItem } from '../../components/Select';
 import { Sheet } from '../../components/Sheet';
 import { TextField } from '../../components/TextField';
 import { SAMPLES_STEP } from '../../copy/terms';
+import { PhotoMarkupDialog } from './PhotoMarkupDialog';
+import { setPhotoAnnotations } from './sampleChanges';
 
 export type RoundDetailsSheetProps = {
   isOpen: boolean;
@@ -54,16 +57,18 @@ export function RoundDetailsSheet({
   onRemove,
 }: RoundDetailsSheetProps) {
   const photoInputRef = useRef<HTMLInputElement>(null);
+  const [markupAssetId, setMarkupAssetId] = useState<string | null>(null);
   if (!round) return null;
 
   const decided = round.decision !== 'pending';
   const showSignOff = round.stage === 'pre_production' || round.stage === 'top_of_production';
+  const markupIdx = markupAssetId ? round.photoAssetIds.indexOf(markupAssetId) : -1;
 
   return (
     <Sheet
       isOpen={isOpen}
       onOpenChange={onOpenChange}
-      title={`Round ${round.roundNumber}: ${round.label || SAMPLE_STAGE_LABELS[round.stage]}`}
+      title={`Round ${round.roundNumber}: ${round.label || SAMPLE_STAGE_LABELS[round.stage]} (${formatRoundSizes(round)})`}
     >
       <div className="flex flex-col gap-6">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -146,26 +151,72 @@ export function RoundDetailsSheet({
             <p className="text-label text-muted">No sample photos uploaded yet.</p>
           ) : (
             <ul className="flex flex-wrap gap-2">
-              {round.photoAssetIds.map((assetId, idx) => (
-                <li key={assetId}>
-                  <a
-                    href={`/api/v1/assets/${encodeURIComponent(assetId)}/download`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="block overflow-hidden rounded-button bg-raised"
-                  >
-                    <img
-                      src={`/api/v1/assets/${encodeURIComponent(assetId)}/download`}
-                      alt={`Round ${round.roundNumber}, photo ${idx + 1}`}
-                      loading="lazy"
-                      className="size-20 object-cover"
-                    />
-                  </a>
-                </li>
-              ))}
+              {round.photoAssetIds.map((assetId, idx) => {
+                const count = round.photoAnnotations?.[assetId]?.length ?? 0;
+                return (
+                  <li key={assetId} className="flex flex-col items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setMarkupAssetId(assetId)}
+                      aria-label={`Markup Round ${round.roundNumber} photo ${idx + 1}${count > 0 ? ` (${count} callouts)` : ''}`}
+                      className="group relative block cursor-pointer overflow-hidden rounded-button bg-raised outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
+                    >
+                      <img
+                        src={`/api/v1/assets/${encodeURIComponent(assetId)}/download`}
+                        alt={`Round ${round.roundNumber}, photo ${idx + 1}`}
+                        loading="lazy"
+                        className="size-20 object-cover transition-opacity group-hover:opacity-85"
+                      />
+                      {count > 0 && (
+                        <span
+                          data-testid={`round-photo-badge-${assetId}`}
+                          className="absolute right-1 top-1 inline-flex items-center gap-0.5 rounded-full bg-[#b91c1c] px-1.5 py-0.5 font-mono text-micro font-bold text-white shadow"
+                        >
+                          <MapPin className="size-3" aria-hidden />
+                          {count}
+                        </span>
+                      )}
+                    </button>
+                    {!isReadOnly && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdate(cur => ({
+                            ...cur,
+                            photoAssetIds: cur.photoAssetIds.filter(id => id !== assetId),
+                            photoAnnotations: setPhotoAnnotations(cur.photoAnnotations, assetId, []),
+                          }))
+                        }
+                        className="cursor-pointer text-micro font-semibold text-danger underline"
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>
+
+        {markupAssetId && (
+          <PhotoMarkupDialog
+            isOpen={markupAssetId !== null}
+            onOpenChange={open => {
+              if (!open) setMarkupAssetId(null);
+            }}
+            assetId={markupAssetId}
+            title={`Round ${round.roundNumber} photo ${markupIdx >= 0 ? markupIdx + 1 : ''} markup`}
+            annotations={round.photoAnnotations?.[markupAssetId] ?? []}
+            isReadOnly={isReadOnly}
+            onSave={next =>
+              onUpdate(cur => ({
+                ...cur,
+                photoAnnotations: setPhotoAnnotations(cur.photoAnnotations, markupAssetId, next),
+              }))
+            }
+          />
+        )}
 
         {showSignOff && (
           <div className="flex flex-col gap-3 rounded-card bg-surface p-4">

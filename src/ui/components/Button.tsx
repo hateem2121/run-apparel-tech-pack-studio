@@ -1,8 +1,20 @@
-import { Button as AriaButton, composeRenderProps, type ButtonProps as AriaButtonProps } from 'react-aria-components';
+import {
+  Button as AriaButton,
+  ToggleButton as AriaToggleButton,
+  composeRenderProps,
+  type ButtonProps as AriaButtonProps,
+  type ToggleButtonProps as AriaToggleButtonProps,
+} from 'react-aria-components';
 
 type ButtonVariant = 'primary' | 'secondary' | 'quiet' | 'link';
 
 export type ButtonProps = AriaButtonProps & {
+  variant?: ButtonVariant;
+  /** "small" sets 15px text for bars like the header; both sizes stay 44px tall. */
+  size?: 'regular' | 'small';
+};
+
+export type ToggleButtonProps = AriaToggleButtonProps & {
   variant?: ButtonVariant;
   /** "small" sets 15px text for bars like the header; both sizes stay 44px tall. */
   size?: 'regular' | 'small';
@@ -35,6 +47,21 @@ const VARIANTS: Record<ButtonVariant, string> = {
 export function Button({ variant = 'secondary', size = 'regular', className, ...props }: ButtonProps) {
   return (
     <AriaButton
+      {...props}
+      data-variant={variant}
+      className={composeRenderProps(className, extra =>
+        [BASE, variant === 'link' ? (size === 'small' ? 'text-label' : 'text-body') : SIZES[size], VARIANTS[variant], extra].filter(Boolean).join(' '),
+      )}
+    />
+  );
+}
+
+/**
+ * Accessible toggle button exposing `aria-pressed` semantics via react-aria-components.
+ */
+export function ToggleButton({ variant = 'secondary', size = 'regular', className, ...props }: ToggleButtonProps) {
+  return (
+    <AriaToggleButton
       {...props}
       data-variant={variant}
       className={composeRenderProps(className, extra =>

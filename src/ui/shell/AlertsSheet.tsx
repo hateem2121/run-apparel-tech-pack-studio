@@ -3,6 +3,7 @@ import { useState } from 'react';
 import type { WorkflowNotificationRecord } from '../../domain/submissionWorkflowSchemas';
 import { Button } from '../components/Button';
 import { Sheet } from '../components/Sheet';
+import { SkeletonAlertList } from '../components/Skeleton';
 import { StatusChip } from '../components/StatusChip';
 
 export type AlertsSheetProps = {
@@ -90,6 +91,12 @@ export function AlertsSheet(props: AlertsSheetProps) {
             </div>
           )}
           {error && <p role="alert" className="rounded-card bg-wash p-4">{error}</p>}
+          {loading && notifications.length === 0 && (
+            <div aria-busy="true">
+              <SkeletonAlertList />
+            </div>
+          )}
+
           {!loading && !loadFailed && notifications.length === 0 && (
             <p className="rounded-card bg-surface p-4 text-muted">No alerts yet. Sent packs, feedback and review decisions show up here.</p>
           )}

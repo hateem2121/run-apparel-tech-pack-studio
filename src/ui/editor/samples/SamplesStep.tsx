@@ -5,6 +5,7 @@ import {
   baseSizeCode,
   BULK_RELEASE_LABELS,
   bulkReleaseStatus,
+  formatRoundSizes,
   sortedSampleRounds,
 } from '../../../domain/sampleEngine';
 import {
@@ -13,6 +14,8 @@ import {
   type SampleRound,
   type SampleStage,
 } from '../../../domain/sampleSchemas';
+import type { FactoryComment } from '../../../domain/factoryCommentSchemas';
+import type { PortalLanguageCode } from '../../../domain/factoryTranslation';
 import type { TechPackProject, WorkspaceRole } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
 import { Button } from '../../components/Button';
@@ -29,14 +32,21 @@ import {
   startSampleRound,
   updateFitComment,
   updateRoundMeasurement,
+  updateRoundSizeMeasurement,
   updateSampleRound,
 } from './sampleChanges';
 
 export type SamplesStepProps = {
   project: TechPackProject;
   isReadOnly: boolean;
+  canPostLiveFactoryComments?: boolean;
+  canReplyFactoryComments?: boolean;
   actor: { userId: string; displayName: string; role: WorkspaceRole };
   view?: 'simple' | 'expert';
+  portalLanguage?: PortalLanguageCode;
+  onPortalLanguageChange?: (lang: PortalLanguageCode) => void;
+  onFactoryCommentUpdated?: (comment: FactoryComment) => void;
+  onNavigateToPom?: (pomId: string) => void;
   onChange(next: TechPackProject): void;
 };
 
@@ -78,31 +88,66 @@ async function photoToJpegBase64(file: File): Promise<string> {
 export function SamplesStep({
   project,
   isReadOnly,
+  canPostLiveFactoryComments,
+  canReplyFactoryComments,
   actor,
   view = 'simple',
+  portalLanguage,
+  onPortalLanguageChange,
+  onFactoryCommentUpdated,
+  onNavigateToPom,
   onChange,
 }: SamplesStepProps) {
   const rounds = useMemo(() => sortedSampleRounds(project), [project]);
   const base = baseSizeCode(project);
+  const allSizeCodes = useMemo(() => project.sizeSystem.sizes.map(s => s.code), [project.sizeSystem.sizes]);
   const [stage, setStage] = useState<SampleStage>(rounds.length === 0 ? 'proto' : 'fit');
   const [sizeCode, setSizeCode] = useState(base ?? project.sizeSystem.sizes[0]?.code ?? '');
+  const [selectedSizes, setSelectedSizes] = useState<string[]>(allSizeCodes);
   const [openRoundId, setOpenRoundId] = useState<string | null>(rounds[rounds.length - 1]?.id ?? null);
   const [detailsRoundId, setDetailsRoundId] = useState<string | null>(null);
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const [uploading, setUploading] = useState<string | null>(null);
+
+  const isMultiSizeStage = stage === 'size_set';
+  const effectiveSelectedSizes = useMemo(
+    () => selectedSizes.filter(code => allSizeCodes.includes(code)),
+    [selectedSizes, allSizeCodes],
+  );
 
   const release = useMemo(() => bulkReleaseStatus(project), [project]);
   const showReleaseBanner =
     release.status !== 'no_pp_sample' || (project.compliance?.productionOrders ?? []).length > 0;
   const detailsRound = rounds.find(r => r.id === detailsRoundId) ?? null;
 
+  const handleStageChange = (nextStage: SampleStage) => {
+    setStage(nextStage);
+    if (nextStage === 'size_set') {
+      setSelectedSizes(allSizeCodes);
+    }
+  };
+
+  const toggleSizeSelection = (code: string) => {
+    setSelectedSizes(prev => {
+      const valid = prev.filter(c => allSizeCodes.includes(c));
+      if (valid.includes(code)) {
+        return valid.filter(c => c !== code);
+      }
+      return allSizeCodes.filter(c => c === code || valid.includes(c));
+    });
+  };
+
   const handleStartRound = () => {
     try {
+      const targetSizes = isMultiSizeStage
+        ? effectiveSelectedSizes
+        : [sizeCode || base || project.sizeSystem.sizes[0]?.code || ''].filter(Boolean);
       const { project: next, created } = startSampleRound(
         project,
         {
           stage,
-          sizeCode: sizeCode || base || project.sizeSystem.sizes[0]?.code || '',
+          sizeCode: targetSizes[0],
+          sizeCodes: targetSizes,
           factoryName: rounds[rounds.length - 1]?.factoryName ?? '',
           requestedOn: todayIso(),
         },
@@ -113,7 +158,7 @@ export function SamplesStep({
       setOpenRoundId(created.id);
       setMessage({
         tone: 'ok',
-        text: `Round ${created.roundNumber} started for size ${created.sizeCode}. Type the measured values below.`,
+        text: `Round ${created.roundNumber} started for ${formatRoundSizes(created)}. Type or paste the measured values below.`,
       });
     } catch (error) {
       setMessage({
@@ -131,12 +176,14 @@ export function SamplesStep({
         result.applied.length === 0
           ? 'No measurement changes were waiting.'
           : `Updated ${result.applied
-              .map(c => `${c.pomCode} ${c.fromValue ?? '—'} → ${c.toValue} ${c.unit}`)
-              .join(', ')} for size ${round.sizeCode}.`;
+              .map(c => `${c.pomCode} (${c.sizeCode}: ${c.fromValue ?? '—'} → ${c.toValue} ${c.unit})`)
+              .join(', ')}.`;
       const skippedText =
         result.skipped.length === 0
           ? ''
-          : ` Not applied: ${result.skipped.map(s => `${s.pomCode} (${s.reason})`).join(', ')}.`;
+          : ` Not applied: ${result.skipped
+              .map(s => `${s.pomCode}${s.sizeCode ? ` (${s.sizeCode})` : ''} (${s.reason})`)
+              .join(', ')}.`;
       setMessage({
         tone: result.skipped.length ? 'error' : 'ok',
         text: `${appliedText}${skippedText} Save the pack to keep these changes.`,
@@ -240,7 +287,7 @@ export function SamplesStep({
               label="Sample type"
               value={stage}
               onChange={key => {
-                if (key !== null) setStage(SampleStageSchema.parse(String(key)));
+                if (key !== null) handleStageChange(SampleStageSchema.parse(String(key)));
               }}
             >
               {SampleStageSchema.options.map(option => (
@@ -250,23 +297,71 @@ export function SamplesStep({
               ))}
             </Select>
 
-            <Select
-              label="Size measured"
-              value={sizeCode}
-              onChange={key => {
-                if (key !== null) setSizeCode(String(key));
-              }}
-            >
-              {project.sizeSystem.sizes.map(size => (
-                <SelectItem key={size.id} id={size.code}>
-                  {`${size.code}${size.isBaseSize ? ' (starting size)' : ''}`}
-                </SelectItem>
-              ))}
-            </Select>
+            {isMultiSizeStage ? (
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-label font-semibold text-text">
+                    Sizes measured ({effectiveSelectedSizes.length})
+                  </span>
+                  {effectiveSelectedSizes.length < allSizeCodes.length && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSizes(allSizeCodes)}
+                      className="cursor-pointer text-meta font-semibold text-accent underline"
+                    >
+                      Select all
+                    </button>
+                  )}
+                </div>
+                <div
+                  role="group"
+                  aria-label="Sizes measured"
+                  data-testid="size-set-selector"
+                  className="flex min-h-11 flex-wrap items-center gap-1.5 rounded-button border border-line-control bg-raised p-1.5"
+                >
+                  {project.sizeSystem.sizes.map(size => {
+                    const checked = effectiveSelectedSizes.includes(size.code);
+                    return (
+                      <button
+                        key={size.id}
+                        type="button"
+                        aria-pressed={checked}
+                        data-testid={`size-toggle-${size.code}`}
+                        onClick={() => toggleSizeSelection(size.code)}
+                        className={`min-h-8 cursor-pointer rounded-button px-2.5 font-mono text-compact font-semibold outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+                          checked
+                            ? 'bg-accent text-white'
+                            : 'bg-wash text-muted hover:text-text'
+                        }`}
+                      >
+                        {size.code}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <Select
+                label="Size measured"
+                value={sizeCode}
+                onChange={key => {
+                  if (key !== null) setSizeCode(String(key));
+                }}
+              >
+                {project.sizeSystem.sizes.map(size => (
+                  <SelectItem key={size.id} id={size.code}>
+                    {`${size.code}${size.isBaseSize ? ' (starting size)' : ''}`}
+                  </SelectItem>
+                ))}
+              </Select>
+            )}
 
             <div>
               <Button
-                isDisabled={!sizeCode || project.pointsOfMeasure.length === 0}
+                isDisabled={
+                  (isMultiSizeStage ? effectiveSelectedSizes.length === 0 : !sizeCode) ||
+                  project.pointsOfMeasure.length === 0
+                }
                 onPress={handleStartRound}
               >
                 <Plus className="size-4" aria-hidden />
@@ -319,6 +414,9 @@ export function SamplesStep({
                     onUpdateMeasurement={(pomId, patch) =>
                       onChange(updateRoundMeasurement(project, round.id, pomId, patch, now()))
                     }
+                    onUpdateSizeMeasurement={(pomId, targetSize, patch) =>
+                      onChange(updateRoundSizeMeasurement(project, round.id, pomId, targetSize, patch, now()))
+                    }
                     onAddComment={draft => onChange(addFitComment(project, round.id, draft, now()))}
                     onUpdateComment={(commentId, patch) =>
                       onChange(updateFitComment(project, round.id, commentId, patch, now()))
@@ -342,7 +440,14 @@ export function SamplesStep({
       <FactoryCommentsSection
         project={project}
         isReadOnly={isReadOnly}
+        canPostLiveFactoryComments={canPostLiveFactoryComments}
+        canReplyFactoryComments={canReplyFactoryComments}
         actorId={actor.userId}
+        actorRole={actor.role}
+        portalLanguage={portalLanguage}
+        onPortalLanguageChange={onPortalLanguageChange}
+        onFactoryCommentUpdated={onFactoryCommentUpdated}
+        onNavigateToPom={onNavigateToPom}
         onChange={onChange}
       />
 

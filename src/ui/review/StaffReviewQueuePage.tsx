@@ -10,6 +10,7 @@ import { Button } from '../components/Button';
 import { SearchField } from '../components/SearchField';
 import { Select, SelectItem } from '../components/Select';
 import { Sheet } from '../components/Sheet';
+import { SkeletonSubmissionList } from '../components/Skeleton';
 import { StatusChip } from '../components/StatusChip';
 import { STAFF_REVIEW } from '../copy/terms';
 import {
@@ -257,6 +258,12 @@ export function StaffReviewQueuePage({
             <Button size="small" onPress={() => setRefresh(previous => previous + 1)}>
               Try again
             </Button>
+          </div>
+        )}
+
+        {isLoading && (
+          <div aria-busy="true">
+            <SkeletonSubmissionList />
           </div>
         )}
 

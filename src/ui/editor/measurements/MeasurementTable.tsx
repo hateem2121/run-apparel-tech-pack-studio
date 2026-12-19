@@ -39,6 +39,8 @@ export type MeasurementTableProps = {
   actorId: string;
   actor?: { userId: string; displayName: string; role: WorkspaceRole };
   validationFindings?: ValidationFinding[];
+  focusedPomId?: string | null;
+  onFocusedPomHandled?: () => void;
   onChangeProjectDraft(next: TechPackProject): void;
   onOpenDrawings?: () => void;
 };
@@ -67,6 +69,8 @@ export function MeasurementTable({
   actorId,
   actor,
   validationFindings = [],
+  focusedPomId,
+  onFocusedPomHandled,
   onChangeProjectDraft,
   onOpenDrawings,
 }: MeasurementTableProps) {
@@ -118,6 +122,18 @@ export function MeasurementTable({
 
   const [active, setActive] = useState({ row: 0, column: 0 });
   const [editing, setEditing] = useState<{ text: string; error?: string } | null>(null);
+
+  useEffect(() => {
+    if (!focusedPomId) return;
+    setSearchQuery('');
+    const idx = sortedRows.findIndex(r => r.id === focusedPomId);
+    if (idx >= 0) {
+      const targetPage = Math.floor(idx / PAGE_SIZE);
+      table.setPageIndex(targetPage);
+      setActive({ row: idx % PAGE_SIZE, column: 2 });
+    }
+    onFocusedPomHandled?.();
+  }, [focusedPomId, sortedRows, table, onFocusedPomHandled]);
   const [message, setMessage] = useState('');
   const lastLocalPomsRef = useRef(project.pointsOfMeasure);
   const cellRefs = useRef(new Map<string, HTMLTableCellElement>());
