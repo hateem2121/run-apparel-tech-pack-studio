@@ -119,7 +119,7 @@ function NewPackSteps({
   const [code, setCode] = useState('');
   const [unit, setUnit] = useState<MeasurementUnit>(selectedTemplate?.recommendedBaseUnit ?? 'cm');
   const [unitChosenByUser, setUnitChosenByUser] = useState(false);
-  const [view] = useState<'guided' | 'professional'>('guided');
+  const view: 'guided' | 'professional' = 'guided';
   const [season, setSeason] = useState('');
   const [folder, setFolder] = useState('');
   const [reference, setReference] = useState('');

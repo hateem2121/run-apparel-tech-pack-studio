@@ -4,6 +4,7 @@ import type { ProjectAssetCategory, ProjectAssetRecord, TechPackProject } from '
 import { techPackApiClient } from '../../../services/apiClient';
 import { Button } from '../../components/Button';
 import { CheckboxRow } from '../../components/CheckboxRow';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { Select, SelectItem } from '../../components/Select';
 import { StatusChip } from '../../components/StatusChip';
 import { DRAWINGS_STEP } from '../../copy/terms';
@@ -37,20 +38,52 @@ function resolveMimeType(file: File): string {
 export function FilesSection({
   projectId,
   assets,
+  assetsLoading = false,
+  assetsError = null,
   isReadOnly,
   onAssetsChange,
   onProjectUpdated,
+  onRetryLoadAssets,
 }: {
   projectId: string;
   assets: ProjectAssetRecord[];
+  assetsLoading?: boolean;
+  assetsError?: string | null;
   isReadOnly: boolean;
   onAssetsChange(next: ProjectAssetRecord[]): void;
   onProjectUpdated?(next: TechPackProject): void;
+  onRetryLoadAssets?: () => void;
 }) {
   const [category, setCategory] = useState<ProjectAssetCategory>('technical_drawing');
   const [sharedWithStaff, setSharedWithStaff] = useState(true);
   const [banner, setBanner] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirmDeleteAsset, setConfirmDeleteAsset] = useState<ProjectAssetRecord | null>(null);
+  const [deletingAssetId, setDeletingAssetId] = useState<string | null>(null);
+
+  const handleConfirmDelete = async () => {
+    if (!confirmDeleteAsset || deletingAssetId || isReadOnly) return;
+    const target = confirmDeleteAsset;
+    setDeletingAssetId(target.id);
+    setBanner(null);
+    try {
+      const res = await techPackApiClient.deleteProjectAsset(projectId, target.id);
+      onAssetsChange(assets.filter(a => a.id !== target.id));
+      if (res.project) {
+        onProjectUpdated?.(res.project);
+      }
+      setBanner({ tone: 'ok', text: `Removed ${target.fileName}.` });
+      setConfirmDeleteAsset(null);
+    } catch (err) {
+      setBanner({
+        tone: 'err',
+        text: err instanceof Error ? err.message : `Could not remove ${target.fileName}. Try again.`,
+      });
+      setConfirmDeleteAsset(null);
+    } finally {
+      setDeletingAssetId(null);
+    }
+  };
 
   const handleUpload = async (file: File | undefined) => {
     if (!file || isReadOnly) return;
@@ -148,8 +181,24 @@ export function FilesSection({
         </div>
       )}
 
+      {assetsError && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-raised p-4 text-[15px] text-danger"
+        >
+          <p className="m-0">{assetsError}</p>
+          {onRetryLoadAssets && (
+            <Button size="small" isDisabled={assetsLoading} onPress={onRetryLoadAssets}>
+              {assetsLoading ? 'Retrying…' : 'Retry'}
+            </Button>
+          )}
+        </div>
+      )}
+
       {assets.length === 0 ? (
-        <p className="text-[15px] text-muted">{DRAWINGS_STEP.noFiles}</p>
+        assetsError ? null : (
+          <p className="text-[15px] text-muted">{assetsLoading ? 'Loading files…' : DRAWINGS_STEP.noFiles}</p>
+        )
       ) : (
         <ul className="grid gap-3 sm:grid-cols-2">
           {assets.map(asset => {
@@ -203,16 +252,12 @@ export function FilesSection({
                       size="small"
                       variant="quiet"
                       className="text-danger"
-                      onPress={async () => {
-                        const res = await techPackApiClient.deleteProjectAsset(projectId, asset.id);
-                        onAssetsChange(assets.filter(a => a.id !== asset.id));
-                        if (res.project) {
-                          onProjectUpdated?.(res.project);
-                        }
-                      }}
+                      aria-label={`Remove ${asset.fileName}`}
+                      isDisabled={deletingAssetId === asset.id}
+                      onPress={() => setConfirmDeleteAsset(asset)}
                     >
                       <Trash2 aria-hidden className="size-4" />
-                      Remove
+                      {deletingAssetId === asset.id ? 'Removing…' : 'Remove'}
                     </Button>
                   )}
                 </div>
@@ -221,6 +266,21 @@ export function FilesSection({
           })}
         </ul>
       )}
+
+      <ConfirmDialog
+        isOpen={confirmDeleteAsset !== null}
+        title="Remove file permanently?"
+        itemName={confirmDeleteAsset?.fileName ?? ''}
+        warningText="This permanently deletes the file from this tech pack and removes any links to it. This cannot be undone."
+        confirmLabel="Remove permanently"
+        pendingLabel="Removing…"
+        cancelLabel="Keep file"
+        isPending={deletingAssetId !== null}
+        onConfirm={() => void handleConfirmDelete()}
+        onCancel={() => {
+          if (!deletingAssetId) setConfirmDeleteAsset(null);
+        }}
+      />
     </section>
   );
 }

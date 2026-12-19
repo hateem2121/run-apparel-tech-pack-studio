@@ -160,7 +160,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
   );
   const [draftCategoryInput, setDraftCategoryInput] = useState<ProductCategoryId>('tshirts_polos');
   const [draftProductTypeInput, setDraftProductTypeInput] = useState<string>('T-Shirt');
-  const [draftSubtypeInput] = useState<string>('Custom Variant');
+  const draftSubtypeInput = 'Custom Variant';
   const [draftDescriptionInput, setDraftDescriptionInput] = useState<string>('');
   const [draftSourceTemplateId, setDraftSourceTemplateId] = useState<string>('');
   const [draftSubmitting, setDraftSubmitting] = useState(false);
