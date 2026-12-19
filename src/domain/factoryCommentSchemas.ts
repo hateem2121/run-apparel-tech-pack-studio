@@ -17,10 +17,15 @@ export const FactoryCommentFileSchema = z.object({
   author: z.string().trim().min(1).max(120),
   factory: z.string().trim().max(140).default(''),
   savedAt: z.string().max(40).default(''),
-  comments: z.array(z.object({
-    about: z.string().trim().max(160).default('General'),
-    text: z.string().trim().min(1).max(2000),
-  })).min(1).max(200),
+  comments: z
+    .array(
+      z.object({
+        about: z.string().trim().max(160).default('General'),
+        text: z.string().trim().min(1).max(2000),
+      }),
+    )
+    .min(1)
+    .max(200),
 });
 export type FactoryCommentFile = z.infer<typeof FactoryCommentFileSchema>;
 

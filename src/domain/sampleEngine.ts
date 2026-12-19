@@ -1,16 +1,5 @@
-import {
-  convertDimensionUnit,
-  fromScaledInt,
-  recalculatePomGrading,
-  toScaledInt,
-} from './measurementEngine';
-import type {
-  FitComment,
-  SampleMeasurement,
-  SampleRound,
-  SampleSizeMeasurement,
-  SampleStage,
-} from './sampleSchemas';
+import { convertDimensionUnit, fromScaledInt, recalculatePomGrading, toScaledInt } from './measurementEngine';
+import type { FitComment, SampleMeasurement, SampleRound, SampleSizeMeasurement, SampleStage } from './sampleSchemas';
 import { SAMPLE_STAGE_LABELS } from './sampleSchemas';
 import {
   type PointOfMeasure,
@@ -20,13 +9,7 @@ import {
 } from './schemas';
 import { sharedStepName } from './stepNames';
 
-export type SampleMeasurementStatus =
-  | 'within'
-  | 'over'
-  | 'under'
-  | 'not_measured'
-  | 'no_spec'
-  | 'no_tolerance';
+export type SampleMeasurementStatus = 'within' | 'over' | 'under' | 'not_measured' | 'no_spec' | 'no_tolerance';
 
 export interface SampleMeasurementEvaluation {
   deviation: number | null;
@@ -71,7 +54,7 @@ export function formatRoundSizes(round: Pick<SampleRound, 'sizeCode' | 'sizeCode
 export function getSampleSizeMeasurement(
   measurement: SampleMeasurement,
   sizeCode: string,
-  primarySizeCode?: string
+  primarySizeCode?: string,
 ): SampleSizeMeasurement {
   if (measurement.bySize && Object.hasOwn(measurement.bySize, sizeCode)) {
     return measurement.bySize[sizeCode];
@@ -108,9 +91,10 @@ function magnitude(value: number | null): number | null {
 }
 
 function newId(prefix: string): string {
-  const random = typeof crypto !== 'undefined' && 'randomUUID' in crypto
-    ? crypto.randomUUID().slice(0, 12)
-    : Math.random().toString(36).slice(2, 14);
+  const random =
+    typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID().slice(0, 12)
+      : Math.random().toString(36).slice(2, 14);
   return `${prefix}_${random}`;
 }
 
@@ -133,13 +117,14 @@ export function createSampleRound(
   input: CreateSampleRoundInput,
   actorId: string,
   nowIso = new Date().toISOString(),
-  makeId: (prefix: string) => string = newId
+  makeId: (prefix: string) => string = newId,
 ): SampleRound {
-  const requestedSizes = input.sizeCodes && input.sizeCodes.length > 0
-    ? Array.from(new Set(input.sizeCodes))
-    : input.sizeCode
-      ? [input.sizeCode]
-      : [];
+  const requestedSizes =
+    input.sizeCodes && input.sizeCodes.length > 0
+      ? Array.from(new Set(input.sizeCodes))
+      : input.sizeCode
+        ? [input.sizeCode]
+        : [];
   if (requestedSizes.length === 0) {
     throw new Error('Select at least one size for this sample round.');
   }
@@ -152,9 +137,7 @@ export function createSampleRound(
   // Preserve pack size order for multi-size rounds so tables align with the grading chart.
   const packOrder = new Map(project.sizeSystem.sizes.map((entry, idx) => [entry.code, idx]));
   const resolvedSizes = [...requestedSizes].sort((a, b) => (packOrder.get(a) ?? 0) - (packOrder.get(b) ?? 0));
-  const primarySizeCode = input.sizeCode && resolvedSizes.includes(input.sizeCode)
-    ? input.sizeCode
-    : resolvedSizes[0];
+  const primarySizeCode = input.sizeCode && resolvedSizes.includes(input.sizeCode) ? input.sizeCode : resolvedSizes[0];
   const isMultiSize = resolvedSizes.length > 1;
 
   const base = baseSizeCode(project);
@@ -173,7 +156,7 @@ export function createSampleRound(
                 measuredValue: null,
                 requestedSpecValue: null,
               },
-            ])
+            ]),
           )
         : undefined;
       return {
@@ -204,7 +187,7 @@ export function createSampleRound(
               Object.entries(comment.photoAnnotations).map(([assetId, list]) => [
                 assetId,
                 list.map((ann) => ({ ...ann })),
-              ])
+              ]),
             ),
           }
         : {}),
@@ -242,7 +225,7 @@ function evaluateSpecAndMeasured(
   specValue: number | null,
   measuredValue: number | null,
   toleranceMinus: number | null,
-  tolerancePlus: number | null
+  tolerancePlus: number | null,
 ): SampleMeasurementEvaluation {
   if (specValue === null) return { deviation: null, status: 'no_spec' };
   if (measuredValue === null) return { deviation: null, status: 'not_measured' };
@@ -261,37 +244,37 @@ export function evaluateSampleMeasurement(measurement: SampleMeasurement): Sampl
     measurement.specValue,
     measurement.measuredValue,
     measurement.toleranceMinus,
-    measurement.tolerancePlus
+    measurement.tolerancePlus,
   );
 }
 
 export function evaluateSampleMeasurementForSize(
   measurement: SampleMeasurement,
   sizeCode: string,
-  primarySizeCode?: string
+  primarySizeCode?: string,
 ): SampleMeasurementEvaluation {
   const cell = getSampleSizeMeasurement(measurement, sizeCode, primarySizeCode);
   return evaluateSpecAndMeasured(
     cell.specValue,
     cell.measuredValue,
     measurement.toleranceMinus,
-    measurement.tolerancePlus
+    measurement.tolerancePlus,
   );
 }
 
 export function isPendingSampleChangeForSize(cell: SampleSizeMeasurement): boolean {
-  return cell.requestedSpecValue !== null &&
-    !cell.changeAppliedAt &&
-    cell.requestedSpecValue !== cell.specValue;
+  return cell.requestedSpecValue !== null && !cell.changeAppliedAt && cell.requestedSpecValue !== cell.specValue;
 }
 
 function isPendingSampleChange(measurement: SampleMeasurement): boolean {
   if (measurement.bySize && Object.keys(measurement.bySize).length > 0) {
     return Object.values(measurement.bySize).some(isPendingSampleChangeForSize);
   }
-  return measurement.requestedSpecValue !== null &&
+  return (
+    measurement.requestedSpecValue !== null &&
     !measurement.changeAppliedAt &&
-    measurement.requestedSpecValue !== measurement.specValue;
+    measurement.requestedSpecValue !== measurement.specValue
+  );
 }
 
 export function summarizeSampleRound(round: SampleRound): SampleRoundSummary {
@@ -313,7 +296,7 @@ export function summarizeSampleRound(round: SampleRound): SampleRoundSummary {
         cell.specValue,
         cell.measuredValue,
         measurement.toleranceMinus,
-        measurement.tolerancePlus
+        measurement.tolerancePlus,
       );
       if (status === 'not_measured') summary.notMeasured++;
       if (cell.measuredValue !== null) summary.measured++;
@@ -367,7 +350,7 @@ export function applySampleRoundChanges(
   project: TechPackProject,
   roundId: string,
   actorId: string,
-  nowIso = new Date().toISOString()
+  nowIso = new Date().toISOString(),
 ): ApplySampleChangesResult {
   const round = (project.sampleRounds ?? []).find((entry) => entry.id === roundId);
   if (!round) throw new Error('That sample round is not in this pack.');
@@ -417,29 +400,39 @@ export function applySampleRoundChanges(
         continue;
       }
       const requested = cell.requestedSpecValue as number;
-      const toValue = pom.unit === measurement.unit
-        ? requested
-        : convertDimensionUnit(requested, measurement.unit, pom.unit, pom.precisionDecimals ?? 2);
+      const toValue =
+        pom.unit === measurement.unit
+          ? requested
+          : convertDimensionUnit(requested, measurement.unit, pom.unit, pom.precisionDecimals ?? 2);
       const fromValue = pomValueForSize(pom, targetSize, base);
 
       let next: PointOfMeasure;
       if (targetSize === base) {
         const baseSizeValue = withSourceNote(
           updateTraceableNumberWithInvalidation(pom.baseSizeValue, toValue, actorId, nowIso),
-          note
+          note,
         );
         next = recalculatePomGrading(
           { ...pom, baseSizeValue },
           project.sizeSystem.sizes,
           actorId,
           project.revisionNumber,
-          nowIso
+          nowIso,
         );
       } else {
         const existing = Object.hasOwn(pom.gradedValues, targetSize)
           ? pom.gradedValues[targetSize]
-          : { value: null, origin: 'missing' as const, verificationStatus: 'unverified' as const, updatedAt: nowIso, updatedBy: actorId };
-        const updatedCell = withSourceNote(updateTraceableNumberWithInvalidation(existing, toValue, actorId, nowIso), note);
+          : {
+              value: null,
+              origin: 'missing' as const,
+              verificationStatus: 'unverified' as const,
+              updatedAt: nowIso,
+              updatedBy: actorId,
+            };
+        const updatedCell = withSourceNote(
+          updateTraceableNumberWithInvalidation(existing, toValue, actorId, nowIso),
+          note,
+        );
         const graded = pom.gradingMethod !== 'manual' && pom.gradingMethod !== 'not_applicable';
         next = {
           ...pom,
@@ -484,7 +477,7 @@ export function applySampleRoundChanges(
               ? { ...measurement, changeAppliedAt: nowIso, changeAppliedByUserId: actorId }
               : measurement;
           }),
-        }
+        },
   );
 
   return {
@@ -520,7 +513,7 @@ export function guardSampleRoundsOnSave(
   incomingRounds: SampleRound[] | undefined,
   actor: SampleRoundActor,
   nowIso: string,
-  options: { historyNote?: string } = {}
+  options: { historyNote?: string } = {},
 ): SampleRound[] | undefined {
   const existingById = new Map((existingRounds ?? []).map((round) => [round.id, round]));
   const incomingIds = new Set((incomingRounds ?? []).map((round) => round.id));
@@ -530,12 +523,20 @@ export function guardSampleRoundsOnSave(
   const guarded = (incomingRounds ?? []).map((incoming): SampleRound => {
     const existing = existingById.get(incoming.id);
     const stampDecision = (round: SampleRound): SampleRound => {
-      const { decidedByUserId: _u, decidedByName: _n, decidedByRole: _r, decidedAt: _a, decisionHistory: _h, ...rest } = round;
+      const {
+        decidedByUserId: _u,
+        decidedByName: _n,
+        decidedByRole: _r,
+        decidedAt: _a,
+        decisionHistory: _h,
+        ...rest
+      } = round;
       const history = existing?.decisionHistory ?? [];
       // A recorded decision never returns to "waiting for review".
-      const decision = existing && existing.decision !== 'pending' && round.decision === 'pending'
-        ? existing.decision
-        : round.decision;
+      const decision =
+        existing && existing.decision !== 'pending' && round.decision === 'pending'
+          ? existing.decision
+          : round.decision;
       if (existing && existing.decision === decision) {
         return {
           ...rest,
@@ -579,7 +580,14 @@ export function guardSampleRoundsOnSave(
         const state = round.signOff?.[area] ?? 'pending';
         signOff[area] = state;
         if ((before?.signOff?.[area] ?? 'pending') !== state) {
-          changes.push({ area, state, byUserId: actor.userId, byName: actor.displayName, byRole: actor.role, at: nowIso });
+          changes.push({
+            area,
+            state,
+            byUserId: actor.userId,
+            byName: actor.displayName,
+            byRole: actor.role,
+            at: nowIso,
+          });
         }
       }
       return { ...round, ...(areas.size > 0 ? { signOff } : {}), signOffHistory: [...history, ...changes] };
@@ -590,8 +598,11 @@ export function guardSampleRoundsOnSave(
       return Object.fromEntries(
         Object.entries(bySize).map(([sz, cell]): [string, SampleSizeMeasurement] => {
           const { changeAppliedAt, changeAppliedByUserId: _by, ...rest } = cell;
-          return [sz, changeAppliedAt ? { ...rest, changeAppliedAt: nowIso, changeAppliedByUserId: actor.userId } : rest];
-        })
+          return [
+            sz,
+            changeAppliedAt ? { ...rest, changeAppliedAt: nowIso, changeAppliedByUserId: actor.userId } : rest,
+          ];
+        }),
       );
     };
 
@@ -600,22 +611,25 @@ export function guardSampleRoundsOnSave(
       if (usedNumbers.has(roundNumber)) roundNumber = nextNumber;
       usedNumbers.add(roundNumber);
       nextNumber = Math.max(nextNumber, roundNumber + 1);
-      return withSignOffHistory(stampDecision({
-        ...incoming,
-        roundNumber,
-        createdAt: nowIso,
-        createdByUserId: actor.userId,
-        // A round can be started and its changes applied before the first save.
-        measurements: incoming.measurements.map((measurement) => {
-          const { changeAppliedAt, changeAppliedByUserId: _by, bySize, ...rest } = measurement;
-          const stampedBySize = stampFreshBySize(bySize);
-          return {
-            ...rest,
-            ...(stampedBySize ? { bySize: stampedBySize } : {}),
-            ...(changeAppliedAt ? { changeAppliedAt: nowIso, changeAppliedByUserId: actor.userId } : {}),
-          };
+      return withSignOffHistory(
+        stampDecision({
+          ...incoming,
+          roundNumber,
+          createdAt: nowIso,
+          createdByUserId: actor.userId,
+          // A round can be started and its changes applied before the first save.
+          measurements: incoming.measurements.map((measurement) => {
+            const { changeAppliedAt, changeAppliedByUserId: _by, bySize, ...rest } = measurement;
+            const stampedBySize = stampFreshBySize(bySize);
+            return {
+              ...rest,
+              ...(stampedBySize ? { bySize: stampedBySize } : {}),
+              ...(changeAppliedAt ? { changeAppliedAt: nowIso, changeAppliedByUserId: actor.userId } : {}),
+            };
+          }),
         }),
-      }), undefined);
+        undefined,
+      );
     }
 
     const existingMeasurements = new Map(existing.measurements.map((measurement) => [measurement.pomId, measurement]));
@@ -693,28 +707,36 @@ export function guardSampleRoundsOnSave(
     if (!existing.sizeCodes) delete stamped.sizeCodes;
     // Values changed after a decision are recorded against the person who changed them.
     const decidedBefore = existing.decision !== 'pending';
-    const editable = (rows: SampleMeasurement[]) => JSON.stringify(
-      [...rows]
-        .sort((a, b) => a.pomId.localeCompare(b.pomId))
-        .map((row) => [
-          row.pomId,
-          row.measuredValue,
-          row.requestedSpecValue,
-          row.note,
-          [...row.photoAssetIds].sort(),
-          row.bySize
-            ? Object.entries(row.bySize)
-                .sort(([a], [b]) => a.localeCompare(b))
-                .map(([sz, cell]) => [sz, cell.measuredValue, cell.requestedSpecValue])
-            : null,
-        ])
-    );
+    const editable = (rows: SampleMeasurement[]) =>
+      JSON.stringify(
+        [...rows]
+          .sort((a, b) => a.pomId.localeCompare(b.pomId))
+          .map((row) => [
+            row.pomId,
+            row.measuredValue,
+            row.requestedSpecValue,
+            row.note,
+            [...row.photoAssetIds].sort(),
+            row.bySize
+              ? Object.entries(row.bySize)
+                  .sort(([a], [b]) => a.localeCompare(b))
+                  .map(([sz, cell]) => [sz, cell.measuredValue, cell.requestedSpecValue])
+              : null,
+          ]),
+      );
     const valuesChanged = editable(existing.measurements) !== editable(measurements);
     if (decidedBefore && stamped.decision === existing.decision && valuesChanged) {
-      stamped.decisionHistory = [...stamped.decisionHistory, {
-        decision: stamped.decision, byUserId: actor.userId, byName: actor.displayName, byRole: actor.role, at: nowIso,
-        note: 'Measurements changed after the decision',
-      }];
+      stamped.decisionHistory = [
+        ...stamped.decisionHistory,
+        {
+          decision: stamped.decision,
+          byUserId: actor.userId,
+          byName: actor.displayName,
+          byRole: actor.role,
+          at: nowIso,
+          note: 'Measurements changed after the decision',
+        },
+      ];
     }
     return withSignOffHistory(stamped, existing);
   });
@@ -793,7 +815,10 @@ function openSignOffItems(round: SampleRound): string[] {
 }
 
 function isApprovedRound(round: SampleRound): boolean {
-  return round.decision === 'approved' || (round.decision === 'approved_with_changes' && !round.measurements.some(isPendingSampleChange));
+  return (
+    round.decision === 'approved' ||
+    (round.decision === 'approved_with_changes' && !round.measurements.some(isPendingSampleChange))
+  );
 }
 
 /** Whether bulk can go ahead: an approved pre-production sample with every sign-off area OK or not applicable. */
@@ -804,11 +829,21 @@ export function bulkReleaseStatus(project: Pick<TechPackProject, 'sampleRounds'>
   const approvedPp = [...pp].reverse().find(isApprovedRound);
   if (approvedPp) {
     const openItems = openSignOffItems(approvedPp);
-    return { status: openItems.length ? 'released_with_open_items' : 'released', ppRound: approvedPp, topApproved, openItems };
+    return {
+      status: openItems.length ? 'released_with_open_items' : 'released',
+      ppRound: approvedPp,
+      topApproved,
+      openItems,
+    };
   }
   const latest = pp[pp.length - 1];
   if (!latest) return { status: 'no_pp_sample', topApproved, openItems: [] };
-  return { status: latest.decision === 'rejected' ? 'pp_rejected' : 'pp_pending', ppRound: latest, topApproved, openItems: [] };
+  return {
+    status: latest.decision === 'rejected' ? 'pp_rejected' : 'pp_pending',
+    ppRound: latest,
+    topApproved,
+    openItems: [],
+  };
 }
 
 export const BULK_RELEASE_LABELS: Record<BulkReleaseStatus, string> = {
@@ -819,7 +854,9 @@ export const BULK_RELEASE_LABELS: Record<BulkReleaseStatus, string> = {
   released_with_open_items: 'Pre-production sample approved with open sign-off items',
 };
 
-export function signOffFindings(project: Pick<TechPackProject, 'sampleRounds' | 'compliance'>): ReturnType<typeof sampleRoundFindings> {
+export function signOffFindings(
+  project: Pick<TechPackProject, 'sampleRounds' | 'compliance'>,
+): ReturnType<typeof sampleRoundFindings> {
   const findings: ReturnType<typeof sampleRoundFindings> = [];
   const release = bulkReleaseStatus(project);
   const orders = project.compliance?.productionOrders ?? [];

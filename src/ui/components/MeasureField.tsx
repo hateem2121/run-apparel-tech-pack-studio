@@ -61,9 +61,7 @@ export function MeasureField({
   const parsedPreview = parseMeasureInput(text, { allowNegative, allowZero });
   const liveNumeric = 'error' in parsedPreview ? value : parsedPreview.value;
   const fractionBadge =
-    unit === 'in' && liveNumeric !== null && Number.isFinite(liveNumeric)
-      ? formatImperialFraction(liveNumeric)
-      : null;
+    unit === 'in' && liveNumeric !== null && Number.isFinite(liveNumeric) ? formatImperialFraction(liveNumeric) : null;
   const effectiveDescription =
     unit === 'in' && !isReadOnly
       ? `${description ? `${description} ` : ''}Tip: you can type fractions like 20 1/2 or decimals like 20.5.`
@@ -73,13 +71,13 @@ export function MeasureField({
     <TextField
       id={id}
       value={text}
-      onChange={next => {
+      onChange={(next) => {
         setIsEditing(true);
         setText(next);
         if (typingError) setTypingError(null);
       }}
       onBlur={commit}
-      onKeyDown={event => {
+      onKeyDown={(event) => {
         if (event.key === 'Enter') {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           commit();

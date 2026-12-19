@@ -1,20 +1,8 @@
-import { execFileSync } from 'node:child_process';
-import { PDFDocument, StandardFonts } from 'pdf-lib';
-import { getScanRecognitionAvailability } from '../server/scanRecognition';
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import test from 'node:test';
 import ExcelJS from 'exceljs';
-import {
-  applyTraceableNumberVerification,
-  createUserTraceableNumber,
-  PointOfMeasure,
-} from '../domain/schemas';
-import { recalculateAllProjectPoms } from '../domain/measurementEngine';
-import { normalizeMeasurementNumberText, readMeasurementNumber } from '../domain/importMeasurementNumber';
-import {
-  IMPORT_FORMAT_CAPABILITY_MATRIX,
-  ImportNumberStyle,
-} from '../domain/importSchemas';
+import { PDFDocument, StandardFonts } from 'pdf-lib';
 import {
   applyImportPlanToProject,
   buildImportPreviewPlan,
@@ -30,29 +18,59 @@ import {
   preparePortableArchiveClone,
   proposeColumnMappings,
 } from '../domain/importEngine';
-import { SqliteTechPackStore, OptimisticConcurrencyError } from '../server/sqliteRepository';
+import { normalizeMeasurementNumberText, readMeasurementNumber } from '../domain/importMeasurementNumber';
+import { IMPORT_FORMAT_CAPABILITY_MATRIX, type ImportNumberStyle } from '../domain/importSchemas';
+import { recalculateAllProjectPoms } from '../domain/measurementEngine';
+import { applyTraceableNumberVerification, createUserTraceableNumber, type PointOfMeasure } from '../domain/schemas';
+import { getScanRecognitionAvailability } from '../server/scanRecognition';
+import { OptimisticConcurrencyError, SqliteTechPackStore } from '../server/sqliteRepository';
 import { AuthorizationError, DEV_FIXTURE_IDENTITIES } from '../services/authService';
 import { backupRestoreService } from '../services/backupService';
+import { must } from './testHelpers';
 
 test('Measurement input reads clear regional numbers and holds ambiguous separators', async () => {
   const read = (value: string) => readMeasurementNumber(normalizeMeasurementNumberText(value), 'auto');
   for (const [input, expected] of [
-    ['٥٢٫٥', 52.5], ['۴۲٫۲۵', 42.25], ['４６．２５', 46.25], ['१२.५', 12.5],
-    ['١٬٢٣٤٫٥٠', 1234.5], ['1.234,50', 1234.5], ['1,234.50', 1234.5], ['1\u202f234,50', 1234.5],
-    ['1’234.50', 1234.5], ['12,34,567.5', 1234567.5], ['0.375', 0.375], ['−⅜', -0.375],
-    ['1 3/8', 1.375], ['1-3/8', 1.375], ['12½', 12.5],
-    ['1,234', 'ambiguous'], ['1.234', 'ambiguous'], ['1,2.34', null], ['1/0', null], ['1 4/3', null],
-  ] as const) assert.equal(read(input), expected, input);
+    ['٥٢٫٥', 52.5],
+    ['۴۲٫۲۵', 42.25],
+    ['４６．２５', 46.25],
+    ['१२.५', 12.5],
+    ['١٬٢٣٤٫٥٠', 1234.5],
+    ['1.234,50', 1234.5],
+    ['1,234.50', 1234.5],
+    ['1\u202f234,50', 1234.5],
+    ['1’234.50', 1234.5],
+    ['12,34,567.5', 1234567.5],
+    ['0.375', 0.375],
+    ['−⅜', -0.375],
+    ['1 3/8', 1.375],
+    ['1-3/8', 1.375],
+    ['12½', 12.5],
+    ['1,234', 'ambiguous'],
+    ['1.234', 'ambiguous'],
+    ['1,2.34', null],
+    ['1/0', null],
+    ['1 4/3', null],
+  ] as const)
+    assert.equal(read(input), expected, input);
   assert.equal(readMeasurementNumber('1,234', 'decimal_point'), 1234);
   assert.equal(readMeasurementNumber('1,234', 'decimal_comma'), 1.234);
 
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet('Numeric inputs');
-  sheet.addRows([['Name', 'M', 'L'], ['Supplier sample', 1.234, { formula: 'B2+0.02', result: 1.254 }],
-    ['Text sample', '1.234', { formula: 'TEXT(B2,"0.000")', result: '1.254' }]]);
+  sheet.addRows([
+    ['Name', 'M', 'L'],
+    ['Supplier sample', 1.234, { formula: 'B2+0.02', result: 1.254 }],
+    ['Text sample', '1.234', { formula: 'TEXT(B2,"0.000")', result: '1.254' }],
+  ]);
   const parsed = await parseXlsxBuffer(Buffer.from(await workbook.xlsx.writeBuffer()));
-  assert.deepEqual(parsed.sheets[0].rows.map(row => row.cells.map(cell => cell.numberStoredAsValue ?? false)),
-    [[false, true, true], [false, false, false]]);
+  assert.deepEqual(
+    parsed.sheets[0].rows.map((row) => row.cells.map((cell) => cell.numberStoredAsValue ?? false)),
+    [
+      [false, true, true],
+      [false, false, false],
+    ],
+  );
 });
 
 test('Supplier weights, quantities and stitch counts hold ambiguous numbers until the format is chosen', async () => {
@@ -63,33 +81,54 @@ test('Supplier weights, quantities and stitch counts hold ambiguous numbers unti
     const project = await store.getProjectById(actor, 'prj_dev_starter_01');
     const samples = [
       {
-        domain: 'materials', field: 'weightGsm', format: 'decimal_point', expected: 1234, clear: 123.5,
+        domain: 'materials',
+        field: 'weightGsm',
+        format: 'decimal_point',
+        expected: 1234,
+        clear: 123.5,
         csv: 'Material Code;Material Name;Weight (gsm)\nS-01;Shell;1,234\nS-02;Panel;١٢٣٫٥ g/m²\nS-03;Liner;8 oz/yd²',
       },
       {
-        domain: 'bom', field: 'consumptionPerUnit', format: 'decimal_point', expected: 1234, clear: 2.5,
+        domain: 'bom',
+        field: 'consumptionPerUnit',
+        format: 'decimal_point',
+        expected: 1234,
+        clear: 2.5,
         csv: 'Part Code;Component Name;Consumption;Unit;Wastage %\nS-01;Tape;1,234 m;m;\nS-02;Binding;2½ m;m;٥٫٥٪\nS-03;Strip;5 yd;m;',
       },
       {
-        domain: 'construction', field: 'stitchDensity', format: 'decimal_comma', expected: '8.5 SPI', clear: '7.5 SPI',
+        domain: 'construction',
+        field: 'stitchDensity',
+        format: 'decimal_comma',
+        expected: '8.5 SPI',
+        clear: '7.5 SPI',
         csv: 'Operation Code;Area;Stitches per inch\nS-01;Side;8,500 SPI\nS-02;Neck;٧٫٥ stitches per inch\nS-03;Cuff;5 stitches/cm',
       },
     ] as const;
     for (const sample of samples) {
       const parsedDoc = await parseUploadedDocumentBuffer({
-        importSessionId: `session-${sample.domain}`, projectId: project.id, sourceAssetId: `asset-${sample.domain}`,
-        fileName: `${sample.domain}.csv`, mimeType: 'text/csv', buffer: Buffer.from(sample.csv),
+        importSessionId: `session-${sample.domain}`,
+        projectId: project.id,
+        sourceAssetId: `asset-${sample.domain}`,
+        fileName: `${sample.domain}.csv`,
+        mimeType: 'text/csv',
+        buffer: Buffer.from(sample.csv),
       });
       const mappingConfig = proposeColumnMappings({ sheet: parsedDoc.sheets[0], targetDomain: sample.domain, project });
       const automatic = buildImportPreviewPlan({ actor, project, parsedDoc, mappingConfig });
-      const findValue = (record: typeof automatic.records[number], field: string) =>
-        record.fieldDiffs.find(diff => diff.fieldKey === field)?.incomingNormalizedValue;
+      const findValue = (record: (typeof automatic.records)[number], field: string) =>
+        record.fieldDiffs.find((diff) => diff.fieldKey === field)?.incomingNormalizedValue;
       assert.match(automatic.records[0].validationErrors[0], /two possible meanings/);
       assert.equal(findValue(automatic.records[0], sample.field), undefined);
       assert.equal(findValue(automatic.records[1], sample.field), sample.clear);
       assert.equal(automatic.records[2].recommendedAction, 'reject_invalid');
       assert.equal(findValue(automatic.records[2], sample.field), undefined);
-      const confirmed = buildImportPreviewPlan({ actor, project, parsedDoc, mappingConfig: { ...mappingConfig, numberStyle: sample.format } });
+      const confirmed = buildImportPreviewPlan({
+        actor,
+        project,
+        parsedDoc,
+        mappingConfig: { ...mappingConfig, numberStyle: sample.format },
+      });
       assert.deepEqual(confirmed.records[0].validationErrors, []);
       assert.equal(findValue(confirmed.records[0], sample.field), sample.expected);
       assert.equal(confirmed.records[2].recommendedAction, 'reject_invalid');
@@ -119,10 +158,18 @@ test('measurement imports keep a single saved code and hold repeated spellings i
       'CHECK/SHARED,Different punctuation needs review,cm,55',
     ].join('\n');
     const parsedDoc = await parseUploadedDocumentBuffer({
-      importSessionId: 'measurement-code-aliases', projectId: project.id, sourceAssetId: 'measurement-code-file',
-      fileName: 'measurement-codes.csv', mimeType: 'text/csv', buffer: Buffer.from(csv),
+      importSessionId: 'measurement-code-aliases',
+      projectId: project.id,
+      sourceAssetId: 'measurement-code-file',
+      fileName: 'measurement-codes.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from(csv),
     });
-    const mappingConfig = proposeColumnMappings({ sheet: parsedDoc.sheets[0], targetDomain: 'measurements_pom', project });
+    const mappingConfig = proposeColumnMappings({
+      sheet: parsedDoc.sheets[0],
+      targetDomain: 'measurements_pom',
+      project,
+    });
     const plan = buildImportPreviewPlan({ actor, project, parsedDoc, mappingConfig });
     const [match, first, second, generated] = plan.records;
     assert.deepEqual(plan.blockingErrors, []);
@@ -135,21 +182,46 @@ test('measurement imports keep a single saved code and hold repeated spellings i
     assert.equal(generated.entityKeyCode, 'POM-IMP-02');
     assert.equal(plan.records[5].recommendedAction, 'reject_invalid');
     assert.match(plan.records[5].validationErrors[0], /same formula code/);
-    const stalePlan = { ...plan, records: plan.records.map((record, index) => index === 0 ? {
-      ...record, existingEntityId: null, entityKeyCode: existing.pomCode.replace(/-/g, '_'),
-      recommendedAction: 'add_new' as const, userSelectedAction: 'add_new' as const, hasConflict: false,
-    } : record) };
-    assert.throws(() => applyImportPlanToProject({
-      actor, project, parsedDoc, previewPlan: stalePlan,
-      commitRequest: {
-        previewPlanId: stalePlan.previewPlanId, expectedProjectRevision: project.revisionNumber, idempotencyKey: 'old-measurement-code-preview',
-        rowActionOverrides: {}, userConfirmedCommit: true, userConfirmedVerificationInvalidation: false,
-      },
-    }), /already in use.*new preview/);
+    const stalePlan = {
+      ...plan,
+      records: plan.records.map((record, index) =>
+        index === 0
+          ? {
+              ...record,
+              existingEntityId: null,
+              entityKeyCode: existing.pomCode.replace(/-/g, '_'),
+              recommendedAction: 'add_new' as const,
+              userSelectedAction: 'add_new' as const,
+              hasConflict: false,
+            }
+          : record,
+      ),
+    };
+    assert.throws(
+      () =>
+        applyImportPlanToProject({
+          actor,
+          project,
+          parsedDoc,
+          previewPlan: stalePlan,
+          commitRequest: {
+            previewPlanId: stalePlan.previewPlanId,
+            expectedProjectRevision: project.revisionNumber,
+            idempotencyKey: 'old-measurement-code-preview',
+            rowActionOverrides: {},
+            userConfirmedCommit: true,
+            userConfirmedVerificationInvalidation: false,
+          },
+        }),
+      /already in use.*new preview/,
+    );
 
     const duplicate = { ...existing, id: 'another-same-code', pomCode: existing.pomCode.replace(/-/g, '_') };
     const ambiguous = buildImportPreviewPlan({
-      actor, project: { ...project, pointsOfMeasure: [...project.pointsOfMeasure, duplicate] }, parsedDoc, mappingConfig,
+      actor,
+      project: { ...project, pointsOfMeasure: [...project.pointsOfMeasure, duplicate] },
+      parsedDoc,
+      mappingConfig,
     });
     assert.equal(ambiguous.records[0].recommendedAction, 'reject_invalid');
     assert.match(ambiguous.records[0].validationErrors[0], /more than one item/i);
@@ -166,38 +238,52 @@ test('A changed supplier blend requires a new check and preserves the supplied p
     const initial = await store.getProjectById(actor, 'prj_dev_starter_01');
     async function prepare(project: typeof initial, blends: string, numberStyle?: ImportNumberStyle) {
       const parsedDoc = await parseUploadedDocumentBuffer({
-        importSessionId: 'fabric-session', projectId: project.id, sourceAssetId: 'fabric-source',
-        fileName: 'Fabric blends.csv', mimeType: 'text/csv',
+        importSessionId: 'fabric-session',
+        projectId: project.id,
+        sourceAssetId: 'fabric-source',
+        fileName: 'Fabric blends.csv',
+        mimeType: 'text/csv',
         buffer: Buffer.from(`Material Code;Material Name;Fiber Composition\n${blends}`),
       });
       const mapping = proposeColumnMappings({ sheet: parsedDoc.sheets[0], targetDomain: 'materials', project });
-      const previewPlan = buildImportPreviewPlan({ actor, project, parsedDoc, mappingConfig: { ...mapping, numberStyle } });
-      const commit = (update = false, confirmNewCheck = false) => applyImportPlanToProject({
-        actor, project, parsedDoc, previewPlan,
-        commitRequest: {
-          previewPlanId: previewPlan.previewPlanId,
-          expectedProjectRevision: previewPlan.basedOnProjectRevision,
-          idempotencyKey: 'fabric-check',
-          userConfirmedCommit: true,
-          userConfirmedVerificationInvalidation: confirmNewCheck,
-          rowActionOverrides: update ? { 0: 'update_existing' } : {},
-        },
-      }).updatedProject;
+      const previewPlan = buildImportPreviewPlan({
+        actor,
+        project,
+        parsedDoc,
+        mappingConfig: { ...mapping, numberStyle },
+      });
+      const commit = (update = false, confirmNewCheck = false) =>
+        applyImportPlanToProject({
+          actor,
+          project,
+          parsedDoc,
+          previewPlan,
+          commitRequest: {
+            previewPlanId: previewPlan.previewPlanId,
+            expectedProjectRevision: previewPlan.basedOnProjectRevision,
+            idempotencyKey: 'fabric-check',
+            userConfirmedCommit: true,
+            userConfirmedVerificationInvalidation: confirmNewCheck,
+            rowActionOverrides: update ? { 0: 'update_existing' } : {},
+          },
+        }).updatedProject;
       return { records: previewPlan.records, commit };
     }
-    const findBlend = (project: typeof initial, code = 'FAB-01') => project.materials!.find(material => material.materialCode === code)!;
+    const findBlend = (project: typeof initial, code = 'FAB-01') =>
+      must(project.materials, 'project.materials').find((material) => material.materialCode === code);
     const project = (await prepare(initial, 'FAB-01;Shell;95% Cotton / 5% Elastane')).commit();
-    const checked = findBlend(project);
+    const checked = must(findBlend(project), 'FAB-01');
     checked.verificationStatus = 'customer_checked';
     checked.compositionMarkedComplete = true;
     const same = await prepare(project, 'FAB-01;Shell;Elastane 5% / COTTON 95%');
-    const unchanged = findBlend(same.commit());
+    const unchanged = must(findBlend(same.commit()), 'FAB-01');
     assert.equal(same.records[0].invalidatesVerifiedData, false);
     assert.deepEqual(unchanged.compositionFibers, checked.compositionFibers);
     assert.equal(unchanged.verificationStatus, 'customer_checked');
     assert.equal(unchanged.compositionMarkedComplete, true);
 
-    const csv = 'FAB-01;Shell;95,5 % Cotton / 4,5 % Elastane\n' +
+    const csv =
+      'FAB-01;Shell;95,5 % Cotton / 4,5 % Elastane\n' +
       'FAB-02;Bad;70% Cotton / 40% Polyester\n' +
       'FAB-03;Pending;Cotton 60%,Elastane 20%\n' +
       'FAB-04;Plain;Recycled Polyester\n' +
@@ -211,17 +297,29 @@ test('A changed supplier blend requires a new check and preserves the supplied p
     assert.match(automatic.records[4].validationErrors[0], /two possible meanings/);
     const confirmed = await prepare(project, csv, 'decimal_comma');
     const updated = confirmed.commit(true, true);
-    const blend = findBlend(updated);
-    assert.deepEqual(blend.compositionFibers.map(fiber => fiber.percentage), [95.5, 4.5]);
+    const blend = must(findBlend(updated), 'FAB-01');
+    assert.deepEqual(
+      blend.compositionFibers.map((fiber) => fiber.percentage),
+      [95.5, 4.5],
+    );
     assert.equal(blend.verificationStatus, 'unverified');
     assert.equal(blend.compositionMarkedComplete, false);
     assert.equal(blend.compositionSummary.importProvenance?.originalExtractedValue, '95,5 % Cotton / 4,5 % Elastane');
     assert.equal(findBlend(updated, 'FAB-02'), undefined);
-    assert.deepEqual(findBlend(updated, 'FAB-03').compositionFibers.map(fiber => fiber.percentage), [60, 20]);
-    assert.equal(findBlend(updated, 'FAB-04').compositionSummary.value, 'Recycled Polyester');
-    assert.deepEqual(findBlend(updated, 'FAB-04').compositionFibers, []);
-    assert.deepEqual(findBlend(updated, 'FAB-05').compositionFibers.map(fiber => fiber.percentage), [99.125, 0.875]);
-    assert.deepEqual(findBlend(updated, 'FAB-06').compositionFibers.map(fiber => fiber.percentage), [87.5, 12.5]);
+    assert.deepEqual(
+      must(findBlend(updated, 'FAB-03'), 'FAB-03').compositionFibers.map((fiber) => fiber.percentage),
+      [60, 20],
+    );
+    assert.equal(must(findBlend(updated, 'FAB-04'), 'FAB-04').compositionSummary.value, 'Recycled Polyester');
+    assert.deepEqual(must(findBlend(updated, 'FAB-04'), 'FAB-04').compositionFibers, []);
+    assert.deepEqual(
+      must(findBlend(updated, 'FAB-05'), 'FAB-05').compositionFibers.map((fiber) => fiber.percentage),
+      [99.125, 0.875],
+    );
+    assert.deepEqual(
+      must(findBlend(updated, 'FAB-06'), 'FAB-06').compositionFibers.map((fiber) => fiber.percentage),
+      [87.5, 12.5],
+    );
   } finally {
     store.driver.close?.();
   }
@@ -230,25 +328,40 @@ test('A changed supplier blend requires a new check and preserves the supplied p
 test('Regional text spreadsheets keep their columns, original row numbers and Unicode labels', () => {
   const header = 'POM Code;Point of Measure;M (cm);L (cm);Notes';
   const note = 'Mesurer à plat, sans tirer, avant repassage, à gauche, à droite, puis en haut.';
-  const rows = Array.from({ length: 4 }, (_, index) =>
-    `000${index + 1};Épaule à épaule;42,25;44,75;"${note}"`);
+  const rows = Array.from({ length: 4 }, (_, index) => `000${index + 1};Épaule à épaule;42,25;44,75;"${note}"`);
   const original = [header, ...rows].join('\r\n');
   const plain = parseCsvBuffer(Buffer.from(original)).sheets[0];
   assert.deepEqual(plain.headers, header.split(';'));
-  assert.deepEqual(plain.rows[0].cells.map(cell => cell.rawValue), ['0001', 'Épaule à épaule', '42,25', '44,75', note]);
+  assert.deepEqual(
+    plain.rows[0].cells.map((cell) => cell.rawValue),
+    ['0001', 'Épaule à épaule', '42,25', '44,75', note],
+  );
 
   const declared = parseCsvBuffer(Buffer.from(`\uFEFF"sep=;"\r\n${original}`, 'utf16le').swap16()).sheets[0];
   assert.equal(declared.detectedHeaderRowIndex, 1);
   assert.equal(declared.rows[0].rowIndex, 2);
-  assert.deepEqual(declared.rows[0].cells.map(cell => cell.rawValue), plain.rows[0].cells.map(cell => cell.rawValue));
+  assert.deepEqual(
+    declared.rows[0].cells.map((cell) => cell.rawValue),
+    plain.rows[0].cells.map((cell) => cell.rawValue),
+  );
 
   const tabs = Buffer.from('\uFEFFPOM Code\tPoint of Measure\tM (cm)\r\n0009\t가슴 너비\t45,25', 'utf16le');
-  const detected = detectAndValidateImportFormat({ fileName: 'supplier.txt', mimeType: 'application/octet-stream', buffer: tabs });
+  const detected = detectAndValidateImportFormat({
+    fileName: 'supplier.txt',
+    mimeType: 'application/octet-stream',
+    buffer: tabs,
+  });
   assert.equal(detected.detectedFormat, 'csv');
-  assert.deepEqual(parseCsvBuffer(tabs).sheets[0].rows[0].cells.map(cell => cell.rawValue), ['0009', '가슴 너비', '45,25']);
+  assert.deepEqual(
+    parseCsvBuffer(tabs).sheets[0].rows[0].cells.map((cell) => cell.rawValue),
+    ['0009', '가슴 너비', '45,25'],
+  );
   assert.throws(() => parseCsvBuffer(Buffer.from(original, 'latin1')), /save the original spreadsheet.*CSV UTF-8/i);
   assert.throws(() => parseCsvBuffer(tabs.subarray(0, tabs.length - 1)), /could not read the text/i);
-  assert.throws(() => parseCsvBuffer(Buffer.from('POM Code,Point of Measure\nA1,invalid\x00text')), /could not read the text/i);
+  assert.throws(
+    () => parseCsvBuffer(Buffer.from('POM Code,Point of Measure\nA1,invalid\x00text')),
+    /could not read the text/i,
+  );
   assert.throws(() => parseCsvBuffer(Buffer.from('sep=|\r\nPOM|Name')), /separator the studio cannot read/i);
 });
 
@@ -265,16 +378,13 @@ test('Milestone 7 §1: Format Capability Matrix & RFC 4180 CSV Parser (UTF-8 BOM
 
   // 2. Formula injection detection & neutralization
   assert.equal(hasSpreadsheetFormulaDangerPrefix('=HYPERLINK("http://evil.tld","Click")'), true);
-  assert.equal(hasSpreadsheetFormulaDangerPrefix('+cmd|\'/C calc\'!A0'), true);
+  assert.equal(hasSpreadsheetFormulaDangerPrefix("+cmd|'/C calc'!A0"), true);
   assert.equal(hasSpreadsheetFormulaDangerPrefix('@SUM(1+1)'), true);
   assert.equal(hasSpreadsheetFormulaDangerPrefix('-2+3*4'), true);
   // Signed tolerances must NOT be false-positively flagged as formula injection
   assert.equal(hasSpreadsheetFormulaDangerPrefix('-0.8'), false);
   assert.equal(hasSpreadsheetFormulaDangerPrefix('+1.25'), false);
-  assert.equal(
-    neutralizeFormulaInjectionForExport('=CMD|calc'),
-    "'=CMD|calc"
-  );
+  assert.equal(neutralizeFormulaInjectionForExport('=CMD|calc'), "'=CMD|calc");
 
   // 3. RFC 4180 CSV with UTF-8 BOM, quoted commas/newlines, duplicate headers, and leading zeros
   const csvContent =
@@ -304,17 +414,24 @@ test('Milestone 7 §1: Format Capability Matrix & RFC 4180 CSV Parser (UTF-8 BOM
   assert.ok(parsed.warnings.some((w) => w.includes('Duplicate column header')));
   assert.ok(parsed.warnings.some((w) => w.includes('Security alert')));
 
-  const preambleChart = parseCsvBuffer(Buffer.from([
-    '"Supplier notes"',
-    '"Keep this note\r\n;semi;semi;semi;semi;semi;semi\r\nUse the final chart"',
-    'POM Code,Point of Measure,M',
-    '',
-    'POM-49,Épaule à épaule,45.25',
-  ].join('\r\n'))).sheets[0];
+  const preambleChart = parseCsvBuffer(
+    Buffer.from(
+      [
+        '"Supplier notes"',
+        '"Keep this note\r\n;semi;semi;semi;semi;semi;semi\r\nUse the final chart"',
+        'POM Code,Point of Measure,M',
+        '',
+        'POM-49,Épaule à épaule,45.25',
+      ].join('\r\n'),
+    ),
+  ).sheets[0];
   assert.equal(preambleChart.detectedHeaderRowIndex, 2);
   assert.equal(preambleChart.rows[0].rowIndex, 4);
   assert.equal(preambleChart.rows[0].cells[1].rawValue, 'Épaule à épaule');
-  assert.throws(() => parseCsvBuffer(Buffer.from('POM Code,Point of Measure,M\nPOM-49,"Unfinished note')), /quoted cell.*unfinished/);
+  assert.throws(
+    () => parseCsvBuffer(Buffer.from('POM Code,Point of Measure,M\nPOM-49,"Unfinished note')),
+    /quoted cell.*unfinished/,
+  );
 });
 
 test('Milestone 7 §2: Excel (.xlsx) Multi-Sheet Parser, Merged Cells, Hidden Sheets/Rows, Formula Cells & Macro Blocking', async () => {
@@ -378,7 +495,7 @@ test('Milestone 7 §2: Excel (.xlsx) Multi-Sheet Parser, Merged Cells, Hidden Sh
         mimeType: 'application/vnd.ms-excel.sheet.macroEnabled.12',
         buffer: xlsxBuffer,
       }),
-    /blocked by security policy|prohibited/i
+    /blocked by security policy|prohibited/i,
   );
 
   const tamperedMacroZip = Buffer.concat([xlsxBuffer, Buffer.from('xl/vbaProject.bin', 'utf8')]);
@@ -389,7 +506,7 @@ test('Milestone 7 §2: Excel (.xlsx) Multi-Sheet Parser, Merged Cells, Hidden Sh
         mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         buffer: tamperedMacroZip,
       }),
-    /VBA macros/i
+    /VBA macros/i,
   );
 });
 
@@ -410,15 +527,22 @@ test('grouped Excel size headings keep their units and never turn the heading ro
   sheet.getCell('F2').value = 'L (cm)';
   sheet.getRow(3).values = ['CHEST-01', 'Chest width', 50, 52, 19.685, 20.472];
 
-  const { sheets: [parsed] } = await parseXlsxBuffer(Buffer.from(await workbook.xlsx.writeBuffer()));
+  const {
+    sheets: [parsed],
+  } = await parseXlsxBuffer(Buffer.from(await workbook.xlsx.writeBuffer()));
   assert.equal(parsed.firstHeaderRowIndex, 0);
   assert.equal(parsed.detectedHeaderRowIndex, 1);
-  assert.deepEqual(parsed.rows.map(row => row.rowIndex), [2]);
+  assert.deepEqual(
+    parsed.rows.map((row) => row.rowIndex),
+    [2],
+  );
   assert.deepEqual(parsed.headers.slice(2, 5), ['M (cm)', 'L (cm)', 'M (in)']);
   assert.deepEqual(parsed.headingUnitConflictColumns, [5]);
   const mapping = proposeColumnMappings({ sheet: parsed, targetDomain: 'measurements_pom' });
-  assert.deepEqual(mapping.columnRules.slice(2).map(rule => rule.targetField),
-    ['pom_size_column', 'pom_size_column', 'needs_review_hold', 'needs_review_hold']);
+  assert.deepEqual(
+    mapping.columnRules.slice(2).map((rule) => rule.targetField),
+    ['pom_size_column', 'pom_size_column', 'needs_review_hold', 'needs_review_hold'],
+  );
 });
 
 test('localized supplier headings keep the right rows, sizes, units, and original measurement names', async () => {
@@ -458,13 +582,21 @@ test('localized supplier headings keep the right rows, sizes, units, and origina
     badUnit.getRow(2).values = ['CN-03', '混合单位', '２０英寸', '５２厘米'];
     const files = [
       { label: 'heads.csv', mime: 'text/csv', buffer: Buffer.from(french) },
-      { label: 'heads.xlsx', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from(await workbook.xlsx.writeBuffer()) },
+      {
+        label: 'heads.xlsx',
+        mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        buffer: Buffer.from(await workbook.xlsx.writeBuffer()),
+      },
     ];
     const plans = [];
     for (const file of files) {
       const parsedDoc = await parseUploadedDocumentBuffer({
-        importSessionId: 'localized-' + file.label, projectId: project.id, sourceAssetId: file.label,
-        fileName: file.label, mimeType: file.mime, buffer: file.buffer,
+        importSessionId: 'localized-' + file.label,
+        projectId: project.id,
+        sourceAssetId: file.label,
+        fileName: file.label,
+        mimeType: file.mime,
+        buffer: file.buffer,
       });
       for (const sheet of parsedDoc.sheets) {
         const mappingConfig = proposeColumnMappings({ sheet, project });
@@ -472,16 +604,37 @@ test('localized supplier headings keep the right rows, sizes, units, and origina
       }
     }
     const [fr, es, zh, conflicting] = plans;
-    assert.deepEqual([fr.sheet.detectedHeaderRowIndex, es.sheet.detectedHeaderRowIndex, zh.sheet.detectedHeaderRowIndex], [1, 3, 1]);
-    assert.deepEqual([fr.plan, es.plan, zh.plan].map(plan => plan.blockingErrors), [[], [], []]);
-    assert.deepEqual([fr.plan, es.plan, zh.plan].map(plan => plan.records[0].entityDisplayName),
-      ['Largeur de poitrine', 'Ancho de pecho', '胸围宽度']);
-    const value = (record: typeof fr.plan.records[number], key: string) =>
-      record.fieldDiffs.find(diff => diff.fieldKey === key)?.incomingNormalizedValue;
-    assert.deepEqual(['baseSizeValue', 'size:L', 'toleranceMinus', 'tolerancePlus'].map(key => value(fr.plan.records[0], key)), [50.5, 52.5, 0.3, 0.4]);
-    assert.deepEqual(['baseSizeValue', 'size:L', 'toleranceMinus', 'tolerancePlus'].map(key => value(es.plan.records[0], key)), [48.5, 50.5, 0.3, 0.4]);
-    assert.deepEqual([value(zh.plan.records[0], 'baseSizeValue'), value(zh.plan.records[0], 'size:L'),
-      value(zh.plan.records[1], 'baseSizeValue'), value(zh.plan.records[1], 'size:L')], [50.8, 52.07, undefined, 14]);
+    assert.deepEqual(
+      [fr.sheet.detectedHeaderRowIndex, es.sheet.detectedHeaderRowIndex, zh.sheet.detectedHeaderRowIndex],
+      [1, 3, 1],
+    );
+    assert.deepEqual(
+      [fr.plan, es.plan, zh.plan].map((plan) => plan.blockingErrors),
+      [[], [], []],
+    );
+    assert.deepEqual(
+      [fr.plan, es.plan, zh.plan].map((plan) => plan.records[0].entityDisplayName),
+      ['Largeur de poitrine', 'Ancho de pecho', '胸围宽度'],
+    );
+    const value = (record: (typeof fr.plan.records)[number], key: string) =>
+      record.fieldDiffs.find((diff) => diff.fieldKey === key)?.incomingNormalizedValue;
+    assert.deepEqual(
+      ['baseSizeValue', 'size:L', 'toleranceMinus', 'tolerancePlus'].map((key) => value(fr.plan.records[0], key)),
+      [50.5, 52.5, 0.3, 0.4],
+    );
+    assert.deepEqual(
+      ['baseSizeValue', 'size:L', 'toleranceMinus', 'tolerancePlus'].map((key) => value(es.plan.records[0], key)),
+      [48.5, 50.5, 0.3, 0.4],
+    );
+    assert.deepEqual(
+      [
+        value(zh.plan.records[0], 'baseSizeValue'),
+        value(zh.plan.records[0], 'size:L'),
+        value(zh.plan.records[1], 'baseSizeValue'),
+        value(zh.plan.records[1], 'size:L'),
+      ],
+      [50.8, 52.07, undefined, 14],
+    );
     assert.equal(conflicting.plan.records[0].recommendedAction, 'reject_invalid');
     assert.match(conflicting.plan.records[0].validationErrors.join(' '), /units disagree/);
   } finally {
@@ -495,12 +648,13 @@ test('a supplier size heading uses the exact pack code before display labels and
   try {
     store.seedDevelopmentStarterIfEmpty();
     const project = await store.getProjectById(actor, 'prj_dev_starter_01');
-    project.sizeSystem.sizes = project.sizeSystem.sizes.map(size => ({
-      ...size, label: size.code === 'L' ? 'M' : size.code === 'S' || size.code === 'XL' ? 'Shared cut' : size.label,
+    project.sizeSystem.sizes = project.sizeSystem.sizes.map((size) => ({
+      ...size,
+      label: size.code === 'L' ? 'M' : size.code === 'S' || size.code === 'XL' ? 'Shared cut' : size.label,
     }));
-    const { sheets: [sheet] } = parseCsvBuffer(Buffer.from(
-      'POM Code,Point of Measure,尺码Ｍ（厘米）,Shared cut (cm)\nCODE-01,Chest,50,56',
-    ));
+    const {
+      sheets: [sheet],
+    } = parseCsvBuffer(Buffer.from('POM Code,Point of Measure,尺码Ｍ（厘米）,Shared cut (cm)\nCODE-01,Chest,50,56'));
     const config = proposeColumnMappings({ sheet, targetDomain: 'measurements_pom', project });
     assert.equal(config.columnRules[2].targetSizeCode, 'M');
     assert.equal(config.columnRules[3].targetField, 'needs_review_hold');
@@ -538,14 +692,33 @@ test('Arabic and Urdu measurement sheets preserve labels, decimal digits, and so
     const urduLabel = 'سینے کی چوڑائی (نصف) – M';
     urdu.getRow(5).values = ['UR-01', urduLabel, '۳', '۴', '۴۸٫۵', '۵۰٫۵'];
     const files = [
-      { name: 'arabic.csv', mime: 'text/csv', buffer: Buffer.from(arabic), row: 2, cell: 'F3', label: 'عرض الصدر (نصف)', value: 52.07 },
-      { name: 'urdu.xlsx', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        buffer: Buffer.from(await workbook.xlsx.writeBuffer()), row: 4, cell: 'F5', label: urduLabel, value: 50.5 },
+      {
+        name: 'arabic.csv',
+        mime: 'text/csv',
+        buffer: Buffer.from(arabic),
+        row: 2,
+        cell: 'F3',
+        label: 'عرض الصدر (نصف)',
+        value: 52.07,
+      },
+      {
+        name: 'urdu.xlsx',
+        mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        buffer: Buffer.from(await workbook.xlsx.writeBuffer()),
+        row: 4,
+        cell: 'F5',
+        label: urduLabel,
+        value: 50.5,
+      },
     ];
     for (const file of files) {
       const parsedDoc = await parseUploadedDocumentBuffer({
-        importSessionId: file.name, projectId: project.id, sourceAssetId: file.name,
-        fileName: file.name, mimeType: file.mime, buffer: file.buffer,
+        importSessionId: file.name,
+        projectId: project.id,
+        sourceAssetId: file.name,
+        fileName: file.name,
+        mimeType: file.mime,
+        buffer: file.buffer,
       });
       const [sheet] = parsedDoc.sheets;
       const mappingConfig = proposeColumnMappings({ sheet, project });
@@ -555,9 +728,13 @@ test('Arabic and Urdu measurement sheets preserve labels, decimal digits, and so
       assert.deepEqual(record.validationErrors, []);
       assert.equal(record.sourceRowIndex, file.row);
       assert.equal(record.entityDisplayName, file.label);
-      const fields = ['baseSizeValue', 'toleranceMinus', 'tolerancePlus']
-        .map(key => record.fieldDiffs.find(diff => diff.fieldKey === key));
-      assert.deepEqual(fields.map(field => field?.incomingNormalizedValue), [file.value, 0.3, 0.4]);
+      const fields = ['baseSizeValue', 'toleranceMinus', 'tolerancePlus'].map((key) =>
+        record.fieldDiffs.find((diff) => diff.fieldKey === key),
+      );
+      assert.deepEqual(
+        fields.map((field) => field?.incomingNormalizedValue),
+        [file.value, 0.3, 0.4],
+      );
       assert.equal(fields[0]?.provenance.sourceCellOrRange, file.cell);
     }
   } finally {
@@ -579,21 +756,30 @@ test('explicit tolerance units can differ from the row unit without hiding genui
       'MIX-04,Size conflict,cm,3,4,20 in,52',
     ].join('\n');
     const parsedDoc = await parseUploadedDocumentBuffer({
-      importSessionId: 'separate-tolerance-unit', projectId: project.id, sourceAssetId: 'tolerance-fake-file',
-      fileName: 'tolerance-units.csv', mimeType: 'text/csv', buffer: Buffer.from(csv),
+      importSessionId: 'separate-tolerance-unit',
+      projectId: project.id,
+      sourceAssetId: 'tolerance-fake-file',
+      fileName: 'tolerance-units.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from(csv),
     });
     const source = proposeColumnMappings({ sheet: parsedDoc.sheets[0], project });
     for (const convertToProjectBaseUnit of [true, false]) {
       const plan = buildImportPreviewPlan({
-        actor, project, parsedDoc, mappingConfig: { ...source, convertToProjectBaseUnit },
+        actor,
+        project,
+        parsedDoc,
+        mappingConfig: { ...source, convertToProjectBaseUnit },
       });
       const [inCm, inInches, conflictTolerance, conflictSize] = plan.records;
-      const fields = (record: typeof inCm) => ['baseSizeValue', 'toleranceMinus', 'tolerancePlus']
-        .map(key => record.fieldDiffs.find(diff => diff.fieldKey === key)?.incomingNormalizedValue);
+      const fields = (record: typeof inCm) =>
+        ['baseSizeValue', 'toleranceMinus', 'tolerancePlus'].map(
+          (key) => record.fieldDiffs.find((diff) => diff.fieldKey === key)?.incomingNormalizedValue,
+        );
       assert.deepEqual(plan.blockingErrors, []);
       assert.deepEqual(fields(inCm), [50, 0.3, 0.4]);
       assert.deepEqual(fields(inInches), convertToProjectBaseUnit ? [50.8, 0.3, 0.4] : [20, 0.1181, 0.1575]);
-      assert.equal(inCm.fieldDiffs.find(diff => diff.fieldKey === 'toleranceMinus')?.provenance.originalUnit, 'mm');
+      assert.equal(inCm.fieldDiffs.find((diff) => diff.fieldKey === 'toleranceMinus')?.provenance.originalUnit, 'mm');
       assert.match(conflictTolerance.validationErrors.join(' '), /Tolerance.*units disagree/);
       assert.match(conflictSize.validationErrors.join(' '), /Size M.*units disagree/);
     }
@@ -612,9 +798,14 @@ test('Milestone 7 §3: PDF import preserves actual page numbers, dimensions, tex
     ['POM-P02', 'Sleeve length', '64.0'],
   ];
   for (const [rowIndex, row] of chart.entries()) {
-    row.forEach((cell, column) => page.drawText(cell, {
-      x: [30, 210, 425][column], y: 370 - rowIndex * 24, size: 14, font,
-    }));
+    row.forEach((cell, column) => {
+      page.drawText(cell, {
+        x: [30, 210, 425][column],
+        y: 370 - rowIndex * 24,
+        size: 14,
+        font,
+      });
+    });
   }
 
   const singlePage = await parsePdfBuffer(Buffer.from(await searchable.save()));
@@ -626,20 +817,30 @@ test('Milestone 7 §3: PDF import preserves actual page numbers, dimensions, tex
   searchable.insertPage(0, [640, 240]);
   const mixed = await parsePdfBuffer(Buffer.from(await searchable.save()));
   assert.equal(mixed.detectedFormat, 'pdf_scanned_or_mixed');
-  assert.deepEqual(mixed.pdfPages.map(page => [page.pageNumber, page.widthPt, page.heightPt, page.requiresOcrForText]),
-    [[1, 640, 240, true], [2, 760, 450, false]]);
+  assert.deepEqual(
+    mixed.pdfPages.map((page) => [page.pageNumber, page.widthPt, page.heightPt, page.requiresOcrForText]),
+    [
+      [1, 640, 240, true],
+      [2, 760, 450, false],
+    ],
+  );
   assert.equal(mixed.pdfPages[0].extractedText, '');
   assert.match(mixed.pdfPages[1].extractedText, /Épaule à épaule/);
-  assert.deepEqual(mixed.sheets.map(sheet => sheet.sheetId), ['pdf_page_2']);
+  assert.deepEqual(
+    mixed.sheets.map((sheet) => sheet.sheetId),
+    ['pdf_page_2'],
+  );
   assert.equal(mixed.sheets[0].rows[1].cells[2].rawValue, '64.0');
 
-  await assert.rejects(
-    parsePdfBuffer(Buffer.from('%PDF-1.7\nAn unfinished document.')),
-    /Couldn’t read this PDF/i,
-  );
+  await assert.rejects(parsePdfBuffer(Buffer.from('%PDF-1.7\nAn unfinished document.')), /Couldn’t read this PDF/i);
   const encryptedPdfHeader = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Encrypt 2 0 R >>\nendobj\n%%EOF');
   assert.throws(
-    () => detectAndValidateImportFormat({ fileName: 'locked.pdf', mimeType: 'application/pdf', buffer: encryptedPdfHeader }),
+    () =>
+      detectAndValidateImportFormat({
+        fileName: 'locked.pdf',
+        mimeType: 'application/pdf',
+        buffer: encryptedPdfHeader,
+      }),
     /Encrypted or password-protected PDF/i,
   );
 });
@@ -651,31 +852,44 @@ test('PDF charts keep a blank between sizes and separate multiple charts on one 
   const columns = [35, 145, 335, 415, 495, 575];
   const headings = ['POM Code', 'Point of Measure', 'S (cm)', 'M (cm)', 'L (cm)'];
   function drawChart(top: number, row: string[]) {
-    columns.forEach(x => page.drawLine({ start: { x, y: top }, end: { x, y: top - 48 } }));
+    columns.forEach((x) => {
+      page.drawLine({ start: { x, y: top }, end: { x, y: top - 48 } });
+    });
     for (const y of [top, top - 24, top - 48]) {
       page.drawLine({ start: { x: columns[0], y }, end: { x: columns[5], y } });
     }
     headings.forEach((heading, i) => {
       page.drawText(heading, { x: columns[i] + 8, y: top - 16, size: 11, font });
-      if (row[i]) page.drawText(row[i], {
-        x: i >= 2 ? columns[i + 1] - 10 - font.widthOfTextAtSize(row[i], 11) : columns[i] + 8,
-        y: top - 40, size: 11, font,
-      });
+      if (row[i])
+        page.drawText(row[i], {
+          x: i >= 2 ? columns[i + 1] - 10 - font.widthOfTextAtSize(row[i], 11) : columns[i] + 8,
+          y: top - 40,
+          size: 11,
+          font,
+        });
     });
   }
   drawChart(380, ['TEST-A01', 'Épaule à épaule', '40.5', '', '44.5']);
   drawChart(250, ['TEST-A02', 'Cuff', '', '12.5', '13.5']);
   const unclear = pdf.addPage([640, 280]);
-  headings.forEach((heading, i) => unclear.drawText(heading, { x: columns[i] + 8, y: 215, size: 11, font }));
+  headings.forEach((heading, i) => {
+    unclear.drawText(heading, { x: columns[i] + 8, y: 215, size: 11, font });
+  });
   unclear.drawText('TEST-B01', { x: 43, y: 191, size: 11, font });
   unclear.drawText('Unclear spot', { x: 153, y: 191, size: 11, font });
   unclear.drawText('41', { x: 399, y: 191, size: 11, font });
   const parsed = await parsePdfBuffer(Buffer.from(await pdf.save()));
-  assert.deepEqual(parsed.sheets.map(sheet => sheet.sheetId), ['pdf_page_1', 'pdf_page_1_table_2']);
-  assert.deepEqual(parsed.sheets.map(sheet => sheet.rows[0].cells.map(cell => cell.rawValue)), [
-    ['TEST-A01', 'Épaule à épaule', '40.5', '', '44.5'],
-    ['TEST-A02', 'Cuff', '', '12.5', '13.5'],
-  ]);
+  assert.deepEqual(
+    parsed.sheets.map((sheet) => sheet.sheetId),
+    ['pdf_page_1', 'pdf_page_1_table_2'],
+  );
+  assert.deepEqual(
+    parsed.sheets.map((sheet) => sheet.rows[0].cells.map((cell) => cell.rawValue)),
+    [
+      ['TEST-A01', 'Épaule à épaule', '40.5', '', '44.5'],
+      ['TEST-A02', 'Cuff', '', '12.5', '13.5'],
+    ],
+  );
   assert.equal(parsed.pdfPages[1].needsTableReview, true);
   assert.match(parsed.warnings[0], /page 2.*couldn’t be matched/);
 });
@@ -698,7 +912,10 @@ test('Milestone 7 §4: Real scan pixels, selected PDF page, manual text and canc
   page.drawImage(image, { x: 0, y: 0, width: page.getWidth(), height: page.getHeight() });
   scanned.insertPage(0);
 
-  for (const [buffer, mimeType] of [[pixels, 'image/png'], [Buffer.from(await scanned.save()), 'application/pdf']] as const) {
+  for (const [buffer, mimeType] of [
+    [pixels, 'image/png'],
+    [Buffer.from(await scanned.save()), 'application/pdf'],
+  ] as const) {
     const result = await executeNonAiOcr({ buffer, mimeType, pageNumber: mimeType === 'application/pdf' ? 2 : 1 });
     assert.match(result.ocrResult.recognizedText, /CHEST WIDTH 53\.0 CM/);
     assert.ok((result.ocrResult.overallConfidencePct ?? 0) > 0);
@@ -716,7 +933,10 @@ test('Milestone 7 §4: Real scan pixels, selected PDF page, manual text and canc
 
   const cancelled = new AbortController();
   cancelled.abort();
-  await assert.rejects(executeNonAiOcr({ buffer: pixels, mimeType: 'image/png', signal: cancelled.signal }), /cancelled/i);
+  await assert.rejects(
+    executeNonAiOcr({ buffer: pixels, mimeType: 'image/png', signal: cancelled.signal }),
+    /cancelled/i,
+  );
 });
 
 test('Milestone 7 §5: SVG Vector Import & Security Sanitization (Editable Shapes, Unsupported Construct Fallback & XXE/Script Blocking)', () => {
@@ -735,9 +955,7 @@ test('Milestone 7 §5: SVG Vector Import & Security Sanitization (Editable Shape
   assert.equal(parsed.svgSummary.editableTextCount, 1);
   assert.ok(parsed.svgSummary.strippedSecurityThreats.includes('script_element'));
   assert.ok(parsed.svgSummary.strippedSecurityThreats.includes('inline_event_handler'));
-  assert.ok(
-    parsed.svgSummary.unsupportedConstructs.some((c) => c.includes('<filter>'))
-  );
+  assert.ok(parsed.svgSummary.unsupportedConstructs.some((c) => c.includes('<filter>')));
   assert.ok(!parsed.svgSummary.sanitizedSvg.includes('<script'));
   assert.ok(!parsed.svgSummary.sanitizedSvg.includes('onload='));
 
@@ -781,7 +999,7 @@ test('Milestone 7 §6: Rule-Based Field Mapping, Unit Confirmation Gate, Fixed-P
         method: 'sample_garment_measure',
         basis: 'Measured on reference sample #1',
         revisionNumber: step1Starter.revisionNumber,
-      }
+      },
     ),
   };
   const updatedStarter = await store.updateProject(actorAlpha, {
@@ -818,12 +1036,10 @@ test('Milestone 7 §6: Rule-Based Field Mapping, Unit Confirmation Gate, Fixed-P
     actorAlpha,
     updatedStarter.id,
     parsedDoc.importSessionId,
-    unconfirmedMapping
+    unconfirmedMapping,
   );
   assert.equal(blockedPreview.unitConfirmed, false);
-  assert.ok(
-    blockedPreview.blockingErrors.some((e) => e.includes('Unit confirmation required'))
-  );
+  assert.ok(blockedPreview.blockingErrors.some((e) => e.includes('Unit confirmation required')));
 
   // 2. Confirm sourceMeasurementUnit = 'in' (converting to project base unit 'cm')
   const confirmedMapping = {
@@ -835,7 +1051,7 @@ test('Milestone 7 §6: Rule-Based Field Mapping, Unit Confirmation Gate, Fixed-P
     actorAlpha,
     updatedStarter.id,
     parsedDoc.importSessionId,
-    confirmedMapping
+    confirmedMapping,
   );
   assert.equal(validPreview.unitConfirmed, true);
   assert.equal(validPreview.blockingErrors.length, 0);
@@ -860,20 +1076,15 @@ test('Milestone 7 §6: Rule-Based Field Mapping, Unit Confirmation Gate, Fixed-P
   // 3. Attempting to force 'update_existing' on verified POM-A01 WITHOUT userConfirmedVerificationInvalidation must throw!
   await assert.rejects(
     () =>
-      store.commitImportPlanTransactionally(
-        actorAlpha,
-        updatedStarter.id,
-        parsedDoc.importSessionId,
-        {
-          previewPlanId: validPreview.previewPlanId,
-          expectedProjectRevision: updatedStarter.revisionNumber,
-          idempotencyKey: 'idem_fail_verif',
-          userConfirmedCommit: true,
-          userConfirmedVerificationInvalidation: false,
-          rowActionOverrides: { '0': 'update_existing' },
-        }
-      ),
-    /overwrites previously verified manufacturing data/i
+      store.commitImportPlanTransactionally(actorAlpha, updatedStarter.id, parsedDoc.importSessionId, {
+        previewPlanId: validPreview.previewPlanId,
+        expectedProjectRevision: updatedStarter.revisionNumber,
+        idempotencyKey: 'idem_fail_verif',
+        userConfirmedCommit: true,
+        userConfirmedVerificationInvalidation: false,
+        rowActionOverrides: { '0': 'update_existing' },
+      }),
+    /overwrites previously verified manufacturing data/i,
   );
 
   const { ocrResult } = await executeNonAiOcr({
@@ -882,28 +1093,38 @@ test('Milestone 7 §6: Rule-Based Field Mapping, Unit Confirmation Gate, Fixed-P
     manualOverrideText: 'Sleeve opening measured again',
   });
   const originalSession = await store.getImportSession(actorAlpha, updatedStarter.id, parsedDoc.importSessionId);
-  await store.updateImportSessionParsedDoc(actorAlpha, updatedStarter.id, parsedDoc.importSessionId, {
-    ...parsedDoc,
-    ocrResult,
-  }, originalSession.parsedDocumentJson);
-  await assert.rejects(
-    () => store.commitImportPlanTransactionally(actorAlpha, updatedStarter.id, parsedDoc.importSessionId, {
-      previewPlanId: validPreview.previewPlanId,
-      expectedProjectRevision: updatedStarter.revisionNumber,
-      idempotencyKey: 'obsolete_preview',
-      userConfirmedCommit: true,
-      userConfirmedVerificationInvalidation: true,
-      rowActionOverrides: { '0': 'update_existing' },
-    }),
-    OptimisticConcurrencyError
+  await store.updateImportSessionParsedDoc(
+    actorAlpha,
+    updatedStarter.id,
+    parsedDoc.importSessionId,
+    {
+      ...parsedDoc,
+      ocrResult,
+    },
+    originalSession.parsedDocumentJson,
   );
-  assert.equal((await store.getProjectById(actorAlpha, updatedStarter.id)).revisionNumber, updatedStarter.revisionNumber);
+  await assert.rejects(
+    () =>
+      store.commitImportPlanTransactionally(actorAlpha, updatedStarter.id, parsedDoc.importSessionId, {
+        previewPlanId: validPreview.previewPlanId,
+        expectedProjectRevision: updatedStarter.revisionNumber,
+        idempotencyKey: 'obsolete_preview',
+        userConfirmedCommit: true,
+        userConfirmedVerificationInvalidation: true,
+        rowActionOverrides: { '0': 'update_existing' },
+      }),
+    OptimisticConcurrencyError,
+  );
+  assert.equal(
+    (await store.getProjectById(actorAlpha, updatedStarter.id)).revisionNumber,
+    updatedStarter.revisionNumber,
+  );
   assert.equal((await store.listImportHistoryForProject(actorAlpha, updatedStarter.id)).length, 0);
   const freshPreview = await store.generateAndSaveImportPreview(
     actorAlpha,
     updatedStarter.id,
     parsedDoc.importSessionId,
-    confirmedMapping
+    confirmedMapping,
   );
 
   // 4. Commit the current preview with verification invalidation confirmed.
@@ -918,7 +1139,7 @@ test('Milestone 7 §6: Rule-Based Field Mapping, Unit Confirmation Gate, Fixed-P
       userConfirmedCommit: true,
       userConfirmedVerificationInvalidation: true,
       rowActionOverrides: { '0': 'update_existing' },
-    }
+    },
   );
 
   assert.equal(commitRes.wasIdempotentReplay, false);
@@ -932,10 +1153,7 @@ test('Milestone 7 §6: Rule-Based Field Mapping, Unit Confirmation Gate, Fixed-P
   assert.equal(afterPomA01.baseSizeValue.origin, 'reference_derived');
   assert.equal(afterPomA01.baseSizeValue.verificationStatus, 'unverified');
   assert.ok(afterPomA01.baseSizeValue.verificationMeta?.invalidatedAt);
-  assert.equal(
-    afterPomA01.baseSizeValue.importProvenance?.fileName,
-    'supplier_inches_spec.csv'
-  );
+  assert.equal(afterPomA01.baseSizeValue.importProvenance?.fileName, 'supplier_inches_spec.csv');
 
   // Verify POM '009' was added with leading zero intact
   const afterPom009 = commitRes.project.pointsOfMeasure.find((p) => p.pomCode === '009');
@@ -956,7 +1174,7 @@ test('Milestone 7 §6: Rule-Based Field Mapping, Unit Confirmation Gate, Fixed-P
       userConfirmedCommit: true,
       userConfirmedVerificationInvalidation: true,
       rowActionOverrides: { '0': 'update_existing' },
-    }
+    },
   );
   assert.equal(replayRes.wasIdempotentReplay, true);
   assert.equal(replayRes.project.revisionNumber, commitRes.project.revisionNumber);
@@ -964,20 +1182,15 @@ test('Milestone 7 §6: Rule-Based Field Mapping, Unit Confirmation Gate, Fixed-P
   // 6. Stale expectedProjectRevision with a new idempotencyKey throws 409 OptimisticConcurrencyError
   await assert.rejects(
     () =>
-      store.commitImportPlanTransactionally(
-        actorAlpha,
-        updatedStarter.id,
-        parsedDoc.importSessionId,
-        {
-          previewPlanId: freshPreview.previewPlanId,
-          expectedProjectRevision: updatedStarter.revisionNumber, // stale!
-          idempotencyKey: 'idem_stale_rev',
-          userConfirmedCommit: true,
-          userConfirmedVerificationInvalidation: true,
-          rowActionOverrides: {},
-        }
-      ),
-    (err: unknown) => err instanceof OptimisticConcurrencyError
+      store.commitImportPlanTransactionally(actorAlpha, updatedStarter.id, parsedDoc.importSessionId, {
+        previewPlanId: freshPreview.previewPlanId,
+        expectedProjectRevision: updatedStarter.revisionNumber, // stale!
+        idempotencyKey: 'idem_stale_rev',
+        userConfirmedCommit: true,
+        userConfirmedVerificationInvalidation: true,
+        rowActionOverrides: {},
+      }),
+    (err: unknown) => err instanceof OptimisticConcurrencyError,
   );
 });
 
@@ -989,12 +1202,17 @@ test('Importing measurements preserves their units through preview, save, and la
 
   async function importRows(sessionId: string, text: string, convertToProjectBaseUnit: boolean) {
     const parsedDoc = await parseUploadedDocumentBuffer({
-      importSessionId: sessionId, projectId, sourceAssetId: 'fictional_units',
-      fileName: 'unit-check.csv', mimeType: 'text/csv', buffer: Buffer.from(text),
+      importSessionId: sessionId,
+      projectId,
+      sourceAssetId: 'fictional_units',
+      fileName: 'unit-check.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from(text),
     });
     const { suggestedMapping } = await store.saveImportSession(actor, projectId, parsedDoc);
     const preview = await store.generateAndSaveImportPreview(actor, projectId, sessionId, {
-      ...suggestedMapping, convertToProjectBaseUnit,
+      ...suggestedMapping,
+      convertToProjectBaseUnit,
     });
     assert.deepEqual(preview.blockingErrors, []);
     await store.commitImportPlanTransactionally(actor, projectId, sessionId, {
@@ -1008,24 +1226,34 @@ test('Importing measurements preserves their units through preview, save, and la
     return { preview, project: await store.getProjectById(actor, projectId) };
   }
 
-  const first = await importRows('units_import_initial', [
-    'POM Code,Point of Measure,Unit,M,L',
-    'UNIT-MM,Fictional shoulder,mm,450,470',
-    'UNIT-IN,Fictional opening,in,11,12',
-    'UNIT-BLANK,Fictional hem,,43,45',
-  ].join('\n'), false);
+  const first = await importRows(
+    'units_import_initial',
+    [
+      'POM Code,Point of Measure,Unit,M,L',
+      'UNIT-MM,Fictional shoulder,mm,450,470',
+      'UNIT-IN,Fictional opening,in,11,12',
+      'UNIT-BLANK,Fictional hem,,43,45',
+    ].join('\n'),
+    false,
+  );
   assert.equal(first.preview.records[2].recommendedAction, 'reject_invalid');
   assert.match(first.preview.records[2].validationErrors[0], /No unit is given/);
-  assert.deepEqual(first.project.pointsOfMeasure.filter(pom => pom.pomCode.startsWith('UNIT-'))
-    .map(pom => [pom.pomCode, pom.unit, pom.baseSizeValue.value]), [
-    ['UNIT-MM', 'mm', 450], ['UNIT-IN', 'in', 11],
-  ]);
+  assert.deepEqual(
+    first.project.pointsOfMeasure
+      .filter((pom) => pom.pomCode.startsWith('UNIT-'))
+      .map((pom) => [pom.pomCode, pom.unit, pom.baseSizeValue.value]),
+    [
+      ['UNIT-MM', 'mm', 450],
+      ['UNIT-IN', 'in', 11],
+    ],
+  );
 
-  const second = await importRows('units_import_update', [
-    'POM Code,Point of Measure,Unit,M',
-    'UNIT-MM,Fictional shoulder,cm,46',
-  ].join('\n'), true);
-  const updated = second.project.pointsOfMeasure.find(pom => pom.pomCode === 'UNIT-MM');
+  const second = await importRows(
+    'units_import_update',
+    ['POM Code,Point of Measure,Unit,M', 'UNIT-MM,Fictional shoulder,cm,46'].join('\n'),
+    true,
+  );
+  const updated = second.project.pointsOfMeasure.find((pom) => pom.pomCode === 'UNIT-MM');
   assert.equal(updated?.unit, 'mm');
   assert.equal(updated?.baseSizeValue.value, 460);
   assert.equal(updated?.gradedValues.L.value, 470);
@@ -1039,7 +1267,12 @@ test('Measurement import fills blanks, distinguishes codes, and protects supplie
   const original = await store.getProjectById(actor, 'prj_dev_starter_01');
   const template = original.pointsOfMeasure[0];
   const make = (code: string, name: string, base: number, changes: Partial<PointOfMeasure>): PointOfMeasure => ({
-    ...template, id: code, pomCode: code, name, unit: 'cm', gradedValues: {},
+    ...template,
+    id: code,
+    pomCode: code,
+    name,
+    unit: 'cm',
+    gradedValues: {},
     baseSizeValue: createUserTraceableNumber(base, actor.userId),
     ...changes,
   });
@@ -1047,49 +1280,75 @@ test('Measurement import fills blanks, distinguishes codes, and protects supplie
   const linked = make('IMP-B', 'Seam', 51, { gradingMethod: 'formula', gradingFormula: 'IMP_A + 1' });
   const downstream = make('IMP-C', 'Armhole', 52, { gradingMethod: 'formula', gradingFormula: 'IMP_B + 1' });
   const blank = make('IMP-D', 'Neck', 29, { gradingMethod: 'manual' });
-  const { poms } = recalculateAllProjectPoms([downstream, linked, root, blank], original.sizeSystem.sizes, actor.userId, 1);
+  const { poms } = recalculateAllProjectPoms(
+    [downstream, linked, root, blank],
+    original.sizeSystem.sizes,
+    actor.userId,
+    1,
+  );
   poms[1].gradedValues.L = applyTraceableNumberVerification(poms[1].gradedValues.L, actor, {
-    method: 'sample_garment_measure', basis: 'Fictional initial check', revisionNumber: 1,
+    method: 'sample_garment_measure',
+    basis: 'Fictional initial check',
+    revisionNumber: 1,
   });
   await store.updateProject(actor, {
     project: { ...original, baseMeasurementUnit: 'cm', pointsOfMeasure: poms },
     expectedUpdatedAt: original.updatedAt,
   });
   const parsedDoc = await parseUploadedDocumentBuffer({
-    importSessionId: 'linked_grading_import', projectId: original.id, sourceAssetId: 'fictional_chart',
-    fileName: 'supplier-size-chart.csv', mimeType: 'text/csv', buffer: Buffer.from([
-      'POM Code,Point of Measure,Unit,M,L',
-      'IMP-A,Chest,mm,500,550',
-      'IMP-D,Neck,cm,29,31',
-      'IMP-E,Neck,cm,33.1234,35',
-      'IMP-BAD,Faulty,cm,0,500000',
-    ].join('\n')),
+    importSessionId: 'linked_grading_import',
+    projectId: original.id,
+    sourceAssetId: 'fictional_chart',
+    fileName: 'supplier-size-chart.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(
+      [
+        'POM Code,Point of Measure,Unit,M,L',
+        'IMP-A,Chest,mm,500,550',
+        'IMP-D,Neck,cm,29,31',
+        'IMP-E,Neck,cm,33.1234,35',
+        'IMP-BAD,Faulty,cm,0,500000',
+      ].join('\n'),
+    ),
   });
   const { suggestedMapping } = await store.saveImportSession(actor, original.id, parsedDoc);
-  const plan = await store.generateAndSaveImportPreview(actor, original.id, parsedDoc.importSessionId, suggestedMapping);
+  const plan = await store.generateAndSaveImportPreview(
+    actor,
+    original.id,
+    parsedDoc.importSessionId,
+    suggestedMapping,
+  );
   assert.deepEqual(plan.blockingErrors, []);
-  assert.deepEqual(plan.records.map(row => row.recommendedAction), [
-    'update_existing', 'update_existing', 'add_new', 'reject_invalid',
-  ]);
+  assert.deepEqual(
+    plan.records.map((row) => row.recommendedAction),
+    ['update_existing', 'update_existing', 'add_new', 'reject_invalid'],
+  );
   assert.equal(plan.records[2].existingEntityId, null);
   assert.deepEqual(plan.records[0].affectedFormulaPomCodes, ['IMP-B', 'IMP-C']);
   assert.equal(plan.records[0].mayChangeCheckedGrades, true);
   const request = {
-    previewPlanId: plan.previewPlanId, expectedProjectRevision: plan.basedOnProjectRevision,
-    idempotencyKey: 'linked-grading-import', userConfirmedCommit: true,
-    userConfirmedVerificationInvalidation: false, rowActionOverrides: {},
+    previewPlanId: plan.previewPlanId,
+    expectedProjectRevision: plan.basedOnProjectRevision,
+    idempotencyKey: 'linked-grading-import',
+    userConfirmedCommit: true,
+    userConfirmedVerificationInvalidation: false,
+    rowActionOverrides: {},
   };
   await assert.rejects(
     () => store.commitImportPlanTransactionally(actor, original.id, parsedDoc.importSessionId, request),
-    /change the checked measurement IMP-B, size L/
+    /change the checked measurement IMP-B, size L/,
   );
   const unchanged = await store.getProjectById(actor, original.id);
   assert.equal(unchanged.pointsOfMeasure[1].gradedValues.L.value, 53);
   assert.equal(unchanged.pointsOfMeasure[1].gradedValues.L.verificationStatus, 'customer_checked');
   const { project } = await store.commitImportPlanTransactionally(actor, original.id, parsedDoc.importSessionId, {
-    ...request, userConfirmedVerificationInvalidation: true,
+    ...request,
+    userConfirmedVerificationInvalidation: true,
   });
-  assert.deepEqual(project.pointsOfMeasure.map(pom => pom.gradedValues.L.value), [57, 56, 55, 31, 35]);
+  assert.deepEqual(
+    project.pointsOfMeasure.map((pom) => pom.gradedValues.L.value),
+    [57, 56, 55, 31, 35],
+  );
   assert.equal(project.pointsOfMeasure[1].gradedValues.L.verificationStatus, 'unverified');
   assert.equal(project.pointsOfMeasure[2].gradedValues.L.importProvenance?.fileName, parsedDoc.fileName);
   assert.equal(project.pointsOfMeasure[2].manualSizeOverrides?.L, true);
@@ -1106,28 +1365,44 @@ test('Replacing a checked part quantity or its unit requires confirmation and cl
     store.seedDevelopmentStarterIfEmpty();
     const actor = DEV_FIXTURE_IDENTITIES.customer_alpha;
     const project = await store.getProjectById(actor, 'prj_dev_starter_01');
-    const part = project.bomEntries.find(entry => entry.consumptionUnit === 'm')!;
+    const part = must(
+      project.bomEntries.find((entry) => entry.consumptionUnit === 'm'),
+      'bom entry with unit m',
+    );
     part.verificationStatus = 'customer_checked';
     part.consumptionPerUnit = createUserTraceableNumber(2.5, actor.userId);
     const parsedDoc = await parseUploadedDocumentBuffer({
-      importSessionId: 'checked-part-quantity', projectId: project.id, sourceAssetId: 'supplier-qty',
-      fileName: 'Fictional quantities.csv', mimeType: 'text/csv',
+      importSessionId: 'checked-part-quantity',
+      projectId: project.id,
+      sourceAssetId: 'supplier-qty',
+      fileName: 'Fictional quantities.csv',
+      mimeType: 'text/csv',
       buffer: Buffer.from(`Part Code,Component Name,Consumption,Unit\n${part.partCode},Fictional fastening,5,pcs`),
     });
     const mappingConfig = proposeColumnMappings({ sheet: parsedDoc.sheets[0], targetDomain: 'bom', project });
     const previewPlan = buildImportPreviewPlan({ actor, project, parsedDoc, mappingConfig });
     assert.equal(previewPlan.records[0].recommendedAction, 'keep_existing_skip');
     assert.equal(previewPlan.records[0].invalidatesVerifiedData, true);
-    const apply = (confirm: boolean) => applyImportPlanToProject({
-      actor, project, parsedDoc, previewPlan,
-      commitRequest: {
-        previewPlanId: previewPlan.previewPlanId, expectedProjectRevision: previewPlan.basedOnProjectRevision,
-        idempotencyKey: 'changed-part-unit', userConfirmedCommit: true,
-        userConfirmedVerificationInvalidation: confirm, rowActionOverrides: { 0: 'update_existing' },
-      },
-    });
+    const apply = (confirm: boolean) =>
+      applyImportPlanToProject({
+        actor,
+        project,
+        parsedDoc,
+        previewPlan,
+        commitRequest: {
+          previewPlanId: previewPlan.previewPlanId,
+          expectedProjectRevision: previewPlan.basedOnProjectRevision,
+          idempotencyKey: 'changed-part-unit',
+          userConfirmedCommit: true,
+          userConfirmedVerificationInvalidation: confirm,
+          rowActionOverrides: { 0: 'update_existing' },
+        },
+      });
     assert.throws(() => apply(false), /explicitly confirm verification invalidation/);
-    const updated = apply(true).updatedProject.bomEntries.find(entry => entry.id === part.id)!;
+    const updated = must(
+      apply(true).updatedProject.bomEntries.find((entry) => entry.id === part.id),
+      'updated bom entry',
+    );
     assert.equal(updated.consumptionPerUnit.value, 5);
     assert.equal(updated.consumptionUnit, 'pcs');
     assert.equal(updated.verificationStatus, 'unverified');
@@ -1140,7 +1415,9 @@ test('importing parts prefers their codes and holds every repeated source row', 
   const store = new SqliteTechPackStore(':memory:');
   const actor = DEV_FIXTURE_IDENTITIES.customer_alpha;
   const project = await store.createProject(actor, {
-    styleCode: 'IMPORT-ID-01', styleName: 'Fictional parts', categoryId: 'training_apparel',
+    styleCode: 'IMPORT-ID-01',
+    styleName: 'Fictional parts',
+    categoryId: 'training_apparel',
   });
   const part = project.bomEntries[0];
   const saved = await store.updateProject(actor, {
@@ -1154,23 +1431,36 @@ test('importing parts prefers their codes and holds every repeated source row', 
     expectedUpdatedAt: project.updatedAt,
   });
   const parsed = await parseUploadedDocumentBuffer({
-    importSessionId: 'test_part_identity', projectId: saved.id, sourceAssetId: 'fictional_source',
-    fileName: 'parts.csv', mimeType: 'text/csv', buffer: Buffer.from([
-      'Part Code,Component Name,Consumption,Unit,Category',
-      'tape-02,Tape,1.2,m,Elastic / Tape',
-      'TAPE-03,Tape,1.4,m,Rib / Trim Fabric',
-      'TAPE-01,,1.1,m',
-      ',Tape,1.5,m',
-      'TAPE-04,Duplicate first,1.6,m',
-      'TAPE-04,Duplicate second,1.7,m',
-    ].join('\n')),
+    importSessionId: 'test_part_identity',
+    projectId: saved.id,
+    sourceAssetId: 'fictional_source',
+    fileName: 'parts.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(
+      [
+        'Part Code,Component Name,Consumption,Unit,Category',
+        'tape-02,Tape,1.2,m,Elastic / Tape',
+        'TAPE-03,Tape,1.4,m,Rib / Trim Fabric',
+        'TAPE-01,,1.1,m',
+        ',Tape,1.5,m',
+        'TAPE-04,Duplicate first,1.6,m',
+        'TAPE-04,Duplicate second,1.7,m',
+      ].join('\n'),
+    ),
   });
   const { suggestedMapping } = await store.saveImportSession(actor, saved.id, parsed);
   const plan = await store.generateAndSaveImportPreview(actor, saved.id, parsed.importSessionId, suggestedMapping);
-  assert.deepEqual(plan.records.map(record => [record.recommendedAction, record.existingEntityId]), [
-    ['update_existing', 'part-two'], ['add_new', null], ['update_existing', 'part-one'],
-    ['reject_invalid', null], ['reject_invalid', null], ['reject_invalid', null],
-  ]);
+  assert.deepEqual(
+    plan.records.map((record) => [record.recommendedAction, record.existingEntityId]),
+    [
+      ['update_existing', 'part-two'],
+      ['add_new', null],
+      ['update_existing', 'part-one'],
+      ['reject_invalid', null],
+      ['reject_invalid', null],
+      ['reject_invalid', null],
+    ],
+  );
   const commit = {
     previewPlanId: plan.previewPlanId,
     expectedProjectRevision: saved.revisionNumber,
@@ -1179,40 +1469,57 @@ test('importing parts prefers their codes and holds every repeated source row', 
     userConfirmedVerificationInvalidation: false,
     rowActionOverrides: { '0': 'keep_existing_skip', '1': 'keep_existing_skip', '2': 'keep_existing_skip' },
   } as const;
-  await assert.rejects(store.commitImportPlanTransactionally(actor, saved.id, parsed.importSessionId, commit),
-    /No rows were ready/);
+  await assert.rejects(
+    store.commitImportPlanTransactionally(actor, saved.id, parsed.importSessionId, commit),
+    /No rows were ready/,
+  );
   assert.equal((await store.getProjectById(actor, saved.id)).revisionNumber, saved.revisionNumber);
 
   const outcome = await store.commitImportPlanTransactionally(actor, saved.id, parsed.importSessionId, {
-    ...commit, idempotencyKey: 'identity-test-apply-matched', rowActionOverrides: {},
+    ...commit,
+    idempotencyKey: 'identity-test-apply-matched',
+    rowActionOverrides: {},
   });
-  assert.deepEqual(outcome.project.bomEntries.map(entry => [entry.partCode, entry.componentName, entry.consumptionPerUnit.value]), [
-    ['TAPE-01', 'Tape', 1.1], ['TAPE-02', 'Tape', 1.2], ['TAPE-03', 'Tape', 1.4],
-  ]);
-  assert.deepEqual(outcome.project.bomEntries.map(entry => entry.componentCategory), [
-    part.componentCategory, 'elastic_tape', 'rib_trim_fabric',
-  ]);
+  assert.deepEqual(
+    outcome.project.bomEntries.map((entry) => [entry.partCode, entry.componentName, entry.consumptionPerUnit.value]),
+    [
+      ['TAPE-01', 'Tape', 1.1],
+      ['TAPE-02', 'Tape', 1.2],
+      ['TAPE-03', 'Tape', 1.4],
+    ],
+  );
+  assert.deepEqual(
+    outcome.project.bomEntries.map((entry) => entry.componentCategory),
+    [part.componentCategory, 'elastic_tape', 'rib_trim_fabric'],
+  );
 });
 
 test('saving supplier notes as extra fields leaves the standard rows alone and updates the matching extra field', async () => {
   const store = new SqliteTechPackStore(':memory:');
   const actor = DEV_FIXTURE_IDENTITIES.customer_alpha;
   const project = await store.createProject(actor, {
-    styleCode: 'IMPORT-EXTRA', styleName: 'Fictional supplier notes', categoryId: 'training_apparel',
+    styleCode: 'IMPORT-EXTRA',
+    styleName: 'Fictional supplier notes',
+    categoryId: 'training_apparel',
   });
   let importCount = 0;
   const preview = async (note: string) => {
     const parsed = await parseUploadedDocumentBuffer({
-      importSessionId: `test_extra_note_${++importCount}`, projectId: project.id, sourceAssetId: 'fictional_source',
-      fileName: 'sewing.csv', mimeType: 'text/csv',
+      importSessionId: `test_extra_note_${++importCount}`,
+      projectId: project.id,
+      sourceAssetId: 'fictional_source',
+      fileName: 'sewing.csv',
+      mimeType: 'text/csv',
       buffer: Buffer.from(`Operation Code,Area,Supplier note,Tape-note\nSEW-NOTE,Side seam,${note},Inside fold`),
     });
     const { suggestedMapping } = await store.saveImportSession(actor, project.id, parsed);
     const plan = await store.generateAndSaveImportPreview(actor, project.id, parsed.importSessionId, {
       ...suggestedMapping,
-      columnRules: suggestedMapping.columnRules.map(rule => ['Supplier note', 'Tape-note'].includes(rule.sourceHeader)
-        ? { ...rule, targetField: 'custom_field', customFieldLabel: rule.sourceHeader }
-        : rule),
+      columnRules: suggestedMapping.columnRules.map((rule) =>
+        ['Supplier note', 'Tape-note'].includes(rule.sourceHeader)
+          ? { ...rule, targetField: 'custom_field', customFieldLabel: rule.sourceHeader }
+          : rule,
+      ),
     });
     return { parsed, plan };
   };
@@ -1228,23 +1535,33 @@ test('saving supplier notes as extra fields leaves the standard rows alone and u
 
   const first = await preview('Leave the seal flat');
   assert.deepEqual(first.plan.blockingErrors, []);
-  assert.deepEqual(first.plan.records[0].fieldDiffs.filter(diff => diff.customField)
-    .map(diff => diff.incomingNormalizedValue), ['Leave the seal flat', 'Inside fold']);
+  assert.deepEqual(
+    first.plan.records[0].fieldDiffs.filter((diff) => diff.customField).map((diff) => diff.incomingNormalizedValue),
+    ['Leave the seal flat', 'Inside fold'],
+  );
   const { project: withNotes } = await commit(first, false);
   assert.deepEqual(withNotes.constructionSpecs, project.constructionSpecs);
-  const section = withNotes.customSections.find(item => item.id === 'csec_imported_specs');
+  const section = withNotes.customSections.find((item) => item.id === 'csec_imported_specs');
   assert.ok(section);
   const [saved] = section.fields;
   await store.updateProject(actor, {
     project: {
       ...withNotes,
-      customSections: withNotes.customSections.map(item => item.id === section.id ? {
-        ...item,
-        fields: item.fields.map(field => field.id === saved.id ? {
-          ...field,
-          value: { ...field.value, verificationStatus: 'verified' },
-        } : field),
-      } : item),
+      customSections: withNotes.customSections.map((item) =>
+        item.id === section.id
+          ? {
+              ...item,
+              fields: item.fields.map((field) =>
+                field.id === saved.id
+                  ? {
+                      ...field,
+                      value: { ...field.value, verificationStatus: 'verified' },
+                    }
+                  : field,
+              ),
+            }
+          : item,
+      ),
     },
     expectedUpdatedAt: withNotes.updatedAt,
   });
@@ -1252,10 +1569,14 @@ test('saving supplier notes as extra fields leaves the standard rows alone and u
   assert.equal(changed.plan.records[0].recommendedAction, 'keep_existing_skip');
   await assert.rejects(commit(changed, false), /confirm verification invalidation/);
   const { project: updated } = await commit(changed, true);
-  const fields = updated.customSections.find(item => item.id === section.id)?.fields ?? [];
-  assert.deepEqual(fields.map(field => [field.id, field.value.value]), [
-    [saved.id, 'Move the seal to the side'], [section.fields[1].id, 'Inside fold'],
-  ]);
+  const fields = updated.customSections.find((item) => item.id === section.id)?.fields ?? [];
+  assert.deepEqual(
+    fields.map((field) => [field.id, field.value.value]),
+    [
+      [saved.id, 'Move the seal to the side'],
+      [section.fields[1].id, 'Inside fold'],
+    ],
+  );
   assert.equal(fields[0].value.verificationStatus, 'unverified');
 });
 
@@ -1263,32 +1584,47 @@ test('sewing import keeps the operation category and stitch units and protects a
   const store = new SqliteTechPackStore(':memory:');
   const actor = DEV_FIXTURE_IDENTITIES.customer_alpha;
   const project = await store.createProject(actor, {
-    styleCode: 'IMPORT-SEWING', styleName: 'Fictional sewing operations', categoryId: 'training_apparel',
+    styleCode: 'IMPORT-SEWING',
+    styleName: 'Fictional sewing operations',
+    categoryId: 'training_apparel',
   });
   const checked = await store.updateProject(actor, {
     project: {
       ...project,
-      constructionSpecs: [{
-        ...project.constructionSpecs[0], operationCode: 'SEW-CHECKED', stitchTypeIsoCode: '301',
-        iso4915Verified: true, iso4916Verified: true, operationCategory: 'Seam join',
-      }],
+      constructionSpecs: [
+        {
+          ...project.constructionSpecs[0],
+          operationCode: 'SEW-CHECKED',
+          stitchTypeIsoCode: '301',
+          iso4915Verified: true,
+          iso4916Verified: true,
+          operationCategory: 'Seam join',
+        },
+      ],
     },
     expectedUpdatedAt: project.updatedAt,
   });
   const parsed = await parseUploadedDocumentBuffer({
-    importSessionId: 'test_sewing_values', projectId: project.id, sourceAssetId: 'fictional_source',
-    fileName: 'sewing.csv', mimeType: 'text/csv', buffer: Buffer.from([
-      'Operation Code,Area,Operation Category,Stitch Type,Stitches per 3 cm',
-      'SEW-CHECKED,,,401,',
-      'SEW-NEW,Side seam,Hemming,514,18',
-      'SEW-CONFLICT,Sleeve,Assembly,514,12 SPI',
-    ].join('\n')),
+    importSessionId: 'test_sewing_values',
+    projectId: project.id,
+    sourceAssetId: 'fictional_source',
+    fileName: 'sewing.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(
+      [
+        'Operation Code,Area,Operation Category,Stitch Type,Stitches per 3 cm',
+        'SEW-CHECKED,,,401,',
+        'SEW-NEW,Side seam,Hemming,514,18',
+        'SEW-CONFLICT,Sleeve,Assembly,514,12 SPI',
+      ].join('\n'),
+    ),
   });
   const { suggestedMapping } = await store.saveImportSession(actor, project.id, parsed);
   const plan = await store.generateAndSaveImportPreview(actor, project.id, parsed.importSessionId, suggestedMapping);
-  assert.deepEqual(plan.records.map(record => record.recommendedAction), [
-    'keep_existing_skip', 'add_new', 'reject_invalid',
-  ]);
+  assert.deepEqual(
+    plan.records.map((record) => record.recommendedAction),
+    ['keep_existing_skip', 'add_new', 'reject_invalid'],
+  );
   const request = {
     previewPlanId: plan.previewPlanId,
     expectedProjectRevision: checked.revisionNumber,
@@ -1297,10 +1633,13 @@ test('sewing import keeps the operation category and stitch units and protects a
     userConfirmedVerificationInvalidation: false,
     rowActionOverrides: { '0': 'update_existing' },
   } as const;
-  await assert.rejects(store.commitImportPlanTransactionally(actor, project.id, parsed.importSessionId, request),
-    /confirm verification invalidation/);
+  await assert.rejects(
+    store.commitImportPlanTransactionally(actor, project.id, parsed.importSessionId, request),
+    /confirm verification invalidation/,
+  );
   const { project: saved } = await store.commitImportPlanTransactionally(actor, project.id, parsed.importSessionId, {
-    ...request, userConfirmedVerificationInvalidation: true,
+    ...request,
+    userConfirmedVerificationInvalidation: true,
   });
   const [updated, added] = saved.constructionSpecs;
   assert.equal(saved.constructionSpecs.length, 2);
@@ -1316,23 +1655,32 @@ test('colour import preserves working status and holds invalid supplier values',
   const store = new SqliteTechPackStore(':memory:');
   const actor = DEV_FIXTURE_IDENTITIES.customer_alpha;
   const project = await store.createProject(actor, {
-    styleCode: 'IMPORT-COLOUR-01', styleName: 'Fictional colours', categoryId: 'training_apparel',
+    styleCode: 'IMPORT-COLOUR-01',
+    styleName: 'Fictional colours',
+    categoryId: 'training_apparel',
   });
   const parsed = await parseUploadedDocumentBuffer({
-    importSessionId: 'test_colour_values', projectId: project.id, sourceAssetId: 'fictional_source',
-    fileName: 'colours.csv', mimeType: 'text/csv', buffer: Buffer.from([
-      'Colorway Code,Colorway Name,Status,Hex',
-      'TEST-DROP,Dropped option,Dropped,',
-      'TEST-PLAN,Unspecified option,,',
-      'TEST-HEX,Invalid screen colour,Active,banana',
-      'TEST-STATE,Invalid status,Approved,',
-    ].join('\n')),
+    importSessionId: 'test_colour_values',
+    projectId: project.id,
+    sourceAssetId: 'fictional_source',
+    fileName: 'colours.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(
+      [
+        'Colorway Code,Colorway Name,Status,Hex',
+        'TEST-DROP,Dropped option,Dropped,',
+        'TEST-PLAN,Unspecified option,,',
+        'TEST-HEX,Invalid screen colour,Active,banana',
+        'TEST-STATE,Invalid status,Approved,',
+      ].join('\n'),
+    ),
   });
   const { suggestedMapping } = await store.saveImportSession(actor, project.id, parsed);
   const plan = await store.generateAndSaveImportPreview(actor, project.id, parsed.importSessionId, suggestedMapping);
-  assert.deepEqual(plan.records.map(record => record.recommendedAction), [
-    'add_new', 'add_new', 'reject_invalid', 'reject_invalid',
-  ]);
+  assert.deepEqual(
+    plan.records.map((record) => record.recommendedAction),
+    ['add_new', 'add_new', 'reject_invalid', 'reject_invalid'],
+  );
   const result = await store.commitImportPlanTransactionally(actor, project.id, parsed.importSessionId, {
     previewPlanId: plan.previewPlanId,
     expectedProjectRevision: project.revisionNumber,
@@ -1341,10 +1689,15 @@ test('colour import preserves working status and holds invalid supplier values',
     userConfirmedVerificationInvalidation: false,
     rowActionOverrides: {},
   });
-  assert.deepEqual(result.project.colorways.filter(colour => colour.code.startsWith('TEST-'))
-    .map(colour => [colour.code, colour.status, colour.hexPreview]), [
-    ['TEST-DROP', 'dropped', null], ['TEST-PLAN', 'planned', null],
-  ]);
+  assert.deepEqual(
+    result.project.colorways
+      .filter((colour) => colour.code.startsWith('TEST-'))
+      .map((colour) => [colour.code, colour.status, colour.hexPreview]),
+    [
+      ['TEST-DROP', 'dropped', null],
+      ['TEST-PLAN', 'planned', null],
+    ],
+  );
 });
 
 test('Milestone 7 §7: RBAC, Cross-Tenant Isolation, Mapping Profile Persistence & .runpack.json Safe Non-Overwriting Clone Import', async () => {
@@ -1357,9 +1710,7 @@ test('Milestone 7 §7: RBAC, Cross-Tenant Isolation, Mapping Profile Persistence
   const alphaProject = alphaProjects[0];
 
   // 1. Save a mapping profile under Customer Alpha
-  const dummySheet = parseCsvBuffer(
-    Buffer.from('POM Code,Point of Measure,M\nPOM-01,Chest,52', 'utf8')
-  ).sheets[0];
+  const dummySheet = parseCsvBuffer(Buffer.from('POM Code,Point of Measure,M\nPOM-01,Chest,52', 'utf8')).sheets[0];
   const suggested = proposeColumnMappings({ sheet: dummySheet, project: alphaProject });
   const savedProfile = await store.saveMappingProfile(actorAlpha, {
     name: 'Atelier Nord Standard POM CSV',
@@ -1374,22 +1725,18 @@ test('Milestone 7 §7: RBAC, Cross-Tenant Isolation, Mapping Profile Persistence
   assert.equal(betaProfiles.length, 0);
   await assert.rejects(
     () => store.deleteMappingProfile(actorBeta, savedProfile.id),
-    (err: unknown) => err instanceof AuthorizationError
+    (err: unknown) => err instanceof AuthorizationError,
   );
 
   // Customer Beta cannot create an import session or read import history on Customer Alpha's project
   await assert.rejects(
     () => store.listImportHistoryForProject(actorBeta, alphaProject.id),
-    (err: unknown) => err instanceof AuthorizationError
+    (err: unknown) => err instanceof AuthorizationError,
   );
 
   // 2. Export Customer Alpha's project as .runpack.json and import it as a cloned project under Customer Beta
   const revisions = await store.listRevisions(actorAlpha, alphaProject.id);
-  const archive = backupRestoreService.createPortableArchive(
-    actorAlpha,
-    alphaProject,
-    revisions
-  );
+  const archive = backupRestoreService.createPortableArchive(actorAlpha, alphaProject, revisions);
   const rawArchiveJson = JSON.stringify(archive);
 
   const cloneResult = await store.importPortableArchiveAsNewProject(actorBeta, {
@@ -1425,7 +1772,7 @@ test('Milestone 7 §7: RBAC, Cross-Tenant Isolation, Mapping Profile Persistence
         actor: actorBeta,
         rawArchiveJson: JSON.stringify(tamperedArchive),
       }),
-    /checksum mismatch/i
+    /checksum mismatch/i,
   );
 });
 
@@ -1439,7 +1786,7 @@ test('Milestone 7 §8: Performance Benchmarks (500-Row CSV Parse + Reconciliatio
   const csvRows = ['POM Code,Point of Measure,Tol -,Tol +,S,M,L'];
   for (let i = 1; i <= 500; i++) {
     csvRows.push(
-      `POM-B${String(i).padStart(3, '0')},Benchmark Measurement Point ${i},0.5,0.5,${40 + (i % 10)},${42 + (i % 10)},${44 + (i % 10)}`
+      `POM-B${String(i).padStart(3, '0')},Benchmark Measurement Point ${i},0.5,0.5,${40 + (i % 10)},${42 + (i % 10)},${44 + (i % 10)}`,
     );
   }
   const csvBuf = Buffer.from(csvRows.join('\n'), 'utf8');
@@ -1469,7 +1816,7 @@ test('Milestone 7 §8: Performance Benchmarks (500-Row CSV Parse + Reconciliatio
   assert.equal(plan.records.length, 500);
   assert.ok(
     elapsedCsvMs < 1500,
-    `Expected 500-row CSV parse + reconciliation preview in < 1500ms, took ${elapsedCsvMs.toFixed(1)}ms`
+    `Expected 500-row CSV parse + reconciliation preview in < 1500ms, took ${elapsedCsvMs.toFixed(1)}ms`,
   );
 
   // 2. 300-Row Excel (.xlsx) Parse Benchmark (< 2000ms)
@@ -1486,8 +1833,5 @@ test('Milestone 7 §8: Performance Benchmarks (500-Row CSV Parse + Reconciliatio
   const elapsedXlsxMs = performance.now() - t1;
 
   assert.equal(parsedXlsx.sheets[0].rows.length, 300);
-  assert.ok(
-    elapsedXlsxMs < 2000,
-    `Expected 300-row XLSX parse in < 2000ms, took ${elapsedXlsxMs.toFixed(1)}ms`
-  );
+  assert.ok(elapsedXlsxMs < 2000, `Expected 300-row XLSX parse in < 2000ms, took ${elapsedXlsxMs.toFixed(1)}ms`);
 });

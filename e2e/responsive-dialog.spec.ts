@@ -1,6 +1,6 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
-import { devHeaders, goToStep, openPack, setView, signInAs } from './support/studio.ts';
+import { expect, type Locator, type Page, test } from '@playwright/test';
 import type { TechPackProject } from '../src/domain/schemas.ts';
+import { devHeaders, goToStep, must, openPack, setView, signInAs } from './support/studio.ts';
 
 let counter = 0;
 async function makePack(page: Page, styleName?: string) {
@@ -20,30 +20,30 @@ async function makePack(page: Page, styleName?: string) {
 
 async function assertSheetLayout(dialog: Locator) {
   const modal = dialog.locator('..');
-  const box = await modal.boundingBox();
-  expect(box).not.toBeNull();
-  expect(box!.height).toBeGreaterThanOrEqual(840);
-  expect(box!.width).toBeCloseTo(390, 0);
-  const borderRadius = await modal.evaluate(el => getComputedStyle(el).borderRadius);
+  const box = must(await modal.boundingBox(), 'sheet modal bounding box');
+  expect(box.height).toBeGreaterThanOrEqual(840);
+  expect(box.width).toBeCloseTo(390, 0);
+  const borderRadius = await modal.evaluate((el) => getComputedStyle(el).borderRadius);
   expect(borderRadius).toBe('0px');
   await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeVisible();
 }
 
 async function assertCenteredDialogLayout(dialog: Locator) {
   const modal = dialog.locator('..');
-  const box = await modal.boundingBox();
-  expect(box).not.toBeNull();
+  const box = must(await modal.boundingBox(), 'dialog modal bounding box');
   // max-w-3xl is 48rem = 768px; at 844px viewport width it should be <= 768px and centered.
-  expect(box!.width).toBeLessThanOrEqual(768.5);
-  expect(box!.width).toBeGreaterThan(600);
-  expect(box!.x).toBeGreaterThan(20);
-  const borderRadius = await modal.evaluate(el => parseFloat(getComputedStyle(el).borderRadius));
+  expect(box.width).toBeLessThanOrEqual(768.5);
+  expect(box.width).toBeGreaterThan(600);
+  expect(box.x).toBeGreaterThan(20);
+  const borderRadius = await modal.evaluate((el) => parseFloat(getComputedStyle(el).borderRadius));
   expect(borderRadius).toBeGreaterThan(0);
   await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeHidden();
 }
 
 test.describe('ResponsiveDialog across 640px breakpoint', () => {
-  test('NewPackFlow preserves Step 2 inputs across 640px resize and resets on close/reopen', async ({ page }, testInfo) => {
+  test('NewPackFlow preserves Step 2 inputs across 640px resize and resets on close/reopen', async ({
+    page,
+  }, testInfo) => {
     test.skip(testInfo.project.name !== 'desktop', 'resizes viewport explicitly across 640px');
     await signInAs(page, 'customer_alpha');
     await page.setViewportSize({ width: 390, height: 844 });
@@ -87,7 +87,9 @@ test.describe('ResponsiveDialog across 640px breakpoint', () => {
     await expect(dialog.getByRole('button', { name: 'Next' })).toBeDisabled();
   });
 
-  test('SendForReviewDialog preserves notes, selections, receipt, and idempotencyKey across 640px resize', async ({ page }, testInfo) => {
+  test('SendForReviewDialog preserves notes, selections, receipt, and idempotencyKey across 640px resize', async ({
+    page,
+  }, testInfo) => {
     test.skip(testInfo.project.name !== 'desktop', 'resizes viewport explicitly across 640px');
     await signInAs(page, 'customer_alpha');
     const pack = await makePack(page, 'Resize Review Hoodie');
@@ -148,7 +150,7 @@ test.describe('ResponsiveDialog across 640px breakpoint', () => {
 
     // Capture the submission payload to check idempotencyKey format and verify receipt state
     const [req] = await Promise.all([
-      page.waitForRequest(r => r.url().includes(`/api/v1/projects/${pack.id}/submissions`) && r.method() === 'POST'),
+      page.waitForRequest((r) => r.url().includes(`/api/v1/projects/${pack.id}/submissions`) && r.method() === 'POST'),
       dialog.getByTestId('btn-commit-submission').click(),
     ]);
     const body = req.postDataJSON() as { idempotencyKey: string; customerNotes: string; selectedAssetIds: string[] };
@@ -172,13 +174,20 @@ test.describe('ResponsiveDialog across 640px breakpoint', () => {
     await expect(dialog.getByTestId('btn-wizard-next-2')).toBeVisible();
   });
 
-  test('ImportFlow preserves uploaded file, parsed doc, mapping, preview, and row overrides across 640px resize', async ({ page }, testInfo) => {
+  test('ImportFlow preserves uploaded file, parsed doc, mapping, preview, and row overrides across 640px resize', async ({
+    page,
+  }, testInfo) => {
     test.skip(testInfo.project.name !== 'desktop', 'resizes viewport explicitly across 640px');
     await signInAs(page, 'customer_alpha');
     const pack = await makePack(page, 'Resize Import Hoodie');
-    const base = pack.sizeSystem.sizes.find(s => s.isBaseSize)!;
+    const base = must(
+      pack.sizeSystem.sizes.find((s) => s.isBaseSize),
+      'base size',
+    );
     const pom = pack.pointsOfMeasure[0];
-    const csv = ['POM Code,Point of Measure,Unit,' + base.code, `${pom.pomCode},${pom.name},${pom.unit},69.5`].join('\n');
+    const csv = [`POM Code,Point of Measure,Unit,${base.code}`, `${pom.pomCode},${pom.name},${pom.unit},69.5`].join(
+      '\n',
+    );
 
     await page.setViewportSize({ width: 844, height: 844 });
     await openPack(page, pack.id);

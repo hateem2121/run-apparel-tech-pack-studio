@@ -27,7 +27,8 @@ export function createEditorHistory(limit = 100) {
 
   return {
     record(before: TechPackProject, { place, target, at }: RecordContext) {
-      const sameBurst = last !== null && target !== null && last.target === target && last.place === place && at - last.at < BURST_MS;
+      const sameBurst =
+        last !== null && target !== null && last.target === target && last.place === place && at - last.at < BURST_MS;
       if (!sameBurst) {
         past.push({ project: before, place });
         if (past.length > limit) past.shift();

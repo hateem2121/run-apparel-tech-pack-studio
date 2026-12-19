@@ -62,7 +62,7 @@ export function CheckboxRow({ label, isSelected, onChange, description, isDisabl
         checked={isSelected}
         disabled={isDisabled}
         data-testid={inputTestId}
-        onChange={e => onChange(e.target.checked)}
+        onChange={(e) => onChange(e.target.checked)}
         className="absolute inset-0 z-10 m-0 size-full cursor-pointer appearance-none border-0 bg-transparent outline-hidden disabled:cursor-not-allowed"
       />
       <span

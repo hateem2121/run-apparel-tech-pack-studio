@@ -21,14 +21,14 @@ export type PdfTableReadContext = Map<string, HeaderLinks>;
 export function readTaggedPdfTables(
   tree: StructTreeNode | null,
   markedText: ReadonlyMap<string, string>,
-  previousHeaders: PdfTableReadContext = new Map()
+  previousHeaders: PdfTableReadContext = new Map(),
 ) {
   const tables: PdfImportTable[] = [];
   let ambiguousRows = 0;
   let hasTaggedTables = false;
   let handledTaggedRows = false;
   const text = (node: StructTreeNode | StructTreeContent): string =>
-    'role' in node ? node.children.map(text).filter(Boolean).join(' ') : markedText.get(node.id) ?? '';
+    'role' in node ? node.children.map(text).filter(Boolean).join(' ') : (markedText.get(node.id) ?? '');
   const rowNodes = (node: StructTreeNode | StructTreeContent): StructTreeNode[] => {
     if (!('role' in node)) return [];
     if (node.role === 'TR') return [node];
@@ -41,28 +41,36 @@ export function readTaggedPdfTables(
       return;
     }
     hasTaggedTables = true;
-    const cells = rowNodes(node).map(row => row.children.filter((child): child is StructTreeNode =>
-      'role' in child && (child.role === 'TH' || child.role === 'TD')));
-    const spansCells = (row: StructTreeNode[]) => row.some(cell => (cell.rowSpan ?? 1) > 1 || (cell.colSpan ?? 1) > 1);
+    const cells = rowNodes(node).map((row) =>
+      row.children.filter(
+        (child): child is StructTreeNode => 'role' in child && (child.role === 'TH' || child.role === 'TD'),
+      ),
+    );
+    const spansCells = (row: StructTreeNode[]) =>
+      row.some((cell) => (cell.rowSpan ?? 1) > 1 || (cell.colSpan ?? 1) > 1);
     const headings = cells[0];
-    const hasColumnHeadings = headings?.length && !headings.some(cell => cell.scope === 'Row') &&
-      headings.some(cell => cell.role === 'TH') && !spansCells(headings);
+    const hasColumnHeadings =
+      headings?.length &&
+      !headings.some((cell) => cell.scope === 'Row') &&
+      headings.some((cell) => cell.role === 'TH') &&
+      !spansCells(headings);
     const columnLabels = hasColumnHeadings ? headings.map(text) : [];
-    const headerIds = hasColumnHeadings ? headings.flatMap(cell => cell.structId ?? []) : [];
+    const headerIds = hasColumnHeadings ? headings.flatMap((cell) => cell.structId ?? []) : [];
     let links: HeaderLinks | undefined;
     let data = cells;
     if (hasColumnHeadings && columnLabels.filter(Boolean).length >= 2) {
       data = cells.slice(1);
       const namedColumns = new Set(headerIds);
-      const hasExplicitLinks = data.some(row => row.some(cell => cell.headers?.some(id => namedColumns.has(id))));
+      const hasExplicitLinks = data.some((row) => row.some((cell) => cell.headers?.some((id) => namedColumns.has(id))));
       if (namedColumns.size === headings.length && (hasExplicitLinks || data.length === 0)) {
         const columns = new Map(headerIds.map((id, index) => [id, index]));
         links = { label: columnLabels, columns, rowsByHeader: new Map() };
         for (const id of columns.keys()) previousHeaders.set(id, links);
       }
     } else {
-      const candidates = new Set(cells.flat().flatMap(cell => (cell.headers ?? [])
-        .flatMap(id => previousHeaders.get(id) ?? [])));
+      const candidates = new Set(
+        cells.flat().flatMap((cell) => (cell.headers ?? []).flatMap((id) => previousHeaders.get(id) ?? [])),
+      );
       if (candidates.size === 1) [links] = candidates;
     }
 
@@ -75,21 +83,27 @@ export function readTaggedPdfTables(
         }
         const placed = new Map<number, string>();
         const matchingRows = new Set<string[]>();
-        const ownHeaders = row.flatMap(cell => cell.scope === 'Row' && cell.structId ? [cell.structId] : []);
+        const ownHeaders = row.flatMap((cell) => (cell.scope === 'Row' && cell.structId ? [cell.structId] : []));
         for (const cell of row) {
-          const columnIds = (cell.headers ?? []).filter(id => links.columns.has(id));
+          const columnIds = (cell.headers ?? []).filter((id) => links.columns.has(id));
           if (columnIds.length !== 1) continue;
-          const index = links.columns.get(columnIds[0])!;
-          if (placed.has(index)) continue;
+          const index = links.columns.get(columnIds[0]);
+          if (index === undefined || placed.has(index)) continue;
           placed.set(index, text(cell));
           for (const id of cell.headers ?? []) {
             const savedRow = links.rowsByHeader.get(id);
             if (savedRow) matchingRows.add(savedRow);
           }
         }
-        if (matchingRows.size === 0 && hasColumnHeadings && placed.size !== row.length &&
-            row.length === links.label.length) {
-          row.forEach((cell, index) => placed.set(index, text(cell)));
+        if (
+          matchingRows.size === 0 &&
+          hasColumnHeadings &&
+          placed.size !== row.length &&
+          row.length === links.label.length
+        ) {
+          for (const [index, cell] of row.entries()) {
+            placed.set(index, text(cell));
+          }
         }
         if (!placed.size || placed.size !== row.length || matchingRows.size > 1) {
           ambiguousRows++;
@@ -189,26 +203,34 @@ function visualRows(runs: TextRun[]): TextRun[][] {
     if (last && Math.abs(last[0].y - run.y) <= Math.min(2.5, Math.max(1, run.height / 5))) last.push(run);
     else rows.push([run]);
   }
-  return rows.map(row => row.sort((a, b) => a.left - b.left));
+  return rows.map((row) => row.sort((a, b) => a.left - b.left));
 }
 
 function cellText(runs: TextRun[]) {
-  return visualRows(runs).map(line => {
-    let text = '';
-    for (const [index, run] of line.entries()) {
-      const previous = line[index - 1];
-      if (previous && run.left - previous.right > Math.max(0.7, run.height * 0.08)) text += ' ';
-      text += run.value;
-    }
-    return text;
-  }).join(' ');
+  return visualRows(runs)
+    .map((line) => {
+      let text = '';
+      for (const [index, run] of line.entries()) {
+        const previous = line[index - 1];
+        if (previous && run.left - previous.right > Math.max(0.7, run.height * 0.08)) text += ' ';
+        text += run.value;
+      }
+      return text;
+    })
+    .join(' ');
 }
 
 function readCells(runs: TextRun[], boundaries: Region[]) {
   const text: TextRun[][] = boundaries.map(() => []);
   for (const run of runs) {
-    const fitting = boundaries.flatMap((area, index) => run.left >= area.left - tolerance &&
-      run.right <= area.right + tolerance && run.y > area.bottom && run.y <= area.top ? [index] : []);
+    const fitting = boundaries.flatMap((area, index) =>
+      run.left >= area.left - tolerance &&
+      run.right <= area.right + tolerance &&
+      run.y > area.bottom &&
+      run.y <= area.top
+        ? [index]
+        : [],
+    );
     if (fitting.length !== 1) return null;
     text[fitting[0]].push(run);
   }
@@ -216,12 +238,16 @@ function readCells(runs: TextRun[], boundaries: Region[]) {
 }
 
 function contains(run: TextRun, region: Region) {
-  return run.left >= region.left - tolerance && run.right <= region.right + tolerance &&
-    run.y > region.bottom && run.y <= region.top;
+  return (
+    run.left >= region.left - tolerance &&
+    run.right <= region.right + tolerance &&
+    run.y > region.bottom &&
+    run.y <= region.top
+  );
 }
 
 function hasColumnNames(cells: string[]) {
-  return cells.filter(cell => /\p{L}/u.test(cell)).length >= 2;
+  return cells.filter((cell) => /\p{L}/u.test(cell)).length >= 2;
 }
 
 export function readPositionedPdfTables(
@@ -230,10 +256,19 @@ export function readPositionedPdfTables(
   ops: typeof OPS,
   isKnownHeader: (cells: string[]) => boolean,
 ): { tables: Table[]; ambiguousRows: number } {
-  const runs = items.flatMap(item => {
+  const runs = items.flatMap((item) => {
     const [size, tilt, , , x, y] = item.transform as Matrix;
     return item.str.trim() && size > 0 && Math.abs(tilt) < size * 0.02 && item.width > 0
-      ? [{ value: normalizePdfCjkGlyphs(item.str.trim()), left: x, right: x + item.width, y, height: item.height || size }] : [];
+      ? [
+          {
+            value: normalizePdfCjkGlyphs(item.str.trim()),
+            left: x,
+            right: x + item.width,
+            y,
+            height: item.height || size,
+          },
+        ]
+      : [];
   });
   const ruling = readRuling(operators, ops);
   const tables: Table[] = [];
@@ -241,29 +276,64 @@ export function readPositionedPdfTables(
   let ambiguousRows = 0;
 
   for (const top of [...ruling.horizontal].sort((a, b) => b.at - a.at)) {
-    if (top.to - top.from < 45 || covered.some(region =>
-      Math.abs(region.left - top.from) <= tolerance && Math.abs(region.right - top.to) <= tolerance &&
-      top.at > region.bottom && top.at <= region.top)) continue;
-    const vertical = ruling.vertical.filter(edge => edge.at >= top.from - tolerance && edge.at <= top.to + tolerance &&
-      edge.to >= top.at - tolerance && edge.from < top.at - 8);
-    if (vertical.length < 3 || Math.abs(vertical[0].at - top.from) > tolerance ||
-        Math.abs(vertical[vertical.length - 1].at - top.to) > tolerance) continue;
-    const lowestBoundary = Math.max(...vertical.map(edge => edge.from));
-    const levels = [top.at, ...ruling.horizontal.filter(edge => edge.at < top.at - tolerance &&
-      edge.at >= lowestBoundary - tolerance && Math.abs(edge.from - top.from) <= tolerance &&
-      Math.abs(edge.to - top.to) <= tolerance).map(edge => edge.at).sort((a, b) => b - a)];
+    if (
+      top.to - top.from < 45 ||
+      covered.some(
+        (region) =>
+          Math.abs(region.left - top.from) <= tolerance &&
+          Math.abs(region.right - top.to) <= tolerance &&
+          top.at > region.bottom &&
+          top.at <= region.top,
+      )
+    )
+      continue;
+    const vertical = ruling.vertical.filter(
+      (edge) =>
+        edge.at >= top.from - tolerance &&
+        edge.at <= top.to + tolerance &&
+        edge.to >= top.at - tolerance &&
+        edge.from < top.at - 8,
+    );
+    if (
+      vertical.length < 3 ||
+      Math.abs(vertical[0].at - top.from) > tolerance ||
+      Math.abs(vertical[vertical.length - 1].at - top.to) > tolerance
+    )
+      continue;
+    const lowestBoundary = Math.max(...vertical.map((edge) => edge.from));
+    const levels = [
+      top.at,
+      ...ruling.horizontal
+        .filter(
+          (edge) =>
+            edge.at < top.at - tolerance &&
+            edge.at >= lowestBoundary - tolerance &&
+            Math.abs(edge.from - top.from) <= tolerance &&
+            Math.abs(edge.to - top.to) <= tolerance,
+        )
+        .map((edge) => edge.at)
+        .sort((a, b) => b - a),
+    ];
     if (levels.length < 3) continue;
     const area = { left: top.from, right: top.to, bottom: levels[levels.length - 1], top: top.at };
     const rows: string[][] = [];
-    const tableRuns = runs.filter(run => run.y > area.bottom && run.y <= area.top &&
-      run.right > area.left && run.left < area.right);
+    const tableRuns = runs.filter(
+      (run) => run.y > area.bottom && run.y <= area.top && run.right > area.left && run.left < area.right,
+    );
     let held = 0;
     for (let row = 0; row < levels.length - 1; row++) {
-      const top = levels[row], bottom = levels[row + 1];
-      const rowRuns = tableRuns.filter(run => run.y > bottom && run.y <= top);
-      const cells = readCells(rowRuns, vertical.slice(0, -1).map((edge, index) => ({
-        left: edge.at, right: vertical[index + 1].at, bottom, top,
-      })));
+      const top = levels[row],
+        bottom = levels[row + 1];
+      const rowRuns = tableRuns.filter((run) => run.y > bottom && run.y <= top);
+      const cells = readCells(
+        rowRuns,
+        vertical.slice(0, -1).map((edge, index) => ({
+          left: edge.at,
+          right: vertical[index + 1].at,
+          bottom,
+          top,
+        })),
+      );
       if (!cells) held++;
       if (row === 0 && (!cells || !hasColumnNames(cells))) break;
       if (cells?.some(Boolean)) rows.push(cells);
@@ -276,34 +346,42 @@ export function readPositionedPdfTables(
 
   // Unruled charts can only use a blank when a run fits one column's horizontal space.
   // The gaps beside a header can belong to either adjacent column.
-  const unruled = visualRows(runs.filter(run => !covered.some(area => contains(run, area))));
-  const separated = unruled.map(row => {
+  const unruled = visualRows(runs.filter((run) => !covered.some((area) => contains(run, area))));
+  const separated = unruled.map((row) => {
     const groups: TextRun[][] = [];
     for (const run of row) {
       const lastGroup = groups.at(-1);
-      if (lastGroup && run.left - lastGroup[lastGroup.length - 1].right < Math.max(7, run.height * 0.75)) lastGroup.push(run);
+      if (lastGroup && run.left - lastGroup[lastGroup.length - 1].right < Math.max(7, run.height * 0.75))
+        lastGroup.push(run);
       else groups.push([run]);
     }
-    return groups.map(group => ({
-      left: group[0].left, right: group[group.length - 1].right, value: cellText(group),
+    return groups.map((group) => ({
+      left: group[0].left,
+      right: group[group.length - 1].right,
+      value: cellText(group),
     }));
   });
   for (let index = 0; index < unruled.length; index++) {
     const headings = separated[index];
-    const header = headings.map(heading => heading.value);
+    const header = headings.map((heading) => heading.value);
     if (headings.length < 2 || !isKnownHeader(header)) continue;
     const rows = [header];
     const headerY = unruled[index][0].y;
     const area = { left: -Infinity, right: Infinity, bottom: -Infinity, top: headerY };
     const boundaries = headings.map((_, column) => ({
-      ...area, left: headings[column - 1]?.right ?? -Infinity, right: headings[column + 1]?.left ?? Infinity,
+      ...area,
+      left: headings[column - 1]?.right ?? -Infinity,
+      right: headings[column + 1]?.left ?? Infinity,
     }));
     let previousY = headerY;
     for (let next = index + 1; next < unruled.length; next++) {
       const line = unruled[next];
       const nextY = line[0].y;
-      if (previousY - nextY > Math.max(46, line[0].height * 3.5) ||
-          isKnownHeader(separated[next].map(cell => cell.value))) break;
+      if (
+        previousY - nextY > Math.max(46, line[0].height * 3.5) ||
+        isKnownHeader(separated[next].map((cell) => cell.value))
+      )
+        break;
       if (separated[next].length < 2) break;
       const cells = readCells(line, boundaries);
       if (!cells || cells.filter(Boolean).length < 2) ambiguousRows++;

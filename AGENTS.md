@@ -1,5 +1,7 @@
 # Agent and Contributor Guide: RUN APPAREL Tech Pack Studio
 
+This repository is the RUN APPAREL Tech Pack Studio (React 19, TypeScript 7, Vite 8, Tailwind CSS v4, Bun 1.4.5, Node.js 24+).
+
 ## Runtime & Dependencies
 
 - **Node.js**: `>=24` (`engines.node: ">=24"` in `package.json`; CI uses Node `24`, required for built-in `node:sqlite` imports in server modules)
@@ -20,58 +22,60 @@ Git pre-commit hooks are managed by [Lefthook](https://github.com/evilmartians/l
 - **Automatic installation**: Run `bun install`. The `prepare` script in `package.json` runs `lefthook install` (when `.git` is present) to automatically install `.git/hooks/pre-commit`.
 - **What runs on every commit**:
   - `node scripts/check-staged-files.mjs` — blocks staged paths under `.data/` or `.env*` (except `.env.example`) and scans staged diffs for common secret patterns (such as private key headers and API tokens).
-  - `bun run lint` (`tsc --noEmit`) — runs automatically whenever staged files match `*.{ts,tsx,mts,cts}` or `tsconfig.json`.
+  - `bun run typecheck` (`tsc --noEmit && node scripts/check-typography-tokens.mjs`) — runs automatically whenever staged files match `*.{ts,tsx,mts,cts}` or `tsconfig.json`.
 - **Never bypass hooks**: Do not pass `--no-verify` to `git commit` (or disable Lefthook locally) to skip pre-commit checks. Fix the underlying issue before committing.
 
-## Data Safety & Repository Guardrails
+## Guardrails & Data Safety
 
-- `.data/` holds real private studio projects and attachments. **Never commit, upload, or delete `.data/`.**
-- Never commit `.env*` files other than `.env.example`.
-- **Migrations**: Never edit an already-applied migration in `migrations/`; always add the next numbered file.
-- Both `bun run test` / `npm test` and Playwright E2E runs automatically create isolated temporary directories (`STUDIO_E2E_DATA_DIR` and `STUDIO_E2E_AUTH_DATA_DIR`) and start isolated servers on ports `3996` and `3997` without touching `.data/`.
+- **Database & private data**: `.data/` holds real private studio projects and attachments. **Never commit, upload, modify, or delete `.data/`.** Never commit `.env*` files other than `.env.example`. Never edit an applied SQL migration in `migrations/`; always add the next numbered migration file.
+- **Isolated test execution**: Both `bun run test` / `npm test` and Playwright E2E runs automatically create isolated temporary directories (`STUDIO_E2E_DATA_DIR` and `STUDIO_E2E_AUTH_DATA_DIR`) and start isolated servers on ports `3996` and `3997` without touching `.data/`. Always run unit tests through `bun run test` / `npm test`, never by running an individual test file directly.
+- **Static analysis & formatting**: Biome (`biome.json`) is the unified linter and formatter across `src/`, `server.ts`, `scripts/`, `e2e/`, config files, and Tailwind CSS v4 stylesheets. Do not disable Biome rules, skip checks, or add broad ignore patterns to force a passing run.
+- **Type checking**: Keep `typecheck` (`tsc --noEmit && node scripts/check-typography-tokens.mjs`) independent from Biome. Biome does not replace the TypeScript compiler.
 
 ## Required Verification Commands
 
-Run these checks locally before opening or updating a pull request (matching CI):
+| Command | Script | Purpose |
+| --- | --- | --- |
+| `bunx lefthook run pre-commit` | Lefthook | Run pre-commit hooks against staged changes |
+| `bun run check:unused` | `knip` | Strict dead-code check (`.github/workflows/dead-code.yml`) |
+| `bun run format` | `biome format --write .` | Auto-format source files with Biome |
+| `bun run format:check` | `biome format .` | Verify formatting with no drift |
+| `bun run lint` | `biome lint --error-on-warnings .` | Run Biome static lint rules in strict mode |
+| `bun run check` | `biome ci --error-on-warnings .` | Run Biome CI check (lint, format, import organization) in strict mode |
+| `bun run typecheck` | `tsc --noEmit && node scripts/check-typography-tokens.mjs` | Run TypeScript type checking and typography token audit |
+| `bun run test` | `node --import tsx scripts/test-local.mjs` | Run the full unit/server test suite against an isolated temporary database |
+| `bun run build` | `vite build` | Build the production bundle |
+| `npm run test:e2e:fast` | `node scripts/test-e2e-fast.mjs` | Run fast local Playwright E2E tests (parallel-safe + serial specs) |
 
-1. **Pre-commit hooks** (run manually against currently staged changes):
-   ```bash
-   bunx lefthook run pre-commit
-   ```
-2. **Dead-code check** (strict Knip via `knip.json`, matching `.github/workflows/dead-code.yml`; fix reported unused files, dependencies, exports, or types rather than weakening `knip.json`):
-   ```bash
-   bun run check:unused
-   # or: npm run check:unused
-   ```
-3. **Type-check / lint** (`tsc --noEmit`):
-   ```bash
-   bun run lint   # or: npm run lint
-   ```
-4. **Unit and server tests** (always run through `bun run test` or `npm test`, which invokes `node --import tsx scripts/test-local.mjs` to provision an isolated temporary SQLite database and run all `src/tests/*.test.ts` files sequentially—never run individual test files directly against the working database, as noted in `CLAUDE.md`):
-   ```bash
-   bun run test   # or: npm test
-   ```
-5. **Production build** (`vite build`):
-   ```bash
-   bun run build  # or: npm run build
-   ```
-5. **Playwright E2E tests** (41 specs across `desktop` 1440×900 and `phone` 390×844 Chromium projects):
-   - **Fast local E2E run** (38 parallel-safe specs with multiple workers, followed by 3 serial specs with 1 worker):
-     ```bash
-     npm run test:e2e:fast
-     ```
-   - **Full E2E run with failure traces**:
-     ```bash
-     STUDIO_E2E_TRACE=retain-on-failure npm run test:e2e
-     ```
-   - **Fast local E2E run with failure traces preserved**:
-     ```bash
-     STUDIO_E2E_TRACE=retain-on-failure npm run test:e2e:fast
-     ```
+Standard pre-completion sequence:
+
+```bash
+bun run format
+bun run check
+bun run check:unused
+bun run typecheck
+bun run test
+bun run build
+```
+
+Playwright E2E runs across `desktop` (1440×900) and `phone` (390×844) Chromium projects:
+
+- **Fast local E2E run** (parallel-safe specs with multiple workers, followed by 3 serial specs with 1 worker):
+  ```bash
+  npm run test:e2e:fast
+  ```
+- **Full E2E run with failure traces**:
+  ```bash
+  STUDIO_E2E_TRACE=retain-on-failure npm run test:e2e
+  ```
+- **Fast local E2E run with failure traces preserved**:
+  ```bash
+  STUDIO_E2E_TRACE=retain-on-failure npm run test:e2e:fast
+  ```
 
 ## Matching the Core CI Workflow (`.github/workflows/ci.yml`)
 
-- `.github/workflows/ci.yml` runs `lint` (`bun run lint`), `test` (`bun run test`), and `build` (`bun run build`) as three independent parallel jobs on every `pull_request` and `push` to `main`.
+- `.github/workflows/ci.yml` runs `typecheck` (`bun run typecheck`), `lint` (`bun run check`), `test` (`bun run test`), and `build` (`bun run build`) as parallel jobs on every `pull_request` and `push` to `main`.
 - Each job uses `.github/actions/setup-runtime` to install Node.js 24 and Bun 1.4.5, cache `~/.bun/install/cache`, and run `bun install --frozen-lockfile`.
 - Browser E2E tests require Playwright browser binaries and are handled separately by `.github/workflows/e2e.yml`.
 

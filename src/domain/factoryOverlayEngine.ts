@@ -20,7 +20,7 @@ export function mergeFactoryOverlayIntoProject(
 ): TechPackProject {
   if (!overlay) return project;
 
-  const pointsOfMeasure = project.pointsOfMeasure.map(pom => {
+  const pointsOfMeasure = project.pointsOfMeasure.map((pom) => {
     const ov = overlay.pomOverrides[pom.id];
     if (!ov) return pom;
     return {
@@ -37,7 +37,7 @@ export function mergeFactoryOverlayIntoProject(
     };
   });
 
-  const materials = (project.materials ?? []).map(mat => {
+  const materials = (project.materials ?? []).map((mat) => {
     const ov = overlay.materialOverrides[mat.id];
     if (!ov) return mat;
     return {
@@ -59,7 +59,7 @@ export function mergeFactoryOverlayIntoProject(
     };
   });
 
-  const bomEntries = project.bomEntries.map(bom => {
+  const bomEntries = project.bomEntries.map((bom) => {
     const ov = overlay.bomOverrides[bom.id];
     if (!ov) return bom;
     return {
@@ -81,7 +81,7 @@ export function mergeFactoryOverlayIntoProject(
     };
   });
 
-  const constructionSpecs = project.constructionSpecs.map(spec => {
+  const constructionSpecs = project.constructionSpecs.map((spec) => {
     const ov = overlay.constructionOverrides[spec.id];
     if (!ov) return spec;
     return {

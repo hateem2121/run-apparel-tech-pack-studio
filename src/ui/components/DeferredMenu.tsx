@@ -1,4 +1,4 @@
-import { cloneElement, useEffect, useState, type ReactElement, type ReactNode } from 'react';
+import { cloneElement, type ReactElement, type ReactNode, useEffect, useState } from 'react';
 import type { Key } from 'react-aria-components';
 
 type MenuModule = typeof import('./Menu');
@@ -29,8 +29,17 @@ export function DeferredMenu({ trigger, label, items, onAction, disabledKeys }: 
   useEffect(() => {
     if (menu) return;
     let current = true;
-    const start = () => loadMenu().then(module => { if (current) setMenu(module); }, () => undefined);
-    const idle = typeof window.requestIdleCallback === 'function' ? window.requestIdleCallback(start, { timeout: 300 }) : undefined;
+    const start = () =>
+      loadMenu().then(
+        (module) => {
+          if (current) setMenu(module);
+        },
+        () => undefined,
+      );
+    const idle =
+      typeof window.requestIdleCallback === 'function'
+        ? window.requestIdleCallback(start, { timeout: 300 })
+        : undefined;
     const timer = idle === undefined ? window.setTimeout(start, 50) : undefined;
     return () => {
       current = false;
@@ -43,7 +52,10 @@ export function DeferredMenu({ trigger, label, items, onAction, disabledKeys }: 
     return cloneElement(trigger, {
       onPress: () => {
         setOpenWhenReady(true);
-        void loadMenu().then(module => setMenu(module), () => undefined);
+        void loadMenu().then(
+          (module) => setMenu(module),
+          () => undefined,
+        );
       },
     });
   }
@@ -51,7 +63,7 @@ export function DeferredMenu({ trigger, label, items, onAction, disabledKeys }: 
   const { Menu, MenuItem } = menu;
   return (
     <Menu trigger={trigger} label={label} onAction={onAction} disabledKeys={disabledKeys} defaultOpen={openWhenReady}>
-      {items.map(item => (
+      {items.map((item) => (
         <MenuItem key={item.id} id={item.id} textValue={item.textValue}>
           {item.content}
         </MenuItem>

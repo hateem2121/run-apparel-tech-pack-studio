@@ -3,14 +3,21 @@ import type { OcrRecognitionLine } from '../domain/importSchemas';
 
 function runTool(file: string, args: string[], input?: Buffer, signal?: AbortSignal) {
   return new Promise<Buffer>((resolve, reject) => {
-    const process = execFile(file, args, {
-      encoding: 'buffer',
-      signal,
-      timeout: 30_000,
-      maxBuffer: 24 * 1024 * 1024,
-      env: { ...globalThis.process.env, OMP_THREAD_LIMIT: '1' },
-    }, (error, stdout) => error ? reject(error) : resolve(stdout));
-    process.stdin?.on('error', () => { /* The child may close its input after reporting an error. */ });
+    const process = execFile(
+      file,
+      args,
+      {
+        encoding: 'buffer',
+        signal,
+        timeout: 30_000,
+        maxBuffer: 24 * 1024 * 1024,
+        env: { ...globalThis.process.env, OMP_THREAD_LIMIT: '1' },
+      },
+      (error, stdout) => (error ? reject(error) : resolve(stdout)),
+    );
+    process.stdin?.on('error', () => {
+      /* The child may close its input after reporting an error. */
+    });
     process.stdin?.end(input);
   });
 }
@@ -19,25 +26,36 @@ let toolAvailability: Promise<{ image: boolean; pdf: boolean }> | undefined;
 
 export function getScanRecognitionAvailability() {
   toolAvailability ??= Promise.all([
-    runTool('tesseract', ['--list-langs']).then((text) => /^eng$/m.test(text.toString()), () => false),
-    runTool('pdftoppm', ['-v']).then(() => true, () => false),
+    runTool('tesseract', ['--list-langs']).then(
+      (text) => /^eng$/m.test(text.toString()),
+      () => false,
+    ),
+    runTool('pdftoppm', ['-v']).then(
+      () => true,
+      () => false,
+    ),
   ]).then(([image, pdf]) => ({ image, pdf: image && pdf }));
   return toolAvailability;
 }
 
 function parseRecognizedLines(tsv: string): OcrRecognitionLine[] {
-  const lines = new Map<string, {
-    words: string[];
-    confidence: number;
-    bounds: { x0: number; y0: number; x1: number; y1: number };
-  }>();
+  const lines = new Map<
+    string,
+    {
+      words: string[];
+      confidence: number;
+      bounds: { x0: number; y0: number; x1: number; y1: number };
+    }
+  >();
   for (const row of tsv.split(/\r?\n/).slice(1)) {
     const [level, page, block, paragraph, line, , left, top, width, height, confidence, ...textCells] = row.split('\t');
     const text = textCells.join('\t').trim();
     const score = Number(confidence);
-    const x0 = Number(left), y0 = Number(top), x1 = x0 + Number(width), y1 = y0 + Number(height);
-    if (level !== '5' || !text || score < 0 || score > 100 ||
-      ![score, x0, y0, x1, y1].every(Number.isFinite)) continue;
+    const x0 = Number(left),
+      y0 = Number(top),
+      x1 = x0 + Number(width),
+      y1 = y0 + Number(height);
+    if (level !== '5' || !text || score < 0 || score > 100 || ![score, x0, y0, x1, y1].every(Number.isFinite)) continue;
     const key = [page, block, paragraph, line].join('.');
     const group = lines.get(key);
     if (!group) {
@@ -63,7 +81,7 @@ export async function readPrintedText(
   input: Buffer,
   mimeType: string,
   page: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
 ): Promise<OcrRecognitionLine[]> {
   const isPdf = mimeType === 'application/pdf';
   if (!isPdf && !['image/png', 'image/jpeg', 'image/webp'].includes(mimeType)) {
@@ -74,8 +92,18 @@ export async function readPrintedText(
     throw new Error('Scan reading is unavailable on this installation. Paste or type the chart text instead.');
   }
   const inputForRecognition = isPdf
-    ? await runTool('pdftoppm', ['-f', String(page), '-l', String(page), '-singlefile', '-r', '180', '-scale-to', '2600', '-png', '-'], input, signal)
+    ? await runTool(
+        'pdftoppm',
+        ['-f', String(page), '-l', String(page), '-singlefile', '-r', '180', '-scale-to', '2600', '-png', '-'],
+        input,
+        signal,
+      )
     : input;
-  const tsv = await runTool('tesseract', ['stdin', 'stdout', '-l', 'eng', '--psm', '6', 'tsv'], inputForRecognition, signal);
+  const tsv = await runTool(
+    'tesseract',
+    ['stdin', 'stdout', '-l', 'eng', '--psm', '6', 'tsv'],
+    inputForRecognition,
+    signal,
+  );
   return parseRecognizedLines(tsv.toString('utf8'));
 }

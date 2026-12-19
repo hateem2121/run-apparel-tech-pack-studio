@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { must } from './testHelpers';
 
 function parseHexRgb(hex: string): [number, number, number] {
   const clean = hex.trim().replace(/^#/, '');
@@ -14,7 +15,7 @@ function parseHexRgb(hex: string): [number, number, number] {
 }
 
 function relativeLuminance(hex: string): number {
-  const [r, g, b] = parseHexRgb(hex).map(channel => {
+  const [r, g, b] = parseHexRgb(hex).map((channel) => {
     const s = channel / 255;
     return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
   });
@@ -39,11 +40,14 @@ test('tokens.css defines --color-on-accent and --color-on-done with WCAG AA (>= 
   const css = fs.readFileSync(path.resolve('src/ui/tokens.css'), 'utf8');
 
   const themeStaticStart = css.indexOf('@theme static {');
-  const darkThemeStart = css.indexOf("\n:root[data-theme='dark'] {", themeStaticStart);
+  const darkThemeStart = css.indexOf('\n:root[data-theme="dark"] {', themeStaticStart);
   const mediaDarkStart = css.indexOf('\n@media (prefers-color-scheme: dark) {', darkThemeStart);
-  const highContrastStart = css.indexOf("\n:root[data-theme='high-contrast'] {", mediaDarkStart);
+  const highContrastStart = css.indexOf('\n:root[data-theme="high-contrast"] {', mediaDarkStart);
   const mediaContrastStart = css.indexOf('\n@media (prefers-contrast: more) {', highContrastStart);
-  const mediaContrastDarkStart = css.indexOf('\n@media (prefers-contrast: more) and (prefers-color-scheme: dark) {', mediaContrastStart);
+  const mediaContrastDarkStart = css.indexOf(
+    '\n@media (prefers-contrast: more) and (prefers-color-scheme: dark) {',
+    mediaContrastStart,
+  );
 
   const themeStatic = css.slice(themeStaticStart, darkThemeStart);
   const darkTheme = css.slice(darkThemeStart, mediaDarkStart);
@@ -58,7 +62,12 @@ test('tokens.css defines --color-on-accent and --color-on-done with WCAG AA (>= 
     { name: '@media (prefers-color-scheme: dark)', block: mediaDark, expectedBg: '#cdf345', expectedFg: '#1d1f1a' },
     { name: ":root[data-theme='high-contrast']", block: highContrast, expectedBg: '#3c4e00', expectedFg: '#ffffff' },
     { name: '@media (prefers-contrast: more)', block: mediaContrast, expectedBg: '#3c4e00', expectedFg: '#ffffff' },
-    { name: '@media (prefers-contrast: more) and (prefers-color-scheme: dark)', block: mediaContrastDark, expectedBg: '#cdf345', expectedFg: '#1d1f1a' },
+    {
+      name: '@media (prefers-contrast: more) and (prefers-color-scheme: dark)',
+      block: mediaContrastDark,
+      expectedBg: '#cdf345',
+      expectedFg: '#1d1f1a',
+    },
   ];
 
   for (const { name, block, expectedBg, expectedFg } of blocks) {
@@ -72,9 +81,12 @@ test('tokens.css defines --color-on-accent and --color-on-done with WCAG AA (>= 
     assert.equal(done, expectedBg, `${name}: expected --color-done to be ${expectedBg}`);
     assert.equal(onDone, expectedFg, `${name}: expected --color-on-done to be ${expectedFg}`);
 
-    const accentRatio = contrastRatio(accent!, onAccent!);
-    const doneRatio = contrastRatio(done!, onDone!);
-    assert.ok(accentRatio >= 4.5, `${name}: --color-accent / --color-on-accent contrast ${accentRatio.toFixed(2)}:1 < 4.5:1`);
+    const accentRatio = contrastRatio(must(accent, 'accent'), must(onAccent, 'onAccent'));
+    const doneRatio = contrastRatio(must(done, 'done'), must(onDone, 'onDone'));
+    assert.ok(
+      accentRatio >= 4.5,
+      `${name}: --color-accent / --color-on-accent contrast ${accentRatio.toFixed(2)}:1 < 4.5:1`,
+    );
     assert.ok(doneRatio >= 4.5, `${name}: --color-done / --color-on-done contrast ${doneRatio.toFixed(2)}:1 < 4.5:1`);
   }
 });
@@ -86,7 +98,10 @@ test('TemplateLibraryStudio uses accessible ToggleButton for drawing views and s
   assert.match(source, /import\s+\{\s*Button\s*\}\s+from\s+['"]\.\.\/ui\/components\/Button['"]/);
 
   // Drawing view toggle group uses ToggleButton with 44px target size, accent/on-accent colors, and focus ring.
-  assert.match(source, /<ToggleButton[\s\S]*?isSelected=\{activeDrawingView === v\}[\s\S]*?min-h-11 min-w-11[\s\S]*?data-selected:bg-accent data-selected:text-on-accent[\s\S]*?data-focus-visible:outline-focus/);
+  assert.match(
+    source,
+    /<ToggleButton[\s\S]*?isSelected=\{activeDrawingView === v\}[\s\S]*?min-h-11 min-w-11[\s\S]*?data-selected:bg-accent data-selected:text-on-accent[\s\S]*?data-focus-visible:outline-focus/,
+  );
 
   // Governance and admin publish buttons use shared Button and no longer use bg-done + text-white.
   assert.doesNotMatch(source, /bg-done[^"]*text-white/);

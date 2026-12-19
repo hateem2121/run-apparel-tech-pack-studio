@@ -23,7 +23,10 @@ export type DrawingCanvasProps = {
   selectedObjectIds: string[];
   onSelectPin(pinId: string | null): void;
   onSelectObjects(ids: string[]): void;
-  onSpotChosen(coords: { anchorX: number; anchorY: number; targetX: number; targetY: number }, kind: 'pin' | 'text'): void;
+  onSpotChosen(
+    coords: { anchorX: number; anchorY: number; targetX: number; targetY: number },
+    kind: 'pin' | 'text',
+  ): void;
   onCommitDrawing(next: TechnicalDrawingDoc): void;
 };
 
@@ -123,7 +126,7 @@ export function DrawingCanvas({
     options?: { deferRehydration?: boolean; skipValidation?: boolean },
   ): TechnicalDrawingDoc | null => {
     if (gesture.mode === 'move_pin') {
-      const ann = gesture.drawing.annotations.find(a => a.id === gesture.pinId);
+      const ann = gesture.drawing.annotations.find((a) => a.id === gesture.pinId);
       if (!ann) return null;
       return drawingDocumentService.addOrUpdateAnnotation(
         gesture.drawing,
@@ -135,7 +138,7 @@ export function DrawingCanvas({
       );
     }
     if (gesture.mode === 'move_object') {
-      const obj = gesture.drawing.vectorObjects.find(o => o.id === gesture.objectId);
+      const obj = gesture.drawing.vectorObjects.find((o) => o.id === gesture.objectId);
       if (!obj || obj.locked) return null;
       const dx = pt.x - gesture.start.x;
       const dy = pt.y - gesture.start.y;
@@ -268,7 +271,7 @@ export function DrawingCanvas({
       );
       return;
     }
-    const layer = drawing.layers.find(l => l.id === activeLayerId);
+    const layer = drawing.layers.find((l) => l.id === activeLayerId);
     if (!layer?.visible || layer.locked) return;
     if (activeTool === 'add_line') {
       const next = vectorCadOperations.addVectorShape(drawing, {
@@ -328,9 +331,9 @@ export function DrawingCanvas({
   };
 
   const isPinBroken = (ann: DrawingAnnotation) =>
-    (Boolean(ann.linkedPomId) && !project.pointsOfMeasure.some(p => p.id === ann.linkedPomId)) ||
-    (Boolean(ann.linkedBomId) && !project.bomEntries.some(b => b.id === ann.linkedBomId)) ||
-    (Boolean(ann.linkedConstructionId) && !project.constructionSpecs.some(c => c.id === ann.linkedConstructionId));
+    (Boolean(ann.linkedPomId) && !project.pointsOfMeasure.some((p) => p.id === ann.linkedPomId)) ||
+    (Boolean(ann.linkedBomId) && !project.bomEntries.some((b) => b.id === ann.linkedBomId)) ||
+    (Boolean(ann.linkedConstructionId) && !project.constructionSpecs.some((c) => c.id === ann.linkedConstructionId));
 
   return (
     <ScrollableRegion
@@ -338,6 +341,7 @@ export function DrawingCanvas({
       className="rounded-card bg-wash p-3"
     >
       <div className="mx-auto rounded-card bg-raised" style={{ width: `${zoomPercent}%` }}>
+        {/* biome-ignore lint/a11y/useSemanticElements: SVG root uses role="group" per SVG-AAM; <fieldset> is invalid for SVG */}
         <svg
           ref={svgRef}
           data-testid="vector-cad-svg-canvas"
@@ -345,7 +349,7 @@ export function DrawingCanvas({
           aria-label={`${drawing.title} drawing canvas`}
           viewBox={`0 0 ${artW} ${artH}`}
           className={`block h-auto w-full select-none ${placing ? 'cursor-crosshair' : 'cursor-default'}`}
-          onPointerDown={e => {
+          onPointerDown={(e) => {
             if (isReadOnly || !e.isPrimary || e.button !== 0) return;
             if (!placing) return;
             svgRef.current?.setPointerCapture(e.pointerId);
@@ -358,7 +362,7 @@ export function DrawingCanvas({
               moved: false,
             };
           }}
-          onPointerMove={e => {
+          onPointerMove={(e) => {
             const g = gestureRef.current;
             if (!g || e.pointerId !== g.pointerId) return;
             g.moved ||= Math.hypot(e.clientX - g.startClient.x, e.clientY - g.startClient.y) >= 4;
@@ -374,7 +378,7 @@ export function DrawingCanvas({
             const next = applyDrag(g, pt, { deferRehydration: true });
             if (next) setPreview(next);
           }}
-          onPointerUp={e => {
+          onPointerUp={(e) => {
             const g = clearGesture(e.pointerId);
             if (!g || isReadOnly) return;
             const moved = g.moved || Math.hypot(e.clientX - g.startClient.x, e.clientY - g.startClient.y) >= 4;
@@ -397,8 +401,8 @@ export function DrawingCanvas({
               if (next) onCommitDrawing(next);
             }
           }}
-          onPointerCancel={e => clearGesture(e.pointerId)}
-          onLostPointerCapture={e => clearGesture(e.pointerId)}
+          onPointerCancel={(e) => clearGesture(e.pointerId)}
+          onLostPointerCapture={(e) => clearGesture(e.pointerId)}
         >
           <defs>
             <pattern
@@ -447,12 +451,12 @@ export function DrawingCanvas({
           )}
 
           {sortedLayers
-            .filter(layer => layer.visible)
-            .map(layer => {
+            .filter((layer) => layer.visible)
+            .map((layer) => {
               const objects = visibleObjectsByLayer.get(layer.id) ?? [];
               return (
                 <g key={layer.id} opacity={layer.opacity}>
-                  {objects.map(obj => {
+                  {objects.map((obj) => {
                     const isSelected = selectedObjectIds.includes(obj.id);
                     const objKey = `obj:${obj.id}`;
                     const isFocused = keyboard.isFocused(objKey);
@@ -506,7 +510,7 @@ export function DrawingCanvas({
                               }
                             : undefined,
                         })}
-                        onPointerDown={e => {
+                        onPointerDown={(e) => {
                           if (placing || isReadOnly || !e.isPrimary || e.button !== 0) return;
                           e.stopPropagation();
                           onSelectObjects([obj.id]);
@@ -791,7 +795,7 @@ export function DrawingCanvas({
                         }
                       : undefined,
                   })}
-                  onPointerDown={e => {
+                  onPointerDown={(e) => {
                     if (placing || isReadOnly || !e.isPrimary || e.button !== 0) return;
                     e.stopPropagation();
                     onSelectPin(ann.id);
@@ -856,7 +860,7 @@ export function DrawingCanvas({
                         }
                       : undefined,
                   })}
-                  onPointerDown={e => {
+                  onPointerDown={(e) => {
                     if (placing || isReadOnly || !e.isPrimary || e.button !== 0) return;
                     e.stopPropagation();
                     onSelectPin(ann.id);
@@ -872,7 +876,9 @@ export function DrawingCanvas({
                     };
                   }}
                 >
-                  <title>{ann.annotationKind === 'text_note' ? `Note: ${ann.label}` : `Pin ${pinNumber}: ${ann.label}`}</title>
+                  <title>
+                    {ann.annotationKind === 'text_note' ? `Note: ${ann.label}` : `Pin ${pinNumber}: ${ann.label}`}
+                  </title>
                   <circle r={98} fill="transparent" pointerEvents="none" />
                   <circle r={72} fill="transparent" />
                   {ann.annotationKind === 'text_note' ? (

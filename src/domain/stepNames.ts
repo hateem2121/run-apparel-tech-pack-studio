@@ -41,9 +41,7 @@ export const PDF_SECTION_STEP_KEY: Record<PdfSectionId, SharedStepOrWholePack> =
 };
 
 export function sharedStepName(key: SharedStepOrWholePack): string {
-  return key === 'whole_pack'
-    ? SHARED_WHOLE_PACK
-    : SHARED_STEPS.find(step => step.key === key)!.name;
+  return key === 'whole_pack' ? SHARED_WHOLE_PACK : (SHARED_STEPS.find((step) => step.key === key)?.name ?? key);
 }
 
 export function pdfSectionStepName(sectionId: PdfSectionId): string {

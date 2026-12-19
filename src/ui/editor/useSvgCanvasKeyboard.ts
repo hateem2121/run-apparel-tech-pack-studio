@@ -1,9 +1,6 @@
-import { useCallback, useState, type KeyboardEvent } from 'react';
+import { type KeyboardEvent, useCallback, useState } from 'react';
 
-export type CanvasKeyAction =
-  | { type: 'activate' }
-  | { type: 'nudge'; dx: number; dy: number }
-  | { type: 'delete' };
+export type CanvasKeyAction = { type: 'activate' } | { type: 'nudge'; dx: number; dy: number } | { type: 'delete' };
 
 export type ResolveCanvasKeyOptions = {
   step: number;
@@ -65,7 +62,7 @@ export function useSvgCanvasKeyboard() {
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
 
   const clearFocusedKey = useCallback((key: string) => {
-    setFocusedKey(prev => (prev === key ? null : prev));
+    setFocusedKey((prev) => (prev === key ? null : prev));
   }, []);
 
   const getInteractiveProps = useCallback(

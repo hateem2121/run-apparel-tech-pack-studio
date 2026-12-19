@@ -26,11 +26,12 @@ export function ToastRegion({ toast, onDismiss, autoDismissMs = 6000 }: ToastReg
   const [paused, setPaused] = useState(false);
 
   useEffect(() => {
+    void toast;
     setPaused(false);
   }, [toast]);
 
   useEffect(() => {
-    if (!toast || toast.type !== 'success' || paused) return;
+    if (toast?.type !== 'success' || paused) return;
     const timer = window.setTimeout(() => {
       onDismiss();
     }, autoDismissMs);

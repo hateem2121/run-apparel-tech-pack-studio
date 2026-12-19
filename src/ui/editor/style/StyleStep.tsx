@@ -270,7 +270,7 @@ export function StyleStep({
                     close();
                   }}
                 >
-                  {STYLE_STEP.useSize(plan.nextSize.code)}
+                  {STYLE_STEP.chooseSize(plan.nextSize.code)}
                 </Button>
               </div>
             </div>

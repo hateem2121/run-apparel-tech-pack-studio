@@ -74,7 +74,11 @@ export const LibraryColorwayRecordSchema = z.object({
   code: z.string().min(1).max(32),
   name: z.string().min(1).max(100),
   pantoneOrColorRef: z.string().default(''),
-  hexPreview: z.string().regex(/^#[0-9A-Fa-f]{6}$/).nullable().default(null),
+  hexPreview: z
+    .string()
+    .regex(/^#[0-9A-Fa-f]{6}$/)
+    .nullable()
+    .default(null),
   version: z.number().int().min(1),
   isArchived: z.boolean(),
   spec: LibraryColorwaySpecSchema,

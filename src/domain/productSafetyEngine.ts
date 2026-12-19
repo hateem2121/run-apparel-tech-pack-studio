@@ -1,14 +1,14 @@
 import {
   BODY_DIMENSION_LABELS,
   CHILD_SIZE_SCALE,
-  ComplianceProfileSchema,
-  PLASTIC_PACKAGING_MATERIALS,
   type ChildSafety,
   type ChildSize,
   type ComplianceProfile,
+  ComplianceProfileSchema,
+  PLASTIC_PACKAGING_MATERIALS,
 } from './complianceSchemas';
-import { labelComponents } from './labelComponents';
 import { resolveFibre } from './fibreNames';
+import { labelComponents } from './labelComponents';
 import type { TechPackProject } from './schemas';
 import { sharedStepName } from './stepNames';
 
@@ -62,7 +62,10 @@ export function trackingLabelLines(profile: ComplianceProfile): Array<{ label: s
   ];
 }
 
-export function sizeLabelLines(project: TechPackProject, profile: ComplianceProfile): Array<{ sizeCode: string; text: string; complete: boolean }> {
+export function sizeLabelLines(
+  project: TechPackProject,
+  profile: ComplianceProfile,
+): Array<{ sizeCode: string; text: string; complete: boolean }> {
   const label = profile.sizeLabel;
   if (!label || label.dimensions.length === 0) return [];
   return [...project.sizeSystem.sizes]
@@ -77,7 +80,10 @@ export function sizeLabelLines(project: TechPackProject, profile: ComplianceProf
           complete = false;
           return `${BODY_DIMENSION_LABELS[dimension]} —`;
         }
-        const text = range.min !== null && range.max !== null && range.min !== range.max ? `${range.min}–${range.max}` : `${range.min ?? range.max}`;
+        const text =
+          range.min !== null && range.max !== null && range.min !== range.max
+            ? `${range.min}–${range.max}`
+            : `${range.min ?? range.max}`;
         return `${BODY_DIMENSION_LABELS[dimension]} ${text} cm`;
       });
       return { sizeCode: size.code, text: `${size.code}: ${parts.join(' · ')}`, complete };
@@ -96,28 +102,30 @@ export function endOfLifeSummary(project: TechPackProject, profile: CompliancePr
   const layers = labelComponents(project);
   const main = layers[0]?.material;
   const fibres = [...(main?.compositionFibers ?? [])].sort((a, b) => b.percentage - a.percentage);
-  const allLayerFibres = layers.flatMap(layer => layer.material.compositionFibers);
-  const dominantMainId = fibres.length > 0
-    ? resolveFibre(fibres[0].fiberName)?.id ?? fibres[0].fiberName.trim().toLowerCase()
-    : null;
+  const allLayerFibres = layers.flatMap((layer) => layer.material.compositionFibers);
+  const dominantMainId =
+    fibres.length > 0 ? (resolveFibre(fibres[0].fiberName)?.id ?? fibres[0].fiberName.trim().toLowerCase()) : null;
   const allLayersMono =
     layers.length > 0 &&
     dominantMainId !== null &&
-    layers.every(layer => {
+    layers.every((layer) => {
       const sorted = [...layer.material.compositionFibers].sort((a, b) => b.percentage - a.percentage);
       if (sorted.length === 0 || sorted[0].percentage < 95) return false;
       const topId = resolveFibre(sorted[0].fiberName)?.id ?? sorted[0].fiberName.trim().toLowerCase();
       return topId === dominantMainId;
     });
-  const plastics = profile.packagingComponents.filter((component) => PLASTIC_PACKAGING_MATERIALS.has(component.material));
+  const plastics = profile.packagingComponents.filter((component) =>
+    PLASTIC_PACKAGING_MATERIALS.has(component.material),
+  );
   return {
     totalWeightBySize: profile.garmentWeightsGrams,
     mainFabricMix: fibres.map((fibre) => `${fibre.percentage}% ${fibre.fiberName}`).join(', '),
     monoMaterial: allLayersMono,
     containsElastane: allLayerFibres.some((fibre) => resolveFibre(fibre.fiberName)?.id === 'elastane'),
-    plasticPackagingGrams: plastics.length > 0 && plastics.every((component) => component.weightGrams !== null)
-      ? plastics.reduce((sum, component) => sum + (component.weightGrams ?? 0), 0)
-      : null,
+    plasticPackagingGrams:
+      plastics.length > 0 && plastics.every((component) => component.weightGrams !== null)
+        ? plastics.reduce((sum, component) => sum + (component.weightGrams ?? 0), 0)
+        : null,
   };
 }
 
@@ -161,7 +169,14 @@ export function productSafetyFindings(project: TechPackProject): SafetyFinding[]
       });
     }
     for (const drawstring of child.drawstrings) {
-      const where = drawstring.location === 'hood_neck' ? 'hood or neck' : drawstring.location === 'waist' ? 'waist' : drawstring.location === 'bottom_hem' ? 'bottom' : 'other';
+      const where =
+        drawstring.location === 'hood_neck'
+          ? 'hood or neck'
+          : drawstring.location === 'waist'
+            ? 'waist'
+            : drawstring.location === 'bottom_hem'
+              ? 'bottom'
+              : 'other';
       if (drawstring.location === 'hood_neck' && child.isUpperOuterwear && usOrCa) {
         const usBand = markets.has('US') && childRangeOverlaps(child, '2T', '12');
         const caBand = markets.has('CA') && childRangeOverlaps(child, 'NB', '12');
@@ -170,16 +185,25 @@ export function productSafetyFindings(project: TechPackProject): SafetyFinding[]
             ruleId: 'KID-002',
             severity: 'error',
             entityId: drawstring.id,
-            title: 'Hood or neck drawstring on children\'s upper outerwear',
-            detail: `${usBand ? 'US: banned in sizes 2T to 12 (16 CFR 1120; ASTM F1816-97). ' : ''}${caBand ? 'Canada: banned from newborn to size 12 (Health Canada, ASTM F1816-18).' : ''}`.trim(),
+            title: "Hood or neck drawstring on children's upper outerwear",
+            detail:
+              `${usBand ? 'US: banned in sizes 2T to 12 (16 CFR 1120; ASTM F1816-97). ' : ''}${caBand ? 'Canada: banned from newborn to size 12 (Health Canada, ASTM F1816-18).' : ''}`.trim(),
             remediationHint: 'Remove the hood and neck drawstring; use elastic, snaps or a fixed tab instead.',
           });
         }
       }
-      if ((drawstring.location === 'waist' || drawstring.location === 'bottom_hem') && child.isUpperOuterwear && usOrCa && childRangeOverlaps(child, '2T', '16')) {
+      if (
+        (drawstring.location === 'waist' || drawstring.location === 'bottom_hem') &&
+        child.isUpperOuterwear &&
+        usOrCa &&
+        childRangeOverlaps(child, '2T', '16')
+      ) {
         const problems: string[] = [];
         if (drawstring.lengthOutsideChannelMm === null) problems.push('length outside the channel not recorded');
-        else if (drawstring.lengthOutsideChannelMm > WAIST_DRAWSTRING_LIMIT_MM) problems.push(`${drawstring.lengthOutsideChannelMm} mm outside the channel (limit 76.2 mm, 3 in, with the garment fully expanded)`);
+        else if (drawstring.lengthOutsideChannelMm > WAIST_DRAWSTRING_LIMIT_MM)
+          problems.push(
+            `${drawstring.lengthOutsideChannelMm} mm outside the channel (limit 76.2 mm, 3 in, with the garment fully expanded)`,
+          );
         if (drawstring.hasToggleOrKnot) problems.push('toggle, knot or attachment on a free end');
         if (drawstring.isContinuous && !drawstring.bartacked) problems.push('continuous string not bar-tacked');
         if (problems.length > 0) {
@@ -189,7 +213,8 @@ export function productSafetyFindings(project: TechPackProject): SafetyFinding[]
             severity: onlyUnknownLength ? 'warning' : 'error',
             entityId: drawstring.id,
             title: `${where[0].toUpperCase()}${where.slice(1)} drawstring on children's upper outerwear: ${problems.join('; ')}`,
-            detail: 'Sizes 2T to 16 in the US (16 CFR 1120) and Canada (Health Canada): at most 76.2 mm outside the channel, no toggles or knots at the ends, and a continuous string bar-tacked.',
+            detail:
+              'Sizes 2T to 16 in the US (16 CFR 1120) and Canada (Health Canada): at most 76.2 mm outside the channel, no toggles or knots at the ends, and a continuous string bar-tacked.',
             remediationHint: 'Shorten the drawstring, remove end attachments, and bar-tack continuous strings.',
           });
         }
@@ -200,7 +225,8 @@ export function productSafetyFindings(project: TechPackProject): SafetyFinding[]
         ruleId: 'KID-004',
         severity: 'info',
         title: 'Check cords and drawstrings against EN 14682',
-        detail: 'EN 14682 covers cords and drawstrings on children\'s clothing in the EU and UK. It is a paid standard and was not read for this check.',
+        detail:
+          "EN 14682 covers cords and drawstrings on children's clothing in the EU and UK. It is a paid standard and was not read for this check.",
         remediationHint: 'Have the design checked against EN 14682 by a test lab before sampling.',
       });
     }
@@ -211,7 +237,8 @@ export function productSafetyFindings(project: TechPackProject): SafetyFinding[]
           ruleId: 'KID-005',
           severity: 'warning',
           title: `Tracking label incomplete: ${tracking.map((line) => line.label.toLowerCase()).join(', ')}`,
-          detail: 'Children\'s products sold in the US need permanent tracking marks on the product and its packaging (CPSIA section 103).',
+          detail:
+            "Children's products sold in the US need permanent tracking marks on the product and its packaging (CPSIA section 103).",
           remediationHint: 'Enter the manufacturer and a production order with factory, dates and batch.',
         });
       }
@@ -219,8 +246,9 @@ export function productSafetyFindings(project: TechPackProject): SafetyFinding[]
         push({
           ruleId: 'KID-006',
           severity: 'warning',
-          title: 'No Children\'s Product Certificate recorded',
-          detail: 'Children\'s products need a Children\'s Product Certificate when other safety rules apply (CPSC tracking-label guidance).',
+          title: "No Children's Product Certificate recorded",
+          detail:
+            "Children's products need a Children's Product Certificate when other safety rules apply (CPSC tracking-label guidance).",
           remediationHint: 'Record the certificate reference, date and the accepted laboratory.',
         });
       }
@@ -228,9 +256,11 @@ export function productSafetyFindings(project: TechPackProject): SafetyFinding[]
         push({
           ruleId: 'KID-007',
           severity: 'warning',
-          title: 'Children\'s sleepwear flammability rules apply',
-          detail: '16 CFR 1615 (sizes up to 6X) and 1616 (sizes 7 to 14) set flammability tests for loose-fitting children\'s sleepwear; infant garments of 9 months or smaller are exempt under 1615.',
-          remediationHint: 'Record the sleepwear flammability test report on the fabric, or confirm the garment meets the tight-fitting definition.',
+          title: "Children's sleepwear flammability rules apply",
+          detail:
+            "16 CFR 1615 (sizes up to 6X) and 1616 (sizes 7 to 14) set flammability tests for loose-fitting children's sleepwear; infant garments of 9 months or smaller are exempt under 1615.",
+          remediationHint:
+            'Record the sleepwear flammability test report on the fabric, or confirm the garment meets the tight-fitting definition.',
         });
       }
     }
@@ -238,7 +268,7 @@ export function productSafetyFindings(project: TechPackProject): SafetyFinding[]
       push({
         ruleId: 'KID-008',
         severity: 'warning',
-        title: 'Children\'s size range not stated',
+        title: "Children's size range not stated",
         detail: 'The drawstring and sleepwear rules depend on the sizes covered, so every rule is assumed to apply.',
         remediationHint: 'Choose the youngest and oldest US-equivalent size.',
       });
@@ -253,17 +283,22 @@ export function productSafetyFindings(project: TechPackProject): SafetyFinding[]
           severity: 'info',
           entityId: component.id,
           title: `Packaging ${component.kind}: ${component.material === 'unknown' ? 'material' : 'weight'} not recorded`,
-          detail: 'EU packaging rules apply from 12 Aug 2026; material and weight are needed for packaging reports and the harmonised material label due from 12 Aug 2028.',
+          detail:
+            'EU packaging rules apply from 12 Aug 2026; material and weight are needed for packaging reports and the harmonised material label due from 12 Aug 2028.',
           remediationHint: 'Enter the material and the weight in grams.',
         });
       }
-      if (PLASTIC_PACKAGING_MATERIALS.has(component.material) && component.postConsumerRecycledPct < PLASTIC_PACKAGING_RECYCLED_2030_PCT) {
+      if (
+        PLASTIC_PACKAGING_MATERIALS.has(component.material) &&
+        component.postConsumerRecycledPct < PLASTIC_PACKAGING_RECYCLED_2030_PCT
+      ) {
         push({
           ruleId: 'PKG-002',
           severity: 'info',
           entityId: component.id,
           title: `Plastic ${component.kind} has ${component.postConsumerRecycledPct}% post-consumer recycled content`,
-          detail: 'From 1 Jan 2030 (or later, depending on the implementing act) plastic packaging of this kind needs at least 35% post-consumer recycled content (Regulation (EU) 2025/40, Article 7(1)(d)).',
+          detail:
+            'From 1 Jan 2030 (or later, depending on the implementing act) plastic packaging of this kind needs at least 35% post-consumer recycled content (Regulation (EU) 2025/40, Article 7(1)(d)).',
           remediationHint: 'Ask the packaging supplier for recycled film with a certificate.',
         });
       }

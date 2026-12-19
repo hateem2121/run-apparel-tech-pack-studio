@@ -81,7 +81,10 @@ test.describe('Layman Jacket in Inches — Full Studio Overhaul E2E', () => {
     await expect(cuttableInput).not.toBeVisible();
 
     // Pick Cotton from React Aria dropdown -> instant add at 100% -> Add row disappears at 100%
-    await page.getByTestId('fibre-mix-add-row').getByRole('button', { name: /Choose main fibre|Select a fibre/i }).click();
+    await page
+      .getByTestId('fibre-mix-add-row')
+      .getByRole('button', { name: /Choose main fibre|Select a fibre/i })
+      .click();
     await page.getByRole('option', { name: 'Cotton', exact: true }).click();
     await expect(page.getByTestId('fibre-mix-add-row')).toHaveCount(0);
 

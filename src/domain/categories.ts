@@ -1,27 +1,21 @@
-import {
-  BomComponentCategory,
-  BomEntry,
-  ConstructionSpec,
-  createMissingTraceableNumber,
-  createMissingTraceableString,
-  GarmentLayer,
-  MaterialSpec,
-  MeasurementUnit,
-  PointOfMeasure,
-  ProductCategoryId,
-  SizeSystem,
-  TechnicalDrawingDoc,
-  TechPackProject,
-} from './schemas';
+import { createCategoryEditableVectorObjects, createDefaultDrawingLayers } from '../services/drawingAdapter';
+import { mapDiagramPointToArtboard, resolvePomCalloutLine } from '../ui/art/measurementDiagrams';
 import { inferMaterialPropertiesFromBom } from './bomSyncEngine';
 import {
-  createCategoryEditableVectorObjects,
-  createDefaultDrawingLayers,
-} from '../services/drawingAdapter';
-import {
-  mapDiagramPointToArtboard,
-  resolvePomCalloutLine,
-} from '../ui/art/measurementDiagrams';
+  type BomComponentCategory,
+  type BomEntry,
+  type ConstructionSpec,
+  createMissingTraceableNumber,
+  createMissingTraceableString,
+  type GarmentLayer,
+  type MaterialSpec,
+  type MeasurementUnit,
+  type PointOfMeasure,
+  type ProductCategoryId,
+  type SizeSystem,
+  type TechnicalDrawingDoc,
+  type TechPackProject,
+} from './schemas';
 
 export interface ProductCategoryDefinition {
   id: ProductCategoryId;
@@ -645,7 +639,8 @@ export const PRODUCT_CATEGORY_CATALOG: Record<ProductCategoryId, ProductCategory
     id: 'custom_category',
     label: 'User-Defined Custom Product Category',
     familyGroup: 'Custom & Accessories',
-    description: 'Blank structural canvas supporting custom sections, user-defined fields, and bespoke product architectures.',
+    description:
+      'Blank structural canvas supporting custom sections, user-defined fields, and bespoke product architectures.',
     recommendedBaseUnit: 'cm',
     defaultTargetFit: 'custom',
     defaultSizeScale: [{ code: 'BASE', label: 'Base Specification Size', isBaseSize: true }],
@@ -683,17 +678,15 @@ function adaptMetricLandmarkCopy(text: string, unit: MeasurementUnit): string {
   return text.replace(/\b2\.5cm\b/gi, '2.5 cm');
 }
 
-export function hasMixedPomUnits(
-  project: Pick<TechPackProject, 'baseMeasurementUnit' | 'pointsOfMeasure'>,
-): boolean {
-  return project.pointsOfMeasure.some(pom => pom.unit !== project.baseMeasurementUnit);
+export function hasMixedPomUnits(project: Pick<TechPackProject, 'baseMeasurementUnit' | 'pointsOfMeasure'>): boolean {
+  return project.pointsOfMeasure.some((pom) => pom.unit !== project.baseMeasurementUnit);
 }
 
 export function buildInitialCategoryStructures(
   categoryId: ProductCategoryId,
   actorId: string,
   nowIso = new Date().toISOString(),
-  baseUnit?: MeasurementUnit
+  baseUnit?: MeasurementUnit,
 ): {
   sizeSystem: SizeSystem;
   pointsOfMeasure: PointOfMeasure[];

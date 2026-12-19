@@ -3,18 +3,14 @@ export type AutosaveState = 'saved' | 'unsaved_changes' | 'saving' | 'error';
 export type DebouncedAutosaveOptions = {
   delayMs: number;
   canSave(): boolean;
-  onSave(): Promise<unknown> | void;
+  onSave(): Promise<unknown> | undefined;
 };
 
 /**
  * Coalesces rapid local edits into one background save after `delayMs`.
  * Pauses automatically whenever `canSave()` returns false (e.g. conflict or read-only).
  */
-export function createDebouncedAutosaveScheduler({
-  delayMs,
-  canSave,
-  onSave,
-}: DebouncedAutosaveOptions) {
+export function createDebouncedAutosaveScheduler({ delayMs, canSave, onSave }: DebouncedAutosaveOptions) {
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   const cancel = () => {
@@ -48,25 +44,16 @@ export function createDebouncedAutosaveScheduler({
  * Commits a pending sub-item draft (e.g. typed fibre, new size, fit comment, section title)
  * when closing a drawer or clicking Done so valid text is never silently dropped.
  */
-export function flushPendingSubDraft<T>(
-  draft: T | null | undefined,
-  commit: (value: T) => void,
-): boolean {
+export function flushPendingSubDraft<T>(draft: T | null | undefined, commit: (value: T) => void): boolean {
   if (draft === null || draft === undefined) return false;
   if (typeof draft === 'string' && draft.trim() === '') return false;
   commit(draft);
   return true;
 }
 
-export function shouldBlockNavigationForUnsaved(
-  autosaveStatus: AutosaveState,
-  costingDirty: boolean,
-): boolean {
+export function shouldBlockNavigationForUnsaved(autosaveStatus: AutosaveState, costingDirty: boolean): boolean {
   return (
-    autosaveStatus === 'unsaved_changes' ||
-    autosaveStatus === 'saving' ||
-    autosaveStatus === 'error' ||
-    costingDirty
+    autosaveStatus === 'unsaved_changes' || autosaveStatus === 'saving' || autosaveStatus === 'error' || costingDirty
   );
 }
 
@@ -169,12 +156,9 @@ export function handlePopstateWithUnsavedGuard<TRoute extends { nav: string; pro
   return 'blocked';
 }
 
-export type LeaveSaveResult =
-  | { status: 'saved' }
-  | { status: 'failed'; errorMessage: string };
+export type LeaveSaveResult = { status: 'saved' } | { status: 'failed'; errorMessage: string };
 
-const DEFAULT_LEAVE_SAVE_ERROR =
-  'Your changes could not be saved. Try again, stay here, or leave without saving.';
+const DEFAULT_LEAVE_SAVE_ERROR = 'Your changes could not be saved. Try again, stay here, or leave without saving.';
 
 export async function executeLeaveSave(options: {
   saveProject: () => Promise<boolean>;
@@ -194,8 +178,7 @@ export async function executeLeaveSave(options: {
   } catch (err) {
     return {
       status: 'failed',
-      errorMessage:
-        (err instanceof Error && err.message) || options.getFailureMessage() || fallback,
+      errorMessage: (err instanceof Error && err.message) || options.getFailureMessage() || fallback,
     };
   }
 }

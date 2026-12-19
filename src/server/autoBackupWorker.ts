@@ -5,18 +5,18 @@ import path from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
 import {
   AUTO_BACKUP_FORMAT,
-  IN_PROGRESS_PREFIX,
-  STALE_IN_PROGRESS_MS,
-  createEmptyRestoreReport,
-  finalizeRestoreReport,
-  isManagedBackupFolderName,
-  removeSqliteFile,
-  runRestoreDatabaseChecks,
   type AutoBackupManifest,
   type AutoBackupSummary,
   type BackupFileEntry,
   type BackupReason,
+  createEmptyRestoreReport,
+  finalizeRestoreReport,
+  IN_PROGRESS_PREFIX,
+  isManagedBackupFolderName,
   type RestoreCheckReport,
+  removeSqliteFile,
+  runRestoreDatabaseChecks,
+  STALE_IN_PROGRESS_MS,
 } from './autoBackupService';
 
 export interface AutoBackupWorkerData {
@@ -122,9 +122,12 @@ async function folderNamesAsync(directory: string): Promise<string[]> {
 async function testRestoreBackupAsync(
   folder: string,
   files: readonly BackupFileEntry[] = [],
-  checkedAtIso?: string
+  checkedAtIso?: string,
 ): Promise<RestoreCheckReport> {
-  const copy = path.join(os.tmpdir(), `run-restore-check-${process.pid}-${crypto.randomBytes(6).toString('hex')}.sqlite`);
+  const copy = path.join(
+    os.tmpdir(),
+    `run-restore-check-${process.pid}-${crypto.randomBytes(6).toString('hex')}.sqlite`,
+  );
   const report = createEmptyRestoreReport(checkedAtIso);
   try {
     await fs.promises.copyFile(path.join(folder, 'techpack.sqlite'), copy, fs.constants.COPYFILE_EXCL);
@@ -264,7 +267,7 @@ export async function executeBackupWorkerTask(data: AutoBackupWorkerData): Promi
   const restoreCheck = await testRestoreBackupAsync(
     work,
     files,
-    fixedNowMs !== undefined ? new Date(fixedNowMs).toISOString() : undefined
+    fixedNowMs !== undefined ? new Date(fixedNowMs).toISOString() : undefined,
   );
   const finishedAt = fixedNowMs !== undefined ? new Date(fixedNowMs).toISOString() : new Date().toISOString();
   const [dbStat, dbSha256] = await Promise.all([fs.promises.stat(target), sha256FileStream(target)]);
@@ -290,13 +293,14 @@ export async function executeBackupWorkerTask(data: AutoBackupWorkerData): Promi
 }
 
 if (parentPort && workerData) {
+  const port = parentPort;
   executeBackupWorkerTask(workerData as AutoBackupWorkerData)
     .then(({ manifest, summaries }) => {
-      parentPort!.postMessage({ ok: true, manifest, summaries } satisfies AutoBackupWorkerResult);
+      port.postMessage({ ok: true, manifest, summaries } satisfies AutoBackupWorkerResult);
     })
     .catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
       const stack = error instanceof Error ? error.stack : undefined;
-      parentPort!.postMessage({ ok: false, error: { message, stack } } satisfies AutoBackupWorkerResult);
+      port.postMessage({ ok: false, error: { message, stack } } satisfies AutoBackupWorkerResult);
     });
 }

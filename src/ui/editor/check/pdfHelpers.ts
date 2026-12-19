@@ -13,9 +13,10 @@ import {
 } from '../../../domain/pdfPublishingSchemas';
 import { groupByStep, STEP_OF_PDF_SECTION } from '../steps';
 
-const PDF_SECTION_TITLE_MAP = Object.fromEntries(
-  PDF_SECTION_CATALOG.map(meta => [meta.id, meta.title]),
-) as Record<PdfSectionId, string>;
+const PDF_SECTION_TITLE_MAP = Object.fromEntries(PDF_SECTION_CATALOG.map((meta) => [meta.id, meta.title])) as Record<
+  PdfSectionId,
+  string
+>;
 
 /** PDF sections grouped under the seven shared STEPS names (plus Whole pack). */
 export const PDF_SECTION_GROUPS = groupByStep(PDF_SECTION_TITLE_MAP, STEP_OF_PDF_SECTION);
@@ -89,21 +90,16 @@ export function toggleDrawingView(
   return {
     ...config,
     includedDrawingViews: exists
-      ? config.includedDrawingViews.filter(v => v !== view)
+      ? config.includedDrawingViews.filter((v) => v !== view)
       : [...config.includedDrawingViews, view],
   };
 }
 
-export function togglePdfSection(
-  config: PdfDocumentConfiguration,
-  sectionId: PdfSectionId,
-): PdfDocumentConfiguration {
+export function togglePdfSection(config: PdfDocumentConfiguration, sectionId: PdfSectionId): PdfDocumentConfiguration {
   return {
     ...config,
     presetId: 'custom_configuration',
-    sections: config.sections.map(s =>
-      s.sectionId === sectionId ? { ...s, included: !s.included } : s,
-    ),
+    sections: config.sections.map((s) => (s.sectionId === sectionId ? { ...s, included: !s.included } : s)),
   };
 }
 
@@ -134,10 +130,8 @@ export function setPdfSectionOrientation(
   return {
     ...config,
     presetId: 'custom_configuration',
-    sections: config.sections.map(s =>
-      s.sectionId === sectionId
-        ? { ...s, pageOrientationOverride: value === 'auto' ? undefined : value }
-        : s,
+    sections: config.sections.map((s) =>
+      s.sectionId === sectionId ? { ...s, pageOrientationOverride: value === 'auto' ? undefined : value } : s,
     ),
   };
 }
@@ -149,7 +143,7 @@ export function togglePdfSectionEmpty(
   return {
     ...config,
     presetId: 'custom_configuration',
-    sections: config.sections.map(s =>
+    sections: config.sections.map((s) =>
       s.sectionId === sectionId ? { ...s, forceIncludeIfEmpty: !s.forceIncludeIfEmpty } : s,
     ),
   };

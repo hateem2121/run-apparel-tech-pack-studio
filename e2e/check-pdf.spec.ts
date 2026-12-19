@@ -1,7 +1,7 @@
-import { expect, test, type Page } from '@playwright/test';
-import { axeViolations, measureScreen, type ScreenMetrics } from './support/metrics.ts';
-import { devHeaders, openPack, setTheme, setView, signInAs } from './support/studio.ts';
+import { expect, type Page, test } from '@playwright/test';
 import type { TechPackProject } from '../src/domain/schemas.ts';
+import { axeViolations, measureScreen, type ScreenMetrics } from './support/metrics.ts';
+import { devHeaders, must, openPack, setTheme, setView, signInAs } from './support/studio.ts';
 
 // Plan 4, Task 4: Factory PDF Studio rebuilt on Paper & Ink building blocks.
 
@@ -42,7 +42,9 @@ async function openPdfStudio(page: Page) {
   await page.evaluate(() => window.scrollTo(0, 0));
 }
 
-test('factory PDF studio meets the rules at six widths with 15 or fewer controls on phones', async ({ page }, testInfo) => {
+test('factory PDF studio meets the rules at six widths with 15 or fewer controls on phones', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'widths are set here');
   test.setTimeout(180_000);
   await signInAs(page, 'customer_alpha');
@@ -79,7 +81,9 @@ test('factory PDF studio is clean under axe in three looks and reads page text c
   }
 });
 
-test('factory PDF studio keeps canvas above 800px fold, tabs and toolbar single-row, and reconciles readiness counts at 1280x800', async ({ page }, testInfo) => {
+test('factory PDF studio keeps canvas above 800px fold, tabs and toolbar single-row, and reconciles readiness counts at 1280x800', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'desktop layout check');
   test.setTimeout(90_000);
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -89,31 +93,35 @@ test('factory PDF studio keeps canvas above 800px fold, tabs and toolbar single-
   await setView(page, 'simple');
 
   // Check missing count shown in Check and send
-  await page.getByRole('button', { name: /Check and send/i }).first().click();
+  await page
+    .getByRole('button', { name: /Check and send/i })
+    .first()
+    .click();
   await expect(page.getByTestId('customer-submission-studio')).toBeVisible({ timeout: 15_000 });
   const checkSummary = await page.getByTestId('customer-submission-studio').innerText();
-  const missingMatch = checkSummary.match(/(\d+)\s+missing/);
-  expect(missingMatch, 'Check and send should display missing count').not.toBeNull();
-  const expectedMissing = Number(missingMatch![1]);
+  const missingMatch = must(checkSummary.match(/(\d+)\s+missing/), 'Check and send should display missing count');
+  const expectedMissing = Number(missingMatch[1]);
 
   // Open Factory PDF Studio
   await openPdfStudio(page);
 
   // 1. Canvas starts above y = 440px and renders at least 320px above the 800px fold
-  const canvasBox = await page.getByTestId('pdf-preview-canvas').boundingBox();
-  expect(canvasBox).not.toBeNull();
-  expect(canvasBox!.y, `canvas y=${canvasBox!.y} should be < 440`).toBeLessThan(440);
-  const visibleHeightAboveFold = Math.min(canvasBox!.y + canvasBox!.height, 800) - canvasBox!.y;
-  expect(visibleHeightAboveFold, `visible canvas height above fold=${visibleHeightAboveFold}`).toBeGreaterThanOrEqual(320);
+  const canvasBox = must(await page.getByTestId('pdf-preview-canvas').boundingBox(), 'canvas boundingBox');
+  expect(canvasBox.y, `canvas y=${canvasBox.y} should be < 440`).toBeLessThan(440);
+  const visibleHeightAboveFold = Math.min(canvasBox.y + canvasBox.height, 800) - canvasBox.y;
+  expect(visibleHeightAboveFold, `visible canvas height above fold=${visibleHeightAboveFold}`).toBeGreaterThanOrEqual(
+    320,
+  );
 
   // 2. All four settings tabs sit on one horizontal row
   const tabNames = ['Page', 'Sections', 'Brand', 'History'];
   const tabBoxes = await Promise.all(
-    tabNames.map(name => page.getByRole('tab', { name, exact: true }).boundingBox()),
+    tabNames.map((name) => page.getByRole('tab', { name, exact: true }).boundingBox()),
   );
-  for (const [i, box] of tabBoxes.entries()) {
-    expect(box, `tab ${tabNames[i]} missing`).not.toBeNull();
-    expect(Math.abs(box!.y - tabBoxes[0]!.y), `tab ${tabNames[i]} wrapped to another row`).toBeLessThanOrEqual(4);
+  const firstTabBox = must(tabBoxes[0], 'first tab missing');
+  for (const [i, rawBox] of tabBoxes.entries()) {
+    const box = must(rawBox, `tab ${tabNames[i]} missing`);
+    expect(Math.abs(box.y - firstTabBox.y), `tab ${tabNames[i]} wrapped to another row`).toBeLessThanOrEqual(4);
   }
 
   // 3. Preview toolbar controls align on one horizontal row
@@ -125,10 +133,14 @@ test('factory PDF studio keeps canvas above 800px fold, tabs and toolbar single-
     page.getByTestId('pdf-preview-toolbar').locator('button[aria-label="Zoom"]'),
     page.getByTestId('btn-toggle-pdf-page-text'),
   ];
-  const toolbarBoxes = await Promise.all(toolbarControls.map(loc => loc.boundingBox()));
-  for (const [i, box] of toolbarBoxes.entries()) {
-    expect(box, `toolbar control #${i} missing`).not.toBeNull();
-    expect(Math.abs(box!.y + box!.height / 2 - (toolbarBoxes[0]!.y + toolbarBoxes[0]!.height / 2)), `toolbar control #${i} wrapped`).toBeLessThanOrEqual(6);
+  const toolbarBoxes = await Promise.all(toolbarControls.map((loc) => loc.boundingBox()));
+  const firstToolbarBox = must(toolbarBoxes[0], 'first toolbar control missing');
+  for (const [i, rawBox] of toolbarBoxes.entries()) {
+    const box = must(rawBox, `toolbar control #${i} missing`);
+    expect(
+      Math.abs(box.y + box.height / 2 - (firstToolbarBox.y + firstToolbarBox.height / 2)),
+      `toolbar control #${i} wrapped`,
+    ).toBeLessThanOrEqual(6);
   }
 
   // 4. Readiness trigger reconciles missing count and opens grouped panel
@@ -143,7 +155,9 @@ test('factory PDF studio keeps canvas above 800px fold, tabs and toolbar single-
   }
 });
 
-test('factory PDF studio prints settings grouped under the seven step names, switches presets and downloads PDF', async ({ page }, testInfo) => {
+test('factory PDF studio prints settings grouped under the seven step names, switches presets and downloads PDF', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'once is enough');
   test.setTimeout(90_000);
   await signInAs(page, 'customer_alpha');

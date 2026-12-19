@@ -30,7 +30,10 @@ test('the reading level matches the worked example in Kincaid (1975), via Wikipe
   const sentence = 'The Australian platypus is seemingly a hybrid of a mammal and reptilian creature.';
   const words = sentence.match(/[A-Za-z]+/g) ?? [];
   assert.equal(words.length, 13);
-  assert.equal(words.reduce((sum, word) => sum + countSyllables(word), 0), 24);
+  assert.equal(
+    words.reduce((sum, word) => sum + countSyllables(word), 0),
+    24,
+  );
   assert.equal(Math.round(fleschKincaidGrade(sentence) * 10) / 10, 11.3);
 });
 
@@ -43,10 +46,13 @@ test('every help text reads at grade 6 or lower', () => {
 test('no sentence in the word list or help reads above grade 9', () => {
   // The formula is made for sentences: one word like "Measurements" scores 32
   // on syllables alone. Labels under 5 words are held by the plain-word rule.
-  const strings = [...(Object.values(TERMS) as { plain: string; trade?: string }[]).flatMap(term => [term.plain, term.trade ?? '']), ...Object.values(HELP)]
-    .filter(text => text.split(/\s+/).filter(Boolean).length >= 5);
+  const strings = [
+    ...(Object.values(TERMS) as { plain: string; trade?: string }[]).flatMap((term) => [term.plain, term.trade ?? '']),
+    ...Object.values(HELP),
+  ].filter((text) => text.split(/\s+/).filter(Boolean).length >= 5);
   assert.ok(strings.length >= Object.keys(HELP).length, 'every help text is a sentence');
-  for (const text of strings) assert.ok(fleschKincaidGrade(text) <= 9, `grade ${fleschKincaidGrade(text).toFixed(1)}: "${text}"`);
+  for (const text of strings)
+    assert.ok(fleschKincaidGrade(text) <= 9, `grade ${fleschKincaidGrade(text).toFixed(1)}: "${text}"`);
 });
 
 test('British spelling in the word list and help', () => {
@@ -168,12 +174,9 @@ test('Final Gate: theme preference defaults to system, saves valid choices, and 
     documentElement: { dataset },
   };
 
-  const {
-    THEME_STORAGE_KEY,
-    applyThemeChoice,
-    parseThemeChoice,
-    readThemeChoice,
-  } = await import('../ui/theme/themePreference.ts');
+  const { THEME_STORAGE_KEY, applyThemeChoice, parseThemeChoice, readThemeChoice } = await import(
+    '../ui/theme/themePreference.ts'
+  );
 
   assert.equal(readThemeChoice(), 'system');
   assert.equal(parseThemeChoice('dark'), 'dark');
@@ -207,7 +210,10 @@ test('Final Gate: THEME copy is British, grade 6 or lower, and index.html no lon
   const path = await import('node:path');
   const { THEME } = await import('../ui/copy/terms.ts');
 
-  assert.ok(fleschKincaidGrade(THEME.help) <= 6, `THEME.help grade ${fleschKincaidGrade(THEME.help).toFixed(1)} — "${THEME.help}"`);
+  assert.ok(
+    fleschKincaidGrade(THEME.help) <= 6,
+    `THEME.help grade ${fleschKincaidGrade(THEME.help).toFixed(1)} — "${THEME.help}"`,
+  );
   const allThemeCopy = JSON.stringify(THEME);
   for (const american of [/\bcolor/i, /\bcenter/i, /\bgray\b/i, /\bmeter\b/i, /\bfiber/i]) {
     assert.doesNotMatch(allThemeCopy, american);

@@ -5,4 +5,4 @@ pre-commit:
       run: node scripts/check-staged-files.mjs
     typecheck:
       glob: "{*.{ts,tsx,mts,cts},tsconfig.json}"
-      run: bun run lint
+      run: bun run typecheck

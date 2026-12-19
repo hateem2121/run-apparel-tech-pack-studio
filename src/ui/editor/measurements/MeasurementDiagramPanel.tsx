@@ -1,13 +1,13 @@
 import { Camera, Crosshair, Trash2 } from 'lucide-react';
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import { type KeyboardEvent, type MouseEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PointOfMeasure, TechPackProject } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
 import { blobToBase64 } from '../../../services/browserUpload';
 import {
   getCategoryDiagramSpec,
   mapDiagramPointToArtboard,
-  resolvePomCalloutLine,
   type PomCalloutCoords,
+  resolvePomCalloutLine,
 } from '../../art/measurementDiagrams';
 import { Button, ToggleButton } from '../../components/Button';
 import { parseMeasureInput } from '../../components/measureInput';
@@ -64,6 +64,7 @@ const CalloutArrowItem = memo(function CalloutArrowItem({
   const calloutKey = `callout:${pomId}`;
 
   return (
+    // biome-ignore lint/a11y/useSemanticElements: SVG <g> uses role="button" per SVG-AAM; <button> is invalid inside <svg>
     <g
       data-diagram-callout={pomId}
       role="button"
@@ -81,7 +82,7 @@ const CalloutArrowItem = memo(function CalloutArrowItem({
         event.stopPropagation();
         onSelect(pomId);
       }}
-      onClick={e => {
+      onClick={(e) => {
         e.stopPropagation();
         onSelect(pomId);
       }}
@@ -171,14 +172,14 @@ export function MeasurementDiagramPanel({
   onChangeProjectDraft,
 }: MeasurementDiagramPanelProps) {
   const spec = getCategoryDiagramSpec(project.style.categoryId);
-  const frontDrawing = project.drawings.find(d => d.viewType === 'front') ?? project.drawings[0];
+  const frontDrawing = project.drawings.find((d) => d.viewType === 'front') ?? project.drawings[0];
   const customPhotoAssetId = frontDrawing?.backgroundAssetId;
 
   const resolvedLines = useMemo(
     () => rows.map((pom, idx) => resolvePomCalloutLine(project.style.categoryId, pom, idx)),
     [project.style.categoryId, rows],
   );
-  const activeIdx = activePom ? rows.findIndex(r => r.id === activePom.id) : -1;
+  const activeIdx = activePom ? rows.findIndex((r) => r.id === activePom.id) : -1;
   const activeLine = activeIdx >= 0 ? resolvedLines[activeIdx] : null;
 
   const [view, setView] = useState<'front' | 'back'>(activeLine?.view ?? 'front');
@@ -196,11 +197,15 @@ export function MeasurementDiagramPanel({
   }, []);
   const keyboard = useSvgCanvasKeyboard();
 
+  const activeLineView = activeLine?.view;
+  const activePomId = activePom?.id;
+
   useEffect(() => {
-    if (activeLine && mode === 'diagram') {
-      setView(activeLine.view);
+    void activePomId;
+    if (activeLineView && mode === 'diagram') {
+      setView(activeLineView);
     }
-  }, [activePom?.id, activeLine?.view, mode]);
+  }, [activePomId, activeLineView, mode]);
 
   useEffect(() => {
     if (!customPhotoAssetId && mode === 'photo') {
@@ -209,8 +214,8 @@ export function MeasurementDiagramPanel({
   }, [customPhotoAssetId, mode]);
 
   useEffect(() => {
-    if (mode !== 'photo' || !frontDrawing || !activePom) return;
-    const ann = frontDrawing.annotations.find(a => a.linkedPomId === activePom.id);
+    if (mode !== 'photo' || !frontDrawing || !activePomId) return;
+    const ann = frontDrawing.annotations.find((a) => a.linkedPomId === activePomId);
     if (ann) {
       const px = Math.round(((ann.anchorX - (frontDrawing.artboard.width - 600) / 2) / 600) * spec.viewBoxWidth);
       const py = Math.round(((ann.anchorY - (frontDrawing.artboard.height - 620) / 2) / 620) * spec.viewBoxHeight);
@@ -220,7 +225,7 @@ export function MeasurementDiagramPanel({
       setPinXInput(String(Math.round(spec.viewBoxWidth / 2)));
       setPinYInput(String(Math.round(spec.viewBoxHeight / 2)));
     }
-  }, [activePom?.id, frontDrawing, mode, spec.viewBoxHeight, spec.viewBoxWidth]);
+  }, [activePomId, frontDrawing, mode, spec.viewBoxHeight, spec.viewBoxWidth]);
 
   const handleUploadPhoto = async (file: File | undefined) => {
     if (!file || !frontDrawing) return;
@@ -238,7 +243,7 @@ export function MeasurementDiagramPanel({
       const nowIso = new Date().toISOString();
       onChangeProjectDraft({
         ...project,
-        drawings: project.drawings.map(d =>
+        drawings: project.drawings.map((d) =>
           d.id === frontDrawing.id ? { ...d, backgroundAssetId: asset.id, updatedAt: nowIso } : d,
         ),
         updatedAt: nowIso,
@@ -256,7 +261,7 @@ export function MeasurementDiagramPanel({
     const nowIso = new Date().toISOString();
     onChangeProjectDraft({
       ...project,
-      drawings: project.drawings.map(d =>
+      drawings: project.drawings.map((d) =>
         d.id === frontDrawing.id ? { ...d, backgroundAssetId: undefined, updatedAt: nowIso } : d,
       ),
       updatedAt: nowIso,
@@ -272,10 +277,10 @@ export function MeasurementDiagramPanel({
     const mapped = mapDiagramPointToArtboard(x, y, frontDrawing.artboard.width, frontDrawing.artboard.height);
     const nowIso = new Date().toISOString();
 
-    const existingAnn = frontDrawing.annotations.find(a => a.linkedPomId === activePom.id);
+    const existingAnn = frontDrawing.annotations.find((a) => a.linkedPomId === activePom.id);
     const nextAnnId = existingAnn?.id ?? `ann_pom_${activePom.id}`;
     const nextAnnotations = existingAnn
-      ? frontDrawing.annotations.map(a =>
+      ? frontDrawing.annotations.map((a) =>
           a.id === existingAnn.id
             ? {
                 ...a,
@@ -306,10 +311,10 @@ export function MeasurementDiagramPanel({
 
     onChangeProjectDraft({
       ...project,
-      drawings: project.drawings.map(d =>
+      drawings: project.drawings.map((d) =>
         d.id === frontDrawing.id ? { ...d, annotations: nextAnnotations, updatedAt: nowIso } : d,
       ),
-      pointsOfMeasure: project.pointsOfMeasure.map(p =>
+      pointsOfMeasure: project.pointsOfMeasure.map((p) =>
         p.id === activePom.id && !p.linkedDrawingAnnotationIds.includes(nextAnnId)
           ? { ...p, linkedDrawingAnnotationIds: [...p.linkedDrawingAnnotationIds, nextAnnId] }
           : p,
@@ -347,9 +352,9 @@ export function MeasurementDiagramPanel({
   const silhouetteGroup = useMemo(
     () => (
       <g>
-        {paths.map((p, idx) => (
+        {paths.map((p) => (
           <path
-            key={idx}
+            key={`${p.kind}-${p.d}`}
             d={p.d}
             fill={p.kind === 'outline' ? 'var(--color-raised)' : 'none'}
             stroke="var(--color-text)"
@@ -407,7 +412,7 @@ export function MeasurementDiagramPanel({
           {customPhotoAssetId && (
             <button
               type="button"
-              onClick={() => setMode(m => (m === 'photo' ? 'diagram' : 'photo'))}
+              onClick={() => setMode((m) => (m === 'photo' ? 'diagram' : 'photo'))}
               className="min-h-11 cursor-pointer rounded-button px-3 font-semibold text-text"
             >
               {mode === 'photo' ? 'Built-in diagram' : 'Your photo'}
@@ -418,6 +423,8 @@ export function MeasurementDiagramPanel({
 
       {/* Interactive SVG Guide */}
       <div className="relative overflow-hidden rounded-card bg-surface">
+        {/* biome-ignore lint/a11y/useKeyWithClickEvents: keyboard pin placement is provided via the preset spots and coordinate inputs below */}
+        {/* biome-ignore lint/a11y/useSemanticElements: SVG root uses role="group" per SVG-AAM; <fieldset> is invalid for SVG */}
         <svg
           viewBox={`0 0 ${spec.viewBoxWidth} ${spec.viewBoxHeight}`}
           role="group"
@@ -467,7 +474,7 @@ export function MeasurementDiagramPanel({
           {mode === 'photo' && frontDrawing
             ? rows.map((pom, idx) => {
                 const isActive = pom.id === activePom?.id;
-                const ann = frontDrawing.annotations.find(a => a.linkedPomId === pom.id);
+                const ann = frontDrawing.annotations.find((a) => a.linkedPomId === pom.id);
                 const px = ann
                   ? Math.round(((ann.anchorX - (frontDrawing.artboard.width - 600) / 2) / 600) * spec.viewBoxWidth)
                   : 40 + (idx % 5) * 70;
@@ -479,6 +486,7 @@ export function MeasurementDiagramPanel({
                 const pinKey = `photo-pin:${pom.id}`;
                 const pinFocused = keyboard.isFocused(pinKey);
                 return (
+                  // biome-ignore lint/a11y/noStaticElementInteractions: keyboard.getInteractiveProps() spreads role="button", tabIndex={0}, and onKeyDown
                   <g
                     key={pom.id}
                     data-photo-pin={pom.id}
@@ -488,7 +496,7 @@ export function MeasurementDiagramPanel({
                       pressed: isActive,
                       onActivate: () => onSelectPom(pom.id),
                     })}
-                    onClick={e => {
+                    onClick={(e) => {
                       if (pinning) return;
                       e.stopPropagation();
                       onSelectPom(pom.id);
@@ -561,18 +569,13 @@ export function MeasurementDiagramPanel({
             type="file"
             accept="image/png,image/jpeg,image/webp,image/svg+xml"
             className="hidden"
-            onChange={event => {
+            onChange={(event) => {
               const file = event.target.files?.[0];
               event.target.value = '';
               void handleUploadPhoto(file);
             }}
           />
-          <Button
-            size="small"
-            variant="quiet"
-            isDisabled={uploading}
-            onPress={() => fileInputRef.current?.click()}
-          >
+          <Button size="small" variant="quiet" isDisabled={uploading} onPress={() => fileInputRef.current?.click()}>
             <Camera aria-hidden className="size-4" />
             {uploading ? 'Uploading…' : customPhotoAssetId ? 'Replace photo' : 'Upload your photo'}
           </Button>
@@ -588,12 +591,7 @@ export function MeasurementDiagramPanel({
             </ToggleButton>
           )}
           {customPhotoAssetId && (
-            <Button
-              size="small"
-              variant="quiet"
-              className="text-danger"
-              onPress={handleRemovePhoto}
-            >
+            <Button size="small" variant="quiet" className="text-danger" onPress={handleRemovePhoto}>
               <Trash2 aria-hidden className="size-4" />
               Remove photo
             </Button>
@@ -608,8 +606,8 @@ export function MeasurementDiagramPanel({
           title={`Place ${activePom.pomCode} by spot or coordinates`}
         >
           <div className="flex flex-col gap-3">
-            <div className="flex flex-wrap gap-2" role="group" aria-label={`Preset spots for ${activePom.pomCode}`}>
-              {PHOTO_SPOT_PRESETS.map(spot => (
+            <fieldset className="flex flex-wrap gap-2" aria-label={`Preset spots for ${activePom.pomCode}`}>
+              {PHOTO_SPOT_PRESETS.map((spot) => (
                 <Button
                   key={spot.key}
                   size="small"
@@ -623,7 +621,7 @@ export function MeasurementDiagramPanel({
                   {spot.label}
                 </Button>
               ))}
-            </div>
+            </fieldset>
             <div className="grid grid-cols-2 gap-3">
               <TextField
                 label={`Pin X (0–${spec.viewBoxWidth})`}

@@ -1,26 +1,22 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
+import { migrateLegacyBomOnlyProject, syncBomEntriesFromMaterials } from '../domain/bomSyncEngine';
 import { buildInitialCategoryStructures } from '../domain/categories';
-import {
-  migrateLegacyBomOnlyProject,
-  syncBomEntriesFromMaterials,
-} from '../domain/bomSyncEngine';
+import { ComplianceProfileSchema } from '../domain/complianceSchemas';
 import { labelComponents } from '../domain/labelComponents';
 import { endOfLifeSummary } from '../domain/productSafetyEngine';
 import {
-  ComplianceProfileSchema,
-} from '../domain/complianceSchemas';
-import {
   CURRENT_SCHEMA_VERSION,
-  GARMENT_LAYER_LABELS,
-  TechPackProjectSchema,
   createMissingTraceableNumber,
   createMissingTraceableString,
   createUserTraceableNumber,
   createUserTraceableString,
+  GARMENT_LAYER_LABELS,
   type TechPackProject,
+  TechPackProjectSchema,
 } from '../domain/schemas';
 import { validateTechPackProject } from '../domain/validationEngine';
+import { must } from './testHelpers.ts';
 
 const NOW = '2026-12-17T00:00:00.000Z';
 
@@ -62,18 +58,21 @@ test('jackets_outerwear seeds structured multi-layer fabrics and trims with auto
 
   const project = makeProject('jackets_outerwear');
   const mats = project.materials ?? [];
-  assert.ok(mats.length >= 5, 'Jacket starter should seed Outer Shell, Inner Lining, Insulation, Pocket Bag, and Zipper');
+  assert.ok(
+    mats.length >= 5,
+    'Jacket starter should seed Outer Shell, Inner Lining, Insulation, Pocket Bag, and Zipper',
+  );
 
-  const layers = new Set(mats.map(m => m.garmentLayer));
+  const layers = new Set(mats.map((m) => m.garmentLayer));
   assert.ok(layers.has('outer_shell'));
   assert.ok(layers.has('lining'));
   assert.ok(layers.has('insulation_fill'));
   assert.ok(layers.has('pocket_bag'));
-  assert.ok(mats.some(m => m.materialClass === 'trim'));
+  assert.ok(mats.some((m) => m.materialClass === 'trim'));
 
   // Every starter material has a matching synced BOM entry
   for (const mat of mats) {
-    const bom = project.bomEntries.find(b => b.materialId === mat.id);
+    const bom = project.bomEntries.find((b) => b.materialId === mat.id);
     assert.ok(bom, `Expected synced BOM entry for ${mat.materialCode}`);
     assert.equal(bom.partCode, mat.materialCode);
   }
@@ -81,12 +80,12 @@ test('jackets_outerwear seeds structured multi-layer fabrics and trims with auto
 
 test('syncBomEntriesFromMaterials updates BOM composition without erasing factory consumption/waste', () => {
   const project = makeProject('jackets_outerwear');
-  const shell = project.materials!.find(m => m.garmentLayer === 'outer_shell')!;
+  const shell = must(must(project.materials).find((m) => m.garmentLayer === 'outer_shell'));
 
   // Simulate RUN factory filling marker yield & waste % on the synced BOM entry
   const withFactoryBom: TechPackProject = {
     ...project,
-    bomEntries: project.bomEntries.map(b =>
+    bomEntries: project.bomEntries.map((b) =>
       b.materialId === shell.id
         ? {
             ...b,
@@ -96,7 +95,7 @@ test('syncBomEntriesFromMaterials updates BOM composition without erasing factor
           }
         : b,
     ),
-    materials: project.materials!.map(m =>
+    materials: must(project.materials).map((m) =>
       m.id === shell.id
         ? {
             ...m,
@@ -108,7 +107,7 @@ test('syncBomEntriesFromMaterials updates BOM composition without erasing factor
   };
 
   const synced = syncBomEntriesFromMaterials(withFactoryBom, 'usr_1', NOW);
-  const syncedBom = synced.bomEntries.find(b => b.materialId === shell.id)!;
+  const syncedBom = must(synced.bomEntries.find((b) => b.materialId === shell.id));
   assert.equal(syncedBom.composition.value, '100% Recycled Nylon');
   assert.equal(syncedBom.consumptionPerUnit.value, 1.75);
   assert.equal(syncedBom.wasteAllowancePct?.value, 7);
@@ -116,9 +115,7 @@ test('syncBomEntriesFromMaterials updates BOM composition without erasing factor
 
   // Validation must NOT report VAL-BOM-001 when linked material has fibre composition
   const report = validateTechPackProject(synced, NOW);
-  const shellCompFinding = report.findings.find(
-    f => f.ruleId === 'VAL-BOM-001' && f.entityId === syncedBom.id,
-  );
+  const shellCompFinding = report.findings.find((f) => f.ruleId === 'VAL-BOM-001' && f.entityId === syncedBom.id);
   assert.equal(shellCompFinding, undefined, 'VAL-BOM-001 must read composition from linked MaterialSpec');
 });
 
@@ -172,8 +169,8 @@ test('migrateLegacyBomOnlyProject migrates BOM-only packs losslessly into materi
   assert.equal(migrated.bomEntries.length, 2);
   assert.equal(migrated.bomEntries[0].id, 'bom_legacy_1');
   assert.ok(migrated.bomEntries[0].materialId);
-  const fabric = migrated.materials!.find(m => m.id === migrated.bomEntries[0].materialId)!;
-  const trim = migrated.materials!.find(m => m.id === migrated.bomEntries[1].materialId)!;
+  const fabric = must(must(migrated.materials).find((m) => m.id === migrated.bomEntries[0].materialId));
+  const trim = must(must(migrated.materials).find((m) => m.id === migrated.bomEntries[1].materialId));
   assert.equal(fabric.materialClass, 'fabric');
   assert.equal(fabric.garmentLayer, 'outer_shell');
   assert.equal(trim.materialClass, 'trim');
@@ -182,7 +179,7 @@ test('migrateLegacyBomOnlyProject migrates BOM-only packs losslessly into materi
 
 test('labelComponents renders Shell, Lining, Filling distinctly, excludes exempt interlining, and endOfLifeSummary checks all layers', () => {
   const project = makeProject('jackets_outerwear');
-  const mats = project.materials!.map(m => {
+  const mats = must(project.materials).map((m) => {
     if (m.garmentLayer === 'outer_shell') {
       return { ...m, compositionFibers: [{ fiberName: 'Cotton', percentage: 100 }] };
     }
@@ -218,12 +215,15 @@ test('labelComponents renders Shell, Lining, Filling distinctly, excludes exempt
 
   const synced = syncBomEntriesFromMaterials({ ...project, materials: mats }, 'usr_1', NOW);
   const labels = labelComponents(synced);
-  const names = labels.map(l => l.name);
+  const names = labels.map((l) => l.name);
 
   assert.ok(names.includes('Shell'));
   assert.ok(names.includes('Lining'));
-  assert.ok(names.some(n => /Filling/i.test(n)));
-  assert.ok(!labels.some(l => l.material.garmentLayer === 'interlining'), 'Exempt interlining must be excluded from care label fibre lines');
+  assert.ok(names.some((n) => /Filling/i.test(n)));
+  assert.ok(
+    !labels.some((l) => l.material.garmentLayer === 'interlining'),
+    'Exempt interlining must be excluded from care label fibre lines',
+  );
 
   const eol = endOfLifeSummary(synced, ComplianceProfileSchema.parse({}));
   assert.equal(eol.monoMaterial, false, 'Multi-fibre garment across shell + lining is not mono-material');

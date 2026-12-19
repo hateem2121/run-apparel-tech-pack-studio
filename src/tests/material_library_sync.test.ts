@@ -1,10 +1,16 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import type { AddressInfo } from 'node:net';
+import test from 'node:test';
 import { createTechPackExpressApp } from '../../server';
+import type {
+  LibraryColorwayRecord,
+  LibraryMaterialRecord,
+  PropagateLibraryItemResult,
+} from '../domain/materialLibrarySchemas';
+import { instantiateColorwayFromLibrary, instantiateMaterialFromLibrary } from '../domain/materialLibrarySync';
 import {
   createMissingTraceableNumber,
   createMissingTraceableString,
@@ -12,15 +18,6 @@ import {
   createUserTraceableString,
   type TechPackProject,
 } from '../domain/schemas';
-import type {
-  LibraryColorwayRecord,
-  LibraryMaterialRecord,
-  PropagateLibraryItemResult,
-} from '../domain/materialLibrarySchemas';
-import {
-  instantiateColorwayFromLibrary,
-  instantiateMaterialFromLibrary,
-} from '../domain/materialLibrarySync';
 import { EphemeralFilesystemR2Driver, NodeSqliteD1Driver } from '../server/cloudStorageAbstraction';
 import { AccountSessionService } from '../server/securityService';
 import { SqliteTechPackStore } from '../server/sqliteRepository';
@@ -32,16 +29,18 @@ function extractCookie(res: Response): string {
   return match ? match[0] : '';
 }
 
-function makeFabricSpec(overrides: Partial<{
-  materialCode: string;
-  materialName: string;
-  composition: string;
-  weightGsm: number;
-  supplierRef: string;
-  supplierMaterialCode: string;
-  finishTreatment: string;
-  shrinkage: string;
-}> = {}) {
+function makeFabricSpec(
+  overrides: Partial<{
+    materialCode: string;
+    materialName: string;
+    composition: string;
+    weightGsm: number;
+    supplierRef: string;
+    supplierMaterialCode: string;
+    finishTreatment: string;
+    shrinkage: string;
+  }> = {},
+) {
   const ts = new Date().toISOString();
   return {
     materialCode: overrides.materialCode ?? 'LIB-FAB-01',
@@ -75,13 +74,15 @@ function makeFabricSpec(overrides: Partial<{
   };
 }
 
-function makeTrimSpec(overrides: Partial<{
-  materialCode: string;
-  materialName: string;
-  supplierRef: string;
-  supplierMaterialCode: string;
-  finishTreatment: string;
-}> = {}) {
+function makeTrimSpec(
+  overrides: Partial<{
+    materialCode: string;
+    materialName: string;
+    supplierRef: string;
+    supplierMaterialCode: string;
+    finishTreatment: string;
+  }> = {},
+) {
   const ts = new Date().toISOString();
   return {
     materialCode: overrides.materialCode ?? 'LIB-ZIP-01',
@@ -120,12 +121,14 @@ function makeTrimSpec(overrides: Partial<{
   };
 }
 
-function makeColorwaySpec(overrides: Partial<{
-  code: string;
-  name: string;
-  pantone: string;
-  hexPreview: string;
-}> = {}) {
+function makeColorwaySpec(
+  overrides: Partial<{
+    code: string;
+    name: string;
+    pantone: string;
+    hexPreview: string;
+  }> = {},
+) {
   const ts = new Date().toISOString();
   return {
     code: overrides.code ?? 'LIB-OBS',
@@ -162,7 +165,7 @@ test('Brand-scoped SQLite material library enforces org isolation, CSRF, where-u
     env,
   });
 
-  const server = await new Promise<ReturnType<typeof app.listen>>(resolve => {
+  const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
   });
 
@@ -300,10 +303,7 @@ test('Brand-scoped SQLite material library enforces org isolation, CSRF, where-u
       return ((await res.json()) as { project: TechPackProject }).project;
     };
 
-    const saveProject = async (
-      project: TechPackProject,
-      expectedUpdatedAt: string,
-    ): Promise<TechPackProject> => {
+    const saveProject = async (project: TechPackProject, expectedUpdatedAt: string): Promise<TechPackProject> => {
       const res = await fetch(`${base}/api/v1/projects/${project.id}`, {
         method: 'PUT',
         headers: brandA.headers,
@@ -323,12 +323,12 @@ test('Brand-scoped SQLite material library enforces org isolation, CSRF, where-u
     let style3 = await createProject('HD-103', 'Submitted Archive Hoodie');
 
     // Attach linked fabric, linked trim, and linked colorway to Style 1
-    let res1 = instantiateMaterialFromLibrary(style1, libFabric, 'linked', brandA.userId);
+    const res1 = instantiateMaterialFromLibrary(style1, libFabric, 'linked', brandA.userId);
     const style1FabId = res1.created.id;
     // Set custom factory BOM consumption on Style 1's synced BOM row to ensure propagation preserves it
     res1.project = {
       ...res1.project,
-      bomEntries: res1.project.bomEntries.map(b =>
+      bomEntries: res1.project.bomEntries.map((b) =>
         b.materialId === style1FabId
           ? { ...b, consumptionPerUnit: createUserTraceableNumber(1.65, brandA.userId, new Date().toISOString()) }
           : b,
@@ -412,7 +412,7 @@ test('Brand-scoped SQLite material library enforces org isolation, CSRF, where-u
 
     assert.deepEqual(propFabResult.updatedProjectIds, [style1.id]);
     assert.equal(propFabResult.libraryVersion, 2);
-    const skippedReasons = new Map(propFabResult.skippedProjects.map(s => [s.projectId, s.reason]));
+    const skippedReasons = new Map(propFabResult.skippedProjects.map((s) => [s.projectId, s.reason]));
     assert.equal(skippedReasons.get(style2.id), 'detached', 'Detached copy on Style 2 must be skipped');
     assert.equal(skippedReasons.get(style3.id), 'not_draft', 'Submitted Style 3 must be skipped');
 
@@ -422,12 +422,12 @@ test('Brand-scoped SQLite material library enforces org isolation, CSRF, where-u
         project: TechPackProject;
       }
     ).project;
-    const updatedMat1 = reloadStyle1.materials?.find(m => m.id === style1FabId);
+    const updatedMat1 = reloadStyle1.materials?.find((m) => m.id === style1FabId);
     assert.ok(updatedMat1);
     assert.equal(updatedMat1.libraryVersion, 2);
     assert.equal(updatedMat1.weightSpec.value, 460);
     assert.equal(updatedMat1.supplierMaterialCode, 'MA-FT-460-V2');
-    const syncedBom1 = reloadStyle1.bomEntries.find(b => b.materialId === style1FabId);
+    const syncedBom1 = reloadStyle1.bomEntries.find((b) => b.materialId === style1FabId);
     assert.ok(syncedBom1);
     assert.equal(syncedBom1.weightSpec.value, '460 gsm');
     assert.equal(syncedBom1.supplierRef, 'Mill Alpha Updated');
@@ -439,7 +439,7 @@ test('Brand-scoped SQLite material library enforces org isolation, CSRF, where-u
         project: TechPackProject;
       }
     ).project;
-    const detachedMat2 = reloadStyle2.materials?.find(m => m.libraryItemId === libFabric.id);
+    const detachedMat2 = reloadStyle2.materials?.find((m) => m.libraryItemId === libFabric.id);
     assert.ok(detachedMat2);
     assert.equal(detachedMat2.weightSpec.value, 420);
     assert.equal(detachedMat2.syncMode, 'detached');
@@ -459,7 +459,7 @@ test('Brand-scoped SQLite material library enforces org isolation, CSRF, where-u
     // 8. Detach behavior: detach linked trim on Style 2, then update trim in library and propagate
     const style2WithDetachedTrim: TechPackProject = {
       ...reloadStyle2,
-      materials: (reloadStyle2.materials ?? []).map(m =>
+      materials: (reloadStyle2.materials ?? []).map((m) =>
         m.id === style2TrimId ? { ...m, syncMode: 'detached' as const } : m,
       ),
     };
@@ -488,7 +488,7 @@ test('Brand-scoped SQLite material library enforces org isolation, CSRF, where-u
         project: TechPackProject;
       }
     ).project;
-    const trimOnStyle2 = reloadStyle2AfterTrim.materials?.find(m => m.id === style2TrimId);
+    const trimOnStyle2 = reloadStyle2AfterTrim.materials?.find((m) => m.id === style2TrimId);
     assert.equal(trimOnStyle2?.supplierMaterialCode, 'YKK-5AQ-BLK-01', 'Detached trim must skip propagation');
 
     // 9. Colorway propagation check
@@ -511,14 +511,16 @@ test('Brand-scoped SQLite material library enforces org isolation, CSRF, where-u
         project: TechPackProject;
       }
     ).project;
-    const syncedCw1 = reloadStyle1AfterCw.colorways.find(c => c.libraryItemId === libCw.id);
+    const syncedCw1 = reloadStyle1AfterCw.colorways.find((c) => c.libraryItemId === libCw.id);
     assert.equal(syncedCw1?.name, 'Obsidian Black Rev 2');
     assert.equal(syncedCw1?.pantoneOrColorRef.value, '19-0303 TCX');
     assert.equal(syncedCw1?.libraryVersion, 2);
 
     // 10. Verify audit event was recorded for propagation
     const auditRows = await driver
-      .prepare("SELECT action, summary FROM audit_events WHERE organization_id = ? AND action = 'library.item_propagated'")
+      .prepare(
+        "SELECT action, summary FROM audit_events WHERE organization_id = ? AND action = 'library.item_propagated'",
+      )
       .bind(brandA.orgId)
       .all<{ action: string; summary: string }>();
     assert.equal(auditRows.length, 3, 'Expected 3 propagation audit events (fabric, trim, colorway)');
@@ -531,7 +533,9 @@ test('Brand-scoped SQLite material library enforces org isolation, CSRF, where-u
     });
     assert.equal(archRes.status, 200);
     const activeAfterArch = (
-      (await (await fetch(`${base}/api/v1/library/materials?materialClass=fabric`, { headers: brandA.headers })).json()) as {
+      (await (
+        await fetch(`${base}/api/v1/library/materials?materialClass=fabric`, { headers: brandA.headers })
+      ).json()) as {
         materials: LibraryMaterialRecord[];
       }
     ).materials;
@@ -546,7 +550,7 @@ test('Brand-scoped SQLite material library enforces org isolation, CSRF, where-u
     assert.equal(allAfterArch.length, 1);
     assert.equal(allAfterArch[0].isArchived, true);
   } finally {
-    await new Promise<void>(resolve => server.close(() => resolve()));
+    await new Promise<void>((resolve) => server.close(() => resolve()));
     driver.close?.();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -568,7 +572,7 @@ test('Migration 0013 runs cleanly on an existing pre-0013 SQLite database and pr
     const migDir = path.resolve(process.cwd(), 'migrations');
     const legacyFiles = fs
       .readdirSync(migDir)
-      .filter(f => /^\d{4}_.*\.sql$/.test(f) && !f.startsWith('0013_'))
+      .filter((f) => /^\d{4}_.*\.sql$/.test(f) && !f.startsWith('0013_'))
       .sort();
     for (const file of legacyFiles) {
       driver.exec(fs.readFileSync(path.join(migDir, file), 'utf8'));
@@ -588,7 +592,7 @@ test('Migration 0013 runs cleanly on an existing pre-0013 SQLite database and pr
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('library_materials', 'library_colorways', 'project_library_links') ORDER BY name ASC",
       )
       .allSync<{ name: string }>()
-      .map(r => r.name);
+      .map((r) => r.name);
     assert.deepEqual(tables, ['library_colorways', 'library_materials', 'project_library_links']);
 
     // Verify existing seeded legacy projects load and save cleanly without linkage fields

@@ -1,10 +1,10 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 import { waitForStillScreen } from './support/metrics.ts';
 import { setTheme, signInAs } from './support/studio.ts';
 
 async function tokenColour(page: Page, token: string): Promise<string> {
-  return page.evaluate(name => {
+  return page.evaluate((name) => {
     const probe = document.createElement('span');
     probe.style.color = `var(${name})`;
     document.body.append(probe);
@@ -15,11 +15,13 @@ async function tokenColour(page: Page, token: string): Promise<string> {
 }
 
 test.describe('Template Library Studio WCAG 2.2 AA tokens, contrast, and toggle buttons', () => {
-  test.beforeEach(({}, testInfo) => {
+  test.beforeEach(({ baseURL: _baseURL }, testInfo) => {
     test.skip(testInfo.project.name !== 'desktop', 'Desktop check verifies all themes and OS media queries.');
   });
 
-  test('--color-on-accent and --color-on-done resolve cleanly across explicit themes and OS media queries', async ({ page }) => {
+  test('--color-on-accent and --color-on-done resolve cleanly across explicit themes and OS media queries', async ({
+    page,
+  }) => {
     await signInAs(page, 'run_admin');
     await page.goto('/?view=templates');
     await page.getByTestId('template-library-studio').waitFor();
@@ -65,7 +67,9 @@ test.describe('Template Library Studio WCAG 2.2 AA tokens, contrast, and toggle 
     expect(await tokenColour(page, '--color-on-done')).toBe('rgb(29, 31, 26)');
   });
 
-  test('drawing view toggles expose aria-pressed, >= 44px target height, and zero color-contrast violations across all 3 themes', async ({ page }) => {
+  test('drawing view toggles expose aria-pressed, >= 44px target height, and zero color-contrast violations across all 3 themes', async ({
+    page,
+  }) => {
     await signInAs(page, 'run_admin');
     await page.goto('/?view=templates');
     await page.getByTestId('template-library-studio').waitFor();

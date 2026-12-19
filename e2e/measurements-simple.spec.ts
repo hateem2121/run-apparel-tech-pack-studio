@@ -1,7 +1,7 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 import type { TechPackProject } from '../src/domain/schemas.ts';
 import { axeViolations, measureScreen } from './support/metrics.ts';
-import { createLargePack, devHeaders, goToStep, openPack, signInAs } from './support/studio.ts';
+import { createLargePack, devHeaders, goToStep, must, openPack, signInAs } from './support/studio.ts';
 
 // Plan 1, Task 7: the Simple view of the Measurements step. One measurement
 // at a time, numbers you can see on a phone, and Back and Next.
@@ -19,7 +19,9 @@ const allowedBox = (page: Page) => page.getByRole('textbox', { name: /^Allowed d
 /** Renames the first measurement of a pack through the API, as customer_alpha. */
 async function renameFirstMeasurement(page: Page, projectId: string, name: string) {
   const headers = devHeaders('customer_alpha');
-  const { project } = (await (await page.request.get(`/api/v1/projects/${projectId}`, { headers })).json()) as { project: TechPackProject };
+  const { project } = (await (await page.request.get(`/api/v1/projects/${projectId}`, { headers })).json()) as {
+    project: TechPackProject;
+  };
   const [first, ...rest] = [...project.pointsOfMeasure].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
   const saved = await page.request.put(`/api/v1/projects/${projectId}`, {
     headers,
@@ -40,7 +42,7 @@ for (const width of [390, 320]) {
     await startingBox(page).fill('52.5');
     await startingBox(page).press('Tab');
     await expect(startingBox(page)).toHaveValue('52.5');
-    const box = (await startingBox(page).boundingBox())!;
+    const box = must(await startingBox(page).boundingBox(), 'startingBox boundingBox');
     expect(box.width).toBeGreaterThanOrEqual(72);
     expect(box.x + box.width).toBeLessThanOrEqual(width);
     const sideways = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
@@ -85,7 +87,9 @@ test('save and reload keep 52.5 cm and ±1.0 cm', async ({ page }, testInfo) => 
   await expect(allowedBox(page)).toHaveValue('1');
   await expect(page.getByTestId(/^start-.*-unit$/)).toHaveText('cm');
 
-  const saved = (await (await page.request.get(`/api/v1/projects/${id}`, { headers: devHeaders('customer_alpha') })).json()) as { project: TechPackProject };
+  const saved = (await (
+    await page.request.get(`/api/v1/projects/${id}`, { headers: devHeaders('customer_alpha') })
+  ).json()) as { project: TechPackProject };
   const row = [...saved.project.pointsOfMeasure].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))[0];
   expect(row.baseSizeValue.value).toBe(52.5);
   expect(row.baseSizeValue.origin).toBe('user_supplied');
@@ -97,14 +101,18 @@ for (const width of [320, 640]) {
   test(`a long name with Arabic wraps without clipping at ${width}px`, async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== 'desktop', 'Saves a pack; widths are set here.');
     const id = await createLargePack(page, 2);
-    const name = `Chest width measured 2 cm below the armhole, side to side — عرض الصدر من الإبط إلى الإبط ${'x'.repeat(40)}`.slice(0, 120);
+    const name =
+      `Chest width measured 2 cm below the armhole, side to side — عرض الصدر من الإبط إلى الإبط ${'x'.repeat(40)}`.slice(
+        0,
+        120,
+      );
     expect(name.length).toBe(120);
     await renameFirstMeasurement(page, id, name);
     await page.setViewportSize({ width, height: 900 });
     await openMeasurements(page, id);
     const heading = page.getByTestId('measurement-step').getByRole('heading', { level: 3 });
     await expect(heading).toHaveText(name);
-    const clipped = await heading.evaluate(el => el.scrollWidth > el.clientWidth + 1);
+    const clipped = await heading.evaluate((el) => el.scrollWidth > el.clientWidth + 1);
     expect(clipped).toBe(false);
     const sideways = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
     expect(sideways).toBe(false);
@@ -115,7 +123,9 @@ for (const width of [320, 640]) {
 test('built-in interactive measurement guide diagram is shown on every pack', async ({ page }) => {
   await openMeasurements(page);
   await expect(page.getByTestId('measurement-diagram-panel')).toBeVisible();
-  await expect(page.getByTestId('measurement-diagram-panel').getByRole('group', { name: /Measurement guide/ })).toBeVisible();
+  await expect(
+    page.getByTestId('measurement-diagram-panel').getByRole('group', { name: /Measurement guide/ }),
+  ).toBeVisible();
 });
 
 test('a beginner’s first screen has 15 controls or fewer', async ({ page }, testInfo) => {
@@ -140,20 +150,23 @@ test('Next and Back on a 210-measurement pack paint in under 100ms', async ({ pa
   const timings: number[] = [];
   for (const label of ['Next measurement →', 'Next measurement →', '← Back']) {
     timings.push(
-      await page.evaluate(async text => {
-        const button = [...document.querySelectorAll('button')].find(el => el.textContent?.trim() === text)!;
+      await page.evaluate(async (text) => {
+        const button = [...document.querySelectorAll('button')].find((el) => el.textContent?.trim() === text);
+        if (!button) throw new Error(`Button "${text}" not found`);
         const start = performance.now();
         button.click();
-        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         return performance.now() - start;
       }, label),
     );
   }
-  testInfo.annotations.push({ type: 'paint ms', description: timings.map(ms => ms.toFixed(1)).join(', ') });
+  testInfo.annotations.push({ type: 'paint ms', description: timings.map((ms) => ms.toFixed(1)).join(', ') });
   expect(Math.max(...timings)).toBeLessThan(100);
 });
 
-test('keyboard callout selection and single-pointer photo pinning work without a mouse drag', async ({ page }, testInfo) => {
+test('keyboard callout selection and single-pointer photo pinning work without a mouse drag', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'verifies full keyboard diagram + photo pinning workflow once');
   const id = await createLargePack(page, 3);
   await openMeasurements(page, id);

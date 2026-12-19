@@ -1,6 +1,6 @@
-import { expect, test, type Page } from '@playwright/test';
-import { devHeaders, goToStep, openPack, setView, signInAs } from './support/studio.ts';
+import { expect, type Page, test } from '@playwright/test';
 import type { TechPackProject } from '../src/domain/schemas.ts';
+import { devHeaders, goToStep, must, openPack, setView, signInAs } from './support/studio.ts';
 
 // Minimal valid 1x1 transparent PNG
 const TINY_PNG = Buffer.from(
@@ -39,24 +39,26 @@ async function uploadFixtureAsset(page: Page, projectId: string, fileName: strin
   return (await res.json()) as { asset: { id: string; fileName: string } };
 }
 
-test('FilesSection requires confirmation, disables pending deletes, handles errors, and removes on confirm', async ({ page }, testInfo) => {
+test('FilesSection requires confirmation, disables pending deletes, handles errors, and removes on confirm', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'runs once on desktop');
   await signInAs(page, 'customer_alpha');
   const pack = await makePack(page);
   const { asset } = await uploadFixtureAsset(page, pack.id, 'front-spec.png');
 
   let deleteCalls = 0;
-  let releaseDelete: (() => void) | null = null;
+  const deleteGate: { release: (() => void) | null } = { release: null };
   let shouldFailDelete = true;
 
-  await page.route(`**/api/v1/projects/${pack.id}/assets/${asset.id}`, async route => {
+  await page.route(`**/api/v1/projects/${pack.id}/assets/${asset.id}`, async (route) => {
     if (route.request().method() !== 'DELETE') {
       await route.continue();
       return;
     }
     deleteCalls += 1;
-    await new Promise<void>(resolve => {
-      releaseDelete = resolve;
+    await new Promise<void>((resolve) => {
+      deleteGate.release = resolve;
     });
     if (shouldFailDelete) {
       await route.fulfill({
@@ -104,7 +106,7 @@ test('FilesSection requires confirmation, disables pending deletes, handles erro
   await expect(dialog.getByRole('button', { name: 'Removing…' })).toBeDisabled();
   expect(deleteCalls).toBe(1);
 
-  releaseDelete!();
+  must(deleteGate.release, 'releaseDelete')();
   await expect(dialog).toBeHidden();
   await expect(filesSection.getByRole('alert')).toContainText('Storage service unavailable');
   await expect(filesSection).toContainText('front-spec.png');
@@ -115,14 +117,16 @@ test('FilesSection requires confirmation, disables pending deletes, handles erro
   await expect(dialog).toBeVisible();
   await dialog.getByRole('button', { name: 'Remove permanently' }).click();
   await expect(dialog.getByRole('button', { name: 'Removing…' })).toBeDisabled();
-  releaseDelete!();
+  must(deleteGate.release, 'releaseDelete')();
 
   await expect(dialog).toBeHidden();
   await expect(filesSection.getByRole('status')).toContainText('Removed front-spec.png');
   await expect(filesSection).not.toContainText('PNG image');
 });
 
-test('PastImportsSheet requires confirmation before deleting saved mapping profiles and reports errors', async ({ page }, testInfo) => {
+test('PastImportsSheet requires confirmation before deleting saved mapping profiles and reports errors', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'runs once on desktop');
   await signInAs(page, 'customer_alpha');
   const pack = await makePack(page);
@@ -146,16 +150,16 @@ test('PastImportsSheet requires confirmation before deleting saved mapping profi
 
   let deleteCalls = 0;
   let shouldFailDelete = true;
-  let releaseDelete: (() => void) | null = null;
+  const deleteGate: { release: (() => void) | null } = { release: null };
 
-  await page.route(`**/api/v1/imports/mapping-profiles/${profile.id}`, async route => {
+  await page.route(`**/api/v1/imports/mapping-profiles/${profile.id}`, async (route) => {
     if (route.request().method() !== 'DELETE') {
       await route.continue();
       return;
     }
     deleteCalls += 1;
-    await new Promise<void>(resolve => {
-      releaseDelete = resolve;
+    await new Promise<void>((resolve) => {
+      deleteGate.release = resolve;
     });
     if (shouldFailDelete) {
       await route.fulfill({
@@ -189,7 +193,7 @@ test('PastImportsSheet requires confirmation before deleting saved mapping profi
   // 2. Rejected delete shows role="alert" and keeps profile
   await confirmDialog.getByRole('button', { name: 'Remove permanently' }).click();
   await expect(confirmDialog.getByRole('button', { name: 'Removing…' })).toBeDisabled();
-  releaseDelete!();
+  must(deleteGate.release, 'releaseDelete')();
 
   await expect(confirmDialog).toBeHidden();
   await expect(sheet.getByRole('alert')).toContainText('Could not delete mapping profile');
@@ -200,20 +204,22 @@ test('PastImportsSheet requires confirmation before deleting saved mapping profi
   await removeBtn.click();
   await expect(confirmDialog).toBeVisible();
   await confirmDialog.getByRole('button', { name: 'Remove permanently' }).click();
-  releaseDelete!();
+  must(deleteGate.release, 'releaseDelete')();
 
   await expect(confirmDialog).toBeHidden();
   await expect(sheet.getByRole('status')).toContainText(`Removed saved column match "${profileName}"`);
   await expect(sheet.getByRole('button', { name: `Remove ${profileName}` })).toHaveCount(0);
 });
 
-test('DrawingsStep validates 5 MB underlay limit and displays inline upload error alert', async ({ page }, testInfo) => {
+test('DrawingsStep validates 5 MB underlay limit and displays inline upload error alert', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'runs once on desktop');
   await signInAs(page, 'customer_alpha');
   const pack = await makePack(page);
 
   let uploadCalls = 0;
-  await page.route(`**/api/v1/projects/${pack.id}/assets`, async route => {
+  await page.route(`**/api/v1/projects/${pack.id}/assets`, async (route) => {
     if (route.request().method() !== 'POST') {
       await route.continue();
       return;
@@ -255,13 +261,15 @@ test('DrawingsStep validates 5 MB underlay limit and displays inline upload erro
   await page.screenshot({ path: '/tmp/drawings-underlay-error.png' });
 });
 
-test('MediaAttachmentStrip keeps succeeded files attached when a later file in the batch fails', async ({ page }, testInfo) => {
+test('MediaAttachmentStrip keeps succeeded files attached when a later file in the batch fails', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'runs once on desktop');
   await signInAs(page, 'customer_alpha');
   const pack = await makePack(page);
 
   let uploadIndex = 0;
-  await page.route(`**/api/v1/projects/${pack.id}/assets`, async route => {
+  await page.route(`**/api/v1/projects/${pack.id}/assets`, async (route) => {
     if (route.request().method() !== 'POST') {
       await route.continue();
       return;
@@ -300,14 +308,16 @@ test('MediaAttachmentStrip keeps succeeded files attached when a later file in t
   await page.screenshot({ path: '/tmp/media-strip-partial-error.png' });
 });
 
-test('ProjectWorkspace surfaces listProjectAssets failures in FilesSection with a working Retry button', async ({ page }, testInfo) => {
+test('ProjectWorkspace surfaces listProjectAssets failures in FilesSection with a working Retry button', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'runs once on desktop');
   await signInAs(page, 'customer_alpha');
   const pack = await makePack(page);
   await uploadFixtureAsset(page, pack.id, 'factory-pack-sheet.png');
 
   let listAttempts = 0;
-  await page.route(`**/api/v1/projects/${pack.id}/assets`, async route => {
+  await page.route(`**/api/v1/projects/${pack.id}/assets`, async (route) => {
     if (route.request().method() !== 'GET') {
       await route.continue();
       return;
