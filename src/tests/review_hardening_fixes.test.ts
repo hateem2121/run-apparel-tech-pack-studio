@@ -11,6 +11,7 @@ import { collectReferencedAssetIds, scrubDeletedAssetReferences } from '../domai
 import { syncBomEntriesFromMaterials } from '../domain/bomSyncEngine';
 import { buildInitialCategoryStructures } from '../domain/categories';
 import { buildBomCsv, buildTechPackExcelWorkbook, escapeCsvFormulaCell } from '../domain/excelExportEngine';
+import { ImportMappingConfigurationSchema } from '../domain/importSchemas';
 import { captureConsistentExportSource, renderTechPackPdfDocument } from '../domain/pdfPublishingEngine';
 import { createDefaultPdfConfigurationForPreset } from '../domain/pdfPublishingSchemas';
 import {
@@ -508,6 +509,230 @@ test('Finding #11: POST /api/v1/team/invitations rejects NaN expiresInHours with
     assert.equal(res.status, 400, `Expected 400 BAD_REQUEST for NaN expiresInHours, got ${res.status}`);
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));
+    driver.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Factory accounts are blocked from saving/deleting mapping profiles and deleting PDF presets (repository & HTTP 403)', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-factory-authz-'));
+  const driver = new NodeSqliteD1Driver(path.join(tmpDir, 'test.sqlite'));
+  const store = new SqliteTechPackStore(driver);
+  const r2 = new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2'));
+  const assetSvc = new ProjectAssetStorageService(driver, r2, store);
+
+  const factoryInCustomerOrg = {
+    userId: 'usr_factory_same_org',
+    email: 'factory-same-org@partner.example',
+    displayName: 'Factory Same Org',
+    role: 'factory' as const,
+    organizationId: DEV_FIXTURE_IDENTITIES.customer_alpha.organizationId,
+    organizationName: DEV_FIXTURE_IDENTITIES.customer_alpha.organizationName,
+    accountStatus: 'active' as const,
+    isDevelopmentFixture: false,
+  };
+
+  const sampleMappingConfig = ImportMappingConfigurationSchema.parse({
+    targetDomain: 'bom',
+    headerRowIndex: 0,
+    columnRules: [],
+  });
+  const samplePdfConfig = createDefaultPdfConfigurationForPreset('comprehensive_factory_tech_pack');
+
+  try {
+    // 1. Repository-level checks: customer, staff, and admin retain existing save/delete behavior
+    for (const actor of [
+      DEV_FIXTURE_IDENTITIES.customer_alpha,
+      DEV_FIXTURE_IDENTITIES.run_staff,
+      DEV_FIXTURE_IDENTITIES.run_admin,
+    ]) {
+      const savedProfile = await store.saveMappingProfile(actor, {
+        name: `Profile by ${actor.role}`,
+        targetDomain: 'bom',
+        config: sampleMappingConfig,
+      });
+      assert.equal(savedProfile.organizationId, actor.organizationId);
+
+      // Even if a factory actor shares the same organizationId, it cannot overwrite or delete the profile
+      if (actor.role === 'customer') {
+        await assert.rejects(
+          () =>
+            store.saveMappingProfile(factoryInCustomerOrg, {
+              id: savedProfile.id,
+              name: 'Factory Overwrite Attempt',
+              targetDomain: 'bom',
+              config: sampleMappingConfig,
+            }),
+          AuthorizationError,
+        );
+        await assert.rejects(
+          () => store.deleteMappingProfile(factoryInCustomerOrg, savedProfile.id),
+          AuthorizationError,
+        );
+      }
+
+      await store.deleteMappingProfile(actor, savedProfile.id);
+
+      const savedPreset = await store.savePdfLayoutPreset(actor, {
+        name: `Preset by ${actor.role}`,
+        scope: 'workspace',
+        configuration: samplePdfConfig,
+      });
+      assert.equal(savedPreset.organizationId, actor.organizationId);
+
+      if (actor.role === 'customer') {
+        await assert.rejects(
+          () => store.deletePdfLayoutPreset(factoryInCustomerOrg, savedPreset.id),
+          AuthorizationError,
+        );
+      }
+
+      await store.deletePdfLayoutPreset(actor, savedPreset.id);
+    }
+
+    // Factory actor must receive AuthorizationError even for nonexistent IDs (no 404 oracle)
+    await assert.rejects(
+      () =>
+        store.saveMappingProfile(factoryInCustomerOrg, {
+          name: 'CANARY_FACTORY_PROFILE',
+          targetDomain: 'bom',
+          config: sampleMappingConfig,
+        }),
+      AuthorizationError,
+    );
+    await assert.rejects(
+      () => store.deleteMappingProfile(factoryInCustomerOrg, 'nonexistent-canary-profile'),
+      AuthorizationError,
+    );
+    await assert.rejects(
+      () => store.deletePdfLayoutPreset(factoryInCustomerOrg, 'nonexistent-canary-preset'),
+      AuthorizationError,
+    );
+
+    // 2. HTTP-level verification with a real authenticated factory session (cookie + CSRF)
+    const testEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      NODE_ENV: 'test',
+      ALLOW_DEV_AUTH_FIXTURES: 'false',
+      ADMIN_BOOTSTRAP_TOKEN: 'bootstrap-secret-factory-test-1234',
+    };
+    const app = createTechPackExpressApp({
+      projectStore: store,
+      r2Driver: r2,
+      assetService: assetSvc,
+      autoBackup: null,
+      env: testEnv,
+    });
+    const server = await new Promise<ReturnType<typeof app.listen>>(resolve => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+
+    try {
+      const port = (server.address() as AddressInfo).port;
+      const base = `http://127.0.0.1:${port}`;
+      const extractCookie = (res: Response): string => {
+        const raw = res.headers.get('set-cookie') ?? '';
+        const match = raw.match(/run_tp_session=[^;]+/);
+        return match ? match[0] : '';
+      };
+
+      const req = async (
+        method: string,
+        urlPath: string,
+        opts?: { cookie?: string; csrfToken?: string; body?: unknown },
+      ) => {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          Origin: base,
+        };
+        if (opts?.cookie) headers.Cookie = opts.cookie;
+        if (opts?.csrfToken) headers['x-csrf-token'] = opts.csrfToken;
+        return fetch(`${base}${urlPath}`, {
+          method,
+          headers,
+          body: opts?.body !== undefined ? JSON.stringify(opts.body) : undefined,
+        });
+      };
+
+      // Bootstrap admin, invite a factory account, and accept to obtain a real factory session
+      const bootRes = await req('POST', '/api/v1/auth/bootstrap-admin', {
+        body: {
+          bootstrapSecret: 'bootstrap-secret-factory-test-1234',
+          email: 'admin@factory-test.example',
+          displayName: 'RUN Admin',
+          password: 'AdminPassword123',
+        },
+      });
+      assert.equal(bootRes.status, 201);
+      const adminCookie = extractCookie(bootRes);
+      const adminData = (await bootRes.json()) as { csrfToken: string };
+
+      const inviteRes = await req('POST', '/api/v1/auth/invitations', {
+        cookie: adminCookie,
+        csrfToken: adminData.csrfToken,
+        body: {
+          email: 'qa@factory-partner.example',
+          role: 'factory',
+          organizationName: 'Partner Stitch Factory',
+        },
+      });
+      assert.equal(inviteRes.status, 201);
+      const inviteData = (await inviteRes.json()) as { previewInvitationToken: string };
+
+      const acceptRes = await req('POST', '/api/v1/auth/invitations/accept', {
+        body: {
+          token: inviteData.previewInvitationToken,
+          displayName: 'Factory QA',
+          password: 'FactoryPassword123',
+        },
+      });
+      assert.equal(acceptRes.status, 201);
+      const cookie = extractCookie(acceptRes);
+      const factorySession = (await acceptRes.json()) as { csrfToken: string; user: { role: string } };
+      assert.equal(factorySession.user.role, 'factory');
+      const csrfToken = factorySession.csrfToken;
+
+      // All three mutation endpoints must return HTTP 403 for an authenticated factory session
+      const saveProfileRes = await req('POST', '/api/v1/imports/mapping-profiles', {
+        cookie,
+        csrfToken,
+        body: {
+          name: 'CANARY_FACTORY_PROFILE',
+          targetDomain: 'bom',
+          config: { targetDomain: 'bom', headerRowIndex: 0, columnRules: [] },
+        },
+      });
+      assert.equal(saveProfileRes.status, 403, `Expected 403 on POST mapping-profiles, got ${saveProfileRes.status}`);
+
+      const deleteProfileRes = await req('DELETE', '/api/v1/imports/mapping-profiles/nonexistent-canary-profile', {
+        cookie,
+        csrfToken,
+      });
+      assert.equal(
+        deleteProfileRes.status,
+        403,
+        `Expected 403 on DELETE mapping-profiles, got ${deleteProfileRes.status}`,
+      );
+
+      const deletePresetRes = await req('DELETE', '/api/v1/pdf-presets/nonexistent-canary-preset', {
+        cookie,
+        csrfToken,
+      });
+      assert.equal(
+        deletePresetRes.status,
+        403,
+        `Expected 403 on DELETE pdf-presets, got ${deletePresetRes.status}`,
+      );
+
+      // Read endpoints remain unaffected
+      const listProfilesRes = await req('GET', '/api/v1/imports/mapping-profiles', { cookie });
+      assert.equal(listProfilesRes.status, 200);
+      const listPresetsRes = await req('GET', '/api/v1/pdf-presets', { cookie });
+      assert.equal(listPresetsRes.status, 200);
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  } finally {
     driver.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
