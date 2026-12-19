@@ -1,4 +1,4 @@
-import { Layers, Palette, Plus, Scissors, Trash2 } from 'lucide-react';
+import { BookMarked, Layers, Link2, Palette, Plus, Scissors, Trash2, Unlink } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { inferMaterialClass } from '../../../domain/bomSyncEngine';
 import { approvedLabDip } from '../../../domain/colourApprovalEngine';
@@ -30,6 +30,7 @@ import {
   setPartSizeAmounts,
 } from './materialChanges';
 import { MaterialsExpertTables } from './MaterialsExpertTables';
+import { MaterialLibraryDrawer, type LibraryPickerKind } from './MaterialLibraryDrawer';
 import { MaterialSheet } from './MaterialSheet';
 import { OrderQuantitiesSection } from './OrderQuantitiesSection';
 import {
@@ -45,6 +46,7 @@ export type MaterialsStepProps = {
   isReadOnly: boolean;
   actorId: string;
   onChange(next: TechPackProject): void;
+  onReloadProject?: () => void;
 };
 
 type Step3Tab = 'fabrics' | 'trims' | 'colours';
@@ -69,6 +71,7 @@ export function MaterialsStep({
   isReadOnly,
   actorId,
   onChange,
+  onReloadProject,
 }: MaterialsStepProps) {
   const allMaterials = project.materials ?? [];
   const parts = project.bomEntries;
@@ -91,6 +94,7 @@ export function MaterialsStep({
   const [sizeAmountsPartId, setSizeAmountsPartId] = useState<string | null>(null);
   const [pendingUnit, setPendingUnit] = useState<{ partId: string; unit: BomConsumptionUnit } | null>(null);
   const [pendingRemovePartId, setPendingRemovePartId] = useState<string | null>(null);
+  const [libraryDrawerKind, setLibraryDrawerKind] = useState<LibraryPickerKind | null>(null);
   const [announcement, setAnnouncement] = useState('');
 
   const editingMaterial = fabrics.find(m => m.id === editingMaterialId) ?? null;
@@ -207,10 +211,21 @@ export function MaterialsStep({
               </p>
             </div>
             {!isReadOnly && (
-              <Button size="small" onPress={() => handleAddFabric()} data-testid="btn-add-fabric">
-                <Plus aria-hidden className="size-4" />
-                Add fabric
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="small"
+                  variant="quiet"
+                  onPress={() => setLibraryDrawerKind('fabric')}
+                  data-testid="btn-pick-library-fabric"
+                >
+                  <BookMarked aria-hidden className="size-4" />
+                  Pick from library
+                </Button>
+                <Button size="small" onPress={() => handleAddFabric()} data-testid="btn-add-fabric">
+                  <Plus aria-hidden className="size-4" />
+                  Add fabric
+                </Button>
+              </div>
             )}
           </div>
 
@@ -263,6 +278,24 @@ export function MaterialsStep({
                           {layerLabel}
                         </span>
                         <span className="font-mono text-[13px] text-muted">{mat.materialCode}</span>
+                        {mat.libraryItemId && mat.syncMode !== 'detached' && (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-chip bg-accent/15 px-2 py-0.5 font-mono text-[12px] font-semibold text-accent"
+                            data-testid="badge-library-linked"
+                          >
+                            <Link2 aria-hidden className="size-3.5" />
+                            Linked · v{mat.libraryVersion ?? 1}
+                          </span>
+                        )}
+                        {mat.syncMode === 'detached' && (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-chip bg-wash px-2 py-0.5 text-[12px] font-semibold text-muted"
+                            data-testid="badge-library-detached"
+                          >
+                            <Unlink aria-hidden className="size-3.5" />
+                            Local copy
+                          </span>
+                        )}
                       </div>
                       <p className="font-semibold text-body [overflow-wrap:anywhere]">
                         {mat.materialName}
@@ -336,10 +369,21 @@ export function MaterialsStep({
               </p>
             </div>
             {!isReadOnly && (
-              <Button size="small" onPress={handleAddTrim} data-testid="btn-add-trim">
-                <Plus aria-hidden className="size-4" />
-                Add trim / hardware
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="small"
+                  variant="quiet"
+                  onPress={() => setLibraryDrawerKind('trim')}
+                  data-testid="btn-pick-library-trim"
+                >
+                  <BookMarked aria-hidden className="size-4" />
+                  Pick from library
+                </Button>
+                <Button size="small" onPress={handleAddTrim} data-testid="btn-add-trim">
+                  <Plus aria-hidden className="size-4" />
+                  Add trim / hardware
+                </Button>
+              </div>
             )}
           </div>
 
@@ -372,6 +416,24 @@ export function MaterialsStep({
                           {kindLabel}
                         </span>
                         <span className="font-mono text-[13px] text-muted">{trim.materialCode}</span>
+                        {trim.libraryItemId && trim.syncMode !== 'detached' && (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-chip bg-accent/15 px-2 py-0.5 font-mono text-[12px] font-semibold text-accent"
+                            data-testid="badge-library-linked"
+                          >
+                            <Link2 aria-hidden className="size-3.5" />
+                            Linked · v{trim.libraryVersion ?? 1}
+                          </span>
+                        )}
+                        {trim.syncMode === 'detached' && (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-chip bg-wash px-2 py-0.5 text-[12px] font-semibold text-muted"
+                            data-testid="badge-library-detached"
+                          >
+                            <Unlink aria-hidden className="size-3.5" />
+                            Local copy
+                          </span>
+                        )}
                       </div>
                       <p className="font-semibold text-body [overflow-wrap:anywhere]">
                         {trim.materialName}
@@ -431,10 +493,21 @@ export function MaterialsStep({
                 <p className="text-[15px] text-muted">{MATERIALS_STEP.coloursHelp}</p>
               </div>
               {!isReadOnly && (
-                <Button size="small" onPress={handleAddColour} data-testid="btn-add-colour">
-                  <Plus aria-hidden className="size-4" />
-                  {MATERIALS_STEP.addColour}
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    size="small"
+                    variant="quiet"
+                    onPress={() => setLibraryDrawerKind('colorway')}
+                    data-testid="btn-pick-library-colour"
+                  >
+                    <BookMarked aria-hidden className="size-4" />
+                    Pick from library
+                  </Button>
+                  <Button size="small" onPress={handleAddColour} data-testid="btn-add-colour">
+                    <Plus aria-hidden className="size-4" />
+                    {MATERIALS_STEP.addColour}
+                  </Button>
+                </div>
               )}
             </div>
 
@@ -462,9 +535,29 @@ export function MaterialsStep({
                           style={colour.hexPreview ? { backgroundColor: colour.hexPreview } : undefined}
                         />
                         <div className="min-w-0 flex-1 flex flex-col gap-1">
-                          <p className="font-semibold text-body [overflow-wrap:anywhere]">
-                            <span className="font-mono">{colour.code}</span> · {colour.name}
-                          </p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="font-semibold text-body [overflow-wrap:anywhere]">
+                              <span className="font-mono">{colour.code}</span> · {colour.name}
+                            </p>
+                            {colour.libraryItemId && colour.syncMode !== 'detached' && (
+                              <span
+                                className="inline-flex items-center gap-1 rounded-chip bg-accent/15 px-2 py-0.5 font-mono text-[12px] font-semibold text-accent"
+                                data-testid="badge-library-linked"
+                              >
+                                <Link2 aria-hidden className="size-3.5" />
+                                Linked · v{colour.libraryVersion ?? 1}
+                              </span>
+                            )}
+                            {colour.syncMode === 'detached' && (
+                              <span
+                                className="inline-flex items-center gap-1 rounded-chip bg-wash px-2 py-0.5 text-[12px] font-semibold text-muted"
+                                data-testid="badge-library-detached"
+                              >
+                                <Unlink aria-hidden className="size-3.5" />
+                                Local copy
+                              </span>
+                            )}
+                          </div>
                           <p className="text-[15px] text-muted [overflow-wrap:anywhere]">
                             {colour.pantoneOrColorRef.value
                               ? `Reference: ${colour.pantoneOrColorRef.value}`
@@ -612,6 +705,18 @@ export function MaterialsStep({
           if (editingPartId === id) setEditingPartId(null);
         }}
         onClose={() => setPendingRemovePartId(null)}
+      />
+
+      <MaterialLibraryDrawer
+        isOpen={libraryDrawerKind !== null}
+        kind={libraryDrawerKind ?? 'fabric'}
+        project={project}
+        isReadOnly={isReadOnly}
+        actorId={actorId}
+        onChange={onChange}
+        onReloadProject={onReloadProject}
+        onAnnouncement={setAnnouncement}
+        onClose={() => setLibraryDrawerKind(null)}
       />
     </div>
   );

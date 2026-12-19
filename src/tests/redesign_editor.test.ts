@@ -873,29 +873,78 @@ test('Plan 4 Task 4: PDF studio helpers group sections under the seven STEPS nam
   }
 });
 
-// Plan 4, Task 5: Check and send helpers, plain engine hint translation & reading level
-test('Plan 4 Task 5: check helpers translate engine hints to the seven STEPS names, group findings, and keep copy at grade 6', async () => {
+// Plan 4, Task 5: Check and send helpers, canonical domain step names & reading level
+test('Plan 4 Task 5: domain engines emit the seven STEPS names directly, helpers group findings, and copy stays at grade 6', async () => {
   const { CHECK_SEND } = await import('../ui/copy/terms.ts');
   const check = await import('../ui/editor/check/checkHelpers.ts');
+  const { factoryCommentFindings } = await import('../domain/factoryCommentEngine.ts');
+  const { FactoryCommentSchema } = await import('../domain/factoryCommentSchemas.ts');
+  const { recalculateAllProjectPoms } = await import('../domain/measurementEngine.ts');
+  const { createUserTraceableNumber } = await import('../domain/schemas.ts');
 
+  const p0 = demo();
+  const applicableSizes = p0.sizeSystem.sizes.filter(s => s.applicable !== false);
+  const nonBaseSize = applicableSizes.find(s => !s.isBaseSize)!.code;
+  const { poms: recalculated } = recalculateAllProjectPoms(
+    p0.pointsOfMeasure.map((pom, idx) =>
+      idx === 0 ? { ...pom, baseSizeValue: createUserTraceableNumber(50, 'usr_1', NOW) } : pom,
+    ),
+    applicableSizes,
+    'usr_1',
+    1,
+    NOW,
+  );
+  const customStyleReport = validateTechPackProject(
+    {
+      ...p0,
+      style: { ...p0.style, categoryId: 'custom_category', customCategoryName: '' },
+      pointsOfMeasure: recalculated.map((pom, idx) =>
+        idx === 0
+          ? {
+              ...pom,
+              gradedValues: {
+                ...pom.gradedValues,
+                [nonBaseSize]: {
+                  ...pom.gradedValues[nonBaseSize],
+                  value: (pom.gradedValues[nonBaseSize]?.value ?? 50) + 5,
+                  origin: 'calculated' as const,
+                },
+              },
+            }
+          : pom,
+      ),
+    },
+    NOW,
+  );
   assert.equal(
-    check.translateRemediationHint('Open Measurements and grading, choose Recalculate sizes, review the numbers, then save the pack.'),
+    customStyleReport.findings.find(f => f.ruleId === 'VAL-GRD-006')?.remediationHint,
     'Open Measurements (POM), choose Recalculate sizes, review the numbers, then save the pack.',
   );
   assert.equal(
-    check.translateRemediationHint('Open Samples and approvals, then Factory comments.'),
-    'Open Samples and fit, then Factory comments.',
+    customStyleReport.findings.find(f => f.ruleId === 'VAL-ID-002')?.remediationHint,
+    'Specify a descriptive custom product category name in Style and sizes.',
   );
   assert.equal(
-    check.translateRemediationHint('Specify a descriptive custom product category name in Style Identification.'),
-    'Specify a descriptive custom product category name in Style and sizes.',
+    factoryCommentFindings({
+      factoryComments: [
+        FactoryCommentSchema.parse({
+          id: 'fc_plan4',
+          source: 'reading_copy_file',
+          author: 'Factory',
+          about: 'Fit',
+          text: 'Confirm sleeve length.',
+          receivedAt: NOW,
+          receivedByUserId: 'usr_1',
+        }),
+      ],
+    })[0]?.remediationHint,
+    'Open Samples and fit, then Factory comments.',
   );
 
   assert.equal(check.feedbackStepName('measurements'), 'Measurements (POM)');
   assert.equal(check.feedbackStepName('bom'), 'Materials (BOM) and colours');
   assert.equal(check.feedbackStepName('general'), 'Whole pack');
 
-  const p0 = demo();
   const report = validateTechPackProject(p0, NOW);
   const summary = check.readinessSummary(report);
   assert.equal(summary.ready, report.counts.errors === 0);

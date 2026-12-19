@@ -1,4 +1,4 @@
-import { ImagePlus, Link2, MousePointer, RectangleHorizontal, Slash, Trash2, Type } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ImagePlus, Link2, MousePointer, Plus, RectangleHorizontal, Slash, Trash2, Type } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import type { ProjectAssetRecord, TechnicalDrawingDoc, TechPackProject } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
@@ -21,6 +21,7 @@ import {
   canRepairLinkIssue,
   commitDrawing,
   describePinLink,
+  MAX_FILE_BYTES,
   VIEW_TYPE_NAMES,
 } from './drawingChanges';
 import { ExtraDetailsSection } from './ExtraDetailsSection';
@@ -31,6 +32,8 @@ import { VectorCraftSheet } from './VectorCraftSheet';
 export type DrawingsStepProps = {
   project: TechPackProject;
   assets: ProjectAssetRecord[];
+  assetsLoading?: boolean;
+  assetsError?: string | null;
   isReadOnly: boolean;
   actorId: string;
   selectedDrawingId: string | null;
@@ -38,6 +41,7 @@ export type DrawingsStepProps = {
   onChange(next: TechPackProject): void;
   onAssetsChange(next: ProjectAssetRecord[]): void;
   onProjectUpdated?(next: TechPackProject): void;
+  onRetryLoadAssets?: () => void;
 };
 
 const now = () => new Date().toISOString();
@@ -50,6 +54,8 @@ const now = () => new Date().toISOString();
 export function DrawingsStep({
   project,
   assets,
+  assetsLoading = false,
+  assetsError = null,
   isReadOnly,
   actorId,
   selectedDrawingId,
@@ -57,6 +63,7 @@ export function DrawingsStep({
   onChange,
   onAssetsChange,
   onProjectUpdated,
+  onRetryLoadAssets,
 }: DrawingsStepProps) {
   const [activeTool, setActiveTool] = useState<SimpleDrawingTool>('select');
   const [zoomPercent, setZoomPercent] = useState(100);
@@ -71,10 +78,16 @@ export function DrawingsStep({
   const [repairIssue, setRepairIssue] = useState<DrawingLinkIntegrityIssue | null>(null);
   const [vectorCraftOpen, setVectorCraftOpen] = useState(false);
   const [underlayBusy, setUnderlayBusy] = useState(false);
+  const [underlayError, setUnderlayError] = useState<string | null>(null);
   const underlayInputRef = useRef<HTMLInputElement>(null);
 
   const handleUploadUnderlay = async (file: File | undefined) => {
     if (!file || !activeDrawing || isReadOnly) return;
+    if (file.size > MAX_FILE_BYTES) {
+      setUnderlayError(`${file.name} is larger than 5 MB. Pick a smaller file.`);
+      return;
+    }
+    setUnderlayError(null);
     setUnderlayBusy(true);
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
@@ -92,6 +105,8 @@ export function DrawingsStep({
       });
       onAssetsChange([res.asset, ...assets]);
       handleCommitDrawing({ ...activeDrawing, backgroundAssetId: res.asset.id });
+    } catch (err) {
+      setUnderlayError(err instanceof Error ? err.message : 'That sketch or photo could not be uploaded.');
     } finally {
       setUnderlayBusy(false);
     }
@@ -116,6 +131,52 @@ export function DrawingsStep({
   const handleCommitDrawing = (nextDoc: TechnicalDrawingDoc) => {
     if (isReadOnly) return;
     onChange(commitDrawing(project, nextDoc, now()));
+  };
+
+  const handleInsertShapeAtCenter = (tool: 'add_line' | 'add_rect') => {
+    if (!activeDrawing || isReadOnly) return;
+    const layer = activeDrawing.layers.find(l => l.id === activeLayerId);
+    if (!layer?.visible || layer.locked) return;
+    const artW = activeDrawing.artboard?.width || 1000;
+    const artH = activeDrawing.artboard?.height || 620;
+    const cx = Math.round(artW / 2);
+    const cy = Math.round(artH / 2);
+    const next =
+      tool === 'add_line'
+        ? vectorCadOperations.addVectorShape(activeDrawing, {
+            kind: 'line',
+            name: `Seam line (${cx}, ${cy})`,
+            layerId: activeLayerId,
+            x: Math.max(0, cx - 80),
+            y: cy,
+            width: 160,
+            height: 0,
+            x2: Math.min(artW, cx + 80),
+            y2: cy,
+            seamStyle: 'single_needle_topstitch',
+          })
+        : vectorCadOperations.addVectorShape(activeDrawing, {
+            kind: 'rect',
+            name: `Pocket or panel (${cx}, ${cy})`,
+            layerId: activeLayerId,
+            x: cx - 50,
+            y: cy - 40,
+            width: 100,
+            height: 80,
+            radius: 2,
+            seamStyle: 'single_needle_topstitch',
+          });
+    handleCommitDrawing(next);
+    const created = next.vectorObjects[next.vectorObjects.length - 1];
+    if (created) {
+      setSelectedObjectIds([created.id]);
+    }
+    setActiveTool('select');
+  };
+
+  const handleNudgeSelectedShapes = (dx: number, dy: number) => {
+    if (!activeDrawing || isReadOnly || selectedObjectIds.length === 0) return;
+    handleCommitDrawing(vectorCadOperations.transformObjects(activeDrawing, selectedObjectIds, { dx, dy }));
   };
 
   const handleAddView = (viewType: TechnicalDrawingDoc['viewType']) => {
@@ -321,27 +382,82 @@ export function DrawingsStep({
                     size="small"
                     variant="quiet"
                     className="px-2.5 text-danger"
-                    onPress={() => handleCommitDrawing({ ...activeDrawing, backgroundAssetId: undefined })}
+                    onPress={() => {
+                      setUnderlayError(null);
+                      handleCommitDrawing({ ...activeDrawing, backgroundAssetId: undefined });
+                    }}
                   >
                     <Trash2 aria-hidden className="size-4" />
                     Clear photo
                   </Button>
                 )}
-                {selectedObjectIds.length > 0 && (
-                  <Button
-                    size="small"
-                    variant="quiet"
-                    className="px-2.5 sm:ml-auto"
-                    onPress={() => {
-                      handleCommitDrawing(vectorCadOperations.deleteObjects(activeDrawing, selectedObjectIds));
-                      setSelectedObjectIds([]);
-                    }}
-                  >
-                    <Trash2 aria-hidden className="size-4" />
-                    Delete shape
+                {(activeTool === 'add_line' || activeTool === 'add_rect') && (
+                  <Button size="small" onPress={() => handleInsertShapeAtCenter(activeTool)}>
+                    <Plus aria-hidden className="size-4" />
+                    {activeTool === 'add_line' ? 'Place seam line' : 'Place rectangle'}
                   </Button>
                 )}
+                {selectedObjectIds.length > 0 && (
+                  <>
+                    <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Nudge selected shape">
+                      <Button
+                        size="small"
+                        variant="quiet"
+                        aria-label="Move shape left"
+                        onPress={() => handleNudgeSelectedShapes(-(activeDrawing.artboard?.gridSize || 20), 0)}
+                      >
+                        <ArrowLeft aria-hidden className="size-4" />
+                        Left
+                      </Button>
+                      <Button
+                        size="small"
+                        variant="quiet"
+                        aria-label="Move shape right"
+                        onPress={() => handleNudgeSelectedShapes(activeDrawing.artboard?.gridSize || 20, 0)}
+                      >
+                        <ArrowRight aria-hidden className="size-4" />
+                        Right
+                      </Button>
+                      <Button
+                        size="small"
+                        variant="quiet"
+                        aria-label="Move shape up"
+                        onPress={() => handleNudgeSelectedShapes(0, -(activeDrawing.artboard?.gridSize || 20))}
+                      >
+                        <ArrowUp aria-hidden className="size-4" />
+                        Up
+                      </Button>
+                      <Button
+                        size="small"
+                        variant="quiet"
+                        aria-label="Move shape down"
+                        onPress={() => handleNudgeSelectedShapes(0, activeDrawing.artboard?.gridSize || 20)}
+                      >
+                        <ArrowDown aria-hidden className="size-4" />
+                        Down
+                      </Button>
+                    </div>
+                    <Button
+                      size="small"
+                      variant="quiet"
+                      className="px-2.5 sm:ml-auto"
+                      onPress={() => {
+                        handleCommitDrawing(vectorCadOperations.deleteObjects(activeDrawing, selectedObjectIds));
+                        setSelectedObjectIds([]);
+                      }}
+                    >
+                      <Trash2 aria-hidden className="size-4" />
+                      Delete shape
+                    </Button>
+                  </>
+                )}
               </div>
+            )}
+
+            {underlayError && (
+              <p role="alert" className="m-0 rounded-card bg-raised p-3 text-[15px] text-danger">
+                {underlayError}
+              </p>
             )}
 
             {/* Broken link warnings */}
@@ -447,9 +563,12 @@ export function DrawingsStep({
       <FilesSection
         projectId={project.id}
         assets={assets}
+        assetsLoading={assetsLoading}
+        assetsError={assetsError}
         isReadOnly={isReadOnly}
         onAssetsChange={onAssetsChange}
         onProjectUpdated={onProjectUpdated}
+        onRetryLoadAssets={onRetryLoadAssets}
       />
 
       <PinSheet

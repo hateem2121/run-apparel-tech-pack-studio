@@ -1,5 +1,6 @@
 import { FactoryCommentFileSchema, type FactoryComment, type FactoryCommentFile } from './factoryCommentSchemas';
 import type { TechPackProject } from './schemas';
+import { sharedStepName } from './stepNames';
 
 export const MAX_COMMENT_FILE_BYTES = 512 * 1024;
 
@@ -109,9 +110,15 @@ export function guardFactoryCommentsOnSave(
   const result = (incomingComments ?? []).map((incoming): FactoryComment => {
     const before = existingById.get(incoming.id);
     const base: FactoryComment = before
-      ? { ...before, status: incoming.status, response: incoming.response }
+      ? {
+          ...before,
+          status: incoming.status,
+          response: incoming.response,
+          ...(before.replies ? { replies: before.replies } : {}),
+          ...(before.mentions ? { mentions: before.mentions } : {}),
+        }
       : (() => {
-          const { factoryOrganizationId: _org, ...rest } = incoming;
+          const { factoryOrganizationId: _org, replies: _replies, ...rest } = incoming;
           return { ...rest, source: 'reading_copy_file' as const, receivedAt: nowIso, receivedByUserId: actor.userId };
         })();
     const responseChanged = (before?.response ?? '') !== base.response;
@@ -144,6 +151,6 @@ export function factoryCommentFindings(project: Pick<TechPackProject, 'factoryCo
     entityId: open[0].id,
     title: `${open.length} factory comment${open.length === 1 ? '' : 's'} waiting for a reply`,
     detail: open.slice(0, 3).map((comment) => `${comment.about}: ${comment.text.slice(0, 80)}`).join(' · '),
-    remediationHint: 'Open Samples and approvals, then Factory comments.',
+    remediationHint: `Open ${sharedStepName('samples')}, then Factory comments.`,
   }];
 }

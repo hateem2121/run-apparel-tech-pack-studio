@@ -10,7 +10,6 @@ import {
 } from './measurementEngine';
 import {
   BomEntry,
-  createMissingTraceableNumber,
   createMissingTraceableString,
   createUserTraceableNumber,
   createUserTraceableString,
@@ -19,6 +18,7 @@ import {
   TechPackProject,
 } from './schemas';
 import { ensureHydratedDrawingDoc } from '../services/drawingAdapter';
+import { sharedStepName } from './stepNames';
 
 // ============================================================================
 // 1. OFFICIAL INDUSTRY STANDARDS METADATA CATALOG (Prompt 05 §23)
@@ -514,7 +514,7 @@ export function inspectCrossModuleRelationships(
         sourceLabel: `${bom.partCode} (${bom.componentName})`,
         missingTargetId: bom.materialId,
         description: `Part “${bom.partCode}” points to a material this pack no longer has.`,
-        remediationHint: 'Open Materials and colours. Choose the correct material for this part or choose No linked material.',
+        remediationHint: `Open ${sharedStepName('materials')}. Choose the correct material for this part or choose No linked material.`,
       });
     }
     for (const cwId of bom.applicableColorwayIds ?? []) {
