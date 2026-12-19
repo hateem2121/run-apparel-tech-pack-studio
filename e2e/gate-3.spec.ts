@@ -49,12 +49,12 @@ async function makePack(page: Page, role: 'customer_alpha' | 'run_staff' = 'cust
   const created = ((await res.json()) as { project: TechPackProject }).project;
   if (role === 'customer_alpha') {
     // Submit once so Step 7 (Samples and fit) is unlocked across all 7-step gate checks.
-    const sub = await page.request.post(`/api/v1/projects/${created.id}/submit`, {
+    const sub = await page.request.post(`/api/v1/projects/${created.id}/submissions`, {
       headers: devHeaders(role),
-      data: { customerNotes: 'Unlock samples for Gate 3' },
+      data: { customerNotes: 'Unlock samples for Gate 3', confirmedByUser: true, includeSubmissionPdf: false },
     });
     expect(sub.status(), await sub.text()).toBe(201);
-    return ((await sub.json()) as { project: TechPackProject }).project;
+    return readPack(page, created.id);
   }
   return created;
 }

@@ -1436,6 +1436,77 @@ export class SubmissionWorkflowService {
     return rows.map(hydrateSummaryRow);
   }
 
+  async getLatestSubmissionSummariesByProjectIds(
+    actor: ActorIdentity,
+    projectIds: string[]
+  ): Promise<Map<string, { state: SubmissionWorkflowState; submittedAt: string }>> {
+    this.assertActiveActor(actor);
+
+    const summaries = new Map<string, { state: SubmissionWorkflowState; submittedAt: string }>();
+    // Factory accounts do not receive submission workflow summaries.
+    if (actor.role === 'factory') {
+      return summaries;
+    }
+
+    const uniqueProjectIds = Array.from(new Set(projectIds));
+    if (uniqueProjectIds.length === 0) {
+      return summaries;
+    }
+
+    if (actor.role !== 'customer' && actor.role !== 'staff' && actor.role !== 'admin') {
+      return summaries;
+    }
+
+    const CHUNK_SIZE = 500;
+    const isCustomer = actor.role === 'customer';
+
+    for (let i = 0; i < uniqueProjectIds.length; i += CHUNK_SIZE) {
+      const chunk = uniqueProjectIds.slice(i, i + CHUNK_SIZE);
+      const placeholders = chunk.map(() => '?').join(', ');
+      const orgFilterSql = isCustomer ? ' AND s.organization_id = ?' : '';
+      const bindings = isCustomer ? [...chunk, actor.organizationId] : chunk;
+
+      const rows = await this.store.driver
+        .prepare(
+          `SELECT project_id, submitted_at, review_status, meta_submission_state
+           FROM (
+             SELECT
+               s.project_id,
+               s.submitted_at,
+               s.review_status,
+               m.submission_state AS meta_submission_state,
+               ROW_NUMBER() OVER (
+                 PARTITION BY s.project_id
+                 ORDER BY COALESCE(m.submission_sequence, 0) DESC, s.submitted_at DESC
+               ) AS rn
+             FROM submissions s
+             LEFT JOIN submission_records_meta m ON m.submission_id = s.id
+             WHERE s.project_id IN (${placeholders})${orgFilterSql}
+           )
+           WHERE rn = 1`
+        )
+        .bind(...bindings)
+        .all<{
+          project_id: string;
+          submitted_at: string;
+          review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
+          meta_submission_state: string | null;
+        }>();
+
+      for (const row of rows) {
+        const state: SubmissionWorkflowState = row.meta_submission_state
+          ? (row.meta_submission_state as SubmissionWorkflowState)
+          : mapLegacyStatusToWorkflowState(row.review_status);
+        summaries.set(row.project_id, {
+          state,
+          submittedAt: row.submitted_at,
+        });
+      }
+    }
+
+    return summaries;
+  }
+
   // ============================================================================
   // 3. STAFF TECHNICAL REVIEW QUEUE (PAGINATED, FILTERED, LIGHTWEIGHT)
   // ============================================================================

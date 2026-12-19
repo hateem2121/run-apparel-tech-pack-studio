@@ -645,17 +645,24 @@ export function createTechPackExpressApp(options?: {
       res.status(503).json({ error: 'Invitation email is unavailable. Set up email delivery before inviting someone.', code: 'EMAIL_UNAVAILABLE' });
       return;
     }
-    const { email, role, organizationId, organizationName, expiresInHours } = req.body ?? {};
+    const { email, role, brandRole, organizationId, organizationName, expiresInHours } = req.body ?? {};
+    const requestBaseUrl =
+      env.PUBLIC_APP_URL ||
+      env.APP_BASE_URL ||
+      (req.header('host') ? `${isRequestHttps(req, env) ? 'https' : 'http'}://${req.header('host')}` : undefined);
     const result = await activeAccountSvc.createInvitation(actor, {
       email: String(email ?? ''),
       role,
+      brandRole,
       organizationId,
       organizationName,
       expiresInHours: expiresInHours !== undefined ? Number(expiresInHours) : undefined,
+      inviteBaseUrl: requestBaseUrl,
     });
 
     res.status(201).json({
       invitation: result.invitation,
+      inviteUrl: result.inviteUrl,
       // Only expose rawToken in response when not in production so local testing & preview works seamlessly
       previewInvitationToken: env.NODE_ENV !== 'production' ? result.rawToken : undefined,
     });
@@ -665,6 +672,16 @@ export function createTechPackExpressApp(options?: {
     if (actor.role !== 'admin') throw new AuthorizationError('Only administrators can browse customer workspaces.');
     const records = await activeStore.driver
       .prepare("SELECT id, name FROM organizations WHERE organization_type = 'customer' AND status = 'active' ORDER BY name, id")
+      .all<{ id: string; name: string }>();
+    res.json({ workspaces: records });
+  }));
+
+  app.get('/api/v1/auth/factory-workspaces', authedRoute(async (req, res, actor) => {
+    if (actor.role !== 'staff' && actor.role !== 'admin') {
+      throw new AuthorizationError('Only RUN APPAREL staff and administrators can browse factory workspaces.');
+    }
+    const records = await activeStore.driver
+      .prepare("SELECT id, name FROM organizations WHERE organization_type = 'factory' AND status = 'active' ORDER BY name, id")
       .all<{ id: string; name: string }>();
     res.json({ workspaces: records });
   }));
@@ -684,7 +701,29 @@ export function createTechPackExpressApp(options?: {
   // Task 17: Brand-Owner Self-Service Team Management (Strictly Scoped to Own Brand Org & customer role)
   app.get('/api/v1/team/members', authedRoute(async (req, res, actor) => {
     const members = await activeAccountSvc.listOrganizationMembers(actor);
-    res.json({ members });
+    const activeSeatCount = members.filter((m) => m.status === 'active').length;
+    res.json({ members, activeSeatCount });
+  }));
+
+  app.patch('/api/v1/team/members/:id/role', authedRoute(async (req, res, actor) => {
+    const { brandRole } = req.body ?? {};
+    const member = await activeAccountSvc.updateBrandMemberRole(
+      actor,
+      req.params.id,
+      String(brandRole ?? '')
+    );
+    res.json({ member });
+  }));
+
+  app.post('/api/v1/team/members/:id/remove', authedRoute(async (req, res, actor) => {
+    const member = await activeAccountSvc.removeBrandMember(actor, req.params.id);
+    res.json({ member });
+  }));
+
+  app.post('/api/v1/team/transfer-ownership', authedRoute(async (req, res, actor) => {
+    const { targetUserId } = req.body ?? {};
+    const result = await activeAccountSvc.transferBrandOwnership(actor, String(targetUserId ?? ''));
+    res.json(result);
   }));
 
   app.get('/api/v1/team/invitations', authedRoute(async (req, res, actor) => {
@@ -700,15 +739,22 @@ export function createTechPackExpressApp(options?: {
       });
       return;
     }
-    const { email, role, organizationId, expiresInHours } = req.body ?? {};
+    const { email, role, brandRole, organizationId, expiresInHours } = req.body ?? {};
+    const requestBaseUrl =
+      env.PUBLIC_APP_URL ||
+      env.APP_BASE_URL ||
+      (req.header('host') ? `${isRequestHttps(req, env) ? 'https' : 'http'}://${req.header('host')}` : undefined);
     const result = await activeAccountSvc.createBrandTeamInvitation(actor, {
       email: String(email ?? ''),
       role: role !== undefined ? String(role) : undefined,
+      brandRole: brandRole !== undefined ? String(brandRole) : undefined,
       organizationId: organizationId !== undefined ? String(organizationId) : undefined,
       expiresInHours: expiresInHours !== undefined ? Number(expiresInHours) : undefined,
+      inviteBaseUrl: requestBaseUrl,
     });
     res.status(201).json({
       invitation: result.invitation,
+      inviteUrl: result.inviteUrl,
       previewInvitationToken: env.NODE_ENV !== 'production' ? result.rawToken : undefined,
     });
   }));
@@ -807,23 +853,26 @@ export function createTechPackExpressApp(options?: {
     };
     const projects = await activeStore.listProjects(actor, filter);
     if (req.query.view === 'summary') {
-      const entries: ProjectListEntry[] = [];
-      for (const project of projects) {
+      // Batch-fetch the newest submission summary for all returned projects in one query
+      // (newest first; empty map with zero queries for factory accounts or empty lists).
+      const latestSubmissions = await activeWorkflowSvc.getLatestSubmissionSummariesByProjectIds(
+        actor,
+        projects.map((project) => project.id)
+      );
+      const entries: ProjectListEntry[] = projects.map((project) => {
         const { id, organizationId, lifecycleState, revisionLabel, updatedAt } = project;
         const { styleCode, styleName, categoryId, customCategoryName, seasonOrCollection, productSummary } = project.style;
         const { folder, tags, isFavorite } = project.organization;
         const { errors, verifiedMeasurements, totalMeasurements } = validateTechPackProject(project).counts;
-        // The newest submission, through the same reader and access check as
-        // GET /projects/:id/submissions (newest first; nothing for factory accounts).
-        const [latest] = await activeWorkflowSvc.listProjectSubmissions(actor, id);
-        entries.push({
+        const latest = latestSubmissions.get(id);
+        return {
           id, organizationId, lifecycleState, revisionLabel, updatedAt,
           style: { styleCode, styleName, categoryId, customCategoryName, seasonOrCollection, productSummary },
           organization: { folder, tags, isFavorite },
           counts: { errors, verifiedMeasurements, totalMeasurements },
-          ...(latest ? { latestSubmission: { state: latest.submissionState, submittedAt: latest.submittedAt } } : {}),
-        });
-      }
+          ...(latest ? { latestSubmission: latest } : {}),
+        };
+      });
       res.json({ projects: entries, actor });
       return;
     }
@@ -911,18 +960,6 @@ export function createTechPackExpressApp(options?: {
     res.json({ project: restored, revisions, validationReport });
   }));
 
-  // 11. Submit Immutable Snapshot to RUN APPAREL (Legacy-Compatible Endpoint)
-  app.post('/api/v1/projects/:id/submit', authedRoute(async (req, res, actor) => {
-    const { customerNotes } = req.body ?? {};
-    const result = await activeStore.submitProjectToRunApparel(
-      actor,
-      req.params.id,
-      customerNotes ?? ''
-    );
-    const submissions = await activeStore.listSubmissionsForProject(actor, req.params.id);
-    res.status(201).json({ ...result, submissions });
-  }));
-
   // 11b. Milestone 9 — Create Reliable, Atomic, Idempotent Immutable Submission Snapshot
   app.post('/api/v1/projects/:id/submissions', authedRoute(async (req, res, actor) => {
     const created = await activeWorkflowSvc.createSubmission(
@@ -940,12 +977,6 @@ export function createTechPackExpressApp(options?: {
   // 11c. Milestone 9 — List Enriched Submission History for Project
   app.get('/api/v1/projects/:id/submissions', authedRoute(async (req, res, actor) => {
     const submissions = await activeWorkflowSvc.listProjectSubmissions(actor, req.params.id);
-    res.json({ submissions });
-  }));
-
-  // 12a. Staff Global Submission Queue (Legacy Compatible)
-  app.get('/api/v1/submissions', authedRoute(async (req, res, actor) => {
-    const submissions = await activeStore.listAllSubmissionsForStaff(actor);
     res.json({ submissions });
   }));
 
@@ -989,18 +1020,6 @@ export function createTechPackExpressApp(options?: {
   app.get('/api/v1/submissions/:submissionId', authedRoute(async (req, res, actor) => {
     const detail = await activeWorkflowSvc.getSubmissionDetail(actor, req.params.submissionId);
     res.json(detail);
-  }));
-
-  // 12c. Staff Review on Submission (Legacy Compatible)
-  app.post('/api/v1/submissions/:submissionId/review', authedRoute(async (req, res, actor) => {
-    const { decision, summaryNotes } = req.body;
-    const updatedSubmission = await activeStore.recordStaffReview(
-      actor,
-      req.params.submissionId,
-      decision,
-      summaryNotes
-    );
-    res.json({ submission: updatedSubmission });
   }));
 
   // 12d. Milestone 9 — Start Technical Review
@@ -1787,8 +1806,33 @@ export function createTechPackExpressApp(options?: {
     const comment = await activeStore.addFactoryAccountComment(actor, req.params.id, {
       about: String(req.body?.about ?? ''),
       text: String(req.body?.text ?? ''),
+      mentions: Array.isArray(req.body?.mentions) ? req.body.mentions : undefined,
     });
     res.status(201).json({ comment });
+  }));
+
+  app.post('/api/v1/projects/:id/factory-comments/:commentId/replies', authedRoute(async (req, res, actor) => {
+    const comment = await activeStore.addFactoryCommentReply(actor, req.params.id, req.params.commentId, {
+      text: String(req.body?.text ?? ''),
+      mentions: Array.isArray(req.body?.mentions) ? req.body.mentions : undefined,
+      status: req.body?.status !== undefined ? String(req.body.status) as 'open' | 'answered' | 'resolved' : undefined,
+    });
+    res.status(201).json({ comment });
+  }));
+
+  app.patch('/api/v1/projects/:id/factory-comments/:commentId/status', authedRoute(async (req, res, actor) => {
+    const comment = await activeStore.updateFactoryCommentStatus(
+      actor,
+      req.params.id,
+      req.params.commentId,
+      String(req.body?.status ?? '') as 'open' | 'answered' | 'resolved'
+    );
+    res.json({ comment });
+  }));
+
+  app.get('/api/v1/projects/:id/factory-comments/mentionables', authedRoute(async (req, res, actor) => {
+    const members = await activeStore.listMentionableMembersForProject(actor, req.params.id);
+    res.json({ members });
   }));
 
   // Costing (staff and admin only; kept out of the project payload)
