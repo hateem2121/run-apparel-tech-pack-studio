@@ -1,4 +1,6 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync, SQLInputValue } from 'node:sqlite';
 
@@ -401,6 +403,34 @@ export class EphemeralFilesystemR2Driver implements IR2CompatibleObjectStorageDr
     return target;
   }
 
+  private isEnoentError(err: unknown): boolean {
+    return (
+      typeof err === 'object' &&
+      err !== null &&
+      'code' in err &&
+      (err as NodeJS.ErrnoException).code === 'ENOENT'
+    );
+  }
+
+  private async atomicWriteFile(
+    targetPath: string,
+    data: Uint8Array | string,
+    encoding?: BufferEncoding
+  ): Promise<void> {
+    const tmpPath = `${targetPath}.${randomUUID()}.tmp`;
+    try {
+      if (typeof data === 'string') {
+        await fsp.writeFile(tmpPath, data, encoding ?? 'utf-8');
+      } else {
+        await fsp.writeFile(tmpPath, data);
+      }
+      await fsp.rename(tmpPath, targetPath);
+    } catch (err) {
+      await fsp.unlink(tmpPath).catch(() => undefined);
+      throw err;
+    }
+  }
+
   async put(
     key: string,
     data: Uint8Array | string,
@@ -410,56 +440,74 @@ export class EphemeralFilesystemR2Driver implements IR2CompatibleObjectStorageDr
     const filePath = this.resolveSafePath(validatedKey);
     const metaPath = `${filePath}.meta.json`;
     const dir = path.dirname(filePath);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
+    await fsp.mkdir(dir, { recursive: true });
 
-    const buffer = typeof data === 'string' ? Buffer.from(data, 'utf-8') : Buffer.from(data);
-    fs.writeFileSync(filePath, buffer);
+    const payload: Uint8Array = typeof data === 'string' ? Buffer.from(data, 'utf-8') : data;
+    await this.atomicWriteFile(filePath, payload);
 
     const metadata: R2ObjectMetadata = {
       key: validatedKey,
-      sizeBytes: buffer.byteLength,
+      sizeBytes: payload.byteLength,
       contentType: options?.contentType || 'application/octet-stream',
-      etag: `dev-etag-${buffer.byteLength}-${Date.now()}`,
+      etag: `dev-etag-${payload.byteLength}-${Date.now()}`,
       uploadedAt: new Date().toISOString(),
       customMetadata: options?.customMetadata,
     };
-    fs.writeFileSync(metaPath, JSON.stringify(metadata, null, 2), 'utf-8');
+    await this.atomicWriteFile(metaPath, JSON.stringify(metadata, null, 2), 'utf-8');
     return metadata;
   }
 
   async get(key: string): Promise<{ body: Uint8Array; metadata: R2ObjectMetadata } | null> {
     const filePath = this.resolveSafePath(key);
     const metaPath = `${filePath}.meta.json`;
-    if (!fs.existsSync(filePath) || !fs.existsSync(metaPath)) {
-      return null;
+    try {
+      const [rawBody, rawMeta] = await Promise.all([
+        fsp.readFile(filePath),
+        fsp.readFile(metaPath, 'utf-8'),
+      ]);
+      const body = new Uint8Array(rawBody.buffer, rawBody.byteOffset, rawBody.byteLength);
+      const metadata = JSON.parse(rawMeta) as R2ObjectMetadata;
+      return { body, metadata };
+    } catch (err) {
+      if (this.isEnoentError(err)) {
+        return null;
+      }
+      throw err;
     }
-    const body = new Uint8Array(fs.readFileSync(filePath));
-    const metadata = JSON.parse(fs.readFileSync(metaPath, 'utf-8')) as R2ObjectMetadata;
-    return { body, metadata };
   }
 
   async head(key: string): Promise<R2ObjectMetadata | null> {
     const filePath = this.resolveSafePath(key);
     const metaPath = `${filePath}.meta.json`;
-    if (!fs.existsSync(metaPath)) {
-      return null;
+    try {
+      const rawMeta = await fsp.readFile(metaPath, 'utf-8');
+      return JSON.parse(rawMeta) as R2ObjectMetadata;
+    } catch (err) {
+      if (this.isEnoentError(err)) {
+        return null;
+      }
+      throw err;
     }
-    return JSON.parse(fs.readFileSync(metaPath, 'utf-8')) as R2ObjectMetadata;
   }
 
   async delete(key: string): Promise<boolean> {
     const filePath = this.resolveSafePath(key);
     const metaPath = `${filePath}.meta.json`;
-    let existed = false;
-    if (fs.existsSync(filePath)) {
-      fs.unlinkSync(filePath);
-      existed = true;
-    }
-    if (fs.existsSync(metaPath)) {
-      fs.unlinkSync(metaPath);
-    }
+    const unlinkIfExists = async (targetPath: string): Promise<boolean> => {
+      try {
+        await fsp.unlink(targetPath);
+        return true;
+      } catch (err) {
+        if (this.isEnoentError(err)) {
+          return false;
+        }
+        throw err;
+      }
+    };
+    const [existed] = await Promise.all([
+      unlinkIfExists(filePath),
+      unlinkIfExists(metaPath),
+    ]);
     return existed;
   }
 }
