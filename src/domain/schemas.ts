@@ -354,6 +354,9 @@ export const TrimSpecsSchema = z.object({
 });
 export type TrimSpecs = z.infer<typeof TrimSpecsSchema>;
 
+export const LibrarySyncModeSchema = z.enum(['linked', 'detached']);
+export type LibrarySyncMode = z.infer<typeof LibrarySyncModeSchema>;
+
 export const MaterialSpecSchema = z.object({
   id: z.string().min(1),
   materialCode: z.string().min(1).max(48),
@@ -392,6 +395,10 @@ export const MaterialSpecSchema = z.object({
   compliance: MaterialComplianceSchema.optional(),
   /** The fabric's U3M 3D material file, when one was imported (gap list item 18). */
   threeDMaterial: ThreeDMaterialSchema.optional(),
+  /** Optional brand material library linkage fields (additive for legacy compatibility). */
+  libraryItemId: z.string().min(1).optional(),
+  libraryVersion: z.number().int().min(1).optional(),
+  syncMode: LibrarySyncModeSchema.optional(),
 });
 export type MaterialSpec = z.infer<typeof MaterialSpecSchema>;
 
@@ -436,6 +443,10 @@ export const ColorwayVariantSchema = z.object({
   /** Buyer colour tolerance and lab-dip rounds (gap list item 8). */
   colourTolerance: ColourToleranceSchema.optional(),
   labDips: z.array(LabDipRoundSchema).optional(),
+  /** Optional brand colorway library linkage fields (additive for legacy compatibility). */
+  libraryItemId: z.string().min(1).optional(),
+  libraryVersion: z.number().int().min(1).optional(),
+  syncMode: LibrarySyncModeSchema.optional(),
 });
 export type ColorwayVariant = z.infer<typeof ColorwayVariantSchema>;
 
@@ -998,38 +1009,34 @@ export const CustomFieldTypeSchema = z.enum([
 ]);
 export type CustomFieldType = z.infer<typeof CustomFieldTypeSchema>;
 
-export const CustomFieldSchema = z
-  .object({
-    id: z.string().min(1),
-    key: z.string().min(1).max(64),
-    label: z.string().min(1).max(100),
-    groupName: z.string().max(80).optional(),
-    fieldType: CustomFieldTypeSchema,
-    value: TraceableStringSchema,
-    unit: z.string().max(24).optional(),
-    required: z.boolean().default(false),
-    sortOrder: z.number().int().min(0).optional(),
-    selectOptions: z.array(z.string().max(80)).optional(),
-    tableColumns: z.array(z.string().max(80)).optional(),
-    tableRows: z.array(z.record(z.string(), z.string())).optional(),
-    referencedEntityType: z
-      .enum(['pom', 'material', 'bom', 'construction', 'colorway', 'decoration', 'asset'])
-      .optional(),
-    referencedEntityId: z.string().optional(),
-  })
-  .passthrough();
+export const CustomFieldSchema = z.looseObject({
+  id: z.string().min(1),
+  key: z.string().min(1).max(64),
+  label: z.string().min(1).max(100),
+  groupName: z.string().max(80).optional(),
+  fieldType: CustomFieldTypeSchema,
+  value: TraceableStringSchema,
+  unit: z.string().max(24).optional(),
+  required: z.boolean().default(false),
+  sortOrder: z.number().int().min(0).optional(),
+  selectOptions: z.array(z.string().max(80)).optional(),
+  tableColumns: z.array(z.string().max(80)).optional(),
+  tableRows: z.array(z.record(z.string(), z.string())).optional(),
+  referencedEntityType: z
+    .enum(['pom', 'material', 'bom', 'construction', 'colorway', 'decoration', 'asset'])
+    .optional(),
+  referencedEntityId: z.string().optional(),
+});
 export type CustomField = z.infer<typeof CustomFieldSchema>;
 export const IMPORTED_EXTRA_FIELDS_SECTION_ID = 'csec_imported_specs';
 
-export const CustomSectionSchema = z
-  .object({
-    id: z.string().min(1),
-    title: z.string().min(1).max(100),
-    description: z.string().max(300).optional(),
-    sortOrder: z.number().int().min(0).optional(),
-    fields: z.array(CustomFieldSchema).default([]),
-  })
-  .passthrough();
+export const CustomSectionSchema = z.looseObject({
+  id: z.string().min(1),
+  title: z.string().min(1).max(100),
+  description: z.string().max(300).optional(),
+  sortOrder: z.number().int().min(0).optional(),
+  fields: z.array(CustomFieldSchema).default([]),
+});
 export type CustomSection = z.infer<typeof CustomSectionSchema>;
 
 // ============================================================================
@@ -1288,6 +1295,13 @@ export const AuditActionSchema = z.enum([
   'submission.invalid_transition_rejected',
   'costing.saved',
   'factory_overlay.saved',
+  'library.material_created',
+  'library.material_updated',
+  'library.material_archived',
+  'library.colorway_created',
+  'library.colorway_updated',
+  'library.colorway_archived',
+  'library.item_propagated',
 ]);
 export type AuditAction = z.infer<typeof AuditActionSchema>;
 
