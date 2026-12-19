@@ -3,7 +3,7 @@
 ## 1. Readiness Status: Local Verification vs. Cloud Provisioning
 To maintain complete engineering honesty:
 - **Implemented & Verified Locally**:
-  - Async `ID1CompatibleSqlDriver` interface, `NodeSqliteD1Driver`, and `CloudflareD1WorkerDriver` adapter (`src/server/cloudStorageAbstraction.ts`).
+  - Async `ID1CompatibleSqlDriver` interface and `NodeSqliteD1Driver` (`src/server/cloudStorageAbstraction.ts`).
   - Versioned SQL migrations (`migrations/0001_initial_foundation.sql`, `migrations/0002_auth_sessions_rbac_assets.sql`).
   - `IR2CompatibleObjectStorageDriver` interface, `ProjectAssetStorageService` upload validation/SVG sanitization, and `EphemeralFilesystemR2Driver`.
   - `EmailDeliveryAdapter` interface and `SqliteDevEmailCaptureAdapter` (`dev_email_outbox` table).
@@ -28,4 +28,3 @@ When deploying to Cloudflare Workers / Pages with D1:
 wrangler d1 execute run-techpack-prod --file=./migrations/0001_initial_foundation.sql
 wrangler d1 execute run-techpack-prod --file=./migrations/0002_auth_sessions_rbac_assets.sql
 ```
-Or invoke `await runDatabaseMigrations(new CloudflareD1WorkerDriver(env.DB))` during Worker initialization.

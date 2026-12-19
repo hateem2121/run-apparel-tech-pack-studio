@@ -26,6 +26,7 @@ import {
   deleteDrawingView,
   describePinLink,
   MAX_DRAWING_TITLE_LENGTH,
+  MAX_FILE_BYTES,
   renameDrawingView,
   VIEW_TYPE_NAMES,
 } from './drawingChanges';
@@ -37,6 +38,8 @@ import { VectorCraftSheet } from './VectorCraftSheet';
 export type DrawingsStepProps = {
   project: TechPackProject;
   assets: ProjectAssetRecord[];
+  assetsLoading?: boolean;
+  assetsError?: string | null;
   isReadOnly: boolean;
   actorId: string;
   view: EditorView;
@@ -45,6 +48,7 @@ export type DrawingsStepProps = {
   onChange(next: TechPackProject): void;
   onAssetsChange(next: ProjectAssetRecord[]): void;
   onProjectUpdated?(next: TechPackProject): void;
+  onRetryLoadAssets?: () => void;
 };
 
 const now = () => new Date().toISOString();
@@ -57,6 +61,8 @@ const now = () => new Date().toISOString();
 export function DrawingsStep({
   project,
   assets,
+  assetsLoading = false,
+  assetsError = null,
   isReadOnly,
   actorId,
   view,
@@ -65,6 +71,7 @@ export function DrawingsStep({
   onChange,
   onAssetsChange,
   onProjectUpdated,
+  onRetryLoadAssets,
 }: DrawingsStepProps) {
   const [activeTool, setActiveTool] = useState<SimpleDrawingTool>('select');
   const [zoomPercent, setZoomPercent] = useState(100);
@@ -83,10 +90,16 @@ export function DrawingsStep({
   const [renameError, setRenameError] = useState<string | null>(null);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [underlayBusy, setUnderlayBusy] = useState(false);
+  const [underlayError, setUnderlayError] = useState<string | null>(null);
   const underlayInputRef = useRef<HTMLInputElement>(null);
 
   const handleUploadUnderlay = async (file: File | undefined) => {
     if (!file || !activeDrawing || isReadOnly) return;
+    if (file.size > MAX_FILE_BYTES) {
+      setUnderlayError(`${file.name} is larger than 5 MB. Pick a smaller file.`);
+      return;
+    }
+    setUnderlayError(null);
     setUnderlayBusy(true);
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
@@ -104,6 +117,8 @@ export function DrawingsStep({
       });
       onAssetsChange([res.asset, ...assets]);
       handleCommitDrawing({ ...activeDrawing, backgroundAssetId: res.asset.id });
+    } catch (err) {
+      setUnderlayError(err instanceof Error ? err.message : 'That sketch or photo could not be uploaded.');
     } finally {
       setUnderlayBusy(false);
     }
@@ -374,7 +389,10 @@ export function DrawingsStep({
                     size="small"
                     variant="quiet"
                     className="text-danger"
-                    onPress={() => handleCommitDrawing({ ...activeDrawing, backgroundAssetId: undefined })}
+                    onPress={() => {
+                      setUnderlayError(null);
+                      handleCommitDrawing({ ...activeDrawing, backgroundAssetId: undefined });
+                    }}
                   >
                     <Trash2 aria-hidden className="size-4" />
                     Clear photo
@@ -459,6 +477,12 @@ export function DrawingsStep({
                   </>
                 )}
               </div>
+            )}
+
+            {underlayError && (
+              <p role="alert" className="m-0 rounded-card bg-raised p-3 text-[15px] text-danger">
+                {underlayError}
+              </p>
             )}
 
             {/* Broken link warnings */}
@@ -564,9 +588,12 @@ export function DrawingsStep({
       <FilesSection
         projectId={project.id}
         assets={assets}
+        assetsLoading={assetsLoading}
+        assetsError={assetsError}
         isReadOnly={isReadOnly}
         onAssetsChange={onAssetsChange}
         onProjectUpdated={onProjectUpdated}
+        onRetryLoadAssets={onRetryLoadAssets}
       />
 
       <PinSheet
