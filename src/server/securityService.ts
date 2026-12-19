@@ -166,35 +166,126 @@ export function parseCookiesHeader(cookieHeader?: string | null): Record<string,
   return out;
 }
 
+const MAX_RATE_LIMIT_KEY_LENGTH = 128;
+
 /**
- * Sliding-window in-memory authentication rate limiter (Prompt 03 §4 & §18).
+ * Hashes a caller-controlled rate-limit key component (such as an email address)
+ * into a fixed-length SHA-256 hex digest so oversized inputs cannot inflate heap usage.
+ */
+export function hashRateLimitKeyPart(value: string): string {
+  const normalized = value.toLowerCase().trim();
+  return crypto.createHash('sha256').update(normalized, 'utf8').digest('hex');
+}
+
+/**
+ * Bounded sliding-window in-memory rate limiter (Prompt 03 §4 & §18).
+ *
+ * - Normalizes and hashes oversized bucket keys so large payloads cannot inflate memory.
+ * - Lazily prunes expired buckets past `windowMs` on writes.
+ * - Enforces a hard `maxEntries` cap using oldest-entry eviction.
  */
 export class AuthRateLimiter {
   private readonly buckets = new Map<string, number[]>();
+  private lastPruneAtMs: number | null = null;
 
   constructor(
     private readonly maxAttempts = 6,
-    private readonly windowMs = 60_000
-  ) {}
+    private readonly windowMs = 60_000,
+    private readonly maxEntries = 10_000,
+    private readonly formatLimitError?: (retrySeconds: number, maxAttempts: number) => string
+  ) {
+    if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
+      throw new RangeError('maxAttempts must be a positive integer.');
+    }
+    if (!Number.isFinite(windowMs) || windowMs <= 0) {
+      throw new RangeError('windowMs must be a positive number.');
+    }
+    if (!Number.isInteger(maxEntries) || maxEntries < 1) {
+      throw new RangeError('maxEntries must be a positive integer.');
+    }
+  }
 
-  public checkAndRecordAttempt(bucketKey: string, nowMs = Date.now()): void {
-    const key = bucketKey.toLowerCase().trim();
+  public get size(): number {
+    return this.buckets.size;
+  }
+
+  private normalizeKey(bucketKey: string): string {
+    const normalized = bucketKey.toLowerCase().trim();
+    if (normalized.length <= MAX_RATE_LIMIT_KEY_LENGTH) {
+      return normalized;
+    }
+    return `sha256:${crypto.createHash('sha256').update(normalized, 'utf8').digest('hex')}`;
+  }
+
+  public pruneExpired(nowMs = Date.now()): number {
+    const cutoff = nowMs - this.windowMs;
+    let evicted = 0;
+    for (const [key, timestamps] of this.buckets) {
+      if (timestamps.length === 0 || timestamps[timestamps.length - 1] <= cutoff) {
+        this.buckets.delete(key);
+        evicted++;
+      }
+    }
+    this.lastPruneAtMs = nowMs;
+    return evicted;
+  }
+
+  public checkAndRecordAttempt(
+    bucketKey: string,
+    nowMs = Date.now(),
+    maxAttemptsOverride?: number
+  ): void {
+    const key = this.normalizeKey(bucketKey);
+    const effectiveMaxAttempts =
+      maxAttemptsOverride !== undefined && Number.isInteger(maxAttemptsOverride) && maxAttemptsOverride >= 1
+        ? maxAttemptsOverride
+        : this.maxAttempts;
+
+    if (
+      this.buckets.size > 0 &&
+      this.lastPruneAtMs !== null &&
+      nowMs - this.lastPruneAtMs >= this.windowMs
+    ) {
+      this.pruneExpired(nowMs);
+    }
+
     const existing = this.buckets.get(key) ?? [];
     const cutoff = nowMs - this.windowMs;
     const recent = existing.filter((ts) => ts > cutoff);
-    if (recent.length >= this.maxAttempts) {
+    if (recent.length >= effectiveMaxAttempts) {
+      this.buckets.delete(key);
+      this.buckets.set(key, recent);
       const retrySeconds = Math.max(1, Math.ceil((recent[0] + this.windowMs - nowMs) / 1000));
-      throw new RateLimitError(
-        `Too many authentication attempts. Please wait ${retrySeconds} seconds before retrying.`,
-        retrySeconds
-      );
+      const message = this.formatLimitError
+        ? this.formatLimitError(retrySeconds, effectiveMaxAttempts)
+        : `Too many authentication attempts. Please wait ${retrySeconds} seconds before retrying.`;
+      throw new RateLimitError(message, retrySeconds);
     }
+
+    if (!this.buckets.has(key) && this.buckets.size >= this.maxEntries) {
+      this.pruneExpired(nowMs);
+      while (this.buckets.size >= this.maxEntries) {
+        const oldestKey = this.buckets.keys().next().value;
+        if (oldestKey === undefined) break;
+        this.buckets.delete(oldestKey);
+      }
+    }
+
     recent.push(nowMs);
+    this.buckets.delete(key);
     this.buckets.set(key, recent);
+    if (this.lastPruneAtMs === null) {
+      this.lastPruneAtMs = nowMs;
+    }
   }
 
   public resetBucket(bucketKey: string): void {
-    this.buckets.delete(bucketKey.toLowerCase().trim());
+    this.buckets.delete(this.normalizeKey(bucketKey));
+  }
+
+  public clear(): void {
+    this.buckets.clear();
+    this.lastPruneAtMs = null;
   }
 }
 
@@ -373,18 +464,21 @@ export function verifyCsrfAndOrigin(params: {
 export class AccountSessionService {
   public readonly emailAdapter: IEmailDeliveryAdapter;
   public readonly rateLimiter: AuthRateLimiter;
+  public readonly ipRateLimiter: AuthRateLimiter;
 
   constructor(
     private readonly driver: ID1CompatibleSqlDriver,
     options?: {
       emailAdapter?: IEmailDeliveryAdapter;
       rateLimiter?: AuthRateLimiter;
+      ipRateLimiter?: AuthRateLimiter;
       env?: NodeJS.ProcessEnv;
     }
   ) {
     this.emailAdapter =
       options?.emailAdapter ?? new SqliteDevEmailCaptureAdapter(driver, options?.env ?? process.env);
-    this.rateLimiter = options?.rateLimiter ?? new AuthRateLimiter(6, 60_000);
+    this.rateLimiter = options?.rateLimiter ?? new AuthRateLimiter(6, 60_000, 10_000);
+    this.ipRateLimiter = options?.ipRateLimiter ?? new AuthRateLimiter(20, 60_000, 10_000);
   }
 
   private async recordAudit(event: {
@@ -997,7 +1091,10 @@ export class AccountSessionService {
     sessionId: string;
   }> {
     const email = (input.email ?? '').trim().toLowerCase();
-    const rateKey = `login:${email}:${input.ipAddress || 'local'}`;
+    const ip = (input.ipAddress || 'local').trim() || 'local';
+    const ipRateKey = `login-ip:${ip}`;
+    const rateKey = `login:${hashRateLimitKeyPart(email)}:${ip}`;
+    this.ipRateLimiter.checkAndRecordAttempt(ipRateKey);
     this.rateLimiter.checkAndRecordAttempt(rateKey);
 
     const row = await this.driver
@@ -1444,7 +1541,9 @@ export class AccountSessionService {
     ipAddress = '127.0.0.1'
   ): Promise<{ accepted: true; devTokenForTestingOnly?: string }> {
     const cleanEmail = (email ?? '').trim().toLowerCase();
-    this.rateLimiter.checkAndRecordAttempt(`recovery:${cleanEmail}:${ipAddress}`);
+    const ip = (ipAddress || '127.0.0.1').trim() || '127.0.0.1';
+    this.ipRateLimiter.checkAndRecordAttempt(`recovery-ip:${ip}`);
+    this.rateLimiter.checkAndRecordAttempt(`recovery:${hashRateLimitKeyPart(cleanEmail)}:${ip}`);
 
     const userRow = await this.driver
       .prepare("SELECT id, email, role, organization_id, status FROM users WHERE email = ? AND status = 'active'")
