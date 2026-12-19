@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { startTransition, useEffect, useMemo, useRef, useState } from 'react';
 import { Disclosure, DisclosurePanel, Label, RadioButton, RadioField, RadioGroup, Text } from 'react-aria-components';
 import { planBaseSizeChange } from '../../../domain/measurementEngine';
 import type { TechPackProject } from '../../../domain/schemas';
@@ -42,7 +42,17 @@ export function StyleStep({ project, isReadOnly, actorId, view, onChange }: Styl
     [pendingBase, project, actorId],
   );
   const style = project.style;
-  const set = (field: StyleField) => (value: string) => onChange(setStyleField(project, field, value, now()));
+  const projectRef = useRef(project);
+  projectRef.current = project;
+  const [styleNameDraft, setStyleNameDraft] = useState(style.styleName);
+  const lastCommittedStyleNameRef = useRef(style.styleName);
+  useEffect(() => {
+    if (style.styleName !== lastCommittedStyleNameRef.current) {
+      lastCommittedStyleNameRef.current = style.styleName;
+      setStyleNameDraft(style.styleName);
+    }
+  }, [project.id, style.styleName]);
+  const set = (field: StyleField) => (value: string) => onChange(setStyleField(projectRef.current, field, value, now()));
   const kind = KIND_NAMES[style.categoryId as keyof typeof KIND_NAMES] ?? style.categoryId;
 
   const moreFields = (
@@ -89,11 +99,20 @@ export function StyleStep({ project, isReadOnly, actorId, view, onChange }: Styl
       <div className="grid gap-6 sm:grid-cols-2">
         <TextField
           label="Product name"
-          value={style.styleName}
-          onChange={set('styleName')}
+          value={styleNameDraft}
+          onChange={value => {
+            setStyleNameDraft(value);
+            lastCommittedStyleNameRef.current = value;
+            startTransition(() => set('styleName')(value));
+          }}
+          onBlur={() => {
+            if (styleNameDraft !== projectRef.current.style.styleName) {
+              set('styleName')(styleNameDraft);
+            }
+          }}
           isReadOnly={isReadOnly}
           isRequired
-          errorMessage={style.styleName.trim() ? null : STYLE_STEP.needName}
+          errorMessage={styleNameDraft.trim() ? null : STYLE_STEP.needName}
         />
         <TextField
           label="Style code"

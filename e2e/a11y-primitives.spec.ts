@@ -58,9 +58,6 @@ test('MaterialsStep tabs support arrow keys, Home/End, roving tabindex, and tabp
   await expect(fabricsTab).toHaveAttribute('tabindex', '-1');
   await expect(page.getByRole('tabpanel', { name: /Trims & Hardware/i })).toContainText('Trims & Hardware');
 
-  // Capture screenshot showing visible focus ring on active tab
-  await page.screenshot({ path: '/tmp/a11y-materials-tabs.png' });
-
   // End -> Colours
   await page.keyboard.press('End');
   await expect(coloursTab).toBeFocused();
@@ -116,8 +113,6 @@ test('DrawingCanvas ScrollableRegion omits tabIndex at 100% and pans with arrow 
   const afterRight = await viewport.evaluate(el => el.scrollLeft);
   expect(afterRight).toBeGreaterThan(beforeScroll);
 
-  await page.screenshot({ path: '/tmp/a11y-drawing-zoom-focus.png' });
-
   await page.keyboard.press('ArrowLeft');
   const afterLeft = await viewport.evaluate(el => el.scrollLeft);
   expect(afterLeft).toBeLessThan(afterRight);
@@ -168,8 +163,6 @@ test('FactoryPdfStudio ScrollableRegion omits tabIndex at 100% and pans with arr
   await page.keyboard.press('ArrowRight');
   const afterRight = await viewport.evaluate(el => el.scrollLeft);
   expect(afterRight).toBeGreaterThan(beforeScroll);
-
-  await page.screenshot({ path: '/tmp/a11y-pdf-zoom-focus.png' });
 });
 
 test('FileUploadButton renders visible focus outline and opens file dialog in ColourSheet, MaterialComplianceSheet, and FilesSection', async ({
@@ -201,8 +194,6 @@ test('FileUploadButton renders visible focus outline and opens file dialog in Co
   });
   expect(colourOutline.width).toBe('3px');
   expect(colourOutline.style).toBe('solid');
-
-  await page.screenshot({ path: '/tmp/a11y-colour-attach-focus.png' });
 
   const [colourChooser] = await Promise.all([
     page.waitForEvent('filechooser'),
