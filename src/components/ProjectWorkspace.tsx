@@ -832,6 +832,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                         focusedPomId={focusedPomId}
                         onFocusedPomHandled={() => setFocusedPomId(null)}
                         onChangeProjectDraft={changeDraft}
+                        onConvertProjectUnit={handleConvertProjectUnit}
                         onOpenDrawings={() => setPlace('drawings')}
                         focusTarget={pendingFocusTarget}
                         onConsumeFocusTarget={consumeFocusTarget}

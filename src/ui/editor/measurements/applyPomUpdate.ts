@@ -29,7 +29,8 @@ export function applyPomUpdate(
     previous.gradingMethod !== updated.gradingMethod ||
     previous.stepIncrement !== updated.stepIncrement ||
     previous.perSizeStepIncrements !== updated.perSizeStepIncrements ||
-    previous.gradingFormula !== updated.gradingFormula;
+    previous.gradingFormula !== updated.gradingFormula ||
+    previous.manualSizeOverrides !== updated.manualSizeOverrides;
   const nextPoms = project.pointsOfMeasure.map(pom => (pom.id === pomId ? updated : pom));
   return {
     ...project,

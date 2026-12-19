@@ -185,6 +185,141 @@ test('invalid inline measurement value links error alert via aria-describedby', 
   await expect(alert).toHaveAttribute('id', describedBy!);
 });
 
+test('inline Step (+/-) edit recalculates graded sizes and supports Cmd/Ctrl+D fill-down', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'Once is enough.');
+  const id = await createLargePack(page, 3);
+  await changeRows(page, id, pom => ({
+    ...pom,
+    gradingMethod: 'incremental',
+    stepIncrement: 1,
+    baseSizeValue: { ...pom.baseSizeValue, value: 50 },
+  }));
+  await openExpertMeasurements(page, id);
+
+  await cell(page, 'POM_001', 'stepIncrement').click();
+  await page.keyboard.press('Enter');
+  const box = cell(page, 'POM_001', 'stepIncrement').getByRole('textbox');
+  await box.fill('2.5');
+  await page.keyboard.press('Enter');
+
+  await expect(cell(page, 'POM_001', 'stepIncrement')).toHaveText('2.50');
+  await expect(cell(page, 'POM_001', 'size:L')).toHaveText('52.50');
+  await expect(cell(page, 'POM_001', 'size:S')).toHaveText('47.50');
+
+  // Active cell moved down to POM_002:stepIncrement after Enter — fill down with Cmd/Ctrl+D
+  await page.keyboard.press('ControlOrMeta+d');
+  await expect(cell(page, 'POM_002', 'stepIncrement')).toHaveText('2.50');
+  await expect(cell(page, 'POM_002', 'size:L')).toHaveText('52.50');
+});
+
+test('inline single-size override unlocks a graded cell and reverts back to rule', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'Once is enough.');
+  const id = await createLargePack(page, 2);
+  await changeRows(page, id, pom => ({
+    ...pom,
+    gradingMethod: 'incremental',
+    stepIncrement: 2,
+    baseSizeValue: { ...pom.baseSizeValue, value: 50 },
+  }));
+  await openExpertMeasurements(page, id);
+
+  const xlCell = cell(page, 'POM_001', 'size:XL');
+  await xlCell.click();
+  await xlCell.getByRole('button', { name: /Unlock .* XL override/i }).click();
+  const box = xlCell.getByRole('textbox');
+  await expect(box).toBeFocused();
+  await box.fill('61.5');
+  await page.keyboard.press('Enter');
+
+  await expect(xlCell).toHaveAttribute('data-overridden', 'true');
+  await expect(xlCell).toContainText('61.50');
+
+  await xlCell.click();
+  await xlCell.getByRole('button', { name: /Revert .* XL to grading rule/i }).click();
+  await expect(xlCell).not.toHaveAttribute('data-overridden', 'true');
+  await expect(xlCell).toContainText('54.00');
+});
+
+test('bulk actions drawer applies shared tolerances and grading step in one undoable step', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'Once is enough.');
+  const id = await createLargePack(page, 3);
+  await changeRows(page, id, pom => ({
+    ...pom,
+    gradingMethod: 'manual',
+    baseSizeValue: { ...pom.baseSizeValue, value: 50 },
+  }));
+  await openExpertMeasurements(page, id);
+
+  await page.getByRole('button', { name: 'Bulk check' }).click();
+  const bulk = page.getByRole('dialog', { name: 'Bulk check measurements' });
+  await expect(bulk).toBeVisible();
+  await bulk.getByLabel(/Select all/).click();
+
+  await bulk.getByLabel('Smaller by (−)').fill('0.75');
+  await bulk.getByLabel('Larger by (+)').fill('1.25');
+  await bulk.getByRole('button', { name: /Apply tolerances/ }).click();
+  await expect(bulk.getByRole('status')).toContainText('Updated tolerances on 3 measurements');
+
+  await bulk.getByLabel(/Step \(\+\/-\)/).fill('2');
+  await bulk.getByRole('button', { name: /Apply grading/ }).click();
+  await expect(bulk.getByRole('status')).toContainText('Updated grading on 3 measurements');
+
+  await bulk.getByRole('button', { name: 'Done', exact: true }).click();
+  await expect(cell(page, 'POM_001', 'toleranceMinus')).toHaveText('0.75');
+  await expect(cell(page, 'POM_001', 'tolerancePlus')).toHaveText('1.25');
+  await expect(cell(page, 'POM_001', 'stepIncrement')).toHaveText('2.00');
+  await expect(cell(page, 'POM_001', 'size:L')).toContainText('52.00');
+  await expect(cell(page, 'POM_003', 'size:L')).toContainText('52.00');
+});
+
+test('row actions duplicate active row and reorder rows up and down', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'Once is enough.');
+  const id = await createLargePack(page, 3);
+  await openExpertMeasurements(page, id);
+
+  const table = page.getByTestId('measurement-table');
+  const firstRowHeader = table.locator('tbody tr').nth(0).locator('th[role="rowheader"]');
+  await expect(firstRowHeader).toContainText('POM_001');
+
+  await table.getByRole('button', { name: 'Duplicate row' }).click();
+  await expect(table.locator('tbody tr')).toHaveCount(4);
+  const dupHeader = table.locator('tbody tr').nth(1).locator('th[role="rowheader"]');
+  await expect(dupHeader).toContainText('POM-04');
+  await expect(dupHeader).not.toContainText('Pin (');
+
+  await table.getByRole('button', { name: 'Move up' }).click();
+  await expect(table.locator('tbody tr').nth(0).locator('th[role="rowheader"]')).toContainText('POM-04');
+
+  await table.getByRole('button', { name: 'Move down' }).click();
+  await expect(table.locator('tbody tr').nth(1).locator('th[role="rowheader"]')).toContainText('POM-04');
+});
+
+test('inline cm/mm/in unit switcher converts measurements immediately and supports Undo', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'Once is enough.');
+  const id = await createLargePack(page, 2);
+  await changeRows(page, id, pom => ({
+    ...pom,
+    unit: 'cm',
+    gradingMethod: 'incremental',
+    stepIncrement: 2.54,
+    baseSizeValue: { ...pom.baseSizeValue, value: 50.8 },
+  }));
+  await openExpertMeasurements(page, id);
+
+  const unitGroup = page.getByTestId('measurement-table-unit');
+  await expect(unitGroup.getByRole('button', { name: 'cm', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(cell(page, 'POM_001', 'base')).toHaveText('50.80');
+
+  await unitGroup.getByRole('button', { name: 'in', exact: true }).click();
+  await expect(unitGroup.getByRole('button', { name: 'in', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(cell(page, 'POM_001', 'base')).toHaveText('20.00');
+  await expect(cell(page, 'POM_001', 'stepIncrement')).toHaveText('1.00');
+
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(unitGroup.getByRole('button', { name: 'cm', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(cell(page, 'POM_001', 'base')).toHaveText('50.80');
+});
+
 test('at 1280x800 all default size columns fit without clipping and diagram drawer toggles on demand', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'Desktop 1280x800 check.');
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -214,7 +349,7 @@ test('at 1280x800 all default size columns fit without clipping and diagram draw
   });
   expect(layoutCheck.scrolls).toBe(false);
   expect(layoutCheck.headers.map(h => h.text)).toEqual(
-    expect.arrayContaining(['Measurement', 'Tol −', 'Tol +']),
+    expect.arrayContaining(['Measurement', 'Step', 'Tol −', 'Tol +']),
   );
   for (const h of layoutCheck.headers) {
     expect(h.clipped, `header "${h.text}" should not clip`).toBe(false);
