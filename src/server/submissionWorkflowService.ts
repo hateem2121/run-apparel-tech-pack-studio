@@ -41,6 +41,7 @@ import {
   FeedbackResolutionHistoryEntry,
   RecordReviewDecisionRequest,
   RecordReviewDecisionRequestSchema,
+  StaffQueueFilter,
   StaffQueueFilterInput,
   StaffQueueFilterSchema,
   StaffVerifyFeedbackRequest,
@@ -207,9 +208,9 @@ const SUBMISSION_SUMMARY_SELECT_SQL = `
     s.review_status,
     s.feedback_json,
     p.organization_id AS project_org_id,
-    COALESCE(json_extract(s.immutable_payload_json, '$.style.styleCode'), p.style_code) AS project_style_code,
-    COALESCE(json_extract(s.immutable_payload_json, '$.style.styleName'), p.style_name) AS project_name,
-    COALESCE(json_extract(s.immutable_payload_json, '$.style.categoryId'), p.category_id) AS project_category_id,
+    COALESCE(m.style_code, json_extract(s.immutable_payload_json, '$.style.styleCode'), p.style_code) AS project_style_code,
+    COALESCE(m.style_name, json_extract(s.immutable_payload_json, '$.style.styleName'), p.style_name) AS project_name,
+    COALESCE(m.category_id, json_extract(s.immutable_payload_json, '$.style.categoryId'), p.category_id) AS project_category_id,
     m.submission_sequence AS meta_submission_sequence,
     m.submission_state AS meta_submission_state,
     m.factory_approval_status AS meta_factory_approval_status,
@@ -248,6 +249,311 @@ const SUBMISSION_SUMMARY_SELECT_SQL = `
   INNER JOIN projects p ON p.id = s.project_id
   LEFT JOIN submission_records_meta m ON m.submission_id = s.id
 `;
+
+const EFFECTIVE_SUBMISSION_STATE_SQL = `
+  COALESCE(
+    NULLIF(m.submission_state, ''),
+    CASE s.review_status
+      WHEN 'accepted' THEN 'staff_accepted'
+      WHEN 'revision_requested' THEN 'revision_requested'
+      ELSE 'submitted_awaiting_review'
+    END
+  )
+`;
+
+const EFFECTIVE_UPDATED_AT_SQL = `COALESCE(NULLIF(m.updated_at, ''), s.submitted_at)`;
+
+const EFFECTIVE_TITLE_SQL = `
+  COALESCE(
+    NULLIF(m.title, ''),
+    'Submission #' || COALESCE(m.submission_sequence, 1) || ' — Rev ' || s.submitted_revision
+  )
+`;
+
+export const REVIEW_QUEUE_STATE_FACETS_SQL = `
+  SELECT
+    ${EFFECTIVE_SUBMISSION_STATE_SQL} AS submission_state,
+    COUNT(*) AS cnt
+  FROM submissions s
+  INNER JOIN projects p ON p.id = s.project_id
+  LEFT JOIN submission_records_meta m ON m.submission_id = s.id
+  GROUP BY 1
+`;
+
+export const REVIEW_QUEUE_ORG_FACETS_SQL = `
+  SELECT
+    g.organization_id AS organization_id,
+    (SELECT u.organization_name FROM users u WHERE u.organization_id = g.organization_id LIMIT 1) AS org_name_lookup,
+    g.cnt AS cnt
+  FROM (
+    SELECT
+      p.organization_id AS organization_id,
+      COUNT(*) AS cnt
+    FROM submissions s
+    INNER JOIN projects p ON p.id = s.project_id
+    GROUP BY p.organization_id
+  ) g
+`;
+
+function resolveOrganizationName(orgId: string, orgNameLookup: string | null): string {
+  return (
+    orgNameLookup ||
+    (orgId === 'org_customer_alpha'
+      ? 'Atelier Nord Athletics'
+      : orgId === 'org_customer_beta'
+        ? 'Vertex Track Club'
+        : orgId)
+  );
+}
+
+export function buildStaffReviewQueueSql(params: {
+  filter: StaffQueueFilter;
+  actorUserId: string;
+  matchingOrgIds: string[];
+  limit: number;
+  offset: number;
+}): {
+  countSql: string;
+  countParams: Array<string | number | null>;
+  pageSql: string;
+  pageParams: Array<string | number | null>;
+} {
+  const { filter, actorUserId, matchingOrgIds, limit, offset } = params;
+  const conditions: string[] = [];
+  const whereParams: Array<string | number | null> = [];
+
+  if (filter.state === 'active_queue') {
+    conditions.push(
+      `(m.submission_state IN ('submitted_awaiting_review', 'in_technical_review')
+        OR ((m.submission_state IS NULL OR m.submission_state = '')
+            AND s.review_status NOT IN ('accepted', 'revision_requested')))`
+    );
+  } else if (filter.state === 'submitted_awaiting_review') {
+    conditions.push(
+      `(m.submission_state = 'submitted_awaiting_review'
+        OR ((m.submission_state IS NULL OR m.submission_state = '')
+            AND s.review_status NOT IN ('accepted', 'revision_requested')))`
+    );
+  } else if (filter.state === 'staff_accepted') {
+    conditions.push(
+      `(m.submission_state = 'staff_accepted'
+        OR ((m.submission_state IS NULL OR m.submission_state = '')
+            AND s.review_status = 'accepted'))`
+    );
+  } else if (filter.state === 'revision_requested') {
+    conditions.push(
+      `(m.submission_state = 'revision_requested'
+        OR ((m.submission_state IS NULL OR m.submission_state = '')
+            AND s.review_status = 'revision_requested'))`
+    );
+  } else if (filter.state !== 'all') {
+    conditions.push('m.submission_state = ?');
+    whereParams.push(filter.state);
+  }
+
+  if (filter.organizationId && filter.organizationId !== 'all') {
+    conditions.push('p.organization_id = ?');
+    whereParams.push(filter.organizationId);
+  }
+
+  if (filter.categoryId && filter.categoryId !== 'all') {
+    conditions.push('COALESCE(m.category_id, p.category_id) = ?');
+    whereParams.push(filter.categoryId);
+  }
+
+  if (filter.assignment === 'unassigned') {
+    conditions.push("(m.assigned_reviewer_user_id IS NULL OR m.assigned_reviewer_user_id = '')");
+  } else if (filter.assignment === 'assigned_to_me') {
+    conditions.push('m.assigned_reviewer_user_id = ?');
+    whereParams.push(actorUserId);
+  }
+
+  const trimmedSearch = filter.search?.trim() ?? '';
+  if (trimmedSearch.length > 0) {
+    const q = trimmedSearch.toLowerCase();
+    const searchClauses = [
+      "INSTR(LOWER(COALESCE(m.style_code, p.style_code, '')), ?) > 0",
+      "INSTR(LOWER(COALESCE(m.style_name, p.style_name, '')), ?) > 0",
+      "INSTR(LOWER(COALESCE(s.submitted_by_name, '')), ?) > 0",
+      `INSTR(LOWER(${EFFECTIVE_TITLE_SQL}), ?) > 0`,
+      'INSTR(LOWER(s.id), ?) > 0',
+    ];
+    whereParams.push(q, q, q, q, q);
+
+    if (matchingOrgIds.length > 0) {
+      const placeholders = matchingOrgIds.map(() => '?').join(', ');
+      searchClauses.push(`p.organization_id IN (${placeholders})`);
+      whereParams.push(...matchingOrgIds);
+    }
+
+    conditions.push(`(${searchClauses.join(' OR ')})`);
+  }
+
+  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+
+  const countSql = `
+    SELECT COUNT(*) AS total_count
+    FROM submissions s
+    INNER JOIN projects p ON p.id = s.project_id
+    LEFT JOIN submission_records_meta m ON m.submission_id = s.id
+    ${whereClause}
+  `;
+
+  let extraSortSelect = '';
+  let innerOrderBy = '';
+  let outerOrderBy = '';
+
+  if (filter.sortBy === 'submitted_desc') {
+    extraSortSelect = ', s.submitted_at AS _sort_submitted_at';
+    innerOrderBy = 's.submitted_at DESC, s.id ASC';
+    outerOrderBy = 'pi._sort_submitted_at DESC, pi.id ASC';
+  } else if (filter.sortBy === 'submitted_asc') {
+    extraSortSelect = ', s.submitted_at AS _sort_submitted_at';
+    innerOrderBy = 's.submitted_at ASC, s.id DESC';
+    outerOrderBy = 'pi._sort_submitted_at ASC, pi.id DESC';
+  } else if (filter.sortBy === 'updated_desc') {
+    extraSortSelect = `, ${EFFECTIVE_UPDATED_AT_SQL} AS _sort_updated_at`;
+    innerOrderBy = '_sort_updated_at DESC, s.id ASC';
+    outerOrderBy = 'pi._sort_updated_at DESC, pi.id ASC';
+  } else {
+    extraSortSelect = `,
+      s.submitted_at AS _sort_submitted_at,
+      CASE
+        WHEN ${EFFECTIVE_SUBMISSION_STATE_SQL} = 'submitted_awaiting_review'
+          AND m.previous_submission_id IS NOT NULL
+          AND m.previous_submission_id != '' THEN 1
+        WHEN ${EFFECTIVE_SUBMISSION_STATE_SQL} = 'submitted_awaiting_review' THEN 2
+        WHEN ${EFFECTIVE_SUBMISSION_STATE_SQL} = 'in_technical_review' THEN 3
+        WHEN ${EFFECTIVE_SUBMISSION_STATE_SQL} = 'revision_requested' THEN 4
+        ELSE 5
+      END AS _sort_tier,
+      CASE
+        WHEN ${EFFECTIVE_SUBMISSION_STATE_SQL} = 'submitted_awaiting_review' THEN s.submitted_at
+        WHEN ${EFFECTIVE_SUBMISSION_STATE_SQL} = 'in_technical_review' THEN ${EFFECTIVE_UPDATED_AT_SQL}
+        ELSE NULL
+      END AS _sort_asc_ts,
+      CASE
+        WHEN ${EFFECTIVE_SUBMISSION_STATE_SQL} = 'revision_requested' THEN ${EFFECTIVE_UPDATED_AT_SQL}
+        WHEN ${EFFECTIVE_SUBMISSION_STATE_SQL} NOT IN ('submitted_awaiting_review', 'in_technical_review') THEN s.submitted_at
+        ELSE NULL
+      END AS _sort_desc_ts`;
+    innerOrderBy = '_sort_tier ASC, _sort_asc_ts ASC, _sort_desc_ts DESC, s.submitted_at DESC, s.id ASC';
+    outerOrderBy = 'pi._sort_tier ASC, pi._sort_asc_ts ASC, pi._sort_desc_ts DESC, pi._sort_submitted_at DESC, pi.id ASC';
+  }
+
+  const pageSql = `
+    WITH page_ids AS MATERIALIZED (
+      SELECT
+        s.id${extraSortSelect}
+      FROM submissions s
+      INNER JOIN projects p ON p.id = s.project_id
+      LEFT JOIN submission_records_meta m ON m.submission_id = s.id
+      ${whereClause}
+      ORDER BY ${innerOrderBy}
+      LIMIT ? OFFSET ?
+    ),
+    frozen_counts AS (
+      SELECT
+        fa.submission_id,
+        COUNT(*) AS frozen_assets_count
+      FROM submission_frozen_assets fa
+      WHERE fa.submission_id IN (SELECT id FROM page_ids)
+      GROUP BY fa.submission_id
+    ),
+    feedback_counts AS (
+      SELECT
+        fi.submission_id,
+        SUM(CASE WHEN fi.status IN ('open', 'customer_addressed') THEN 1 ELSE 0 END) AS open_feedback_count,
+        COUNT(*) AS total_feedback_count
+      FROM submission_feedback_items fi
+      WHERE fi.submission_id IN (SELECT id FROM page_ids)
+      GROUP BY fi.submission_id
+    ),
+    latest_decisions AS (
+      SELECT
+        submission_id,
+        decision AS latest_decision_type,
+        created_at AS latest_decision_at,
+        reviewer_name AS latest_decision_by_name
+      FROM (
+        SELECT
+          d.submission_id,
+          d.decision,
+          d.created_at,
+          d.reviewer_name,
+          ROW_NUMBER() OVER (
+            PARTITION BY d.submission_id
+            ORDER BY d.created_at DESC, d.id DESC
+          ) AS rn
+        FROM submission_review_decisions d
+        WHERE d.submission_id IN (SELECT id FROM page_ids)
+      )
+      WHERE rn = 1
+    )
+    SELECT
+      s.id,
+      s.project_id,
+      s.submitted_revision,
+      s.submitted_by_user_id,
+      s.submitted_by_name,
+      s.submitted_at,
+      s.customer_notes,
+      s.review_status,
+      s.feedback_json,
+      p.organization_id AS project_org_id,
+      COALESCE(m.style_code, p.style_code) AS project_style_code,
+      COALESCE(m.style_name, p.style_name) AS project_name,
+      COALESCE(m.category_id, p.category_id) AS project_category_id,
+      m.submission_sequence AS meta_submission_sequence,
+      m.submission_state AS meta_submission_state,
+      m.factory_approval_status AS meta_factory_approval_status,
+      m.factory_approval_evidence_json AS meta_factory_approval_evidence_json,
+      m.title AS meta_title,
+      m.development_questions AS meta_development_questions,
+      m.requested_review_areas_json AS meta_requested_review_areas_json,
+      m.previous_submission_id AS meta_previous_submission_id,
+      m.superseded_by_submission_id AS meta_superseded_by_submission_id,
+      m.assigned_reviewer_user_id AS meta_assigned_reviewer_user_id,
+      m.assigned_reviewer_name AS meta_assigned_reviewer_name,
+      m.assigned_at AS meta_assigned_at,
+      m.snapshot_sha256_hex AS meta_snapshot_sha256_hex,
+      m.drawings_sha256_hex AS meta_drawings_sha256_hex,
+      m.submitted_pdf_r2_key AS meta_submitted_pdf_r2_key,
+      m.submitted_pdf_sha256_hex AS meta_submitted_pdf_sha256_hex,
+      m.submitted_pdf_size_bytes AS meta_submitted_pdf_size_bytes,
+      m.submitted_pdf_page_count AS meta_submitted_pdf_page_count,
+      m.submitted_pdf_status_label AS meta_submitted_pdf_status_label,
+      m.validation_warnings_count AS meta_validation_warnings_count,
+      m.validation_errors_count AS meta_validation_errors_count,
+      m.state_version AS meta_state_version,
+      m.withdrawn_at AS meta_withdrawn_at,
+      m.withdrawn_by_user_id AS meta_withdrawn_by_user_id,
+      m.withdrawal_reason AS meta_withdrawal_reason,
+      m.retention_policy_state AS meta_retention_policy_state,
+      m.updated_at AS meta_updated_at,
+      COALESCE(fc.frozen_assets_count, 0) AS frozen_assets_count,
+      COALESCE(fbc.open_feedback_count, 0) AS open_feedback_count,
+      COALESCE(fbc.total_feedback_count, 0) AS total_feedback_count,
+      ld.latest_decision_type,
+      ld.latest_decision_at,
+      ld.latest_decision_by_name
+    FROM page_ids pi
+    INNER JOIN submissions s ON s.id = pi.id
+    INNER JOIN projects p ON p.id = s.project_id
+    LEFT JOIN submission_records_meta m ON m.submission_id = s.id
+    LEFT JOIN frozen_counts fc ON fc.submission_id = pi.id
+    LEFT JOIN feedback_counts fbc ON fbc.submission_id = pi.id
+    LEFT JOIN latest_decisions ld ON ld.submission_id = pi.id
+    ORDER BY ${outerOrderBy}
+  `;
+
+  return {
+    countSql,
+    countParams: whereParams,
+    pageSql,
+    pageParams: [...whereParams, limit, offset],
+  };
+}
 
 function mapLegacyStatusToWorkflowState(
   reviewStatus: 'pending_staff_review' | 'accepted' | 'revision_requested'
@@ -291,13 +597,7 @@ function hydrateSummaryRow(row: RawSubmissionJoinedRow): EnrichedSubmissionSumma
     }
   }
 
-  const orgName =
-    row.org_name_lookup ||
-    (row.project_org_id === 'org_customer_alpha'
-      ? 'Atelier Nord Athletics'
-      : row.project_org_id === 'org_customer_beta'
-        ? 'Vertex Track Club'
-        : row.project_org_id);
+  const orgName = resolveOrganizationName(row.project_org_id, row.org_name_lookup);
 
   const summary: EnrichedSubmissionSummary = {
     id: row.id,
@@ -419,8 +719,9 @@ export class SubmissionWorkflowService {
           submission_state, factory_approval_status, title, development_questions,
           requested_review_areas_json, snapshot_sha256_hex, drawings_sha256_hex,
           validation_warnings_count, validation_errors_count, validation_snapshot_json,
-          state_version, commit_stage, retention_policy_state, updated_at
-        ) VALUES (?, ?, ?, ?, ?, 'not_approved', ?, '', '[]', ?, ?, ?, ?, ?, 1, 'committed', 'retained_immutable', ?)`
+          state_version, commit_stage, retention_policy_state, updated_at,
+          style_code, style_name, category_id
+        ) VALUES (?, ?, ?, ?, ?, 'not_approved', ?, '', '[]', ?, ?, ?, ?, ?, 1, 'committed', 'retained_immutable', ?, ?, ?, ?)`
       )
       .bind(
         legacy.id,
@@ -434,7 +735,10 @@ export class SubmissionWorkflowService {
         validation.counts.warnings,
         validation.counts.errors,
         JSON.stringify(validation),
-        legacy.submitted_at
+        legacy.submitted_at,
+        parsedProject.style?.styleCode ?? null,
+        parsedProject.style?.styleName ?? null,
+        parsedProject.style?.categoryId ?? null
       )
       .run();
   }
@@ -1139,7 +1443,8 @@ export class SubmissionWorkflowService {
               submitted_pdf_r2_key, submitted_pdf_sha256_hex, submitted_pdf_size_bytes,
               submitted_pdf_page_count, submitted_pdf_status_label,
               validation_warnings_count, validation_errors_count, validation_snapshot_json,
-              idempotency_key, state_version, commit_stage, retention_policy_state, updated_at
+              idempotency_key, state_version, commit_stage, retention_policy_state, updated_at,
+              style_code, style_name, category_id
             ) VALUES (
               ?, ?, ?, ?,
               'submitted_awaiting_review', 'not_approved', NULL,
@@ -1149,7 +1454,8 @@ export class SubmissionWorkflowService {
               ?, ?, ?,
               ?, ?,
               ?, ?, ?,
-              ?, 1, 'committed', 'retained_immutable', ?
+              ?, 1, 'committed', 'retained_immutable', ?,
+              ?, ?, ?
             )`
           )
           .bind(
@@ -1173,7 +1479,10 @@ export class SubmissionWorkflowService {
             validationReport.counts.errors,
             JSON.stringify(validationReport),
             input.idempotencyKey ?? null,
-            now
+            now,
+            project.style.styleCode,
+            project.style.styleName,
+            project.style.categoryId
           )
       );
 
@@ -1461,16 +1770,19 @@ export class SubmissionWorkflowService {
 
     const filter = StaffQueueFilterSchema.parse(rawFilter ?? {});
 
-    // Fetch lightweight summary rows (never reads immutable_payload_json!)
-    const allRows = await this.store.driver
-      .prepare(`${SUBMISSION_SUMMARY_SELECT_SQL} ORDER BY s.submitted_at DESC`)
-      .all<RawSubmissionJoinedRow>();
+    // 1. Compute global state and organization facets via lightweight SQL GROUP BY
+    //    (never reads immutable_payload_json or child tables).
+    const [stateFacetRows, orgFacetRows] = await Promise.all([
+      this.store.driver
+        .prepare(REVIEW_QUEUE_STATE_FACETS_SQL)
+        .all<{ submission_state: string; cnt: number }>(),
+      this.store.driver
+        .prepare(REVIEW_QUEUE_ORG_FACETS_SQL)
+        .all<{ organization_id: string; org_name_lookup: string | null; cnt: number }>(),
+    ]);
 
-    const allSummaries = allRows.map(hydrateSummaryRow);
-
-    // Compute facets across all submitted items
     const stateCounts: Record<string, number> = {
-      all: allSummaries.length,
+      all: 0,
       active_queue: 0,
       submitted_awaiting_review: 0,
       in_technical_review: 0,
@@ -1480,90 +1792,84 @@ export class SubmissionWorkflowService {
       superseded: 0,
       archived: 0,
     };
-    const orgMap = new Map<string, { organizationId: string; organizationName: string; count: number }>();
 
-    for (const s of allSummaries) {
-      stateCounts[s.submissionState] = (stateCounts[s.submissionState] ?? 0) + 1;
+    for (const row of stateFacetRows) {
+      const cnt = Number(row.cnt ?? 0);
+      stateCounts.all += cnt;
+      stateCounts[row.submission_state] = (stateCounts[row.submission_state] ?? 0) + cnt;
       if (
-        s.submissionState === 'submitted_awaiting_review' ||
-        s.submissionState === 'in_technical_review'
+        row.submission_state === 'submitted_awaiting_review' ||
+        row.submission_state === 'in_technical_review'
       ) {
-        stateCounts.active_queue += 1;
-      }
-      const existingOrg = orgMap.get(s.organizationId);
-      if (existingOrg) {
-        existingOrg.count += 1;
-      } else {
-        orgMap.set(s.organizationId, {
-          organizationId: s.organizationId,
-          organizationName: s.organizationName,
-          count: 1,
-        });
+        stateCounts.active_queue += cnt;
       }
     }
 
-    // Apply filters deterministically
-    let filtered = allSummaries;
+    const orgNameLookupById = new Map<string, string | null>();
+    const organizations = orgFacetRows
+      .map((row) => {
+        orgNameLookupById.set(row.organization_id, row.org_name_lookup ?? null);
+        return {
+          organizationId: row.organization_id,
+          organizationName: resolveOrganizationName(row.organization_id, row.org_name_lookup),
+          count: Number(row.cnt ?? 0),
+        };
+      })
+      .sort((a, b) => a.organizationName.localeCompare(b.organizationName));
 
-    if (filter.state === 'active_queue') {
-      filtered = filtered.filter(
-        (s) =>
-          s.submissionState === 'submitted_awaiting_review' ||
-          s.submissionState === 'in_technical_review'
-      );
-    } else if (filter.state !== 'all') {
-      filtered = filtered.filter((s) => s.submissionState === filter.state);
-    }
+    const trimmedSearch = filter.search?.trim().toLowerCase() ?? '';
+    const matchingOrgIds =
+      trimmedSearch.length > 0
+        ? organizations
+            .filter((org) => org.organizationName.toLowerCase().includes(trimmedSearch))
+            .map((org) => org.organizationId)
+        : [];
 
-    if (filter.organizationId && filter.organizationId !== 'all') {
-      filtered = filtered.filter((s) => s.organizationId === filter.organizationId);
-    }
-
-    if (filter.categoryId && filter.categoryId !== 'all') {
-      filtered = filtered.filter((s) => s.categoryId === filter.categoryId);
-    }
-
-    if (filter.assignment === 'unassigned') {
-      filtered = filtered.filter((s) => !s.assignedReviewerUserId);
-    } else if (filter.assignment === 'assigned_to_me') {
-      filtered = filtered.filter((s) => s.assignedReviewerUserId === actor.userId);
-    }
-
-    if (filter.search && filter.search.trim().length > 0) {
-      const q = filter.search.trim().toLowerCase();
-      filtered = filtered.filter(
-        (s) =>
-          s.styleCode.toLowerCase().includes(q) ||
-          s.styleName.toLowerCase().includes(q) ||
-          s.organizationName.toLowerCase().includes(q) ||
-          s.submittedByName.toLowerCase().includes(q) ||
-          s.title.toLowerCase().includes(q) ||
-          s.id.toLowerCase().includes(q)
-      );
-    }
-
-    // Apply explicit deterministic sorting (no fabricated urgency scores)
-    filtered.sort((a, b) => {
-      if (filter.sortBy === 'submitted_desc') {
-        return Date.parse(b.submittedAt) - Date.parse(a.submittedAt);
-      }
-      if (filter.sortBy === 'submitted_asc') {
-        return Date.parse(a.submittedAt) - Date.parse(b.submittedAt);
-      }
-      if (filter.sortBy === 'updated_desc') {
-        return Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
-      }
-      const pa = computeExplicitQueuePriority(a);
-      const pb = computeExplicitQueuePriority(b);
-      if (pa.tier !== pb.tier) return pa.tier - pb.tier;
-      return pa.sortTimestamp - pb.sortTimestamp;
+    // 2. Count filtered matches in SQLite so out-of-range page numbers can be clamped
+    const initialQueries = buildStaffReviewQueueSql({
+      filter,
+      actorUserId: actor.userId,
+      matchingOrgIds,
+      limit: filter.pageSize,
+      offset: 0,
     });
 
-    const totalCount = filtered.length;
+    const countRow = await this.store.driver
+      .prepare(initialQueries.countSql)
+      .bind(...initialQueries.countParams)
+      .first<{ total_count: number }>();
+
+    const totalCount = Number(countRow?.total_count ?? 0);
     const totalPages = Math.max(1, Math.ceil(totalCount / filter.pageSize));
     const safePage = Math.min(filter.page, totalPages);
-    const startIdx = (safePage - 1) * filter.pageSize;
-    const items = filtered.slice(startIdx, startIdx + filter.pageSize);
+    const offset = (safePage - 1) * filter.pageSize;
+
+    // 3. Fetch only the requested page with SQL sorting, LIMIT/OFFSET, and page-scoped CTE enrichment
+    let items: EnrichedSubmissionSummary[] = [];
+    if (totalCount > 0) {
+      const pageQuery =
+        offset === 0
+          ? initialQueries
+          : buildStaffReviewQueueSql({
+              filter,
+              actorUserId: actor.userId,
+              matchingOrgIds,
+              limit: filter.pageSize,
+              offset,
+            });
+
+      const pageRows = await this.store.driver
+        .prepare(pageQuery.pageSql)
+        .bind(...pageQuery.pageParams)
+        .all<Omit<RawSubmissionJoinedRow, 'org_name_lookup'>>();
+
+      items = pageRows.map((row) =>
+        hydrateSummaryRow({
+          ...row,
+          org_name_lookup: orgNameLookupById.get(row.project_org_id) ?? null,
+        })
+      );
+    }
 
     return {
       items,
@@ -1572,9 +1878,7 @@ export class SubmissionWorkflowService {
       pageSize: filter.pageSize,
       totalPages,
       stateCounts,
-      organizations: Array.from(orgMap.values()).sort((a, b) =>
-        a.organizationName.localeCompare(b.organizationName)
-      ),
+      organizations,
       priorityPolicySummary:
         'Revised packs waiting for review come first, followed by new packs waiting for review. Older packs come first within each group. Next are packs already in review, packs waiting for changes, and past submissions.',
     };
