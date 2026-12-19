@@ -209,11 +209,10 @@ export default function App() {
   const [emailDeliveryMode, setEmailDeliveryMode] = useState<'email' | 'development_outbox' | 'unavailable'>('unavailable');
   const [bootstrapStatus, setBootstrapStatus] = useState<{
     isBootstrapped: boolean;
-    adminCount: number;
+    adminCount?: number;
     bootstrapTokenConfigured: boolean;
   }>({
     isBootstrapped: false,
-    adminCount: 0,
     bootstrapTokenConfigured: true,
   });
   const [availableFixtures, setAvailableFixtures] = useState<Array<ActorIdentity & { key: string }>>(

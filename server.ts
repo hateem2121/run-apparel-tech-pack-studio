@@ -360,10 +360,20 @@ export function createTechPackExpressApp(options?: {
     next();
   });
 
+  const formatBootstrapStatus = (
+    status: Awaited<ReturnType<typeof activeAccountSvc.getBootstrapStatus>>,
+    includeAdminDetails: boolean
+  ) =>
+    includeAdminDetails
+      ? status
+      : {
+          isBootstrapped: status.isBootstrapped,
+          bootstrapTokenConfigured: status.bootstrapTokenConfigured,
+        };
+
   // 1. System, Database Abstraction & Authentication Status
   app.get('/api/v1/system/status', async (req, res) => {
     try {
-      const diag = activeStore.getDiagnostics();
       const bootstrapStatus = await activeAccountSvc.getBootstrapStatus(env);
       const devFixturesEnabled = isDevAuthFixturesAllowed(env);
 
@@ -391,6 +401,30 @@ export function createTechPackExpressApp(options?: {
         authMode = 'development_fixture_preview';
       }
 
+      const isAdmin = activeActor?.role === 'admin';
+      const baseResponse = {
+        product: 'RUN APPAREL Tech Pack Studio',
+        emailDeliveryMode,
+        authenticated: authMode === 'session_cookie',
+        authMode,
+        csrfToken,
+        devAuthFixturesEnabled: devFixturesEnabled,
+        bootstrapStatus: formatBootstrapStatus(bootstrapStatus, isAdmin),
+        activeActor,
+        availableDevFixtures: devFixturesEnabled
+          ? Object.entries(DEV_FIXTURE_IDENTITIES).map(([key, val]) => ({
+              key,
+              ...val,
+            }))
+          : [],
+      };
+
+      if (!isAdmin) {
+        res.json(baseResponse);
+        return;
+      }
+
+      const diag = activeStore.getDiagnostics();
       const configuredInvitationTtlHours = Math.max(
         1,
         Number.parseInt(env.INVITATION_TTL_HOURS || String(DEFAULT_INVITATION_TTL_HOURS), 10) ||
@@ -404,7 +438,7 @@ export function createTechPackExpressApp(options?: {
       const vectorCraftWasmReady = vectorCraftInstalled(vectorCraftDirectory(env));
 
       res.json({
-        product: 'RUN APPAREL Tech Pack Studio',
+        ...baseResponse,
         milestone:
           'Milestone 9 — Secure Customer Submissions, Technical Review, Structured Feedback & Immutable Snapshots',
         templateLibrarySummary: activeStore.getTemplateCatalogSummarySync(),
@@ -416,7 +450,6 @@ export function createTechPackExpressApp(options?: {
         dataLossDisclaimer: diag.dataLossDisclaimer,
         r2AssetAdapter: activeR2.driverName,
         emailDeliveryAdapter: activeAccountSvc.emailAdapter.adapterName,
-        emailDeliveryMode,
         invitationTtlHours: configuredInvitationTtlHours,
         sessionTtlHours: configuredSessionTtlHours,
         drawingEngine: {
@@ -426,18 +459,6 @@ export function createTechPackExpressApp(options?: {
         },
         tablesInitialized: diag.tablesInitialized,
         appliedMigrations: diag.appliedMigrations,
-        authenticated: authMode === 'session_cookie',
-        authMode,
-        csrfToken,
-        devAuthFixturesEnabled: devFixturesEnabled,
-        bootstrapStatus,
-        activeActor,
-        availableDevFixtures: devFixturesEnabled
-          ? Object.entries(DEV_FIXTURE_IDENTITIES).map(([key, val]) => ({
-              key,
-              ...val,
-            }))
-          : [],
       });
     } catch (err) {
       handleApiError(res, err);
@@ -464,7 +485,7 @@ export function createTechPackExpressApp(options?: {
             authenticated: false,
             authMode: 'unauthenticated',
             devAuthFixturesEnabled: devFixturesEnabled,
-            bootstrapStatus,
+            bootstrapStatus: formatBootstrapStatus(bootstrapStatus, false),
             error: 'Session expired, revoked, or account suspended.',
           });
           return;
@@ -477,7 +498,10 @@ export function createTechPackExpressApp(options?: {
           csrfToken: validated.csrfToken,
           activeSessions,
           devAuthFixturesEnabled: devFixturesEnabled,
-          bootstrapStatus,
+          bootstrapStatus: formatBootstrapStatus(
+            bootstrapStatus,
+            validated.actor.role === 'admin'
+          ),
         });
         return;
       }
@@ -491,7 +515,7 @@ export function createTechPackExpressApp(options?: {
           authMode: 'development_fixture_preview',
           actor,
           devAuthFixturesEnabled: true,
-          bootstrapStatus,
+          bootstrapStatus: formatBootstrapStatus(bootstrapStatus, actor.role === 'admin'),
         });
         return;
       }
@@ -500,7 +524,7 @@ export function createTechPackExpressApp(options?: {
         authenticated: false,
         authMode: 'unauthenticated',
         devAuthFixturesEnabled: false,
-        bootstrapStatus,
+        bootstrapStatus: formatBootstrapStatus(bootstrapStatus, false),
       });
     } catch (err) {
       handleApiError(res, err);
