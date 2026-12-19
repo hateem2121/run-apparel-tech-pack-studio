@@ -9,6 +9,7 @@ import {
 } from '../../../domain/sampleSchemas';
 import type { ColorwayVariant, TechPackProject } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
+import { blobToBase64 } from '../../../services/browserUpload';
 import { Button } from '../../components/Button';
 import { DecimalField } from '../../components/DecimalField';
 import { MediaAttachmentStrip } from '../../components/MediaAttachmentStrip';
@@ -44,15 +45,6 @@ export type ColourSheetProps = {
 
 const now = () => new Date().toISOString();
 const DEFAULT_PICKER_VALUE = [String.fromCharCode(35), '1d1f1a'].join('');
-
-async function fileToBase64(file: File): Promise<string> {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  }
-  return btoa(binary);
-}
 
 export function ColourSheet({
   project,
@@ -91,7 +83,7 @@ export function ColourSheet({
       const { asset } = await techPackApiClient.uploadProjectAsset(project.id, {
         fileName: file.name,
         mimeType: isSpectral ? 'text/plain' : mimeType,
-        contentBase64OrUtf8: await fileToBase64(file),
+        contentBase64OrUtf8: await blobToBase64(file),
         encoding: 'base64',
         assetCategory: 'color_swatch',
         isSubmissionShared: true,

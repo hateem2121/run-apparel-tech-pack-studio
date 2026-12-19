@@ -25,6 +25,7 @@ import {
 import { COUNTRY_NAMES } from '../../../domain/labelSheetEngine';
 import type { MaterialSpec, TechPackProject } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
+import { blobToBase64 } from '../../../services/browserUpload';
 import { Button } from '../../components/Button';
 import { DecimalField } from '../../components/DecimalField';
 import { normalizeOptionalIsoDate } from '../../components/measureInput';
@@ -45,15 +46,6 @@ import {
 
 const now = () => new Date().toISOString();
 const COUNTRY_OPTIONS = Object.entries(COUNTRY_NAMES).toSorted((a, b) => a[1].localeCompare(b[1]));
-
-async function fileToBase64(file: File): Promise<string> {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  }
-  return btoa(binary);
-}
 
 const CERT_STATE_LABEL = {
   valid: { text: 'Valid', tone: 'done' as const },
@@ -92,7 +84,7 @@ export function MaterialComplianceSheet({
       const { asset } = await techPackApiClient.uploadProjectAsset(project.id, {
         fileName: file.name,
         mimeType: file.type || 'application/pdf',
-        contentBase64OrUtf8: await fileToBase64(file),
+        contentBase64OrUtf8: await blobToBase64(file),
         encoding: 'base64',
         assetCategory: 'specification_doc',
         isSubmissionShared: true,

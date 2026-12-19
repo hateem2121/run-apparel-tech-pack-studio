@@ -2,6 +2,7 @@ import { FileText, Paperclip, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import type { ProjectAssetCategory, ProjectAssetRecord, TechPackProject } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
+import { blobToBase64, resolveUploadMimeType } from '../../../services/browserUpload';
 import { Button } from '../../components/Button';
 import { CheckboxRow } from '../../components/CheckboxRow';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
@@ -15,25 +16,6 @@ import {
   FILE_CATEGORY_NAMES,
   MAX_FILE_BYTES,
 } from './drawingChanges';
-
-async function fileToBase64(file: File): Promise<string> {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  }
-  return btoa(binary);
-}
-
-function resolveMimeType(file: File): string {
-  if (file.type) return file.type;
-  const lower = file.name.toLowerCase();
-  if (lower.endsWith('.svg')) return 'image/svg+xml';
-  if (lower.endsWith('.pdf')) return 'application/pdf';
-  if (lower.endsWith('.png')) return 'image/png';
-  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
-  return 'application/octet-stream';
-}
 
 export function FilesSection({
   projectId,
@@ -94,9 +76,9 @@ export function FilesSection({
     setBanner(null);
     setBusy(true);
     try {
-      const mimeType = resolveMimeType(file);
+      const mimeType = resolveUploadMimeType(file);
       const isSvg = mimeType === 'image/svg+xml' || file.name.toLowerCase().endsWith('.svg');
-      const contentBase64OrUtf8 = isSvg ? await file.text() : await fileToBase64(file);
+      const contentBase64OrUtf8 = isSvg ? await file.text() : await blobToBase64(file);
       const res = await techPackApiClient.uploadProjectAsset(projectId, {
         fileName: file.name,
         mimeType,

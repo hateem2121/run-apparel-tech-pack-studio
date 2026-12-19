@@ -2,6 +2,7 @@ import { FileText, ImagePlus, Trash2, ZoomIn } from 'lucide-react';
 import { useRef, useState, type DragEvent } from 'react';
 import type { ProjectAssetCategory } from '../../domain/schemas';
 import { techPackApiClient } from '../../services/apiClient';
+import { blobToBase64, resolveUploadMimeType } from '../../services/browserUpload';
 import { Button } from './Button';
 import { Dialog } from './Dialog';
 
@@ -19,29 +20,6 @@ export type MediaAttachmentStripProps = {
 
 const DEFAULT_ACCEPT =
   'image/png,image/jpeg,image/webp,image/svg+xml,application/pdf,.ai,.eps,.dst,.emb,.pes,.psd,.tiff,.tif';
-
-async function fileToBase64(file: File): Promise<string> {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  }
-  return btoa(binary);
-}
-
-function guessMimeType(file: File): string {
-  if (file.type) return file.type;
-  const lower = file.name.toLowerCase();
-  if (lower.endsWith('.png')) return 'image/png';
-  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
-  if (lower.endsWith('.webp')) return 'image/webp';
-  if (lower.endsWith('.svg')) return 'image/svg+xml';
-  if (lower.endsWith('.pdf')) return 'application/pdf';
-  if (lower.endsWith('.ai') || lower.endsWith('.eps')) return 'application/postscript';
-  if (lower.endsWith('.psd')) return 'image/vnd.adobe.photoshop';
-  if (lower.endsWith('.tif') || lower.endsWith('.tiff')) return 'image/tiff';
-  return 'application/octet-stream';
-}
 
 /**
  * Reusable inline media strip (drag-drop / click upload, live thumbnails, lightbox zoom, safe remove).
@@ -81,9 +59,9 @@ export function MediaAttachmentStrip({
           continue;
         }
         try {
-          const mimeType = guessMimeType(file);
+          const mimeType = resolveUploadMimeType(file);
           const isSvg = mimeType === 'image/svg+xml' || file.name.toLowerCase().endsWith('.svg');
-          const content = isSvg ? await file.text() : await fileToBase64(file);
+          const content = isSvg ? await file.text() : await blobToBase64(file);
           const { asset } = await techPackApiClient.uploadProjectAsset(projectId, {
             fileName: file.name,
             mimeType,
