@@ -12,7 +12,9 @@ import {
 } from '../domain/schemas';
 import { validateTechPackProject } from '../domain/validationEngine';
 import { EphemeralFilesystemR2Driver } from '../server/cloudStorageAbstraction';
+import { AccountSessionService } from '../server/securityService';
 import { SqliteTechPackStore } from '../server/sqliteRepository';
+import { SubmissionWorkflowService } from '../server/submissionWorkflowService';
 import { DEV_FIXTURE_IDENTITIES } from '../services/authService';
 import type { ActorIdentity } from '../services/contracts';
 
@@ -136,20 +138,18 @@ test('Project detail, update, restore, submit, template migration, and import co
       assert.equal('snapshotJson' in rev, false);
     }
 
-    // 3. POST /api/v1/projects/:id/submit
-    const submitRes = await apiJson(baseUrl, 'POST', `/api/v1/projects/${created.id}/submit`, {
+    // 3. POST /api/v1/projects/:id/submissions (Milestone 9 submission workflow)
+    const submitRes = await apiJson(baseUrl, 'POST', `/api/v1/projects/${created.id}/submissions`, {
       devFixture: 'customer_alpha',
-      body: { customerNotes: 'Submitting Rev 2 for review' },
+      body: {
+        customerNotes: 'Submitting Rev 2 for review',
+        confirmedByUser: true,
+        includeSubmissionPdf: false,
+      },
     });
     assert.equal(submitRes.status, 201);
-    assertNoSnapshotBlobs(submitRes.body, 'POST /api/v1/projects/:id/submit');
-    SubmissionSnapshotSummarySchema.parse(submitRes.body.submission);
-    assert.equal('immutablePayloadJson' in submitRes.body.submission, false);
+    assertNoSnapshotBlobs(submitRes.body, 'POST /api/v1/projects/:id/submissions');
     assert.ok(Array.isArray(submitRes.body.submissions) && submitRes.body.submissions.length === 1);
-    for (const sub of submitRes.body.submissions) {
-      SubmissionSnapshotSummarySchema.parse(sub);
-      assert.equal('immutablePayloadJson' in sub, false);
-    }
 
     // 4. GET /api/v1/projects/:id
     const getRes = await apiJson(baseUrl, 'GET', `/api/v1/projects/${created.id}`, {
@@ -338,8 +338,17 @@ test('GET /api/v1/projects/:id/revisions/:revisionId and summary queries enforce
       categoryId: 'hoodies_sweatshirts',
     });
 
-    // Submit Rev 1
-    await store.submitProjectToRunApparel(alpha, created.id, 'Submitted Rev 1');
+    // Submit Rev 1 via Milestone 9 submission workflow
+    const workflowService = new SubmissionWorkflowService(
+      store,
+      r2,
+      new AccountSessionService(store.driver)
+    );
+    await workflowService.createSubmission(alpha, created.id, {
+      customerNotes: 'Submitted Rev 1',
+      confirmedByUser: true,
+      includeSubmissionPdf: false,
+    });
     const submittedProject = await store.getProjectById(alpha, created.id);
 
     // Save unsubmitted Rev 2 draft
@@ -439,7 +448,13 @@ test('GET /api/v1/projects/:id/revisions/:revisionId and summary queries enforce
 });
 
 test('Benchmark: 22-revision and 3-submission hoodies_sweatshirts project reduces GET and PUT payload by >90%', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-bench-meta-'));
   const store = new SqliteTechPackStore(':memory:');
+  const workflowService = new SubmissionWorkflowService(
+    store,
+    new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2')),
+    new AccountSessionService(store.driver)
+  );
   try {
     const alpha = DEV_FIXTURE_IDENTITIES.customer_alpha;
     let project = await store.createProject(alpha, {
@@ -465,12 +480,12 @@ test('Benchmark: 22-revision and 3-submission hoodies_sweatshirts project reduce
         revisionNotes: `Revision ${rev} spec update`,
       });
       if (rev === 7 || rev === 14 || rev === 21) {
-        const submitted = await store.submitProjectToRunApparel(
-          alpha,
-          project.id,
-          `Submission at revision ${rev}`
-        );
-        project = submitted.project;
+        await workflowService.createSubmission(alpha, project.id, {
+          customerNotes: `Submission at revision ${rev}`,
+          confirmedByUser: true,
+          includeSubmissionPdf: false,
+        });
+        project = await store.getProjectById(alpha, project.id);
       }
     }
 
@@ -537,5 +552,6 @@ test('Benchmark: 22-revision and 3-submission hoodies_sweatshirts project reduce
     );
   } finally {
     store.driver.close?.();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

@@ -1,5 +1,6 @@
 import {
   AuditEvent,
+  BrandRole,
   EditingMode,
   MeasurementUnit,
   PortableProjectArchive,
@@ -28,6 +29,7 @@ export interface ActorIdentity {
   displayName: string;
   email: string;
   role: WorkspaceRole;
+  brandRole?: BrandRole;
   organizationId: string;
   organizationName: string;
   isDevelopmentFixture: boolean;
@@ -41,6 +43,7 @@ export interface AccountProfileRecord {
   email: string;
   displayName: string;
   role: WorkspaceRole;
+  brandRole?: BrandRole;
   organizationId: string;
   organizationName: string;
   isOrgOwner?: boolean;
@@ -55,6 +58,7 @@ export interface TeamMemberSummary {
   email: string;
   displayName: string;
   role: WorkspaceRole;
+  brandRole: BrandRole;
   status: 'active' | 'suspended' | 'pending_activation';
   isOrgOwner: boolean;
   createdAt: string;
@@ -65,6 +69,7 @@ export interface InvitationRecord {
   id: string;
   email: string;
   role: WorkspaceRole;
+  brandRole?: BrandRole;
   organizationId: string;
   organizationName: string;
   invitedByUserId: string;
@@ -173,11 +178,6 @@ export interface IProjectRepository {
     projectId: string,
     revisionId: string
   ): Promise<TechPackProject>;
-  submitProjectToRunApparel(
-    actor: ActorIdentity,
-    projectId: string,
-    customerNotes: string
-  ): Promise<{ project: TechPackProject; submission: SubmissionSnapshotRecord }>;
   listSubmissionsForProject(
     actor: ActorIdentity,
     projectId: string
@@ -186,12 +186,6 @@ export interface IProjectRepository {
     actor: ActorIdentity,
     projectId: string
   ): Promise<SubmissionSnapshotSummary[]>;
-  recordStaffReview(
-    actor: ActorIdentity,
-    submissionId: string,
-    decision: 'accepted' | 'revision_requested' | 'comment_only',
-    summaryNotes: string
-  ): Promise<SubmissionSnapshotRecord>;
 }
 
 /**
