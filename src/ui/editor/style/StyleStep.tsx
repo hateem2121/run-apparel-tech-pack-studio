@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { startTransition, useEffect, useMemo, useState } from 'react';
 import { Disclosure, DisclosurePanel, Label, RadioButton, RadioField, RadioGroup, Text } from 'react-aria-components';
 import { planBaseSizeChange } from '../../../domain/measurementEngine';
 import type { TechPackProject } from '../../../domain/schemas';
@@ -6,10 +6,42 @@ import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { MediaAttachmentStrip } from '../../components/MediaAttachmentStrip';
 import { SelectWithCustom } from '../../components/SelectWithCustom';
-import { TextField } from '../../components/TextField';
+import { TextField, type TextFieldProps } from '../../components/TextField';
 import { KIND_NAMES, STYLE_STEP, termLabel } from '../../copy/terms';
 import type { EditorView } from '../EditorFrame';
 import { addSize, FIT_NAMES, moveSize, removeSize, setStyleField, type StyleField } from './styleChanges';
+
+function ResponsiveTextField({
+  value,
+  onChange,
+  requiredError,
+  showRequiredError = true,
+  ...rest
+}: Omit<TextFieldProps, 'value' | 'onChange' | 'errorMessage'> & {
+  value: string;
+  onChange: (next: string) => void;
+  requiredError?: string;
+  showRequiredError?: boolean;
+}) {
+  const [localValue, setLocalValue] = useState(value);
+  useEffect(() => {
+    setLocalValue(value);
+  }, [value]);
+
+  return (
+    <TextField
+      {...rest}
+      value={localValue}
+      errorMessage={showRequiredError && requiredError && !localValue.trim() ? requiredError : null}
+      onChange={next => {
+        setLocalValue(next);
+        startTransition(() => {
+          onChange(next);
+        });
+      }}
+    />
+  );
+}
 
 export type StyleStepProps = {
   project: TechPackProject;
@@ -87,24 +119,24 @@ export function StyleStep({ project, isReadOnly, actorId, view, onChange }: Styl
       )}
 
       <div className="grid gap-6 sm:grid-cols-2">
-        <TextField
+        <ResponsiveTextField
           label="Product name"
           value={style.styleName}
           onChange={set('styleName')}
           isReadOnly={isReadOnly}
           isRequired
-          errorMessage={style.styleName.trim() ? null : STYLE_STEP.needName}
+          requiredError={STYLE_STEP.needName}
         />
-        <TextField
+        <ResponsiveTextField
           label="Style code"
           value={style.styleCode}
           onChange={set('styleCode')}
           isReadOnly={isReadOnly}
           isRequired
-          errorMessage={style.styleCode.trim() ? null : STYLE_STEP.needCode}
+          requiredError={STYLE_STEP.needCode}
         />
         <div className="sm:col-span-2">
-          <TextField
+          <ResponsiveTextField
             label={STYLE_STEP.summary}
             description={STYLE_STEP.summaryHelp}
             multiline
@@ -116,7 +148,8 @@ export function StyleStep({ project, isReadOnly, actorId, view, onChange }: Styl
             onBlur={() => setSummaryTouched(true)}
             isReadOnly={isReadOnly}
             isRequired
-            errorMessage={summaryTouched && !style.productSummary.trim() ? STYLE_STEP.needSummary : null}
+            showRequiredError={summaryTouched}
+            requiredError={STYLE_STEP.needSummary}
           />
         </div>
       </div>
