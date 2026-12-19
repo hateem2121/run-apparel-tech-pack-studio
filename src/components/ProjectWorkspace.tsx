@@ -208,7 +208,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   }, [autosaveStatus]);
 
   const changeDraft = useCallback(
-    (next: TechPackProject) => {
+    (next: TechPackProject, originPlace?: EditorPlace) => {
       if (next === projectRef.current) return;
       const focused = document.activeElement;
       const typing =
@@ -216,7 +216,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
         (focused instanceof HTMLInputElement &&
           !['checkbox', 'radio', 'button', 'submit', 'color', 'file'].includes(focused.type));
       historyRef.current.record(projectRef.current, {
-        place: placeRef.current,
+        place: originPlace ?? placeRef.current,
         target: typing ? focused : null,
         at: Date.now(),
       });
@@ -225,6 +225,11 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
       commitDraft(next);
     },
     [commitDraft],
+  );
+
+  const changeStyleDraft = useCallback(
+    (next: TechPackProject) => changeDraft(next, 'style'),
+    [changeDraft],
   );
 
   const [activeTool, setActiveTool] = useState<'pdf_publisher' | null>(null);
@@ -730,7 +735,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                 isReadOnly={isReadOnly}
                 actorId={activeActor.userId}
                 view={editorView}
-                onChange={changeDraft}
+                onChange={changeStyleDraft}
               />
             )}
 

@@ -1,5 +1,5 @@
 import { ArrowLeft, Check } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Wizard, WizardPanel, WizardPanels, WizardStep, WizardStepList, type Key } from 'react-aria-components';
 import { Button } from '../components/Button';
 import { DeferredMenu } from '../components/DeferredMenu';
@@ -107,6 +107,11 @@ export function EditorFrame(props: EditorFrameProps) {
     ? STEPS.filter(step => visibleStepKeys.includes(step.key) || step.key === place)
     : STEPS;
   const visibleKeys = visibleSteps.map(step => step.key);
+  const completedKeysSignature = completedSteps(status, visibleKeys).join(',');
+  const completed = useMemo(
+    () => (completedKeysSignature ? (completedKeysSignature.split(',') as StepKey[]) : []),
+    [completedKeysSignature],
+  );
   const stepIndex = visibleSteps.findIndex(step => step.key === place);
   const places: EditorPlace[] = [...visibleKeys, 'check', ...(showCosting ? ['costing' as const] : [])];
   const placeIndex = places.indexOf(place);
@@ -312,7 +317,7 @@ export function EditorFrame(props: EditorFrameProps) {
             if (isStep(key as EditorPlace)) onPlaceChange(key as StepKey);
           }}
           allowsSelectingIncompleteSteps
-          completedKeys={completedSteps(status, visibleKeys)}
+          completedKeys={completed}
           orientation="vertical"
           className={gridClass}
         >
@@ -335,7 +340,7 @@ export function EditorFrame(props: EditorFrameProps) {
               if (isStep(key as EditorPlace)) onPlaceChange(key as StepKey);
             }}
             allowsSelectingIncompleteSteps
-            completedKeys={completedSteps(status, visibleKeys)}
+            completedKeys={completed}
             orientation="vertical"
             className="min-w-0"
           >

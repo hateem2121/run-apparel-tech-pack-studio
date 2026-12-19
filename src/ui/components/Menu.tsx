@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   Menu as AriaMenu,
   MenuItem as AriaMenuItem,
@@ -26,12 +26,13 @@ export type MenuProps = {
  * Escape closes and focus goes back to the button.
  */
 export function Menu({ trigger, label, onAction, children, disabledKeys, defaultOpen }: MenuProps) {
+  const [isOpen, setIsOpen] = useState(Boolean(defaultOpen));
   return (
-    <MenuTrigger defaultOpen={defaultOpen}>
+    <MenuTrigger isOpen={isOpen} onOpenChange={setIsOpen}>
       {trigger}
       <Popover placement="bottom end">
         <AriaMenu aria-label={label} onAction={onAction} disabledKeys={disabledKeys} className="flex min-w-56 flex-col outline-hidden">
-          {children}
+          {isOpen ? children : null}
         </AriaMenu>
       </Popover>
     </MenuTrigger>
