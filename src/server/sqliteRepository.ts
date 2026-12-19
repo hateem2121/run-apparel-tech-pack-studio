@@ -116,6 +116,7 @@ import {
   proposeColumnMappings,
 } from '../domain/importEngine';
 import {
+  completePdfSectionConfiguration,
   createDefaultPdfConfigurationForPreset,
   CURRENT_PDF_CONFIG_SCHEMA_VERSION,
   PDF_PUBLISHING_ENGINE_VERSION,
@@ -4363,7 +4364,31 @@ export class SqliteTechPackStore
     }
 
     const rawLiveProject = migrateProjectSchema(JSON.parse(rawRow.payload_json));
-    config.showSupplierNames ??= await this.supplierNamesShownByDefault(rawRow.organization_id);
+    if (actor.role === 'factory') {
+      const savedConfigRow = await this.driver
+        .prepare('SELECT config_json FROM project_pdf_configs WHERE project_id = ?')
+        .bind(projectId)
+        .first<{ config_json: string }>();
+      let persistedShowSupplierNames: boolean | undefined;
+      if (savedConfigRow) {
+        try {
+          persistedShowSupplierNames = PdfDocumentConfigurationSchema.parse(
+            JSON.parse(savedConfigRow.config_json)
+          ).showSupplierNames;
+        } catch {
+          persistedShowSupplierNames = undefined;
+        }
+      }
+      config.showSupplierNames =
+        persistedShowSupplierNames ?? (await this.supplierNamesShownByDefault(rawRow.organization_id));
+      config.sections = completePdfSectionConfiguration(config).sections.map((section) =>
+        section.sectionId === 'revisions'
+          ? { ...section, included: false, forceIncludeIfEmpty: false }
+          : section
+      );
+    } else {
+      config.showSupplierNames ??= await this.supplierNamesShownByDefault(rawRow.organization_id);
+    }
     const allSubRows = await this.driver
       .prepare(
         `SELECT id, project_id, submitted_revision, submitted_by_user_id, submitted_by_name,
@@ -4529,10 +4554,13 @@ export class SqliteTechPackStore
       createdAt: r.created_at,
     }));
 
-    const maxAllowedRev = canReadLiveWorkingDraft
-      ? Infinity
-      : Math.max(...submissions.map((s) => s.submittedRevision), 0);
-    const visibleRevisions = allRevisions.filter((r) => r.revisionNumber <= maxAllowedRev);
+    const submittedRevisionSet = new Set(submissions.map((s) => s.submittedRevision));
+    const visibleRevisions =
+      actor.role === 'factory'
+        ? []
+        : canReadLiveWorkingDraft
+          ? allRevisions
+          : allRevisions.filter((r) => submittedRevisionSet.has(r.revisionNumber));
 
     const exportId = `pdfexp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const nowIso = new Date().toISOString();
@@ -4559,7 +4587,7 @@ export class SqliteTechPackStore
           ? submissions.find((s) => s.id === effectiveSourceReferenceId)
           : submissions[0];
         if (!targetSub) {
-          throw new Error(
+          throw new NotFoundError(
             `Requested submitted project snapshot "${effectiveSourceReferenceId ?? 'latest'}" was not found.`
           );
         }
@@ -4584,6 +4612,15 @@ export class SqliteTechPackStore
           resolvedSubmissionSequence = metaRow.submission_sequence ?? null;
         }
 
+        if (!explicitSubmissionState && actor.role === 'factory') {
+          explicitSubmissionState =
+            targetSub.reviewStatus === 'accepted'
+              ? 'staff_accepted'
+              : targetSub.reviewStatus === 'revision_requested'
+                ? 'revision_requested'
+                : 'submitted_awaiting_review';
+        }
+
         const subPayloadRow = await this.driver
           .prepare(
             `SELECT immutable_payload_json FROM submissions WHERE id = ? AND project_id = ?`
@@ -4591,18 +4628,30 @@ export class SqliteTechPackStore
           .bind(targetSub.id, projectId)
           .first<{ immutable_payload_json: string }>();
         if (!subPayloadRow?.immutable_payload_json) {
-          throw new Error(
+          throw new NotFoundError(
             `Requested submitted project snapshot "${targetSub.id}" was not found.`
           );
         }
-        targetProject = migrateProjectSchema(JSON.parse(subPayloadRow.immutable_payload_json));
+        const parsedSubmissionProject = migrateProjectSchema(
+          JSON.parse(subPayloadRow.immutable_payload_json)
+        );
+        targetProject =
+          actor.role === 'factory'
+            ? {
+                ...parsedSubmissionProject,
+                factoryComments: (rawLiveProject.factoryComments ?? []).filter(
+                  (comment) => comment.factoryOrganizationId === actor.organizationId
+                ),
+                sharedWithFactoryOrganizationIds: undefined,
+              }
+            : parsedSubmissionProject;
         useProvidedProject = true;
       } else if (effectiveSourceType === 'revision_snapshot') {
         const targetRev = effectiveSourceReferenceId
           ? visibleRevisions.find((r) => r.id === effectiveSourceReferenceId)
           : visibleRevisions[0];
         if (!targetRev) {
-          throw new Error(
+          throw new NotFoundError(
             `Requested project revision snapshot "${effectiveSourceReferenceId ?? 'latest'}" was not found.`
           );
         }
@@ -4614,7 +4663,7 @@ export class SqliteTechPackStore
           .bind(targetRev.id, projectId)
           .first<{ snapshot_json: string }>();
         if (!revPayloadRow?.snapshot_json) {
-          throw new Error(
+          throw new NotFoundError(
             `Requested project revision snapshot "${targetRev.id}" was not found.`
           );
         }
@@ -4627,13 +4676,15 @@ export class SqliteTechPackStore
       const capturedSnapshot = captureConsistentExportSource({
         project: targetProject,
         revisions: visibleRevisions,
-        submissions,
+        submissions: actor.role === 'factory' ? [] : submissions,
         sourceType: effectiveSourceType,
         sourceReferenceId: effectiveSourceReferenceId,
         submissionSequence: resolvedSubmissionSequence,
         explicitSubmissionState,
         explicitFactoryApprovalStatus,
         useProvidedProject,
+        useProvidedProjectSnapshot: actor.role === 'factory',
+        omitRevisionHistory: actor.role === 'factory',
       });
 
       // Resolve all authorized section media assets (style photos, swatches, artwork, drawings, samples)

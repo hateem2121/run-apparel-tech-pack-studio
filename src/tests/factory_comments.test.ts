@@ -133,6 +133,255 @@ test('factory accounts read only shared, submitted packs, never edit them, and a
   }
 });
 
+test('POST /api/v1/projects/:id/pdf-publish enforces snapshot-only revisions for external staff and full isolation for factory accounts', async () => {
+  const http = await import('node:http');
+  const { createTechPackExpressApp } = await import('../../server');
+  const { EphemeralFilesystemR2Driver } = await import('../server/cloudStorageAbstraction');
+  const { AccountSessionService, SESSION_COOKIE_NAME } = await import('../server/securityService');
+  const { SubmissionWorkflowService } = await import('../server/submissionWorkflowService');
+  const { ComplianceProfileSchema, MaterialComplianceSchema } = await import('../domain/complianceSchemas');
+  const { createDefaultPdfConfigurationForPreset } = await import('../domain/pdfPublishingSchemas');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-pdf-authz-'));
+  const store = new SqliteTechPackStore(path.join(tmpDir, 'studio.sqlite'));
+  store.seedDevelopmentStarterIfEmpty();
+  const r2Driver = new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2'));
+  const accountSvc = new AccountSessionService(store.driver);
+  const workflowService = new SubmissionWorkflowService(store, r2Driver, accountSvc);
+  const app = createTechPackExpressApp({
+    projectStore: store,
+    r2Driver,
+    accountService: accountSvc,
+    env: {
+      NODE_ENV: 'development',
+      ALLOW_DEV_AUTH_FIXTURES: 'true',
+      ADMIN_BOOTSTRAP_TOKEN: 'pdf-authz-bootstrap-2026',
+    },
+  });
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+
+  const UNSUBMITTED_CANARY = 'UNSUBMITTED_DRAFT_CANARY_991';
+  const UNSUBMITTED_INTERMEDIATE_CANARY = 'UNSUBMITTED_REV4_CANARY_992';
+  const CUSTOMER_SUB_CANARY = 'CUSTOMER_SUBMISSION_NOTE_CANARY_993';
+  const STAFF_REVIEW_CANARY = 'STAFF_REVIEW_FEEDBACK_CANARY_994';
+  const SUPPLIER_CANARY = 'WITHHELD_SUPPLIER_MILL_CANARY_995';
+  const REV3_SUBMITTED_CANARY = 'SUBMITTED_REV3_NOTE_CANARY_996';
+  const REV5_SUBMITTED_CANARY = 'SUBMITTED_REV5_NOTE_CANARY_997';
+
+  try {
+    const customer = DEV_FIXTURE_IDENTITIES.customer_alpha;
+    const staff = DEV_FIXTURE_IDENTITIES.run_staff;
+    const admin = DEV_FIXTURE_IDENTITIES.run_admin;
+
+    // Create a real factory organization and authenticated factory session
+    const invite = await accountSvc.createInvitation(admin, {
+      email: 'factory-pdf-qa@example.test',
+      role: 'factory',
+      organizationName: 'Factory PDF Unit',
+    });
+    const accepted = await accountSvc.acceptInvitation({
+      rawToken: invite.rawToken,
+      displayName: 'Factory PDF QA',
+      password: 'FactoryStrongPassword!2026',
+    });
+    const factoryOrgId = accepted.user.organizationId;
+    const factoryHeaders = {
+      cookie: `${SESSION_COOKIE_NAME}=${accepted.rawSessionToken}`,
+      'x-csrf-token': accepted.csrfToken,
+    };
+
+    const reqJson = async (method: string, urlPath: string, body: unknown, headers: Record<string, string>) => {
+      const res = await fetch(`${baseUrl}${urlPath}`, {
+        method,
+        headers: { connection: 'close', 'content-type': 'application/json', ...headers },
+        body: JSON.stringify(body),
+      });
+      return { status: res.status, json: await res.json() };
+    };
+
+    const reqBinary = async (urlPath: string, body: unknown, headers: Record<string, string>) => {
+      const res = await fetch(`${baseUrl}${urlPath}`, {
+        method: 'POST',
+        headers: { connection: 'close', 'content-type': 'application/json', ...headers },
+        body: JSON.stringify(body),
+      });
+      const buf = Buffer.from(await res.arrayBuffer());
+      return { status: res.status, contentType: res.headers.get('content-type'), bytes: buf };
+    };
+
+    // Customer creates Rev 1
+    const created = await store.createProject(customer, {
+      styleCode: 'PDF-AUTHZ-1',
+      styleName: 'Authz Filter Jacket',
+      categoryId: 'jackets_outerwear',
+    });
+
+    // Save unsubmitted Rev 2 with UNSUBMITTED_CANARY
+    const rev2 = await store.updateProject(customer, {
+      project: created,
+      saveRevisionSnapshot: true,
+      revisionNotes: UNSUBMITTED_CANARY,
+    });
+
+    // Save Rev 3 with SUPPLIER_CANARY and REV3_SUBMITTED_CANARY
+    const demo = createFictionalDemoProjectFixture('technical_outerwear_jacket');
+    const supplierMat = {
+      ...demo.materials![0],
+      supplierRef: SUPPLIER_CANARY,
+      compliance: MaterialComplianceSchema.parse({
+        certificates: [{ id: 'c_authz', scheme: 'grs', certificateNumber: 'CU-995', holder: SUPPLIER_CANARY }],
+        supplyChain: [{ id: 's_authz', tier: 'fabric_mill', name: SUPPLIER_CANARY, countryCode: 'PK', region: 'Punjab' }],
+      }),
+    };
+    const rev3 = await store.updateProject(customer, {
+      project: {
+        ...rev2,
+        materials: [supplierMat, ...demo.materials!.slice(1)],
+        bomEntries: demo.bomEntries.map((entry, idx) =>
+          idx === 0 ? { ...entry, materialId: supplierMat.id, supplierRef: SUPPLIER_CANARY } : entry
+        ),
+        compliance: ComplianceProfileSchema.parse({
+          productionOrders: [
+            { id: 'o_authz', orderReference: 'PO-995', batchOrLotNumber: 'B-995', factoryName: SUPPLIER_CANARY, factoryCountryCode: 'PK' },
+          ],
+        }),
+      },
+      saveRevisionSnapshot: true,
+      revisionNotes: REV3_SUBMITTED_CANARY,
+    });
+
+    // Customer saves PDF config with showSupplierNames: false and all sections enabled (including revisions)
+    const baseConfig = createDefaultPdfConfigurationForPreset('comprehensive_factory_tech_pack');
+    const savedConfig = await store.saveProjectPdfConfiguration(customer, created.id, {
+      ...baseConfig,
+      showSupplierNames: false,
+      sections: baseConfig.sections.map((section) => ({ ...section, included: true })),
+    });
+
+    // Customer submits Rev 3 with CUSTOMER_SUB_CANARY
+    const sub1 = await workflowService.createSubmission(customer, created.id, {
+      customerNotes: CUSTOMER_SUB_CANARY,
+      confirmedByUser: true,
+      includeSubmissionPdf: false,
+    });
+
+    // Staff adds STAFF_REVIEW_CANARY review feedback and shares project with factoryOrgId
+    await workflowService.recordReviewDecision(staff, sub1.submission.id, {
+      decision: 'revision_requested',
+      rationale: STAFF_REVIEW_CANARY,
+      associatedFeedbackIds: [],
+    });
+    await store.setFactorySharing(staff, created.id, [factoryOrgId]);
+
+    // External staff publishes PDF: must NOT see UNSUBMITTED_CANARY, MUST see submitted Rev 3
+    const staffHeaders = { 'x-dev-actor-fixture': 'run_staff' };
+    const staffPdf = await reqJson(
+      'POST',
+      `/api/v1/projects/${created.id}/pdf-publish`,
+      { sourceType: 'submitted_snapshot', configuration: savedConfig, recordAuditEvent: false },
+      staffHeaders
+    );
+    assert.equal(staffPdf.status, 200);
+    const staffLayout = JSON.stringify(staffPdf.json.layoutModel);
+    assert.ok(!staffLayout.includes(UNSUBMITTED_CANARY), 'external staff must not see unsubmitted intermediate revision notes');
+    assert.ok(staffLayout.includes(REV3_SUBMITTED_CANARY), 'external staff should still see submitted revision notes');
+
+    const staffBin = await reqBinary(
+      `/api/v1/projects/${created.id}/pdf-publish?format=binary`,
+      { sourceType: 'submitted_snapshot', configuration: savedConfig, recordAuditEvent: false },
+      staffHeaders
+    );
+    assert.equal(staffBin.status, 200);
+    assert.match(staffBin.contentType ?? '', /application\/pdf/);
+    assert.ok(!staffBin.bytes.toString('latin1').includes(UNSUBMITTED_CANARY));
+
+    // Shared factory publishes PDF attempting to override showSupplierNames: true and revisions: included: true
+    const factoryPdf = await reqJson(
+      'POST',
+      `/api/v1/projects/${created.id}/pdf-publish`,
+      {
+        sourceType: 'submitted_snapshot',
+        configuration: {
+          ...savedConfig,
+          showSupplierNames: true,
+          sections: savedConfig.sections.map((section) => ({ ...section, included: true, forceIncludeIfEmpty: true })),
+        },
+        recordAuditEvent: false,
+      },
+      factoryHeaders
+    );
+    assert.equal(factoryPdf.status, 200);
+    assert.equal(factoryPdf.json.exportAudit.actorRole, 'factory');
+    const factoryLayout = JSON.stringify(factoryPdf.json.layoutModel);
+    assert.ok(!factoryLayout.includes(UNSUBMITTED_CANARY), 'factory must not see unsubmitted revision notes');
+    assert.ok(!factoryLayout.includes(REV3_SUBMITTED_CANARY), 'factory must not see submitted revision notes or fallback project.revisionNotes');
+    assert.ok(!factoryLayout.includes(CUSTOMER_SUB_CANARY), 'factory must not see customer submission notes');
+    assert.ok(!factoryLayout.includes(STAFF_REVIEW_CANARY), 'factory must not see staff review feedback');
+    assert.ok(!factoryLayout.includes(SUPPLIER_CANARY), 'factory must not override showSupplierNames: false');
+    assert.ok(
+      !factoryPdf.json.layoutModel.sections.some((s: { sectionId: string }) => s.sectionId === 'revisions'),
+      'factory PDF must omit revisions section'
+    );
+
+    // Factory calling with sourceType: 'live_draft' and omitted configuration must succeed cleanly without leaking
+    const factoryDefaultPdf = await reqJson(
+      'POST',
+      `/api/v1/projects/${created.id}/pdf-publish`,
+      { sourceType: 'live_draft', recordAuditEvent: false },
+      factoryHeaders
+    );
+    assert.equal(factoryDefaultPdf.status, 200);
+    const factoryDefaultLayout = JSON.stringify(factoryDefaultPdf.json.layoutModel);
+    assert.ok(!factoryDefaultLayout.includes(UNSUBMITTED_CANARY));
+    assert.ok(!factoryDefaultLayout.includes(REV3_SUBMITTED_CANARY));
+    assert.ok(!factoryDefaultLayout.includes(CUSTOMER_SUB_CANARY));
+    assert.ok(!factoryDefaultLayout.includes(STAFF_REVIEW_CANARY));
+    assert.ok(!factoryDefaultLayout.includes(SUPPLIER_CANARY));
+
+    // Multi-submission edge case: Rev 4 unsubmitted, Rev 5 submitted; external staff selecting sub1 (Rev 3)
+    const rev4 = await store.updateProject(customer, {
+      project: { ...rev3, style: { ...rev3.style, styleName: 'Draft Rev 4 Name' } },
+      saveRevisionSnapshot: true,
+      revisionNotes: UNSUBMITTED_INTERMEDIATE_CANARY,
+    });
+    await store.updateProject(customer, {
+      project: { ...rev4, style: { ...rev4.style, styleName: 'Submitted Rev 5 Name' } },
+      saveRevisionSnapshot: true,
+      revisionNotes: REV5_SUBMITTED_CANARY,
+    });
+    await workflowService.createSubmission(customer, created.id, {
+      customerNotes: 'Second submission notes',
+      confirmedByUser: true,
+      includeSubmissionPdf: false,
+    });
+
+    const staffSub1Pdf = await reqJson(
+      'POST',
+      `/api/v1/projects/${created.id}/pdf-publish`,
+      {
+        sourceType: 'submitted_snapshot',
+        sourceReferenceId: sub1.submission.id,
+        configuration: savedConfig,
+        recordAuditEvent: false,
+      },
+      staffHeaders
+    );
+    assert.equal(staffSub1Pdf.status, 200);
+    const staffSub1Layout = JSON.stringify(staffSub1Pdf.json.layoutModel);
+    assert.equal(staffSub1Pdf.json.exportAudit.projectRevision, rev3.revisionNumber);
+    assert.ok(!staffSub1Layout.includes(UNSUBMITTED_CANARY));
+    assert.ok(!staffSub1Layout.includes(UNSUBMITTED_INTERMEDIATE_CANARY));
+    assert.ok(staffSub1Layout.includes(REV3_SUBMITTED_CANARY));
+    assert.ok(staffSub1Layout.includes(REV5_SUBMITTED_CANARY));
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    store.driver.close?.();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test('threaded replies, @mentions, role-based status updates, staff reload overlay, and legacy compatibility', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-factory-threads-'));
   const store = new SqliteTechPackStore(path.join(tmpDir, 'studio.sqlite'));
@@ -163,7 +412,19 @@ test('threaded replies, @mentions, role-based status updates, staff reload overl
     const firstPom = created.pointsOfMeasure[0];
     assert.ok(firstPom, 'project has at least one POM');
 
-    await store.submitProjectToRunApparel(customer, created.id, 'Ready for factory review');
+    const { SubmissionWorkflowService } = await import('../server/submissionWorkflowService');
+    const { EphemeralFilesystemR2Driver } = await import('../server/cloudStorageAbstraction');
+    const { AccountSessionService } = await import('../server/securityService');
+    const workflow = new SubmissionWorkflowService(
+      store,
+      new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2')),
+      new AccountSessionService(store.driver),
+    );
+    await workflow.createSubmission(customer, created.id, {
+      customerNotes: 'Ready for factory review',
+      confirmedByUser: true,
+      includeSubmissionPdf: false,
+    });
     await store.setFactorySharing(staff, created.id, ['org_factory_1']);
 
     // Staff reloading the submitted customer project sees saved factory sharing state!
