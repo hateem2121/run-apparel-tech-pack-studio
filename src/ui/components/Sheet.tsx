@@ -31,15 +31,15 @@ export function Sheet({ title, children, width = 'narrow', ...overlayProps }: Sh
         <AriaDialog className="flex min-h-0 flex-1 flex-col outline-hidden">
           {({ close }) => (
             <>
-              <div className="flex items-center justify-between gap-4 px-6 pt-4 pb-2">
-                <Heading slot="title" className="font-display text-[22px] font-bold">
+              <div className="flex items-center justify-between gap-4 px-6 pt-4 pb-2 short:px-4 short:py-2">
+                <Heading slot="title" className="font-display text-[22px] font-bold short:text-[18px]">
                   {title}
                 </Heading>
                 <Button variant="quiet" aria-label="Close" onPress={close} className="px-0">
                   <X aria-hidden className="size-6" />
                 </Button>
               </div>
-              <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-6 pt-2 pb-8">
+              <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-6 pt-2 pb-8 short:gap-3 short:px-4 short:pb-3">
                 {typeof children === 'function' ? children(close) : children}
               </div>
             </>

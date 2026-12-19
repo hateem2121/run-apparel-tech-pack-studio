@@ -21,16 +21,18 @@ export function Dialog({ title, children, size = 'regular', ...overlayProps }: D
   return (
     <ModalOverlay
       {...overlayProps}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-text/40 p-4 motion-safe:data-entering:animate-backdrop-in motion-safe:data-exiting:animate-backdrop-out"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-text/40 p-2 sm:p-4 short:p-2 motion-safe:data-entering:animate-backdrop-in motion-safe:data-exiting:animate-backdrop-out"
     >
-      <Modal className={`flex max-h-[calc(100dvh-2rem)] w-full flex-col rounded-panel bg-raised text-text shadow-2xl motion-safe:data-entering:animate-dialog-in motion-safe:data-exiting:animate-dialog-out ${SIZES[size]}`}>
-        <AriaDialog className="flex min-h-0 flex-col gap-4 overflow-y-auto p-8 outline-hidden">
+      <Modal className={`flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-panel bg-raised text-text shadow-2xl motion-safe:data-entering:animate-dialog-in motion-safe:data-exiting:animate-dialog-out ${SIZES[size]}`}>
+        <AriaDialog className="flex min-h-0 flex-1 flex-col gap-4 p-4 outline-hidden sm:p-8 short:gap-2 short:px-5 short:py-3">
           {({ close }) => (
             <>
-              <Heading slot="title" className="font-display text-[22px] font-bold">
+              <Heading slot="title" className="shrink-0 font-display text-[22px] font-bold short:text-[18px]">
                 {title}
               </Heading>
-              {typeof children === 'function' ? children(close) : children}
+              <div className="-mx-1 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-1 short:gap-2">
+                {typeof children === 'function' ? children(close) : children}
+              </div>
             </>
           )}
         </AriaDialog>

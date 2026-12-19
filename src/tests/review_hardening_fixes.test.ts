@@ -22,7 +22,9 @@ import {
 import { buildProjectAssetsZip } from '../server/artworkBundleService';
 import { ProjectAssetStorageService } from '../server/assetStorageService';
 import { EphemeralFilesystemR2Driver, NodeSqliteD1Driver } from '../server/cloudStorageAbstraction';
+import { AccountSessionService } from '../server/securityService';
 import { SqliteTechPackStore } from '../server/sqliteRepository';
+import { SubmissionWorkflowService } from '../server/submissionWorkflowService';
 import { AuthorizationError, DEV_FIXTURE_IDENTITIES } from '../services/authService';
 import { parseMeasureInput } from '../ui/components/measureInput';
 import { updateMaterial, updateMaterialCode } from '../ui/editor/materials/materialChanges';
@@ -165,7 +167,12 @@ test('Finding #1: assets.zip blocks factory accounts and never leaks post-submis
       .run();
 
     // Submit the pack & share with factory partner
-    await store.submitProjectToRunApparel(owner, updated.id, 'Initial submission');
+    const workflowService = new SubmissionWorkflowService(store, r2, new AccountSessionService(store.driver));
+    await workflowService.createSubmission(owner, updated.id, {
+      customerNotes: 'Initial submission',
+      confirmedByUser: true,
+      includeSubmissionPdf: false,
+    });
     await store.setFactorySharing(staff, updated.id, [factory.organizationId]);
 
     // Upload a NEW unsubmitted working-draft asset AFTER submission (defaults isSubmissionShared: true)
