@@ -284,7 +284,22 @@ export default function App() {
   const projectDraftRef = useRef<TechPackProject | null>(null);
   const savedProjectRef = useRef<TechPackProject | null>(null);
   const latestBufferRef = useRef<BufferedDraftEnvelope | null>(null);
+  const pendingDraftBufferRef = useRef<{ timer: number; draft: TechPackProject; base?: TechPackProject } | null>(null);
+  const pendingValidationTimerRef = useRef<number | null>(null);
   const currentSaveRef = useRef<Promise<boolean> | null>(null);
+
+  const cancelPendingBrowserDraft = () => {
+    const pending = pendingDraftBufferRef.current;
+    if (!pending) return;
+    window.clearTimeout(pending.timer);
+    pendingDraftBufferRef.current = null;
+  };
+
+  const cancelPendingValidation = () => {
+    if (pendingValidationTimerRef.current === null) return;
+    window.clearTimeout(pendingValidationTimerRef.current);
+    pendingValidationTimerRef.current = null;
+  };
 
   const showProjectDraft = (project: TechPackProject | null) => {
     projectDraftRef.current = project;
@@ -293,6 +308,8 @@ export default function App() {
 
   const setActiveProject = (project: TechPackProject | null) => {
     autosaveSchedulerRef.current?.cancel();
+    cancelPendingBrowserDraft();
+    cancelPendingValidation();
     savedProjectRef.current = project;
     latestBufferRef.current = null;
     setDraftCopyUnavailable(false);
@@ -507,6 +524,21 @@ export default function App() {
   }, [activeFixtureKey, refreshAccount]);
 
   useEffect(() => {
+    if (lastRequestedFilter.current === filter) return;
+    const prev = lastRequestedFilter.current;
+    const searchOnlyChanged =
+      prev !== null &&
+      prev.searchQuery !== filter.searchQuery &&
+      Boolean(filter.searchQuery) &&
+      prev.categoryId === filter.categoryId &&
+      prev.lifecycleState === filter.lifecycleState &&
+      prev.folder === filter.folder &&
+      prev.onlyFavorites === filter.onlyFavorites &&
+      prev.sortBy === filter.sortBy;
+    if (!searchOnlyChanged) {
+      void loadProjects();
+      return;
+    }
     const timer = window.setTimeout(() => {
       if (lastRequestedFilter.current !== filter) void loadProjects();
     }, 250);
@@ -602,6 +634,7 @@ export default function App() {
   }, [activeNav, routeProjectId, routeActorId]);
 
   const keepBrowserDraft = (draft: TechPackProject, base?: TechPackProject) => {
+    cancelPendingBrowserDraft();
     const previous = latestBufferRef.current;
     const next = draftRecoveryService.saveDraftToBuffer(draft, base, currentActorRef.current?.userId);
     setDraftCopyUnavailable(next === null);
@@ -612,7 +645,56 @@ export default function App() {
     }
   };
 
+  const scheduleBrowserDraft = (draft: TechPackProject, base?: TechPackProject) => {
+    cancelPendingBrowserDraft();
+    const timer = window.setTimeout(() => {
+      const pending = pendingDraftBufferRef.current;
+      if (!pending || pending.timer !== timer) return;
+      pendingDraftBufferRef.current = null;
+      keepBrowserDraft(pending.draft, pending.base);
+    }, 400);
+    pendingDraftBufferRef.current = { timer, draft, base };
+  };
+
+  const scheduleValidation = (draft: TechPackProject) => {
+    cancelPendingValidation();
+    const timer = window.setTimeout(() => {
+      if (pendingValidationTimerRef.current !== timer) return;
+      pendingValidationTimerRef.current = null;
+      if (projectDraftRef.current === draft) {
+        setActiveValidation(validateTechPackProject(draft));
+      }
+    }, 250);
+    pendingValidationTimerRef.current = timer;
+  };
+
+  useEffect(() => {
+    const flushPendingDraft = () => {
+      const pending = pendingDraftBufferRef.current;
+      if (!pending) return;
+      window.clearTimeout(pending.timer);
+      pendingDraftBufferRef.current = null;
+      const previous = latestBufferRef.current;
+      const next = draftRecoveryService.saveDraftToBuffer(pending.draft, pending.base, currentActorRef.current?.userId);
+      if (next) {
+        latestBufferRef.current = next;
+        if (previous && previous.writerId !== next.writerId) {
+          draftRecoveryService.clearBufferedDraft(pending.draft.id, previous);
+        }
+      }
+    };
+    window.addEventListener('pagehide', flushPendingDraft);
+    window.addEventListener('beforeunload', flushPendingDraft);
+    return () => {
+      window.removeEventListener('pagehide', flushPendingDraft);
+      window.removeEventListener('beforeunload', flushPendingDraft);
+      cancelPendingBrowserDraft();
+      cancelPendingValidation();
+    };
+  }, []);
+
   const stageDraft = (draft: TechPackProject, base: TechPackProject) => {
+    cancelPendingValidation();
     showProjectDraft(draft);
     savedProjectRef.current = base;
     setActiveValidation(validateTechPackProject(draft));
@@ -675,12 +757,12 @@ export default function App() {
   const handleChangeProjectDraft = (next: TechPackProject) => {
     const base = savedProjectRef.current;
     showProjectDraft(next);
-    setActiveValidation(validateTechPackProject(next));
+    scheduleValidation(next);
     if (draftConflict) {
       setDraftConflict({ ...draftConflict, fields: mergeProjectDraft(draftConflict.base, next, draftConflict.latest.project).conflicts });
     }
     if (!currentSaveRef.current) setAutosaveStatus('unsaved_changes');
-    keepBrowserDraft(next, base ?? undefined);
+    scheduleBrowserDraft(next, base ?? undefined);
     autosaveSchedulerRef.current?.schedule();
   };
 
