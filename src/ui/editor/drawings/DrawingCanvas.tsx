@@ -461,11 +461,18 @@ export function DrawingCanvas({
                     const isFocused = focusedKey === entityKey;
                     const isLocked = Boolean(layer.locked || obj.locked);
                     const dash = getSeamDashArray(obj.seamStyle);
+                    const minX = obj.kind === 'line' ? Math.min(obj.x, obj.x2 ?? obj.x + obj.width) : obj.x;
+                    const minY = obj.kind === 'line' ? Math.min(obj.y, obj.y2 ?? obj.y + obj.height) : obj.y;
+                    const boxW =
+                      obj.kind === 'line'
+                        ? Math.max(10, Math.abs((obj.x2 ?? obj.x + obj.width) - obj.x))
+                        : Math.max(10, obj.width);
+                    const boxH =
+                      obj.kind === 'line'
+                        ? Math.max(10, Math.abs((obj.y2 ?? obj.y + obj.height) - obj.y))
+                        : Math.max(10, obj.height);
                     const cx = obj.x + obj.width / 2;
                     const cy = obj.y + obj.height / 2;
-                    const minTarget = 192;
-                    const targetW = Math.max(obj.width, minTarget);
-                    const targetH = Math.max(obj.height, minTarget);
                     const transforms: string[] = [];
                     if (obj.rotation !== 0) transforms.push(`rotate(${obj.rotation} ${cx} ${cy})`);
                     if (obj.flipX || obj.flipY) {
@@ -474,6 +481,7 @@ export function DrawingCanvas({
                       );
                     }
                     const transform = transforms.length ? transforms.join(' ') : undefined;
+                    const kindLabel = obj.kind.replace(/_/g, ' ');
 
                     return (
                       <g
@@ -483,12 +491,12 @@ export function DrawingCanvas({
                           else entityRefs.current.delete(entityKey);
                         }}
                         data-drawing-object={obj.id}
-                        role="graphics-object"
-                        aria-roledescription="drawing shape"
-                        aria-label={`${obj.name || `${obj.kind} shape`} at ${Math.round(obj.x)}, ${Math.round(obj.y)}${isLocked ? ', locked' : ''}${isSelected ? ', selected' : ''}`}
+                        role="button"
+                        aria-pressed={isSelected}
+                        aria-label={`${obj.name || `${kindLabel} shape`} at ${Math.round(obj.x)}, ${Math.round(obj.y)}${isLocked ? ', locked' : ''}${isSelected ? ', selected' : ''}`}
                         tabIndex={!placing && activeFocusKey === entityKey ? 0 : -1}
                         transform={transform}
-                        className={`${placing ? '' : 'cursor-move '}outline-none`}
+                        className={`outline-hidden ${placing ? '' : 'cursor-move'}`}
                         onFocus={() => {
                           setRovingFocusKey(entityKey);
                           setFocusedKey(entityKey);
@@ -517,10 +525,10 @@ export function DrawingCanvas({
                         }}
                       >
                         <rect
-                          x={cx - targetW / 2}
-                          y={cy - targetH / 2}
-                          width={targetW}
-                          height={targetH}
+                          x={minX + boxW / 2 - Math.max(boxW / 2, 98)}
+                          y={minY + boxH / 2 - Math.max(boxH / 2, 98)}
+                          width={Math.max(boxW, 196)}
+                          height={Math.max(boxH, 196)}
                           fill="transparent"
                           pointerEvents="none"
                         />
@@ -593,16 +601,30 @@ export function DrawingCanvas({
                             strokeLinecap="round"
                           />
                         )}
-                        {(isSelected || isFocused) && (
+                        {isSelected && (
                           <rect
-                            x={obj.x - 6}
-                            y={obj.y - 6}
-                            width={Math.max(12, obj.width + 12)}
-                            height={Math.max(12, obj.height + 12)}
+                            x={minX - 5}
+                            y={minY - 5}
+                            width={boxW + 10}
+                            height={boxH + 10}
                             fill="none"
                             stroke="var(--color-focus)"
-                            strokeWidth={isFocused ? 3.5 : 2}
-                            strokeDasharray={isFocused ? undefined : '6,4'}
+                            strokeWidth={2}
+                            strokeDasharray="6,4"
+                            pointerEvents="none"
+                          />
+                        )}
+                        {isFocused && (
+                          <rect
+                            data-focus-ring="object"
+                            x={minX - 9}
+                            y={minY - 9}
+                            width={boxW + 18}
+                            height={boxH + 18}
+                            rx={4}
+                            fill="none"
+                            stroke="var(--color-focus)"
+                            strokeWidth="3.5"
                             pointerEvents="none"
                           />
                         )}
@@ -628,7 +650,6 @@ export function DrawingCanvas({
             const targetFocused = focusedKey === targetKey;
             const baseLabel =
               ann.annotationKind === 'text_note' ? `Note: ${ann.label}` : `Pin ${badgeNum}: ${ann.label}`;
-
             return (
               <g key={ann.id}>
                 <line
@@ -647,11 +668,11 @@ export function DrawingCanvas({
                     else entityRefs.current.delete(anchorKey);
                   }}
                   data-drawing-pin-anchor={ann.id}
-                  role="graphics-object"
-                  aria-roledescription="pin anchor"
+                  role="button"
+                  aria-pressed={selected}
                   aria-label={`${baseLabel} anchor at ${Math.round(ann.anchorX)}, ${Math.round(ann.anchorY)}${selected ? ', selected' : ''}`}
                   tabIndex={!placing && activeFocusKey === anchorKey ? 0 : -1}
-                  className="cursor-pointer outline-none"
+                  className="cursor-pointer outline-hidden"
                   onFocus={() => {
                     setRovingFocusKey(anchorKey);
                     setFocusedKey(anchorKey);
@@ -660,32 +681,26 @@ export function DrawingCanvas({
                   onKeyDown={e => {
                     if (anchorEntity) handleEntityKeyDown(e, anchorEntity);
                   }}
+                  onPointerDown={e => {
+                    if (placing || isReadOnly || !e.isPrimary || e.button !== 0) return;
+                    e.stopPropagation();
+                    setRovingFocusKey(anchorKey);
+                    onSelectPin(ann.id);
+                    svgRef.current?.setPointerCapture(e.pointerId);
+                    gestureRef.current = {
+                      mode: 'move_pin',
+                      pinId: ann.id,
+                      endpoint: 'anchor',
+                      pointerId: e.pointerId,
+                      startClient: { x: e.clientX, y: e.clientY },
+                      drawing,
+                      moved: false,
+                    };
+                  }}
                 >
-                  <circle cx={ann.anchorX} cy={ann.anchorY} r={96} fill="transparent" pointerEvents="none" />
+                  <circle cx={ann.anchorX} cy={ann.anchorY} r={98} fill="transparent" pointerEvents="none" />
                   {/* Large invisible hit target on garment spot (r=72 in 1000-wide artboard >= 44px at 320px width) */}
-                  <circle
-                    cx={ann.anchorX}
-                    cy={ann.anchorY}
-                    r={72}
-                    fill="transparent"
-                    className="cursor-pointer"
-                    onPointerDown={e => {
-                      if (placing || isReadOnly || !e.isPrimary || e.button !== 0) return;
-                      e.stopPropagation();
-                      setRovingFocusKey(anchorKey);
-                      onSelectPin(ann.id);
-                      svgRef.current?.setPointerCapture(e.pointerId);
-                      gestureRef.current = {
-                        mode: 'move_pin',
-                        pinId: ann.id,
-                        endpoint: 'anchor',
-                        pointerId: e.pointerId,
-                        startClient: { x: e.clientX, y: e.clientY },
-                        drawing,
-                        moved: false,
-                      };
-                    }}
-                  />
+                  <circle cx={ann.anchorX} cy={ann.anchorY} r={72} fill="transparent" />
                   <circle
                     cx={ann.anchorX}
                     cy={ann.anchorY}
@@ -697,9 +712,10 @@ export function DrawingCanvas({
                   />
                   {anchorFocused && (
                     <circle
+                      data-focus-ring="pin-anchor"
                       cx={ann.anchorX}
                       cy={ann.anchorY}
-                      r={16}
+                      r={14}
                       fill="none"
                       stroke="var(--color-focus)"
                       strokeWidth="3.5"
@@ -707,19 +723,19 @@ export function DrawingCanvas({
                     />
                   )}
                 </g>
-                {/* Badge + large hit target */}
+                {/* Badge + large hit target + roving keyboard focus */}
                 <g
                   ref={el => {
                     if (el) entityRefs.current.set(targetKey, el);
                     else entityRefs.current.delete(targetKey);
                   }}
                   data-drawing-pin-badge={ann.id}
-                  role="graphics-object"
-                  aria-roledescription="pin badge"
+                  role="button"
+                  aria-pressed={selected}
                   aria-label={`${baseLabel} badge at ${Math.round(ann.targetX)}, ${Math.round(ann.targetY)}${selected ? ', selected' : ''}`}
                   tabIndex={!placing && activeFocusKey === targetKey ? 0 : -1}
                   transform={`translate(${ann.targetX}, ${ann.targetY})`}
-                  className="cursor-pointer outline-none"
+                  className="cursor-pointer outline-hidden"
                   onFocus={() => {
                     setRovingFocusKey(targetKey);
                     setFocusedKey(targetKey);
@@ -746,7 +762,7 @@ export function DrawingCanvas({
                   }}
                 >
                   <title>{baseLabel}</title>
-                  <circle r={96} fill="transparent" pointerEvents="none" />
+                  <circle r={98} fill="transparent" pointerEvents="none" />
                   <circle r={72} fill="transparent" />
                   {ann.annotationKind === 'text_note' ? (
                     <>
@@ -762,14 +778,15 @@ export function DrawingCanvas({
                       />
                       {targetFocused && (
                         <rect
+                          data-focus-ring="pin-badge"
                           x={-90}
                           y={-24}
                           width={180}
                           height={48}
-                          rx={11}
+                          rx={12}
                           fill="none"
                           stroke="var(--color-focus)"
-                          strokeWidth={3}
+                          strokeWidth="3.5"
                           pointerEvents="none"
                         />
                       )}
@@ -796,10 +813,11 @@ export function DrawingCanvas({
                       />
                       {targetFocused && (
                         <circle
-                          r={29}
+                          data-focus-ring="pin-badge"
+                          r={28}
                           fill="none"
                           stroke="var(--color-focus)"
-                          strokeWidth={3.5}
+                          strokeWidth="3.5"
                           pointerEvents="none"
                         />
                       )}
@@ -831,7 +849,7 @@ export function DrawingCanvas({
               data-reticle-y={reticle.y}
               role="button"
               tabIndex={0}
-              aria-label={`Place ${TOOL_LABELS[activeTool]} at ${reticle.x}, ${reticle.y}. Use arrow keys to move, Enter or Space to place.`}
+              aria-label={`Placement reticle for ${TOOL_LABELS[activeTool]} at ${reticle.x}, ${reticle.y}. Use arrow keys to move, Enter or Space to place.`}
               transform={`translate(${reticle.x}, ${reticle.y})`}
               className="cursor-crosshair outline-none"
               onFocus={() => setFocusedKey('reticle')}

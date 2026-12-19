@@ -1,19 +1,151 @@
 import { Camera, Crosshair, Trash2 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import type { PointOfMeasure, TechPackProject } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
 import {
   getCategoryDiagramSpec,
   mapDiagramPointToArtboard,
   resolvePomCalloutLine,
+  type PomCalloutCoords,
 } from '../../art/measurementDiagrams';
-import { Button } from '../../components/Button';
+import { Button, ToggleButton } from '../../components/Button';
+import { parseMeasureInput } from '../../components/measureInput';
+import { TechnicalDetailsDisclosure } from '../../components/TechnicalDetailsDisclosure';
+import { TextField } from '../../components/TextField';
 import {
   clampArtboardPoint,
   cycleRovingFocusKey,
   getNudgeDelta,
   resolveRovingFocusKey,
 } from '../drawings/canvasKeyboard';
+
+const PHOTO_SPOT_PRESETS: ReadonlyArray<{ key: string; label: string; xFrac: number; yFrac: number }> = [
+  { key: 'neck', label: 'Neck', xFrac: 0.5, yFrac: 0.18 },
+  { key: 'chest', label: 'Chest', xFrac: 0.5, yFrac: 0.38 },
+  { key: 'waist', label: 'Waist', xFrac: 0.5, yFrac: 0.58 },
+  { key: 'hem', label: 'Hem', xFrac: 0.5, yFrac: 0.82 },
+  { key: 'left_sleeve', label: 'Left sleeve', xFrac: 0.2, yFrac: 0.45 },
+  { key: 'right_sleeve', label: 'Right sleeve', xFrac: 0.8, yFrac: 0.45 },
+  { key: 'centre', label: 'Centre', xFrac: 0.5, yFrac: 0.5 },
+];
+
+const CalloutArrowItem = memo(function CalloutArrowItem({
+  pomId,
+  pomCode,
+  pomName,
+  line,
+  viewBoxWidth,
+  viewBoxHeight,
+  isActive,
+  isFocused,
+  tabIndex,
+  onRegisterRef,
+  onSelect,
+  onFocusPom,
+  onBlurPom,
+  onKeyDownPom,
+}: {
+  pomId: string;
+  pomCode: string;
+  pomName: string;
+  line: PomCalloutCoords;
+  viewBoxWidth: number;
+  viewBoxHeight: number;
+  isActive: boolean;
+  isFocused: boolean;
+  tabIndex: number;
+  onRegisterRef(pomId: string, el: SVGGElement | null): void;
+  onSelect(pomId: string): void;
+  onFocusPom(pomId: string): void;
+  onBlurPom(pomId: string): void;
+  onKeyDownPom(event: KeyboardEvent<SVGGElement>, pomId: string): void;
+}) {
+  const midX = (line.x1 + line.x2) / 2;
+  const midY = (line.y1 + line.y2) / 2;
+  const minX = Math.min(line.x1, line.x2);
+  const minY = Math.min(line.y1, line.y2);
+  const lineW = Math.abs(line.x2 - line.x1);
+  const lineH = Math.abs(line.y2 - line.y1);
+
+  return (
+    <g
+      ref={el => onRegisterRef(pomId, el)}
+      data-diagram-callout={pomId}
+      data-measurement-callout={pomCode}
+      role="button"
+      tabIndex={tabIndex}
+      aria-label={`${pomCode}: ${pomName}${isActive ? ', active' : ''}`}
+      aria-pressed={isActive}
+      className="cursor-pointer outline-hidden"
+      opacity={isActive || isFocused ? 1 : 0.32}
+      onFocus={() => onFocusPom(pomId)}
+      onBlur={() => onBlurPom(pomId)}
+      onKeyDown={e => onKeyDownPom(e, pomId)}
+      onClick={e => {
+        e.stopPropagation();
+        onSelect(pomId);
+      }}
+    >
+      {(lineW < 72 || lineH < 72) && (
+        <rect
+          x={midX - Math.max(lineW / 2, 36)}
+          y={midY - Math.max(lineH / 2, 36)}
+          width={Math.max(lineW, 72)}
+          height={Math.max(lineH, 72)}
+          fill="transparent"
+          pointerEvents="none"
+        />
+      )}
+      <line
+        x1={line.x1}
+        y1={line.y1}
+        x2={line.x2}
+        y2={line.y2}
+        stroke={isActive ? 'var(--color-accent)' : 'var(--color-muted)'}
+        strokeWidth={isActive ? 3.5 : 1.8}
+        markerStart={isActive ? 'url(#pom-arrow-active)' : 'url(#pom-arrow-muted)'}
+        markerEnd={isActive ? 'url(#pom-arrow-active)' : 'url(#pom-arrow-muted)'}
+      />
+      {isFocused && (
+        <rect
+          data-focus-ring="callout"
+          x={minX - 10}
+          y={minY - 10}
+          width={Math.max(20, lineW + 20)}
+          height={Math.max(20, lineH + 20)}
+          rx={8}
+          fill="none"
+          stroke="var(--color-focus)"
+          strokeWidth={3.5}
+          pointerEvents="none"
+        />
+      )}
+      {isActive && (
+        <g>
+          <rect
+            x={Math.max(8, Math.min(viewBoxWidth - 88, midX - 40))}
+            y={Math.max(8, Math.min(viewBoxHeight - 28, midY - 12))}
+            width={80}
+            height={22}
+            rx={11}
+            fill="var(--color-text)"
+          />
+          <text
+            x={Math.max(48, Math.min(viewBoxWidth - 48, midX))}
+            y={Math.max(23, Math.min(viewBoxHeight - 13, midY + 4))}
+            textAnchor="middle"
+            fontSize={13}
+            fontFamily="monospace"
+            fontWeight="bold"
+            fill="var(--color-bg)"
+          >
+            {pomCode}
+          </text>
+        </g>
+      )}
+    </g>
+  );
+});
 
 export type MeasurementDiagramPanelProps = {
   project: TechPackProject;
@@ -51,13 +183,12 @@ export function MeasurementDiagramPanel({
   const frontDrawing = project.drawings.find(d => d.viewType === 'front') ?? project.drawings[0];
   const customPhotoAssetId = frontDrawing?.backgroundAssetId;
 
-  const activeLine = activePom
-    ? resolvePomCalloutLine(
-        project.style.categoryId,
-        activePom,
-        Math.max(0, rows.findIndex(r => r.id === activePom.id)),
-      )
-    : null;
+  const resolvedLines = useMemo(
+    () => rows.map((pom, idx) => resolvePomCalloutLine(project.style.categoryId, pom, idx)),
+    [project.style.categoryId, rows],
+  );
+  const activeIdx = activePom ? rows.findIndex(r => r.id === activePom.id) : -1;
+  const activeLine = activeIdx >= 0 ? resolvedLines[activeIdx] : null;
 
   const [view, setView] = useState<'front' | 'back'>(activeLine?.view ?? 'front');
   const [mode, setMode] = useState<'diagram' | 'photo'>(customPhotoAssetId ? 'photo' : 'diagram');
@@ -71,29 +202,38 @@ export function MeasurementDiagramPanel({
     y: Math.round(spec.viewBoxHeight / 2),
   }));
   const [liveMessage, setLiveMessage] = useState('');
+  const [pinXInput, setPinXInput] = useState(String(Math.round(spec.viewBoxWidth / 2)));
+  const [pinYInput, setPinYInput] = useState(String(Math.round(spec.viewBoxHeight / 2)));
   const fileInputRef = useRef<HTMLInputElement>(null);
   const itemRefs = useRef(new Map<string, SVGGElement>());
   const reticleRef = useRef<SVGGElement | null>(null);
+  const onSelectPomRef = useRef(onSelectPom);
+  onSelectPomRef.current = onSelectPom;
+  const handleSelectPom = useCallback((pomId: string) => {
+    onSelectPomRef.current(pomId);
+  }, []);
 
-  const diagramCallouts = useMemo(() => {
+  const visibleDiagramCallouts = useMemo(() => {
     if (mode !== 'diagram') return [];
-    const list: Array<{ pom: PointOfMeasure; idx: number; line: ReturnType<typeof resolvePomCalloutLine> }> = [];
+    const byKey = new Map<string, { pom: PointOfMeasure; line: PomCalloutCoords }>();
     for (let idx = 0; idx < rows.length; idx += 1) {
       const pom = rows[idx];
-      const line = resolvePomCalloutLine(project.style.categoryId, pom, idx);
-      if (line.view === view) {
-        list.push({ pom, idx, line });
+      const line = resolvedLines[idx];
+      if (line.view !== view) continue;
+      const coordKey = `${line.x1},${line.y1},${line.x2},${line.y2}`;
+      if (pom.id === activePom?.id || !byKey.has(coordKey)) {
+        byKey.set(coordKey, { pom, line });
       }
     }
-    return list;
-  }, [mode, rows, project.style.categoryId, view]);
+    return [...byKey.values()];
+  }, [activePom?.id, mode, resolvedLines, rows, view]);
 
   const visiblePomIds = useMemo(() => {
     if (mode === 'photo' && frontDrawing) {
       return rows.map(p => p.id);
     }
-    return diagramCallouts.map(item => item.pom.id);
-  }, [mode, frontDrawing, rows, diagramCallouts]);
+    return visibleDiagramCallouts.map(item => item.pom.id);
+  }, [mode, frontDrawing, rows, visibleDiagramCallouts]);
 
   const activeFocusPomId = resolveRovingFocusKey(visiblePomIds, rovingPomId, activePom?.id ?? null);
 
@@ -120,6 +260,20 @@ export function MeasurementDiagramPanel({
       requestAnimationFrame(() => reticleRef.current?.focus());
     }
   }, [pinning, mode, activePom?.id, isReadOnly]);
+
+  useEffect(() => {
+    if (mode !== 'photo' || !frontDrawing || !activePom) return;
+    const ann = frontDrawing.annotations.find(a => a.linkedPomId === activePom.id);
+    if (ann) {
+      const px = Math.round(((ann.anchorX - (frontDrawing.artboard.width - 600) / 2) / 600) * spec.viewBoxWidth);
+      const py = Math.round(((ann.anchorY - (frontDrawing.artboard.height - 620) / 2) / 620) * spec.viewBoxHeight);
+      setPinXInput(String(Math.max(0, Math.min(spec.viewBoxWidth, px))));
+      setPinYInput(String(Math.max(0, Math.min(spec.viewBoxHeight, py))));
+    } else {
+      setPinXInput(String(Math.round(spec.viewBoxWidth / 2)));
+      setPinYInput(String(Math.round(spec.viewBoxHeight / 2)));
+    }
+  }, [activePom?.id, frontDrawing, mode, spec.viewBoxHeight, spec.viewBoxWidth]);
 
   const handleUploadPhoto = async (file: File | undefined) => {
     if (!file || !frontDrawing) return;
@@ -164,8 +318,10 @@ export function MeasurementDiagramPanel({
     setPinning(false);
   };
 
-  const commitPinAtDiagramPoint = (x: number, y: number) => {
-    if (!pinning || isReadOnly || !activePom || !frontDrawing) return;
+  const placePhotoPinAt = (rawX: number, rawY: number) => {
+    if (isReadOnly || !activePom || !frontDrawing) return;
+    const x = Math.max(0, Math.min(spec.viewBoxWidth, Math.round(rawX)));
+    const y = Math.max(0, Math.min(spec.viewBoxHeight, Math.round(rawY)));
     const mapped = mapDiagramPointToArtboard(x, y, frontDrawing.artboard.width, frontDrawing.artboard.height);
     const nowIso = new Date().toISOString();
 
@@ -174,7 +330,13 @@ export function MeasurementDiagramPanel({
     const nextAnnotations = existingAnn
       ? frontDrawing.annotations.map(a =>
           a.id === existingAnn.id
-            ? { ...a, anchorX: mapped.x, anchorY: mapped.y, targetX: mapped.x + 80, targetY: mapped.y }
+            ? {
+                ...a,
+                anchorX: mapped.x,
+                anchorY: mapped.y,
+                targetX: Math.min(frontDrawing.artboard.width - 20, mapped.x + 80),
+                targetY: mapped.y,
+              }
             : a,
         )
       : [
@@ -208,6 +370,8 @@ export function MeasurementDiagramPanel({
       updatedAt: nowIso,
     });
     setLiveMessage(`Pinned ${activePom.pomCode} at ${mapped.x}, ${mapped.y}.`);
+    setPinXInput(String(x));
+    setPinYInput(String(y));
     setPinning(false);
   };
 
@@ -216,48 +380,75 @@ export function MeasurementDiagramPanel({
     const rect = event.currentTarget.getBoundingClientRect();
     const x = Math.round(((event.clientX - rect.left) / rect.width) * spec.viewBoxWidth);
     const y = Math.round(((event.clientY - rect.top) / rect.height) * spec.viewBoxHeight);
-    commitPinAtDiagramPoint(x, y);
+    placePhotoPinAt(x, y);
   };
 
-  const focusPomItem = (pomId: string | null) => {
+  const handleRegisterRef = useCallback((pomId: string, el: SVGGElement | null) => {
+    if (el) itemRefs.current.set(pomId, el);
+    else itemRefs.current.delete(pomId);
+  }, []);
+
+  const handleFocusPom = useCallback((pomId: string) => {
+    setRovingPomId(pomId);
+    setFocusedKey(pomId);
+  }, []);
+
+  const handleBlurPom = useCallback((pomId: string) => {
+    setFocusedKey(prev => (prev === pomId ? null : prev));
+  }, []);
+
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
+  const visiblePomIdsRef = useRef(visiblePomIds);
+  visiblePomIdsRef.current = visiblePomIds;
+  const pinningRef = useRef(pinning);
+  pinningRef.current = pinning;
+
+  const focusPomItem = useCallback((pomId: string | null) => {
     if (!pomId) return;
     setRovingPomId(pomId);
     itemRefs.current.get(pomId)?.focus();
-    const target = rows.find(r => r.id === pomId);
+    const target = rowsRef.current.find(r => r.id === pomId);
     if (target) {
       setLiveMessage(`Focused ${target.pomCode}: ${target.name}.`);
     }
-  };
+  }, []);
 
-  const handlePomKeyDown = (event: KeyboardEvent<SVGGElement>, pom: PointOfMeasure) => {
-    if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault();
-      event.stopPropagation();
-      if (pinning) return;
-      onSelectPom(pom.id);
-      setLiveMessage(`Selected measurement ${pom.pomCode}: ${pom.name}.`);
-      return;
-    }
-    if (event.key === 'ArrowRight' || event.key === 'ArrowDown' || event.key === 'PageDown') {
-      event.preventDefault();
-      focusPomItem(cycleRovingFocusKey(visiblePomIds, pom.id, 1));
-      return;
-    }
-    if (event.key === 'ArrowLeft' || event.key === 'ArrowUp' || event.key === 'PageUp') {
-      event.preventDefault();
-      focusPomItem(cycleRovingFocusKey(visiblePomIds, pom.id, -1));
-      return;
-    }
-    if (event.key === 'Home') {
-      event.preventDefault();
-      focusPomItem(visiblePomIds[0] ?? null);
-      return;
-    }
-    if (event.key === 'End') {
-      event.preventDefault();
-      focusPomItem(visiblePomIds[visiblePomIds.length - 1] ?? null);
-    }
-  };
+  const handlePomKeyDown = useCallback(
+    (event: KeyboardEvent<SVGGElement>, pomId: string) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        event.stopPropagation();
+        if (pinningRef.current) return;
+        onSelectPomRef.current(pomId);
+        const pom = rowsRef.current.find(r => r.id === pomId);
+        if (pom) {
+          setLiveMessage(`Selected measurement ${pom.pomCode}: ${pom.name}.`);
+        }
+        return;
+      }
+      if (event.key === 'ArrowRight' || event.key === 'ArrowDown' || event.key === 'PageDown') {
+        event.preventDefault();
+        focusPomItem(cycleRovingFocusKey(visiblePomIdsRef.current, pomId, 1));
+        return;
+      }
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowUp' || event.key === 'PageUp') {
+        event.preventDefault();
+        focusPomItem(cycleRovingFocusKey(visiblePomIdsRef.current, pomId, -1));
+        return;
+      }
+      if (event.key === 'Home') {
+        event.preventDefault();
+        focusPomItem(visiblePomIdsRef.current[0] ?? null);
+        return;
+      }
+      if (event.key === 'End') {
+        event.preventDefault();
+        focusPomItem(visiblePomIdsRef.current[visiblePomIdsRef.current.length - 1] ?? null);
+      }
+    },
+    [focusPomItem],
+  );
 
   const handleReticleKeyDown = (event: KeyboardEvent<SVGGElement>) => {
     if (event.key === 'Escape') {
@@ -283,11 +474,30 @@ export function MeasurementDiagramPanel({
     }
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
-      commitPinAtDiagramPoint(reticle.x, reticle.y);
+      placePhotoPinAt(reticle.x, reticle.y);
     }
   };
-
   const paths = view === 'back' ? spec.backPaths : spec.frontPaths;
+  const silhouetteGroup = useMemo(
+    () => (
+      <g>
+        {paths.map((p, idx) => (
+          <path
+            key={idx}
+            d={p.d}
+            fill={p.kind === 'outline' ? 'var(--color-raised)' : 'none'}
+            stroke="var(--color-text)"
+            strokeWidth={p.kind === 'outline' ? 2.4 : p.kind === 'trim' ? 2.2 : 1.2}
+            strokeDasharray={p.kind === 'dashed' ? '4 4' : undefined}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            opacity={p.kind === 'outline' ? 1 : p.kind === 'trim' ? 0.85 : 0.45}
+          />
+        ))}
+      </g>
+    ),
+    [paths],
+  );
 
   return (
     <aside
@@ -354,7 +564,7 @@ export function MeasurementDiagramPanel({
         <svg
           viewBox={`0 0 ${spec.viewBoxWidth} ${spec.viewBoxHeight}`}
           role="group"
-          aria-label={`Interactive measurement diagram for ${activePom ? activePom.name : spec.title}`}
+          aria-label={`Measurement guide showing ${activePom ? activePom.name : spec.title}`}
           onClick={handlePhotoClick}
           className={`mx-auto block h-auto w-full max-w-[340px] select-none ${pinning ? 'cursor-crosshair' : ''}`}
         >
@@ -395,24 +605,7 @@ export function MeasurementDiagramPanel({
               preserveAspectRatio="xMidYMid meet"
             />
           ) : (
-            <g
-              role="img"
-              aria-label={`Measurement guide showing ${activePom ? activePom.name : spec.title}`}
-            >
-              {paths.map((p, idx) => (
-                <path
-                  key={idx}
-                  d={p.d}
-                  fill={p.kind === 'outline' ? 'var(--color-raised)' : 'none'}
-                  stroke="var(--color-text)"
-                  strokeWidth={p.kind === 'outline' ? 2.4 : p.kind === 'trim' ? 2.2 : 1.2}
-                  strokeDasharray={p.kind === 'dashed' ? '4 4' : undefined}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  opacity={p.kind === 'outline' ? 1 : p.kind === 'trim' ? 0.85 : 0.45}
-                />
-              ))}
-            </g>
+            silhouetteGroup
           )}
 
           {/* Render POM measurement callouts */}
@@ -433,29 +626,24 @@ export function MeasurementDiagramPanel({
                 return (
                   <g
                     key={pom.id}
-                    ref={el => {
-                      if (el) itemRefs.current.set(pom.id, el);
-                      else itemRefs.current.delete(pom.id);
-                    }}
+                    ref={el => handleRegisterRef(pom.id, el)}
+                    data-photo-pin={pom.id}
                     data-measurement-photo-pin={pom.pomCode}
                     role="button"
                     tabIndex={tabIdx}
                     aria-pressed={isActive}
                     aria-label={`Measurement pin ${idx + 1}: ${pom.pomCode} ${pom.name}${isActive ? ', active' : ''}`}
-                    onFocus={() => {
-                      setRovingPomId(pom.id);
-                      setFocusedKey(pom.id);
-                    }}
-                    onBlur={() => setFocusedKey(prev => (prev === pom.id ? null : prev))}
-                    onKeyDown={e => handlePomKeyDown(e, pom)}
+                    className="cursor-pointer outline-hidden"
+                    onFocus={() => handleFocusPom(pom.id)}
+                    onBlur={() => handleBlurPom(pom.id)}
+                    onKeyDown={e => handlePomKeyDown(e, pom.id)}
                     onClick={e => {
                       if (pinning) return;
                       e.stopPropagation();
                       onSelectPom(pom.id);
                     }}
-                    className="cursor-pointer outline-none"
                   >
-                    <circle cx={cx} cy={cy} r={28} fill="transparent" />
+                    <circle cx={cx} cy={cy} r={36} fill="transparent" pointerEvents="none" />
                     <circle
                       cx={cx}
                       cy={cy}
@@ -466,12 +654,13 @@ export function MeasurementDiagramPanel({
                     />
                     {isFocused && (
                       <circle
+                        data-focus-ring="photo-pin"
                         cx={cx}
                         cy={cy}
                         r={isActive ? 19 : 15}
                         fill="none"
                         stroke="var(--color-focus)"
-                        strokeWidth={3}
+                        strokeWidth={3.5}
                         pointerEvents="none"
                       />
                     )}
@@ -489,87 +678,28 @@ export function MeasurementDiagramPanel({
                   </g>
                 );
               })
-            : diagramCallouts.map(({ pom, line }) => {
+            : visibleDiagramCallouts.map(({ pom, line }) => {
                 const isActive = pom.id === activePom?.id;
-                const isFocused = focusedKey === pom.id;
                 const tabIdx = pinning ? -1 : activeFocusPomId === pom.id ? 0 : -1;
-                const midX = (line.x1 + line.x2) / 2;
-                const midY = (line.y1 + line.y2) / 2;
-                const minX = Math.min(line.x1, line.x2);
-                const minY = Math.min(line.y1, line.y2);
 
                 return (
-                  <g
+                  <CalloutArrowItem
                     key={pom.id}
-                    ref={el => {
-                      if (el) itemRefs.current.set(pom.id, el);
-                      else itemRefs.current.delete(pom.id);
-                    }}
-                    data-measurement-callout={pom.pomCode}
-                    role="button"
+                    pomId={pom.id}
+                    pomCode={pom.pomCode}
+                    pomName={pom.name}
+                    line={line}
+                    viewBoxWidth={spec.viewBoxWidth}
+                    viewBoxHeight={spec.viewBoxHeight}
+                    isActive={isActive}
+                    isFocused={focusedKey === pom.id}
                     tabIndex={tabIdx}
-                    aria-pressed={isActive}
-                    aria-label={`Select measurement ${pom.pomCode}: ${pom.name}${isActive ? ', active' : ''}`}
-                    onFocus={() => {
-                      setRovingPomId(pom.id);
-                      setFocusedKey(pom.id);
-                    }}
-                    onBlur={() => setFocusedKey(prev => (prev === pom.id ? null : prev))}
-                    onKeyDown={e => handlePomKeyDown(e, pom)}
-                    onClick={e => {
-                      e.stopPropagation();
-                      onSelectPom(pom.id);
-                    }}
-                    className="cursor-pointer outline-none"
-                    opacity={isActive || isFocused ? 1 : 0.32}
-                  >
-                    <line
-                      x1={line.x1}
-                      y1={line.y1}
-                      x2={line.x2}
-                      y2={line.y2}
-                      stroke={isActive ? 'var(--color-accent)' : 'var(--color-muted)'}
-                      strokeWidth={isActive ? 3.5 : 1.8}
-                      markerStart={isActive ? 'url(#pom-arrow-active)' : 'url(#pom-arrow-muted)'}
-                      markerEnd={isActive ? 'url(#pom-arrow-active)' : 'url(#pom-arrow-muted)'}
-                    />
-                    {isFocused && (
-                      <rect
-                        x={Math.max(4, minX - 10)}
-                        y={Math.max(4, minY - 10)}
-                        width={Math.max(24, Math.abs(line.x2 - line.x1) + 20)}
-                        height={Math.max(24, Math.abs(line.y2 - line.y1) + 20)}
-                        rx={6}
-                        fill="none"
-                        stroke="var(--color-focus)"
-                        strokeWidth={3}
-                        pointerEvents="none"
-                      />
-                    )}
-                    {isActive && (
-                      <g>
-                        <rect
-                          x={Math.max(8, Math.min(spec.viewBoxWidth - 88, midX - 40))}
-                          y={Math.max(8, Math.min(spec.viewBoxHeight - 28, midY - 12))}
-                          width={80}
-                          height={22}
-                          rx={11}
-                          fill="var(--color-text)"
-                        />
-                        <text
-                          x={Math.max(48, Math.min(spec.viewBoxWidth - 48, midX))}
-                          y={Math.max(23, Math.min(spec.viewBoxHeight - 13, midY + 4))}
-                          textAnchor="middle"
-                          fontSize={13}
-                          fontFamily="monospace"
-                          fontWeight="bold"
-                          fill="var(--color-bg)"
-                        >
-                          {pom.pomCode}
-                        </text>
-                      </g>
-                    )}
-                  </g>
+                    onRegisterRef={handleRegisterRef}
+                    onSelect={handleSelectPom}
+                    onFocusPom={handleFocusPom}
+                    onBlurPom={handleBlurPom}
+                    onKeyDownPom={handlePomKeyDown}
+                  />
                 );
               })}
 
@@ -584,7 +714,7 @@ export function MeasurementDiagramPanel({
               tabIndex={0}
               aria-label={`Pin placement reticle for ${activePom.pomCode} at ${reticle.x}, ${reticle.y}. Use arrow keys to move, Enter to place, Escape to cancel.`}
               transform={`translate(${reticle.x}, ${reticle.y})`}
-              className="cursor-crosshair outline-none"
+              className="cursor-crosshair outline-hidden"
               onFocus={() => setFocusedKey('reticle')}
               onBlur={() => setFocusedKey(prev => (prev === 'reticle' ? null : prev))}
               onKeyDown={handleReticleKeyDown}
@@ -632,14 +762,15 @@ export function MeasurementDiagramPanel({
             {uploading ? 'Uploading…' : customPhotoAssetId ? 'Replace photo' : 'Upload your photo'}
           </Button>
           {mode === 'photo' && customPhotoAssetId && activePom && (
-            <Button
+            <ToggleButton
               size="small"
               variant={pinning ? 'primary' : 'quiet'}
-              onPress={() => setPinning(v => !v)}
+              isSelected={pinning}
+              onChange={setPinning}
             >
               <Crosshair aria-hidden className="size-4" />
               {pinning ? `Click photo to place ${activePom.pomCode}` : `Pin ${activePom.pomCode}`}
-            </Button>
+            </ToggleButton>
           )}
           {customPhotoAssetId && (
             <Button
@@ -653,6 +784,61 @@ export function MeasurementDiagramPanel({
             </Button>
           )}
         </div>
+      )}
+
+      {!isReadOnly && mode === 'photo' && customPhotoAssetId && activePom && (
+        <TechnicalDetailsDisclosure
+          key={pinning ? 'photo-pin-open' : 'photo-pin-closed'}
+          defaultOpen={pinning}
+          title={`Place ${activePom.pomCode} by spot or coordinates`}
+        >
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap gap-2" role="group" aria-label={`Preset spots for ${activePom.pomCode}`}>
+              {PHOTO_SPOT_PRESETS.map(spot => (
+                <Button
+                  key={spot.key}
+                  size="small"
+                  onPress={() =>
+                    placePhotoPinAt(
+                      Math.round(spec.viewBoxWidth * spot.xFrac),
+                      Math.round(spec.viewBoxHeight * spot.yFrac),
+                    )
+                  }
+                >
+                  {spot.label}
+                </Button>
+              ))}
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <TextField
+                label={`Pin X (0–${spec.viewBoxWidth})`}
+                inputMode="numeric"
+                value={pinXInput}
+                onChange={setPinXInput}
+              />
+              <TextField
+                label={`Pin Y (0–${spec.viewBoxHeight})`}
+                inputMode="numeric"
+                value={pinYInput}
+                onChange={setPinYInput}
+              />
+            </div>
+            <div>
+              <Button
+                size="small"
+                onPress={() => {
+                  const px = parseMeasureInput(pinXInput, false);
+                  const py = parseMeasureInput(pinYInput, false);
+                  const x = !('error' in px) && px.value !== null ? px.value : Math.round(spec.viewBoxWidth / 2);
+                  const y = !('error' in py) && py.value !== null ? py.value : Math.round(spec.viewBoxHeight / 2);
+                  placePhotoPinAt(x, y);
+                }}
+              >
+                Place {activePom.pomCode} at coordinates
+              </Button>
+            </div>
+          </div>
+        </TechnicalDetailsDisclosure>
       )}
 
       {uploadError && (
