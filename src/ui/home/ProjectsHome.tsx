@@ -79,8 +79,23 @@ export function ProjectsHome(props: ProjectsHomeProps) {
   }, [filter.lifecycleState]);
 
   const shown = useMemo(
-    () => (status === 'changes_requested' ? projects.filter(entry => entry.latestSubmission?.state === 'revision_requested' && entry.lifecycleState !== 'archived') : projects),
-    [projects, status],
+    () =>
+      projects.filter(entry => {
+        if (status === 'changes_requested' && (entry.latestSubmission?.state !== 'revision_requested' || entry.lifecycleState === 'archived')) {
+          return false;
+        }
+        if (filter.categoryId && filter.categoryId !== 'all' && entry.style.categoryId !== filter.categoryId) {
+          return false;
+        }
+        if (filter.folder && filter.folder !== 'all' && entry.organization.folder !== filter.folder) {
+          return false;
+        }
+        if (filter.onlyFavorites && !entry.organization.isFavorite) {
+          return false;
+        }
+        return true;
+      }),
+    [projects, status, filter.categoryId, filter.folder, filter.onlyFavorites],
   );
   const pageSize = phone ? 12 : 30;
   const pageCount = Math.max(1, Math.ceil(shown.length / pageSize));

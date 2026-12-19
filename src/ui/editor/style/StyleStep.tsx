@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState, useTransition } from 'react';
 import { Disclosure, DisclosurePanel, Label, RadioButton, RadioField, RadioGroup, Text } from 'react-aria-components';
 import { planBaseSizeChange } from '../../../domain/measurementEngine';
 import type { TechPackProject } from '../../../domain/schemas';
@@ -6,7 +6,7 @@ import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { MediaAttachmentStrip } from '../../components/MediaAttachmentStrip';
 import { SelectWithCustom } from '../../components/SelectWithCustom';
-import { TextField } from '../../components/TextField';
+import { TextField, type TextFieldProps } from '../../components/TextField';
 import { KIND_NAMES, STYLE_STEP, termLabel } from '../../copy/terms';
 import type { EditorView } from '../EditorFrame';
 import { addSize, FIT_NAMES, moveSize, removeSize, setStyleField, type StyleField } from './styleChanges';
@@ -20,6 +20,36 @@ export type StyleStepProps = {
 };
 
 const now = () => new Date().toISOString();
+
+type DeferredTextFieldProps = Omit<TextFieldProps, 'value' | 'onChange' | 'errorMessage'> & {
+  value: string;
+  onCommit(value: string): void;
+  errorMessage?: (value: string) => string | null;
+};
+
+const DeferredTextField = memo(function DeferredTextField({
+  value,
+  onCommit,
+  errorMessage,
+  ...rest
+}: DeferredTextFieldProps) {
+  const [isPending, startTransition] = useTransition();
+  const [local, setLocal] = useState(value);
+  if (!isPending && local !== value) {
+    setLocal(value);
+  }
+  return (
+    <TextField
+      {...rest}
+      value={local}
+      errorMessage={errorMessage ? errorMessage(local) : undefined}
+      onChange={next => {
+        setLocal(next);
+        startTransition(() => onCommit(next));
+      }}
+    />
+  );
+});
 
 /**
  * Step 1, Style and sizes (Plan 3, Task 4): the product's name, code and short
@@ -87,36 +117,36 @@ export function StyleStep({ project, isReadOnly, actorId, view, onChange }: Styl
       )}
 
       <div className="grid gap-6 sm:grid-cols-2">
-        <TextField
+        <DeferredTextField
           label="Product name"
           value={style.styleName}
-          onChange={set('styleName')}
+          onCommit={set('styleName')}
           isReadOnly={isReadOnly}
           isRequired
-          errorMessage={style.styleName.trim() ? null : STYLE_STEP.needName}
+          errorMessage={val => (val.trim() ? null : STYLE_STEP.needName)}
         />
-        <TextField
+        <DeferredTextField
           label="Style code"
           value={style.styleCode}
-          onChange={set('styleCode')}
+          onCommit={set('styleCode')}
           isReadOnly={isReadOnly}
           isRequired
-          errorMessage={style.styleCode.trim() ? null : STYLE_STEP.needCode}
+          errorMessage={val => (val.trim() ? null : STYLE_STEP.needCode)}
         />
         <div className="sm:col-span-2">
-          <TextField
+          <DeferredTextField
             label={STYLE_STEP.summary}
             description={STYLE_STEP.summaryHelp}
             multiline
             value={style.productSummary}
-            onChange={value => {
+            onCommit={value => {
               setSummaryTouched(true);
               set('productSummary')(value);
             }}
             onBlur={() => setSummaryTouched(true)}
             isReadOnly={isReadOnly}
             isRequired
-            errorMessage={summaryTouched && !style.productSummary.trim() ? STYLE_STEP.needSummary : null}
+            errorMessage={val => (summaryTouched && !val.trim() ? STYLE_STEP.needSummary : null)}
           />
         </div>
       </div>
@@ -216,7 +246,7 @@ export function StyleStep({ project, isReadOnly, actorId, view, onChange }: Styl
         </Dialog>
       )}
 
-      <Dialog
+      {sizesOpen && <Dialog
         title={STYLE_STEP.sizesTitle}
         isOpen={sizesOpen}
         isDismissable
@@ -311,7 +341,7 @@ export function StyleStep({ project, isReadOnly, actorId, view, onChange }: Styl
             </div>
           </div>
         )}
-      </Dialog>
+      </Dialog>}
     </div>
   );
 }
