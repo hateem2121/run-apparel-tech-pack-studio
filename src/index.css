@@ -87,10 +87,36 @@
     transition-duration: 0.01ms;
     scroll-behavior: auto;
   }
+
+  .skeleton-shimmer {
+    animation: none;
+    background-image: none;
+    background-color: var(--color-wash);
+  }
+}
+
+@keyframes skeleton-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
 }
 
 /* Kept in the components layer for the four parked screens so utilities on the same element still win. */
 @layer components {
+  .skeleton-shimmer {
+    background-color: var(--color-wash);
+    background-image: linear-gradient(
+      90deg,
+      var(--color-wash) 25%,
+      color-mix(in srgb, var(--color-raised) 45%, var(--color-wash)) 50%,
+      var(--color-wash) 75%
+    );
+    background-size: 200% 100%;
+    animation: skeleton-shimmer 1.8s ease-in-out infinite;
+  }
   .studio-primary,
   .studio-secondary {
     display: inline-flex;

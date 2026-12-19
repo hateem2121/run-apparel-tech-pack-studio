@@ -242,12 +242,12 @@ test('step 6: a market and a garment weight', async ({ page }) => {
 test('step 7: a sample round with a measured value, a factory comment file and a 3D file', async ({ page }) => {
   await signInAs(page, 'customer_alpha');
   const raw = await makePack(page);
-  const sub = await page.request.post(`/api/v1/projects/${raw.id}/submit`, {
+  const sub = await page.request.post(`/api/v1/projects/${raw.id}/submissions`, {
     headers: devHeaders('customer_alpha'),
-    data: { customerNotes: 'Unlock samples for step 7 guard' },
+    data: { customerNotes: 'Unlock samples for step 7 guard', confirmedByUser: true, includeSubmissionPdf: false },
   });
   expect(sub.status(), await sub.text()).toBe(201);
-  const pack = ((await sub.json()) as { project: TechPackProject }).project;
+  const pack = await readPack(page, raw.id);
   await openSimple(page, pack.id);
   await goToStep(page, 'Samples and fit');
 

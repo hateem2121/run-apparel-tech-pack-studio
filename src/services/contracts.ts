@@ -160,18 +160,7 @@ export interface IProjectRepository {
   restoreProject(actor: ActorIdentity, projectId: string): Promise<TechPackProject>;
   listRevisions(actor: ActorIdentity, projectId: string): Promise<ProjectRevisionRecord[]>;
   restoreRevision(actor: ActorIdentity, projectId: string, revisionId: string): Promise<TechPackProject>;
-  submitProjectToRunApparel(
-    actor: ActorIdentity,
-    projectId: string,
-    customerNotes: string,
-  ): Promise<{ project: TechPackProject; submission: SubmissionSnapshotRecord }>;
   listSubmissionsForProject(actor: ActorIdentity, projectId: string): Promise<SubmissionSnapshotRecord[]>;
-  recordStaffReview(
-    actor: ActorIdentity,
-    submissionId: string,
-    decision: 'accepted' | 'revision_requested' | 'comment_only',
-    summaryNotes: string,
-  ): Promise<SubmissionSnapshotRecord>;
 }
 
 /**

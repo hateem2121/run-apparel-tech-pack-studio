@@ -154,11 +154,16 @@ export async function measureScreen(page: Page, root?: string): Promise<ScreenMe
     });
     const primary = [...scope.querySelectorAll('[data-variant="primary"], .studio-primary')].filter(visible);
 
+    // Interactive shapes and pins inside an interactive SVG canvas (<svg role="group">)
+    // are drawing/diagram content rather than screen chrome, so they are still checked
+    // for 44px target size (`controlsUnder44`) but excluded from the 15-control chrome budget.
+    const isCanvasItem = (el: Element) => el.closest('svg[role="group"]') !== null;
+
     return {
       controls: controls.length,
       controlsUnder44: controls.filter((el) => smallerThan(el, 44)).length,
       controlsUnder24: controls.filter((el) => smallerThan(el, 24)).length,
-      controlsOnFirstScreen: controls.filter(inView).length,
+      controlsOnFirstScreen: controls.filter((el) => !isCanvasItem(el) && inView(el)).length,
       pctTextUnder12: chars ? Math.round((100 * under12) / chars) : 0,
       pctTextUnder14: chars ? Math.round((100 * under14) / chars) : 0,
       sideways: document.documentElement.scrollWidth > innerWidth + 1,

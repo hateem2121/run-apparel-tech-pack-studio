@@ -402,6 +402,7 @@ export const SAMPLES_STEP = {
   applyDialogHelp: 'These new sizes will update your pack. Save the pack to keep them.',
   oneAtATime: 'One at a time',
   allRows: 'All measurements',
+  matrixView: 'Size matrix',
   fitCommentsTitle: 'Fit comments',
   noFitComments: 'No fit comments on this round yet.',
   addFitComment: 'Add fit comment',

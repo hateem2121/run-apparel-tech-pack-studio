@@ -501,16 +501,16 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-2 sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-2 sm:p-4 short:p-1.5"
       ref={dialogRef}
       tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-labelledby="auth-workspace-modal-title"
     >
-      <div className="flex max-h-[calc(100dvh-1rem)] w-full min-w-0 max-w-4xl flex-col overflow-hidden rounded-xl border border-line-control bg-surface text-text shadow-xl sm:max-h-[90dvh]">
-        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-hair bg-raised p-3 sm:p-4">
-          <h2 id="auth-workspace-modal-title" className="text-xl font-semibold">
+      <div className="flex max-h-[calc(100dvh-1rem)] w-full min-w-0 max-w-4xl flex-col overflow-hidden rounded-xl border border-line-control bg-surface text-text shadow-xl sm:max-h-[94dvh] short:max-h-[94dvh]">
+        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-hair bg-raised p-3 sm:p-4 short:px-3 short:py-1.5">
+          <h2 id="auth-workspace-modal-title" className="text-xl font-semibold short:text-lg">
             Account
           </h2>
           <button type="button" onClick={onClose} className="studio-secondary text-sm">
@@ -518,7 +518,10 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
           </button>
         </header>
 
-        <nav className="flex flex-wrap gap-2 border-b border-hair p-3 sm:p-4" aria-label="Account sections">
+        <nav
+          className="flex flex-wrap gap-2 border-b border-hair p-3 sm:p-4 short:gap-1.5 short:px-3 short:py-1.5"
+          aria-label="Account sections"
+        >
           {accountTabs.map((tab) => (
             <button
               key={tab.id}
@@ -533,7 +536,7 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
           ))}
         </nav>
 
-        <div ref={panel} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-5">
+        <div ref={panel} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-5 short:p-3">
           {statusBanner && (
             <div
               role={statusBanner.type === 'error' ? 'alert' : 'status'}
@@ -934,8 +937,8 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
           )}
 
           {activeTab === 'admin_console' && actor?.role === 'admin' && (
-            <div className="min-w-0 space-y-4">
-              <nav className="flex flex-wrap gap-2" aria-label="Access management">
+            <div className="min-w-0 space-y-4 short:space-y-2.5">
+              <nav className="flex flex-wrap gap-2 short:gap-1.5" aria-label="Access management">
                 {accessSections
                   .filter((section) => section.id !== 'test_inbox' || emailDeliveryMode === 'development_outbox')
                   .map((section) => (
@@ -976,9 +979,12 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
               {accessSection === 'invitations' && (
                 <>
                   {/* Issue Invitation Form */}
-                  <form onSubmit={handleCreateInvitation} className="rounded-xl border border-hair bg-raised p-4">
+                  <form
+                    onSubmit={handleCreateInvitation}
+                    className="rounded-xl border border-hair bg-raised p-4 short:p-3"
+                  >
                     <h3 className="text-base font-semibold text-text">Invite someone</h3>
-                    <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-4">
+                    <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-4 short:mt-2 short:gap-2">
                       <div>
                         <label htmlFor="admin-invite-email" className="block text-sm font-semibold">
                           Email address
@@ -1049,7 +1055,7 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
                       )}
                     </div>
 
-                    <div className="mt-3 flex flex-wrap items-end justify-between gap-3">
+                    <div className="mt-3 flex flex-wrap items-end justify-between gap-3 short:mt-2 short:gap-2">
                       <div className="max-w-40">
                         <label htmlFor="admin-invite-ttl" className="block text-sm font-semibold">
                           Hours until it expires

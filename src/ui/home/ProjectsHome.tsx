@@ -11,6 +11,7 @@ import { EmptyState } from '../components/EmptyState';
 import { Menu, MenuItem } from '../components/Menu';
 import { SearchField } from '../components/SearchField';
 import { Select, SelectItem } from '../components/Select';
+import { SkeletonCardGrid, SkeletonTableRows } from '../components/Skeleton';
 import { HOME } from '../copy/terms';
 import { HomeFilters, type StatusChoice } from './HomeFilters';
 import { filterIsSet, isFirstVisit as firstVisit } from './HomeTitle';
@@ -65,7 +66,9 @@ export function ProjectsHome(props: ProjectsHomeProps) {
   const view = tableFits ? savedView : 'cards';
   const [status, setStatus] = useState<StatusChoice>(filter.lifecycleState ?? 'all_active');
   const [pendingArchive, setPendingArchive] = useState<ProjectListEntry | null>(null);
+  const [isArchiving, setIsArchiving] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<ProjectListEntry | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [page, setPage] = useState(1);
   const fileInput = useRef<HTMLInputElement>(null);
   const countLine = useRef<HTMLParagraphElement>(null);
@@ -265,7 +268,10 @@ export function ProjectsHome(props: ProjectsHomeProps) {
             </div>
           )}
 
-          {visible.length > 0 &&
+          {isLoading ? (
+            <div aria-busy="true">{view === 'table' ? <SkeletonTableRows /> : <SkeletonCardGrid />}</div>
+          ) : (
+            visible.length > 0 &&
             (view === 'table' ? (
               <PackTable entries={visible} canChange={canChange} actions={actions} />
             ) : (
@@ -274,7 +280,8 @@ export function ProjectsHome(props: ProjectsHomeProps) {
                   <PackCard key={entry.id} entry={entry} canChange={canChange(entry)} actions={actions} />
                 ))}
               </div>
-            ))}
+            ))
+          )}
 
           {pageCount > 1 && (
             <nav aria-label="Pages of tech packs" className="flex items-center justify-between gap-3">
@@ -311,22 +318,35 @@ export function ProjectsHome(props: ProjectsHomeProps) {
       <Dialog
         title={pendingArchive ? `Archive ${pendingArchive.style.styleName}?` : 'Archive this pack?'}
         isOpen={pendingArchive !== null}
-        onOpenChange={(open) => !open && setPendingArchive(null)}
+        isDismissable={!isArchiving}
+        isKeyboardDismissDisabled={isArchiving}
+        onOpenChange={(open) => {
+          if (!open && !isArchiving) setPendingArchive(null);
+        }}
       >
         {(close) => (
           <>
             <p>It leaves your list. Nothing is deleted. To bring it back, open Filter and sort and pick Archived.</p>
             <div className="flex flex-wrap justify-end gap-3">
-              <Button onPress={close}>Keep it</Button>
+              <Button isDisabled={isArchiving} onPress={close}>
+                Keep it
+              </Button>
               <Button
                 variant="primary"
-                onPress={() => {
+                isDisabled={isArchiving}
+                onPress={async () => {
                   const target = pendingArchive;
-                  close();
-                  if (target) void props.onArchiveProject(target.id);
+                  if (!target || isArchiving) return;
+                  setIsArchiving(true);
+                  try {
+                    await props.onArchiveProject(target.id);
+                  } finally {
+                    setIsArchiving(false);
+                    setPendingArchive(null);
+                  }
                 }}
               >
-                Archive
+                {isArchiving ? 'Archiving…' : 'Archive'}
               </Button>
             </div>
           </>
@@ -336,22 +356,35 @@ export function ProjectsHome(props: ProjectsHomeProps) {
       <Dialog
         title={pendingDelete ? `Delete ${pendingDelete.style.styleName} permanently?` : 'Delete draft pack?'}
         isOpen={pendingDelete !== null}
-        onOpenChange={(open) => !open && setPendingDelete(null)}
+        isDismissable={!isDeleting}
+        isKeyboardDismissDisabled={isDeleting}
+        onOpenChange={(open) => {
+          if (!open && !isDeleting) setPendingDelete(null);
+        }}
       >
         {(close) => (
           <>
             <p>This permanently deletes this unsubmitted draft and its uploaded files. This cannot be undone.</p>
             <div className="flex flex-wrap justify-end gap-3">
-              <Button onPress={close}>Keep draft</Button>
+              <Button isDisabled={isDeleting} onPress={close}>
+                Keep draft
+              </Button>
               <Button
                 variant="primary"
-                onPress={() => {
+                isDisabled={isDeleting}
+                onPress={async () => {
                   const target = pendingDelete;
-                  close();
-                  if (target && props.onDeleteDraftProject) void props.onDeleteDraftProject(target.id);
+                  if (!target || !props.onDeleteDraftProject || isDeleting) return;
+                  setIsDeleting(true);
+                  try {
+                    await props.onDeleteDraftProject(target.id);
+                  } finally {
+                    setIsDeleting(false);
+                    setPendingDelete(null);
+                  }
                 }}
               >
-                Delete permanently
+                {isDeleting ? 'Deleting…' : 'Delete permanently'}
               </Button>
             </div>
           </>

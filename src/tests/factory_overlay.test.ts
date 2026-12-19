@@ -6,14 +6,23 @@ import path from 'node:path';
 import test from 'node:test';
 import { mergeFactoryOverlayIntoProject } from '../domain/factoryOverlayEngine';
 import { FactoryEngineeringOverlaySchema } from '../domain/factoryOverlaySchemas';
+import { EphemeralFilesystemR2Driver } from '../server/cloudStorageAbstraction';
+import { AccountSessionService } from '../server/securityService';
 import { SqliteTechPackStore } from '../server/sqliteRepository';
+import { SubmissionWorkflowService } from '../server/submissionWorkflowService';
 import { DEV_FIXTURE_IDENTITIES } from '../services/authService';
 
 function createTempStore() {
   const dir = mkdtempSync(path.join(tmpdir(), 'run-overlay-test-'));
   const store = new SqliteTechPackStore(path.join(dir, 'studio.sqlite'));
+  const workflowService = new SubmissionWorkflowService(
+    store,
+    new EphemeralFilesystemR2Driver(path.join(dir, 'r2')),
+    new AccountSessionService(store.driver),
+  );
   return {
     store,
+    workflowService,
     cleanup() {
       store.driver.close?.();
       rmSync(dir, { recursive: true, force: true });
@@ -22,7 +31,7 @@ function createTempStore() {
 }
 
 test('Staff Factory Overlay enforces staff/admin RBAC, preserves customer snapshot, and merges non-destructively', async () => {
-  const { store, cleanup } = createTempStore();
+  const { store, workflowService, cleanup } = createTempStore();
   try {
     const customer = DEV_FIXTURE_IDENTITIES.customer_alpha;
     const staff = DEV_FIXTURE_IDENTITIES.run_staff;
@@ -39,7 +48,11 @@ test('Staff Factory Overlay enforces staff/admin RBAC, preserves customer snapsh
     await assert.rejects(() => store.getProjectFactoryOverlay(staff, project.id));
 
     // Once customer submits to RUN APPAREL, RUN staff can inspect and add factory engineering specs
-    await store.submitProjectToRunApparel(customer, project.id, 'Ready for factory engineering');
+    await workflowService.createSubmission(customer, project.id, {
+      customerNotes: 'Ready for factory engineering',
+      confirmedByUser: true,
+      includeSubmissionPdf: false,
+    });
     const submittedProject = await store.getProjectById(customer, project.id);
     const submittedBeforeHash = createHash('sha256').update(JSON.stringify(submittedProject)).digest('hex');
 

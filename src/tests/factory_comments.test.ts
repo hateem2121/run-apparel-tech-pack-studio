@@ -10,7 +10,7 @@ import { NotFoundError, SqliteTechPackStore } from '../server/sqliteRepository';
 import { AuthorizationError, DEV_FIXTURE_IDENTITIES } from '../services/authService';
 import type { ActorIdentity } from '../services/contracts';
 import { commentFormScript, commentFormScriptHash } from '../services/pdfReadingCopy';
-import { must } from './testHelpers.ts';
+import { must } from './testHelpers';
 
 const fileText = (comments: Array<{ about: string; text: string }>, extra: Record<string, unknown> = {}) =>
   JSON.stringify({
@@ -53,7 +53,13 @@ test('comment files are checked as untrusted input and pinned to measurements by
     '2026-11-29T10:00:00.000Z',
     (prefix) => `${prefix}_${++n}`,
   );
-  assert.equal(comments[0].pomId, must(project.pointsOfMeasure.find((pom) => pom.pomCode === 'POM-O01')).id);
+  assert.equal(
+    comments[0].pomId,
+    must(
+      project.pointsOfMeasure.find((pom) => pom.pomCode === 'POM-O01'),
+      'POM-O01',
+    ).id,
+  );
   assert.equal(comments[1].pomId, undefined);
   assert.equal(comments[1].text, '<script>alert(1)</script>', 'stored as plain text; the screen shows it as text');
   assert.equal(isDuplicateComment(comments, { ...comments[0], id: 'other' }), true);
@@ -106,7 +112,7 @@ test('factory accounts read only shared, submitted packs, never edit them, and a
       response: '',
     };
     const saved = await store.updateProject(customer, { project: { ...created, factoryComments: [forged] } });
-    const stored = must(saved.factoryComments)[0];
+    const stored = must(saved.factoryComments, 'saved factoryComments')[0];
     assert.equal(stored.source, 'reading_copy_file');
     assert.equal(stored.factoryOrganizationId, undefined);
     assert.equal(stored.receivedByUserId, customer.userId);
@@ -119,14 +125,27 @@ test('factory accounts read only shared, submitted packs, never edit them, and a
         factoryComments: [{ ...stored, text: 'rewritten', response: 'Zip changed to #5', status: 'answered' }],
       },
     });
-    assert.equal(must(replied.factoryComments)[0].text, 'Check the zip');
-    assert.equal(must(replied.factoryComments)[0].respondedByUserId, customer.userId);
+    const repliedComments = must(replied.factoryComments, 'replied factoryComments');
+    assert.equal(repliedComments[0].text, 'Check the zip');
+    assert.equal(repliedComments[0].respondedByUserId, customer.userId);
     const emptied = await store.updateProject(customer, { project: { ...replied, factoryComments: [] } });
-    assert.equal(must(emptied.factoryComments).length, 1);
+    assert.equal(must(emptied.factoryComments, 'emptied factoryComments').length, 1);
 
     // Not shared and not submitted: no access.
     await assert.rejects(store.getProjectById(factory, created.id), AuthorizationError);
-    await store.submitProjectToRunApparel(customer, created.id, 'Please review');
+    const { SubmissionWorkflowService } = await import('../server/submissionWorkflowService');
+    const { EphemeralFilesystemR2Driver } = await import('../server/cloudStorageAbstraction');
+    const { AccountSessionService } = await import('../server/securityService');
+    const workflow = new SubmissionWorkflowService(
+      store,
+      new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2')),
+      new AccountSessionService(store.driver),
+    );
+    await workflow.createSubmission(customer, created.id, {
+      customerNotes: 'Please review',
+      confirmedByUser: true,
+      includeSubmissionPdf: false,
+    });
     await assert.rejects(store.getProjectById(factory, created.id), AuthorizationError, 'submitted but not shared');
 
     await assert.rejects(store.setFactorySharing(customer, created.id, ['org_factory_1']), AuthorizationError);
@@ -157,9 +176,11 @@ test('factory accounts read only shared, submitted packs, never edit them, and a
     assert.equal(comment.source, 'factory_account');
     assert.equal(comment.factoryOrganizationId, 'org_factory_1');
     const working = await store.getProjectById(customer, created.id);
-    assert.equal(must(working.factoryComments).length, 2);
+    assert.equal(must(working.factoryComments, 'working factoryComments').length, 2);
     assert.deepEqual(
-      must((await store.getProjectById(factory, created.id)).factoryComments).map((entry) => entry.id),
+      must((await store.getProjectById(factory, created.id)).factoryComments, 'factory factoryComments').map(
+        (entry) => entry.id,
+      ),
       [comment.id],
     );
 
@@ -185,14 +206,6 @@ test('factory accounts read only shared, submitted packs, never edit them, and a
       AuthorizationError,
     );
     await assert.rejects(store.importPortableProject(factory, working), AuthorizationError);
-    const { SubmissionWorkflowService } = await import('../server/submissionWorkflowService');
-    const { EphemeralFilesystemR2Driver } = await import('../server/cloudStorageAbstraction');
-    const { AccountSessionService } = await import('../server/securityService');
-    const workflow = new SubmissionWorkflowService(
-      store,
-      new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2')),
-      new AccountSessionService(store.driver),
-    );
     assert.deepEqual(await workflow.listProjectSubmissions(factory, created.id), []);
 
     const other = factoryActor('org_factory_2');

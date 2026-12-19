@@ -541,31 +541,6 @@ export const techPackApiClient = {
     });
   },
 
-  submitProject(projectId: string, customerNotes: string) {
-    return apiRequest<{
-      project: TechPackProject;
-      submission: SubmissionSnapshotRecord;
-      submissions: SubmissionSnapshotRecord[];
-    }>(`/api/v1/projects/${encodeURIComponent(projectId)}/submit`, {
-      method: 'POST',
-      body: JSON.stringify({ customerNotes }),
-    });
-  },
-
-  reviewSubmission(
-    submissionId: string,
-    decision: 'accepted' | 'revision_requested' | 'comment_only',
-    summaryNotes: string,
-  ) {
-    return apiRequest<{ submission: SubmissionSnapshotRecord }>(
-      `/api/v1/submissions/${encodeURIComponent(submissionId)}/review`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ decision, summaryNotes }),
-      },
-    );
-  },
-
   /** Costing is staff and admin only; the server refuses customers. */
   getProjectCosting(projectId: string) {
     return apiRequest<{ costing: StoredCosting }>(`/api/v1/projects/${encodeURIComponent(projectId)}/costing`);

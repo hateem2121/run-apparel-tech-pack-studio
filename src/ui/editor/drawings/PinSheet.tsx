@@ -1,3 +1,4 @@
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { DrawingAnnotation, TechnicalDrawingDoc, TechPackProject } from '../../../domain/schemas';
 import type { DrawingLinkIntegrityIssue } from '../../../services/drawingAdapter';
@@ -9,6 +10,7 @@ import { Sheet } from '../../components/Sheet';
 import { TechnicalDetailsDisclosure } from '../../components/TechnicalDetailsDisclosure';
 import { TextField } from '../../components/TextField';
 import { DRAWINGS_STEP } from '../../copy/terms';
+import { clampArtboardPoint } from '../useSvgCanvasKeyboard';
 import {
   addPin,
   coordsForSpot,
@@ -66,6 +68,8 @@ export function PinSheet({
   const [spot, setSpot] = useState<PinSpotKey>('chest');
   const [anchorX, setAnchorX] = useState('480');
   const [anchorY, setAnchorY] = useState('210');
+  const [targetX, setTargetX] = useState('590');
+  const [targetY, setTargetY] = useState('162');
   const [linkChoice, setLinkChoice] = useState('plain');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -78,6 +82,8 @@ export function PinSheet({
       setSpot('custom');
       setAnchorX(String(Math.round(pin.anchorX)));
       setAnchorY(String(Math.round(pin.anchorY)));
+      setTargetX(String(Math.round(pin.targetX)));
+      setTargetY(String(Math.round(pin.targetY)));
       setLinkChoice(encodeLink(pin));
       setNotes(pin.notes ?? '');
       return;
@@ -89,15 +95,40 @@ export function PinSheet({
       setSpot('custom');
       setAnchorX(String(Math.round(initialCoords.anchorX)));
       setAnchorY(String(Math.round(initialCoords.anchorY)));
+      setTargetX(String(Math.round(initialCoords.targetX)));
+      setTargetY(String(Math.round(initialCoords.targetY)));
     } else {
       const coords = coordsForSpot(drawing, 'chest');
       setSpot('chest');
       setAnchorX(String(coords.anchorX));
       setAnchorY(String(coords.anchorY));
+      setTargetX(String(coords.targetX));
+      setTargetY(String(coords.targetY));
     }
   }, [mode, pin, drawing, initialCoords]);
 
   if (!mode || !drawing) return null;
+  const artW = drawing.artboard?.width || 1000;
+  const artH = drawing.artboard?.height || 620;
+  const gridStep = drawing.artboard?.gridSize || 20;
+
+  const parseCoord = (raw: string, fallback: number) => {
+    const parsed = parseMeasureInput(raw, false);
+    return !('error' in parsed) && parsed.value !== null ? parsed.value : fallback;
+  };
+
+  const nudgeCoordPair = (which: 'anchor' | 'target', dx: number, dy: number) => {
+    setSpot('custom');
+    if (which === 'anchor') {
+      const next = clampArtboardPoint(parseCoord(anchorX, 480) + dx, parseCoord(anchorY, 210) + dy, artW, artH);
+      setAnchorX(String(next.x));
+      setAnchorY(String(next.y));
+    } else {
+      const next = clampArtboardPoint(parseCoord(targetX, 590) + dx, parseCoord(targetY, 162) + dy, artW, artH);
+      setTargetX(String(next.x));
+      setTargetY(String(next.y));
+    }
+  };
   const isAdd = mode === 'add';
   const isTextNote = isAdd ? initialKind === 'text' : pin?.annotationKind === 'text_note';
   const title = isAdd
@@ -123,10 +154,13 @@ export function PinSheet({
       setError('Write a short label for this pin.');
       return;
     }
-    const parsedX = parseMeasureInput(anchorX, false);
-    const parsedY = parseMeasureInput(anchorY, false);
-    const x = !('error' in parsedX) && parsedX.value !== null ? parsedX.value : 480;
-    const y = !('error' in parsedY) && parsedY.value !== null ? parsedY.value : 210;
+    const anchorPt = clampArtboardPoint(parseCoord(anchorX, 480), parseCoord(anchorY, 210), artW, artH);
+    const badgePt = clampArtboardPoint(
+      parseCoord(targetX, Math.min(artW - 36, anchorPt.x + 110)),
+      parseCoord(targetY, Math.max(36, anchorPt.y - 48)),
+      artW,
+      artH,
+    );
     const target = decodeLink(linkChoice);
 
     if (isAdd) {
@@ -137,10 +171,10 @@ export function PinSheet({
           label: label.trim(),
           kind: isTextNote ? 'text_note' : undefined,
           spotKey: spot,
-          anchorX: x,
-          anchorY: y,
-          targetX: initialCoords?.targetX,
-          targetY: initialCoords?.targetY,
+          anchorX: anchorPt.x,
+          anchorY: anchorPt.y,
+          targetX: badgePt.x,
+          targetY: badgePt.y,
           linkedPomId: isTextNote ? undefined : target.type === 'pom' ? target.id : undefined,
           linkedBomId: isTextNote ? undefined : target.type === 'bom' ? target.id : undefined,
           linkedConstructionId: isTextNote ? undefined : target.type === 'construction' ? target.id : undefined,
@@ -154,7 +188,20 @@ export function PinSheet({
     }
 
     if (pin) {
-      let next = updatePin(project, drawing.id, pin.id, { label: label.trim(), anchorX: x, anchorY: y, notes }, now());
+      let next = updatePin(
+        project,
+        drawing.id,
+        pin.id,
+        {
+          label: label.trim(),
+          anchorX: anchorPt.x,
+          anchorY: anchorPt.y,
+          targetX: badgePt.x,
+          targetY: badgePt.y,
+          notes,
+        },
+        now(),
+      );
       next = setPinLink(next, drawing.id, pin.id, target, now());
       onChange(next);
       close();
@@ -209,6 +256,8 @@ export function PinSheet({
                 const coords = coordsForSpot(drawing, key);
                 setAnchorX(String(coords.anchorX));
                 setAnchorY(String(coords.anchorY));
+                setTargetX(String(coords.targetX));
+                setTargetY(String(coords.targetY));
               }
             }}
           >
@@ -220,28 +269,127 @@ export function PinSheet({
             <SelectItem id="custom">Custom position (X and Y)</SelectItem>
           </Select>
 
-          <TechnicalDetailsDisclosure title="Exact position coordinates (optional — drag the pin on the drawing instead)">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <TextField
-                label="Spot X"
-                inputMode="numeric"
-                value={anchorX}
-                isReadOnly={isReadOnly}
-                onChange={(v) => {
-                  setSpot('custom');
-                  setAnchorX(v);
-                }}
-              />
-              <TextField
-                label="Spot Y"
-                inputMode="numeric"
-                value={anchorY}
-                isReadOnly={isReadOnly}
-                onChange={(v) => {
-                  setSpot('custom');
-                  setAnchorY(v);
-                }}
-              />
+          <TechnicalDetailsDisclosure title="Exact position & badge coordinates (optional)">
+            <div className="flex flex-col gap-4">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <TextField
+                  label="Spot X"
+                  inputMode="numeric"
+                  value={anchorX}
+                  isReadOnly={isReadOnly}
+                  onChange={(v) => {
+                    setSpot('custom');
+                    setAnchorX(v);
+                  }}
+                />
+                <TextField
+                  label="Spot Y"
+                  inputMode="numeric"
+                  value={anchorY}
+                  isReadOnly={isReadOnly}
+                  onChange={(v) => {
+                    setSpot('custom');
+                    setAnchorY(v);
+                  }}
+                />
+              </div>
+              {!isReadOnly && (
+                <fieldset className="flex flex-wrap items-center gap-2" aria-label="Nudge spot position">
+                  <span className="text-[15px] text-muted">Nudge spot ({gridStep} units):</span>
+                  <Button
+                    size="small"
+                    aria-label="Nudge spot left"
+                    onPress={() => nudgeCoordPair('anchor', -gridStep, 0)}
+                  >
+                    <ArrowLeft aria-hidden className="size-4" />
+                    Left
+                  </Button>
+                  <Button
+                    size="small"
+                    aria-label="Nudge spot right"
+                    onPress={() => nudgeCoordPair('anchor', gridStep, 0)}
+                  >
+                    <ArrowRight aria-hidden className="size-4" />
+                    Right
+                  </Button>
+                  <Button
+                    size="small"
+                    aria-label="Nudge spot up"
+                    onPress={() => nudgeCoordPair('anchor', 0, -gridStep)}
+                  >
+                    <ArrowUp aria-hidden className="size-4" />
+                    Up
+                  </Button>
+                  <Button
+                    size="small"
+                    aria-label="Nudge spot down"
+                    onPress={() => nudgeCoordPair('anchor', 0, gridStep)}
+                  >
+                    <ArrowDown aria-hidden className="size-4" />
+                    Down
+                  </Button>
+                </fieldset>
+              )}
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <TextField
+                  label="Badge X"
+                  inputMode="numeric"
+                  value={targetX}
+                  isReadOnly={isReadOnly}
+                  onChange={(v) => {
+                    setSpot('custom');
+                    setTargetX(v);
+                  }}
+                />
+                <TextField
+                  label="Badge Y"
+                  inputMode="numeric"
+                  value={targetY}
+                  isReadOnly={isReadOnly}
+                  onChange={(v) => {
+                    setSpot('custom');
+                    setTargetY(v);
+                  }}
+                />
+              </div>
+              {!isReadOnly && (
+                <fieldset className="flex flex-wrap items-center gap-2" aria-label="Nudge badge position">
+                  <span className="text-[15px] text-muted">Nudge badge ({gridStep} units):</span>
+                  <Button
+                    size="small"
+                    aria-label="Nudge badge left"
+                    onPress={() => nudgeCoordPair('target', -gridStep, 0)}
+                  >
+                    <ArrowLeft aria-hidden className="size-4" />
+                    Left
+                  </Button>
+                  <Button
+                    size="small"
+                    aria-label="Nudge badge right"
+                    onPress={() => nudgeCoordPair('target', gridStep, 0)}
+                  >
+                    <ArrowRight aria-hidden className="size-4" />
+                    Right
+                  </Button>
+                  <Button
+                    size="small"
+                    aria-label="Nudge badge up"
+                    onPress={() => nudgeCoordPair('target', 0, -gridStep)}
+                  >
+                    <ArrowUp aria-hidden className="size-4" />
+                    Up
+                  </Button>
+                  <Button
+                    size="small"
+                    aria-label="Nudge badge down"
+                    onPress={() => nudgeCoordPair('target', 0, gridStep)}
+                  >
+                    <ArrowDown aria-hidden className="size-4" />
+                    Down
+                  </Button>
+                </fieldset>
+              )}
             </div>
           </TechnicalDetailsDisclosure>
 

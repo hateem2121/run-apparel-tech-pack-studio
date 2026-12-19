@@ -39,7 +39,7 @@ export function ChoiceCards({ label, choices, value, onChange, hideLabel }: Choi
               {choice.picture && (
                 <span
                   aria-hidden
-                  className="mb-1 flex h-24 w-full items-center justify-center text-text sm:aspect-square sm:h-auto"
+                  className="mb-1 flex h-24 w-full items-center justify-center text-text sm:aspect-square sm:h-auto short:aspect-auto short:h-12"
                 >
                   {choice.picture}
                 </span>

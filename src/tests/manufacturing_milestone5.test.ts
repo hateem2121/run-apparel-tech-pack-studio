@@ -36,11 +36,14 @@ import {
   updateTraceableStringWithInvalidation,
 } from '../domain/schemas';
 import { validateTechPackProject } from '../domain/validationEngine';
+import { EphemeralFilesystemR2Driver } from '../server/cloudStorageAbstraction';
 import { DevelopmentBackupRecoveryService } from '../server/devBackupService';
+import { AccountSessionService } from '../server/securityService';
 import { SqliteTechPackStore } from '../server/sqliteRepository';
+import { SubmissionWorkflowService } from '../server/submissionWorkflowService';
 import { DEV_FIXTURE_IDENTITIES } from '../services/authService';
 import { backupRestoreService } from '../services/backupService';
-import { must } from './testHelpers.ts';
+import { must } from './testHelpers';
 
 const alphaActor = DEV_FIXTURE_IDENTITIES.customer_alpha;
 const staffActor = DEV_FIXTURE_IDENTITIES.run_staff;
@@ -437,7 +440,10 @@ test('Changing the base size keeps direct measurements on their sizes and previe
   };
   const graded = recalculateAllProjectPoms([rowA, rowB, rowC], sizes, 'fixture', 1).poms;
   const project = { ...fixture, pointsOfMeasure: graded };
-  const candidate = must(sizes.find((size) => size.code === 'L'));
+  const candidate = must(
+    sizes.find((size) => size.code === 'L'),
+    'size L',
+  );
   const plan = planBaseSizeChange(project, candidate.id, 'fixture');
   assert.ok(plan);
   assert.equal(plan.missing, 1);
@@ -482,7 +488,7 @@ test('Milestone 5 §§7, 8, 10 & 16: Fiber composition totals, BOM waste/variant
   const demoJacket = createFictionalDemoProjectFixture('technical_outerwear_jacket');
 
   // 1. Fiber composition validation
-  const validMat = must(demoJacket.materials)[0];
+  const validMat = must(demoJacket.materials, 'demoJacket materials')[0];
   assert.equal(validateMaterialFiberComposition(validMat).status, 'valid_complete_100');
 
   const partialMat = {
@@ -561,6 +567,11 @@ test('Milestone 5 §§7, 8, 10 & 16: Fiber composition totals, BOM waste/variant
 test('Milestone 5 §§15, 20 & 24.5: All 6 fictional product archetypes pass validation, SQLite persistence, revision restore, submission freeze & archive round-trip', async () => {
   const paths = createTempTestPaths('archetypes');
   const store = new SqliteTechPackStore(paths.dbPath);
+  const workflowService = new SubmissionWorkflowService(
+    store,
+    new EphemeralFilesystemR2Driver(paths.r2Dir),
+    new AccountSessionService(store.driver),
+  );
 
   assert.equal(MANUFACTURING_DEMO_ARCHETYPES.length, 6);
   assert.equal(Boolean(OFFICIAL_STANDARDS_REFERENCES['ISO 13935-2:2026']), true);
@@ -620,11 +631,11 @@ test('Milestone 5 §§15, 20 & 24.5: All 6 fictional product archetypes pass val
     );
 
     // Create immutable submission snapshot
-    const { submission } = await store.submitProjectToRunApparel(
-      alphaActor,
-      saved.id,
-      `Submitting ${arch.styleCode} for factory review`,
-    );
+    const { submission } = await workflowService.createSubmission(alphaActor, saved.id, {
+      customerNotes: `Submitting ${arch.styleCode} for factory review`,
+      confirmedByUser: true,
+      includeSubmissionPdf: false,
+    });
     assert.equal(submission.submittedRevision, saved.revisionNumber);
 
     // Verify staff can read frozen snapshot
@@ -737,7 +748,7 @@ test('Milestone 5 §25: High-complexity manufacturing benchmark (210 POMs, 8 siz
     applicableColorwayIds: sixColorways.map((c) => c.id),
   }));
   const twelveQuality = Array.from({ length: 12 }, (_, idx) => ({
-    ...must(baseProject.qualityRequirements)[0],
+    ...must(baseProject.qualityRequirements, 'qualityRequirements')[0],
     id: `qa_bench_${idx + 1}`,
     code: `QA-${String(idx + 1).padStart(2, '0')}`,
     linkedEntitySection: 'measurements' as const,

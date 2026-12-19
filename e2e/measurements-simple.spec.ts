@@ -123,7 +123,9 @@ for (const width of [320, 640]) {
 test('built-in interactive measurement guide diagram is shown on every pack', async ({ page }) => {
   await openMeasurements(page);
   await expect(page.getByTestId('measurement-diagram-panel')).toBeVisible();
-  await expect(page.getByTestId('measurement-diagram-panel').getByRole('img')).toBeVisible();
+  await expect(
+    page.getByTestId('measurement-diagram-panel').getByRole('group', { name: /Measurement guide/ }),
+  ).toBeVisible();
 });
 
 test('a beginner’s first screen has 15 controls or fewer', async ({ page }, testInfo) => {
@@ -160,4 +162,63 @@ test('Next and Back on a 210-measurement pack paint in under 100ms', async ({ pa
   }
   testInfo.annotations.push({ type: 'paint ms', description: timings.map((ms) => ms.toFixed(1)).join(', ') });
   expect(Math.max(...timings)).toBeLessThan(100);
+});
+
+test('keyboard callout selection and single-pointer photo pinning work without a mouse drag', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'verifies full keyboard diagram + photo pinning workflow once');
+  const id = await createLargePack(page, 3);
+  await openMeasurements(page, id);
+
+  const panel = page.getByTestId('measurement-diagram-panel');
+  const diagram = panel.getByRole('group', { name: /Measurement guide/ });
+  await expect(diagram).toBeVisible();
+
+  // 1. Focus a second callout arrow, verify SVG focus ring, activate with Enter
+  const callouts = diagram.locator('[data-diagram-callout]');
+  const count = await callouts.count();
+  expect(count).toBeGreaterThanOrEqual(2);
+  const secondCallout = callouts.nth(1);
+  const secondLabel = await secondCallout.getAttribute('aria-label');
+  await secondCallout.focus();
+  await expect(secondCallout.locator('[data-focus-ring="callout"]')).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(secondCallout).toHaveAttribute('aria-pressed', 'true');
+  expect(secondLabel).toBeTruthy();
+
+  // 2. Upload a small PNG photo and verify Pin mode toggle exposes aria-pressed
+  const tinyPng = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=',
+    'base64',
+  );
+  await panel.locator('input[type="file"]').setInputFiles({
+    name: 'garment-photo.png',
+    mimeType: 'image/png',
+    buffer: tinyPng,
+  });
+
+  const pinToggle = panel.getByRole('button', { name: /^(Pin|Click photo to place) POM_/ });
+  await expect(pinToggle).toBeVisible();
+  await expect(pinToggle).toHaveAttribute('aria-pressed', 'false');
+  await pinToggle.click();
+  await expect(pinToggle).toHaveAttribute('aria-pressed', 'true');
+
+  // 3. Place photo pin via preset spot button, then via coordinate inputs
+  await panel.getByRole('button', { name: 'Chest', exact: true }).click();
+  await expect(pinToggle).toHaveAttribute('aria-pressed', 'false');
+
+  await panel.getByText(/Place .* by spot or coordinates/).click();
+  await panel.getByRole('textbox', { name: /^Pin X/ }).fill('180');
+  await panel.getByRole('textbox', { name: /^Pin Y/ }).fill('210');
+  await panel.getByRole('button', { name: /Place .* at coordinates/ }).click();
+
+  // 4. Focus photo pin in SVG, verify focus ring and keyboard activation
+  const photoPin = diagram.locator('[data-photo-pin]').first();
+  await photoPin.focus();
+  await expect(photoPin.locator('[data-focus-ring="photo-pin"]')).toBeVisible();
+  await page.keyboard.press('Space');
+  await expect(photoPin).toHaveAttribute('aria-pressed', 'true');
+
+  expect(await axeViolations(page, ['[data-testid="measurement-diagram-panel"]'])).toEqual([]);
 });

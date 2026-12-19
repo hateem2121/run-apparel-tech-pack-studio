@@ -27,10 +27,12 @@ import { createMissingTraceableNumber, createUserTraceableNumber, createUserTrac
 import { validateTechPackProject } from '../domain/validationEngine';
 import { ProjectAssetStorageService } from '../server/assetStorageService';
 import { EphemeralFilesystemR2Driver } from '../server/cloudStorageAbstraction';
+import { AccountSessionService } from '../server/securityService';
 import { SqliteTechPackStore } from '../server/sqliteRepository';
+import { SubmissionWorkflowService } from '../server/submissionWorkflowService';
 import { AuthorizationError, DEV_FIXTURE_IDENTITIES, RateLimitError } from '../services/authService';
 import { buildPdfReadingCopy } from '../services/pdfReadingCopy';
-import { must } from './testHelpers.ts';
+import { must } from './testHelpers';
 
 test('factory PDF places Arabic and Urdu words, brackets, and numbers in reading order', async () => {
   const pdf = await PDFDocument.create();
@@ -49,7 +51,12 @@ test('factory PDF places Arabic and Urdu words, brackets, and numbers in reading
   const draw = page.drawText.bind(page);
   const runs: { text: string; x: number; width: number }[] = [];
   page.drawText = (text, options) => {
-    runs.push({ text, x: must(must(options).x), width: must(must(options).font).widthOfTextAtSize(text, 14) });
+    const opts = must(options, 'drawText options');
+    runs.push({
+      text,
+      x: must(opts.x, 'drawText x'),
+      width: must(opts.font, 'drawText font').widthOfTextAtSize(text, 14),
+    });
     draw(text, options);
   };
   for (const [index, line] of lines.entries()) {
@@ -57,7 +64,7 @@ test('factory PDF places Arabic and Urdu words, brackets, and numbers in reading
     drawPdfText(page, line.input, { font, size: 14, x: 50, y: 700 - index * 25 });
     assert.equal(runs.map((run) => run.text).join(''), line.printed);
     assert.ok(runs.every((run, i) => i === 0 || run.x > runs[i - 1].x));
-    const last = must(runs.at(-1));
+    const last = must(runs.at(-1), 'last run');
     assert.ok(Math.abs(last.x + last.width - 50 - measurePdfText(font, line.input, 14)) < 0.01);
   }
   const reopened = await PDFDocument.load(await pdf.save());
@@ -72,16 +79,17 @@ test('factory PDF places Arabic and Urdu words, brackets, and numbers in reading
     })
     .join('\n');
   for (const { input } of lines)
-    assert.ok(operators.includes(`/ActualText ${PDFHexString.fromText(input).toString()}`));
+    assert.ok(operators.includes('/ActualText ' + PDFHexString.fromText(input).toString()));
 });
 
-function createTempStore(prefix: string): { store: SqliteTechPackStore; cleanup: () => void } {
+function createTempStore(prefix: string): { store: SqliteTechPackStore; tmpDir: string; cleanup: () => void } {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `run-tp-m8-${prefix}-`));
   const dbPath = path.join(tmpDir, 'test.sqlite');
   const store = new SqliteTechPackStore(dbPath);
   store.seedDevelopmentStarterIfEmpty();
   return {
     store,
+    tmpDir,
     cleanup: () => {
       try {
         store.driver.close?.();
@@ -152,7 +160,7 @@ test('Measurement tables keep one set of headers and one logical row across PDF 
     assert.equal(scripts.length, 2);
     for (const script of scripts) {
       const allowedHash = createHash('sha256').update(script[1]).digest('base64');
-      assert.ok(reading.includes(`'sha256-${allowedHash}'`), 'every script is allowed by its hash');
+      assert.ok(reading.includes("'sha256-" + allowedHash + "'"), 'every script is allowed by its hash');
     }
     assert.match(reading, /<script type="application\/json" id="comment-data">\{"styleCode"/);
     assert.match(reading, /id="comment-save"/);
@@ -172,7 +180,10 @@ test('crowded factory covers keep long headers and every summary notice inside t
     const actor = DEV_FIXTURE_IDENTITIES.customer_alpha;
     const project = await store.getProjectById(actor, 'prj_dev_starter_01');
     const template = project.pointsOfMeasure[0];
-    const baseSize = must(project.sizeSystem.sizes.find((size) => size.isBaseSize));
+    const baseSize = must(
+      project.sizeSystem.sizes.find((size) => size.isBaseSize),
+      'base size',
+    );
     const sizes = [
       baseSize,
       ...Array.from({ length: 47 }, (_, index) => ({
@@ -339,7 +350,7 @@ test('The full factory-approval warning stays inside the print margins', async (
 
 test('Factory files distinguish material links, missing links, and supplier codes', () => {
   const project = createFictionalDemoProjectFixture('technical_outerwear_jacket');
-  const [shell, lining] = must(project.materials);
+  const [shell, lining] = must(project.materials, 'project materials');
   assert.ok(shell && lining);
   shell.materialCode = 'QA-SHELL';
   lining.materialCode = ' qa-shell ';
@@ -992,8 +1003,13 @@ test('Milestone 8.5 — 6 Representative Product Archetypes & High-Complexity St
 });
 
 test('Milestone 8.6 — Security, RBAC, Tenant Isolation, Snapshot-Only Staff Access & Export Rate Limiting', async () => {
-  const { store, cleanup } = createTempStore('security');
+  const { store, tmpDir, cleanup } = createTempStore('security');
   try {
+    const workflowService = new SubmissionWorkflowService(
+      store,
+      new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2')),
+      new AccountSessionService(store.driver),
+    );
     const customerAlpha = DEV_FIXTURE_IDENTITIES.customer_alpha;
     const customerBeta = DEV_FIXTURE_IDENTITIES.customer_beta;
     const staffReviewer = DEV_FIXTURE_IDENTITIES.run_staff;
@@ -1029,11 +1045,11 @@ test('Milestone 8.6 — Security, RBAC, Tenant Isolation, Snapshot-Only Staff Ac
     );
 
     // 3. Customer A submits an immutable snapshot to RUN APPAREL
-    const submitRes = await store.submitProjectToRunApparel(
-      customerAlpha,
-      'prj_dev_starter_01',
-      'Submitting Rev 1 for RUN APPAREL factory review',
-    );
+    const submitRes = await workflowService.createSubmission(customerAlpha, 'prj_dev_starter_01', {
+      customerNotes: 'Submitting Rev 1 for RUN APPAREL factory review',
+      confirmedByUser: true,
+      includeSubmissionPdf: false,
+    });
     assert.ok(submitRes.submission.id);
 
     // 4. Customer A subsequently modifies the live working draft with private unsubmitted edits

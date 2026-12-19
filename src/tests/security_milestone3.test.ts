@@ -10,7 +10,7 @@ import { EphemeralFilesystemR2Driver } from '../server/cloudStorageAbstraction';
 import { SESSION_COOKIE_NAME } from '../server/securityService';
 import { SqliteTechPackStore } from '../server/sqliteRepository';
 import { isDevAuthFixturesAllowed } from '../services/authService';
-import { must } from './testHelpers.ts';
+import { must } from './testHelpers';
 
 interface TestResponseBody {
   code: string;
@@ -57,13 +57,13 @@ async function sendRequest(
     headers['content-type'] = 'application/json';
   }
   if (options?.cookie) {
-    headers.cookie = options.cookie;
+    headers['cookie'] = options.cookie;
   }
   if (options?.csrfToken) {
     headers['x-csrf-token'] = options.csrfToken;
   }
   if (options?.origin) {
-    headers.origin = options.origin;
+    headers['origin'] = options.origin;
   }
   if (options?.devFixture) {
     headers['x-dev-actor-fixture'] = options.devFixture;
@@ -76,11 +76,11 @@ async function sendRequest(
   });
 
   const rawText = await res.text();
-  let parsedBody = {} as TestResponseBody;
+  let parsedBody: unknown = null;
   try {
-    parsedBody = rawText ? (JSON.parse(rawText) as TestResponseBody) : ({} as TestResponseBody);
+    parsedBody = rawText ? JSON.parse(rawText) : null;
   } catch {
-    parsedBody = { rawText } as unknown as TestResponseBody;
+    parsedBody = rawText;
   }
 
   const setCookie = res.headers.get('set-cookie') || undefined;
@@ -97,7 +97,7 @@ async function sendRequest(
   return {
     status: res.status,
     headers: headerObj,
-    body: parsedBody,
+    body: parsedBody as TestResponseBody,
     rawText,
     cookieHeader: cookiePair,
   };
@@ -162,7 +162,7 @@ test('Milestone 3.1: First-Admin Bootstrap, Invitation-Only Accounts, Single-Use
     assert.equal(goodBootstrap.status, 201);
     assert.ok(goodBootstrap.cookieHeader?.startsWith(`${SESSION_COOKIE_NAME}=`));
     assert.ok(goodBootstrap.headers['set-cookie']?.includes('HttpOnly'), 'Session cookie must be HttpOnly');
-    const adminCookie = must(goodBootstrap.cookieHeader);
+    const adminCookie = must(goodBootstrap.cookieHeader, 'admin cookie');
     const adminCsrf = goodBootstrap.body.csrfToken as string;
     assert.ok(adminCsrf.length >= 16);
 
@@ -234,7 +234,7 @@ test('Milestone 3.1: First-Admin Bootstrap, Invitation-Only Accounts, Single-Use
       cookie: adminCookie,
     });
     assert.equal(outboxRes.status, 200);
-    assert.ok(outboxRes.body.messages?.some((e) => e.recipientEmail === 'alice@brand-alpha.example'));
+    assert.ok(outboxRes.body.messages.some((e) => e.recipientEmail === 'alice@brand-alpha.example'));
 
     // Inspect invitation metadata prior to acceptance
     const inspectRes = await sendRequest(
@@ -265,7 +265,7 @@ test('Milestone 3.1: First-Admin Bootstrap, Invitation-Only Accounts, Single-Use
       },
     });
     assert.equal(acceptCustA.status, 201);
-    const custACookie = must(acceptCustA.cookieHeader);
+    const custACookie = must(acceptCustA.cookieHeader, 'custA cookie');
     const custACsrf = acceptCustA.body.csrfToken as string;
 
     // Reusing single-use invitation token is rejected
@@ -359,7 +359,7 @@ test('Milestone 3.1: First-Admin Bootstrap, Invitation-Only Accounts, Single-Use
       },
     });
     assert.equal(reloginRes.status, 200);
-    const rotatedCookie = must(reloginRes.cookieHeader);
+    const rotatedCookie = must(reloginRes.cookieHeader, 'rotated cookie');
     assert.notEqual(rotatedCookie, custACookie, 'Session cookie must rotate upon login');
 
     // Old session cookie must now be invalid (revoked on rotation)
@@ -407,7 +407,7 @@ test('Milestone 3.1: First-Admin Bootstrap, Invitation-Only Accounts, Single-Use
       },
     });
     assert.equal(loginNewPwd.status, 200);
-    const activeCustACookie = must(loginNewPwd.cookieHeader);
+    const activeCustACookie = must(loginNewPwd.cookieHeader, 'activeCustA cookie');
 
     // Account suspension immediately revokes active sessions and blocks access
     const suspendRes = await sendRequest(baseUrl, 'POST', `/api/v1/auth/users/${acceptCustA.body.user.id}/suspend`, {
@@ -468,7 +468,7 @@ test('Milestone 3.2: Multi-Tenant Isolation, Snapshot-Only Staff Access Boundary
         password: 'AdminStrongPassword!2026',
       },
     });
-    const adminCookie = must(adminBoot.cookieHeader);
+    const adminCookie = must(adminBoot.cookieHeader, 'adminBoot cookie');
     const adminCsrf = adminBoot.body.csrfToken;
 
     // 2. Invite & Activate Customer A, Customer B, and RUN APPAREL Staff
@@ -489,7 +489,7 @@ test('Milestone 3.2: Multi-Tenant Isolation, Snapshot-Only Staff Access Boundary
         password: 'CustomerAlphaPassword!2026',
       },
     });
-    const cookieA = must(accA.cookieHeader);
+    const cookieA = must(accA.cookieHeader, 'cookieA');
     const csrfA = accA.body.csrfToken;
 
     const invB = await sendRequest(baseUrl, 'POST', '/api/v1/auth/invitations', {
@@ -509,7 +509,7 @@ test('Milestone 3.2: Multi-Tenant Isolation, Snapshot-Only Staff Access Boundary
         password: 'CustomerBravoPassword!2026',
       },
     });
-    const cookieB = must(accB.cookieHeader);
+    const cookieB = must(accB.cookieHeader, 'cookieB');
 
     const invStaff = await sendRequest(baseUrl, 'POST', '/api/v1/auth/invitations', {
       cookie: adminCookie,
@@ -528,7 +528,7 @@ test('Milestone 3.2: Multi-Tenant Isolation, Snapshot-Only Staff Access Boundary
         password: 'StaffReviewerPassword!2026',
       },
     });
-    const cookieStaff = must(accStaff.cookieHeader);
+    const cookieStaff = must(accStaff.cookieHeader, 'cookieStaff');
     const csrfStaff = accStaff.body.csrfToken;
 
     // 3. Customer A creates an unsubmitted draft project
@@ -638,17 +638,21 @@ test('Milestone 3.2: Multi-Tenant Isolation, Snapshot-Only Staff Access Boundary
     assert.equal(downloadSvgStaffBeforeSubmit.status, 403);
 
     // 7. Customer A submits Revision 1 snapshot to RUN APPAREL
-    const submitRev1 = await sendRequest(baseUrl, 'POST', `/api/v1/projects/${projectId}/submit`, {
+    const submitRev1 = await sendRequest(baseUrl, 'POST', `/api/v1/projects/${projectId}/submissions`, {
       cookie: cookieA,
       csrfToken: csrfA,
       body: {
         customerNotes: 'Submitting Rev 1 for RUN APPAREL technical review.',
+        confirmedByUser: true,
+        includeSubmissionPdf: false,
       },
     });
     assert.equal(submitRev1.status, 201);
 
     // 8. Customer A now edits their working draft with unsubmitted secret changes!
-    const draftAfterSubmit = submitRev1.body.project;
+    const afterSubmitRes = await sendRequest(baseUrl, 'GET', `/api/v1/projects/${projectId}`, { cookie: cookieA });
+    assert.equal(afterSubmitRes.status, 200);
+    const draftAfterSubmit = afterSubmitRes.body.project;
     draftAfterSubmit.style.styleName = 'UNSUBMITTED SECRET WORKING DRAFT V2';
     const saveDraftV2 = await sendRequest(baseUrl, 'PUT', `/api/v1/projects/${projectId}`, {
       cookie: cookieA,

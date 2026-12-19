@@ -1037,19 +1037,6 @@ export function createTechPackExpressApp(options?: {
     }
   });
 
-  // 11. Submit Immutable Snapshot to RUN APPAREL (Legacy-Compatible Endpoint)
-  app.post('/api/v1/projects/:id/submit', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
-      const { customerNotes } = req.body ?? {};
-      const result = await activeStore.submitProjectToRunApparel(actor, req.params.id, customerNotes ?? '');
-      const submissions = await activeStore.listSubmissionsForProject(actor, req.params.id);
-      res.status(201).json({ ...result, submissions });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
-
   // 11b. Milestone 9 — Create Reliable, Atomic, Idempotent Immutable Submission Snapshot
   app.post('/api/v1/projects/:id/submissions', async (req, res) => {
     try {
@@ -1070,17 +1057,6 @@ export function createTechPackExpressApp(options?: {
     try {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
       const submissions = await activeWorkflowSvc.listProjectSubmissions(actor, req.params.id);
-      res.json({ submissions });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
-
-  // 12a. Staff Global Submission Queue (Legacy Compatible)
-  app.get('/api/v1/submissions', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
-      const submissions = await activeStore.listAllSubmissionsForStaff(actor);
       res.json({ submissions });
     } catch (err) {
       handleApiError(res, err);
@@ -1133,23 +1109,6 @@ export function createTechPackExpressApp(options?: {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
       const detail = await activeWorkflowSvc.getSubmissionDetail(actor, req.params.submissionId);
       res.json(detail);
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
-
-  // 12c. Staff Review on Submission (Legacy Compatible)
-  app.post('/api/v1/submissions/:submissionId/review', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
-      const { decision, summaryNotes } = req.body;
-      const updatedSubmission = await activeStore.recordStaffReview(
-        actor,
-        req.params.submissionId,
-        decision,
-        summaryNotes,
-      );
-      res.json({ submission: updatedSubmission });
     } catch (err) {
       handleApiError(res, err);
     }

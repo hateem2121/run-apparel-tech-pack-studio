@@ -3,6 +3,7 @@ import { lazy, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
+import { SkeletonShell } from './ui/components/Skeleton';
 
 // The building-block gallery exists only in development; a production build drops it.
 const UiKitPage = import.meta.env.DEV
@@ -17,7 +18,7 @@ if (!rootEl) {
 
 createRoot(rootEl).render(
   showUiKit && UiKitPage ? (
-    <Suspense fallback={null}>
+    <Suspense fallback={<SkeletonShell label="Opening the UI kit…" />}>
       <UiKitPage />
     </Suspense>
   ) : (

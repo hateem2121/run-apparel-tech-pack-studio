@@ -6,8 +6,11 @@ import test from 'node:test';
 import { createUserTraceableNumber, migrateProjectSchema, type ProductCategoryId } from '../domain/schemas';
 import { validateTechPackProject } from '../domain/validationEngine';
 import { sanitizeSvgContent } from '../server/assetStorageService';
+import { EphemeralFilesystemR2Driver } from '../server/cloudStorageAbstraction';
 import { DevelopmentBackupRecoveryService, devBackupRecoveryService } from '../server/devBackupService';
+import { AccountSessionService } from '../server/securityService';
 import { SqliteTechPackStore } from '../server/sqliteRepository';
+import { SubmissionWorkflowService } from '../server/submissionWorkflowService';
 import { DEV_FIXTURE_IDENTITIES } from '../services/authService';
 import { backupRestoreService } from '../services/backupService';
 import {
@@ -22,7 +25,7 @@ import {
   type VectorCraftWasmGlobal,
   vectorCadOperations,
 } from '../services/drawingAdapter';
-import { must } from './testHelpers.ts';
+import { must } from './testHelpers';
 
 const alphaActor = DEV_FIXTURE_IDENTITIES.customer_alpha;
 const staffActor = DEV_FIXTURE_IDENTITIES.run_staff;
@@ -92,7 +95,10 @@ test('Milestone 4.1: Functional 2D Vector CAD Operations, Bézier Nodes, Symmetr
     handleInX: 400,
     handleInY: 265,
   });
-  const updatedBezier = must(doc.vectorObjects.find((o) => o.id === bezierId));
+  const updatedBezier = must(
+    doc.vectorObjects.find((o) => o.id === bezierId),
+    'updated bezier',
+  );
   assert.equal(updatedBezier.points[1].x, 422);
   assert.equal(updatedBezier.points[1].handleInX, 400);
   assert.ok(doc.svgPayload.includes('C 422 325') || doc.svgPayload.includes('400 265'));
@@ -136,9 +142,9 @@ test('Milestone 4.1: Functional 2D Vector CAD Operations, Bézier Nodes, Symmetr
   const undone1 = history.undo(doc);
   assert.ok(undone1);
   assert.equal(history.canRedo, true);
-  const redone1 = history.redo(must(undone1));
+  const redone1 = history.redo(must(undone1, 'undone1'));
   assert.ok(redone1);
-  assert.equal(must(redone1).vectorObjects.length, doc.vectorObjects.length);
+  assert.equal(redone1.vectorObjects.length, doc.vectorObjects.length);
 });
 
 test('Milestone 4.2: Bidirectional POM/BOM/Construction Linking, Visual vs Spec Dimension Separation & Broken-Link Resolution', async () => {
@@ -227,7 +233,10 @@ test('Milestone 4.2: Bidirectional POM/BOM/Construction Linking, Visual vs Spec 
   );
 
   // 2. Verify Visual Canvas Distance vs Authoritative Manufacturing POM Value
-  const waistAnn = must(project.drawings[0].annotations.find((a) => a.id === 'ann_pom_waist'));
+  const waistAnn = must(
+    project.drawings[0].annotations.find((a) => a.id === 'ann_pom_waist'),
+    'waist annotation',
+  );
   assert.equal(waistAnn.visualCanvasDistancePx, 280); // 640 - 360 = 280 px on canvas
   assert.equal(
     project.pointsOfMeasure[0].baseSizeValue.value,
@@ -384,11 +393,16 @@ test('Milestone 4.4: Persistence, Revision Restore, Portable Archive Round-Trip,
   assert.equal(rev2AnnotationCount, 3);
 
   // 2. Submit immutable snapshot at Revision 2
-  const { submission } = await store.submitProjectToRunApparel(
-    alphaActor,
-    rev2Project.id,
-    'Submitting Rev 2.0 2D CAD technical flat for factory review.',
+  const workflowService = new SubmissionWorkflowService(
+    store,
+    new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2')),
+    new AccountSessionService(store.driver),
   );
+  const { submission } = await workflowService.createSubmission(alphaActor, rev2Project.id, {
+    customerNotes: 'Submitting Rev 2.0 2D CAD technical flat for factory review.',
+    confirmedByUser: true,
+    includeSubmissionPdf: false,
+  });
 
   // 3. Mutate the working draft in Revision 3 (delete all vector objects in working draft)
   const mutatedDrw = {
@@ -423,7 +437,10 @@ test('Milestone 4.4: Persistence, Revision Restore, Portable Archive Round-Trip,
 
   // 5. Restore Revision 2 and verify drawing restoration
   const revisions = await store.listRevisions(alphaActor, rev3Project.id);
-  const rev2Record = must(revisions.find((r) => r.revisionNumber === 2));
+  const rev2Record = must(
+    revisions.find((r) => r.revisionNumber === 2),
+    'rev2 record',
+  );
   const restoredProject = await store.restoreRevision(alphaActor, rev3Project.id, rev2Record.id);
   assert.equal(restoredProject.drawings[0].vectorObjects.length, rev2ObjectCount);
   assert.equal(restoredProject.drawings[0].annotations.length, rev2AnnotationCount);

@@ -20,12 +20,12 @@ async function makePack(page: Page) {
   expect(res.status(), await res.text()).toBe(201);
   const created = ((await res.json()) as { project: TechPackProject }).project;
   // Submit once so Step 7 (Samples and fit) is visible for testing undo across all 7 steps.
-  const sub = await page.request.post(`/api/v1/projects/${created.id}/submit`, {
+  const sub = await page.request.post(`/api/v1/projects/${created.id}/submissions`, {
     headers: devHeaders('customer_alpha'),
-    data: { customerNotes: 'Unlock samples for undo test' },
+    data: { customerNotes: 'Unlock samples for undo test', confirmedByUser: true, includeSubmissionPdf: false },
   });
   expect(sub.status(), await sub.text()).toBe(201);
-  return ((await sub.json()) as { project: TechPackProject }).project;
+  return readPack(page, created.id);
 }
 
 async function readPack(page: Page, id: string) {

@@ -17,8 +17,11 @@ import {
   TechPackProjectSchema,
 } from '../domain/schemas';
 import { validateTechPackProject } from '../domain/validationEngine';
+import { EphemeralFilesystemR2Driver } from '../server/cloudStorageAbstraction';
+import { AccountSessionService } from '../server/securityService';
 import { OptimisticConcurrencyError, SqliteTechPackStore } from '../server/sqliteRepository';
 import { resolveStudioStorage } from '../server/storagePaths';
+import { SubmissionWorkflowService } from '../server/submissionWorkflowService';
 import { AuthorizationError, DEV_FIXTURE_IDENTITIES } from '../services/authService';
 import { backupRestoreService } from '../services/backupService';
 
@@ -102,14 +105,14 @@ test('2. Fixed-point arithmetic, unit conversions, and safe grading formula engi
   );
 
   // Sizes are XS (-2), S (-1), M (0, Base=54), L (+1), XL (+2)
-  assert.equal(updatedPom.gradedValues.XS.value, 49);
-  assert.equal(updatedPom.gradedValues.XS.origin, 'calculated');
-  assert.equal(updatedPom.gradedValues.S.value, 51.5);
-  assert.equal(updatedPom.gradedValues.M.value, 54);
-  assert.equal(updatedPom.gradedValues.M.origin, 'user_supplied');
-  assert.equal(updatedPom.gradedValues.L.value, 56.5);
-  assert.equal(updatedPom.gradedValues.XL.value, 59);
-  assert.equal(updatedPom.gradedValues.XL.calculationMeta?.sourceRevision, 2);
+  assert.equal(updatedPom.gradedValues['XS'].value, 49);
+  assert.equal(updatedPom.gradedValues['XS'].origin, 'calculated');
+  assert.equal(updatedPom.gradedValues['S'].value, 51.5);
+  assert.equal(updatedPom.gradedValues['M'].value, 54);
+  assert.equal(updatedPom.gradedValues['M'].origin, 'user_supplied');
+  assert.equal(updatedPom.gradedValues['L'].value, 56.5);
+  assert.equal(updatedPom.gradedValues['XL'].value, 59);
+  assert.equal(updatedPom.gradedValues['XL'].calculationMeta?.sourceRevision, 2);
 });
 
 test('3. Schema validation rejects invalid inputs and migrates older schemas', () => {
@@ -222,84 +225,95 @@ test('4. Full project CRUD, rename, duplicate, archive/restore, and reload persi
 });
 
 test('5. Tenant isolation, RBAC enforcement, and immutable submission snapshots', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-foundation-sub-'));
   const store = new SqliteTechPackStore(':memory:');
-  const alpha = DEV_FIXTURE_IDENTITIES.customer_alpha;
-  const beta = DEV_FIXTURE_IDENTITIES.customer_beta;
-  const staff = DEV_FIXTURE_IDENTITIES.run_staff;
-
-  const alphaProject = await store.createProject(alpha, {
-    styleCode: 'AN-PRIV-01',
-    styleName: 'Private Shell Jacket',
-    categoryId: 'jackets_outerwear',
-  });
-
-  // Customer Beta cannot read or mutate Customer Alpha's project
-  await assert.rejects(
-    async () => {
-      await store.getProjectById(beta, alphaProject.id);
-    },
-    (err: unknown) => err instanceof AuthorizationError,
+  const workflowService = new SubmissionWorkflowService(
+    store,
+    new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2')),
+    new AccountSessionService(store.driver),
   );
+  try {
+    const alpha = DEV_FIXTURE_IDENTITIES.customer_alpha;
+    const beta = DEV_FIXTURE_IDENTITIES.customer_beta;
+    const staff = DEV_FIXTURE_IDENTITIES.run_staff;
 
-  const betaProjects = await store.listProjects(beta);
-  assert.equal(betaProjects.length, 0);
+    const alphaProject = await store.createProject(alpha, {
+      styleCode: 'AN-PRIV-01',
+      styleName: 'Private Shell Jacket',
+      categoryId: 'jackets_outerwear',
+    });
 
-  // RUN APPAREL Staff cannot access unsubmitted private customer drafts (§4)
-  await assert.rejects(
-    async () => {
-      await store.getProjectById(staff, alphaProject.id);
-    },
-    (err: unknown) => err instanceof AuthorizationError,
-  );
+    // Customer Beta cannot read or mutate Customer Alpha's project
+    await assert.rejects(
+      async () => {
+        await store.getProjectById(beta, alphaProject.id);
+      },
+      (err: unknown) => err instanceof AuthorizationError,
+    );
 
-  // Customer Alpha submits immutable revision snapshot to RUN APPAREL
-  const { project: submittedPrj, submission } = await store.submitProjectToRunApparel(
-    alpha,
-    alphaProject.id,
-    'Ready for initial technical review.',
-  );
-  assert.equal(submittedPrj.lifecycleState, 'submitted');
+    const betaProjects = await store.listProjects(beta);
+    assert.equal(betaProjects.length, 0);
 
-  await assert.rejects(store.setProjectFavorite(beta, alphaProject.id, true), AuthorizationError);
-  await store.setProjectFavorite(alpha, alphaProject.id, true);
-  const favorite = await store.getProjectById(alpha, alphaProject.id);
-  assert.equal(favorite.organization.isFavorite, true);
-  assert.equal(favorite.lifecycleState, submittedPrj.lifecycleState);
-  assert.equal(favorite.revisionNumber, submittedPrj.revisionNumber);
-  assert.deepEqual(favorite.pointsOfMeasure, submittedPrj.pointsOfMeasure);
-  await store.setProjectFavorite(alpha, alphaProject.id, true);
-  assert.equal((await store.getProjectById(alpha, alphaProject.id)).updatedAt, favorite.updatedAt);
+    // RUN APPAREL Staff cannot access unsubmitted private customer drafts (§4)
+    await assert.rejects(
+      async () => {
+        await store.getProjectById(staff, alphaProject.id);
+      },
+      (err: unknown) => err instanceof AuthorizationError,
+    );
 
-  // Now RUN APPAREL Staff CAN read the submitted project and record review feedback
-  const staffRead = await store.getProjectById(staff, alphaProject.id);
-  assert.equal(staffRead.id, alphaProject.id);
+    // Customer Alpha submits immutable revision snapshot to RUN APPAREL
+    const { submission } = await workflowService.createSubmission(alpha, alphaProject.id, {
+      customerNotes: 'Ready for initial technical review.',
+      confirmedByUser: true,
+      includeSubmissionPdf: false,
+    });
+    const submittedPrj = await store.getProjectById(alpha, alphaProject.id);
+    assert.equal(submittedPrj.lifecycleState, 'submitted');
 
-  // Staff still cannot directly overwrite Customer Alpha's working draft specification
-  await assert.rejects(
-    async () => {
-      await store.renameProject(staff, alphaProject.id, 'HACK-01', 'Unauthorized Staff Edit');
-    },
-    (err: unknown) => err instanceof AuthorizationError,
-  );
+    await assert.rejects(store.setProjectFavorite(beta, alphaProject.id, true), AuthorizationError);
+    await store.setProjectFavorite(alpha, alphaProject.id, true);
+    const favorite = await store.getProjectById(alpha, alphaProject.id);
+    assert.equal(favorite.organization.isFavorite, true);
+    assert.equal(favorite.lifecycleState, submittedPrj.lifecycleState);
+    assert.equal(favorite.revisionNumber, submittedPrj.revisionNumber);
+    assert.deepEqual(favorite.pointsOfMeasure, submittedPrj.pointsOfMeasure);
+    await store.setProjectFavorite(alpha, alphaProject.id, true);
+    assert.equal((await store.getProjectById(alpha, alphaProject.id)).updatedAt, favorite.updatedAt);
 
-  // Staff records official review feedback
-  const reviewedSub = await store.recordStaffReview(
-    staff,
-    submission.id,
-    'revision_requested',
-    'Please specify seam-tape width and hydrostatic head requirement on FAB-01.',
-  );
-  assert.equal(reviewedSub.reviewStatus, 'revision_requested');
-  assert.equal(reviewedSub.feedbackEntries.length, 1);
+    // Now RUN APPAREL Staff CAN read the submitted project and record review feedback
+    const staffRead = await store.getProjectById(staff, alphaProject.id);
+    assert.equal(staffRead.id, alphaProject.id);
 
-  // Customer Alpha edits project later; previous submission snapshot remains untouched & immutable (§5.13)
-  await store.renameProject(alpha, alphaProject.id, 'AN-PRIV-01', 'Private Shell Jacket (Revised)');
-  const submissionsList = await store.listSubmissionsForProject(alpha, alphaProject.id);
-  const originalSnapshot = JSON.parse(submissionsList[0].immutablePayloadJson);
-  assert.equal(originalSnapshot.style.styleName, 'Private Shell Jacket');
-  assert.equal(originalSnapshot.organization.isFavorite, false);
-  const staffList = await store.listProjects(staff);
-  assert.equal(staffList.find((project) => project.id === alphaProject.id)?.style.styleName, 'Private Shell Jacket');
+    // Staff still cannot directly overwrite Customer Alpha's working draft specification
+    await assert.rejects(
+      async () => {
+        await store.renameProject(staff, alphaProject.id, 'HACK-01', 'Unauthorized Staff Edit');
+      },
+      (err: unknown) => err instanceof AuthorizationError,
+    );
+
+    // Staff records official review feedback
+    const { submission: reviewedSub } = await workflowService.recordReviewDecision(staff, submission.id, {
+      decision: 'revision_requested',
+      rationale: 'Please specify seam-tape width and hydrostatic head requirement on FAB-01.',
+      associatedFeedbackIds: [],
+    });
+    assert.equal(reviewedSub.reviewStatus, 'revision_requested');
+    const reviewedRecord = await store.getSubmissionById(staff, submission.id);
+    assert.equal(reviewedRecord.feedbackEntries.length, 1);
+
+    // Customer Alpha edits project later; previous submission snapshot remains untouched & immutable (§5.13)
+    await store.renameProject(alpha, alphaProject.id, 'AN-PRIV-01', 'Private Shell Jacket (Revised)');
+    const submissionsList = await store.listSubmissionsForProject(alpha, alphaProject.id);
+    const originalSnapshot = JSON.parse(submissionsList[0].immutablePayloadJson);
+    assert.equal(originalSnapshot.style.styleName, 'Private Shell Jacket');
+    assert.equal(originalSnapshot.organization.isFavorite, false);
+    const staffList = await store.listProjects(staff);
+    assert.equal(staffList.find((project) => project.id === alphaProject.id)?.style.styleName, 'Private Shell Jacket');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 test('6. Specification validation engine and portable backup integrity check', async () => {
@@ -490,7 +504,7 @@ test('8. Milestone 2 Phase B: Draft recovery buffer evaluation, panel width clam
   assert.equal(savedPro.revisionNumber, 2);
   assert.equal(savedPro.pointsOfMeasure[0].baseSizeValue.value, 36.5);
   assert.equal(savedPro.pointsOfMeasure[0].gradingMethod, 'formula');
-  assert.equal(savedPro.pointsOfMeasure[0].gradedValues.L?.value, 38.5);
+  assert.equal(savedPro.pointsOfMeasure[0].gradedValues['L']?.value, 38.5);
 
   // Evaluate stale Rev 1 buffer against newer Rev 2 server project -> stale_conflict_newer_on_server
   const evalStale = evaluateBufferedDraftStatus(envelope, savedPro);

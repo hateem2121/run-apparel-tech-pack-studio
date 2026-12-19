@@ -1,16 +1,14 @@
 import { ChevronDown } from 'lucide-react';
 import { useState } from 'react';
 import { Button as AriaButton, Disclosure, DisclosurePanel, Heading, type Key } from 'react-aria-components';
-import { useMediaQuery } from '../../components/useMediaQuery';
 import { PRODUCT_CATEGORY_CATALOG } from '../../domain/categories';
 import type { MeasurementUnit, ProductCategoryId } from '../../domain/schemas';
 import type { CreateProjectInput } from '../../services/contracts';
 import { GarmentPicture } from '../art/garments';
 import { Button } from '../components/Button';
 import { type Choice, ChoiceCards } from '../components/ChoiceCards';
-import { Dialog } from '../components/Dialog';
+import { ResponsiveDialog } from '../components/ResponsiveDialog';
 import { Select, SelectItem } from '../components/Select';
-import { Sheet } from '../components/Sheet';
 import { StepFlow } from '../components/StepFlow';
 import { TextField } from '../components/TextField';
 import { KIND_HELP, KIND_NAMES, NEW_PACK } from '../copy/terms';
@@ -27,8 +25,13 @@ const KIND_CHOICES: Choice[] = (Object.keys(KIND_NAMES) as ProductCategoryId[]).
   id,
   name: KIND_NAMES[id],
   help: KIND_HELP[id],
-  picture: <GarmentPicture categoryId={id} decorative className="size-20 text-text" />,
+  picture: <GarmentPicture categoryId={id} decorative className="size-20 text-text short:size-11" />,
 }));
+
+const _VIEW_CHOICES: Choice[] = [
+  { id: 'guided', name: NEW_PACK.simple, help: NEW_PACK.simpleHelp },
+  { id: 'professional', name: NEW_PACK.expert, help: NEW_PACK.expertHelp },
+];
 
 /**
  * The new-pack flow (Plan 2, Task 7): what you are making, its name, then how
@@ -36,7 +39,6 @@ const KIND_CHOICES: Choice[] = (Object.keys(KIND_NAMES) as ProductCategoryId[]).
  * server checks the same fields as before.
  */
 export function NewPackFlow({ isOpen, onClose, onCreate, onOpenTemplateLibrary }: NewPackFlowProps) {
-  const phone = useMediaQuery('(max-width: 639px)');
   const onOpenChange = (open: boolean) => {
     if (!open) onClose();
   };
@@ -57,14 +59,10 @@ export function NewPackFlow({ isOpen, onClose, onCreate, onOpenTemplateLibrary }
       }
     />
   );
-  return phone ? (
-    <Sheet title={NEW_PACK.title} width="wide" isOpen={isOpen} onOpenChange={onOpenChange}>
+  return (
+    <ResponsiveDialog title={NEW_PACK.title} size="wide" isOpen={isOpen} onOpenChange={onOpenChange} isDismissable>
       {steps}
-    </Sheet>
-  ) : (
-    <Dialog title={NEW_PACK.title} size="wide" isOpen={isOpen} onOpenChange={onOpenChange} isDismissable>
-      {steps}
-    </Dialog>
+    </ResponsiveDialog>
   );
 }
 
@@ -135,7 +133,7 @@ function NewPackSteps({
   };
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-6 short:gap-3">
       <StepFlow
         label={NEW_PACK.title}
         finishLabel={isCreating ? NEW_PACK.creating : NEW_PACK.create}
@@ -153,7 +151,7 @@ function NewPackSteps({
             isComplete: kindComplete,
             whyNotComplete: kind === 'custom_category' ? NEW_PACK.needCustomName : NEW_PACK.needKind,
             content: (
-              <div className="flex flex-col gap-6">
+              <div className="flex flex-col gap-6 short:gap-3">
                 <ChoiceCards
                   label={NEW_PACK.steps.kind}
                   hideLabel
