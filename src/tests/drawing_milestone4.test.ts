@@ -369,6 +369,139 @@ test('Milestone 4.3: Deep SVG Security Sanitizer & Malicious Payload Rejection (
   );
 });
 
+test('Milestone 4.3b: Parser-Based SVG Allowlist Regression Suite (Bypass Prevention & Apparel Flat Preservation)', () => {
+  // 1. Nested <scr<script/>ipt> reconstruction is rejected as malformed XML
+  const nestedScriptSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+    <scr<script/>ipt>CANARY_NESTED_TAG</scr<script/>ipt>
+  </svg>`;
+  assert.throws(
+    () => sanitizeSvgContent(nestedScriptSvg),
+    /malformed XML/i,
+    'Nested <scr<script/>ipt> tag reconstruction must be rejected'
+  );
+
+  // 2. Slash-delimited <g/onload=...> attribute bypass is rejected as malformed XML
+  const slashHandlerSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+    <g/onload="CANARY_SLASH_HANDLER"/>
+  </svg>`;
+  assert.throws(
+    () => sanitizeSvgContent(slashHandlerSvg),
+    /malformed XML/i,
+    'Slash-delimited /onload= attribute bypass must be rejected'
+  );
+
+  // 3. XML entity-encoded javascript: URIs (hex & decimal) are decoded before URI checking and stripped
+  const entityUriSvg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 100 100">
+    <a href="&#x6a;avascript:CANARY_ENTITY_URI"><text x="5" y="15">link</text></a>
+    <a xlink:href="&#106;avascript:CANARY_DEC_URI"><text x="5" y="35">link2</text></a>
+  </svg>`;
+  const entityAudit = sanitizeSvgContent(entityUriSvg);
+  assert.equal(entityAudit.modified, true);
+  assert.ok(!entityAudit.sanitizedSvg.includes('CANARY_ENTITY_URI'));
+  assert.ok(!entityAudit.sanitizedSvg.includes('CANARY_DEC_URI'));
+  assert.ok(!entityAudit.sanitizedSvg.toLowerCase().includes('javascript:'));
+  assert.ok(entityAudit.sanitizedSvg.includes('<text x="5" y="15">link</text>'));
+  assert.ok(entityAudit.strippedThreats.includes('unsafe_uri_scheme'));
+
+  // 4. <animate> values javascript: URI, <set>, and <handler> elements are dropped
+  const animateSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+    <animate attributeName="href" values="a;javascript:CANARY_ANIMATE_URI"/>
+    <set attributeName="onmouseover" to="alert(1)"/>
+    <handler type="text/ecmascript">alert(1)</handler>
+    <rect x="10" y="10" width="80" height="80" fill="none" stroke="#1C1917"/>
+  </svg>`;
+  const animateAudit = sanitizeSvgContent(animateSvg);
+  assert.equal(animateAudit.modified, true);
+  assert.ok(!animateAudit.sanitizedSvg.includes('<animate'));
+  assert.ok(!animateAudit.sanitizedSvg.includes('<set'));
+  assert.ok(!animateAudit.sanitizedSvg.includes('<handler'));
+  assert.ok(!animateAudit.sanitizedSvg.includes('CANARY_ANIMATE_URI'));
+  assert.ok(animateAudit.sanitizedSvg.includes('<rect x="10" y="10" width="80" height="80"'));
+  assert.ok(animateAudit.strippedThreats.includes('forbidden_embedded_element'));
+  assert.ok(animateAudit.strippedThreats.includes('unsafe_uri_scheme'));
+
+  // 5. data:image/svg+xml URIs are stripped/dropped across <a>, <use>, <image>, and CSS url(...)
+  const dataUriSvg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 100 100">
+    <a href="data:image/svg+xml;base64,PHN2Zz48c2NyaXB0PmFsZXJ0KDEpPC9zY3JpcHQ+PC9zdmc+"><text x="5" y="15">bad</text></a>
+    <use href="data:image/svg+xml,%3Csvg%20id%3D%27x%27/%3E#x"/>
+    <use xlink:href="https://evil.example/sprites.svg#icon"/>
+    <image href="data:image/svg+xml;utf8,&lt;svg/&gt;" width="20" height="20"/>
+    <rect x="5" y="5" width="30" height="30" style="fill: url(data:image/svg+xml;base64,AAAA); stroke: #1C1917;"/>
+  </svg>`;
+  const dataUriAudit = sanitizeSvgContent(dataUriSvg);
+  assert.equal(dataUriAudit.modified, true);
+  assert.ok(!dataUriAudit.sanitizedSvg.includes('data:image/svg+xml'));
+  assert.ok(!dataUriAudit.sanitizedSvg.includes('<use'));
+  assert.ok(!dataUriAudit.sanitizedSvg.includes('<image'));
+  assert.ok(!dataUriAudit.sanitizedSvg.includes('https://evil.example'));
+  assert.ok(dataUriAudit.strippedThreats.includes('unsafe_uri_scheme'));
+  assert.ok(dataUriAudit.strippedThreats.includes('external_resource_reference'));
+
+  // 6. Malformed or truncated XML is rejected cleanly (never falls back to regex)
+  assert.throws(
+    () => sanitizeSvgContent('<svg xmlns="http://www.w3.org/2000/svg"><g><rect width="10" height="10"/></svg>'),
+    /malformed XML/i
+  );
+  assert.throws(
+    () => sanitizeSvgContent('<svg xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 10 10"'),
+    /malformed XML/i
+  );
+  assert.throws(
+    () => sanitizeSvgContent('<svg xmlns="http://www.w3.org/2000/svg"><a href="#ok" href="javascript:evil()"/></svg>'),
+    /malformed XML/i
+  );
+  assert.throws(
+    () => sanitizeSvgContent('<svg xmlns="http://www.w3.org/2000/svg"><text>&unknownEntity;</text></svg>'),
+    /entity/i
+  );
+
+  // 7. Valid apparel flat-sketch SVG preserves geometry, fills, strokes, layers, text callouts, and internal #fragment refs
+  const validFlatSketch = `<?xml version="1.0" encoding="UTF-8"?>
+  <!-- Exported from VectorCraft -->
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 620" width="1000" height="620" role="img" aria-label="Shell Jacket Front Flat">
+    <title>Alpine Shell Jacket Front Flat</title>
+    <desc>Technical apparel flat sketch</desc>
+    <defs>
+      <linearGradient id="grad1" x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stop-color="#F5F5F4" stop-opacity="1"/>
+        <stop offset="100%" stop-color="#E7E5E4" stop-opacity="1"/>
+      </linearGradient>
+      <clipPath id="clip1">
+        <rect x="200" y="60" width="600" height="500"/>
+      </clipPath>
+      <g id="pocket1">
+        <rect x="520" y="260" width="90" height="110" rx="4" fill="none" stroke="#1C1917" stroke-width="1.5"/>
+      </g>
+    </defs>
+    <style>.stitch { stroke-dasharray: 4 2; fill: url(#grad1); }</style>
+    <g id="layer_silhouette" clip-path="url(#clip1)">
+      <path d="M 320 90 C 380 70 620 70 680 90 L 740 520 L 260 520 Z" fill="url(#grad1)" stroke="#1C1917" stroke-width="2.5"/>
+      <line x1="500" y1="75" x2="500" y2="520" class="stitch" stroke="#44403C" stroke-width="1.5"/>
+      <use href="#pocket1" x="0" y="0"/>
+    </g>
+    <g id="layer_callouts">
+      <a href="#layer_silhouette">
+        <text x="500" y="55" text-anchor="middle" font-size="14" font-family="sans-serif"><tspan>CF ZIPPER PLACKET</tspan></text>
+      </a>
+    </g>
+  </svg>`;
+
+  const validAudit = sanitizeSvgContent(validFlatSketch);
+  assert.equal(validAudit.strippedThreats.length, 0, 'Valid flat sketch must have zero stripped threats');
+  assert.ok(validAudit.sanitizedSvg.includes('fill="url(#grad1)"'), 'Internal gradient url(#grad1) preserved');
+  assert.ok(validAudit.sanitizedSvg.includes('clip-path="url(#clip1)"'), 'Internal clipPath url(#clip1) preserved');
+  assert.ok(validAudit.sanitizedSvg.includes('href="#pocket1"'), 'Internal <use href="#pocket1"> preserved');
+  assert.ok(validAudit.sanitizedSvg.includes('href="#layer_silhouette"'), 'Internal <a href="#layer_silhouette"> preserved');
+  assert.ok(validAudit.sanitizedSvg.includes('<path d="M 320 90 C 380 70 620 70 680 90 L 740 520 L 260 520 Z"'));
+  assert.ok(validAudit.sanitizedSvg.includes('CF ZIPPER PLACKET'));
+
+  // Idempotency: re-sanitizing the output produces identical SVG with modified=false
+  const secondPass = sanitizeSvgContent(validAudit.sanitizedSvg);
+  assert.equal(secondPass.sanitizedSvg, validAudit.sanitizedSvg);
+  assert.equal(secondPass.modified, false);
+  assert.equal(secondPass.strippedThreats.length, 0);
+});
+
 test('Milestone 4.4: Persistence, Revision Restore, Portable Archive Round-Trip, Frozen Submission Snapshots & Non-Destructive Dev Backup', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-m4-store-'));
   const dbPath = path.join(tmpDir, 'm4.sqlite');
