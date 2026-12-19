@@ -1,16 +1,14 @@
 import { ChevronDown } from 'lucide-react';
 import { useState } from 'react';
 import { Button as AriaButton, Disclosure, DisclosurePanel, Heading, type Key } from 'react-aria-components';
-import { useMediaQuery } from '../../components/useMediaQuery';
 import { PRODUCT_CATEGORY_CATALOG } from '../../domain/categories';
 import type { MeasurementUnit, ProductCategoryId } from '../../domain/schemas';
 import type { CreateProjectInput } from '../../services/contracts';
 import { GarmentPicture } from '../art/garments';
 import { Button } from '../components/Button';
 import { ChoiceCards, type Choice } from '../components/ChoiceCards';
-import { Dialog } from '../components/Dialog';
+import { ResponsiveDialog } from '../components/ResponsiveDialog';
 import { Select, SelectItem } from '../components/Select';
-import { Sheet } from '../components/Sheet';
 import { StepFlow } from '../components/StepFlow';
 import { TextField } from '../components/TextField';
 import { KIND_HELP, KIND_NAMES, NEW_PACK } from '../copy/terms';
@@ -41,7 +39,6 @@ const VIEW_CHOICES: Choice[] = [
  * server checks the same fields as before.
  */
 export function NewPackFlow({ isOpen, onClose, onCreate, onOpenTemplateLibrary }: NewPackFlowProps) {
-  const phone = useMediaQuery('(max-width: 639px)');
   const onOpenChange = (open: boolean) => {
     if (!open) onClose();
   };
@@ -62,14 +59,10 @@ export function NewPackFlow({ isOpen, onClose, onCreate, onOpenTemplateLibrary }
       }
     />
   );
-  return phone ? (
-    <Sheet title={NEW_PACK.title} width="wide" isOpen={isOpen} onOpenChange={onOpenChange}>
+  return (
+    <ResponsiveDialog title={NEW_PACK.title} size="wide" isOpen={isOpen} onOpenChange={onOpenChange} isDismissable>
       {steps}
-    </Sheet>
-  ) : (
-    <Dialog title={NEW_PACK.title} size="wide" isOpen={isOpen} onOpenChange={onOpenChange} isDismissable>
-      {steps}
-    </Dialog>
+    </ResponsiveDialog>
   );
 }
 
