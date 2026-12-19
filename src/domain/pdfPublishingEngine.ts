@@ -3456,7 +3456,7 @@ export function buildTypedDocumentLayoutModel(
             }
           }
 
-          // Preserve any unknown custom properties attached via .passthrough() (Prompt 08 §6.N)
+          // Preserve any unknown custom properties attached via z.looseObject() (Prompt 08 §6.N)
           const knownSectionKeys = new Set([
             'id',
             'title',
