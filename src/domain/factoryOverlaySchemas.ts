@@ -5,7 +5,6 @@ const FactoryPomOverrideSchema = z.object({
   tolerancePlus: z.number().min(0).nullable().optional(),
   notes: z.string().max(400).optional(),
 });
-type FactoryPomOverride = z.infer<typeof FactoryPomOverrideSchema>;
 
 const FactoryMaterialOverrideSchema = z.object({
   usableWidth: z.number().positive().nullable().optional(),
@@ -14,7 +13,6 @@ const FactoryMaterialOverrideSchema = z.object({
   supplierRef: z.string().max(140).optional(),
   supplierMaterialCode: z.string().max(80).optional(),
 });
-type FactoryMaterialOverride = z.infer<typeof FactoryMaterialOverrideSchema>;
 
 const FactoryBomOverrideSchema = z.object({
   consumptionPerUnit: z.number().min(0).nullable().optional(),
@@ -23,7 +21,6 @@ const FactoryBomOverrideSchema = z.object({
   supplierRef: z.string().max(140).optional(),
   notes: z.string().max(400).optional(),
 });
-type FactoryBomOverride = z.infer<typeof FactoryBomOverrideSchema>;
 
 const FactoryConstructionOverrideSchema = z.object({
   stitchTypeIsoCode: z.string().max(80).optional(),
@@ -34,14 +31,12 @@ const FactoryConstructionOverrideSchema = z.object({
   reinforcementDetail: z.string().max(200).optional(),
   workmanshipNote: z.string().max(400).optional(),
 });
-type FactoryConstructionOverride = z.infer<typeof FactoryConstructionOverrideSchema>;
 
 const FactoryPackagingOverrideSchema = z.object({
   masterCartonDimensions: z.string().max(200).optional(),
   unitsPerCarton: z.number().int().positive().nullable().optional(),
   notes: z.string().max(400).optional(),
 });
-type FactoryPackagingOverride = z.infer<typeof FactoryPackagingOverrideSchema>;
 
 export const FactoryEngineeringOverlaySchema = z.object({
   pomOverrides: z.record(z.string(), FactoryPomOverrideSchema).default({}),

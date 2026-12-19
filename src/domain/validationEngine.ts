@@ -12,6 +12,7 @@ import { colourApprovalFindings } from './colourApprovalEngine';
 import { factoryCommentFindings } from './factoryCommentEngine';
 import { complianceFindings, hasComplianceRecords } from './complianceEngine';
 import { threeDFindings } from './threeDEngine';
+import { sharedStepName } from './stepNames';
 import { TechPackProject } from './schemas';
 
 export type ValidationSeverity = 'error' | 'warning' | 'info';
@@ -159,7 +160,7 @@ export function validateTechPackProject(
       detail:
         'Project uses "User-Defined Custom Product Category" without specifying a custom category label.',
       remediationHint:
-        'Specify a descriptive custom product category name in Style Identification.',
+        `Specify a descriptive custom product category name in ${sharedStepName('style')}.`,
     });
   }
 
@@ -200,7 +201,7 @@ export function validateTechPackProject(
       entityId: rows[0].id,
       title: 'Measurements share a code',
       detail: `These measurements need distinct codes: ${labels}.`,
-      remediationHint: 'Open Measurements and grading. Select a measurement code to change it, then check any formulas using the old code.',
+      remediationHint: `Open ${sharedStepName('measurements')}. Select a measurement code to change it, then check any formulas using the old code.`,
     });
   }
 
@@ -251,7 +252,7 @@ export function validateTechPackProject(
         entityId: pom.id,
         title: `Saved sizes for ${pom.pomCode} need recalculating`,
         detail: `Sizes ${outdatedSizes.join(', ')} for ${pom.pomCode} no longer match the grading rule.`,
-        remediationHint: 'Open Measurements and grading, choose Recalculate sizes, review the numbers, then save the pack.',
+        remediationHint: `Open ${sharedStepName('measurements')}, choose Recalculate sizes, review the numbers, then save the pack.`,
       });
     }
     const isVerifiedOrApproved =

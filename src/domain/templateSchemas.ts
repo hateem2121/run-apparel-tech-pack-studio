@@ -211,7 +211,6 @@ const TemplateOriginKindSchema = z.enum([
   'builtin_system',
   'staff_master',
 ]);
-type TemplateOriginKind = z.infer<typeof TemplateOriginKindSchema>;
 
 /**
  * Prompt 06 §19: Five distinct template quality & validation pillars.
@@ -355,7 +354,6 @@ const ComponentBlockCategorySchema = z.enum([
   'waistbands_hems',
   'bags_accessories_hardware',
 ]);
-type ComponentBlockCategory = z.infer<typeof ComponentBlockCategorySchema>;
 
 export const ReusableComponentBlockSchema = z.object({
   id: z.string().min(1),
@@ -565,25 +563,6 @@ export type TemplateCatalogEntry = Pick<ProductTemplateBlueprint,
   'id' | 'name' | 'slug' | 'familyId' | 'productType' | 'productSubtype' | 'description' |
   'tags' | 'versionLabel' | 'lifecycleState' | 'sizeScaleType' | 'defaultBaseSizeCode'
 > & { measurementCount: number; materialCount: number; defaultComponentCount: number };
-
-
-const TemplateVersionRecordSchema = z.object({
-  id: z.string().min(1),
-  templateId: z.string().min(1),
-  version: z.number().int().min(1).optional(),
-  versionNumber: z.number().int().min(1).optional(),
-  versionLabel: z.string().min(1),
-  publicationStatus: TemplatePublicationStatusSchema.optional(),
-  lifecycleState: TemplatePublicationStatusSchema.optional(),
-  changeSummary: z.string(),
-  createdByUserId: z.string(),
-  publishedByUserId: z.string().optional(),
-  createdAt: z.string(),
-  publishedAt: z.string().optional(),
-  snapshotJson: z.string().optional(),
-  snapshotPayload: z.any().optional(),
-});
-type TemplateVersionRecord = z.infer<typeof TemplateVersionRecordSchema>;
 
 export const TemplateVersionSnapshotSchema = z
   .object({

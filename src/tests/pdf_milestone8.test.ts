@@ -1346,3 +1346,485 @@ test('Milestone 8.10 — Authorized PNG Brand Logo Embedding, Cross-Tenant Logo 
   }
 });
 
+test('Milestone 8.11 — Metadata-Only Historical Snapshot Capture, Fail-Closed Guards & History Table Parity', async () => {
+  const { store, cleanup } = createTempStore('metadata-only-capture');
+  try {
+    const actor = DEV_FIXTURE_IDENTITIES.customer_alpha;
+    const baseProject = await store.getProjectById(actor, 'prj_dev_starter_01');
+    const rev1Project = {
+      ...baseProject,
+      revisionNumber: 1,
+      revisionLabel: 'Rev 1.0',
+      style: { ...baseProject.style, styleName: 'Rev 1 Historical Style' },
+    };
+    const rev2Project = {
+      ...baseProject,
+      revisionNumber: 2,
+      revisionLabel: 'Rev 2.0',
+      style: { ...baseProject.style, styleName: 'Rev 2 Submitted Style' },
+    };
+    const liveDraftProject = {
+      ...baseProject,
+      revisionNumber: 3,
+      revisionLabel: 'Rev 3.0',
+      style: { ...baseProject.style, styleName: 'Rev 3 Private Working Draft' },
+    };
+
+    const fullRevisions = [
+      {
+        id: 'rev_2',
+        projectId: baseProject.id,
+        organizationId: baseProject.organizationId,
+        revisionNumber: 2,
+        revisionLabel: 'Rev 2.0',
+        revisionNotes: 'Submitted revision notes',
+        createdByUserId: actor.userId,
+        createdAt: '2026-10-02T10:00:00.000Z',
+        snapshotJson: JSON.stringify(rev2Project),
+      },
+      {
+        id: 'rev_1',
+        projectId: baseProject.id,
+        organizationId: baseProject.organizationId,
+        revisionNumber: 1,
+        revisionLabel: 'Rev 1.0',
+        revisionNotes: 'Initial revision notes',
+        createdByUserId: actor.userId,
+        createdAt: '2026-10-01T10:00:00.000Z',
+        snapshotJson: JSON.stringify(rev1Project),
+      },
+    ];
+
+    const feedbackEntry = {
+      id: 'fb_1',
+      submissionId: 'sub_1',
+      projectRevision: 2,
+      reviewerUserId: 'usr_staff_1',
+      reviewerName: 'Staff Reviewer',
+      decision: 'accepted' as const,
+      summaryNotes: 'Approved for sample room',
+      createdAt: '2026-10-02T12:00:00.000Z',
+    };
+
+    const fullSubmissions = [
+      {
+        id: 'sub_1',
+        projectId: baseProject.id,
+        submittedRevision: 2,
+        submittedByUserId: actor.userId,
+        submittedByName: actor.displayName,
+        submittedAt: '2026-10-02T11:00:00.000Z',
+        customerNotes: 'Please review Rev 2',
+        reviewStatus: 'accepted' as const,
+        immutablePayloadJson: JSON.stringify(rev2Project),
+        feedbackEntries: [feedbackEntry],
+      },
+    ];
+
+    // 1. live_draft omits snapshotJson & immutablePayloadJson from captured metadata and shallow-clones feedbackEntries
+    const liveCaptured = captureConsistentExportSource({
+      project: liveDraftProject,
+      revisions: fullRevisions,
+      submissions: fullSubmissions,
+      sourceType: 'live_draft',
+    });
+    assert.equal(liveCaptured.project.style.styleName, 'Rev 3 Private Working Draft');
+    assert.equal(liveCaptured.revisions.length, 2);
+    assert.equal(liveCaptured.submissions.length, 1);
+    for (const r of liveCaptured.revisions) {
+      assert.equal('snapshotJson' in r, false, 'Captured revision metadata must omit snapshotJson');
+    }
+    for (const s of liveCaptured.submissions) {
+      assert.equal(
+        'immutablePayloadJson' in s,
+        false,
+        'Captured submission metadata must omit immutablePayloadJson'
+      );
+    }
+    // Mutating caller feedbackEntries after capture must not mutate captured snapshot
+    fullSubmissions[0].feedbackEntries[0].summaryNotes = 'MUTATED AFTER CAPTURE';
+    assert.equal(liveCaptured.submissions[0].feedbackEntries[0].summaryNotes, 'Approved for sample room');
+    fullSubmissions[0].feedbackEntries[0].summaryNotes = 'Approved for sample room';
+
+    // 2. revision_snapshot resolves only target payload even when non-target records omit payload JSON
+    const metadataOnlyRevsWithTarget = [
+      {
+        id: 'rev_2',
+        projectId: baseProject.id,
+        organizationId: baseProject.organizationId,
+        revisionNumber: 2,
+        revisionLabel: 'Rev 2.0',
+        revisionNotes: 'Submitted revision notes',
+        createdByUserId: actor.userId,
+        createdAt: '2026-10-02T10:00:00.000Z',
+      },
+      {
+        id: 'rev_1',
+        projectId: baseProject.id,
+        organizationId: baseProject.organizationId,
+        revisionNumber: 1,
+        revisionLabel: 'Rev 1.0',
+        revisionNotes: 'Initial revision notes',
+        createdByUserId: actor.userId,
+        createdAt: '2026-10-01T10:00:00.000Z',
+        snapshotJson: JSON.stringify(rev1Project),
+      },
+    ];
+    const revCaptured = captureConsistentExportSource({
+      project: liveDraftProject,
+      revisions: metadataOnlyRevsWithTarget,
+      submissions: fullSubmissions.map(({ immutablePayloadJson: _omit, ...meta }) => meta),
+      sourceType: 'revision_snapshot',
+      sourceReferenceId: 'rev_1',
+    });
+    assert.equal(revCaptured.sourceReferenceId, 'rev_1');
+    assert.equal(revCaptured.project.style.styleName, 'Rev 1 Historical Style');
+
+    // 3. Fail-closed: missing target payload with useProvidedProject=false MUST throw (never leak params.project)
+    assert.throws(
+      () =>
+        captureConsistentExportSource({
+          project: liveDraftProject,
+          revisions: fullRevisions.map(({ snapshotJson: _omit, ...meta }) => meta),
+          submissions: [],
+          sourceType: 'revision_snapshot',
+          sourceReferenceId: 'rev_2',
+        }),
+      /missing its snapshot payload/
+    );
+    assert.throws(
+      () =>
+        captureConsistentExportSource({
+          project: liveDraftProject,
+          revisions: [],
+          submissions: fullSubmissions.map(({ immutablePayloadJson: _omit, ...meta }) => meta),
+          sourceType: 'submitted_snapshot',
+          sourceReferenceId: 'sub_1',
+        }),
+      /missing its immutable payload/
+    );
+
+    // 4. useProvidedProject=true uses provided project with deep-clone isolation and omits payload requirement
+    const mutableTarget = structuredClone(rev2Project);
+    const providedCaptured = captureConsistentExportSource({
+      project: mutableTarget,
+      revisions: fullRevisions.map(({ snapshotJson: _omit, ...meta }) => meta),
+      submissions: fullSubmissions.map(({ immutablePayloadJson: _omit, ...meta }) => meta),
+      sourceType: 'submitted_snapshot',
+      sourceReferenceId: 'sub_1',
+      useProvidedProject: true,
+    });
+    mutableTarget.style.styleName = 'MUTATED CALLER PROJECT';
+    assert.equal(providedCaptured.project.style.styleName, 'Rev 2 Submitted Style');
+    assert.equal(providedCaptured.sourceReferenceId, 'sub_1');
+
+    // 5. History table parity between full-payload records and metadata-only records
+    const config = createDefaultPdfConfigurationForPreset('comprehensive_factory_tech_pack');
+    const fullSubCaptured = captureConsistentExportSource({
+      project: liveDraftProject,
+      revisions: fullRevisions,
+      submissions: fullSubmissions,
+      sourceType: 'submitted_snapshot',
+      sourceReferenceId: 'sub_1',
+    });
+    fullSubCaptured.capturedAt = '2026-10-02T12:00:00.000Z';
+    providedCaptured.capturedAt = '2026-10-02T12:00:00.000Z';
+
+    const fullLayout = buildTypedDocumentLayoutModel(fullSubCaptured, config, actor.displayName);
+    const metaLayout = buildTypedDocumentLayoutModel(providedCaptured, config, actor.displayName);
+    const fullRevSection = fullLayout.sections.find((s) => s.sectionId === 'revisions');
+    const metaRevSection = metaLayout.sections.find((s) => s.sectionId === 'revisions');
+    assert.ok(fullRevSection && metaRevSection, 'Revisions section must be rendered');
+    assert.deepEqual(metaRevSection, fullRevSection, 'History tables must be identical for metadata-only inputs');
+  } finally {
+    cleanup();
+  }
+});
+
+test('Milestone 8.12 — Repository Single-Target Payload Loading, listRevisionMetadata & Staff Snapshot Boundary', async () => {
+  const { store, tmpDir, cleanup } = createTempStore('repo-single-target');
+  try {
+    const workflowService = new SubmissionWorkflowService(
+      store,
+      new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2')),
+      new AccountSessionService(store.driver)
+    );
+    const customer = DEV_FIXTURE_IDENTITIES.customer_alpha;
+    const staff = DEV_FIXTURE_IDENTITIES.run_staff;
+    const factory = {
+      userId: 'usr_factory_meta_test',
+      displayName: 'Factory QA',
+      email: 'qa@factory.test',
+      role: 'factory' as const,
+      organizationId: 'org_factory_meta_test',
+      organizationName: 'Factory Meta Test',
+      isDevelopmentFixture: true,
+      accountStatus: 'active' as const,
+    };
+
+    const created = await store.createProject(customer, {
+      styleCode: 'META-OPT-01',
+      styleName: 'Rev 1 Initial Jacket',
+      categoryId: 'jackets_outerwear',
+    });
+
+    const rev2 = await store.updateProject(customer, {
+      project: {
+        ...created,
+        style: { ...created.style, styleName: 'Rev 2 Submitted Jacket' },
+      },
+      expectedRevision: created.revisionNumber,
+      saveRevisionSnapshot: true,
+      revisionNotes: 'Prepare Rev 2 for submission',
+    });
+    const { submission } = await workflowService.createSubmission(customer, created.id, {
+      title: 'Rev 2 Submission',
+      customerNotes: 'Submitting Rev 2 for review',
+      confirmedByUser: true,
+      includeSubmissionPdf: false,
+    });
+
+    await store.updateProject(customer, {
+      project: {
+        ...rev2,
+        style: { ...rev2.style, styleName: 'Rev 3 Secret Customer Draft' },
+      },
+      expectedRevision: rev2.revisionNumber,
+      saveRevisionSnapshot: true,
+      revisionNotes: 'Private Rev 3 working draft',
+    });
+
+    // 1. listRevisionMetadata matches listRevisions metadata & actor filtering without snapshotJson
+    const fullRevsCustomer = await store.listRevisions(customer, created.id);
+    const metaRevsCustomer = await store.listRevisionMetadata(customer, created.id);
+    assert.equal(metaRevsCustomer.length, fullRevsCustomer.length);
+    assert.deepEqual(
+      metaRevsCustomer,
+      fullRevsCustomer.map(({ snapshotJson: _omit, ...meta }) => meta)
+    );
+    for (const r of metaRevsCustomer) {
+      assert.equal('snapshotJson' in r, false);
+    }
+
+    const fullRevsStaff = await store.listRevisions(staff, created.id);
+    const metaRevsStaff = await store.listRevisionMetadata(staff, created.id);
+    assert.deepEqual(
+      metaRevsStaff,
+      fullRevsStaff.map(({ snapshotJson: _omit, ...meta }) => meta)
+    );
+    assert.ok(
+      metaRevsStaff.every((r) => r.revisionNumber <= submission.submittedRevision),
+      'Staff listRevisionMetadata must filter out unsubmitted working draft revisions'
+    );
+    await assert.rejects(
+      store.listRevisionMetadata(factory, created.id),
+      (err: unknown) => err instanceof AuthorizationError
+    );
+
+    // Track SQL statements prepared during publishProjectTechPackPdf
+    const executedSql: string[] = [];
+    const origPrepare = store.driver.prepare.bind(store.driver);
+    store.driver.prepare = ((sql: string) => {
+      executedSql.push(sql);
+      return origPrepare(sql);
+    }) as typeof store.driver.prepare;
+
+    const cfg = createDefaultPdfConfigurationForPreset('comprehensive_factory_tech_pack');
+
+    // 2. live_draft fetches neither snapshot_json nor immutable_payload_json
+    executedSql.length = 0;
+    const liveRes = await store.publishProjectTechPackPdf(customer, created.id, {
+      sourceType: 'live_draft',
+      configuration: cfg,
+    });
+    const liveQa = await verifyGeneratedPdfBuffer(liveRes.rendered.pdfBytes);
+    assert.equal(liveQa.isValidPdf, true);
+    assert.ok(liveQa.fullExtractedText.includes('Rev 3 Secret Customer Draft'));
+    assert.ok(liveQa.fullExtractedText.includes('Prepare Rev 2 for submission'));
+    assert.ok(
+      !executedSql.some((q) => q.includes('snapshot_json') || q.includes('immutable_payload_json')),
+      'live_draft export must not query snapshot_json or immutable_payload_json'
+    );
+
+    // 3. revision_snapshot fetches snapshot_json only for the single target revision
+    const rev1Record = metaRevsCustomer.find((r) => r.revisionNumber === 1)!;
+    executedSql.length = 0;
+    const revRes = await store.publishProjectTechPackPdf(customer, created.id, {
+      sourceType: 'revision_snapshot',
+      sourceReferenceId: rev1Record.id,
+      configuration: cfg,
+    });
+    const revQa = await verifyGeneratedPdfBuffer(revRes.rendered.pdfBytes);
+    assert.equal(revQa.isValidPdf, true);
+    assert.ok(revQa.fullExtractedText.includes('Rev 1 Initial Jacket'));
+    assert.ok(!revQa.fullExtractedText.includes('Rev 3 Secret Customer Draft'));
+    assert.equal(
+      executedSql.filter((q) => q.includes('snapshot_json')).length,
+      1,
+      'revision_snapshot export must execute exactly one single-target snapshot_json query'
+    );
+    assert.equal(
+      executedSql.filter((q) => q.includes('immutable_payload_json')).length,
+      0,
+      'revision_snapshot export must not query immutable_payload_json'
+    );
+
+    // 4. submitted_snapshot fetches immutable_payload_json only for the single target submission
+    executedSql.length = 0;
+    const subRes = await store.publishProjectTechPackPdf(customer, created.id, {
+      sourceType: 'submitted_snapshot',
+      sourceReferenceId: submission.id,
+      configuration: cfg,
+    });
+    const subQa = await verifyGeneratedPdfBuffer(subRes.rendered.pdfBytes);
+    assert.equal(subQa.isValidPdf, true);
+    assert.ok(subQa.fullExtractedText.includes('Rev 2 Submitted Jacket'));
+    assert.ok(!subQa.fullExtractedText.includes('Rev 3 Secret Customer Draft'));
+    assert.equal(
+      executedSql.filter((q) => q.includes('immutable_payload_json')).length,
+      1,
+      'submitted_snapshot export must execute exactly one single-target immutable_payload_json query'
+    );
+    assert.equal(
+      executedSql.filter((q) => q.includes('snapshot_json')).length,
+      0,
+      'submitted_snapshot export must not query snapshot_json'
+    );
+
+    // 5. Staff snapshot-only access boundary remains strictly enforced
+    executedSql.length = 0;
+    const staffRes = await store.publishProjectTechPackPdf(staff, created.id, {
+      sourceType: 'live_draft',
+      configuration: cfg,
+    });
+    const staffQa = await verifyGeneratedPdfBuffer(staffRes.rendered.pdfBytes);
+    assert.equal(staffQa.isValidPdf, true);
+    assert.ok(staffQa.fullExtractedText.includes('Rev 2 Submitted Jacket'));
+    assert.ok(
+      !staffQa.fullExtractedText.includes('Rev 3 Secret Customer Draft'),
+      'Staff export must never leak private customer working draft'
+    );
+    assert.ok(
+      !staffQa.fullExtractedText.includes('Private Rev 3 working draft'),
+      'Staff revision history must omit unsubmitted private draft revision notes'
+    );
+    await assert.rejects(
+      async () => {
+        await store.publishProjectTechPackPdf(staff, created.id, {
+          sourceType: 'revision_snapshot',
+          sourceReferenceId: rev1Record.id,
+          configuration: cfg,
+        });
+      },
+      (err: unknown) => err instanceof AuthorizationError
+    );
+  } finally {
+    cleanup();
+  }
+});
+
+test('Milestone 8.13 — Benchmark & Regression: captureConsistentExportSource Skips Historical Payloads with Flat Latency', async () => {
+  const { store, cleanup } = createTempStore('capture-benchmark');
+  try {
+    const actor = DEV_FIXTURE_IDENTITIES.customer_alpha;
+    const baseProject = await store.getProjectById(actor, 'prj_dev_starter_01');
+    // Inflate historical payload string (~250 KB per snapshot) to make O(H * P) cloning unmistakable
+    const heavyPayloadJson = JSON.stringify({
+      ...baseProject,
+      revisionNotes: 'X'.repeat(240_000),
+    });
+
+    let nonTargetPayloadReads = 0;
+    const makeHistory = (count: number) => {
+      const revisions = Array.from({ length: count }, (_, idx) => {
+        const record: Record<string, unknown> = {
+          id: `rev_hist_${idx}`,
+          projectId: baseProject.id,
+          organizationId: baseProject.organizationId,
+          revisionNumber: count - idx,
+          revisionLabel: `Rev ${count - idx}.0`,
+          revisionNotes: `Historical revision ${count - idx}`,
+          createdByUserId: actor.userId,
+          createdAt: '2026-10-01T10:00:00.000Z',
+        };
+        Object.defineProperty(record, 'snapshotJson', {
+          enumerable: true,
+          get() {
+            nonTargetPayloadReads += 1;
+            return heavyPayloadJson;
+          },
+        });
+        return record as unknown as import('../domain/pdfPublishingEngine').ExportRevisionMetadata;
+      });
+
+      const submissions = Array.from({ length: count }, (_, idx) => {
+        const record: Record<string, unknown> = {
+          id: `sub_hist_${idx}`,
+          projectId: baseProject.id,
+          submittedRevision: count - idx,
+          submittedByUserId: actor.userId,
+          submittedByName: actor.displayName,
+          submittedAt: '2026-10-01T12:00:00.000Z',
+          customerNotes: `Submission ${count - idx}`,
+          reviewStatus: 'pending_staff_review',
+          feedbackEntries: [],
+        };
+        Object.defineProperty(record, 'immutablePayloadJson', {
+          enumerable: true,
+          get() {
+            nonTargetPayloadReads += 1;
+            return heavyPayloadJson;
+          },
+        });
+        return record as unknown as import('../domain/pdfPublishingEngine').ExportSubmissionMetadata;
+      });
+      return { revisions, submissions };
+    };
+
+    const smallHistory = makeHistory(2);
+    const largeHistory = makeHistory(80); // ~40 MB of historical payloads if cloned
+
+    // Warm up
+    captureConsistentExportSource({
+      project: baseProject,
+      revisions: smallHistory.revisions,
+      submissions: smallHistory.submissions,
+      sourceType: 'live_draft',
+    });
+    nonTargetPayloadReads = 0;
+
+    const measureMs = (history: {
+      revisions: import('../domain/pdfPublishingEngine').ExportRevisionMetadata[];
+      submissions: import('../domain/pdfPublishingEngine').ExportSubmissionMetadata[];
+    }) => {
+      const runs = 15;
+      const start = performance.now();
+      for (let i = 0; i < runs; i++) {
+        captureConsistentExportSource({
+          project: baseProject,
+          revisions: history.revisions,
+          submissions: history.submissions,
+          sourceType: 'live_draft',
+        });
+      }
+      return (performance.now() - start) / runs;
+    };
+
+    const smallAvgMs = measureMs(smallHistory);
+    const largeAvgMs = measureMs(largeHistory);
+
+    assert.equal(
+      nonTargetPayloadReads,
+      0,
+      'captureConsistentExportSource must never read snapshotJson or immutablePayloadJson on historical records during live_draft export'
+    );
+    assert.ok(
+      largeAvgMs < 25,
+      `Expected O(P + H) capture latency with 80 historical snapshots to stay flat (<25ms), got ${largeAvgMs.toFixed(2)}ms (small=${smallAvgMs.toFixed(2)}ms)`
+    );
+  } finally {
+    cleanup();
+  }
+});
+
+

@@ -1,4 +1,6 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync, SQLInputValue } from 'node:sqlite';
 
@@ -31,7 +33,6 @@ export interface ID1PreparedStatement {
  * Supports:
  * - Asynchronous prepared statements (`prepare(sql).bind(...).all() / .first() / .run()`)
  * - Atomic batch execution (`batch(statements)`) matching `D1Database.batch([...])`
- * - Asynchronous DDL execution (`execAsync(sql)`)
  */
 export interface ID1CompatibleSqlDriver {
   readonly driverName: string;
@@ -45,7 +46,6 @@ export interface ID1CompatibleSqlDriver {
     | 'cloudflare_d1_production';
   readonly dataLossDisclaimer: string;
   exec(sql: string): void;
-  execAsync(sql: string): Promise<void>;
   prepare(sql: string): ID1PreparedStatement;
   batch(statements: ID1PreparedStatement[]): Promise<D1RunResult[]>;
   close?(): void;
@@ -137,10 +137,6 @@ export class NodeSqliteD1Driver implements ID1CompatibleSqlDriver {
     this.db.exec(sql);
   }
 
-  async execAsync(sql: string): Promise<void> {
-    this.db.exec(sql);
-  }
-
   prepare(sql: string): ID1PreparedStatement {
     return new NodeSqlitePreparedStatement(this.db, sql);
   }
@@ -195,129 +191,6 @@ export class NodeSqliteD1Driver implements ID1CompatibleSqlDriver {
 
   close(): void {
     this.db.close();
-  }
-}
-
-/**
- * Standard Cloudflare Workers D1 Binding Contract (`env.DB`).
- * Allows wrapping a real or Miniflare/Wrangler D1 binding without requiring `@cloudflare/workers-types` at runtime.
- */
-interface CloudflareD1BindingStatement {
-  bind(...values: unknown[]): CloudflareD1BindingStatement;
-  all<T = Record<string, unknown>>(): Promise<{ results?: T[]; success: boolean }>;
-  first<T = Record<string, unknown>>(): Promise<T | null>;
-  run(): Promise<{ meta?: { changes?: number; last_row_id?: number }; success: boolean }>;
-}
-
-interface CloudflareD1DatabaseBinding {
-  prepare(sql: string): CloudflareD1BindingStatement;
-  batch(
-    statements: CloudflareD1BindingStatement[]
-  ): Promise<Array<{ meta?: { changes?: number; last_row_id?: number }; success: boolean }>>;
-  exec(sql: string): Promise<{ count: number; duration: number }>;
-}
-
-class CloudflareD1WorkerPreparedStatement implements ID1PreparedStatement {
-  public boundValues: SQLInputValue[] = [];
-  private nativeStmt: CloudflareD1BindingStatement;
-
-  constructor(
-    private readonly d1: CloudflareD1DatabaseBinding,
-    public readonly sql: string,
-    boundValues: SQLInputValue[] = []
-  ) {
-    this.boundValues = boundValues;
-    this.nativeStmt = boundValues.length > 0 ? d1.prepare(sql).bind(...boundValues) : d1.prepare(sql);
-  }
-
-  bind(...values: SQLInputValue[]): ID1PreparedStatement {
-    return new CloudflareD1WorkerPreparedStatement(this.d1, this.sql, values);
-  }
-
-  getNativeStatement(): CloudflareD1BindingStatement {
-    return this.nativeStmt;
-  }
-
-  async all<T = Record<string, unknown>>(): Promise<T[]> {
-    const res = await this.nativeStmt.all<T>();
-    return res.results ?? [];
-  }
-
-  async first<T = Record<string, unknown>>(): Promise<T | undefined> {
-    const row = await this.nativeStmt.first<T>();
-    return row ?? undefined;
-  }
-
-  async run(): Promise<D1RunResult> {
-    const res = await this.nativeStmt.run();
-    return {
-      changes: res.meta?.changes ?? 0,
-      lastInsertRowid: res.meta?.last_row_id ?? 0,
-    };
-  }
-
-  allSync<T = Record<string, unknown>>(): T[] {
-    throw new Error('Cloudflare D1 is strictly asynchronous; use await stmt.all() instead of allSync().');
-  }
-
-  firstSync<T = Record<string, unknown>>(): T | undefined {
-    throw new Error('Cloudflare D1 is strictly asynchronous; use await stmt.first() instead of firstSync().');
-  }
-
-  runSync(): D1RunResult {
-    throw new Error('Cloudflare D1 is strictly asynchronous; use await stmt.run() instead of runSync().');
-  }
-}
-
-/**
- * Genuine Cloudflare Workers D1 Adapter (`CloudflareD1WorkerDriver`).
- * Wraps an asynchronous `D1Database` binding (`env.DB`) and maps `prepare`, `bind`, `all`, `first`, `run`, `batch`, and `execAsync`.
- */
-class CloudflareD1WorkerDriver implements ID1CompatibleSqlDriver {
-  public readonly driverName = 'CloudflareD1WorkerDriver (Cloudflare Workers D1 Async Binding)';
-  public readonly storageLocation: string;
-  public readonly isProductionDurable: boolean;
-  public readonly persistenceTier: 'cloudflare_d1_local_emulation' | 'cloudflare_d1_production';
-  public readonly dataLossDisclaimer: string;
-
-  constructor(
-    private readonly d1Binding: CloudflareD1DatabaseBinding,
-    options?: { isLocalEmulation?: boolean; bindingName?: string }
-  ) {
-    const isLocal = options?.isLocalEmulation ?? true;
-    this.storageLocation = options?.bindingName || (isLocal ? 'd1-local-emulation' : 'cloudflare-d1-edge');
-    this.isProductionDurable = !isLocal;
-    this.persistenceTier = isLocal ? 'cloudflare_d1_local_emulation' : 'cloudflare_d1_production';
-    this.dataLossDisclaimer = isLocal
-      ? 'Local Cloudflare D1 emulation binding. Data resides in local Wrangler state and is not connected to live Cloudflare production.'
-      : 'Managed Cloudflare D1 database binding.';
-  }
-
-  exec(_sql: string): void {
-    throw new Error('Cloudflare D1 requires asynchronous execution; call await driver.execAsync(sql).');
-  }
-
-  async execAsync(sql: string): Promise<void> {
-    await this.d1Binding.exec(sql);
-  }
-
-  prepare(sql: string): ID1PreparedStatement {
-    return new CloudflareD1WorkerPreparedStatement(this.d1Binding, sql);
-  }
-
-  async batch(statements: ID1PreparedStatement[]): Promise<D1RunResult[]> {
-    if (statements.length === 0) return [];
-    const nativeStmts = statements.map((s) => {
-      if (s instanceof CloudflareD1WorkerPreparedStatement) {
-        return s.getNativeStatement();
-      }
-      return this.d1Binding.prepare(s.sql).bind(...s.boundValues);
-    });
-    const results = await this.d1Binding.batch(nativeStmts);
-    return results.map((r) => ({
-      changes: r.meta?.changes ?? 0,
-      lastInsertRowid: r.meta?.last_row_id ?? 0,
-    }));
   }
 }
 
@@ -401,6 +274,34 @@ export class EphemeralFilesystemR2Driver implements IR2CompatibleObjectStorageDr
     return target;
   }
 
+  private isEnoentError(err: unknown): boolean {
+    return (
+      typeof err === 'object' &&
+      err !== null &&
+      'code' in err &&
+      (err as NodeJS.ErrnoException).code === 'ENOENT'
+    );
+  }
+
+  private async atomicWriteFile(
+    targetPath: string,
+    data: Uint8Array | string,
+    encoding?: BufferEncoding
+  ): Promise<void> {
+    const tmpPath = `${targetPath}.${randomUUID()}.tmp`;
+    try {
+      if (typeof data === 'string') {
+        await fsp.writeFile(tmpPath, data, encoding ?? 'utf-8');
+      } else {
+        await fsp.writeFile(tmpPath, data);
+      }
+      await fsp.rename(tmpPath, targetPath);
+    } catch (err) {
+      await fsp.unlink(tmpPath).catch(() => undefined);
+      throw err;
+    }
+  }
+
   async put(
     key: string,
     data: Uint8Array | string,
@@ -410,56 +311,74 @@ export class EphemeralFilesystemR2Driver implements IR2CompatibleObjectStorageDr
     const filePath = this.resolveSafePath(validatedKey);
     const metaPath = `${filePath}.meta.json`;
     const dir = path.dirname(filePath);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
+    await fsp.mkdir(dir, { recursive: true });
 
-    const buffer = typeof data === 'string' ? Buffer.from(data, 'utf-8') : Buffer.from(data);
-    fs.writeFileSync(filePath, buffer);
+    const payload: Uint8Array = typeof data === 'string' ? Buffer.from(data, 'utf-8') : data;
+    await this.atomicWriteFile(filePath, payload);
 
     const metadata: R2ObjectMetadata = {
       key: validatedKey,
-      sizeBytes: buffer.byteLength,
+      sizeBytes: payload.byteLength,
       contentType: options?.contentType || 'application/octet-stream',
-      etag: `dev-etag-${buffer.byteLength}-${Date.now()}`,
+      etag: `dev-etag-${payload.byteLength}-${Date.now()}`,
       uploadedAt: new Date().toISOString(),
       customMetadata: options?.customMetadata,
     };
-    fs.writeFileSync(metaPath, JSON.stringify(metadata, null, 2), 'utf-8');
+    await this.atomicWriteFile(metaPath, JSON.stringify(metadata, null, 2), 'utf-8');
     return metadata;
   }
 
   async get(key: string): Promise<{ body: Uint8Array; metadata: R2ObjectMetadata } | null> {
     const filePath = this.resolveSafePath(key);
     const metaPath = `${filePath}.meta.json`;
-    if (!fs.existsSync(filePath) || !fs.existsSync(metaPath)) {
-      return null;
+    try {
+      const [rawBody, rawMeta] = await Promise.all([
+        fsp.readFile(filePath),
+        fsp.readFile(metaPath, 'utf-8'),
+      ]);
+      const body = new Uint8Array(rawBody.buffer, rawBody.byteOffset, rawBody.byteLength);
+      const metadata = JSON.parse(rawMeta) as R2ObjectMetadata;
+      return { body, metadata };
+    } catch (err) {
+      if (this.isEnoentError(err)) {
+        return null;
+      }
+      throw err;
     }
-    const body = new Uint8Array(fs.readFileSync(filePath));
-    const metadata = JSON.parse(fs.readFileSync(metaPath, 'utf-8')) as R2ObjectMetadata;
-    return { body, metadata };
   }
 
   async head(key: string): Promise<R2ObjectMetadata | null> {
     const filePath = this.resolveSafePath(key);
     const metaPath = `${filePath}.meta.json`;
-    if (!fs.existsSync(metaPath)) {
-      return null;
+    try {
+      const rawMeta = await fsp.readFile(metaPath, 'utf-8');
+      return JSON.parse(rawMeta) as R2ObjectMetadata;
+    } catch (err) {
+      if (this.isEnoentError(err)) {
+        return null;
+      }
+      throw err;
     }
-    return JSON.parse(fs.readFileSync(metaPath, 'utf-8')) as R2ObjectMetadata;
   }
 
   async delete(key: string): Promise<boolean> {
     const filePath = this.resolveSafePath(key);
     const metaPath = `${filePath}.meta.json`;
-    let existed = false;
-    if (fs.existsSync(filePath)) {
-      fs.unlinkSync(filePath);
-      existed = true;
-    }
-    if (fs.existsSync(metaPath)) {
-      fs.unlinkSync(metaPath);
-    }
+    const unlinkIfExists = async (targetPath: string): Promise<boolean> => {
+      try {
+        await fsp.unlink(targetPath);
+        return true;
+      } catch (err) {
+        if (this.isEnoentError(err)) {
+          return false;
+        }
+        throw err;
+      }
+    };
+    const [existed] = await Promise.all([
+      unlinkIfExists(filePath),
+      unlinkIfExists(metaPath),
+    ]);
     return existed;
   }
 }

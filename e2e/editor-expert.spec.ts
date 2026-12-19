@@ -35,7 +35,6 @@ async function makePack(page: Page) {
   expect(res.status(), await res.text()).toBe(201);
   const created = ((await res.json()) as { project: TechPackProject }).project;
   // Give the first row a starting value and link a drawing pin so pins & bulk check can be verified.
-  const firstPom = created.pointsOfMeasure[0];
   const updated: TechPackProject = {
     ...created,
     pointsOfMeasure: created.pointsOfMeasure.map((p, idx) =>

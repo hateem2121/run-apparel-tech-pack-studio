@@ -18,6 +18,7 @@ import {
   validateSafeStorageObjectKey,
 } from './cloudStorageAbstraction';
 import { NotFoundError, SqliteTechPackStore } from './sqliteRepository';
+import { sanitizeSvgWithXmlAllowlist } from './svgSanitizer';
 
 const MAX_ASSET_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 
@@ -102,17 +103,21 @@ export interface SvgSecurityAuditResult {
 /**
  * Deep SVG Security Validator & Sanitizer (Prompt 04 §13).
  *
+ * Parses SVG input with a strict XML 1.0 parser and re-serializes only
+ * allowlisted static SVG elements, attributes, and internal fragment URIs.
+ *
  * Rejects outright:
- * - XML Entity declarations (`<!ENTITY`, `<!DOCTYPE ... [` internal subset / SYSTEM / PUBLIC XXE)
+ * - XML DOCTYPE / ENTITY declarations (XXE / Billion Laughs)
+ * - Malformed or truncated XML (including nested tag reconstruction and slash-delimited attributes)
  * - Excessive XML/SVG element counts (> 5,000 nodes)
  * - Oversized payloads (> 5 MB)
- * - Malformed or excessively long `<path d="...">` data (> 65,536 chars or illegal control chars)
+ * - Malformed or excessively long `<path d="...">` data (> 65,536 chars or illegal syntax)
  *
  * Strips and records threats for:
- * - `<script>`, `<foreignObject>`, `<iframe>`, `<object>`, `<embed>`, `<applet>`, `<meta>`, `<link>`, `<base>`
+ * - `<script>`, `<foreignObject>`, `<iframe>`, `<object>`, `<embed>`, `<applet>`, `<meta>`, `<link>`, `<base>`, `<animate*>`, `<set>`, `<handler>`
  * - Inline `on*` event handler attributes (`onload`, `onerror`, `onclick`, `onbegin`, etc.)
- * - Unsafe URI schemes (`javascript:`, `vbscript:`, `data:text/html`, `data:application/javascript`, `file:`)
- * - External network resource leaks (`http://`, `https://`, `//`) in `href`, `xlink:href`, `src`, `@import`, and `url(...)`
+ * - Unsafe URI schemes (`javascript:`, `vbscript:`, `data:`, `file:`, `blob:`) including XML entity-encoded variants
+ * - External network resource leaks (`http://`, `https://`, `//`) in `href`, `xlink:href`, `@import`, and CSS `url(...)`
  */
 export function sanitizeSvgContent(
   rawSvg: string,
@@ -121,102 +126,11 @@ export function sanitizeSvgContent(
   const maxBytes = options.maxBytes ?? MAX_ASSET_SIZE_BYTES;
   const maxNodes = options.maxNodes ?? MAX_SVG_NODE_COUNT;
 
-  if (typeof rawSvg !== 'string' || !rawSvg.trim()) {
-    throw new Error('SVG security rejection: empty SVG payload.');
-  }
-  const byteLen = Buffer.byteLength(rawSvg, 'utf8');
-  if (byteLen > maxBytes) {
-    throw new Error(
-      `SVG security rejection: payload size (${byteLen} bytes) exceeds limit of ${maxBytes} bytes.`
-    );
-  }
-
-  // 1. Reject XML External Entities (XXE) and DTD entity expansions outright
-  if (
-    /<!ENTITY\b/i.test(rawSvg) ||
-    /<!DOCTYPE\b[^>]*(?:\[|\bSYSTEM\b|\bPUBLIC\b)/i.test(rawSvg)
-  ) {
-    throw new Error(
-      'SVG security rejection: XML DOCTYPE/ENTITY declarations (XXE / Billion Laughs) are prohibited.'
-    );
-  }
-
-  // 2. Enforce maximum element node count
-  const openingTags = rawSvg.match(/<[a-zA-Z][a-zA-Z0-9:-]*\b/g) ?? [];
-  const nodeCount = openingTags.length;
-  if (nodeCount > maxNodes) {
-    throw new Error(
-      `SVG security rejection: element node count (${nodeCount}) exceeds maximum allowed (${maxNodes}).`
-    );
-  }
-
-  // 3. Validate <path d="..."> attributes for excessive length or illegal characters
-  const pathDMatches = rawSvg.matchAll(/\bd\s*=\s*(?:"([^"]*)"|'([^']*)')/gi);
-  for (const m of pathDMatches) {
-    const dVal = (m[1] ?? m[2] ?? '').trim();
-    if (dVal.length > MAX_SVG_PATH_LENGTH) {
-      throw new Error(
-        `SVG security rejection: <path d="..."> length (${dVal.length}) exceeds maximum (${MAX_SVG_PATH_LENGTH}).`
-      );
-    }
-    if (dVal.length > 0 && !/^[MmLlHhVvCcSsQqTtAaZz0-9.,+\-\sEe]+$/.test(dVal)) {
-      throw new Error(
-        'SVG security rejection: malformed <path d="..."> geometry contains illegal non-SVG path syntax.'
-      );
-    }
-  }
-
-  let cleaned = rawSvg;
-  const original = rawSvg;
-  const strippedThreats: string[] = [];
-
-  // 4. Strip <script> blocks
-  const beforeScript = cleaned;
-  cleaned = cleaned.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '');
-  cleaned = cleaned.replace(/<script\b[^>]*\/?>/gi, '');
-  if (cleaned !== beforeScript) strippedThreats.push('script_element');
-
-  // 5. Strip <foreignObject>, <iframe>, <object>, <embed>, <applet>, <meta>, <link>, <base>
-  const beforeForeign = cleaned;
-  cleaned = cleaned.replace(
-    /<(foreignObject|iframe|object|embed|applet|meta|link|base)\b[^<]*(?:(?!<\/\1>)<[^<]*)*<\/\1>/gi,
-    ''
-  );
-  cleaned = cleaned.replace(
-    /<(foreignObject|iframe|object|embed|applet|meta|link|base)\b[^>]*\/?>/gi,
-    ''
-  );
-  if (cleaned !== beforeForeign) strippedThreats.push('forbidden_embedded_element');
-
-  // 6. Strip inline event handlers (onload, onerror, onclick, onbegin, etc.)
-  const beforeEvents = cleaned;
-  cleaned = cleaned.replace(/\s+on[a-z0-9_]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
-  if (cleaned !== beforeEvents) strippedThreats.push('inline_event_handler');
-
-  // 7. Strip unsafe URI schemes (javascript:, vbscript:, data:text/html, data:application/javascript, file:)
-  const beforeUnsafeUri = cleaned;
-  cleaned = cleaned.replace(
-    /\s+(?:xlink:)?(?:href|src|from|to|values)\s*=\s*(?:"\s*(?:javascript:|vbscript:|file:|data:\s*(?:text\/html|application\/javascript|text\/javascript))[^"]*"|'\s*(?:javascript:|vbscript:|file:|data:\s*(?:text\/html|application\/javascript|text\/javascript))[^']*')/gi,
-    ''
-  );
-  if (cleaned !== beforeUnsafeUri) strippedThreats.push('unsafe_uri_scheme');
-
-  // 8. Strip external network references (http://, https://, //) in href, xlink:href, src, @import, and CSS url(...)
-  const beforeExternal = cleaned;
-  cleaned = cleaned.replace(
-    /\s+(?:xlink:)?(?:href|src)\s*=\s*(?:"\s*(?:https?:|\/\/)[^"]*"|'\s*(?:https?:|\/\/)[^']*')/gi,
-    ''
-  );
-  cleaned = cleaned.replace(/@import\s+(?:url\([^)]*\)|"[^"]*"|'[^']*')\s*;?/gi, '');
-  cleaned = cleaned.replace(/url\(\s*['"]?\s*(?:https?:|\/\/|javascript:|data:text\/html)[^)]*\)/gi, 'none');
-  if (cleaned !== beforeExternal) strippedThreats.push('external_resource_reference');
-
-  return {
-    sanitizedSvg: cleaned,
-    modified: cleaned !== original,
-    nodeCount,
-    strippedThreats,
-  };
+  return sanitizeSvgWithXmlAllowlist(rawSvg, {
+    maxBytes,
+    maxNodes,
+    maxPathLength: MAX_SVG_PATH_LENGTH,
+  });
 }
 
 /**

@@ -152,7 +152,6 @@ const SampleDecisionEventSchema = z.object({
   at: z.string(),
   note: z.string().max(120).optional(),
 });
-type SampleDecisionEvent = z.infer<typeof SampleDecisionEventSchema>;
 
 export const SampleRoundSchema = z.object({
   id: z.string().min(1),
@@ -213,8 +212,6 @@ export const SIGN_OFF_AREA_LABELS: Record<SignOffArea, string> = {
   fabric: 'Fabric', colour: 'Colour', trims: 'Trims', construction: 'Construction', measurements: 'Measurements',
   artwork: 'Artwork', labels: 'Labels', packaging: 'Packaging',
 };
-const SignOffStateSchema = z.enum(['pending', 'ok', 'not_ok', 'not_applicable']);
-type SignOffState = z.infer<typeof SignOffStateSchema>;
 
 /**
  * Colour approval by lab dips (gap list item 8). No formal standard sets one lab-dip process; buyers
@@ -222,7 +219,6 @@ type SignOffState = z.infer<typeof SignOffStateSchema>;
  * the primary light, 1.2 under the secondary; seen in a search summary on 29 Nov 2026).
  */
 export const LightSourceSchema = z.enum(['D65', 'TL84', 'A', 'CWF', 'U30', 'U35', 'LED', 'other']);
-type LightSource = z.infer<typeof LightSourceSchema>;
 
 export const ColourToleranceSchema = z.object({
   formula: z.enum(['cmc_2_1', 'cie_de2000', 'cie_lab']).default('cmc_2_1'),
@@ -244,7 +240,6 @@ const LabDipOptionSchema = z.object({
 export type LabDipOption = z.infer<typeof LabDipOptionSchema>;
 
 export const LabDipDecisionSchema = z.enum(['pending', 'approved', 'rejected', 'cancelled']);
-type LabDipDecision = z.infer<typeof LabDipDecisionSchema>;
 
 export const LabDipRoundSchema = z.object({
   id: z.string().min(1),

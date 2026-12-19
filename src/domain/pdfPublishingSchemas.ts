@@ -286,7 +286,6 @@ export const PdfPublishRequestSchema = z.object({
   configuration: PdfDocumentConfigurationSchema,
   recordAuditEvent: z.boolean().default(true),
 });
-type PdfPublishRequest = z.infer<typeof PdfPublishRequestSchema>;
 export type PdfPublishRequestInput = z.input<typeof PdfPublishRequestSchema>;
 
 export const SavedPdfLayoutPresetRecordSchema = z.object({

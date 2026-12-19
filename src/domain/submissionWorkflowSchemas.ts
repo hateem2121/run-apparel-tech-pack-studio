@@ -6,8 +6,6 @@ import {
 } from './schemas';
 import { PdfDocumentConfigurationSchema } from './pdfPublishingSchemas';
 
-const SUBMISSION_WORKFLOW_SCHEMA_VERSION = '1.0.0' as const;
-
 /**
  * Explicit Submission Lifecycle States (Prompt 09 §4).
  * Strictly separated from:
@@ -43,7 +41,6 @@ const FactoryApprovalEvidenceSchema = z.object({
   verificationBasis: z.string().min(10).max(400),
   sampleOrEvidenceRef: z.string().min(3).max(200),
 });
-type FactoryApprovalEvidence = z.infer<typeof FactoryApprovalEvidenceSchema>;
 
 const ReviewDecisionActionSchema = z.enum([
   'comment_only',
@@ -62,7 +59,6 @@ const ReviewDecisionLogTypeSchema = z.enum([
   'superseded',
   'archived',
 ]);
-type ReviewDecisionLogType = z.infer<typeof ReviewDecisionLogTypeSchema>;
 
 const StructuredFeedbackCategorySchema = z.enum([
   'measurement_clarification',
@@ -122,7 +118,6 @@ const FeedbackStatusSchema = z.enum([
   'wont_fix_explained',
   'deferred',
 ]);
-type FeedbackStatus = z.infer<typeof FeedbackStatusSchema>;
 
 const CustomerFeedbackResponseStatusSchema = z.enum([
   'pending',
@@ -130,16 +125,12 @@ const CustomerFeedbackResponseStatusSchema = z.enum([
   'needs_clarification',
   'acknowledged',
 ]);
-type CustomerFeedbackResponseStatus = z.infer<
-  typeof CustomerFeedbackResponseStatusSchema
->;
 
 const ReviewerVerificationStatusSchema = z.enum([
   'unverified',
   'verified_resolved',
   'still_open',
 ]);
-type ReviewerVerificationStatus = z.infer<typeof ReviewerVerificationStatusSchema>;
 
 const DrawingFeedbackReferenceSchema = z.object({
   drawingId: z.string().min(1),
@@ -255,9 +246,6 @@ const SubmissionRetentionPolicyStateSchema = z.enum([
   'workspace_hidden',
   'archived_retained',
 ]);
-type SubmissionRetentionPolicyState = z.infer<
-  typeof SubmissionRetentionPolicyStateSchema
->;
 
 const EnrichedSubmissionSummarySchema = z.object({
   id: z.string().min(1),
@@ -363,7 +351,6 @@ export const CreateSubmissionRequestSchema = z.object({
   confirmedByUser: z.boolean().default(true),
   idempotencyKey: z.string().min(4).max(120).optional(),
 });
-type CreateSubmissionRequest = z.infer<typeof CreateSubmissionRequestSchema>;
 export type CreateSubmissionRequestInput = z.input<typeof CreateSubmissionRequestSchema>;
 
 export const RecordReviewDecisionRequestSchema = z.object({
@@ -388,7 +375,6 @@ export const CreateFeedbackRequestSchema = z.object({
   requestedCorrection: z.string().max(1500).default(''),
   evidenceAssetIds: z.array(z.string()).default([]),
 });
-type CreateFeedbackRequest = z.infer<typeof CreateFeedbackRequestSchema>;
 export type CreateFeedbackRequestInput = z.input<typeof CreateFeedbackRequestSchema>;
 
 export const CustomerRespondFeedbackRequestSchema = z.object({
@@ -436,5 +422,4 @@ export const StaffQueueFilterSchema = z.object({
   page: z.number().int().min(1).default(1),
   pageSize: z.number().int().min(1).max(100).default(25),
 });
-type StaffQueueFilter = z.infer<typeof StaffQueueFilterSchema>;
 export type StaffQueueFilterInput = z.input<typeof StaffQueueFilterSchema>;

@@ -196,13 +196,6 @@ export interface IAuditLogService {
 }
 
 /**
- * 4. Specification Validation Boundary
- */
-interface ISpecificationValidator {
-  validate(project: TechPackProject): ValidationReadinessReport;
-}
-
-/**
  * 5. Drawing Document Management Boundary (VectorCraft Adapter Gate)
  */
 export interface IDrawingDocumentService {
@@ -217,24 +210,6 @@ export interface IDrawingDocumentService {
     categoryId: ProductCategoryId,
     viewType: 'front' | 'back' | 'side' | 'interior' | 'detail'
   ): string;
-}
-
-/**
- * 6. Object / Asset Storage Boundary (Cloudflare R2 Compatible Contract)
- */
-interface IStorageService {
-  getStorageDriverName(): string;
-  isConfiguredForProduction(): boolean;
-}
-
-/**
- * 7. PDF Publishing Boundary (Scheduled for Milestone: PDF Engine)
- */
-interface IPdfPublishingService {
-  getServiceStatus(): {
-    implementedInMilestone1: false;
-    plannedMilestone: 'Milestone 5 — Configurable Factory PDF Publisher';
-  };
 }
 
 export interface TemplateListFilter {

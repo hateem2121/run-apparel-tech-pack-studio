@@ -62,5 +62,112 @@ export function shouldBlockNavigationForUnsaved(
   autosaveStatus: AutosaveState,
   costingDirty: boolean,
 ): boolean {
-  return autosaveStatus === 'unsaved_changes' || autosaveStatus === 'saving' || costingDirty;
+  return (
+    autosaveStatus === 'unsaved_changes' ||
+    autosaveStatus === 'saving' ||
+    autosaveStatus === 'error' ||
+    costingDirty
+  );
+}
+
+export function shouldGuardAlertNavigation(params: {
+  activeNav: string;
+  currentProjectId: string | null;
+  isStaff: boolean;
+  notificationProjectId: string;
+}): boolean {
+  if (params.activeNav !== 'active_spec') return false;
+  if (params.isStaff) return true;
+  return params.currentProjectId !== params.notificationProjectId;
+}
+
+function shouldGuardHistoryNavigation(params: {
+  activeNav: string;
+  currentProjectId: string | null;
+  nextNav: string;
+  nextProjectId: string | null;
+  autosaveStatus: AutosaveState;
+  costingDirty: boolean;
+}): boolean {
+  if (params.activeNav !== 'active_spec') return false;
+  if (!shouldBlockNavigationForUnsaved(params.autosaveStatus, params.costingDirty)) return false;
+  if (
+    params.nextNav === 'active_spec' &&
+    params.currentProjectId !== null &&
+    params.nextProjectId === params.currentProjectId
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export type PopstateGuardParams<TRoute extends { nav: string; projectId: string | null }> = {
+  currentNav: string;
+  currentProjectId: string | null;
+  currentHref: string;
+  nextHref: string;
+  nextRoute: TRoute;
+  autosaveStatus: AutosaveState;
+  costingDirty: boolean;
+  isSavePending: boolean;
+  restoreHref: (href: string) => void;
+  applyRoute: (route: TRoute, href: string) => void;
+  requestLeaveConfirmation: (confirmAction: () => void) => void;
+};
+
+export function handlePopstateWithUnsavedGuard<TRoute extends { nav: string; projectId: string | null }>(
+  params: PopstateGuardParams<TRoute>,
+): 'blocked' | 'applied' {
+  const shouldBlock = shouldGuardHistoryNavigation({
+    activeNav: params.currentNav,
+    currentProjectId: params.currentProjectId,
+    nextNav: params.nextRoute.nav,
+    nextProjectId: params.nextRoute.projectId,
+    autosaveStatus: params.autosaveStatus,
+    costingDirty: params.costingDirty,
+  });
+
+  if (!shouldBlock) {
+    params.applyRoute(params.nextRoute, params.nextHref);
+    return 'applied';
+  }
+
+  params.restoreHref(params.currentHref);
+  if (!params.isSavePending) {
+    params.requestLeaveConfirmation(() => {
+      params.applyRoute(params.nextRoute, params.nextHref);
+    });
+  }
+  return 'blocked';
+}
+
+export type LeaveSaveResult =
+  | { status: 'saved' }
+  | { status: 'failed'; errorMessage: string };
+
+const DEFAULT_LEAVE_SAVE_ERROR =
+  'Your changes could not be saved. Try again, stay here, or leave without saving.';
+
+export async function executeLeaveSave(options: {
+  saveProject: () => Promise<boolean>;
+  getFailureMessage: () => string | null;
+  fallbackMessage?: string;
+}): Promise<LeaveSaveResult> {
+  const fallback = options.fallbackMessage || DEFAULT_LEAVE_SAVE_ERROR;
+  try {
+    const ok = await options.saveProject();
+    if (ok) {
+      return { status: 'saved' };
+    }
+    return {
+      status: 'failed',
+      errorMessage: options.getFailureMessage() || fallback,
+    };
+  } catch (err) {
+    return {
+      status: 'failed',
+      errorMessage:
+        (err instanceof Error && err.message) || options.getFailureMessage() || fallback,
+    };
+  }
 }

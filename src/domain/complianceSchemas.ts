@@ -199,7 +199,6 @@ export const PFAS_STATUS_LABELS: Record<PfasStatus, string> = {
 };
 
 export const RslStatusSchema = z.enum(['not_assessed', 'conforms', 'does_not_conform']);
-type RslStatus = z.infer<typeof RslStatusSchema>;
 
 const FiberSourcingSchema = z.object({
   /** Must match a fibre name in the material's composition. */
@@ -209,7 +208,6 @@ const FiberSourcingSchema = z.object({
   organicPct: z.number().min(0).max(100).default(0),
   certificateId: z.string().optional(),
 });
-type FiberSourcing = z.infer<typeof FiberSourcingSchema>;
 
 export const SupplyChainTierSchema = z.enum([
   'garment_assembly',
