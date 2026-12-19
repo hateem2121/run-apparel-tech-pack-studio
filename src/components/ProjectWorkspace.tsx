@@ -31,6 +31,7 @@ import { stepStatus } from '../ui/editor/stepStatus';
 import { STEP_OF_FEEDBACK_SECTION, STEP_OF_VALIDATION_SECTION, stepName, visibleStepsForProject } from '../ui/editor/steps';
 import { StyleStep } from '../ui/editor/style/StyleStep';
 import { editorViewFromMode, useMeasurementLayout } from '../ui/editor/viewPreference';
+import { focusWithoutScroll, isElementFocusableAfterFlush } from '../ui/shell/useRouteAccessibility';
 
 const LazyMeasurementStep = React.lazy(() =>
   import('../ui/editor/measurements/MeasurementStep').then(module => ({ default: module.MeasurementStep })),
@@ -235,6 +236,10 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   const [customerReplyDrafts, setCustomerReplyDrafts] = useState<Record<string, CustomerReplyDraft>>({});
   const [selectedDrawingId, setSelectedDrawingId] = useState<string | null>(project.drawings[0]?.id || null);
   const [projectAssets, setProjectAssets] = useState<ProjectAssetRecord[]>([]);
+  const [projectAssetsLoading, setProjectAssetsLoading] = useState(false);
+  const [projectAssetsError, setProjectAssetsError] = useState<string | null>(null);
+  const [assetsReloadTick, setAssetsReloadTick] = useState(0);
+  const assetsKeyRef = useRef<string>('');
   const [migrationDiffPreview, setMigrationDiffPreview] = useState<TemplateMigrationDiffReport | null>(null);
   const [migrationStatusBanner, setMigrationStatusBanner] = useState<string | null>(null);
   const [portalLanguage, setPortalLanguage] = useState<PortalLanguageCode>('en');
@@ -246,12 +251,37 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
     setPlace('check');
   }, [initialSelectedSubmissionId, reviewOpenRequest]);
 
+  const handleRetryLoadAssets = useCallback(() => {
+    setAssetsReloadTick(tick => tick + 1);
+  }, []);
+
   useEffect(() => {
+    let cancelled = false;
+    const key = `${project.id}:${activeActor.userId}`;
+    if (assetsKeyRef.current !== key) {
+      assetsKeyRef.current = key;
+      setProjectAssets([]);
+    }
+    setProjectAssetsLoading(true);
+    setProjectAssetsError(null);
     techPackApiClient
       .listProjectAssets(project.id)
-      .then(res => setProjectAssets(res.assets))
-      .catch(() => setProjectAssets([]));
-  }, [project.id, activeActor.userId]);
+      .then(res => {
+        if (cancelled) return;
+        setProjectAssets(res.assets);
+        setProjectAssetsError(null);
+      })
+      .catch(err => {
+        if (cancelled) return;
+        setProjectAssetsError(err instanceof Error ? err.message : 'Could not load project files. Try again.');
+      })
+      .finally(() => {
+        if (!cancelled) setProjectAssetsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [project.id, activeActor.userId, assetsReloadTick]);
 
   const focusSection = (fieldId?: string) => {
     requestAnimationFrame(() => {
@@ -333,12 +363,19 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
         if (placeRef.current === 'costing') return;
         e.preventDefault();
-        if (document.activeElement instanceof HTMLElement) {
-          document.activeElement.blur();
+        const previousActiveElement =
+          document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        if (previousActiveElement && previousActiveElement !== document.body) {
+          previousActiveElement.blur();
         }
-        if (!isReadOnly && autosaveStatus !== 'saving') {
-          window.setTimeout(() => void onSaveProject(false), 0);
-        }
+        window.setTimeout(() => {
+          if (!isReadOnly && autosaveStatus !== 'saving') {
+            void onSaveProject(false);
+          }
+          if (isElementFocusableAfterFlush(previousActiveElement)) {
+            focusWithoutScroll(previousActiveElement);
+          }
+        }, 0);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -783,6 +820,8 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                 <LazyDrawingsStep
                   project={project}
                   assets={projectAssets}
+                  assetsLoading={projectAssetsLoading}
+                  assetsError={projectAssetsError}
                   isReadOnly={isReadOnly}
                   actorId={activeActor.userId}
                   view={editorView}
@@ -791,6 +830,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                   onChange={changeDraft}
                   onAssetsChange={setProjectAssets}
                   onProjectUpdated={onAdoptProject}
+                  onRetryLoadAssets={handleRetryLoadAssets}
                 />
               </WorkspaceTool>
             )}

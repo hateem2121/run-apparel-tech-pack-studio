@@ -130,6 +130,8 @@ import {
 } from '../domain/pdfPublishingSchemas';
 import {
   captureConsistentExportSource,
+  ExportRevisionMetadata,
+  ExportSubmissionMetadata,
   PdfResolvedBinaryAssets,
   RenderedPdfDocumentResult,
   renderTechPackPdfDocument,
@@ -815,7 +817,9 @@ export class SqliteTechPackStore
     return accessibleProjects;
   }
 
-  async getProjectById(actor: ActorIdentity, projectId: string): Promise<TechPackProject> {
+  private async loadStoredProject(
+    projectId: string
+  ): Promise<{ project: TechPackProject; rawPayload: string }> {
     const row = await this.driver
       .prepare('SELECT payload_json FROM projects WHERE id = ?')
       .bind(projectId)
@@ -825,7 +829,38 @@ export class SqliteTechPackStore
       throw new NotFoundError(`Project "${projectId}" was not found.`);
     }
 
-    const workingProject = migrateProjectSchema(JSON.parse(row.payload_json));
+    return {
+      project: migrateProjectSchema(JSON.parse(row.payload_json)),
+      rawPayload: row.payload_json,
+    };
+  }
+
+  private async requireMutableProject(
+    actor: ActorIdentity,
+    projectId: string,
+    denialMessage: string,
+    auditActionLabel?: string
+  ): Promise<{ project: TechPackProject; rawPayload: string }> {
+    const loaded = await this.loadStoredProject(projectId);
+    if (!identityAccessService.canMutateProject(actor, loaded.project)) {
+      if (auditActionLabel) {
+        await this.recordEvent({
+          actorUserId: actor.userId,
+          actorRole: actor.role,
+          organizationId: actor.organizationId,
+          action: 'auth.unauthorized_rejected',
+          targetProjectId: projectId,
+          summary: `Rejected unauthorized ${auditActionLabel} attempt by ${actor.userId} on project ${projectId}`,
+          metadata: {},
+        });
+      }
+      throw new AuthorizationError(denialMessage);
+    }
+    return loaded;
+  }
+
+  async getProjectById(actor: ActorIdentity, projectId: string): Promise<TechPackProject> {
+    const { project: workingProject } = await this.loadStoredProject(projectId);
     const latestSub = await this.getLatestSubmissionRowAsync(projectId);
     const hasSubmission = latestSub !== null;
 
@@ -903,13 +938,11 @@ export class SqliteTechPackStore
         throw new NotFoundError(`"${id}" is not an active factory workspace.`);
       }
     }
-    const row = await this.driver.prepare('SELECT payload_json FROM projects WHERE id = ?').bind(projectId).first<{ payload_json: string }>();
-    if (!row) throw new NotFoundError(`Project "${projectId}" was not found.`);
-    const working = migrateProjectSchema(JSON.parse(row.payload_json));
+    const { project: working, rawPayload } = await this.loadStoredProject(projectId);
     const next = TechPackProjectSchema.parse({ ...working, sharedWithFactoryOrganizationIds: unique });
     const result = await this.driver
       .prepare('UPDATE projects SET payload_json = ? WHERE id = ? AND payload_json = ?')
-      .bind(JSON.stringify(next), projectId, row.payload_json)
+      .bind(JSON.stringify(next), projectId, rawPayload)
       .run();
     if (Number(result.changes) !== 1) throw new OptimisticConcurrencyError('The pack changed while sharing was saved. Try again.');
     await this.recordEvent({
@@ -939,9 +972,7 @@ export class SqliteTechPackStore
     const about = (input.about.trim() || 'General').slice(0, 160);
     const mentions = FactoryCommentMentionSchema.array().max(20).parse(input.mentions ?? []);
     for (let attempt = 0; attempt < 2; attempt++) {
-      const row = await this.driver.prepare('SELECT payload_json FROM projects WHERE id = ?').bind(projectId).first<{ payload_json: string }>();
-      if (!row) throw new NotFoundError(`Project "${projectId}" was not found.`);
-      const working = migrateProjectSchema(JSON.parse(row.payload_json));
+      const { project: working, rawPayload } = await this.loadStoredProject(projectId);
       const pomId = pomForTopic(working, about);
       const comment: FactoryComment = {
         id: `fcm_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
@@ -963,7 +994,7 @@ export class SqliteTechPackStore
       const next = TechPackProjectSchema.parse({ ...working, factoryComments: [...(working.factoryComments ?? []), comment] });
       const result = await this.driver
         .prepare('UPDATE projects SET payload_json = ? WHERE id = ? AND payload_json = ?')
-        .bind(JSON.stringify(next), projectId, row.payload_json)
+        .bind(JSON.stringify(next), projectId, rawPayload)
         .run();
       if (Number(result.changes) === 1) {
         await this.recordEvent({
@@ -1243,29 +1274,12 @@ export class SqliteTechPackStore
   }
 
   async updateProject(actor: ActorIdentity, input: UpdateProjectInput): Promise<TechPackProject> {
-    const row = await this.driver
-      .prepare('SELECT payload_json FROM projects WHERE id = ?')
-      .bind(input.project.id)
-      .first<{ payload_json: string }>();
-
-    if (!row) {
-      throw new NotFoundError(`Project "${input.project.id}" was not found.`);
-    }
-
-    const existing = migrateProjectSchema(JSON.parse(row.payload_json));
-
-    if (!identityAccessService.canMutateProject(actor, existing)) {
-      await this.recordEvent({
-        actorUserId: actor.userId,
-        actorRole: actor.role,
-        organizationId: actor.organizationId,
-        action: 'auth.unauthorized_rejected',
-        targetProjectId: existing.id,
-        summary: `Rejected unauthorized update attempt by ${actor.userId} on project ${existing.id}`,
-        metadata: {},
-      });
-      throw new AuthorizationError('You do not have permission to modify this project.');
-    }
+    const { project: existing, rawPayload } = await this.requireMutableProject(
+      actor,
+      input.project.id,
+      'You do not have permission to modify this project.',
+      'update'
+    );
 
     if (
       (input.expectedRevision !== undefined && input.expectedRevision !== existing.revisionNumber) ||
@@ -1446,7 +1460,7 @@ export class SqliteTechPackStore
 
     requireValidProjectDimensions(updatedProject);
 
-    const savePrjStmt = this.buildSaveProjectStatement(updatedProject, row.payload_json);
+    const savePrjStmt = this.buildSaveProjectStatement(updatedProject, rawPayload);
     const ensureSaved = (changes: number | bigint) => {
       if (Number(changes) !== 1) {
         throw new OptimisticConcurrencyError('This pack was saved elsewhere. Review the latest changes before saving.');
@@ -1455,7 +1469,7 @@ export class SqliteTechPackStore
 
     if (input.saveRevisionSnapshot) {
       const { stmt: insertRevStmt } = this.buildInsertRevisionStatement(
-        updatedProject, actor.userId, row.payload_json
+        updatedProject, actor.userId, rawPayload
       );
       const [, update] = await this.driver.batch([insertRevStmt, savePrjStmt]);
       ensureSaved(update.changes);
@@ -1511,16 +1525,11 @@ export class SqliteTechPackStore
   }
 
   async setProjectFavorite(actor: ActorIdentity, projectId: string, isFavorite: boolean): Promise<void> {
-    const row = await this.driver
-      .prepare('SELECT payload_json FROM projects WHERE id = ?')
-      .bind(projectId)
-      .first<{ payload_json: string }>();
-    if (!row) throw new NotFoundError(`Project "${projectId}" was not found.`);
-
-    const project = migrateProjectSchema(JSON.parse(row.payload_json));
-    if (!identityAccessService.canMutateProject(actor, project)) {
-      throw new AuthorizationError('You do not have permission to change this favorite.');
-    }
+    const { project, rawPayload } = await this.requireMutableProject(
+      actor,
+      projectId,
+      'You do not have permission to change this favorite.'
+    );
     if (project.organization.isFavorite === isFavorite) return;
 
     const updated = {
@@ -1529,7 +1538,7 @@ export class SqliteTechPackStore
       updatedAt: this.nextProjectSaveTime(project),
       lastSavedByUserId: actor.userId,
     };
-    const result = await this.buildSaveProjectStatement(updated, row.payload_json).run();
+    const result = await this.buildSaveProjectStatement(updated, rawPayload).run();
     if (Number(result.changes) !== 1) {
       throw new OptimisticConcurrencyError('This pack changed. Refresh the project list and try again.');
     }
@@ -1550,28 +1559,12 @@ export class SqliteTechPackStore
     newStyleCode: string,
     newStyleName: string
   ): Promise<TechPackProject> {
-    const row = await this.driver
-      .prepare('SELECT payload_json FROM projects WHERE id = ?')
-      .bind(projectId)
-      .first<{ payload_json: string }>();
-
-    if (!row) {
-      throw new NotFoundError(`Project "${projectId}" was not found.`);
-    }
-
-    const existing = migrateProjectSchema(JSON.parse(row.payload_json));
-    if (!identityAccessService.canMutateProject(actor, existing)) {
-      await this.recordEvent({
-        actorUserId: actor.userId,
-        actorRole: actor.role,
-        organizationId: actor.organizationId,
-        action: 'auth.unauthorized_rejected',
-        targetProjectId: projectId,
-        summary: `Rejected unauthorized rename attempt by ${actor.userId} on project ${projectId}`,
-        metadata: {},
-      });
-      throw new AuthorizationError('You do not have permission to rename this project.');
-    }
+    const { project: existing, rawPayload } = await this.requireMutableProject(
+      actor,
+      projectId,
+      'You do not have permission to rename this project.',
+      'rename'
+    );
 
     const trimmedCode = newStyleCode.trim();
     const trimmedName = newStyleName.trim();
@@ -1591,7 +1584,7 @@ export class SqliteTechPackStore
       lastSavedByUserId: actor.userId,
     });
 
-    const result = await this.buildSaveProjectStatement(renamed, row.payload_json).run();
+    const result = await this.buildSaveProjectStatement(renamed, rawPayload).run();
     if (Number(result.changes) !== 1) {
       throw new OptimisticConcurrencyError('This pack changed. Open the latest version and try again.');
     }
@@ -1668,17 +1661,11 @@ export class SqliteTechPackStore
   }
 
   async archiveProject(actor: ActorIdentity, projectId: string): Promise<TechPackProject> {
-    const row = await this.driver
-      .prepare('SELECT payload_json FROM projects WHERE id = ?')
-      .bind(projectId)
-      .first<{ payload_json: string }>();
-    if (!row) {
-      throw new NotFoundError(`Project "${projectId}" was not found.`);
-    }
-    const existing = migrateProjectSchema(JSON.parse(row.payload_json));
-    if (!identityAccessService.canMutateProject(actor, existing)) {
-      throw new AuthorizationError('You do not have permission to archive this project.');
-    }
+    const { project: existing, rawPayload } = await this.requireMutableProject(
+      actor,
+      projectId,
+      'You do not have permission to archive this project.'
+    );
     if (existing.lifecycleState === 'archived') {
       return existing;
     }
@@ -1692,7 +1679,7 @@ export class SqliteTechPackStore
       lastSavedByUserId: actor.userId,
     });
 
-    const result = await this.buildSaveProjectStatement(archived, row.payload_json).run();
+    const result = await this.buildSaveProjectStatement(archived, rawPayload).run();
     if (Number(result.changes) !== 1) {
       throw new OptimisticConcurrencyError('This pack changed. Open the latest version and try again.');
     }
@@ -1711,17 +1698,11 @@ export class SqliteTechPackStore
 
   /** Permanently deletes an unsubmitted draft pack owned by the actor's organisation. */
   async deleteDraftProject(actor: ActorIdentity, projectId: string): Promise<{ deletedProjectId: string }> {
-    const row = await this.driver
-      .prepare('SELECT payload_json FROM projects WHERE id = ?')
-      .bind(projectId)
-      .first<{ payload_json: string }>();
-    if (!row) {
-      throw new NotFoundError(`Project "${projectId}" was not found.`);
-    }
-    const existing = migrateProjectSchema(JSON.parse(row.payload_json));
-    if (!identityAccessService.canMutateProject(actor, existing)) {
-      throw new AuthorizationError('You do not have permission to delete this project.');
-    }
+    const { project: existing } = await this.requireMutableProject(
+      actor,
+      projectId,
+      'You do not have permission to delete this project.'
+    );
     const subCount = await this.driver
       .prepare('SELECT COUNT(*) AS cnt FROM submissions WHERE project_id = ?')
       .bind(projectId)
@@ -1752,17 +1733,11 @@ export class SqliteTechPackStore
   }
 
   async restoreProject(actor: ActorIdentity, projectId: string): Promise<TechPackProject> {
-    const row = await this.driver
-      .prepare('SELECT payload_json FROM projects WHERE id = ?')
-      .bind(projectId)
-      .first<{ payload_json: string }>();
-    if (!row) {
-      throw new NotFoundError(`Project "${projectId}" was not found.`);
-    }
-    const existing = migrateProjectSchema(JSON.parse(row.payload_json));
-    if (!identityAccessService.canMutateProject(actor, existing)) {
-      throw new AuthorizationError('You do not have permission to restore this project.');
-    }
+    const { project: existing, rawPayload } = await this.requireMutableProject(
+      actor,
+      projectId,
+      'You do not have permission to restore this project.'
+    );
     if (existing.lifecycleState !== 'archived') {
       return existing;
     }
@@ -1781,7 +1756,7 @@ export class SqliteTechPackStore
       lastSavedByUserId: actor.userId,
     });
 
-    const result = await this.buildSaveProjectStatement(restored, row.payload_json).run();
+    const result = await this.buildSaveProjectStatement(restored, rawPayload).run();
     if (Number(result.changes) !== 1) {
       throw new OptimisticConcurrencyError('This pack changed. Open the latest version and try again.');
     }
@@ -1842,6 +1817,54 @@ export class SqliteTechPackStore
       createdByUserId: r.created_by_user_id,
       createdAt: r.created_at,
       snapshotJson: r.snapshot_json,
+    }));
+  }
+
+  async listRevisionMetadata(
+    actor: ActorIdentity,
+    projectId: string
+  ): Promise<ExportRevisionMetadata[]> {
+    const project = await this.getProjectById(actor, projectId);
+    // Revision snapshots carry every factory's comments and the sharing list; factories read the submitted copy only.
+    if (actor.role === 'factory') return [];
+    const isWorkingDraftOwner = identityAccessService.canReadWorkingDraft(actor, project);
+
+    const rows = await this.driver
+      .prepare(
+        isWorkingDraftOwner
+          ? `SELECT id, project_id, organization_id, revision_number, revision_label,
+                    revision_notes, created_by_user_id, created_at
+             FROM project_revisions
+             WHERE project_id = ?
+             ORDER BY revision_number DESC, created_at DESC`
+          : `SELECT id, project_id, organization_id, revision_number, revision_label,
+                    revision_notes, created_by_user_id, created_at
+             FROM project_revisions
+             WHERE project_id = ?
+               AND revision_number IN (SELECT submitted_revision FROM submissions WHERE project_id = ?)
+             ORDER BY revision_number DESC, created_at DESC`
+      )
+      .bind(...(isWorkingDraftOwner ? [projectId] : [projectId, projectId]))
+      .all<{
+        id: string;
+        project_id: string;
+        organization_id: string;
+        revision_number: number;
+        revision_label: string;
+        revision_notes: string;
+        created_by_user_id: string;
+        created_at: string;
+      }>();
+
+    return rows.map((r) => ({
+      id: r.id,
+      projectId: r.project_id,
+      organizationId: r.organization_id,
+      revisionNumber: r.revision_number,
+      revisionLabel: r.revision_label,
+      revisionNotes: r.revision_notes,
+      createdByUserId: r.created_by_user_id,
+      createdAt: r.created_at,
     }));
   }
 
@@ -3533,6 +3556,7 @@ export class SqliteTechPackStore
       config: ImportMappingConfiguration;
     }
   ): Promise<SavedMappingProfile> {
+    this.assertNotFactory(actor, 'save import mapping profiles');
     const nowIso = new Date().toISOString();
     const validatedConfig = ImportMappingConfigurationSchema.parse(input.config);
     let version = 1;
@@ -3608,6 +3632,7 @@ export class SqliteTechPackStore
   }
 
   async deleteMappingProfile(actor: ActorIdentity, profileId: string): Promise<void> {
+    this.assertNotFactory(actor, 'delete import mapping profiles');
     const existing = await this.driver
       .prepare('SELECT id, organization_id, name FROM import_mapping_profiles WHERE id = ?')
       .bind(profileId)
@@ -4132,6 +4157,7 @@ export class SqliteTechPackStore
   }
 
   async deletePdfLayoutPreset(actor: ActorIdentity, presetId: string): Promise<void> {
+    this.assertNotFactory(actor, 'delete PDF presets');
     const existing = await this.driver
       .prepare('SELECT id, organization_id, name, scope FROM pdf_layout_presets WHERE id = ?')
       .bind(presetId)
@@ -4337,7 +4363,7 @@ export class SqliteTechPackStore
     const allSubRows = await this.driver
       .prepare(
         `SELECT id, project_id, submitted_revision, submitted_by_user_id, submitted_by_name,
-                submitted_at, customer_notes, review_status, immutable_payload_json, feedback_json
+                submitted_at, customer_notes, review_status, feedback_json
          FROM submissions WHERE project_id = ? ORDER BY submitted_at DESC`
       )
       .bind(projectId)
@@ -4350,11 +4376,10 @@ export class SqliteTechPackStore
         submitted_at: string;
         customer_notes: string;
         review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
-        immutable_payload_json: string;
         feedback_json: string;
       }>();
 
-    const submissions: SubmissionSnapshotRecord[] = allSubRows.map((s) => ({
+    const submissions: ExportSubmissionMetadata[] = allSubRows.map((s) => ({
       id: s.id,
       projectId: s.project_id,
       submittedRevision: s.submitted_revision,
@@ -4363,7 +4388,6 @@ export class SqliteTechPackStore
       submittedAt: s.submitted_at,
       customerNotes: s.customer_notes,
       reviewStatus: s.review_status,
-      immutablePayloadJson: s.immutable_payload_json,
       feedbackEntries: JSON.parse(s.feedback_json || '[]'),
     }));
 
@@ -4471,11 +4495,11 @@ export class SqliteTechPackStore
       }
     }
 
-    // 6. Load revision records (filtered to submitted revision if staff viewing external customer project)
+    // 6. Load revision metadata records (filtered to submitted revision if staff viewing external customer project)
     const revRows = await this.driver
       .prepare(
         `SELECT id, project_id, organization_id, revision_number, revision_label,
-                revision_notes, created_by_user_id, created_at, snapshot_json
+                revision_notes, created_by_user_id, created_at
          FROM project_revisions WHERE project_id = ? ORDER BY revision_number DESC`
       )
       .bind(projectId)
@@ -4488,10 +4512,9 @@ export class SqliteTechPackStore
         revision_notes: string;
         created_by_user_id: string;
         created_at: string;
-        snapshot_json: string;
       }>();
 
-    const allRevisions: ProjectRevisionRecord[] = revRows.map((r) => ({
+    const allRevisions: ExportRevisionMetadata[] = revRows.map((r) => ({
       id: r.id,
       projectId: r.project_id,
       organizationId: r.organization_id,
@@ -4500,7 +4523,6 @@ export class SqliteTechPackStore
       revisionNotes: r.revision_notes,
       createdByUserId: r.created_by_user_id,
       createdAt: r.created_at,
-      snapshotJson: r.snapshot_json,
     }));
 
     const maxAllowedRev = canReadLiveWorkingDraft
@@ -4525,17 +4547,25 @@ export class SqliteTechPackStore
       let explicitFactoryApprovalStatus: 'not_approved' | 'factory_approved' | undefined;
       let resolvedSubmissionSequence: number | null = null;
 
-      const targetSubId =
-        effectiveSourceType === 'submitted_snapshot'
-          ? effectiveSourceReferenceId || submissions[0]?.id
-          : undefined;
-      if (targetSubId) {
+      let targetProject: TechPackProject;
+      let useProvidedProject = false;
+
+      if (effectiveSourceType === 'submitted_snapshot') {
+        const targetSub = effectiveSourceReferenceId
+          ? submissions.find((s) => s.id === effectiveSourceReferenceId)
+          : submissions[0];
+        if (!targetSub) {
+          throw new Error(
+            `Requested submitted project snapshot "${effectiveSourceReferenceId ?? 'latest'}" was not found.`
+          );
+        }
+
         const metaRow = await this.driver
           .prepare(
             `SELECT submission_state, factory_approval_status, submission_sequence
              FROM submission_records_meta WHERE submission_id = ?`
           )
-          .bind(targetSubId)
+          .bind(targetSub.id)
           .first<{
             submission_state: string;
             factory_approval_status: string;
@@ -4549,12 +4579,49 @@ export class SqliteTechPackStore
               : 'not_approved';
           resolvedSubmissionSequence = metaRow.submission_sequence ?? null;
         }
+
+        const subPayloadRow = await this.driver
+          .prepare(
+            `SELECT immutable_payload_json FROM submissions WHERE id = ? AND project_id = ?`
+          )
+          .bind(targetSub.id, projectId)
+          .first<{ immutable_payload_json: string }>();
+        if (!subPayloadRow?.immutable_payload_json) {
+          throw new Error(
+            `Requested submitted project snapshot "${targetSub.id}" was not found.`
+          );
+        }
+        targetProject = migrateProjectSchema(JSON.parse(subPayloadRow.immutable_payload_json));
+        useProvidedProject = true;
+      } else if (effectiveSourceType === 'revision_snapshot') {
+        const targetRev = effectiveSourceReferenceId
+          ? visibleRevisions.find((r) => r.id === effectiveSourceReferenceId)
+          : visibleRevisions[0];
+        if (!targetRev) {
+          throw new Error(
+            `Requested project revision snapshot "${effectiveSourceReferenceId ?? 'latest'}" was not found.`
+          );
+        }
+
+        const revPayloadRow = await this.driver
+          .prepare(
+            `SELECT snapshot_json FROM project_revisions WHERE id = ? AND project_id = ?`
+          )
+          .bind(targetRev.id, projectId)
+          .first<{ snapshot_json: string }>();
+        if (!revPayloadRow?.snapshot_json) {
+          throw new Error(
+            `Requested project revision snapshot "${targetRev.id}" was not found.`
+          );
+        }
+        targetProject = migrateProjectSchema(JSON.parse(revPayloadRow.snapshot_json));
+        useProvidedProject = true;
+      } else {
+        targetProject = rawLiveProject;
       }
 
       const capturedSnapshot = captureConsistentExportSource({
-        project: canReadLiveWorkingDraft
-          ? rawLiveProject
-          : migrateProjectSchema(JSON.parse(submissions[0].immutablePayloadJson)),
+        project: targetProject,
         revisions: visibleRevisions,
         submissions,
         sourceType: effectiveSourceType,
@@ -4562,6 +4629,7 @@ export class SqliteTechPackStore
         submissionSequence: resolvedSubmissionSequence,
         explicitSubmissionState,
         explicitFactoryApprovalStatus,
+        useProvidedProject,
       });
 
       // Resolve all authorized section media assets (style photos, swatches, artwork, drawings, samples)
