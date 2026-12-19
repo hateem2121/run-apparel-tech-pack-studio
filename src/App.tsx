@@ -26,6 +26,7 @@ import {
 } from './ui/editor/autosaveHelpers';
 import { DEV_FIXTURE_IDENTITIES } from './services/authService';
 import { ActorIdentity, CreateProjectInput, ProjectListEntry, ProjectListFilter } from './services/contracts';
+import { AppErrorBoundary } from './ui/components/AppErrorBoundary';
 import { Button } from './ui/components/Button';
 import { editorViewFromMode, writeEditorView } from './ui/editor/viewPreference';
 import { HomeFrame, HomeTitle, isFirstVisit } from './ui/home/HomeTitle';
@@ -94,6 +95,16 @@ const viewRoutes: Record<TopNavView, string> = {
   audit: 'audit-log',
   architecture: 'system',
   account: 'account',
+};
+
+const viewLabels: Record<TopNavView, string> = {
+  workspace: 'your tech packs',
+  templates: 'the template library',
+  active_spec: 'the tech pack editor',
+  review_queue: 'the review queue',
+  audit: 'the audit log',
+  architecture: 'system status',
+  account: 'your account',
 };
 
 function navigationHref(view: TopNavView, projectId?: string | null, submissionId?: string | null): string {
@@ -1150,6 +1161,11 @@ export default function App() {
         // The editor brings its own spacing; on phones it uses the full width (Plan 3).
         className={`mx-auto w-full max-w-[1600px] flex-1 ${activeNav === 'active_spec' ? 'sm:px-6 sm:py-6' : 'px-4 py-6 sm:px-6'}`}
       >
+        <AppErrorBoundary
+          scope="view"
+          label={viewLabels[activeNav]}
+          resetKeys={[activeNav, routeProjectId, routeSubmissionId]}
+        >
         <React.Suspense fallback={<p role="status" className="p-4 text-[15px] text-muted">Opening the studio…</p>}>
         {(activeNav === 'workspace' || activeNav === 'active_spec' || activeNav === 'review_queue' || activeNav === 'account') && !activeActor && (
           isLoadingProjects ? <p role="status">Opening your workspace…</p> : (
@@ -1395,79 +1411,125 @@ export default function App() {
           )
         )}
         </React.Suspense>
+        </AppErrorBoundary>
       </main>
 
       {/* Create, Rename & Auth Modals */}
-      {openedDialogs.create && <React.Suspense fallback={isCreateModalOpen ? <p role="status" className="p-3">Opening the new pack form…</p> : null}>
-      <NewPackFlow
-        isOpen={isCreateModalOpen}
-        onClose={() => setIsCreateModalOpen(false)}
-        onCreate={handleCreateProject}
-        onOpenTemplateLibrary={() => {
-          setIsCreateModalOpen(false);
-          setActiveNav('templates');
-        }}
-      />
-      </React.Suspense>}
-
-      {openedDialogs.rename && <React.Suspense fallback={projectToRename ? <p role="status" className="p-3">Opening rename…</p> : null}>
-      <RenameDialog
-        project={projectToRename}
-        onClose={() => setProjectToRename(null)}
-        onRename={handleRenameProject}
-      />
-      </React.Suspense>}
-
-      {isAuthModalOpen && <React.Suspense fallback={<p role="status" className="p-3">Opening your account…</p>}>
-      <div className="text-text">
-        <AuthWorkspaceModal
-          isOpen
-          initialTab={authModalInitialTab}
-          onClose={() => setIsAuthModalOpen(false)}
-          actor={activeActor}
-          authMode={authMode}
-          emailDeliveryMode={emailDeliveryMode}
-          bootstrapStatus={bootstrapStatus}
-          onAuthChanged={async () => {
-            setActiveProject(null);
-            await refreshAccount();
+      {openedDialogs.create && (
+        <AppErrorBoundary
+          scope="dialog"
+          label="the new pack form"
+          resetKeys={[isCreateModalOpen, activeNav]}
+          onDismiss={() => {
+            setIsCreateModalOpen(false);
+            setOpenedDialogs(prev => ({ ...prev, create: false }));
           }}
-        />
-      </div>
-      </React.Suspense>}
+        >
+          <React.Suspense fallback={isCreateModalOpen ? <p role="status" className="p-3">Opening the new pack form…</p> : null}>
+            <NewPackFlow
+              isOpen={isCreateModalOpen}
+              onClose={() => setIsCreateModalOpen(false)}
+              onCreate={handleCreateProject}
+              onOpenTemplateLibrary={() => {
+                setIsCreateModalOpen(false);
+                setActiveNav('templates');
+              }}
+            />
+          </React.Suspense>
+        </AppErrorBoundary>
+      )}
 
-      {openedDialogs.alerts && <React.Suspense fallback={isNotificationsOpen ? <p role="status" className="p-3">Opening alerts…</p> : null}>
-      <AlertsSheet
-        isOpen={isNotificationsOpen}
-        notifications={notifications}
-        unreadCount={unreadNotificationsCount}
-        onClose={() => setIsNotificationsOpen(false)}
-        loading={alertsLoading}
-        loadFailed={alertsError}
-        hasOlder={Boolean(nextAlertPage)}
-        loadingOlder={olderAlertsLoading}
-        olderLoadFailed={olderAlertsError}
-        onLoadOlder={loadOlderNotifications}
-        onRefresh={loadNotifications}
-        staffView={activeActor?.role === 'staff' || activeActor?.role === 'admin'}
-        onMarkRead={markAlertsRead}
-        onMarkAllRead={markAlertsRead}
-        alertHref={ntf => activeActor?.role === 'staff' || activeActor?.role === 'admin'
-          ? navigationHref('review_queue', null, ntf.submissionId)
-          : navigationHref('active_spec', ntf.projectId, ntf.submissionId)}
-        onNavigateToNotification={ntf => {
-          if (activeActor?.role === 'staff' || activeActor?.role === 'admin') {
-            setActiveNav('review_queue', undefined, ntf.submissionId);
-          } else {
-            setActiveNav('active_spec', ntf.projectId, ntf.submissionId);
-          }
-          if (!ntf.isRead) {
-            void markAlertsRead(ntf.id)
-              .catch(() => setStatusBanner({ type: 'error', message: 'Couldn’t mark the alert as read. You can try again from Alerts.' }));
-          }
-        }}
-      />
-      </React.Suspense>}
+      {openedDialogs.rename && (
+        <AppErrorBoundary
+          scope="dialog"
+          label="rename pack"
+          resetKeys={[projectToRename?.id ?? null, activeNav]}
+          onDismiss={() => {
+            setProjectToRename(null);
+            setOpenedDialogs(prev => ({ ...prev, rename: false }));
+          }}
+        >
+          <React.Suspense fallback={projectToRename ? <p role="status" className="p-3">Opening rename…</p> : null}>
+            <RenameDialog
+              project={projectToRename}
+              onClose={() => setProjectToRename(null)}
+              onRename={handleRenameProject}
+            />
+          </React.Suspense>
+        </AppErrorBoundary>
+      )}
+
+      {isAuthModalOpen && (
+        <AppErrorBoundary
+          scope="dialog"
+          label="your account"
+          resetKeys={[isAuthModalOpen, authModalInitialTab, activeNav]}
+          onDismiss={() => setIsAuthModalOpen(false)}
+        >
+          <React.Suspense fallback={<p role="status" className="p-3">Opening your account…</p>}>
+            <div className="text-text">
+              <AuthWorkspaceModal
+                isOpen
+                initialTab={authModalInitialTab}
+                onClose={() => setIsAuthModalOpen(false)}
+                actor={activeActor}
+                authMode={authMode}
+                emailDeliveryMode={emailDeliveryMode}
+                bootstrapStatus={bootstrapStatus}
+                onAuthChanged={async () => {
+                  setActiveProject(null);
+                  await refreshAccount();
+                }}
+              />
+            </div>
+          </React.Suspense>
+        </AppErrorBoundary>
+      )}
+
+      {openedDialogs.alerts && (
+        <AppErrorBoundary
+          scope="dialog"
+          label="alerts"
+          resetKeys={[isNotificationsOpen, activeNav]}
+          onDismiss={() => {
+            setIsNotificationsOpen(false);
+            setOpenedDialogs(prev => ({ ...prev, alerts: false }));
+          }}
+        >
+          <React.Suspense fallback={isNotificationsOpen ? <p role="status" className="p-3">Opening alerts…</p> : null}>
+            <AlertsSheet
+              isOpen={isNotificationsOpen}
+              notifications={notifications}
+              unreadCount={unreadNotificationsCount}
+              onClose={() => setIsNotificationsOpen(false)}
+              loading={alertsLoading}
+              loadFailed={alertsError}
+              hasOlder={Boolean(nextAlertPage)}
+              loadingOlder={olderAlertsLoading}
+              olderLoadFailed={olderAlertsError}
+              onLoadOlder={loadOlderNotifications}
+              onRefresh={loadNotifications}
+              staffView={activeActor?.role === 'staff' || activeActor?.role === 'admin'}
+              onMarkRead={markAlertsRead}
+              onMarkAllRead={markAlertsRead}
+              alertHref={ntf => activeActor?.role === 'staff' || activeActor?.role === 'admin'
+                ? navigationHref('review_queue', null, ntf.submissionId)
+                : navigationHref('active_spec', ntf.projectId, ntf.submissionId)}
+              onNavigateToNotification={ntf => {
+                if (activeActor?.role === 'staff' || activeActor?.role === 'admin') {
+                  setActiveNav('review_queue', undefined, ntf.submissionId);
+                } else {
+                  setActiveNav('active_spec', ntf.projectId, ntf.submissionId);
+                }
+                if (!ntf.isRead) {
+                  void markAlertsRead(ntf.id)
+                    .catch(() => setStatusBanner({ type: 'error', message: 'Couldn’t mark the alert as read. You can try again from Alerts.' }));
+                }
+              }}
+            />
+          </React.Suspense>
+        </AppErrorBoundary>
+      )}
       <SessionReauthDialog
         isOpen={sessionExpiredOpen}
         defaultEmail={activeActor?.email ?? ''}
