@@ -18,7 +18,7 @@ import { buildPassportData } from '../../../domain/passportEngine';
 import type { TechPackProject } from '../../../domain/schemas';
 import { downloadBlob } from '../../../services/browserDownload';
 import { Button } from '../../components/Button';
-import { CheckboxRow } from '../../components/CheckboxRow';
+import { CheckboxGroup, CheckboxRow } from '../../components/CheckboxRow';
 import { Select, SelectItem } from '../../components/Select';
 import { StatusChip } from '../../components/StatusChip';
 import { TechnicalDetailsDisclosure } from '../../components/TechnicalDetailsDisclosure';
@@ -86,7 +86,11 @@ export function MarketsStep({
           <p className="text-[15px] text-muted">{MARKETS_STEP.whereHelp}</p>
         </div>
 
-        <div className="grid gap-1 sm:grid-cols-2 lg:grid-cols-3">
+        <CheckboxGroup
+          legend={MARKETS_STEP.whereTitle}
+          hideLegend
+          className="grid gap-1 sm:grid-cols-2 lg:grid-cols-3"
+        >
           {TargetMarketSchema.options.map(market => (
             <CheckboxRow
               key={market}
@@ -96,7 +100,7 @@ export function MarketsStep({
               onChange={selected => onChange(toggleMarket(project, market, selected, now()))}
             />
           ))}
-        </div>
+        </CheckboxGroup>
 
         {profile.targetMarkets.includes('CUSTOM') && (
           <TextField

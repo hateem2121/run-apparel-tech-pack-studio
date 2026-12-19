@@ -406,7 +406,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                             <input
                               type="text"
                               inputMode="decimal"
-                              aria-label={`Line ${index + 1} consumption`}
+                              aria-label={`Amount, line ${index + 1}`}
                               className={inputStyle}
                               value={numValue(`${line.id}-cons`, line.consumption)}
                               onChange={e =>
@@ -420,7 +420,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                           <td className="p-2">
                             <input
                               type="text"
-                              aria-label={`Line ${index + 1} unit`}
+                              aria-label={`Unit, line ${index + 1}`}
                               className={inputStyle}
                               maxLength={16}
                               value={line.unit}
@@ -431,7 +431,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                             <input
                               type="text"
                               inputMode="decimal"
-                              aria-label={`Line ${index + 1} waste percent`}
+                              aria-label={`Waste %, line ${index + 1}`}
                               className={inputStyle}
                               value={numValue(`${line.id}-waste`, line.wastePct)}
                               onChange={e =>
@@ -446,7 +446,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                             <input
                               type="text"
                               inputMode="decimal"
-                              aria-label={`Line ${index + 1} unit price`}
+                              aria-label={`Price (${sheet.costCurrency}), line ${index + 1}`}
                               className={inputStyle}
                               value={numValue(`${line.id}-price`, line.unitPrice)}
                               onChange={e =>
@@ -517,7 +517,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                           <input
                             type="text"
                             inputMode="decimal"
-                            aria-label={`Line ${index + 1} consumption`}
+                            aria-label={`Amount, line ${index + 1}`}
                             className={inputStyle}
                             value={numValue(`${line.id}-cons`, line.consumption)}
                             onChange={e =>
@@ -532,7 +532,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                           <span className="text-[15px] font-semibold text-text">Unit</span>
                           <input
                             type="text"
-                            aria-label={`Line ${index + 1} unit`}
+                            aria-label={`Unit, line ${index + 1}`}
                             className={inputStyle}
                             maxLength={16}
                             value={line.unit}
@@ -544,7 +544,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                           <input
                             type="text"
                             inputMode="decimal"
-                            aria-label={`Line ${index + 1} waste percent`}
+                            aria-label={`Waste %, line ${index + 1}`}
                             className={inputStyle}
                             value={numValue(`${line.id}-waste`, line.wastePct)}
                             onChange={e =>
@@ -562,7 +562,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                           <input
                             type="text"
                             inputMode="decimal"
-                            aria-label={`Line ${index + 1} unit price`}
+                            aria-label={`Price (${sheet.costCurrency}), line ${index + 1}`}
                             className={inputStyle}
                             value={numValue(`${line.id}-price`, line.unitPrice)}
                             onChange={e =>
@@ -613,7 +613,6 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                 <input
                   type="text"
                   inputMode="decimal"
-                  aria-label="Overhead percent"
                   className={inputStyle}
                   value={numValue('overheadPct', sheet.overheadPct)}
                   onChange={e =>
@@ -629,7 +628,6 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                 <input
                   type="text"
                   inputMode="decimal"
-                  aria-label="Margin percent"
                   className={inputStyle}
                   value={numValue('marginPct', sheet.marginPct)}
                   onChange={e =>

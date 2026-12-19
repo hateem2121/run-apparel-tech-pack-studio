@@ -161,3 +161,21 @@ test('All settings is retired and row settings opens cleanly inside the table', 
   await page.getByRole('button', { name: 'Done', exact: true }).click();
   await expect(page.getByTestId('measurement-table')).toBeVisible();
 });
+
+test('invalid inline measurement value links error alert via aria-describedby', async ({ page }) => {
+  const id = await createLargePack(page, 2);
+  await openExpertMeasurements(page, id);
+  await cell(page, 'POM_001', 'tolerancePlus').click();
+  await page.keyboard.press('Enter');
+  const box = cell(page, 'POM_001', 'tolerancePlus').getByRole('textbox');
+  await box.fill('1,250');
+  await page.keyboard.press('Enter');
+
+  await expect(box).toBeFocused();
+  await expect(box).toHaveAttribute('aria-invalid', 'true');
+  const describedBy = await box.getAttribute('aria-describedby');
+  expect(describedBy).toBeTruthy();
+  const alert = cell(page, 'POM_001', 'tolerancePlus').getByRole('alert');
+  await expect(alert).toBeVisible();
+  await expect(alert).toHaveAttribute('id', describedBy!);
+});

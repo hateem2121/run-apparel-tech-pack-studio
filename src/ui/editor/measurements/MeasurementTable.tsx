@@ -1,6 +1,6 @@
 import { createColumnHelper, createPaginatedRowModel, rowPaginationFeature, tableFeatures, useTable } from '@tanstack/react-table';
 import { Calculator, CheckSquare, Link2, Plus, SlidersHorizontal } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
 import { MeasurementCodeDialog } from '../../../components/MeasurementCodeDialog';
 import { MeasurementRemovalDialog } from '../../../components/MeasurementRemovalDialog';
 import { filterMeasurements } from '../../../domain/measurementList';
@@ -70,6 +70,7 @@ export function MeasurementTable({
   onChangeProjectDraft,
   onOpenDrawings,
 }: MeasurementTableProps) {
+  const editErrorId = useId();
   const [searchQuery, setSearchQuery] = useState('');
   const [settingsPomId, setSettingsPomId] = useState<string | null>(null);
   const [focusFormula, setFocusFormula] = useState(false);
@@ -504,6 +505,7 @@ export function MeasurementTable({
                               inputMode="decimal"
                               aria-label={`${pom.name}, ${headings[columnIndex - 1]}`}
                               aria-invalid={editing.error ? true : undefined}
+                              aria-describedby={editing.error ? editErrorId : undefined}
                               value={editing.text}
                               onChange={event => setEditing({ text: event.target.value })}
                               onKeyDown={event => {
@@ -524,7 +526,11 @@ export function MeasurementTable({
                               className="h-11 w-full min-w-[72px] rounded-button border border-line-control bg-raised px-2 text-right font-mono text-body outline-hidden focus:outline-3 focus:outline-solid focus:outline-focus"
                             />
                             {editing.error && (
-                              <span className="max-w-56 text-left font-display text-[13px] text-danger">
+                              <span
+                                id={editErrorId}
+                                role="alert"
+                                className="max-w-56 text-left font-display text-[13px] text-danger"
+                              >
                                 {editing.error}
                               </span>
                             )}

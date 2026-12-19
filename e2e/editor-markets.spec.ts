@@ -80,7 +80,9 @@ test('choosing a market reveals only its records, and Cmd/Ctrl+S saves a typed w
   await expect(page.getByRole('heading', { name: /Product passport/i })).toBeHidden();
 
   // Ticking European Union reveals the Detailed market & compliance records disclosure
-  await page.getByRole('checkbox', { name: 'European Union' }).check();
+  const marketGroup = page.getByRole('group', { name: 'Where will you sell it?' });
+  await expect(marketGroup).toBeVisible();
+  await marketGroup.getByRole('checkbox', { name: 'European Union' }).check();
   await page.getByText(/Detailed market & compliance records/i).click();
   const weightBox = page.getByRole('textbox', { name: `Size ${base.code}`, exact: true });
   await expect(weightBox).toBeVisible();
