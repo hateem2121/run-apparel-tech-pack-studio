@@ -43,6 +43,7 @@ import {
   translateRemediationHint,
 } from './checkHelpers';
 import { CompareVersionsPanel } from './CompareVersionsPanel';
+import { FactorySharingPanel } from './FactorySharingPanel';
 import { SendForReviewDialog } from './SendForReviewDialog';
 import { SubmissionDetailSheet } from './SubmissionDetailSheet';
 
@@ -63,6 +64,7 @@ export interface CheckAndSendPageProps {
   responseDrafts: Record<string, CustomerReplyDraft>;
   setResponseDrafts: React.Dispatch<React.SetStateAction<Record<string, CustomerReplyDraft>>>;
   onSubmissionCommitted?: () => Promise<void> | void;
+  onFactorySharingUpdated?: (organizationIds: string[]) => void;
   onStatusMessage?: (type: 'success' | 'error', message: string) => void;
 }
 
@@ -90,6 +92,7 @@ export function CheckAndSendPage({
   responseDrafts,
   setResponseDrafts,
   onSubmissionCommitted,
+  onFactorySharingUpdated,
   onStatusMessage,
 }: CheckAndSendPageProps) {
   const [submissions, setSubmissions] = useState<EnrichedSubmissionSummary[]>([]);
@@ -409,6 +412,16 @@ export function CheckAndSendPage({
           </div>
         </div>
       </section>
+
+      {/* 1b. Factory Workspace Sharing (Staff & Admin only) */}
+      {(activeActor.role === 'staff' || activeActor.role === 'admin') && (
+        <FactorySharingPanel
+          project={project}
+          hasSubmittedSnapshot={submissions.length > 0}
+          onSharedUpdated={onFactorySharingUpdated}
+          onStatusMessage={onStatusMessage}
+        />
+      )}
 
       {/* 2. What Is Still Missing */}
       <section aria-label={CHECK_SEND.missingHeading} className="flex flex-col gap-4 rounded-panel bg-surface p-5 sm:p-6">
