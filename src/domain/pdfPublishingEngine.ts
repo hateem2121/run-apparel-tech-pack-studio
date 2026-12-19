@@ -233,6 +233,7 @@ export interface CapturedExportSourceSnapshot {
   documentStatusLabel: PdfDocumentStatusLabel;
   statusJustification: string;
   isDraftOrUnapproved: boolean;
+  omitRevisionHistory?: boolean;
 }
 
 export function computeAuthoritativeDocumentStatus(
@@ -367,6 +368,8 @@ export function captureConsistentExportSource(params: {
   submissionSequence?: number | null;
   explicitSubmissionState?: string | null;
   explicitFactoryApprovalStatus?: 'not_approved' | 'factory_approved' | null;
+  useProvidedProjectSnapshot?: boolean;
+  omitRevisionHistory?: boolean;
 }): CapturedExportSourceSnapshot {
   const sourceType = params.sourceType ?? 'live_draft';
   const clonedRevisions: ProjectRevisionRecord[] = JSON.parse(JSON.stringify(params.revisions));
@@ -392,13 +395,16 @@ export function captureConsistentExportSource(params: {
     const sub = params.sourceReferenceId
       ? clonedSubmissions.find((s) => s.id === params.sourceReferenceId)
       : clonedSubmissions[0];
-    if (!sub) {
+    if (sub) {
+      resolvedProject = JSON.parse(sub.immutablePayloadJson) as TechPackProject;
+      sourceReferenceId = sub.id;
+    } else if (params.useProvidedProjectSnapshot && clonedSubmissions.length === 0) {
+      resolvedProject = JSON.parse(JSON.stringify(params.project)) as TechPackProject;
+    } else {
       throw new Error(
         `Requested submitted project snapshot "${params.sourceReferenceId ?? 'latest'}" was not found.`
       );
     }
-    resolvedProject = JSON.parse(sub.immutablePayloadJson) as TechPackProject;
-    sourceReferenceId = sub.id;
   } else {
     resolvedProject = JSON.parse(JSON.stringify(params.project)) as TechPackProject;
   }
@@ -433,6 +439,7 @@ export function captureConsistentExportSource(params: {
     documentStatusLabel: statusInfo.statusLabel,
     statusJustification: statusInfo.justification,
     isDraftOrUnapproved: statusInfo.isDraftOrUnapproved,
+    omitRevisionHistory: params.omitRevisionHistory === true ? true : undefined,
   };
 }
 
@@ -3100,6 +3107,10 @@ export function buildTypedDocumentLayoutModel(
         }
       }
     } else if (secId === 'revisions') {
+      const revisionsConfig = config.sections.find((s) => s.sectionId === 'revisions');
+      if (snapshot.omitRevisionHistory || (revisions.length === 0 && revisionsConfig?.included === false)) {
+        continue;
+      }
       const revRows =
         revisions.length > 0
           ? revisions.map((r) => ({

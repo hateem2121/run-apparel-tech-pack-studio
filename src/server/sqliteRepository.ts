@@ -87,6 +87,7 @@ import {
   proposeColumnMappings,
 } from '../domain/importEngine';
 import {
+  completePdfSectionConfiguration,
   createDefaultPdfConfigurationForPreset,
   CURRENT_PDF_CONFIG_SCHEMA_VERSION,
   PDF_PUBLISHING_ENGINE_VERSION,
@@ -4105,7 +4106,31 @@ export class SqliteTechPackStore
     }
 
     const rawLiveProject = migrateProjectSchema(JSON.parse(rawRow.payload_json));
-    config.showSupplierNames ??= await this.supplierNamesShownByDefault(rawRow.organization_id);
+    if (actor.role === 'factory') {
+      const savedConfigRow = await this.driver
+        .prepare('SELECT config_json FROM project_pdf_configs WHERE project_id = ?')
+        .bind(projectId)
+        .first<{ config_json: string }>();
+      let persistedShowSupplierNames: boolean | undefined;
+      if (savedConfigRow) {
+        try {
+          persistedShowSupplierNames = PdfDocumentConfigurationSchema.parse(
+            JSON.parse(savedConfigRow.config_json)
+          ).showSupplierNames;
+        } catch {
+          persistedShowSupplierNames = undefined;
+        }
+      }
+      config.showSupplierNames =
+        persistedShowSupplierNames ?? (await this.supplierNamesShownByDefault(rawRow.organization_id));
+      config.sections = completePdfSectionConfiguration(config).sections.map((section) =>
+        section.sectionId === 'revisions'
+          ? { ...section, included: false, forceIncludeIfEmpty: false }
+          : section
+      );
+    } else {
+      config.showSupplierNames ??= await this.supplierNamesShownByDefault(rawRow.organization_id);
+    }
     const allSubRows = await this.driver
       .prepare(
         `SELECT id, project_id, submitted_revision, submitted_by_user_id, submitted_by_name,
@@ -4275,10 +4300,13 @@ export class SqliteTechPackStore
       snapshotJson: r.snapshot_json,
     }));
 
-    const maxAllowedRev = canReadLiveWorkingDraft
-      ? Infinity
-      : Math.max(...submissions.map((s) => s.submittedRevision), 0);
-    const visibleRevisions = allRevisions.filter((r) => r.revisionNumber <= maxAllowedRev);
+    const submittedRevisionSet = new Set(submissions.map((s) => s.submittedRevision));
+    const visibleRevisions =
+      actor.role === 'factory'
+        ? []
+        : canReadLiveWorkingDraft
+          ? allRevisions
+          : allRevisions.filter((r) => submittedRevisionSet.has(r.revisionNumber));
 
     const exportId = `pdfexp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const nowIso = new Date().toISOString();
@@ -4301,6 +4329,15 @@ export class SqliteTechPackStore
         effectiveSourceType === 'submitted_snapshot'
           ? effectiveSourceReferenceId || submissions[0]?.id
           : undefined;
+      const targetSubmission = targetSubId
+        ? submissions.find((s) => s.id === targetSubId)
+        : submissions[0];
+      if (!canReadLiveWorkingDraft && !targetSubmission) {
+        throw new NotFoundError(
+          `Requested submitted project snapshot "${targetSubId ?? 'latest'}" was not found.`
+        );
+      }
+
       if (targetSubId) {
         const metaRow = await this.driver
           .prepare(
@@ -4323,17 +4360,45 @@ export class SqliteTechPackStore
         }
       }
 
+      if (!explicitSubmissionState && actor.role === 'factory' && targetSubmission) {
+        explicitSubmissionState =
+          targetSubmission.reviewStatus === 'accepted'
+            ? 'staff_accepted'
+            : targetSubmission.reviewStatus === 'revision_requested'
+              ? 'revision_requested'
+              : 'submitted_awaiting_review';
+      }
+
+      let snapshotProject: TechPackProject;
+      if (canReadLiveWorkingDraft) {
+        snapshotProject = rawLiveProject;
+      } else {
+        const parsedSubmissionProject = migrateProjectSchema(
+          JSON.parse((targetSubmission ?? submissions[0]).immutablePayloadJson)
+        );
+        snapshotProject =
+          actor.role === 'factory'
+            ? {
+                ...parsedSubmissionProject,
+                factoryComments: (rawLiveProject.factoryComments ?? []).filter(
+                  (comment) => comment.factoryOrganizationId === actor.organizationId
+                ),
+                sharedWithFactoryOrganizationIds: undefined,
+              }
+            : parsedSubmissionProject;
+      }
+
       const capturedSnapshot = captureConsistentExportSource({
-        project: canReadLiveWorkingDraft
-          ? rawLiveProject
-          : migrateProjectSchema(JSON.parse(submissions[0].immutablePayloadJson)),
+        project: snapshotProject,
         revisions: visibleRevisions,
-        submissions,
+        submissions: actor.role === 'factory' ? [] : submissions,
         sourceType: effectiveSourceType,
         sourceReferenceId: effectiveSourceReferenceId,
         submissionSequence: resolvedSubmissionSequence,
         explicitSubmissionState,
         explicitFactoryApprovalStatus,
+        useProvidedProjectSnapshot: actor.role === 'factory',
+        omitRevisionHistory: actor.role === 'factory',
       });
 
       // Resolve all authorized section media assets (style photos, swatches, artwork, drawings, samples)

@@ -2367,10 +2367,26 @@ export function createTechPackExpressApp(options?: {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
       const savedConfig = await activeStore.getProjectPdfConfiguration(actor, req.params.id);
       const rawBody = req.body ?? {};
+      const requestedConfig = rawBody.configuration ?? savedConfig;
+      const effectiveConfig =
+        actor.role === 'factory'
+          ? {
+              ...(typeof requestedConfig === 'object' && requestedConfig !== null ? requestedConfig : savedConfig),
+              showSupplierNames: savedConfig.showSupplierNames,
+              sections: (Array.isArray(requestedConfig?.sections)
+                ? requestedConfig.sections
+                : savedConfig.sections
+              ).map((section: { sectionId?: string; [key: string]: unknown }) =>
+                section?.sectionId === 'revisions'
+                  ? { ...section, included: false, forceIncludeIfEmpty: false }
+                  : section
+              ),
+            }
+          : requestedConfig;
       const publishReq = PdfPublishRequestSchema.parse({
         sourceType: rawBody.sourceType ?? 'live_draft',
         sourceReferenceId: rawBody.sourceReferenceId || undefined,
-        configuration: rawBody.configuration ?? savedConfig,
+        configuration: effectiveConfig,
         recordAuditEvent:
           rawBody.recordAuditEvent !== undefined ? Boolean(rawBody.recordAuditEvent) : true,
       });
