@@ -100,8 +100,8 @@ test('"Changes requested" can be found with the status filter', async ({ page })
   await page.getByRole('button', { name: /Status/ }).click();
   await page.getByRole('option', { name: 'Changes requested' }).click();
   const cards = page.locator(HOME).getByRole('article');
-  await expect(cards.first()).toBeVisible();
-  for (const each of await cards.all()) await expect(each.getByText('Changes requested', { exact: true })).toBeVisible();
+  await expect(card(page, pack.name)).toBeVisible();
+  await expect(cards.filter({ hasNot: page.getByText('Changes requested', { exact: true }) })).toHaveCount(0);
 });
 
 test('every old action still works through "More"', async ({ page }) => {
@@ -149,10 +149,9 @@ test('search is always shown and filters are found and applied', async ({ page }
   await page.getByRole('button', { name: /Filter and sort/ }).click();
   await page.getByRole('button', { name: /Kind of product/ }).click();
   await page.getByRole('option', { name: 'Jackets' }).click();
+  const cards = page.locator(HOME).getByRole('article');
   await expect(card(page, jacket.name)).toBeVisible();
-  for (const each of await page.locator(HOME).getByRole('article').all()) {
-    await expect(each.getByText('Jackets', { exact: true })).toBeVisible();
-  }
+  await expect(cards.filter({ hasNot: page.getByText('Jackets', { exact: true }) })).toHaveCount(0);
   await page.getByRole('button', { name: 'Clear filters' }).click();
   await expect(page.getByRole('button', { name: /Kind of product/ })).toContainText('All kinds');
 });
