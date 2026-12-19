@@ -267,7 +267,7 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut }:
               )}
 
               {actor.isOrgOwner && (
-                <div className="flex flex-col gap-3 border-t border-hair pt-4">
+                <div className="flex flex-col gap-3 border-t border-line pt-4">
                   <div className="flex flex-wrap items-end gap-2">
                     <div className="min-w-56 flex-1">
                       <TextField

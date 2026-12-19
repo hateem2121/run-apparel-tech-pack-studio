@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { planMeasurementCodeChange } from '../domain/measurementCodes';
 import { MEASUREMENT_CODE_LIMIT, type PointOfMeasure } from '../domain/schemas';
 import { useModalFocus } from './useModalFocus';
+import { Button } from '../ui/components/Button';
 
 function MeasurementList({ rows }: { rows: PointOfMeasure[] }) {
   return (
@@ -32,7 +33,7 @@ export function MeasurementCodeDialog({ rows, source, onApply, onClose }: {
       className="fixed inset-0 z-[70] grid place-items-center bg-black/55 p-3">
       <form className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-lg flex-col rounded-panel border border-line bg-raised text-text shadow-xl"
         onSubmit={event => { event.preventDefault(); if (canApply) onApply(plan.code, plan.changedFormulas); }}>
-        <header className="border-b border-hair px-4 py-3 sm:px-5">
+        <header className="border-b border-line px-4 py-3 sm:px-5">
           <h2 id={title} className="text-lg font-semibold text-text">Change measurement code</h2>
           <p className="mt-1 text-sm text-muted [overflow-wrap:anywhere]">{source.pomCode} · {source.name}</p>
         </header>
@@ -62,9 +63,9 @@ export function MeasurementCodeDialog({ rows, source, onApply, onClose }: {
             </div>
           )}
         </div>
-        <footer className="flex flex-wrap justify-end gap-2 border-t border-hair px-4 py-3 sm:px-5">
-          <button type="button" className="studio-secondary text-sm" onClick={onClose}>Cancel</button>
-          <button type="submit" className="studio-primary text-sm disabled:opacity-50" disabled={!canApply}>Apply code change</button>
+        <footer className="flex flex-wrap justify-end gap-2 border-t border-line px-4 py-3 sm:px-5">
+          <Button variant="secondary" size="small" onPress={onClose}>Cancel</Button>
+          <Button type="submit" variant="primary" size="small" isDisabled={!canApply}>Apply code change</Button>
         </footer>
       </form>
     </div>, document.body,

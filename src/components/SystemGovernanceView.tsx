@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { AuditEvent } from '../domain/schemas';
 import type { ActorIdentity } from '../services/contracts';
 import { techPackApiClient } from '../services/apiClient';
+import { Button } from '../ui/components/Button';
 
 interface SystemGovernanceViewProps {
   activeTab: 'audit' | 'architecture';
@@ -121,8 +122,8 @@ function AuditLog({ actor }: { actor: ActorIdentity }) {
             {actor.role === 'admin' ? 'Activity across workspaces' : `Activity in ${actor.organizationName}`}
           </p>
         </div>
-        <button type="button" disabled={loading || loadingOlder}
-          onClick={() => setAttempt(n => n + 1)} className="studio-secondary text-sm">Refresh activity</button>
+        <Button variant="secondary" size="small" isDisabled={loading || loadingOlder}
+          onPress={() => setAttempt(n => n + 1)}>Refresh activity</Button>
       </header>
 
       <label className="block max-w-lg text-sm font-semibold">
@@ -136,8 +137,8 @@ function AuditLog({ actor }: { actor: ActorIdentity }) {
           className="mt-1 block min-h-11 w-full rounded-lg border border-line-control bg-raised px-3 py-2 text-sm font-normal" />
       </label>
 
-      <section aria-label="Audit results" className="min-w-0 rounded-xl border border-hair bg-raised">
-        <div className="border-b border-hair bg-surface p-4">
+      <section aria-label="Audit results" className="min-w-0 rounded-xl border border-line bg-raised">
+        <div className="border-b border-line bg-surface p-4">
           <p role="status" className="text-sm text-muted">
             {loading ? 'Loading activity…' : current ? `${count} ${count === 1 ? 'record' : 'records'} shown` : ''}
           </p>
@@ -145,14 +146,14 @@ function AuditLog({ actor }: { actor: ActorIdentity }) {
         {failure && (
           <div className="space-y-2 p-4">
             <p role="alert" className="text-sm text-danger">Couldn’t load the audit log.</p>
-            <button type="button" onClick={() => setAttempt(n => n + 1)} className="studio-secondary text-sm">Try again</button>
+            <Button variant="secondary" size="small" onPress={() => setAttempt(n => n + 1)}>Try again</Button>
           </div>
         )}
         {current && !count && (
           <p className="p-4 text-sm text-muted">{query ? 'No activity matches your search.' : 'No activity recorded yet.'}</p>
         )}
         {!!count && (
-          <ul ref={list} aria-label="Audit entries" className="divide-y divide-hair">
+          <ul ref={list} aria-label="Audit entries" className="divide-y divide-line">
             {current?.events.map(event => (
               <li key={event.id} className="space-y-1.5 px-4 py-3.5 text-sm [overflow-wrap:anywhere]" data-testid={`audit-event-${event.id}`}>
                 <h3 tabIndex={-1} className="font-semibold">{activityTitle(event.action)}</h3>
@@ -172,11 +173,13 @@ function AuditLog({ actor }: { actor: ActorIdentity }) {
           </ul>
         )}
         {current?.nextBefore && (
-          <div className="space-y-2 border-t border-hair p-4">
+          <div className="space-y-2 border-t border-line p-4">
             {olderFailed && <p role="alert" className="text-sm text-danger">Couldn’t load older activity.</p>}
-            <button type="button" disabled={loadingOlder} onClick={event => void showOlder(event.currentTarget)} className="studio-secondary text-sm">
+            <Button variant="secondary" size="small" isDisabled={loadingOlder} onPress={event => {
+              if (event.target instanceof HTMLButtonElement) void showOlder(event.target);
+            }}>
               {loadingOlder ? 'Loading older activity…' : 'Show older activity'}
-            </button>
+            </Button>
           </div>
         )}
       </section>
@@ -213,17 +216,17 @@ function InstallationStatus() {
 
   return (
     <div className="space-y-4 [overflow-wrap:anywhere]">
-      <section aria-labelledby="system-storage-heading" className="space-y-3 rounded-xl border border-hair bg-raised p-4 sm:p-5">
+      <section aria-labelledby="system-storage-heading" className="space-y-3 rounded-xl border border-line bg-raised p-4 sm:p-5">
         <header className="flex flex-wrap items-center justify-between gap-3">
           <h1 id="system-storage-heading" className="text-2xl font-semibold">Project storage</h1>
-          <button type="button" disabled={loading} onClick={() => setAttempt(n => n + 1)} className="studio-secondary text-sm">Refresh system status</button>
+          <Button variant="secondary" size="small" isDisabled={loading} onPress={() => setAttempt(n => n + 1)}>Refresh system status</Button>
         </header>
         {loading && <p role="status" className="text-sm text-muted">Checking this installation…</p>}
         {!loading && !system && <p role="alert" className="text-sm text-danger">Couldn’t check the storage and email settings. Try refreshing.</p>}
         {system && (
           <>
             <p className="text-sm text-muted">{system.dataLossDisclaimer}</p>
-            <dl className="grid gap-3 border-t border-hair pt-3 text-sm sm:grid-cols-2">
+            <dl className="grid gap-3 border-t border-line pt-3 text-sm sm:grid-cols-2">
               <div>
                 <dt className="font-semibold">Hosted storage and backup</dt>
                 <dd>{system.isProductionDurable ? 'Managed storage is connected. Check backup recovery on the host.' : 'Disk and backup need verification on the host.'}</dd>
@@ -233,7 +236,7 @@ function InstallationStatus() {
                 <dd>{system.r2AssetAdapter}</dd>
               </div>
             </dl>
-            <details className="rounded-lg border border-hair bg-surface p-3 text-sm">
+            <details className="rounded-lg border border-line bg-surface p-3 text-sm">
               <summary className="cursor-pointer font-semibold">Storage details</summary>
               <dl className="mt-2 grid gap-2 sm:grid-cols-2">
                 <div><dt className="font-semibold">Database location</dt><dd>{system.databasePath}</dd></div>
@@ -244,7 +247,7 @@ function InstallationStatus() {
         )}
       </section>
 
-      <section aria-label="Tools and email" className="rounded-xl border border-hair bg-raised p-4 sm:p-5">
+      <section aria-label="Tools and email" className="rounded-xl border border-line bg-raised p-4 sm:p-5">
         <h2 className="text-lg font-semibold">Tools and email</h2>
         <dl className="mt-3 grid gap-4 text-sm sm:grid-cols-2">
           <div>
@@ -280,7 +283,7 @@ export function SystemGovernanceView({ activeTab, activeActor }: SystemGovernanc
   if (activeTab === 'architecture') return <InstallationStatus key={activeActor?.userId} />;
   if (activeActor) return <AuditLog key={`${activeActor.userId}:${activeActor.organizationId}`} actor={activeActor} />;
   return (
-    <section className="space-y-2 rounded-xl border border-hair bg-raised p-5">
+    <section className="space-y-2 rounded-xl border border-line bg-raised p-5">
       <h1 className="text-2xl font-semibold">Audit log</h1>
       <p className="text-sm">Sign in to see your workspace’s activity.</p>
     </section>

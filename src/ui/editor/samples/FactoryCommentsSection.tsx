@@ -165,7 +165,7 @@ export function FactoryCommentsSection({
       {composerOpen && !isReadOnly && (
         <div
           data-testid="manual-factory-comment-form"
-          className="flex flex-col gap-3 rounded-card border border-hair bg-raised p-4"
+          className="flex flex-col gap-3 rounded-card border border-line bg-raised p-4"
         >
           <p className="text-[15px] font-semibold text-text">Add a factory or sample-room comment</p>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
