@@ -66,6 +66,8 @@ const CalloutArrowItem = memo(function CalloutArrowItem({
   const minY = Math.min(line.y1, line.y2);
   const lineW = Math.abs(line.x2 - line.x1);
   const lineH = Math.abs(line.y2 - line.y1);
+  const minTarget = Math.max(96, Math.ceil(Math.max(viewBoxWidth, viewBoxHeight) * 0.22));
+  const halfTarget = minTarget / 2;
 
   return (
     <g
@@ -86,12 +88,12 @@ const CalloutArrowItem = memo(function CalloutArrowItem({
         onSelect(pomId);
       }}
     >
-      {(lineW < 72 || lineH < 72) && (
+      {(lineW < minTarget || lineH < minTarget) && (
         <rect
-          x={midX - Math.max(lineW / 2, 36)}
-          y={midY - Math.max(lineH / 2, 36)}
-          width={Math.max(lineW, 72)}
-          height={Math.max(lineH, 72)}
+          x={midX - Math.max(lineW / 2, halfTarget)}
+          y={midY - Math.max(lineH / 2, halfTarget)}
+          width={Math.max(lineW, minTarget)}
+          height={Math.max(lineH, minTarget)}
           fill="transparent"
           pointerEvents="none"
         />
@@ -643,7 +645,13 @@ export function MeasurementDiagramPanel({
                       onSelectPom(pom.id);
                     }}
                   >
-                    <circle cx={cx} cy={cy} r={36} fill="transparent" pointerEvents="none" />
+                    <circle
+                      cx={cx}
+                      cy={cy}
+                      r={Math.max(48, Math.ceil(Math.max(spec.viewBoxWidth, spec.viewBoxHeight) * 0.11))}
+                      fill="transparent"
+                      pointerEvents="none"
+                    />
                     <circle
                       cx={cx}
                       cy={cy}
@@ -719,7 +727,11 @@ export function MeasurementDiagramPanel({
               onBlur={() => setFocusedKey(prev => (prev === 'reticle' ? null : prev))}
               onKeyDown={handleReticleKeyDown}
             >
-              <circle r={32} fill="transparent" pointerEvents="none" />
+              <circle
+                r={Math.max(48, Math.ceil(Math.max(spec.viewBoxWidth, spec.viewBoxHeight) * 0.11))}
+                fill="transparent"
+                pointerEvents="none"
+              />
               <circle
                 r={focusedKey === 'reticle' ? 18 : 14}
                 fill="none"

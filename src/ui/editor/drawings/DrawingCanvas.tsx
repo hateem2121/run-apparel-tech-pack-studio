@@ -367,6 +367,8 @@ export function DrawingCanvas({
     (Boolean(ann.linkedPomId) && !project.pointsOfMeasure.some(p => p.id === ann.linkedPomId)) ||
     (Boolean(ann.linkedBomId) && !project.bomEntries.some(b => b.id === ann.linkedBomId)) ||
     (Boolean(ann.linkedConstructionId) && !project.constructionSpecs.some(c => c.id === ann.linkedConstructionId));
+  const minSvgHitSize = Math.max(220, Math.ceil(Math.max(artW, artH) * 0.23));
+  const minSvgHitRadius = Math.ceil(minSvgHitSize / 2);
 
   return (
     <div className="overflow-auto rounded-card bg-wash p-3">
@@ -548,10 +550,10 @@ export function DrawingCanvas({
                         }}
                       >
                         <rect
-                          x={minX + boxW / 2 - Math.max(boxW / 2, 98)}
-                          y={minY + boxH / 2 - Math.max(boxH / 2, 98)}
-                          width={Math.max(boxW, 196)}
-                          height={Math.max(boxH, 196)}
+                          x={minX + boxW / 2 - Math.max(boxW / 2, minSvgHitRadius)}
+                          y={minY + boxH / 2 - Math.max(boxH / 2, minSvgHitRadius)}
+                          width={Math.max(boxW, minSvgHitSize)}
+                          height={Math.max(boxH, minSvgHitSize)}
                           fill="transparent"
                           pointerEvents="none"
                         />
@@ -721,7 +723,7 @@ export function DrawingCanvas({
                     };
                   }}
                 >
-                  <circle cx={ann.anchorX} cy={ann.anchorY} r={98} fill="transparent" pointerEvents="none" />
+                  <circle cx={ann.anchorX} cy={ann.anchorY} r={minSvgHitRadius} fill="transparent" pointerEvents="none" />
                   {/* Large invisible hit target on garment spot (r=72 in 1000-wide artboard >= 44px at 320px width) */}
                   <circle cx={ann.anchorX} cy={ann.anchorY} r={72} fill="transparent" />
                   <circle
@@ -785,7 +787,7 @@ export function DrawingCanvas({
                   }}
                 >
                   <title>{baseLabel}</title>
-                  <circle r={98} fill="transparent" pointerEvents="none" />
+                  <circle r={minSvgHitRadius} fill="transparent" pointerEvents="none" />
                   <circle r={72} fill="transparent" />
                   {ann.annotationKind === 'text_note' ? (
                     <>
@@ -879,7 +881,7 @@ export function DrawingCanvas({
               onBlur={() => setFocusedKey(prev => (prev === 'reticle' ? null : prev))}
               onKeyDown={handleReticleKeyDown}
             >
-              <circle r={96} fill="transparent" pointerEvents="none" />
+              <circle r={minSvgHitRadius} fill="transparent" pointerEvents="none" />
               <circle
                 r={focusedKey === 'reticle' ? 24 : 18}
                 fill="none"

@@ -40,6 +40,7 @@ export function ReviewDrawingOverlay({
   const activeDrawing = drawings[activeDrawingIdx] ?? drawings[0];
   const artWidth = activeDrawing?.artboard?.width || 1000;
   const artHeight = activeDrawing?.artboard?.height || 620;
+  const minHitRadius = Math.max(120, Math.ceil(Math.max(artWidth, artHeight) * 0.12));
 
   const [reticle, setReticle] = useState<{ x: number; y: number }>(() => ({
     x: Math.round(artWidth / 2),
@@ -361,7 +362,7 @@ export function ReviewDrawingOverlay({
                   setLiveMessage(`Staff review pin R${idx + 1} at ${px}, ${py}: ${fb.description || fb.entityCodeOrLabel}.`);
                 }}
               >
-                <circle cx={px} cy={py} r={96} fill="transparent" pointerEvents="none" />
+                <circle cx={px} cy={py} r={minHitRadius} fill="transparent" pointerEvents="none" />
                 <circle
                   cx={px}
                   cy={py}
@@ -418,7 +419,7 @@ export function ReviewDrawingOverlay({
             onBlur={() => setFocusedKey(prev => (prev === 'reticle' ? null : prev))}
             onKeyDown={handleReticleKeyDown}
           >
-            <circle r={96} fill="transparent" pointerEvents="none" />
+            <circle r={minHitRadius} fill="transparent" pointerEvents="none" />
             <circle
               r={focusedKey === 'reticle' ? 24 : 16}
               fill="none"
