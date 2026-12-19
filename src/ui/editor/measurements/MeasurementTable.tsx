@@ -1,6 +1,6 @@
 import { createColumnHelper, createPaginatedRowModel, rowPaginationFeature, tableFeatures, useTable } from '@tanstack/react-table';
-import { Calculator, CheckSquare, Link2, Plus, SlidersHorizontal } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
+import { Calculator, CheckSquare, Link2, MoreHorizontal, Plus, Shirt, SlidersHorizontal } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
 import { MeasurementCodeDialog } from '../../../components/MeasurementCodeDialog';
 import { MeasurementRemovalDialog } from '../../../components/MeasurementRemovalDialog';
 import { filterMeasurements } from '../../../domain/measurementList';
@@ -9,6 +9,7 @@ import { planMeasurementRemoval, removeMeasurementFromDraft } from '../../../dom
 import type { PointOfMeasure, TechPackProject, VerificationMethod, WorkspaceRole } from '../../../domain/schemas';
 import type { ValidationFinding } from '../../../domain/validationEngine';
 import { Button } from '../../components/Button';
+import { DeferredMenu } from '../../components/DeferredMenu';
 import { SearchField } from '../../components/SearchField';
 import { TERMS } from '../../copy/terms';
 import { applyPomUpdate } from './applyPomUpdate';
@@ -77,6 +78,11 @@ export function MeasurementTable({
   const [bulkInitialIds, setBulkInitialIds] = useState<string[] | undefined>(undefined);
   const [codePomId, setCodePomId] = useState<string | null>(null);
   const [removePomId, setRemovePomId] = useState<string | null>(null);
+  const [diagramOpen, setDiagramOpen] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(min-width: 1536px)').matches,
+  );
+  const [scrollShadows, setScrollShadows] = useState({ left: false, right: false });
+  const scrollRegionRef = useRef<HTMLDivElement | null>(null);
 
   const resolvedActor = actor ?? { userId: actorId, displayName: 'User', role: 'customer' as WorkspaceRole };
 
@@ -99,10 +105,10 @@ export function MeasurementTable({
   );
   const headings = useMemo(
     () => [
-      'Smaller by (−)',
-      'Larger by (+)',
-      `${TERMS.startingSize.plain} (${base?.code ?? '—'})`,
-      ...sizes.filter(size => !size.isBaseSize).map(size => size.code),
+      { label: 'Tol −', ariaLabel: 'Smaller by (−)' },
+      { label: 'Tol +', ariaLabel: 'Larger by (+)' },
+      { label: `Base (${base?.code ?? '—'})`, ariaLabel: `${TERMS.startingSize.plain} (${base?.code ?? '—'})` },
+      ...sizes.filter(size => !size.isBaseSize).map(size => ({ label: size.code, ariaLabel: size.code })),
     ],
     [sizes, base],
   );
@@ -149,6 +155,44 @@ export function MeasurementTable({
     if (focusWanted.current && !editing) cellRefs.current.get(key(activeRow, active.column))?.focus();
   }, [activeRow, active.column, editing]);
 
+  const updateScrollShadows = useCallback(() => {
+    const el = scrollRegionRef.current;
+    if (!el) return;
+    const visibleWidth =
+      el.scrollHeight <= el.clientHeight
+        ? Math.max(el.clientWidth, Math.round(el.getBoundingClientRect().width))
+        : el.clientWidth;
+    const maxScroll = el.scrollWidth - visibleWidth;
+    const nextLeft = el.scrollLeft > 2;
+    const nextRight = maxScroll > 2 && Math.ceil(el.scrollLeft) < maxScroll - 2;
+    setScrollShadows(prev =>
+      prev.left === nextLeft && prev.right === nextRight ? prev : { left: nextLeft, right: nextRight },
+    );
+  }, []);
+
+  useEffect(() => {
+    const el = scrollRegionRef.current;
+    if (!el) {
+      setScrollShadows({ left: false, right: false });
+      return;
+    }
+    updateScrollShadows();
+    const frame = window.requestAnimationFrame(updateScrollShadows);
+    let observer: ResizeObserver | undefined;
+    if (typeof ResizeObserver === 'function') {
+      observer = new ResizeObserver(updateScrollShadows);
+      observer.observe(el);
+      const tableEl = el.querySelector('table');
+      if (tableEl) observer.observe(tableEl);
+    }
+    window.addEventListener('resize', updateScrollShadows);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      observer?.disconnect();
+      window.removeEventListener('resize', updateScrollShadows);
+    };
+  }, [updateScrollShadows, columns.length, pageRows.length, diagramOpen]);
+
   const change = (next: TechPackProject, note: string) => {
     if (next === project) return;
     lastLocalPomsRef.current = next.pointsOfMeasure;
@@ -187,7 +231,7 @@ export function MeasurementTable({
     editOpen.current = false;
     setEditing(null);
     focusWanted.current = true;
-    commit(plan.edits, `${pom.name}, ${headings[active.column - 1]}: saved in the draft.`);
+    commit(plan.edits, `${pom.name}, ${headings[active.column - 1].ariaLabel}: saved in the draft.`);
     if (move) setActive({ row: Math.min(activeRow + 1, pageRows.length - 1), column: active.column });
   };
 
@@ -327,11 +371,222 @@ export function MeasurementTable({
     : undefined;
   const hasOutOfSyncGrading = validationFindings.some(f => f.ruleId === 'VAL-GRD-006');
 
+  const openRowSettings = () => {
+    if (!activePom) return;
+    setFocusFormula(false);
+    setSettingsPomId(activePom.id);
+  };
+
+  const openBulkCheck = () => {
+    setBulkInitialIds([]);
+    setBulkOpen(true);
+  };
+
+  const mobileMenuItems = [
+    {
+      id: 'row-settings',
+      textValue: activePom ? `Row settings (${activePom.pomCode})` : 'Row settings',
+      content: activePom ? `Row settings (${activePom.pomCode})` : 'Row settings',
+    },
+    ...(!isReadOnly
+      ? [
+          { id: 'bulk-check', textValue: 'Bulk check', content: 'Bulk check' },
+          { id: 'recalculate', textValue: 'Recalculate sizes', content: 'Recalculate sizes' },
+        ]
+      : []),
+    {
+      id: 'toggle-diagram',
+      textValue: diagramOpen ? 'Hide diagram' : 'Show diagram',
+      content: diagramOpen ? 'Hide diagram' : 'Show diagram',
+    },
+  ];
+  const mobileDisabledKeys = [
+    ...(!activePom ? ['row-settings'] : []),
+    ...(!isReadOnly && rows.length === 0 ? ['bulk-check'] : []),
+  ];
+
+  const handleMobileAction = (actionKey: string) => {
+    if (actionKey === 'row-settings') openRowSettings();
+    else if (actionKey === 'bulk-check') openBulkCheck();
+    else if (actionKey === 'recalculate') handleRecalculateAll();
+    else if (actionKey === 'toggle-diagram') setDiagramOpen(open => !open);
+  };
+
+  const tableContainer = (
+    <div className="relative min-w-0 rounded-card">
+      <div
+        ref={scrollRegionRef}
+        onScroll={updateScrollShadows}
+        className="max-w-full overflow-x-auto rounded-card bg-surface"
+        data-scroll-region
+      >
+        <table
+          role="grid"
+          aria-label="Measurements"
+          aria-rowcount={rows.length + 1}
+          aria-colcount={columns.length + 1}
+          className="w-max min-w-full border-collapse text-left"
+          onKeyDown={onGridKeyDown}
+          onPaste={onPaste}
+        >
+          <thead>
+            <tr role="row" aria-rowindex={1}>
+              <th
+                scope="col"
+                className={`sticky left-0 z-10 min-w-44 border-r border-line bg-wash px-4 py-3 text-[15px] font-semibold ${
+                  scrollShadows.left ? 'shadow-[4px_0_8px_-4px_var(--color-line-control)]' : ''
+                }`}
+              >
+                <table.FlexRender header={table.getHeaderGroups()[0].headers[0]} />
+              </th>
+              {headings.map((heading, index) => (
+                <th
+                  key={`${index}:${heading.label}`}
+                  scope="col"
+                  aria-label={heading.ariaLabel !== heading.label ? heading.ariaLabel : undefined}
+                  title={heading.ariaLabel !== heading.label ? heading.ariaLabel : undefined}
+                  className={`whitespace-nowrap bg-wash px-2.5 py-3 text-right text-[15px] font-semibold ${
+                    index === 2 ? 'min-w-[84px]' : 'min-w-[68px]'
+                  }`}
+                >
+                  {heading.label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {pageRows.map((pom, rowIndex) => (
+              <tr key={pom.id} role="row" aria-rowindex={pageStart + rowIndex + 2} className="border-t border-line">
+                {[null, ...columns].map((column, columnIndex) => {
+                  const isActive = rowIndex === activeRow && columnIndex === active.column;
+                  const isEditing = isActive && editing !== null;
+                  const locked = column ? lockedReason(pom, column) : null;
+                  const common = {
+                    ref: (el: HTMLTableCellElement | null) => {
+                      if (el) cellRefs.current.set(key(rowIndex, columnIndex), el);
+                      else cellRefs.current.delete(key(rowIndex, columnIndex));
+                    },
+                    tabIndex: isActive ? 0 : -1,
+                    'aria-colindex': columnIndex + 1,
+                    'aria-selected': isActive,
+                    onClick: () => {
+                      if (rowIndex !== activeRow || columnIndex !== active.column) {
+                        editOpen.current = false;
+                        setEditing(null);
+                      }
+                      focusWanted.current = true;
+                      setActive({ row: rowIndex, column: columnIndex });
+                    },
+                    onDoubleClick: () => {
+                      if (columnIndex > 0) startEditing();
+                    },
+                  };
+                  if (column === null) {
+                    return (
+                      <th
+                        key="name"
+                        scope="row"
+                        role="rowheader"
+                        {...common}
+                        className={`sticky left-0 z-10 min-w-44 max-w-72 border-r border-line bg-surface px-4 py-2 font-normal outline-hidden focus:outline-3 focus:outline-solid focus:-outline-offset-3 focus:outline-focus ${
+                          scrollShadows.left ? 'shadow-[4px_0_8px_-4px_var(--color-line-control)]' : ''
+                        }`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <span className="font-mono text-[13px] text-muted">{pom.pomCode}</span>
+                          {pom.linkedDrawingAnnotationIds.length > 0 && (
+                            <span className="inline-flex items-center gap-1 font-mono text-[13px] text-accent">
+                              <Link2 className="size-3.5" aria-hidden />
+                              Pin ({pom.linkedDrawingAnnotationIds.length})
+                            </span>
+                          )}
+                        </span>
+                        <span className="block [overflow-wrap:anywhere]" dir="auto">
+                          {pom.name}
+                        </span>
+                      </th>
+                    );
+                  }
+                  return (
+                    <td
+                      key={columnKey(column)}
+                      role="gridcell"
+                      {...common}
+                      aria-readonly={isReadOnly || locked !== null || undefined}
+                      data-cell={`${pom.pomCode}:${columnKey(column)}`}
+                      className={`h-14 whitespace-nowrap px-2 text-right font-mono tabular-nums outline-hidden focus:outline-3 focus:outline-solid focus:-outline-offset-3 focus:outline-focus ${
+                        locked ? 'text-muted' : ''
+                      } ${columnIndex === 3 ? 'min-w-[84px]' : 'min-w-[68px]'}`}
+                      title={locked ?? undefined}
+                    >
+                      {isEditing ? (
+                        <div className="flex flex-col items-end gap-1">
+                          <input
+                            data-own-undo
+                            autoFocus
+                            inputMode="decimal"
+                            aria-label={`${pom.name}, ${headings[columnIndex - 1].ariaLabel}`}
+                            aria-invalid={editing.error ? true : undefined}
+                            value={editing.text}
+                            onChange={event => setEditing({ text: event.target.value })}
+                            onKeyDown={event => {
+                              if (event.key === 'Enter') {
+                                event.preventDefault();
+                                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                                finishEditing(1);
+                              } else if (event.key === 'Escape') {
+                                event.preventDefault();
+                                editOpen.current = false;
+                                setEditing(null);
+                                focusWanted.current = true;
+                              } else if (event.key === 'Tab') {
+                                finishEditing(0);
+                              }
+                            }}
+                            onBlur={() => finishEditing(0)}
+                            className="h-11 w-full min-w-[56px] rounded-button border border-line-control bg-raised px-2 text-right font-mono text-body outline-hidden focus:outline-3 focus:outline-solid focus:outline-focus"
+                          />
+                          {editing.error && (
+                            <span className="max-w-56 whitespace-normal text-left font-display text-[13px] text-danger">
+                              {editing.error}
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        shown(pom, column)
+                      )}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {scrollShadows.left && (
+        <div
+          aria-hidden
+          data-testid="measurement-table-scroll-left"
+          className="pointer-events-none absolute inset-y-0 left-0 z-20 w-6 rounded-l-card bg-gradient-to-r from-surface/90 to-transparent"
+          style={{ boxShadow: 'inset 8px 0 10px -8px var(--color-line-control)' }}
+        />
+      )}
+      {scrollShadows.right && (
+        <div
+          aria-hidden
+          data-testid="measurement-table-scroll-right"
+          className="pointer-events-none absolute inset-y-0 right-0 z-20 w-7 rounded-r-card bg-gradient-to-l from-surface via-surface/80 to-transparent"
+          style={{ boxShadow: 'inset -8px 0 10px -8px var(--color-line-control)' }}
+        />
+      )}
+    </div>
+  );
+
   return (
-    <div className="flex flex-col gap-4 font-display text-body text-text" data-testid="measurement-table">
-      {/* Toolbar: search, add, row settings, bulk check, recalculate */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="w-full sm:w-72">
+    <div className="flex flex-col gap-3 sm:gap-4 font-display text-body text-text" data-testid="measurement-table">
+      {/* Toolbar: search, add, row settings, bulk check, recalculate, diagram toggle */}
+      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2" data-testid="measurement-table-toolbar">
+        <div className="w-full sm:w-64 sm:shrink-0">
           <SearchField
             label="Search measurements"
             hideLabel
@@ -344,16 +599,30 @@ export function MeasurementTable({
             }}
           />
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            size="small"
-            isDisabled={!activePom}
-            onPress={() => {
-              if (!activePom) return;
-              setFocusFormula(false);
-              setSettingsPomId(activePom.id);
-            }}
-          >
+        {/* Mobile compact actions (< sm): Add measurement + Actions menu */}
+        <div className="flex items-center gap-2 sm:hidden">
+          {!isReadOnly && (
+            <Button size="small" onPress={handleAddRow}>
+              <Plus className="size-4" aria-hidden />
+              Add measurement
+            </Button>
+          )}
+          <DeferredMenu
+            label="Table actions"
+            trigger={
+              <Button size="small">
+                <MoreHorizontal className="size-4" aria-hidden />
+                Actions
+              </Button>
+            }
+            items={mobileMenuItems}
+            disabledKeys={mobileDisabledKeys}
+            onAction={actionKey => handleMobileAction(String(actionKey))}
+          />
+        </div>
+        {/* Desktop & tablet inline actions (>= sm) */}
+        <div className="hidden sm:contents">
+          <Button size="small" isDisabled={!activePom} onPress={openRowSettings}>
             <SlidersHorizontal className="size-4" aria-hidden />
             {activePom ? `Row settings (${activePom.pomCode})` : 'Row settings'}
           </Button>
@@ -363,15 +632,7 @@ export function MeasurementTable({
                 <Plus className="size-4" aria-hidden />
                 Add measurement
               </Button>
-              <Button
-                size="small"
-                variant="quiet"
-                isDisabled={rows.length === 0}
-                onPress={() => {
-                  setBulkInitialIds([]);
-                  setBulkOpen(true);
-                }}
-              >
+              <Button size="small" variant="quiet" isDisabled={rows.length === 0} onPress={openBulkCheck}>
                 <CheckSquare className="size-4" aria-hidden />
                 Bulk check
               </Button>
@@ -381,6 +642,15 @@ export function MeasurementTable({
               </Button>
             </>
           )}
+          <Button
+            size="small"
+            aria-pressed={diagramOpen}
+            onPress={() => setDiagramOpen(open => !open)}
+            className="sm:ml-auto"
+          >
+            <Shirt className="size-4" aria-hidden />
+            {diagramOpen ? 'Hide diagram' : 'Show diagram'}
+          </Button>
         </div>
       </div>
 
@@ -391,11 +661,10 @@ export function MeasurementTable({
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-2 text-[15px] text-muted">
-        <p className="m-0">
+        <p className="m-0 hidden md:block">
           Arrows move · Enter or F2 to type · Esc to cancel · paste from a spreadsheet · Cmd/Ctrl+Z to undo
-          <span className="lg:hidden"> · Scroll the table sideways to see all sizes.</span>
         </p>
-        <p className="m-0 font-mono text-[14px] font-semibold text-text" data-testid="measurement-table-unit">
+        <p className="m-0 font-mono text-[14px] font-semibold text-text md:ml-auto" data-testid="measurement-table-unit">
           Unit: {project.baseMeasurementUnit === 'in' ? 'Inches (in)' : project.baseMeasurementUnit === 'mm' ? 'Millimetres (mm)' : 'Centimetres (cm)'}
           {project.pointsOfMeasure.some(p => p.unit !== project.baseMeasurementUnit) ? ' · mixed rows' : ''}
         </p>
@@ -405,153 +674,25 @@ export function MeasurementTable({
         <p className="rounded-card bg-raised p-4 text-[15px] text-muted">
           {searchQuery.trim() ? 'No measurements match your search.' : 'No measurements added yet.'}
         </p>
-      ) : (
+      ) : diagramOpen ? (
         <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_20rem] xl:items-start">
-        <div className="max-w-full overflow-x-auto rounded-card bg-surface" data-scroll-region>
-          <table
-            role="grid"
-            aria-label="Measurements"
-            aria-rowcount={rows.length + 1}
-            aria-colcount={columns.length + 1}
-            className="w-max min-w-full border-collapse text-left"
-            onKeyDown={onGridKeyDown}
-            onPaste={onPaste}
-          >
-            <thead>
-              <tr role="row" aria-rowindex={1}>
-                <th scope="col" className="sticky left-0 z-10 min-w-56 bg-wash px-4 py-3 text-[15px] font-semibold">
-                  <table.FlexRender header={table.getHeaderGroups()[0].headers[0]} />
-                </th>
-                {headings.map((heading, index) => (
-                  <th
-                    key={heading}
-                    scope="col"
-                    className={`bg-wash px-3 py-3 text-right text-[15px] font-semibold ${index >= 3 ? 'min-w-[88px]' : 'min-w-28'}`}
-                  >
-                    {heading}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {pageRows.map((pom, rowIndex) => (
-                <tr key={pom.id} role="row" aria-rowindex={pageStart + rowIndex + 2} className="border-t border-line">
-                  {[null, ...columns].map((column, columnIndex) => {
-                    const isActive = rowIndex === activeRow && columnIndex === active.column;
-                    const isEditing = isActive && editing !== null;
-                    const locked = column ? lockedReason(pom, column) : null;
-                    const common = {
-                      ref: (el: HTMLTableCellElement | null) => {
-                        if (el) cellRefs.current.set(key(rowIndex, columnIndex), el);
-                        else cellRefs.current.delete(key(rowIndex, columnIndex));
-                      },
-                      tabIndex: isActive ? 0 : -1,
-                      'aria-colindex': columnIndex + 1,
-                      'aria-selected': isActive,
-                      onClick: () => {
-                        if (rowIndex !== activeRow || columnIndex !== active.column) {
-                          editOpen.current = false;
-                          setEditing(null);
-                        }
-                        focusWanted.current = true;
-                        setActive({ row: rowIndex, column: columnIndex });
-                      },
-                      onDoubleClick: () => {
-                        if (columnIndex > 0) startEditing();
-                      },
-                    };
-                    if (column === null) {
-                      return (
-                        <th
-                          key="name"
-                          scope="row"
-                          role="rowheader"
-                          {...common}
-                          className="sticky left-0 z-10 min-w-56 max-w-80 bg-surface px-4 py-2 font-normal outline-hidden focus:outline-3 focus:outline-solid focus:-outline-offset-3 focus:outline-focus"
-                        >
-                          <span className="flex items-center gap-2">
-                            <span className="font-mono text-[13px] text-muted">{pom.pomCode}</span>
-                            {pom.linkedDrawingAnnotationIds.length > 0 && (
-                              <span className="inline-flex items-center gap-1 font-mono text-[13px] text-accent">
-                                <Link2 className="size-3.5" aria-hidden />
-                                Pin ({pom.linkedDrawingAnnotationIds.length})
-                              </span>
-                            )}
-                          </span>
-                          <span className="block [overflow-wrap:anywhere]" dir="auto">
-                            {pom.name}
-                          </span>
-                        </th>
-                      );
-                    }
-                    return (
-                      <td
-                        key={columnKey(column)}
-                        role="gridcell"
-                        {...common}
-                        aria-readonly={isReadOnly || locked !== null || undefined}
-                        data-cell={`${pom.pomCode}:${columnKey(column)}`}
-                        className={`h-14 px-2 text-right font-mono tabular-nums outline-hidden focus:outline-3 focus:outline-solid focus:-outline-offset-3 focus:outline-focus ${
-                          locked ? 'text-muted' : ''
-                        } ${columnIndex >= 4 ? 'min-w-[88px]' : 'min-w-28'}`}
-                        title={locked ?? undefined}
-                      >
-                        {isEditing ? (
-                          <div className="flex flex-col items-end gap-1">
-                            <input
-                              data-own-undo
-                              autoFocus
-                              inputMode="decimal"
-                              aria-label={`${pom.name}, ${headings[columnIndex - 1]}`}
-                              aria-invalid={editing.error ? true : undefined}
-                              value={editing.text}
-                              onChange={event => setEditing({ text: event.target.value })}
-                              onKeyDown={event => {
-                                if (event.key === 'Enter') {
-                                  event.preventDefault();
-                                  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-                                  finishEditing(1);
-                                } else if (event.key === 'Escape') {
-                                  event.preventDefault();
-                                  editOpen.current = false;
-                                  setEditing(null);
-                                  focusWanted.current = true;
-                                } else if (event.key === 'Tab') {
-                                  finishEditing(0);
-                                }
-                              }}
-                              onBlur={() => finishEditing(0)}
-                              className="h-11 w-full min-w-[72px] rounded-button border border-line-control bg-raised px-2 text-right font-mono text-body outline-hidden focus:outline-3 focus:outline-solid focus:outline-focus"
-                            />
-                            {editing.error && (
-                              <span className="max-w-56 text-left font-display text-[13px] text-danger">
-                                {editing.error}
-                              </span>
-                            )}
-                          </div>
-                        ) : (
-                          shown(pom, column)
-                        )}
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          {tableContainer}
+          <div className="order-first xl:order-last">
+            <MeasurementDiagramPanel
+              project={project}
+              rows={rows}
+              activePom={activePom ?? rows[0]}
+              isReadOnly={isReadOnly}
+              onSelectPom={pomId => {
+                const idx = pageRows.findIndex(r => r.id === pomId);
+                if (idx >= 0) setActive(prev => ({ ...prev, row: idx }));
+              }}
+              onChangeProjectDraft={onChangeProjectDraft}
+            />
+          </div>
         </div>
-        <MeasurementDiagramPanel
-          project={project}
-          rows={rows}
-          activePom={activePom ?? rows[0]}
-          isReadOnly={isReadOnly}
-          onSelectPom={pomId => {
-            const idx = pageRows.findIndex(r => r.id === pomId);
-            if (idx >= 0) setActive(prev => ({ ...prev, row: idx }));
-          }}
-          onChangeProjectDraft={onChangeProjectDraft}
-        />
-        </div>
+      ) : (
+        tableContainer
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
