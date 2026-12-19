@@ -27,7 +27,7 @@ const KIND_CHOICES: Choice[] = (Object.keys(KIND_NAMES) as ProductCategoryId[]).
   id,
   name: KIND_NAMES[id],
   help: KIND_HELP[id],
-  picture: <GarmentPicture categoryId={id} decorative className="size-20 text-text" />,
+  picture: <GarmentPicture categoryId={id} decorative className="size-20 text-text short:size-11" />,
 }));
 
 const VIEW_CHOICES: Choice[] = [
@@ -135,7 +135,7 @@ function NewPackSteps({
   };
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-6 short:gap-3">
       <StepFlow
         label={NEW_PACK.title}
         finishLabel={isCreating ? NEW_PACK.creating : NEW_PACK.create}
@@ -153,7 +153,7 @@ function NewPackSteps({
             isComplete: kindComplete,
             whyNotComplete: kind === 'custom_category' ? NEW_PACK.needCustomName : NEW_PACK.needKind,
             content: (
-              <div className="flex flex-col gap-6">
+              <div className="flex flex-col gap-6 short:gap-3">
                 <ChoiceCards label={NEW_PACK.steps.kind} hideLabel choices={KIND_CHOICES} value={kind} onChange={chooseKind} />
                 {kind === 'custom_category' && (
                   <TextField label={NEW_PACK.customName} value={customName} onChange={setCustomName} description="For example, Dog harness." />
