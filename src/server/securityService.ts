@@ -1,5 +1,13 @@
 import crypto from 'node:crypto';
-import { AuditAction, AuditEvent, AuditEventSchema, WorkspaceRole, WorkspaceRoleSchema } from '../domain/schemas';
+import {
+  AuditAction,
+  AuditEvent,
+  AuditEventSchema,
+  BrandRole,
+  BrandRoleSchema,
+  WorkspaceRole,
+  WorkspaceRoleSchema,
+} from '../domain/schemas';
 import {
   AuthenticationError,
   AuthorizationError,
@@ -26,6 +34,32 @@ export const DEFAULT_INVITATION_TTL_HOURS = Math.max(
   Number.parseInt(process.env.INVITATION_TTL_HOURS || '72', 10) || 72
 );
 export const DEFAULT_RECOVERY_TTL_MINUTES = 30;
+export const DEFAULT_INVITE_BASE_URL = 'http://127.0.0.1:3100';
+
+/**
+ * Builds a full magic invite URL containing `?invite={rawToken}`.
+ */
+export function buildInviteUrl(rawToken: string, baseUrl?: string | null): string {
+  const candidate = (baseUrl || '').trim() || DEFAULT_INVITE_BASE_URL;
+  const normalizedBase = candidate.replace(/\/+$/, '');
+  return `${normalizedBase}/?invite=${encodeURIComponent(rawToken)}`;
+}
+
+/**
+ * Normalizes a persisted `brand_role` value for `customer` accounts, keeping legacy rows backward compatible.
+ */
+export function normalizeBrandRole(
+  role: WorkspaceRole,
+  brandRole?: string | null,
+  isOrgOwner?: number | boolean | null
+): BrandRole | undefined {
+  if (role !== 'customer') return undefined;
+  if (Number(isOrgOwner ?? 0) === 1 || isOrgOwner === true) return 'owner';
+  if (brandRole === 'owner' || brandRole === 'editor' || brandRole === 'viewer') {
+    return brandRole;
+  }
+  return 'editor';
+}
 
 /**
  * Generates a cryptographically secure random base64url token (default 32 bytes = 256 bits).
@@ -305,7 +339,9 @@ export interface IEmailDeliveryAdapter {
     recipientEmail: string;
     organizationName: string;
     role: WorkspaceRole;
+    brandRole?: BrandRole;
     rawToken: string;
+    inviteUrl?: string;
     expiresAt: string;
   }): Promise<void>;
   sendPasswordRecoveryEmail(params: {
@@ -333,7 +369,9 @@ export class SqliteDevEmailCaptureAdapter implements IEmailDeliveryAdapter {
     recipientEmail: string;
     organizationName: string;
     role: WorkspaceRole;
+    brandRole?: BrandRole;
     rawToken: string;
+    inviteUrl?: string;
     expiresAt: string;
   }): Promise<void> {
     if (this.env.NODE_ENV === 'production') {
@@ -342,7 +380,11 @@ export class SqliteDevEmailCaptureAdapter implements IEmailDeliveryAdapter {
     }
     const id = `eml_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
     const subject = `RUN APPAREL Tech Pack Studio — Workspace Invitation (${params.organizationName})`;
-    const body = `You have been invited to join ${params.organizationName} as "${params.role}". Single-use invitation expires at ${params.expiresAt}.`;
+    const roleLabel = params.role === 'customer' && params.brandRole ? `${params.role} (${params.brandRole})` : params.role;
+    const inviteUrl =
+      params.inviteUrl ||
+      buildInviteUrl(params.rawToken, this.env.PUBLIC_APP_URL || this.env.APP_BASE_URL);
+    const body = `You have been invited to join ${params.organizationName} as "${roleLabel}". Open your invite link to join: ${inviteUrl} (expires at ${params.expiresAt}).`;
     await this.driver
       .prepare(
         `INSERT INTO dev_email_outbox (
@@ -465,6 +507,7 @@ export class AccountSessionService {
   public readonly emailAdapter: IEmailDeliveryAdapter;
   public readonly rateLimiter: AuthRateLimiter;
   public readonly ipRateLimiter: AuthRateLimiter;
+  private readonly env: NodeJS.ProcessEnv;
 
   constructor(
     private readonly driver: ID1CompatibleSqlDriver,
@@ -475,8 +518,9 @@ export class AccountSessionService {
       env?: NodeJS.ProcessEnv;
     }
   ) {
+    this.env = options?.env ?? process.env;
     this.emailAdapter =
-      options?.emailAdapter ?? new SqliteDevEmailCaptureAdapter(driver, options?.env ?? process.env);
+      options?.emailAdapter ?? new SqliteDevEmailCaptureAdapter(driver, this.env);
     this.rateLimiter = options?.rateLimiter ?? new AuthRateLimiter(6, 60_000, 10_000);
     this.ipRateLimiter = options?.ipRateLimiter ?? new AuthRateLimiter(20, 60_000, 10_000);
   }
@@ -677,11 +721,13 @@ export class AccountSessionService {
     input: {
       email: string;
       role: WorkspaceRole;
+      brandRole?: BrandRole;
       organizationId?: string;
       organizationName?: string;
       expiresInHours?: number;
+      inviteBaseUrl?: string;
     }
-  ): Promise<{ invitation: InvitationRecord; rawToken: string }> {
+  ): Promise<{ invitation: InvitationRecord; rawToken: string; inviteUrl: string }> {
     if (actor.role !== 'admin') {
       await this.recordAudit({
         actorUserId: actor.userId,
@@ -729,6 +775,16 @@ export class AccountSessionService {
     const tokenHash = hashOpaqueToken(rawToken);
     const invitationId = `invrec_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
     const slug = targetOrgId.replace(/[^a-z0-9-]/gi, '-').toLowerCase();
+    const resolvedBrandRole: BrandRole | undefined =
+      parsedRole === 'customer'
+        ? input.brandRole
+          ? BrandRoleSchema.parse(input.brandRole)
+          : 'editor'
+        : undefined;
+    const inviteUrl = buildInviteUrl(
+      rawToken,
+      input.inviteBaseUrl || this.env.PUBLIC_APP_URL || this.env.APP_BASE_URL
+    );
 
     await this.driver.batch([
       this.driver
@@ -748,15 +804,16 @@ export class AccountSessionService {
       this.driver
         .prepare(
           `INSERT INTO invitations (
-            id, token_hash, email, role, organization_id, organization_name,
+            id, token_hash, email, role, brand_role, organization_id, organization_name,
             invited_by_user_id, status, expires_at, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
         )
         .bind(
           invitationId,
           tokenHash,
           email,
           parsedRole,
+          resolvedBrandRole ?? null,
           targetOrgId,
           targetOrgName,
           actor.userId,
@@ -769,7 +826,9 @@ export class AccountSessionService {
       recipientEmail: email,
       organizationName: targetOrgName,
       role: parsedRole,
+      brandRole: resolvedBrandRole,
       rawToken,
+      inviteUrl,
       expiresAt: expiresAtIso,
     });
 
@@ -779,7 +838,13 @@ export class AccountSessionService {
       organizationId: actor.organizationId,
       action: 'auth.invitation_created',
       summary: `Issued ${parsedRole} invitation to ${email} for organization ${targetOrgName}`,
-      metadata: { invitationId, role: parsedRole, targetOrganizationId: targetOrgId, expiresAt: expiresAtIso },
+      metadata: {
+        invitationId,
+        role: parsedRole,
+        brandRole: resolvedBrandRole,
+        targetOrganizationId: targetOrgId,
+        expiresAt: expiresAtIso,
+      },
     });
 
     return {
@@ -787,6 +852,7 @@ export class AccountSessionService {
         id: invitationId,
         email,
         role: parsedRole,
+        brandRole: resolvedBrandRole,
         organizationId: targetOrgId,
         organizationName: targetOrgName,
         invitedByUserId: actor.userId,
@@ -797,6 +863,7 @@ export class AccountSessionService {
         createdAt: nowIso,
       },
       rawToken,
+      inviteUrl,
     };
   }
 
@@ -807,6 +874,7 @@ export class AccountSessionService {
     id: string;
     email: string;
     role: WorkspaceRole;
+    brandRole?: BrandRole;
     organizationId: string;
     organizationName: string;
     status: 'pending' | 'accepted' | 'cancelled' | 'expired';
@@ -818,7 +886,7 @@ export class AccountSessionService {
     const tokenHash = hashOpaqueToken(rawToken.trim());
     const row = await this.driver
       .prepare(
-        `SELECT id, email, role, organization_id, organization_name, status, expires_at
+        `SELECT id, email, role, brand_role, organization_id, organization_name, status, expires_at
          FROM invitations WHERE token_hash = ?`
       )
       .bind(tokenHash)
@@ -826,6 +894,7 @@ export class AccountSessionService {
         id: string;
         email: string;
         role: WorkspaceRole;
+        brand_role?: string | null;
         organization_id: string;
         organization_name: string;
         status: 'pending' | 'accepted' | 'cancelled' | 'expired';
@@ -849,6 +918,7 @@ export class AccountSessionService {
       id: row.id,
       email: row.email,
       role: row.role,
+      brandRole: normalizeBrandRole(row.role, row.brand_role, false),
       organizationId: row.organization_id,
       organizationName: row.organization_name,
       status,
@@ -936,8 +1006,9 @@ export class AccountSessionService {
     const { passwordHashHex, saltHex } = await hashPasswordScrypt(input.password);
     const nowIso = new Date().toISOString();
 
-    // First customer in a brand organization becomes that brand's owner (`is_org_owner = 1`).
+    // First customer in a brand organization becomes that brand's owner (`is_org_owner = 1`, `brand_role = 'owner'`).
     let isOrgOwnerFlag = 0;
+    let effectiveBrandRole: BrandRole | undefined;
     if (inspected.role === 'customer') {
       const existingOrgCustomer = await this.driver
         .prepare("SELECT COUNT(*) as cnt FROM users WHERE organization_id = ? AND role = 'customer'")
@@ -945,6 +1016,9 @@ export class AccountSessionService {
         .first<{ cnt: number }>();
       if (Number(existingOrgCustomer?.cnt ?? 0) === 0) {
         isOrgOwnerFlag = 1;
+        effectiveBrandRole = 'owner';
+      } else {
+        effectiveBrandRole = inspected.brandRole === 'viewer' ? 'viewer' : 'editor';
       }
     }
 
@@ -952,9 +1026,9 @@ export class AccountSessionService {
       this.driver
         .prepare(
           `INSERT INTO users (
-            id, email, display_name, password_hash, password_salt, role,
+            id, email, display_name, password_hash, password_salt, role, brand_role,
             organization_id, organization_name, status, is_org_owner, created_at, updated_at, last_login_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)`
         )
         .bind(
           userId,
@@ -963,6 +1037,7 @@ export class AccountSessionService {
           passwordHashHex,
           saltHex,
           inspected.role,
+          effectiveBrandRole ?? null,
           inspected.organizationId,
           inspected.organizationName,
           isOrgOwnerFlag,
@@ -985,7 +1060,11 @@ export class AccountSessionService {
       organizationId: inspected.organizationId,
       action: 'auth.invitation_accepted',
       summary: `Accepted invitation and activated ${inspected.role} account for ${inspected.email}`,
-      metadata: { invitationId: inspected.id, isOrgOwner: isOrgOwnerFlag === 1 },
+      metadata: {
+        invitationId: inspected.id,
+        isOrgOwner: isOrgOwnerFlag === 1,
+        brandRole: effectiveBrandRole,
+      },
     });
 
     const session = await this.createSessionInternal({
@@ -1002,6 +1081,7 @@ export class AccountSessionService {
         email: inspected.email,
         displayName,
         role: inspected.role,
+        brandRole: effectiveBrandRole,
         organizationId: inspected.organizationId,
         organizationName: inspected.organizationName,
         isOrgOwner: isOrgOwnerFlag === 1,
@@ -1099,7 +1179,7 @@ export class AccountSessionService {
 
     const row = await this.driver
       .prepare(
-        `SELECT id, email, display_name, password_hash, password_salt, role,
+        `SELECT id, email, display_name, password_hash, password_salt, role, brand_role,
                 organization_id, organization_name, status, is_org_owner, created_at, updated_at, last_login_at
          FROM users WHERE email = ?`
       )
@@ -1111,6 +1191,7 @@ export class AccountSessionService {
         password_hash: string;
         password_salt: string;
         role: WorkspaceRole;
+        brand_role?: string | null;
         organization_id: string;
         organization_name: string;
         status: 'active' | 'suspended' | 'pending_activation';
@@ -1204,6 +1285,7 @@ export class AccountSessionService {
         email: row.email,
         displayName: row.display_name,
         role: row.role,
+        brandRole: normalizeBrandRole(row.role, row.brand_role, row.is_org_owner),
         organizationId: row.organization_id,
         organizationName: row.organization_name,
         isOrgOwner: Boolean(row.is_org_owner),
@@ -1284,6 +1366,7 @@ export class AccountSessionService {
           u.email,
           u.display_name,
           u.role,
+          u.brand_role,
           u.organization_id,
           u.organization_name,
           u.is_org_owner,
@@ -1302,6 +1385,7 @@ export class AccountSessionService {
         email: string;
         display_name: string;
         role: WorkspaceRole;
+        brand_role?: string | null;
         organization_id: string;
         organization_name: string;
         is_org_owner?: number;
@@ -1340,6 +1424,7 @@ export class AccountSessionService {
         displayName: row.display_name,
         email: row.email,
         role: row.role,
+        brandRole: normalizeBrandRole(row.role, row.brand_role, row.is_org_owner),
         organizationId: row.organization_id,
         organizationName: row.organization_name,
         isDevelopmentFixture: false,
@@ -1759,7 +1844,7 @@ export class AccountSessionService {
 
     const rows = await this.driver
       .prepare(
-        `SELECT id, email, role, organization_id, organization_name,
+        `SELECT id, email, role, brand_role, organization_id, organization_name,
                 invited_by_user_id, status, expires_at, accepted_at, accepted_by_user_id, created_at
          FROM invitations ORDER BY created_at DESC`
       )
@@ -1767,6 +1852,7 @@ export class AccountSessionService {
         id: string;
         email: string;
         role: WorkspaceRole;
+        brand_role?: string | null;
         organization_id: string;
         organization_name: string;
         invited_by_user_id: string;
@@ -1782,6 +1868,7 @@ export class AccountSessionService {
       id: r.id,
       email: r.email,
       role: r.role,
+      brandRole: normalizeBrandRole(r.role, r.brand_role, false),
       organizationId: r.organization_id,
       organizationName: r.organization_name,
       invitedByUserId: r.invited_by_user_id,
@@ -1872,10 +1959,10 @@ export class AccountSessionService {
     }
     const rows = await this.driver
       .prepare(
-        `SELECT id, email, display_name, role, status, is_org_owner, created_at, last_login_at
+        `SELECT id, email, display_name, role, brand_role, status, is_org_owner, created_at, last_login_at
          FROM users
          WHERE organization_id = ? AND role = 'customer'
-         ORDER BY is_org_owner DESC, created_at ASC`
+         ORDER BY is_org_owner DESC, CASE WHEN status = 'active' THEN 0 ELSE 1 END ASC, created_at ASC`
       )
       .bind(actor.organizationId)
       .all<{
@@ -1883,22 +1970,27 @@ export class AccountSessionService {
         email: string;
         display_name: string;
         role: WorkspaceRole;
+        brand_role?: string | null;
         status: 'active' | 'suspended' | 'pending_activation';
         is_org_owner?: number;
         created_at: string;
         last_login_at: string | null;
       }>();
 
-    return rows.map((r) => ({
-      id: r.id,
-      email: r.email,
-      displayName: r.display_name,
-      role: r.role,
-      status: r.status,
-      isOrgOwner: Number(r.is_org_owner ?? 0) === 1,
-      createdAt: r.created_at,
-      lastLoginAt: r.last_login_at,
-    }));
+    return rows.map((r) => {
+      const isOrgOwner = Number(r.is_org_owner ?? 0) === 1;
+      return {
+        id: r.id,
+        email: r.email,
+        displayName: r.display_name,
+        role: r.role,
+        brandRole: normalizeBrandRole(r.role, r.brand_role, isOrgOwner) ?? 'editor',
+        status: r.status,
+        isOrgOwner,
+        createdAt: r.created_at,
+        lastLoginAt: r.last_login_at,
+      };
+    });
   }
 
   async listOrganizationInvitations(actor: ActorIdentity): Promise<InvitationRecord[]> {
@@ -1906,7 +1998,7 @@ export class AccountSessionService {
 
     const rows = await this.driver
       .prepare(
-        `SELECT id, email, role, organization_id, organization_name, invited_by_user_id,
+        `SELECT id, email, role, brand_role, organization_id, organization_name, invited_by_user_id,
                 status, expires_at, accepted_at, accepted_by_user_id, created_at
          FROM invitations
          WHERE organization_id = ? AND role = 'customer'
@@ -1917,6 +2009,7 @@ export class AccountSessionService {
         id: string;
         email: string;
         role: WorkspaceRole;
+        brand_role?: string | null;
         organization_id: string;
         organization_name: string;
         invited_by_user_id: string;
@@ -1932,6 +2025,7 @@ export class AccountSessionService {
       id: r.id,
       email: r.email,
       role: r.role,
+      brandRole: normalizeBrandRole(r.role, r.brand_role, false),
       organizationId: r.organization_id,
       organizationName: r.organization_name,
       invitedByUserId: r.invited_by_user_id,
@@ -1948,10 +2042,12 @@ export class AccountSessionService {
     input: {
       email: string;
       role?: string;
+      brandRole?: string;
       organizationId?: string;
       expiresInHours?: number;
+      inviteBaseUrl?: string;
     }
-  ): Promise<{ invitation: InvitationRecord; rawToken: string }> {
+  ): Promise<{ invitation: InvitationRecord; rawToken: string; inviteUrl: string }> {
     await this.verifyActiveBrandOwner(actor);
 
     // Block any privilege-escalation or cross-organization attempt explicitly with 403
@@ -1978,6 +2074,20 @@ export class AccountSessionService {
       throw new AuthorizationError('You can only invite teammates into your own brand workspace.');
     }
 
+    const requestedBrandRole = input.brandRole === undefined ? 'editor' : input.brandRole.trim().toLowerCase();
+    if (requestedBrandRole !== 'editor' && requestedBrandRole !== 'viewer') {
+      await this.recordAudit({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'auth.unauthorized_rejected',
+        summary: `Rejected invalid or privileged brandRole (${input.brandRole}) in brand team invite by ${actor.userId}`,
+        metadata: { requestedBrandRole: input.brandRole },
+      });
+      throw new AuthorizationError('Teammates can only be invited with the editor or viewer brand role.');
+    }
+    const brandRole: BrandRole = requestedBrandRole;
+
     const email = input.email.trim().toLowerCase();
     if (!email || !email.includes('@')) {
       throw new Error('Enter a valid teammate email address.');
@@ -2002,18 +2112,23 @@ export class AccountSessionService {
     const rawToken = `inv_${generateSecureOpaqueToken(32)}`;
     const tokenHash = hashOpaqueToken(rawToken);
     const invitationId = `invrec_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const inviteUrl = buildInviteUrl(
+      rawToken,
+      input.inviteBaseUrl || this.env.PUBLIC_APP_URL || this.env.APP_BASE_URL
+    );
 
     await this.driver
       .prepare(
         `INSERT INTO invitations (
-          id, token_hash, email, role, organization_id, organization_name,
+          id, token_hash, email, role, brand_role, organization_id, organization_name,
           invited_by_user_id, status, expires_at, created_at
-        ) VALUES (?, ?, ?, 'customer', ?, ?, ?, 'pending', ?, ?)`
+        ) VALUES (?, ?, ?, 'customer', ?, ?, ?, ?, 'pending', ?, ?)`
       )
       .bind(
         invitationId,
         tokenHash,
         email,
+        brandRole,
         actor.organizationId,
         actor.organizationName,
         actor.userId,
@@ -2026,7 +2141,9 @@ export class AccountSessionService {
       recipientEmail: email,
       organizationName: actor.organizationName,
       role: 'customer',
+      brandRole,
       rawToken,
+      inviteUrl,
       expiresAt: expiresAtIso,
     });
 
@@ -2035,8 +2152,8 @@ export class AccountSessionService {
       actorRole: actor.role,
       organizationId: actor.organizationId,
       action: 'auth.invitation_created',
-      summary: `Brand owner ${actor.displayName} invited teammate ${email} to ${actor.organizationName}`,
-      metadata: { invitationId, role: 'customer', targetOrganizationId: actor.organizationId },
+      summary: `Brand owner ${actor.displayName} invited teammate ${email} (${brandRole}) to ${actor.organizationName}`,
+      metadata: { invitationId, role: 'customer', brandRole, targetOrganizationId: actor.organizationId },
     });
 
     return {
@@ -2044,6 +2161,7 @@ export class AccountSessionService {
         id: invitationId,
         email,
         role: 'customer',
+        brandRole,
         organizationId: actor.organizationId,
         organizationName: actor.organizationName,
         invitedByUserId: actor.userId,
@@ -2054,6 +2172,7 @@ export class AccountSessionService {
         createdAt: nowIso,
       },
       rawToken,
+      inviteUrl,
     };
   }
 
@@ -2065,7 +2184,7 @@ export class AccountSessionService {
 
     const row = await this.driver
       .prepare(
-        `SELECT id, email, role, organization_id, organization_name, invited_by_user_id,
+        `SELECT id, email, role, brand_role, organization_id, organization_name, invited_by_user_id,
                 status, expires_at, accepted_at, accepted_by_user_id, created_at
          FROM invitations WHERE id = ?`
       )
@@ -2074,6 +2193,7 @@ export class AccountSessionService {
         id: string;
         email: string;
         role: WorkspaceRole;
+        brand_role?: string | null;
         organization_id: string;
         organization_name: string;
         invited_by_user_id: string;
@@ -2119,6 +2239,7 @@ export class AccountSessionService {
       id: row.id,
       email: row.email,
       role: row.role,
+      brandRole: normalizeBrandRole(row.role, row.brand_role, false),
       organizationId: row.organization_id,
       organizationName: row.organization_name,
       invitedByUserId: row.invited_by_user_id,
@@ -2127,6 +2248,335 @@ export class AccountSessionService {
       acceptedAt: row.accepted_at,
       acceptedByUserId: row.accepted_by_user_id,
       createdAt: row.created_at,
+    };
+  }
+
+  /**
+   * Owner-only: Changes an active non-owner brand teammate's role between `editor` and `viewer`.
+   * Blocks self-demotion, owner demotion, and cross-organization changes.
+   */
+  async updateBrandMemberRole(
+    actor: ActorIdentity,
+    targetUserId: string,
+    nextBrandRoleRaw: string
+  ): Promise<TeamMemberSummary> {
+    await this.verifyActiveBrandOwner(actor);
+
+    const requested = (nextBrandRoleRaw ?? '').trim().toLowerCase();
+    if (requested !== 'editor' && requested !== 'viewer') {
+      await this.recordAudit({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'auth.unauthorized_rejected',
+        summary: `Rejected invalid brand role update (${nextBrandRoleRaw}) for ${targetUserId} by ${actor.userId}`,
+        metadata: { targetUserId, requestedBrandRole: nextBrandRoleRaw },
+      });
+      throw new AuthorizationError(
+        requested === 'owner'
+          ? 'Use ownership transfer to assign the brand owner role.'
+          : 'Brand member role must be either editor or viewer.'
+      );
+    }
+    const nextBrandRole: BrandRole = requested;
+
+    const target = await this.driver
+      .prepare(
+        `SELECT id, email, display_name, role, brand_role, status, is_org_owner, created_at, last_login_at, organization_id
+         FROM users WHERE id = ?`
+      )
+      .bind(targetUserId)
+      .first<{
+        id: string;
+        email: string;
+        display_name: string;
+        role: WorkspaceRole;
+        brand_role?: string | null;
+        status: 'active' | 'suspended' | 'pending_activation';
+        is_org_owner?: number;
+        created_at: string;
+        last_login_at: string | null;
+        organization_id: string;
+      }>();
+
+    if (!target) {
+      throw new Error(`Team member "${targetUserId}" not found.`);
+    }
+    if (target.organization_id !== actor.organizationId || target.role !== 'customer') {
+      await this.recordAudit({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'auth.unauthorized_rejected',
+        summary: `Rejected cross-organization member role change (${targetUserId}) by ${actor.userId}`,
+        metadata: { targetUserId },
+      });
+      throw new AuthorizationError('You can only manage teammates within your own brand workspace.');
+    }
+    if (target.id === actor.userId || Number(target.is_org_owner ?? 0) === 1) {
+      await this.recordAudit({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'auth.unauthorized_rejected',
+        summary: `Blocked brand owner self-demotion attempt by ${actor.userId}`,
+        metadata: { targetUserId, requestedBrandRole: nextBrandRole },
+      });
+      throw new AuthorizationError(
+        'You cannot demote the brand owner. Transfer ownership to another active teammate first.'
+      );
+    }
+    if (target.status !== 'active') {
+      throw new Error('Only active teammates can have their role changed.');
+    }
+
+    const previousBrandRole = normalizeBrandRole(target.role, target.brand_role, target.is_org_owner) ?? 'editor';
+    const nowIso = new Date().toISOString();
+
+    await this.driver
+      .prepare('UPDATE users SET brand_role = ?, updated_at = ? WHERE id = ? AND organization_id = ?')
+      .bind(nextBrandRole, nowIso, target.id, actor.organizationId)
+      .run();
+
+    await this.recordAudit({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'auth.role_changed',
+      summary: `Brand owner ${actor.displayName} changed ${target.email} from ${previousBrandRole} to ${nextBrandRole}`,
+      metadata: { targetUserId: target.id, previousBrandRole, newBrandRole: nextBrandRole },
+    });
+
+    return {
+      id: target.id,
+      email: target.email,
+      displayName: target.display_name,
+      role: target.role,
+      brandRole: nextBrandRole,
+      status: target.status,
+      isOrgOwner: false,
+      createdAt: target.created_at,
+      lastLoginAt: target.last_login_at,
+    };
+  }
+
+  /**
+   * Owner-only: Removes a brand teammate by marking their account suspended and immediately
+   * revoking all active sessions. Blocks self-removal and cross-organization removal.
+   */
+  async removeBrandMember(
+    actor: ActorIdentity,
+    targetUserId: string
+  ): Promise<TeamMemberSummary> {
+    await this.verifyActiveBrandOwner(actor);
+
+    const target = await this.driver
+      .prepare(
+        `SELECT id, email, display_name, role, brand_role, status, is_org_owner, created_at, last_login_at, organization_id
+         FROM users WHERE id = ?`
+      )
+      .bind(targetUserId)
+      .first<{
+        id: string;
+        email: string;
+        display_name: string;
+        role: WorkspaceRole;
+        brand_role?: string | null;
+        status: 'active' | 'suspended' | 'pending_activation';
+        is_org_owner?: number;
+        created_at: string;
+        last_login_at: string | null;
+        organization_id: string;
+      }>();
+
+    if (!target) {
+      throw new Error(`Team member "${targetUserId}" not found.`);
+    }
+    if (target.organization_id !== actor.organizationId || target.role !== 'customer') {
+      await this.recordAudit({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'auth.unauthorized_rejected',
+        summary: `Rejected cross-organization member removal (${targetUserId}) by ${actor.userId}`,
+        metadata: { targetUserId },
+      });
+      throw new AuthorizationError('You can only remove teammates from your own brand workspace.');
+    }
+    if (target.id === actor.userId || Number(target.is_org_owner ?? 0) === 1) {
+      await this.recordAudit({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'auth.unauthorized_rejected',
+        summary: `Blocked brand owner self-removal attempt by ${actor.userId}`,
+        metadata: { targetUserId },
+      });
+      throw new AuthorizationError(
+        'You cannot remove yourself as brand owner. Transfer ownership to another active teammate first.'
+      );
+    }
+
+    const nowIso = new Date().toISOString();
+    await this.driver.batch([
+      this.driver
+        .prepare("UPDATE users SET status = 'suspended', updated_at = ? WHERE id = ? AND organization_id = ?")
+        .bind(nowIso, target.id, actor.organizationId),
+      this.driver
+        .prepare('UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL')
+        .bind(nowIso, target.id),
+    ]);
+
+    await this.recordAudit({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'auth.member_removed',
+      summary: `Brand owner ${actor.displayName} removed teammate ${target.email} and revoked all active sessions`,
+      metadata: { targetUserId: target.id, targetEmail: target.email, sessionsRevoked: true },
+    });
+
+    return {
+      id: target.id,
+      email: target.email,
+      displayName: target.display_name,
+      role: target.role,
+      brandRole: normalizeBrandRole(target.role, target.brand_role, false) ?? 'editor',
+      status: 'suspended',
+      isOrgOwner: false,
+      createdAt: target.created_at,
+      lastLoginAt: target.last_login_at,
+    };
+  }
+
+  /**
+   * Owner-only: Atomically transfers brand ownership to another active brand teammate.
+   * The previous owner becomes an `editor` and the target becomes the sole `owner`.
+   */
+  async transferBrandOwnership(
+    actor: ActorIdentity,
+    targetUserId: string
+  ): Promise<{ previousOwner: TeamMemberSummary; newOwner: TeamMemberSummary }> {
+    await this.verifyActiveBrandOwner(actor);
+
+    if (!targetUserId || targetUserId.trim() === actor.userId) {
+      throw new Error('Choose another active teammate to transfer brand ownership to.');
+    }
+
+    const [currentOwner, target] = await Promise.all([
+      this.driver
+        .prepare(
+          `SELECT id, email, display_name, role, brand_role, status, is_org_owner, created_at, last_login_at, organization_id
+           FROM users WHERE id = ?`
+        )
+        .bind(actor.userId)
+        .first<{
+          id: string;
+          email: string;
+          display_name: string;
+          role: WorkspaceRole;
+          brand_role?: string | null;
+          status: 'active' | 'suspended' | 'pending_activation';
+          is_org_owner?: number;
+          created_at: string;
+          last_login_at: string | null;
+          organization_id: string;
+        }>(),
+      this.driver
+        .prepare(
+          `SELECT id, email, display_name, role, brand_role, status, is_org_owner, created_at, last_login_at, organization_id
+           FROM users WHERE id = ?`
+        )
+        .bind(targetUserId.trim())
+        .first<{
+          id: string;
+          email: string;
+          display_name: string;
+          role: WorkspaceRole;
+          brand_role?: string | null;
+          status: 'active' | 'suspended' | 'pending_activation';
+          is_org_owner?: number;
+          created_at: string;
+          last_login_at: string | null;
+          organization_id: string;
+        }>(),
+    ]);
+
+    if (!target) {
+      throw new Error(`Team member "${targetUserId}" not found.`);
+    }
+    if (target.organization_id !== actor.organizationId || target.role !== 'customer') {
+      await this.recordAudit({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'auth.unauthorized_rejected',
+        summary: `Rejected cross-organization ownership transfer (${targetUserId}) by ${actor.userId}`,
+        metadata: { targetUserId },
+      });
+      throw new AuthorizationError('You can only transfer ownership to an active teammate in your own brand workspace.');
+    }
+    if (target.status !== 'active') {
+      throw new Error('Ownership can only be transferred to an active teammate.');
+    }
+    if (!currentOwner) {
+      throw new AuthorizationError('Current brand owner record could not be verified.');
+    }
+
+    const nowIso = new Date().toISOString();
+    await this.driver.batch([
+      this.driver
+        .prepare(
+          `UPDATE users
+           SET is_org_owner = 0, brand_role = 'editor', updated_at = ?
+           WHERE id = ? AND organization_id = ? AND is_org_owner = 1`
+        )
+        .bind(nowIso, currentOwner.id, actor.organizationId),
+      this.driver
+        .prepare(
+          `UPDATE users
+           SET is_org_owner = 1, brand_role = 'owner', updated_at = ?
+           WHERE id = ? AND organization_id = ? AND status = 'active'`
+        )
+        .bind(nowIso, target.id, actor.organizationId),
+    ]);
+
+    await this.recordAudit({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'auth.ownership_transferred',
+      summary: `Brand ownership transferred from ${currentOwner.email} to ${target.email}`,
+      metadata: {
+        previousOwnerUserId: currentOwner.id,
+        newOwnerUserId: target.id,
+        organizationId: actor.organizationId,
+      },
+    });
+
+    return {
+      previousOwner: {
+        id: currentOwner.id,
+        email: currentOwner.email,
+        displayName: currentOwner.display_name,
+        role: currentOwner.role,
+        brandRole: 'editor',
+        status: currentOwner.status,
+        isOrgOwner: false,
+        createdAt: currentOwner.created_at,
+        lastLoginAt: currentOwner.last_login_at,
+      },
+      newOwner: {
+        id: target.id,
+        email: target.email,
+        displayName: target.display_name,
+        role: target.role,
+        brandRole: 'owner',
+        status: target.status,
+        isOrgOwner: true,
+        createdAt: target.created_at,
+        lastLoginAt: target.last_login_at,
+      },
     };
   }
 }
