@@ -5,7 +5,12 @@ import { guardLabDipsOnSave } from '../domain/colourApprovalEngine';
 import { guardFactoryCommentsOnSave, pomForTopic } from '../domain/factoryCommentEngine';
 import { stampThreeDImportsOnSave } from '../domain/threeDEngine';
 import { stampArabicReviewOnSave } from '../domain/complianceSchemas';
-import type { FactoryComment } from '../domain/factoryCommentSchemas';
+import {
+  FactoryCommentMentionSchema,
+  type FactoryComment,
+  type FactoryCommentMention,
+  type FactoryCommentReply,
+} from '../domain/factoryCommentSchemas';
 import { collectReferencedAssetIds } from '../domain/assetReferences';
 import { CostingSheetSchema, type CostingSheet, type StoredCosting } from '../domain/costingSchemas';
 import {
@@ -20,7 +25,6 @@ import {
   CURRENT_SCHEMA_VERSION,
   migrateProjectSchema,
   ProjectRevisionRecord,
-  StaffReviewFeedback,
   SubmissionSnapshotRecord,
   TechPackProject,
   TechPackProjectSchema,
@@ -387,6 +391,73 @@ export class SqliteTechPackStore
     return Number(row?.cnt ?? 0) > 0;
   }
 
+  private async getLatestSubmissionRowsByProjectIdsAsync(projectIds: string[]): Promise<
+    Map<
+      string,
+      {
+        id: string;
+        submitted_revision: number;
+        review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
+        immutable_payload_json: string;
+      }
+    >
+  > {
+    const result = new Map<
+      string,
+      {
+        id: string;
+        submitted_revision: number;
+        review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
+        immutable_payload_json: string;
+      }
+    >();
+    const uniqueProjectIds = Array.from(new Set(projectIds));
+    if (uniqueProjectIds.length === 0) {
+      return result;
+    }
+
+    const CHUNK_SIZE = 500;
+    for (let i = 0; i < uniqueProjectIds.length; i += CHUNK_SIZE) {
+      const chunk = uniqueProjectIds.slice(i, i + CHUNK_SIZE);
+      const placeholders = chunk.map(() => '?').join(', ');
+      const rows = await this.driver
+        .prepare(
+          `SELECT project_id, id, submitted_revision, review_status, immutable_payload_json
+           FROM (
+             SELECT
+               project_id,
+               id,
+               submitted_revision,
+               review_status,
+               immutable_payload_json,
+               ROW_NUMBER() OVER (PARTITION BY project_id ORDER BY submitted_at DESC) AS rn
+             FROM submissions
+             WHERE project_id IN (${placeholders})
+           )
+           WHERE rn = 1`
+        )
+        .bind(...chunk)
+        .all<{
+          project_id: string;
+          id: string;
+          submitted_revision: number;
+          review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
+          immutable_payload_json: string;
+        }>();
+
+      for (const row of rows) {
+        result.set(row.project_id, {
+          id: row.id,
+          submitted_revision: row.submitted_revision,
+          review_status: row.review_status,
+          immutable_payload_json: row.immutable_payload_json,
+        });
+      }
+    }
+
+    return result;
+  }
+
   private async getLatestSubmissionRowAsync(projectId: string): Promise<{
     id: string;
     submitted_revision: number;
@@ -523,17 +594,119 @@ export class SqliteTechPackStore
   }
 
   async listProjects(actor: ActorIdentity, filter?: ProjectListFilter): Promise<TechPackProject[]> {
-    const rows = await this.driver
-      .prepare('SELECT id, payload_json FROM projects ORDER BY updated_at DESC')
-      .all<{ id: string; payload_json: string }>();
+    if (!actor || !actor.userId || !actor.organizationId) {
+      return [];
+    }
+    if (actor.accountStatus && actor.accountStatus !== 'active') {
+      return [];
+    }
+    if (
+      actor.role !== 'customer' &&
+      actor.role !== 'staff' &&
+      actor.role !== 'admin' &&
+      actor.role !== 'factory'
+    ) {
+      return [];
+    }
+
+    const draftFilterClauses: string[] = [];
+    const draftFilterBindings: Array<string | number> = [];
+    if (filter) {
+      if (filter.lifecycleState === 'all_active') {
+        draftFilterClauses.push("p.lifecycle_state != 'archived'");
+      } else if (
+        filter.lifecycleState &&
+        filter.lifecycleState !== 'all'
+      ) {
+        draftFilterClauses.push('p.lifecycle_state = ?');
+        draftFilterBindings.push(filter.lifecycleState);
+      }
+
+      if (filter.categoryId && filter.categoryId !== 'all') {
+        draftFilterClauses.push('p.category_id = ?');
+        draftFilterBindings.push(filter.categoryId);
+      }
+
+      if (filter.folder && filter.folder !== 'all') {
+        draftFilterClauses.push('p.folder = ?');
+        draftFilterBindings.push(filter.folder);
+      }
+
+      if (filter.onlyFavorites) {
+        draftFilterClauses.push('p.is_favorite = 1');
+      }
+    }
+
+    let rows: Array<{ id: string; organization_id: string; payload_json: string }>;
+    if (actor.role === 'customer') {
+      const whereSql = ['p.organization_id = ?', ...draftFilterClauses].join(' AND ');
+      rows = await this.driver
+        .prepare(
+          `SELECT p.id, p.organization_id, p.payload_json
+           FROM projects p
+           WHERE ${whereSql}
+           ORDER BY p.updated_at DESC`
+        )
+        .bind(actor.organizationId, ...draftFilterBindings)
+        .all<{ id: string; organization_id: string; payload_json: string }>();
+    } else if (actor.role === 'staff' || actor.role === 'admin') {
+      const internalBranch = ['p.organization_id = ?', ...draftFilterClauses].join(' AND ');
+      rows = await this.driver
+        .prepare(
+          `SELECT p.id, p.organization_id, p.payload_json
+           FROM projects p
+           WHERE (${internalBranch})
+              OR (p.organization_id != ? AND EXISTS (SELECT 1 FROM submissions s WHERE s.project_id = p.id))
+           ORDER BY p.updated_at DESC`
+        )
+        .bind(actor.organizationId, ...draftFilterBindings, actor.organizationId)
+        .all<{ id: string; organization_id: string; payload_json: string }>();
+    } else {
+      rows = await this.driver
+        .prepare(
+          `SELECT p.id, p.organization_id, p.payload_json
+           FROM projects p
+           WHERE EXISTS (SELECT 1 FROM submissions s WHERE s.project_id = p.id)
+           ORDER BY p.updated_at DESC`
+        )
+        .all<{ id: string; organization_id: string; payload_json: string }>();
+    }
+
+    const parsedCandidates: Array<{
+      workingProject: TechPackProject;
+      canReadDraft: boolean;
+    }> = [];
+    const externalProjectIds: string[] = [];
+
+    for (const row of rows) {
+      const workingProject = migrateProjectSchema(JSON.parse(row.payload_json));
+      const canReadDraft = identityAccessService.canReadWorkingDraft(actor, workingProject);
+      if (!canReadDraft) {
+        if (!identityAccessService.canReadProject(actor, workingProject, true)) {
+          continue;
+        }
+        externalProjectIds.push(workingProject.id);
+      }
+      parsedCandidates.push({ workingProject, canReadDraft });
+    }
+
+    const latestSubmissionsByProjectId =
+      externalProjectIds.length > 0
+        ? await this.getLatestSubmissionRowsByProjectIdsAsync(externalProjectIds)
+        : new Map<
+            string,
+            {
+              id: string;
+              submitted_revision: number;
+              review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
+              immutable_payload_json: string;
+            }
+          >();
 
     const accessibleProjects: TechPackProject[] = [];
-    for (const row of rows) {
-      let project = migrateProjectSchema(JSON.parse(row.payload_json));
-      const canReadDraft = identityAccessService.canReadWorkingDraft(actor, project);
-      const latestSub = !canReadDraft && identityAccessService.canReadProject(actor, project, true)
-        ? await this.getLatestSubmissionRowAsync(project.id)
-        : null;
+    for (const { workingProject, canReadDraft } of parsedCandidates) {
+      let project = workingProject;
+      const latestSub = !canReadDraft ? (latestSubmissionsByProjectId.get(project.id) ?? null) : null;
 
       if (!identityAccessService.canReadProject(actor, project, latestSub !== null)) {
         continue;
@@ -667,7 +840,12 @@ export class SqliteTechPackStore
           sharedWithFactoryOrganizationIds: undefined,
         };
       }
-      return snapshot;
+      // Staff and admin inspecting a customer's submitted snapshot still see live factory sharing & comments.
+      return {
+        ...snapshot,
+        sharedWithFactoryOrganizationIds: workingProject.sharedWithFactoryOrganizationIds,
+        factoryComments: workingProject.factoryComments,
+      };
     }
 
     return workingProject;
@@ -723,7 +901,11 @@ export class SqliteTechPackStore
   }
 
   /** A factory account (or staff) adds a comment to a pack it can read. The server writes every stamp. */
-  async addFactoryAccountComment(actor: ActorIdentity, projectId: string, input: { about: string; text: string }): Promise<FactoryComment> {
+  async addFactoryAccountComment(
+    actor: ActorIdentity,
+    projectId: string,
+    input: { about: string; text: string; mentions?: FactoryCommentMention[] }
+  ): Promise<FactoryComment> {
     if (actor.role !== 'factory' && actor.role !== 'staff' && actor.role !== 'admin') {
       throw new AuthorizationError('Only factory accounts and RUN APPAREL staff can add factory comments.');
     }
@@ -731,6 +913,7 @@ export class SqliteTechPackStore
     const text = input.text.trim().slice(0, 2000);
     if (!text) throw new Error('Write a comment first.');
     const about = (input.about.trim() || 'General').slice(0, 160);
+    const mentions = FactoryCommentMentionSchema.array().max(20).parse(input.mentions ?? []);
     for (let attempt = 0; attempt < 2; attempt++) {
       const row = await this.driver.prepare('SELECT payload_json FROM projects WHERE id = ?').bind(projectId).first<{ payload_json: string }>();
       if (!row) throw new NotFoundError(`Project "${projectId}" was not found.`);
@@ -745,11 +928,13 @@ export class SqliteTechPackStore
         about,
         ...(pomId ? { pomId } : {}),
         text,
+        ...(mentions.length > 0 ? { mentions } : {}),
         revisionLabel: visible.revisionLabel,
         receivedAt: new Date().toISOString(),
         receivedByUserId: actor.userId,
         status: 'open',
         response: '',
+        replies: [],
       };
       const next = TechPackProjectSchema.parse({ ...working, factoryComments: [...(working.factoryComments ?? []), comment] });
       const result = await this.driver
@@ -772,9 +957,190 @@ export class SqliteTechPackStore
     throw new OptimisticConcurrencyError('The pack changed while the comment was saved. Try again.');
   }
 
+  /** Appends a server-stamped threaded reply to an existing factory comment with role & org isolation. */
+  async addFactoryCommentReply(
+    actor: ActorIdentity,
+    projectId: string,
+    commentId: string,
+    input: { text: string; mentions?: FactoryCommentMention[]; status?: FactoryComment['status'] }
+  ): Promise<FactoryComment> {
+    await this.getProjectById(actor, projectId);
+    const text = input.text.trim().slice(0, 2000);
+    if (!text) throw new Error('Write a reply first.');
+    const mentions = FactoryCommentMentionSchema.array().max(20).parse(input.mentions ?? []);
+    const requestedStatus = input.status;
+    if (requestedStatus !== undefined) {
+      if (requestedStatus !== 'open' && requestedStatus !== 'answered' && requestedStatus !== 'resolved') {
+        throw new Error('Invalid comment status.');
+      }
+      if (actor.role === 'factory' && requestedStatus === 'answered') {
+        throw new AuthorizationError('Factory accounts cannot mark a comment as answered.');
+      }
+    }
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const row = await this.driver.prepare('SELECT payload_json FROM projects WHERE id = ?').bind(projectId).first<{ payload_json: string }>();
+      if (!row) throw new NotFoundError(`Project "${projectId}" was not found.`);
+      const working = migrateProjectSchema(JSON.parse(row.payload_json));
+      const existingComments = working.factoryComments ?? [];
+      const target = existingComments.find((c) => c.id === commentId);
+      if (!target) {
+        throw new NotFoundError(`Factory comment "${commentId}" was not found.`);
+      }
+      if (actor.role === 'factory' && target.factoryOrganizationId !== actor.organizationId) {
+        throw new AuthorizationError('Factory accounts can only reply to comments from their own workspace.');
+      }
+
+      const reply: FactoryCommentReply = {
+        id: `fcr_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        authorUserId: actor.userId,
+        authorName: actor.displayName.slice(0, 120),
+        authorRole: actor.role,
+        organizationName: actor.organizationName.slice(0, 140),
+        text,
+        mentions,
+        createdAt: new Date().toISOString(),
+      };
+
+      const nextStatus: FactoryComment['status'] =
+        requestedStatus ??
+        ((actor.role === 'staff' || actor.role === 'admin' || actor.role === 'customer') && target.status === 'open'
+          ? 'answered'
+          : target.status);
+
+      const updatedComment: FactoryComment = {
+        ...target,
+        status: nextStatus,
+        replies: [...(target.replies ?? []), reply],
+      };
+
+      const nextComments = existingComments.map((c) => (c.id === commentId ? updatedComment : c));
+      const next = TechPackProjectSchema.parse({ ...working, factoryComments: nextComments });
+      const result = await this.driver
+        .prepare('UPDATE projects SET payload_json = ? WHERE id = ? AND payload_json = ?')
+        .bind(JSON.stringify(next), projectId, row.payload_json)
+        .run();
+      if (Number(result.changes) === 1) {
+        await this.recordEvent({
+          actorUserId: actor.userId,
+          actorRole: actor.role,
+          organizationId: actor.organizationId,
+          action: 'project.updated',
+          targetProjectId: projectId,
+          summary: `Reply posted by ${actor.displayName} on ${target.about}`,
+          metadata: { commentId, replyId: reply.id, status: nextStatus },
+        });
+        return updatedComment;
+      }
+    }
+    throw new OptimisticConcurrencyError('The pack changed while the reply was saved. Try again.');
+  }
+
+  /** Updates a factory comment thread status with role rules and optimistic concurrency. */
+  async updateFactoryCommentStatus(
+    actor: ActorIdentity,
+    projectId: string,
+    commentId: string,
+    status: FactoryComment['status']
+  ): Promise<FactoryComment> {
+    await this.getProjectById(actor, projectId);
+    if (status !== 'open' && status !== 'answered' && status !== 'resolved') {
+      throw new Error('Invalid comment status.');
+    }
+    if (actor.role === 'factory' && status === 'answered') {
+      throw new AuthorizationError('Factory accounts cannot mark a comment as answered.');
+    }
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const row = await this.driver.prepare('SELECT payload_json FROM projects WHERE id = ?').bind(projectId).first<{ payload_json: string }>();
+      if (!row) throw new NotFoundError(`Project "${projectId}" was not found.`);
+      const working = migrateProjectSchema(JSON.parse(row.payload_json));
+      const existingComments = working.factoryComments ?? [];
+      const target = existingComments.find((c) => c.id === commentId);
+      if (!target) {
+        throw new NotFoundError(`Factory comment "${commentId}" was not found.`);
+      }
+      if (actor.role === 'factory' && target.factoryOrganizationId !== actor.organizationId) {
+        throw new AuthorizationError('Factory accounts can only update comments from their own workspace.');
+      }
+
+      const updatedComment: FactoryComment = {
+        ...target,
+        status,
+      };
+      const nextComments = existingComments.map((c) => (c.id === commentId ? updatedComment : c));
+      const next = TechPackProjectSchema.parse({ ...working, factoryComments: nextComments });
+      const result = await this.driver
+        .prepare('UPDATE projects SET payload_json = ? WHERE id = ? AND payload_json = ?')
+        .bind(JSON.stringify(next), projectId, row.payload_json)
+        .run();
+      if (Number(result.changes) === 1) {
+        await this.recordEvent({
+          actorUserId: actor.userId,
+          actorRole: actor.role,
+          organizationId: actor.organizationId,
+          action: 'project.updated',
+          targetProjectId: projectId,
+          summary: `Comment status changed to ${status} by ${actor.displayName}`,
+          metadata: { commentId, status },
+        });
+        return updatedComment;
+      }
+    }
+    throw new OptimisticConcurrencyError('The pack changed while updating comment status. Try again.');
+  }
+
+  /** Lists active workspace members who can be @mentioned on a project without leaking cross-tenant accounts. */
+  async listMentionableMembersForProject(
+    actor: ActorIdentity,
+    projectId: string
+  ): Promise<Array<{ userId: string; displayName: string; role: 'customer' | 'staff' | 'admin' | 'factory'; organizationName: string }>> {
+    await this.getProjectById(actor, projectId);
+    const row = await this.driver.prepare('SELECT payload_json FROM projects WHERE id = ?').bind(projectId).first<{ payload_json: string }>();
+    if (!row) throw new NotFoundError(`Project "${projectId}" was not found.`);
+    const working = migrateProjectSchema(JSON.parse(row.payload_json));
+
+    const allowedOrgIds = new Set<string>(['org_run_apparel_internal']);
+    if (actor.role === 'factory') {
+      allowedOrgIds.add(actor.organizationId);
+    } else if (actor.role === 'customer') {
+      allowedOrgIds.add(actor.organizationId);
+    } else if (actor.role === 'staff' || actor.role === 'admin') {
+      for (const factoryOrgId of working.sharedWithFactoryOrganizationIds ?? []) {
+        allowedOrgIds.add(factoryOrgId);
+      }
+    }
+
+    const orgList = [...allowedOrgIds];
+    const placeholders = orgList.map(() => '?').join(', ');
+    const rows = await this.driver
+      .prepare(
+        `SELECT id, display_name, role, organization_name
+         FROM users
+         WHERE status = 'active' AND organization_id IN (${placeholders})
+         ORDER BY display_name, id`
+      )
+      .bind(...orgList)
+      .all<{ id: string; display_name: string; role: 'customer' | 'staff' | 'admin' | 'factory'; organization_name: string }>();
+
+    const byId = new Map<string, { userId: string; displayName: string; role: 'customer' | 'staff' | 'admin' | 'factory'; organizationName: string }>();
+    for (const user of rows) {
+      byId.set(user.id, {
+        userId: user.id,
+        displayName: user.display_name,
+        role: user.role,
+        organizationName: user.organization_name,
+      });
+    }
+    return [...byId.values()];
+  }
+
   /** Factory accounts read and comment; they never create or import packs. */
   private assertNotFactory(actor: ActorIdentity, action: string): void {
     if (actor.role === 'factory') throw new AuthorizationError(`Factory accounts cannot ${action}.`);
+    if (actor.role === 'customer' && actor.brandRole === 'viewer') {
+      throw new AuthorizationError(`Viewer accounts cannot ${action}.`);
+    }
   }
 
   async createProject(actor: ActorIdentity, input: CreateProjectInput): Promise<TechPackProject> {
@@ -1517,77 +1883,6 @@ export class SqliteTechPackStore
     return restoredProject;
   }
 
-  async submitProjectToRunApparel(
-    actor: ActorIdentity,
-    projectId: string,
-    customerNotes: string
-  ): Promise<{ project: TechPackProject; submission: SubmissionSnapshotRecord }> {
-    const existing = await this.getProjectById(actor, projectId);
-    if (!identityAccessService.canSubmitProject(actor, existing)) {
-      throw new AuthorizationError(
-        'Only the owning customer organization can submit an active project to RUN APPAREL.'
-      );
-    }
-
-    const nowIso = new Date().toISOString();
-    const updatedProject: TechPackProject = TechPackProjectSchema.parse({
-      ...existing,
-      lifecycleState: 'submitted',
-      updatedAt: nowIso,
-      lastSavedByUserId: actor.userId,
-    });
-
-    const submission: SubmissionSnapshotRecord = {
-      id: `sub_${projectId}_r${updatedProject.revisionNumber}_${Date.now()}`,
-      projectId,
-      submittedRevision: updatedProject.revisionNumber,
-      submittedByUserId: actor.userId,
-      submittedByName: actor.displayName,
-      submittedAt: nowIso,
-      customerNotes: customerNotes.trim(),
-      reviewStatus: 'pending_staff_review',
-      immutablePayloadJson: JSON.stringify(updatedProject),
-      feedbackEntries: [],
-    };
-
-    const savePrjStmt = this.buildSaveProjectStatement(updatedProject);
-    const { stmt: insertRevStmt } = this.buildInsertRevisionStatement(updatedProject, actor.userId);
-    const insertSubStmt = this.driver
-      .prepare(
-        `INSERT INTO submissions (
-          id, project_id, organization_id, submitted_revision, submitted_by_user_id,
-          submitted_by_name, submitted_at, customer_notes, review_status, immutable_payload_json, feedback_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .bind(
-        submission.id,
-        submission.projectId,
-        updatedProject.organizationId,
-        submission.submittedRevision,
-        submission.submittedByUserId,
-        submission.submittedByName,
-        submission.submittedAt,
-        submission.customerNotes,
-        submission.reviewStatus,
-        submission.immutablePayloadJson,
-        JSON.stringify(submission.feedbackEntries)
-      );
-
-    await this.driver.batch([savePrjStmt, insertRevStmt, insertSubStmt]);
-
-    await this.recordEvent({
-      actorUserId: actor.userId,
-      actorRole: actor.role,
-      organizationId: actor.organizationId,
-      action: 'project.submitted',
-      targetProjectId: projectId,
-      summary: `Submitted immutable snapshot ${updatedProject.revisionLabel} of ${updatedProject.style.styleCode} to RUN APPAREL`,
-      metadata: { submissionId: submission.id, revisionNumber: updatedProject.revisionNumber },
-    });
-
-    return { project: updatedProject, submission };
-  }
-
   async listSubmissionsForProject(
     actor: ActorIdentity,
     projectId: string
@@ -1603,25 +1898,6 @@ export class SqliteTechPackStore
          ORDER BY submitted_at DESC`
       )
       .bind(projectId)
-      .all<SubmissionRow>();
-
-    return rows.map(parseSubmissionRow);
-  }
-
-  /**
-   * Lists all submitted snapshots across customer workspaces for authorized RUN APPAREL Staff or Administrators.
-   */
-  async listAllSubmissionsForStaff(actor: ActorIdentity): Promise<SubmissionSnapshotRecord[]> {
-    if (!identityAccessService.canReviewSubmission(actor)) {
-      throw new AuthorizationError('Only RUN APPAREL Staff or Administrators can access the global submissions queue.');
-    }
-
-    const rows = await this.driver
-      .prepare(
-        `SELECT ${submissionColumns}
-         FROM submissions
-         ORDER BY submitted_at DESC`
-      )
       .all<SubmissionRow>();
 
     return rows.map(parseSubmissionRow);
@@ -1663,84 +1939,6 @@ export class SqliteTechPackStore
     }
 
     return parseSubmissionRow(subRow);
-  }
-
-  async recordStaffReview(
-    actor: ActorIdentity,
-    submissionId: string,
-    decision: 'accepted' | 'revision_requested' | 'comment_only',
-    summaryNotes: string
-  ): Promise<SubmissionSnapshotRecord> {
-    if (!identityAccessService.canReviewSubmission(actor)) {
-      throw new AuthorizationError('Only RUN APPAREL Staff or Administrators can record submission reviews.');
-    }
-
-    const subRow = await this.driver
-      .prepare(
-        `SELECT ${submissionColumns}
-         FROM submissions WHERE id = ?`
-      )
-      .bind(submissionId)
-      .first<SubmissionRow>();
-
-    if (!subRow) {
-      throw new NotFoundError(`Submission "${submissionId}" not found.`);
-    }
-
-    const nowIso = new Date().toISOString();
-    const feedback: StaffReviewFeedback = {
-      id: `fb_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      submissionId,
-      projectRevision: subRow.submitted_revision,
-      reviewerUserId: actor.userId,
-      reviewerName: actor.displayName,
-      decision,
-      summaryNotes: summaryNotes.trim(),
-      createdAt: nowIso,
-    };
-
-    const submission = parseSubmissionRow(subRow);
-    const updatedFeedback = [feedback, ...submission.feedbackEntries];
-    const nextReviewStatus =
-      decision === 'comment_only' ? subRow.review_status : decision;
-
-    const updateSubStmt = this.driver
-      .prepare('UPDATE submissions SET review_status = ?, feedback_json = ? WHERE id = ?')
-      .bind(nextReviewStatus, JSON.stringify(updatedFeedback), submissionId);
-
-    const prjRow = await this.driver
-      .prepare('SELECT payload_json FROM projects WHERE id = ?')
-      .bind(subRow.project_id)
-      .first<{ payload_json: string }>();
-
-    if (prjRow) {
-      const prj = migrateProjectSchema(JSON.parse(prjRow.payload_json));
-      if (prj.lifecycleState === 'submitted') {
-        const updatedPrj: TechPackProject = {
-          ...prj,
-          lifecycleState: 'reviewed',
-          updatedAt: nowIso,
-        };
-        const savePrjStmt = this.buildSaveProjectStatement(updatedPrj);
-        await this.driver.batch([updateSubStmt, savePrjStmt]);
-      } else {
-        await updateSubStmt.run();
-      }
-    } else {
-      await updateSubStmt.run();
-    }
-
-    await this.recordEvent({
-      actorUserId: actor.userId,
-      actorRole: actor.role,
-      organizationId: actor.organizationId,
-      action: 'project.reviewed',
-      targetProjectId: subRow.project_id,
-      summary: `Staff review (${decision}) recorded on submission ${submissionId}`,
-      metadata: { submissionId, decision },
-    });
-
-    return { ...submission, reviewStatus: nextReviewStatus, feedbackEntries: updatedFeedback };
   }
 
   async importPortableProject(

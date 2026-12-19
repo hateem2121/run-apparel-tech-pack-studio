@@ -34,6 +34,8 @@ import {
 } from '../domain/schemas';
 import { EphemeralFilesystemR2Driver } from '../server/cloudStorageAbstraction';
 import { ProjectAssetStorageService } from '../server/assetStorageService';
+import { AccountSessionService } from '../server/securityService';
+import { SubmissionWorkflowService } from '../server/submissionWorkflowService';
 
 test('factory PDF places Arabic and Urdu words, brackets, and numbers in reading order', async () => {
   const pdf = await PDFDocument.create();
@@ -70,13 +72,14 @@ test('factory PDF places Arabic and Urdu words, brackets, and numbers in reading
   for (const { input } of lines) assert.ok(operators.includes('/ActualText ' + PDFHexString.fromText(input).toString()));
 });
 
-function createTempStore(prefix: string): { store: SqliteTechPackStore; cleanup: () => void } {
+function createTempStore(prefix: string): { store: SqliteTechPackStore; tmpDir: string; cleanup: () => void } {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `run-tp-m8-${prefix}-`));
   const dbPath = path.join(tmpDir, 'test.sqlite');
   const store = new SqliteTechPackStore(dbPath);
   store.seedDevelopmentStarterIfEmpty();
   return {
     store,
+    tmpDir,
     cleanup: () => {
       try {
         store.driver.close?.();
@@ -929,8 +932,13 @@ test('Milestone 8.5 — 6 Representative Product Archetypes & High-Complexity St
 });
 
 test('Milestone 8.6 — Security, RBAC, Tenant Isolation, Snapshot-Only Staff Access & Export Rate Limiting', async () => {
-  const { store, cleanup } = createTempStore('security');
+  const { store, tmpDir, cleanup } = createTempStore('security');
   try {
+    const workflowService = new SubmissionWorkflowService(
+      store,
+      new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2')),
+      new AccountSessionService(store.driver)
+    );
     const customerAlpha = DEV_FIXTURE_IDENTITIES.customer_alpha;
     const customerBeta = DEV_FIXTURE_IDENTITIES.customer_beta;
     const staffReviewer = DEV_FIXTURE_IDENTITIES.run_staff;
@@ -966,10 +974,14 @@ test('Milestone 8.6 — Security, RBAC, Tenant Isolation, Snapshot-Only Staff Ac
     );
 
     // 3. Customer A submits an immutable snapshot to RUN APPAREL
-    const submitRes = await store.submitProjectToRunApparel(
+    const submitRes = await workflowService.createSubmission(
       customerAlpha,
       'prj_dev_starter_01',
-      'Submitting Rev 1 for RUN APPAREL factory review'
+      {
+        customerNotes: 'Submitting Rev 1 for RUN APPAREL factory review',
+        confirmedByUser: true,
+        includeSubmissionPdf: false,
+      }
     );
     assert.ok(submitRes.submission.id);
 

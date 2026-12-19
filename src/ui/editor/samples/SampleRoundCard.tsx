@@ -1,8 +1,11 @@
 import { useMemo, useRef, useState } from 'react';
-import { Camera, Check, ChevronLeft, ChevronRight, Plus, Ruler, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Camera, Check, ChevronLeft, ChevronRight, MapPin, Plus, Ruler, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { formatDimensionDisplay } from '../../../domain/measurementEngine';
 import {
-  isPendingSampleChange,
+  formatRoundSizes,
+  getSampleSizeMeasurement,
+  isPendingSampleChangeForSize,
+  roundSizeCodes,
   sampleDecisionAllowsChanges,
   summarizeSampleRound,
 } from '../../../domain/sampleEngine';
@@ -18,6 +21,7 @@ import {
   type SampleDecision,
   type SampleMeasurement,
   type SampleRound,
+  type SampleSizeMeasurement,
 } from '../../../domain/sampleSchemas';
 import type { TechPackProject } from '../../../domain/schemas';
 import { Button } from '../../components/Button';
@@ -27,11 +31,20 @@ import { Select, SelectItem } from '../../components/Select';
 import { StatusChip } from '../../components/StatusChip';
 import { TextField } from '../../components/TextField';
 import { SAMPLES_STEP } from '../../copy/terms';
+import { PhotoMarkupDialog } from './PhotoMarkupDialog';
 import {
-  describeSampleMeasurement,
+  describeSampleMeasurementForSize,
   parseDecimalInput,
   pendingSpecChanges,
+  setPhotoAnnotations,
 } from './sampleChanges';
+import {
+  applySamplePasteEdits,
+  formatSamplePasteFeedback,
+  isTabularClipboardText,
+  planSamplePaste,
+  type SamplePasteField,
+} from './sampleClipboard';
 
 export type SampleRoundCardProps = {
   round: SampleRound;
@@ -45,6 +58,11 @@ export type SampleRoundCardProps = {
   onOpenDetails(): void;
   onUpdate(change: (round: SampleRound) => SampleRound): void;
   onUpdateMeasurement(pomId: string, patch: Partial<SampleMeasurement>): void;
+  onUpdateSizeMeasurement?(
+    pomId: string,
+    sizeCode: string,
+    patch: Partial<Pick<SampleSizeMeasurement, 'measuredValue' | 'requestedSpecValue'>>,
+  ): void;
   onAddComment(draft: {
     section: string;
     issue: string;
@@ -71,17 +89,29 @@ export function SampleRoundCard({
   onOpenDetails,
   onUpdate,
   onUpdateMeasurement,
+  onUpdateSizeMeasurement,
   onAddComment,
   onUpdateComment,
   onRemoveComment,
   onUploadPhotos,
   onConfirmApply,
 }: SampleRoundCardProps) {
-  const [viewMode, setViewMode] = useState<'one' | 'all'>(defaultShowAll ? 'all' : 'one');
+  const sizes = useMemo(() => roundSizeCodes(round), [round]);
+  const isMultiSize = sizes.length > 1;
+  const [viewMode, setViewMode] = useState<'one' | 'all' | 'matrix'>(
+    isMultiSize ? 'matrix' : defaultShowAll ? 'all' : 'one',
+  );
+  const [activeSize, setActiveSize] = useState<string>(sizes[0] ?? round.sizeCode);
   const [measureIndex, setMeasureIndex] = useState(0);
   const [measuredDrafts, setMeasuredDrafts] = useState<Record<string, string>>({});
   const [specDrafts, setSpecDrafts] = useState<Record<string, string>>({});
+  const [pasteFeedback, setPasteFeedback] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const [applyOpen, setApplyOpen] = useState(false);
+  const [markupTarget, setMarkupTarget] = useState<{
+    commentId: string;
+    assetId: string;
+    title: string;
+  } | null>(null);
   const [addingComment, setAddingComment] = useState(false);
   const [draftComment, setDraftComment] = useState<{
     section: string;
@@ -92,18 +122,85 @@ export function SampleRoundCard({
     pomId: string;
   }>({ section: '', issue: '', requestedChange: '', priority: 'medium', category: 'fit', pomId: '' });
 
+  const resolvedActiveSize = sizes.includes(activeSize) ? activeSize : sizes[0] ?? round.sizeCode;
   const summary = useMemo(() => summarizeSampleRound(round), [round]);
   const pending = useMemo(() => pendingSpecChanges(project, round), [project, round]);
   const pomsById = useMemo(() => new Map(project.pointsOfMeasure.map(p => [p.id, p])), [project.pointsOfMeasure]);
-  const previousMeasured = useMemo(
-    () => new Map((previous?.measurements ?? []).map(m => [m.pomId, m.measuredValue])),
-    [previous],
+  const removedPomIds = useMemo(
+    () => new Set(round.measurements.filter(m => !pomsById.has(m.pomId)).map(m => m.pomId)),
+    [round.measurements, pomsById],
   );
+  const previousMeasured = useMemo(() => {
+    const map = new Map<string, number | null>();
+    for (const m of previous?.measurements ?? []) {
+      map.set(m.pomId, getSampleSizeMeasurement(m, resolvedActiveSize, previous?.sizeCode).measuredValue);
+    }
+    return map;
+  }, [previous, resolvedActiveSize]);
   const colorway = project.colorways.find(c => c.id === round.colorwayId);
   const decided = round.decision !== 'pending';
   const canApply = !isReadOnly && sampleDecisionAllowsChanges(round) && pending.length > 0;
   const safeIndex = Math.min(measureIndex, Math.max(0, round.measurements.length - 1));
   const currentRow = round.measurements[safeIndex] ?? null;
+
+  const commitSizePatch = (
+    pomId: string,
+    targetSize: string,
+    patch: Partial<Pick<SampleSizeMeasurement, 'measuredValue' | 'requestedSpecValue'>>,
+  ) => {
+    if (onUpdateSizeMeasurement) {
+      onUpdateSizeMeasurement(pomId, targetSize, patch);
+    } else if (targetSize === round.sizeCode) {
+      onUpdateMeasurement(pomId, patch);
+    } else {
+      onUpdate(cur => ({
+        ...cur,
+        measurements: cur.measurements.map(m =>
+          m.pomId !== pomId
+            ? m
+            : {
+                ...m,
+                ...(m.bySize && Object.hasOwn(m.bySize, targetSize)
+                  ? { bySize: { ...m.bySize, [targetSize]: { ...m.bySize[targetSize], ...patch } } }
+                  : {}),
+              },
+        ),
+      }));
+    }
+  };
+
+  const handleMeasurementPaste = (
+    e: React.ClipboardEvent<HTMLInputElement>,
+    rowIndex: number,
+    sizeIndex: number,
+    field: SamplePasteField,
+  ) => {
+    if (isReadOnly) return;
+    const text = e.clipboardData.getData('text/plain');
+    if (!text || !isTabularClipboardText(text)) return;
+    e.preventDefault();
+    const plan = planSamplePaste(text, round, rowIndex, sizeIndex, field, { removedPomIds });
+    if (plan.edits.length > 0) {
+      onUpdate(cur => applySamplePasteEdits(cur, plan.edits));
+      if (field === 'measuredValue') {
+        setMeasuredDrafts(prev => {
+          const next = { ...prev };
+          for (const edit of plan.edits) delete next[`${edit.pomId}::${edit.sizeCode}`];
+          return next;
+        });
+      } else {
+        setSpecDrafts(prev => {
+          const next = { ...prev };
+          for (const edit of plan.edits) delete next[`${edit.pomId}::${edit.sizeCode}`];
+          return next;
+        });
+      }
+    }
+    setPasteFeedback({
+      tone: plan.rejected.length > 0 || plan.edits.length === 0 ? 'error' : 'ok',
+      text: formatSamplePasteFeedback(plan, field),
+    });
+  };
 
   const commitComment = () => {
     if (!draftComment.issue.trim()) return;
@@ -119,15 +216,21 @@ export function SampleRoundCard({
     setAddingComment(false);
   };
 
-  const renderMeasurementEditor = (m: SampleMeasurement) => {
+  const renderMeasurementEditor = (m: SampleMeasurement, rowIndex: number) => {
+    const targetSize = resolvedActiveSize;
+    const sizeIndex = Math.max(0, sizes.indexOf(targetSize));
+    const cell = getSampleSizeMeasurement(m, targetSize, round.sizeCode);
+    const draftKey = `${m.pomId}::${targetSize}`;
     const precision = pomsById.get(m.pomId)?.precisionDecimals ?? 2;
     const removed = !pomsById.has(m.pomId);
-    const info = describeSampleMeasurement(m, precision);
-    const rowPending = isPendingSampleChange(m);
-    const rowLabel = `${m.pomCode} ${m.pomName}`;
+    const info = describeSampleMeasurementForSize(m, targetSize, round.sizeCode, precision);
+    const rowPending = isPendingSampleChangeForSize(cell);
+    const rowLabel = isMultiSize ? `${m.pomCode} ${m.pomName} size ${targetSize}` : `${m.pomCode} ${m.pomName}`;
     const prevValue = previousMeasured.get(m.pomId) ?? null;
-    const measuredValue = m.pomId in measuredDrafts ? measuredDrafts[m.pomId] : m.measuredValue === null ? '' : String(m.measuredValue);
-    const requestedValue = m.pomId in specDrafts ? specDrafts[m.pomId] : m.requestedSpecValue === null ? '' : String(m.requestedSpecValue);
+    const measuredValue =
+      draftKey in measuredDrafts ? measuredDrafts[draftKey] : cell.measuredValue === null ? '' : String(cell.measuredValue);
+    const requestedValue =
+      draftKey in specDrafts ? specDrafts[draftKey] : cell.requestedSpecValue === null ? '' : String(cell.requestedSpecValue);
 
     const tolText =
       m.toleranceMinus === null && m.tolerancePlus === null
@@ -135,14 +238,15 @@ export function SampleRoundCard({
         : `−${m.toleranceMinus === null ? '—' : formatDimensionDisplay(m.toleranceMinus, precision)} / +${m.tolerancePlus === null ? '—' : formatDimensionDisplay(m.tolerancePlus, precision)} ${m.unit}`;
 
     return (
-      <div key={m.pomId} className="flex flex-col gap-4 rounded-card bg-surface p-4 sm:p-5">
+      <div key={`${m.pomId}-${targetSize}`} className="flex flex-col gap-4 rounded-card bg-surface p-4 sm:p-5">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="flex flex-col gap-0.5">
             <p className="text-body font-bold text-text">
               <span className="font-mono">{m.pomCode}</span> {m.pomName}
+              {isMultiSize && <span className="ml-2 font-mono text-[14px] text-muted">({targetSize})</span>}
             </p>
             <p className="text-[15px] text-muted">
-              Spec: <strong className="font-mono text-text">{formatDimensionDisplay(m.specValue, precision)} {m.unit}</strong>
+              Spec: <strong className="font-mono text-text">{formatDimensionDisplay(cell.specValue, precision)} {m.unit}</strong>
               {' · '}Allowed difference: <span className="font-mono text-text">{tolText}</span>
               {previous && (
                 <>
@@ -167,15 +271,16 @@ export function SampleRoundCard({
               disabled={isReadOnly}
               value={measuredValue}
               placeholder={m.unit}
+              onPaste={e => handleMeasurementPaste(e, rowIndex, sizeIndex, 'measuredValue')}
               onChange={e => {
                 const raw = e.target.value;
-                setMeasuredDrafts(prev => ({ ...prev, [m.pomId]: raw }));
-                onUpdateMeasurement(m.pomId, { measuredValue: parseDecimalInput(raw) });
+                setMeasuredDrafts(prev => ({ ...prev, [draftKey]: raw }));
+                commitSizePatch(m.pomId, targetSize, { measuredValue: parseDecimalInput(raw) });
               }}
               onBlur={() =>
                 setMeasuredDrafts(prev => {
                   const next = { ...prev };
-                  delete next[m.pomId];
+                  delete next[draftKey];
                   return next;
                 })
               }
@@ -184,11 +289,11 @@ export function SampleRoundCard({
           </label>
 
           <div className="flex flex-col gap-1.5">
-            {m.changeAppliedAt ? (
+            {cell.changeAppliedAt ? (
               <>
                 <span className="text-[15px] font-semibold text-text">New spec ({m.unit})</span>
                 <p className="flex min-h-12 items-center text-[15px] text-accent">
-                  {formatDimensionDisplay(m.requestedSpecValue, precision)} {m.unit} (in pack since {m.changeAppliedAt.slice(0, 10)})
+                  {formatDimensionDisplay(cell.requestedSpecValue, precision)} {m.unit} (in pack since {cell.changeAppliedAt.slice(0, 10)})
                 </p>
               </>
             ) : (
@@ -201,15 +306,16 @@ export function SampleRoundCard({
                   disabled={isReadOnly || removed}
                   value={requestedValue}
                   placeholder={m.unit}
+                  onPaste={e => handleMeasurementPaste(e, rowIndex, sizeIndex, 'requestedSpecValue')}
                   onChange={e => {
                     const raw = e.target.value;
-                    setSpecDrafts(prev => ({ ...prev, [m.pomId]: raw }));
-                    onUpdateMeasurement(m.pomId, { requestedSpecValue: parseDecimalInput(raw) });
+                    setSpecDrafts(prev => ({ ...prev, [draftKey]: raw }));
+                    commitSizePatch(m.pomId, targetSize, { requestedSpecValue: parseDecimalInput(raw) });
                   }}
                   onBlur={() =>
                     setSpecDrafts(prev => {
                       const next = { ...prev };
-                      delete next[m.pomId];
+                      delete next[draftKey];
                       return next;
                     })
                   }
@@ -232,13 +338,206 @@ export function SampleRoundCard({
     );
   };
 
+  const renderMatrixTable = () => (
+    <div className="flex flex-col gap-2" data-testid="sample-matrix-container">
+      {!isReadOnly && (
+        <p className="text-[13px] text-muted">
+          Tip: Paste a grid from Excel or Google Sheets into any Measured or New spec cell to fill rows and sizes at once.
+        </p>
+      )}
+      <div className="overflow-x-auto rounded-card border border-line-control bg-surface">
+        <table className="w-full border-collapse text-left text-[13px]" data-testid="sample-matrix-table">
+          <thead>
+            <tr className="border-b border-line-control bg-wash text-text">
+              <th rowSpan={2} className="sticky left-0 z-10 min-w-[180px] border-r border-line-control bg-wash px-3 py-2 font-bold">
+                Measurement
+              </th>
+              <th rowSpan={2} className="min-w-[82px] border-r border-line-control px-2.5 py-2 font-bold">
+                Tol.
+              </th>
+              {sizes.map(sz => (
+                <th
+                  key={sz}
+                  colSpan={4}
+                  className="border-r border-line-control px-2.5 py-1.5 text-center font-mono text-[14px] font-bold last:border-r-0"
+                >
+                  Size {sz}
+                </th>
+              ))}
+            </tr>
+            <tr className="border-b border-line-control bg-wash/70 text-[12px] text-muted">
+              {sizes.map(sz => (
+                <th key={`${sz}-sub`} colSpan={4} className="border-r border-line-control p-0 last:border-r-0">
+                  <div className="grid grid-cols-[54px_78px_72px_78px] divide-x divide-line-control/50">
+                    <span className="px-2 py-1 text-right font-semibold">Spec</span>
+                    <span className="px-2 py-1 text-center font-semibold">Measured</span>
+                    <span className="px-2 py-1 text-center font-semibold">Status</span>
+                    <span className="px-2 py-1 text-center font-semibold">New spec</span>
+                  </div>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line-control/60">
+            {round.measurements.map((m, rowIndex) => {
+              const precision = pomsById.get(m.pomId)?.precisionDecimals ?? 2;
+              const removed = !pomsById.has(m.pomId);
+              const tolShort =
+                m.toleranceMinus === null && m.tolerancePlus === null
+                  ? '—'
+                  : `−${m.toleranceMinus === null ? '—' : formatDimensionDisplay(m.toleranceMinus, precision)}/+${m.tolerancePlus === null ? '—' : formatDimensionDisplay(m.tolerancePlus, precision)}`;
+              return (
+                <tr key={m.pomId} className="hover:bg-wash/30">
+                  <th
+                    scope="row"
+                    className="sticky left-0 z-10 border-r border-line-control bg-surface px-3 py-2 font-normal"
+                  >
+                    <div className="flex flex-col">
+                      <span className="font-mono text-[12px] font-bold text-text">{m.pomCode}</span>
+                      <span className="text-[13px] text-text">{m.pomName}</span>
+                      <span className="text-[11px] text-muted">{m.unit}</span>
+                    </div>
+                  </th>
+                  <td className="border-r border-line-control px-2.5 py-2 font-mono text-[12px] text-muted">
+                    {tolShort}
+                  </td>
+                  {sizes.map((sz, sizeIndex) => {
+                    const cell = getSampleSizeMeasurement(m, sz, round.sizeCode);
+                    const info = describeSampleMeasurementForSize(m, sz, round.sizeCode, precision);
+                    const draftKey = `${m.pomId}::${sz}`;
+                    const measuredVal =
+                      draftKey in measuredDrafts
+                        ? measuredDrafts[draftKey]
+                        : cell.measuredValue === null
+                          ? ''
+                          : String(cell.measuredValue);
+                    const requestedVal =
+                      draftKey in specDrafts
+                        ? specDrafts[draftKey]
+                        : cell.requestedSpecValue === null
+                          ? ''
+                          : String(cell.requestedSpecValue);
+                    const isOut = info.status === 'over' || info.status === 'under';
+                    const isOk = info.status === 'within';
+                    const pendingCell = isPendingSampleChangeForSize(cell);
+
+                    return (
+                      <td
+                        key={`${m.pomId}-${sz}`}
+                        colSpan={4}
+                        className={`border-r border-line-control p-0 align-middle last:border-r-0 ${
+                          isOut ? 'bg-danger/10' : ''
+                        }`}
+                      >
+                        <div className="grid grid-cols-[54px_78px_72px_78px] items-center divide-x divide-line-control/40">
+                          <span className="px-2 py-2 text-right font-mono text-[13px] text-muted">
+                            {formatDimensionDisplay(cell.specValue, precision)}
+                          </span>
+                          <div className="p-1">
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              data-testid={`matrix-measured-${m.pomCode}-${sz}`}
+                              aria-label={`Measured ${m.pomCode} ${m.pomName} size ${sz} in ${m.unit}`}
+                              disabled={isReadOnly}
+                              value={measuredVal}
+                              placeholder="—"
+                              onPaste={e => handleMeasurementPaste(e, rowIndex, sizeIndex, 'measuredValue')}
+                              onChange={e => {
+                                const raw = e.target.value;
+                                setMeasuredDrafts(prev => ({ ...prev, [draftKey]: raw }));
+                                commitSizePatch(m.pomId, sz, { measuredValue: parseDecimalInput(raw) });
+                              }}
+                              onBlur={() =>
+                                setMeasuredDrafts(prev => {
+                                  const next = { ...prev };
+                                  delete next[draftKey];
+                                  return next;
+                                })
+                              }
+                              className={`min-h-9 w-full rounded-button border px-2 text-right font-mono text-[14px] text-text outline-hidden focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus disabled:opacity-50 ${
+                                isOut
+                                  ? 'border-danger bg-raised font-bold text-danger'
+                                  : 'border-line-control bg-raised'
+                              }`}
+                            />
+                          </div>
+                          <div className="px-1.5 py-1 text-center font-mono text-[11px]">
+                            {isOut ? (
+                              <span
+                                data-testid={`matrix-status-${m.pomCode}-${sz}`}
+                                className="inline-block rounded-button bg-danger/15 px-1.5 py-0.5 font-bold text-danger"
+                              >
+                                {info.deviationText} {info.status === 'over' ? 'OVER' : 'UNDER'}
+                              </span>
+                            ) : isOk ? (
+                              <span
+                                data-testid={`matrix-status-${m.pomCode}-${sz}`}
+                                className="inline-block rounded-button bg-accent/15 px-1.5 py-0.5 font-semibold text-accent"
+                              >
+                                {info.deviationText}
+                              </span>
+                            ) : (
+                              <span className="text-muted">—</span>
+                            )}
+                          </div>
+                          <div className="p-1">
+                            {cell.changeAppliedAt ? (
+                              <span className="block px-1 text-right font-mono text-[12px] text-accent">
+                                {formatDimensionDisplay(cell.requestedSpecValue, precision)} ✓
+                              </span>
+                            ) : (
+                              <input
+                                type="text"
+                                inputMode="decimal"
+                                data-testid={`matrix-newspec-${m.pomCode}-${sz}`}
+                                aria-label={`New spec ${m.pomCode} ${m.pomName} size ${sz} in ${m.unit}`}
+                                disabled={isReadOnly || removed}
+                                value={requestedVal}
+                                placeholder="—"
+                                onPaste={e => handleMeasurementPaste(e, rowIndex, sizeIndex, 'requestedSpecValue')}
+                                onChange={e => {
+                                  const raw = e.target.value;
+                                  setSpecDrafts(prev => ({ ...prev, [draftKey]: raw }));
+                                  commitSizePatch(m.pomId, sz, { requestedSpecValue: parseDecimalInput(raw) });
+                                }}
+                                onBlur={() =>
+                                  setSpecDrafts(prev => {
+                                    const next = { ...prev };
+                                    delete next[draftKey];
+                                    return next;
+                                  })
+                                }
+                                className={`min-h-9 w-full rounded-button border px-2 text-right font-mono text-[14px] text-text outline-hidden focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus disabled:opacity-50 ${
+                                  pendingCell ? 'border-danger bg-raised' : 'border-line-control bg-raised'
+                                }`}
+                              />
+                            )}
+                          </div>
+                        </div>
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+
+  const activeMarkupComment = markupTarget
+    ? round.comments.find(c => c.id === markupTarget.commentId) ?? null
+    : null;
+
   return (
     <article className="flex flex-col gap-4 rounded-card bg-raised p-4 sm:p-5">
       {/* Card summary header */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex flex-col gap-1">
           <h4 className="text-body font-bold text-text">
-            Round {round.roundNumber}: {round.label || SAMPLE_STAGE_LABELS[round.stage]}, size {round.sizeCode}
+            Round {round.roundNumber}: {round.label || SAMPLE_STAGE_LABELS[round.stage]}, {formatRoundSizes(round)}
           </h4>
           <p className="text-[15px] text-muted">
             Cut from {round.cutFromRevisionLabel || `revision ${round.cutFromRevisionNumber}`}
@@ -253,6 +552,9 @@ export function SampleRoundCard({
           <StatusChip tone="todo">
             {`${summary.measured} of ${summary.total} measured`}
           </StatusChip>
+          {summary.within > 0 && (
+            <StatusChip tone="done">{`${summary.within} within`}</StatusChip>
+          )}
           {summary.outOfTolerance > 0 && (
             <StatusChip tone="error">{`${summary.outOfTolerance} out of allowed difference`}</StatusChip>
           )}
@@ -284,11 +586,21 @@ export function SampleRoundCard({
 
       {isOpen && (
         <div className="flex flex-col gap-6 pt-2">
-          {/* Mode toggle: One at a time vs All measurements */}
+          {/* Mode toggle: One at a time vs All measurements vs Size matrix */}
           {round.measurements.length > 0 && (
             <div className="flex flex-col gap-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="inline-flex rounded-button bg-wash p-1" role="group" aria-label="Measurement view">
+                  <button
+                    type="button"
+                    aria-pressed={viewMode === 'matrix'}
+                    onClick={() => setViewMode('matrix')}
+                    className={`min-h-11 cursor-pointer rounded-button px-3 text-[15px] outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+                      viewMode === 'matrix' ? 'bg-raised font-semibold text-text' : 'text-muted'
+                    }`}
+                  >
+                    {SAMPLES_STEP.matrixView}
+                  </button>
                   <button
                     type="button"
                     aria-pressed={viewMode === 'one'}
@@ -310,6 +622,24 @@ export function SampleRoundCard({
                     {SAMPLES_STEP.allRows}
                   </button>
                 </div>
+
+                {viewMode !== 'matrix' && isMultiSize && (
+                  <div className="inline-flex items-center gap-1 rounded-button bg-wash p-1" role="group" aria-label="Active size">
+                    {sizes.map(sz => (
+                      <button
+                        key={sz}
+                        type="button"
+                        aria-pressed={resolvedActiveSize === sz}
+                        onClick={() => setActiveSize(sz)}
+                        className={`min-h-9 cursor-pointer rounded-button px-2.5 font-mono text-[13px] font-semibold outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+                          resolvedActiveSize === sz ? 'bg-raised text-text' : 'text-muted'
+                        }`}
+                      >
+                        {sz}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
                 {viewMode === 'one' && (
                   <div className="flex items-center gap-2">
@@ -337,9 +667,24 @@ export function SampleRoundCard({
                 )}
               </div>
 
-              {viewMode === 'one' && currentRow
-                ? renderMeasurementEditor(currentRow)
-                : round.measurements.map(m => renderMeasurementEditor(m))}
+              {pasteFeedback && (
+                <p
+                  role="status"
+                  aria-live="polite"
+                  data-testid="sample-paste-feedback"
+                  className={`rounded-card bg-wash px-3 py-2 text-[14px] ${
+                    pasteFeedback.tone === 'ok' ? 'text-text' : 'text-danger'
+                  }`}
+                >
+                  {pasteFeedback.text}
+                </p>
+              )}
+
+              {viewMode === 'matrix'
+                ? renderMatrixTable()
+                : viewMode === 'one' && currentRow
+                  ? renderMeasurementEditor(currentRow, safeIndex)
+                  : round.measurements.map((m, idx) => renderMeasurementEditor(m, idx))}
             </div>
           )}
 
@@ -373,12 +718,23 @@ export function SampleRoundCard({
                       onUpdateComment(comment.id, { status: resolved ? 'resolved' : 'open' })
                     }
                     onUploadPhotos={files => onUploadPhotos(files, comment.id)}
+                    onOpenPhotoMarkup={(assetId, photoIdx) =>
+                      setMarkupTarget({
+                        commentId: comment.id,
+                        assetId,
+                        title: `Fit comment (${comment.section || 'General'}) photo ${photoIdx + 1} markup`,
+                      })
+                    }
                     onRemovePhoto={assetId =>
                       onUpdate(cur => ({
                         ...cur,
                         comments: cur.comments.map(c =>
                           c.id === comment.id
-                            ? { ...c, photoAssetIds: c.photoAssetIds.filter(id => id !== assetId) }
+                            ? {
+                                ...c,
+                                photoAssetIds: c.photoAssetIds.filter(id => id !== assetId),
+                                photoAnnotations: setPhotoAnnotations(c.photoAnnotations, assetId, []),
+                              }
                             : c,
                         ),
                       }))
@@ -529,12 +885,13 @@ export function SampleRoundCard({
           <p className="text-[15px] text-muted">{SAMPLES_STEP.applyDialogHelp}</p>
           <ul className="flex flex-col gap-2">
             {pending.map(item => (
-              <li key={item.pomId} className="rounded-card bg-surface p-3 text-[15px]">
+              <li key={`${item.pomId}-${item.sizeCode}`} className="rounded-card bg-surface p-3 text-[15px]">
                 <span className="font-mono font-bold">{item.pomCode}</span> {item.pomName}:{' '}
                 <span className="font-mono">
                   {item.fromValue ?? '—'} → {item.toValue} {item.unit}
                 </span>{' '}
-                (size {round.sizeCode})
+                (size {item.sizeCode}
+                {isMultiSize ? (item.isBaseSize ? ', base size — re-grades other sizes first' : ', graded override') : ''})
                 {item.removed && (
                   <span className="block text-danger">Removed from the pack — will be skipped.</span>
                 )}
@@ -557,6 +914,29 @@ export function SampleRoundCard({
           </div>
         </div>
       </Dialog>
+
+      {markupTarget && activeMarkupComment && (
+        <PhotoMarkupDialog
+          isOpen={markupTarget !== null}
+          onOpenChange={open => {
+            if (!open) setMarkupTarget(null);
+          }}
+          assetId={markupTarget.assetId}
+          title={markupTarget.title}
+          annotations={activeMarkupComment.photoAnnotations?.[markupTarget.assetId] ?? []}
+          isReadOnly={isReadOnly}
+          onSave={next =>
+            onUpdate(cur => ({
+              ...cur,
+              comments: cur.comments.map(c =>
+                c.id === markupTarget.commentId
+                  ? { ...c, photoAnnotations: setPhotoAnnotations(c.photoAnnotations, markupTarget.assetId, next) }
+                  : c,
+              ),
+            }))
+          }
+        />
+      )}
     </article>
   );
 }
@@ -569,6 +949,7 @@ function FitCommentItem({
   uploading,
   onToggleResolved,
   onUploadPhotos,
+  onOpenPhotoMarkup,
   onRemovePhoto,
   onRemove,
 }: {
@@ -579,6 +960,7 @@ function FitCommentItem({
   uploading: boolean;
   onToggleResolved(resolved: boolean): void;
   onUploadPhotos(files: FileList | null): void;
+  onOpenPhotoMarkup(assetId: string, idx: number): void;
   onRemovePhoto(assetId: string): void;
   onRemove(): void;
 }) {
@@ -636,32 +1018,44 @@ function FitCommentItem({
       </div>
       {comment.photoAssetIds.length > 0 && (
         <ul className="flex flex-wrap gap-2">
-          {comment.photoAssetIds.map((assetId, idx) => (
-            <li key={assetId} className="flex flex-col items-center gap-1">
-              <a
-                href={`/api/v1/assets/${encodeURIComponent(assetId)}/download`}
-                target="_blank"
-                rel="noreferrer"
-                className="block overflow-hidden rounded-button bg-surface"
-              >
-                <img
-                  src={`/api/v1/assets/${encodeURIComponent(assetId)}/download`}
-                  alt={`Comment on ${comment.section || 'the sample'}, photo ${idx + 1}`}
-                  loading="lazy"
-                  className="size-20 object-cover"
-                />
-              </a>
-              {!isReadOnly && (
+          {comment.photoAssetIds.map((assetId, idx) => {
+            const count = comment.photoAnnotations?.[assetId]?.length ?? 0;
+            return (
+              <li key={assetId} className="flex flex-col items-center gap-1">
                 <button
                   type="button"
-                  onClick={() => onRemovePhoto(assetId)}
-                  className="cursor-pointer text-[12px] font-semibold text-danger underline"
+                  onClick={() => onOpenPhotoMarkup(assetId, idx)}
+                  aria-label={`Markup comment photo ${idx + 1}${count > 0 ? ` (${count} callouts)` : ''}`}
+                  className="group relative block cursor-pointer overflow-hidden rounded-button bg-surface outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
                 >
-                  Remove
+                  <img
+                    src={`/api/v1/assets/${encodeURIComponent(assetId)}/download`}
+                    alt={`Comment on ${comment.section || 'the sample'}, photo ${idx + 1}`}
+                    loading="lazy"
+                    className="size-20 object-cover transition-opacity group-hover:opacity-85"
+                  />
+                  {count > 0 && (
+                    <span
+                      data-testid={`comment-photo-badge-${assetId}`}
+                      className="absolute right-1 top-1 inline-flex items-center gap-0.5 rounded-full bg-[#b91c1c] px-1.5 py-0.5 font-mono text-[11px] font-bold text-white shadow"
+                    >
+                      <MapPin className="size-3" aria-hidden />
+                      {count}
+                    </span>
+                  )}
                 </button>
-              )}
-            </li>
-          ))}
+                {!isReadOnly && (
+                  <button
+                    type="button"
+                    onClick={() => onRemovePhoto(assetId)}
+                    className="cursor-pointer text-[12px] font-semibold text-danger underline"
+                  >
+                    Remove
+                  </button>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
     </li>

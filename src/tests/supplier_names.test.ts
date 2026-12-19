@@ -6,7 +6,10 @@ import path from 'node:path';
 import { ComplianceProfileSchema, MaterialComplianceSchema } from '../domain/complianceSchemas';
 import { createFictionalDemoProjectFixture } from '../domain/manufacturingEngine';
 import { buildPassportData } from '../domain/passportEngine';
+import { EphemeralFilesystemR2Driver } from '../server/cloudStorageAbstraction';
+import { AccountSessionService } from '../server/securityService';
 import { SqliteTechPackStore } from '../server/sqliteRepository';
+import { SubmissionWorkflowService } from '../server/submissionWorkflowService';
 import { DEV_FIXTURE_IDENTITIES } from '../services/authService';
 import { buildPdfReadingCopy } from '../services/pdfReadingCopy';
 import type { ActorIdentity } from '../services/contracts';
@@ -76,6 +79,11 @@ test('factory accounts cannot override withheld supplier names during PDF publis
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-suppliers-factory-'));
   const store = new SqliteTechPackStore(path.join(tmpDir, 'studio.sqlite'));
   store.seedDevelopmentStarterIfEmpty();
+  const workflowService = new SubmissionWorkflowService(
+    store,
+    new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2')),
+    new AccountSessionService(store.driver),
+  );
   const staff = DEV_FIXTURE_IDENTITIES.run_staff;
   const customer = DEV_FIXTURE_IDENTITIES.customer_alpha;
   const now = new Date().toISOString();
@@ -98,7 +106,11 @@ test('factory accounts cannot override withheld supplier names during PDF publis
     await store.updateProject(customer, { project: withSuppliers(brand, SECRET) });
     const brandConfig = await store.getProjectPdfConfiguration(customer, brand.id);
     await store.saveProjectPdfConfiguration(customer, brand.id, { ...brandConfig, showSupplierNames: false });
-    await store.submitProjectToRunApparel(customer, brand.id, 'Submit with withheld suppliers');
+    await workflowService.createSubmission(customer, brand.id, {
+      customerNotes: 'Submit with withheld suppliers',
+      confirmedByUser: true,
+      includeSubmissionPdf: false,
+    });
     await store.setFactorySharing(staff, brand.id, ['org_factory_sup']);
 
     const factoryAttempt = await exportText(store, factory, brand.id, true);
