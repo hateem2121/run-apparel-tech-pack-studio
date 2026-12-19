@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import type { PdfDocumentLayoutModel } from '../../../domain/pdfPublishingEngine';
 import {
   type BuiltInPdfPresetDefinition,
@@ -91,6 +91,7 @@ export function PdfSettingsPanel({
   onSaveNewPreset,
   onDeleteCustomPreset,
 }: PdfSettingsPanelProps) {
+  const savePresetId = useId();
   const [showSavePreset, setShowSavePreset] = useState(false);
   const [presetName, setPresetName] = useState('');
   const [presetDesc, setPresetDesc] = useState('');
@@ -147,6 +148,8 @@ export function PdfSettingsPanel({
               <Button
                 size="small"
                 variant="quiet"
+                isExpanded={showSavePreset}
+                aria-controls={savePresetId}
                 onPress={() => setShowSavePreset(open => !open)}
               >
                 {showSavePreset ? 'Cancel' : PDF_STUDIO.savePreset}
@@ -165,7 +168,7 @@ export function PdfSettingsPanel({
             </div>
 
             {showSavePreset && (
-              <div className="flex flex-col gap-3 rounded-card bg-wash p-4">
+              <div id={savePresetId} className="flex flex-col gap-3 rounded-card bg-wash p-4">
                 <TextField
                   label={PDF_STUDIO.presetName}
                   value={presetName}

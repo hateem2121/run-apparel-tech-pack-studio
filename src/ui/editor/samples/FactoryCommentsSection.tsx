@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { MessageSquarePlus, Upload } from 'lucide-react';
 import {
   commentsFromFile,
@@ -36,6 +36,7 @@ export function FactoryCommentsSection({
   actorId,
   onChange,
 }: FactoryCommentsSectionProps) {
+  const composerId = useId();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [pending, setPending] = useState<{ file: FactoryCommentFile; fileName: string } | null>(null);
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
@@ -135,6 +136,8 @@ export function FactoryCommentsSection({
           <div className="flex flex-wrap gap-2">
             <Button
               size="small"
+              isExpanded={composerOpen}
+              aria-controls={composerId}
               data-testid="btn-open-manual-factory-comment"
               onPress={() => {
                 setComposerOpen(open => !open);
@@ -164,6 +167,7 @@ export function FactoryCommentsSection({
 
       {composerOpen && !isReadOnly && (
         <div
+          id={composerId}
           data-testid="manual-factory-comment-form"
           className="flex flex-col gap-3 rounded-card border border-hair bg-raised p-4"
         >

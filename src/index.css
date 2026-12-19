@@ -133,8 +133,8 @@
  * stay 44px tall and form text stays 16px (smaller text makes phones zoom in).
  */
 @media (max-width: 767px), (pointer: coarse) {
-  main :is(button, input:not([type=checkbox]):not([type=radio]):not([type=file]), select),
-  [role=dialog] :is(button, input:not([type=checkbox]):not([type=radio]):not([type=file]), select) {
+  main :is(button, summary, input:not([type=checkbox]):not([type=radio]):not([type=file]), select),
+  [role=dialog] :is(button, summary, input:not([type=checkbox]):not([type=radio]):not([type=file]), select) {
     min-height: var(--control-height);
   }
 

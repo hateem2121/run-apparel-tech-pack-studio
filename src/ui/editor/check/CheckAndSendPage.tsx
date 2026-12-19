@@ -8,7 +8,7 @@ import {
   RefreshCw,
   Send,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type {
   ProjectAssetRecord,
   ProjectRevisionRecord,
@@ -104,6 +104,9 @@ export function CheckAndSendPage({
   const [showComparison, setShowComparison] = useState(false);
   const compareWrapRef = useRef<HTMLSpanElement>(null);
 
+  const baseId = useId();
+  const findingsListId = `${baseId}-priority-findings`;
+  const revisionsListId = `${baseId}-saved-versions`;
   const [showAllFindings, setShowAllFindings] = useState(false);
   const [showAllRevisions, setShowAllRevisions] = useState(false);
   const [revisionNotesInput, setRevisionNotesInput] = useState('');
@@ -420,44 +423,48 @@ export function CheckAndSendPage({
           <p className="text-[15px] text-muted">{CHECK_SEND.nothingMissing}</p>
         ) : (
           <div className="flex flex-col gap-4">
-            {groupedVisibleFindings.map(group => (
-              <div key={group.stepKey} className="flex flex-col gap-2">
-                <h4 className="text-[15px] font-semibold text-muted">{group.stepName}</h4>
-                <ul className="flex flex-col gap-2">
-                  {group.items.map(finding => (
-                    <li key={finding.id}>
-                      <button
-                        type="button"
-                        data-testid="check-finding-button"
-                        onClick={() => onJumpToFinding(finding)}
-                        className="flex min-h-11 w-full cursor-pointer items-start justify-between gap-3 rounded-card bg-wash p-4 text-left outline-hidden transition-colors duration-(--ui) ease-ui hover:bg-raised focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
-                      >
-                        <div className="flex min-w-0 flex-1 flex-col gap-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <StatusChip tone={severityTone(finding.severity)}>
-                              {severityLabel(finding.severity)}
-                            </StatusChip>
-                            <span className="text-[15px] font-semibold text-text">
-                              {finding.title}
+            <div id={findingsListId} className="flex flex-col gap-4">
+              {groupedVisibleFindings.map(group => (
+                <div key={group.stepKey} className="flex flex-col gap-2">
+                  <h4 className="text-[15px] font-semibold text-muted">{group.stepName}</h4>
+                  <ul className="flex flex-col gap-2">
+                    {group.items.map(finding => (
+                      <li key={finding.id}>
+                        <button
+                          type="button"
+                          data-testid="check-finding-button"
+                          onClick={() => onJumpToFinding(finding)}
+                          className="flex min-h-11 w-full cursor-pointer items-start justify-between gap-3 rounded-card bg-wash p-4 text-left outline-hidden transition-colors duration-(--ui) ease-ui hover:bg-raised focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
+                        >
+                          <div className="flex min-w-0 flex-1 flex-col gap-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <StatusChip tone={severityTone(finding.severity)}>
+                                {severityLabel(finding.severity)}
+                              </StatusChip>
+                              <span className="text-[15px] font-semibold text-text">
+                                {finding.title}
+                              </span>
+                            </div>
+                            <span className="text-[15px] text-muted">
+                              {translateRemediationHint(finding.remediationHint)}
                             </span>
                           </div>
-                          <span className="text-[15px] text-muted">
-                            {translateRemediationHint(finding.remediationHint)}
-                          </span>
-                        </div>
-                        <ArrowUpRight aria-hidden className="mt-1 size-5 shrink-0 text-muted" />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
+                          <ArrowUpRight aria-hidden className="mt-1 size-5 shrink-0 text-muted" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
 
             {priorityFindings.length > INITIAL_PRIORITY_FINDINGS && (
               <div>
                 <Button
                   size="small"
                   variant="quiet"
+                  isExpanded={showAllFindings}
+                  aria-controls={findingsListId}
                   onPress={() => setShowAllFindings(open => !open)}
                 >
                   {showAllFindings
@@ -667,7 +674,7 @@ export function CheckAndSendPage({
         )}
 
         {revisions.length > 0 && (
-          <ul className="flex flex-col gap-2">
+          <ul id={revisionsListId} className="flex flex-col gap-2">
             {visibleRevisions.map(rev => (
               <li
                 key={rev.id}
@@ -697,6 +704,8 @@ export function CheckAndSendPage({
             <Button
               size="small"
               variant="quiet"
+              isExpanded={showAllRevisions}
+              aria-controls={revisionsListId}
               onPress={() => setShowAllRevisions(open => !open)}
             >
               {showAllRevisions

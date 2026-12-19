@@ -90,7 +90,7 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
     <div className="flex flex-col gap-6" data-testid="staff-factory-overlay-panel">
       <div className="flex flex-wrap items-start justify-between gap-3 rounded-card bg-surface p-5">
         <div className="flex flex-col gap-1">
-          <h3 className="text-body font-bold">RUN APPAREL Factory Engineering Specs</h3>
+          <h2 className="text-body font-bold">RUN APPAREL Factory Engineering Specs</h2>
           <p className="max-w-prose text-[15px] text-muted">
             Fill manufacturer-only specs here. The customer’s submitted snapshot stays untouched, and these values merge automatically into the Factory Production PDF and Excel export.
           </p>
@@ -109,7 +109,7 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
       {/* 1. Fabric Cuttable Width & Mill Codes */}
       {materials.length > 0 && (
         <section className="flex flex-col gap-3 rounded-card bg-surface p-5">
-          <h4 className="text-body font-bold">Fabrics — Cuttable Width & Mill Reference</h4>
+          <h3 className="text-body font-bold">Fabrics — Cuttable Width & Mill Reference</h3>
           <div className="flex flex-col gap-4">
             {materials.map(mat => {
               const ov = overlay.materialOverrides[mat.id] ?? {};
@@ -169,7 +169,7 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
       {/* 2. BOM Marker Consumption & Waste % */}
       {project.bomEntries.length > 0 && (
         <section className="flex flex-col gap-3 rounded-card bg-surface p-5">
-          <h4 className="text-body font-bold">BOM — Marker Yield & Waste %</h4>
+          <h3 className="text-body font-bold">BOM — Marker Yield & Waste %</h3>
           <div className="flex flex-col gap-4">
             {project.bomEntries.map(bom => {
               const ov = overlay.bomOverrides[bom.id] ?? {};
@@ -228,7 +228,7 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
       {/* 3. Sewing ISO Stitch & Seam Allowances */}
       {project.constructionSpecs.length > 0 && (
         <section className="flex flex-col gap-3 rounded-card bg-surface p-5">
-          <h4 className="text-body font-bold">Sewing — ISO Stitch Codes & Seam Allowances</h4>
+          <h3 className="text-body font-bold">Sewing — ISO Stitch Codes & Seam Allowances</h3>
           <div className="flex flex-col gap-4">
             {project.constructionSpecs.map(spec => {
               const ov = overlay.constructionOverrides[spec.id] ?? {};
@@ -298,7 +298,7 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
 
       {/* 4. Master Carton & Engineering Notes */}
       <section className="flex flex-col gap-4 rounded-card bg-surface p-5">
-        <h4 className="text-body font-bold">Master Carton & Factory Notes</h4>
+        <h3 className="text-body font-bold">Master Carton & Factory Notes</h3>
         <div className="grid gap-4 sm:grid-cols-2">
           <TextField
             label="Master carton dimensions"

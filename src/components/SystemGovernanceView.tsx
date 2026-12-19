@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { AuditEvent } from '../domain/schemas';
 import type { ActorIdentity } from '../services/contracts';
 import { techPackApiClient } from '../services/apiClient';
+import { TechnicalDetailsDisclosure } from '../ui/components/TechnicalDetailsDisclosure';
 
 interface SystemGovernanceViewProps {
   activeTab: 'audit' | 'architecture';
@@ -86,7 +87,7 @@ function AuditLog({ actor }: { actor: ActorIdentity }) {
     olderFocus.current = null;
     if (count <= previous.count ||
         (document.activeElement !== previous.from && document.activeElement !== document.body)) return;
-    const newActivity = list.current?.children[previous.count]?.querySelector('h3');
+    const newActivity = list.current?.children[previous.count]?.querySelector('h2');
     newActivity?.focus({ preventScroll: true });
     newActivity?.scrollIntoView({ block: 'nearest' });
   }, [count, loadingOlder]);
@@ -155,7 +156,7 @@ function AuditLog({ actor }: { actor: ActorIdentity }) {
           <ul ref={list} aria-label="Audit entries" className="divide-y divide-hair">
             {current?.events.map(event => (
               <li key={event.id} className="space-y-1.5 px-4 py-3.5 text-sm [overflow-wrap:anywhere]" data-testid={`audit-event-${event.id}`}>
-                <h3 tabIndex={-1} className="font-semibold">{activityTitle(event.action)}</h3>
+                <h2 tabIndex={-1} className="font-semibold">{activityTitle(event.action)}</h2>
                 <p>{event.summary}</p>
                 <time dateTime={event.timestamp} className="text-muted">{new Date(event.timestamp).toLocaleString()}</time>
                 <details className="text-muted">
@@ -233,13 +234,12 @@ function InstallationStatus() {
                 <dd>{system.r2AssetAdapter}</dd>
               </div>
             </dl>
-            <details className="rounded-lg border border-hair bg-surface p-3 text-sm">
-              <summary className="cursor-pointer font-semibold">Storage details</summary>
-              <dl className="mt-2 grid gap-2 sm:grid-cols-2">
+            <TechnicalDetailsDisclosure title="Storage details">
+              <dl className="grid gap-2 text-sm sm:grid-cols-2">
                 <div><dt className="font-semibold">Database location</dt><dd>{system.databasePath}</dd></div>
                 <div><dt className="font-semibold">Database type</dt><dd>{system.persistenceAdapter}</dd></div>
               </dl>
-            </details>
+            </TechnicalDetailsDisclosure>
           </>
         )}
       </section>
