@@ -57,6 +57,12 @@
   --ease-ui: cubic-bezier(0.22, 1, 0.36, 1);
   --ui: 220ms;
 
+  /* Sticky chrome offsets for CSS scroll-padding / scroll-margin (WCAG 2.2 SC 2.4.11, Technique C43). */
+  --sticky-top-bar: 3.5rem;
+  --sticky-table-col: 14rem;
+  --sticky-wizard-footer: 8rem;
+  --scroll-offset-gap: 0.75rem;
+
   /* A drawer slides in from the right edge (Sheet). */
   --animate-sheet-in: sheet-in var(--ui) var(--ease-ui);
   @keyframes sheet-in {
@@ -72,6 +78,12 @@
       opacity: 0;
       transform: translateY(6px);
     }
+  }
+}
+
+@media (min-width: 64rem) {
+  :root {
+    --sticky-top-bar: 4rem;
   }
 }
 

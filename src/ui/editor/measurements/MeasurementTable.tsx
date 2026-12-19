@@ -146,7 +146,11 @@ export function MeasurementTable({
   }, [project.id]);
 
   useEffect(() => {
-    if (focusWanted.current && !editing) cellRefs.current.get(key(activeRow, active.column))?.focus();
+    if (focusWanted.current && !editing) {
+      const cell = cellRefs.current.get(key(activeRow, active.column));
+      cell?.focus({ preventScroll: true });
+      cell?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
   }, [activeRow, active.column, editing]);
 
   const change = (next: TechPackProject, note: string) => {
@@ -407,7 +411,7 @@ export function MeasurementTable({
         </p>
       ) : (
         <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_20rem] xl:items-start">
-        <div className="max-w-full overflow-x-auto rounded-card bg-surface" data-scroll-region>
+        <div className="max-w-full overflow-x-auto rounded-card bg-surface scroll-ps-[var(--sticky-table-col)]" data-scroll-region>
           <table
             role="grid"
             aria-label="Measurements"
