@@ -21,9 +21,14 @@ import {
   SqliteTechPackStore,
 } from '../server/sqliteRepository';
 import {
+  buildStaffReviewQueueSql,
   InvalidWorkflowTransitionError,
+  REVIEW_QUEUE_ORG_FACETS_SQL,
+  REVIEW_QUEUE_STATE_FACETS_SQL,
   SubmissionWorkflowService,
 } from '../server/submissionWorkflowService';
+import { computeExplicitQueuePriority } from '../domain/submissionStateMachine';
+import { StaffQueueFilterSchema } from '../domain/submissionWorkflowSchemas';
 import {
   AuthorizationError,
   DEV_FIXTURE_IDENTITIES,
@@ -1322,6 +1327,532 @@ test('Milestone 9 — 5. Performance Benchmark: 200+ submissions, multi-org queu
   }
 });
 
+test('Milestone 9 — 6. SQLite review queue regression: filters, 5-tier priority sort, legacy fallback, page clamping & snapshot style immutability', async () => {
+  const h = createTempHarness();
+  try {
+    const custA = DEV_FIXTURE_IDENTITIES.customer_alpha;
+    const custB = DEV_FIXTURE_IDENTITIES.customer_beta;
+    const staff = DEV_FIXTURE_IDENTITIES.run_staff;
+
+    // 1. Real submission whose project style fields mutate afterwards (verifies denormalized snapshot columns)
+    const projA = await h.store.createProject(custA, {
+      styleCode: 'SNAP-ORIG-01',
+      styleName: 'Original 100%_Snap Jacket',
+      categoryId: 'jackets_outerwear',
+    });
+    const subReal = await h.workflowService.createSubmission(custA, projA.id, {
+      customerNotes: 'Initial snapshot before live draft rename',
+      confirmedByUser: true,
+      includeSubmissionPdf: false,
+    });
+    const liveProjA = await h.store.getProjectById(custA, projA.id);
+    await h.store.updateProject(custA, {
+      project: {
+        ...liveProjA,
+        style: {
+          ...liveProjA.style,
+          styleCode: 'DRAFT-RENAMED-99',
+          styleName: 'Mutated Draft Name',
+          categoryId: 'tshirts_polos',
+        },
+      },
+      saveRevisionSnapshot: false,
+    });
+
+    // 2. Second org project for multi-org and category coverage
+    const projB = await h.store.createProject(custB, {
+      styleCode: 'BETA-SHORT-02',
+      styleName: 'Vertex Tempo Short',
+      categoryId: 'shorts_trousers_leggings',
+    });
+    const projBPayload = JSON.stringify(await h.store.getProjectById(custB, projB.id));
+    const projAPayload = JSON.stringify(liveProjA);
+
+    const t0 = Date.UTC(2026, 4, 1, 10, 0, 0);
+    const iso = (offsetMin: number) => new Date(t0 + offsetMin * 60_000).toISOString();
+
+    // Seed rows covering all 5 priority tiers, assignments, and states
+    const seededMetaRows: Array<{
+      id: string;
+      projectId: string;
+      orgId: string;
+      submittedBy: string;
+      submittedByName: string;
+      submittedAt: string;
+      updatedAt: string;
+      state: string;
+      prevId: string | null;
+      assigneeId: string | null;
+      assigneeName: string | null;
+      title: string;
+      styleCode: string;
+      styleName: string;
+      categoryId: string;
+      payload: string;
+    }> = [
+      {
+        id: 'sub_t1_old',
+        projectId: projB.id,
+        orgId: custB.organizationId,
+        submittedBy: custB.userId,
+        submittedByName: 'Maya Chen',
+        submittedAt: iso(10),
+        updatedAt: iso(10),
+        state: 'submitted_awaiting_review',
+        prevId: 'sub_t5_superseded',
+        assigneeId: null,
+        assigneeName: null,
+        title: 'Tier1 Old Resubmission',
+        styleCode: 'BETA-SHORT-02',
+        styleName: 'Vertex Tempo Short',
+        categoryId: 'shorts_trousers_leggings',
+        payload: projBPayload,
+      },
+      {
+        id: 'sub_t1_new',
+        projectId: projB.id,
+        orgId: custB.organizationId,
+        submittedBy: custB.userId,
+        submittedByName: 'Maya Chen',
+        submittedAt: iso(20),
+        updatedAt: iso(20),
+        state: 'submitted_awaiting_review',
+        prevId: 'sub_t5_superseded',
+        assigneeId: staff.userId,
+        assigneeName: staff.displayName,
+        title: 'Tier1 New Resubmission',
+        styleCode: 'BETA-SHORT-02',
+        styleName: 'Vertex Tempo Short',
+        categoryId: 'shorts_trousers_leggings',
+        payload: projBPayload,
+      },
+      {
+        id: 'sub_t2_old',
+        projectId: projA.id,
+        orgId: custA.organizationId,
+        submittedBy: custA.userId,
+        submittedByName: 'Liam Novak',
+        submittedAt: iso(5),
+        updatedAt: iso(5),
+        state: 'submitted_awaiting_review',
+        prevId: null,
+        assigneeId: null,
+        assigneeName: null,
+        title: '', // exercises default title fallback in search
+        styleCode: 'ALPHA-TEE-01',
+        styleName: 'Nord Air Tee',
+        categoryId: 'tshirts_polos',
+        payload: projAPayload,
+      },
+      {
+        id: 'sub_t3_old_upd',
+        projectId: projB.id,
+        orgId: custB.organizationId,
+        submittedBy: custB.userId,
+        submittedByName: 'Maya Chen',
+        submittedAt: iso(100),
+        updatedAt: iso(12),
+        state: 'in_technical_review',
+        prevId: null,
+        assigneeId: staff.userId,
+        assigneeName: staff.displayName,
+        title: 'Tier3 Older Updated',
+        styleCode: 'BETA-SHORT-02',
+        styleName: 'Vertex Tempo Short',
+        categoryId: 'shorts_trousers_leggings',
+        payload: projBPayload,
+      },
+      {
+        id: 'sub_t3_new_upd',
+        projectId: projA.id,
+        orgId: custA.organizationId,
+        submittedBy: custA.userId,
+        submittedByName: 'Liam Novak',
+        submittedAt: iso(1),
+        updatedAt: iso(50),
+        state: 'in_technical_review',
+        prevId: null,
+        assigneeId: 'usr_other_reviewer',
+        assigneeName: 'Other Reviewer',
+        title: 'Tier3 Newer Updated',
+        styleCode: 'ALPHA-JKT-03',
+        styleName: 'Nord Shell Jacket',
+        categoryId: 'jackets_outerwear',
+        payload: projAPayload,
+      },
+      {
+        id: 'sub_t4_old_upd',
+        projectId: projB.id,
+        orgId: custB.organizationId,
+        submittedBy: custB.userId,
+        submittedByName: 'Maya Chen',
+        submittedAt: iso(30),
+        updatedAt: iso(35),
+        state: 'revision_requested',
+        prevId: null,
+        assigneeId: staff.userId,
+        assigneeName: staff.displayName,
+        title: 'Tier4 Older Revision',
+        styleCode: 'BETA-SHORT-02',
+        styleName: 'Vertex Tempo Short',
+        categoryId: 'shorts_trousers_leggings',
+        payload: projBPayload,
+      },
+      {
+        id: 'sub_t4_new_upd',
+        projectId: projA.id,
+        orgId: custA.organizationId,
+        submittedBy: custA.userId,
+        submittedByName: 'Liam Novak',
+        submittedAt: iso(15),
+        updatedAt: iso(90),
+        state: 'revision_requested',
+        prevId: null,
+        assigneeId: null,
+        assigneeName: null,
+        title: 'Tier4 Newer Revision',
+        styleCode: 'ALPHA-JKT-04',
+        styleName: 'Nord Rain Parka',
+        categoryId: 'jackets_outerwear',
+        payload: projAPayload,
+      },
+      {
+        id: 'sub_t5_superseded',
+        projectId: projB.id,
+        orgId: custB.organizationId,
+        submittedBy: custB.userId,
+        submittedByName: 'Maya Chen',
+        submittedAt: iso(2),
+        updatedAt: iso(2),
+        state: 'superseded',
+        prevId: null,
+        assigneeId: null,
+        assigneeName: null,
+        title: 'Tier5 Superseded',
+        styleCode: 'BETA-SHORT-02',
+        styleName: 'Vertex Tempo Short',
+        categoryId: 'shorts_trousers_leggings',
+        payload: projBPayload,
+      },
+      {
+        id: 'sub_t5_withdrawn',
+        projectId: projA.id,
+        orgId: custA.organizationId,
+        submittedBy: custA.userId,
+        submittedByName: 'Liam Novak',
+        submittedAt: iso(60),
+        updatedAt: iso(61),
+        state: 'withdrawn',
+        prevId: null,
+        assigneeId: null,
+        assigneeName: null,
+        title: 'Tier5 Withdrawn',
+        styleCode: 'ALPHA-TEE-02',
+        styleName: 'Nord Mesh Singlet',
+        categoryId: 'tshirts_polos',
+        payload: projAPayload,
+      },
+      {
+        id: 'sub_t5_archived',
+        projectId: projB.id,
+        orgId: custB.organizationId,
+        submittedBy: custB.userId,
+        submittedByName: 'Maya Chen',
+        submittedAt: iso(80),
+        updatedAt: iso(81),
+        state: 'archived',
+        prevId: null,
+        assigneeId: null,
+        assigneeName: null,
+        title: 'Tier5 Archived',
+        styleCode: 'BETA-SHORT-02',
+        styleName: 'Vertex Tempo Short',
+        categoryId: 'shorts_trousers_leggings',
+        payload: projBPayload,
+      },
+    ];
+
+    const stmts = [];
+    for (let idx = 0; idx < seededMetaRows.length; idx++) {
+      const r = seededMetaRows[idx];
+      stmts.push(
+        h.store.driver
+          .prepare(
+            `INSERT INTO submissions (
+              id, project_id, organization_id, submitted_revision, submitted_by_user_id, submitted_by_name,
+              submitted_at, customer_notes, review_status, immutable_payload_json, feedback_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'seed', 'pending_staff_review', ?, '[]')`
+          )
+          .bind(r.id, r.projectId, r.orgId, idx + 2, r.submittedBy, r.submittedByName, r.submittedAt, r.payload)
+      );
+      stmts.push(
+        h.store.driver
+          .prepare(
+            `INSERT INTO submission_records_meta (
+              submission_id, project_id, organization_id, submission_sequence,
+              submission_state, factory_approval_status, title, previous_submission_id,
+              assigned_reviewer_user_id, assigned_reviewer_name,
+              snapshot_sha256_hex, drawings_sha256_hex, state_version, commit_stage,
+              retention_policy_state, updated_at, style_code, style_name, category_id
+            ) VALUES (?, ?, ?, ?, ?, 'not_approved', ?, ?, ?, ?, ?, ?, 1, 'committed', 'retained_immutable', ?, ?, ?, ?)`
+          )
+          .bind(
+            r.id,
+            r.projectId,
+            r.orgId,
+            idx + 2,
+            r.state,
+            r.title,
+            r.prevId,
+            r.assigneeId,
+            r.assigneeName,
+            'a'.repeat(64),
+            'b'.repeat(64),
+            r.updatedAt,
+            r.styleCode,
+            r.styleName,
+            r.categoryId
+          )
+      );
+    }
+
+    // Seed 3 legacy submissions with NO submission_records_meta row (Requirement 6)
+    const legacyRows: Array<{ id: string; status: 'pending_staff_review' | 'accepted' | 'revision_requested'; at: string }> = [
+      { id: 'sub_legacy_pending', status: 'pending_staff_review', at: iso(3) },
+      { id: 'sub_legacy_accepted', status: 'accepted', at: iso(70) },
+      { id: 'sub_legacy_revision', status: 'revision_requested', at: iso(45) },
+    ];
+    for (const lr of legacyRows) {
+      stmts.push(
+        h.store.driver
+          .prepare(
+            `INSERT INTO submissions (
+              id, project_id, organization_id, submitted_revision, submitted_by_user_id, submitted_by_name,
+              submitted_at, customer_notes, review_status, immutable_payload_json, feedback_json
+            ) VALUES (?, ?, ?, 1, ?, 'Legacy Importer', ?, 'legacy', ?, ?, '[]')`
+          )
+          .bind(lr.id, projB.id, custB.organizationId, custB.userId, lr.at, lr.status, projBPayload)
+      );
+    }
+
+    // Seed child rows (frozen assets, feedback items, multiple review decisions) on sub_t1_old
+    stmts.push(
+      h.store.driver
+        .prepare(
+          `INSERT INTO submission_frozen_assets (
+            id, submission_id, project_id, organization_id, source_asset_id, file_name, sanitized_name,
+            mime_type, size_bytes, sha256_hex, immutable_r2_key, preserved_at
+          ) VALUES
+            ('fa_1', 'sub_t1_old', ?, ?, 'src_1', 'spec.pdf', 'spec.pdf', 'application/pdf', 100, 'c1', 'r2/fa_1', ?),
+            ('fa_2', 'sub_t1_old', ?, ?, 'src_2', 'sketch.png', 'sketch.png', 'image/png', 200, 'c2', 'r2/fa_2', ?)`
+        )
+        .bind(projB.id, custB.organizationId, iso(10), projB.id, custB.organizationId, iso(10)),
+      h.store.driver
+        .prepare(
+          `INSERT INTO submission_feedback_items (
+            id, submission_id, project_id, organization_id, submitted_revision, author_user_id, author_name, author_role,
+            category, priority, section_id, description, status, created_at, updated_at
+          ) VALUES
+            ('fb_1', 'sub_t1_old', ?, ?, 2, ?, ?, 'run_staff', 'measurement_clarification', 'normal', 'measurements', 'Open item', 'open', ?, ?),
+            ('fb_2', 'sub_t1_old', ?, ?, 2, ?, ?, 'run_staff', 'measurement_clarification', 'normal', 'measurements', 'Addressed item', 'customer_addressed', ?, ?),
+            ('fb_3', 'sub_t1_old', ?, ?, 2, ?, ?, 'run_staff', 'measurement_clarification', 'normal', 'measurements', 'Resolved item', 'resolved', ?, ?)`
+        )
+        .bind(
+          projB.id, custB.organizationId, staff.userId, staff.displayName, iso(11), iso(11),
+          projB.id, custB.organizationId, staff.userId, staff.displayName, iso(12), iso(12),
+          projB.id, custB.organizationId, staff.userId, staff.displayName, iso(13), iso(13)
+        ),
+      h.store.driver
+        .prepare(
+          `INSERT INTO submission_review_decisions (
+            id, submission_id, project_id, organization_id, reviewer_user_id, reviewer_name, reviewer_role,
+            decision, from_state, to_state, rationale, created_at
+          ) VALUES
+            ('dec_old', 'sub_t1_old', ?, ?, ?, 'Earlier Reviewer', 'run_staff', 'start_review', 'submitted_awaiting_review', 'in_technical_review', 'Started', ?),
+            ('dec_new', 'sub_t1_old', ?, ?, ?, 'Latest Reviewer', 'run_staff', 'request_revision', 'in_technical_review', 'revision_requested', 'Fix seam', ?)`
+        )
+        .bind(
+          projB.id, custB.organizationId, staff.userId, iso(11),
+          projB.id, custB.organizationId, staff.userId, iso(15)
+        )
+    );
+    await h.store.driver.batch(stmts);
+
+    // Fetch full baseline via priority_default with large pageSize
+    const fullPage = await h.workflowService.listStaffReviewQueue(staff, {
+      state: 'all',
+      sortBy: 'priority_default',
+      page: 1,
+      pageSize: 100,
+    });
+    assert.equal(fullPage.totalCount, 14);
+    assert.equal(fullPage.stateCounts.all, 14);
+    assert.equal(fullPage.stateCounts.submitted_awaiting_review, 5); // subReal + sub_t1_old + sub_t1_new + sub_t2_old + sub_legacy_pending
+    assert.equal(fullPage.stateCounts.in_technical_review, 2);
+    assert.equal(fullPage.stateCounts.active_queue, 7);
+    assert.equal(fullPage.stateCounts.revision_requested, 3); // 2 meta + sub_legacy_revision
+    assert.equal(fullPage.stateCounts.staff_accepted, 1); // sub_legacy_accepted
+    assert.equal(fullPage.stateCounts.superseded, 1);
+    assert.equal(fullPage.stateCounts.withdrawn, 1);
+    assert.equal(fullPage.stateCounts.archived, 1);
+    assert.deepEqual(
+      fullPage.organizations.map((o) => o.organizationId),
+      [custA.organizationId, custB.organizationId]
+    );
+
+    // Verify snapshot immutability on subReal (style_code/style_name/category_id did NOT drift to DRAFT-RENAMED-99)
+    const realItem = fullPage.items.find((i) => i.id === subReal.submission.id);
+    assert.ok(realItem);
+    assert.equal(realItem.styleCode, 'SNAP-ORIG-01');
+    assert.equal(realItem.styleName, 'Original 100%_Snap Jacket');
+    assert.equal(realItem.categoryId, 'jackets_outerwear');
+
+    // Verify page-scoped child aggregates on sub_t1_old
+    const t1OldItem = fullPage.items.find((i) => i.id === 'sub_t1_old');
+    assert.ok(t1OldItem);
+    assert.equal(t1OldItem.frozenAssetsCount, 2);
+    assert.equal(t1OldItem.openFeedbackCount, 2);
+    assert.equal(t1OldItem.totalFeedbackCount, 3);
+    assert.equal(t1OldItem.latestDecisionType, 'request_revision');
+    assert.equal(t1OldItem.latestDecisionAt, iso(15));
+    assert.equal(t1OldItem.latestDecisionByName, 'Latest Reviewer');
+
+    // Verify 5-tier priority ordering matches computeExplicitQueuePriority exactly
+    const expectedPriorityIds = [...fullPage.items]
+      .sort((a, b) => {
+        const pa = computeExplicitQueuePriority(a);
+        const pb = computeExplicitQueuePriority(b);
+        if (pa.tier !== pb.tier) return pa.tier - pb.tier;
+        return pa.sortTimestamp - pb.sortTimestamp;
+      })
+      .map((i) => i.id);
+    assert.deepEqual(fullPage.items.map((i) => i.id), expectedPriorityIds);
+
+    // Verify submitted_desc, submitted_asc, updated_desc match JS reference sorting
+    for (const sortBy of ['submitted_desc', 'submitted_asc', 'updated_desc'] as const) {
+      const sorted = await h.workflowService.listStaffReviewQueue(staff, {
+        state: 'all',
+        sortBy,
+        page: 1,
+        pageSize: 100,
+      });
+      const expected = [...fullPage.items].sort((a, b) => {
+        if (sortBy === 'submitted_desc') return Date.parse(b.submittedAt) - Date.parse(a.submittedAt);
+        if (sortBy === 'submitted_asc') return Date.parse(a.submittedAt) - Date.parse(b.submittedAt);
+        return Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
+      });
+      assert.deepEqual(
+        sorted.items.map((i) => i.id),
+        expected.map((i) => i.id),
+        `Sort mismatch for ${sortBy}`
+      );
+    }
+
+    // Verify every state filter (including legacy fallback states)
+    for (const state of [
+      'active_queue',
+      'submitted_awaiting_review',
+      'in_technical_review',
+      'revision_requested',
+      'staff_accepted',
+      'superseded',
+      'withdrawn',
+      'archived',
+    ] as const) {
+      const res = await h.workflowService.listStaffReviewQueue(staff, { state, page: 1, pageSize: 100 });
+      const expectedIds = fullPage.items
+        .filter((i) =>
+          state === 'active_queue'
+            ? i.submissionState === 'submitted_awaiting_review' || i.submissionState === 'in_technical_review'
+            : i.submissionState === state
+        )
+        .map((i) => i.id);
+      assert.deepEqual(res.items.map((i) => i.id), expectedIds, `State filter mismatch for ${state}`);
+      // Global facets remain unchanged while filtered
+      assert.equal(res.stateCounts.all, 14);
+    }
+
+    // Verify organizationId, categoryId, assignment filters
+    const orgFiltered = await h.workflowService.listStaffReviewQueue(staff, {
+      organizationId: custA.organizationId,
+      categoryId: 'jackets_outerwear',
+      page: 1,
+      pageSize: 100,
+    });
+    assert.deepEqual(
+      orgFiltered.items.map((i) => i.id),
+      fullPage.items
+        .filter((i) => i.organizationId === custA.organizationId && i.categoryId === 'jackets_outerwear')
+        .map((i) => i.id)
+    );
+
+    const assignedToMe = await h.workflowService.listStaffReviewQueue(staff, {
+      assignment: 'assigned_to_me',
+      page: 1,
+      pageSize: 100,
+    });
+    assert.deepEqual(
+      assignedToMe.items.map((i) => i.id),
+      fullPage.items.filter((i) => i.assignedReviewerUserId === staff.userId).map((i) => i.id)
+    );
+
+    const unassigned = await h.workflowService.listStaffReviewQueue(staff, {
+      assignment: 'unassigned',
+      page: 1,
+      pageSize: 100,
+    });
+    assert.deepEqual(
+      unassigned.items.map((i) => i.id),
+      fullPage.items.filter((i) => !i.assignedReviewerUserId).map((i) => i.id)
+    );
+
+    // Verify search across all 6 fields + literal %/_ characters
+    const searchCases: Array<[string, string[]]> = [
+      ['snap-orig-01', [subReal.submission.id]], // styleCode
+      ['100%_snap', [subReal.submission.id]], // literal % and _ in styleName
+      ['vertex track club', fullPage.items.filter((i) => i.organizationId === custB.organizationId).map((i) => i.id)], // orgName
+      ['legacy importer', ['sub_legacy_pending', 'sub_legacy_revision', 'sub_legacy_accepted']], // submittedByName
+      ['submission #4 — rev 4', ['sub_t2_old']], // default title fallback when meta.title is ''
+      ['sub_t5_archived', ['sub_t5_archived']], // id
+    ];
+    for (const [q, expectedIds] of searchCases) {
+      const res = await h.workflowService.listStaffReviewQueue(staff, {
+        search: q,
+        page: 1,
+        pageSize: 100,
+      });
+      assert.deepEqual(res.items.map((i) => i.id), expectedIds, `Search mismatch for "${q}"`);
+    }
+
+    // Verify page clamping & empty results
+    const clamped = await h.workflowService.listStaffReviewQueue(staff, {
+      state: 'all',
+      page: 999,
+      pageSize: 5,
+    });
+    assert.equal(clamped.totalPages, 3);
+    assert.equal(clamped.page, 3);
+    assert.equal(clamped.items.length, 4);
+    assert.deepEqual(
+      clamped.items.map((i) => i.id),
+      fullPage.items.slice(10, 14).map((i) => i.id)
+    );
+
+    const emptyRes = await h.workflowService.listStaffReviewQueue(staff, {
+      search: 'definitely-no-match-xyz-999',
+      page: 5,
+      pageSize: 25,
+    });
+    assert.equal(emptyRes.totalCount, 0);
+    assert.equal(emptyRes.totalPages, 1);
+    assert.equal(emptyRes.page, 1);
+    assert.equal(emptyRes.items.length, 0);
+    assert.equal(emptyRes.stateCounts.all, 14);
+  } finally {
+    h.cleanup();
+  }
+});
+
 test('Milestone 9 Backward Compatibility — Legacy SQLite submission rows without submission_records_meta hydrate and transition safely', async () => {
   const h = createTempHarness();
   try {
@@ -1378,3 +1909,308 @@ test('Milestone 9 Backward Compatibility — Legacy SQLite submission rows witho
   }
 });
 
+test('Milestone 9 — 7. SQLite review queue EXPLAIN QUERY PLAN and before-and-after benchmark across 1,000+ historical submissions', async () => {
+  const h = createTempHarness();
+  try {
+    const custA = DEV_FIXTURE_IDENTITIES.customer_alpha;
+    const custB = DEV_FIXTURE_IDENTITIES.customer_beta;
+    const staff = DEV_FIXTURE_IDENTITIES.run_staff;
+
+    const projA = await h.store.createProject(custA, {
+      styleCode: 'HIST-A-01',
+      styleName: 'Historical Alpha Jacket',
+      categoryId: 'jackets_outerwear',
+    });
+    const projB = await h.store.createProject(custB, {
+      styleCode: 'HIST-B-02',
+      styleName: 'Historical Beta Short',
+      categoryId: 'shorts_trousers_leggings',
+    });
+
+    // Build realistic ~30KB immutable snapshot payloads
+    const padObj = { notes: 'X'.repeat(30_000) };
+    const payloadA = JSON.stringify({ ...(await h.store.getProjectById(custA, projA.id)), _pad: padObj });
+    const payloadB = JSON.stringify({ ...(await h.store.getProjectById(custB, projB.id)), _pad: padObj });
+
+    const TOTAL_SEEDED = 1000;
+    const states = [
+      'staff_accepted',
+      'superseded',
+      'withdrawn',
+      'archived',
+      'revision_requested',
+      'in_technical_review',
+      'submitted_awaiting_review',
+    ] as const;
+
+    const seedStmts = [];
+    const baseTime = Date.UTC(2025, 0, 1, 0, 0, 0);
+    for (let i = 1; i <= TOTAL_SEEDED; i++) {
+      const sid = `sub_hist_${String(i).padStart(4, '0')}`;
+      const isA = i % 2 === 0;
+      const proj = isA ? projA : projB;
+      const cust = isA ? custA : custB;
+      const ts = new Date(baseTime + i * 60_000).toISOString();
+      const state = states[i % states.length];
+      const assigneeId = state === 'in_technical_review' && i % 4 === 0 ? staff.userId : null;
+      const assigneeName = assigneeId ? staff.displayName : null;
+
+      seedStmts.push(
+        h.store.driver
+          .prepare(
+            `INSERT INTO submissions (
+              id, project_id, organization_id, submitted_revision, submitted_by_user_id, submitted_by_name,
+              submitted_at, customer_notes, review_status, immutable_payload_json, feedback_json
+            ) VALUES (?, ?, ?, 1, ?, ?, ?, 'historical', 'pending_staff_review', ?, '[]')`
+          )
+          .bind(sid, proj.id, cust.organizationId, cust.userId, cust.displayName, ts, isA ? payloadA : payloadB)
+      );
+      seedStmts.push(
+        h.store.driver
+          .prepare(
+            `INSERT INTO submission_records_meta (
+              submission_id, project_id, organization_id, submission_sequence,
+              submission_state, factory_approval_status, title, assigned_reviewer_user_id, assigned_reviewer_name,
+              snapshot_sha256_hex, drawings_sha256_hex, state_version, commit_stage,
+              retention_policy_state, updated_at, style_code, style_name, category_id
+            ) VALUES (?, ?, ?, ?, ?, 'not_approved', ?, ?, ?, ?, ?, 1, 'committed', 'retained_immutable', ?, ?, ?, ?)`
+          )
+          .bind(
+            sid,
+            proj.id,
+            cust.organizationId,
+            i,
+            state,
+            `Historical Pack #${i}`,
+            assigneeId,
+            assigneeName,
+            'a'.repeat(64),
+            'b'.repeat(64),
+            ts,
+            isA ? 'HIST-A-01' : 'HIST-B-02',
+            isA ? 'Historical Alpha Jacket' : 'Historical Beta Short',
+            isA ? 'jackets_outerwear' : 'shorts_trousers_leggings'
+          )
+      );
+      if (i % 4 === 0) {
+        seedStmts.push(
+          h.store.driver
+            .prepare(
+              `INSERT INTO submission_feedback_items (
+                id, submission_id, project_id, organization_id, submitted_revision, author_user_id, author_name, author_role,
+                category, priority, section_id, description, status, created_at, updated_at
+              ) VALUES (?, ?, ?, ?, 1, ?, ?, 'run_staff', 'measurement_clarification', 'normal', 'measurements', 'Note', 'open', ?, ?)`
+            )
+            .bind(`fb_hist_${i}`, sid, proj.id, cust.organizationId, staff.userId, staff.displayName, ts, ts)
+        );
+      }
+      if (i % 5 === 0) {
+        seedStmts.push(
+          h.store.driver
+            .prepare(
+              `INSERT INTO submission_review_decisions (
+                id, submission_id, project_id, organization_id, reviewer_user_id, reviewer_name, reviewer_role,
+                decision, from_state, to_state, rationale, created_at
+              ) VALUES (?, ?, ?, ?, ?, ?, 'run_staff', 'start_review', 'submitted_awaiting_review', 'in_technical_review', 'Started', ?)`
+            )
+            .bind(`dec_hist_${i}`, sid, proj.id, cust.organizationId, staff.userId, staff.displayName, ts)
+        );
+      }
+    }
+    await h.store.driver.batch(seedStmts);
+
+    // 1. Verify EXPLAIN QUERY PLAN: index usage & zero correlated scalar subqueries per historical row
+    const explain = async (sql: string, params: Array<string | number | null> = []) => {
+      const rows = await h.store.driver
+        .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+        .bind(...params)
+        .all<{ detail: string }>();
+      return rows.map((r) => r.detail);
+    };
+
+    const stateFacetPlan = await explain(REVIEW_QUEUE_STATE_FACETS_SQL);
+    assert.ok(
+      stateFacetPlan.some((d) => d.includes('COVERING INDEX idx_submissions_submitted_at')),
+      `Expected covering index in state facet plan: ${stateFacetPlan.join(' | ')}`
+    );
+    assert.ok(
+      !stateFacetPlan.some((d) => d.includes('CORRELATED SCALAR SUBQUERY')),
+      `Unexpected correlated subquery in state facet plan: ${stateFacetPlan.join(' | ')}`
+    );
+
+    const priorityQ = buildStaffReviewQueueSql({
+      filter: StaffQueueFilterSchema.parse({ sortBy: 'priority_default', page: 1, pageSize: 25 }),
+      actorUserId: staff.userId,
+      matchingOrgIds: [],
+      limit: 25,
+      offset: 0,
+    });
+    const priorityPlan = await explain(priorityQ.pageSql, priorityQ.pageParams);
+    assert.ok(
+      priorityPlan.some((d) => d.includes('COVERING INDEX idx_submissions_submitted_at')),
+      `Expected covering index in priority_default page_ids plan: ${priorityPlan.join(' | ')}`
+    );
+    assert.ok(
+      !priorityPlan.some((d) => d.includes('CORRELATED SCALAR SUBQUERY')),
+      `Unexpected correlated scalar subquery in priority_default plan: ${priorityPlan.join(' | ')}`
+    );
+
+    const orgFacetPlan = await explain(REVIEW_QUEUE_ORG_FACETS_SQL);
+    assert.ok(
+      orgFacetPlan.some((d) => d.includes('idx_projects_org') && !d.includes('SCAN s ')),
+      `Expected index usage in org facet plan: ${orgFacetPlan.join(' | ')}`
+    );
+
+    const submittedDescQ = buildStaffReviewQueueSql({
+      filter: StaffQueueFilterSchema.parse({ sortBy: 'submitted_desc', page: 1, pageSize: 25 }),
+      actorUserId: staff.userId,
+      matchingOrgIds: [],
+      limit: 25,
+      offset: 0,
+    });
+    const submittedDescPlan = await explain(submittedDescQ.pageSql, submittedDescQ.pageParams);
+    assert.ok(
+      submittedDescPlan.some((d) => d.includes('idx_submissions_submitted_at')),
+      `Expected idx_submissions_submitted_at in submitted_desc plan: ${submittedDescPlan.join(' | ')}`
+    );
+    assert.ok(
+      !submittedDescPlan.some((d) => d.includes('CORRELATED SCALAR SUBQUERY')),
+      `Unexpected correlated scalar subquery in page plan: ${submittedDescPlan.join(' | ')}`
+    );
+    assert.ok(
+      !submittedDescPlan.some((d) => d === 'USE TEMP B-TREE FOR ORDER BY'),
+      `Unexpected full-table temp B-tree sort in submitted_desc plan: ${submittedDescPlan.join(' | ')}`
+    );
+    assert.ok(
+      submittedDescPlan.some((d) => d.includes('idx_sub_frozen_assets_sub')) &&
+        submittedDescPlan.some((d) => d.includes('idx_sub_feedback_sub_status')) &&
+        submittedDescPlan.some((d) => d.includes('idx_sub_decisions_sub_created')),
+      `Expected page-scoped child index lookups: ${submittedDescPlan.join(' | ')}`
+    );
+
+    const assignedQ = buildStaffReviewQueueSql({
+      filter: StaffQueueFilterSchema.parse({ assignment: 'assigned_to_me', sortBy: 'priority_default' }),
+      actorUserId: staff.userId,
+      matchingOrgIds: [],
+      limit: 25,
+      offset: 0,
+    });
+    const assignedPlan = await explain(assignedQ.pageSql, assignedQ.pageParams);
+    assert.ok(
+      assignedPlan.some((d) => d.includes('idx_sub_meta_assignee')),
+      `Expected idx_sub_meta_assignee in assigned_to_me plan: ${assignedPlan.join(' | ')}`
+    );
+
+    // 2. Before-and-after benchmark on 1,000 historical rows with 30KB payloads
+    const legacyFullScanSql = `
+      SELECT
+        s.id,
+        s.project_id,
+        s.submitted_at,
+        s.review_status,
+        p.organization_id AS project_org_id,
+        COALESCE(json_extract(s.immutable_payload_json, '$.style.styleCode'), p.style_code) AS project_style_code,
+        COALESCE(json_extract(s.immutable_payload_json, '$.style.styleName'), p.style_name) AS project_name,
+        COALESCE(json_extract(s.immutable_payload_json, '$.style.categoryId'), p.category_id) AS project_category_id,
+        m.submission_state AS meta_submission_state,
+        m.previous_submission_id AS meta_previous_submission_id,
+        m.updated_at AS meta_updated_at,
+        (SELECT u.organization_name FROM users u WHERE u.organization_id = p.organization_id LIMIT 1) AS org_name_lookup,
+        (SELECT COUNT(*) FROM submission_frozen_assets fa WHERE fa.submission_id = s.id) AS frozen_assets_count,
+        (SELECT COUNT(*) FROM submission_feedback_items fi WHERE fi.submission_id = s.id AND fi.status IN ('open', 'customer_addressed')) AS open_feedback_count,
+        (SELECT COUNT(*) FROM submission_feedback_items fi WHERE fi.submission_id = s.id) AS total_feedback_count,
+        (SELECT d.decision FROM submission_review_decisions d WHERE d.submission_id = s.id ORDER BY d.created_at DESC LIMIT 1) AS latest_decision_type,
+        (SELECT d.created_at FROM submission_review_decisions d WHERE d.submission_id = s.id ORDER BY d.created_at DESC LIMIT 1) AS latest_decision_at,
+        (SELECT d.reviewer_name FROM submission_review_decisions d WHERE d.submission_id = s.id ORDER BY d.created_at DESC LIMIT 1) AS latest_decision_by_name
+      FROM submissions s
+      INNER JOIN projects p ON p.id = s.project_id
+      LEFT JOIN submission_records_meta m ON m.submission_id = s.id
+      ORDER BY s.submitted_at DESC
+    `;
+
+    const legacyHeapBefore = process.memoryUsage().heapUsed;
+    const tLegacyStart = performance.now();
+    const legacyRows = await h.store.driver.prepare(legacyFullScanSql).all<{
+      id: string;
+      submitted_at: string;
+      meta_submission_state: string | null;
+      meta_previous_submission_id: string | null;
+      meta_updated_at: string | null;
+    }>();
+    const legacySorted = [...legacyRows].sort((a, b) => {
+      const pa = computeExplicitQueuePriority({
+        submissionState: (a.meta_submission_state ?? 'submitted_awaiting_review') as never,
+        previousSubmissionId: a.meta_previous_submission_id,
+        submittedAt: a.submitted_at,
+        updatedAt: a.meta_updated_at ?? a.submitted_at,
+      });
+      const pb = computeExplicitQueuePriority({
+        submissionState: (b.meta_submission_state ?? 'submitted_awaiting_review') as never,
+        previousSubmissionId: b.meta_previous_submission_id,
+        submittedAt: b.submitted_at,
+        updatedAt: b.meta_updated_at ?? b.submitted_at,
+      });
+      if (pa.tier !== pb.tier) return pa.tier - pb.tier;
+      return pa.sortTimestamp - pb.sortTimestamp;
+    });
+    const legacySliceIds = legacySorted.slice(0, 25).map((r) => r.id);
+    const legacyMs = performance.now() - tLegacyStart;
+    const legacyHeapDeltaKb = Math.round((process.memoryUsage().heapUsed - legacyHeapBefore) / 1024);
+
+    const sqlHeapBefore = process.memoryUsage().heapUsed;
+    const tSqlStart = performance.now();
+    const sqlPage = await h.workflowService.listStaffReviewQueue(staff, {
+      state: 'all',
+      sortBy: 'priority_default',
+      page: 1,
+      pageSize: 25,
+    });
+    const sqlPriorityMs = performance.now() - tSqlStart;
+    const sqlHeapDeltaKb = Math.round((process.memoryUsage().heapUsed - sqlHeapBefore) / 1024);
+
+    const tSqlDescStart = performance.now();
+    const sqlDescPage = await h.workflowService.listStaffReviewQueue(staff, {
+      state: 'all',
+      sortBy: 'submitted_desc',
+      page: 1,
+      pageSize: 25,
+    });
+    const sqlSubmittedDescMs = performance.now() - tSqlDescStart;
+
+    assert.equal(sqlPage.totalCount, TOTAL_SEEDED);
+    assert.equal(sqlPage.items.length, 25);
+    assert.deepEqual(
+      sqlPage.items.map((i) => i.id),
+      legacySliceIds
+    );
+    assert.deepEqual(
+      sqlDescPage.items.map((i) => i.id),
+      legacyRows.slice(0, 25).map((r) => r.id)
+    );
+
+    console.log(
+      '[M9_QUEUE_SQLITE_BENCHMARK]',
+      JSON.stringify({
+        seededSubmissions: TOTAL_SEEDED,
+        legacyFullScanMs: Number(legacyMs.toFixed(2)),
+        sqlitePriorityPageMs: Number(sqlPriorityMs.toFixed(2)),
+        sqliteSubmittedDescPageMs: Number(sqlSubmittedDescMs.toFixed(2)),
+        speedupPriorityX: Number((legacyMs / Math.max(sqlPriorityMs, 0.01)).toFixed(1)),
+        speedupSubmittedDescX: Number((legacyMs / Math.max(sqlSubmittedDescMs, 0.01)).toFixed(1)),
+        legacyHeapDeltaKb,
+        sqliteHeapDeltaKb: sqlHeapDeltaKb,
+      })
+    );
+
+    assert.ok(
+      sqlPriorityMs < legacyMs,
+      `Expected SQLite priority page (${sqlPriorityMs.toFixed(2)}ms) to beat legacy full-scan (${legacyMs.toFixed(2)}ms)`
+    );
+    assert.ok(
+      sqlSubmittedDescMs < legacyMs,
+      `Expected SQLite submitted_desc page (${sqlSubmittedDescMs.toFixed(2)}ms) to beat legacy full-scan (${legacyMs.toFixed(2)}ms)`
+    );
+  } finally {
+    h.cleanup();
+  }
+});
