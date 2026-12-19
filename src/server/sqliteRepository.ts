@@ -4758,16 +4758,28 @@ export class SqliteTechPackStore
     projectId: string
   ): Promise<PdfExportAuditRecord[]> {
     // Verify actor can read project (or submitted snapshot)
-    await this.getProjectById(actor, projectId);
+    const project = await this.getProjectById(actor, projectId);
+    if (actor.role === 'factory') {
+      return [];
+    }
+    const isWorkingDraftOwner = identityAccessService.canReadWorkingDraft(actor, project);
 
     const rows = await this.driver
       .prepare(
-        `SELECT * FROM pdf_export_audits
-         WHERE project_id = ?
-         ORDER BY exported_at DESC
-         LIMIT 50`
+        isWorkingDraftOwner
+          ? `SELECT * FROM pdf_export_audits
+             WHERE project_id = ?
+             ORDER BY exported_at DESC
+             LIMIT 50`
+          : `SELECT * FROM pdf_export_audits
+             WHERE project_id = ?
+               AND source_type = 'submitted_snapshot'
+               AND project_revision IN (SELECT submitted_revision FROM submissions WHERE project_id = ?)
+               AND (source_reference_id IS NULL OR source_reference_id IN (SELECT id FROM submissions WHERE project_id = ?))
+             ORDER BY exported_at DESC
+             LIMIT 50`
       )
-      .bind(projectId)
+      .bind(...(isWorkingDraftOwner ? [projectId] : [projectId, projectId, projectId]))
       .all<{
         id: string;
         project_id: string;
@@ -4777,7 +4789,7 @@ export class SqliteTechPackStore
         source_reference_id: string | null;
         actor_user_id: string;
         actor_display_name: string;
-        actor_role: 'customer' | 'staff' | 'admin';
+        actor_role: 'customer' | 'staff' | 'admin' | 'factory';
         exported_at: string;
         config_schema_version: string;
         publishing_engine_version: string;
