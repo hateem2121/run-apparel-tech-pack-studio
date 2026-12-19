@@ -6,7 +6,7 @@ import {
   WorkflowNotificationEventType,
 } from './submissionWorkflowSchemas';
 
-export const SUBMISSION_STATE_MACHINE_VERSION = '1.0.0' as const;
+const SUBMISSION_STATE_MACHINE_VERSION = '1.0.0' as const;
 
 export type SubmissionTransitionTrigger =
   | 'start_technical_review'
@@ -17,7 +17,7 @@ export type SubmissionTransitionTrigger =
   | 'supersede_by_new_submission'
   | 'archive_submission';
 
-export interface SubmissionTransitionRule {
+interface SubmissionTransitionRule {
   id: string;
   trigger: SubmissionTransitionTrigger;
   fromStates: SubmissionWorkflowState[];
@@ -41,7 +41,7 @@ export interface SubmissionTransitionRule {
  *   the submitted technical specification for the defined technical review stage.
  * - It NEVER transitions `factoryApprovalStatus` to `factory_approved`.
  */
-export const SUBMISSION_STATE_TRANSITIONS: SubmissionTransitionRule[] = [
+const SUBMISSION_STATE_TRANSITIONS: SubmissionTransitionRule[] = [
   {
     id: 'tr_start_review',
     trigger: 'start_technical_review',
@@ -448,7 +448,7 @@ export function computeExplicitQueuePriority(sub: Pick<
 /**
  * Guided Mode plain-language definitions for beginners (Prompt 09 §25).
  */
-export const SUBMISSION_WORKFLOW_GLOSSARY: Array<{
+const SUBMISSION_WORKFLOW_GLOSSARY: Array<{
   term: string;
   key: string;
   plainLanguage: string;

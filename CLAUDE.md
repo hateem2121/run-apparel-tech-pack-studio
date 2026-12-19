@@ -19,5 +19,5 @@ It runs on this Mac at `http://127.0.0.1:3100` (`npm run dev`; local demo with f
 | `assets/pdf-fonts/` | Fonts for the PDFs, with their licences |
 | `.data/` | The working database and attachments. Real projects: private; never commit, upload or delete |
 
-Checks: `npm run lint`, `npm test` (it makes its own temporary database: always run tests through it, never
+Checks: `bun run check:unused` (or `npm run check:unused`), `npm run lint`, `npm test` (it makes its own temporary database: always run tests through it, never
 one test file alone), `npm run build`. A change counts as done only when these pass, with their output shown.

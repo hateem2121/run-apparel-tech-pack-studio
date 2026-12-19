@@ -204,7 +204,7 @@ export interface IAuditLogService {
 /**
  * 4. Specification Validation Boundary
  */
-export interface ISpecificationValidator {
+interface ISpecificationValidator {
   validate(project: TechPackProject): ValidationReadinessReport;
 }
 
@@ -228,7 +228,7 @@ export interface IDrawingDocumentService {
 /**
  * 6. Object / Asset Storage Boundary (Cloudflare R2 Compatible Contract)
  */
-export interface IStorageService {
+interface IStorageService {
   getStorageDriverName(): string;
   isConfiguredForProduction(): boolean;
 }
@@ -236,7 +236,7 @@ export interface IStorageService {
 /**
  * 7. PDF Publishing Boundary (Scheduled for Milestone: PDF Engine)
  */
-export interface IPdfPublishingService {
+interface IPdfPublishingService {
   getServiceStatus(): {
     implementedInMilestone1: false;
     plannedMilestone: 'Milestone 5 — Configurable Factory PDF Publisher';

@@ -1,7 +1,7 @@
 import { FactoryCommentFileSchema, type FactoryComment, type FactoryCommentFile } from './factoryCommentSchemas';
 import type { TechPackProject } from './schemas';
 
-export const MAX_COMMENT_FILE_BYTES = 512 * 1024;
+const MAX_COMMENT_FILE_BYTES = 512 * 1024;
 
 export type ParsedCommentFile = { ok: true; file: FactoryCommentFile } | { ok: false; error: string };
 

@@ -53,7 +53,7 @@ export function runSynchronousMigrations(driver: ID1CompatibleSqlDriver): string
 /**
  * Asynchronous migration runner for Cloudflare Workers D1 bindings (`CloudflareD1WorkerDriver`).
  */
-export async function runAsyncMigrations(driver: ID1CompatibleSqlDriver): Promise<string[]> {
+async function runAsyncMigrations(driver: ID1CompatibleSqlDriver): Promise<string[]> {
   await driver.execAsync(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
       version TEXT PRIMARY KEY,

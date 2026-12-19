@@ -16,7 +16,7 @@ import { TechPackProject } from './schemas';
 
 export type ValidationSeverity = 'error' | 'warning' | 'info';
 
-export type ValidationCategory =
+type ValidationCategory =
   | 'invalid_measurement'
   | 'missing_field'
   | 'unit_contradiction'
@@ -63,7 +63,7 @@ export interface ValidationFinding {
   remediationHint: string;
 }
 
-export interface SectionReadinessSummary {
+interface SectionReadinessSummary {
   section: ValidationSection;
   status: 'ready' | 'warnings' | 'critical_incomplete' | 'not_applicable';
   errorCount: number;

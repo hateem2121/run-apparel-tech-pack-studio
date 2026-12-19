@@ -14,7 +14,7 @@ import type { TechPackProject } from './schemas';
  * A specific claim stated on the same medium ("60% recycled polyester") is not generic.
  */
 
-export interface ClaimText {
+interface ClaimText {
   field: string;
   text: string;
   entityId?: string;
@@ -81,7 +81,7 @@ const SCHEME_MENTIONS: Array<{ schemes: CertificateScheme[]; pattern: RegExp }> 
 ];
 
 /** The texts that end up on labels, hang tags, packaging, prints or product copy. */
-export function collectClaimTexts(project: TechPackProject): ClaimText[] {
+function collectClaimTexts(project: TechPackProject): ClaimText[] {
   const texts: ClaimText[] = [];
   const add = (field: string, text: string | undefined | null, entityId?: string) => {
     if (text && text.trim()) texts.push({ field, text, entityId });

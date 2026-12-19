@@ -33,14 +33,14 @@ export interface SafetyFinding {
 export const WAIST_DRAWSTRING_LIMIT_MM = 76.2;
 
 /** PPWR Article 7(1)(d): post-consumer recycled content for other plastic packaging from 1 January 2030. */
-export const PLASTIC_PACKAGING_RECYCLED_2030_PCT = 35;
+const PLASTIC_PACKAGING_RECYCLED_2030_PCT = 35;
 
 function sizeIndex(size: ChildSize | undefined): number {
   return size ? CHILD_SIZE_SCALE.indexOf(size) : -1;
 }
 
 /** True when the stated children's size range overlaps the band from `from` to `to`. */
-export function childRangeOverlaps(child: ChildSafety, from: ChildSize, to: ChildSize): boolean {
+function childRangeOverlaps(child: ChildSafety, from: ChildSize, to: ChildSize): boolean {
   const youngest = sizeIndex(child.youngestSize);
   const oldest = sizeIndex(child.oldestSize);
   if (youngest < 0 || oldest < 0) return true; // unknown range: assume the rule may apply

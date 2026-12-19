@@ -42,14 +42,6 @@ function subscribe(listener: () => void): () => void {
 
 export type MeasurementLayout = 'cards' | 'table';
 
-export function readMeasurementLayout(userId: string, legacy?: EditingMode): MeasurementLayout {
-  return readEditorView(userId, legacy) === 'expert' ? 'table' : 'cards';
-}
-
-export function writeMeasurementLayout(userId: string, layout: MeasurementLayout): void {
-  writeEditorView(userId, layout === 'table' ? 'expert' : 'simple');
-}
-
 export function useMeasurementLayout(
   userId: string,
   legacy?: EditingMode,
@@ -63,7 +55,7 @@ export function useMeasurementLayout(
   return [layout, setLayout];
 }
 
-export function useEditorView(userId: string, legacy?: EditingMode): [EditorView, (view: EditorView) => void] {
+function useEditorView(userId: string, legacy?: EditingMode): [EditorView, (view: EditorView) => void] {
   const view = useSyncExternalStore(subscribe, () => readEditorView(userId, legacy));
   const setView = useCallback((next: EditorView) => writeEditorView(userId, next), [userId]);
   return [view, setView];

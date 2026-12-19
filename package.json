@@ -14,6 +14,7 @@
     "test:e2e": "playwright test",
     "test:e2e:fast": "node scripts/test-e2e-fast.mjs",
     "check:speed": "node --import tsx scripts/check-phone-speed.mts",
+    "check:unused": "knip",
     "setup:vectorcraft": "sh scripts/setup-vectorcraft.sh"
   },
   "dependencies": {
@@ -47,6 +48,7 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "esbuild": "^0.25.0",
+    "knip": "^6.51.1",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
     "typescript": "^7.0.2"

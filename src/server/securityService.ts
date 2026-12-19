@@ -25,12 +25,12 @@ export const DEFAULT_INVITATION_TTL_HOURS = Math.max(
   1,
   Number.parseInt(process.env.INVITATION_TTL_HOURS || '72', 10) || 72
 );
-export const DEFAULT_RECOVERY_TTL_MINUTES = 30;
+const DEFAULT_RECOVERY_TTL_MINUTES = 30;
 
 /**
  * Generates a cryptographically secure random base64url token (default 32 bytes = 256 bits).
  */
-export function generateSecureOpaqueToken(byteLength = 32): string {
+function generateSecureOpaqueToken(byteLength = 32): string {
   return crypto.randomBytes(byteLength).toString('base64url');
 }
 
@@ -38,14 +38,14 @@ export function generateSecureOpaqueToken(byteLength = 32): string {
  * Computes SHA-256 hex digest of an opaque token so raw session/invitation/recovery
  * tokens are never persisted in SQLite or Cloudflare D1.
  */
-export function hashOpaqueToken(rawToken: string): string {
+function hashOpaqueToken(rawToken: string): string {
   return crypto.createHash('sha256').update(rawToken, 'utf8').digest('hex');
 }
 
 /**
  * Constant-time string comparison using `crypto.timingSafeEqual`.
  */
-export function timingSafeStringEqual(a: string, b: string): boolean {
+function timingSafeStringEqual(a: string, b: string): boolean {
   const bufA = Buffer.from(a, 'utf8');
   const bufB = Buffer.from(b, 'utf8');
   if (bufA.byteLength !== bufB.byteLength) {
@@ -59,7 +59,7 @@ export function timingSafeStringEqual(a: string, b: string): boolean {
 /**
  * Validates password strength requirements.
  */
-export function validatePasswordStrength(password: string): void {
+function validatePasswordStrength(password: string): void {
   if (typeof password !== 'string' || password.length < 10) {
     throw new Error('Password must be at least 10 characters long.');
   }
@@ -74,7 +74,7 @@ export function validatePasswordStrength(password: string): void {
 /**
  * Hashes a password with a per-user 16-byte cryptographic salt using `crypto.scrypt`.
  */
-export async function hashPasswordScrypt(
+async function hashPasswordScrypt(
   password: string,
   existingSaltHex?: string
 ): Promise<{ passwordHashHex: string; saltHex: string }> {
@@ -94,7 +94,7 @@ export async function hashPasswordScrypt(
 /**
  * Verifies a password against a stored `scrypt` hex hash and salt in constant time.
  */
-export async function verifyPasswordScrypt(
+async function verifyPasswordScrypt(
   password: string,
   storedHashHex: string,
   storedSaltHex: string
@@ -229,7 +229,7 @@ export interface IEmailDeliveryAdapter {
   }): Promise<void>;
 }
 
-export class SqliteDevEmailCaptureAdapter implements IEmailDeliveryAdapter {
+class SqliteDevEmailCaptureAdapter implements IEmailDeliveryAdapter {
   public readonly adapterName = 'SqliteDevEmailCaptureAdapter (Development Outbox Only — No External Provider Verified)';
   public readonly isProductionProviderVerified = false as const;
 

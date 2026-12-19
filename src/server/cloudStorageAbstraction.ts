@@ -202,14 +202,14 @@ export class NodeSqliteD1Driver implements ID1CompatibleSqlDriver {
  * Standard Cloudflare Workers D1 Binding Contract (`env.DB`).
  * Allows wrapping a real or Miniflare/Wrangler D1 binding without requiring `@cloudflare/workers-types` at runtime.
  */
-export interface CloudflareD1BindingStatement {
+interface CloudflareD1BindingStatement {
   bind(...values: unknown[]): CloudflareD1BindingStatement;
   all<T = Record<string, unknown>>(): Promise<{ results?: T[]; success: boolean }>;
   first<T = Record<string, unknown>>(): Promise<T | null>;
   run(): Promise<{ meta?: { changes?: number; last_row_id?: number }; success: boolean }>;
 }
 
-export interface CloudflareD1DatabaseBinding {
+interface CloudflareD1DatabaseBinding {
   prepare(sql: string): CloudflareD1BindingStatement;
   batch(
     statements: CloudflareD1BindingStatement[]
@@ -273,7 +273,7 @@ class CloudflareD1WorkerPreparedStatement implements ID1PreparedStatement {
  * Genuine Cloudflare Workers D1 Adapter (`CloudflareD1WorkerDriver`).
  * Wraps an asynchronous `D1Database` binding (`env.DB`) and maps `prepare`, `bind`, `all`, `first`, `run`, `batch`, and `execAsync`.
  */
-export class CloudflareD1WorkerDriver implements ID1CompatibleSqlDriver {
+class CloudflareD1WorkerDriver implements ID1CompatibleSqlDriver {
   public readonly driverName = 'CloudflareD1WorkerDriver (Cloudflare Workers D1 Async Binding)';
   public readonly storageLocation: string;
   public readonly isProductionDurable: boolean;

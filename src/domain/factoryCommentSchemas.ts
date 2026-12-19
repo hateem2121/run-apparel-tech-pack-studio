@@ -6,7 +6,7 @@ import { z } from 'zod';
  * Factory-facing text stays in English.
  */
 
-export const FACTORY_COMMENT_FILE_FORMAT = 'run-apparel-factory-comments-v1' as const;
+const FACTORY_COMMENT_FILE_FORMAT = 'run-apparel-factory-comments-v1' as const;
 
 /** The file the reading copy saves. Treated as untrusted input and checked field by field. */
 export const FactoryCommentFileSchema = z.object({
