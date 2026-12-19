@@ -14,7 +14,9 @@
     "test:e2e": "playwright test",
     "test:e2e:fast": "node scripts/test-e2e-fast.mjs",
     "check:speed": "node --import tsx scripts/check-phone-speed.mts",
-    "setup:vectorcraft": "sh scripts/setup-vectorcraft.sh"
+    "setup:vectorcraft": "sh scripts/setup-vectorcraft.sh",
+    "release:package": "node scripts/package-release.mjs",
+    "release:verify": "node scripts/package-release.mjs --verify"
   },
   "dependencies": {
     "@pdf-lib/fontkit": "^1.1.1",

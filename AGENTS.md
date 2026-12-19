@@ -2,8 +2,8 @@
 
 ## Runtime & Dependencies
 
-- **Node.js**: `>=24` (CI uses Node `24`)
-- **Package manager**: `bun@1.4.5`
+- **Node.js**: `>=24` (declared in `package.json` `engines.node`; CI uses Node `24`)
+- **Package manager**: `bun@1.4.5` (`bun.lock` is the authoritative lockfile)
 - Install dependencies cleanly:
   ```bash
   bun install --frozen-lockfile
@@ -73,3 +73,33 @@ GitHub Actions splits the 41 E2E specs into two jobs that run on every `pull_req
   ```bash
   npx playwright show-report
   ```
+
+## Local Release Packaging & Checksum Verification
+
+To build and verify the exact release archive and checksum manifest produced by `.github/workflows/release.yml`:
+
+```bash
+npm run build
+npm run release:package
+npm run release:verify
+(cd release && sha256sum -c SHA256SUMS.txt)
+```
+
+You can also specify an explicit release label (for example, to test a candidate tag before tagging):
+
+```bash
+RELEASE_TAG=v0.1.0-rc.1 npm run release:package
+```
+
+`scripts/package-release.mjs` packages `dist/`, `server.ts`, `migrations/`, `assets/`, `package.json`, and `bun.lock` into `release/run-apparel-tech-pack-studio-<tag>.tar.gz`, generates `release/SHA256SUMS.txt`, and immediately verifies the SHA-256 digest.
+
+## GitHub Release Pipeline (`.github/workflows/release.yml`)
+
+- **Tag push (`v*.*.*`)**: Runs `verify-and-package` on Node 24 (`npm run lint`, `npm test`, `npm run build`, `npm run release:package`), uploads a version-and-run-scoped artifact, generates SLSA build provenance via `actions/attest-build-provenance`, and publishes the GitHub Release with the archive and `SHA256SUMS.txt`.
+- **Manual dry run (`workflow_dispatch`)**: Runs `verify-and-package` with the supplied `release_label` input and uploads the release bundle artifact without publishing a GitHub Release.
+- Top-level workflow permissions are read-only (`contents: read`); write permissions (`contents: write`, `id-token: write`, `attestations: write`) are scoped exclusively to the `publish-release` job.
+
+## Database Migrations
+
+- All schema migrations live in `migrations/` (`0001_initial_foundation.sql` through `0013_shared_material_library.sql`). Never edit an already-applied migration; add a new sequentially numbered file instead.
+- `src/server/migrations.ts` dynamically loads `migrations/*.sql` in lexical order and exports `runSynchronousMigrations` for local Node.js SQLite. See `docs/DEPLOYMENT_PREPARATION.md` for manual Cloudflare D1 deployment steps.
