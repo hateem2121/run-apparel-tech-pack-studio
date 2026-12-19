@@ -220,7 +220,7 @@ export function AppHeader(props: AppHeaderProps) {
           className="inline-flex min-h-11 shrink-0 items-baseline gap-2 rounded-button text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
         >
           <span data-brand className="text-body font-extrabold tracking-wide text-text">RUN APPAREL</span>
-          <span className="hidden text-label text-muted xl:inline">Tech Pack Studio</span>
+          <span className="hidden text-label text-muted 2xl:inline">Tech Pack Studio</span>
         </a>
 
         {/* One set of links: in the row from 1024px, in the Menu panel below that. */}
