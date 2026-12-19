@@ -35,18 +35,24 @@ export function ChoiceCards({ label, choices, value, onChange, hideLabel }: Choi
              * (React Aria counts a press only inside the label's own box). The
              * help line is hidden from the name but still describes the radio.
              */}
-            <RadioButton className="flex min-h-11 w-full cursor-pointer flex-col gap-1 rounded-card border border-line-control bg-raised p-3 outline-hidden transition-colors duration-(--ui) ease-ui data-hovered:bg-wash data-selected:bg-wash data-selected:outline-2 data-selected:outline-solid data-selected:outline-text data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-offset-2 data-focus-visible:outline-focus">
+            <RadioButton className="flex min-h-11 w-full cursor-pointer flex-col gap-1 rounded-card border border-line-control bg-raised p-3 outline-hidden transition-colors duration-(--ui) ease-ui short:gap-0.5 short:p-2 data-hovered:bg-wash data-selected:bg-wash data-selected:outline-2 data-selected:outline-solid data-selected:outline-text data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-offset-2 data-focus-visible:outline-focus">
               {choice.picture && (
                 <span
                   aria-hidden
-                  className="mb-1 flex h-24 w-full items-center justify-center text-text sm:aspect-square sm:h-auto short:aspect-auto short:h-12"
+                  className="mb-1 flex h-24 w-full items-center justify-center text-text sm:aspect-square sm:h-auto short:mb-0 short:aspect-auto short:h-10"
                 >
                   {choice.picture}
                 </span>
               )}
-              <span className="text-body font-semibold text-text">{choice.name}</span>
+              <span className="text-body font-semibold text-text short:text-[15px] short:leading-tight">
+                {choice.name}
+              </span>
               {choice.help && (
-                <Text slot="description" aria-hidden="true" className="text-[15px] text-muted">
+                <Text
+                  slot="description"
+                  aria-hidden="true"
+                  className="text-[15px] text-muted short:line-clamp-1 short:text-[13px] short:leading-tight"
+                >
                   {choice.help}
                 </Text>
               )}
