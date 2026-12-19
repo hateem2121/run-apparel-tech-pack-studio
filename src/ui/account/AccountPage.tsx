@@ -67,13 +67,14 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
 
   const activeSeatCount = teamMembers.filter(member => member.status === 'active').length;
 
-  const loadTeam = useCallback(async () => {
+  const loadTeam = useCallback(async (options?: { includeInvitations?: boolean }) => {
     if (!isCustomerTeamView) return;
     setTeamFailed(false);
+    const shouldLoadInvitations = options?.includeInvitations ?? actor.isOrgOwner;
     try {
       const mRes = await techPackApiClient.listTeamMembers();
       setTeamMembers(mRes.members);
-      if (actor.isOrgOwner) {
+      if (shouldLoadInvitations) {
         const iRes = await techPackApiClient.listTeamInvitations();
         setTeamInvitations(iRes.invitations);
       } else {
@@ -204,14 +205,14 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
     try {
       await techPackApiClient.transferBrandOwnership(target.id);
       setConfirmTransferMember(null);
+      await Promise.all([
+        loadTeam({ includeInvitations: false }),
+        onActorChanged ? onActorChanged() : Promise.resolve(),
+      ]);
       setMessage({
         tone: 'info',
         text: `Ownership transferred to ${target.displayName}. Your role is now Editor.`,
       });
-      if (onActorChanged) {
-        await onActorChanged();
-      }
-      await loadTeam();
     } catch (err) {
       setMessage({
         tone: 'error',

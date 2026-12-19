@@ -285,6 +285,16 @@ export default function App() {
   const savedProjectRef = useRef<TechPackProject | null>(null);
   const latestBufferRef = useRef<BufferedDraftEnvelope | null>(null);
   const currentSaveRef = useRef<Promise<boolean> | null>(null);
+  const pendingDraftWorkRef = useRef<number | null>(null);
+  const pendingBrowserDraftRef = useRef<{ draft: TechPackProject; base?: TechPackProject } | null>(null);
+
+  const cancelPendingDraftWork = () => {
+    if (pendingDraftWorkRef.current !== null) {
+      window.clearTimeout(pendingDraftWorkRef.current);
+      pendingDraftWorkRef.current = null;
+    }
+    pendingBrowserDraftRef.current = null;
+  };
 
   const showProjectDraft = (project: TechPackProject | null) => {
     projectDraftRef.current = project;
@@ -293,6 +303,7 @@ export default function App() {
 
   const setActiveProject = (project: TechPackProject | null) => {
     autosaveSchedulerRef.current?.cancel();
+    cancelPendingDraftWork();
     savedProjectRef.current = project;
     latestBufferRef.current = null;
     setDraftCopyUnavailable(false);
@@ -612,7 +623,20 @@ export default function App() {
     }
   };
 
+  const flushPendingDraftWork = () => {
+    if (pendingDraftWorkRef.current !== null) {
+      window.clearTimeout(pendingDraftWorkRef.current);
+      pendingDraftWorkRef.current = null;
+    }
+    const pending = pendingBrowserDraftRef.current;
+    if (!pending) return;
+    pendingBrowserDraftRef.current = null;
+    setActiveValidation(validateTechPackProject(pending.draft));
+    keepBrowserDraft(pending.draft, pending.base);
+  };
+
   const stageDraft = (draft: TechPackProject, base: TechPackProject) => {
+    cancelPendingDraftWork();
     showProjectDraft(draft);
     savedProjectRef.current = base;
     setActiveValidation(validateTechPackProject(draft));
@@ -675,12 +699,15 @@ export default function App() {
   const handleChangeProjectDraft = (next: TechPackProject) => {
     const base = savedProjectRef.current;
     showProjectDraft(next);
-    setActiveValidation(validateTechPackProject(next));
     if (draftConflict) {
       setDraftConflict({ ...draftConflict, fields: mergeProjectDraft(draftConflict.base, next, draftConflict.latest.project).conflicts });
     }
     if (!currentSaveRef.current) setAutosaveStatus('unsaved_changes');
-    keepBrowserDraft(next, base ?? undefined);
+    pendingBrowserDraftRef.current = { draft: next, base: base ?? undefined };
+    if (pendingDraftWorkRef.current !== null) {
+      window.clearTimeout(pendingDraftWorkRef.current);
+    }
+    pendingDraftWorkRef.current = window.setTimeout(flushPendingDraftWork, 150);
     autosaveSchedulerRef.current?.schedule();
   };
 
@@ -739,6 +766,7 @@ export default function App() {
 
   const handleSaveProject = (saveRevisionSnapshot: boolean, revisionNotes?: string): Promise<boolean> => {
     autosaveSchedulerRef.current?.cancel();
+    cancelPendingDraftWork();
     if (currentSaveRef.current) return currentSaveRef.current;
     const draft = projectDraftRef.current;
     const base = savedProjectRef.current;
@@ -1063,14 +1091,28 @@ export default function App() {
   }, [authMode]);
 
   useEffect(() => {
+    return () => {
+      cancelPendingDraftWork();
+    };
+  }, []);
+
+  useEffect(() => {
     const hasUnsaved = activeNav === 'active_spec' && shouldBlockNavigationForUnsaved(autosaveStatus, costingDirty);
     if (!hasUnsaved) return;
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      flushPendingDraftWork();
       event.preventDefault();
       event.returnValue = '';
     };
+    const onPageHide = () => {
+      flushPendingDraftWork();
+    };
     window.addEventListener('beforeunload', onBeforeUnload);
-    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      window.removeEventListener('pagehide', onPageHide);
+    };
   }, [activeNav, autosaveStatus, costingDirty]);
 
   const navigateWithUnsavedGuard = (action: () => void) => {
