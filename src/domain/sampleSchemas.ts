@@ -79,6 +79,35 @@ export const FIT_COMMENT_CATEGORY_LABELS: Record<FitCommentCategory, string> = {
 export const FitCommentPrioritySchema = z.enum(['high', 'medium', 'low']);
 export type FitCommentPriority = z.infer<typeof FitCommentPrioritySchema>;
 
+export const PhotoAnnotationKindSchema = z.enum(['pin', 'arrow']);
+export type PhotoAnnotationKind = z.infer<typeof PhotoAnnotationKindSchema>;
+
+export const PhotoAnnotationSchema = z.object({
+  id: z.string().min(1),
+  kind: PhotoAnnotationKindSchema,
+  number: z.number().int().min(1),
+  /** Normalized 0..100 percentage coordinates on the photo. */
+  x: z.number().min(0).max(100),
+  y: z.number().min(0).max(100),
+  /** Optional normalized 0..100 arrow tip coordinates when kind is "arrow". */
+  x2: z.number().min(0).max(100).optional(),
+  y2: z.number().min(0).max(100).optional(),
+  note: z.string().max(300).default(''),
+});
+export type PhotoAnnotation = z.infer<typeof PhotoAnnotationSchema>;
+
+export const PhotoAnnotationsMapSchema = z.record(z.string(), z.array(PhotoAnnotationSchema));
+export type PhotoAnnotationsMap = z.infer<typeof PhotoAnnotationsMapSchema>;
+
+export const SampleSizeMeasurementSchema = z.object({
+  specValue: z.number().nullable(),
+  measuredValue: z.number().nullable().default(null),
+  requestedSpecValue: z.number().nullable().default(null),
+  changeAppliedAt: z.string().optional(),
+  changeAppliedByUserId: z.string().optional(),
+});
+export type SampleSizeMeasurement = z.infer<typeof SampleSizeMeasurementSchema>;
+
 export const SampleMeasurementSchema = z.object({
   pomId: z.string().min(1),
   /** Snapshots taken when the round was created, so later spec edits never rewrite the record. */
@@ -95,6 +124,8 @@ export const SampleMeasurementSchema = z.object({
   changeAppliedAt: z.string().optional(),
   changeAppliedByUserId: z.string().optional(),
   photoAssetIds: z.array(z.string()).default([]),
+  /** Per-size measurement snapshots and values for multi-size rounds, keyed by size code. */
+  bySize: z.record(z.string(), SampleSizeMeasurementSchema).optional(),
 });
 export type SampleMeasurement = z.infer<typeof SampleMeasurementSchema>;
 
@@ -107,6 +138,7 @@ export const FitCommentSchema = z.object({
   category: FitCommentCategorySchema.default('fit'),
   pomId: z.string().optional(),
   photoAssetIds: z.array(z.string()).default([]),
+  photoAnnotations: PhotoAnnotationsMapSchema.optional(),
   status: z.enum(['open', 'resolved']).default('open'),
   /** Set when an open comment from an earlier round is copied forward to be re-checked. */
   carriedFromCommentId: z.string().optional(),
@@ -130,6 +162,8 @@ export const SampleRoundSchema = z.object({
   stage: SampleStageSchema,
   label: z.string().max(80).default(''),
   sizeCode: z.string().min(1).max(24),
+  /** Optional list of sizes evaluated in a multi-size round (e.g. size_set). */
+  sizeCodes: z.array(z.string().min(1).max(24)).min(1).optional(),
   colorwayId: z.string().optional(),
   /** The pack version the sample was cut from. */
   cutFromRevisionNumber: z.number().int().min(1),
@@ -145,6 +179,7 @@ export const SampleRoundSchema = z.object({
   measurements: z.array(SampleMeasurementSchema).default([]),
   comments: z.array(FitCommentSchema).default([]),
   photoAssetIds: z.array(z.string()).default([]),
+  photoAnnotations: PhotoAnnotationsMapSchema.optional(),
   decision: SampleDecisionSchema.default('pending'),
   decisionNote: z.string().max(600).default(''),
   /** Stamped by the server from the signed-in person; values sent by a browser are ignored. */
