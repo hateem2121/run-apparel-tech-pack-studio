@@ -92,14 +92,14 @@ export function VectorCraftSheet({
       }}
     >
       {close => (
-        <div className="flex flex-col gap-4">
+        <div className="flex min-h-0 flex-1 flex-col gap-4 short:gap-2">
           {available === false ? (
             <p className="rounded-card bg-surface p-4 text-[15px] text-muted">
               The advanced vector editor is not enabled on this studio. You can upload your own flat sketch, photo, SVG, PDF, or Adobe Illustrator (.ai) file directly in the Drawings or Files section instead.
             </p>
           ) : (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 short:gap-2">
                 <p role="status" aria-live="polite" className="text-[15px] text-muted">
                   {syncState.message}
                 </p>
@@ -125,11 +125,11 @@ export function VectorCraftSheet({
                 ref={iframeRef}
                 title="VectorCraft vector editor"
                 src="/vendor/vectorcraft/"
-                className="h-[520px] w-full rounded-card border border-line bg-raised"
+                className="min-h-[260px] max-h-[calc(100dvh-10rem)] w-full flex-1 rounded-card border border-line bg-raised short:min-h-[140px]"
               />
             </>
           )}
-          <div className="flex justify-end">
+          <div className="flex shrink-0 justify-end">
             <Button variant="primary" onPress={close}>
               {DRAWINGS_STEP.done}
             </Button>

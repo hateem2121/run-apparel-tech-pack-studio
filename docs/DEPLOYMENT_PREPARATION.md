@@ -3,8 +3,8 @@
 ## 1. Readiness Status: Local Verification vs. Cloud Provisioning
 To maintain complete engineering honesty:
 - **Implemented & Verified Locally**:
-  - Async `ID1CompatibleSqlDriver` interface, `NodeSqliteD1Driver`, and `CloudflareD1WorkerDriver` adapter (`src/server/cloudStorageAbstraction.ts`).
-  - Versioned SQL migrations (`migrations/0001_initial_foundation.sql` through `migrations/0012_brand_team_invites.sql`), dynamically discovered and applied by `runSynchronousMigrations` and `runAsyncMigrations` in `src/server/migrations.ts`.
+  - Async `ID1CompatibleSqlDriver` interface and `NodeSqliteD1Driver` (`src/server/cloudStorageAbstraction.ts`).
+  - Versioned SQL migrations (`migrations/0001_initial_foundation.sql` through `migrations/0013_shared_material_library.sql`), dynamically discovered and applied by `runSynchronousMigrations` in `src/server/migrations.ts`.
   - `IR2CompatibleObjectStorageDriver` interface, `ProjectAssetStorageService` upload validation/SVG sanitization, and `EphemeralFilesystemR2Driver`.
   - `EmailDeliveryAdapter` interface and `SqliteDevEmailCaptureAdapter` (`dev_email_outbox` table).
 - **Requires Cloud Provisioning Outside AI Studio Preview**:
@@ -23,7 +23,7 @@ When deploying to production:
 ---
 
 ## 3. Applying Migrations to SQLite and Cloudflare D1
-All 12 versioned SQL migrations in `migrations/` must be applied in numerical order (`0001` through `0012`):
+All 15 versioned SQL migrations in `migrations/` must be applied in lexical order (`0001` through `0013`):
 
 1. `migrations/0001_initial_foundation.sql`
 2. `migrations/0002_auth_sessions_rbac_assets.sql`
@@ -37,6 +37,9 @@ All 12 versioned SQL migrations in `migrations/` must be applied in numerical or
 10. `migrations/0010_project_costings.sql`
 11. `migrations/0011_factory_engineering_overlay.sql`
 12. `migrations/0012_brand_team_invites.sql`
+13. `migrations/0013_brand_rbac_roles.sql`
+14. `migrations/0013_projects_list_indexes.sql`
+15. `migrations/0013_shared_material_library.sql`
 
 When applying manually to Cloudflare D1 with `wrangler`, run all files in order:
 ```bash
@@ -45,9 +48,4 @@ for file in ./migrations/[0-9][0-9][0-9][0-9]_*.sql; do
 done
 ```
 
-Or apply all unapplied migrations programmatically using the runners exported by `src/server/migrations.ts`:
-- Local Node.js SQLite (`NodeSqliteD1Driver`):
-  `runSynchronousMigrations(new NodeSqliteD1Driver(db))`
-- Cloudflare Workers D1 (`CloudflareD1WorkerDriver`):
-  `await runAsyncMigrations(new CloudflareD1WorkerDriver(env.DB))`
-
+For local Node.js SQLite (`NodeSqliteD1Driver`), unapplied migrations can also be applied programmatically using `runSynchronousMigrations(new NodeSqliteD1Driver(dbFilePath))` exported by `src/server/migrations.ts`.

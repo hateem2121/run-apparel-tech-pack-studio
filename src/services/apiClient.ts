@@ -1,9 +1,20 @@
 import type { TemplateCatalogEntry } from '../domain/templateSchemas';
 import type { CostingSheet, StoredCosting } from '../domain/costingSchemas';
+import type { FactoryComment, FactoryCommentMention } from '../domain/factoryCommentSchemas';
 import type {
   FactoryEngineeringOverlay,
   StoredFactoryOverlayRecord,
 } from '../domain/factoryOverlaySchemas';
+import type {
+  LibraryColorwayRecord,
+  LibraryColorwaySpec,
+  LibraryItemType,
+  LibraryMaterialRecord,
+  LibraryMaterialSpec,
+  LibraryWhereUsedEntry,
+  PropagateLibraryItemInput,
+  PropagateLibraryItemResult,
+} from '../domain/materialLibrarySchemas';
 import {
   AuditEvent,
   PortableProjectArchive,
@@ -216,15 +227,15 @@ export const techPackApiClient = {
   getSystemStatus(signal?: AbortSignal) {
     return apiRequest<{
       product: string;
-      milestone: string;
-      persistenceAdapter: string;
-      databasePath: string;
-      databaseFile: string;
-      isProductionDurable: boolean;
-      persistenceTier: string;
-      dataLossDisclaimer: string;
-      r2AssetAdapter: string;
-      emailDeliveryAdapter: string;
+      milestone?: string;
+      persistenceAdapter?: string;
+      databasePath?: string;
+      databaseFile?: string;
+      isProductionDurable?: boolean;
+      persistenceTier?: string;
+      dataLossDisclaimer?: string;
+      r2AssetAdapter?: string;
+      emailDeliveryAdapter?: string;
       emailDeliveryMode?: 'email' | 'development_outbox' | 'unavailable';
       invitationTtlHours?: number;
       sessionTtlHours?: number;
@@ -237,15 +248,15 @@ export const techPackApiClient = {
         vectorCraftWasmRuntimeMounted: boolean;
         vectorCraftMountUrl: string;
       };
-      tablesInitialized: string[];
-      appliedMigrations: string[];
+      tablesInitialized?: string[];
+      appliedMigrations?: string[];
       authenticated: boolean;
       authMode: 'session_cookie' | 'development_fixture_preview' | 'unauthenticated';
       csrfToken?: string;
       devAuthFixturesEnabled: boolean;
       bootstrapStatus: {
         isBootstrapped: boolean;
-        adminCount: number;
+        adminCount?: number;
         bootstrapTokenConfigured: boolean;
       };
       activeActor: ActorIdentity | null;
@@ -267,7 +278,7 @@ export const techPackApiClient = {
       devAuthFixturesEnabled: boolean;
       bootstrapStatus: {
         isBootstrapped: boolean;
-        adminCount: number;
+        adminCount?: number;
         bootstrapTokenConfigured: boolean;
       };
     }>('/api/v1/auth/session');
@@ -314,6 +325,7 @@ export const techPackApiClient = {
         id: string;
         email: string;
         role: WorkspaceRole;
+        brandRole?: 'owner' | 'editor' | 'viewer';
         organizationId: string;
         organizationName: string;
         status: 'pending' | 'accepted' | 'cancelled' | 'expired';
@@ -355,6 +367,72 @@ export const techPackApiClient = {
 
   listCustomerWorkspaces() {
     return apiRequest<{ workspaces: Array<{ id: string; name: string }> }>('/api/v1/auth/customer-workspaces');
+  },
+
+  listFactoryWorkspaces() {
+    return apiRequest<{ workspaces: Array<{ id: string; name: string }> }>('/api/v1/auth/factory-workspaces');
+  },
+
+  setProjectFactorySharing(projectId: string, organizationIds: string[]) {
+    return apiRequest<{ sharedWithFactoryOrganizationIds: string[] }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/factory-sharing`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ organizationIds }),
+      }
+    );
+  },
+
+  addProjectFactoryComment(
+    projectId: string,
+    input: { about: string; text: string; mentions?: FactoryCommentMention[] }
+  ) {
+    return apiRequest<{ comment: FactoryComment }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/factory-comments`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }
+    );
+  },
+
+  addProjectFactoryCommentReply(
+    projectId: string,
+    commentId: string,
+    input: { text: string; mentions?: FactoryCommentMention[]; status?: FactoryComment['status'] }
+  ) {
+    return apiRequest<{ comment: FactoryComment }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/factory-comments/${encodeURIComponent(commentId)}/replies`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }
+    );
+  },
+
+  updateProjectFactoryCommentStatus(
+    projectId: string,
+    commentId: string,
+    status: FactoryComment['status']
+  ) {
+    return apiRequest<{ comment: FactoryComment }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/factory-comments/${encodeURIComponent(commentId)}/status`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      }
+    );
+  },
+
+  listProjectMentionableMembers(projectId: string) {
+    return apiRequest<{
+      members: Array<{
+        userId: string;
+        displayName: string;
+        role: WorkspaceRole;
+        organizationName: string;
+      }>;
+    }>(`/api/v1/projects/${encodeURIComponent(projectId)}/factory-comments/mentionables`);
   },
 
   cancelInvitation(invitationId: string) {
@@ -425,20 +503,21 @@ export const techPackApiClient = {
   },
 
   listTeamMembers() {
-    return apiRequest<{ members: TeamMemberSummary[] }>('/api/v1/team/members');
+    return apiRequest<{ members: TeamMemberSummary[]; activeSeatCount?: number }>('/api/v1/team/members');
   },
 
   listTeamInvitations() {
     return apiRequest<{ invitations: InvitationRecord[] }>('/api/v1/team/invitations');
   },
 
-  createTeamInvitation(email: string) {
+  createTeamInvitation(email: string, brandRole: 'editor' | 'viewer' = 'editor') {
     return apiRequest<{
       invitation: InvitationRecord;
+      inviteUrl?: string;
       previewInvitationToken?: string;
     }>('/api/v1/team/invitations', {
       method: 'POST',
-      body: JSON.stringify({ email }),
+      body: JSON.stringify({ email, brandRole }),
     });
   },
 
@@ -446,6 +525,33 @@ export const techPackApiClient = {
     return apiRequest<{ invitation: InvitationRecord }>(
       `/api/v1/team/invitations/${encodeURIComponent(invitationId)}/revoke`,
       { method: 'POST' },
+    );
+  },
+
+  updateTeamMemberRole(userId: string, brandRole: 'editor' | 'viewer') {
+    return apiRequest<{ member: TeamMemberSummary }>(
+      `/api/v1/team/members/${encodeURIComponent(userId)}/role`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ brandRole }),
+      },
+    );
+  },
+
+  removeTeamMember(userId: string) {
+    return apiRequest<{ member: TeamMemberSummary }>(
+      `/api/v1/team/members/${encodeURIComponent(userId)}/remove`,
+      { method: 'POST' },
+    );
+  },
+
+  transferBrandOwnership(targetUserId: string) {
+    return apiRequest<{ previousOwner: TeamMemberSummary; newOwner: TeamMemberSummary }>(
+      '/api/v1/team/transfer-ownership',
+      {
+        method: 'POST',
+        body: JSON.stringify({ targetUserId }),
+      },
     );
   },
 
@@ -565,31 +671,6 @@ export const techPackApiClient = {
       `/api/v1/projects/${encodeURIComponent(projectId)}/revisions/${encodeURIComponent(revisionId)}/restore`,
       {
         method: 'POST',
-      }
-    );
-  },
-
-  submitProject(projectId: string, customerNotes: string) {
-    return apiRequest<{
-      project: TechPackProject;
-      submission: SubmissionSnapshotRecord;
-      submissions: SubmissionSnapshotRecord[];
-    }>(`/api/v1/projects/${encodeURIComponent(projectId)}/submit`, {
-      method: 'POST',
-      body: JSON.stringify({ customerNotes }),
-    });
-  },
-
-  reviewSubmission(
-    submissionId: string,
-    decision: 'accepted' | 'revision_requested' | 'comment_only',
-    summaryNotes: string
-  ) {
-    return apiRequest<{ submission: SubmissionSnapshotRecord }>(
-      `/api/v1/submissions/${encodeURIComponent(submissionId)}/review`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ decision, summaryNotes }),
       }
     );
   },
@@ -1335,6 +1416,111 @@ export const techPackApiClient = {
     return apiBinaryDownload(
       `/api/v1/projects/${encodeURIComponent(projectId)}/export/assets.zip`,
       'Artwork_Files.zip',
+    );
+  },
+
+  // Brand-Scoped Shared Material & Colorway Library
+  listLibraryMaterials(filter?: {
+    materialClass?: 'fabric' | 'trim';
+    search?: string;
+    includeArchived?: boolean;
+  }) {
+    const params = new URLSearchParams();
+    if (filter?.materialClass) params.set('materialClass', filter.materialClass);
+    if (filter?.search?.trim()) params.set('search', filter.search.trim());
+    if (filter?.includeArchived) params.set('includeArchived', 'true');
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    return apiRequest<{ materials: LibraryMaterialRecord[] }>(`/api/v1/library/materials${qs}`);
+  },
+
+  getLibraryMaterial(id: string) {
+    return apiRequest<{ material: LibraryMaterialRecord }>(
+      `/api/v1/library/materials/${encodeURIComponent(id)}`
+    );
+  },
+
+  createLibraryMaterial(spec: LibraryMaterialSpec) {
+    return apiRequest<{ material: LibraryMaterialRecord }>('/api/v1/library/materials', {
+      method: 'POST',
+      body: JSON.stringify({ spec }),
+    });
+  },
+
+  updateLibraryMaterial(id: string, spec: LibraryMaterialSpec) {
+    return apiRequest<{ material: LibraryMaterialRecord }>(
+      `/api/v1/library/materials/${encodeURIComponent(id)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ spec }),
+      }
+    );
+  },
+
+  archiveLibraryMaterial(id: string, archived = true) {
+    return apiRequest<{ material: LibraryMaterialRecord }>(
+      `/api/v1/library/materials/${encodeURIComponent(id)}/archive`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ archived }),
+      }
+    );
+  },
+
+  listLibraryColorways(filter?: { search?: string; includeArchived?: boolean }) {
+    const params = new URLSearchParams();
+    if (filter?.search?.trim()) params.set('search', filter.search.trim());
+    if (filter?.includeArchived) params.set('includeArchived', 'true');
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    return apiRequest<{ colorways: LibraryColorwayRecord[] }>(`/api/v1/library/colorways${qs}`);
+  },
+
+  getLibraryColorway(id: string) {
+    return apiRequest<{ colorway: LibraryColorwayRecord }>(
+      `/api/v1/library/colorways/${encodeURIComponent(id)}`
+    );
+  },
+
+  createLibraryColorway(spec: LibraryColorwaySpec) {
+    return apiRequest<{ colorway: LibraryColorwayRecord }>('/api/v1/library/colorways', {
+      method: 'POST',
+      body: JSON.stringify({ spec }),
+    });
+  },
+
+  updateLibraryColorway(id: string, spec: LibraryColorwaySpec) {
+    return apiRequest<{ colorway: LibraryColorwayRecord }>(
+      `/api/v1/library/colorways/${encodeURIComponent(id)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ spec }),
+      }
+    );
+  },
+
+  archiveLibraryColorway(id: string, archived = true) {
+    return apiRequest<{ colorway: LibraryColorwayRecord }>(
+      `/api/v1/library/colorways/${encodeURIComponent(id)}/archive`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ archived }),
+      }
+    );
+  },
+
+  getLibraryItemWhereUsed(id: string, itemType?: LibraryItemType) {
+    const qs = itemType ? `?itemType=${encodeURIComponent(itemType)}` : '';
+    return apiRequest<{ whereUsed: LibraryWhereUsedEntry[] }>(
+      `/api/v1/library/items/${encodeURIComponent(id)}/where-used${qs}`
+    );
+  },
+
+  propagateLibraryItem(id: string, options?: PropagateLibraryItemInput) {
+    return apiRequest<{ result: PropagateLibraryItemResult }>(
+      `/api/v1/library/items/${encodeURIComponent(id)}/propagate`,
+      {
+        method: 'POST',
+        body: JSON.stringify(options ?? {}),
+      }
     );
   },
 };

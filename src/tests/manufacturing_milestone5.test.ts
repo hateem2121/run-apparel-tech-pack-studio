@@ -37,7 +37,10 @@ import {
   validateMaterialFiberComposition,
 } from '../domain/manufacturingEngine';
 import { validateTechPackProject } from '../domain/validationEngine';
+import { EphemeralFilesystemR2Driver } from '../server/cloudStorageAbstraction';
+import { AccountSessionService } from '../server/securityService';
 import { SqliteTechPackStore } from '../server/sqliteRepository';
+import { SubmissionWorkflowService } from '../server/submissionWorkflowService';
 import { DevelopmentBackupRecoveryService } from '../server/devBackupService';
 import { DEV_FIXTURE_IDENTITIES } from '../services/authService';
 import { backupRestoreService } from '../services/backupService';
@@ -585,6 +588,11 @@ test('Milestone 5 §§7, 8, 10 & 16: Fiber composition totals, BOM waste/variant
 test('Milestone 5 §§15, 20 & 24.5: All 6 fictional product archetypes pass validation, SQLite persistence, revision restore, submission freeze & archive round-trip', async () => {
   const paths = createTempTestPaths('archetypes');
   const store = new SqliteTechPackStore(paths.dbPath);
+  const workflowService = new SubmissionWorkflowService(
+    store,
+    new EphemeralFilesystemR2Driver(paths.r2Dir),
+    new AccountSessionService(store.driver)
+  );
 
   assert.equal(MANUFACTURING_DEMO_ARCHETYPES.length, 6);
   assert.equal(Boolean(OFFICIAL_STANDARDS_REFERENCES['ISO 13935-2:2026']), true);
@@ -600,7 +608,7 @@ test('Milestone 5 §§15, 20 & 24.5: All 6 fictional product archetypes pass val
     );
     assert.equal(fixture.isDemoFixture, true);
 
-    // Add an unknown custom property on a custom field to verify schema preservation (.passthrough())
+    // Add an unknown custom property on a custom field to verify schema preservation (z.looseObject())
     const withCustomUnknownProp = migrateProjectSchema({
       ...fixture,
       customSections: fixture.customSections.map((sec) => ({
@@ -649,11 +657,11 @@ test('Milestone 5 §§15, 20 & 24.5: All 6 fictional product archetypes pass val
     );
 
     // Create immutable submission snapshot
-    const { submission } = await store.submitProjectToRunApparel(
-      alphaActor,
-      saved.id,
-      `Submitting ${arch.styleCode} for factory review`
-    );
+    const { submission } = await workflowService.createSubmission(alphaActor, saved.id, {
+      customerNotes: `Submitting ${arch.styleCode} for factory review`,
+      confirmedByUser: true,
+      includeSubmissionPdf: false,
+    });
     assert.equal(submission.submittedRevision, saved.revisionNumber);
 
     // Verify staff can read frozen snapshot
