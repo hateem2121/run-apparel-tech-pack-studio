@@ -10,7 +10,6 @@ import {
 } from './measurementEngine';
 import {
   BomEntry,
-  createMissingTraceableNumber,
   createMissingTraceableString,
   createUserTraceableNumber,
   createUserTraceableString,

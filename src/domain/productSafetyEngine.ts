@@ -47,7 +47,7 @@ export function childRangeOverlaps(child: ChildSafety, from: ChildSize, to: Chil
   return youngest <= sizeIndex(to) && oldest >= sizeIndex(from);
 }
 
-export function trackingLabelLines(project: TechPackProject, profile: ComplianceProfile): Array<{ label: string; text: string; ok: boolean }> {
+export function trackingLabelLines(profile: ComplianceProfile): Array<{ label: string; text: string; ok: boolean }> {
   const order = profile.productionOrders.find((entry) => entry.batchOrLotNumber.trim()) ?? profile.productionOrders[0];
   const maker = profile.manufacturer?.name.trim() || profile.usCompanyName.trim();
   const location = order ? [order.factoryName.trim(), order.factoryCountryCode].filter(Boolean).join(', ') : '';
@@ -204,7 +204,7 @@ export function productSafetyFindings(project: TechPackProject): SafetyFinding[]
       });
     }
     if (markets.has('US')) {
-      const tracking = trackingLabelLines(project, profile).filter((line) => !line.ok);
+      const tracking = trackingLabelLines(profile).filter((line) => !line.ok);
       if (tracking.length > 0) {
         push({
           ruleId: 'KID-005',

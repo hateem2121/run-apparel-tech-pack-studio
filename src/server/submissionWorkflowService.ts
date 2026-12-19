@@ -5,7 +5,6 @@ import { PDFDocument, rgb } from 'pdf-lib';
 import {
   migrateProjectSchema,
   ProductCategoryId,
-  ProjectRevisionRecord,
   SubmissionSnapshotRecord,
   TechPackProject,
 } from '../domain/schemas';

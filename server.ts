@@ -7,7 +7,6 @@ import crypto from 'node:crypto';
 import express, { Express, Request, Response } from 'express';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
-import { migrateProjectSchema } from './src/domain/schemas';
 import { CostingSheetSchema } from './src/domain/costingSchemas';
 import { buildBomCsv, buildTechPackExcelWorkbook } from './src/domain/excelExportEngine';
 import { FactoryEngineeringOverlaySchema } from './src/domain/factoryOverlaySchemas';
@@ -76,7 +75,6 @@ import {
 } from './src/domain/importEngine';
 import {
   BUILT_IN_PDF_PRESETS,
-  createDefaultPdfConfigurationForPreset,
   PdfDocumentConfigurationSchema,
   PdfPublishRequestSchema,
 } from './src/domain/pdfPublishingSchemas';

@@ -28,11 +28,6 @@ const KIND_CHOICES: Choice[] = (Object.keys(KIND_NAMES) as ProductCategoryId[]).
   picture: <GarmentPicture categoryId={id} decorative className="size-20 text-text short:size-11" />,
 }));
 
-const VIEW_CHOICES: Choice[] = [
-  { id: 'guided', name: NEW_PACK.simple, help: NEW_PACK.simpleHelp },
-  { id: 'professional', name: NEW_PACK.expert, help: NEW_PACK.expertHelp },
-];
-
 /**
  * The new-pack flow (Plan 2, Task 7): what you are making, its name, then how
  * to start. A drawer on phones, a centred window on bigger screens. The
@@ -82,7 +77,7 @@ function NewPackSteps({
   const [code, setCode] = useState('');
   const [unit, setUnit] = useState<MeasurementUnit>('cm');
   const [unitChosenByUser, setUnitChosenByUser] = useState(false);
-  const [view, setView] = useState<'guided' | 'professional'>('guided');
+  const view: 'guided' | 'professional' = 'guided';
   const [season, setSeason] = useState('');
   const [folder, setFolder] = useState('');
   const [reference, setReference] = useState('');
