@@ -2292,6 +2292,152 @@ export function createTechPackExpressApp(options?: {
     }
   });
 
+  // Brand-Scoped Shared Material & Colorway Library (Migration 0013)
+  app.get('/api/v1/library/materials', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const rawClass = typeof req.query.materialClass === 'string' ? req.query.materialClass : undefined;
+      const materialClass = rawClass === 'fabric' || rawClass === 'trim' ? rawClass : undefined;
+      const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+      const includeArchived = req.query.includeArchived === 'true';
+      const materials = await activeStore.listLibraryMaterials(actor, {
+        materialClass,
+        search,
+        includeArchived,
+      });
+      res.json({ materials });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/v1/library/materials', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const material = await activeStore.createLibraryMaterial(actor, {
+        spec: req.body?.spec ?? req.body,
+      });
+      res.status(201).json({ material });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.get('/api/v1/library/materials/:id', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const material = await activeStore.getLibraryMaterialById(actor, req.params.id);
+      res.json({ material });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.put('/api/v1/library/materials/:id', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const material = await activeStore.updateLibraryMaterial(actor, req.params.id, {
+        spec: req.body?.spec ?? req.body,
+      });
+      res.json({ material });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/v1/library/materials/:id/archive', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const archived = req.body?.archived !== false;
+      const material = await activeStore.archiveLibraryMaterial(actor, req.params.id, archived);
+      res.json({ material });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.get('/api/v1/library/colorways', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+      const includeArchived = req.query.includeArchived === 'true';
+      const colorways = await activeStore.listLibraryColorways(actor, {
+        search,
+        includeArchived,
+      });
+      res.json({ colorways });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/v1/library/colorways', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const colorway = await activeStore.createLibraryColorway(actor, {
+        spec: req.body?.spec ?? req.body,
+      });
+      res.status(201).json({ colorway });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.get('/api/v1/library/colorways/:id', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const colorway = await activeStore.getLibraryColorwayById(actor, req.params.id);
+      res.json({ colorway });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.put('/api/v1/library/colorways/:id', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const colorway = await activeStore.updateLibraryColorway(actor, req.params.id, {
+        spec: req.body?.spec ?? req.body,
+      });
+      res.json({ colorway });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/v1/library/colorways/:id/archive', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const archived = req.body?.archived !== false;
+      const colorway = await activeStore.archiveLibraryColorway(actor, req.params.id, archived);
+      res.json({ colorway });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.get('/api/v1/library/items/:id/where-used', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const rawType = typeof req.query.itemType === 'string' ? req.query.itemType : undefined;
+      const itemType = rawType === 'material' || rawType === 'colorway' ? rawType : undefined;
+      const whereUsed = await activeStore.getLibraryItemWhereUsed(actor, req.params.id, itemType);
+      res.json({ whereUsed });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/v1/library/items/:id/propagate', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const result = await activeStore.propagateLibraryItem(actor, req.params.id, req.body ?? {});
+      res.json({ result });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
   app.get('/api/v1/projects/:id/pdf-config', async (req, res) => {
     try {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);

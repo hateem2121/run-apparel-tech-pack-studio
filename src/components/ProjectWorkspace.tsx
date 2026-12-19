@@ -688,6 +688,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                   actorId={activeActor.userId}
                   view={editorView}
                   onChange={changeDraft}
+                  onReloadProject={onReloadFromServer}
                 />
               </WorkspaceTool>
             )}
