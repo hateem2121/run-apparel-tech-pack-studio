@@ -10,8 +10,11 @@ import {
 } from '../domain/schemas';
 import { validateTechPackProject } from '../domain/validationEngine';
 import { sanitizeSvgContent } from '../server/assetStorageService';
+import { EphemeralFilesystemR2Driver } from '../server/cloudStorageAbstraction';
 import { devBackupRecoveryService, DevelopmentBackupRecoveryService } from '../server/devBackupService';
+import { AccountSessionService } from '../server/securityService';
 import { SqliteTechPackStore } from '../server/sqliteRepository';
+import { SubmissionWorkflowService } from '../server/submissionWorkflowService';
 import { DEV_FIXTURE_IDENTITIES } from '../services/authService';
 import { backupRestoreService } from '../services/backupService';
 import {
@@ -413,11 +416,16 @@ test('Milestone 4.4: Persistence, Revision Restore, Portable Archive Round-Trip,
   assert.equal(rev2AnnotationCount, 3);
 
   // 2. Submit immutable snapshot at Revision 2
-  const { submission } = await store.submitProjectToRunApparel(
-    alphaActor,
-    rev2Project.id,
-    'Submitting Rev 2.0 2D CAD technical flat for factory review.'
+  const workflowService = new SubmissionWorkflowService(
+    store,
+    new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2')),
+    new AccountSessionService(store.driver)
   );
+  const { submission } = await workflowService.createSubmission(alphaActor, rev2Project.id, {
+    customerNotes: 'Submitting Rev 2.0 2D CAD technical flat for factory review.',
+    confirmedByUser: true,
+    includeSubmissionPdf: false,
+  });
 
   // 3. Mutate the working draft in Revision 3 (delete all vector objects in working draft)
   const mutatedDrw = {
