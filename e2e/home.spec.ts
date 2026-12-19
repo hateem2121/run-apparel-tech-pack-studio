@@ -163,7 +163,9 @@ test('search is always shown and filters are found and applied', async ({ page }
   await page.getByRole('button', { name: /Filter and sort/ }).click();
   await page.getByRole('button', { name: /Kind of product/ }).click();
   await page.getByRole('option', { name: 'Jackets' }).click();
+  await expect(page.getByRole('button', { name: /Kind of product/ })).toContainText('Jackets');
   await expect(card(page, jacket.name)).toBeVisible();
+  await expect(page.locator(HOME).getByRole('article').filter({ hasNotText: 'Jackets' })).toHaveCount(0);
   for (const each of await page.locator(HOME).getByRole('article').all()) {
     await expect(each.getByText('Jackets', { exact: true })).toBeVisible();
   }

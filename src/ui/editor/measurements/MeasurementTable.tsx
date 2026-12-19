@@ -470,6 +470,8 @@ export function MeasurementTable({
         data-scroll-region
       >
         <table
+          // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: W3C ARIA APG editable grid uses <table role="grid"> with <td role="gridcell"> so cells support aria-selected and aria-readonly
+          role="grid"
           aria-label="Measurements"
           aria-rowcount={rows.length + 1}
           aria-colcount={columns.length + 1}
@@ -514,7 +516,6 @@ export function MeasurementTable({
                       if (el) cellRefs.current.set(key(rowIndex, columnIndex), el);
                       else cellRefs.current.delete(key(rowIndex, columnIndex));
                     },
-                    tabIndex: isActive ? 0 : -1,
                     'aria-colindex': columnIndex + 1,
                     'aria-selected': isActive,
                     onClick: () => {
@@ -534,6 +535,9 @@ export function MeasurementTable({
                       <th
                         key="name"
                         scope="row"
+                        // biome-ignore lint/a11y/noRedundantRoles: explicit role="rowheader" in ARIA grid is preserved for AT and E2E selectors
+                        role="rowheader"
+                        tabIndex={isActive ? 0 : -1}
                         {...common}
                         className={`sticky left-0 z-10 min-w-44 max-w-72 border-r border-line bg-surface px-4 py-2 font-normal outline-hidden focus:outline-3 focus:outline-solid focus:-outline-offset-3 focus:outline-focus ${
                           scrollShadows.left ? 'shadow-[4px_0_8px_-4px_var(--color-line-control)]' : ''
@@ -557,8 +561,11 @@ export function MeasurementTable({
                   return (
                     <td
                       key={columnKey(column)}
+                      // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: W3C ARIA APG editable gridcell inside <table role="grid">
+                      role="gridcell"
+                      tabIndex={isActive ? 0 : -1}
                       {...common}
-                      data-readonly={isReadOnly || locked !== null ? 'true' : undefined}
+                      aria-readonly={isReadOnly || locked !== null || undefined}
                       data-cell={`${pom.pomCode}:${columnKey(column)}`}
                       className={`h-14 whitespace-nowrap px-2 text-right font-mono tabular-nums outline-hidden focus:outline-3 focus:outline-solid focus:-outline-offset-3 focus:outline-focus ${
                         locked ? 'text-muted' : ''
