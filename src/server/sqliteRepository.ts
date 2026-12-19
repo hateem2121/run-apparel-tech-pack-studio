@@ -3305,6 +3305,7 @@ export class SqliteTechPackStore
       config: ImportMappingConfiguration;
     }
   ): Promise<SavedMappingProfile> {
+    this.assertNotFactory(actor, 'save import mapping profiles');
     const nowIso = new Date().toISOString();
     const validatedConfig = ImportMappingConfigurationSchema.parse(input.config);
     let version = 1;
@@ -3380,6 +3381,7 @@ export class SqliteTechPackStore
   }
 
   async deleteMappingProfile(actor: ActorIdentity, profileId: string): Promise<void> {
+    this.assertNotFactory(actor, 'delete import mapping profiles');
     const existing = await this.driver
       .prepare('SELECT id, organization_id, name FROM import_mapping_profiles WHERE id = ?')
       .bind(profileId)
@@ -3904,6 +3906,7 @@ export class SqliteTechPackStore
   }
 
   async deletePdfLayoutPreset(actor: ActorIdentity, presetId: string): Promise<void> {
+    this.assertNotFactory(actor, 'delete PDF presets');
     const existing = await this.driver
       .prepare('SELECT id, organization_id, name, scope FROM pdf_layout_presets WHERE id = ?')
       .bind(presetId)
