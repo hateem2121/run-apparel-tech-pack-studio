@@ -7,7 +7,6 @@ import crypto from 'node:crypto';
 import express, { Express, Request, Response } from 'express';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
-import { migrateProjectSchema } from './src/domain/schemas';
 import { CostingSheetSchema } from './src/domain/costingSchemas';
 import { buildBomCsv, buildTechPackExcelWorkbook } from './src/domain/excelExportEngine';
 import { FactoryEngineeringOverlaySchema } from './src/domain/factoryOverlaySchemas';
@@ -76,7 +75,6 @@ import {
 } from './src/domain/importEngine';
 import {
   BUILT_IN_PDF_PRESETS,
-  createDefaultPdfConfigurationForPreset,
   PdfDocumentConfigurationSchema,
   PdfPublishRequestSchema,
 } from './src/domain/pdfPublishingSchemas';
@@ -360,10 +358,20 @@ export function createTechPackExpressApp(options?: {
     next();
   });
 
+  const formatBootstrapStatus = (
+    status: Awaited<ReturnType<typeof activeAccountSvc.getBootstrapStatus>>,
+    includeAdminDetails: boolean
+  ) =>
+    includeAdminDetails
+      ? status
+      : {
+          isBootstrapped: status.isBootstrapped,
+          bootstrapTokenConfigured: status.bootstrapTokenConfigured,
+        };
+
   // 1. System, Database Abstraction & Authentication Status
   app.get('/api/v1/system/status', async (req, res) => {
     try {
-      const diag = activeStore.getDiagnostics();
       const bootstrapStatus = await activeAccountSvc.getBootstrapStatus(env);
       const devFixturesEnabled = isDevAuthFixturesAllowed(env);
 
@@ -391,6 +399,30 @@ export function createTechPackExpressApp(options?: {
         authMode = 'development_fixture_preview';
       }
 
+      const isAdmin = activeActor?.role === 'admin';
+      const baseResponse = {
+        product: 'RUN APPAREL Tech Pack Studio',
+        emailDeliveryMode,
+        authenticated: authMode === 'session_cookie',
+        authMode,
+        csrfToken,
+        devAuthFixturesEnabled: devFixturesEnabled,
+        bootstrapStatus: formatBootstrapStatus(bootstrapStatus, isAdmin),
+        activeActor,
+        availableDevFixtures: devFixturesEnabled
+          ? Object.entries(DEV_FIXTURE_IDENTITIES).map(([key, val]) => ({
+              key,
+              ...val,
+            }))
+          : [],
+      };
+
+      if (!isAdmin) {
+        res.json(baseResponse);
+        return;
+      }
+
+      const diag = activeStore.getDiagnostics();
       const configuredInvitationTtlHours = Math.max(
         1,
         Number.parseInt(env.INVITATION_TTL_HOURS || String(DEFAULT_INVITATION_TTL_HOURS), 10) ||
@@ -404,7 +436,7 @@ export function createTechPackExpressApp(options?: {
       const vectorCraftWasmReady = vectorCraftInstalled(vectorCraftDirectory(env));
 
       res.json({
-        product: 'RUN APPAREL Tech Pack Studio',
+        ...baseResponse,
         milestone:
           'Milestone 9 — Secure Customer Submissions, Technical Review, Structured Feedback & Immutable Snapshots',
         templateLibrarySummary: activeStore.getTemplateCatalogSummarySync(),
@@ -416,7 +448,6 @@ export function createTechPackExpressApp(options?: {
         dataLossDisclaimer: diag.dataLossDisclaimer,
         r2AssetAdapter: activeR2.driverName,
         emailDeliveryAdapter: activeAccountSvc.emailAdapter.adapterName,
-        emailDeliveryMode,
         invitationTtlHours: configuredInvitationTtlHours,
         sessionTtlHours: configuredSessionTtlHours,
         drawingEngine: {
@@ -426,18 +457,6 @@ export function createTechPackExpressApp(options?: {
         },
         tablesInitialized: diag.tablesInitialized,
         appliedMigrations: diag.appliedMigrations,
-        authenticated: authMode === 'session_cookie',
-        authMode,
-        csrfToken,
-        devAuthFixturesEnabled: devFixturesEnabled,
-        bootstrapStatus,
-        activeActor,
-        availableDevFixtures: devFixturesEnabled
-          ? Object.entries(DEV_FIXTURE_IDENTITIES).map(([key, val]) => ({
-              key,
-              ...val,
-            }))
-          : [],
       });
     } catch (err) {
       handleApiError(res, err);
@@ -464,7 +483,7 @@ export function createTechPackExpressApp(options?: {
             authenticated: false,
             authMode: 'unauthenticated',
             devAuthFixturesEnabled: devFixturesEnabled,
-            bootstrapStatus,
+            bootstrapStatus: formatBootstrapStatus(bootstrapStatus, false),
             error: 'Session expired, revoked, or account suspended.',
           });
           return;
@@ -477,7 +496,10 @@ export function createTechPackExpressApp(options?: {
           csrfToken: validated.csrfToken,
           activeSessions,
           devAuthFixturesEnabled: devFixturesEnabled,
-          bootstrapStatus,
+          bootstrapStatus: formatBootstrapStatus(
+            bootstrapStatus,
+            validated.actor.role === 'admin'
+          ),
         });
         return;
       }
@@ -491,7 +513,7 @@ export function createTechPackExpressApp(options?: {
           authMode: 'development_fixture_preview',
           actor,
           devAuthFixturesEnabled: true,
-          bootstrapStatus,
+          bootstrapStatus: formatBootstrapStatus(bootstrapStatus, actor.role === 'admin'),
         });
         return;
       }
@@ -500,7 +522,7 @@ export function createTechPackExpressApp(options?: {
         authenticated: false,
         authMode: 'unauthenticated',
         devAuthFixturesEnabled: false,
-        bootstrapStatus,
+        bootstrapStatus: formatBootstrapStatus(bootstrapStatus, false),
       });
     } catch (err) {
       handleApiError(res, err);
@@ -1630,7 +1652,8 @@ export function createTechPackExpressApp(options?: {
         res.json({ enabled: false, backups: [] });
         return;
       }
-      res.json({ enabled: true, directory: activeAutoBackup.directory, due: activeAutoBackup.isDue(), backups: activeAutoBackup.list() });
+      const backups = await activeAutoBackup.listAsync();
+      res.json({ enabled: true, directory: activeAutoBackup.directory, due: activeAutoBackup.isDueFromSummaries(backups), backups });
     } catch (err) {
       handleApiError(res, err);
     }
@@ -2830,10 +2853,15 @@ async function startServer() {
   // At shutdown (Ctrl+C, a stop signal or a closed Terminal window) make the last backup first; a second signal stops at once.
   let stopping = false;
   const stop = (signal: NodeJS.Signals) => {
-    if (stopping || !autoBackupService) process.exit(signal === 'SIGINT' ? 130 : signal === 'SIGHUP' ? 129 : 143);
+    if (stopping || !autoBackupService) {
+      if (autoBackupService) void autoBackupService.terminate();
+      process.exit(signal === 'SIGINT' ? 130 : signal === 'SIGHUP' ? 129 : 143);
+    }
     stopping = true;
     console.log('Making the shutdown backup before the studio stops (press Ctrl+C again to skip it)…');
-    const deadline = setTimeout(() => process.exit(1), 120_000);
+    const deadline = setTimeout(() => {
+      void autoBackupService.terminate().finally(() => process.exit(1));
+    }, 120_000);
     deadline.unref();
     void autoBackupService.shutdown().finally(() => process.exit(0));
   };
