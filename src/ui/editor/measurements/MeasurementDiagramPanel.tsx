@@ -80,12 +80,12 @@ const CalloutArrowItem = memo(function CalloutArrowItem({
         onSelect(pomId);
       }}
     >
-      {(lineW < 72 || lineH < 72) && (
+      {(lineW < 84 || lineH < 84) && (
         <rect
-          x={midX - Math.max(lineW / 2, 36)}
-          y={midY - Math.max(lineH / 2, 36)}
-          width={Math.max(lineW, 72)}
-          height={Math.max(lineH, 72)}
+          x={midX - Math.max(lineW / 2, 42)}
+          y={midY - Math.max(lineH / 2, 42)}
+          width={Math.max(lineW, 84)}
+          height={Math.max(lineH, 84)}
           fill="transparent"
           pointerEvents="none"
         />
@@ -497,7 +497,7 @@ export function MeasurementDiagramPanel({
                       onSelectPom(pom.id);
                     }}
                   >
-                    <circle cx={cx} cy={cy} r={36} fill="transparent" pointerEvents="none" />
+                    <circle cx={cx} cy={cy} r={42} fill="transparent" pointerEvents="none" />
                     <circle
                       cx={cx}
                       cy={cy}
