@@ -994,38 +994,34 @@ export const CustomFieldTypeSchema = z.enum([
 ]);
 export type CustomFieldType = z.infer<typeof CustomFieldTypeSchema>;
 
-export const CustomFieldSchema = z
-  .object({
-    id: z.string().min(1),
-    key: z.string().min(1).max(64),
-    label: z.string().min(1).max(100),
-    groupName: z.string().max(80).optional(),
-    fieldType: CustomFieldTypeSchema,
-    value: TraceableStringSchema,
-    unit: z.string().max(24).optional(),
-    required: z.boolean().default(false),
-    sortOrder: z.number().int().min(0).optional(),
-    selectOptions: z.array(z.string().max(80)).optional(),
-    tableColumns: z.array(z.string().max(80)).optional(),
-    tableRows: z.array(z.record(z.string(), z.string())).optional(),
-    referencedEntityType: z
-      .enum(['pom', 'material', 'bom', 'construction', 'colorway', 'decoration', 'asset'])
-      .optional(),
-    referencedEntityId: z.string().optional(),
-  })
-  .passthrough();
+export const CustomFieldSchema = z.looseObject({
+  id: z.string().min(1),
+  key: z.string().min(1).max(64),
+  label: z.string().min(1).max(100),
+  groupName: z.string().max(80).optional(),
+  fieldType: CustomFieldTypeSchema,
+  value: TraceableStringSchema,
+  unit: z.string().max(24).optional(),
+  required: z.boolean().default(false),
+  sortOrder: z.number().int().min(0).optional(),
+  selectOptions: z.array(z.string().max(80)).optional(),
+  tableColumns: z.array(z.string().max(80)).optional(),
+  tableRows: z.array(z.record(z.string(), z.string())).optional(),
+  referencedEntityType: z
+    .enum(['pom', 'material', 'bom', 'construction', 'colorway', 'decoration', 'asset'])
+    .optional(),
+  referencedEntityId: z.string().optional(),
+});
 export type CustomField = z.infer<typeof CustomFieldSchema>;
 export const IMPORTED_EXTRA_FIELDS_SECTION_ID = 'csec_imported_specs';
 
-export const CustomSectionSchema = z
-  .object({
-    id: z.string().min(1),
-    title: z.string().min(1).max(100),
-    description: z.string().max(300).optional(),
-    sortOrder: z.number().int().min(0).optional(),
-    fields: z.array(CustomFieldSchema).default([]),
-  })
-  .passthrough();
+export const CustomSectionSchema = z.looseObject({
+  id: z.string().min(1),
+  title: z.string().min(1).max(100),
+  description: z.string().max(300).optional(),
+  sortOrder: z.number().int().min(0).optional(),
+  fields: z.array(CustomFieldSchema).default([]),
+});
 export type CustomSection = z.infer<typeof CustomSectionSchema>;
 
 // ============================================================================
