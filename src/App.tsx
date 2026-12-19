@@ -25,7 +25,8 @@ import {
   shouldBlockNavigationForUnsaved,
 } from './ui/editor/autosaveHelpers';
 import { DEV_FIXTURE_IDENTITIES } from './services/authService';
-import { ActorIdentity, CreateProjectInput, ProjectListEntry, ProjectListFilter } from './services/contracts';
+import { ActorIdentity, CreateProjectInput, InstantiateProjectFromTemplateInput, ProjectListEntry, ProjectListFilter } from './services/contracts';
+import type { NewPackTemplateSelection } from './ui/newpack/NewPackFlow';
 import { Button } from './ui/components/Button';
 import { editorViewFromMode, writeEditorView } from './ui/editor/viewPreference';
 import { HomeFrame, HomeTitle, isFirstVisit } from './ui/home/HomeTitle';
@@ -271,6 +272,7 @@ export default function App() {
 
   // Modals & Notifications
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [newPackTemplateContext, setNewPackTemplateContext] = useState<NewPackTemplateSelection | null>(null);
   const [projectToRename, setProjectToRename] = useState<ProjectListEntry | null>(null);
   const [statusBanner, setStatusBanner] = useState<{
     type: 'success' | 'error';
@@ -614,6 +616,18 @@ export default function App() {
     setStatusBanner({
       type: 'success',
       message: `Created project ${res.project.style.styleCode} (${res.project.style.styleName}).`,
+    });
+  };
+
+  const handleInstantiateFromTemplate = async (input: InstantiateProjectFromTemplateInput) => {
+    const res = await techPackApiClient.instantiateProjectFromTemplate(input);
+    if (input.editingMode && activeActor) writeEditorView(activeActor.userId, editorViewFromMode(input.editingMode));
+    setNewPackTemplateContext(null);
+    await loadProjects();
+    await handleOpenProject(res.project.id);
+    setStatusBanner({
+      type: 'success',
+      message: `Created pack ${res.project.style.styleCode} (${res.project.style.styleName}) from template ${res.project.sourceTemplate?.templateName || res.project.sourceTemplate?.templateId || ''}.`,
     });
   };
 
@@ -1116,7 +1130,10 @@ export default function App() {
           activeNav !== 'active_spec' &&
           activeNav !== 'workspace' &&
           !(activeNav === 'review_queue' && Boolean(routeSubmissionId))
-            ? () => setIsCreateModalOpen(true)
+            ? () => {
+                setNewPackTemplateContext(null);
+                setIsCreateModalOpen(true);
+              }
             : undefined
         }
       />
@@ -1208,7 +1225,14 @@ export default function App() {
             <HomeFrame>
               <HomeTitle
                 organizationName={activeActor.organizationName}
-                onNewPack={canCreatePacks && !isFirstVisit(projects, isLoadingProjects, dashboardError, filter) ? () => setIsCreateModalOpen(true) : undefined}
+                onNewPack={
+                  canCreatePacks && !isFirstVisit(projects, isLoadingProjects, dashboardError, filter)
+                    ? () => {
+                        setNewPackTemplateContext(null);
+                        setIsCreateModalOpen(true);
+                      }
+                    : undefined
+                }
               />
               {homeLoadFailed ? (
                 <section role="alert" className="flex flex-col items-start gap-3 rounded-card bg-surface p-5 text-text">
@@ -1225,7 +1249,14 @@ export default function App() {
                   filter={filter}
                   onFilterChange={setFilter}
                   onOpenProject={(projectId, openChanges) => void handleOpenProject(projectId, true, false, openChanges)}
-                  onNewPack={canCreatePacks ? () => setIsCreateModalOpen(true) : undefined}
+                  onNewPack={
+                    canCreatePacks
+                      ? () => {
+                          setNewPackTemplateContext(null);
+                          setIsCreateModalOpen(true);
+                        }
+                      : undefined
+                  }
                   onOpenRenameModal={(prj) => setProjectToRename(prj)}
                   onDuplicateProject={handleDuplicateProject}
                   onArchiveProject={handleArchiveProject}
@@ -1250,16 +1281,12 @@ export default function App() {
         )}
 
         {activeNav === 'templates' && (
-          <div className="rounded-panel bg-paper p-2 text-text sm:p-4">
+          <div className="bg-bg text-text">
             <TemplateLibraryStudio
               activeActor={activeActor || DEV_FIXTURE_IDENTITIES.customer_alpha}
-              onProjectInstantiated={async (project) => {
-                await loadProjects();
-                await handleOpenProject(project.id);
-                setStatusBanner({
-                  type: 'success',
-                  message: `Created pack ${project.style.styleCode} (${project.style.styleName}) from template ${project.sourceTemplate?.templateName || project.sourceTemplate?.templateId || ''}.`,
-                });
+              onUseTemplate={(template, activeComponentIds) => {
+                setNewPackTemplateContext({ template, activeComponentIds });
+                setIsCreateModalOpen(true);
               }}
             />
           </div>
@@ -1401,10 +1428,16 @@ export default function App() {
       {openedDialogs.create && <React.Suspense fallback={isCreateModalOpen ? <p role="status" className="p-3">Opening the new pack form…</p> : null}>
       <NewPackFlow
         isOpen={isCreateModalOpen}
-        onClose={() => setIsCreateModalOpen(false)}
+        onClose={() => {
+          setIsCreateModalOpen(false);
+          setNewPackTemplateContext(null);
+        }}
         onCreate={handleCreateProject}
+        onInstantiateFromTemplate={handleInstantiateFromTemplate}
+        templateSelection={newPackTemplateContext}
         onOpenTemplateLibrary={() => {
           setIsCreateModalOpen(false);
+          setNewPackTemplateContext(null);
           setActiveNav('templates');
         }}
       />

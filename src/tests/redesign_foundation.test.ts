@@ -181,3 +181,47 @@ test('Final Gate: THEME copy is British, grade 6 or lower, and index.html no lon
   assert.doesNotMatch(indexHtml, /<html[^>]*data-theme=/, 'index.html must not lock data-theme on <html>');
   assert.match(indexHtml, /run_techpack_theme/, 'index.html startup script restores saved theme before first paint');
 });
+
+test('TEMPLATE_LIBRARY copy is British, help texts are grade 6 or lower, and all sentences are grade 9 or lower', async () => {
+  const { TEMPLATE_LIBRARY } = await import('../ui/copy/terms.ts');
+  const helpStrings = [
+    TEMPLATE_LIBRARY.subtitle,
+    TEMPLATE_LIBRARY.emptyHelp,
+    TEMPLATE_LIBRARY.partsHelp,
+    TEMPLATE_LIBRARY.fixedParts,
+    TEMPLATE_LIBRARY.partConflictHelp,
+    TEMPLATE_LIBRARY.drawingDetailsHint,
+    TEMPLATE_LIBRARY.measurementsHelp,
+    TEMPLATE_LIBRARY.materialsHelp,
+    TEMPLATE_LIBRARY.includedStepsHelp,
+    TEMPLATE_LIBRARY.fillNextHelp,
+  ];
+  for (const text of helpStrings) {
+    assert.ok(fleschKincaidGrade(text) <= 6, `help grade ${fleschKincaidGrade(text).toFixed(1)} — "${text}"`);
+  }
+
+  const allSentences: string[] = [
+    ...helpStrings,
+    ...TEMPLATE_LIBRARY.fillNextItems,
+    TEMPLATE_LIBRARY.emptyMessage,
+    TEMPLATE_LIBRARY.partConflictTitle,
+    TEMPLATE_LIBRARY.partClash('Short sleeve', 'Long sleeve'),
+    TEMPLATE_LIBRARY.partNeeds('Hood', 'Neck seam'),
+    TEMPLATE_LIBRARY.partOtherType('Hood'),
+  ].filter(text => text.split(/\s+/).filter(Boolean).length >= 5);
+
+  for (const text of allSentences) {
+    assert.ok(fleschKincaidGrade(text) <= 9, `sentence grade ${fleschKincaidGrade(text).toFixed(1)} — "${text}"`);
+  }
+
+  const collectStrings = (value: unknown): string[] => {
+    if (typeof value === 'string') return [value];
+    if (Array.isArray(value)) return value.flatMap(collectStrings);
+    if (value && typeof value === 'object') return Object.values(value).flatMap(collectStrings);
+    return [];
+  };
+  const allCopy = collectStrings(TEMPLATE_LIBRARY).join(' ');
+  for (const american of [/\bcolor/i, /\bcenter/i, /\bgray\b/i, /\bmeter\b/i, /\bfiber/i]) {
+    assert.doesNotMatch(allCopy, american);
+  }
+});

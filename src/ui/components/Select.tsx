@@ -20,14 +20,18 @@ export type SelectProps = {
   children: ReactNode;
   description?: string;
   isDisabled?: boolean;
+  buttonTestId?: string;
 };
 
 /** Choose one from a short list. The button and every option are at least 44px tall. */
-export function Select({ label, value, onChange, children, description, isDisabled }: SelectProps) {
+export function Select({ label, value, onChange, children, description, isDisabled, buttonTestId }: SelectProps) {
   return (
     <AriaSelect value={value} onChange={onChange} isDisabled={isDisabled} className="flex flex-col gap-2">
       <Label className="text-body font-semibold text-text">{label}</Label>
-      <Button className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 rounded-button border border-line-control bg-raised px-4 text-left text-body text-text outline-hidden data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-offset-2 data-focus-visible:outline-focus data-disabled:cursor-not-allowed data-disabled:opacity-50">
+      <Button
+        data-testid={buttonTestId}
+        className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 rounded-button border border-line-control bg-raised px-4 text-left text-body text-text outline-hidden data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-offset-2 data-focus-visible:outline-focus data-disabled:cursor-not-allowed data-disabled:opacity-50"
+      >
         <SelectValue className="truncate data-placeholder:text-muted" />
         <ChevronDown aria-hidden className="size-5 shrink-0 text-muted" />
       </Button>
