@@ -12,6 +12,7 @@ import {
 } from '../../../domain/schemas';
 import { Button } from '../../components/Button';
 import { StatusChip } from '../../components/StatusChip';
+import { Tab, TabList, TabPanel, Tabs } from '../../components/Tabs';
 import { TechnicalDetailsDisclosure } from '../../components/TechnicalDetailsDisclosure';
 import { MATERIALS_STEP } from '../../copy/terms';
 import type { EditorView } from '../EditorFrame';
@@ -137,13 +138,6 @@ export function MaterialsStep({
     setAnnouncement(`Added ${created.code}.`);
   };
 
-  const tabButtonClass = (tab: Step3Tab) =>
-    `flex min-h-11 cursor-pointer items-center gap-2 rounded-button px-4 py-2 text-[15px] font-semibold transition-colors outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
-      activeTab === tab
-        ? 'bg-raised text-text shadow-xs'
-        : 'text-muted hover:text-text'
-    }`;
-
   return (
     <div className="flex flex-col gap-6" data-testid="materials-step">
       {announcement && (
@@ -153,52 +147,31 @@ export function MaterialsStep({
       )}
 
       {/* 3 clean unified tabs */}
-      <div
-        role="tablist"
-        aria-label="Materials sections"
-        className="inline-flex flex-wrap gap-1 rounded-card bg-wash p-1.5"
+      <Tabs
+        selectedKey={activeTab}
+        onSelectionChange={key => setActiveTab(String(key) as Step3Tab)}
       >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'fabrics'}
-          data-testid="step3-tab-fabrics"
-          onClick={() => setActiveTab('fabrics')}
-          className={tabButtonClass('fabrics')}
-        >
-          <Layers aria-hidden className="size-4" />
-          Fabrics &amp; Layers ({fabrics.length})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'trims'}
-          data-testid="step3-tab-trims"
-          onClick={() => setActiveTab('trims')}
-          className={tabButtonClass('trims')}
-        >
-          <Scissors aria-hidden className="size-4" />
-          Trims &amp; Hardware ({trims.length})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'colours'}
-          data-testid="step3-tab-colours"
-          onClick={() => setActiveTab('colours')}
-          className={tabButtonClass('colours')}
-        >
-          <Palette aria-hidden className="size-4" />
-          Colours &amp; Orders ({colours.length})
-        </button>
-      </div>
+        <TabList aria-label="Materials sections">
+          <Tab id="fabrics" data-testid="step3-tab-fabrics" className="gap-2">
+            <Layers aria-hidden className="size-4" />
+            Fabrics &amp; Layers ({fabrics.length})
+          </Tab>
+          <Tab id="trims" data-testid="step3-tab-trims" className="gap-2">
+            <Scissors aria-hidden className="size-4" />
+            Trims &amp; Hardware ({trims.length})
+          </Tab>
+          <Tab id="colours" data-testid="step3-tab-colours" className="gap-2">
+            <Palette aria-hidden className="size-4" />
+            Colours &amp; Orders ({colours.length})
+          </Tab>
+        </TabList>
 
-      {/* TAB 1: Fabrics & Layers */}
-      {activeTab === 'fabrics' && (
-        <section
-          aria-labelledby="fabrics-layers-title"
-          className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6"
-        >
+        {/* TAB 1: Fabrics & Layers */}
+        <TabPanel id="fabrics">
+          <section
+            aria-labelledby="fabrics-layers-title"
+            className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6"
+          >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-col gap-1">
               <h3 id="fabrics-layers-title" className="text-body font-bold">
@@ -319,15 +292,15 @@ export function MaterialsStep({
               })}
             </ul>
           )}
-        </section>
-      )}
+          </section>
+        </TabPanel>
 
-      {/* TAB 2: Trims & Hardware */}
-      {activeTab === 'trims' && (
-        <section
-          aria-labelledby="trims-hardware-title"
-          className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6"
-        >
+        {/* TAB 2: Trims & Hardware */}
+        <TabPanel id="trims">
+          <section
+            aria-labelledby="trims-hardware-title"
+            className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6"
+          >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-col gap-1">
               <h3 id="trims-hardware-title" className="text-body font-bold">
@@ -415,12 +388,12 @@ export function MaterialsStep({
               })}
             </ul>
           )}
-        </section>
-      )}
+          </section>
+        </TabPanel>
 
-      {/* TAB 3: Colours, Shade Matrix & Order Quantities */}
-      {activeTab === 'colours' && (
-        <div className="flex flex-col gap-6">
+        {/* TAB 3: Colours, Shade Matrix & Order Quantities */}
+        <TabPanel id="colours">
+          <div className="flex flex-col gap-6">
           <section
             aria-labelledby="materials-colours-title"
             className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6"
@@ -513,13 +486,14 @@ export function MaterialsStep({
             onChange={onChange}
           />
 
-          <OrderQuantitiesSection
-            project={project}
-            isReadOnly={isReadOnly}
-            onChange={onChange}
-          />
-        </div>
-      )}
+            <OrderQuantitiesSection
+              project={project}
+              isReadOnly={isReadOnly}
+              onChange={onChange}
+            />
+          </div>
+        </TabPanel>
+      </Tabs>
 
       {/* Factory BOM Summary & Spreadsheet Paste tucked cleanly in Technical Details */}
       <TechnicalDetailsDisclosure

@@ -36,6 +36,7 @@ import type { ActorIdentity } from '../../../services/contracts';
 import { buildPdfReadingCopy } from '../../../services/pdfReadingCopy';
 import { Button } from '../../components/Button';
 import { DeferredMenu } from '../../components/DeferredMenu';
+import { ScrollableRegion } from '../../components/ScrollableRegion';
 import { Select, SelectItem } from '../../components/Select';
 import { Sheet } from '../../components/Sheet';
 import { StatusChip } from '../../components/StatusChip';
@@ -1014,9 +1015,10 @@ export function FactoryPdfStudio({
           )}
 
           {/* Real PDF.js Canvas Preview */}
-          <div
+          <ScrollableRegion
             ref={previewViewportRef}
-            className="min-w-0 overflow-auto rounded-panel bg-wash p-4"
+            aria-label={`PDF page ${activePageNumber} preview viewport`}
+            className="min-w-0 rounded-panel bg-wash p-4"
           >
             {pdfJsRenderError && (
               <p role="alert" className="mb-3 rounded-card bg-surface p-3 text-[15px] text-danger">
@@ -1041,11 +1043,11 @@ export function FactoryPdfStudio({
                   data-renderer="pdfjs-dist-binary"
                   data-pdfjs-pages={pdfJsLoadedPages}
                   aria-label={`PDF page ${activePageNumber} of ${generatedPdf?.pageSummaries.length || 1}`}
-                  className="block max-w-full"
+                  className="block"
                 />
               </div>
             )}
-          </div>
+          </ScrollableRegion>
         </div>
       </div>
 

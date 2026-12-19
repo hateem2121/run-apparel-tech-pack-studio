@@ -10,6 +10,7 @@ import type { ColorwayVariant, TechPackProject } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
 import { Button } from '../../components/Button';
 import { DecimalField } from '../../components/DecimalField';
+import { FileUploadButton } from '../../components/FileUploadButton';
 import { MediaAttachmentStrip } from '../../components/MediaAttachmentStrip';
 import { normalizeOptionalIsoDate, parseMeasureInput } from '../../components/measureInput';
 import { Select, SelectItem } from '../../components/Select';
@@ -459,20 +460,16 @@ export function ColourSheet({
                         </a>
                       ))}
                       {!isReadOnly && (
-                        <label className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-button border border-line-control bg-raised px-3 text-[15px] font-semibold">
+                        <FileUploadButton
+                          size="small"
+                          accept=".cxf,.qtx,image/*,application/pdf"
+                          onFilesSelected={([file]) => {
+                            void attachFile(round.id, round.spectralAssetIds, file);
+                          }}
+                        >
                           <Paperclip aria-hidden className="size-4" />
-                          <span>Attach file</span>
-                          <input
-                            type="file"
-                            accept=".cxf,.qtx,image/*,application/pdf"
-                            className="sr-only"
-                            onChange={event => {
-                              const file = event.target.files?.[0];
-                              event.target.value = '';
-                              void attachFile(round.id, round.spectralAssetIds, file);
-                            }}
-                          />
-                        </label>
+                          Attach file
+                        </FileUploadButton>
                       )}
                     </div>
                   </div>
