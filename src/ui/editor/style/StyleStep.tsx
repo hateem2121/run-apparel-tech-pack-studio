@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useTransition } from 'react';
 import { Disclosure, DisclosurePanel, Label, RadioButton, RadioField, RadioGroup, Text } from 'react-aria-components';
 import { planBaseSizeChange } from '../../../domain/measurementEngine';
 import type { TechPackProject } from '../../../domain/schemas';
@@ -6,7 +6,7 @@ import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { MediaAttachmentStrip } from '../../components/MediaAttachmentStrip';
 import { SelectWithCustom } from '../../components/SelectWithCustom';
-import { TextField } from '../../components/TextField';
+import { TextField, type TextFieldProps } from '../../components/TextField';
 import { KIND_NAMES, STYLE_STEP, termLabel } from '../../copy/terms';
 import type { EditorView } from '../EditorFrame';
 import { addSize, FIT_NAMES, moveSize, removeSize, setStyleField, type StyleField } from './styleChanges';
@@ -20,6 +20,38 @@ export type StyleStepProps = {
 };
 
 const now = () => new Date().toISOString();
+
+function StyleTextField({
+  value,
+  onChange,
+  getErrorMessage,
+  ...rest
+}: Omit<TextFieldProps, 'value' | 'onChange' | 'errorMessage'> & {
+  value: string;
+  onChange: (value: string) => void;
+  getErrorMessage?: (draft: string) => string | null;
+}) {
+  const [draft, setDraft] = useState(value);
+  const [isPending, startTransition] = useTransition();
+
+  useEffect(() => {
+    if (!isPending) {
+      setDraft(value);
+    }
+  }, [value, isPending]);
+
+  return (
+    <TextField
+      {...rest}
+      value={draft}
+      errorMessage={getErrorMessage ? getErrorMessage(draft) : undefined}
+      onChange={next => {
+        setDraft(next);
+        startTransition(() => onChange(next));
+      }}
+    />
+  );
+}
 
 /**
  * Step 1, Style and sizes (Plan 3, Task 4): the product's name, code and short
@@ -87,24 +119,24 @@ export function StyleStep({ project, isReadOnly, actorId, view, onChange }: Styl
       )}
 
       <div className="grid gap-6 sm:grid-cols-2">
-        <TextField
+        <StyleTextField
           label="Product name"
           value={style.styleName}
           onChange={set('styleName')}
           isReadOnly={isReadOnly}
           isRequired
-          errorMessage={style.styleName.trim() ? null : STYLE_STEP.needName}
+          getErrorMessage={draft => (draft.trim() ? null : STYLE_STEP.needName)}
         />
-        <TextField
+        <StyleTextField
           label="Style code"
           value={style.styleCode}
           onChange={set('styleCode')}
           isReadOnly={isReadOnly}
           isRequired
-          errorMessage={style.styleCode.trim() ? null : STYLE_STEP.needCode}
+          getErrorMessage={draft => (draft.trim() ? null : STYLE_STEP.needCode)}
         />
         <div className="sm:col-span-2">
-          <TextField
+          <StyleTextField
             label={STYLE_STEP.summary}
             description={STYLE_STEP.summaryHelp}
             multiline
@@ -116,7 +148,7 @@ export function StyleStep({ project, isReadOnly, actorId, view, onChange }: Styl
             onBlur={() => setSummaryTouched(true)}
             isReadOnly={isReadOnly}
             isRequired
-            errorMessage={summaryTouched && !style.productSummary.trim() ? STYLE_STEP.needSummary : null}
+            getErrorMessage={draft => (summaryTouched && !draft.trim() ? STYLE_STEP.needSummary : null)}
           />
         </div>
       </div>

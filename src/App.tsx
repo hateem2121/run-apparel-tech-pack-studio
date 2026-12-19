@@ -286,6 +286,7 @@ export default function App() {
   const latestBufferRef = useRef<BufferedDraftEnvelope | null>(null);
   const pendingBrowserDraftTimerRef = useRef<number | null>(null);
   const pendingBrowserDraftPayloadRef = useRef<{ draft: TechPackProject; base?: TechPackProject } | null>(null);
+  const pendingValidationTimerRef = useRef<number | null>(null);
   const currentSaveRef = useRef<Promise<boolean> | null>(null);
 
   const cancelPendingBrowserDraft = () => {
@@ -296,6 +297,13 @@ export default function App() {
     pendingBrowserDraftPayloadRef.current = null;
   };
 
+  const cancelPendingValidation = () => {
+    if (pendingValidationTimerRef.current !== null) {
+      window.clearTimeout(pendingValidationTimerRef.current);
+      pendingValidationTimerRef.current = null;
+    }
+  };
+
   const showProjectDraft = (project: TechPackProject | null) => {
     projectDraftRef.current = project;
     setProjectState(project);
@@ -304,6 +312,7 @@ export default function App() {
   const setActiveProject = (project: TechPackProject | null) => {
     autosaveSchedulerRef.current?.cancel();
     cancelPendingBrowserDraft();
+    cancelPendingValidation();
     savedProjectRef.current = project;
     latestBufferRef.current = null;
     setDraftCopyUnavailable(false);
@@ -640,7 +649,18 @@ export default function App() {
     }, 150);
   };
 
+  const scheduleValidation = (draft: TechPackProject) => {
+    cancelPendingValidation();
+    pendingValidationTimerRef.current = window.setTimeout(() => {
+      pendingValidationTimerRef.current = null;
+      if (projectDraftRef.current === draft) {
+        setActiveValidation(validateTechPackProject(draft));
+      }
+    }, 150);
+  };
+
   const stageDraft = (draft: TechPackProject, base: TechPackProject) => {
+    cancelPendingValidation();
     showProjectDraft(draft);
     savedProjectRef.current = base;
     setActiveValidation(validateTechPackProject(draft));
@@ -703,7 +723,7 @@ export default function App() {
   const handleChangeProjectDraft = (next: TechPackProject) => {
     const base = savedProjectRef.current;
     showProjectDraft(next);
-    setActiveValidation(validateTechPackProject(next));
+    scheduleValidation(next);
     if (draftConflict) {
       setDraftConflict({ ...draftConflict, fields: mergeProjectDraft(draftConflict.base, next, draftConflict.latest.project).conflicts });
     }
