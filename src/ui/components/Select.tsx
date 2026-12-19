@@ -20,6 +20,7 @@ export type SelectProps = {
   children: ReactNode;
   description?: string;
   isDisabled?: boolean;
+  buttonTestId?: string;
   /** Hides the visible stacked label and applies `label` as `aria-label` for compact toolbars. */
   hideLabel?: boolean;
   /** Uses tighter horizontal padding and 15px text while preserving the 44px touch target. */
@@ -34,6 +35,7 @@ export function Select({
   children,
   description,
   isDisabled,
+  buttonTestId,
   hideLabel,
   compact,
 }: SelectProps) {
@@ -47,6 +49,7 @@ export function Select({
     >
       {!hideLabel && <Label className="text-body font-semibold text-text">{label}</Label>}
       <Button
+        data-testid={buttonTestId}
         className={`flex min-h-11 w-full cursor-pointer items-center justify-between rounded-button border border-line-control bg-raised text-left text-text outline-hidden data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-offset-2 data-focus-visible:outline-focus data-disabled:cursor-not-allowed data-disabled:opacity-50 ${
           compact ? 'gap-2 px-3 text-[15px]' : 'gap-3 px-4 text-body'
         }`}
