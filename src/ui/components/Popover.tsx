@@ -9,7 +9,7 @@ export function Popover(props: PopoverProps) {
       className={composeRenderProps(
         props.className,
         extra =>
-          `min-w-(--trigger-width) overflow-auto rounded-card bg-raised p-1 text-text shadow-xl outline-hidden ${extra ?? ''}`,
+          `z-50 min-w-(--trigger-width) overflow-auto rounded-card bg-raised p-1 text-text shadow-xl outline-hidden ${extra ?? ''}`,
       )}
     />
   );

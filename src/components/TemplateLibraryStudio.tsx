@@ -1,7 +1,7 @@
 import type { TemplateCatalogEntry } from '../domain/templateSchemas';
 import { useMediaQuery } from './useMediaQuery';
-import { useModalFocus } from './useModalFocus';
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { Dialog } from '../ui/components/Dialog';
 import {
   EditingMode,
   MeasurementUnit,
@@ -131,9 +131,6 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
   useEffect(() => {
     loadCatalog();
   }, [loadCatalog]);
-
-  const createDraftDialog = useModalFocus(showCreateDraftModal, () => setShowCreateDraftModal(false), '#template-draft-name');
-  const instantiateDialog = useModalFocus(showInstantiateModal, () => setShowInstantiateModal(false), '#template-style-code');
 
   function setTemplateDetail(template: ProductTemplateBlueprint) {
     setLoadedTemplate(template);
@@ -1064,20 +1061,21 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
       </div>
 
       {/* Modal: Instantiate Project from Template */}
-      {showInstantiateModal && selectedTemplate && (
-        <div ref={instantiateDialog} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Create project from template" className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4">
-          <div
-            className="max-h-[calc(100dvh-2rem)] w-full max-w-xl overflow-y-auto rounded-xl border border-line-control bg-raised p-4 shadow-xl sm:p-6"
-            data-testid="modal-instantiate-template"
-          >
-            <h2 className="font-display text-lg font-bold text-text">
-              Create a pack from this template
-            </h2>
-            <p className="mt-1 text-sm text-muted">
+      <Dialog
+        title="Create a pack from this template"
+        isOpen={showInstantiateModal && Boolean(selectedTemplate)}
+        isDismissable
+        onOpenChange={open => { if (!open) setShowInstantiateModal(false); }}
+        data-testid="modal-instantiate-template"
+        dialogClassName="flex min-h-0 flex-col gap-1 overflow-y-auto p-4 outline-hidden sm:p-6"
+      >
+        {selectedTemplate && (
+          <>
+            <p className="text-sm text-muted">
               Using <strong>{selectedTemplate.name}</strong>. You’ll fill in the measurements and material details in your new pack.
             </p>
 
-            <form onSubmit={handleInstantiateProject} className="mt-4 space-y-3.5">
+            <form onSubmit={handleInstantiateProject} className="mt-3 space-y-3.5">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label htmlFor="template-style-code" className="mb-1 block text-sm font-semibold text-text">
@@ -1086,6 +1084,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                   <input
                     type="text"
                     id="template-style-code"
+                    autoFocus
                     required
                     value={instStyleCode}
                     onChange={(e) => setInstStyleCode(e.target.value)}
@@ -1159,113 +1158,111 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({
                 </button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </Dialog>
 
       {/* Modal: Staff / Admin Create Master Template Draft */}
-      {showCreateDraftModal && isStaffOrAdmin && (
-        <div ref={createDraftDialog} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Create template draft" className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4">
-          <div
-            className="max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto rounded-xl border border-line-control bg-raised p-4 shadow-xl sm:p-6"
-            data-testid="modal-create-template-draft"
-          >
-            <h2 className="font-display text-lg font-bold text-text">
-              Create a template draft
-            </h2>
-            <p className="mt-1 text-sm text-muted">
-              Staff and administrators can see this draft. Customers can see it after an administrator publishes it.
-            </p>
+      <Dialog
+        title="Create a template draft"
+        isOpen={showCreateDraftModal && isStaffOrAdmin}
+        isDismissable
+        onOpenChange={open => { if (!open) setShowCreateDraftModal(false); }}
+        data-testid="modal-create-template-draft"
+        dialogClassName="flex min-h-0 flex-col gap-1 overflow-y-auto p-4 outline-hidden sm:p-6"
+      >
+        <p className="text-sm text-muted">
+          Staff and administrators can see this draft. Customers can see it after an administrator publishes it.
+        </p>
 
-            <form onSubmit={handleCreateTemplateDraft} className="mt-4 space-y-3">
-              <div>
-                <label htmlFor="template-draft-name" className="mb-1 block text-sm font-semibold text-text">
-                  Template name (required)
-                </label>
-                <input
-                  type="text"
-                  id="template-draft-name"
-                  required
-                  value={draftNameInput}
-                  onChange={(e) => setDraftNameInput(e.target.value)}
-                  data-testid="new-draft-name-input"
-                  className="min-h-11 w-full rounded-lg border border-line-control bg-raised px-3 text-sm"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="template-draft-family" className="mb-1 block text-sm font-semibold text-text">
-                    Product family
-                  </label>
-                  <select
-                    id="template-draft-family"
-                    value={draftFamilyInput}
-                    onChange={(e) => {
-                      const fam = e.target.value as TemplateProductFamilyId;
-                      setDraftFamilyInput(fam);
-                      setDraftCategoryInput(
-                        TEMPLATE_PRODUCT_FAMILY_METADATA[fam].canonicalCategories[0]
-                      );
-                    }}
-                    className="min-h-11 w-full rounded-lg border border-line-control bg-raised px-3 text-sm"
-                  >
-                    {FAMILY_ORDER.map((f) => (
-                      <option key={f} value={f}>
-                        {TEMPLATE_PRODUCT_FAMILY_METADATA[f].code}. {TEMPLATE_PRODUCT_FAMILY_METADATA[f].label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="template-draft-type" className="mb-1 block text-sm font-semibold text-text">
-                    Product name
-                  </label>
-                  <input
-                    type="text"
-                    id="template-draft-type"
-                    value={draftProductTypeInput}
-                    onChange={(e) => setDraftProductTypeInput(e.target.value)}
-                    className="min-h-11 w-full rounded-lg border border-line-control bg-raised px-3 text-sm"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label htmlFor="template-draft-description" className="mb-1 block text-sm font-semibold text-text">
-                  Description
-                </label>
-                <textarea
-                  id="template-draft-description"
-                  rows={2}
-                  value={draftDescriptionInput}
-                  onChange={(e) => setDraftDescriptionInput(e.target.value)}
-                  className="min-h-16 w-full rounded-lg border border-line-control bg-raised px-3 py-2 text-sm"
-                />
-              </div>
-
-              {draftError && <p role="alert" className="rounded-lg border border-danger bg-surface p-3 text-sm text-danger">{draftError}</p>}
-              <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowCreateDraftModal(false)}
-                  className="studio-secondary text-sm"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={draftSubmitting}
-                  data-testid="btn-confirm-create-draft"
-                  className="studio-primary text-sm"
-                >
-                  {draftSubmitting ? 'Saving draft…' : 'Save draft'}
-                </button>
-              </div>
-            </form>
+        <form onSubmit={handleCreateTemplateDraft} className="mt-3 space-y-3">
+          <div>
+            <label htmlFor="template-draft-name" className="mb-1 block text-sm font-semibold text-text">
+              Template name (required)
+            </label>
+            <input
+              type="text"
+              id="template-draft-name"
+              autoFocus
+              required
+              value={draftNameInput}
+              onChange={(e) => setDraftNameInput(e.target.value)}
+              data-testid="new-draft-name-input"
+              className="min-h-11 w-full rounded-lg border border-line-control bg-raised px-3 text-sm"
+            />
           </div>
-        </div>
-      )}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label htmlFor="template-draft-family" className="mb-1 block text-sm font-semibold text-text">
+                Product family
+              </label>
+              <select
+                id="template-draft-family"
+                value={draftFamilyInput}
+                onChange={(e) => {
+                  const fam = e.target.value as TemplateProductFamilyId;
+                  setDraftFamilyInput(fam);
+                  setDraftCategoryInput(
+                    TEMPLATE_PRODUCT_FAMILY_METADATA[fam].canonicalCategories[0]
+                  );
+                }}
+                className="min-h-11 w-full rounded-lg border border-line-control bg-raised px-3 text-sm"
+              >
+                {FAMILY_ORDER.map((f) => (
+                  <option key={f} value={f}>
+                    {TEMPLATE_PRODUCT_FAMILY_METADATA[f].code}. {TEMPLATE_PRODUCT_FAMILY_METADATA[f].label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="template-draft-type" className="mb-1 block text-sm font-semibold text-text">
+                Product name
+              </label>
+              <input
+                type="text"
+                id="template-draft-type"
+                value={draftProductTypeInput}
+                onChange={(e) => setDraftProductTypeInput(e.target.value)}
+                className="min-h-11 w-full rounded-lg border border-line-control bg-raised px-3 text-sm"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="template-draft-description" className="mb-1 block text-sm font-semibold text-text">
+              Description
+            </label>
+            <textarea
+              id="template-draft-description"
+              rows={2}
+              value={draftDescriptionInput}
+              onChange={(e) => setDraftDescriptionInput(e.target.value)}
+              className="min-h-16 w-full rounded-lg border border-line-control bg-raised px-3 py-2 text-sm"
+            />
+          </div>
+
+          {draftError && <p role="alert" className="rounded-lg border border-danger bg-surface p-3 text-sm text-danger">{draftError}</p>}
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setShowCreateDraftModal(false)}
+              className="studio-secondary text-sm"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={draftSubmitting}
+              data-testid="btn-confirm-create-draft"
+              className="studio-primary text-sm"
+            >
+              {draftSubmitting ? 'Saving draft…' : 'Save draft'}
+            </button>
+          </div>
+        </form>
+      </Dialog>
     </div>
   );
 };
