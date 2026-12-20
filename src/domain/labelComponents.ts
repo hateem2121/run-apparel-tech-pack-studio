@@ -36,7 +36,7 @@ function isExemptFromCareLabel(material: MaterialSpec): boolean {
  */
 export function labelComponents(project: TechPackProject): LabelComponent[] {
   const materialsList = project.materials ?? [];
-  const materials = new Map(materialsList.map(material => [material.id, material]));
+  const materials = new Map(materialsList.map((material) => [material.id, material]));
   const components: LabelComponent[] = [];
   const seenMaterialIds = new Set<string>();
 
@@ -66,15 +66,17 @@ export function labelComponents(project: TechPackProject): LabelComponent[] {
       if (entry.componentCategory !== category || !entry.materialId || seenMaterialIds.has(entry.materialId)) continue;
       const material = materials.get(entry.materialId);
       if (!material || isExemptFromCareLabel(material) || material.compositionFibers.length === 0) continue;
+      const componentName = COMPONENT_NAMES[category];
+      if (!componentName) continue;
       seenMaterialIds.add(material.id);
-      components.push({ name: COMPONENT_NAMES[category]!, material });
+      components.push({ name: componentName, material });
     }
   }
 
   // 3. Final fallback: any remaining textile fabric with compositionFibers
   if (components.length === 0) {
     const main = materialsList.find(
-      material =>
+      (material) =>
         !isExemptFromCareLabel(material) &&
         (material.materialType === 'knit_fabric' || material.materialType === 'woven_fabric') &&
         material.compositionFibers.length > 0,
@@ -86,7 +88,7 @@ export function labelComponents(project: TechPackProject): LabelComponent[] {
   const counts = new Map<string, number>();
   for (const component of components) counts.set(component.name, (counts.get(component.name) ?? 0) + 1);
   const seenNames = new Map<string, number>();
-  return components.map(component => {
+  return components.map((component) => {
     if ((counts.get(component.name) ?? 0) < 2) return component;
     const index = (seenNames.get(component.name) ?? 0) + 1;
     seenNames.set(component.name, index);

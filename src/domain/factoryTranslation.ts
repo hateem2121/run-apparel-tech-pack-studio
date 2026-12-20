@@ -99,7 +99,8 @@ const UI_LABEL_TRANSLATIONS: Record<NonEnglishLanguage, Record<string, string>> 
   },
   vi: {
     factoryTitle: 'Bình luận từ xưởng may',
-    factoryHelp: 'Trao đổi trực tiếp với đội ngũ thương hiệu trên phiên bản đã gửi. Bản gốc tiếng Anh luôn được giữ nguyên.',
+    factoryHelp:
+      'Trao đổi trực tiếp với đội ngũ thương hiệu trên phiên bản đã gửi. Bản gốc tiếng Anh luôn được giữ nguyên.',
     statusOpen: 'Đang chờ trả lời',
     statusAnswered: 'Đã trả lời',
     statusResolved: 'Đã giải quyết',
@@ -156,7 +157,8 @@ const UI_LABEL_TRANSLATIONS: Record<NonEnglishLanguage, Record<string, string>> 
   },
   es: {
     factoryTitle: 'Comentarios de fábrica',
-    factoryHelp: 'Intercambia comentarios en vivo con el equipo de marca sobre la revisión enviada. El texto original en inglés se conserva.',
+    factoryHelp:
+      'Intercambia comentarios en vivo con el equipo de marca sobre la revisión enviada. El texto original en inglés se conserva.',
     statusOpen: 'Esperando respuesta',
     statusAnswered: 'Respondido',
     statusResolved: 'Resuelto',
@@ -348,7 +350,7 @@ export function translateFactoryText(text: string, lang: PortalLanguageCode): st
 
   // Protect @mentions and POM codes from accidental substitution
   const tokens: string[] = [];
-  const protectedText = text.replace(/(@[\w.-]+|\bPOM-[A-Z0-9-]+\b)/g, match => {
+  const protectedText = text.replace(/(@[\w.-]+|\bPOM-[A-Z0-9-]+\b)/g, (match) => {
     const idx = tokens.push(match) - 1;
     return `__TOKEN_${idx}__`;
   });

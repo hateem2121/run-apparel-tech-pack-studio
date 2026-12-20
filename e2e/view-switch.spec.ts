@@ -5,7 +5,9 @@ import { goToStep, openPack, setView, signInAs } from './support/studio.ts';
 // gets one calm interface. Step 2 (Measurements) keeps a local Cards | Table toggle
 // that never dirties the pack.
 
-test('unified studio removes the global Simple/Expert toggle and local Cards/Table toggle keeps the pack saved', async ({ page }) => {
+test('unified studio removes the global Simple/Expert toggle and local Cards/Table toggle keeps the pack saved', async ({
+  page,
+}) => {
   await signInAs(page, 'customer_alpha');
   await openPack(page);
   await expect(page.getByRole('group', { name: 'View' })).toHaveCount(0);

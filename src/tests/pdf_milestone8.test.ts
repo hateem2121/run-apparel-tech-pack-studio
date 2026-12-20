@@ -1,23 +1,13 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
-import os from 'node:os';
 import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
 import { decodePDFRawStream, PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFRawStream } from 'pdf-lib';
 import { parsePdfBuffer } from '../domain/importEngine';
-import { drawPdfText, embedPdfBodyFont, installPdfLanguageFonts, measurePdfText } from '../domain/pdfText';
-import { SqliteTechPackStore } from '../server/sqliteRepository';
-import { DEV_FIXTURE_IDENTITIES, AuthorizationError, RateLimitError } from '../services/authService';
-import { buildPdfReadingCopy } from '../services/pdfReadingCopy';
 import { createFictionalDemoProjectFixture } from '../domain/manufacturingEngine';
 import { collectPdfMarkedText } from '../domain/pdfMarkedText';
-import { validateTechPackProject } from '../domain/validationEngine';
-import {
-  BUILT_IN_PDF_PRESETS,
-  createDefaultPdfConfigurationForPreset,
-  PdfDocumentConfigurationSchema,
-} from '../domain/pdfPublishingSchemas';
 import {
   buildTypedDocumentLayoutModel,
   captureConsistentExportSource,
@@ -28,14 +18,21 @@ import {
   verifyGeneratedPdfBuffer,
 } from '../domain/pdfPublishingEngine';
 import {
-  createMissingTraceableNumber,
-  createUserTraceableNumber,
-  createUserTraceableString,
-} from '../domain/schemas';
-import { EphemeralFilesystemR2Driver } from '../server/cloudStorageAbstraction';
+  BUILT_IN_PDF_PRESETS,
+  createDefaultPdfConfigurationForPreset,
+  PdfDocumentConfigurationSchema,
+} from '../domain/pdfPublishingSchemas';
+import { drawPdfText, embedPdfBodyFont, installPdfLanguageFonts, measurePdfText } from '../domain/pdfText';
+import { createMissingTraceableNumber, createUserTraceableNumber, createUserTraceableString } from '../domain/schemas';
+import { validateTechPackProject } from '../domain/validationEngine';
 import { ProjectAssetStorageService } from '../server/assetStorageService';
+import { EphemeralFilesystemR2Driver } from '../server/cloudStorageAbstraction';
 import { AccountSessionService } from '../server/securityService';
+import { SqliteTechPackStore } from '../server/sqliteRepository';
 import { SubmissionWorkflowService } from '../server/submissionWorkflowService';
+import { AuthorizationError, DEV_FIXTURE_IDENTITIES, RateLimitError } from '../services/authService';
+import { buildPdfReadingCopy } from '../services/pdfReadingCopy';
+import { must } from './testHelpers';
 
 test('factory PDF places Arabic and Urdu words, brackets, and numbers in reading order', async () => {
   const pdf = await PDFDocument.create();
@@ -45,31 +42,41 @@ test('factory PDF places Arabic and Urdu words, brackets, and numbers in reading
     { input: 'سینے کی چوڑائی (نصف) - M', printed: 'M - (نصف) چوڑائی کی سینے' },
     { input: 'Sleeve: عرض الكم (۴۲٫۵) cm', printed: 'Sleeve: (۴۲٫۵) الكم عرض cm' },
   ];
-  await installPdfLanguageFonts(pdf, [font], lines.map(line => line.input));
+  await installPdfLanguageFonts(
+    pdf,
+    [font],
+    lines.map((line) => line.input),
+  );
   const page = pdf.addPage();
   const draw = page.drawText.bind(page);
   const runs: { text: string; x: number; width: number }[] = [];
   page.drawText = (text, options) => {
-    runs.push({ text, x: options!.x!, width: options!.font!.widthOfTextAtSize(text, 14) });
+    const x = must(options?.x, 'drawText x option');
+    const runFont = must(options?.font, 'drawText font option');
+    runs.push({ text, x, width: runFont.widthOfTextAtSize(text, 14) });
     draw(text, options);
   };
   for (const [index, line] of lines.entries()) {
     runs.length = 0;
     drawPdfText(page, line.input, { font, size: 14, x: 50, y: 700 - index * 25 });
-    assert.equal(runs.map(run => run.text).join(''), line.printed);
+    assert.equal(runs.map((run) => run.text).join(''), line.printed);
     assert.ok(runs.every((run, i) => i === 0 || run.x > runs[i - 1].x));
-    const last = runs.at(-1)!;
+    const last = must(runs.at(-1), 'last drawn run');
     assert.ok(Math.abs(last.x + last.width - 50 - measurePdfText(font, line.input, 14)) < 0.01);
   }
   const reopened = await PDFDocument.load(await pdf.save());
   const contents = reopened.getPage(0).node.Contents();
   assert.ok(contents instanceof PDFArray);
-  const operators = contents.asArray().map(item => {
-    const stream = reopened.context.lookup(item);
-    assert.ok(stream instanceof PDFRawStream);
-    return Buffer.from(decodePDFRawStream(stream).decode()).toString();
-  }).join('\n');
-  for (const { input } of lines) assert.ok(operators.includes('/ActualText ' + PDFHexString.fromText(input).toString()));
+  const operators = contents
+    .asArray()
+    .map((item) => {
+      const stream = reopened.context.lookup(item);
+      assert.ok(stream instanceof PDFRawStream);
+      return Buffer.from(decodePDFRawStream(stream).decode()).toString();
+    })
+    .join('\n');
+  for (const { input } of lines)
+    assert.ok(operators.includes(`/ActualText ${PDFHexString.fromText(input).toString()}`));
 });
 
 function createTempStore(prefix: string): { store: SqliteTechPackStore; tmpDir: string; cleanup: () => void } {
@@ -108,13 +115,19 @@ test('Measurement tables keep one set of headers and one logical row across PDF 
       gradedValues: {},
     }));
     const config = createDefaultPdfConfigurationForPreset('measurement_grading_spec');
-    config.sections = config.sections.map(section => ({
-      ...section, included: ['measurements', 'grading'].includes(section.sectionId),
+    config.sections = config.sections.map((section) => ({
+      ...section,
+      included: ['measurements', 'grading'].includes(section.sectionId),
     }));
-    const rendered = await renderTechPackPdfDocument(captureConsistentExportSource({
-      project: { ...initial, pointsOfMeasure: rows }, revisions: [], submissions: [],
-    }), config);
-    const pages = rendered.pageSummaries.filter(page => page.sectionIds.includes('measurements'));
+    const rendered = await renderTechPackPdfDocument(
+      captureConsistentExportSource({
+        project: { ...initial, pointsOfMeasure: rows },
+        revisions: [],
+        submissions: [],
+      }),
+      config,
+    );
+    const pages = rendered.pageSummaries.filter((page) => page.sectionIds.includes('measurements'));
     assert.ok(pages.length > 1);
     const tagged = await PDFDocument.load(rendered.pdfBytes);
     const tables = tagged.context.enumerateIndirectObjects().flatMap(([, object]) => {
@@ -127,10 +140,13 @@ test('Measurement tables keep one set of headers and one logical row across PDF 
 
     const parsed = await parsePdfBuffer(Buffer.from(rendered.pdfBytes));
     const importedRows = parsed.sheets
-      .filter(sheet => sheet.headers.some(header => header.includes('Point of Measure & Instructions')))
-      .flatMap(sheet => sheet.rows);
-    assert.deepEqual(importedRows.map(row => row.cells[0].rawValue), rows.map(row => row.pomCode));
-    const longRow = importedRows.find(row => row.cells[0].rawValue === 'READ-112');
+      .filter((sheet) => sheet.headers.some((header) => header.includes('Point of Measure & Instructions')))
+      .flatMap((sheet) => sheet.rows);
+    assert.deepEqual(
+      importedRows.map((row) => row.cells[0].rawValue),
+      rows.map((row) => row.pomCode),
+    );
+    const longRow = importedRows.find((row) => row.cells[0].rawValue === 'READ-112');
     assert.match(longRow?.cells[1].rawValue ?? '', /Seam start\..*Seam end\./);
 
     const reading = buildPdfReadingCopy({ ...rendered.layoutModel, styleName: 'Fictional <edge> & mark' }, false);
@@ -141,12 +157,13 @@ test('Measurement tables keep one set of headers and one logical row across PDF 
     assert.equal(scripts.length, 2);
     for (const script of scripts) {
       const allowedHash = createHash('sha256').update(script[1]).digest('base64');
-      assert.ok(reading.includes("'sha256-" + allowedHash + "'"), 'every script is allowed by its hash');
+      assert.ok(reading.includes(`'sha256-${allowedHash}'`), 'every script is allowed by its hash');
     }
     assert.match(reading, /<script type="application\/json" id="comment-data">\{"styleCode"/);
     assert.match(reading, /id="comment-save"/);
     assert.match(reading, /<th scope="col" dir="auto">POM Code<\/th>/);
-    const measurementTable = reading.match(/<table[^>]*>\s*<caption[^>]*>Measurement Specification Schedule[\s\S]*?<\/table>/)?.[0] ?? '';
+    const measurementTable =
+      reading.match(/<table[^>]*>\s*<caption[^>]*>Measurement Specification Schedule[\s\S]*?<\/table>/)?.[0] ?? '';
     assert.equal((measurementTable.match(/<th scope="row"/g) ?? []).length, rows.length);
     assert.match(measurementTable, /READ-112.*Seam start\..*Seam end\./);
   } finally {
@@ -160,14 +177,26 @@ test('crowded factory covers keep long headers and every summary notice inside t
     const actor = DEV_FIXTURE_IDENTITIES.customer_alpha;
     const project = await store.getProjectById(actor, 'prj_dev_starter_01');
     const template = project.pointsOfMeasure[0];
-    const baseSize = project.sizeSystem.sizes.find(size => size.isBaseSize)!;
-    const sizes = [baseSize, ...Array.from({ length: 47 }, (_, index) => ({
-      ...baseSize, id: `cover-size-${index}`, code: `Size-${index + 1}-training-long`, isBaseSize: false, sortOrder: index + 1,
-    }))];
+    const baseSize = must(
+      project.sizeSystem.sizes.find((size) => size.isBaseSize),
+      'base size',
+    );
+    const sizes = [
+      baseSize,
+      ...Array.from({ length: 47 }, (_, index) => ({
+        ...baseSize,
+        id: `cover-size-${index}`,
+        code: `Size-${index + 1}-training-long`,
+        isBaseSize: false,
+        sortOrder: index + 1,
+      })),
+    ];
     const rows = Array.from({ length: 18 }, (_, index) => ({
       ...template,
-      id: `cover-measure-${index}`, pomCode: `COVER-CHECK-${index + 1}`,
-      name: `Fictional row ${index + 1} around the finished opening`, measurementMethod: 'Lay the garment flat.',
+      id: `cover-measure-${index}`,
+      pomCode: `COVER-CHECK-${index + 1}`,
+      name: `Fictional row ${index + 1} around the finished opening`,
+      measurementMethod: 'Lay the garment flat.',
       baseSizeValue: createUserTraceableNumber(56, actor.userId),
       toleranceMinus: createUserTraceableNumber(0.4, actor.userId),
       tolerancePlus: createUserTraceableNumber(0.6, actor.userId),
@@ -176,15 +205,22 @@ test('crowded factory covers keep long headers and every summary notice inside t
     const styleCode = 'RUN-SUPPLIER-OUTERWEAR-TRAINING-CATALOG-26-TAILZ';
     const revisionLabel = 'Factory sample check version ABC';
     const config = createDefaultPdfConfigurationForPreset('comprehensive_factory_tech_pack');
-    config.sections = config.sections.filter(section => section.sectionId === 'cover');
+    config.sections = config.sections.filter((section) => section.sectionId === 'cover');
     config.includeTableOfContents = false;
     config.orientationMode = 'portrait';
     const snapshot = captureConsistentExportSource({
-      project: { ...project, style: { ...project.style, styleCode }, revisionLabel,
-        sizeSystem: { ...project.sizeSystem, sizes }, pointsOfMeasure: rows }, revisions: [], submissions: [],
+      project: {
+        ...project,
+        style: { ...project.style, styleCode },
+        revisionLabel,
+        sizeSystem: { ...project.sizeSystem, sizes },
+        pointsOfMeasure: rows,
+      },
+      revisions: [],
+      submissions: [],
     });
     const output = await renderTechPackPdfDocument(snapshot, config);
-    const summary = output.layoutModel.sections[0].blocks.find(block => block.kind === 'warning_box');
+    const summary = output.layoutModel.sections[0].blocks.find((block) => block.kind === 'warning_box');
     assert.ok(summary?.kind === 'warning_box');
     assert.match(summary.title, /^Readiness and missing details \(14 of \d+ notices\)$/);
     const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
@@ -197,18 +233,23 @@ test('crowded factory covers keep long headers and every summary notice inside t
         const page = await document.getPage(pageIndex);
         const [, , width, height] = page.view;
         const { items } = await page.getTextContent();
-        const text = items.filter(item => 'str' in item);
-        const header = text.filter(item => item.transform[5] > height - 63);
-        assert.ok(header.every(item => item.transform[4] >= 35.9 && item.transform[4] + item.width <= width - 35.9));
-        const headerText = header.map(item => item.str).join(' ').replace(/\s+/g, '');
+        const text = items.filter((item) => 'str' in item);
+        const header = text.filter((item) => item.transform[5] > height - 63);
+        assert.ok(header.every((item) => item.transform[4] >= 35.9 && item.transform[4] + item.width <= width - 35.9));
+        const headerText = header
+          .map((item) => item.str)
+          .join(' ')
+          .replace(/\s+/g, '');
         for (const field of [styleCode, revisionLabel, 'STATUS: DRAFT']) {
-          assert.ok(headerText.includes(field.replace(/\s+/g, '')),
-            `Missing header field on page ${pageIndex}: ${field}. Read: ${header.map(item => item.str).join(' | ')}`);
+          assert.ok(
+            headerText.includes(field.replace(/\s+/g, '')),
+            `Missing header field on page ${pageIndex}: ${field}. Read: ${header.map((item) => item.str).join(' | ')}`,
+          );
         }
-        const notices = text.filter(item => item.str.includes('[VAL-'));
+        const notices = text.filter((item) => item.str.includes('[VAL-'));
         if (notices.length) noticePageCount++;
         noticeCount += notices.length;
-        assert.ok(notices.every(item => item.transform[5] > 66 && item.transform[5] < height - 76));
+        assert.ok(notices.every((item) => item.transform[5] > 66 && item.transform[5] < height - 76));
       }
       assert.equal(noticeCount, 14);
       assert.ok(noticePageCount > 1);
@@ -224,13 +265,16 @@ test('A section-only PDF keeps readable pack identity and approval details', asy
   const project = createFictionalDemoProjectFixture('technical_outerwear_jacket');
   project.lifecycleState = 'submitted';
   const config = createDefaultPdfConfigurationForPreset('measurement_grading_spec');
-  config.sections = config.sections.filter(section => section.sectionId === 'measurements');
+  config.sections = config.sections.filter((section) => section.sectionId === 'measurements');
   config.includeDraftWatermark = false;
   config.headerFooterConfig.showStatusInHeader = false;
   config.headerFooterConfig.showStyleCodeInHeader = false;
   config.headerFooterConfig.showRevisionInHeader = false;
   const snapshot = captureConsistentExportSource({
-    project, revisions: [], submissions: [], explicitSubmissionState: 'staff_accepted',
+    project,
+    revisions: [],
+    submissions: [],
+    explicitSubmissionState: 'staff_accepted',
   });
   const rendered = await renderTechPackPdfDocument(snapshot, config);
   const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
@@ -240,10 +284,10 @@ test('A section-only PDF keeps readable pack identity and approval details', asy
     const content = await firstPage.getTextContent({ includeMarkedContent: true });
     const taggedText = [...collectPdfMarkedText(content.items).values()];
     const approval = taggedText.indexOf('Staff Accepted - Not factory approved');
-    const table = taggedText.findIndex(text => text.startsWith('Measurement Specification Schedule'));
+    const table = taggedText.findIndex((text) => text.startsWith('Measurement Specification Schedule'));
     assert.ok(approval >= 0 && table > approval);
-    assert.ok(taggedText.slice(0, table).some(text => text.includes(project.style.styleCode)));
-    assert.ok(taggedText.slice(0, table).some(text => text.includes(project.revisionLabel)));
+    assert.ok(taggedText.slice(0, table).some((text) => text.includes(project.style.styleCode)));
+    assert.ok(taggedText.slice(0, table).some((text) => text.includes(project.revisionLabel)));
     const reading = buildPdfReadingCopy(rendered.layoutModel, false);
     assert.match(reading, /Staff Accepted/);
     assert.doesNotMatch(reading, /<dt dir="auto">Approval status<\/dt>/);
@@ -264,9 +308,14 @@ test('The full factory-approval warning stays inside the print margins', async (
   ] as const;
   for (const [paperSize, orientationMode, state, watermarkHeading] of scenarios) {
     const config = createDefaultPdfConfigurationForPreset('materials_bom_schedule');
-    config.sections = config.sections.filter(section => section.sectionId === 'bom');
+    config.sections = config.sections.filter((section) => section.sectionId === 'bom');
     config.includeTableOfContents = false;
-    const snapshot = captureConsistentExportSource({ project, revisions: [], submissions: [], explicitSubmissionState: state });
+    const snapshot = captureConsistentExportSource({
+      project,
+      revisions: [],
+      submissions: [],
+      explicitSubmissionState: state,
+    });
     const rendered = await renderTechPackPdfDocument(snapshot, { ...config, paperSize, orientationMode });
     const job = getDocument({ data: Uint8Array.from(rendered.pdfBytes) });
     try {
@@ -275,15 +324,20 @@ test('The full factory-approval warning stays inside the print margins', async (
         const page = await pdf.getPage(index);
         const [, , width, height] = page.view;
         const { items } = await page.getTextContent();
-        const watermark = items.find(item => 'str' in item && item.transform[1] > 5 && item.str.includes(watermarkHeading));
+        const watermark = items.find(
+          (item) => 'str' in item && item.transform[1] > 5 && item.str.includes(watermarkHeading),
+        );
         assert.ok(watermark && 'str' in watermark, `${state} warning was not found on page ${index}`);
         assert.match(watermark.str, /NOT FACTORY APPROVED$/);
         const [a, b, , , x, y] = watermark.transform;
         const size = Math.hypot(a, b);
-        const cornersX = [x - watermark.height * b / size, x + watermark.width * a / size];
+        const cornersX = [x - (watermark.height * b) / size, x + (watermark.width * a) / size];
         const cornersY = [y, y + (watermark.width * b + watermark.height * a) / size];
         assert.ok(cornersX[0] >= 32 && cornersX[1] <= width - 32, `${state} warning is outside the side margins`);
-        assert.ok(cornersY[0] >= 32 && cornersY[1] <= height - 32, `${state} warning is outside the top or bottom margins`);
+        assert.ok(
+          cornersY[0] >= 32 && cornersY[1] <= height - 32,
+          `${state} warning is outside the top or bottom margins`,
+        );
       }
     } finally {
       await job.destroy();
@@ -293,7 +347,7 @@ test('The full factory-approval warning stays inside the print margins', async (
 
 test('Factory files distinguish material links, missing links, and supplier codes', () => {
   const project = createFictionalDemoProjectFixture('technical_outerwear_jacket');
-  const [shell, lining] = project.materials!;
+  const [shell, lining] = must(project.materials, 'project materials');
   assert.ok(shell && lining);
   shell.materialCode = 'QA-SHELL';
   lining.materialCode = ' qa-shell ';
@@ -301,19 +355,37 @@ test('Factory files distinguish material links, missing links, and supplier code
   const sizeCode = project.sizeSystem.sizes[0].code;
   project.bomEntries = [
     {
-      ...part, materialId: shell.id, materialCode: 'OLD-SHELL', consumptionUnit: 'pcs',
+      ...part,
+      materialId: shell.id,
+      materialCode: 'OLD-SHELL',
+      consumptionUnit: 'pcs',
       wasteAllowancePct: createUserTraceableNumber(12, 'fictional-test'),
       sizeVariants: { [sizeCode]: { sizeCode, quantityOverride: 4 } },
     },
     {
-      ...part, id: 'part-with-missing-fabric', partCode: 'PART-MISSING', materialId: 'missing-fabric', materialCode: 'OLD-LINING',
+      ...part,
+      id: 'part-with-missing-fabric',
+      partCode: 'PART-MISSING',
+      materialId: 'missing-fabric',
+      materialCode: 'OLD-LINING',
       consumptionPerUnit: createUserTraceableNumber(-3, 'fictional-test'),
     },
-    { ...part, id: 'part-with-outside-code', partCode: 'PART-SUPPLIER', materialId: undefined, materialCode: 'SUPPLIER-TRIM' },
+    {
+      ...part,
+      id: 'part-with-outside-code',
+      partCode: 'PART-SUPPLIER',
+      materialId: undefined,
+      materialCode: 'SUPPLIER-TRIM',
+    },
   ];
   const findings = validateTechPackProject(project).findings;
-  assert.deepEqual(findings.filter(finding => finding.ruleId === 'VAL-MAT-004').map(finding => finding.entityId), [shell.id, lining.id]);
-  assert.ok(findings.some(finding => finding.entityId === 'part-with-missing-fabric' && finding.ruleId === 'VAL-XREF-001'));
+  assert.deepEqual(
+    findings.filter((finding) => finding.ruleId === 'VAL-MAT-004').map((finding) => finding.entityId),
+    [shell.id, lining.id],
+  );
+  assert.ok(
+    findings.some((finding) => finding.entityId === 'part-with-missing-fabric' && finding.ruleId === 'VAL-XREF-001'),
+  );
   const config = createDefaultPdfConfigurationForPreset('materials_bom_schedule');
   const snapshot = captureConsistentExportSource({ project, revisions: [], submissions: [] });
   const layout = buildTypedDocumentLayoutModel(snapshot, config);
@@ -341,15 +413,19 @@ test('factory PDFs preserve Japanese and Korean measurements and respect the sha
       { ...initial, id: 'han-text', pomCode: 'EAST-SHARED', name: '肩幅（鎖骨下）', measurementMethod: '' },
     ];
     const config = createDefaultPdfConfigurationForPreset('measurement_grading_spec');
-    config.sections = config.sections.filter(section => section.sectionId === 'measurements');
+    config.sections = config.sections.filter((section) => section.sectionId === 'measurements');
     const snapshot = captureConsistentExportSource({
-      project: { ...project, pointsOfMeasure: rows }, revisions: [], submissions: [],
+      project: { ...project, pointsOfMeasure: rows },
+      revisions: [],
+      submissions: [],
     });
     const japanese = await renderTechPackPdfDocument(snapshot, { ...config, eastAsianLocale: 'ja' });
     const parsed = await parsePdfBuffer(Buffer.from(japanese.pdfBytes));
-    const sheet = parsed.sheets.find(item => item.headers.some(header => header.includes('Point of Measure')));
-    assert.deepEqual(sheet?.rows.map(row => [row.cells[0].rawValue, row.cells[1].rawValue]),
-      rows.map(row => [row.pomCode, row.name]));
+    const sheet = parsed.sheets.find((item) => item.headers.some((header) => header.includes('Point of Measure')));
+    assert.deepEqual(
+      sheet?.rows.map((row) => [row.cells[0].rawValue, row.cells[1].rawValue]),
+      rows.map((row) => [row.pomCode, row.name]),
+    );
     const dictionaryEntries = async (bytes: Uint8Array, key: string) =>
       (await PDFDocument.load(bytes)).context.enumerateIndirectObjects().flatMap(([, object]) => {
         const value = object instanceof PDFDict ? object.get(PDFName.of(key)) : undefined;
@@ -388,15 +464,11 @@ test('Milestone 8.1 — PDF Validity, %PDF Header, Metadata, Outlines, Page Geom
 
     // 2. Publish the default pack (compact sample-room pack, A4 + Mixed Auto-Landscape Matrices)
     const defaultCfg = await store.getProjectPdfConfiguration(actor, 'prj_dev_starter_01');
-    const { rendered, auditRecord } = await store.publishProjectTechPackPdf(
-      actor,
-      'prj_dev_starter_01',
-      {
-        sourceType: 'live_draft',
-        configuration: defaultCfg,
-        recordAuditEvent: true,
-      }
-    );
+    const { rendered, auditRecord } = await store.publishProjectTechPackPdf(actor, 'prj_dev_starter_01', {
+      sourceType: 'live_draft',
+      configuration: defaultCfg,
+      recordAuditEvent: true,
+    });
 
     assert.ok(rendered.pdfBytes.byteLength > 2000, 'PDF buffer must be non-empty');
     assert.match(rendered.fileSha256Hex, /^[a-f0-9]{64}$/);
@@ -409,7 +481,7 @@ test('Milestone 8.1 — PDF Validity, %PDF Header, Metadata, Outlines, Page Geom
     assert.equal(qaDefault.hasOutlinesCatalog, true, 'Must embed PDF Outlines catalog');
     assert.equal(qaDefault.pageCount, rendered.pageCount);
     assert.ok(qaDefault.pageCount >= 4, 'Full tech pack must span multiple structured pages');
-    assert.ok(qaDefault.metadataTitle && qaDefault.metadataTitle.includes('RUN-DEV-101'));
+    assert.ok(qaDefault.metadataTitle?.includes('RUN-DEV-101'));
 
     const taggedPdf = await PDFDocument.load(rendered.pdfBytes);
     assert.ok(taggedPdf.catalog.has(PDFName.of('StructTreeRoot')));
@@ -424,7 +496,7 @@ test('Milestone 8.1 — PDF Validity, %PDF Header, Metadata, Outlines, Page Geom
       if (!(object instanceof PDFDict) || object.get(PDFName.of('S')) !== PDFName.of('Table')) return [];
       return object.lookup(PDFName.of('A'), PDFDict).lookup(PDFName.of('Summary'), PDFHexString).decodeText();
     });
-    assert.ok(tableNames.some(name => name.startsWith('Measurement Specification Schedule')));
+    assert.ok(tableNames.some((name) => name.startsWith('Measurement Specification Schedule')));
 
     // Verify mixed orientation: Cover page is A4 Portrait (595.28 x 841.89), POM/Grading matrix is A4 Landscape (841.89 x 595.28)
     const page1 = qaDefault.pagesGeometry[0];
@@ -432,10 +504,8 @@ test('Milestone 8.1 — PDF Validity, %PDF Header, Metadata, Outlines, Page Geom
     assert.ok(Math.abs(page1.widthPt - 595.28) < 1);
     assert.ok(Math.abs(page1.heightPt - 841.89) < 1);
     assert.ok(
-      qaDefault.pagesGeometry.some(
-        (p) => p.orientation === 'landscape' && Math.abs(p.widthPt - 841.89) < 1
-      ),
-      'Mixed mode must render wide 5+ size matrices in A4 Landscape (841.89 x 595.28 pt)'
+      qaDefault.pagesGeometry.some((p) => p.orientation === 'landscape' && Math.abs(p.widthPt - 841.89) < 1),
+      'Mixed mode must render wide 5+ size matrices in A4 Landscape (841.89 x 595.28 pt)',
     );
 
     // Verify every page has running header/footer and Page X of Y numbering
@@ -444,7 +514,7 @@ test('Milestone 8.1 — PDF Validity, %PDF Header, Metadata, Outlines, Page Geom
       assert.equal(
         p.hasExpectedPageNumberFooter,
         true,
-        `Page ${p.pageNumber} must contain accurate "Page ${p.pageNumber} of ${qaDefault.pageCount}" footer`
+        `Page ${p.pageNumber} must contain accurate "Page ${p.pageNumber} of ${qaDefault.pageCount}" footer`,
       );
     }
 
@@ -453,15 +523,11 @@ test('Milestone 8.1 — PDF Validity, %PDF Header, Metadata, Outlines, Page Geom
       paperSize: 'LETTER',
       orientationMode: 'landscape',
     });
-    const { rendered: letterRendered } = await store.publishProjectTechPackPdf(
-      actor,
-      'prj_dev_starter_01',
-      {
-        sourceType: 'live_draft',
-        configuration: letterLandscapeCfg,
-        recordAuditEvent: true,
-      }
-    );
+    const { rendered: letterRendered } = await store.publishProjectTechPackPdf(actor, 'prj_dev_starter_01', {
+      sourceType: 'live_draft',
+      configuration: letterLandscapeCfg,
+      recordAuditEvent: true,
+    });
     const qaLetter = await verifyGeneratedPdfBuffer(letterRendered.pdfBytes);
     assert.equal(qaLetter.isValidPdf, true);
     for (const p of qaLetter.pagesGeometry) {
@@ -528,7 +594,7 @@ test('Milestone 8.2 — Section Inclusion/Exclusion, Custom Ordering, Config Per
     const qa = await verifyGeneratedPdfBuffer(rendered.pdfBytes);
     assert.ok(
       qa.fullExtractedText.includes('ALPHA ATHLETICS LAB'),
-      'Custom brand header must appear in extracted PDF text'
+      'Custom brand header must appear in extracted PDF text',
     );
 
     // Verify zero mutation of project manufacturing data
@@ -603,7 +669,7 @@ test('Milestone 8.3 — Manufacturing Data Fidelity, Missing Value Policy (Never
     assert.equal(rendered.layoutModel.isDraftOrUnapproved, true);
     assert.ok(
       rendered.layoutModel.effectiveWatermarkText?.includes('NOT FACTORY APPROVED'),
-      'Watermark must clearly indicate NOT FACTORY APPROVED'
+      'Watermark must clearly indicate NOT FACTORY APPROVED',
     );
 
     // 2. Verify missing POM value is rendered as "MISSING (—)", NEVER "0" or "0.0"
@@ -619,7 +685,7 @@ test('Milestone 8.3 — Manufacturing Data Fidelity, Missing Value Policy (Never
             foundMissingPomRow = true;
             assert.ok(
               row.base.includes('MISSING'),
-              `Missing base measurement must be formatted with MISSING indicator, got: ${row.base}`
+              `Missing base measurement must be formatted with MISSING indicator, got: ${row.base}`,
             );
             assert.ok(!/^0(\.0+)?\b/.test(row.base), 'Missing base value must never be converted to 0');
           }
@@ -627,15 +693,15 @@ test('Milestone 8.3 — Manufacturing Data Fidelity, Missing Value Policy (Never
             foundImportedPomRow = true;
             assert.ok(
               row.base.includes('78.5') && row.base.includes('in'),
-              'POM base value must show exact measurement and dual unit conversion'
+              'POM base value must show exact measurement and dual unit conversion',
             );
             assert.ok(
               !row.provenance.includes('/tmp/secret-server-dir'),
-              'Provenance column must sanitize internal server directory paths'
+              'Provenance column must sanitize internal server directory paths',
             );
             assert.ok(
               row.provenance.includes('factory_sheet.xlsx'),
-              'Provenance column must retain clean source file basename'
+              'Provenance column must retain clean source file basename',
             );
           }
         }
@@ -645,10 +711,7 @@ test('Milestone 8.3 — Manufacturing Data Fidelity, Missing Value Policy (Never
     assert.equal(foundImportedPomRow, true, 'POM-88 row must be present in Measurements table');
 
     // 3. Verify warning-based draft export policy: missing POM generated a readiness warning but did NOT block PDF export
-    assert.ok(
-      rendered.layoutModel.warnings.length > 0,
-      'Missing POM values must be disclosed in layoutModel.warnings'
-    );
+    assert.ok(rendered.layoutModel.warnings.length > 0, 'Missing POM values must be disclosed in layoutModel.warnings');
   } finally {
     cleanup();
   }
@@ -734,13 +797,16 @@ test('Milestone 8.4 — Vector Drawing Fidelity, Callout Link Resolution & Broke
     assert.equal(legends.length, 3);
     async function readDrawingMetadata(bytes: Uint8Array) {
       const pdf = await PDFDocument.load(bytes);
-      const tags = pdf.context.enumerateIndirectObjects().flatMap(([, object]) =>
-        object instanceof PDFDict && object.get(PDFName.of('Type')) === PDFName.of('StructElem') ? [object] : []
-      );
-      const description = tags.filter(tag => tag.get(PDFName.of('S')) === PDFName.of('Figure'))
-        .map(tag => tag.lookup(PDFName.of('Alt'), PDFHexString).decodeText())
-        .find(text => text.includes('3 numbered notes follow the drawing'));
-      return { description, hasCaption: tags.some(tag => tag.get(PDFName.of('S')) === PDFName.of('Caption')) };
+      const tags = pdf.context
+        .enumerateIndirectObjects()
+        .flatMap(([, object]) =>
+          object instanceof PDFDict && object.get(PDFName.of('Type')) === PDFName.of('StructElem') ? [object] : [],
+        );
+      const description = tags
+        .filter((tag) => tag.get(PDFName.of('S')) === PDFName.of('Figure'))
+        .map((tag) => tag.lookup(PDFName.of('Alt'), PDFHexString).decodeText())
+        .find((text) => text.includes('3 numbered notes follow the drawing'));
+      return { description, hasCaption: tags.some((tag) => tag.get(PDFName.of('S')) === PDFName.of('Caption')) };
     }
     const { description, hasCaption } = await readDrawingMetadata(rendered.pdfBytes);
     assert.ok(description, 'The drawing description points to the numbered notes');
@@ -749,11 +815,12 @@ test('Milestone 8.4 — Vector Drawing Fidelity, Callout Link Resolution & Broke
     assert.ok(hasCaption, 'Drawing labels have their own caption in the reading order');
     const { rendered: drawingOnly } = await store.publishProjectTechPackPdf(actor, 'prj_dev_starter_01', {
       sourceType: 'live_draft',
-      configuration: { ...cfg, sections: cfg.sections.filter(section => section.sectionId !== 'measurements') },
+      configuration: { ...cfg, sections: cfg.sections.filter((section) => section.sectionId !== 'measurements') },
     });
-    assert.ok(!drawingOnly.layoutModel.sections.some(section => section.sectionId === 'measurements'));
-    const { description: drawingOnlyDescription, hasCaption: drawingOnlyHasCaption } =
-      await readDrawingMetadata(drawingOnly.pdfBytes);
+    assert.ok(!drawingOnly.layoutModel.sections.some((section) => section.sectionId === 'measurements'));
+    const { description: drawingOnlyDescription, hasCaption: drawingOnlyHasCaption } = await readDrawingMetadata(
+      drawingOnly.pdfBytes,
+    );
     assert.ok(drawingOnlyDescription && drawingOnlyHasCaption);
     assert.doesNotMatch(drawingOnlyDescription, /See the measurement table/);
     assert.equal(legends[0].isBrokenLink, false);
@@ -767,7 +834,7 @@ test('Milestone 8.4 — Vector Drawing Fidelity, Callout Link Resolution & Broke
 
     assert.ok(
       rendered.layoutModel.brokenCalloutLinks.length >= 1,
-      'Broken callout links must surface in layoutModel.brokenCalloutLinks'
+      'Broken callout links must surface in layoutModel.brokenCalloutLinks',
     );
 
     const qa = await verifyGeneratedPdfBuffer(rendered.pdfBytes);
@@ -778,7 +845,9 @@ test('Milestone 8.4 — Vector Drawing Fidelity, Callout Link Resolution & Broke
     assert.match(qa.fullExtractedText, /Stale link to deleted POM/);
     assert.match(qa.fullExtractedText, /Base size measurement missing/);
     const readBack = await parsePdfBuffer(Buffer.from(rendered.pdfBytes));
-    const notesTable = readBack.sheets.find(sheet => sheet.sheetName.includes('Callout Legend') && sheet.rows.length === 3);
+    const notesTable = readBack.sheets.find(
+      (sheet) => sheet.sheetName.includes('Callout Legend') && sheet.rows.length === 3,
+    );
     assert.ok(notesTable);
     assert.match(notesTable.rows[0].cells[4].rawValue, /Measure 2\.5cm below armhole/);
     assert.match(notesTable.rows[2].cells[4].rawValue, /Stale link to deleted POM/);
@@ -790,14 +859,26 @@ test('Milestone 8.4 — Vector Drawing Fidelity, Callout Link Resolution & Broke
     });
     const { rendered: coverWithoutDrawings } = await store.publishProjectTechPackPdf(actor, project.id, {
       sourceType: 'live_draft',
-      configuration: { ...splitCoverConfig, sections: cfg.sections.filter(section => section.sectionId !== 'drawings') },
+      configuration: {
+        ...splitCoverConfig,
+        sections: cfg.sections.filter((section) => section.sectionId !== 'drawings'),
+      },
     });
-    const coverNotes = (layout: typeof rendered.layoutModel) => layout.sections.find(section => section.sectionId === 'cover')
-      ?.blocks.find(block => block.kind === 'table' && block.tableTitle.startsWith('Callout Legend'));
-    assert.equal(coverNotes(withDrawings.layoutModel), undefined, 'The cover points to the single notes table in the Drawings section');
+    const coverNotes = (layout: typeof rendered.layoutModel) =>
+      layout.sections
+        .find((section) => section.sectionId === 'cover')
+        ?.blocks.find((block) => block.kind === 'table' && block.tableTitle.startsWith('Callout Legend'));
+    assert.equal(
+      coverNotes(withDrawings.layoutModel),
+      undefined,
+      'The cover points to the single notes table in the Drawings section',
+    );
     const inlineNotes = coverNotes(coverWithoutDrawings.layoutModel);
     assert.ok(inlineNotes?.kind === 'table');
-    assert.deepEqual(inlineNotes.rows.map(row => row.pin), ['#1', '#2', '#3']);
+    assert.deepEqual(
+      inlineNotes.rows.map((row) => row.pin),
+      ['#1', '#2', '#3'],
+    );
     const coverPdf = await verifyGeneratedPdfBuffer(withDrawings.pdfBytes);
     assert.match(coverPdf.fullExtractedText, /Find the numbered notes in Technical Flat Drawings & Callout Legends/);
   } finally {
@@ -835,15 +916,13 @@ test('Milestone 8.5 — 6 Representative Product Archetypes & High-Complexity St
     // 2. High-Complexity Stress Benchmark: 10 sizes (triggers horizontal size partitioning), 210 POMs, 65 BOM rows, 45 construction rows
     const baseProject = await store.getProjectById(actor, 'prj_dev_starter_01');
     const nowIso = new Date().toISOString();
-    const tenSizes = ['XXS', 'XS', 'S', 'M', 'L', 'XL', '2XL', '3XL', '4XL', '5XL'].map(
-      (code, idx) => ({
-        id: `sz_stress_${code}`,
-        code,
-        label: code,
-        sortOrder: idx,
-        isBaseSize: code === 'M',
-      })
-    );
+    const tenSizes = ['XXS', 'XS', 'S', 'M', 'L', 'XL', '2XL', '3XL', '4XL', '5XL'].map((code, idx) => ({
+      id: `sz_stress_${code}`,
+      code,
+      label: code,
+      sortOrder: idx,
+      isBaseSize: code === 'M',
+    }));
 
     const sizeChunks = partitionSizeColumns(tenSizes, 6);
     assert.equal(sizeChunks.length, 2);
@@ -873,11 +952,7 @@ test('Milestone 8.5 — 6 Representative Product Archetypes & High-Complexity St
         id: `bom_stress_${seq}`,
         partCode: `BOM-${String(seq).padStart(3, '0')}`,
         componentName: `High-Performance Component #${seq}`,
-        composition: createUserTraceableString(
-          '82% Recycled Polyester / 18% Elastane',
-          actor.userId,
-          nowIso
-        ),
+        composition: createUserTraceableString('82% Recycled Polyester / 18% Elastane', actor.userId, nowIso),
       };
     });
 
@@ -909,22 +984,15 @@ test('Milestone 8.5 — 6 Representative Product Archetypes & High-Complexity St
       submissions: [],
       sourceType: 'live_draft',
     });
-    const renderedStress = await renderTechPackPdfDocument(
-      snapshot,
-      defaultCfg,
-      actor.displayName
-    );
+    const renderedStress = await renderTechPackPdfDocument(snapshot, defaultCfg, actor.displayName);
     const elapsedMs = Date.now() - startMs;
 
-    assert.ok(
-      elapsedMs < 15000,
-      `High-complexity stress PDF generation must complete quickly (took ${elapsedMs}ms)`
-    );
+    assert.ok(elapsedMs < 15000, `High-complexity stress PDF generation must complete quickly (took ${elapsedMs}ms)`);
     const qaStress = await verifyGeneratedPdfBuffer(renderedStress.pdfBytes);
     assert.equal(qaStress.isValidPdf, true);
     assert.ok(
       qaStress.pageCount >= 18,
-      '210 POMs across 10 sizes + 65 BOMs + 45 seams must paginate cleanly across 18+ pages'
+      '210 POMs across 10 sizes + 65 BOMs + 45 seams must paginate cleanly across 18+ pages',
     );
   } finally {
     cleanup();
@@ -937,7 +1005,7 @@ test('Milestone 8.6 — Security, RBAC, Tenant Isolation, Snapshot-Only Staff Ac
     const workflowService = new SubmissionWorkflowService(
       store,
       new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2')),
-      new AccountSessionService(store.driver)
+      new AccountSessionService(store.driver),
     );
     const customerAlpha = DEV_FIXTURE_IDENTITIES.customer_alpha;
     const customerBeta = DEV_FIXTURE_IDENTITIES.customer_beta;
@@ -952,14 +1020,14 @@ test('Milestone 8.6 — Security, RBAC, Tenant Isolation, Snapshot-Only Staff Ac
           configuration: defaultCfg,
         });
       },
-      (err: unknown) => err instanceof AuthorizationError
+      (err: unknown) => err instanceof AuthorizationError,
     );
 
     await assert.rejects(
       async () => {
         await store.getProjectPdfConfiguration(customerBeta, 'prj_dev_starter_01');
       },
-      (err: unknown) => err instanceof AuthorizationError
+      (err: unknown) => err instanceof AuthorizationError,
     );
 
     // 2. Staff Reviewer CANNOT export Customer A's unsubmitted working draft
@@ -970,19 +1038,15 @@ test('Milestone 8.6 — Security, RBAC, Tenant Isolation, Snapshot-Only Staff Ac
           configuration: defaultCfg,
         });
       },
-      (err: unknown) => err instanceof AuthorizationError
+      (err: unknown) => err instanceof AuthorizationError,
     );
 
     // 3. Customer A submits an immutable snapshot to RUN APPAREL
-    const submitRes = await workflowService.createSubmission(
-      customerAlpha,
-      'prj_dev_starter_01',
-      {
-        customerNotes: 'Submitting Rev 1 for RUN APPAREL factory review',
-        confirmedByUser: true,
-        includeSubmissionPdf: false,
-      }
-    );
+    const submitRes = await workflowService.createSubmission(customerAlpha, 'prj_dev_starter_01', {
+      customerNotes: 'Submitting Rev 1 for RUN APPAREL factory review',
+      confirmedByUser: true,
+      includeSubmissionPdf: false,
+    });
     assert.ok(submitRes.submission.id);
 
     // 4. Customer A subsequently modifies the live working draft with private unsubmitted edits
@@ -1000,23 +1064,24 @@ test('Milestone 8.6 — Security, RBAC, Tenant Isolation, Snapshot-Only Staff Ac
     });
 
     // 5. Staff Reviewer exports the project PDF -> MUST succeed from the submitted snapshot and NEVER leak the subsequent unsubmitted draft edit
-    const { rendered: staffRendered, auditRecord: staffAudit } =
-      await store.publishProjectTechPackPdf(staffReviewer, 'prj_dev_starter_01', {
+    const { rendered: staffRendered, auditRecord: staffAudit } = await store.publishProjectTechPackPdf(
+      staffReviewer,
+      'prj_dev_starter_01',
+      {
         sourceType: 'live_draft',
         configuration: defaultCfg,
-      });
+      },
+    );
     assert.equal(staffAudit.sourceType, 'submitted_snapshot');
     assert.ok(
-      !staffRendered.layoutModel.styleName.includes(
-        'PRIVATE UNSUBMITTED CUSTOMER DRAFT EDIT 999'
-      ),
-      'Staff export must never leak unsubmitted live draft edits'
+      !staffRendered.layoutModel.styleName.includes('PRIVATE UNSUBMITTED CUSTOMER DRAFT EDIT 999'),
+      'Staff export must never leak unsubmitted live draft edits',
     );
 
     const qaStaff = await verifyGeneratedPdfBuffer(staffRendered.pdfBytes);
     assert.ok(
       !qaStaff.fullExtractedText.includes('PRIVATE UNSUBMITTED CUSTOMER DRAFT EDIT 999'),
-      'Extracted PDF text for staff must not contain unsubmitted live customer edits'
+      'Extracted PDF text for staff must not contain unsubmitted live customer edits',
     );
 
     // 6. Rate limiting: >20 rapid exports in 60s window must throw RateLimitError
@@ -1029,7 +1094,7 @@ test('Milestone 8.6 — Security, RBAC, Tenant Isolation, Snapshot-Only Staff Ac
           });
         }
       },
-      (err: unknown) => err instanceof RateLimitError
+      (err: unknown) => err instanceof RateLimitError,
     );
   } finally {
     cleanup();
@@ -1065,27 +1130,27 @@ test('Milestone 8.7 — Malicious SVG Neutralization (<script>, on*, <!ENTITY>, 
     const resolved = resolveDrawingForPdf(customDrawing, project);
     assert.ok(
       resolved.vectorPrimitives.length >= 5,
-      `Expected path, circle, ellipse, polygon, and text primitives extracted (got ${resolved.vectorPrimitives.length})`
+      `Expected path, circle, ellipse, polygon, and text primitives extracted (got ${resolved.vectorPrimitives.length})`,
     );
     assert.ok(
       resolved.vectorPrimitives.some((p) => p.kind === 'ellipse'),
-      'Circle & ellipse primitives must be extracted'
+      'Circle & ellipse primitives must be extracted',
     );
     assert.ok(
       resolved.vectorPrimitives.some((p) => p.kind === 'polygon'),
-      'Polygon primitive must be extracted'
+      'Polygon primitive must be extracted',
     );
     assert.ok(
       resolved.vectorPrimitives.some((p) => p.kind === 'text' && p.textValue === 'CENTER FRONT ZIP'),
-      'Safe SVG <text> label must be extracted'
+      'Safe SVG <text> label must be extracted',
     );
     assert.ok(
       resolved.unsupportedRasterOrFilterConstructs.some((c) => c.includes('<script>')),
-      'Must disclose neutralized <script> element'
+      'Must disclose neutralized <script> element',
     );
     assert.ok(
       resolved.unsupportedRasterOrFilterConstructs.some((c) => c.includes('<!DOCTYPE>')),
-      'Must disclose neutralized XML DOCTYPE/ENTITY declaration'
+      'Must disclose neutralized XML DOCTYPE/ENTITY declaration',
     );
 
     const snap = captureConsistentExportSource({
@@ -1097,7 +1162,7 @@ test('Milestone 8.7 — Malicious SVG Neutralization (<script>, on*, <!ENTITY>, 
     const rendered = await renderTechPackPdfDocument(
       snap,
       createDefaultPdfConfigurationForPreset('condensed_factory_review'),
-      actor.displayName
+      actor.displayName,
     );
     const qa = await verifyGeneratedPdfBuffer(rendered.pdfBytes);
     assert.equal(qa.isValidPdf, true);
@@ -1125,7 +1190,7 @@ test('Milestone 8.8 — Imperial Fractional Inches, Manual Override Flags ([M]),
         sortOrder: idx,
         isBaseSize: code === 'M',
         applicable: true,
-      })
+      }),
     );
 
     const imperialPom = {
@@ -1136,7 +1201,7 @@ test('Milestone 8.8 — Imperial Fractional Inches, Manual Override Flags ([M]),
       unit: 'in' as const,
       baseSizeValue: createUserTraceableNumber(20.5, actor.userId),
       gradedValues: Object.fromEntries(
-        twelveSizes.map((s, i) => [s.code, createUserTraceableNumber(17.5 + i * 1.0, actor.userId)])
+        twelveSizes.map((s, i) => [s.code, createUserTraceableNumber(17.5 + i * 1.0, actor.userId)]),
       ),
       manualSizeOverrides: { XL: true },
     };
@@ -1161,11 +1226,14 @@ test('Milestone 8.8 — Imperial Fractional Inches, Manual Override Flags ([M]),
     const rendered = await renderTechPackPdfDocument(
       snap,
       createDefaultPdfConfigurationForPreset('measurement_grading_spec'),
-      actor.displayName
+      actor.displayName,
     );
     const qa = await verifyGeneratedPdfBuffer(rendered.pdfBytes);
     assert.equal(qa.isValidPdf, true);
-    assert.ok(qa.fullExtractedText.includes('20.50 in [20 1/2"]'), 'Imperial base must display fractional inch reference');
+    assert.ok(
+      qa.fullExtractedText.includes('20.50 in [20 1/2"]'),
+      'Imperial base must display fractional inch reference',
+    );
     assert.ok(qa.fullExtractedText.includes('[M]'), 'Manual size override must be marked [M]');
     assert.ok(qa.fullExtractedText.includes('7XL'), 'Last size in partition 2 must appear in extracted PDF text');
     assert.ok(qa.fullExtractedText.includes('Horizontal Size Partition 2 of 2'));
@@ -1183,7 +1251,8 @@ test('Milestone 8.9 — Cover Layout Styles (Dossier / Minimal / Split Visual), 
     // Add an extraordinarily long construction workmanship note (~2500 chars) to test tall-row pagination splitting
     const longParagraph = Array.from(
       { length: 45 },
-      (_, i) => `Step ${i + 1}: Maintain 12 SPI ISO 607 flatlock seam tension with 0.8mm needle spacing and verify stretch recovery without seam grinning.`
+      (_, i) =>
+        `Step ${i + 1}: Maintain 12 SPI ISO 607 flatlock seam tension with 0.8mm needle spacing and verify stretch recovery without seam grinning.`,
     ).join(' ');
 
     const projectWithLongNote = {
@@ -1224,7 +1293,10 @@ test('Milestone 8.9 — Cover Layout Styles (Dossier / Minimal / Split Visual), 
       const rendered = await renderTechPackPdfDocument(snap, cfg, actor.displayName);
       const qa = await verifyGeneratedPdfBuffer(rendered.pdfBytes);
       assert.equal(qa.isValidPdf, true, `Cover layout ${style} must generate valid PDF`);
-      assert.ok(!qa.fullExtractedText.includes('__TOC_PAGE_'), 'All TOC page tokens must be stamped with actual page numbers');
+      assert.ok(
+        !qa.fullExtractedText.includes('__TOC_PAGE_'),
+        'All TOC page tokens must be stamped with actual page numbers',
+      );
       assert.ok(qa.fullExtractedText.includes('p. 1'), 'TOC must include stamped page numbers (e.g. p. 1)');
       assert.ok(qa.fullExtractedText.includes('OP-TALL-99'), 'Tall row op code must render cleanly');
       assert.ok(qa.fullExtractedText.includes('Step 45:'), 'Tail end of extraordinarily tall row must not be clipped');
@@ -1248,9 +1320,7 @@ test('Milestone 8.10 — Authorized PNG Brand Logo Embedding, Cross-Tenant Logo 
     const tinyPngBase64 =
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
-    const beforeProjectJson = JSON.stringify(
-      await store.getProjectById(customerAlpha, 'prj_dev_starter_01')
-    );
+    const beforeProjectJson = JSON.stringify(await store.getProjectById(customerAlpha, 'prj_dev_starter_01'));
 
     // 1. Upload authorized PNG logo to Customer Alpha's project
     const alphaLogo = await assetSvc.uploadProjectAsset(customerAlpha, {
@@ -1289,7 +1359,7 @@ test('Milestone 8.10 — Authorized PNG Brand Logo Embedding, Cross-Tenant Logo 
       customerAlpha,
       'prj_dev_starter_01',
       { sourceType: 'live_draft', configuration: cfgWithAlphaLogo },
-      async (key) => (await r2.get(key))?.body ?? null
+      async (key) => (await r2.get(key))?.body ?? null,
     );
     const qaLogo = await verifyGeneratedPdfBuffer(logoRendered.pdfBytes);
     assert.equal(qaLogo.isValidPdf, true);
@@ -1308,19 +1378,18 @@ test('Milestone 8.10 — Authorized PNG Brand Logo Embedding, Cross-Tenant Logo 
           configuration: cfgWithBetaLogo,
         });
       },
-      (err: unknown) => err instanceof AuthorizationError
+      (err: unknown) => err instanceof AuthorizationError,
     );
 
     // 5. Suspended actor cannot export PDFs
     await assert.rejects(
       async () => {
-        await store.publishProjectTechPackPdf(
-          { ...customerAlpha, accountStatus: 'suspended' },
-          'prj_dev_starter_01',
-          { sourceType: 'live_draft', configuration: cfgWithAlphaLogo }
-        );
+        await store.publishProjectTechPackPdf({ ...customerAlpha, accountStatus: 'suspended' }, 'prj_dev_starter_01', {
+          sourceType: 'live_draft',
+          configuration: cfgWithAlphaLogo,
+        });
       },
-      (err: unknown) => err instanceof AuthorizationError
+      (err: unknown) => err instanceof AuthorizationError,
     );
 
     // 6. Invalid PDF configuration payload must fail Zod validation cleanly
@@ -1332,13 +1401,11 @@ test('Milestone 8.10 — Authorized PNG Brand Logo Embedding, Cross-Tenant Logo 
     });
 
     // 7. Zero mutation of source project after all PDF exports & config operations
-    const afterProjectJson = JSON.stringify(
-      await store.getProjectById(customerAlpha, 'prj_dev_starter_01')
-    );
+    const afterProjectJson = JSON.stringify(await store.getProjectById(customerAlpha, 'prj_dev_starter_01'));
     assert.equal(
       afterProjectJson,
       beforeProjectJson,
-      'PDF publishing must never mutate source manufacturing project records'
+      'PDF publishing must never mutate source manufacturing project records',
     );
   } finally {
     cleanup();
@@ -1435,11 +1502,7 @@ test('Milestone 8.11 — Metadata-Only Historical Snapshot Capture, Fail-Closed 
       assert.equal('snapshotJson' in r, false, 'Captured revision metadata must omit snapshotJson');
     }
     for (const s of liveCaptured.submissions) {
-      assert.equal(
-        'immutablePayloadJson' in s,
-        false,
-        'Captured submission metadata must omit immutablePayloadJson'
-      );
+      assert.equal('immutablePayloadJson' in s, false, 'Captured submission metadata must omit immutablePayloadJson');
     }
     // Mutating caller feedbackEntries after capture must not mutate captured snapshot
     fullSubmissions[0].feedbackEntries[0].summaryNotes = 'MUTATED AFTER CAPTURE';
@@ -1490,7 +1553,7 @@ test('Milestone 8.11 — Metadata-Only Historical Snapshot Capture, Fail-Closed 
           sourceType: 'revision_snapshot',
           sourceReferenceId: 'rev_2',
         }),
-      /missing its snapshot payload/
+      /missing its snapshot payload/,
     );
     assert.throws(
       () =>
@@ -1501,7 +1564,7 @@ test('Milestone 8.11 — Metadata-Only Historical Snapshot Capture, Fail-Closed 
           sourceType: 'submitted_snapshot',
           sourceReferenceId: 'sub_1',
         }),
-      /missing its immutable payload/
+      /missing its immutable payload/,
     );
 
     // 4. useProvidedProject=true uses provided project with deep-clone isolation and omits payload requirement
@@ -1542,8 +1605,13 @@ test('Milestone 8.11 — Metadata-Only Historical Snapshot Capture, Fail-Closed 
 });
 
 test('Milestone 8.12 — Repository Single-Target Payload Loading, listRevisionMetadata & Staff Snapshot Boundary', async () => {
-  const { store, cleanup } = createTempStore('repo-single-target');
+  const { store, tmpDir, cleanup } = createTempStore('repo-single-target');
   try {
+    const workflowService = new SubmissionWorkflowService(
+      store,
+      new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2')),
+      new AccountSessionService(store.driver),
+    );
     const customer = DEV_FIXTURE_IDENTITIES.customer_alpha;
     const staff = DEV_FIXTURE_IDENTITIES.run_staff;
     const factory = {
@@ -1572,11 +1640,12 @@ test('Milestone 8.12 — Repository Single-Target Payload Loading, listRevisionM
       saveRevisionSnapshot: true,
       revisionNotes: 'Prepare Rev 2 for submission',
     });
-    const { submission } = await store.submitProjectToRunApparel(
-      customer,
-      created.id,
-      'Submitting Rev 2 for review'
-    );
+    const { submission } = await workflowService.createSubmission(customer, created.id, {
+      title: 'Rev 2 Submission',
+      customerNotes: 'Submitting Rev 2 for review',
+      confirmedByUser: true,
+      includeSubmissionPdf: false,
+    });
 
     await store.updateProject(customer, {
       project: {
@@ -1594,7 +1663,7 @@ test('Milestone 8.12 — Repository Single-Target Payload Loading, listRevisionM
     assert.equal(metaRevsCustomer.length, fullRevsCustomer.length);
     assert.deepEqual(
       metaRevsCustomer,
-      fullRevsCustomer.map(({ snapshotJson: _omit, ...meta }) => meta)
+      fullRevsCustomer.map(({ snapshotJson: _omit, ...meta }) => meta),
     );
     for (const r of metaRevsCustomer) {
       assert.equal('snapshotJson' in r, false);
@@ -1604,15 +1673,15 @@ test('Milestone 8.12 — Repository Single-Target Payload Loading, listRevisionM
     const metaRevsStaff = await store.listRevisionMetadata(staff, created.id);
     assert.deepEqual(
       metaRevsStaff,
-      fullRevsStaff.map(({ snapshotJson: _omit, ...meta }) => meta)
+      fullRevsStaff.map(({ snapshotJson: _omit, ...meta }) => meta),
     );
     assert.ok(
       metaRevsStaff.every((r) => r.revisionNumber <= submission.submittedRevision),
-      'Staff listRevisionMetadata must filter out unsubmitted working draft revisions'
+      'Staff listRevisionMetadata must filter out unsubmitted working draft revisions',
     );
     await assert.rejects(
       store.listRevisionMetadata(factory, created.id),
-      (err: unknown) => err instanceof AuthorizationError
+      (err: unknown) => err instanceof AuthorizationError,
     );
 
     // Track SQL statements prepared during publishProjectTechPackPdf
@@ -1637,11 +1706,14 @@ test('Milestone 8.12 — Repository Single-Target Payload Loading, listRevisionM
     assert.ok(liveQa.fullExtractedText.includes('Prepare Rev 2 for submission'));
     assert.ok(
       !executedSql.some((q) => q.includes('snapshot_json') || q.includes('immutable_payload_json')),
-      'live_draft export must not query snapshot_json or immutable_payload_json'
+      'live_draft export must not query snapshot_json or immutable_payload_json',
     );
 
     // 3. revision_snapshot fetches snapshot_json only for the single target revision
-    const rev1Record = metaRevsCustomer.find((r) => r.revisionNumber === 1)!;
+    const rev1Record = must(
+      metaRevsCustomer.find((r) => r.revisionNumber === 1),
+      'revision 1 record',
+    );
     executedSql.length = 0;
     const revRes = await store.publishProjectTechPackPdf(customer, created.id, {
       sourceType: 'revision_snapshot',
@@ -1655,12 +1727,12 @@ test('Milestone 8.12 — Repository Single-Target Payload Loading, listRevisionM
     assert.equal(
       executedSql.filter((q) => q.includes('snapshot_json')).length,
       1,
-      'revision_snapshot export must execute exactly one single-target snapshot_json query'
+      'revision_snapshot export must execute exactly one single-target snapshot_json query',
     );
     assert.equal(
       executedSql.filter((q) => q.includes('immutable_payload_json')).length,
       0,
-      'revision_snapshot export must not query immutable_payload_json'
+      'revision_snapshot export must not query immutable_payload_json',
     );
 
     // 4. submitted_snapshot fetches immutable_payload_json only for the single target submission
@@ -1677,12 +1749,12 @@ test('Milestone 8.12 — Repository Single-Target Payload Loading, listRevisionM
     assert.equal(
       executedSql.filter((q) => q.includes('immutable_payload_json')).length,
       1,
-      'submitted_snapshot export must execute exactly one single-target immutable_payload_json query'
+      'submitted_snapshot export must execute exactly one single-target immutable_payload_json query',
     );
     assert.equal(
       executedSql.filter((q) => q.includes('snapshot_json')).length,
       0,
-      'submitted_snapshot export must not query snapshot_json'
+      'submitted_snapshot export must not query snapshot_json',
     );
 
     // 5. Staff snapshot-only access boundary remains strictly enforced
@@ -1696,11 +1768,11 @@ test('Milestone 8.12 — Repository Single-Target Payload Loading, listRevisionM
     assert.ok(staffQa.fullExtractedText.includes('Rev 2 Submitted Jacket'));
     assert.ok(
       !staffQa.fullExtractedText.includes('Rev 3 Secret Customer Draft'),
-      'Staff export must never leak private customer working draft'
+      'Staff export must never leak private customer working draft',
     );
     assert.ok(
       !staffQa.fullExtractedText.includes('Private Rev 3 working draft'),
-      'Staff revision history must omit unsubmitted private draft revision notes'
+      'Staff revision history must omit unsubmitted private draft revision notes',
     );
     await assert.rejects(
       async () => {
@@ -1710,7 +1782,7 @@ test('Milestone 8.12 — Repository Single-Target Payload Loading, listRevisionM
           configuration: cfg,
         });
       },
-      (err: unknown) => err instanceof AuthorizationError
+      (err: unknown) => err instanceof AuthorizationError,
     );
   } finally {
     cleanup();
@@ -1810,15 +1882,13 @@ test('Milestone 8.13 — Benchmark & Regression: captureConsistentExportSource S
     assert.equal(
       nonTargetPayloadReads,
       0,
-      'captureConsistentExportSource must never read snapshotJson or immutablePayloadJson on historical records during live_draft export'
+      'captureConsistentExportSource must never read snapshotJson or immutablePayloadJson on historical records during live_draft export',
     );
     assert.ok(
       largeAvgMs < 25,
-      `Expected O(P + H) capture latency with 80 historical snapshots to stay flat (<25ms), got ${largeAvgMs.toFixed(2)}ms (small=${smallAvgMs.toFixed(2)}ms)`
+      `Expected O(P + H) capture latency with 80 historical snapshots to stay flat (<25ms), got ${largeAvgMs.toFixed(2)}ms (small=${smallAvgMs.toFixed(2)}ms)`,
     );
   } finally {
     cleanup();
   }
 });
-
-

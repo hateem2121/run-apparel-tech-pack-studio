@@ -7,17 +7,37 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  decodePDFRawStream,
+  PDFArray,
+  PDFDict,
+  PDFDocument,
+  PDFHexString,
+  PDFName,
+  PDFRawStream,
+  PDFRef,
+  PDFString,
+} from 'pdf-lib';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFRawStream, PDFRef, PDFString, decodePDFRawStream } from 'pdf-lib';
 
-type StructNode = { role: string; children: Array<StructNode | { type: 'content'; id: string } | { type: 'object' | 'annotation'; id: string }>; alt?: string; lang?: string };
+type StructNode = {
+  role: string;
+  children: Array<StructNode | { type: 'content'; id: string } | { type: 'object' | 'annotation'; id: string }>;
+  alt?: string;
+  lang?: string;
+};
 type Leaf = { type: string; id: string };
 
 const args = process.argv.slice(2);
 const sheetIndex = args.indexOf('--sheet');
 const sheetPath = sheetIndex >= 0 ? args[sheetIndex + 1] : undefined;
 const files = args.filter((arg, index) => !arg.startsWith('--') && (sheetIndex < 0 || index !== sheetIndex + 1));
-const sheet: string[] = ['# PDF/UA-1 human-check evidence', '', `Made ${new Date().toISOString()} by scripts/audit-pdf-structure.mts`, ''];
+const sheet: string[] = [
+  '# PDF/UA-1 human-check evidence',
+  '',
+  `Made ${new Date().toISOString()} by scripts/audit-pdf-structure.mts`,
+  '',
+];
 let failures = 0;
 
 function isNode(child: StructNode['children'][number]): child is StructNode {
@@ -45,7 +65,8 @@ for (const file of files) {
   for (const [, object] of lib.context.enumerateIndirectObjects()) {
     if (!(object instanceof PDFDict) || !object.get(PDFName.of('S'))) continue;
     const value = object.get(PDFName.of('Lang'));
-    if (value instanceof PDFHexString || value instanceof PDFString) tagLanguages.set(value.decodeText(), (tagLanguages.get(value.decodeText()) ?? 0) + 1);
+    if (value instanceof PDFHexString || value instanceof PDFString)
+      tagLanguages.set(value.decodeText(), (tagLanguages.get(value.decodeText()) ?? 0) + 1);
   }
   const artifactKinds = new Map<string, number>();
   for (const page of lib.getPages()) {
@@ -56,13 +77,24 @@ for (const file of files) {
       if (!(stream instanceof PDFRawStream)) continue;
       const text = new TextDecoder('latin1').decode(decodePDFRawStream(stream).decode());
       for (const match of text.matchAll(/\/Artifact\s*(?:BMC|(<<[\s\S]*?>>)\s*BDC)/g)) {
-        const kind = match[1] ? match[1].replace(/\s+/g, ' ').replace(/<< | >>/g, '').trim() || 'no kind' : 'no kind';
+        const kind = match[1]
+          ? match[1]
+              .replace(/\s+/g, ' ')
+              .replace(/<< | >>/g, '')
+              .trim() || 'no kind'
+          : 'no kind';
         artifactKinds.set(kind, (artifactKinds.get(kind) ?? 0) + 1);
       }
     }
   }
-  add('18-002 header and footer artifacts classified', [...artifactKinds.keys()].some((kind) => /Subtype \/Header/.test(kind)) && [...artifactKinds.keys()].some((kind) => /Subtype \/Footer/.test(kind)) ? 'PASS' : 'FAIL',
-    [...artifactKinds.entries()].map(([kind, count]) => `${kind} ×${count}`).join(', '));
+  add(
+    '18-002 header and footer artifacts classified',
+    [...artifactKinds.keys()].some((kind) => /Subtype \/Header/.test(kind)) &&
+      [...artifactKinds.keys()].some((kind) => /Subtype \/Footer/.test(kind))
+      ? 'PASS'
+      : 'FAIL',
+    [...artifactKinds.entries()].map(([kind, count]) => `${kind} ×${count}`).join(', '),
+  );
   const fontNames = new Set<string>();
   for (const [, object] of lib.context.enumerateIndirectObjects()) {
     if (object instanceof PDFDict && object.get(PDFName.of('Type')) === PDFName.of('FontDescriptor')) {
@@ -117,7 +149,15 @@ for (const file of files) {
       const ownLang = node.lang ?? lang;
       const text = () => {
         const parts: string[] = [];
-        const collect = (n: StructNode) => n.children.forEach((child) => (isNode(child) ? collect(child) : (child as Leaf).type === 'content' && parts.push(textById.get((child as Leaf).id) ?? '')));
+        const collect = (n: StructNode) => {
+          for (const child of n.children) {
+            if (isNode(child)) {
+              collect(child);
+            } else if ((child as Leaf).type === 'content') {
+              parts.push(textById.get((child as Leaf).id) ?? '');
+            }
+          }
+        };
         collect(node);
         return parts.join(' ').replace(/\s+/g, ' ').trim();
       };
@@ -135,13 +175,24 @@ for (const file of files) {
       if (node.role === 'Table') {
         tables++;
         const rows: StructNode[] = [];
-        const findRows = (n: StructNode) => n.children.forEach((child) => isNode(child) && (child.role === 'TR' ? rows.push(child) : findRows(child)));
+        const findRows = (n: StructNode) => {
+          for (const child of n.children) {
+            if (!isNode(child)) continue;
+            if (child.role === 'TR') {
+              rows.push(child);
+            } else {
+              findRows(child);
+            }
+          }
+        };
         findRows(node);
         const cells = rows.map((row) => row.children.filter(isNode).map((cell) => cell.role));
         thCount += cells.flat().filter((role) => role === 'TH').length;
         const width = new Set(cells.map((row) => row.length));
-        if (!cells.some((row) => row.includes('TH'))) tableProblems.push(`p${pageNumber} table without header cells: ${text().slice(0, 50)}`);
-        if (width.size > 1) tableProblems.push(`p${pageNumber} rows of different widths ${[...width].join('/')}: ${text().slice(0, 50)}`);
+        if (!cells.some((row) => row.includes('TH')))
+          tableProblems.push(`p${pageNumber} table without header cells: ${text().slice(0, 50)}`);
+        if (width.size > 1)
+          tableProblems.push(`p${pageNumber} rows of different widths ${[...width].join('/')}: ${text().slice(0, 50)}`);
       }
       for (const child of node.children) {
         if (isNode(child)) walk(child, depth + 1, ownLang);
@@ -149,20 +200,62 @@ for (const file of files) {
       }
     };
     walk(tree, 0);
-    if (pageNumber <= 2 || pageNumber === pdf.numPages) orderSamples.push(`p${pageNumber}: ${orderedText.join(' | ').replace(/\s+/g, ' ').slice(0, 400)}`);
+    if (pageNumber <= 2 || pageNumber === pdf.numPages)
+      orderSamples.push(`p${pageNumber}: ${orderedText.join(' | ').replace(/\s+/g, ' ').slice(0, 400)}`);
   }
   await loading.destroy();
 
-  add('01-001/01-002/18-001 artifacts', 'REVIEW', `artifact text: ${[...artifactText.entries()].map(([text, count]) => `"${text}"×${count}`).join(', ').slice(0, 600)}`);
-  add('01-005 untagged text', untaggedVisibleText === 0 ? 'PASS' : 'FAIL', `${untaggedVisibleText} visible text runs outside tags and artifacts`);
-  add('01-006/09-002/09-003 tag types', 'REVIEW', [...roles.entries()].sort((a, b) => b[1] - a[1]).map(([role, count]) => `${role} ${count}`).join(', '));
+  add(
+    '01-001/01-002/18-001 artifacts',
+    'REVIEW',
+    `artifact text: ${[...artifactText.entries()]
+      .map(([text, count]) => `"${text}"×${count}`)
+      .join(', ')
+      .slice(0, 600)}`,
+  );
+  add(
+    '01-005 untagged text',
+    untaggedVisibleText === 0 ? 'PASS' : 'FAIL',
+    `${untaggedVisibleText} visible text runs outside tags and artifacts`,
+  );
+  add(
+    '01-006/09-002/09-003 tag types',
+    'REVIEW',
+    [...roles.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .map(([role, count]) => `${role} ${count}`)
+      .join(', '),
+  );
   add('09-001 reading order', 'REVIEW', orderSamples.join('\n      '));
-  add('11-007 languages', 'REVIEW', [`catalog ${catalogLang instanceof PDFHexString || catalogLang instanceof PDFString ? catalogLang.decodeText() : String(catalogLang)}`, `tags with a language: ${[...tagLanguages.entries()].map(([lang, count]) => `${lang} ×${count}`).join(', ') || 'none'}`, ...[...langs.entries()].map(([lang, samples]) => `${lang}: ${samples.join(' / ')}`)].join('\n      '));
+  add(
+    '11-007 languages',
+    'REVIEW',
+    [
+      `catalog ${catalogLang instanceof PDFHexString || catalogLang instanceof PDFString ? catalogLang.decodeText() : String(catalogLang)}`,
+      `tags with a language: ${[...tagLanguages.entries()].map(([lang, count]) => `${lang} ×${count}`).join(', ') || 'none'}`,
+      ...[...langs.entries()].map(([lang, samples]) => `${lang}: ${samples.join(' / ')}`),
+    ].join('\n      '),
+  );
   const levels = headings.map((heading) => Number(/^H(\d)/.exec(heading)?.[1] ?? 0));
-  add('14-001/14-005 headings', levels.some((level) => level >= 7) ? 'FAIL' : 'REVIEW', `${headings.length} headings, deepest H${Math.max(0, ...levels)}: ${headings.slice(0, 12).join(' · ')}`);
+  add(
+    '14-001/14-005 headings',
+    levels.some((level) => level >= 7) ? 'FAIL' : 'REVIEW',
+    `${headings.length} headings, deepest H${Math.max(0, ...levels)}: ${headings.slice(0, 12).join(' · ')}`,
+  );
   const noAlt = figures.filter((figure) => !figure.alt?.trim());
-  add('13-001/13-008 figure descriptions', figures.length === 0 ? 'N/A' : noAlt.length ? 'FAIL' : 'REVIEW', `${figures.length} figures, ${noAlt.length} without Alt. ${figures.slice(0, 4).map((figure) => `p${figure.page}: "${(figure.alt ?? '').slice(0, 140)}"`).join(' · ')}`);
-  add('15-001/15-002/15-005 table headers', tableProblems.length ? 'FAIL' : tables ? 'PASS' : 'N/A', `${tables} tables, ${thCount} header cells${tableProblems.length ? `; ${tableProblems.slice(0, 5).join('; ')}` : ''}`);
+  add(
+    '13-001/13-008 figure descriptions',
+    figures.length === 0 ? 'N/A' : noAlt.length ? 'FAIL' : 'REVIEW',
+    `${figures.length} figures, ${noAlt.length} without Alt. ${figures
+      .slice(0, 4)
+      .map((figure) => `p${figure.page}: "${(figure.alt ?? '').slice(0, 140)}"`)
+      .join(' · ')}`,
+  );
+  add(
+    '15-001/15-002/15-005 table headers',
+    tableProblems.length ? 'FAIL' : tables ? 'PASS' : 'N/A',
+    `${tables} tables, ${thCount} header cells${tableProblems.length ? `; ${tableProblems.slice(0, 5).join('; ')}` : ''}`,
+  );
   add('16-003 lists', 'REVIEW', `${lists} tagged lists`);
   add('19-001 notes', 'REVIEW', `${notes} Note tags`);
   add('28-001 links', 'REVIEW', `${links} Link tags`);

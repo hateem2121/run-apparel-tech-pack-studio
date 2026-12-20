@@ -11,6 +11,7 @@ import { CheckboxRow } from '../../components/CheckboxRow';
 import { parseMeasureInput } from '../../components/measureInput';
 import { Select, SelectItem } from '../../components/Select';
 import { Sheet } from '../../components/Sheet';
+import { StatusMessage } from '../../components/StatusMessage';
 import { TextField } from '../../components/TextField';
 import {
   GRADING_METHOD_LABELS,
@@ -32,10 +33,7 @@ export type BulkCheckSheetProps = {
     pomIds: string[],
     patch: { toleranceMinus?: number | null; tolerancePlus?: number | null },
   ) => void;
-  onApplyGrading?: (
-    pomIds: string[],
-    patch: { gradingMethod?: GradingMethod; stepIncrement?: number | null },
-  ) => void;
+  onApplyGrading?: (pomIds: string[], patch: { gradingMethod?: GradingMethod; stepIncrement?: number | null }) => void;
 };
 
 export function BulkCheckSheet({
@@ -71,7 +69,7 @@ export function BulkCheckSheet({
   }, [isOpen, initialSelectedIds]);
 
   const selectedSet = new Set(selectedIds);
-  const allSelected = rows.length > 0 && rows.every(r => selectedSet.has(r.id));
+  const allSelected = rows.length > 0 && rows.every((r) => selectedSet.has(r.id));
   const isStaff = actorRole === 'staff' || actorRole === 'admin';
   const resolvedUnit = unit ?? rows[0]?.unit ?? 'cm';
   const methodOptions: VerificationMethod[] = [
@@ -83,11 +81,11 @@ export function BulkCheckSheet({
   ];
 
   const toggleAll = (checked: boolean) => {
-    setSelectedIds(checked ? rows.map(r => r.id) : []);
+    setSelectedIds(checked ? rows.map((r) => r.id) : []);
   };
 
   const toggleOne = (id: string, checked: boolean) => {
-    setSelectedIds(prev => (checked ? [...new Set([...prev, id])] : prev.filter(x => x !== id)));
+    setSelectedIds((prev) => (checked ? [...new Set([...prev, id])] : prev.filter((x) => x !== id)));
   };
 
   const handleApplyCheck = () => {
@@ -153,42 +151,29 @@ export function BulkCheckSheet({
   };
 
   return (
-    <Sheet
-      isOpen={isOpen}
-      onOpenChange={onOpenChange}
-      title="Bulk check measurements"
-      width="wide"
-    >
+    <Sheet isOpen={isOpen} onOpenChange={onOpenChange} title="Bulk check measurements" width="wide">
       <div className="flex flex-col gap-5">
-        <p className="text-[15px] text-muted">
-          Select measurements below, then record checks, apply shared tolerances, or set a uniform grading rule and step.
+        <p className="text-label text-muted">
+          Select measurements below, then record checks, apply shared tolerances, or set a uniform grading rule and
+          step.
         </p>
 
-        {feedback && (
-          <p
-            role="status"
-            className={`rounded-card bg-wash p-3 text-[15px] ${
-              feedback.tone === 'ok' ? 'text-text' : 'text-danger'
-            }`}
-          >
-            {feedback.text}
-          </p>
-        )}
+        <StatusMessage
+          message={feedback?.text ?? null}
+          tone={feedback?.tone === 'error' ? 'error' : 'success'}
+          className={`rounded-card bg-wash p-3 text-label ${feedback?.tone === 'ok' ? 'text-text' : 'text-danger'}`}
+        />
 
         <div className="flex flex-col gap-2 rounded-card bg-surface p-4">
-          <CheckboxRow
-            label={`Select all (${rows.length})`}
-            isSelected={allSelected}
-            onChange={toggleAll}
-          />
+          <CheckboxRow label={`Select all (${rows.length})`} isSelected={allSelected} onChange={toggleAll} />
           <div className="flex max-h-56 flex-col gap-1 overflow-y-auto pt-1">
-            {rows.map(pom => (
+            {rows.map((pom) => (
               <CheckboxRow
                 key={pom.id}
                 label={`${pom.pomCode} · ${pom.name}`}
                 description={VERIFICATION_STATUS_LABELS[pom.baseSizeValue.verificationStatus]}
                 isSelected={selectedSet.has(pom.id)}
-                onChange={checked => toggleOne(pom.id, checked)}
+                onChange={(checked) => toggleOne(pom.id, checked)}
               />
             ))}
           </div>
@@ -196,7 +181,7 @@ export function BulkCheckSheet({
 
         {onApplyTolerances && (
           <div className="flex flex-col gap-3 rounded-card bg-surface p-4">
-            <h3 className="m-0 text-[16px] font-semibold text-text">Tolerances ({resolvedUnit})</h3>
+            <h3 className="m-0 text-base font-semibold text-text">Tolerances ({resolvedUnit})</h3>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <TextField
                 label="Smaller by (−)"
@@ -223,11 +208,11 @@ export function BulkCheckSheet({
 
         {onApplyGrading && (
           <div className="flex flex-col gap-3 rounded-card bg-surface p-4">
-            <h3 className="m-0 text-[16px] font-semibold text-text">Grading rule & step</h3>
+            <h3 className="m-0 text-base font-semibold text-text">Grading rule & step</h3>
             <Select
               label="Grading rule"
               value={gradingMethod}
-              onChange={key => {
+              onChange={(key) => {
                 if (key !== null) setGradingMethod(String(key) as GradingMethod);
               }}
             >
@@ -255,15 +240,15 @@ export function BulkCheckSheet({
         )}
 
         <div className="flex flex-col gap-3 rounded-card bg-surface p-4">
-          <h3 className="m-0 text-[16px] font-semibold text-text">Verification check</h3>
+          <h3 className="m-0 text-base font-semibold text-text">Verification check</h3>
           <Select
             label="How did you check them?"
             value={method}
-            onChange={key => {
+            onChange={(key) => {
               if (key !== null) setMethod(String(key) as VerificationMethod);
             }}
           >
-            {methodOptions.map(opt => (
+            {methodOptions.map((opt) => (
               <SelectItem key={opt} id={opt}>
                 {VERIFICATION_METHOD_LABELS[opt]}
               </SelectItem>

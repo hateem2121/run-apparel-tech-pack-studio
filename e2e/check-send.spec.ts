@@ -1,7 +1,7 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
+import type { TechPackProject } from '../src/domain/schemas.ts';
 import { axeViolations, measureScreen, type ScreenMetrics } from './support/metrics.ts';
 import { devHeaders, goToStep, openPack, setTheme, setView, signInAs } from './support/studio.ts';
-import type { TechPackProject } from '../src/domain/schemas.ts';
 
 // Plan 4, Task 5: Check and send, 5-step Send for review flow, feedback reply,
 // revision restore confirmation, and withdrawal confirmation on Paper & Ink.
@@ -27,13 +27,19 @@ async function makePack(page: Page, styleName?: string) {
   const code = `CS5-${Date.now().toString(36).toUpperCase()}-${counter}`;
   const res = await page.request.post('/api/v1/projects', {
     headers: devHeaders('customer_alpha'),
-    data: { styleCode: code, styleName: styleName ?? `Check & Send Hoodie ${counter}`, categoryId: 'hoodies_sweatshirts' },
+    data: {
+      styleCode: code,
+      styleName: styleName ?? `Check & Send Hoodie ${counter}`,
+      categoryId: 'hoodies_sweatshirts',
+    },
   });
   expect(res.status(), await res.text()).toBe(201);
   return ((await res.json()) as { project: TechPackProject }).project;
 }
 
-test('Check and send meets the rules at six widths with 15 or fewer controls on phones and no shouty jargon', async ({ page }, testInfo) => {
+test('Check and send meets the rules at six widths with 15 or fewer controls on phones and no shouty jargon', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'widths are set here');
   test.setTimeout(120_000);
   await signInAs(page, 'customer_alpha');
@@ -50,14 +56,18 @@ test('Check and send meets the rules at six widths with 15 or fewer controls on 
     expectCalm(await measureScreen(page, PANEL), `Check and send at ${width}px`);
     if (width <= 390) {
       const frame = await measureScreen(page, FRAME);
-      expect.soft(frame.controlsOnFirstScreen, `Check and send at ${width}px: phone first screen`).toBeLessThanOrEqual(15);
+      expect
+        .soft(frame.controlsOnFirstScreen, `Check and send at ${width}px: phone first screen`)
+        .toBeLessThanOrEqual(15);
     }
     const text = await page.locator(PANEL).innerText();
     expect.soft(text).not.toMatch(/CRITICAL ERROR|IMMUTABLE SNAPSHOT|READY FOR SUBMISSION|\[ERROR\]|\[WARNING\]/);
   }
 });
 
-test('Check and send, Send for review flow, and feedback drawer are clean under axe in three looks', async ({ page }) => {
+test('Check and send, Send for review flow, and feedback drawer are clean under axe in three looks', async ({
+  page,
+}) => {
   test.setTimeout(90_000);
   await signInAs(page, 'customer_alpha');
   const pack = await makePack(page, 'Axe Check Hoodie');
@@ -65,11 +75,19 @@ test('Check and send, Send for review flow, and feedback drawer are clean under 
   // Seed one submission with staff feedback so all three surfaces can be audited
   const subRes = await page.request.post(`/api/v1/projects/${pack.id}/submissions`, {
     headers: devHeaders('customer_alpha'),
-    data: { includeSubmissionPdf: false, expectedRevision: pack.revisionNumber, confirmedByUser: true, idempotencyKey: `cs5-axe-${pack.id}` },
+    data: {
+      includeSubmissionPdf: false,
+      expectedRevision: pack.revisionNumber,
+      confirmedByUser: true,
+      idempotencyKey: `cs5-axe-${pack.id}`,
+    },
   });
   expect(subRes.ok(), await subRes.text()).toBe(true);
   const submissionId = ((await subRes.json()) as { submission: { id: string } }).submission.id;
-  await page.request.post(`/api/v1/submissions/${submissionId}/start-review`, { headers: devHeaders('run_staff'), data: {} });
+  await page.request.post(`/api/v1/submissions/${submissionId}/start-review`, {
+    headers: devHeaders('run_staff'),
+    data: {},
+  });
   await page.request.post(`/api/v1/submissions/${submissionId}/feedback`, {
     headers: devHeaders('run_staff'),
     data: {
@@ -113,7 +131,9 @@ test('Check and send, Send for review flow, and feedback drawer are clean under 
   }
 });
 
-test('Check and send jumps from missing item, confirms version restore, submits with receipt downloads, replies to feedback, and confirms withdrawal', async ({ page }, testInfo) => {
+test('Check and send jumps from missing item, confirms version restore, submits with receipt downloads, replies to feedback, and confirms withdrawal', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'Full end-to-end flow once is enough');
   test.setTimeout(120_000);
   await signInAs(page, 'customer_alpha');
@@ -135,7 +155,10 @@ test('Check and send jumps from missing item, confirms version restore, submits 
   await page.getByLabel('Revision snapshot notes').fill('Before proto 1');
   await page.getByRole('button', { name: 'Save snapshot', exact: true }).click();
   await expect(page.getByText('Before proto 1')).toBeVisible({ timeout: 10_000 });
-  await page.getByRole('button', { name: /^Restore/ }).first().click();
+  await page
+    .getByRole('button', { name: /^Restore/ })
+    .first()
+    .click();
   const restoreDialog = page.getByRole('dialog', { name: /Restore saved version/i });
   await expect(restoreDialog).toBeVisible();
   await restoreDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
@@ -146,6 +169,7 @@ test('Check and send jumps from missing item, confirms version restore, submits 
   await page.getByTestId('btn-wizard-next-2').click();
   await page.getByTestId('btn-wizard-next-3').click();
   await page.getByTestId('input-submission-notes').fill('Ready for round 1 fit review.');
+  await expect(page.getByRole('group', { name: 'Which steps should staff check first? (optional)' })).toBeVisible();
   await page.getByTestId('btn-wizard-next-4').click();
   await page.getByTestId('checkbox-confirm-submission').check();
   await page.getByTestId('btn-commit-submission').click();
@@ -166,9 +190,14 @@ test('Check and send jumps from missing item, confirms version restore, submits 
   await expect(page.getByRole('dialog', { name: 'Send for review' })).toBeHidden();
 
   // 4. Staff adds feedback -> customer opens View feedback, replies, and jumps to measurement
-  const subsRes = await page.request.get(`/api/v1/projects/${pack.id}/submissions`, { headers: devHeaders('customer_alpha') });
+  const subsRes = await page.request.get(`/api/v1/projects/${pack.id}/submissions`, {
+    headers: devHeaders('customer_alpha'),
+  });
   const sub1 = ((await subsRes.json()) as { submissions: Array<{ id: string }> }).submissions[0];
-  await page.request.post(`/api/v1/submissions/${sub1.id}/start-review`, { headers: devHeaders('run_staff'), data: {} });
+  await page.request.post(`/api/v1/submissions/${sub1.id}/start-review`, {
+    headers: devHeaders('run_staff'),
+    data: {},
+  });
   const fbRes = await page.request.post(`/api/v1/submissions/${sub1.id}/feedback`, {
     headers: devHeaders('run_staff'),
     data: {
@@ -186,7 +215,11 @@ test('Check and send jumps from missing item, confirms version restore, submits 
   const fbId = ((await fbRes.json()) as { feedbackItem: { id: string } }).feedbackItem.id;
   await page.request.post(`/api/v1/submissions/${sub1.id}/decisions`, {
     headers: devHeaders('run_staff'),
-    data: { decision: 'revision_requested', rationale: 'Please clarify chest measurement.', associatedFeedbackIds: [fbId] },
+    data: {
+      decision: 'revision_requested',
+      rationale: 'Please clarify chest measurement.',
+      associatedFeedbackIds: [fbId],
+    },
   });
 
   await page.getByRole('button', { name: 'Refresh', exact: true }).click();
@@ -214,7 +247,9 @@ test('Check and send jumps from missing item, confirms version restore, submits 
   await page.getByRole('menuitem', { name: 'Withdraw submission' }).click();
   const withdrawDialog = page.getByRole('dialog', { name: /Take round #1 out of review/i });
   await expect(withdrawDialog).toBeVisible();
-  await withdrawDialog.getByRole('textbox', { name: /Why are you withdrawing/i }).fill('Need to adjust shoulder slope first.');
+  await withdrawDialog
+    .getByRole('textbox', { name: /Why are you withdrawing/i })
+    .fill('Need to adjust shoulder slope first.');
   await withdrawDialog.getByRole('button', { name: 'Confirm withdrawal', exact: true }).click();
   await expect(withdrawDialog).toBeHidden();
   await expect(page.getByTestId('customer-submission-row-1')).toContainText('Withdrawn');

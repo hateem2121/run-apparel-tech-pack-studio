@@ -1,19 +1,19 @@
 import {
-  DrawingAnnotation,
-  DrawingAnnotationKind,
+  type DrawingAnnotation,
+  type DrawingAnnotationKind,
   DrawingAnnotationSchema,
-  DrawingLayer,
-  DrawingLeaderStyle,
-  DrawingVectorObject,
-  ProductCategoryId,
-  SeamStitchStyle,
-  TechnicalDrawingDoc,
+  type DrawingLayer,
+  type DrawingLeaderStyle,
+  type DrawingVectorObject,
+  type ProductCategoryId,
+  type SeamStitchStyle,
+  type TechnicalDrawingDoc,
   TechnicalDrawingDocSchema,
-  TechPackProject,
-  VectorAnchorPoint,
-  VectorObjectKind,
+  type TechPackProject,
+  type VectorAnchorPoint,
+  type VectorObjectKind,
 } from '../domain/schemas';
-import { IDrawingDocumentService } from './contracts';
+import type { IDrawingDocumentService } from './contracts';
 
 /**
  * Deterministic FNV-1a / dual-lane hex digest for browser + Node compatibility.
@@ -78,7 +78,7 @@ export function createDefaultDrawingLayers(): DrawingLayer[] {
  */
 export function createCategoryEditableVectorObjects(
   categoryId: ProductCategoryId,
-  viewType: TechnicalDrawingDoc['viewType']
+  viewType: TechnicalDrawingDoc['viewType'],
 ): DrawingVectorObject[] {
   const objs: DrawingVectorObject[] = [];
   const suffix = `${categoryId}_${viewType}`;
@@ -178,7 +178,7 @@ export function createCategoryEditableVectorObjects(
         visible: true,
         locked: false,
         childIds: [],
-      }
+      },
     );
     return objs;
   }
@@ -265,7 +265,7 @@ export function createCategoryEditableVectorObjects(
         visible: true,
         locked: false,
         childIds: [],
-      }
+      },
     );
     return objs;
   }
@@ -759,7 +759,7 @@ export function createCategoryEditableVectorObjects(
       visible: true,
       locked: false,
       childIds: [],
-    }
+    },
   );
 
   return objs;
@@ -769,10 +769,7 @@ export function createCategoryEditableVectorObjects(
  * Converts a `VectorAnchorPoint[]` list into an SVG `<path d="...">` string,
  * supporting both straight polyline segments and cubic Bézier control handles.
  */
-export function buildSvgPathFromAnchorPoints(
-  points: VectorAnchorPoint[],
-  closed: boolean
-): string {
+export function buildSvgPathFromAnchorPoints(points: VectorAnchorPoint[], closed: boolean): string {
   if (points.length === 0) return '';
   const first = points[0];
   const parts: string[] = [`M ${roundCoord(first.x)} ${roundCoord(first.y)}`];
@@ -789,7 +786,7 @@ export function buildSvgPathFromAnchorPoints(
       const c2x = curr.handleInX ?? curr.x;
       const c2y = curr.handleInY ?? curr.y;
       parts.push(
-        `C ${roundCoord(c1x)} ${roundCoord(c1y)}, ${roundCoord(c2x)} ${roundCoord(c2y)}, ${roundCoord(curr.x)} ${roundCoord(curr.y)}`
+        `C ${roundCoord(c1x)} ${roundCoord(c1y)}, ${roundCoord(c2x)} ${roundCoord(c2y)}, ${roundCoord(curr.x)} ${roundCoord(curr.y)}`,
       );
     } else {
       parts.push(`L ${roundCoord(curr.x)} ${roundCoord(curr.y)}`);
@@ -806,7 +803,7 @@ export function buildSvgPathFromAnchorPoints(
       const c2x = first.handleInX ?? first.x;
       const c2y = first.handleInY ?? first.y;
       parts.push(
-        `C ${roundCoord(c1x)} ${roundCoord(c1y)}, ${roundCoord(c2x)} ${roundCoord(c2y)}, ${roundCoord(first.x)} ${roundCoord(first.y)}`
+        `C ${roundCoord(c1x)} ${roundCoord(c1y)}, ${roundCoord(c2x)} ${roundCoord(c2y)}, ${roundCoord(first.x)} ${roundCoord(first.y)}`,
       );
     }
     parts.push('Z');
@@ -846,19 +843,29 @@ export function getSeamDashArray(seamStyle: SeamStitchStyle): string | undefined
       return '1.5,3';
     case 'construction_guide':
       return '4,4';
-    case 'grainline_arrow':
-    case 'solid_contour':
     default:
       return undefined;
   }
 }
 
+function hasPreservedVectorCraftSvg(doc: TechnicalDrawingDoc): boolean {
+  return doc.engineAdapter === 'vectorcraft_wasm_v023' && /<svg[\s>]/i.test(doc.svgPayload);
+}
+
+function extractSerializedSvg(serialized: Record<string, unknown>): string {
+  const base64 = typeof serialized.dataBase64 === 'string' ? serialized.dataBase64 : '';
+  return typeof serialized.text === 'string'
+    ? serialized.text
+    : base64
+      ? new TextDecoder().decode(Uint8Array.from(atob(base64), (character) => character.charCodeAt(0)))
+      : '';
+}
+
 function normalizeDrawingDoc(
   doc: TechnicalDrawingDoc,
-  categoryId: ProductCategoryId = 'training_apparel'
+  categoryId: ProductCategoryId = 'training_apparel',
 ): TechnicalDrawingDoc {
-  const layers =
-    doc.layers && doc.layers.length > 0 ? doc.layers : createDefaultDrawingLayers();
+  const layers = doc.layers && doc.layers.length > 0 ? doc.layers : createDefaultDrawingLayers();
   const vectorObjects =
     doc.vectorObjects && doc.vectorObjects.length > 0
       ? doc.vectorObjects
@@ -878,12 +885,13 @@ function normalizeDrawingDoc(
 
   const normalizedAnnotations = doc.annotations.map((ann, idx) => ({
     ...ann,
-    annotationKind: ann.annotationKind ?? (ann.linkedBomId ? 'callout_bom' : ann.linkedConstructionId ? 'callout_construction' : 'callout_pom'),
+    annotationKind:
+      ann.annotationKind ??
+      (ann.linkedBomId ? 'callout_bom' : ann.linkedConstructionId ? 'callout_construction' : 'callout_pom'),
     badgeNumber: ann.badgeNumber ?? idx + 1,
     leaderStyle: ann.leaderStyle ?? 'elbow_arrow',
     visualCanvasDistancePx:
-      ann.visualCanvasDistancePx ??
-      roundCoord(Math.hypot(ann.targetX - ann.anchorX, ann.targetY - ann.anchorY)),
+      ann.visualCanvasDistancePx ?? roundCoord(Math.hypot(ann.targetX - ann.anchorX, ann.targetY - ann.anchorY)),
     notes: ann.notes ?? '',
   }));
 
@@ -905,20 +913,22 @@ function normalizeDrawingDoc(
  */
 export function ensureHydratedDrawingDoc(
   doc: TechnicalDrawingDoc,
-  categoryId: ProductCategoryId = 'training_apparel'
+  categoryId: ProductCategoryId = 'training_apparel',
 ): TechnicalDrawingDoc {
   const hydrated = normalizeDrawingDoc(doc, categoryId);
 
-  const compiledSvg = compileDrawingToSvg(hydrated);
+  const preserveVectorCraftSvg = hasPreservedVectorCraftSvg(hydrated);
+  const resolvedSvg = preserveVectorCraftSvg ? hydrated.svgPayload : compileDrawingToSvg(hydrated);
   return {
     ...hydrated,
-    svgPayload: compiledSvg,
+    svgPayload: resolvedSvg,
     contentSha256: computeDrawingContentDigest(
       JSON.stringify({
         layers: hydrated.layers,
         vectorObjects: hydrated.vectorObjects,
         annotations: hydrated.annotations,
-      })
+        ...(preserveVectorCraftSvg ? { svgPayload: resolvedSvg } : {}),
+      }),
     ),
   };
 }
@@ -929,7 +939,7 @@ export function ensureHydratedDrawingDoc(
  */
 export function compileDrawingToSvg(
   doc: TechnicalDrawingDoc,
-  options?: { includeCalloutOverlays?: boolean; includeGrid?: boolean }
+  options?: { includeCalloutOverlays?: boolean; includeGrid?: boolean },
 ): string {
   const width = doc.artboard?.width || 1000;
   const height = doc.artboard?.height || 620;
@@ -937,7 +947,7 @@ export function compileDrawingToSvg(
   const includeCallouts = options?.includeCalloutOverlays ?? false;
 
   const sortedLayers = [...(doc.layers.length > 0 ? doc.layers : createDefaultDrawingLayers())].sort(
-    (a, b) => a.order - b.order
+    (a, b) => a.order - b.order,
   );
 
   const visibleObjectsByLayer = new Map<string, DrawingVectorObject[]>();
@@ -972,35 +982,31 @@ export function compileDrawingToSvg(
       if (obj.flipX || obj.flipY || obj.scaleX !== 1 || obj.scaleY !== 1) {
         const sx = (obj.flipX ? -1 : 1) * (obj.scaleX || 1);
         const sy = (obj.flipY ? -1 : 1) * (obj.scaleY || 1);
-        transforms.push(
-          `translate(${cx} ${cy}) scale(${roundCoord(sx)} ${roundCoord(sy)}) translate(${-cx} ${-cy})`
-        );
+        transforms.push(`translate(${cx} ${cy}) scale(${roundCoord(sx)} ${roundCoord(sy)}) translate(${-cx} ${-cy})`);
       }
       const transformAttr = transforms.length > 0 ? ` transform="${transforms.join(' ')}"` : '';
 
       if (obj.kind === 'rect') {
         objStrings.push(
-          `    <rect id="${escapeXml(obj.id)}" data-name="${escapeXml(obj.name)}" x="${roundCoord(obj.x)}" y="${roundCoord(obj.y)}" width="${roundCoord(Math.max(1, obj.width))}" height="${roundCoord(Math.max(1, obj.height))}" rx="${roundCoord(obj.radius || 0)}" fill="${escapeXml(obj.fillColor)}" stroke="${escapeXml(obj.strokeColor)}" stroke-width="${roundCoord(obj.strokeWidth)}"${dashAttr}${opacityAttr}${transformAttr}/>`
+          `    <rect id="${escapeXml(obj.id)}" data-name="${escapeXml(obj.name)}" x="${roundCoord(obj.x)}" y="${roundCoord(obj.y)}" width="${roundCoord(Math.max(1, obj.width))}" height="${roundCoord(Math.max(1, obj.height))}" rx="${roundCoord(obj.radius || 0)}" fill="${escapeXml(obj.fillColor)}" stroke="${escapeXml(obj.strokeColor)}" stroke-width="${roundCoord(obj.strokeWidth)}"${dashAttr}${opacityAttr}${transformAttr}/>`,
         );
       } else if (obj.kind === 'ellipse') {
         const rx = roundCoord(Math.max(1, obj.width / 2));
         const ry = roundCoord(Math.max(1, obj.height / 2));
         objStrings.push(
-          `    <ellipse id="${escapeXml(obj.id)}" data-name="${escapeXml(obj.name)}" cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="${escapeXml(obj.fillColor)}" stroke="${escapeXml(obj.strokeColor)}" stroke-width="${roundCoord(obj.strokeWidth)}"${dashAttr}${opacityAttr}${transformAttr}/>`
+          `    <ellipse id="${escapeXml(obj.id)}" data-name="${escapeXml(obj.name)}" cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="${escapeXml(obj.fillColor)}" stroke="${escapeXml(obj.strokeColor)}" stroke-width="${roundCoord(obj.strokeWidth)}"${dashAttr}${opacityAttr}${transformAttr}/>`,
         );
       } else if (obj.kind === 'line') {
         const x2 = obj.x2 !== undefined ? obj.x2 : obj.x + obj.width;
         const y2 = obj.y2 !== undefined ? obj.y2 : obj.y + obj.height;
         const markerAttr =
-          obj.seamStyle === 'grainline_arrow'
-            ? ' marker-start="url(#cad-arrow)" marker-end="url(#cad-arrow)"'
-            : '';
+          obj.seamStyle === 'grainline_arrow' ? ' marker-start="url(#cad-arrow)" marker-end="url(#cad-arrow)"' : '';
         objStrings.push(
-          `    <line id="${escapeXml(obj.id)}" data-name="${escapeXml(obj.name)}" x1="${roundCoord(obj.x)}" y1="${roundCoord(obj.y)}" x2="${roundCoord(x2)}" y2="${roundCoord(y2)}" stroke="${escapeXml(obj.strokeColor)}" stroke-width="${roundCoord(obj.strokeWidth)}"${dashAttr}${markerAttr}${opacityAttr}${transformAttr}/>`
+          `    <line id="${escapeXml(obj.id)}" data-name="${escapeXml(obj.name)}" x1="${roundCoord(obj.x)}" y1="${roundCoord(obj.y)}" x2="${roundCoord(x2)}" y2="${roundCoord(y2)}" stroke="${escapeXml(obj.strokeColor)}" stroke-width="${roundCoord(obj.strokeWidth)}"${dashAttr}${markerAttr}${opacityAttr}${transformAttr}/>`,
         );
         if (obj.seamStyle === 'double_needle_coverstitch') {
           objStrings.push(
-            `    <line x1="${roundCoord(obj.x)}" y1="${roundCoord(obj.y + 4)}" x2="${roundCoord(x2)}" y2="${roundCoord(y2 + 4)}" stroke="${escapeXml(obj.strokeColor)}" stroke-width="${roundCoord(Math.max(1, obj.strokeWidth * 0.75))}" stroke-dasharray="8,4"${opacityAttr}${transformAttr}/>`
+            `    <line x1="${roundCoord(obj.x)}" y1="${roundCoord(obj.y + 4)}" x2="${roundCoord(x2)}" y2="${roundCoord(y2 + 4)}" stroke="${escapeXml(obj.strokeColor)}" stroke-width="${roundCoord(Math.max(1, obj.strokeWidth * 0.75))}" stroke-dasharray="8,4"${opacityAttr}${transformAttr}/>`,
           );
         }
       } else if (obj.kind === 'polygon') {
@@ -1012,7 +1018,7 @@ export function compileDrawingToSvg(
           pts.push(`${roundCoord(cx + r * Math.cos(angle))},${roundCoord(cy + r * Math.sin(angle))}`);
         }
         objStrings.push(
-          `    <polygon id="${escapeXml(obj.id)}" data-name="${escapeXml(obj.name)}" points="${pts.join(' ')}" fill="${escapeXml(obj.fillColor)}" stroke="${escapeXml(obj.strokeColor)}" stroke-width="${roundCoord(obj.strokeWidth)}"${dashAttr}${opacityAttr}${transformAttr}/>`
+          `    <polygon id="${escapeXml(obj.id)}" data-name="${escapeXml(obj.name)}" points="${pts.join(' ')}" fill="${escapeXml(obj.fillColor)}" stroke="${escapeXml(obj.strokeColor)}" stroke-width="${roundCoord(obj.strokeWidth)}"${dashAttr}${opacityAttr}${transformAttr}/>`,
         );
       } else if (obj.kind === 'path' || obj.kind === 'bezier_path' || obj.kind === 'garment_component') {
         const pathD =
@@ -1021,18 +1027,18 @@ export function compileDrawingToSvg(
             : obj.svgPathD || '';
         if (pathD) {
           objStrings.push(
-            `    <path id="${escapeXml(obj.id)}" data-name="${escapeXml(obj.name)}" d="${escapeXml(pathD)}" fill="${escapeXml(obj.fillColor)}" stroke="${escapeXml(obj.strokeColor)}" stroke-width="${roundCoord(obj.strokeWidth)}" stroke-linejoin="round" stroke-linecap="round"${dashAttr}${opacityAttr}${transformAttr}/>`
+            `    <path id="${escapeXml(obj.id)}" data-name="${escapeXml(obj.name)}" d="${escapeXml(pathD)}" fill="${escapeXml(obj.fillColor)}" stroke="${escapeXml(obj.strokeColor)}" stroke-width="${roundCoord(obj.strokeWidth)}" stroke-linejoin="round" stroke-linecap="round"${dashAttr}${opacityAttr}${transformAttr}/>`,
           );
         }
       } else if (obj.kind === 'text' && obj.textValue) {
         objStrings.push(
-          `    <text id="${escapeXml(obj.id)}" x="${roundCoord(obj.x)}" y="${roundCoord(obj.y)}" fill="${escapeXml(obj.strokeColor)}" font-family="IBM Plex Mono, monospace" font-size="${roundCoord(obj.fontSize || 12)}" font-weight="600"${opacityAttr}${transformAttr}>${escapeXml(obj.textValue)}</text>`
+          `    <text id="${escapeXml(obj.id)}" x="${roundCoord(obj.x)}" y="${roundCoord(obj.y)}" fill="${escapeXml(obj.strokeColor)}" font-family="IBM Plex Mono, monospace" font-size="${roundCoord(obj.fontSize || 12)}" font-weight="600"${opacityAttr}${transformAttr}>${escapeXml(obj.textValue)}</text>`,
         );
       }
     }
 
     layerGroupsSvg.push(
-      `  <g id="${escapeXml(layer.id)}" data-layer-name="${escapeXml(layer.name)}" opacity="${roundCoord(layer.opacity)}">\n${objStrings.join('\n')}\n  </g>`
+      `  <g id="${escapeXml(layer.id)}" data-layer-name="${escapeXml(layer.name)}" opacity="${roundCoord(layer.opacity)}">\n${objStrings.join('\n')}\n  </g>`,
     );
   }
 
@@ -1081,7 +1087,7 @@ export function compileDrawingToSvg(
 // BIDIRECTIONAL SPECIFICATION LINKING & BROKEN-LINK INTEGRITY ENGINE (§8 & §9)
 // ============================================================================
 
-export type DrawingLinkIssueKind =
+type DrawingLinkIssueKind =
   | 'orphaned_pom_link'
   | 'orphaned_bom_link'
   | 'orphaned_construction_link'
@@ -1120,12 +1126,13 @@ export function changeAnnotationSpecificationLink(
   const next = { ...annotation, [field]: id };
   if (annotation.annotationKind === 'dimension_line' || annotation.annotationKind === 'detail_marker') return next;
   const links = Object.values(drawingSpecificationLinkFields);
-  const remaining = links.find(link => next[link.field]);
-  const keepKind = annotation.annotationKind === 'text_note' ||
-    links.some(link => link.kind === annotation.annotationKind && next[link.field]);
+  const remaining = links.find((link) => next[link.field]);
+  const keepKind =
+    annotation.annotationKind === 'text_note' ||
+    links.some((link) => link.kind === annotation.annotationKind && next[link.field]);
   return {
     ...next,
-    annotationKind: id ? kind : keepKind ? annotation.annotationKind : remaining?.kind ?? 'text_note',
+    annotationKind: id ? kind : keepKind ? annotation.annotationKind : (remaining?.kind ?? 'text_note'),
   };
 }
 
@@ -1133,9 +1140,7 @@ export function changeAnnotationSpecificationLink(
  * Inspects all drawings in a `TechPackProject` for broken, orphaned, duplicate,
  * detached, or asymmetric POM / BOM / Construction specification links (Prompt 04 §8 & §9).
  */
-export function inspectProjectDrawingLinks(
-  project: TechPackProject
-): DrawingLinkIntegrityIssue[] {
+export function inspectProjectDrawingLinks(project: TechPackProject): DrawingLinkIntegrityIssue[] {
   const issues: DrawingLinkIntegrityIssue[] = [];
   const validPoms = new Map(project.pointsOfMeasure.map((p) => [p.id, p]));
   const validBoms = new Map(project.bomEntries.map((b) => [b.id, b]));
@@ -1164,9 +1169,7 @@ export function inspectProjectDrawingLinks(
       }
       seenAnnotationIds.add(ann.id);
 
-      const hasAnyLink = Boolean(
-        ann.linkedPomId || ann.linkedBomId || ann.linkedConstructionId
-      );
+      const hasAnyLink = Boolean(ann.linkedPomId || ann.linkedBomId || ann.linkedConstructionId);
       if (!hasAnyLink && ann.annotationKind !== 'text_note') {
         issues.push({
           id: `lnk_unlinked_${ann.id}`,
@@ -1177,26 +1180,27 @@ export function inspectProjectDrawingLinks(
           annotationId: ann.id,
           annotationLabel: ann.label,
           description: `Callout "${ann.label}" is not linked to any POM, BOM component, or Construction operation.`,
-          suggestedResolution: 'Link the callout to a POM, BOM entry, or Construction spec, or mark it as a general Text Note.',
+          suggestedResolution:
+            'Link the callout to a POM, BOM entry, or Construction spec, or mark it as a general Text Note.',
         });
       }
 
-      if (ann.linkedPomId && !validPoms.has(ann.linkedPomId)) {
-        issues.push({
-          id: `lnk_pom_${ann.id}`,
-          severity: 'error',
-          kind: 'orphaned_pom_link',
-          drawingId: drw.id,
-          drawingTitle: drw.title,
-          annotationId: ann.id,
-          annotationLabel: ann.label,
-          brokenTargetId: ann.linkedPomId,
-          description: `Callout "${ann.label}" references deleted or non-existent POM ID "${ann.linkedPomId}".`,
-          suggestedResolution: 'Relink to an active Point of Measure or convert to an unlinked note.',
-        });
-      } else if (ann.linkedPomId) {
-        const targetPom = validPoms.get(ann.linkedPomId)!;
-        if (!targetPom.linkedDrawingAnnotationIds.includes(ann.id)) {
+      if (ann.linkedPomId) {
+        const targetPom = validPoms.get(ann.linkedPomId);
+        if (!targetPom) {
+          issues.push({
+            id: `lnk_pom_${ann.id}`,
+            severity: 'error',
+            kind: 'orphaned_pom_link',
+            drawingId: drw.id,
+            drawingTitle: drw.title,
+            annotationId: ann.id,
+            annotationLabel: ann.label,
+            brokenTargetId: ann.linkedPomId,
+            description: `Callout "${ann.label}" references deleted or non-existent POM ID "${ann.linkedPomId}".`,
+            suggestedResolution: 'Relink to an active Point of Measure or convert to an unlinked note.',
+          });
+        } else if (!targetPom.linkedDrawingAnnotationIds.includes(ann.id)) {
           issues.push({
             id: `lnk_asym_${ann.id}`,
             severity: 'warning',
@@ -1286,11 +1290,7 @@ export function inspectProjectDrawingLinks(
 // VECTOR CAD OPERATIONS (§6 & §7)
 // ============================================================================
 
-export function snapCoordinateToGrid(
-  value: number,
-  gridSize: number,
-  snapEnabled: boolean
-): number {
+export function snapCoordinateToGrid(value: number, gridSize: number, snapEnabled: boolean): number {
   if (!snapEnabled || gridSize <= 1) return roundCoord(value);
   return Math.round(value / gridSize) * gridSize;
 }
@@ -1321,7 +1321,7 @@ export const vectorCadOperations = {
       closed?: boolean;
       textValue?: string;
     },
-    nowIso = new Date().toISOString()
+    nowIso = new Date().toISOString(),
   ): TechnicalDrawingDoc {
     const hydrated = ensureHydratedDrawingDoc(doc);
     const newObj: DrawingVectorObject = {
@@ -1377,7 +1377,7 @@ export const vectorCadOperations = {
       flipY?: boolean;
     },
     nowIso = new Date().toISOString(),
-    options?: { deferRehydration?: boolean }
+    options?: { deferRehydration?: boolean },
   ): TechnicalDrawingDoc {
     const idSet = new Set(objectIds);
     const normalized = normalizeDrawingDoc(doc);
@@ -1429,11 +1429,97 @@ export const vectorCadOperations = {
     return options?.deferRehydration ? nextDoc : ensureHydratedDrawingDoc(nextDoc);
   },
 
-  deleteObjects(
+  resizeObject(
     doc: TechnicalDrawingDoc,
-    objectIds: string[],
-    nowIso = new Date().toISOString()
+    objectId: string,
+    bounds: {
+      x?: number;
+      y?: number;
+      width?: number;
+      height?: number;
+      x2?: number;
+      y2?: number;
+    },
+    nowIso = new Date().toISOString(),
+    options?: { deferRehydration?: boolean },
   ): TechnicalDrawingDoc {
+    const MIN_SIZE = 4;
+    const normalized = normalizeDrawingDoc(doc);
+    let changed = false;
+
+    const nextObjects = normalized.vectorObjects.map((obj) => {
+      if (obj.id !== objectId || obj.locked) return obj;
+
+      if (obj.kind === 'line') {
+        const nextX1 = bounds.x !== undefined ? roundCoord(bounds.x) : obj.x;
+        const nextY1 = bounds.y !== undefined ? roundCoord(bounds.y) : obj.y;
+        const nextX2 = bounds.x2 !== undefined ? roundCoord(bounds.x2) : (obj.x2 ?? roundCoord(obj.x + obj.width));
+        const nextY2 = bounds.y2 !== undefined ? roundCoord(bounds.y2) : (obj.y2 ?? roundCoord(obj.y + obj.height));
+        if (Math.hypot(nextX2 - nextX1, nextY2 - nextY1) < MIN_SIZE) {
+          return obj;
+        }
+        changed = true;
+        return {
+          ...obj,
+          x: nextX1,
+          y: nextY1,
+          x2: nextX2,
+          y2: nextY2,
+          width: roundCoord(Math.abs(nextX2 - nextX1)),
+          height: roundCoord(Math.abs(nextY2 - nextY1)),
+        };
+      }
+
+      const nextX = bounds.x !== undefined ? roundCoord(bounds.x) : obj.x;
+      const nextY = bounds.y !== undefined ? roundCoord(bounds.y) : obj.y;
+      const nextWidth = bounds.width !== undefined ? roundCoord(Math.max(MIN_SIZE, bounds.width)) : obj.width;
+      const nextHeight = bounds.height !== undefined ? roundCoord(Math.max(MIN_SIZE, bounds.height)) : obj.height;
+
+      const oldW = Math.max(1, obj.width);
+      const oldH = Math.max(1, obj.height);
+      const scaleX = nextWidth / oldW;
+      const scaleY = nextHeight / oldH;
+
+      const nextPoints =
+        obj.points.length > 0
+          ? obj.points.map((pt) => ({
+              ...pt,
+              x: roundCoord(nextX + (pt.x - obj.x) * scaleX),
+              y: roundCoord(nextY + (pt.y - obj.y) * scaleY),
+              handleInX: pt.handleInX !== undefined ? roundCoord(nextX + (pt.handleInX - obj.x) * scaleX) : undefined,
+              handleInY: pt.handleInY !== undefined ? roundCoord(nextY + (pt.handleInY - obj.y) * scaleY) : undefined,
+              handleOutX:
+                pt.handleOutX !== undefined ? roundCoord(nextX + (pt.handleOutX - obj.x) * scaleX) : undefined,
+              handleOutY:
+                pt.handleOutY !== undefined ? roundCoord(nextY + (pt.handleOutY - obj.y) * scaleY) : undefined,
+            }))
+          : obj.points;
+
+      changed = true;
+      return {
+        ...obj,
+        x: nextX,
+        y: nextY,
+        width: nextWidth,
+        height: nextHeight,
+        points: nextPoints,
+      };
+    });
+
+    if (!changed) {
+      return options?.deferRehydration ? normalized : ensureHydratedDrawingDoc(normalized);
+    }
+
+    const nextDoc: TechnicalDrawingDoc = {
+      ...normalized,
+      vectorObjects: nextObjects,
+      updatedAt: nowIso,
+    };
+
+    return options?.deferRehydration ? nextDoc : ensureHydratedDrawingDoc(nextDoc);
+  },
+
+  deleteObjects(doc: TechnicalDrawingDoc, objectIds: string[], nowIso = new Date().toISOString()): TechnicalDrawingDoc {
     const idSet = new Set(objectIds);
     const hydrated = ensureHydratedDrawingDoc(doc);
     return ensureHydratedDrawingDoc({
@@ -1463,14 +1549,16 @@ export interface VectorCraftWasmGlobal {
 
 export async function syncDrawingDocToVectorCraftWasm(
   vcApi: Pick<VectorCraftWasmGlobal, 'execute' | 'openFile'>,
-  doc: TechnicalDrawingDoc
+  doc: TechnicalDrawingDoc,
 ): Promise<{
   syncedObjectCount: number;
   nativeDocJson: Record<string, unknown>;
   serializedSvg: string;
 }> {
   const hydrated = ensureHydratedDrawingDoc(doc);
-  const svg = compileDrawingToSvg(hydrated, { includeCalloutOverlays: true });
+  const svg = hasPreservedVectorCraftSvg(hydrated)
+    ? hydrated.svgPayload
+    : compileDrawingToSvg(hydrated, { includeCalloutOverlays: true });
   const name = `run-studio-${hydrated.viewType}-${Date.now()}.svg`;
   if (!vcApi.openFile(name, new TextEncoder().encode(svg))) {
     throw new Error('VectorCraft could not open this drawing. You can still export it from the built-in editor.');
@@ -1479,7 +1567,7 @@ export async function syncDrawingDocToVectorCraftWasm(
   // Until the editor opens the file, the command can reject because no document is active.
   let nativeDocJson: Record<string, unknown> | undefined;
   for (let attempt = 0; attempt < 20; attempt++) {
-    await new Promise(resolve => setTimeout(resolve, 100));
+    await new Promise((resolve) => setTimeout(resolve, 100));
     const candidate = await vcApi.execute('document.json', {}).catch(() => undefined);
     if (candidate?.title === name) {
       nativeDocJson = candidate;
@@ -1491,24 +1579,37 @@ export async function syncDrawingDocToVectorCraftWasm(
   }
 
   const serialized = await vcApi.execute('document.serialize', { format: 'svg' });
-  const base64 = typeof serialized.dataBase64 === 'string' ? serialized.dataBase64 : '';
-  const serializedSvg = typeof serialized.text === 'string' ? serialized.text :
-    base64 ? new TextDecoder().decode(Uint8Array.from(atob(base64), character => character.charCodeAt(0))) : '';
+  const serializedSvg = extractSerializedSvg(serialized);
   if (!/<svg[\s>]/i.test(serializedSvg)) {
     throw new Error('The optional editor opened the drawing but could not return a valid vector file.');
   }
   return {
-    syncedObjectCount: hydrated.vectorObjects.filter(object => object.visible).length,
+    syncedObjectCount: hydrated.vectorObjects.filter((object) => object.visible).length,
     nativeDocJson,
     serializedSvg,
   };
+}
 
+export async function readVectorCraftWasmDrawing(vcApi: Pick<VectorCraftWasmGlobal, 'execute'>): Promise<{
+  nativeDocJson: Record<string, unknown>;
+  serializedSvg: string;
+}> {
+  const serialized = await vcApi.execute('document.serialize', { format: 'svg' });
+  const serializedSvg = extractSerializedSvg(serialized);
+  if (!/<svg[\s>]/i.test(serializedSvg)) {
+    throw new Error('VectorCraft did not return a valid SVG drawing.');
+  }
+  const nativeDocJson = await vcApi.execute('document.json', {}).catch(() => ({}));
+  return {
+    nativeDocJson,
+    serializedSvg,
+  };
 }
 
 /**
  * Primary `IDrawingDocumentService` implementation (`svg_native_v1` + `vectorcraft_wasm_v023` bridge).
  */
-export class NativeSvgDrawingAdapter implements IDrawingDocumentService {
+class NativeSvgDrawingAdapter implements IDrawingDocumentService {
   readonly adapterName = 'svg_native_v1' as const;
 
   getEngineStatus() {
@@ -1521,14 +1622,11 @@ export class NativeSvgDrawingAdapter implements IDrawingDocumentService {
     };
   }
 
-  generateCategorySchematicSvg(
-    categoryId: ProductCategoryId,
-    viewType: TechnicalDrawingDoc['viewType']
-  ): string {
+  generateCategorySchematicSvg(categoryId: ProductCategoryId, viewType: TechnicalDrawingDoc['viewType']): string {
     const doc = this.createBlankDrawing(
       viewType,
       `${categoryId.toUpperCase()} — ${viewType.toUpperCase()} Technical Flat`,
-      categoryId
+      categoryId,
     );
     return doc.svgPayload;
   }
@@ -1536,7 +1634,7 @@ export class NativeSvgDrawingAdapter implements IDrawingDocumentService {
   createBlankDrawing(
     viewType: TechnicalDrawingDoc['viewType'],
     title: string,
-    categoryId: ProductCategoryId = 'training_apparel'
+    categoryId: ProductCategoryId = 'training_apparel',
   ): TechnicalDrawingDoc {
     const nowIso = new Date().toISOString();
     const layers = createDefaultDrawingLayers();
@@ -1563,10 +1661,10 @@ export class NativeSvgDrawingAdapter implements IDrawingDocumentService {
       annotationKind?: DrawingAnnotationKind;
       leaderStyle?: DrawingLeaderStyle;
     },
-    options?: { deferRehydration?: boolean; skipValidation?: boolean }
+    options?: { deferRehydration?: boolean; skipValidation?: boolean },
   ): TechnicalDrawingDoc {
     const visualCanvasDistancePx = roundCoord(
-      Math.hypot(annotation.targetX - annotation.anchorX, annotation.targetY - annotation.anchorY)
+      Math.hypot(annotation.targetX - annotation.anchorX, annotation.targetY - annotation.anchorY),
     );
     const skipValidation = options?.skipValidation ?? Boolean(options?.deferRehydration);
     const validAnnotation: DrawingAnnotation = skipValidation
@@ -1603,6 +1701,9 @@ export class NativeSvgDrawingAdapter implements IDrawingDocumentService {
 
   exportStandaloneSvg(drawing: TechnicalDrawingDoc): string {
     const hydrated = ensureHydratedDrawingDoc(drawing);
+    if (hasPreservedVectorCraftSvg(hydrated)) {
+      return hydrated.svgPayload;
+    }
     return compileDrawingToSvg(hydrated, { includeCalloutOverlays: true });
   }
 }

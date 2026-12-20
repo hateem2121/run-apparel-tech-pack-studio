@@ -10,10 +10,7 @@ import {
 } from 'lucide-react';
 import type { PDFPageProxy } from 'pdfjs-dist';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type {
-  PdfDocumentLayoutModel,
-  PdfPublishWarningItem,
-} from '../../../domain/pdfPublishingEngine';
+import type { PdfDocumentLayoutModel, PdfPublishWarningItem } from '../../../domain/pdfPublishingEngine';
 import {
   BUILT_IN_PDF_PRESETS,
   type BuiltInPdfPresetDefinition,
@@ -28,8 +25,8 @@ import {
 } from '../../../domain/pdfPublishingSchemas';
 import type {
   ProjectAssetRecord,
-  ProjectRevisionRecord,
-  SubmissionSnapshotRecord,
+  ProjectRevisionSummary,
+  SubmissionSnapshotSummary,
   TechPackProject,
 } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
@@ -38,21 +35,19 @@ import type { ActorIdentity } from '../../../services/contracts';
 import { buildPdfReadingCopy } from '../../../services/pdfReadingCopy';
 import { Button } from '../../components/Button';
 import { DeferredMenu } from '../../components/DeferredMenu';
+import { ScrollableRegion } from '../../components/ScrollableRegion';
 import { Select, SelectItem } from '../../components/Select';
 import { Sheet } from '../../components/Sheet';
 import { StatusChip } from '../../components/StatusChip';
+import { StatusMessage } from '../../components/StatusMessage';
 import { PDF_STUDIO } from '../../copy/terms';
-import {
-  PdfPageReadingView,
-  readPdfPage,
-  type PdfPageReadingContent,
-} from './PdfPageReadingView';
+import { type PdfPageReadingContent, PdfPageReadingView, readPdfPage } from './PdfPageReadingView';
 import { PdfSettingsPanel } from './PdfSettingsPanel';
 
 export interface FactoryPdfStudioProps {
   project: TechPackProject;
-  revisions: ProjectRevisionRecord[];
-  submissions: SubmissionSnapshotRecord[];
+  revisions: ProjectRevisionSummary[];
+  submissions: SubmissionSnapshotSummary[];
   activeActor: ActorIdentity;
   autosaveStatus: 'saved' | 'unsaved_changes' | 'saving' | 'error';
   savedProjectUpdatedAt?: string;
@@ -90,8 +85,7 @@ export function FactoryPdfStudio({
   const [sourceReferenceId, setSourceReferenceId] = useState<string | undefined>(() =>
     isExternalStaffSnapshotReader && submissions[0] ? submissions[0].id : undefined,
   );
-  const [builtInPresets, setBuiltInPresets] =
-    useState<BuiltInPdfPresetDefinition[]>(BUILT_IN_PDF_PRESETS);
+  const [builtInPresets, setBuiltInPresets] = useState<BuiltInPdfPresetDefinition[]>(BUILT_IN_PDF_PRESETS);
   const [savedPresets, setSavedPresets] = useState<SavedPdfLayoutPresetRecord[]>([]);
   const [selectedPresetKey, setSelectedPresetKey] = useState<string>('compact_sample_room');
 
@@ -100,9 +94,9 @@ export function FactoryPdfStudio({
   const [lastSaveChoiceProjectId, setLastSaveChoiceProjectId] = useState<string | null>(null);
   const [isSavingConfig, setIsSavingConfig] = useState(false);
   const [settingsSheetOpen, setSettingsSheetOpen] = useState(false);
-  const [downloadingOtherFormat, setDownloadingOtherFormat] = useState<'xlsx' | 'csv' | 'zip' | null>(null);
+  const [downloadingOtherFormat, setDownloadingOtherFormat] = useState<'xlsx' | 'csv' | 'pom-csv' | 'zip' | null>(null);
 
-  const handleDownloadOtherFormat = async (format: 'xlsx' | 'csv' | 'zip') => {
+  const handleDownloadOtherFormat = async (format: 'xlsx' | 'csv' | 'pom-csv' | 'zip') => {
     if (downloadingOtherFormat) return;
     setDownloadingOtherFormat(format);
     setStatusMessage(null);
@@ -112,7 +106,9 @@ export function FactoryPdfStudio({
           ? await techPackApiClient.downloadProjectExcel(project.id)
           : format === 'csv'
             ? await techPackApiClient.downloadProjectBomCsv(project.id)
-            : await techPackApiClient.downloadProjectAssetsZip(project.id);
+            : format === 'pom-csv'
+              ? await techPackApiClient.downloadProjectPomCsv(project.id)
+              : await techPackApiClient.downloadProjectAssetsZip(project.id);
       downloadBlob(result.blob, result.fileName);
       setStatusMessage({ type: 'ok', text: `Downloaded ${result.fileName}.` });
     } catch (err) {
@@ -187,14 +183,8 @@ export function FactoryPdfStudio({
   const showingUnsavedPack =
     sourceType === 'live_draft' && autosaveStatus !== 'saved' && !isExternalStaffSnapshotReader;
   const needsSourceChoice = showingUnsavedPack && !useLastSave;
-  const printSettingsKey = JSON.stringify([
-    config,
-    sourceType,
-    sourceType === 'live_draft' ? null : sourceReferenceId,
-  ]);
-  const stalePrintSettings = Boolean(
-    generatedPdf && generatedPdf.previewSettings !== printSettingsKey,
-  );
+  const printSettingsKey = JSON.stringify([config, sourceType, sourceType === 'live_draft' ? null : sourceReferenceId]);
+  const stalePrintSettings = Boolean(generatedPdf && generatedPdf.previewSettings !== printSettingsKey);
   const staleSavedVersion = Boolean(
     generatedPdf?.layoutModel.sourceType === 'live_draft' &&
       savedProjectUpdatedAt &&
@@ -234,9 +224,7 @@ export function FactoryPdfStudio({
         setSavedPresets(presetsRes.savedPresets ?? []);
         setExportHistory(histRes.exports ?? []);
         setProjectLogoAssets(
-          (assetsRes.assets ?? []).filter(
-            a => a.mimeType === 'image/png' || a.mimeType === 'image/jpeg',
-          ),
+          (assetsRes.assets ?? []).filter((a) => a.mimeType === 'image/png' || a.mimeType === 'image/jpeg'),
         );
       } catch {
         // Keep built-in defaults if offline
@@ -261,8 +249,7 @@ export function FactoryPdfStudio({
     ) => {
       const targetCfg = overrideCfg ?? config;
       const targetSrcType = overrideSourceType ?? sourceType;
-      const targetSrcRef =
-        targetSrcType === 'live_draft' ? undefined : (overrideSourceRefId ?? sourceReferenceId);
+      const targetSrcRef = targetSrcType === 'live_draft' ? undefined : (overrideSourceRefId ?? sourceReferenceId);
       if (
         targetSrcType === 'live_draft' &&
         autosaveStatus !== 'saved' &&
@@ -301,15 +288,7 @@ export function FactoryPdfStudio({
         if (request === previewRequestRef.current) setIsGenerating(false);
       }
     },
-    [
-      config,
-      sourceType,
-      sourceReferenceId,
-      autosaveStatus,
-      useLastSave,
-      isExternalStaffSnapshotReader,
-      project.id,
-    ],
+    [config, sourceType, sourceReferenceId, autosaveStatus, useLastSave, isExternalStaffSnapshotReader, project.id],
   );
 
   useEffect(() => {
@@ -320,8 +299,10 @@ export function FactoryPdfStudio({
   }, [project.id, handleGeneratePreview, needsSourceChoice, printSettingsLoaded]);
 
   // Decode actual generated PDF binary via lazy-loaded PDF.js (XFA disabled, no sandbox)
+  const pdfBase64 = generatedPdf?.pdfBase64 ?? null;
   useEffect(() => {
-    if (!generatedPdf?.pdfBase64) return;
+    if (!pdfBase64) return;
+    const encodedPdf = pdfBase64;
     let cancelled = false;
     let loadedDoc: typeof pdfJsDocRef.current = null;
     let activeLoadingTask: { destroy?: () => Promise<void> } | null = null;
@@ -354,13 +335,11 @@ export function FactoryPdfStudio({
           ).toString();
         }
         const loadingTask = pdfjsLib.getDocument({
-          data: decodeBase64(generatedPdf!.pdfBase64),
+          data: decodeBase64(encodedPdf),
           enableXfa: false,
         });
         activeLoadingTask = loadingTask as unknown as { destroy?: () => Promise<void> };
-        const doc = (await loadingTask.promise) as unknown as NonNullable<
-          typeof pdfJsDocRef.current
-        >;
+        const doc = (await loadingTask.promise) as unknown as NonNullable<typeof pdfJsDocRef.current>;
         if (cancelled) {
           safeDestroy(doc, activeLoadingTask);
           return;
@@ -371,12 +350,10 @@ export function FactoryPdfStudio({
         loadedDoc = doc;
         pdfJsDocRef.current = doc;
         setPdfJsLoadedPages(doc.numPages);
-        setPdfDocVersion(v => v + 1);
+        setPdfDocVersion((v) => v + 1);
       } catch (err) {
         if (!cancelled) {
-          setPdfJsRenderError(
-            err instanceof Error ? err.message : 'Could not display the PDF preview.',
-          );
+          setPdfJsRenderError(err instanceof Error ? err.message : 'Could not display the PDF preview.');
         }
       }
     }
@@ -389,7 +366,7 @@ export function FactoryPdfStudio({
         safeDestroy(loadedDoc, activeLoadingTask);
       }
     };
-  }, [generatedPdf?.pdfBase64]);
+  }, [pdfBase64]);
 
   useEffect(() => {
     const viewport = previewViewportRef.current;
@@ -413,7 +390,7 @@ export function FactoryPdfStudio({
     void doc
       .getPage(page)
       .then(readPdfPage)
-      .then(reading => {
+      .then((reading) => {
         if (!cancelled) setPageText({ page, version: pdfDocVersion, reading });
       })
       .catch(() => {
@@ -432,12 +409,12 @@ export function FactoryPdfStudio({
     let cancelled = false;
     let activeRenderTask: { promise: Promise<void>; cancel: () => void } | null = null;
 
-    async function renderPage() {
+    async function renderPage(activeDoc: NonNullable<typeof pdfJsDocRef.current>, activeCanvas: HTMLCanvasElement) {
       setIsRenderingPageCanvas(true);
       setPdfJsRenderError(null);
       try {
-        const safePage = Math.max(1, Math.min(activePageNumber, doc!.numPages));
-        const page = await doc!.getPage(safePage);
+        const safePage = Math.max(1, Math.min(activePageNumber, activeDoc.numPages));
+        const page = await activeDoc.getPage(safePage);
         if (cancelled) return;
 
         const baseViewport = page.getViewport({ scale: 1 });
@@ -447,18 +424,18 @@ export function FactoryPdfStudio({
         const cssViewport = page.getViewport({ scale: cssScale });
         const renderViewport = page.getViewport({ scale: cssScale * dpr });
 
-        canvas!.width = Math.round(renderViewport.width);
-        canvas!.height = Math.round(renderViewport.height);
-        canvas!.style.width = `${Math.round(cssViewport.width)}px`;
-        canvas!.style.height = `${Math.round(cssViewport.height)}px`;
+        activeCanvas.width = Math.round(renderViewport.width);
+        activeCanvas.height = Math.round(renderViewport.height);
+        activeCanvas.style.width = `${Math.round(cssViewport.width)}px`;
+        activeCanvas.style.height = `${Math.round(cssViewport.height)}px`;
 
-        const ctx = canvas!.getContext('2d');
+        const ctx = activeCanvas.getContext('2d');
         if (!ctx) return;
-        ctx.clearRect(0, 0, canvas!.width, canvas!.height);
+        ctx.clearRect(0, 0, activeCanvas.width, activeCanvas.height);
 
         activeRenderTask = page.render({
           canvasContext: ctx,
-          canvas: canvas!,
+          canvas: activeCanvas,
           viewport: renderViewport,
         });
         await activeRenderTask.promise;
@@ -474,7 +451,8 @@ export function FactoryPdfStudio({
       }
     }
 
-    void renderPage();
+    if (!pdfBase64 || pdfDocVersion < 1) return;
+    void renderPage(doc, canvas);
     return () => {
       cancelled = true;
       try {
@@ -483,11 +461,11 @@ export function FactoryPdfStudio({
         // Already done
       }
     };
-  }, [pdfDocVersion, pdfJsLoadedPages, activePageNumber, zoomPercent, generatedPdf?.pdfBase64, previewWidth]);
+  }, [pdfDocVersion, pdfJsLoadedPages, activePageNumber, zoomPercent, pdfBase64, previewWidth]);
 
   const handleApplyPreset = (presetKey: string) => {
     setSelectedPresetKey(presetKey);
-    const saved = savedPresets.find(p => p.id === presetKey);
+    const saved = savedPresets.find((p) => p.id === presetKey);
     const nextCfg = saved
       ? saved.configuration
       : createDefaultPdfConfigurationForPreset(presetKey as PdfLayoutPresetId);
@@ -555,12 +533,8 @@ export function FactoryPdfStudio({
 
   const handleDownloadReadingCopy = () => {
     if (!generatedPdf || !canUsePreview) return;
-    const fileName = generatedPdf.fileName.replace(/\.pdf$/i, '') + '_Reading_copy.html';
-    const markup = buildPdfReadingCopy(
-      generatedPdf.layoutModel,
-      config.includeTableOfContents,
-      config.eastAsianLocale,
-    );
+    const fileName = `${generatedPdf.fileName.replace(/\.pdf$/i, '')}_Reading_copy.html`;
+    const markup = buildPdfReadingCopy(generatedPdf.layoutModel, config.includeTableOfContents, config.eastAsianLocale);
     downloadBlob(new Blob([markup], { type: 'text/html;charset=utf-8' }), fileName);
     setStatusMessage({ type: 'ok', text: 'Reading copy downloaded. Open it in any browser.' });
   };
@@ -610,14 +584,11 @@ export function FactoryPdfStudio({
   const currentPageSummary = useMemo(() => {
     if (!generatedPdf) return null;
     return (
-      generatedPdf.pageSummaries.find(p => p.pageNumber === activePageNumber) ||
-      generatedPdf.pageSummaries[0] ||
-      null
+      generatedPdf.pageSummaries.find((p) => p.pageNumber === activePageNumber) || generatedPdf.pageSummaries[0] || null
     );
   }, [generatedPdf, activePageNumber]);
 
-  const currentPageText =
-    pageText?.page === activePageNumber && pageText.version === pdfDocVersion ? pageText : null;
+  const currentPageText = pageText?.page === activePageNumber && pageText.version === pdfDocVersion ? pageText : null;
 
   const evaluatedSectionMap = useMemo(() => {
     const map = new Map<string, PdfDocumentLayoutModel['sectionEvaluations'][number]>();
@@ -647,8 +618,8 @@ export function FactoryPdfStudio({
     const summary = layoutModel.warningSummary ?? {
       validationErrors: validationErrors.length,
       validationWarnings: validationWarnings.length,
-      missingSections: pdfGaps.filter(w => w.category === 'missing_section').length,
-      brokenLinks: pdfGaps.filter(w => w.category === 'broken_link').length,
+      missingSections: pdfGaps.filter((w) => w.category === 'missing_section').length,
+      brokenLinks: pdfGaps.filter((w) => w.category === 'broken_link').length,
       pdfGaps: pdfGaps.length,
       total: layoutModel.warnings.length,
     };
@@ -663,9 +634,7 @@ export function FactoryPdfStudio({
       parts.push(`${summary.pdfGaps} ${summary.pdfGaps === 1 ? 'PDF gap' : 'PDF gaps'}`);
     }
     if (parts.length === 1) {
-      parts.push(
-        `${summary.total} ${summary.total === 1 ? 'item to check' : 'items to check'}`,
-      );
+      parts.push(`${summary.total} ${summary.total === 1 ? 'item to check' : 'items to check'}`);
     }
     return {
       summary,
@@ -708,10 +677,7 @@ export function FactoryPdfStudio({
   );
 
   return (
-    <div
-      data-testid="pdf-publishing-studio"
-      className="flex min-w-0 flex-col gap-3 font-display text-body text-text"
-    >
+    <div data-testid="pdf-publishing-studio" className="flex min-w-0 flex-col gap-3 font-display text-body text-text">
       {/* Compact single-row action & readiness header */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-panel bg-surface px-3 py-2 xl:flex-nowrap">
         <div className="flex flex-wrap items-center gap-1.5 xl:flex-nowrap">
@@ -744,12 +710,12 @@ export function FactoryPdfStudio({
               }
               disabledKeys={[
                 ...(!canUsePreview ? ['reading_copy', 'print'] : []),
-                ...(downloadingOtherFormat !== null ? ['xlsx', 'csv', 'zip'] : []),
+                ...(downloadingOtherFormat !== null ? ['xlsx', 'csv', 'pom-csv', 'zip'] : []),
               ]}
-              onAction={key => {
+              onAction={(key) => {
                 if (key === 'reading_copy') handleDownloadReadingCopy();
                 else if (key === 'print') handleOpenPdfToPrint();
-                else if (key === 'xlsx' || key === 'csv' || key === 'zip') {
+                else if (key === 'xlsx' || key === 'csv' || key === 'pom-csv' || key === 'zip') {
                   void handleDownloadOtherFormat(key);
                 }
               }}
@@ -773,6 +739,11 @@ export function FactoryPdfStudio({
                   id: 'csv',
                   textValue: 'Materials & trims CSV (.csv)',
                   content: 'Materials & trims CSV (.csv)',
+                },
+                {
+                  id: 'pom-csv',
+                  textValue: 'Measurements (POM) CSV (.csv)',
+                  content: 'Measurements (POM) CSV (.csv)',
                 },
                 {
                   id: 'zip',
@@ -832,14 +803,14 @@ export function FactoryPdfStudio({
                 ...(isGenerating || needsSourceChoice || !printSettingsLoaded ? ['refresh'] : []),
                 ...(isSavingConfig ? ['save'] : []),
                 ...(!canUsePreview ? ['reading_copy', 'print'] : []),
-                ...(downloadingOtherFormat !== null ? ['xlsx', 'csv', 'zip'] : []),
+                ...(downloadingOtherFormat !== null ? ['xlsx', 'csv', 'pom-csv', 'zip'] : []),
               ]}
-              onAction={key => {
+              onAction={(key) => {
                 if (key === 'refresh') void handleGeneratePreview();
                 else if (key === 'save') void handleSaveProjectConfig();
                 else if (key === 'reading_copy') handleDownloadReadingCopy();
                 else if (key === 'print') handleOpenPdfToPrint();
-                else if (key === 'xlsx' || key === 'csv' || key === 'zip') {
+                else if (key === 'xlsx' || key === 'csv' || key === 'pom-csv' || key === 'zip') {
                   void handleDownloadOtherFormat(key);
                 }
               }}
@@ -875,6 +846,11 @@ export function FactoryPdfStudio({
                   content: 'Materials & trims CSV (.csv)',
                 },
                 {
+                  id: 'pom-csv',
+                  textValue: 'Measurements (POM) CSV (.csv)',
+                  content: 'Measurements (POM) CSV (.csv)',
+                },
+                {
                   id: 'zip',
                   textValue: 'Artwork & attached files (.zip)',
                   content: 'Artwork & attached files (.zip)',
@@ -890,14 +866,14 @@ export function FactoryPdfStudio({
             data-testid="pdf-readiness-trigger"
             aria-expanded={warningsOpen}
             aria-controls={warningsOpen ? 'pdf-readiness-panel' : undefined}
-            onClick={() => setWarningsOpen(open => !open)}
-            className="inline-flex min-h-11 max-w-full cursor-pointer items-center gap-1.5 rounded-button bg-wash px-2.5 py-1.5 text-left text-[13px] font-semibold text-text outline-hidden transition-colors duration-(--ui) ease-ui hover:bg-raised focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus xl:shrink-0 xl:whitespace-nowrap"
+            onClick={() => setWarningsOpen((open) => !open)}
+            className="inline-flex min-h-11 max-w-full cursor-pointer items-center gap-1.5 rounded-button bg-wash px-2.5 py-1.5 text-left text-meta font-semibold text-text outline-hidden transition-colors duration-(--ui) ease-ui hover:bg-raised focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus xl:shrink-0 xl:whitespace-nowrap"
           >
             <AlertTriangle aria-hidden className="size-4 shrink-0 text-warning" />
             <span className="min-w-0">{readinessBreakdown.triggerLabel}</span>
             <ChevronRight
               aria-hidden
-              className={`size-4 shrink-0 text-muted transition-transform duration-(--ui) ${warningsOpen ? 'rotate-90' : ''}`}
+              className={`size-4 shrink-0 text-muted transition-transform duration-(--ui) ease-ui ${warningsOpen ? 'rotate-90' : ''}`}
             />
           </button>
         )}
@@ -912,7 +888,7 @@ export function FactoryPdfStudio({
           className="flex flex-col gap-3 rounded-card bg-surface p-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-[15px] text-muted">{PDF_STUDIO.warningsHelp}</p>
+            <p className="text-label text-muted">{PDF_STUDIO.warningsHelp}</p>
             <Button size="small" variant="quiet" onPress={() => setWarningsOpen(false)}>
               Close
             </Button>
@@ -921,15 +897,21 @@ export function FactoryPdfStudio({
           {readinessBreakdown.validationErrors.length > 0 && (
             <div className="flex flex-col gap-1.5 rounded-card bg-wash p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-[15px] font-semibold text-text">
+                <h3 className="text-label font-semibold text-text">
                   Missing in pack ({readinessBreakdown.validationErrors.length} missing)
                 </h3>
-                <span className="text-[13px] text-muted">Same items shown in Check and send</span>
+                <span className="text-meta text-muted">Same items shown in Check and send</span>
               </div>
-              <ul className="list-disc space-y-1 pl-5 text-[15px] text-text [overflow-wrap:anywhere]">
-                {readinessBreakdown.validationErrors.map((warning, index) => (
-                  <li key={`${warning.code}-${index}`}>{warning.message}</li>
-                ))}
+              <ul className="list-disc space-y-1 pl-5 text-label text-text [overflow-wrap:anywhere]">
+                {(() => {
+                  const seenCounts = new Map<string, number>();
+                  return readinessBreakdown.validationErrors.map((warning) => {
+                    const baseKey = `${warning.code}-${warning.message}`;
+                    const occurrence = seenCounts.get(baseKey) ?? 0;
+                    seenCounts.set(baseKey, occurrence + 1);
+                    return <li key={occurrence === 0 ? baseKey : `${baseKey}-${occurrence}`}>{warning.message}</li>;
+                  });
+                })()}
               </ul>
             </div>
           )}
@@ -937,15 +919,21 @@ export function FactoryPdfStudio({
           {readinessBreakdown.validationWarnings.length > 0 && (
             <div className="flex flex-col gap-1.5 rounded-card bg-wash p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-[15px] font-semibold text-text">
+                <h3 className="text-label font-semibold text-text">
                   Items to check ({readinessBreakdown.validationWarnings.length} to check)
                 </h3>
-                <span className="text-[13px] text-muted">Recommended checks from Check and send</span>
+                <span className="text-meta text-muted">Recommended checks from Check and send</span>
               </div>
-              <ul className="list-disc space-y-1 pl-5 text-[15px] text-text [overflow-wrap:anywhere]">
-                {readinessBreakdown.validationWarnings.map((warning, index) => (
-                  <li key={`${warning.code}-${index}`}>{warning.message}</li>
-                ))}
+              <ul className="list-disc space-y-1 pl-5 text-label text-text [overflow-wrap:anywhere]">
+                {(() => {
+                  const seenCounts = new Map<string, number>();
+                  return readinessBreakdown.validationWarnings.map((warning) => {
+                    const baseKey = `${warning.code}-${warning.message}`;
+                    const occurrence = seenCounts.get(baseKey) ?? 0;
+                    seenCounts.set(baseKey, occurrence + 1);
+                    return <li key={occurrence === 0 ? baseKey : `${baseKey}-${occurrence}`}>{warning.message}</li>;
+                  });
+                })()}
               </ul>
             </div>
           )}
@@ -953,16 +941,22 @@ export function FactoryPdfStudio({
           {readinessBreakdown.pdfGaps.length > 0 && (
             <div className="flex flex-col gap-1.5 rounded-card bg-wash p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-[15px] font-semibold text-text">
+                <h3 className="text-label font-semibold text-text">
                   PDF section gaps &amp; links ({readinessBreakdown.pdfGaps.length}{' '}
                   {readinessBreakdown.pdfGaps.length === 1 ? 'PDF gap' : 'PDF gaps'})
                 </h3>
-                <span className="text-[13px] text-muted">PDF-only section and drawing checks</span>
+                <span className="text-meta text-muted">PDF-only section and drawing checks</span>
               </div>
-              <ul className="list-disc space-y-1 pl-5 text-[15px] text-text [overflow-wrap:anywhere]">
-                {readinessBreakdown.pdfGaps.map((warning, index) => (
-                  <li key={`${warning.code}-${index}`}>{warning.message}</li>
-                ))}
+              <ul className="list-disc space-y-1 pl-5 text-label text-text [overflow-wrap:anywhere]">
+                {(() => {
+                  const seenCounts = new Map<string, number>();
+                  return readinessBreakdown.pdfGaps.map((warning) => {
+                    const baseKey = `${warning.code}-${warning.message}`;
+                    const occurrence = seenCounts.get(baseKey) ?? 0;
+                    seenCounts.set(baseKey, occurrence + 1);
+                    return <li key={occurrence === 0 ? baseKey : `${baseKey}-${occurrence}`}>{warning.message}</li>;
+                  });
+                })()}
               </ul>
             </div>
           )}
@@ -971,16 +965,13 @@ export function FactoryPdfStudio({
 
       {/* Unsaved pack choice */}
       {showingUnsavedPack && (
-        <section
-          aria-labelledby="pdf-save-choice-title"
-          className="flex flex-col gap-3 rounded-panel bg-wash p-5"
-        >
-          <h3 id="pdf-save-choice-title" className="text-[18px] font-bold text-text">
+        <section aria-labelledby="pdf-save-choice-title" className="flex flex-col gap-3 rounded-panel bg-wash p-5">
+          <h3 id="pdf-save-choice-title" className="text-subhead font-bold text-text">
             {PDF_STUDIO.unsavedTitle}
           </h3>
-          <p className="text-[15px] text-muted">{PDF_STUDIO.unsavedHelp}</p>
+          <p className="text-label text-muted">{PDF_STUDIO.unsavedHelp}</p>
           {useLastSave && generatedPdf && (
-            <p role="status" className="text-[15px] text-text">
+            <p role="status" className="text-label text-text">
               This preview uses your last saved pack.
             </p>
           )}
@@ -995,10 +986,7 @@ export function FactoryPdfStudio({
             <Button
               size="small"
               isDisabled={
-                isGenerating ||
-                autosaveStatus === 'saving' ||
-                !printSettingsLoaded ||
-                !onSaveProjectBeforeExport
+                isGenerating || autosaveStatus === 'saving' || !printSettingsLoaded || !onSaveProjectBeforeExport
               }
               onPress={() => void saveAndPreview()}
             >
@@ -1008,31 +996,27 @@ export function FactoryPdfStudio({
         </section>
       )}
 
-      {(stalePrintSettings || staleSavedVersion) && (
-        <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash px-4 py-2.5">
-          <p className="text-[15px] text-text">
-            {stalePrintSettings ? PDF_STUDIO.staleSettings : PDF_STUDIO.stalePack}
-          </p>
+      <StatusMessage
+        message={stalePrintSettings ? PDF_STUDIO.staleSettings : staleSavedVersion ? PDF_STUDIO.stalePack : null}
+        tone="info"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash px-4 py-2.5 text-label text-text"
+        action={
           <Button size="small" onPress={() => void handleGeneratePreview()}>
             {PDF_STUDIO.refreshPreview}
           </Button>
-        </div>
-      )}
+        }
+      />
 
-      {statusMessage && (
-        <div
-          role="status"
-          data-testid="pdf-studio-status-banner"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash px-4 py-2.5"
-        >
-          <p className={`text-[15px] ${statusMessage.type === 'err' ? 'text-danger' : 'text-text'}`}>
-            {statusMessage.text}
-          </p>
-          <Button size="small" variant="quiet" onPress={() => setStatusMessage(null)}>
-            Dismiss
-          </Button>
-        </div>
-      )}
+      <StatusMessage
+        testId="pdf-studio-status-banner"
+        message={statusMessage?.text ?? null}
+        tone={statusMessage?.type === 'err' ? 'error' : 'success'}
+        className={`flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash px-4 py-2.5 text-label ${
+          statusMessage?.type === 'err' ? 'text-danger' : 'text-text'
+        }`}
+        onDismiss={() => setStatusMessage(null)}
+        dismissLabel="Dismiss status message"
+      />
 
       {/* Main layout: settings on desktop (left) + PDF preview (right) */}
       <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-12">
@@ -1053,7 +1037,7 @@ export function FactoryPdfStudio({
                 data-testid="btn-pdf-prev-page"
                 className="shrink-0 px-2"
                 isDisabled={!generatedPdf || activePageNumber <= 1}
-                onPress={() => setActivePageNumber(p => Math.max(1, p - 1))}
+                onPress={() => setActivePageNumber((p) => Math.max(1, p - 1))}
               >
                 <ChevronLeft aria-hidden className="size-4" />
               </Button>
@@ -1064,9 +1048,9 @@ export function FactoryPdfStudio({
                     hideLabel
                     compact
                     value={String(activePageNumber)}
-                    onChange={key => key && setActivePageNumber(Number(key))}
+                    onChange={(key) => key && setActivePageNumber(Number(key))}
                   >
-                    {generatedPdf.pageSummaries.map(ps => (
+                    {generatedPdf.pageSummaries.map((ps) => (
                       <SelectItem key={ps.pageNumber} id={String(ps.pageNumber)}>
                         {`Page ${ps.pageNumber} of ${generatedPdf.pageSummaries.length} — ${ps.sectionTitles[0] ?? 'Page'}`}
                       </SelectItem>
@@ -1080,9 +1064,7 @@ export function FactoryPdfStudio({
                 data-testid="btn-pdf-next-page"
                 className="shrink-0 px-2"
                 isDisabled={!generatedPdf || activePageNumber >= generatedPdf.pageSummaries.length}
-                onPress={() =>
-                  setActivePageNumber(p => Math.min(generatedPdf?.pageSummaries.length || 1, p + 1))
-                }
+                onPress={() => setActivePageNumber((p) => Math.min(generatedPdf?.pageSummaries.length || 1, p + 1))}
               >
                 <ChevronRight aria-hidden className="size-4" />
               </Button>
@@ -1102,9 +1084,9 @@ export function FactoryPdfStudio({
                   hideLabel
                   compact
                   value={String(zoomPercent)}
-                  onChange={key => key && setZoomPercent(Number(key) as 75 | 100 | 125 | 150)}
+                  onChange={(key) => key && setZoomPercent(Number(key) as 75 | 100 | 125 | 150)}
                 >
-                  {([75, 100, 125, 150] as const).map(z => (
+                  {([75, 100, 125, 150] as const).map((z) => (
                     <SelectItem key={z} id={String(z)}>
                       {`${z}%`}
                     </SelectItem>
@@ -1119,7 +1101,7 @@ export function FactoryPdfStudio({
                   aria-controls={showPageText ? 'pdf-page-text-region' : undefined}
                   data-testid="btn-toggle-pdf-page-text"
                   className="shrink-0 whitespace-nowrap"
-                  onPress={() => setShowPageText(open => !open)}
+                  onPress={() => setShowPageText((open) => !open)}
                 >
                   {PDF_STUDIO.pageText}
                 </Button>
@@ -1129,14 +1111,13 @@ export function FactoryPdfStudio({
 
           {/* On-demand accessible page text reading view */}
           {generatedPdf && showPageText && (
-            <div
+            <section
               id="pdf-page-text-region"
-              role="region"
               aria-label={`Text from PDF page ${activePageNumber}`}
               className="rounded-panel bg-surface p-4"
             >
               {!currentPageText ? (
-                <p role="status" className="text-[15px] text-muted">
+                <p role="status" className="text-label text-muted">
                   Reading page {activePageNumber}…
                 </p>
               ) : currentPageText.reading ? (
@@ -1146,46 +1127,50 @@ export function FactoryPdfStudio({
                   tableHeaderLabels={generatedPdf.tableHeaderLabels}
                 />
               ) : (
-                <p role="status" className="text-[15px] text-muted">
+                <p role="status" className="text-label text-muted">
                   {PDF_STUDIO.readPageError}
                 </p>
               )}
-            </div>
+            </section>
           )}
 
           {/* Real PDF.js Canvas Preview */}
-          <div
+          <ScrollableRegion
             ref={previewViewportRef}
-            className="min-w-0 overflow-auto rounded-panel bg-wash p-3"
+            aria-label={`PDF page ${activePageNumber} preview viewport`}
+            className="min-w-0 rounded-panel bg-wash p-3"
           >
             {pdfJsRenderError && (
-              <p role="alert" className="mb-3 rounded-card bg-surface p-3 text-[15px] text-danger">
+              <p role="alert" className="mb-3 rounded-card bg-surface p-3 text-label text-danger">
                 {pdfJsRenderError}
               </p>
             )}
 
             {isGenerating && !generatedPdf ? (
-              <p role="status" className="rounded-card bg-surface p-8 text-center text-[15px] text-muted">
+              <p role="status" className="rounded-card bg-surface p-8 text-center text-label text-muted">
                 {PDF_STUDIO.preparingPdf}
               </p>
             ) : (
               <div className="relative mx-auto w-fit rounded-chip bg-raised shadow-md">
                 {isRenderingPageCanvas && (
-                  <p className="absolute top-2 right-2 rounded-chip bg-btn-bg px-2.5 py-1 font-mono text-[13px] text-btn-text">
+                  <p className="absolute top-2 right-2 rounded-chip bg-btn-bg px-2.5 py-1 font-mono text-meta text-btn-text">
                     Page {activePageNumber}…
                   </p>
                 )}
                 <canvas
                   ref={previewCanvasRef}
+                  role="img"
                   data-testid="pdf-preview-canvas"
                   data-renderer="pdfjs-dist-binary"
                   data-pdfjs-pages={pdfJsLoadedPages}
                   aria-label={`PDF page ${activePageNumber} of ${generatedPdf?.pageSummaries.length || 1}`}
-                  className="block max-w-full"
-                />
+                  className="block"
+                >
+                  {`PDF page ${activePageNumber} of ${generatedPdf?.pageSummaries.length || 1}`}
+                </canvas>
               </div>
             )}
-          </div>
+          </ScrollableRegion>
         </div>
       </div>
 

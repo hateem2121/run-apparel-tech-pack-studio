@@ -9,12 +9,20 @@
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && node scripts/check-typography-tokens.mjs",
+    "lint": "biome lint --error-on-warnings .",
+    "format": "biome format --write .",
+    "format:check": "biome format .",
+    "check": "biome ci --error-on-warnings .",
     "test": "node --import tsx scripts/test-local.mjs",
     "test:e2e": "playwright test",
     "test:e2e:fast": "node scripts/test-e2e-fast.mjs",
     "check:speed": "node --import tsx scripts/check-phone-speed.mts",
-    "setup:vectorcraft": "sh scripts/setup-vectorcraft.sh"
+    "check:unused": "knip",
+    "setup:vectorcraft": "sh scripts/setup-vectorcraft.sh",
+    "release:package": "node scripts/package-release.mjs",
+    "release:verify": "node scripts/package-release.mjs --verify",
+    "prepare": "[ ! -e .git ] || lefthook install"
   },
   "dependencies": {
     "@pdf-lib/fontkit": "^1.1.1",
@@ -39,6 +47,7 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
+    "@biomejs/biome": "2.6.11",
     "@playwright/test": "1.65.2",
     "@types/compression": "^1.8.1",
     "@types/express": "^5.0.6",
@@ -47,6 +56,8 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "esbuild": "^0.25.0",
+    "knip": "^6.51.1",
+    "lefthook": "^2.3.3",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
     "typescript": "^7.0.2"

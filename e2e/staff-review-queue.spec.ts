@@ -1,7 +1,7 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
+import type { TechPackProject } from '../src/domain/schemas.ts';
 import { axeViolations, measureScreen, type ScreenMetrics } from './support/metrics.ts';
 import { devHeaders, setTheme, signInAs } from './support/studio.ts';
-import type { TechPackProject } from '../src/domain/schemas.ts';
 
 // Plan 5, Task 2: Staff Review Queue rebuilt on Paper & Ink building blocks.
 
@@ -28,7 +28,11 @@ async function seedSubmission(page: Page, styleName?: string) {
   const code = `RQ5-${Date.now().toString(36).toUpperCase()}-${counter}`;
   const res = await page.request.post('/api/v1/projects', {
     headers: devHeaders('customer_alpha'),
-    data: { styleCode: code, styleName: styleName ?? `Review Queue Pack ${counter}`, categoryId: 'hoodies_sweatshirts' },
+    data: {
+      styleCode: code,
+      styleName: styleName ?? `Review Queue Pack ${counter}`,
+      categoryId: 'hoodies_sweatshirts',
+    },
   });
   expect(res.status(), await res.text()).toBe(201);
   const pack = ((await res.json()) as { project: TechPackProject }).project;
@@ -88,7 +92,9 @@ test('Review queue and More filters drawer are clean under axe in three looks', 
   }
 });
 
-test('Review queue filters by status, opens More filters, assigns to self, and shows customer guard card', async ({ page }, testInfo) => {
+test('Review queue filters by status, opens More filters, assigns to self, and shows customer guard card', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'Functional flow once is enough');
   const { pack, sub } = await seedSubmission(page, 'Filter Queue Parka');
 

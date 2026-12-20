@@ -1,7 +1,7 @@
 import type { TextItem, TextMarkedContent } from 'pdfjs-dist/types/src/display/api';
 
 export function normalizePdfCjkGlyphs(text: string) {
-  return text.replace(/[\u2E80-\u2EFF\u2F00-\u2FD5\uF900-\uFAFF]/gu, character => character.normalize('NFKC'));
+  return text.replace(/[\u2E80-\u2EFF\u2F00-\u2FD5\uF900-\uFAFF]/gu, (character) => character.normalize('NFKC'));
 }
 
 export function collectPdfMarkedText(items: Array<TextItem | TextMarkedContent>) {

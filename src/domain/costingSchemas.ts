@@ -7,11 +7,11 @@ import { IsoDateSchema } from './sampleSchemas';
  * quote currency at a rate typed by hand with its date (no paid rate feed).
  */
 
-export const CurrencyCodeSchema = z.string().regex(/^[A-Z]{3}$/, 'Use a three-letter currency code such as PKR');
+const CurrencyCodeSchema = z.string().regex(/^[A-Z]{3}$/, 'Use a three-letter currency code such as PKR');
 
 const money = z.number().min(0).nullable().default(null);
 
-export const CostLineSchema = z.object({
+const CostLineSchema = z.object({
   id: z.string().min(1),
   bomEntryId: z.string().optional(),
   description: z.string().max(140).default(''),
@@ -38,6 +38,29 @@ export const FactoryQuoteSchema = z.object({
 });
 export type FactoryQuote = z.infer<typeof FactoryQuoteSchema>;
 
+export const MoqTierSchema = z.object({
+  id: z.string().min(1),
+  /** Minimum order quantity for this volume break tier (e.g. 300, 500, 1000). */
+  minQuantity: z.number().int().min(1),
+  /** Optional target FOB per garment in the active tier currency. */
+  targetUnitFob: money,
+  /** Optional unit-cost adjustment for this tier (negative for volume discount, positive for small-run surcharge). */
+  unitCostAdjustment: z.number().finite().nullable().default(null),
+  /** Optional short label for the tier (e.g. "Pilot run", "Core bulk"). */
+  label: z.string().max(60).default(''),
+});
+export type MoqTier = z.infer<typeof MoqTierSchema>;
+
+const LandedCostInputsSchema = z.object({
+  /** Freight per garment in the active tier currency. */
+  freightPerUnit: money,
+  /** Import duty / tariff percentage applied to unit FOB (0–200%). */
+  dutyPct: z.number().min(0).max(200).nullable().default(null),
+  /** Cargo insurance per garment in the active tier currency. */
+  insurancePerUnit: money,
+});
+export type LandedCostInputs = z.infer<typeof LandedCostInputsSchema>;
+
 export const CostingSheetSchema = z.object({
   costCurrency: CurrencyCodeSchema.default('PKR'),
   quoteCurrency: CurrencyCodeSchema.default('USD'),
@@ -55,14 +78,38 @@ export const CostingSheetSchema = z.object({
   overheadPct: z.number().min(0).max(500).default(0),
   /** Margin on the selling price: price = cost / (1 - margin). */
   marginPct: z.number().min(0).max(95).default(0),
+  moqTiers: z.array(MoqTierSchema).default([]),
+  landedCosts: LandedCostInputsSchema.default(() => ({
+    freightPerUnit: null,
+    dutyPct: null,
+    insurancePerUnit: null,
+  })),
   quotes: z.array(FactoryQuoteSchema).default([]),
   notes: z.string().max(1000).default(''),
 });
 export type CostingSheet = z.infer<typeof CostingSheetSchema>;
 
-export interface StoredCosting {
+/** Brand-safe target costing sheet: omits internal factory labour, overhead, margin, and staff notes. */
+export const BrandCostingSheetSchema = CostingSheetSchema.omit({
+  labourCmt: true,
+  overheadPct: true,
+  marginPct: true,
+  notes: true,
+});
+export type BrandCostingSheet = z.infer<typeof BrandCostingSheetSchema>;
+
+export type CostingSheetLike = CostingSheet | BrandCostingSheet;
+export type CostingAudience = 'staff' | 'brand';
+
+/** Strips internal factory cost fields so customer responses never carry them. */
+export function toBrandCostingSheet(sheet: CostingSheetLike): BrandCostingSheet {
+  return BrandCostingSheetSchema.parse(sheet);
+}
+
+export interface StoredCosting<TSheet extends CostingSheetLike = CostingSheet> {
   projectId: string;
-  sheet: CostingSheet;
+  sheet: TSheet;
+  audience?: CostingAudience;
   stateVersion: number;
   updatedAt: string | null;
   updatedByUserId: string | null;

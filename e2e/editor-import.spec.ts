@@ -1,8 +1,8 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 import ExcelJS from 'exceljs';
-import { axeViolations, measureScreen, type ScreenMetrics } from './support/metrics.ts';
-import { devHeaders, openPack, setTheme, setView, signInAs } from './support/studio.ts';
 import type { TechPackProject } from '../src/domain/schemas.ts';
+import { axeViolations, measureScreen, type ScreenMetrics } from './support/metrics.ts';
+import { devHeaders, must, openPack, setTheme, setView, signInAs } from './support/studio.ts';
 
 // Plan 3, Task 10: Bring in a file (import) on StepFlow + Past imports under More.
 
@@ -36,7 +36,11 @@ async function makePack(page: Page) {
 }
 
 const readPack = async (page: Page, id: string) =>
-  ((await (await page.request.get(`/api/v1/projects/${id}`, { headers: devHeaders('customer_alpha') })).json()) as { project: TechPackProject }).project;
+  (
+    (await (await page.request.get(`/api/v1/projects/${id}`, { headers: devHeaders('customer_alpha') })).json()) as {
+      project: TechPackProject;
+    }
+  ).project;
 
 async function openImport(page: Page) {
   await page.getByTestId('editor-bar').getByRole('button', { name: 'More', exact: true }).click();
@@ -57,9 +61,12 @@ test('bring in a file meets the rules at six widths across all five steps', asyn
   test.setTimeout(180_000);
   await signInAs(page, 'customer_alpha');
   const pack = await makePack(page);
-  const base = pack.sizeSystem.sizes.find(s => s.isBaseSize)!;
+  const base = must(
+    pack.sizeSystem.sizes.find((s) => s.isBaseSize),
+    'base size',
+  );
   const pom = pack.pointsOfMeasure[0];
-  const csv = ['POM Code,Point of Measure,Unit,' + base.code, `${pom.pomCode},${pom.name},${pom.unit},68.5`].join('\n');
+  const csv = [`POM Code,Point of Measure,Unit,${base.code}`, `${pom.pomCode},${pom.name},${pom.unit},68.5`].join('\n');
 
   for (const width of WIDTHS) {
     await page.setViewportSize({ width, height: width < 640 ? 844 : 900 });
@@ -111,11 +118,16 @@ test('bring in a file is clean under axe in three looks', async ({ page }) => {
   }
 });
 
-test('CSV and Excel (.xlsx) measurement files import and save through the API, refused file says why, and Past imports lists them', async ({ page }, testInfo) => {
+test('CSV and Excel (.xlsx) measurement files import and save through the API, refused file says why, and Past imports lists them', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'saves a pack; once is enough');
   await signInAs(page, 'customer_alpha');
   const pack = await makePack(page);
-  const base = pack.sizeSystem.sizes.find(s => s.isBaseSize)!;
+  const base = must(
+    pack.sizeSystem.sizes.find((s) => s.isBaseSize),
+    'base size',
+  );
   const pom = pack.pointsOfMeasure[0];
 
   await openPack(page, pack.id);
@@ -132,7 +144,7 @@ test('CSV and Excel (.xlsx) measurement files import and save through the API, r
   await expect(dialog.getByRole('alert')).toContainText(/empty/i);
 
   // 2. CSV file imports and updates measurement via API
-  const csv = ['POM Code,Point of Measure,Unit,' + base.code, `${pom.pomCode},${pom.name},${pom.unit},69.5`].join('\n');
+  const csv = [`POM Code,Point of Measure,Unit,${base.code}`, `${pom.pomCode},${pom.name},${pom.unit},69.5`].join('\n');
   await dialog.getByTestId('import-file-input').setInputFiles({
     name: 'sizes.csv',
     mimeType: 'text/csv',
@@ -147,7 +159,12 @@ test('CSV and Excel (.xlsx) measurement files import and save through the API, r
   await dialog.getByRole('checkbox', { name: /^I reviewed these rows/ }).check();
   await dialog.getByRole('button', { name: 'Bring them in', exact: true }).click();
 
-  await expect.poll(async () => (await readPack(page, pack.id)).pointsOfMeasure.find(p => p.id === pom.id)?.baseSizeValue.value, { timeout: 10_000 }).toBe(69.5);
+  await expect
+    .poll(
+      async () => (await readPack(page, pack.id)).pointsOfMeasure.find((p) => p.id === pom.id)?.baseSizeValue.value,
+      { timeout: 10_000 },
+    )
+    .toBe(69.5);
   await dialog.getByRole('button', { name: 'Done', exact: true }).click();
   await expect(dialog).toBeHidden();
 
@@ -169,7 +186,12 @@ test('CSV and Excel (.xlsx) measurement files import and save through the API, r
   await dialog2.getByRole('checkbox', { name: /^I reviewed these rows/ }).check();
   await dialog2.getByRole('button', { name: 'Bring them in', exact: true }).click();
 
-  await expect.poll(async () => (await readPack(page, pack.id)).pointsOfMeasure.find(p => p.id === pom.id)?.baseSizeValue.value, { timeout: 10_000 }).toBe(73.25);
+  await expect
+    .poll(
+      async () => (await readPack(page, pack.id)).pointsOfMeasure.find((p) => p.id === pom.id)?.baseSizeValue.value,
+      { timeout: 10_000 },
+    )
+    .toBe(73.25);
   await dialog2.getByRole('button', { name: 'Done', exact: true }).click();
 
   // 4. Past imports under More lists both imports and offers Undo

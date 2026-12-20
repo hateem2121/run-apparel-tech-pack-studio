@@ -2,11 +2,14 @@ import { FileText, Paperclip, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import type { ProjectAssetCategory, ProjectAssetRecord, TechPackProject } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
+import { blobToBase64, resolveUploadMimeType } from '../../../services/browserUpload';
 import { Button } from '../../components/Button';
 import { CheckboxRow } from '../../components/CheckboxRow';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { FileUploadButton } from '../../components/FileUploadButton';
 import { Select, SelectItem } from '../../components/Select';
 import { StatusChip } from '../../components/StatusChip';
+import { StatusMessage } from '../../components/StatusMessage';
 import { DRAWINGS_STEP } from '../../copy/terms';
 import {
   ACCEPTED_FILE_EXTENSIONS,
@@ -15,25 +18,6 @@ import {
   FILE_CATEGORY_NAMES,
   MAX_FILE_BYTES,
 } from './drawingChanges';
-
-async function fileToBase64(file: File): Promise<string> {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  }
-  return btoa(binary);
-}
-
-function resolveMimeType(file: File): string {
-  if (file.type) return file.type;
-  const lower = file.name.toLowerCase();
-  if (lower.endsWith('.svg')) return 'image/svg+xml';
-  if (lower.endsWith('.pdf')) return 'application/pdf';
-  if (lower.endsWith('.png')) return 'image/png';
-  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
-  return 'application/octet-stream';
-}
 
 export function FilesSection({
   projectId,
@@ -68,7 +52,7 @@ export function FilesSection({
     setBanner(null);
     try {
       const res = await techPackApiClient.deleteProjectAsset(projectId, target.id);
-      onAssetsChange(assets.filter(a => a.id !== target.id));
+      onAssetsChange(assets.filter((a) => a.id !== target.id));
       if (res.project) {
         onProjectUpdated?.(res.project);
       }
@@ -94,9 +78,9 @@ export function FilesSection({
     setBanner(null);
     setBusy(true);
     try {
-      const mimeType = resolveMimeType(file);
+      const mimeType = resolveUploadMimeType(file);
       const isSvg = mimeType === 'image/svg+xml' || file.name.toLowerCase().endsWith('.svg');
-      const contentBase64OrUtf8 = isSvg ? await file.text() : await fileToBase64(file);
+      const contentBase64OrUtf8 = isSvg ? await file.text() : await blobToBase64(file);
       const res = await techPackApiClient.uploadProjectAsset(projectId, {
         fileName: file.name,
         mimeType,
@@ -128,18 +112,25 @@ export function FilesSection({
         <h3 id="drawings-files-title" className="text-body font-bold">
           {DRAWINGS_STEP.filesTitle} ({assets.length})
         </h3>
-        <p className="text-[15px] text-muted">{DRAWINGS_STEP.filesHelp}</p>
+        <p className="text-label text-muted">{DRAWINGS_STEP.filesHelp}</p>
       </div>
 
-      {banner && (
-        <p
-          role={banner.tone === 'err' ? 'alert' : 'status'}
-          aria-live="polite"
-          className={`rounded-card bg-raised p-3 text-[15px] ${banner.tone === 'err' ? 'text-danger' : 'text-accent'}`}
-        >
-          {banner.text}
-        </p>
-      )}
+      <StatusMessage
+        message={banner?.text ?? assetsError ?? null}
+        tone={banner ? (banner.tone === 'err' ? 'error' : 'success') : 'error'}
+        action={
+          !banner && assetsError && onRetryLoadAssets ? (
+            <Button size="small" isDisabled={assetsLoading} onPress={onRetryLoadAssets}>
+              {assetsLoading ? 'Retrying…' : 'Retry'}
+            </Button>
+          ) : undefined
+        }
+        className={
+          !banner && assetsError
+            ? 'flex flex-wrap items-center justify-between gap-3 rounded-card bg-raised p-4 text-label text-danger'
+            : `rounded-card bg-raised p-3 text-label ${banner?.tone === 'err' ? 'text-danger' : 'text-accent'}`
+        }
+      />
 
       {!isReadOnly && (
         <div className="flex flex-col gap-3 rounded-card bg-raised p-4">
@@ -147,7 +138,7 @@ export function FilesSection({
             <Select
               label="Kind of file"
               value={category}
-              onChange={v => v && setCategory(String(v) as ProjectAssetCategory)}
+              onChange={(v) => v && setCategory(String(v) as ProjectAssetCategory)}
             >
               {Object.entries(FILE_CATEGORY_NAMES).map(([id, label]) => (
                 <SelectItem key={id} id={id}>
@@ -156,21 +147,17 @@ export function FilesSection({
               ))}
             </Select>
             <div className="flex items-end">
-              <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-button border border-line-control bg-surface px-4 text-[15px] font-semibold text-text outline-hidden focus-within:outline-3 focus-within:outline-solid focus-within:outline-focus">
+              <FileUploadButton
+                size="small"
+                accept={ACCEPTED_FILE_EXTENSIONS}
+                isDisabled={busy}
+                onFilesSelected={([file]) => {
+                  void handleUpload(file);
+                }}
+              >
                 <Paperclip aria-hidden className="size-4" />
-                <span>{busy ? 'Uploading…' : DRAWINGS_STEP.uploadFile}</span>
-                <input
-                  type="file"
-                  accept={ACCEPTED_FILE_EXTENSIONS}
-                  disabled={busy}
-                  className="sr-only"
-                  onChange={e => {
-                    const file = e.target.files?.[0];
-                    e.target.value = '';
-                    void handleUpload(file);
-                  }}
-                />
-              </label>
+                {busy ? 'Uploading…' : DRAWINGS_STEP.uploadFile}
+              </FileUploadButton>
             </div>
           </div>
           <CheckboxRow
@@ -181,35 +168,20 @@ export function FilesSection({
         </div>
       )}
 
-      {assetsError && (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-raised p-4 text-[15px] text-danger"
-        >
-          <p className="m-0">{assetsError}</p>
-          {onRetryLoadAssets && (
-            <Button size="small" isDisabled={assetsLoading} onPress={onRetryLoadAssets}>
-              {assetsLoading ? 'Retrying…' : 'Retry'}
-            </Button>
-          )}
-        </div>
-      )}
-
       {assets.length === 0 ? (
         assetsError ? null : (
-          <p className="text-[15px] text-muted">{assetsLoading ? 'Loading files…' : DRAWINGS_STEP.noFiles}</p>
+          <p className="text-label text-muted">{assetsLoading ? 'Loading files…' : DRAWINGS_STEP.noFiles}</p>
         )
       ) : (
         <ul className="grid gap-3 sm:grid-cols-2">
-          {assets.map(asset => {
+          {assets.map((asset) => {
             const isPreviewableImage =
-              asset.mimeType.startsWith('image/') && !asset.mimeType.includes('photoshop') && !asset.mimeType.includes('tiff');
+              asset.mimeType.startsWith('image/') &&
+              !asset.mimeType.includes('photoshop') &&
+              !asset.mimeType.includes('tiff');
             const downloadUrl = `/api/v1/assets/${encodeURIComponent(asset.id)}/download`;
             return (
-              <li
-                key={asset.id}
-                className="flex items-start justify-between gap-3 rounded-card bg-raised p-4"
-              >
+              <li key={asset.id} className="flex items-start justify-between gap-3 rounded-card bg-raised p-4">
                 <div className="flex min-w-0 items-start gap-3">
                   {isPreviewableImage ? (
                     <a
@@ -218,12 +190,7 @@ export function FilesSection({
                       rel="noreferrer"
                       className="block size-16 shrink-0 overflow-hidden rounded-button border border-line bg-surface"
                     >
-                      <img
-                        src={downloadUrl}
-                        alt={asset.fileName}
-                        loading="lazy"
-                        className="size-full object-cover"
-                      />
+                      <img src={downloadUrl} alt={asset.fileName} loading="lazy" className="size-full object-cover" />
                     </a>
                   ) : (
                     <div className="flex size-16 shrink-0 items-center justify-center rounded-button border border-line bg-wash text-muted">
@@ -232,7 +199,7 @@ export function FilesSection({
                   )}
                   <div className="flex min-w-0 flex-col gap-1">
                     <p className="font-semibold text-body [overflow-wrap:anywhere]">{asset.fileName}</p>
-                    <p className="text-[14px] text-muted">
+                    <p className="text-compact text-muted">
                       {describeFileKindLabel(asset.mimeType, asset.fileName)} · {describeFileSize(asset.sizeBytes)}
                     </p>
                     {asset.sanitizedSvgApplied && <StatusChip tone="warning">SVG cleaned</StatusChip>}
@@ -243,7 +210,7 @@ export function FilesSection({
                     href={downloadUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex min-h-9 items-center rounded-button border border-line-control bg-surface px-3 text-[14px] font-semibold text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
+                    className="inline-flex min-h-11 items-center rounded-button border border-line-control bg-surface px-3 text-compact font-semibold text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
                   >
                     Download
                   </a>

@@ -1,10 +1,6 @@
 import { Download, FileDiff, MessageSquarePlus } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
-import {
-  BOM_QUANTITY_UNIT_LABELS,
-  getApplicablePartSizes,
-  isPartSizeAmount,
-} from '../../domain/bomUnits';
+import { BOM_QUANTITY_UNIT_LABELS, getApplicablePartSizes, isPartSizeAmount } from '../../domain/bomUnits';
 import { getBomMaterialLabel } from '../../domain/materialReferences';
 import { filterMeasurements, MEASUREMENTS_PER_PAGE } from '../../domain/measurementList';
 import {
@@ -22,12 +18,12 @@ import type {
 import type { ValidationReadinessReport } from '../../domain/validationEngine';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
+import { ScrollableRegion } from '../components/ScrollableRegion';
 import { SearchField } from '../components/SearchField';
 import { StatusChip } from '../components/StatusChip';
 import { KIND_NAMES, STAFF_REVIEW } from '../copy/terms';
 import { CompareVersionsPanel } from '../editor/check/CompareVersionsPanel';
 import { ReviewDrawingOverlay } from './ReviewDrawingOverlay';
-import { StaffFactoryOverlayPanel } from './StaffFactoryOverlayPanel';
 import {
   formatMeasurementCell,
   formatTolerancePair,
@@ -35,6 +31,7 @@ import {
   type PinFeedbackInput,
   type ReviewSectionTab,
 } from './reviewHelpers';
+import { StaffFactoryOverlayPanel } from './StaffFactoryOverlayPanel';
 
 export interface ReviewSnapshotPanelsProps {
   activeTab: ReviewSectionTab;
@@ -49,21 +46,10 @@ export interface ReviewSnapshotPanelsProps {
   onDownloadFrozenAsset(assetId: string): void;
 }
 
-function scrollReviewTable(event: React.KeyboardEvent<HTMLDivElement>) {
-  const region = event.currentTarget;
-  if (event.target !== region || region.scrollWidth <= region.clientWidth) return;
-  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-    event.preventDefault();
-    region.scrollLeft += event.key === 'ArrowLeft' ? -48 : 48;
-  }
-}
-
 function ReadOnlyPartSizeButton({ part, sizes }: { part: BomEntry; sizes: SizeEntry[] }) {
   const [open, setOpen] = useState(false);
   const applicableSizes = getApplicablePartSizes(part, sizes);
-  const hasOverrides = applicableSizes.some(
-    size => part.sizeVariants?.[size.code]?.quantityOverride != null,
-  );
+  const hasOverrides = applicableSizes.some((size) => part.sizeVariants?.[size.code]?.quantityOverride != null);
   if (!applicableSizes.length || !hasOverrides) return null;
 
   const unit = BOM_QUANTITY_UNIT_LABELS[part.consumptionUnit];
@@ -84,21 +70,19 @@ function ReadOnlyPartSizeButton({ part, sizes }: { part: BomEntry; sizes: SizeEn
       </div>
       <Dialog title="Amounts by size" isOpen={open} onOpenChange={setOpen}>
         <div className="flex flex-col gap-4">
-          <p className="text-[15px] text-muted">
+          <p className="text-label text-muted">
             {part.partCode} · {part.componentName}
           </p>
-          <p className="text-[15px] text-text">
-            {hasUsual
-              ? `Usual amount per garment is ${usualAmount} ${unit}.`
-              : 'No usual amount is saved.'}
+          <p className="text-label text-text">
+            {hasUsual ? `Usual amount per garment is ${usualAmount} ${unit}.` : 'No usual amount is saved.'}
           </p>
           <ul className="flex flex-col gap-2">
-            {applicableSizes.map(size => {
+            {applicableSizes.map((size) => {
               const override = part.sizeVariants?.[size.code]?.quantityOverride;
               return (
                 <li
                   key={size.id}
-                  className="flex items-center justify-between gap-3 rounded-card bg-wash px-4 py-3 text-[15px]"
+                  className="flex items-center justify-between gap-3 rounded-card bg-wash px-4 py-3 text-label"
                 >
                   <span className="font-semibold text-text">{size.code}</span>
                   <span className="font-mono text-muted tabular-nums">
@@ -145,13 +129,13 @@ export function ReviewSnapshotPanels({
   const [measurementPage, setMeasurementPage] = useState(0);
   const [showAllMeasurements, setShowAllMeasurements] = useState(false);
   const [showAllSizes, setShowAllSizes] = useState(false);
-  const measurementTableRef = useRef<HTMLDivElement>(null);
+  const measurementTableRef = useRef<HTMLElement>(null);
 
   const sizeOrder = useMemo(
     () => [...snapshotProject.sizeSystem.sizes].sort((a, b) => a.sortOrder - b.sortOrder),
     [snapshotProject.sizeSystem.sizes],
   );
-  const baseSize = sizeOrder.find(size => size.isBaseSize) ?? sizeOrder[0];
+  const baseSize = sizeOrder.find((size) => size.isBaseSize) ?? sizeOrder[0];
   const displayedSizes = showAllSizes ? sizeOrder : baseSize ? [baseSize] : [];
 
   const filteredMeasurements = useMemo(
@@ -167,71 +151,62 @@ export function ReviewSnapshotPanels({
     const findingsCount = validationReport.findings.length;
     return (
       <div className="flex min-w-0 flex-col gap-5">
-        <h2 className="text-[20px] font-bold text-text">Overview and customer notes</h2>
+        <h2 className="text-heading font-bold text-text">Overview and customer notes</h2>
 
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="flex flex-col gap-1 rounded-card bg-wash p-4">
-            <span className="text-[13px] font-mono text-muted">Submitted by</span>
+            <span className="text-meta font-mono text-muted">Submitted by</span>
             <span className="font-semibold text-text">{submission.submittedByName}</span>
-            <time dateTime={submission.submittedAt} className="font-mono text-[13px] text-muted tabular-nums">
+            <time dateTime={submission.submittedAt} className="font-mono text-meta text-muted tabular-nums">
               {new Date(submission.submittedAt).toLocaleString()}
             </time>
           </div>
           <div className="flex flex-col gap-1 rounded-card bg-wash p-4">
-            <span className="text-[13px] font-mono text-muted">Base size and units</span>
-            <span className="font-mono text-[15px] font-semibold text-text">
-              Base {baseSize?.code ?? 'M'} · {sizeOrder.map(size => size.code).join(', ')} (
+            <span className="text-meta font-mono text-muted">Base size and units</span>
+            <span className="font-mono text-label font-semibold text-text">
+              Base {baseSize?.code ?? 'M'} · {sizeOrder.map((size) => size.code).join(', ')} (
               {snapshotProject.baseMeasurementUnit})
             </span>
-            <span className="font-mono text-[13px] text-muted">
+            <span className="font-mono text-meta text-muted">
               Type: {KIND_NAMES[snapshotProject.style.categoryId] ?? snapshotProject.style.categoryId}
             </span>
           </div>
         </div>
 
         <div className="flex flex-col gap-3 rounded-card bg-wash p-4">
-          <h3 className="text-[15px] font-bold text-text">Customer notes</h3>
-          <p className="text-[15px] text-text">
+          <h3 className="text-label font-bold text-text">Customer notes</h3>
+          <p className="text-label text-text">
             {submission.customerNotes || 'No customer notes were sent with this copy.'}
           </p>
           {submission.developmentQuestions && (
             <div className="flex flex-col gap-1 pt-2">
-              <h4 className="text-[13px] font-mono text-muted">Questions for RUN APPAREL</h4>
-              <p className="text-[15px] text-text">{submission.developmentQuestions}</p>
+              <h4 className="text-meta font-mono text-muted">Questions for RUN APPAREL</h4>
+              <p className="text-label text-text">{submission.developmentQuestions}</p>
             </div>
           )}
           {submission.requestedReviewAreas.length > 0 && (
-            <p className="font-mono text-[13px] text-muted">
-              Focus areas: {submission.requestedReviewAreas.join(' · ')}
-            </p>
+            <p className="font-mono text-meta text-muted">Focus areas: {submission.requestedReviewAreas.join(' · ')}</p>
           )}
         </div>
 
         <div className="flex flex-col gap-3">
-          <h3 className="text-[15px] font-bold text-text">
-            Automated checks at send time ({findingsCount})
-          </h3>
+          <h3 className="text-label font-bold text-text">Automated checks at send time ({findingsCount})</h3>
           {findingsCount === 0 ? (
             <div className="flex items-center gap-2 rounded-card bg-wash p-4">
               <StatusChip tone="done">Ready</StatusChip>
-              <p className="text-[15px] text-text">
-                No missing details or warnings were found on this copy.
-              </p>
+              <p className="text-label text-text">No missing details or warnings were found on this copy.</p>
             </div>
           ) : (
             <ul className="flex flex-col gap-2">
-              {validationReport.findings.map(finding => (
-                <li
-                  key={finding.id}
-                  className="flex flex-col gap-1 rounded-card bg-wash p-4 [overflow-wrap:anywhere]"
-                >
+              {validationReport.findings.map((finding) => (
+                <li key={finding.id} className="flex flex-col gap-1 rounded-card bg-wash p-4 [overflow-wrap:anywhere]">
                   <div className="flex flex-wrap items-center gap-2">
                     <StatusChip tone={finding.severity === 'error' ? 'error' : 'warning'}>
                       {finding.severity === 'error' ? 'Missing' : 'Check'}
                     </StatusChip>
-                    <span className="text-[15px] font-semibold text-text">{finding.title}</span>
+                    <span className="text-label font-semibold text-text">{finding.title}</span>
                   </div>
-                  <p className="text-[15px] text-muted">{finding.detail}</p>
+                  <p className="text-label text-muted">{finding.detail}</p>
                 </li>
               ))}
             </ul>
@@ -239,10 +214,10 @@ export function ReviewSnapshotPanels({
         </div>
 
         <details className="rounded-card bg-wash px-4 py-1">
-          <summary className="flex min-h-11 cursor-pointer items-center text-[15px] font-semibold text-text">
+          <summary className="flex min-h-11 cursor-pointer items-center text-label font-semibold text-text">
             File details
           </summary>
-          <p className="pb-3 font-mono text-[13px] break-all text-muted">
+          <p className="pb-3 font-mono text-meta break-all text-muted">
             Snapshot checksum: {submission.snapshotSha256Hex}
           </p>
         </details>
@@ -254,16 +229,13 @@ export function ReviewSnapshotPanels({
     const canGoBack = measurementStart > 0;
     const canGoForward = measurementStart + displayedMeasurements.length < filteredMeasurements.length;
     const showPager =
-      filteredMeasurements.length > MEASUREMENTS_PER_PAGE ||
-      (showAllMeasurements && filteredMeasurements.length > 0);
+      filteredMeasurements.length > MEASUREMENTS_PER_PAGE || (showAllMeasurements && filteredMeasurements.length > 0);
 
     return (
       <div className="flex min-w-0 flex-col gap-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-[20px] font-bold text-text">Measurements</h2>
-          <span className="font-mono text-[13px] text-muted">
-            Default unit: {snapshotProject.baseMeasurementUnit}
-          </span>
+          <h2 className="text-heading font-bold text-text">Measurements</h2>
+          <span className="font-mono text-meta text-muted">Default unit: {snapshotProject.baseMeasurementUnit}</span>
         </div>
 
         <div className="flex flex-wrap items-end gap-3">
@@ -272,7 +244,7 @@ export function ReviewSnapshotPanels({
               label="Search measurements"
               value={measurementSearch}
               placeholder="Code, name, or how to measure"
-              onChange={value => {
+              onChange={(value) => {
                 setMeasurementSearch(value);
                 setMeasurementPage(0);
                 if (measurementTableRef.current) measurementTableRef.current.scrollLeft = 0;
@@ -280,7 +252,7 @@ export function ReviewSnapshotPanels({
             />
           </div>
           {sizeOrder.length > 1 && displayedMeasurements.length > 0 && (
-            <Button onPress={() => setShowAllSizes(current => !current)}>
+            <Button onPress={() => setShowAllSizes((current) => !current)}>
               {showAllSizes ? 'Show base size only' : 'Show all sizes'}
             </Button>
           )}
@@ -291,7 +263,7 @@ export function ReviewSnapshotPanels({
             aria-label="Measurement pages"
             className="flex flex-wrap items-center justify-between gap-2 rounded-card bg-wash px-4 py-2"
           >
-            <p role="status" className="font-mono text-[13px] text-muted tabular-nums">
+            <p role="status" className="font-mono text-meta text-muted tabular-nums">
               {showAllMeasurements
                 ? `${filteredMeasurements.length} measurements`
                 : `${measurementStart + 1}–${measurementStart + displayedMeasurements.length} of ${filteredMeasurements.length}`}
@@ -302,24 +274,20 @@ export function ReviewSnapshotPanels({
                   <Button
                     size="small"
                     isDisabled={!canGoBack}
-                    onPress={() => setMeasurementPage(current => Math.max(0, current - 1))}
+                    onPress={() => setMeasurementPage((current) => Math.max(0, current - 1))}
                   >
                     Previous
                   </Button>
                   <Button
                     size="small"
                     isDisabled={!canGoForward}
-                    onPress={() => setMeasurementPage(current => current + 1)}
+                    onPress={() => setMeasurementPage((current) => current + 1)}
                   >
                     Next
                   </Button>
                 </>
               )}
-              <Button
-                size="small"
-                variant="quiet"
-                onPress={() => setShowAllMeasurements(current => !current)}
-              >
+              <Button size="small" variant="quiet" onPress={() => setShowAllMeasurements((current) => !current)}>
                 {showAllMeasurements ? `Show ${MEASUREMENTS_PER_PAGE} at a time` : 'Show all'}
               </Button>
             </div>
@@ -327,34 +295,31 @@ export function ReviewSnapshotPanels({
         )}
 
         {filteredMeasurements.length === 0 ? (
-          <p role="status" className="rounded-card bg-wash p-5 text-[15px] text-muted">
+          <p role="status" className="rounded-card bg-wash p-5 text-label text-muted">
             {measurementSearch.trim()
               ? 'No measurements match your search.'
               : 'There are no measurements in this copy.'}
           </p>
         ) : (
-          <div
+          <ScrollableRegion
             ref={measurementTableRef}
             data-scroll-region
-            role="region"
-            tabIndex={0}
             aria-label="Measurements table"
-            onKeyDown={scrollReviewTable}
             className="overflow-x-auto rounded-card bg-surface"
           >
             <table
-              className="w-full border-separate border-spacing-0 text-left text-[15px]"
+              className="w-full border-separate border-spacing-0 text-left text-label"
               style={{ minWidth: 560 + Math.max(0, displayedSizes.length - 1) * 72 }}
             >
               <thead>
-                <tr className="bg-wash font-mono text-[13px] text-muted">
+                <tr className="bg-wash font-mono text-meta text-muted">
                   <th scope="col" className="sticky left-0 z-10 bg-wash px-3 py-3 font-semibold">
                     Code
                   </th>
                   <th scope="col" className="px-3 py-3 font-semibold">
                     Measurement
                   </th>
-                  {displayedSizes.map(size => (
+                  {displayedSizes.map((size) => (
                     <th key={size.id} scope="col" className="px-3 py-3 font-semibold">
                       {baseSize && size.id === baseSize.id ? `Base (${size.code})` : size.code}
                     </th>
@@ -371,31 +336,27 @@ export function ReviewSnapshotPanels({
                 </tr>
               </thead>
               <tbody className="[&_tr+tr>*]:border-t [&_tr+tr>*]:border-line">
-                {displayedMeasurements.map(pom => (
+                {displayedMeasurements.map((pom) => (
                   <tr key={pom.id} className="align-top">
                     <th
                       scope="row"
-                      className="sticky left-0 z-10 max-w-28 bg-surface px-3 py-3 font-mono text-[13px] font-semibold break-words text-text"
+                      className="sticky left-0 z-10 max-w-28 bg-surface px-3 py-3 font-mono text-meta font-semibold break-words text-text"
                     >
                       {pom.pomCode}
                     </th>
                     <td className="px-3 py-3">
                       <div className="font-semibold text-text [overflow-wrap:anywhere]">{pom.name}</div>
                       {pom.measurementMethod && (
-                        <div className="text-[13px] text-muted [overflow-wrap:anywhere]">
-                          {pom.measurementMethod}
-                        </div>
+                        <div className="text-meta text-muted [overflow-wrap:anywhere]">{pom.measurementMethod}</div>
                       )}
                     </td>
-                    {displayedSizes.map(size => {
+                    {displayedSizes.map((size) => {
                       const isBase = Boolean(baseSize && size.id === baseSize.id);
-                      const val = isBase
-                        ? pom.baseSizeValue.value
-                        : pom.gradedValues[size.code]?.value;
+                      const val = isBase ? pom.baseSizeValue.value : pom.gradedValues[size.code]?.value;
                       return (
                         <td
                           key={size.id}
-                          className={`whitespace-nowrap px-3 py-3 font-mono text-[15px] tabular-nums ${
+                          className={`whitespace-nowrap px-3 py-3 font-mono text-label tabular-nums ${
                             isBase ? 'font-bold text-text' : 'text-text'
                           }`}
                         >
@@ -403,7 +364,7 @@ export function ReviewSnapshotPanels({
                         </td>
                       );
                     })}
-                    <td className="whitespace-nowrap px-3 py-3 font-mono text-[13px] text-muted tabular-nums">
+                    <td className="whitespace-nowrap px-3 py-3 font-mono text-meta text-muted tabular-nums">
                       {formatTolerancePair(
                         pom.toleranceMinus.value,
                         pom.tolerancePlus.value,
@@ -411,7 +372,7 @@ export function ReviewSnapshotPanels({
                         snapshotProject.baseMeasurementUnit,
                       )}
                     </td>
-                    <td className="px-3 py-3 text-[13px] text-muted">
+                    <td className="px-3 py-3 text-meta text-muted">
                       {formatVerificationLabel(pom.baseSizeValue.verificationStatus)}
                     </td>
                     <td className="px-3 py-2 text-right">
@@ -439,7 +400,7 @@ export function ReviewSnapshotPanels({
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollableRegion>
         )}
       </div>
     );
@@ -452,29 +413,23 @@ export function ReviewSnapshotPanels({
     return (
       <div className="flex min-w-0 flex-col gap-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-[20px] font-bold text-text">Materials and parts</h2>
-          <span className="font-mono text-[13px] text-muted tabular-nums">
-            {bomCount} {bomCount === 1 ? 'part' : 'parts'} · {matCount}{' '}
-            {matCount === 1 ? 'fabric' : 'fabrics'}
+          <h2 className="text-heading font-bold text-text">Materials and parts</h2>
+          <span className="font-mono text-meta text-muted tabular-nums">
+            {bomCount} {bomCount === 1 ? 'part' : 'parts'} · {matCount} {matCount === 1 ? 'fabric' : 'fabrics'}
           </span>
         </div>
 
         {bomCount === 0 ? (
-          <p className="rounded-card bg-wash p-5 text-[15px] text-muted">
-            No parts were included in this copy.
-          </p>
+          <p className="rounded-card bg-wash p-5 text-label text-muted">No parts were included in this copy.</p>
         ) : (
-          <div
+          <ScrollableRegion
             data-scroll-region
-            role="region"
-            tabIndex={0}
             aria-label="Materials and parts table"
-            onKeyDown={scrollReviewTable}
             className="overflow-x-auto rounded-card bg-surface"
           >
-            <table className="w-full min-w-[540px] border-separate border-spacing-0 text-left text-[15px]">
+            <table className="w-full min-w-[540px] border-separate border-spacing-0 text-left text-label">
               <thead>
-                <tr className="bg-wash font-mono text-[13px] text-muted">
+                <tr className="bg-wash font-mono text-meta text-muted">
                   <th scope="col" className="px-3 py-3 font-semibold">
                     Code
                   </th>
@@ -493,37 +448,31 @@ export function ReviewSnapshotPanels({
                 </tr>
               </thead>
               <tbody className="[&_tr+tr>*]:border-t [&_tr+tr>*]:border-line">
-                {snapshotProject.bomEntries.map(bom => (
+                {snapshotProject.bomEntries.map((bom) => (
                   <tr key={bom.id} className="align-top">
-                    <th scope="row" className="px-3 py-3 font-mono text-[13px] font-semibold text-text">
+                    <th scope="row" className="px-3 py-3 font-mono text-meta font-semibold text-text">
                       {bom.partCode}
                     </th>
                     <td className="px-3 py-3 [overflow-wrap:anywhere]">
                       <div className="font-semibold text-text">{bom.componentName}</div>
-                      <div className="text-[13px] text-muted">
-                        {BOM_COMPONENT_CATEGORY_LABELS[bom.componentCategory]}
-                      </div>
+                      <div className="text-meta text-muted">{BOM_COMPONENT_CATEGORY_LABELS[bom.componentCategory]}</div>
                       {(bom.materialId || bom.materialCode) && (
-                        <div className="text-[13px] text-muted">
+                        <div className="text-meta text-muted">
                           {getBomMaterialLabel(
                             bom,
-                            snapshotProject.materials?.find(material => material.id === bom.materialId),
+                            snapshotProject.materials?.find((material) => material.id === bom.materialId),
                           )}
                         </div>
                       )}
-                      {bom.placement && <div className="text-[13px] text-muted">{bom.placement}</div>}
+                      {bom.placement && <div className="text-meta text-muted">{bom.placement}</div>}
                     </td>
-                    <td className="px-3 py-3 font-mono text-[13px] text-text tabular-nums">
+                    <td className="px-3 py-3 font-mono text-meta text-text tabular-nums">
                       <div>
-                        {bom.consumptionPerUnit.value ?? bom.quantityPerUnit?.value ?? '—'}{' '}
-                        {bom.consumptionUnit}
+                        {bom.consumptionPerUnit.value ?? bom.quantityPerUnit?.value ?? '—'} {bom.consumptionUnit}
                       </div>
-                      <ReadOnlyPartSizeButton
-                        part={bom}
-                        sizes={snapshotProject.sizeSystem.sizes}
-                      />
+                      <ReadOnlyPartSizeButton part={bom} sizes={snapshotProject.sizeSystem.sizes} />
                     </td>
-                    <td className="px-3 py-3 text-[13px] text-muted">{bom.supplierRef || '—'}</td>
+                    <td className="px-3 py-3 text-meta text-muted">{bom.supplierRef || '—'}</td>
                     <td className="px-3 py-2 text-right">
                       <Button
                         size="small"
@@ -549,7 +498,7 @@ export function ReviewSnapshotPanels({
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollableRegion>
         )}
       </div>
     );
@@ -559,30 +508,25 @@ export function ReviewSnapshotPanels({
     return (
       <div className="flex min-w-0 flex-col gap-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-[20px] font-bold text-text">Sewing and seams</h2>
-          <span className="font-mono text-[13px] text-muted tabular-nums">
+          <h2 className="text-heading font-bold text-text">Sewing and seams</h2>
+          <span className="font-mono text-meta text-muted tabular-nums">
             {snapshotProject.constructionSpecs.length}{' '}
             {snapshotProject.constructionSpecs.length === 1 ? 'step' : 'steps'}
           </span>
         </div>
 
         {snapshotProject.constructionSpecs.length === 0 ? (
-          <p className="rounded-card bg-wash p-5 text-[15px] text-muted">
-            No sewing steps were included in this copy.
-          </p>
+          <p className="rounded-card bg-wash p-5 text-label text-muted">No sewing steps were included in this copy.</p>
         ) : (
           <ul className="flex flex-col gap-3">
-            {snapshotProject.constructionSpecs.map(op => (
-              <li
-                key={op.id}
-                className="flex flex-wrap items-start justify-between gap-3 rounded-card bg-wash p-4"
-              >
+            {snapshotProject.constructionSpecs.map((op) => (
+              <li key={op.id} className="flex flex-wrap items-start justify-between gap-3 rounded-card bg-wash p-4">
                 <div className="min-w-0 flex-1 space-y-1 [overflow-wrap:anywhere]">
-                  <p className="font-mono text-[13px] text-muted">
+                  <p className="font-mono text-meta text-muted">
                     {[op.operationCode, op.operationCategory].filter(Boolean).join(' · ')}
                   </p>
                   <p className="font-semibold text-text">{op.areaOrSeam}</p>
-                  <dl className="space-y-1 text-[15px] text-muted">
+                  <dl className="space-y-1 text-label text-muted">
                     {[
                       ['Stitch type', op.stitchTypeIsoCode],
                       ['Seam type', op.seamType],
@@ -641,23 +585,16 @@ export function ReviewSnapshotPanels({
   if (activeTab === 'colorways_artwork') {
     return (
       <div className="flex min-w-0 flex-col gap-5">
-        <h2 className="text-[20px] font-bold text-text">Colours and artwork</h2>
+        <h2 className="text-heading font-bold text-text">Colours and artwork</h2>
 
         <div className="flex flex-col gap-3">
-          <h3 className="text-[15px] font-bold text-text">
-            Colours ({snapshotProject.colorways.length})
-          </h3>
+          <h3 className="text-label font-bold text-text">Colours ({snapshotProject.colorways.length})</h3>
           {snapshotProject.colorways.length === 0 ? (
-            <p className="rounded-card bg-wash p-4 text-[15px] text-muted">
-              No colours were included in this copy.
-            </p>
+            <p className="rounded-card bg-wash p-4 text-label text-muted">No colours were included in this copy.</p>
           ) : (
             <ul className="flex flex-col gap-2">
-              {snapshotProject.colorways.map(cw => (
-                <li
-                  key={cw.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash p-4"
-                >
+              {snapshotProject.colorways.map((cw) => (
+                <li key={cw.id} className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash p-4">
                   <div className="flex min-w-0 items-center gap-3">
                     {cw.hexPreview && (
                       <span
@@ -670,13 +607,11 @@ export function ReviewSnapshotPanels({
                       <p className="font-semibold text-text">
                         {cw.code} — {cw.name}
                       </p>
-                      <p className="font-mono text-[13px] text-muted">
+                      <p className="font-mono text-meta text-muted">
                         Ref: {cw.pantoneOrColorRef.value || '—'} · Status: {cw.status}
                       </p>
-                      <p className="text-[13px] text-muted">
-                        {cw.physicalSwatchApproved
-                          ? 'Physical swatch approved'
-                          : 'Physical swatch not approved'}
+                      <p className="text-meta text-muted">
+                        {cw.physicalSwatchApproved ? 'Physical swatch approved' : 'Physical swatch not approved'}
                         {cw.hexPreview ? ` · Screen preview ${cw.hexPreview}` : ''}
                       </p>
                     </div>
@@ -704,25 +639,22 @@ export function ReviewSnapshotPanels({
         </div>
 
         <div className="flex flex-col gap-3">
-          <h3 className="text-[15px] font-bold text-text">
+          <h3 className="text-label font-bold text-text">
             Artwork and prints ({snapshotProject.decorationSpecs.length})
           </h3>
           {snapshotProject.decorationSpecs.length === 0 ? (
-            <p className="rounded-card bg-wash p-4 text-[15px] text-muted">
+            <p className="rounded-card bg-wash p-4 text-label text-muted">
               No artwork items were included in this copy.
             </p>
           ) : (
             <ul className="flex flex-col gap-2">
-              {snapshotProject.decorationSpecs.map(dec => (
-                <li
-                  key={dec.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash p-4"
-                >
+              {snapshotProject.decorationSpecs.map((dec) => (
+                <li key={dec.id} className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash p-4">
                   <div className="min-w-0 [overflow-wrap:anywhere]">
                     <p className="font-semibold text-text">
                       {dec.code} — {dec.name} ({dec.method})
                     </p>
-                    <p className="font-mono text-[13px] text-muted">
+                    <p className="font-mono text-meta text-muted">
                       Placement: {dec.placement} · Size: {dec.dimensionsSpec.value || '—'}
                     </p>
                   </div>
@@ -755,28 +687,25 @@ export function ReviewSnapshotPanels({
     const qualityList = snapshotProject.qualityRequirements ?? [];
     return (
       <div className="flex min-w-0 flex-col gap-5">
-        <h2 className="text-[20px] font-bold text-text">Labels, packing and quality</h2>
+        <h2 className="text-heading font-bold text-text">Labels, packing and quality</h2>
 
         <div className="flex flex-col gap-3">
-          <h3 className="text-[15px] font-bold text-text">
+          <h3 className="text-label font-bold text-text">
             Labels and packing ({snapshotProject.labelPackagingSpecs.length})
           </h3>
           {snapshotProject.labelPackagingSpecs.length === 0 ? (
-            <p className="rounded-card bg-wash p-4 text-[15px] text-muted">
+            <p className="rounded-card bg-wash p-4 text-label text-muted">
               No label or packing items were included in this copy.
             </p>
           ) : (
             <ul className="flex flex-col gap-2">
-              {snapshotProject.labelPackagingSpecs.map(lp => (
-                <li
-                  key={lp.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash p-4"
-                >
+              {snapshotProject.labelPackagingSpecs.map((lp) => (
+                <li key={lp.id} className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash p-4">
                   <div className="min-w-0 [overflow-wrap:anywhere]">
                     <p className="font-semibold text-text">
                       {lp.type.replaceAll('_', ' ')} — {lp.placement}
                     </p>
-                    <p className="text-[15px] text-muted">
+                    <p className="text-label text-muted">
                       {lp.careOrContentText || lp.attachmentMethod || lp.dimensionsSpec.value || '—'}
                     </p>
                   </div>
@@ -803,25 +732,21 @@ export function ReviewSnapshotPanels({
         </div>
 
         <div className="flex flex-col gap-3">
-          <h3 className="text-[15px] font-bold text-text">Quality checks ({qualityList.length})</h3>
+          <h3 className="text-label font-bold text-text">Quality checks ({qualityList.length})</h3>
           {qualityList.length === 0 ? (
-            <p className="rounded-card bg-wash p-4 text-[15px] text-muted">
+            <p className="rounded-card bg-wash p-4 text-label text-muted">
               No quality checks were included in this copy.
             </p>
           ) : (
             <ul className="flex flex-col gap-2">
-              {qualityList.map(qc => (
-                <li
-                  key={qc.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash p-4"
-                >
+              {qualityList.map((qc) => (
+                <li key={qc.id} className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash p-4">
                   <div className="min-w-0 [overflow-wrap:anywhere]">
                     <p className="font-semibold text-text">
                       {qc.code} — {qc.requiredSpecification}
                     </p>
-                    <p className="text-[15px] text-muted">
-                      Pass rule: {qc.acceptanceCriteria.value || '—'} · Standard:{' '}
-                      {qc.testMethodStandard || '—'}
+                    <p className="text-label text-muted">
+                      Pass rule: {qc.acceptanceCriteria.value || '—'} · Standard: {qc.testMethodStandard || '—'}
                     </p>
                   </div>
                   <Button
@@ -857,30 +782,24 @@ export function ReviewSnapshotPanels({
     return (
       <div className="flex min-w-0 flex-col gap-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-[20px] font-bold text-text">Shared files</h2>
-          <span className="font-mono text-[13px] text-muted tabular-nums">
+          <h2 className="text-heading font-bold text-text">Shared files</h2>
+          <span className="font-mono text-meta text-muted tabular-nums">
             {frozenAssets.length} {frozenAssets.length === 1 ? 'file' : 'files'}
           </span>
         </div>
-        <p className="text-[15px] text-muted">
+        <p className="text-label text-muted">
           Locked copies saved when the customer sent this round. Later draft edits never change these files.
         </p>
         {frozenAssets.length === 0 ? (
-          <p className="rounded-card bg-wash p-5 text-[15px] text-muted">
-            No files were attached to this copy.
-          </p>
+          <p className="rounded-card bg-wash p-5 text-label text-muted">No files were attached to this copy.</p>
         ) : (
           <ul className="flex flex-col gap-2">
-            {frozenAssets.map(asset => (
-              <li
-                key={asset.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash p-4"
-              >
+            {frozenAssets.map((asset) => (
+              <li key={asset.id} className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash p-4">
                 <div className="min-w-0 [overflow-wrap:anywhere]">
                   <p className="font-semibold text-text">{asset.fileName}</p>
-                  <p className="font-mono text-[13px] text-muted tabular-nums">
-                    {asset.assetCategory} · {(asset.sizeBytes / 1024).toFixed(1)} KB ·{' '}
-                    {asset.sha256Hex.slice(0, 12)}…
+                  <p className="font-mono text-meta text-muted tabular-nums">
+                    {asset.assetCategory} · {(asset.sizeBytes / 1024).toFixed(1)} KB · {asset.sha256Hex.slice(0, 12)}…
                   </p>
                 </div>
                 <Button
@@ -904,14 +823,10 @@ export function ReviewSnapshotPanels({
       {siblingSubmissions.length < 2 ? (
         <div className="flex flex-col items-start gap-2 rounded-card bg-wash p-5">
           <FileDiff aria-hidden className="size-5 text-muted" />
-          <p className="text-[15px] text-muted">{STAFF_REVIEW.compareEmpty}</p>
+          <p className="text-label text-muted">{STAFF_REVIEW.compareEmpty}</p>
         </div>
       ) : (
-        <CompareVersionsPanel
-          key={submission.id}
-          submissions={siblingSubmissions}
-          initialTargetId={submission.id}
-        />
+        <CompareVersionsPanel key={submission.id} submissions={siblingSubmissions} initialTargetId={submission.id} />
       )}
     </div>
   );

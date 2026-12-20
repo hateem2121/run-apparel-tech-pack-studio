@@ -1,10 +1,12 @@
 import { resolveFibre } from './fibreNames';
-import type { ThreeDMaterial } from './threeDSchemas';
 import type { MaterialSpec, TechPackProject } from './schemas';
+import type { ThreeDMaterial } from './threeDSchemas';
 
 export const MAX_U3M_BYTES = 50 * 1024 * 1024;
 
-export type U3mParseResult = { ok: true; material: Omit<ThreeDMaterial, 'importedAt' | 'importedByUserId' | 'fileName'> } | { ok: false; error: string };
+export type U3mParseResult =
+  | { ok: true; material: Omit<ThreeDMaterial, 'importedAt' | 'importedByUserId' | 'fileName'> }
+  | { ok: false; error: string };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -26,10 +28,14 @@ export function parseU3mJson(text: string): U3mParseResult {
   if (!name) return { ok: false, error: 'The U3M material has no name.' };
   const physics = isRecord(material.physics) ? material.physics : {};
   const number = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null);
-  const parts = isRecord(physics.composition) && Array.isArray(physics.composition.parts) ? physics.composition.parts : [];
+  const parts =
+    isRecord(physics.composition) && Array.isArray(physics.composition.parts) ? physics.composition.parts : [];
   const composition = parts
     .filter(isRecord)
-    .map((part) => ({ fibre: String(part.type ?? 'unknown').slice(0, 60), percentage: Math.round((number(part.ratio) ?? 0) * 1000) / 10 }))
+    .map((part) => ({
+      fibre: String(part.type ?? 'unknown').slice(0, 60),
+      percentage: Math.round((number(part.ratio) ?? 0) * 1000) / 10,
+    }))
     .filter((part) => part.percentage > 0);
   return {
     ok: true,
@@ -61,7 +67,10 @@ async function readCapped(stream: ReadableStream<Uint8Array>): Promise<Uint8Arra
   }
   const out = new Uint8Array(total);
   let at = 0;
-  for (const chunk of chunks) { out.set(chunk, at); at += chunk.byteLength; }
+  for (const chunk of chunks) {
+    out.set(chunk, at);
+    at += chunk.byteLength;
+  }
   return out;
 }
 
@@ -82,7 +91,10 @@ async function readPackage(bytes: Uint8Array): Promise<string> {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let end = -1;
   for (let index = bytes.length - 22; index >= Math.max(0, bytes.length - 65_557); index--) {
-    if (view.getUint32(index, true) === 0x06054b50) { end = index; break; }
+    if (view.getUint32(index, true) === 0x06054b50) {
+      end = index;
+      break;
+    }
   }
   if (end < 0) throw new Error('This U3M package is not a readable zip file.');
   const entries = view.getUint16(end + 10, true);
@@ -99,8 +111,10 @@ async function readPackage(bytes: Uint8Array): Promise<string> {
     const name = new TextDecoder().decode(bytes.subarray(offset + 46, offset + 46 + nameLength));
     offset += 46 + nameLength + extraLength + commentLength;
     if (!/\.u3m$/i.test(name)) continue;
-    if (size > MAX_U3M_BYTES || compressedSize > MAX_U3M_BYTES) throw new Error('The material description in this package is too large.');
-    if (view.getUint32(localOffset, true) !== 0x04034b50) throw new Error('This U3M package is damaged or not a zip file.');
+    if (size > MAX_U3M_BYTES || compressedSize > MAX_U3M_BYTES)
+      throw new Error('The material description in this package is too large.');
+    if (view.getUint32(localOffset, true) !== 0x04034b50)
+      throw new Error('This U3M package is damaged or not a zip file.');
     const localNameLength = view.getUint16(localOffset + 26, true);
     const localExtraLength = view.getUint16(localOffset + 28, true);
     const start = localOffset + 30 + localNameLength + localExtraLength;
@@ -130,9 +144,14 @@ export function stampThreeDImportsOnSave<T extends Pick<MaterialSpec, 'id' | 'th
     const linked = material.threeDMaterial;
     if (!linked) return material;
     const before = stored.get(material.id);
-    const same = before && before.u3mId === linked.u3mId && before.name === linked.name && before.fileName === linked.fileName
-      && before.weightGsm === linked.weightGsm && before.thicknessMm === linked.thicknessMm
-      && JSON.stringify(before.composition) === JSON.stringify(linked.composition);
+    const same =
+      before &&
+      before.u3mId === linked.u3mId &&
+      before.name === linked.name &&
+      before.fileName === linked.fileName &&
+      before.weightGsm === linked.weightGsm &&
+      before.thicknessMm === linked.thicknessMm &&
+      JSON.stringify(before.composition) === JSON.stringify(linked.composition);
     return {
       ...material,
       threeDMaterial: same
@@ -161,7 +180,13 @@ export function threeDFindings(project: Pick<TechPackProject, 'materials'>): Thr
     const linked = (material as MaterialSpec).threeDMaterial;
     if (!linked) continue;
     const spec = material.weightSpec.value;
-    if (linked.weightGsm !== null && spec !== null && material.weightUnit === 'gsm' && spec > 0 && Math.abs(linked.weightGsm - spec) / spec > 0.05) {
+    if (
+      linked.weightGsm !== null &&
+      spec !== null &&
+      material.weightUnit === 'gsm' &&
+      spec > 0 &&
+      Math.abs(linked.weightGsm - spec) / spec > 0.05
+    ) {
       findings.push({
         id: `3dm1_${material.id}`,
         ruleId: '3DM-001',
@@ -174,8 +199,12 @@ export function threeDFindings(project: Pick<TechPackProject, 'materials'>): Thr
         remediationHint: 'Use the U3M scan of the approved fabric, or correct the spec.',
       });
     }
-    const specFibres = new Set(material.compositionFibers.map((fiber) => resolveFibre(fiber.fiberName)?.id ?? fiber.fiberName.toLowerCase()));
-    const fileFibres = new Set(linked.composition.map((part) => resolveFibre(part.fibre)?.id ?? part.fibre.toLowerCase()));
+    const specFibres = new Set(
+      material.compositionFibers.map((fiber) => resolveFibre(fiber.fiberName)?.id ?? fiber.fiberName.toLowerCase()),
+    );
+    const fileFibres = new Set(
+      linked.composition.map((part) => resolveFibre(part.fibre)?.id ?? part.fibre.toLowerCase()),
+    );
     if (specFibres.size > 0 && fileFibres.size > 0 && [...fileFibres].some((fibre) => !specFibres.has(fibre))) {
       findings.push({
         id: `3dm2_${material.id}`,

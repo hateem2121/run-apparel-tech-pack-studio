@@ -26,7 +26,7 @@ export type SaveAttempt = { input: string; key: string };
 export function keyForSaveAttempt(previous: SaveAttempt | null, input: object): SaveAttempt {
   const request = JSON.stringify(input);
   if (previous?.input === request) return previous;
-  const key = Array.from(crypto.getRandomValues(new Uint32Array(4)), value =>
+  const key = Array.from(crypto.getRandomValues(new Uint32Array(4)), (value) =>
     value.toString(16).padStart(8, '0'),
   ).join('');
   return { input: request, key };
@@ -56,9 +56,7 @@ export const QUEUE_STATUS_OPTIONS: ReadonlyArray<readonly [StaffQueueFilterInput
   ['archived', 'Archived'],
 ];
 
-export const QUEUE_ASSIGNMENT_OPTIONS: ReadonlyArray<
-  readonly [StaffQueueFilterInput['assignment'], string]
-> = [
+export const QUEUE_ASSIGNMENT_OPTIONS: ReadonlyArray<readonly [StaffQueueFilterInput['assignment'], string]> = [
   ['all', 'All reviewers'],
   ['unassigned', 'Unassigned'],
   ['assigned_to_me', 'Assigned to me'],
@@ -135,7 +133,7 @@ export const REVIEW_SECTIONS: ReadonlyArray<{ id: ReviewSectionTab; label: strin
 ];
 
 export function priorityLabel(priority: FeedbackPriority): string {
-  return FEEDBACK_PRIORITIES.find(item => item.value === priority)?.label ?? priority;
+  return FEEDBACK_PRIORITIES.find((item) => item.value === priority)?.label ?? priority;
 }
 
 export function priorityTone(priority: FeedbackPriority): StatusTone {
@@ -168,9 +166,7 @@ export const REVIEW_DECISION_OPTIONS: ReadonlyArray<readonly [ReviewDecisionActi
   ['staff_accepted', 'Accept technical review'],
 ];
 
-export function formatDecisionLabel(
-  decision: SubmissionReviewDecisionRecord['decision'],
-): string {
+export function formatDecisionLabel(decision: SubmissionReviewDecisionRecord['decision']): string {
   switch (decision) {
     case 'comment_only':
       return 'Leave a comment';
@@ -225,11 +221,7 @@ export function formatDrawingPinLabel(drawingTitle: string, x: number, y: number
   return `${drawingTitle} (${x}, ${y})`;
 }
 
-export function formatMeasurementCell(
-  value: number | null | undefined,
-  unit: string,
-  baseUnit: string,
-): string {
+export function formatMeasurementCell(value: number | null | undefined, unit: string, baseUnit: string): string {
   if (value == null) return '—';
   const suffix = unit === baseUnit ? '' : ` ${unit}`;
   return `${value}${suffix}`;

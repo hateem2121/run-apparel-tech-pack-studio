@@ -23,7 +23,12 @@ export const FIT_NAMES: Record<TechPackProject['style']['targetGenderOrFit'], st
   not_applicable: 'Does not apply',
 };
 
-export function setStyleField(project: TechPackProject, field: StyleField, value: string, nowIso: string): TechPackProject {
+export function setStyleField(
+  project: TechPackProject,
+  field: StyleField,
+  value: string,
+  nowIso: string,
+): TechPackProject {
   if (field === 'folder') {
     if (project.organization.folder === value) return project;
     return { ...project, organization: { ...project.organization, folder: value }, updatedAt: nowIso };
@@ -36,13 +41,30 @@ const regrade = (project: TechPackProject, sizes: SizeEntry[], actorId: string, 
   recalculateAllProjectPoms(project.pointsOfMeasure, sizes, actorId, project.revisionNumber, nowIso).poms;
 
 const CANONICAL_SIZE_ORDER = [
-  '4XS', 'XXXXS', '3XS', 'XXXS', '2XS', 'XXS', 'XS', 'S', 'M', 'L',
-  'XL', '2XL', 'XXL', '3XL', 'XXXL', '4XL', 'XXXXL', '5XL', '6XL', '7XL', '8XL',
+  '4XS',
+  'XXXXS',
+  '3XS',
+  'XXXS',
+  '2XS',
+  'XXS',
+  'XS',
+  'S',
+  'M',
+  'L',
+  'XL',
+  '2XL',
+  'XXL',
+  '3XL',
+  'XXXL',
+  '4XL',
+  'XXXXL',
+  '5XL',
+  '6XL',
+  '7XL',
+  '8XL',
 ] as const;
 
-const CANONICAL_SIZE_RANK = new Map<string, number>(
-  CANONICAL_SIZE_ORDER.map((code, index) => [code, index]),
-);
+const CANONICAL_SIZE_RANK = new Map<string, number>(CANONICAL_SIZE_ORDER.map((code, index) => [code, index]));
 
 function sizeRank(code: string): { kind: 'alpha' | 'num' | 'other'; value: number } {
   const upper = code.trim().toUpperCase();
@@ -81,10 +103,17 @@ function sortSizeEntriesCanonical(entries: SizeEntry[]): SizeEntry[] {
 export type SizeChange = { project: TechPackProject } | { error: string };
 
 /** Adds a size in canonical order (or at the end if custom). The code is trimmed and put in capitals; duplicates are refused. */
-export function addSize(project: TechPackProject, rawCode: string, rawLabel: string, actorId: string, nowIso: string): SizeChange {
+export function addSize(
+  project: TechPackProject,
+  rawCode: string,
+  rawLabel: string,
+  actorId: string,
+  nowIso: string,
+): SizeChange {
   const code = rawCode.trim().toUpperCase();
   if (!code) return { error: 'Type a size code, such as XXL.' };
-  if (project.sizeSystem.sizes.some(size => size.code === code)) return { error: `${code} is already a size in this pack.` };
+  if (project.sizeSystem.sizes.some((size) => size.code === code))
+    return { error: `${code} is already a size in this pack.` };
   const entry: SizeEntry = {
     id: `sz_${Date.parse(nowIso)}_${Math.random().toString(36).slice(2, 8)}`,
     code,
@@ -116,7 +145,7 @@ export function moveSize(
   nowIso: string,
 ): SizeChange {
   const ordered = [...project.sizeSystem.sizes].sort((a, b) => a.sortOrder - b.sortOrder);
-  const idx = ordered.findIndex(s => s.id === sizeId);
+  const idx = ordered.findIndex((s) => s.id === sizeId);
   const target = idx + direction;
   if (idx < 0 || target < 0 || target >= ordered.length) return { project };
   const next = [...ordered];
@@ -134,14 +163,14 @@ export function moveSize(
 
 /** Removes a size and prunes orphaned gradedValues keys. The starting size and the only size stay. */
 export function removeSize(project: TechPackProject, sizeId: string, actorId: string, nowIso: string): SizeChange {
-  const size = project.sizeSystem.sizes.find(entry => entry.id === sizeId);
+  const size = project.sizeSystem.sizes.find((entry) => entry.id === sizeId);
   if (!size) return { error: 'That size is not in this pack.' };
   if (size.isBaseSize) return { error: 'Choose another starting size before you remove this one.' };
   if (project.sizeSystem.sizes.length <= 1) return { error: 'A pack needs at least one size.' };
   const sizes = project.sizeSystem.sizes
-    .filter(entry => entry.id !== sizeId)
+    .filter((entry) => entry.id !== sizeId)
     .map((entry, index) => ({ ...entry, sortOrder: index }));
-  const cleanedPoms = project.pointsOfMeasure.map(pom => {
+  const cleanedPoms = project.pointsOfMeasure.map((pom) => {
     if (!(size.code in pom.gradedValues)) return pom;
     const { [size.code]: _removed, ...rest } = pom.gradedValues;
     return { ...pom, gradedValues: rest };

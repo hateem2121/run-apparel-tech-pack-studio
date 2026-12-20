@@ -1,22 +1,34 @@
 import { BookMarked, Layers, Link2, Palette, Plus, Scissors, Trash2, Unlink } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { inferMaterialClass } from '../../../domain/bomSyncEngine';
 import { approvedLabDip } from '../../../domain/colourApprovalEngine';
 import { validateMaterialFiberComposition } from '../../../domain/manufacturingEngine';
 import {
-  GARMENT_LAYER_LABELS,
-  TRIM_SUBTYPE_LABELS,
   type BomConsumptionUnit,
+  GARMENT_LAYER_LABELS,
   type GarmentLayer,
   type TechPackProject,
+  TRIM_SUBTYPE_LABELS,
 } from '../../../domain/schemas';
 import { Button } from '../../components/Button';
 import { StatusChip } from '../../components/StatusChip';
+import { StatusMessage } from '../../components/StatusMessage';
+import { Tab, TabList, TabPanel, Tabs } from '../../components/Tabs';
 import { TechnicalDetailsDisclosure } from '../../components/TechnicalDetailsDisclosure';
 import { MATERIALS_STEP } from '../../copy/terms';
-import type { EditorView } from '../EditorFrame';
-import { ColourSheet } from './ColourSheet';
+import {
+  type ConsumeFocusTarget,
+  focusElementSafely,
+  type PendingFocusTarget,
+  resolveMaterialsFocusPlan,
+  VALIDATION_HIGHLIGHT_MS,
+  VALIDATION_HIGHLIGHT_RING,
+} from '../focusTarget';
 import { ColorwayMatrixSection } from './ColorwayMatrixSection';
+import { ColourSheet } from './ColourSheet';
+import { type LibraryPickerKind, MaterialLibraryDrawer } from './MaterialLibraryDrawer';
+import { MaterialSheet } from './MaterialSheet';
+import { MaterialsExpertTables } from './MaterialsExpertTables';
 import {
   addColour,
   addMaterial,
@@ -30,25 +42,18 @@ import {
   removePart,
   setPartSizeAmounts,
 } from './materialChanges';
-import { MaterialsExpertTables } from './MaterialsExpertTables';
-import { MaterialLibraryDrawer, type LibraryPickerKind } from './MaterialLibraryDrawer';
-import { MaterialSheet } from './MaterialSheet';
 import { OrderQuantitiesSection } from './OrderQuantitiesSection';
-import {
-  ConfirmRemovePartDialog,
-  ConfirmUnitDialog,
-  PartSheet,
-  PartSizeAmountsDialog,
-} from './PartSheet';
+import { ConfirmRemovePartDialog, ConfirmUnitDialog, PartSheet, PartSizeAmountsDialog } from './PartSheet';
 import { TrimSheet } from './TrimSheet';
 
 export type MaterialsStepProps = {
   project: TechPackProject;
   isReadOnly: boolean;
   actorId: string;
-  view?: EditorView;
   onChange(next: TechPackProject): void;
   onReloadProject?: () => void;
+  focusTarget?: PendingFocusTarget | null;
+  onConsumeFocusTarget?: ConsumeFocusTarget;
 };
 
 type Step3Tab = 'fabrics' | 'trims' | 'colours';
@@ -74,21 +79,18 @@ export function MaterialsStep({
   actorId,
   onChange,
   onReloadProject,
+  focusTarget,
+  onConsumeFocusTarget,
 }: MaterialsStepProps) {
   const allMaterials = project.materials ?? [];
   const parts = project.bomEntries;
   const colours = project.colorways;
 
-  const fabrics = useMemo(
-    () => allMaterials.filter(m => inferMaterialClass(m) === 'fabric'),
-    [allMaterials],
-  );
-  const trims = useMemo(
-    () => allMaterials.filter(m => inferMaterialClass(m) === 'trim'),
-    [allMaterials],
-  );
+  const fabrics = useMemo(() => allMaterials.filter((m) => inferMaterialClass(m) === 'fabric'), [allMaterials]);
+  const trims = useMemo(() => allMaterials.filter((m) => inferMaterialClass(m) === 'trim'), [allMaterials]);
 
   const [activeTab, setActiveTab] = useState<Step3Tab>('fabrics');
+  const [highlightedEntityId, setHighlightedEntityId] = useState<string | null>(null);
   const [editingMaterialId, setEditingMaterialId] = useState<string | null>(null);
   const [editingTrimId, setEditingTrimId] = useState<string | null>(null);
   const [editingPartId, setEditingPartId] = useState<string | null>(null);
@@ -98,14 +100,67 @@ export function MaterialsStep({
   const [pendingRemovePartId, setPendingRemovePartId] = useState<string | null>(null);
   const [libraryDrawerKind, setLibraryDrawerKind] = useState<LibraryPickerKind | null>(null);
   const [announcement, setAnnouncement] = useState('');
+  const containerRef = useRef<HTMLDivElement>(null);
+  const lastConsumedNonceRef = useRef<number | null>(null);
 
-  const editingMaterial = fabrics.find(m => m.id === editingMaterialId) ?? null;
-  const editingTrim = trims.find(m => m.id === editingTrimId) ?? null;
-  const editingPart = parts.find(p => p.id === editingPartId) ?? null;
-  const editingColour = colours.find(c => c.id === editingColourId) ?? null;
-  const sizeAmountsPart = parts.find(p => p.id === sizeAmountsPartId) ?? null;
-  const unitPart = pendingUnit ? parts.find(p => p.id === pendingUnit.partId) ?? null : null;
-  const removePartTarget = parts.find(p => p.id === pendingRemovePartId) ?? null;
+  useEffect(() => {
+    if (!highlightedEntityId) return;
+    const timer = window.setTimeout(() => setHighlightedEntityId(null), VALIDATION_HIGHLIGHT_MS);
+    return () => window.clearTimeout(timer);
+  }, [highlightedEntityId]);
+
+  useEffect(() => {
+    if (!focusTarget) return;
+    if (focusTarget.section !== 'materials' && focusTarget.section !== 'bom' && focusTarget.section !== 'colorways') {
+      return;
+    }
+    if (lastConsumedNonceRef.current === focusTarget.nonce) return;
+
+    const plan = resolveMaterialsFocusPlan(focusTarget, project);
+    if (!plan.found) {
+      lastConsumedNonceRef.current = focusTarget.nonce;
+      onConsumeFocusTarget?.(focusTarget.nonce, true);
+      return;
+    }
+
+    if (activeTab !== plan.tab) {
+      setActiveTab(plan.tab);
+      return;
+    }
+
+    lastConsumedNonceRef.current = focusTarget.nonce;
+
+    if (plan.openSheet === 'part' && plan.sheetEntityId) {
+      setEditingPartId(plan.sheetEntityId);
+    }
+
+    if (plan.highlightEntityId) {
+      const entityId = plan.highlightEntityId;
+      setHighlightedEntityId(entityId);
+      requestAnimationFrame(() => {
+        const el = containerRef.current?.querySelector<HTMLElement>(`[data-entity-id="${CSS.escape(entityId)}"]`);
+        if (el) {
+          focusElementSafely(el, { isReadOnly: true, fallbackEl: el });
+        }
+      });
+    } else if (plan.scrollToSectionId) {
+      const sectionId = plan.scrollToSectionId;
+      requestAnimationFrame(() => {
+        const el = document.getElementById(sectionId);
+        focusElementSafely(el, { isReadOnly: true, fallbackEl: el });
+      });
+    }
+
+    onConsumeFocusTarget?.(focusTarget.nonce, false);
+  }, [activeTab, focusTarget, onConsumeFocusTarget, project]);
+
+  const editingMaterial = fabrics.find((m) => m.id === editingMaterialId) ?? null;
+  const editingTrim = trims.find((m) => m.id === editingTrimId) ?? null;
+  const editingPart = parts.find((p) => p.id === editingPartId) ?? null;
+  const editingColour = colours.find((c) => c.id === editingColourId) ?? null;
+  const sizeAmountsPart = parts.find((p) => p.id === sizeAmountsPartId) ?? null;
+  const unitPart = pendingUnit ? (parts.find((p) => p.id === pendingUnit.partId) ?? null) : null;
+  const removePartTarget = parts.find((p) => p.id === pendingRemovePartId) ?? null;
 
   const handleAddFabric = (layer?: GarmentLayer, defaultName?: string) => {
     const { project: next, created } = addMaterial(project, actorId, now(), {
@@ -141,454 +196,187 @@ export function MaterialsStep({
     setAnnouncement(`Added ${created.code}.`);
   };
 
-  const tabButtonClass = (tab: Step3Tab) =>
-    `flex min-h-11 cursor-pointer items-center gap-2 rounded-button px-4 py-2 text-[15px] font-semibold transition-colors outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
-      activeTab === tab
-        ? 'bg-raised text-text shadow-xs'
-        : 'text-muted hover:text-text'
-    }`;
-
   return (
-    <div className="flex flex-col gap-6" data-testid="materials-step">
-      {announcement && (
-        <p role="status" aria-live="polite" className="sr-only">
-          {announcement}
-        </p>
-      )}
+    <div ref={containerRef} className="flex flex-col gap-6" data-testid="materials-step">
+      <StatusMessage message={announcement} tone="info" visuallyHidden />
 
       {/* 3 clean unified tabs */}
-      <div
-        role="tablist"
-        aria-label="Materials sections"
-        className="inline-flex flex-wrap gap-1 rounded-card bg-wash p-1.5"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'fabrics'}
-          data-testid="step3-tab-fabrics"
-          onClick={() => setActiveTab('fabrics')}
-          className={tabButtonClass('fabrics')}
-        >
-          <Layers aria-hidden className="size-4" />
-          Fabrics &amp; Layers ({fabrics.length})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'trims'}
-          data-testid="step3-tab-trims"
-          onClick={() => setActiveTab('trims')}
-          className={tabButtonClass('trims')}
-        >
-          <Scissors aria-hidden className="size-4" />
-          Trims &amp; Hardware ({trims.length})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'colours'}
-          data-testid="step3-tab-colours"
-          onClick={() => setActiveTab('colours')}
-          className={tabButtonClass('colours')}
-        >
-          <Palette aria-hidden className="size-4" />
-          Colours &amp; Orders ({colours.length})
-        </button>
-      </div>
+      <Tabs selectedKey={activeTab} onSelectionChange={(key) => setActiveTab(String(key) as Step3Tab)}>
+        <TabList aria-label="Materials sections">
+          <Tab id="fabrics" data-testid="step3-tab-fabrics" className="gap-2">
+            <Layers aria-hidden className="size-4" />
+            Fabrics &amp; Layers ({fabrics.length})
+          </Tab>
+          <Tab id="trims" data-testid="step3-tab-trims" className="gap-2">
+            <Scissors aria-hidden className="size-4" />
+            Trims &amp; Hardware ({trims.length})
+          </Tab>
+          <Tab id="colours" data-testid="step3-tab-colours" className="gap-2">
+            <Palette aria-hidden className="size-4" />
+            Colours &amp; Orders ({colours.length})
+          </Tab>
+        </TabList>
 
-      {/* TAB 1: Fabrics & Layers */}
-      {activeTab === 'fabrics' && (
-        <section
-          aria-labelledby="fabrics-layers-title"
-          className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-col gap-1">
-              <h3 id="fabrics-layers-title" className="text-body font-bold">
-                Fabrics &amp; Garment Layers ({fabrics.length})
-              </h3>
-              <p className="text-[15px] text-muted">
-                Add your outer shell, inner lining, insulation, ribbing, or pocket fabric. Each fabric automatically updates the factory BOM.
-              </p>
-            </div>
-            {!isReadOnly && (
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  size="small"
-                  variant="quiet"
-                  onPress={() => setLibraryDrawerKind('fabric')}
-                  data-testid="btn-pick-library-fabric"
-                >
-                  <BookMarked aria-hidden className="size-4" />
-                  Pick from library
-                </Button>
-                <Button size="small" onPress={() => handleAddFabric()} data-testid="btn-add-fabric">
-                  <Plus aria-hidden className="size-4" />
-                  Add fabric
-                </Button>
-              </div>
-            )}
-          </div>
-
-          {!isReadOnly && (
-            <div className="hidden flex-wrap items-center gap-2 sm:flex">
-              <span className="text-[15px] font-semibold text-muted">Quick add layer:</span>
-              {QUICK_LAYER_PRESETS.map(preset => (
-                <button
-                  key={preset.layer}
-                  type="button"
-                  onClick={() => handleAddFabric(preset.layer, preset.defaultName)}
-                  className="min-h-11 cursor-pointer rounded-chip border border-line-control bg-raised px-3 text-[15px] font-medium text-text hover:bg-wash"
-                >
-                  {preset.label}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {fabrics.length === 0 ? (
-            <p className="text-[15px] text-muted">
-              No fabrics added yet. Pick a layer button above to add your main shell or lining fabric.
-            </p>
-          ) : (
-            <ul className="grid gap-3 sm:grid-cols-2">
-              {fabrics.map(mat => {
-                const check = validateMaterialFiberComposition(mat);
-                const fibreLine =
-                  mat.compositionFibers.length > 0
-                    ? mat.compositionFibers.map(f => `${f.percentage}% ${f.fiberName}`).join(', ')
-                    : mat.compositionSummary.value || 'Fibre mix not entered';
-                const weightLine =
-                  mat.weightSpec.value !== null
-                    ? `${mat.weightSpec.value} ${mat.weightUnit === 'oz_yd2' ? 'oz/yd²' : mat.weightUnit}`
-                    : 'Weight not set';
-                const layerLabel = mat.garmentLayer
-                  ? mat.garmentLayer === 'other_layer' && mat.customLayerLabel
-                    ? mat.customLayerLabel
-                    : GARMENT_LAYER_LABELS[mat.garmentLayer]
-                  : MATERIAL_TYPE_NAMES[mat.materialType];
-
-                return (
-                  <li
-                    key={mat.id}
-                    className="flex flex-col justify-between gap-3 rounded-card bg-raised p-4"
-                  >
-                    <div className="flex flex-col gap-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="rounded-chip bg-wash px-2 py-0.5 text-[12px] font-semibold text-muted">
-                          {layerLabel}
-                        </span>
-                        <span className="font-mono text-[13px] text-muted">{mat.materialCode}</span>
-                        {mat.libraryItemId && mat.syncMode !== 'detached' && (
-                          <span
-                            className="inline-flex items-center gap-1 rounded-chip bg-accent/15 px-2 py-0.5 font-mono text-[12px] font-semibold text-accent"
-                            data-testid="badge-library-linked"
-                          >
-                            <Link2 aria-hidden className="size-3.5" />
-                            Linked · v{mat.libraryVersion ?? 1}
-                          </span>
-                        )}
-                        {mat.syncMode === 'detached' && (
-                          <span
-                            className="inline-flex items-center gap-1 rounded-chip bg-wash px-2 py-0.5 text-[12px] font-semibold text-muted"
-                            data-testid="badge-library-detached"
-                          >
-                            <Unlink aria-hidden className="size-3.5" />
-                            Local copy
-                          </span>
-                        )}
-                      </div>
-                      <p className="font-semibold text-body [overflow-wrap:anywhere]">
-                        {mat.materialName}
-                      </p>
-                      <p className="text-[15px] text-muted [overflow-wrap:anywhere]">
-                        {MATERIAL_TYPE_NAMES[mat.materialType]} · {weightLine}
-                      </p>
-                      <p className="text-[15px] text-muted [overflow-wrap:anywhere]">{fibreLine}</p>
-                    </div>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <StatusChip
-                        tone={
-                          check.status === 'valid_complete_100'
-                            ? 'done'
-                            : check.status === 'empty_draft'
-                              ? 'todo'
-                              : 'warning'
-                        }
-                      >
-                        {check.status === 'valid_complete_100'
-                          ? 'Fibre mix ready'
-                          : check.status === 'empty_draft'
-                            ? 'No fibre mix'
-                            : `${check.totalPercentage}% total`}
-                      </StatusChip>
-                      <div className="flex items-center gap-1.5">
-                        {!isReadOnly && (
-                          <Button
-                            size="small"
-                            variant="quiet"
-                            className="text-danger"
-                            aria-label={`Delete ${mat.materialCode}`}
-                            onPress={() => {
-                              const res = deleteMaterial(project, mat.id, now(), { cascade: true });
-                              if ('project' in res) {
-                                onChange(res.project);
-                                setAnnouncement(`Removed ${mat.materialCode}.`);
-                              }
-                            }}
-                          >
-                            <Trash2 aria-hidden className="size-4" />
-                            Delete
-                          </Button>
-                        )}
-                        <Button size="small" onPress={() => setEditingMaterialId(mat.id)}>
-                          {MATERIALS_STEP.edit(mat.materialCode)}
-                        </Button>
-                      </div>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </section>
-      )}
-
-      {/* TAB 2: Trims & Hardware */}
-      {activeTab === 'trims' && (
-        <section
-          aria-labelledby="trims-hardware-title"
-          className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-col gap-1">
-              <h3 id="trims-hardware-title" className="text-body font-bold">
-                Trims &amp; Hardware ({trims.length})
-              </h3>
-              <p className="text-[15px] text-muted">
-                Zippers, buttons, snaps, drawcords, cord locks, elastic, eyelets, and sewing thread.
-              </p>
-            </div>
-            {!isReadOnly && (
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  size="small"
-                  variant="quiet"
-                  onPress={() => setLibraryDrawerKind('trim')}
-                  data-testid="btn-pick-library-trim"
-                >
-                  <BookMarked aria-hidden className="size-4" />
-                  Pick from library
-                </Button>
-                <Button size="small" onPress={handleAddTrim} data-testid="btn-add-trim">
-                  <Plus aria-hidden className="size-4" />
-                  Add trim / hardware
-                </Button>
-              </div>
-            )}
-          </div>
-
-          {trims.length === 0 ? (
-            <p className="text-[15px] text-muted">
-              No trims or hardware added yet. Click “Add trim / hardware” to specify zippers, buttons, cords, or buckles.
-            </p>
-          ) : (
-            <ul className="grid gap-3 sm:grid-cols-2">
-              {trims.map(trim => {
-                const sub = trim.trimSpecs?.subtype ?? 'hardware_other';
-                const kindLabel =
-                  sub === 'hardware_other' && trim.trimSpecs?.customSubtypeLabel
-                    ? trim.trimSpecs.customSubtypeLabel
-                    : TRIM_SUBTYPE_LABELS[sub];
-                const specBits = [
-                  trim.trimSpecs?.sizeOrGauge,
-                  trim.trimSpecs?.lengthSpec,
-                  trim.trimSpecs?.finishNote || trim.finishTreatment,
-                ].filter(Boolean);
-
-                return (
-                  <li
-                    key={trim.id}
-                    className="flex flex-col justify-between gap-3 rounded-card bg-raised p-4"
-                  >
-                    <div className="flex flex-col gap-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="rounded-chip bg-wash px-2 py-0.5 text-[12px] font-semibold text-muted">
-                          {kindLabel}
-                        </span>
-                        <span className="font-mono text-[13px] text-muted">{trim.materialCode}</span>
-                        {trim.libraryItemId && trim.syncMode !== 'detached' && (
-                          <span
-                            className="inline-flex items-center gap-1 rounded-chip bg-accent/15 px-2 py-0.5 font-mono text-[12px] font-semibold text-accent"
-                            data-testid="badge-library-linked"
-                          >
-                            <Link2 aria-hidden className="size-3.5" />
-                            Linked · v{trim.libraryVersion ?? 1}
-                          </span>
-                        )}
-                        {trim.syncMode === 'detached' && (
-                          <span
-                            className="inline-flex items-center gap-1 rounded-chip bg-wash px-2 py-0.5 text-[12px] font-semibold text-muted"
-                            data-testid="badge-library-detached"
-                          >
-                            <Unlink aria-hidden className="size-3.5" />
-                            Local copy
-                          </span>
-                        )}
-                      </div>
-                      <p className="font-semibold text-body [overflow-wrap:anywhere]">
-                        {trim.materialName}
-                      </p>
-                      <p className="text-[15px] text-muted [overflow-wrap:anywhere]">
-                        {trim.placementUsage || 'Placement not set'}
-                      </p>
-                      {specBits.length > 0 && (
-                        <p className="text-[14px] text-muted [overflow-wrap:anywhere]">
-                          {specBits.join(' · ')}
-                        </p>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap items-center justify-end gap-1.5">
-                      {!isReadOnly && (
-                        <Button
-                          size="small"
-                          variant="quiet"
-                          className="text-danger"
-                          aria-label={`Delete ${trim.materialCode}`}
-                          onPress={() => {
-                            const res = deleteMaterial(project, trim.id, now(), { cascade: true });
-                            if ('project' in res) {
-                              onChange(res.project);
-                              setAnnouncement(`Removed ${trim.materialCode}.`);
-                            }
-                          }}
-                        >
-                          <Trash2 aria-hidden className="size-4" />
-                          Delete
-                        </Button>
-                      )}
-                      <Button size="small" onPress={() => setEditingTrimId(trim.id)}>
-                        {MATERIALS_STEP.edit(trim.materialCode)}
-                      </Button>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </section>
-      )}
-
-      {/* TAB 3: Colours, Shade Matrix & Order Quantities */}
-      {activeTab === 'colours' && (
-        <div className="flex flex-col gap-6">
+        {/* TAB 1: Fabrics & Layers */}
+        <TabPanel id="fabrics">
           <section
-            aria-labelledby="materials-colours-title"
+            aria-labelledby="fabrics-layers-title"
             className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6"
           >
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-col gap-1">
-                <h3 id="materials-colours-title" className="text-body font-bold">
-                  {MATERIALS_STEP.coloursTitle} ({colours.length})
+                <h3 id="fabrics-layers-title" className="text-body font-bold">
+                  Fabrics &amp; Garment Layers ({fabrics.length})
                 </h3>
-                <p className="text-[15px] text-muted">{MATERIALS_STEP.coloursHelp}</p>
+                <p className="text-label text-muted">
+                  Add your outer shell, inner lining, insulation, ribbing, or pocket fabric. Each fabric automatically
+                  updates the factory BOM.
+                </p>
               </div>
               {!isReadOnly && (
                 <div className="flex flex-wrap items-center gap-2">
                   <Button
                     size="small"
                     variant="quiet"
-                    onPress={() => setLibraryDrawerKind('colorway')}
-                    data-testid="btn-pick-library-colour"
+                    onPress={() => setLibraryDrawerKind('fabric')}
+                    data-testid="btn-pick-library-fabric"
                   >
                     <BookMarked aria-hidden className="size-4" />
                     Pick from library
                   </Button>
-                  <Button size="small" onPress={handleAddColour} data-testid="btn-add-colour">
+                  <Button size="small" onPress={() => handleAddFabric()} data-testid="btn-add-fabric">
                     <Plus aria-hidden className="size-4" />
-                    {MATERIALS_STEP.addColour}
+                    Add fabric
                   </Button>
                 </div>
               )}
             </div>
 
-            {colours.length === 0 ? (
-              <p className="text-[15px] text-muted">{MATERIALS_STEP.noColours}</p>
+            {!isReadOnly && (
+              <TechnicalDetailsDisclosure title="Quick add layer">
+                <div className="flex flex-wrap items-center gap-2">
+                  {QUICK_LAYER_PRESETS.map((preset) => (
+                    <button
+                      key={preset.layer}
+                      type="button"
+                      onClick={() => handleAddFabric(preset.layer, preset.defaultName)}
+                      className="min-h-11 cursor-pointer rounded-chip border border-line-control bg-raised px-3 text-label font-medium text-text hover:bg-wash"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </TechnicalDetailsDisclosure>
+            )}
+
+            {fabrics.length === 0 ? (
+              <p className="text-label text-muted">
+                No fabrics added yet. Pick a layer button above to add your main shell or lining fabric.
+              </p>
             ) : (
               <ul className="grid gap-3 sm:grid-cols-2">
-                {colours.map(colour => {
-                  const approved = approvedLabDip(colour);
-                  const dipCount = colour.labDips?.length ?? 0;
-                  const dipLabel = approved
-                    ? `Lab dip approved · round ${approved.roundNumber}`
-                    : dipCount > 0
-                      ? `${dipCount} lab-dip ${dipCount === 1 ? 'round' : 'rounds'}`
-                      : 'No lab dips yet';
+                {fabrics.map((mat) => {
+                  const check = validateMaterialFiberComposition(mat);
+                  const fibreLine =
+                    mat.compositionFibers.length > 0
+                      ? mat.compositionFibers.map((f) => `${f.percentage}% ${f.fiberName}`).join(', ')
+                      : mat.compositionSummary.value || 'Fibre mix not entered';
+                  const weightLine =
+                    mat.weightSpec.value !== null
+                      ? `${mat.weightSpec.value} ${mat.weightUnit === 'oz_yd2' ? 'oz/yd²' : mat.weightUnit}`
+                      : 'Weight not set';
+                  const layerLabel = mat.garmentLayer
+                    ? mat.garmentLayer === 'other_layer' && mat.customLayerLabel
+                      ? mat.customLayerLabel
+                      : GARMENT_LAYER_LABELS[mat.garmentLayer]
+                    : MATERIAL_TYPE_NAMES[mat.materialType];
+
                   return (
                     <li
-                      key={colour.id}
-                      className="flex flex-col justify-between gap-3 rounded-card bg-raised p-4"
+                      key={mat.id}
+                      data-entity-id={mat.id}
+                      tabIndex={-1}
+                      data-validation-highlight={highlightedEntityId === mat.id ? 'true' : undefined}
+                      onBlur={(e) => {
+                        if (
+                          highlightedEntityId === mat.id &&
+                          !e.currentTarget.contains(e.relatedTarget as Node | null)
+                        ) {
+                          setHighlightedEntityId(null);
+                        }
+                      }}
+                      className={`flex flex-col justify-between gap-3 rounded-card bg-raised p-4 outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+                        highlightedEntityId === mat.id ? VALIDATION_HIGHLIGHT_RING : ''
+                      }`}
                     >
-                      <div className="flex items-start gap-3">
-                        <span
-                          aria-hidden
-                          className="mt-1 size-8 shrink-0 rounded-chip border border-line bg-wash"
-                          style={colour.hexPreview ? { backgroundColor: colour.hexPreview } : undefined}
-                        />
-                        <div className="min-w-0 flex-1 flex flex-col gap-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <p className="font-semibold text-body [overflow-wrap:anywhere]">
-                              <span className="font-mono">{colour.code}</span> · {colour.name}
-                            </p>
-                            {colour.libraryItemId && colour.syncMode !== 'detached' && (
-                              <span
-                                className="inline-flex items-center gap-1 rounded-chip bg-accent/15 px-2 py-0.5 font-mono text-[12px] font-semibold text-accent"
-                                data-testid="badge-library-linked"
-                              >
-                                <Link2 aria-hidden className="size-3.5" />
-                                Linked · v{colour.libraryVersion ?? 1}
-                              </span>
-                            )}
-                            {colour.syncMode === 'detached' && (
-                              <span
-                                className="inline-flex items-center gap-1 rounded-chip bg-wash px-2 py-0.5 text-[12px] font-semibold text-muted"
-                                data-testid="badge-library-detached"
-                              >
-                                <Unlink aria-hidden className="size-3.5" />
-                                Local copy
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-[15px] text-muted [overflow-wrap:anywhere]">
-                            {colour.pantoneOrColorRef.value
-                              ? `Reference: ${colour.pantoneOrColorRef.value}`
-                              : 'No colour reference yet'}
-                            {' · '}
-                            {COLOUR_STATUS_NAMES[colour.status]}
-                          </p>
+                      <div className="flex flex-col gap-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded-chip bg-wash px-2 py-0.5 text-micro font-semibold text-muted">
+                            {layerLabel}
+                          </span>
+                          <span className="font-mono text-meta text-muted">{mat.materialCode}</span>
+                          {mat.libraryItemId && mat.syncMode !== 'detached' && (
+                            <span
+                              className="inline-flex items-center gap-1 rounded-chip bg-accent/15 px-2 py-0.5 font-mono text-micro font-semibold text-accent"
+                              data-testid="badge-library-linked"
+                            >
+                              <Link2 aria-hidden className="size-3.5" />
+                              Linked · v{mat.libraryVersion ?? 1}
+                            </span>
+                          )}
+                          {mat.syncMode === 'detached' && (
+                            <span
+                              className="inline-flex items-center gap-1 rounded-chip bg-wash px-2 py-0.5 text-micro font-semibold text-muted"
+                              data-testid="badge-library-detached"
+                            >
+                              <Unlink aria-hidden className="size-3.5" />
+                              Local copy
+                            </span>
+                          )}
                         </div>
+                        <p className="font-semibold text-body [overflow-wrap:anywhere]">{mat.materialName}</p>
+                        <p className="text-label text-muted [overflow-wrap:anywhere]">
+                          {MATERIAL_TYPE_NAMES[mat.materialType]} · {weightLine}
+                        </p>
+                        <p className="text-label text-muted [overflow-wrap:anywhere]">{fibreLine}</p>
                       </div>
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <StatusChip tone={approved ? 'done' : 'todo'}>{dipLabel}</StatusChip>
+                        <StatusChip
+                          tone={
+                            check.status === 'valid_complete_100'
+                              ? 'done'
+                              : check.status === 'empty_draft'
+                                ? 'todo'
+                                : 'warning'
+                          }
+                        >
+                          {check.status === 'valid_complete_100'
+                            ? 'Fibre mix ready'
+                            : check.status === 'empty_draft'
+                              ? 'No fibre mix'
+                              : `${check.totalPercentage}% total`}
+                        </StatusChip>
                         <div className="flex items-center gap-1.5">
                           {!isReadOnly && (
                             <Button
                               size="small"
                               variant="quiet"
                               className="text-danger"
-                              aria-label={`Delete ${colour.code}`}
+                              aria-label={`Delete ${mat.materialCode}`}
                               onPress={() => {
-                                onChange(deleteColour(project, colour.id, now()));
-                                setAnnouncement(`Removed ${colour.code}.`);
+                                const res = deleteMaterial(project, mat.id, now(), { cascade: true });
+                                if ('project' in res) {
+                                  onChange(res.project);
+                                  setAnnouncement(`Removed ${mat.materialCode}.`);
+                                }
                               }}
                             >
                               <Trash2 aria-hidden className="size-4" />
                               Delete
                             </Button>
                           )}
-                          <Button size="small" onPress={() => setEditingColourId(colour.id)}>
-                            {MATERIALS_STEP.edit(colour.code)}
+                          <Button size="small" onPress={() => setEditingMaterialId(mat.id)}>
+                            {MATERIALS_STEP.edit(mat.materialCode)}
                           </Button>
                         </div>
                       </div>
@@ -598,21 +386,281 @@ export function MaterialsStep({
               </ul>
             )}
           </section>
+        </TabPanel>
 
-          <ColorwayMatrixSection
-            project={project}
-            isReadOnly={isReadOnly}
-            actorId={actorId}
-            onChange={onChange}
-          />
+        {/* TAB 2: Trims & Hardware */}
+        <TabPanel id="trims">
+          <section
+            aria-labelledby="trims-hardware-title"
+            className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-col gap-1">
+                <h3 id="trims-hardware-title" className="text-body font-bold">
+                  Trims &amp; Hardware ({trims.length})
+                </h3>
+                <p className="text-label text-muted">
+                  Zippers, buttons, snaps, drawcords, cord locks, elastic, eyelets, and sewing thread.
+                </p>
+              </div>
+              {!isReadOnly && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    size="small"
+                    variant="quiet"
+                    onPress={() => setLibraryDrawerKind('trim')}
+                    data-testid="btn-pick-library-trim"
+                  >
+                    <BookMarked aria-hidden className="size-4" />
+                    Pick from library
+                  </Button>
+                  <Button size="small" onPress={handleAddTrim} data-testid="btn-add-trim">
+                    <Plus aria-hidden className="size-4" />
+                    Add trim / hardware
+                  </Button>
+                </div>
+              )}
+            </div>
 
-          <OrderQuantitiesSection
-            project={project}
-            isReadOnly={isReadOnly}
-            onChange={onChange}
-          />
-        </div>
-      )}
+            {trims.length === 0 ? (
+              <p className="text-label text-muted">
+                No trims or hardware added yet. Click “Add trim / hardware” to specify zippers, buttons, cords, or
+                buckles.
+              </p>
+            ) : (
+              <ul className="grid gap-3 sm:grid-cols-2">
+                {trims.map((trim) => {
+                  const sub = trim.trimSpecs?.subtype ?? 'hardware_other';
+                  const kindLabel =
+                    sub === 'hardware_other' && trim.trimSpecs?.customSubtypeLabel
+                      ? trim.trimSpecs.customSubtypeLabel
+                      : TRIM_SUBTYPE_LABELS[sub];
+                  const specBits = [
+                    trim.trimSpecs?.sizeOrGauge,
+                    trim.trimSpecs?.lengthSpec,
+                    trim.trimSpecs?.finishNote || trim.finishTreatment,
+                  ].filter(Boolean);
+
+                  return (
+                    <li
+                      key={trim.id}
+                      data-entity-id={trim.id}
+                      tabIndex={-1}
+                      data-validation-highlight={highlightedEntityId === trim.id ? 'true' : undefined}
+                      onBlur={(e) => {
+                        if (
+                          highlightedEntityId === trim.id &&
+                          !e.currentTarget.contains(e.relatedTarget as Node | null)
+                        ) {
+                          setHighlightedEntityId(null);
+                        }
+                      }}
+                      className={`flex flex-col justify-between gap-3 rounded-card bg-raised p-4 outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+                        highlightedEntityId === trim.id ? VALIDATION_HIGHLIGHT_RING : ''
+                      }`}
+                    >
+                      <div className="flex flex-col gap-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded-chip bg-wash px-2 py-0.5 text-micro font-semibold text-muted">
+                            {kindLabel}
+                          </span>
+                          <span className="font-mono text-meta text-muted">{trim.materialCode}</span>
+                          {trim.libraryItemId && trim.syncMode !== 'detached' && (
+                            <span
+                              className="inline-flex items-center gap-1 rounded-chip bg-accent/15 px-2 py-0.5 font-mono text-micro font-semibold text-accent"
+                              data-testid="badge-library-linked"
+                            >
+                              <Link2 aria-hidden className="size-3.5" />
+                              Linked · v{trim.libraryVersion ?? 1}
+                            </span>
+                          )}
+                          {trim.syncMode === 'detached' && (
+                            <span
+                              className="inline-flex items-center gap-1 rounded-chip bg-wash px-2 py-0.5 text-micro font-semibold text-muted"
+                              data-testid="badge-library-detached"
+                            >
+                              <Unlink aria-hidden className="size-3.5" />
+                              Local copy
+                            </span>
+                          )}
+                        </div>
+                        <p className="font-semibold text-body [overflow-wrap:anywhere]">{trim.materialName}</p>
+                        <p className="text-label text-muted [overflow-wrap:anywhere]">
+                          {trim.placementUsage || 'Placement not set'}
+                        </p>
+                        {specBits.length > 0 && (
+                          <p className="text-compact text-muted [overflow-wrap:anywhere]">{specBits.join(' · ')}</p>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center justify-end gap-1.5">
+                        {!isReadOnly && (
+                          <Button
+                            size="small"
+                            variant="quiet"
+                            className="text-danger"
+                            aria-label={`Delete ${trim.materialCode}`}
+                            onPress={() => {
+                              const res = deleteMaterial(project, trim.id, now(), { cascade: true });
+                              if ('project' in res) {
+                                onChange(res.project);
+                                setAnnouncement(`Removed ${trim.materialCode}.`);
+                              }
+                            }}
+                          >
+                            <Trash2 aria-hidden className="size-4" />
+                            Delete
+                          </Button>
+                        )}
+                        <Button size="small" onPress={() => setEditingTrimId(trim.id)}>
+                          {MATERIALS_STEP.edit(trim.materialCode)}
+                        </Button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+        </TabPanel>
+
+        {/* TAB 3: Colours, Shade Matrix & Order Quantities */}
+        <TabPanel id="colours">
+          <div className="flex flex-col gap-6">
+            <section
+              aria-labelledby="materials-colours-title"
+              className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-col gap-1">
+                  <h3 id="materials-colours-title" className="text-body font-bold">
+                    {MATERIALS_STEP.coloursTitle} ({colours.length})
+                  </h3>
+                  <p className="text-label text-muted">{MATERIALS_STEP.coloursHelp}</p>
+                </div>
+                {!isReadOnly && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      size="small"
+                      variant="quiet"
+                      onPress={() => setLibraryDrawerKind('colorway')}
+                      data-testid="btn-pick-library-colour"
+                    >
+                      <BookMarked aria-hidden className="size-4" />
+                      Pick from library
+                    </Button>
+                    <Button size="small" onPress={handleAddColour} data-testid="btn-add-colour">
+                      <Plus aria-hidden className="size-4" />
+                      {MATERIALS_STEP.addColour}
+                    </Button>
+                  </div>
+                )}
+              </div>
+
+              {colours.length === 0 ? (
+                <p className="text-label text-muted">{MATERIALS_STEP.noColours}</p>
+              ) : (
+                <ul className="grid gap-3 sm:grid-cols-2">
+                  {colours.map((colour) => {
+                    const approved = approvedLabDip(colour);
+                    const dipCount = colour.labDips?.length ?? 0;
+                    const dipLabel = approved
+                      ? `Lab dip approved · round ${approved.roundNumber}`
+                      : dipCount > 0
+                        ? `${dipCount} lab-dip ${dipCount === 1 ? 'round' : 'rounds'}`
+                        : 'No lab dips yet';
+                    return (
+                      <li
+                        key={colour.id}
+                        data-entity-id={colour.id}
+                        tabIndex={-1}
+                        data-validation-highlight={highlightedEntityId === colour.id ? 'true' : undefined}
+                        onBlur={(e) => {
+                          if (
+                            highlightedEntityId === colour.id &&
+                            !e.currentTarget.contains(e.relatedTarget as Node | null)
+                          ) {
+                            setHighlightedEntityId(null);
+                          }
+                        }}
+                        className={`flex flex-col justify-between gap-3 rounded-card bg-raised p-4 outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+                          highlightedEntityId === colour.id ? VALIDATION_HIGHLIGHT_RING : ''
+                        }`}
+                      >
+                        <div className="flex items-start gap-3">
+                          <span
+                            aria-hidden
+                            className="mt-1 size-8 shrink-0 rounded-chip border border-line bg-wash"
+                            style={colour.hexPreview ? { backgroundColor: colour.hexPreview } : undefined}
+                          />
+                          <div className="min-w-0 flex-1 flex flex-col gap-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="font-semibold text-body [overflow-wrap:anywhere]">
+                                <span className="font-mono">{colour.code}</span> · {colour.name}
+                              </p>
+                              {colour.libraryItemId && colour.syncMode !== 'detached' && (
+                                <span
+                                  className="inline-flex items-center gap-1 rounded-chip bg-accent/15 px-2 py-0.5 font-mono text-micro font-semibold text-accent"
+                                  data-testid="badge-library-linked"
+                                >
+                                  <Link2 aria-hidden className="size-3.5" />
+                                  Linked · v{colour.libraryVersion ?? 1}
+                                </span>
+                              )}
+                              {colour.syncMode === 'detached' && (
+                                <span
+                                  className="inline-flex items-center gap-1 rounded-chip bg-wash px-2 py-0.5 text-micro font-semibold text-muted"
+                                  data-testid="badge-library-detached"
+                                >
+                                  <Unlink aria-hidden className="size-3.5" />
+                                  Local copy
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-label text-muted [overflow-wrap:anywhere]">
+                              {colour.pantoneOrColorRef.value
+                                ? `Reference: ${colour.pantoneOrColorRef.value}`
+                                : 'No colour reference yet'}
+                              {' · '}
+                              {COLOUR_STATUS_NAMES[colour.status]}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <StatusChip tone={approved ? 'done' : 'todo'}>{dipLabel}</StatusChip>
+                          <div className="flex items-center gap-1.5">
+                            {!isReadOnly && (
+                              <Button
+                                size="small"
+                                variant="quiet"
+                                className="text-danger"
+                                aria-label={`Delete ${colour.code}`}
+                                onPress={() => {
+                                  onChange(deleteColour(project, colour.id, now()));
+                                  setAnnouncement(`Removed ${colour.code}.`);
+                                }}
+                              >
+                                <Trash2 aria-hidden className="size-4" />
+                                Delete
+                              </Button>
+                            )}
+                            <Button size="small" onPress={() => setEditingColourId(colour.id)}>
+                              {MATERIALS_STEP.edit(colour.code)}
+                            </Button>
+                          </div>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+
+            <ColorwayMatrixSection project={project} isReadOnly={isReadOnly} actorId={actorId} onChange={onChange} />
+
+            <OrderQuantitiesSection project={project} isReadOnly={isReadOnly} onChange={onChange} />
+          </div>
+        </TabPanel>
+      </Tabs>
 
       {/* Factory BOM Summary & Spreadsheet Paste tucked cleanly in Technical Details */}
       <TechnicalDetailsDisclosure
@@ -625,15 +673,15 @@ export function MaterialsStep({
           actorId={actorId}
           onChange={onChange}
           onAddMaterial={() => handleAddFabric()}
-          onEditMaterial={mat => {
+          onEditMaterial={(mat) => {
             if (inferMaterialClass(mat) === 'trim') setEditingTrimId(mat.id);
             else setEditingMaterialId(mat.id);
           }}
           onAddPart={handleAddPart}
-          onEditPart={part => setEditingPartId(part.id)}
-          onOpenSizeAmounts={part => setSizeAmountsPartId(part.id)}
+          onEditPart={(part) => setEditingPartId(part.id)}
+          onOpenSizeAmounts={(part) => setSizeAmountsPartId(part.id)}
           onRequestUnitChange={(part, unit) => setPendingUnit({ partId: part.id, unit })}
-          onRequestRemovePart={part => setPendingRemovePartId(part.id)}
+          onRequestRemovePart={(part) => setPendingRemovePartId(part.id)}
         />
       </TechnicalDetailsDisclosure>
 
@@ -662,8 +710,8 @@ export function MaterialsStep({
         actorId={actorId}
         onChange={onChange}
         onRequestUnitChange={(part, unit) => setPendingUnit({ partId: part.id, unit })}
-        onRequestRemove={part => setPendingRemovePartId(part.id)}
-        onOpenSizeAmounts={part => setSizeAmountsPartId(part.id)}
+        onRequestRemove={(part) => setPendingRemovePartId(part.id)}
+        onOpenSizeAmounts={(part) => setSizeAmountsPartId(part.id)}
         onClose={() => setEditingPartId(null)}
       />
 
@@ -680,7 +728,7 @@ export function MaterialsStep({
         part={sizeAmountsPart}
         sizes={project.sizeSystem.sizes}
         isReadOnly={isReadOnly}
-        onApply={amounts => {
+        onApply={(amounts) => {
           if (!sizeAmountsPart) return;
           onChange(setPartSizeAmounts(project, sizeAmountsPart.id, amounts, now()));
         }}

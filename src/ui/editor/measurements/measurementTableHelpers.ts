@@ -3,12 +3,12 @@ import { recalculateAllProjectPoms } from '../../../domain/measurementEngine';
 import {
   applyTraceableNumberVerification,
   createMissingTraceableNumber,
-  updateTraceableNumberWithInvalidation,
   type DimensionType,
   type GradingMethod,
   type PointOfMeasure,
   type TechPackProject,
   type TraceableNumber,
+  updateTraceableNumberWithInvalidation,
   type VerificationMethod,
   type VerificationStatus,
   type WorkspaceRole,
@@ -63,7 +63,7 @@ export function addMeasurementRow(
   actorId: string,
   nowIso: string,
 ): { project: TechPackProject; created: PointOfMeasure } {
-  const takenCodes = new Set(project.pointsOfMeasure.map(row => measurementCodeKey(row.pomCode)));
+  const takenCodes = new Set(project.pointsOfMeasure.map((row) => measurementCodeKey(row.pomCode)));
   const created: PointOfMeasure = {
     id: `pom_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`,
     pomCode: nextUnusedMeasurementCode(takenCodes, project.pointsOfMeasure.length + 1),
@@ -99,7 +99,7 @@ export function applyMeasurementCodeChange(
 ): TechPackProject {
   return {
     ...project,
-    pointsOfMeasure: project.pointsOfMeasure.map(row => {
+    pointsOfMeasure: project.pointsOfMeasure.map((row) => {
       const gradingFormula = changedFormulas.get(row.id) ?? row.gradingFormula;
       if (row.id === sourceId) return { ...row, pomCode: nextCode, gradingFormula };
       return gradingFormula === row.gradingFormula ? row : { ...row, gradingFormula };
@@ -134,7 +134,7 @@ export function reorderMeasurementRow(
   nowIso: string,
 ): TechPackProject {
   const sorted = project.pointsOfMeasure.toSorted((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
-  const index = sorted.findIndex(row => row.id === pomId);
+  const index = sorted.findIndex((row) => row.id === pomId);
   const targetIndex = direction === 'up' ? index - 1 : index + 1;
   if (index === -1 || targetIndex < 0 || targetIndex >= sorted.length) return project;
 
@@ -168,11 +168,11 @@ export function duplicateMeasurementRow(
   nowIso: string,
 ): { project: TechPackProject; created: PointOfMeasure | null } {
   const sorted = project.pointsOfMeasure.toSorted((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
-  const index = sorted.findIndex(row => row.id === pomId);
+  const index = sorted.findIndex((row) => row.id === pomId);
   if (index === -1) return { project, created: null };
 
   const source = sorted[index];
-  const takenCodes = new Set(project.pointsOfMeasure.map(row => measurementCodeKey(row.pomCode)));
+  const takenCodes = new Set(project.pointsOfMeasure.map((row) => measurementCodeKey(row.pomCode)));
   const pomCode = nextUnusedMeasurementCode(takenCodes, project.pointsOfMeasure.length + 1);
   const clonedGradedValues: Record<string, TraceableNumber> = {};
   for (const [sizeCode, val] of Object.entries(source.gradedValues)) {
@@ -229,12 +229,7 @@ export function applyBulkMeasurementUpdate(
   let updatedCount = 0;
   let regrade = false;
 
-  const hasToleranceMinus = 'toleranceMinus' in patch && patch.toleranceMinus !== undefined;
-  const hasTolerancePlus = 'tolerancePlus' in patch && patch.tolerancePlus !== undefined;
-  const hasGradingMethod = patch.gradingMethod !== undefined;
-  const hasStepIncrement = 'stepIncrement' in patch && patch.stepIncrement !== undefined;
-
-  const nextPoms = project.pointsOfMeasure.map(pom => {
+  const nextPoms = project.pointsOfMeasure.map((pom) => {
     if (!idSet.has(pom.id)) return pom;
     let nextBase = pom.baseSizeValue;
     let nextToleranceMinus = pom.toleranceMinus;
@@ -276,26 +271,26 @@ export function applyBulkMeasurementUpdate(
       rowUpdated = true;
     }
 
-    if (hasToleranceMinus) {
-      const stored = patch.toleranceMinus === null ? null : -Math.abs(patch.toleranceMinus!);
+    if (patch.toleranceMinus !== undefined) {
+      const stored = patch.toleranceMinus === null ? null : -Math.abs(patch.toleranceMinus);
       nextToleranceMinus = updateTraceableNumberWithInvalidation(pom.toleranceMinus, stored, actor.userId, nowIso);
       rowUpdated = true;
     }
 
-    if (hasTolerancePlus) {
-      const stored = patch.tolerancePlus === null ? null : Math.abs(patch.tolerancePlus!);
+    if (patch.tolerancePlus !== undefined) {
+      const stored = patch.tolerancePlus === null ? null : Math.abs(patch.tolerancePlus);
       nextTolerancePlus = updateTraceableNumberWithInvalidation(pom.tolerancePlus, stored, actor.userId, nowIso);
       rowUpdated = true;
     }
 
-    if (hasGradingMethod) {
-      nextGradingMethod = patch.gradingMethod!;
+    if (patch.gradingMethod !== undefined) {
+      nextGradingMethod = patch.gradingMethod;
       rowUpdated = true;
       regrade = true;
     }
 
-    if (hasStepIncrement) {
-      nextStepIncrement = patch.stepIncrement!;
+    if (patch.stepIncrement !== undefined) {
+      nextStepIncrement = patch.stepIncrement;
       rowUpdated = true;
       regrade = true;
     }

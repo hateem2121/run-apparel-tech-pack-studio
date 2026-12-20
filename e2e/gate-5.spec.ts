@@ -1,7 +1,7 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
+import { createUserTraceableNumber, type TechPackProject } from '../src/domain/schemas.ts';
 import { axeViolations, measureScreen, type ScreenMetrics } from './support/metrics.ts';
 import { devHeaders, setTheme, signInAs } from './support/studio.ts';
-import { createUserTraceableNumber, type TechPackProject } from '../src/domain/schemas.ts';
 
 // Plan 5, Task 4: Gate 5. Verifies every screen Plan 5 rebuilt — Staff review
 // queue, More filters drawer, and Staff review workspace (Overview,
@@ -138,7 +138,7 @@ async function selectSection(page: Page, width: number, id: string) {
 }
 
 test.describe('gate 5', () => {
-  test.beforeEach(({}, testInfo) => {
+  test.beforeEach(({ baseURL: _baseURL }, testInfo) => {
     test.skip(testInfo.project.name !== 'desktop', 'Widths are set here; one project runs the gate.');
   });
 
@@ -160,10 +160,9 @@ test.describe('gate 5', () => {
       expectCalm(recorded.reviewQueue, `Review queue ${width}px`, width);
       if (width <= 390) {
         recorded.reviewQueueViewport = await measureScreen(page);
-        expect.soft(
-          recorded.reviewQueueViewport.controlsOnFirstScreen,
-          `Review queue full viewport ${width}px`,
-        ).toBeLessThanOrEqual(15);
+        expect
+          .soft(recorded.reviewQueueViewport.controlsOnFirstScreen, `Review queue full viewport ${width}px`)
+          .toBeLessThanOrEqual(15);
       }
 
       // 2. Staff review workspace — Overview
@@ -174,10 +173,9 @@ test.describe('gate 5', () => {
       expectCalm(recorded.workspaceOverview, `Workspace overview ${width}px`, width);
       if (width <= 390) {
         recorded.workspaceViewport = await measureScreen(page);
-        expect.soft(
-          recorded.workspaceViewport.controlsOnFirstScreen,
-          `Workspace full viewport ${width}px`,
-        ).toBeLessThanOrEqual(15);
+        expect
+          .soft(recorded.workspaceViewport.controlsOnFirstScreen, `Workspace full viewport ${width}px`)
+          .toBeLessThanOrEqual(15);
       }
 
       // 3. Measurements
@@ -291,12 +289,10 @@ test.describe('gate 5', () => {
     });
 
     await page.getByTestId('select-review-decision').selectOption('staff_accepted');
-    await expect(page.getByTestId('staff-decision-panel')).toContainText(
-      /Factory sign-off is a separate step/i,
-    );
-    await page.getByTestId('input-review-decision-rationale').fill(
-      'Technical specification checked and accepted for proto stage.',
-    );
+    await expect(page.getByTestId('staff-decision-panel')).toContainText(/Factory sign-off is a separate step/i);
+    await page
+      .getByTestId('input-review-decision-rationale')
+      .fill('Technical specification checked and accepted for proto stage.');
     await page.getByTestId('btn-record-review-decision').click();
 
     await expect(page.getByTestId('review-workspace-state-badge')).toContainText(/Staff Accepted/i, {

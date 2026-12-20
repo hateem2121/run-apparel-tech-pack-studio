@@ -10,7 +10,7 @@ import {
 // 1. SUPPORTED IMPORT FORMATS & CAPABILITY MATRIX (Prompt 07 §§4–5, 19, 30.C)
 // ============================================================================
 
-export const ImportFileFormatSchema = z.enum([
+const ImportFileFormatSchema = z.enum([
   'csv',
   'xlsx',
   'pdf_searchable',
@@ -22,13 +22,13 @@ export const ImportFileFormatSchema = z.enum([
 ]);
 export type ImportFileFormat = z.infer<typeof ImportFileFormatSchema>;
 
-export const FormatCapabilityStatusSchema = z.enum([
+const FormatCapabilityStatusSchema = z.enum([
   'supported_verified',
   'supported_with_user_confirmation',
   'attachment_and_preview_only',
   'not_supported_in_v1',
 ]);
-export type FormatCapabilityStatus = z.infer<typeof FormatCapabilityStatusSchema>;
+type FormatCapabilityStatus = z.infer<typeof FormatCapabilityStatusSchema>;
 
 export interface FormatCapabilityMatrixEntry {
   format: ImportFileFormat;
@@ -46,10 +46,7 @@ export interface FormatCapabilityMatrixEntry {
 
 export const MAX_IMPORT_FILE_BYTES = 5 * 1024 * 1024;
 
-export const IMPORT_FORMAT_CAPABILITY_MATRIX: Record<
-  ImportFileFormat,
-  FormatCapabilityMatrixEntry
-> = {
+export const IMPORT_FORMAT_CAPABILITY_MATRIX: Record<ImportFileFormat, FormatCapabilityMatrixEntry> = {
   csv: {
     format: 'csv',
     label: 'Text spreadsheet',
@@ -68,10 +65,7 @@ export const IMPORT_FORMAT_CAPABILITY_MATRIX: Record<
     format: 'xlsx',
     label: 'Excel workbook',
     extensions: ['.xlsx'],
-    mimeTypes: [
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      'application/octet-stream',
-    ],
+    mimeTypes: ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/octet-stream'],
     canAttach: 'supported_verified',
     canPreview: 'supported_verified',
     canParseStructured: 'supported_verified',
@@ -148,8 +142,7 @@ export const IMPORT_FORMAT_CAPABILITY_MATRIX: Record<
     canRunOcr: 'not_supported_in_v1',
     canMapToSpecs: 'supported_verified',
     canImportEditableVectors: 'supported_verified',
-    truthfulLimitationNote:
-      'Restores the saved pack as a new pack. Keep the original attachments separately.',
+    truthfulLimitationNote: 'Restores the saved pack as a new pack. Keep the original attachments separately.',
   },
   cad_reference_only: {
     format: 'cad_reference_only',
@@ -167,15 +160,15 @@ export const IMPORT_FORMAT_CAPABILITY_MATRIX: Record<
   },
 };
 
-export const IMPORT_PICKER_ACCEPT = [...new Set(
-  Object.values(IMPORT_FORMAT_CAPABILITY_MATRIX).flatMap(format => format.extensions),
-)].join(',');
+export const IMPORT_PICKER_ACCEPT = [
+  ...new Set(Object.values(IMPORT_FORMAT_CAPABILITY_MATRIX).flatMap((format) => format.extensions)),
+].join(',');
 
 // ============================================================================
 // 2. EXTRACTED INTERMEDIATE REPRESENTATIONS (Prompt 07 §§4, 5, 7, 9)
 // ============================================================================
 
-export const ExtractedCellSchema = z.object({
+const ExtractedCellSchema = z.object({
   colIndex: z.number().int().min(0),
   colHeader: z.string(),
   cellAddress: z.string(), // e.g., "B14" or "Row 3, Col 2"
@@ -188,14 +181,14 @@ export const ExtractedCellSchema = z.object({
 });
 export type ExtractedCell = z.infer<typeof ExtractedCellSchema>;
 
-export const ExtractedTableRowSchema = z.object({
+const ExtractedTableRowSchema = z.object({
   rowIndex: z.number().int().min(0),
   isHiddenRow: z.boolean().default(false),
   cells: z.array(ExtractedCellSchema),
 });
 export type ExtractedTableRow = z.infer<typeof ExtractedTableRowSchema>;
 
-export const ExtractedTableSheetSchema = z.object({
+const ExtractedTableSheetSchema = z.object({
   sheetId: z.string(),
   sheetName: z.string(),
   isHiddenSheet: z.boolean().default(false),
@@ -216,13 +209,17 @@ export const ExtractedTableSheetSchema = z.object({
     'materials_table',
     'construction_table',
     'colorways_table',
+    'artwork_table',
+    'labels_packaging_table',
+    'quality_table',
+    'project_metadata_table',
     'generic_unclassified',
   ]),
   candidateConfidenceReason: z.string(),
 });
 export type ExtractedTableSheet = z.infer<typeof ExtractedTableSheetSchema>;
 
-export const ExtractedPdfPageSchema = z.object({
+const ExtractedPdfPageSchema = z.object({
   pageNumber: z.number().int().min(1),
   hasDigitalTextLayer: z.boolean(),
   extractedText: z.string(),
@@ -235,7 +232,7 @@ export const ExtractedPdfPageSchema = z.object({
 });
 export type ExtractedPdfPage = z.infer<typeof ExtractedPdfPageSchema>;
 
-export const ExtractedSvgSummarySchema = z.object({
+const ExtractedSvgSummarySchema = z.object({
   viewBox: z.string(),
   width: z.number(),
   height: z.number(),
@@ -247,7 +244,7 @@ export const ExtractedSvgSummarySchema = z.object({
 });
 export type ExtractedSvgSummary = z.infer<typeof ExtractedSvgSummarySchema>;
 
-export const OcrRecognitionLineSchema = z.object({
+const OcrRecognitionLineSchema = z.object({
   lineIndex: z.number().int().min(0),
   text: z.string(),
   confidencePct: z.number().min(0).max(100).nullable(),
@@ -275,7 +272,7 @@ export const OcrExtractionResultSchema = z.object({
   nonVerificationDisclosure: z
     .string()
     .default(
-      'OCR confidence measures character recognition probability only — never manufacturing accuracy or unit validity. User must confirm units and target fields.'
+      'OCR confidence measures character recognition probability only — never manufacturing accuracy or unit validity. User must confirm units and target fields.',
     ),
 });
 export type OcrExtractionResult = z.infer<typeof OcrExtractionResultSchema>;
@@ -325,7 +322,7 @@ export const ImportTargetDomainSchema = z.enum([
 ]);
 export type ImportTargetDomain = z.infer<typeof ImportTargetDomainSchema>;
 
-export const ColumnMappingTargetFieldSchema = z.enum([
+const ColumnMappingTargetFieldSchema = z.enum([
   // Unmapped / Needs Review / Custom
   'unmapped_ignore',
   'needs_review_hold',
@@ -378,10 +375,48 @@ export const ColumnMappingTargetFieldSchema = z.enum([
   'colorway_pantone_ref',
   'colorway_hex',
   'colorway_status',
+  // Artwork & Decoration fields
+  'artwork_code',
+  'artwork_name',
+  'artwork_method',
+  'artwork_placement',
+  'artwork_dimensions',
+  'artwork_colors',
+  'artwork_notes',
+  // Labels & Packaging fields
+  'label_type',
+  'label_material',
+  'label_placement',
+  'label_attachment_method',
+  'label_care_content_text',
+  'label_country_of_origin',
+  'label_dimensions',
+  'label_notes',
+  // Quality & Test Requirement fields
+  'quality_code',
+  'quality_category',
+  'quality_required_spec',
+  'quality_planned_test',
+  'quality_test_method',
+  'quality_acceptance_criteria',
+  'quality_actual_result',
+  'quality_notes',
+  // Project / Style Metadata fields
+  'style_code',
+  'style_name',
+  'style_season',
+  'style_customer_reference',
+  'style_subcategory',
+  'style_summary',
+  'style_intended_use',
+  'style_fit_description',
+  'style_target_gender',
+  'style_country_of_origin',
+  'style_technical_notes',
 ]);
 export type ColumnMappingTargetField = z.infer<typeof ColumnMappingTargetFieldSchema>;
 
-export const ColumnMappingRuleSchema = z.object({
+const ColumnMappingRuleSchema = z.object({
   sourceColIndex: z.number().int().min(0),
   sourceHeader: z.string(),
   targetField: ColumnMappingTargetFieldSchema,
@@ -389,13 +424,11 @@ export const ColumnMappingRuleSchema = z.object({
   targetSizeCode: z.string().optional(),
   /** When `targetField === 'custom_field'`, specifies the user-defined field label. */
   customFieldLabel: z.string().optional(),
-  matchedByRule: z
-    .enum(['exact_header', 'alias_heuristic', 'user_manual', 'unmatched'])
-    .default('unmatched'),
+  matchedByRule: z.enum(['exact_header', 'alias_heuristic', 'user_manual', 'unmatched']).default('unmatched'),
 });
 export type ColumnMappingRule = z.infer<typeof ColumnMappingRuleSchema>;
 
-export const ImportNumberStyleSchema = z.enum(['auto', 'decimal_point', 'decimal_comma']);
+const ImportNumberStyleSchema = z.enum(['auto', 'decimal_point', 'decimal_comma']);
 export type ImportNumberStyle = z.infer<typeof ImportNumberStyleSchema>;
 
 export const ImportMappingConfigurationSchema = z.object({
@@ -434,7 +467,7 @@ export type SavedMappingProfile = z.infer<typeof SavedMappingProfileSchema>;
 // 4. DRY-RUN RECONCILIATION PREVIEW & CONFLICT MODEL (Prompt 07 §§14–16)
 // ============================================================================
 
-export const ImportRowActionDecisionSchema = z.enum([
+const ImportRowActionDecisionSchema = z.enum([
   'add_new',
   'update_existing',
   'keep_existing_skip',
@@ -443,7 +476,7 @@ export const ImportRowActionDecisionSchema = z.enum([
 ]);
 export type ImportRowActionDecision = z.infer<typeof ImportRowActionDecisionSchema>;
 
-export const ReconciledFieldDiffSchema = z.object({
+const ReconciledFieldDiffSchema = z.object({
   fieldKey: z.string(),
   fieldLabel: z.string(),
   existingValue: z.union([z.string(), z.number(), z.null()]),
@@ -454,15 +487,17 @@ export const ReconciledFieldDiffSchema = z.object({
   invalidatesPriorVerification: z.boolean(),
   priorVerificationStatus: z.string().optional(),
   compositionFibers: z.array(FiberComponentSchema).optional(),
-  customField: z.object({
-    id: z.string(),
-    label: z.string(),
-  }).optional(),
+  customField: z
+    .object({
+      id: z.string(),
+      label: z.string(),
+    })
+    .optional(),
   provenance: ImportFieldProvenanceSchema,
 });
 export type ReconciledFieldDiff = z.infer<typeof ReconciledFieldDiffSchema>;
 
-export const ReconciledImportRecordSchema = z.object({
+const ReconciledImportRecordSchema = z.object({
   recordIndex: z.number().int().min(0),
   sourceRowIndex: z.number().int().min(0),
   sourceLocationLabel: z.string(), // e.g., "Sheet 'POM Spec' · Row 4"
@@ -485,7 +520,7 @@ export const ReconciledImportRecordSchema = z.object({
       header: z.string(),
       rawValue: z.string(),
       cellAddress: z.string(),
-    })
+    }),
   ),
   validationErrors: z.array(z.string()),
   validationWarnings: z.array(z.string()),
@@ -495,14 +530,17 @@ export type ReconciledImportRecord = z.infer<typeof ReconciledImportRecordSchema
 export function canApplyImportRow(record: ReconciledImportRecord, action: ImportRowActionDecision): boolean {
   if (record.validationErrors.length > 0) return false;
   if (action === 'create_custom_field') {
-    return record.fieldDiffs.some(diff => diff.customField && diff.existingValue !== diff.incomingNormalizedValue);
+    return record.fieldDiffs.some((diff) => diff.customField && diff.existingValue !== diff.incomingNormalizedValue);
   }
   return !record.extraFieldsOnly && action === (record.existingEntityId ? 'update_existing' : 'add_new');
 }
 
-export function importRowChangesCheckedValues(record: ReconciledImportRecord, action: ImportRowActionDecision): boolean {
+export function importRowChangesCheckedValues(
+  record: ReconciledImportRecord,
+  action: ImportRowActionDecision,
+): boolean {
   if (action === 'create_custom_field') {
-    return record.fieldDiffs.some(diff => diff.customField && diff.invalidatesPriorVerification);
+    return record.fieldDiffs.some((diff) => diff.customField && diff.invalidatesPriorVerification);
   }
   return record.invalidatesVerifiedData || record.mayChangeCheckedGrades === true;
 }
@@ -570,7 +608,95 @@ export const ImportHistoryJobRecordSchema = z.object({
   warningsCount: z.number().int().min(0),
   appliedChangesSummary: z.array(z.string()).default([]),
   warnings: z.array(z.string()).default([]),
+  sheetNames: z.array(z.string()).default([]),
   createdAt: z.string(),
   committedAt: z.string().nullable().default(null),
 });
 export type ImportHistoryJobRecord = z.infer<typeof ImportHistoryJobRecordSchema>;
+
+// ============================================================================
+// 5. MULTI-SHEET WORKBOOK BATCH IMPORT & ONBOARDING INSPECTION SCHEMAS
+// ============================================================================
+
+export const SuggestedWorkbookSheetMappingSchema = z.object({
+  sheetId: z.string().min(1),
+  sheetName: z.string().min(1),
+  included: z.boolean(),
+  isHiddenSheet: z.boolean().default(false),
+  totalRowCount: z.number().int().min(0),
+  candidateTableType: ExtractedTableSheetSchema.shape.candidateTableType,
+  candidateConfidenceReason: z.string(),
+  mappingConfig: ImportMappingConfigurationSchema,
+});
+export type SuggestedWorkbookSheetMapping = z.infer<typeof SuggestedWorkbookSheetMappingSchema>;
+
+export const BatchImportPreviewRequestSchema = z.object({
+  sheetMappings: z.array(ImportMappingConfigurationSchema).min(1),
+});
+
+const BatchSheetPreviewPlanSchema = z.object({
+  sheetId: z.string().min(1),
+  sheetName: z.string().min(1),
+  targetDomain: ImportTargetDomainSchema,
+  previewPlan: ImportPreviewPlanSchema,
+});
+export type BatchSheetPreviewPlan = z.infer<typeof BatchSheetPreviewPlanSchema>;
+
+export const BatchImportPreviewPlanSchema = z.object({
+  batchPreviewPlanId: z.string().min(1),
+  importSessionId: z.string().min(1),
+  projectId: z.string().min(1),
+  basedOnProjectRevision: z.number().int().min(1),
+  basedOnProjectUpdatedAt: z.string().optional(),
+  sourceAssetId: z.string().min(1),
+  fileName: z.string().min(1),
+  fileSha256Hex: z.string().min(8),
+  generatedAt: z.string(),
+  previouslyImportedSheetNames: z.array(z.string()).default([]),
+  sheetPlans: z.array(BatchSheetPreviewPlanSchema),
+  summaryCounts: z.object({
+    includedSheetsCount: z.number().int().min(0),
+    totalCandidateRows: z.number().int().min(0),
+    newEntitiesCount: z.number().int().min(0),
+    updatedEntitiesCount: z.number().int().min(0),
+    unchangedOrSkippedCount: z.number().int().min(0),
+    conflictingEntitiesCount: z.number().int().min(0),
+    verificationInvalidationsCount: z.number().int().min(0),
+    rejectedRowsCount: z.number().int().min(0),
+  }),
+  blockingErrors: z.array(z.string()),
+  warnings: z.array(z.string()),
+});
+export type BatchImportPreviewPlan = z.infer<typeof BatchImportPreviewPlanSchema>;
+
+export const BatchImportCommitRequestSchema = z.object({
+  batchPreviewPlanId: z.string().min(1),
+  expectedProjectRevision: z.number().int().min(1),
+  idempotencyKey: z.string().min(4).max(120),
+  userConfirmedCommit: z.boolean(),
+  userConfirmedVerificationInvalidation: z.boolean().default(false),
+  rowActionOverridesBySheet: z.record(z.string(), z.record(z.string(), ImportRowActionDecisionSchema)).default({}),
+});
+export type BatchImportCommitRequest = z.infer<typeof BatchImportCommitRequestSchema>;
+
+export const OnboardingImportInspectionSchema = z.object({
+  fileName: z.string().min(1),
+  detectedFormat: ImportFileFormatSchema,
+  suggestedStyleName: z.string(),
+  suggestedStyleCode: z.string(),
+  suggestedCategoryId: z.string().nullable().default(null),
+  suggestedSeason: z.string().default(''),
+  suggestedUnit: MeasurementUnitSchema.nullable().default(null),
+  sheetCount: z.number().int().min(0),
+  sheets: z.array(
+    z.object({
+      sheetId: z.string(),
+      sheetName: z.string(),
+      rowCount: z.number().int().min(0),
+      suggestedDomain: ImportTargetDomainSchema,
+      recognized: z.boolean(),
+    }),
+  ),
+  warnings: z.array(z.string()).default([]),
+});
+export type OnboardingImportInspection = z.infer<typeof OnboardingImportInspectionSchema>;
