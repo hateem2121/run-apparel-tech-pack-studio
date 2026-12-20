@@ -113,18 +113,7 @@ test('factory PDF studio keeps canvas above 800px fold, tabs and toolbar single-
     320,
   );
 
-  // 2. All four settings tabs sit on one horizontal row
-  const tabNames = ['Page', 'Sections', 'Brand', 'History'];
-  const tabBoxes = await Promise.all(
-    tabNames.map((name) => page.getByRole('tab', { name, exact: true }).boundingBox()),
-  );
-  const firstTabBox = must(tabBoxes[0], 'first tab missing');
-  for (const [i, rawBox] of tabBoxes.entries()) {
-    const box = must(rawBox, `tab ${tabNames[i]} missing`);
-    expect(Math.abs(box.y - firstTabBox.y), `tab ${tabNames[i]} wrapped to another row`).toBeLessThanOrEqual(4);
-  }
-
-  // 3. Preview toolbar controls align on one horizontal row
+  // 2. Preview toolbar controls align on one horizontal row with no overlap and readable page selector
   const toolbarControls = [
     page.getByTestId('btn-pdf-prev-page'),
     page.getByTestId('pdf-preview-toolbar').locator('button[aria-label="Page"]'),
@@ -142,6 +131,31 @@ test('factory PDF studio keeps canvas above 800px fold, tabs and toolbar single-
       `toolbar control #${i} wrapped`,
     ).toBeLessThanOrEqual(6);
   }
+  const pageSelectBox = must(toolbarBoxes[1], 'page selector missing');
+  expect(pageSelectBox.width, 'page selector width at 1280x800').toBeGreaterThanOrEqual(180);
+
+  // 3. Print settings opens the Sheet with all four tabs on one horizontal row and no clipping
+  await page.getByRole('button', { name: 'Print settings', exact: true }).click();
+  const settingsDialog = page.getByRole('dialog');
+  await expect(settingsDialog).toBeVisible();
+  const tabListMetrics = await settingsDialog.getByRole('tablist').evaluate((el) => ({
+    scrollWidth: el.scrollWidth,
+    clientWidth: el.clientWidth,
+  }));
+  expect(tabListMetrics.scrollWidth, 'TabList overflows in Print settings Sheet').toBeLessThanOrEqual(
+    tabListMetrics.clientWidth + 1,
+  );
+  const tabNames = ['Page', 'Sections', 'Brand', 'History'];
+  const tabBoxes = await Promise.all(
+    tabNames.map((name) => settingsDialog.getByRole('tab', { name, exact: true }).boundingBox()),
+  );
+  const firstTabBox = must(tabBoxes[0], 'first tab missing');
+  for (const [i, rawBox] of tabBoxes.entries()) {
+    const box = must(rawBox, `tab ${tabNames[i]} missing`);
+    expect(Math.abs(box.y - firstTabBox.y), `tab ${tabNames[i]} wrapped to another row`).toBeLessThanOrEqual(4);
+  }
+  await settingsDialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(settingsDialog).toBeHidden();
 
   // 4. Readiness trigger reconciles missing count and opens grouped panel
   if (expectedMissing > 0) {
@@ -152,6 +166,118 @@ test('factory PDF studio keeps canvas above 800px fold, tabs and toolbar single-
     const panel = page.getByTestId('pdf-export-warnings-banner');
     await expect(panel).toBeVisible();
     await expect(panel).toContainText(`Missing in pack (${expectedMissing} missing)`);
+  }
+});
+
+test('factory PDF studio defers split to 2xl, prevents toolbar overlap and tab clipping across viewports and themes, and enables mobile zoom', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'viewports are explicitly tested here');
+  test.setTimeout(180_000);
+  await signInAs(page, 'customer_alpha');
+  const pack = await makePack(page);
+
+  const checkToolbarNoOverlap = async (label: string) => {
+    const toolbar = page.getByTestId('pdf-preview-toolbar');
+    const items = [
+      page.getByTestId('btn-pdf-prev-page'),
+      toolbar.locator('button[aria-label="Page"]'),
+      page.getByTestId('btn-pdf-next-page'),
+      page.getByTestId('pdf-paper-chip'),
+      toolbar.locator('button[aria-label="Zoom"]'),
+      page.getByTestId('btn-toggle-pdf-page-text'),
+    ];
+    const visibleBoxes: { idx: number; x: number; y: number; width: number; height: number }[] = [];
+    for (const [idx, loc] of items.entries()) {
+      if (await loc.isVisible()) {
+        const box = must(await loc.boundingBox(), `${label}: control #${idx} missing box`);
+        visibleBoxes.push({ idx, ...box });
+      }
+    }
+    for (let i = 0; i < visibleBoxes.length; i += 1) {
+      for (let j = i + 1; j < visibleBoxes.length; j += 1) {
+        const a = visibleBoxes[i];
+        const b = visibleBoxes[j];
+        const overlapsX = a.x < b.x + b.width - 1 && b.x < a.x + a.width - 1;
+        const overlapsY = a.y < b.y + b.height - 1 && b.y < a.y + a.height - 1;
+        expect(overlapsX && overlapsY, `${label}: toolbar control #${a.idx} overlaps #${b.idx}`).toBe(false);
+      }
+    }
+    const pageBox = must(await toolbar.locator('button[aria-label="Page"]').boundingBox(), `${label}: page select box`);
+    expect(pageBox.width, `${label}: page selector width`).toBeGreaterThanOrEqual(180);
+
+    const hasHorizontalOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth + 1,
+    );
+    expect(hasHorizontalOverflow, `${label}: horizontal page overflow`).toBe(false);
+  };
+
+  // 1. Narrow, tablet, and laptop viewports: no toolbar overlap, no overflow, Print settings Sheet works with unclipped tabs
+  const viewports = [
+    { width: 390, height: 844, openSheet: false },
+    { width: 640, height: 400, openSheet: false },
+    { width: 1024, height: 768, openSheet: true },
+    { width: 1152, height: 800, openSheet: true },
+    { width: 1280, height: 800, openSheet: true },
+  ];
+
+  await openPack(page, pack.id);
+  await setView(page, 'simple');
+  await openPdfStudio(page);
+
+  for (const vp of viewports) {
+    await page.setViewportSize({ width: vp.width, height: vp.height });
+    await checkToolbarNoOverlap(`${vp.width}x${vp.height}`);
+
+    if (vp.openSheet) {
+      await expect(page.getByRole('button', { name: 'Print settings', exact: true })).toBeVisible();
+      await page.getByRole('button', { name: 'Print settings', exact: true }).click();
+      const dialog = page.getByRole('dialog');
+      await expect(dialog).toBeVisible();
+      const tabList = dialog.getByRole('tablist');
+      const { scrollWidth, clientWidth } = await tabList.evaluate((el) => ({
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth,
+      }));
+      expect(scrollWidth, `${vp.width}x${vp.height}: Sheet TabList overflow`).toBeLessThanOrEqual(clientWidth + 1);
+      for (const tabName of ['Page', 'Sections', 'Brand', 'History']) {
+        await expect(dialog.getByRole('tab', { name: tabName, exact: true })).toBeVisible();
+      }
+      await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+      await expect(dialog).toBeHidden();
+    }
+  }
+
+  // 2. Mobile 390x844: zoom selector is visible, keyboard-accessible, and scales the rendered canvas from 100% to 150%
+  await page.setViewportSize({ width: 390, height: 844 });
+  const zoomButton = page.getByTestId('pdf-preview-toolbar').locator('button[aria-label="Zoom"]');
+  await expect(zoomButton).toBeVisible();
+  const canvas = page.getByTestId('pdf-preview-canvas');
+  const boxBefore = must(await canvas.boundingBox(), 'canvas box at 100%');
+  await zoomButton.focus();
+  await expect(zoomButton).toBeFocused();
+  await page.keyboard.press('Enter');
+  await page.getByRole('option', { name: '150%', exact: true }).click();
+  await expect
+    .poll(async () => (await canvas.boundingBox())?.width ?? 0, { timeout: 10_000 })
+    .toBeGreaterThan(boxBefore.width * 1.2);
+  // Reset zoom back to 100%
+  await zoomButton.click();
+  await page.getByRole('option', { name: '100%', exact: true }).click();
+
+  // 3. Wide desktop (1536x900): side-by-side inline settings aside + preview with zero tab overflow
+  await page.setViewportSize({ width: 1536, height: 900 });
+  await expect(page.getByRole('button', { name: 'Print settings', exact: true })).toBeHidden();
+  const inlineTabList = page.getByTestId('pdf-publishing-studio').getByRole('tablist');
+  await expect(inlineTabList).toBeVisible();
+  for (const theme of ['light', 'dark', 'high-contrast'] as const) {
+    await setTheme(page, theme);
+    const { scrollWidth, clientWidth } = await inlineTabList.evaluate((el) => ({
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+    }));
+    expect(scrollWidth, `1536x900 ${theme}: inline TabList overflow`).toBeLessThanOrEqual(clientWidth + 1);
+    await checkToolbarNoOverlap(`1536x900 ${theme}`);
   }
 });
 
@@ -166,19 +292,26 @@ test('factory PDF studio prints settings grouped under the seven step names, swi
   await setView(page, 'simple');
   await openPdfStudio(page);
 
+  // At 1440x900 (< 2xl), Print settings lives in the slide-over Sheet
+  await page.getByRole('button', { name: 'Print settings', exact: true }).click();
+  const settingsDialog = page.getByRole('dialog');
+  await expect(settingsDialog).toBeVisible();
+
   // Verify Drawing views to print checkbox group uses native fieldset + legend
-  await expect(page.getByRole('group', { name: 'Drawing views to print' })).toBeVisible();
+  await expect(settingsDialog.getByRole('group', { name: 'Drawing views to print' })).toBeVisible();
 
   // Open Brand tab and verify Top and bottom bars checkbox group uses native fieldset + legend
-  await page.getByRole('tab', { name: 'Brand', exact: true }).click();
-  await expect(page.getByRole('group', { name: 'Top and bottom bars' })).toBeVisible();
+  await settingsDialog.getByRole('tab', { name: 'Brand', exact: true }).click();
+  await expect(settingsDialog.getByRole('group', { name: 'Top and bottom bars' })).toBeVisible();
 
   // Open Sections tab inside Print settings and verify shared 7-step group names
-  await page.getByRole('tab', { name: 'Sections', exact: true }).click();
-  const studio = page.getByTestId('pdf-publishing-studio');
-  await expect(studio).toContainText('Style and sizes');
-  await expect(studio).toContainText('Measurements (POM)');
-  await expect(studio).toContainText('Materials (BOM) and colours');
+  await settingsDialog.getByRole('tab', { name: 'Sections', exact: true }).click();
+  await expect(settingsDialog).toContainText('Style and sizes');
+  await expect(settingsDialog).toContainText('Measurements (POM)');
+  await expect(settingsDialog).toContainText('Materials (BOM) and colours');
+
+  await settingsDialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(settingsDialog).toBeHidden();
 
   const downloadPromise = page.waitForEvent('download');
   await page.getByTestId('btn-download-pdf-binary').click();
