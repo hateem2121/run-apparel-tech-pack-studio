@@ -3397,35 +3397,32 @@ export class SqliteTechPackStore
     return validated;
   }
 
-  async generateAndSaveImportPreview(
-    actor: ActorIdentity,
-    projectId: string,
-    importSessionId: string,
-    mappingConfig: ImportMappingConfiguration,
-  ): Promise<ImportPreviewPlan> {
+  private async persistGeneratedImportPreview<TPlan>(params: {
+    actor: ActorIdentity;
+    projectId: string;
+    importSessionId: string;
+    buildPreview: (context: {
+      project: TechPackProject;
+      parsedDoc: ParsedImportDocument;
+      previousFileImports: { totalCommittedCount: number; sheetNames: string[] };
+    }) => {
+      previewPlan: TPlan;
+      auditSummary: string;
+      auditMetadata: Record<string, unknown>;
+    };
+  }): Promise<TPlan> {
+    const { actor, projectId, importSessionId, buildPreview } = params;
     const project = await this.getProjectById(actor, projectId);
     if (!identityAccessService.canMutateProject(actor, project)) {
       throw new AuthorizationError('You do not have permission to preview imports on this project.');
     }
 
     const session = await this.getImportSession(actor, projectId, importSessionId);
-    const validatedConfig = ImportMappingConfigurationSchema.parse(mappingConfig);
-
     const previousFileImports = await this.listPreviouslyImportedSheetsForFile(projectId, session.parsedDoc.sha256Hex);
-    const targetSheet = session.parsedDoc.sheets.find((s) => s.sheetId === validatedConfig.sheetId);
-    const sameSheetImportedBefore =
-      targetSheet && previousFileImports.sheetNames.length > 0
-        ? previousFileImports.sheetNames.includes(targetSheet.sheetName)
-          ? 1
-          : 0
-        : previousFileImports.totalCommittedCount;
-
-    const previewPlan = buildImportPreviewPlan({
-      actor,
+    const { previewPlan, auditSummary, auditMetadata } = buildPreview({
       project,
       parsedDoc: session.parsedDoc,
-      mappingConfig: validatedConfig,
-      previouslyImportedSameFileCount: sameSheetImportedBefore,
+      previousFileImports,
     });
 
     const nowIso = new Date().toISOString();
@@ -3447,29 +3444,66 @@ export class SqliteTechPackStore
       organizationId: actor.organizationId,
       action: 'import.preview_generated',
       targetProjectId: project.id,
-      summary: `Generated dry-run import preview (${previewPlan.summaryCounts.totalCandidateRows} candidate rows) for "${session.parsedDoc.fileName}"`,
-      metadata: {
-        importSessionId,
-        previewPlanId: previewPlan.previewPlanId,
-        targetDomain: previewPlan.targetDomain,
-        summaryCounts: previewPlan.summaryCounts,
-      },
+      summary: auditSummary,
+      metadata: auditMetadata,
     });
 
     return previewPlan;
   }
 
-  async commitImportPlanTransactionally(
-    actor: ActorIdentity,
-    projectId: string,
-    importSessionId: string,
-    commitRequest: ImportCommitRequest,
-  ): Promise<{
+  private async commitImportPlanWithTransaction<TPlan>(params: {
+    actor: ActorIdentity;
+    projectId: string;
+    importSessionId: string;
+    idempotencyKey: string;
+    expectedProjectRevision: number;
+    requestedPreviewPlanId: string;
+    previewPlanIdPrefix: string;
+    missingPreviewErrorMessage: string;
+    emptyRowsErrorMessage: string;
+    selectPreviewPlan: (session: Awaited<ReturnType<SqliteTechPackStore['getImportSession']>>) => {
+      plan: TPlan;
+      previewPlanId: string;
+      basedOnProjectUpdatedAt: string | undefined;
+      warnings: ImportHistoryJobRecord['warnings'];
+    } | null;
+    applyPlan: (context: { existingProject: TechPackProject; parsedDoc: ParsedImportDocument; previewPlan: TPlan }) => {
+      updatedProject: TechPackProject;
+      acceptedRecordsCount: number;
+      rejectedRecordsCount: number;
+      appliedChangesSummary: string[];
+      revisionNotes: string;
+      targetDomain: ImportTargetDomain;
+      sheetNames: string[];
+    };
+    buildAuditPayload: (context: {
+      importJob: ImportHistoryJobRecord;
+      nextRevNumber: number;
+      baseMetadata: Record<string, unknown>;
+    }) => {
+      summary: string;
+      metadata: Record<string, unknown>;
+    };
+  }): Promise<{
     project: TechPackProject;
     importJob: ImportHistoryJobRecord;
     wasIdempotentReplay: boolean;
   }> {
-    const validatedReq = ImportCommitRequestSchema.parse(commitRequest);
+    const {
+      actor,
+      projectId,
+      importSessionId,
+      idempotencyKey,
+      expectedProjectRevision,
+      requestedPreviewPlanId,
+      previewPlanIdPrefix,
+      missingPreviewErrorMessage,
+      emptyRowsErrorMessage,
+      selectPreviewPlan,
+      applyPlan,
+      buildAuditPayload,
+    } = params;
+
     const existingProject = await this.getProjectById(actor, projectId);
 
     if (!identityAccessService.canMutateProject(actor, existingProject)) {
@@ -3483,7 +3517,7 @@ export class SqliteTechPackStore
          FROM import_jobs
          WHERE project_id = ? AND idempotency_key = ?`,
       )
-      .bind(projectId, validatedReq.idempotencyKey)
+      .bind(projectId, idempotencyKey)
       .first<ImportJobRow>();
 
     if (existingJobRow) {
@@ -3495,28 +3529,29 @@ export class SqliteTechPackStore
     }
 
     // 2. Enforce Optimistic Concurrency Check (Prompt 07 §16)
-    if (validatedReq.expectedProjectRevision !== existingProject.revisionNumber) {
+    if (expectedProjectRevision !== existingProject.revisionNumber) {
       throw new OptimisticConcurrencyError(
-        `Project was modified by another operation since the import preview was generated (expected Revision ${validatedReq.expectedProjectRevision}, current is Revision ${existingProject.revisionNumber}). Regenerate the import preview before committing.`,
+        `Project was modified by another operation since the import preview was generated (expected Revision ${expectedProjectRevision}, current is Revision ${existingProject.revisionNumber}). Regenerate the import preview before committing.`,
       );
     }
 
     const session = await this.getImportSession(actor, projectId, importSessionId);
-    if (!session.latestPreviewPlan || !session.previewPlanJson) {
-      throw new OptimisticConcurrencyError('This import needs a new preview before applying any rows.');
+    const selectedPlan = selectPreviewPlan(session);
+    if (!selectedPlan || !session.previewPlanJson) {
+      throw new OptimisticConcurrencyError(missingPreviewErrorMessage);
     }
-    if (session.latestPreviewPlan.previewPlanId !== validatedReq.previewPlanId) {
+    if (selectedPlan.previewPlanId !== requestedPreviewPlanId) {
       throw new OptimisticConcurrencyError(
         'A newer preview replaced this import preview. Review the new one before applying any rows.',
       );
     }
-    if (!validatedReq.previewPlanId.startsWith(IMPORT_PREVIEW_ID_PREFIX)) {
+    if (!requestedPreviewPlanId.startsWith(previewPlanIdPrefix)) {
       throw new OptimisticConcurrencyError(
         'This preview uses older import rules. Review a new preview before applying rows.',
       );
     }
 
-    const sourceVersion = session.latestPreviewPlan.basedOnProjectUpdatedAt;
+    const sourceVersion = selectedPlan.basedOnProjectUpdatedAt;
     if (!sourceVersion || sourceVersion !== existingProject.updatedAt) {
       throw new OptimisticConcurrencyError(
         'This pack changed since the import preview. Review a new preview before applying it.',
@@ -3528,15 +3563,13 @@ export class SqliteTechPackStore
       .first<{ payload_json: string }>();
     if (!stored) throw new OptimisticConcurrencyError('This pack changed. Review a new import preview.');
 
-    const applied = applyImportPlanToProject({
-      actor,
-      project: existingProject,
+    const applied = applyPlan({
+      existingProject,
       parsedDoc: session.parsedDoc,
-      previewPlan: session.latestPreviewPlan,
-      commitRequest: validatedReq,
+      previewPlan: selectedPlan.plan,
     });
     if (applied.acceptedRecordsCount === 0) {
-      throw new Error('No rows were ready to apply. Check the file or change the column matches.');
+      throw new Error(emptyRowsErrorMessage);
     }
 
     const nowIso = this.nextProjectSaveTime(existingProject);
@@ -3552,7 +3585,7 @@ export class SqliteTechPackStore
       lifecycleState: nextLifecycleState,
       revisionNumber: nextRevNumber,
       revisionLabel: `Rev ${nextRevNumber}.0`,
-      revisionNotes: `Imported ${applied.acceptedRecordsCount} specification record(s) from "${session.parsedDoc.fileName}" (${session.latestPreviewPlan.targetDomain}).`,
+      revisionNotes: applied.revisionNotes,
       updatedAt: nowIso,
       lastSavedByUserId: actor.userId,
     });
@@ -3560,14 +3593,6 @@ export class SqliteTechPackStore
     requireValidProjectDimensions(updatedProject);
 
     const jobId = `imp_job_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    const recordSheetName = session.latestPreviewPlan.records
-      .flatMap((r) => r.fieldDiffs)
-      .find((d) => d.provenance?.sourceWorksheet)?.provenance?.sourceWorksheet;
-    const importedSheetNames = recordSheetName
-      ? [recordSheetName]
-      : session.parsedDoc.sheets[0]?.sheetName
-        ? [session.parsedDoc.sheets[0].sheetName]
-        : [];
     const importJob = ImportHistoryJobRecordSchema.parse({
       id: jobId,
       projectId: existingProject.id,
@@ -3578,19 +3603,19 @@ export class SqliteTechPackStore
       fileName: session.parsedDoc.fileName,
       fileSha256Hex: session.parsedDoc.sha256Hex,
       detectedFormat: session.parsedDoc.detectedFormat,
-      targetDomain: session.latestPreviewPlan.targetDomain,
+      targetDomain: applied.targetDomain,
       parserVersion: session.parsedDoc.parserVersion,
       mappingProfileId: null,
       status: 'committed',
-      idempotencyKey: validatedReq.idempotencyKey,
+      idempotencyKey,
       basedOnRevision: existingProject.revisionNumber,
       createdRevisionNumber: nextRevNumber,
       acceptedRecordsCount: applied.acceptedRecordsCount,
       rejectedRecordsCount: applied.rejectedRecordsCount,
-      warningsCount: session.latestPreviewPlan.warnings.length,
+      warningsCount: selectedPlan.warnings.length,
       appliedChangesSummary: applied.appliedChangesSummary,
-      warnings: session.latestPreviewPlan.warnings,
-      sheetNames: importedSheetNames,
+      warnings: selectedPlan.warnings,
+      sheetNames: applied.sheetNames,
       createdAt: nowIso,
       committedAt: nowIso,
     });
@@ -3661,24 +3686,27 @@ export class SqliteTechPackStore
       throw new OptimisticConcurrencyError('This pack changed. Review a new import preview.');
     }
 
+    const baseMetadata: Record<string, unknown> = {
+      importJobId: importJob.id,
+      importSessionId,
+      sourceAssetId: importJob.sourceAssetId,
+      fileSha256Hex: importJob.fileSha256Hex,
+      targetDomain: importJob.targetDomain,
+      basedOnRevision: importJob.basedOnRevision,
+      createdRevisionNumber: importJob.createdRevisionNumber,
+      acceptedRecordsCount: importJob.acceptedRecordsCount,
+      rejectedRecordsCount: importJob.rejectedRecordsCount,
+    };
+    const audit = buildAuditPayload({ importJob, nextRevNumber, baseMetadata });
+
     await this.recordEvent({
       actorUserId: actor.userId,
       actorRole: actor.role,
       organizationId: actor.organizationId,
       action: 'import.committed',
       targetProjectId: updatedProject.id,
-      summary: `Committed import "${importJob.fileName}" (${importJob.acceptedRecordsCount} accepted, ${importJob.rejectedRecordsCount} rejected) creating Revision ${nextRevNumber}`,
-      metadata: {
-        importJobId: importJob.id,
-        importSessionId,
-        sourceAssetId: importJob.sourceAssetId,
-        fileSha256Hex: importJob.fileSha256Hex,
-        targetDomain: importJob.targetDomain,
-        basedOnRevision: importJob.basedOnRevision,
-        createdRevisionNumber: importJob.createdRevisionNumber,
-        acceptedRecordsCount: importJob.acceptedRecordsCount,
-        rejectedRecordsCount: importJob.rejectedRecordsCount,
-      },
+      summary: audit.summary,
+      metadata: audit.metadata,
     });
 
     return {
@@ -3688,58 +3716,141 @@ export class SqliteTechPackStore
     };
   }
 
+  async generateAndSaveImportPreview(
+    actor: ActorIdentity,
+    projectId: string,
+    importSessionId: string,
+    mappingConfig: ImportMappingConfiguration,
+  ): Promise<ImportPreviewPlan> {
+    const validatedConfig = ImportMappingConfigurationSchema.parse(mappingConfig);
+    return this.persistGeneratedImportPreview({
+      actor,
+      projectId,
+      importSessionId,
+      buildPreview: ({ project, parsedDoc, previousFileImports }) => {
+        const targetSheet = parsedDoc.sheets.find((s) => s.sheetId === validatedConfig.sheetId);
+        const sameSheetImportedBefore =
+          targetSheet && previousFileImports.sheetNames.length > 0
+            ? previousFileImports.sheetNames.includes(targetSheet.sheetName)
+              ? 1
+              : 0
+            : previousFileImports.totalCommittedCount;
+
+        const previewPlan = buildImportPreviewPlan({
+          actor,
+          project,
+          parsedDoc,
+          mappingConfig: validatedConfig,
+          previouslyImportedSameFileCount: sameSheetImportedBefore,
+        });
+
+        return {
+          previewPlan,
+          auditSummary: `Generated dry-run import preview (${previewPlan.summaryCounts.totalCandidateRows} candidate rows) for "${parsedDoc.fileName}"`,
+          auditMetadata: {
+            importSessionId,
+            previewPlanId: previewPlan.previewPlanId,
+            targetDomain: previewPlan.targetDomain,
+            summaryCounts: previewPlan.summaryCounts,
+          },
+        };
+      },
+    });
+  }
+
+  async commitImportPlanTransactionally(
+    actor: ActorIdentity,
+    projectId: string,
+    importSessionId: string,
+    commitRequest: ImportCommitRequest,
+  ): Promise<{
+    project: TechPackProject;
+    importJob: ImportHistoryJobRecord;
+    wasIdempotentReplay: boolean;
+  }> {
+    const validatedReq = ImportCommitRequestSchema.parse(commitRequest);
+    return this.commitImportPlanWithTransaction({
+      actor,
+      projectId,
+      importSessionId,
+      idempotencyKey: validatedReq.idempotencyKey,
+      expectedProjectRevision: validatedReq.expectedProjectRevision,
+      requestedPreviewPlanId: validatedReq.previewPlanId,
+      previewPlanIdPrefix: IMPORT_PREVIEW_ID_PREFIX,
+      missingPreviewErrorMessage: 'This import needs a new preview before applying any rows.',
+      emptyRowsErrorMessage: 'No rows were ready to apply. Check the file or change the column matches.',
+      selectPreviewPlan: (session) =>
+        session.latestPreviewPlan
+          ? {
+              plan: session.latestPreviewPlan,
+              previewPlanId: session.latestPreviewPlan.previewPlanId,
+              basedOnProjectUpdatedAt: session.latestPreviewPlan.basedOnProjectUpdatedAt,
+              warnings: session.latestPreviewPlan.warnings,
+            }
+          : null,
+      applyPlan: ({ existingProject, parsedDoc, previewPlan }) => {
+        const applied = applyImportPlanToProject({
+          actor,
+          project: existingProject,
+          parsedDoc,
+          previewPlan,
+          commitRequest: validatedReq,
+        });
+        const recordSheetName = previewPlan.records
+          .flatMap((r) => r.fieldDiffs)
+          .find((d) => d.provenance?.sourceWorksheet)?.provenance?.sourceWorksheet;
+        const importedSheetNames = recordSheetName
+          ? [recordSheetName]
+          : parsedDoc.sheets[0]?.sheetName
+            ? [parsedDoc.sheets[0].sheetName]
+            : [];
+
+        return {
+          ...applied,
+          revisionNotes: `Imported ${applied.acceptedRecordsCount} specification record(s) from "${parsedDoc.fileName}" (${previewPlan.targetDomain}).`,
+          targetDomain: previewPlan.targetDomain,
+          sheetNames: importedSheetNames,
+        };
+      },
+      buildAuditPayload: ({ importJob, nextRevNumber, baseMetadata }) => ({
+        summary: `Committed import "${importJob.fileName}" (${importJob.acceptedRecordsCount} accepted, ${importJob.rejectedRecordsCount} rejected) creating Revision ${nextRevNumber}`,
+        metadata: baseMetadata,
+      }),
+    });
+  }
+
   async generateAndSaveBatchImportPreview(
     actor: ActorIdentity,
     projectId: string,
     importSessionId: string,
     sheetMappings: ImportMappingConfiguration[],
   ): Promise<BatchImportPreviewPlan> {
-    const project = await this.getProjectById(actor, projectId);
-    if (!identityAccessService.canMutateProject(actor, project)) {
-      throw new AuthorizationError('You do not have permission to preview imports on this project.');
-    }
-
-    const session = await this.getImportSession(actor, projectId, importSessionId);
     const validatedMappings = sheetMappings.map((m) => ImportMappingConfigurationSchema.parse(m));
-    const previousFileImports = await this.listPreviouslyImportedSheetsForFile(projectId, session.parsedDoc.sha256Hex);
-
-    const batchPreviewPlan = buildBatchImportPreviewPlan({
+    return this.persistGeneratedImportPreview({
       actor,
-      project,
-      parsedDoc: session.parsedDoc,
-      sheetMappings: validatedMappings,
-      previouslyImportedSheetNames: previousFileImports.sheetNames,
-    });
+      projectId,
+      importSessionId,
+      buildPreview: ({ project, parsedDoc, previousFileImports }) => {
+        const batchPreviewPlan = buildBatchImportPreviewPlan({
+          actor,
+          project,
+          parsedDoc,
+          sheetMappings: validatedMappings,
+          previouslyImportedSheetNames: previousFileImports.sheetNames,
+        });
 
-    const nowIso = new Date().toISOString();
-    const storedPreview = await this.driver
-      .prepare(
-        `UPDATE import_sessions
-         SET latest_preview_plan_json = ?, status = 'preview_ready', updated_at = ?
-         WHERE id = ? AND project_id = ? AND parsed_doc_json = ?`,
-      )
-      .bind(JSON.stringify(batchPreviewPlan), nowIso, importSessionId, projectId, session.parsedDocumentJson)
-      .run();
-    if (Number(storedPreview.changes) !== 1) {
-      throw new OptimisticConcurrencyError('The source document changed. Review a new import preview.');
-    }
-
-    await this.recordEvent({
-      actorUserId: actor.userId,
-      actorRole: actor.role,
-      organizationId: actor.organizationId,
-      action: 'import.preview_generated',
-      targetProjectId: project.id,
-      summary: `Generated multi-sheet import preview (${batchPreviewPlan.sheetPlans.length} sheets, ${batchPreviewPlan.summaryCounts.totalCandidateRows} candidate rows) for "${session.parsedDoc.fileName}"`,
-      metadata: {
-        importSessionId,
-        batchPreviewPlanId: batchPreviewPlan.batchPreviewPlanId,
-        sheetCount: batchPreviewPlan.sheetPlans.length,
-        summaryCounts: batchPreviewPlan.summaryCounts,
+        return {
+          previewPlan: batchPreviewPlan,
+          auditSummary: `Generated multi-sheet import preview (${batchPreviewPlan.sheetPlans.length} sheets, ${batchPreviewPlan.summaryCounts.totalCandidateRows} candidate rows) for "${parsedDoc.fileName}"`,
+          auditMetadata: {
+            importSessionId,
+            batchPreviewPlanId: batchPreviewPlan.batchPreviewPlanId,
+            sheetCount: batchPreviewPlan.sheetPlans.length,
+            summaryCounts: batchPreviewPlan.summaryCounts,
+          },
+        };
       },
     });
-
-    return batchPreviewPlan;
   }
 
   async commitBatchImportPlanTransactionally(
@@ -3753,211 +3864,51 @@ export class SqliteTechPackStore
     wasIdempotentReplay: boolean;
   }> {
     const validatedReq = BatchImportCommitRequestSchema.parse(commitRequest);
-    const existingProject = await this.getProjectById(actor, projectId);
-
-    if (!identityAccessService.canMutateProject(actor, existingProject)) {
-      throw new AuthorizationError('You do not have permission to commit imports to this project.');
-    }
-
-    const existingJobRow = await this.driver
-      .prepare(
-        `SELECT ${importJobColumns}
-         FROM import_jobs
-         WHERE project_id = ? AND idempotency_key = ?`,
-      )
-      .bind(projectId, validatedReq.idempotencyKey)
-      .first<ImportJobRow>();
-
-    if (existingJobRow) {
-      return {
-        project: existingProject,
-        importJob: parseImportJob(existingJobRow),
-        wasIdempotentReplay: true,
-      };
-    }
-
-    if (validatedReq.expectedProjectRevision !== existingProject.revisionNumber) {
-      throw new OptimisticConcurrencyError(
-        `Project was modified by another operation since the import preview was generated (expected Revision ${validatedReq.expectedProjectRevision}, current is Revision ${existingProject.revisionNumber}). Regenerate the import preview before committing.`,
-      );
-    }
-
-    const session = await this.getImportSession(actor, projectId, importSessionId);
-    if (!session.latestBatchPreviewPlan || !session.previewPlanJson) {
-      throw new OptimisticConcurrencyError('This workbook import needs a new preview before applying any rows.');
-    }
-    if (session.latestBatchPreviewPlan.batchPreviewPlanId !== validatedReq.batchPreviewPlanId) {
-      throw new OptimisticConcurrencyError(
-        'A newer preview replaced this import preview. Review the new one before applying any rows.',
-      );
-    }
-    if (!validatedReq.batchPreviewPlanId.startsWith(IMPORT_BATCH_PREVIEW_ID_PREFIX)) {
-      throw new OptimisticConcurrencyError(
-        'This preview uses older import rules. Review a new preview before applying rows.',
-      );
-    }
-
-    const sourceVersion = session.latestBatchPreviewPlan.basedOnProjectUpdatedAt;
-    if (!sourceVersion || sourceVersion !== existingProject.updatedAt) {
-      throw new OptimisticConcurrencyError(
-        'This pack changed since the import preview. Review a new preview before applying it.',
-      );
-    }
-    const stored = await this.driver
-      .prepare('SELECT payload_json FROM projects WHERE id = ? AND updated_at = ?')
-      .bind(projectId, sourceVersion)
-      .first<{ payload_json: string }>();
-    if (!stored) throw new OptimisticConcurrencyError('This pack changed. Review a new import preview.');
-
-    const applied = applyBatchImportPlanToProject({
+    return this.commitImportPlanWithTransaction({
       actor,
-      project: existingProject,
-      parsedDoc: session.parsedDoc,
-      batchPreviewPlan: session.latestBatchPreviewPlan,
-      commitRequest: validatedReq,
-    });
-    if (applied.acceptedRecordsCount === 0) {
-      throw new Error('No rows were ready to apply. Check the selected sheets or change the column matches.');
-    }
-
-    const nowIso = this.nextProjectSaveTime(existingProject);
-    const nextRevNumber = existingProject.revisionNumber + 1;
-    const nextLifecycleState =
-      existingProject.lifecycleState === 'submitted' ? 'in_progress' : existingProject.lifecycleState;
-
-    const sheetListLabel = applied.committedSheetNames.join(', ');
-    const updatedProject: TechPackProject = TechPackProjectSchema.parse({
-      ...applied.updatedProject,
-      lifecycleState: nextLifecycleState,
-      revisionNumber: nextRevNumber,
-      revisionLabel: `Rev ${nextRevNumber}.0`,
-      revisionNotes: `Imported ${applied.acceptedRecordsCount} specification record(s) from "${session.parsedDoc.fileName}" (${applied.committedSheetNames.length} sheet(s): ${sheetListLabel}).`,
-      updatedAt: nowIso,
-      lastSavedByUserId: actor.userId,
-    });
-
-    requireValidProjectDimensions(updatedProject);
-
-    const jobId = `imp_job_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    const primaryDomain = session.latestBatchPreviewPlan.sheetPlans[0]?.targetDomain ?? 'measurements_pom';
-    const importJob = ImportHistoryJobRecordSchema.parse({
-      id: jobId,
-      projectId: existingProject.id,
-      organizationId: existingProject.organizationId,
-      actorUserId: actor.userId,
-      actorDisplayName: actor.displayName,
-      sourceAssetId: session.parsedDoc.sourceAssetId,
-      fileName: session.parsedDoc.fileName,
-      fileSha256Hex: session.parsedDoc.sha256Hex,
-      detectedFormat: session.parsedDoc.detectedFormat,
-      targetDomain: primaryDomain,
-      parserVersion: session.parsedDoc.parserVersion,
-      mappingProfileId: null,
-      status: 'committed',
+      projectId,
+      importSessionId,
       idempotencyKey: validatedReq.idempotencyKey,
-      basedOnRevision: existingProject.revisionNumber,
-      createdRevisionNumber: nextRevNumber,
-      acceptedRecordsCount: applied.acceptedRecordsCount,
-      rejectedRecordsCount: applied.rejectedRecordsCount,
-      warningsCount: session.latestBatchPreviewPlan.warnings.length,
-      appliedChangesSummary: applied.appliedChangesSummary,
-      warnings: session.latestBatchPreviewPlan.warnings,
-      sheetNames: applied.committedSheetNames,
-      createdAt: nowIso,
-      committedAt: nowIso,
-    });
+      expectedProjectRevision: validatedReq.expectedProjectRevision,
+      requestedPreviewPlanId: validatedReq.batchPreviewPlanId,
+      previewPlanIdPrefix: IMPORT_BATCH_PREVIEW_ID_PREFIX,
+      missingPreviewErrorMessage: 'This workbook import needs a new preview before applying any rows.',
+      emptyRowsErrorMessage: 'No rows were ready to apply. Check the selected sheets or change the column matches.',
+      selectPreviewPlan: (session) =>
+        session.latestBatchPreviewPlan
+          ? {
+              plan: session.latestBatchPreviewPlan,
+              previewPlanId: session.latestBatchPreviewPlan.batchPreviewPlanId,
+              basedOnProjectUpdatedAt: session.latestBatchPreviewPlan.basedOnProjectUpdatedAt,
+              warnings: session.latestBatchPreviewPlan.warnings,
+            }
+          : null,
+      applyPlan: ({ existingProject, parsedDoc, previewPlan }) => {
+        const applied = applyBatchImportPlanToProject({
+          actor,
+          project: existingProject,
+          parsedDoc,
+          batchPreviewPlan: previewPlan,
+          commitRequest: validatedReq,
+        });
+        const sheetListLabel = applied.committedSheetNames.join(', ');
+        const primaryDomain = previewPlan.sheetPlans[0]?.targetDomain ?? 'measurements_pom';
 
-    const savePrjStmt = this.buildSaveProjectStatement(updatedProject, stored.payload_json, importJob.id);
-    const { stmt: insertRevStmt } = this.buildInsertRevisionStatement(
-      updatedProject,
-      actor.userId,
-      stored.payload_json,
-      importJob.id,
-    );
-    const insertJobStmt = this.driver
-      .prepare(
-        `INSERT INTO import_jobs (
-          id, project_id, organization_id, actor_user_id, actor_display_name,
-          source_asset_id, file_name, file_sha256_hex, detected_format,
-          target_domain, parser_version, mapping_profile_id, status,
-          idempotency_key, based_on_revision, created_revision_number,
-          accepted_records_count, rejected_records_count, warnings_count,
-          applied_changes_json, warnings_json, sheet_names_json, created_at, committed_at
-        ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-          WHERE EXISTS (SELECT 1 FROM projects WHERE id = ? AND payload_json = ?)
-            AND EXISTS (SELECT 1 FROM import_sessions WHERE id = ? AND latest_preview_plan_json = ?)`,
-      )
-      .bind(
-        importJob.id,
-        importJob.projectId,
-        importJob.organizationId,
-        importJob.actorUserId,
-        importJob.actorDisplayName,
-        importJob.sourceAssetId,
-        importJob.fileName,
-        importJob.fileSha256Hex,
-        importJob.detectedFormat,
-        importJob.targetDomain,
-        importJob.parserVersion,
-        importJob.mappingProfileId,
-        importJob.status,
-        importJob.idempotencyKey,
-        importJob.basedOnRevision,
-        importJob.createdRevisionNumber,
-        importJob.acceptedRecordsCount,
-        importJob.rejectedRecordsCount,
-        importJob.warningsCount,
-        JSON.stringify(importJob.appliedChangesSummary),
-        JSON.stringify(importJob.warnings),
-        JSON.stringify(importJob.sheetNames),
-        importJob.createdAt,
-        importJob.committedAt,
-        projectId,
-        stored.payload_json,
-        importSessionId,
-        session.previewPlanJson,
-      );
-
-    const updateSessionStmt = this.driver
-      .prepare(
-        `UPDATE import_sessions
-         SET status = 'committed', updated_at = ?
-         WHERE id = ? AND project_id = ?
-           AND EXISTS (SELECT 1 FROM import_jobs WHERE id = ?)`,
-      )
-      .bind(nowIso, importSessionId, projectId, importJob.id);
-
-    const [, , , saved] = await this.driver.batch([insertJobStmt, insertRevStmt, updateSessionStmt, savePrjStmt]);
-    if (Number(saved.changes) !== 1) {
-      throw new OptimisticConcurrencyError('This pack changed. Review a new import preview.');
-    }
-
-    await this.recordEvent({
-      actorUserId: actor.userId,
-      actorRole: actor.role,
-      organizationId: actor.organizationId,
-      action: 'import.committed',
-      targetProjectId: updatedProject.id,
-      summary: `Committed multi-sheet import "${importJob.fileName}" (${applied.committedSheetNames.length} sheet(s), ${importJob.acceptedRecordsCount} accepted) creating Revision ${nextRevNumber}`,
-      metadata: {
-        importJobId: importJob.id,
-        importSessionId,
-        sourceAssetId: importJob.sourceAssetId,
-        fileSha256Hex: importJob.fileSha256Hex,
-        targetDomain: importJob.targetDomain,
-        sheetNames: importJob.sheetNames,
-        basedOnRevision: importJob.basedOnRevision,
-        createdRevisionNumber: importJob.createdRevisionNumber,
-        acceptedRecordsCount: importJob.acceptedRecordsCount,
-        rejectedRecordsCount: importJob.rejectedRecordsCount,
+        return {
+          ...applied,
+          revisionNotes: `Imported ${applied.acceptedRecordsCount} specification record(s) from "${parsedDoc.fileName}" (${applied.committedSheetNames.length} sheet(s): ${sheetListLabel}).`,
+          targetDomain: primaryDomain,
+          sheetNames: applied.committedSheetNames,
+        };
       },
+      buildAuditPayload: ({ importJob, nextRevNumber, baseMetadata }) => ({
+        summary: `Committed multi-sheet import "${importJob.fileName}" (${importJob.sheetNames.length} sheet(s), ${importJob.acceptedRecordsCount} accepted) creating Revision ${nextRevNumber}`,
+        metadata: {
+          ...baseMetadata,
+          sheetNames: importJob.sheetNames,
+        },
+      }),
     });
-
-    return {
-      project: updatedProject,
-      importJob,
-      wasIdempotentReplay: false,
-    };
   }
 
   async listImportHistoryForProject(actor: ActorIdentity, projectId: string): Promise<ImportHistoryJobRecord[]> {
