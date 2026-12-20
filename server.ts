@@ -1958,6 +1958,9 @@ export function createTechPackExpressApp(options?: {
       const { sourcePageOrRegion, manualOverrideText, pageNumber = 1 } = req.body ?? {};
       const session = await activeStore.getImportSession(actor, req.params.id, req.params.sessionId);
       const project = await activeStore.getProjectById(actor, req.params.id);
+      if (!identityAccessService.canMutateProject(actor, project)) {
+        throw new AuthorizationError('You do not have permission to update this import session.');
+      }
 
       const { body } = await activeAssetSvc.downloadProjectAsset(actor, session.parsedDoc.sourceAssetId);
       const pageLimit =

@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { createTechPackExpressApp } from '../../server';
 import { createDefaultPdfConfigurationForPreset } from '../domain/pdfPublishingSchemas';
+import { ProjectAssetStorageService } from '../server/assetStorageService';
 import { EphemeralFilesystemR2Driver } from '../server/cloudStorageAbstraction';
 import { AccountSessionService } from '../server/securityService';
 import { NotFoundError, OptimisticConcurrencyError, SqliteTechPackStore } from '../server/sqliteRepository';
@@ -562,6 +563,193 @@ test('GET /api/v1/projects/:id/pdf-exports scopes export history by role and sou
     const internalHist = await api(`/api/v1/projects/${internalId}/pdf-exports`, { cookie: staff.cookie });
     assert.equal(internalHist.status, 200);
     assert.ok(internalHist.body.exports.some((e: { sourceType: string }) => e.sourceType === 'live_draft'));
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    store.driver.close?.();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('POST /api/v1/projects/:id/imports/:sessionId/ocr rejects read-only brand viewers before asset download or OCR', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-ocr-authz-regression-'));
+  const store = new SqliteTechPackStore(path.join(tmpDir, 'studio.sqlite'));
+  const r2Driver = new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2'));
+  const assetService = new ProjectAssetStorageService(store.driver, r2Driver, store);
+
+  let downloadCalls = 0;
+  const originalDownload = assetService.downloadProjectAsset.bind(assetService);
+  assetService.downloadProjectAsset = async (...args) => {
+    downloadCalls += 1;
+    return originalDownload(...args);
+  };
+
+  const app = createTechPackExpressApp({
+    projectStore: store,
+    r2Driver,
+    assetService,
+    env: {
+      NODE_ENV: 'development',
+      ALLOW_DEV_AUTH_FIXTURES: 'false',
+      ADMIN_BOOTSTRAP_TOKEN: BOOTSTRAP_SECRET,
+    },
+  });
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+
+  const api = async (
+    urlPath: string,
+    opts: { method?: string; cookie?: string; csrf?: string; body?: unknown } = {},
+  ) => {
+    const headers: Record<string, string> = { connection: 'close' };
+    if (opts.cookie) headers.cookie = opts.cookie;
+    if (opts.csrf) headers['x-csrf-token'] = opts.csrf;
+    if (opts.body !== undefined) headers['content-type'] = 'application/json';
+    const res = await fetch(`${baseUrl}${urlPath}`, {
+      method: opts.method ?? 'GET',
+      headers,
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    });
+    const setCookie = res.headers.get('set-cookie')?.split(';')[0] ?? '';
+    return { status: res.status, cookie: setCookie, body: await res.json() };
+  };
+
+  try {
+    // 1. Bootstrap admin, invite brand owner, and invite a read-only brand viewer in the same org
+    const boot = await api('/api/v1/auth/bootstrap-admin', {
+      method: 'POST',
+      body: {
+        bootstrapSecret: BOOTSTRAP_SECRET,
+        email: ADMIN_EMAIL,
+        displayName: 'Lead Admin',
+        password: 'AdminStrongPassword!2026',
+      },
+    });
+    assert.equal(boot.status, 201);
+
+    const ownerInv = await api('/api/v1/auth/invitations', {
+      method: 'POST',
+      cookie: boot.cookie,
+      csrf: boot.body.csrfToken,
+      body: { email: 'owner@ocrbrand.test', role: 'customer', organizationName: 'OCR Brand' },
+    });
+    assert.equal(ownerInv.status, 201);
+    const ownerAcc = await api('/api/v1/auth/invitations/accept', {
+      method: 'POST',
+      body: {
+        token: ownerInv.body.previewInvitationToken,
+        displayName: 'Brand Owner',
+        password: 'UserStrongPassword!2026',
+      },
+    });
+    assert.equal(ownerAcc.status, 201);
+
+    const viewerInv = await api('/api/v1/team/invitations', {
+      method: 'POST',
+      cookie: ownerAcc.cookie,
+      csrf: ownerAcc.body.csrfToken,
+      body: { email: 'viewer@ocrbrand.test', brandRole: 'viewer' },
+    });
+    assert.equal(viewerInv.status, 201);
+    const viewerAcc = await api('/api/v1/auth/invitations/accept', {
+      method: 'POST',
+      body: {
+        token: viewerInv.body.previewInvitationToken,
+        displayName: 'Brand Viewer',
+        password: 'UserStrongPassword!2026',
+      },
+    });
+    assert.equal(viewerAcc.status, 201);
+    assert.equal(viewerAcc.body.user.brandRole, 'viewer');
+
+    // 2. Brand owner creates a project and uploads both a PNG scan and a CSV sheet
+    const created = await api('/api/v1/projects', {
+      method: 'POST',
+      cookie: ownerAcc.cookie,
+      csrf: ownerAcc.body.csrfToken,
+      body: { styleCode: 'OCR-AUTHZ-01', styleName: 'OCR Authorization Check', categoryId: 'tshirts_polos' },
+    });
+    assert.equal(created.status, 201);
+    const projectId: string = created.body.project.id;
+
+    // Minimal valid 1x1 transparent PNG
+    const tinyPngBase64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+    const pngUpload = await api(`/api/v1/projects/${projectId}/imports/upload-and-parse`, {
+      method: 'POST',
+      cookie: ownerAcc.cookie,
+      csrf: ownerAcc.body.csrfToken,
+      body: {
+        fileName: 'chart-scan.png',
+        mimeType: 'image/png',
+        contentBase64OrUtf8: tinyPngBase64,
+        encoding: 'base64',
+      },
+    });
+    assert.equal(pngUpload.status, 201, JSON.stringify(pngUpload.body));
+    const pngSessionId: string = pngUpload.body.parsedDoc.importSessionId;
+
+    const csvUpload = await api(`/api/v1/projects/${projectId}/imports/upload-and-parse`, {
+      method: 'POST',
+      cookie: ownerAcc.cookie,
+      csrf: ownerAcc.body.csrfToken,
+      body: {
+        fileName: 'measurements.csv',
+        mimeType: 'text/csv',
+        contentBase64OrUtf8: 'POM,S,M\nChest,50,52\n',
+        encoding: 'utf8',
+      },
+    });
+    assert.equal(csvUpload.status, 201, JSON.stringify(csvUpload.body));
+    const csvSessionId: string = csvUpload.body.parsedDoc.importSessionId;
+
+    // 3. Brand viewer requests must be rejected with 403 before downloadProjectAsset or OCR runs
+    const viewerOcr = await api(`/api/v1/projects/${projectId}/imports/${pngSessionId}/ocr`, {
+      method: 'POST',
+      cookie: viewerAcc.cookie,
+      csrf: viewerAcc.body.csrfToken,
+      body: { pageNumber: 1 },
+    });
+    assert.equal(viewerOcr.status, 403, JSON.stringify(viewerOcr.body));
+    assert.equal(viewerOcr.body.code, 'FORBIDDEN');
+    assert.equal(downloadCalls, 0, 'brand viewer OCR request must not download project asset');
+
+    const viewerOutOfRange = await api(`/api/v1/projects/${projectId}/imports/${pngSessionId}/ocr`, {
+      method: 'POST',
+      cookie: viewerAcc.cookie,
+      csrf: viewerAcc.body.csrfToken,
+      body: { pageNumber: 999 },
+    });
+    assert.equal(viewerOutOfRange.status, 403, 'out-of-range pageNumber from viewer must return 403, not 400');
+    assert.equal(downloadCalls, 0);
+
+    const viewerManualOverride = await api(`/api/v1/projects/${projectId}/imports/${pngSessionId}/ocr`, {
+      method: 'POST',
+      cookie: viewerAcc.cookie,
+      csrf: viewerAcc.body.csrfToken,
+      body: { manualOverrideText: 'POM\tS\tM\nChest\t50\t52' },
+    });
+    assert.equal(viewerManualOverride.status, 403, JSON.stringify(viewerManualOverride.body));
+    assert.equal(downloadCalls, 0);
+
+    const viewerUnsupportedMime = await api(`/api/v1/projects/${projectId}/imports/${csvSessionId}/ocr`, {
+      method: 'POST',
+      cookie: viewerAcc.cookie,
+      csrf: viewerAcc.body.csrfToken,
+      body: { pageNumber: 1 },
+    });
+    assert.equal(viewerUnsupportedMime.status, 403, 'unsupported MIME from viewer must return 403, not 400');
+    assert.equal(downloadCalls, 0);
+
+    // 4. Authorized brand owner continues to run OCR/manual override normally
+    const ownerOcr = await api(`/api/v1/projects/${projectId}/imports/${pngSessionId}/ocr`, {
+      method: 'POST',
+      cookie: ownerAcc.cookie,
+      csrf: ownerAcc.body.csrfToken,
+      body: { manualOverrideText: 'POM\tS\tM\nChest\t50\t52' },
+    });
+    assert.equal(ownerOcr.status, 200, JSON.stringify(ownerOcr.body));
+    assert.equal(downloadCalls, 1, 'authorized brand owner downloads the asset once');
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     store.driver.close?.();
