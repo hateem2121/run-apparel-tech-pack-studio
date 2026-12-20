@@ -473,3 +473,51 @@ test('at 390x844 mobile toolbar fits in two rows, hides keyboard shortcuts, and 
   });
   expect(foldStats.visibleRows).toBeGreaterThanOrEqual(3);
 });
+
+test('inline Unlock and Revert buttons use shared compact Button with >= 24x24 CSS px target size', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'Target size verification runs once on desktop.');
+  const id = await createLargePack(page, 2);
+  await changeRows(page, id, (pom) => ({
+    ...pom,
+    gradingMethod: 'incremental',
+    stepIncrement: 2,
+    baseSizeValue: { ...pom.baseSizeValue, value: 50 },
+  }));
+  await openExpertMeasurements(page, id);
+
+  const xlCell = cell(page, 'POM_001', 'size:XL');
+  await xlCell.click();
+
+  const unlockBtn = xlCell.getByRole('button', { name: /Unlock .* XL override/i });
+  await expect(unlockBtn).toBeVisible();
+  await expect(unlockBtn).toHaveAttribute('data-variant', 'quiet');
+  const unlockBox = await unlockBtn.boundingBox();
+  expect(unlockBox).not.toBeNull();
+  expect(unlockBox?.width).toBeGreaterThanOrEqual(24);
+  expect(unlockBox?.height).toBeGreaterThanOrEqual(24);
+
+  if (process.env.CAPTURE_SCREENSHOTS === '1') {
+    await xlCell.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: '/tmp/measurement-unlock-button.png', fullPage: false });
+  }
+
+  await unlockBtn.click();
+  const box = xlCell.getByRole('textbox');
+  await expect(box).toBeFocused();
+  await box.fill('61.5');
+  await page.keyboard.press('Enter');
+
+  await xlCell.click();
+  const revertBtn = xlCell.getByRole('button', { name: /Revert .* XL to grading rule/i });
+  await expect(revertBtn).toBeVisible();
+  await expect(revertBtn).toHaveAttribute('data-variant', 'quiet');
+  const revertBox = await revertBtn.boundingBox();
+  expect(revertBox).not.toBeNull();
+  expect(revertBox?.width).toBeGreaterThanOrEqual(24);
+  expect(revertBox?.height).toBeGreaterThanOrEqual(24);
+
+  await revertBtn.click();
+  await expect(xlCell).not.toHaveAttribute('data-overridden', 'true');
+});

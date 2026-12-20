@@ -1,5 +1,5 @@
 import { Camera, Check, ChevronLeft, ChevronRight, MapPin, Plus, Ruler, SlidersHorizontal, Trash2 } from 'lucide-react';
-import { useId, useMemo, useRef, useState } from 'react';
+import { Fragment, useId, useMemo, useRef, useState } from 'react';
 import { formatDimensionDisplay } from '../../../domain/measurementEngine';
 import {
   formatRoundSizes,
@@ -27,6 +27,7 @@ import type { TechPackProject } from '../../../domain/schemas';
 import { Button } from '../../components/Button';
 import { CheckboxRow } from '../../components/CheckboxRow';
 import { Dialog } from '../../components/Dialog';
+import { ScrollableRegion } from '../../components/ScrollableRegion';
 import { Select, SelectItem } from '../../components/Select';
 import { StatusChip } from '../../components/StatusChip';
 import { TextField } from '../../components/TextField';
@@ -362,22 +363,29 @@ export function SampleRoundCard({
           once.
         </p>
       )}
-      <div className="overflow-x-auto rounded-card border border-line-control bg-surface">
-        <table className="w-full border-collapse text-left text-meta" data-testid="sample-matrix-table">
+      <ScrollableRegion
+        aria-label={`Round ${round.roundNumber} sample measurements`}
+        stickyStartSelector="th.sticky"
+        className="overflow-x-auto rounded-card border border-line-control bg-surface"
+        data-scroll-region
+      >
+        <table className="w-max min-w-full border-collapse text-left text-meta" data-testid="sample-matrix-table">
           <thead>
             <tr className="border-b border-line-control bg-wash text-text">
               <th
                 rowSpan={2}
-                className="sticky left-0 z-10 min-w-[180px] border-r border-line-control bg-wash px-3 py-2 font-bold"
+                scope="col"
+                className="sticky left-0 z-10 min-w-[180px] max-w-72 border-r border-line-control bg-wash px-3 py-2 font-bold"
               >
                 Measurement
               </th>
-              <th rowSpan={2} className="min-w-[82px] border-r border-line-control px-2.5 py-2 font-bold">
+              <th rowSpan={2} scope="col" className="min-w-[82px] border-r border-line-control px-2.5 py-2 font-bold">
                 Tol.
               </th>
               {sizes.map((sz) => (
                 <th
                   key={sz}
+                  scope="colgroup"
                   colSpan={4}
                   className="border-r border-line-control px-2.5 py-1.5 text-center font-mono text-compact font-bold last:border-r-0"
                 >
@@ -387,14 +395,32 @@ export function SampleRoundCard({
             </tr>
             <tr className="border-b border-line-control bg-wash/70 text-micro text-muted">
               {sizes.map((sz) => (
-                <th key={`${sz}-sub`} colSpan={4} className="border-r border-line-control p-0 last:border-r-0">
-                  <div className="grid grid-cols-[54px_78px_72px_78px] divide-x divide-line-control/50">
-                    <span className="px-2 py-1 text-right font-semibold">Spec</span>
-                    <span className="px-2 py-1 text-center font-semibold">Measured</span>
-                    <span className="px-2 py-1 text-center font-semibold">Status</span>
-                    <span className="px-2 py-1 text-center font-semibold">New spec</span>
-                  </div>
-                </th>
+                <Fragment key={`${sz}-sub`}>
+                  <th
+                    scope="col"
+                    className="min-w-[54px] border-r border-line-control/50 px-2 py-1 text-right font-semibold"
+                  >
+                    Spec
+                  </th>
+                  <th
+                    scope="col"
+                    className="min-w-[78px] border-r border-line-control/50 px-2 py-1 text-center font-semibold"
+                  >
+                    Measured
+                  </th>
+                  <th
+                    scope="col"
+                    className="min-w-[72px] border-r border-line-control/50 px-2 py-1 text-center font-semibold"
+                  >
+                    Status
+                  </th>
+                  <th
+                    scope="col"
+                    className="min-w-[78px] border-r border-line-control px-2 py-1 text-center font-semibold last:border-r-0"
+                  >
+                    New spec
+                  </th>
+                </Fragment>
               ))}
             </tr>
           </thead>
@@ -410,11 +436,11 @@ export function SampleRoundCard({
                 <tr key={m.pomId} className="hover:bg-wash/30">
                   <th
                     scope="row"
-                    className="sticky left-0 z-10 border-r border-line-control bg-surface px-3 py-2 font-normal"
+                    className="sticky left-0 z-10 max-w-72 border-r border-line-control bg-surface px-3 py-2 font-normal"
                   >
                     <div className="flex flex-col">
                       <span className="font-mono text-micro font-bold text-text">{m.pomCode}</span>
-                      <span className="text-meta text-text">{m.pomName}</span>
+                      <span className="text-meta text-text [overflow-wrap:anywhere]">{m.pomName}</span>
                       <span className="text-micro text-muted">{m.unit}</span>
                     </div>
                   </th>
@@ -440,102 +466,99 @@ export function SampleRoundCard({
                     const isOut = info.status === 'over' || info.status === 'under';
                     const isOk = info.status === 'within';
                     const pendingCell = isPendingSampleChangeForSize(cell);
+                    const outBg = isOut ? 'bg-danger/10' : '';
 
                     return (
-                      <td
-                        key={`${m.pomId}-${sz}`}
-                        colSpan={4}
-                        className={`border-r border-line-control p-0 align-middle last:border-r-0 ${
-                          isOut ? 'bg-danger/10' : ''
-                        }`}
-                      >
-                        <div className="grid grid-cols-[54px_78px_72px_78px] items-center divide-x divide-line-control/40">
-                          <span className="px-2 py-2 text-right font-mono text-meta text-muted">
-                            {formatDimensionDisplay(cell.specValue, precision)}
-                          </span>
-                          <div className="p-1">
+                      <Fragment key={`${m.pomId}-${sz}`}>
+                        <td
+                          className={`min-w-[54px] border-r border-line-control/40 px-2 py-2 text-right align-middle font-mono text-meta text-muted ${outBg}`}
+                        >
+                          {formatDimensionDisplay(cell.specValue, precision)}
+                        </td>
+                        <td className={`min-w-[78px] border-r border-line-control/40 p-1 align-middle ${outBg}`}>
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            data-testid={`matrix-measured-${m.pomCode}-${sz}`}
+                            aria-label={`Measured ${m.pomCode} ${m.pomName} size ${sz} in ${m.unit}`}
+                            disabled={isReadOnly}
+                            value={measuredVal}
+                            placeholder="—"
+                            onPaste={(e) => handleMeasurementPaste(e, rowIndex, sizeIndex, 'measuredValue')}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              setMeasuredDrafts((prev) => ({ ...prev, [draftKey]: raw }));
+                              commitSizePatch(m.pomId, sz, { measuredValue: parseDecimalInput(raw) });
+                            }}
+                            onBlur={() =>
+                              setMeasuredDrafts((prev) => {
+                                const next = { ...prev };
+                                delete next[draftKey];
+                                return next;
+                              })
+                            }
+                            className={`min-h-9 w-full min-w-[70px] rounded-button border px-2 text-right font-mono text-compact text-text outline-hidden focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus disabled:opacity-50 ${
+                              isOut ? 'border-danger bg-raised font-bold text-danger' : 'border-line-control bg-raised'
+                            }`}
+                          />
+                        </td>
+                        <td
+                          className={`min-w-[72px] border-r border-line-control/40 px-1.5 py-1 text-center align-middle font-mono text-micro ${outBg}`}
+                        >
+                          {isOut ? (
+                            <span
+                              data-testid={`matrix-status-${m.pomCode}-${sz}`}
+                              className="inline-block rounded-button bg-danger/15 px-1.5 py-0.5 font-bold text-danger"
+                            >
+                              {info.deviationText} {info.status === 'over' ? 'OVER' : 'UNDER'}
+                            </span>
+                          ) : isOk ? (
+                            <span
+                              data-testid={`matrix-status-${m.pomCode}-${sz}`}
+                              className="inline-block rounded-button bg-accent/15 px-1.5 py-0.5 font-semibold text-accent"
+                            >
+                              {info.deviationText}
+                            </span>
+                          ) : (
+                            <span className="text-muted">—</span>
+                          )}
+                        </td>
+                        <td
+                          className={`min-w-[78px] border-r border-line-control p-1 align-middle last:border-r-0 ${outBg}`}
+                        >
+                          {cell.changeAppliedAt ? (
+                            <span className="block px-1 text-right font-mono text-micro text-accent">
+                              {formatDimensionDisplay(cell.requestedSpecValue, precision)} ✓
+                            </span>
+                          ) : (
                             <input
                               type="text"
                               inputMode="decimal"
-                              data-testid={`matrix-measured-${m.pomCode}-${sz}`}
-                              aria-label={`Measured ${m.pomCode} ${m.pomName} size ${sz} in ${m.unit}`}
-                              disabled={isReadOnly}
-                              value={measuredVal}
+                              data-testid={`matrix-newspec-${m.pomCode}-${sz}`}
+                              aria-label={`New spec ${m.pomCode} ${m.pomName} size ${sz} in ${m.unit}`}
+                              disabled={isReadOnly || removed}
+                              value={requestedVal}
                               placeholder="—"
-                              onPaste={(e) => handleMeasurementPaste(e, rowIndex, sizeIndex, 'measuredValue')}
+                              onPaste={(e) => handleMeasurementPaste(e, rowIndex, sizeIndex, 'requestedSpecValue')}
                               onChange={(e) => {
                                 const raw = e.target.value;
-                                setMeasuredDrafts((prev) => ({ ...prev, [draftKey]: raw }));
-                                commitSizePatch(m.pomId, sz, { measuredValue: parseDecimalInput(raw) });
+                                setSpecDrafts((prev) => ({ ...prev, [draftKey]: raw }));
+                                commitSizePatch(m.pomId, sz, { requestedSpecValue: parseDecimalInput(raw) });
                               }}
                               onBlur={() =>
-                                setMeasuredDrafts((prev) => {
+                                setSpecDrafts((prev) => {
                                   const next = { ...prev };
                                   delete next[draftKey];
                                   return next;
                                 })
                               }
-                              className={`min-h-9 w-full rounded-button border px-2 text-right font-mono text-compact text-text outline-hidden focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus disabled:opacity-50 ${
-                                isOut
-                                  ? 'border-danger bg-raised font-bold text-danger'
-                                  : 'border-line-control bg-raised'
+                              className={`min-h-9 w-full min-w-[70px] rounded-button border px-2 text-right font-mono text-compact text-text outline-hidden focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus disabled:opacity-50 ${
+                                pendingCell ? 'border-danger bg-raised' : 'border-line-control bg-raised'
                               }`}
                             />
-                          </div>
-                          <div className="px-1.5 py-1 text-center font-mono text-micro">
-                            {isOut ? (
-                              <span
-                                data-testid={`matrix-status-${m.pomCode}-${sz}`}
-                                className="inline-block rounded-button bg-danger/15 px-1.5 py-0.5 font-bold text-danger"
-                              >
-                                {info.deviationText} {info.status === 'over' ? 'OVER' : 'UNDER'}
-                              </span>
-                            ) : isOk ? (
-                              <span
-                                data-testid={`matrix-status-${m.pomCode}-${sz}`}
-                                className="inline-block rounded-button bg-accent/15 px-1.5 py-0.5 font-semibold text-accent"
-                              >
-                                {info.deviationText}
-                              </span>
-                            ) : (
-                              <span className="text-muted">—</span>
-                            )}
-                          </div>
-                          <div className="p-1">
-                            {cell.changeAppliedAt ? (
-                              <span className="block px-1 text-right font-mono text-micro text-accent">
-                                {formatDimensionDisplay(cell.requestedSpecValue, precision)} ✓
-                              </span>
-                            ) : (
-                              <input
-                                type="text"
-                                inputMode="decimal"
-                                data-testid={`matrix-newspec-${m.pomCode}-${sz}`}
-                                aria-label={`New spec ${m.pomCode} ${m.pomName} size ${sz} in ${m.unit}`}
-                                disabled={isReadOnly || removed}
-                                value={requestedVal}
-                                placeholder="—"
-                                onPaste={(e) => handleMeasurementPaste(e, rowIndex, sizeIndex, 'requestedSpecValue')}
-                                onChange={(e) => {
-                                  const raw = e.target.value;
-                                  setSpecDrafts((prev) => ({ ...prev, [draftKey]: raw }));
-                                  commitSizePatch(m.pomId, sz, { requestedSpecValue: parseDecimalInput(raw) });
-                                }}
-                                onBlur={() =>
-                                  setSpecDrafts((prev) => {
-                                    const next = { ...prev };
-                                    delete next[draftKey];
-                                    return next;
-                                  })
-                                }
-                                className={`min-h-9 w-full rounded-button border px-2 text-right font-mono text-compact text-text outline-hidden focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus disabled:opacity-50 ${
-                                  pendingCell ? 'border-danger bg-raised' : 'border-line-control bg-raised'
-                                }`}
-                              />
-                            )}
-                          </div>
-                        </div>
-                      </td>
+                          )}
+                        </td>
+                      </Fragment>
                     );
                   })}
                 </tr>
@@ -543,7 +566,7 @@ export function SampleRoundCard({
             })}
           </tbody>
         </table>
-      </div>
+      </ScrollableRegion>
     </div>
   );
 
@@ -733,10 +756,11 @@ export function SampleRoundCard({
               <p className="text-label text-muted">{SAMPLES_STEP.noFitComments}</p>
             ) : (
               <ul className="flex flex-col gap-3">
-                {round.comments.map((comment) => (
+                {round.comments.map((comment, commentIndex) => (
                   <FitCommentItem
                     key={comment.id}
                     comment={comment}
+                    commentNumber={commentIndex + 1}
                     pomCode={comment.pomId ? pomsById.get(comment.pomId)?.pomCode : undefined}
                     isReadOnly={isReadOnly}
                     canRemove={!isReadOnly && !decided}
@@ -968,6 +992,7 @@ export function SampleRoundCard({
 
 function FitCommentItem({
   comment,
+  commentNumber,
   pomCode,
   isReadOnly,
   canRemove,
@@ -979,6 +1004,7 @@ function FitCommentItem({
   onRemove,
 }: {
   comment: SampleRound['comments'][number];
+  commentNumber: number;
   pomCode?: string;
   isReadOnly: boolean;
   canRemove: boolean;
@@ -1068,13 +1094,15 @@ function FitCommentItem({
                   )}
                 </button>
                 {!isReadOnly && (
-                  <button
-                    type="button"
-                    onClick={() => onRemovePhoto(assetId)}
-                    className="cursor-pointer text-micro font-semibold text-danger underline"
+                  <Button
+                    variant="link"
+                    size="small"
+                    aria-label={`Remove comment ${commentNumber} (${comment.section || 'General'}) photo ${idx + 1}`}
+                    onPress={() => onRemovePhoto(assetId)}
+                    className="text-danger"
                   >
                     Remove
-                  </button>
+                  </Button>
                 )}
               </li>
             );
