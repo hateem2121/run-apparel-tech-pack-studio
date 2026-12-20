@@ -1,8 +1,8 @@
-import { useRef, useState } from 'react';
 import { Plus, Trash2, Upload } from 'lucide-react';
+import { useRef, useState } from 'react';
+import type { MaterialSpec, TechPackProject } from '../../../domain/schemas';
 import { MAX_U3M_BYTES, parseU3mJson, readU3mFromPackage } from '../../../domain/threeDEngine';
 import { THREE_D_SOFTWARE_LABELS, type ThreeDLink } from '../../../domain/threeDSchemas';
-import type { MaterialSpec, TechPackProject } from '../../../domain/schemas';
 import { Button } from '../../components/Button';
 import { SelectWithCustom } from '../../components/SelectWithCustom';
 import { TextField } from '../../components/TextField';
@@ -35,13 +35,13 @@ const now = () => new Date().toISOString();
 
 export function ThreeDSection({ project, isReadOnly, actorId, onChange }: ThreeDSectionProps) {
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
-  const fabrics = (project.materials ?? []).filter(m => !NON_FABRIC.has(m.materialType));
+  const fabrics = (project.materials ?? []).filter((m) => !NON_FABRIC.has(m.materialType));
   const links = project.threeDLinks ?? [];
 
   const updateMaterial = (id: string, patch: Partial<MaterialSpec>) =>
     onChange({
       ...project,
-      materials: (project.materials ?? []).map(m => (m.id === id ? { ...m, ...patch } : m)),
+      materials: (project.materials ?? []).map((m) => (m.id === id ? { ...m, ...patch } : m)),
       updatedAt: now(),
     });
 
@@ -57,9 +57,7 @@ export function ThreeDSection({ project, isReadOnly, actorId, onChange }: ThreeD
         });
         return;
       }
-      const text = isPackage
-        ? await readU3mFromPackage(new Uint8Array(await file.arrayBuffer()))
-        : await file.text();
+      const text = isPackage ? await readU3mFromPackage(new Uint8Array(await file.arrayBuffer())) : await file.text();
       const parsed = parseU3mJson(text);
       if (!parsed.ok) {
         setMessage({ tone: 'error', text: parsed.error });
@@ -95,16 +93,12 @@ export function ThreeDSection({ project, isReadOnly, actorId, onChange }: ThreeD
         <h3 id="samples-3d-title" className="text-body font-bold">
           {SAMPLES_STEP.threeDTitle}
         </h3>
-        <p className="text-[15px] text-muted">{SAMPLES_STEP.threeDHelp}</p>
+        <p className="text-label text-muted">{SAMPLES_STEP.threeDHelp}</p>
       </div>
 
       <div role="status" aria-live="polite">
         {message && (
-          <p
-            className={`rounded-card bg-wash p-3 text-[15px] ${
-              message.tone === 'ok' ? 'text-text' : 'text-danger'
-            }`}
-          >
+          <p className={`rounded-card bg-wash p-3 text-label ${message.tone === 'ok' ? 'text-text' : 'text-danger'}`}>
             {message.text}
           </p>
         )}
@@ -112,17 +106,17 @@ export function ThreeDSection({ project, isReadOnly, actorId, onChange }: ThreeD
 
       {/* Fabric U3M files */}
       <div className="flex flex-col gap-3">
-        <h4 className="text-[15px] font-bold text-text">{SAMPLES_STEP.fabricThreeDTitle}</h4>
+        <h4 className="text-label font-bold text-text">{SAMPLES_STEP.fabricThreeDTitle}</h4>
         {fabrics.length === 0 ? (
-          <p className="text-[15px] text-muted">{SAMPLES_STEP.noFabricsForThreeD}</p>
+          <p className="text-label text-muted">{SAMPLES_STEP.noFabricsForThreeD}</p>
         ) : (
           <ul className="flex flex-col gap-3">
-            {fabrics.map(material => (
+            {fabrics.map((material) => (
               <FabricU3mCard
                 key={material.id}
                 material={material}
                 isReadOnly={isReadOnly}
-                onImport={file => importU3m(material, file)}
+                onImport={(file) => importU3m(material, file)}
                 onUnlink={() => updateMaterial(material.id, { threeDMaterial: undefined })}
               />
             ))}
@@ -133,14 +127,11 @@ export function ThreeDSection({ project, isReadOnly, actorId, onChange }: ThreeD
       {/* Style 3D files */}
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h4 className="text-[15px] font-bold text-text">
+          <h4 className="text-label font-bold text-text">
             {SAMPLES_STEP.styleThreeDTitle} ({links.length})
           </h4>
           {!isReadOnly && (
-            <Button
-              isDisabled={links.length >= 40}
-              onPress={() => onChange(addThreeDLink(project, now()).project)}
-            >
+            <Button isDisabled={links.length >= 40} onPress={() => onChange(addThreeDLink(project, now()).project)}>
               <Plus className="size-4" aria-hidden />
               {SAMPLES_STEP.addThreeDFile}
             </Button>
@@ -148,7 +139,7 @@ export function ThreeDSection({ project, isReadOnly, actorId, onChange }: ThreeD
         </div>
 
         {links.length === 0 ? (
-          <p className="text-[15px] text-muted">{SAMPLES_STEP.noThreeDFiles}</p>
+          <p className="text-label text-muted">{SAMPLES_STEP.noThreeDFiles}</p>
         ) : (
           <ul className="flex flex-col gap-3">
             {links.map((link, index) => (
@@ -163,12 +154,10 @@ export function ThreeDSection({ project, isReadOnly, actorId, onChange }: ThreeD
                     customFieldLabel="Which 3D software?"
                     customPlaceholder="e.g. Marvelous Designer"
                     isDisabled={isReadOnly}
-                    onSelectChange={key =>
-                      onChange(
-                        updateThreeDLink(project, link.id, { software: key as ThreeDLink['software'] }, now()),
-                      )
+                    onSelectChange={(key) =>
+                      onChange(updateThreeDLink(project, link.id, { software: key as ThreeDLink['software'] }, now()))
                     }
-                    onCustomChange={customSoftwareLabel =>
+                    onCustomChange={(customSoftwareLabel) =>
                       onChange(updateThreeDLink(project, link.id, { customSoftwareLabel }, now()))
                     }
                   />
@@ -182,12 +171,10 @@ export function ThreeDSection({ project, isReadOnly, actorId, onChange }: ThreeD
                     customFieldLabel="What is this 3D file used for?"
                     customPlaceholder="e.g. Retail AR preview"
                     isDisabled={isReadOnly}
-                    onSelectChange={key =>
-                      onChange(
-                        updateThreeDLink(project, link.id, { purpose: key as ThreeDLink['purpose'] }, now()),
-                      )
+                    onSelectChange={(key) =>
+                      onChange(updateThreeDLink(project, link.id, { purpose: key as ThreeDLink['purpose'] }, now()))
                     }
-                    onCustomChange={customPurposeLabel =>
+                    onCustomChange={(customPurposeLabel) =>
                       onChange(updateThreeDLink(project, link.id, { customPurposeLabel }, now()))
                     }
                   />
@@ -197,7 +184,7 @@ export function ThreeDSection({ project, isReadOnly, actorId, onChange }: ThreeD
                     placeholder="JKT404_v3.zprj"
                     value={link.fileName}
                     isReadOnly={isReadOnly}
-                    onChange={fileName =>
+                    onChange={(fileName) =>
                       onChange(updateThreeDLink(project, link.id, { fileName: fileName.slice(0, 180) }, now()))
                     }
                   />
@@ -207,7 +194,7 @@ export function ThreeDSection({ project, isReadOnly, actorId, onChange }: ThreeD
                     placeholder="Shared drive folder or link"
                     value={link.location}
                     isReadOnly={isReadOnly}
-                    onChange={location =>
+                    onChange={(location) =>
                       onChange(updateThreeDLink(project, link.id, { location: location.slice(0, 400) }, now()))
                     }
                   />
@@ -216,7 +203,7 @@ export function ThreeDSection({ project, isReadOnly, actorId, onChange }: ThreeD
                     label="Version"
                     value={link.version}
                     isReadOnly={isReadOnly}
-                    onChange={version =>
+                    onChange={(version) =>
                       onChange(updateThreeDLink(project, link.id, { version: version.slice(0, 40) }, now()))
                     }
                   />
@@ -225,7 +212,7 @@ export function ThreeDSection({ project, isReadOnly, actorId, onChange }: ThreeD
                     label="Notes"
                     value={link.notes}
                     isReadOnly={isReadOnly}
-                    onChange={notes =>
+                    onChange={(notes) =>
                       onChange(updateThreeDLink(project, link.id, { notes: notes.slice(0, 300) }, now()))
                     }
                   />
@@ -280,7 +267,7 @@ function FabricU3mCard({
               accept=".u3m,.u3ma,application/json,application/zip"
               aria-label={`U3M file for ${material.materialCode}`}
               className="hidden"
-              onChange={e => {
+              onChange={(e) => {
                 onImport(e.target.files?.[0]);
                 e.target.value = '';
               }}
@@ -299,15 +286,15 @@ function FabricU3mCard({
       </div>
 
       {linked ? (
-        <dl className="grid grid-cols-1 gap-3 text-[15px] sm:grid-cols-2 lg:grid-cols-4">
+        <dl className="grid grid-cols-1 gap-3 text-label sm:grid-cols-2 lg:grid-cols-4">
           <div>
-            <dt className="text-[13px] text-muted">U3M material</dt>
+            <dt className="text-meta text-muted">U3M material</dt>
             <dd className="text-text">
               {linked.name} (U3M {linked.schemaVersion})
             </dd>
           </div>
           <div>
-            <dt className="text-[13px] text-muted">Weight</dt>
+            <dt className="text-meta text-muted">Weight</dt>
             <dd className="text-text">
               {linked.weightGsm === null ? 'Not in the file' : `${linked.weightGsm} g/m²`}
               {material.weightSpec.value !== null && material.weightUnit === 'gsm'
@@ -316,22 +303,22 @@ function FabricU3mCard({
             </dd>
           </div>
           <div>
-            <dt className="text-[13px] text-muted">Thickness</dt>
+            <dt className="text-meta text-muted">Thickness</dt>
             <dd className="text-text">
               {linked.thicknessMm === null ? 'Not in the file' : `${linked.thicknessMm} mm`}
             </dd>
           </div>
           <div>
-            <dt className="text-[13px] text-muted">Fibres in file</dt>
+            <dt className="text-meta text-muted">Fibres in file</dt>
             <dd className="text-text">
               {linked.composition.length === 0
                 ? 'Not in the file'
-                : linked.composition.map(part => `${part.percentage}% ${part.fibre}`).join(', ')}
+                : linked.composition.map((part) => `${part.percentage}% ${part.fibre}`).join(', ')}
             </dd>
           </div>
         </dl>
       ) : (
-        <p className="text-[15px] text-muted">No 3D material linked yet.</p>
+        <p className="text-label text-muted">No 3D material linked yet.</p>
       )}
     </li>
   );

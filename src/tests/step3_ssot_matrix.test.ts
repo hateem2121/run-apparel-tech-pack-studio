@@ -1,18 +1,10 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import { buildInitialCategoryStructures } from '../domain/categories';
-import {
-  CURRENT_SCHEMA_VERSION,
-  TechPackProjectSchema,
-  type TechPackProject,
-} from '../domain/schemas';
+import { CURRENT_SCHEMA_VERSION, type TechPackProject, TechPackProjectSchema } from '../domain/schemas';
 import { validateTechPackProject } from '../domain/validationEngine';
-import {
-  addColour,
-  addTrim,
-  updateColour,
-  updateColorwayComponentShade,
-} from '../ui/editor/materials/materialChanges';
+import { addColour, addTrim, updateColorwayComponentShade, updateColour } from '../ui/editor/materials/materialChanges';
+import { must } from './testHelpers.ts';
 
 const NOW = '2026-12-17T00:00:00.000Z';
 
@@ -54,17 +46,17 @@ test('addTrim creates a trim MaterialSpec with auto-synced BOM entry, and Colour
   project = addedTrim.project;
   assert.equal(addedTrim.created.materialClass, 'trim');
   assert.ok(
-    project.bomEntries.some(b => b.materialId === addedTrim.created.id),
+    project.bomEntries.some((b) => b.materialId === addedTrim.created.id),
     'addTrim must auto-sync a BOM entry',
   );
 
   // Add an active colorway
   const addedCw = addColour(project, 'usr_1', NOW);
-  project = updateColour(addedCw.project, addedCw.created.id, c => ({ ...c, status: 'active' }), NOW);
+  project = updateColour(addedCw.project, addedCw.created.id, (c) => ({ ...c, status: 'active' }), NOW);
   const cwId = addedCw.created.id;
 
   const before = validateTechPackProject(project, NOW);
-  const beforeCw002 = before.findings.filter(f => f.ruleId === 'VAL-CW-002');
+  const beforeCw002 = before.findings.filter((f) => f.ruleId === 'VAL-CW-002');
   assert.ok(beforeCw002.length > 0, 'Unmapped active colorway should trigger VAL-CW-002');
 
   // Assign shades across every fabric and trim via Colourway Matrix helper
@@ -74,8 +66,8 @@ test('addTrim creates a trim MaterialSpec with auto-synced BOM entry, and Colour
   }
 
   // Verify colorway mappings AND synced BOM mappings
-  const cw = project.colorways.find(c => c.id === cwId)!;
-  const shell = project.materials!.find(m => m.garmentLayer === 'outer_shell')!;
+  const cw = must(project.colorways.find((c) => c.id === cwId));
+  const shell = must(must(project.materials).find((m) => m.garmentLayer === 'outer_shell'));
   assert.equal(cw.materialColorMappings?.[shell.materialCode], '19-4006 TCX Caviar');
   assert.equal(cw.trimColorMappings?.[addedTrim.created.materialCode], 'Matte Black Anodized');
 
@@ -84,6 +76,6 @@ test('addTrim creates a trim MaterialSpec with auto-synced BOM entry, and Colour
   }
 
   const after = validateTechPackProject(project, NOW);
-  const afterCw002 = after.findings.filter(f => f.ruleId === 'VAL-CW-002');
+  const afterCw002 = after.findings.filter((f) => f.ruleId === 'VAL-CW-002');
   assert.equal(afterCw002.length, 0, 'VAL-CW-002 must clear completely once Colourway Matrix is filled');
 });

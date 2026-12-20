@@ -1,5 +1,5 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import { buildInitialCategoryStructures } from '../domain/categories';
 import { ComplianceProfileSchema, TARGET_MARKET_LABELS, TargetMarketSchema } from '../domain/complianceSchemas';
 import { factoryCommentFindings } from '../domain/factoryCommentEngine';
@@ -10,11 +10,12 @@ import { recalculateAllProjectPoms } from '../domain/measurementEngine';
 import { productSafetyFindings } from '../domain/productSafetyEngine';
 import { signOffFindings } from '../domain/sampleEngine';
 import { SampleRoundSchema } from '../domain/sampleSchemas';
-import { TechPackProjectSchema, createUserTraceableNumber } from '../domain/schemas';
+import { createUserTraceableNumber, TechPackProjectSchema } from '../domain/schemas';
 import { SHARED_STEPS, sharedStepName } from '../domain/stepNames';
 import { validateTechPackProject } from '../domain/validationEngine';
-import { isSamplesVisibleForProject } from '../ui/editor/steps';
 import { stepStatus } from '../ui/editor/stepStatus';
+import { isSamplesVisibleForProject } from '../ui/editor/steps';
+import { must } from './testHelpers';
 
 function makeProject() {
   const now = '2026-12-17T00:00:00.000Z';
@@ -102,7 +103,7 @@ test('domain engines emit canonical SHARED_STEPS names and no legacy tab labels'
     /Measurements and grading|Samples and approvals|Markets and compliance|Style Identification|Weights and batches tab|Children['’]s wear tab|Size labels tab|Label sheets|\bMaterials and colours\b/i;
 
   const base = makeProject();
-  const canonicalNames = new Set<string>(SHARED_STEPS.map(step => step.name));
+  const canonicalNames = new Set<string>(SHARED_STEPS.map((step) => step.name));
   assert.ok(canonicalNames.has(sharedStepName('style')));
   assert.ok(canonicalNames.has(sharedStepName('measurements')));
   assert.ok(canonicalNames.has(sharedStepName('materials')));
@@ -111,7 +112,7 @@ test('domain engines emit canonical SHARED_STEPS names and no legacy tab labels'
   assert.ok(canonicalNames.has(sharedStepName('samples')));
 
   // VAL-ID-002, VAL-POM-004, VAL-GRD-006
-  const applicableSizes = base.sizeSystem.sizes.filter(s => s.applicable !== false);
+  const applicableSizes = base.sizeSystem.sizes.filter((s) => s.applicable !== false);
   const seededPoms = base.pointsOfMeasure.map((pom, idx) =>
     idx === 0
       ? {
@@ -130,7 +131,10 @@ test('domain engines emit canonical SHARED_STEPS names and no legacy tab labels'
         : pom,
   );
   const { poms: recalculated } = recalculateAllProjectPoms(seededPoms, applicableSizes, 'usr_1', 1, now);
-  const nonBaseSize = applicableSizes.find(s => !s.isBaseSize)!.code;
+  const nonBaseSize = must(
+    applicableSizes.find((s) => !s.isBaseSize),
+    'nonBaseSize',
+  ).code;
   const withValidationIssues = {
     ...base,
     style: { ...base.style, categoryId: 'custom_category' as const, customCategoryName: '' },
@@ -151,9 +155,9 @@ test('domain engines emit canonical SHARED_STEPS names and no legacy tab labels'
     ),
   };
   const report = validateTechPackProject(withValidationIssues);
-  const valId002 = report.findings.find(f => f.ruleId === 'VAL-ID-002');
-  const valPom004 = report.findings.find(f => f.ruleId === 'VAL-POM-004');
-  const valGrd006 = report.findings.find(f => f.ruleId === 'VAL-GRD-006');
+  const valId002 = report.findings.find((f) => f.ruleId === 'VAL-ID-002');
+  const valPom004 = report.findings.find((f) => f.ruleId === 'VAL-POM-004');
+  const valGrd006 = report.findings.find((f) => f.ruleId === 'VAL-GRD-006');
   assert.ok(valId002?.remediationHint.includes(sharedStepName('style')));
   assert.ok(valPom004?.remediationHint.includes(sharedStepName('measurements')));
   assert.ok(valGrd006?.remediationHint.includes(sharedStepName('measurements')));
@@ -178,9 +182,7 @@ test('domain engines emit canonical SHARED_STEPS names and no legacy tab labels'
   const complianceProject = {
     ...base,
     bomEntries: base.bomEntries.map((entry, idx) =>
-      idx === 0
-        ? { ...entry, componentCategory: 'drawcord_cordlock' as const, materialId: 'mat_missing_id' }
-        : entry,
+      idx === 0 ? { ...entry, componentCategory: 'drawcord_cordlock' as const, materialId: 'mat_missing_id' } : entry,
     ),
     compliance: ComplianceProfileSchema.parse({
       targetMarkets: ['EU'],
@@ -194,35 +196,35 @@ test('domain engines emit canonical SHARED_STEPS names and no legacy tab labels'
     }),
   };
   const labelSheet = buildMarketLabelSheet(complianceProject, 'EU');
-  const sizeNote = labelSheet.notes.find(n => n.includes('Size designations'));
+  const sizeNote = labelSheet.notes.find((n) => n.includes('Size designations'));
   assert.ok(sizeNote?.includes(`${sharedStepName('sewing')} (Labels & care)`));
 
-  const lblFinding = labelSheetFindings(complianceProject).find(f => f.ruleId === 'LBL-001');
+  const lblFinding = labelSheetFindings(complianceProject).find((f) => f.ruleId === 'LBL-001');
   assert.ok(lblFinding?.remediationHint.includes(sharedStepName('markets')));
   assert.ok(lblFinding?.remediationHint.includes(`${sharedStepName('sewing')} (Labels & care)`));
 
   const safetyFindings = productSafetyFindings(complianceProject);
-  const kid001 = safetyFindings.find(f => f.ruleId === 'KID-001');
-  const szl001 = safetyFindings.find(f => f.ruleId === 'SZL-001');
+  const kid001 = safetyFindings.find((f) => f.ruleId === 'KID-001');
+  const szl001 = safetyFindings.find((f) => f.ruleId === 'SZL-001');
   assert.ok(kid001?.remediationHint.includes(`${sharedStepName('markets')} (children under 14)`));
   assert.ok(szl001?.remediationHint.includes(`${sharedStepName('sewing')} (Labels & care)`));
 
-  const sgn001 = signOffFindings(complianceProject).find(f => f.ruleId === 'SGN-001');
+  const sgn001 = signOffFindings(complianceProject).find((f) => f.ruleId === 'SGN-001');
   assert.ok(sgn001?.detail.includes(`${sharedStepName('markets')} (Technical details)`));
 
   // bom_to_material
   const brokenMaterial = inspectCrossModuleRelationships(complianceProject).find(
-    link => link.relationshipType === 'bom_to_material',
+    (link) => link.relationshipType === 'bom_to_material',
   );
   assert.ok(brokenMaterial?.remediationHint.includes(sharedStepName('materials')));
 
   const allEmittedText = [
-    ...report.findings.flatMap(f => [f.detail, f.remediationHint]),
-    ...facFindings.flatMap(f => [f.detail, f.remediationHint]),
+    ...report.findings.flatMap((f) => [f.detail, f.remediationHint]),
+    ...facFindings.flatMap((f) => [f.detail, f.remediationHint]),
     ...labelSheet.notes,
-    ...labelSheetFindings(complianceProject).flatMap(f => [f.detail, f.remediationHint]),
-    ...safetyFindings.flatMap(f => [f.detail, f.remediationHint]),
-    ...signOffFindings(complianceProject).flatMap(f => [f.detail, f.remediationHint]),
+    ...labelSheetFindings(complianceProject).flatMap((f) => [f.detail, f.remediationHint]),
+    ...safetyFindings.flatMap((f) => [f.detail, f.remediationHint]),
+    ...signOffFindings(complianceProject).flatMap((f) => [f.detail, f.remediationHint]),
     ...(brokenMaterial ? [brokenMaterial.description, brokenMaterial.remediationHint] : []),
   ];
   for (const text of allEmittedText) {

@@ -3,7 +3,8 @@ import type { PdfEastAsianLocale } from './pdfPublishingSchemas';
 export const japaneseKana = /[\p{Script=Hiragana}\p{Script=Katakana}]/u;
 export const koreanHangul = /\p{Script=Hangul}/u;
 const han = /\p{Script=Han}/u;
-const phrasePattern = /[\p{Script=Han}\p{Script_Extensions=Hiragana}\p{Script_Extensions=Katakana}\p{Script=Hangul} ()（）]+/gu;
+const phrasePattern =
+  /[\p{Script=Han}\p{Script_Extensions=Hiragana}\p{Script_Extensions=Katakana}\p{Script=Hangul} ()（）]+/gu;
 
 type EastAsianLanguage = Exclude<PdfEastAsianLocale, 'auto'>;
 type LanguagePart = { text: string; language?: EastAsianLanguage };

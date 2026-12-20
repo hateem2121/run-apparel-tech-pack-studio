@@ -51,8 +51,7 @@ const configuredTrace = process.env.STUDIO_E2E_TRACE?.trim() as
   | 'retain-on-failure'
   | 'on-first-retry'
   | undefined;
-const traceMode =
-  configuredTrace || (isCI ? 'on-first-retry' : fastMode ? 'off' : 'retain-on-failure');
+const traceMode = configuredTrace || (isCI ? 'on-first-retry' : fastMode ? 'off' : 'retain-on-failure');
 
 const configuredChannel = process.env.STUDIO_E2E_CHANNEL?.trim() || undefined;
 const hasBundledChromium = (() => {

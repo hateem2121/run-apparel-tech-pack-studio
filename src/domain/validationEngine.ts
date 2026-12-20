@@ -1,23 +1,20 @@
-import { invalidProjectDimensions } from './measurementBounds';
 import { getApplicablePartSizes, isPartSizeAmount } from './bomUnits';
+import { colourApprovalFindings } from './colourApprovalEngine';
+import { complianceFindings, hasComplianceRecords } from './complianceEngine';
+import { factoryCommentFindings } from './factoryCommentEngine';
+import { inspectCrossModuleRelationships, validateMaterialFiberComposition } from './manufacturingEngine';
 import { getDuplicateMaterialCodes, normalizeMaterialCode } from './materialReferences';
+import { invalidProjectDimensions } from './measurementBounds';
 import { groupMeasurementCodes } from './measurementCodes';
-import {
-  inspectCrossModuleRelationships,
-  validateMaterialFiberComposition,
-} from './manufacturingEngine';
 import { findOutdatedCalculatedSizes, MAX_DIMENSION_MAGNITUDE, recalculateAllProjectPoms } from './measurementEngine';
 import { sampleRoundFindings, signOffFindings } from './sampleEngine';
-import { colourApprovalFindings } from './colourApprovalEngine';
-import { factoryCommentFindings } from './factoryCommentEngine';
-import { complianceFindings, hasComplianceRecords } from './complianceEngine';
-import { threeDFindings } from './threeDEngine';
+import type { TechPackProject } from './schemas';
 import { sharedStepName } from './stepNames';
-import { TechPackProject } from './schemas';
+import { threeDFindings } from './threeDEngine';
 
 export type ValidationSeverity = 'error' | 'warning' | 'info';
 
-export type ValidationCategory =
+type ValidationCategory =
   | 'invalid_measurement'
   | 'missing_field'
   | 'unit_contradiction'
@@ -59,12 +56,13 @@ export interface ValidationFinding {
   category: ValidationCategory;
   section: ValidationSection;
   entityId?: string;
+  field?: string;
   title: string;
   detail: string;
   remediationHint: string;
 }
 
-export interface SectionReadinessSummary {
+interface SectionReadinessSummary {
   section: ValidationSection;
   status: 'ready' | 'warnings' | 'critical_incomplete' | 'not_applicable';
   errorCount: number;
@@ -115,14 +113,12 @@ const ALL_VALIDATION_SECTIONS: ValidationSection[] = [
  */
 export function validateTechPackProject(
   project: TechPackProject,
-  evaluatedAt = new Date().toISOString()
+  evaluatedAt = new Date().toISOString(),
 ): ValidationReadinessReport {
   const findings: ValidationFinding[] = [];
   let findingSeq = 1;
 
-  const pushFinding = (
-    finding: Omit<ValidationFinding, 'id' | 'ruleId'> & { ruleId?: string }
-  ) => {
+  const pushFinding = (finding: Omit<ValidationFinding, 'id' | 'ruleId'> & { ruleId?: string }) => {
     findings.push({
       id: `val_${findingSeq}`,
       ruleId: finding.ruleId ?? `VAL-GEN-${String(findingSeq).padStart(3, '0')}`,
@@ -140,27 +136,23 @@ export function validateTechPackProject(
       severity: 'warning',
       category: 'missing_field',
       section: 'style',
+      field: 'productSummary',
       title: 'Missing Product Technical Summary',
       detail: `Style "${project.style.styleCode}" does not yet have a product construction summary.`,
-      remediationHint:
-        'Provide a concise technical description of silhouette, intended end-use, and fabric hand.',
+      remediationHint: 'Provide a concise technical description of silhouette, intended end-use, and fabric hand.',
     });
   }
 
-  if (
-    project.style.categoryId === 'custom_category' &&
-    !project.style.customCategoryName?.trim()
-  ) {
+  if (project.style.categoryId === 'custom_category' && !project.style.customCategoryName?.trim()) {
     pushFinding({
       ruleId: 'VAL-ID-002',
       severity: 'error',
       category: 'missing_field',
       section: 'style',
+      field: 'customCategoryName',
       title: 'Custom Category Name Required',
-      detail:
-        'Project uses "User-Defined Custom Product Category" without specifying a custom category label.',
-      remediationHint:
-        `Specify a descriptive custom product category name in ${sharedStepName('style')}.`,
+      detail: 'Project uses "User-Defined Custom Product Category" without specifying a custom category label.',
+      remediationHint: `Specify a descriptive custom product category name in ${sharedStepName('style')}.`,
     });
   }
 
@@ -175,10 +167,10 @@ export function validateTechPackProject(
       severity: 'error',
       category: 'missing_grading',
       section: 'measurements',
+      field: 'baseSize',
       title: 'Exactly One Base Size Required',
       detail: `Size scale currently designates ${baseSizes.length} active base sizes.`,
-      remediationHint:
-        'Designate exactly one applicable size in the size scale as the Base Size.',
+      remediationHint: 'Designate exactly one applicable size in the size scale as the Base Size.',
     });
   }
 
@@ -192,13 +184,14 @@ export function validateTechPackProject(
 
   for (const rows of groupMeasurementCodes(project.pointsOfMeasure).values()) {
     if (rows.length < 2) continue;
-    const labels = rows.map(row => `${row.pomCode} · ${row.name}`).join(', ');
+    const labels = rows.map((row) => `${row.pomCode} · ${row.name}`).join(', ');
     pushFinding({
       ruleId: 'VAL-POM-004',
       severity: 'error',
       category: 'invalid_measurement',
       section: 'measurements',
       entityId: rows[0].id,
+      field: 'pomCode',
       title: 'Measurements share a code',
       detail: `These measurements need distinct codes: ${labels}.`,
       remediationHint: `Open ${sharedStepName('measurements')}. Select a measurement code to change it, then check any formulas using the old code.`,
@@ -206,12 +199,16 @@ export function validateTechPackProject(
   }
 
   // Detect circular dependencies in POM formulas first
-  const { poms: recalculatedPoms, circularCycles: circularPomCycles, issues: gradingIssues } = recalculateAllProjectPoms(
+  const {
+    poms: recalculatedPoms,
+    circularCycles: circularPomCycles,
+    issues: gradingIssues,
+  } = recalculateAllProjectPoms(
     project.pointsOfMeasure,
     applicableSizes,
     project.lastSavedByUserId,
     project.revisionNumber,
-    project.updatedAt
+    project.updatedAt,
   );
   const cyclicPomIdSet = new Set(circularPomCycles.map((c) => c.pomId));
   for (const cycle of circularPomCycles) {
@@ -221,6 +218,7 @@ export function validateTechPackProject(
       category: 'circular_dependency',
       section: 'measurements',
       entityId: cycle.pomId,
+      field: 'gradingFormula',
       title: `Circular Grading Formula Dependency on ${cycle.pomCode}`,
       detail: `POM "${cycle.pomCode}" participates in a circular formula reference chain: ${cycle.cyclePath.join(' -> ')}.`,
       remediationHint:
@@ -235,6 +233,7 @@ export function validateTechPackProject(
       category: 'invalid_measurement',
       section: 'measurements',
       entityId: measurement.id,
+      field: size === 'base size' ? 'baseSizeValue' : `gradedSize:${size}`,
       title: `${measurement.name}: ${size} must be greater than zero`,
       detail: 'Physical dimensions must be greater than zero.',
       remediationHint: 'Enter a positive dimension or clear the field if the value is unknown.',
@@ -250,6 +249,7 @@ export function validateTechPackProject(
         category: 'missing_grading',
         section: 'measurements',
         entityId: pom.id,
+        field: 'gradedValues',
         title: `Saved sizes for ${pom.pomCode} need recalculating`,
         detail: `Sizes ${outdatedSizes.join(', ')} for ${pom.pomCode} no longer match the grading rule.`,
         remediationHint: `Open ${sharedStepName('measurements')}, choose Recalculate sizes, review the numbers, then save the pack.`,
@@ -272,14 +272,14 @@ export function validateTechPackProject(
         category: 'missing_field',
         section: 'measurements',
         entityId: pom.id,
+        field: 'measurementMethod',
         title: `Missing Measurement Method on ${pom.pomCode}`,
         detail: `POM "${pom.pomCode} (${pom.name})" does not describe how the measurement is taken.`,
-        remediationHint:
-          'Describe the exact landmark-to-landmark measurement method and garment tension state.',
+        remediationHint: 'Describe the exact landmark-to-landmark measurement method and garment tension state.',
       });
     }
 
-  // Check unit contradiction against project baseMeasurementUnit
+    // Check unit contradiction against project baseMeasurementUnit
     if (pom.unit !== project.baseMeasurementUnit) {
       pushFinding({
         ruleId: 'VAL-UNT-001',
@@ -287,6 +287,7 @@ export function validateTechPackProject(
         category: 'unit_contradiction',
         section: 'measurements',
         entityId: pom.id,
+        field: 'unit',
         title: `Mixed Measurement Unit on ${pom.pomCode}`,
         detail: `POM "${pom.pomCode} (${pom.name})" uses "${pom.unit}" while project base unit is "${project.baseMeasurementUnit}".`,
         remediationHint: `Convert ${pom.pomCode} to ${project.baseMeasurementUnit} so factory spec sheets remain uniform.`,
@@ -301,6 +302,7 @@ export function validateTechPackProject(
         category: 'missing_field',
         section: 'measurements',
         entityId: pom.id,
+        field: 'baseSizeValue',
         title: `Missing Base-Size Measurement for ${pom.pomCode}`,
         detail: `${pom.pomCode} (${pom.name}) has no base-size dimension value entered.`,
         remediationHint: 'Enter a measured or specification base-size dimension.',
@@ -312,10 +314,10 @@ export function validateTechPackProject(
         category: 'unverified_critical',
         section: 'measurements',
         entityId: pom.id,
+        field: 'verificationStatus',
         title: `Unverified Base Dimension for ${pom.pomCode}`,
         detail: `${pom.pomCode} has value ${pom.baseSizeValue.value} ${pom.unit} (${pom.baseSizeValue.origin}, status: ${pom.baseSizeValue.verificationStatus}) and awaits staff/sample verification.`,
-        remediationHint:
-          'Verify physical sample or pattern spec and record verification provenance.',
+        remediationHint: 'Verify physical sample or pattern spec and record verification provenance.',
       });
     }
 
@@ -327,10 +329,10 @@ export function validateTechPackProject(
         category: 'missing_field',
         section: 'measurements',
         entityId: pom.id,
+        field: pom.toleranceMinus.value === null ? 'toleranceMinus' : 'tolerancePlus',
         title: `Missing Tolerance Bounds on ${pom.pomCode}`,
         detail: `${pom.pomCode} is missing minus or plus manufacturing tolerance values.`,
-        remediationHint:
-          'Specify explicit +/- tolerances (e.g., -0.5 / +0.5 cm) for quality control inspection.',
+        remediationHint: 'Specify explicit +/- tolerances (e.g., -0.5 / +0.5 cm) for quality control inspection.',
       });
     }
 
@@ -351,6 +353,7 @@ export function validateTechPackProject(
           category: isFormula ? 'invalid_formula' : 'missing_grading',
           section: 'measurements',
           entityId: pom.id,
+          field: isFormula ? 'gradingFormula' : 'stepIncrement',
           title: `Check the ${isFormula ? 'formula' : 'size steps'} for ${pom.pomCode}`,
           detail: [...errorsByMessage].map(([message, sizes]) => `Sizes ${sizes.join(', ')}. ${message}`).join(' '),
           remediationHint: isFormula
@@ -367,10 +370,10 @@ export function validateTechPackProject(
         category: 'missing_grading',
         section: 'measurements',
         entityId: pom.id,
+        field: 'stepIncrement',
         title: `Missing Step Increment on ${pom.pomCode}`,
         detail: `${pom.pomCode} is set to Incremental Grading but has no step increment value.`,
-        remediationHint:
-          'Provide a numeric grading step increment or switch to Manual grading.',
+        remediationHint: 'Provide a numeric grading step increment or switch to Manual grading.',
       });
     }
 
@@ -393,12 +396,10 @@ export function validateTechPackProject(
           category: 'missing_grading',
           section: 'measurements',
           entityId: pom.id,
+          field: `gradedSize:${missingSizes[0].code}`,
           title: `Incomplete Size Grading on ${pom.pomCode}`,
-          detail: `${pom.pomCode} is missing graded values for size(s): ${missingSizes
-            .map((s) => s.code)
-            .join(', ')}.`,
-          remediationHint:
-            'Enter graded values manually or run Grading Recalculation.',
+          detail: `${pom.pomCode} is missing graded values for size(s): ${missingSizes.map((s) => s.code).join(', ')}.`,
+          remediationHint: 'Enter graded values manually or run Grading Recalculation.',
         });
       }
     }
@@ -408,7 +409,7 @@ export function validateTechPackProject(
   // 4. Material Specification Checks (Prompt 05 §7 & Prompt 06 §20)
   // ============================================================================
   const materials = project.materials ?? [];
-  const materialIdMap = new Map(materials.map(m => [m.id, m]));
+  const materialIdMap = new Map(materials.map((m) => [m.id, m]));
   const duplicateMaterialCodes = getDuplicateMaterialCodes(materials);
   for (const mat of materials) {
     const code = normalizeMaterialCode(mat.materialCode);
@@ -419,26 +420,24 @@ export function validateTechPackProject(
         category: 'bom_inconsistency',
         section: 'materials',
         entityId: mat.id,
+        field: 'materialCode',
         title: code ? `Repeated material code “${mat.materialCode.trim()}”` : 'Material code missing',
         detail: 'Each material needs its own code so the parts list and the factory file can show the right material.',
         remediationHint: 'Give this material a code that is different from every other material in the pack.',
       });
     }
     const fiberCheck = validateMaterialFiberComposition(mat);
-    if (
-      fiberCheck.status === 'invalid_exceeds_100' ||
-      fiberCheck.status === 'invalid_negative_fiber'
-    ) {
+    if (fiberCheck.status === 'invalid_exceeds_100' || fiberCheck.status === 'invalid_negative_fiber') {
       pushFinding({
         ruleId: 'VAL-MAT-001',
         severity: 'error',
         category: 'material_composition_error',
         section: 'materials',
         entityId: mat.id,
+        field: 'compositionFibers',
         title: `Invalid Fiber Composition Total on ${mat.materialCode}`,
         detail: fiberCheck.message,
-        remediationHint:
-          'Adjust fiber percentages so all components are positive and sum to 100% (±0.05%).',
+        remediationHint: 'Adjust fiber percentages so all components are positive and sum to 100% (±0.05%).',
       });
     } else if (fiberCheck.status === 'invalid_marked_complete_total') {
       pushFinding({
@@ -447,6 +446,7 @@ export function validateTechPackProject(
         category: 'material_composition_error',
         section: 'materials',
         entityId: mat.id,
+        field: 'compositionFibers',
         title: `Material "${mat.materialCode}" Marked Complete With Invalid Fiber Sum`,
         detail: fiberCheck.message,
         remediationHint:
@@ -459,10 +459,10 @@ export function validateTechPackProject(
         category: 'material_composition_error',
         section: 'materials',
         entityId: mat.id,
+        field: 'compositionFibers',
         title: `Incomplete Fiber Composition on ${mat.materialCode}`,
         detail: fiberCheck.message,
-        remediationHint:
-          'Complete the fiber composition breakdown so percentages sum to 100% (±0.05%).',
+        remediationHint: 'Complete the fiber composition breakdown so percentages sum to 100% (±0.05%).',
       });
     }
   }
@@ -476,10 +476,10 @@ export function validateTechPackProject(
       severity: 'warning',
       category: 'colorway_discrepancy',
       section: 'colorways',
+      field: 'colorways',
       title: 'No Colorways Defined',
       detail: 'Project does not specify any production colorways.',
-      remediationHint:
-        'Add at least one colorway variant with colour reference code.',
+      remediationHint: 'Add at least one colorway variant with colour reference code.',
     });
   }
 
@@ -493,10 +493,10 @@ export function validateTechPackProject(
         category: 'bom_inconsistency',
         section: 'bom',
         entityId: bom.id,
+        field: 'partCode',
         title: `Duplicate BOM Part Code "${bom.partCode}"`,
         detail: `Multiple BOM entries use part code "${bom.partCode}", causing ambiguous purchasing and construction references.`,
-        remediationHint:
-          'Assign a unique part code to each BOM component (e.g., FAB-01, FAB-02, ZIP-01).',
+        remediationHint: 'Assign a unique part code to each BOM component (e.g., FAB-01, FAB-02, ZIP-01).',
       });
     }
     seenBomPartCodes.add(normalizedPartCode);
@@ -515,6 +515,7 @@ export function validateTechPackProject(
         category: 'bom_inconsistency',
         section: 'bom',
         entityId: bom.id,
+        field: 'composition',
         title: `Missing Material Composition on ${bom.partCode}`,
         detail: `BOM item "${bom.partCode} (${bom.componentName})" has no fiber or material composition specified.`,
         remediationHint:
@@ -530,10 +531,10 @@ export function validateTechPackProject(
         category: 'bom_inconsistency',
         section: 'bom',
         entityId: bom.id,
+        field: 'consumptionPerUnit',
         title: `Unestimated Material Consumption on ${bom.partCode}`,
         detail: `BOM item "${bom.partCode}" does not yet have a unit consumption estimate.`,
-        remediationHint:
-          'Record estimated consumption per unit for costing and marker planning.',
+        remediationHint: 'Record estimated consumption per unit for costing and marker planning.',
       });
     } else if (!isPartSizeAmount(usualAmount) || usualAmount === 0) {
       pushFinding({
@@ -542,6 +543,7 @@ export function validateTechPackProject(
         category: 'bom_inconsistency',
         section: 'bom',
         entityId: bom.id,
+        field: 'consumptionPerUnit',
         title: `Check the usual amount for ${bom.partCode}`,
         detail: `The saved amount is ${usualAmount} ${bom.consumptionUnit}.`,
         remediationHint: `Enter an amount greater than zero and no more than ${MAX_DIMENSION_MAGNITUDE.toLocaleString('en')}.`,
@@ -559,6 +561,7 @@ export function validateTechPackProject(
           category: 'bom_inconsistency',
           section: 'bom',
           entityId: bom.id,
+          field: 'sizeVariants',
           title: `Check the amount for ${bom.partCode} in size ${size.code}`,
           detail: `The saved amount is ${amount} ${bom.consumptionUnit}.`,
           remediationHint: `Enter an amount from 0 to ${MAX_DIMENSION_MAGNITUDE.toLocaleString('en')}, or leave the size blank to use the usual amount.`,
@@ -572,6 +575,7 @@ export function validateTechPackProject(
         category: 'bom_inconsistency',
         section: 'bom',
         entityId: bom.id,
+        field: 'wasteAllowancePct',
         title: `Waste allowance outside 0–100% on ${bom.partCode}`,
         detail: `The saved waste allowance is ${wasteAllowance}%.`,
         remediationHint: 'Enter a percentage from 0 to 100, or leave it blank until known.',
@@ -587,10 +591,10 @@ export function validateTechPackProject(
           category: 'colorway_discrepancy',
           section: 'bom',
           entityId: bom.id,
+          field: 'colorwayMappings',
           title: `Missing Colorway Mapping on ${bom.partCode} for ${cw.name}`,
           detail: `BOM component "${bom.partCode}" does not specify the dye/trim shade for active colorway "${cw.code} - ${cw.name}".`,
-          remediationHint:
-            'Assign the specific component shade or Pantone code per colorway.',
+          remediationHint: 'Assign the specific component shade or Pantone code per colorway.',
         });
       }
     }
@@ -605,10 +609,10 @@ export function validateTechPackProject(
       severity: 'warning',
       category: 'incomplete_construction',
       section: 'construction',
+      field: 'constructionSpecs',
       title: 'No Seam or Stitch Construction Specifications',
       detail: 'Project has no construction or seam assembly instructions recorded.',
-      remediationHint:
-        'Add stitch types (ISO 4915), seam types (ISO 4916), and SPI / seam allowance details.',
+      remediationHint: 'Add stitch types (ISO 4915), seam types (ISO 4916), and SPI / seam allowance details.',
     });
   } else {
     for (const con of project.constructionSpecs) {
@@ -619,6 +623,7 @@ export function validateTechPackProject(
           category: 'incomplete_construction',
           section: 'construction',
           entityId: con.id,
+          field: !con.stitchTypeIsoCode.trim() ? 'stitchTypeIsoCode' : 'seamType',
           title: `Incomplete Stitch/Seam Spec on ${con.operationCode}`,
           detail: `Operation "${con.operationCode} (${con.areaOrSeam})" is missing stitch type or seam structure.`,
           remediationHint: 'Provide stitch class and seam construction detail.',
@@ -638,15 +643,14 @@ export function validateTechPackProject(
         category: 'artwork_placement_issue',
         section: 'artwork',
         entityId: dec.id,
+        field: 'dimensionsSpec',
         title: `Missing Artwork Dimensions on ${dec.code}`,
         detail: `Artwork "${dec.code} (${dec.name})" is missing explicit width/height dimensions.`,
-        remediationHint:
-          'Specify exact width and height artwork dimensions and placement reference landmarks.',
+        remediationHint: 'Specify exact width and height artwork dimensions and placement reference landmarks.',
       });
     }
     if (
-      (dec.verificationStatus === 'verified' ||
-        dec.verificationStatus === 'factory_approved') &&
+      (dec.verificationStatus === 'verified' || dec.verificationStatus === 'factory_approved') &&
       !dec.isPositionManufacturingApproved
     ) {
       pushFinding({
@@ -655,10 +659,10 @@ export function validateTechPackProject(
         category: 'artwork_placement_issue',
         section: 'artwork',
         entityId: dec.id,
+        field: 'isPositionManufacturingApproved',
         title: `Artwork "${dec.code}" Verified Without Manufacturing Position Approval`,
         detail: `Artwork "${dec.code}" is marked ${dec.verificationStatus}, but its placement position is still flagged as visual preview only.`,
-        remediationHint:
-          'Confirm placement reference landmarks and mark positioning as manufacturing-approved.',
+        remediationHint: 'Confirm placement reference landmarks and mark positioning as manufacturing-approved.',
       });
     }
   }
@@ -671,25 +675,23 @@ export function validateTechPackProject(
         category: 'label_packaging_gap',
         section: 'labels_packaging',
         entityId: lbl.id,
+        field: 'dimensionsSpec',
         title: `Missing Dimensions on Label/Packaging Spec (${lbl.type})`,
         detail: `Label/packaging record "${lbl.type}" at "${lbl.placement}" has no dimensions entered.`,
-        remediationHint:
-          'Specify label/packaging dimensions (e.g., 40 mm x 25 mm) and attachment method.',
+        remediationHint: 'Specify label/packaging dimensions (e.g., 40 mm x 25 mm) and attachment method.',
       });
     }
   }
 
   for (const qa of project.qualityRequirements ?? []) {
-    if (
-      qa.reviewDecision === 'accepted_verified' &&
-      (!qa.actualResult.value || !qa.supportingEvidenceNote.trim())
-    ) {
+    if (qa.reviewDecision === 'accepted_verified' && (!qa.actualResult.value || !qa.supportingEvidenceNote.trim())) {
       pushFinding({
         ruleId: 'VAL-QA-001',
         severity: 'error',
         category: 'quality_verification_gap',
         section: 'quality',
         entityId: qa.id,
+        field: !qa.actualResult.value ? 'actualResult' : 'supportingEvidenceNote',
         title: `Verified Quality Requirement "${qa.code}" Missing Test Result or Evidence`,
         detail: `Quality requirement "${qa.code} (${qa.requiredSpecification})" is marked accepted_verified without recorded actual test results and supporting evidence.`,
         remediationHint:
@@ -769,9 +771,7 @@ export function validateTechPackProject(
       }
       seenAnnotationIds.add(ann.id);
 
-      const hasAnyLink = Boolean(
-        ann.linkedPomId || ann.linkedBomId || ann.linkedConstructionId
-      );
+      const hasAnyLink = Boolean(ann.linkedPomId || ann.linkedBomId || ann.linkedConstructionId);
       if (!hasAnyLink && ann.annotationKind !== 'text_note') {
         pushFinding({
           ruleId: 'VAL-DRW-002',
@@ -780,10 +780,8 @@ export function validateTechPackProject(
           section: 'drawings',
           entityId: ann.id,
           title: `Unlinked Callout "${ann.label}" on ${drw.title}`,
-          detail:
-            'Drawing annotation callout is not linked to any POM, BOM component, or Construction operation.',
-          remediationHint:
-            'Link the callout to a stable POM ID, BOM Part ID, or Construction Operation ID.',
+          detail: 'Drawing annotation callout is not linked to any POM, BOM component, or Construction operation.',
+          remediationHint: 'Link the callout to a stable POM ID, BOM Part ID, or Construction Operation ID.',
         });
       }
       if (ann.linkedPomId && !validPomIds.has(ann.linkedPomId)) {
@@ -810,10 +808,7 @@ export function validateTechPackProject(
           remediationHint: 'Relink the annotation to an active BOM entry.',
         });
       }
-      if (
-        ann.linkedConstructionId &&
-        !validConstructionIds.has(ann.linkedConstructionId)
-      ) {
+      if (ann.linkedConstructionId && !validConstructionIds.has(ann.linkedConstructionId)) {
         pushFinding({
           ruleId: 'VAL-DRW-005',
           severity: 'error',
@@ -822,15 +817,10 @@ export function validateTechPackProject(
           entityId: ann.id,
           title: `Orphaned Construction Reference on Callout "${ann.label}"`,
           detail: `Annotation references non-existent Construction ID "${ann.linkedConstructionId}".`,
-          remediationHint:
-            'Relink the annotation to an active Construction operation.',
+          remediationHint: 'Relink the annotation to an active Construction operation.',
         });
       }
-      if (
-        ann.attachedObjectId &&
-        objectIdSet.size > 0 &&
-        !objectIdSet.has(ann.attachedObjectId)
-      ) {
+      if (ann.attachedObjectId && objectIdSet.size > 0 && !objectIdSet.has(ann.attachedObjectId)) {
         pushFinding({
           ruleId: 'VAL-DRW-006',
           severity: 'warning',
@@ -839,8 +829,7 @@ export function validateTechPackProject(
           entityId: ann.id,
           title: `Detached Vector Element on Callout "${ann.label}"`,
           detail: `Callout was attached to vector element "${ann.attachedObjectId}", which was removed from ${drw.title}.`,
-          remediationHint:
-            'Attach the callout to an existing seam/shape or clear its detached element reference.',
+          remediationHint: 'Attach the callout to an existing seam/shape or clear its detached element reference.',
         });
       }
     }
@@ -869,8 +858,7 @@ export function validateTechPackProject(
   for (const sec of ALL_VALIDATION_SECTIONS) {
     const explicitApplicability = project.sectionApplicability?.[sec];
     const explicitlyExcluded =
-      explicitApplicability === 'not_applicable' ||
-      (project.sourceTemplate?.excludedSectionIds ?? []).includes(sec);
+      explicitApplicability === 'not_applicable' || (project.sourceTemplate?.excludedSectionIds ?? []).includes(sec);
 
     const secFindings = findings.filter((f) => f.section === sec);
     const secErrors = secFindings.filter((f) => f.severity === 'error').length;
@@ -878,11 +866,7 @@ export function validateTechPackProject(
     const secInfo = secFindings.filter((f) => f.severity === 'info').length;
 
     let isNotApplicable = explicitlyExcluded;
-    if (
-      sec === 'artwork' &&
-      project.decorationSpecs.length === 0 &&
-      explicitApplicability !== 'required'
-    ) {
+    if (sec === 'artwork' && project.decorationSpecs.length === 0 && explicitApplicability !== 'required') {
       isNotApplicable = true;
     } else if (sec === 'samples' && (project.sampleRounds ?? []).length === 0 && secFindings.length === 0) {
       isNotApplicable = true;

@@ -26,11 +26,12 @@ export function ToastRegion({ toast, onDismiss, autoDismissMs = 6000 }: ToastReg
   const [paused, setPaused] = useState(false);
 
   useEffect(() => {
+    void toast;
     setPaused(false);
   }, [toast]);
 
   useEffect(() => {
-    if (!toast || toast.type !== 'success' || paused) return;
+    if (toast?.type !== 'success' || paused) return;
     const timer = window.setTimeout(() => {
       onDismiss();
     }, autoDismissMs);
@@ -40,7 +41,8 @@ export function ToastRegion({ toast, onDismiss, autoDismissMs = 6000 }: ToastReg
   const isError = toast?.type === 'error';
 
   return (
-    <div
+    <section
+      aria-label="Notifications"
       data-testid="toast-region"
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
@@ -63,13 +65,13 @@ export function ToastRegion({ toast, onDismiss, autoDismissMs = 6000 }: ToastReg
             <CheckCircle2 aria-hidden="true" className="size-5 shrink-0 text-done" />
           )
         }
-        textClassName={`flex min-w-0 flex-1 items-center gap-3 text-[14px] leading-snug ${
+        textClassName={`flex min-w-0 flex-1 items-center gap-3 text-compact leading-snug ${
           isError ? 'text-danger' : 'text-text'
         }`}
         className={`pointer-events-auto flex w-full max-w-md items-center gap-3 rounded-card border bg-raised px-4 py-2.5 text-text shadow-xl ${
           isError ? 'border-danger' : 'border-line'
         }`}
       />
-    </div>
+    </section>
   );
 }

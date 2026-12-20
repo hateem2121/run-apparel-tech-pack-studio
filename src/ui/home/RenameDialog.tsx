@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { type FormEvent, useState } from 'react';
 import { Form } from 'react-aria-components';
 import type { ProjectListEntry } from '../../services/contracts';
 import { Button } from '../components/Button';
@@ -18,12 +18,12 @@ export function RenameDialog({ project, onClose, onRename }: RenameDialogProps) 
     <Dialog
       title={project ? `Rename ${project.style.styleName}` : 'Rename'}
       isOpen={project !== null}
-      onOpenChange={open => {
+      onOpenChange={(open) => {
         if (!open) onClose();
       }}
       isDismissable
     >
-      {close => project && <RenameForm project={project} onCancel={close} onRename={onRename} />}
+      {(close) => project && <RenameForm project={project} onCancel={close} onRename={onRename} />}
     </Dialog>
   );
 }
@@ -59,10 +59,23 @@ function RenameForm({
 
   return (
     <Form onSubmit={save} className="flex flex-col gap-5">
-      {error && <p role="alert" className="rounded-card bg-wash px-4 py-3">{error}</p>}
+      {error && (
+        <p role="alert" className="rounded-card bg-wash px-4 py-3">
+          {error}
+        </p>
+      )}
       <TextField label={NEW_PACK.productName} value={name} onChange={setName} />
-      <TextField label={NEW_PACK.styleCode} description="Changing it changes the code on new sheets and labels." value={code} onChange={setCode} />
-      {!complete && <p className="text-[15px] text-muted" aria-live="polite">Type a product name and a style code.</p>}
+      <TextField
+        label={NEW_PACK.styleCode}
+        description="Changing it changes the code on new sheets and labels."
+        value={code}
+        onChange={setCode}
+      />
+      {!complete && (
+        <p className="text-label text-muted" aria-live="polite">
+          Type a product name and a style code.
+        </p>
+      )}
       <div className="flex flex-wrap justify-end gap-3">
         <Button onPress={onCancel}>Cancel</Button>
         <Button type="submit" variant="primary" isDisabled={!complete || saving}>

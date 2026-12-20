@@ -1,10 +1,10 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 import { waitForStillScreen } from './support/metrics.ts';
 import { setTheme, signInAs } from './support/studio.ts';
 
 async function tokenColour(page: Page, token: string): Promise<string> {
-  return page.evaluate(name => {
+  return page.evaluate((name) => {
     const probe = document.createElement('span');
     probe.style.color = `var(${name})`;
     document.body.append(probe);
@@ -15,11 +15,14 @@ async function tokenColour(page: Page, token: string): Promise<string> {
 }
 
 test.describe('Template Library Studio WCAG 2.2 AA tokens, contrast, and toggle buttons', () => {
-  test.beforeEach(({}, testInfo) => {
+  test.beforeEach(({ page }, testInfo) => {
+    void page;
     test.skip(testInfo.project.name !== 'desktop', 'Desktop check verifies all themes and OS media queries.');
   });
 
-  test('--color-on-accent and --color-on-done resolve cleanly across explicit themes and OS media queries', async ({ page }) => {
+  test('--color-on-accent and --color-on-done resolve cleanly across explicit themes and OS media queries', async ({
+    page,
+  }) => {
     await signInAs(page, 'run_admin');
     await page.goto('/?view=templates');
     await page.getByTestId('template-library-studio').waitFor();
@@ -65,32 +68,34 @@ test.describe('Template Library Studio WCAG 2.2 AA tokens, contrast, and toggle 
     expect(await tokenColour(page, '--color-on-done')).toBe('rgb(29, 31, 26)');
   });
 
-  test('drawing view toggles expose aria-pressed, >= 44px target height, and zero color-contrast violations across all 3 themes', async ({ page }) => {
+  test('drawing view tabs expose aria-selected, >= 44px target height, and zero color-contrast violations across all 3 themes', async ({
+    page,
+  }) => {
     await signInAs(page, 'run_admin');
     await page.goto('/?view=templates');
     await page.getByTestId('template-library-studio').waitFor();
     await page.locator('[data-testid^="template-card-"]').first().click();
     await page.getByTestId('template-governance-panel').waitFor();
 
-    const toggleGroup = page.getByRole('group', { name: 'Drawing view' });
-    const frontToggle = toggleGroup.getByRole('button', { name: /front view/i });
-    const backToggle = toggleGroup.getByRole('button', { name: /back view/i });
+    const tabList = page.getByRole('tablist', { name: 'Drawing view' });
+    const frontTab = tabList.getByRole('tab', { name: /^front$/i });
+    const backTab = tabList.getByRole('tab', { name: /^back$/i });
 
-    await expect(frontToggle).toHaveAttribute('aria-pressed', 'true');
-    await expect(backToggle).toHaveAttribute('aria-pressed', 'false');
+    await expect(frontTab).toHaveAttribute('aria-selected', 'true');
+    await expect(backTab).toHaveAttribute('aria-selected', 'false');
 
-    const frontBox = await frontToggle.boundingBox();
-    const backBox = await backToggle.boundingBox();
+    const frontBox = await frontTab.boundingBox();
+    const backBox = await backTab.boundingBox();
     expect(frontBox?.height ?? 0).toBeGreaterThanOrEqual(44);
     expect(frontBox?.width ?? 0).toBeGreaterThanOrEqual(44);
     expect(backBox?.height ?? 0).toBeGreaterThanOrEqual(44);
     expect(backBox?.width ?? 0).toBeGreaterThanOrEqual(44);
 
-    await backToggle.click();
-    await expect(frontToggle).toHaveAttribute('aria-pressed', 'false');
-    await expect(backToggle).toHaveAttribute('aria-pressed', 'true');
-    await frontToggle.click();
-    await expect(frontToggle).toHaveAttribute('aria-pressed', 'true');
+    await backTab.click();
+    await expect(frontTab).toHaveAttribute('aria-selected', 'false');
+    await expect(backTab).toHaveAttribute('aria-selected', 'true');
+    await frontTab.click();
+    await expect(frontTab).toHaveAttribute('aria-selected', 'true');
 
     // Branch a draft version so Save Draft, Submit for Admin Review, and Publish Version (Admin) are visible.
     const branchBtn = page.getByTestId('btn-branch-new-draft-version');

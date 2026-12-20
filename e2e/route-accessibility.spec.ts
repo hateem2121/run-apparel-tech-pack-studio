@@ -16,7 +16,9 @@ test.describe('route titles, main focus, unauthorized h1, and save focus', () =>
     expect(activeId).not.toBe('main-content');
   });
 
-  test('header navigation and browser Back/Forward update title and focus #main-content', async ({ page }, testInfo) => {
+  test('header navigation and browser Back/Forward update title and focus #main-content', async ({
+    page,
+  }, testInfo) => {
     test.skip(testInfo.project.name !== 'desktop', 'Desktop inline header links.');
     await signInAs(page, 'run_admin');
     await page.goto('/');
@@ -86,7 +88,9 @@ test.describe('route titles, main focus, unauthorized h1, and save focus', () =>
 
     await expect(page).toHaveTitle(new RegExp(`- Editor - ${STUDIO_TITLE}$`));
 
-    const summaryInput = page.locator('main input:not([disabled]):not([type="hidden"]), main textarea:not([disabled])').first();
+    const summaryInput = page
+      .locator('main input:not([disabled]):not([type="hidden"]), main textarea:not([disabled])')
+      .first();
     await summaryInput.waitFor({ state: 'visible' });
     await summaryInput.click();
     await expect(summaryInput).toBeFocused();
@@ -97,7 +101,7 @@ test.describe('route titles, main focus, unauthorized h1, and save focus', () =>
     await expect(summaryInput).toBeFocused();
 
     const savePromise = page.waitForResponse(
-      response => response.url().includes('/api/v1/projects/') && response.request().method() === 'PUT',
+      (response) => response.url().includes('/api/v1/projects/') && response.request().method() === 'PUT',
     );
     await page.keyboard.press('Control+s');
     const saveResponse = await savePromise;
@@ -109,7 +113,7 @@ test.describe('route titles, main focus, unauthorized h1, and save focus', () =>
     // Restore original value cleanly
     await summaryInput.fill(originalValue);
     const restorePromise = page.waitForResponse(
-      response => response.url().includes('/api/v1/projects/') && response.request().method() === 'PUT',
+      (response) => response.url().includes('/api/v1/projects/') && response.request().method() === 'PUT',
     );
     await page.keyboard.press('Control+s');
     expect((await restorePromise).ok()).toBe(true);

@@ -1,6 +1,6 @@
 import type { PointOfMeasure, ProductCategoryId } from '../../domain/schemas';
 
-export interface DiagramSvgPath {
+interface DiagramSvgPath {
   d: string;
   kind: 'outline' | 'seam' | 'trim' | 'dashed';
 }
@@ -93,7 +93,7 @@ const ACCESSORY_ZONES: Record<string, PomCalloutCoords> = {
   opening: { x1: 92, y1: 140, x2: 308, y2: 140, view: 'front', zone: 'opening' },
 };
 
-export const CATEGORY_DIAGRAM_SPECS: Record<ProductCategoryId, CategoryDiagramSpec> = {
+const CATEGORY_DIAGRAM_SPECS: Record<ProductCategoryId, CategoryDiagramSpec> = {
   tshirts_polos: {
     categoryId: 'tshirts_polos',
     title: 'T-Shirt / Polo Flat',
@@ -424,39 +424,42 @@ export function resolvePomCalloutLine(
   const zones = spec.zones;
   const text = `${pom.pomCode} ${pom.name} ${pom.measurementMethod ?? ''}`.toLowerCase();
 
+  const fallbackZone = Object.values(zones)[0];
   const pick = (key: string): PomCalloutCoords | null => (zones[key] ? zones[key] : null);
+  const pickOrFallback = (key: string): PomCalloutCoords => zones[key] ?? fallbackZone;
 
   // Headwear keywords
   if (categoryId === 'caps_headwear') {
-    if (/circumference|sweatband|head/.test(text)) return pick('circumference')!;
-    if (/crown|height/.test(text)) return pick('crown_height')!;
-    if (/visor|brim|peak/.test(text)) return pick('visor')!;
-    if (/strap|closure|back/.test(text)) return pick('strap')!;
-    return pick('panel_width') ?? Object.values(zones)[0];
+    if (/circumference|sweatband|head/.test(text)) return pickOrFallback('circumference');
+    if (/crown|height/.test(text)) return pickOrFallback('crown_height');
+    if (/visor|brim|peak/.test(text)) return pickOrFallback('visor');
+    if (/strap|closure|back/.test(text)) return pickOrFallback('strap');
+    return pick('panel_width') ?? fallbackZone;
   }
 
   // Bags & accessories
   if (categoryId === 'bags_packs' || categoryId === 'sewn_accessories') {
-    if (/height|length/.test(text)) return pick('height')!;
-    if (/depth|gusset|base/.test(text)) return pick('depth')!;
+    if (/height|length/.test(text)) return pickOrFallback('height');
+    if (/depth|gusset|base/.test(text)) return pickOrFallback('depth');
     if (/strap|handle/.test(text) && zones.strap) return zones.strap;
-    if (/pocket|opening|zip/.test(text) && (zones.pocket || zones.opening)) {
-      return (zones.pocket ?? zones.opening)!;
+    if (/pocket|opening|zip/.test(text)) {
+      const pocketOrOpening = zones.pocket ?? zones.opening;
+      if (pocketOrOpening) return pocketOrOpening;
     }
-    return pick('width') ?? Object.values(zones)[0];
+    return pick('width') ?? fallbackZone;
   }
 
   // Bottoms keywords
   if (categoryId === 'shorts_trousers_leggings') {
-    if (/waist/.test(text)) return pick('waist')!;
-    if (/hip|seat/.test(text)) return pick('hip')!;
-    if (/inseam|inside\s*leg/.test(text)) return pick('inseam')!;
-    if (/outseam|side\s*length|outside\s*leg|total\s*length/.test(text)) return pick('outseam')!;
-    if (/back\s*rise/.test(text)) return pick('back_rise')!;
-    if (/rise/.test(text)) return pick('front_rise')!;
-    if (/thigh/.test(text)) return pick('thigh')!;
-    if (/knee/.test(text)) return pick('knee')!;
-    if (/leg\s*opening|hem|cuff|ankle/.test(text)) return pick('hem')!;
+    if (/waist/.test(text)) return pickOrFallback('waist');
+    if (/hip|seat/.test(text)) return pickOrFallback('hip');
+    if (/inseam|inside\s*leg/.test(text)) return pickOrFallback('inseam');
+    if (/outseam|side\s*length|outside\s*leg|total\s*length/.test(text)) return pickOrFallback('outseam');
+    if (/back\s*rise/.test(text)) return pickOrFallback('back_rise');
+    if (/rise/.test(text)) return pickOrFallback('front_rise');
+    if (/thigh/.test(text)) return pickOrFallback('thigh');
+    if (/knee/.test(text)) return pickOrFallback('knee');
+    if (/leg\s*opening|hem|cuff|ankle/.test(text)) return pickOrFallback('hem');
   }
 
   // Upper body apparel keywords

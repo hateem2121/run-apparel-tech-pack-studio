@@ -1,0 +1,154 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      release_label:
+        description: 'Dry-run release label (e.g. v0.1.0-rc.1)'
+        required: true
+        default: 'dry-run'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify-and-package:
+    name: Verify and package release bundle
+    runs-on: ubuntu-latest
+    outputs:
+      release_label: ${{ steps.meta.outputs.release_label }}
+      artifact_name: ${{ steps.meta.outputs.artifact_name }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+
+      - name: Resolve release metadata
+        id: meta
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_LABEL: ${{ inputs.release_label }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "push" ]; then
+            RELEASE_LABEL="$REF_NAME"
+          else
+            RELEASE_LABEL="$INPUT_LABEL"
+          fi
+
+          if [ -z "$RELEASE_LABEL" ] || [[ ! "$RELEASE_LABEL" =~ ^[A-Za-z0-9._-]+$ ]] || [[ "$RELEASE_LABEL" == *".."* ]]; then
+            echo "Invalid release label: $RELEASE_LABEL" >&2
+            exit 1
+          fi
+
+          ARTIFACT_NAME="release-bundle-${RELEASE_LABEL}-${RUN_ID}-${RUN_ATTEMPT}"
+          {
+            echo "release_label=${RELEASE_LABEL}"
+            echo "artifact_name=${ARTIFACT_NAME}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          bun install --frozen-lockfile
+
+      - name: Run lint, tests, and production build
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run lint
+          npm test
+          npm run build
+
+      - name: Package release archive and checksums
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.release_label }}
+        run: |
+          set -euo pipefail
+          npm run release:package
+          npm run release:verify
+          (
+            cd release
+            sha256sum -c SHA256SUMS.txt
+          )
+
+      - name: Upload release bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.meta.outputs.artifact_name }}
+          path: |
+            release/run-apparel-tech-pack-studio-*.tar.gz
+            release/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
+
+  publish-release:
+    name: Attest and publish GitHub Release
+    needs: verify-and-package
+    if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download release bundle artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.verify-and-package.outputs.artifact_name }}
+          path: release
+
+      - name: Verify release checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          (
+            cd release
+            sha256sum -c SHA256SUMS.txt
+          )
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release/run-apparel-tech-pack-studio-*.tar.gz
+            release/SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.verify-and-package.outputs.release_label }}
+        run: |
+          set -euo pipefail
+          ARCHIVE_PATH="release/run-apparel-tech-pack-studio-${RELEASE_TAG}.tar.gz"
+          if [ ! -f "$ARCHIVE_PATH" ]; then
+            echo "Expected release archive not found: $ARCHIVE_PATH" >&2
+            exit 1
+          fi
+          gh release create "$RELEASE_TAG" \
+            "$ARCHIVE_PATH" \
+            "release/SHA256SUMS.txt" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "$RELEASE_TAG" \
+            --generate-notes \
+            --verify-tag

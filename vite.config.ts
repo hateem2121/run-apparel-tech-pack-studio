@@ -1,7 +1,7 @@
+import path from 'node:path';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import path from 'path';
-import {defineConfig, type Plugin} from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 
 /**
  * index.html starts downloading the editor's code on a pack's address, beside
@@ -15,12 +15,15 @@ function preloadEditorCode(): Plugin {
     transformIndexHtml: {
       order: 'post',
       handler(html, ctx) {
-        const chunks = Object.values(ctx.bundle ?? {}).filter(item => item.type === 'chunk');
-        const editor = chunks.find(chunk => chunk.facadeModuleId?.endsWith('/src/components/ProjectWorkspace.tsx'));
+        const chunks = Object.values(ctx.bundle ?? {}).filter((item) => item.type === 'chunk');
+        const editor = chunks.find((chunk) => chunk.facadeModuleId?.endsWith('/src/components/ProjectWorkspace.tsx'));
         if (!editor) throw new Error('preload-editor-code: the editor chunk was not found.');
-        const start = new Set(chunks.filter(chunk => chunk.isEntry).flatMap(chunk => [chunk.fileName, ...chunk.imports]));
-        const files = [editor.fileName, ...editor.imports].filter(file => !start.has(file)).map(file => `/${file}`);
-        if (!html.includes('/*EDITOR_CODE*/[]')) throw new Error('preload-editor-code: the marker in index.html is missing.');
+        const start = new Set(
+          chunks.filter((chunk) => chunk.isEntry).flatMap((chunk) => [chunk.fileName, ...chunk.imports]),
+        );
+        const files = [editor.fileName, ...editor.imports].filter((file) => !start.has(file)).map((file) => `/${file}`);
+        if (!html.includes('/*EDITOR_CODE*/[]'))
+          throw new Error('preload-editor-code: the marker in index.html is missing.');
         return html.replace('/*EDITOR_CODE*/[]', JSON.stringify(files));
       },
     },

@@ -1,6 +1,6 @@
-import { expect, test, type Page } from '@playwright/test';
-import { devHeaders, signInAs } from './support/studio.ts';
+import { expect, type Page, test } from '@playwright/test';
 import type { TechPackProject } from '../src/domain/schemas.ts';
+import { devHeaders, signInAs } from './support/studio.ts';
 
 // Plan 5, Task 1: guards what today's Staff Review Queue and Staff Review Workspace
 // actually do, proved through real API state and browser interactions. Must pass
@@ -58,7 +58,9 @@ test('staff review queue searches, assigns to self, and opens review workspace',
   await expect(page.getByTestId('staff-review-workspace')).toContainText(pack.style.styleCode);
 });
 
-test('staff review workspace starts review, pins POM and drawing feedback, verifies resolved, accepts technical review without factory approval, and downloads files', async ({ page }, testInfo) => {
+test('staff review workspace starts review, pins POM and drawing feedback, verifies resolved, accepts technical review without factory approval, and downloads files', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'Full workflow guard; once is enough');
   test.setTimeout(90_000);
   const { pack, sub1 } = await seedSubmittedPack(page, 'Workspace Guard Jacket');
@@ -98,17 +100,25 @@ test('staff review workspace starts review, pins POM and drawing feedback, verif
 
   // 4. Verify feedback item resolved
   await page.getByTestId(`btn-verify-feedback-${fbId}`).click();
-  await expect.poll(async () => {
-    const res = await (await page.request.get(`/api/v1/submissions/${sub1.id}`, { headers: devHeaders('run_staff') })).json();
-    return res.feedbackItems.find((item: { id: string }) => item.id === fbId)?.reviewerVerificationStatus;
-  }).toBe('verified_resolved');
+  await expect
+    .poll(async () => {
+      const res = await (
+        await page.request.get(`/api/v1/submissions/${sub1.id}`, { headers: devHeaders('run_staff') })
+      ).json();
+      return res.feedbackItems.find((item: { id: string }) => item.id === fbId)?.reviewerVerificationStatus;
+    })
+    .toBe('verified_resolved');
 
   // 5. Record Accept technical review decision and verify factory approval stays explicit NOT approved
   await page.getByTestId('select-review-decision').selectOption('staff_accepted');
-  await page.getByTestId('input-review-decision-rationale').fill('Technical specification is clear for proto sampling.');
+  await page
+    .getByTestId('input-review-decision-rationale')
+    .fill('Technical specification is clear for proto sampling.');
   await page.getByTestId('btn-record-review-decision').click();
   await expect(page.getByTestId('review-workspace-state-badge')).toContainText(/Staff Accepted/i, { timeout: 10_000 });
-  await expect(page.getByTestId('review-workspace-factory-approval-badge')).toContainText(/Not .*factory approved|Not approved for factory/i);
+  await expect(page.getByTestId('review-workspace-factory-approval-badge')).toContainText(
+    /Not .*factory approved|Not approved for factory/i,
+  );
 
   // 6. Downloads: Original PDF & Review Summary PDF
   const downloadsSummary = page.locator('summary', { hasText: 'Downloads' });

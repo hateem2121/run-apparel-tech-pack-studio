@@ -7,14 +7,14 @@ import {
   ProjectLifecycleStateSchema,
 } from './schemas';
 
-export const LibraryItemTypeSchema = z.enum(['material', 'colorway']);
+const LibraryItemTypeSchema = z.enum(['material', 'colorway']);
 export type LibraryItemType = z.infer<typeof LibraryItemTypeSchema>;
 
 /**
  * Reusable material spec stored inside `library_materials.spec_json`.
  * Omits project-local `id` and library linkage fields.
  */
-export const LibraryMaterialSpecSchema = MaterialSpecSchema.omit({
+const LibraryMaterialSpecSchema = MaterialSpecSchema.omit({
   id: true,
   libraryItemId: true,
   libraryVersion: true,
@@ -26,7 +26,7 @@ export type LibraryMaterialSpec = z.infer<typeof LibraryMaterialSpecSchema>;
  * Reusable colorway spec stored inside `library_colorways.spec_json`.
  * Omits project-local `id`, project-local mappings/lab-dips, and library linkage fields.
  */
-export const LibraryColorwaySpecSchema = ColorwayVariantSchema.omit({
+const LibraryColorwaySpecSchema = ColorwayVariantSchema.omit({
   id: true,
   libraryItemId: true,
   libraryVersion: true,
@@ -34,7 +34,7 @@ export const LibraryColorwaySpecSchema = ColorwayVariantSchema.omit({
 });
 export type LibraryColorwaySpec = z.infer<typeof LibraryColorwaySpecSchema>;
 
-export const LibraryWhereUsedEntrySchema = z.object({
+const LibraryWhereUsedEntrySchema = z.object({
   projectId: z.string().min(1),
   styleCode: z.string(),
   styleName: z.string(),
@@ -74,7 +74,11 @@ export const LibraryColorwayRecordSchema = z.object({
   code: z.string().min(1).max(32),
   name: z.string().min(1).max(100),
   pantoneOrColorRef: z.string().default(''),
-  hexPreview: z.string().regex(/^#[0-9A-Fa-f]{6}$/).nullable().default(null),
+  hexPreview: z
+    .string()
+    .regex(/^#[0-9A-Fa-f]{6}$/)
+    .nullable()
+    .default(null),
   version: z.number().int().min(1),
   isArchived: z.boolean(),
   spec: LibraryColorwaySpecSchema,
@@ -114,7 +118,7 @@ export const PropagateLibraryItemInputSchema = z.object({
 });
 export type PropagateLibraryItemInput = z.infer<typeof PropagateLibraryItemInputSchema>;
 
-export const PropagateLibraryItemResultSchema = z.object({
+const PropagateLibraryItemResultSchema = z.object({
   libraryItemId: z.string().min(1),
   itemType: LibraryItemTypeSchema,
   libraryVersion: z.number().int().min(1),

@@ -1,10 +1,10 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
+import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { createTechPackExpressApp } from '../../server';
 import { AutoBackupService, BACKUP_INTERVAL_MS, testRestoreBackup } from '../server/autoBackupService';
@@ -12,14 +12,27 @@ import { EphemeralFilesystemR2Driver } from '../server/cloudStorageAbstraction';
 import { SqliteTechPackStore } from '../server/sqliteRepository';
 import { AUTO_BACKUP_FOLDER_NAME, resolveAutoBackupTarget, resolveStudioStorage } from '../server/storagePaths';
 import { DEV_FIXTURE_IDENTITIES } from '../services/authService';
+import { must } from './testHelpers';
 
 test('only the main studio backs up into Documents; tests and other data folders never do', () => {
   assert.deepEqual(resolveAutoBackupTarget({ NODE_ENV: 'test' }).enabled, false);
   assert.deepEqual(resolveAutoBackupTarget({ TECHPACK_AUTO_BACKUP: 'off' }).enabled, false);
-  assert.deepEqual(resolveAutoBackupTarget({}), { enabled: true, directory: path.join(os.homedir(), 'Documents', AUTO_BACKUP_FOLDER_NAME) });
-  assert.deepEqual(resolveAutoBackupTarget({ NODE_ENV: 'development' }), { enabled: true, directory: path.join(os.homedir(), 'Documents', 'Tech Pack Studio Backups') });
-  assert.deepEqual(resolveAutoBackupTarget({ TECHPACK_DATA_DIR: '/tmp/scratch-studio' }), { enabled: true, directory: '/tmp/scratch-studio/auto-backups' });
-  assert.deepEqual(resolveAutoBackupTarget({ TECHPACK_DATA_DIR: '/tmp/x', TECHPACK_AUTO_BACKUP_DIR: '/tmp/elsewhere' }), { enabled: true, directory: '/tmp/elsewhere' });
+  assert.deepEqual(resolveAutoBackupTarget({}), {
+    enabled: true,
+    directory: path.join(os.homedir(), 'Documents', AUTO_BACKUP_FOLDER_NAME),
+  });
+  assert.deepEqual(resolveAutoBackupTarget({ NODE_ENV: 'development' }), {
+    enabled: true,
+    directory: path.join(os.homedir(), 'Documents', 'Tech Pack Studio Backups'),
+  });
+  assert.deepEqual(resolveAutoBackupTarget({ TECHPACK_DATA_DIR: '/tmp/scratch-studio' }), {
+    enabled: true,
+    directory: '/tmp/scratch-studio/auto-backups',
+  });
+  assert.deepEqual(
+    resolveAutoBackupTarget({ TECHPACK_DATA_DIR: '/tmp/x', TECHPACK_AUTO_BACKUP_DIR: '/tmp/elsewhere' }),
+    { enabled: true, directory: '/tmp/elsewhere' },
+  );
   assert.equal(resolveAutoBackupTarget({ TECHPACK_DB_PATH: ':memory:' }).enabled, false);
   // A test that loads the server without a data folder gets a throwaway one, never .data/storage.
   const testStorage = resolveStudioStorage({ NODE_ENV: 'test' });
@@ -36,11 +49,27 @@ function studio() {
   store.seedDevelopmentStarterIfEmpty();
   let clock = new Date('2026-11-29T09:00:00.000Z').getTime();
   const lines: string[] = [];
-  const make = (keep = 14) => new AutoBackupService({
-    databasePath, attachmentsDir, directory: path.join(root, 'Backups'), keep, keepFailed: 2,
-    now: () => new Date(clock), log: (line) => lines.push(line),
-  });
-  return { root, store, attachmentsDir, databasePath, make, lines, tick: (ms = 1000) => { clock += ms; } };
+  const make = (keep = 14) =>
+    new AutoBackupService({
+      databasePath,
+      attachmentsDir,
+      directory: path.join(root, 'Backups'),
+      keep,
+      keepFailed: 2,
+      now: () => new Date(clock),
+      log: (line) => lines.push(line),
+    });
+  return {
+    root,
+    store,
+    attachmentsDir,
+    databasePath,
+    make,
+    lines,
+    tick: (ms = 1000) => {
+      clock += ms;
+    },
+  };
 }
 
 test('a backup copies the database and files, passes its restore test, and reuses unchanged files', async () => {
@@ -71,7 +100,9 @@ test('a backup copies the database and files, passes its restore test, and reuse
     const second = await service.runBackup('scheduled');
     assert.equal(second.files[0].linkedFromPrevious, true);
     const a = fs.statSync(path.join(folder, 'files', 'projects', 'prj_dev_starter_01', 'sample-photo.jpg'));
-    const b = fs.statSync(path.join(s.root, 'Backups', second.folderName, 'files', 'projects', 'prj_dev_starter_01', 'sample-photo.jpg'));
+    const b = fs.statSync(
+      path.join(s.root, 'Backups', second.folderName, 'files', 'projects', 'prj_dev_starter_01', 'sample-photo.jpg'),
+    );
     assert.equal(a.ino, b.ino, 'an unchanged file is stored once');
 
     fs.writeFileSync(photo, Buffer.alloc(4096, 2));
@@ -79,7 +110,7 @@ test('a backup copies the database and files, passes its restore test, and reuse
     const third = await service.runBackup('scheduled');
     assert.equal(third.files[0].linkedFromPrevious, false, 'a changed file is copied');
     assert.equal(third.restoreCheck.passed, true);
-    assert.match(s.lines.at(-1)!, /restore test passed/);
+    assert.match(must(s.lines.at(-1), 'last log line'), /restore test passed/);
   } finally {
     s.store.driver.close?.();
     fs.rmSync(s.root, { recursive: true, force: true });
@@ -121,8 +152,12 @@ test('a pack that cannot be read makes the backup fail loudly; a damaged copy fa
     assert.equal(bad.restoreCheck.passed, false);
     assert.match(bad.folderName, /_FAILED$/);
     assert.deepEqual(bad.restoreCheck.unreadablePacks, ['prj_dev_starter_01']);
-    assert.match(s.lines.at(-1)!, /^BACKUP FAILED/);
-    assert.equal(service.list().find((entry) => entry.passed)?.folderName, good.folderName, 'the last good backup is still the latest good one');
+    assert.match(must(s.lines.at(-1), 'last failure log line'), /^BACKUP FAILED/);
+    assert.equal(
+      service.list().find((entry) => entry.passed)?.folderName,
+      good.folderName,
+      'the last good backup is still the latest good one',
+    );
 
     const damaged = path.join(s.root, 'damaged');
     fs.cpSync(path.join(s.root, 'Backups', good.folderName), damaged, { recursive: true });
@@ -153,7 +188,9 @@ test('backups are due every 6 hours by the clock, run one at a time, and keep up
     const [one, two] = await Promise.all([
       service.runBackup('manual'),
       service.runBackup('manual'),
-      s.store.updateProject(customer, { project: { ...project, style: { ...project.style, styleName: 'Saved during a backup' } } }),
+      s.store.updateProject(customer, {
+        project: { ...project, style: { ...project.style, styleName: 'Saved during a backup' } },
+      }),
     ]);
     assert.notEqual(one.folderName, two.folderName);
     assert.equal(one.restoreCheck.passed && two.restoreCheck.passed, true);
@@ -175,7 +212,11 @@ test('staff and admins see the backups; only an admin starts one; customers are 
   const server = http.createServer(app);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  const call = (who: string, method = 'GET') => fetch(`${base}/api/v1/system/backups`, { method, headers: { connection: 'close', 'x-dev-actor-fixture': who, 'content-type': 'application/json' } });
+  const call = (who: string, method = 'GET') =>
+    fetch(`${base}/api/v1/system/backups`, {
+      method,
+      headers: { connection: 'close', 'x-dev-actor-fixture': who, 'content-type': 'application/json' },
+    });
   try {
     assert.equal((await call('customer_alpha')).status, 403);
     assert.equal((await call('run_staff', 'POST')).status, 403);
@@ -288,7 +329,7 @@ test('concurrent HTTP requests complete without waiting for an in-flight POST /a
     for (const finishedAt of concurrentFinishedAt) {
       assert.ok(
         finishedAt < backupFinishedAt,
-        `Expected concurrent HTTP request (${finishedAt.toFixed(1)} ms) to finish before backup (${backupFinishedAt.toFixed(1)} ms)`
+        `Expected concurrent HTTP request (${finishedAt.toFixed(1)} ms) to finish before backup (${backupFinishedAt.toFixed(1)} ms)`,
       );
     }
   } finally {
@@ -312,7 +353,7 @@ test('a failing or crashing worker creates a _FAILED folder with error.txt, rele
         `if (mode === 'throw') throw new Error('Simulated worker uncaught crash');`,
         `if (mode === 'exit') process.exit(1);`,
         `await import(${JSON.stringify(realWorkerUrl)});`,
-      ].join('\n')
+      ].join('\n'),
     );
 
     const service = new AutoBackupService({

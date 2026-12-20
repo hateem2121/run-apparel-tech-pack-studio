@@ -1,28 +1,27 @@
 import { useMemo, useState } from 'react';
 import {
-  BODY_DIMENSIONS,
   BODY_DIMENSION_LABELS,
+  BODY_DIMENSIONS,
+  type CareInstructions,
   CareInstructionsSchema,
+  type ComplianceProfile,
+  type EconomicOperator,
   EconomicOperatorSchema,
   SizeLabelSchema,
   TARGET_MARKET_LABELS,
-  type CareInstructions,
-  type ComplianceProfile,
-  type EconomicOperator,
 } from '../../../domain/complianceSchemas';
 import { EU_MEMBER_STATE_NAMES } from '../../../domain/fibreNames';
 import { greenClaimFindings } from '../../../domain/greenClaimsEngine';
 import {
   buildLabelSheets,
-  careToFtcWords,
   COUNTRY_NAMES,
-  originCode,
+  careToFtcWords,
   type LabelLine,
+  originCode,
 } from '../../../domain/labelSheetEngine';
 import { sizeLabelLines } from '../../../domain/productSafetyEngine';
 import type { LabelPackagingSpec, TechPackProject } from '../../../domain/schemas';
 import { Button } from '../../components/Button';
-import { StatusMessage } from '../../components/StatusMessage';
 import { CheckboxRow } from '../../components/CheckboxRow';
 import { DecimalCellInput } from '../../components/DecimalField';
 import { MediaAttachmentStrip } from '../../components/MediaAttachmentStrip';
@@ -31,8 +30,10 @@ import { Select, SelectItem } from '../../components/Select';
 import { SelectWithCustom } from '../../components/SelectWithCustom';
 import { Sheet } from '../../components/Sheet';
 import { StatusChip } from '../../components/StatusChip';
+import { StatusMessage } from '../../components/StatusMessage';
 import { TextField } from '../../components/TextField';
 import { SEWING_STEP } from '../../copy/terms';
+import { VALIDATION_HIGHLIGHT_RING } from '../focusTarget';
 import {
   addLabelSpec,
   LABEL_TYPE_NAMES,
@@ -49,6 +50,8 @@ export type LabelsCareTabProps = {
   isReadOnly: boolean;
   actorId: string;
   onChange(next: TechPackProject): void;
+  highlightedEntityId?: string | null;
+  onClearHighlight?: () => void;
 };
 
 const now = () => new Date().toISOString();
@@ -78,11 +81,11 @@ function LabelSpecSheet({
       title={`Label ${index + 1} · ${LABEL_TYPE_NAMES[label.type]}`}
       width="wide"
       isOpen
-      onOpenChange={open => {
+      onOpenChange={(open) => {
         if (!open) onClose();
       }}
     >
-      {close => (
+      {(close) => (
         <div className="flex flex-col gap-6">
           <div className="grid gap-4 sm:grid-cols-2">
             <SelectWithCustom
@@ -94,25 +97,13 @@ function LabelSpecSheet({
               customFieldLabel="What kind of label?"
               customPlaceholder="e.g. Tyvek tear-away care label"
               isDisabled={isReadOnly}
-              onSelectChange={val =>
+              onSelectChange={(val) =>
                 onChange(
-                  updateLabelSpec(
-                    project,
-                    label.id,
-                    l => ({ ...l, type: val as LabelPackagingSpec['type'] }),
-                    now(),
-                  ),
+                  updateLabelSpec(project, label.id, (l) => ({ ...l, type: val as LabelPackagingSpec['type'] }), now()),
                 )
               }
-              onCustomChange={customLabelTypeLabel =>
-                onChange(
-                  updateLabelSpec(
-                    project,
-                    label.id,
-                    l => ({ ...l, customLabelTypeLabel }),
-                    now(),
-                  ),
-                )
+              onCustomChange={(customLabelTypeLabel) =>
+                onChange(updateLabelSpec(project, label.id, (l) => ({ ...l, customLabelTypeLabel }), now()))
               }
             />
             <TextField
@@ -120,7 +111,7 @@ function LabelSpecSheet({
               placeholder="e.g. 50 × 25 mm"
               value={label.dimensionsSpec.value ?? ''}
               isReadOnly={isReadOnly}
-              onChange={val => onChange(setLabelDimensions(project, label.id, val, actorId, now()))}
+              onChange={(val) => onChange(setLabelDimensions(project, label.id, val, actorId, now()))}
             />
           </div>
 
@@ -130,9 +121,7 @@ function LabelSpecSheet({
             value={label.placement}
             maxLength={160}
             isReadOnly={isReadOnly}
-            onChange={placement =>
-              onChange(updateLabelSpec(project, label.id, l => ({ ...l, placement }), now()))
-            }
+            onChange={(placement) => onChange(updateLabelSpec(project, label.id, (l) => ({ ...l, placement }), now()))}
           />
 
           <TextField
@@ -141,8 +130,8 @@ function LabelSpecSheet({
             value={label.attachmentMethod ?? ''}
             maxLength={160}
             isReadOnly={isReadOnly}
-            onChange={attachmentMethod =>
-              onChange(updateLabelSpec(project, label.id, l => ({ ...l, attachmentMethod }), now()))
+            onChange={(attachmentMethod) =>
+              onChange(updateLabelSpec(project, label.id, (l) => ({ ...l, attachmentMethod }), now()))
             }
           />
 
@@ -153,29 +142,26 @@ function LabelSpecSheet({
             value={label.careOrContentText}
             maxLength={500}
             isReadOnly={isReadOnly}
-            onChange={careOrContentText =>
-              onChange(updateLabelSpec(project, label.id, l => ({ ...l, careOrContentText }), now()))
+            onChange={(careOrContentText) =>
+              onChange(updateLabelSpec(project, label.id, (l) => ({ ...l, careOrContentText }), now()))
             }
           />
 
           <MediaAttachmentStrip
             projectId={project.id}
             assetIds={Array.from(
-              new Set([
-                ...(label.artworkAssetId ? [label.artworkAssetId] : []),
-                ...(label.supportingAssetIds ?? []),
-              ]),
+              new Set([...(label.artworkAssetId ? [label.artworkAssetId] : []), ...(label.supportingAssetIds ?? [])]),
             )}
             category="artwork_graphic"
             label="Label / hangtag artwork file (optional)"
             helpText="Upload woven label graphic, hangtag PDF/AI, or heat-transfer artwork."
             isReadOnly={isReadOnly}
-            onChange={ids =>
+            onChange={(ids) =>
               onChange(
                 updateLabelSpec(
                   project,
                   label.id,
-                  l => ({ ...l, artworkAssetId: ids[0], supportingAssetIds: ids }),
+                  (l) => ({ ...l, artworkAssetId: ids[0], supportingAssetIds: ids }),
                   now(),
                 ),
               )
@@ -188,7 +174,7 @@ function LabelSpecSheet({
             value={label.notes}
             maxLength={400}
             isReadOnly={isReadOnly}
-            onChange={notes => onChange(updateLabelSpec(project, label.id, l => ({ ...l, notes }), now()))}
+            onChange={(notes) => onChange(updateLabelSpec(project, label.id, (l) => ({ ...l, notes }), now()))}
           />
 
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -235,7 +221,7 @@ function CareSheet({
     onChange(
       updateComplianceProfile(
         project,
-        p => ({ ...p, careInstructions: { ...(p.careInstructions ?? CareInstructionsSchema.parse({})), ...patch } }),
+        (p) => ({ ...p, careInstructions: { ...(p.careInstructions ?? CareInstructionsSchema.parse({})), ...patch } }),
         now(),
       ),
     );
@@ -245,18 +231,18 @@ function CareSheet({
       title="Care instructions"
       width="wide"
       isOpen
-      onOpenChange={open => {
+      onOpenChange={(open) => {
         if (!open) onClose();
       }}
     >
-      {close => (
+      {(close) => (
         <div className="flex flex-col gap-6">
           <div className="grid gap-4 sm:grid-cols-2">
             <Select
               label="Washing"
               value={care.wash}
               isDisabled={isReadOnly}
-              onChange={v => v && patchCare({ wash: String(v) as CareInstructions['wash'] })}
+              onChange={(v) => v && patchCare({ wash: String(v) as CareInstructions['wash'] })}
             >
               <SelectItem id="machine">Machine wash</SelectItem>
               <SelectItem id="hand">Hand wash</SelectItem>
@@ -266,9 +252,7 @@ function CareSheet({
               label="Water temperature"
               value={care.waterTemperature}
               isDisabled={isReadOnly}
-              onChange={v =>
-                v && patchCare({ waterTemperature: String(v) as CareInstructions['waterTemperature'] })
-              }
+              onChange={(v) => v && patchCare({ waterTemperature: String(v) as CareInstructions['waterTemperature'] })}
             >
               <SelectItem id="cold">Cold (up to 30 °C)</SelectItem>
               <SelectItem id="warm">Warm (31–44 °C)</SelectItem>
@@ -279,7 +263,7 @@ function CareSheet({
               label="Wash cycle"
               value={care.cycle}
               isDisabled={isReadOnly}
-              onChange={v => v && patchCare({ cycle: String(v) as CareInstructions['cycle'] })}
+              onChange={(v) => v && patchCare({ cycle: String(v) as CareInstructions['cycle'] })}
             >
               <SelectItem id="normal">Normal</SelectItem>
               <SelectItem id="permanent_press">Permanent press</SelectItem>
@@ -289,7 +273,7 @@ function CareSheet({
               label="Bleach"
               value={care.bleach}
               isDisabled={isReadOnly}
-              onChange={v => v && patchCare({ bleach: String(v) as CareInstructions['bleach'] })}
+              onChange={(v) => v && patchCare({ bleach: String(v) as CareInstructions['bleach'] })}
             >
               <SelectItem id="non_chlorine">Only non-chlorine</SelectItem>
               <SelectItem id="none">Do not bleach</SelectItem>
@@ -299,7 +283,7 @@ function CareSheet({
               label="Drying"
               value={care.drying}
               isDisabled={isReadOnly}
-              onChange={v => v && patchCare({ drying: String(v) as CareInstructions['drying'] })}
+              onChange={(v) => v && patchCare({ drying: String(v) as CareInstructions['drying'] })}
             >
               <SelectItem id="tumble_low">Tumble dry low</SelectItem>
               <SelectItem id="tumble_medium">Tumble dry medium</SelectItem>
@@ -314,7 +298,7 @@ function CareSheet({
               label="Ironing"
               value={care.ironing}
               isDisabled={isReadOnly}
-              onChange={v => v && patchCare({ ironing: String(v) as CareInstructions['ironing'] })}
+              onChange={(v) => v && patchCare({ ironing: String(v) as CareInstructions['ironing'] })}
             >
               <SelectItem id="cool">Cool iron</SelectItem>
               <SelectItem id="warm">Warm iron</SelectItem>
@@ -326,7 +310,7 @@ function CareSheet({
               label="Dry cleaning"
               value={care.dryCleaning}
               isDisabled={isReadOnly}
-              onChange={v => v && patchCare({ dryCleaning: String(v) as CareInstructions['dryCleaning'] })}
+              onChange={(v) => v && patchCare({ dryCleaning: String(v) as CareInstructions['dryCleaning'] })}
             >
               <SelectItem id="not_stated">Not stated</SelectItem>
               <SelectItem id="any_solvent">Dryclean</SelectItem>
@@ -339,7 +323,7 @@ function CareSheet({
               value={care.iso3758SymbolNote}
               maxLength={160}
               isReadOnly={isReadOnly}
-              onChange={iso3758SymbolNote => patchCare({ iso3758SymbolNote })}
+              onChange={(iso3758SymbolNote) => patchCare({ iso3758SymbolNote })}
             />
           </div>
 
@@ -348,11 +332,11 @@ function CareSheet({
             multiline
             value={care.extraInstructions.join('\n')}
             isReadOnly={isReadOnly}
-            onChange={text =>
+            onChange={(text) =>
               patchCare({
                 extraInstructions: text
                   .split('\n')
-                  .map(line => line.slice(0, 80))
+                  .map((line) => line.slice(0, 80))
                   .slice(0, 6),
               })
             }
@@ -388,22 +372,28 @@ function OperatorGroup({
     <section className="flex flex-col gap-4 rounded-card bg-surface p-4">
       <div className="flex flex-col gap-1">
         <h3 className="text-body font-bold">{title}</h3>
-        {hint && <p className="text-[15px] text-muted">{hint}</p>}
+        {hint && <p className="text-label text-muted">{hint}</p>}
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
-        <TextField label="Name" value={operator.name} maxLength={140} isReadOnly={isReadOnly} onChange={name => set({ name })} />
+        <TextField
+          label="Name"
+          value={operator.name}
+          maxLength={140}
+          isReadOnly={isReadOnly}
+          onChange={(name) => set({ name })}
+        />
         <TextField
           label="Registered trade name or mark"
           value={operator.tradeName}
           maxLength={140}
           isReadOnly={isReadOnly}
-          onChange={tradeName => set({ tradeName })}
+          onChange={(tradeName) => set({ tradeName })}
         />
         <Select
           label="Country"
           value={operator.countryCode || 'none'}
           isDisabled={isReadOnly}
-          onChange={v => set({ countryCode: v && v !== 'none' ? String(v) : '' })}
+          onChange={(v) => set({ countryCode: v && v !== 'none' ? String(v) : '' })}
         >
           <SelectItem id="none">Not stated</SelectItem>
           {COUNTRY_OPTIONS.map(([code, name]) => (
@@ -412,8 +402,22 @@ function OperatorGroup({
             </SelectItem>
           ))}
         </Select>
-        <TextField label="Email" inputMode="email" value={operator.email} maxLength={140} isReadOnly={isReadOnly} onChange={email => set({ email })} />
-        <TextField label="Website" inputMode="url" value={operator.website} maxLength={200} isReadOnly={isReadOnly} onChange={website => set({ website })} />
+        <TextField
+          label="Email"
+          inputMode="email"
+          value={operator.email}
+          maxLength={140}
+          isReadOnly={isReadOnly}
+          onChange={(email) => set({ email })}
+        />
+        <TextField
+          label="Website"
+          inputMode="url"
+          value={operator.website}
+          maxLength={200}
+          isReadOnly={isReadOnly}
+          onChange={(website) => set({ website })}
+        />
       </div>
       <TextField
         label="Postal address"
@@ -421,7 +425,7 @@ function OperatorGroup({
         value={operator.postalAddress}
         maxLength={400}
         isReadOnly={isReadOnly}
-        onChange={postalAddress => set({ postalAddress })}
+        onChange={(postalAddress) => set({ postalAddress })}
       />
     </section>
   );
@@ -445,29 +449,27 @@ function LabelDetailsSheet({
   const markets = new Set(profile.targetMarkets);
   const origin = originCode(project, profile);
   const patchProfile = (patch: Partial<ComplianceProfile>) =>
-    onChange(updateComplianceProfile(project, p => ({ ...p, ...patch }), now()));
+    onChange(updateComplianceProfile(project, (p) => ({ ...p, ...patch }), now()));
 
   return (
     <Sheet
       title="Details printed on labels"
       width="wide"
       isOpen
-      onOpenChange={open => {
+      onOpenChange={(open) => {
         if (!open) onClose();
       }}
     >
-      {close => (
+      {(close) => (
         <div className="flex flex-col gap-6">
           <Select
             label="Country of origin on label"
             value={profile.countryOfOriginCode || 'none'}
             isDisabled={isReadOnly}
             description={
-              !profile.countryOfOriginCode && origin
-                ? `Using ${origin} from Step 1 (Style and sizes).`
-                : undefined
+              !profile.countryOfOriginCode && origin ? `Using ${origin} from Step 1 (Style and sizes).` : undefined
             }
-            onChange={v => patchProfile({ countryOfOriginCode: v && v !== 'none' ? String(v) : '' })}
+            onChange={(v) => patchProfile({ countryOfOriginCode: v && v !== 'none' ? String(v) : '' })}
           >
             <SelectItem id="none">Use Step 1 country</SelectItem>
             {COUNTRY_OPTIONS.map(([code, name]) => (
@@ -483,7 +485,7 @@ function LabelDetailsSheet({
               hint="EU rules ask for name, trade mark, postal address and an email or website."
               value={profile.manufacturer}
               isReadOnly={isReadOnly}
-              onChange={manufacturer => patchProfile({ manufacturer })}
+              onChange={(manufacturer) => patchProfile({ manufacturer })}
             />
           )}
 
@@ -494,7 +496,7 @@ function LabelDetailsSheet({
                 hint="Needed when the manufacturer is outside the EU."
                 value={profile.euResponsiblePerson}
                 isReadOnly={isReadOnly}
-                onChange={euResponsiblePerson => patchProfile({ euResponsiblePerson })}
+                onChange={(euResponsiblePerson) => patchProfile({ euResponsiblePerson })}
               />
               <section className="flex flex-col gap-3 rounded-card bg-surface p-4">
                 <h3 className="text-body font-bold">EU countries sold in (sets label languages)</h3>
@@ -505,11 +507,11 @@ function LabelDetailsSheet({
                       label={name}
                       isSelected={profile.euMemberStates.includes(code)}
                       isDisabled={isReadOnly}
-                      onChange={checked =>
+                      onChange={(checked) =>
                         patchProfile({
                           euMemberStates: checked
                             ? [...profile.euMemberStates, code].toSorted()
-                            : profile.euMemberStates.filter(entry => entry !== code),
+                            : profile.euMemberStates.filter((entry) => entry !== code),
                         })
                       }
                     />
@@ -524,7 +526,7 @@ function LabelDetailsSheet({
               title="UK importer or responsible person"
               value={profile.ukResponsiblePerson}
               isReadOnly={isReadOnly}
-              onChange={ukResponsiblePerson => patchProfile({ ukResponsiblePerson })}
+              onChange={(ukResponsiblePerson) => patchProfile({ ukResponsiblePerson })}
             />
           )}
 
@@ -536,14 +538,14 @@ function LabelDetailsSheet({
                 value={profile.usRnNumber}
                 maxLength={12}
                 isReadOnly={isReadOnly}
-                onChange={usRnNumber => patchProfile({ usRnNumber })}
+                onChange={(usRnNumber) => patchProfile({ usRnNumber })}
               />
               <TextField
                 label="Or company name on the label"
                 value={profile.usCompanyName}
                 maxLength={140}
                 isReadOnly={isReadOnly}
-                onChange={usCompanyName => patchProfile({ usCompanyName })}
+                onChange={(usCompanyName) => patchProfile({ usCompanyName })}
               />
             </div>
           )}
@@ -557,14 +559,14 @@ function LabelDetailsSheet({
                 value={profile.canadaCaNumber}
                 maxLength={12}
                 isReadOnly={isReadOnly}
-                onChange={canadaCaNumber => patchProfile({ canadaCaNumber })}
+                onChange={(canadaCaNumber) => patchProfile({ canadaCaNumber })}
               />
               {!profile.canadaCaNumber.trim() && (
                 <OperatorGroup
                   title="Canadian dealer"
                   value={profile.canadaDealer}
                   isReadOnly={isReadOnly}
-                  onChange={canadaDealer => patchProfile({ canadaDealer })}
+                  onChange={(canadaDealer) => patchProfile({ canadaDealer })}
                 />
               )}
             </>
@@ -576,7 +578,7 @@ function LabelDetailsSheet({
                 title="Saudi supplier (outer packaging)"
                 value={profile.saudiSupplier}
                 isReadOnly={isReadOnly}
-                onChange={saudiSupplier => patchProfile({ saudiSupplier })}
+                onChange={(saudiSupplier) => patchProfile({ saudiSupplier })}
               />
               <div className="grid gap-4 sm:grid-cols-2">
                 <TextField
@@ -584,21 +586,21 @@ function LabelDetailsSheet({
                   value={profile.saudiCommercialRegistration}
                   maxLength={20}
                   isReadOnly={isReadOnly}
-                  onChange={saudiCommercialRegistration => patchProfile({ saudiCommercialRegistration })}
+                  onChange={(saudiCommercialRegistration) => patchProfile({ saudiCommercialRegistration })}
                 />
                 <TextField
                   label="Treatment or finish on label"
                   value={profile.treatmentDescription}
                   maxLength={140}
                   isReadOnly={isReadOnly}
-                  onChange={treatmentDescription => patchProfile({ treatmentDescription })}
+                  onChange={(treatmentDescription) => patchProfile({ treatmentDescription })}
                 />
               </div>
               <OperatorGroup
                 title="Saudi importer (2026 draft rule)"
                 value={profile.saudiImporter}
                 isReadOnly={isReadOnly}
-                onChange={saudiImporter => patchProfile({ saudiImporter })}
+                onChange={(saudiImporter) => patchProfile({ saudiImporter })}
               />
             </>
           )}
@@ -608,7 +610,7 @@ function LabelDetailsSheet({
               title="UAE importer"
               value={profile.uaeImporter}
               isReadOnly={isReadOnly}
-              onChange={uaeImporter => patchProfile({ uaeImporter })}
+              onChange={(uaeImporter) => patchProfile({ uaeImporter })}
             />
           )}
 
@@ -619,14 +621,14 @@ function LabelDetailsSheet({
                 value={profile.arabicReviewedBy}
                 maxLength={120}
                 isReadOnly={isReadOnly}
-                onChange={arabicReviewedBy => patchProfile({ arabicReviewedBy })}
+                onChange={(arabicReviewedBy) => patchProfile({ arabicReviewedBy })}
               />
               <TextField
                 label="Checked on"
                 type="date"
                 value={profile.arabicReviewedOn ?? ''}
                 isReadOnly={isReadOnly}
-                onChange={arabicReviewedOn =>
+                onChange={(arabicReviewedOn) =>
                   patchProfile({ arabicReviewedOn: normalizeOptionalIsoDate(arabicReviewedOn) ?? '' })
                 }
               />
@@ -661,7 +663,7 @@ function SizeLabelsSheet({
   const profile = readComplianceProfile(project);
   const label = profile.sizeLabel ?? SizeLabelSchema.parse({});
   const sizes = project.sizeSystem.sizes
-    .filter(s => s.applicable !== false)
+    .filter((s) => s.applicable !== false)
     .toSorted((a, b) => a.sortOrder - b.sortOrder);
   const lines = sizeLabelLines(project, profile);
 
@@ -672,7 +674,7 @@ function SizeLabelsSheet({
     onChange(
       updateSizeLabel(
         project,
-        current => {
+        (current) => {
           const prev = current.valuesBySize[sizeCode]?.[dimension] ?? { min: null, max: null };
           return {
             ...current,
@@ -695,32 +697,30 @@ function SizeLabelsSheet({
       title="Body size labels (ISO 8559-2)"
       width="wide"
       isOpen
-      onOpenChange={open => {
+      onOpenChange={(open) => {
         if (!open) onClose();
       }}
     >
-      {close => (
+      {(close) => (
         <div className="flex flex-col gap-6">
           <section className="flex flex-col gap-2 rounded-card bg-surface p-4">
             <h3 className="text-body font-bold">Body measurements shown on the size label (up to 3)</h3>
             <div className="grid gap-1 sm:grid-cols-2">
-              {BODY_DIMENSIONS.map(dimension => (
+              {BODY_DIMENSIONS.map((dimension) => (
                 <CheckboxRow
                   key={dimension}
                   label={BODY_DIMENSION_LABELS[dimension]}
                   isSelected={label.dimensions.includes(dimension)}
-                  isDisabled={
-                    isReadOnly || (!label.dimensions.includes(dimension) && label.dimensions.length >= 3)
-                  }
-                  onChange={checked =>
+                  isDisabled={isReadOnly || (!label.dimensions.includes(dimension) && label.dimensions.length >= 3)}
+                  onChange={(checked) =>
                     onChange(
                       updateSizeLabel(
                         project,
-                        current => ({
+                        (current) => ({
                           ...current,
                           dimensions: checked
                             ? [...current.dimensions, dimension]
-                            : current.dimensions.filter(d => d !== dimension),
+                            : current.dimensions.filter((d) => d !== dimension),
                         }),
                         now(),
                       ),
@@ -733,11 +733,13 @@ function SizeLabelsSheet({
 
           {label.dimensions.length > 0 && (
             <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-left text-[15px]">
+              <table className="w-full border-collapse text-left text-label">
                 <thead>
                   <tr className="border-b border-line text-muted">
-                    <th scope="col" className="px-2 py-2 font-semibold">Size</th>
-                    {label.dimensions.map(dim => (
+                    <th scope="col" className="px-2 py-2 font-semibold">
+                      Size
+                    </th>
+                    {label.dimensions.map((dim) => (
                       <th key={dim} scope="col" className="px-2 py-2 font-semibold">
                         {BODY_DIMENSION_LABELS[dim]} (cm — body-size label standard)
                       </th>
@@ -745,12 +747,12 @@ function SizeLabelsSheet({
                   </tr>
                 </thead>
                 <tbody>
-                  {sizes.map(size => (
+                  {sizes.map((size) => (
                     <tr key={size.id} className="border-b border-line">
                       <th scope="row" className="px-2 py-2 font-mono font-semibold">
                         {size.code}
                       </th>
-                      {label.dimensions.map(dim => {
+                      {label.dimensions.map((dim) => {
                         const range = label.valuesBySize[size.code]?.[dim];
                         return (
                           <td key={dim} className="px-2 py-2">
@@ -760,16 +762,16 @@ function SizeLabelsSheet({
                                 ariaLabel={`${BODY_DIMENSION_LABELS[dim]} from, size ${size.code}`}
                                 placeholder="From"
                                 value={range?.min ?? null}
-                                onCommit={v => setBound(size.code, dim, 'min', v === null ? '' : String(v))}
-                                className="min-h-11 w-20 rounded-button border border-line-control bg-raised px-2 font-mono text-[15px] text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
+                                onCommit={(v) => setBound(size.code, dim, 'min', v === null ? '' : String(v))}
+                                className="min-h-11 w-20 rounded-button border border-line-control bg-raised px-2 font-mono text-label text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
                               />
                               <DecimalCellInput
                                 disabled={isReadOnly}
                                 ariaLabel={`${BODY_DIMENSION_LABELS[dim]} to, size ${size.code}`}
                                 placeholder="To"
                                 value={range?.max ?? null}
-                                onCommit={v => setBound(size.code, dim, 'max', v === null ? '' : String(v))}
-                                className="min-h-11 w-20 rounded-button border border-line-control bg-raised px-2 font-mono text-[15px] text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
+                                onCommit={(v) => setBound(size.code, dim, 'max', v === null ? '' : String(v))}
+                                className="min-h-11 w-20 rounded-button border border-line-control bg-raised px-2 font-mono text-label text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
                               />
                             </div>
                           </td>
@@ -779,8 +781,8 @@ function SizeLabelsSheet({
                   ))}
                 </tbody>
               </table>
-              <ul className="mt-4 flex flex-col gap-1 text-[15px]" aria-label="Size label lines">
-                {lines.map(line => (
+              <ul className="mt-4 flex flex-col gap-1 text-label" aria-label="Size label lines">
+                {lines.map((line) => (
                   <li key={line.sizeCode} className={line.complete ? 'text-text' : 'text-danger'}>
                     {line.text}
                   </li>
@@ -806,7 +808,14 @@ const LINE_STATUS_LABEL: Record<LabelLine['status'], string | null> = {
   draft: 'Check',
 };
 
-export function LabelsCareTab({ project, isReadOnly, actorId, onChange }: LabelsCareTabProps) {
+export function LabelsCareTab({
+  project,
+  isReadOnly,
+  actorId,
+  onChange,
+  highlightedEntityId,
+  onClearHighlight,
+}: LabelsCareTabProps) {
   const [editingLabelId, setEditingLabelId] = useState<string | null>(null);
   const [careOpen, setCareOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -817,7 +826,7 @@ export function LabelsCareTab({ project, isReadOnly, actorId, onChange }: Labels
   const sheets = useMemo(() => buildLabelSheets(project), [project]);
   const claims = useMemo(() => greenClaimFindings(project), [project]);
   const careWords = profile.careInstructions ? careToFtcWords(profile.careInstructions) : [];
-  const editingLabelIndex = project.labelPackagingSpecs.findIndex(l => l.id === editingLabelId);
+  const editingLabelIndex = project.labelPackagingSpecs.findIndex((l) => l.id === editingLabelId);
   const editingLabel = editingLabelIndex >= 0 ? project.labelPackagingSpecs[editingLabelIndex] : null;
   const chosenSizeDims = profile.sizeLabel?.dimensions ?? [];
 
@@ -832,7 +841,7 @@ export function LabelsCareTab({ project, isReadOnly, actorId, onChange }: Labels
             <h3 id="sewing-labels-title" className="text-body font-bold">
               {SEWING_STEP.labelsTitle} ({project.labelPackagingSpecs.length})
             </h3>
-            <p className="text-[15px] text-muted">{SEWING_STEP.labelsHelp}</p>
+            <p className="text-label text-muted">{SEWING_STEP.labelsHelp}</p>
           </div>
           {!isReadOnly && (
             <Button
@@ -850,21 +859,32 @@ export function LabelsCareTab({ project, isReadOnly, actorId, onChange }: Labels
         </div>
 
         {project.labelPackagingSpecs.length === 0 ? (
-          <p className="text-[15px] text-muted">{SEWING_STEP.noLabels}</p>
+          <p className="text-label text-muted">{SEWING_STEP.noLabels}</p>
         ) : (
           <ul className="grid gap-3 sm:grid-cols-2">
             {project.labelPackagingSpecs.map((lbl, idx) => (
-              <li key={lbl.id} className="flex flex-col justify-between gap-3 rounded-card bg-raised p-4">
+              <li
+                key={lbl.id}
+                data-entity-id={lbl.id}
+                tabIndex={-1}
+                data-validation-highlight={highlightedEntityId === lbl.id ? 'true' : undefined}
+                onBlur={(e) => {
+                  if (highlightedEntityId === lbl.id && !e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    onClearHighlight?.();
+                  }
+                }}
+                className={`flex flex-col justify-between gap-3 rounded-card bg-raised p-4 outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+                  highlightedEntityId === lbl.id ? VALIDATION_HIGHLIGHT_RING : ''
+                }`}
+              >
                 <div className="flex flex-col gap-1">
-                  <p className="font-semibold text-body [overflow-wrap:anywhere]">
-                    {LABEL_TYPE_NAMES[lbl.type]}
-                  </p>
-                  <p className="text-[15px] text-muted [overflow-wrap:anywhere]">
+                  <p className="font-semibold text-body [overflow-wrap:anywhere]">{LABEL_TYPE_NAMES[lbl.type]}</p>
+                  <p className="text-label text-muted [overflow-wrap:anywhere]">
                     {lbl.placement || 'Placement not set'}
                     {lbl.dimensionsSpec.value ? ` · ${lbl.dimensionsSpec.value}` : ''}
                   </p>
                   {lbl.careOrContentText && (
-                    <p className="text-[15px] text-text [overflow-wrap:anywhere]">{lbl.careOrContentText}</p>
+                    <p className="text-label text-text [overflow-wrap:anywhere]">{lbl.careOrContentText}</p>
                   )}
                 </div>
                 <div className="flex justify-end">
@@ -885,7 +905,7 @@ export function LabelsCareTab({ project, isReadOnly, actorId, onChange }: Labels
             <h3 id="sewing-care-title" className="text-body font-bold">
               {SEWING_STEP.careTitle}
             </h3>
-            <p className="text-[15px] text-muted">{SEWING_STEP.careHelp}</p>
+            <p className="text-label text-muted">{SEWING_STEP.careHelp}</p>
           </div>
           {!isReadOnly && (
             <div className="flex flex-wrap items-center gap-2">
@@ -895,13 +915,7 @@ export function LabelsCareTab({ project, isReadOnly, actorId, onChange }: Labels
                   variant="quiet"
                   className="text-danger"
                   onPress={() =>
-                    onChange(
-                      updateComplianceProfile(
-                        project,
-                        p => ({ ...p, careInstructions: undefined }),
-                        now(),
-                      ),
-                    )
+                    onChange(updateComplianceProfile(project, (p) => ({ ...p, careInstructions: undefined }), now()))
                   }
                 >
                   Clear care
@@ -914,7 +928,7 @@ export function LabelsCareTab({ project, isReadOnly, actorId, onChange }: Labels
                     onChange(
                       updateComplianceProfile(
                         project,
-                        p => ({ ...p, careInstructions: CareInstructionsSchema.parse({}) }),
+                        (p) => ({ ...p, careInstructions: CareInstructionsSchema.parse({}) }),
                         now(),
                       ),
                     );
@@ -928,14 +942,14 @@ export function LabelsCareTab({ project, isReadOnly, actorId, onChange }: Labels
           )}
         </div>
         {profile.careInstructions ? (
-          <div className="rounded-card bg-raised p-4 text-[15px]">
+          <div className="rounded-card bg-raised p-4 text-label">
             <p className="text-text">{careWords.join('. ') || 'Care instructions saved.'}</p>
             {profile.careInstructions.iso3758SymbolNote && (
               <p className="mt-1 text-muted">ISO 3758 symbols: {profile.careInstructions.iso3758SymbolNote}</p>
             )}
           </div>
         ) : (
-          <p className="text-[15px] text-muted">
+          <p className="text-label text-muted">
             No structured care instructions yet. Needed for the US, Saudi Arabia and the UAE.
           </p>
         )}
@@ -948,7 +962,7 @@ export function LabelsCareTab({ project, isReadOnly, actorId, onChange }: Labels
             <h3 id="sewing-sheets-title" className="text-body font-bold">
               {SEWING_STEP.labelSheetsTitle}
             </h3>
-            <p className="text-[15px] text-muted">{SEWING_STEP.labelSheetsHelp}</p>
+            <p className="text-label text-muted">{SEWING_STEP.labelSheetsHelp}</p>
           </div>
           {profile.targetMarkets.length > 0 && (
             <Button size="small" onPress={() => setDetailsOpen(true)}>
@@ -958,11 +972,11 @@ export function LabelsCareTab({ project, isReadOnly, actorId, onChange }: Labels
         </div>
 
         {profile.targetMarkets.length === 0 ? (
-          <p className="text-[15px] text-muted">{SEWING_STEP.noMarketsForLabels}</p>
+          <p className="text-label text-muted">{SEWING_STEP.noMarketsForLabels}</p>
         ) : (
           <>
             <div className="flex flex-col gap-4">
-              {sheets.map(sheet => (
+              {sheets.map((sheet) => (
                 <article
                   key={sheet.market}
                   aria-label={sheet.title}
@@ -974,46 +988,50 @@ export function LabelsCareTab({ project, isReadOnly, actorId, onChange }: Labels
                       {sheet.missing.length > 0 ? `${sheet.missing.length} missing` : 'Complete'}
                     </StatusChip>
                   </div>
-                  {sheet.sections.map(section => (
+                  {sheet.sections.map((section) => (
                     <div key={section.heading} className="flex flex-col gap-1">
-                      <h5 className="text-[15px] font-semibold text-muted">{section.heading}</h5>
-                      <ul className="flex flex-col gap-1 text-[15px]">
-                        {section.lines.map((line, index) => {
-                          const tag = LINE_STATUS_LABEL[line.status];
-                          return (
-                            <li key={`${section.heading}-${index}`} className="flex flex-wrap items-baseline gap-2">
-                              {line.label && <span className="text-muted">{line.label}:</span>}
-                              <span
-                                lang={line.lang}
-                                dir={line.dir}
-                                className={line.status === 'missing' ? 'text-danger' : 'text-text'}
-                              >
-                                {line.text}
-                              </span>
-                              {tag && (
-                                <StatusChip tone={line.status === 'missing' ? 'error' : 'warning'}>
-                                  {tag}
-                                </StatusChip>
-                              )}
-                            </li>
-                          );
-                        })}
+                      <h5 className="text-label font-semibold text-muted">{section.heading}</h5>
+                      <ul className="flex flex-col gap-1 text-label">
+                        {(() => {
+                          const seen = new Map<string, number>();
+                          return section.lines.map((line) => {
+                            const tag = LINE_STATUS_LABEL[line.status];
+                            const base = `${section.heading}-${line.label ?? ''}-${line.text}-${line.status}`;
+                            const n = seen.get(base) ?? 0;
+                            seen.set(base, n + 1);
+                            return (
+                              <li key={n === 0 ? base : `${base}-${n}`} className="flex flex-wrap items-baseline gap-2">
+                                {line.label && <span className="text-muted">{line.label}:</span>}
+                                <span
+                                  lang={line.lang}
+                                  dir={line.dir}
+                                  className={line.status === 'missing' ? 'text-danger' : 'text-text'}
+                                >
+                                  {line.text}
+                                </span>
+                                {tag && (
+                                  <StatusChip tone={line.status === 'missing' ? 'error' : 'warning'}>{tag}</StatusChip>
+                                )}
+                              </li>
+                            );
+                          });
+                        })()}
                       </ul>
                     </div>
                   ))}
                   {sheet.missing.length > 0 && (
-                    <div className="rounded-card bg-surface p-3 text-[15px]">
+                    <div className="rounded-card bg-surface p-3 text-label">
                       <p className="font-semibold text-danger">Still needed</p>
                       <ul className="mt-1 list-disc pl-5 text-danger">
-                        {sheet.missing.map(item => (
+                        {sheet.missing.map((item) => (
                           <li key={item}>{item}</li>
                         ))}
                       </ul>
                     </div>
                   )}
                   {sheet.notes.length > 0 && (
-                    <ul className="list-disc pl-5 text-[15px] text-muted">
-                      {sheet.notes.map(note => (
+                    <ul className="list-disc pl-5 text-label text-muted">
+                      {sheet.notes.map((note) => (
                         <li key={note}>{note}</li>
                       ))}
                     </ul>
@@ -1022,13 +1040,13 @@ export function LabelsCareTab({ project, isReadOnly, actorId, onChange }: Labels
               ))}
             </div>
 
-            <div className="rounded-card bg-raised p-4 text-[15px]">
+            <div className="rounded-card bg-raised p-4 text-label">
               <h4 className="font-bold text-body">Claims check ({claims.length})</h4>
               {claims.length === 0 ? (
                 <p className="mt-1 text-accent">No banned or unsupported environmental claims found.</p>
               ) : (
                 <ul className="mt-2 flex flex-col gap-2">
-                  {claims.map(claim => (
+                  {claims.map((claim) => (
                     <li key={claim.id} className={claim.severity === 'warning' ? 'text-danger' : 'text-muted'}>
                       <span className="font-semibold">{claim.title}.</span> {claim.detail}{' '}
                       <span>{claim.remediationHint}</span>
@@ -1037,7 +1055,7 @@ export function LabelsCareTab({ project, isReadOnly, actorId, onChange }: Labels
                 </ul>
               )}
               <p className="mt-2 text-muted">
-                Markets: {profile.targetMarkets.map(m => TARGET_MARKET_LABELS[m]).join(', ')}.
+                Markets: {profile.targetMarkets.map((m) => TARGET_MARKET_LABELS[m]).join(', ')}.
               </p>
             </div>
           </>
@@ -1045,15 +1063,18 @@ export function LabelsCareTab({ project, isReadOnly, actorId, onChange }: Labels
       </section>
 
       {/* 4. Body size labels (ISO 8559-2) */}
-      <section aria-labelledby="sewing-sizelabels-title" className="flex flex-col gap-3 rounded-card bg-surface p-5 sm:p-6">
+      <section
+        aria-labelledby="sewing-sizelabels-title"
+        className="flex flex-col gap-3 rounded-card bg-surface p-5 sm:p-6"
+      >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-col gap-1">
             <h3 id="sewing-sizelabels-title" className="text-body font-bold">
               {SEWING_STEP.sizeLabelsTitle}
             </h3>
-            <p className="text-[15px] text-muted">
+            <p className="text-label text-muted">
               {chosenSizeDims.length > 0
-                ? `Showing ${chosenSizeDims.map(d => BODY_DIMENSION_LABELS[d]).join(', ')} on size labels.`
+                ? `Showing ${chosenSizeDims.map((d) => BODY_DIMENSION_LABELS[d]).join(', ')} on size labels.`
                 : 'Optional body measurement ranges printed on size labels (ISO 8559-2).'}
             </p>
           </div>

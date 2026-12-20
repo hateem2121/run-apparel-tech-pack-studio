@@ -1,13 +1,13 @@
 import type { CertificateRecord, TargetMarket } from './complianceSchemas';
 import { CERTIFICATE_SCHEME_LABELS, SUPPLY_CHAIN_TIER_LABELS, TEST_SCOPE_LABELS } from './complianceSchemas';
-import type { MaterialSpec, TechPackProject } from './schemas';
 import { greenClaimFindings } from './greenClaimsEngine';
 import { labelSheetFindings } from './labelSheetEngine';
 import { productSafetyFindings } from './productSafetyEngine';
+import type { MaterialSpec, TechPackProject } from './schemas';
 
 export type CertificateState = 'valid' | 'expiring' | 'expired' | 'no_expiry';
 
-export const CERTIFICATE_EXPIRY_WARNING_DAYS = 60;
+const CERTIFICATE_EXPIRY_WARNING_DAYS = 60;
 
 /** Types that are never textile. Everything else, including "other", is treated as possibly textile. */
 const NON_TEXTILE_MATERIAL_TYPES = new Set<MaterialSpec['materialType']>([
@@ -50,7 +50,7 @@ export function normalizeFiberKey(name: string): string {
   return name.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
-export function targetMarkets(project: Pick<TechPackProject, 'compliance'>): Set<TargetMarket> {
+function targetMarkets(project: Pick<TechPackProject, 'compliance'>): Set<TargetMarket> {
   return new Set(project.compliance?.targetMarkets ?? []);
 }
 
@@ -81,7 +81,10 @@ function materialLabel(material: MaterialSpec): string {
  * Checks tied to a market only run once that market is chosen, so packs without
  * target markets only see the checks on records they already hold.
  */
-export function complianceFindings(project: TechPackProject, evaluatedAt = new Date().toISOString()): ComplianceFinding[] {
+export function complianceFindings(
+  project: TechPackProject,
+  evaluatedAt = new Date().toISOString(),
+): ComplianceFinding[] {
   const today = evaluatedAt.slice(0, 10);
   const markets = targetMarkets(project);
   const sellsInEuOrUs = markets.has('EU') || markets.has('US');
@@ -159,7 +162,8 @@ export function complianceFindings(project: TechPackProject, evaluatedAt = new D
             entityId: material.id,
             title: `Recycled or organic share has no certificate: ${sourcing.fiberName}`,
             detail: `${label}: ${sourcing.recycledPct}% recycled, ${sourcing.organicPct}% organic.`,
-            remediationHint: 'Link the GRS, RCS, OCS or Materials Matter certificate that backs this share before claiming it.',
+            remediationHint:
+              'Link the GRS, RCS, OCS or Materials Matter certificate that backs this share before claiming it.',
           });
         }
       }
@@ -193,7 +197,8 @@ export function complianceFindings(project: TechPackProject, evaluatedAt = new D
           severity: sellsInEuOrUs ? 'error' : 'warning',
           entityId: material.id,
           title: `Contains PFAS: ${label}`,
-          detail: 'France bans PFAS in clothing since 1 Jan 2026 (Decree 2025-1376 limits: ≤25 ppb per targeted PFAS, ≤250 ppb sum, ≤50 ppm total fluorine), the EU limits PFHxA in clothing to 25 ppb since 10 Oct 2026, and California restricts PFAS in textiles.',
+          detail:
+            'France bans PFAS in clothing since 1 Jan 2026 (Decree 2025-1376 limits: ≤25 ppb per targeted PFAS, ≤250 ppb sum, ≤50 ppm total fluorine), the EU limits PFHxA in clothing to 25 ppb since 10 Oct 2026, and California restricts PFAS in textiles.',
           remediationHint: 'Use a PFAS-free finish and record the test report.',
         });
       }
@@ -207,7 +212,8 @@ export function complianceFindings(project: TechPackProject, evaluatedAt = new D
         severity: 'warning',
         entityId: material.id,
         title: `No PFAS status: ${label}`,
-        detail: 'France bans PFAS in clothing since 1 Jan 2026 (Decree 2025-1376 limits: ≤25 ppb per targeted PFAS, ≤250 ppb sum, ≤50 ppm total fluorine), the EU limits PFHxA in clothing to 25 ppb since 10 Oct 2026, and California restricts PFAS in textiles.',
+        detail:
+          'France bans PFAS in clothing since 1 Jan 2026 (Decree 2025-1376 limits: ≤25 ppb per targeted PFAS, ≤250 ppb sum, ≤50 ppm total fluorine), the EU limits PFHxA in clothing to 25 ppb since 10 Oct 2026, and California restricts PFAS in textiles.',
         remediationHint: 'Record the supplier declaration or a PFAS test report for this material.',
       });
     }
@@ -222,14 +228,18 @@ export function complianceFindings(project: TechPackProject, evaluatedAt = new D
       });
     }
     const hasCotton = material.compositionFibers.some((fiber) => /cotton/i.test(fiber.fiberName));
-    if (markets.has('US') && hasCotton && !(record?.supplyChain ?? []).some((entry) => entry.tier === 'raw_fibre_origin' && entry.countryCode)) {
+    if (
+      markets.has('US') &&
+      hasCotton &&
+      !(record?.supplyChain ?? []).some((entry) => entry.tier === 'raw_fibre_origin' && entry.countryCode)
+    ) {
       push({
         ruleId: 'CMP-013',
         severity: 'warning',
         entityId: material.id,
         title: `Cotton origin not recorded: ${label}`,
         detail: 'US imports need supply-chain tracing back to the raw cotton under the UFLPA.',
-        remediationHint: 'Add the raw fibre origin, with its country and region, to this material\'s supply chain.',
+        remediationHint: "Add the raw fibre origin, with its country and region, to this material's supply chain.",
       });
     }
     if (markets.has('EU') && textile && (record?.supplyChain ?? []).length === 0) {
@@ -253,12 +263,18 @@ export function complianceFindings(project: TechPackProject, evaluatedAt = new D
         ruleId: 'CMP-017',
         severity: 'info',
         title: `${unlinked.length} part${unlinked.length === 1 ? ' is' : 's are'} not linked to a material`,
-        detail: `Their chemical and certificate records cannot be checked: ${unlinked.slice(0, 6).map((entry) => entry.partCode).join(', ')}${unlinked.length > 6 ? ', …' : ''}.`,
+        detail: `Their chemical and certificate records cannot be checked: ${unlinked
+          .slice(0, 6)
+          .map((entry) => entry.partCode)
+          .join(', ')}${unlinked.length > 6 ? ', …' : ''}.`,
         remediationHint: 'Link each part to a material in the materials list.',
       });
     }
     const missingWeights = missingGarmentWeights(project);
-    if (missingWeights.length > 0 && (markets.has('EU') || markets.has('US') || markets.has('UK') || markets.has('CA'))) {
+    if (
+      missingWeights.length > 0 &&
+      (markets.has('EU') || markets.has('US') || markets.has('UK') || markets.has('CA'))
+    ) {
       push({
         ruleId: 'CMP-015',
         severity: 'info',
@@ -275,7 +291,8 @@ export function complianceFindings(project: TechPackProject, evaluatedAt = new D
             severity: 'warning',
             entityId: order.id,
             title: `Production order without a batch or lot number${order.orderReference ? `: ${order.orderReference}` : ''}`,
-            detail: 'EU product-safety rules and the Saudi labelling draft identify products by batch so a recall can be targeted.',
+            detail:
+              'EU product-safety rules and the Saudi labelling draft identify products by batch so a recall can be targeted.',
             remediationHint: 'Give every production order a batch or lot number and print it on the label.',
           });
         }
@@ -283,7 +300,11 @@ export function complianceFindings(project: TechPackProject, evaluatedAt = new D
     }
   }
 
-  for (const finding of [...labelSheetFindings(project), ...greenClaimFindings(project), ...productSafetyFindings(project)]) {
+  for (const finding of [
+    ...labelSheetFindings(project),
+    ...greenClaimFindings(project),
+    ...productSafetyFindings(project),
+  ]) {
     findings.push({ ...finding, id: `cmp_${++seq}` });
   }
 
@@ -292,15 +313,14 @@ export function complianceFindings(project: TechPackProject, evaluatedAt = new D
 
 export function hasComplianceRecords(project: TechPackProject): boolean {
   return Boolean(
-    (project.compliance && (
-      project.compliance.targetMarkets.length > 0 ||
-      Object.keys(project.compliance.garmentWeightsGrams).length > 0 ||
-      project.compliance.productionOrders.length > 0 ||
-      Boolean(project.compliance.childSafety?.isChildrensProduct) ||
-      project.compliance.packagingComponents.length > 0 ||
-      Boolean(project.compliance.endOfLife) ||
-      (project.compliance.sizeLabel?.dimensions.length ?? 0) > 0
-    )) ||
-    (project.materials ?? []).some((material) => material.compliance)
+    (project.compliance &&
+      (project.compliance.targetMarkets.length > 0 ||
+        Object.keys(project.compliance.garmentWeightsGrams).length > 0 ||
+        project.compliance.productionOrders.length > 0 ||
+        Boolean(project.compliance.childSafety?.isChildrensProduct) ||
+        project.compliance.packagingComponents.length > 0 ||
+        Boolean(project.compliance.endOfLife) ||
+        (project.compliance.sizeLabel?.dimensions.length ?? 0) > 0)) ||
+      (project.materials ?? []).some((material) => material.compliance),
   );
 }

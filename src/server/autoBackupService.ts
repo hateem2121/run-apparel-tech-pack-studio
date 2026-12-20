@@ -5,8 +5,8 @@ import path from 'node:path';
 import { backup, DatabaseSync } from 'node:sqlite';
 import { Worker } from 'node:worker_threads';
 import { migrateProjectSchema, TechPackProjectSchema } from '../domain/schemas';
-import { SqliteTechPackStore } from './sqliteRepository';
 import type { AutoBackupWorkerData, AutoBackupWorkerResult } from './autoBackupWorker';
+import { SqliteTechPackStore } from './sqliteRepository';
 
 /**
  * Automatic backups while the studio runs (gap list item 11, Hateem 29 Nov 2026): at start, every
@@ -23,11 +23,11 @@ import type { AutoBackupWorkerData, AutoBackupWorkerResult } from './autoBackupW
  */
 
 export const AUTO_BACKUP_FORMAT = 'run-apparel-studio-backup-v1';
-export const KEEP_GOOD_BACKUPS = 14;
-export const KEEP_FAILED_BACKUPS = 5;
+const KEEP_GOOD_BACKUPS = 14;
+const KEEP_FAILED_BACKUPS = 5;
 export const BACKUP_INTERVAL_MS = 6 * 60 * 60 * 1000;
 /** Checked against the wall clock, so time the Mac spends asleep still counts towards the 6 hours. */
-export const SCHEDULE_CHECK_MS = 15 * 60 * 1000;
+const SCHEDULE_CHECK_MS = 15 * 60 * 1000;
 export const IN_PROGRESS_PREFIX = '.in-progress-';
 export const STALE_IN_PROGRESS_MS = 24 * 60 * 60 * 1000;
 const FOLDER_PATTERN = /^\d{4}-\d{2}-\d{2}_\d{6}_(start|scheduled|shutdown|manual)(-\d+)?(_FAILED)?$/;
@@ -52,7 +52,14 @@ export interface RestoreCheckReport {
   foreignKeyViolations: number;
   openedByStudio: boolean;
   migrationsAppliedOnOpen: string[];
-  counts: { projects: number; revisions: number; submissions: number; assets: number; users: number; organizations: number };
+  counts: {
+    projects: number;
+    revisions: number;
+    submissions: number;
+    assets: number;
+    users: number;
+    organizations: number;
+  };
   projectsAfterOpen: number;
   unreadablePacks: string[];
   unreadableRevisions: number;
@@ -133,33 +140,50 @@ async function pathExists(filePath: string): Promise<boolean> {
  * CLI flags that Node.js forbids in worker threads (`--test*`, `-e`/`--eval`, `-p`/`--print`).
  */
 function workerExecArgv(): string[] {
+  const valueFlags = new Set([
+    '--import',
+    '--loader',
+    '--experimental-loader',
+    '--require',
+    '-r',
+    '--conditions',
+    '-C',
+    '--experimental-specifier-resolution',
+  ]);
+  const booleanFlags = new Set(['--no-warnings', '--experimental-sqlite', '--no-experimental-sqlite']);
   const out: string[] = [];
+  const seen = new Set<string>();
   const argv = process.execArgv;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === '-e' || arg === '--eval' || arg === '-p' || arg === '--print') {
-      i++;
-      continue;
-    }
-    if (arg.startsWith('--eval=') || arg.startsWith('--print=')) continue;
-    if (arg === '--test' || arg.startsWith('--test-')) {
-      if (
-        (arg === '--test-reporter' ||
-          arg === '--test-reporter-destination' ||
-          arg === '--test-name-pattern' ||
-          arg === '--test-skip-pattern' ||
-          arg === '--test-shard' ||
-          arg === '--test-concurrency' ||
-          arg === '--test-timeout') &&
-        i + 1 < argv.length &&
-        !argv[i + 1].startsWith('-')
-      ) {
-        i++;
+    if (booleanFlags.has(arg)) {
+      if (!seen.has(arg)) {
+        seen.add(arg);
+        out.push(arg);
       }
       continue;
     }
-    if (arg === '-c' || arg === '--check') continue;
-    out.push(arg);
+    const eqIdx = arg.indexOf('=');
+    if (eqIdx > 0) {
+      const flag = arg.slice(0, eqIdx);
+      const val = arg.slice(eqIdx + 1);
+      if (valueFlags.has(flag) && val) {
+        const key = `${flag}=${val}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          out.push(key);
+        }
+      }
+      continue;
+    }
+    if (valueFlags.has(arg) && i + 1 < argv.length) {
+      const val = argv[++i];
+      const key = `${arg}=${val}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(arg, val);
+      }
+    }
   }
   return out;
 }
@@ -190,33 +214,49 @@ export function createEmptyRestoreReport(checkedAtIso?: string): RestoreCheckRep
 export function runRestoreDatabaseChecks(
   copy: string,
   files: readonly BackupFileEntry[],
-  report: RestoreCheckReport
+  report: RestoreCheckReport,
 ): void {
   const raw = new DatabaseSync(copy);
   try {
-    const count = (table: string) => Number((raw.prepare(`SELECT COUNT(*) AS c FROM ${table}`).get() as { c: number }).c);
-    report.integrityCheck = String((raw.prepare('PRAGMA integrity_check').get() as { integrity_check: string }).integrity_check);
+    const count = (table: string) =>
+      Number((raw.prepare(`SELECT COUNT(*) AS c FROM ${table}`).get() as { c: number }).c);
+    report.integrityCheck = String(
+      (raw.prepare('PRAGMA integrity_check').get() as { integrity_check: string }).integrity_check,
+    );
     report.foreignKeyViolations = raw.prepare('PRAGMA foreign_key_check').all().length;
     report.counts = {
-      projects: count('projects'), revisions: count('project_revisions'), submissions: count('submissions'),
-      assets: count('project_assets'), users: count('users'), organizations: count('organizations'),
+      projects: count('projects'),
+      revisions: count('project_revisions'),
+      submissions: count('submissions'),
+      assets: count('project_assets'),
+      users: count('users'),
+      organizations: count('organizations'),
     };
-    for (const row of raw.prepare('SELECT id, payload_json FROM projects').all() as Array<{ id: string; payload_json: string }>) {
+    for (const row of raw.prepare('SELECT id, payload_json FROM projects').all() as Array<{
+      id: string;
+      payload_json: string;
+    }>) {
       try {
-        if (!TechPackProjectSchema.safeParse(migrateProjectSchema(JSON.parse(row.payload_json))).success) report.unreadablePacks.push(row.id);
+        if (!TechPackProjectSchema.safeParse(migrateProjectSchema(JSON.parse(row.payload_json))).success)
+          report.unreadablePacks.push(row.id);
       } catch {
         report.unreadablePacks.push(row.id);
       }
     }
-    for (const row of raw.prepare('SELECT snapshot_json FROM project_revisions').all() as Array<{ snapshot_json: string }>) {
+    for (const row of raw.prepare('SELECT snapshot_json FROM project_revisions').all() as Array<{
+      snapshot_json: string;
+    }>) {
       try {
-        if (!TechPackProjectSchema.safeParse(migrateProjectSchema(JSON.parse(row.snapshot_json))).success) report.unreadableRevisions++;
+        if (!TechPackProjectSchema.safeParse(migrateProjectSchema(JSON.parse(row.snapshot_json))).success)
+          report.unreadableRevisions++;
       } catch {
         report.unreadableRevisions++;
       }
     }
     const copied = new Map(files.map((file) => [file.path.split(path.sep).join('/'), file]));
-    for (const asset of raw.prepare('SELECT r2_object_key FROM project_assets').all() as Array<{ r2_object_key: string }>) {
+    for (const asset of raw.prepare('SELECT r2_object_key FROM project_assets').all() as Array<{
+      r2_object_key: string;
+    }>) {
       if (!copied.has(asset.r2_object_key)) report.referencedFilesMissing.push(asset.r2_object_key);
     }
   } finally {
@@ -241,9 +281,15 @@ export function finalizeRestoreReport(report: RestoreCheckReport): RestoreCheckR
   if (report.openedByStudio && report.projectsAfterOpen !== report.counts.projects) {
     problems.push(`The studio saw ${report.projectsAfterOpen} packs; the copy holds ${report.counts.projects}`);
   }
-  if (report.unreadablePacks.length) problems.push(`${report.unreadablePacks.length} pack(s) cannot be read: ${report.unreadablePacks.slice(0, 5).join(', ')}`);
+  if (report.unreadablePacks.length)
+    problems.push(
+      `${report.unreadablePacks.length} pack(s) cannot be read: ${report.unreadablePacks.slice(0, 5).join(', ')}`,
+    );
   if (report.unreadableRevisions) problems.push(`${report.unreadableRevisions} saved revision(s) cannot be read`);
-  if (report.fileMismatches.length) problems.push(`${report.fileMismatches.length} copied file(s) differ from the studio's: ${report.fileMismatches.slice(0, 5).join(', ')}`);
+  if (report.fileMismatches.length)
+    problems.push(
+      `${report.fileMismatches.length} copied file(s) differ from the studio's: ${report.fileMismatches.slice(0, 5).join(', ')}`,
+    );
   report.passed = problems.length === 0 && report.openedByStudio;
   return report;
 }
@@ -253,7 +299,10 @@ export function finalizeRestoreReport(report: RestoreCheckReport): RestoreCheckR
  * be read. The backup folder itself is never changed by the check.
  */
 export function testRestoreBackup(folder: string, files: readonly BackupFileEntry[] = []): RestoreCheckReport {
-  const copy = path.join(os.tmpdir(), `run-restore-check-${process.pid}-${crypto.randomBytes(6).toString('hex')}.sqlite`);
+  const copy = path.join(
+    os.tmpdir(),
+    `run-restore-check-${process.pid}-${crypto.randomBytes(6).toString('hex')}.sqlite`,
+  );
   const report = createEmptyRestoreReport();
   try {
     fs.copyFileSync(path.join(folder, 'techpack.sqlite'), copy, fs.constants.COPYFILE_EXCL);
@@ -321,7 +370,9 @@ export class AutoBackupService {
     }
   }
 
-  private runWorker(data: AutoBackupWorkerData): Promise<{ manifest: AutoBackupManifest; summaries: AutoBackupSummary[] }> {
+  private runWorker(
+    data: AutoBackupWorkerData,
+  ): Promise<{ manifest: AutoBackupManifest; summaries: AutoBackupSummary[] }> {
     return new Promise((resolve, reject) => {
       const worker = new Worker(this.workerUrl, {
         workerData: data,
@@ -338,7 +389,7 @@ export class AutoBackupService {
       };
 
       worker.once('message', (result: AutoBackupWorkerResult) => {
-        if (result && result.ok) {
+        if (result?.ok) {
           finish(() => resolve({ manifest: result.manifest, summaries: result.summaries }));
         } else {
           const err = new Error(result?.error?.message ?? 'Backup worker failed without a message');
@@ -409,7 +460,7 @@ export class AutoBackupService {
       this.log(
         restoreCheck.passed
           ? `Backup ${manifest.folderName}: ${restoreCheck.counts.projects} pack(s), ${manifest.files.length} file(s), restore test passed · ${root}`
-          : `BACKUP FAILED ${manifest.folderName}: ${restoreCheck.problems.join('; ')} · ${root}`
+          : `BACKUP FAILED ${manifest.folderName}: ${restoreCheck.problems.join('; ')} · ${root}`,
       );
       return manifest;
     } catch (error) {
@@ -419,8 +470,8 @@ export class AutoBackupService {
         const errorPath = path.join(work, 'error.txt');
         await fs.promises.writeFile(
           errorPath,
-          `${error instanceof Error ? error.stack ?? error.message : String(error)}\n`,
-          { mode: 0o600 }
+          `${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`,
+          { mode: 0o600 },
         );
         await fs.promises.chmod(errorPath, 0o600);
         await fs.promises.rename(work, failed);
@@ -480,9 +531,14 @@ export class AutoBackupService {
   prune(): string[] {
     const removed: string[] = [];
     const names = this.folderNames();
-    const good = names.filter((name) => !name.endsWith('_FAILED') && readManifest(path.join(this.options.directory, name))?.restoreCheck.passed);
+    const good = names.filter(
+      (name) => !name.endsWith('_FAILED') && readManifest(path.join(this.options.directory, name))?.restoreCheck.passed,
+    );
     const failed = names.filter((name) => name.endsWith('_FAILED'));
-    const drop = [...good.slice(0, Math.max(0, good.length - this.keep)), ...failed.slice(0, Math.max(0, failed.length - this.keepFailed))];
+    const drop = [
+      ...good.slice(0, Math.max(0, good.length - this.keep)),
+      ...failed.slice(0, Math.max(0, failed.length - this.keepFailed)),
+    ];
     for (const name of drop) {
       const folder = path.join(this.options.directory, name);
       if (!name.endsWith('_FAILED') && !readManifest(folder)) continue;

@@ -1,6 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
-import { axeViolations, measureScreen, type ScreenMetrics } from './support/metrics.ts';
-import { devHeaders, goToStep, openPack, setTheme, setView, signInAs } from './support/studio.ts';
+import { expect, type Page, test } from '@playwright/test';
 import { ComplianceProfileSchema } from '../src/domain/complianceSchemas.ts';
 import {
   createMissingTraceableNumber,
@@ -9,6 +7,8 @@ import {
   createUserTraceableString,
   type TechPackProject,
 } from '../src/domain/schemas.ts';
+import { axeViolations, measureScreen, type ScreenMetrics } from './support/metrics.ts';
+import { devHeaders, goToStep, openPack, setTheme, setView, signInAs } from './support/studio.ts';
 
 // Plan 3, Task 6: step 4, Sewing, artwork, labels and care, packing and quality.
 
@@ -33,14 +33,22 @@ async function makePack(page: Page) {
   counter += 1;
   const res = await page.request.post('/api/v1/projects', {
     headers: devHeaders('customer_alpha'),
-    data: { styleCode: `SEW-${Date.now().toString(36).toUpperCase()}-${counter}`, styleName: `Sewing hoodie ${counter}`, categoryId: 'hoodies_sweatshirts' },
+    data: {
+      styleCode: `SEW-${Date.now().toString(36).toUpperCase()}-${counter}`,
+      styleName: `Sewing hoodie ${counter}`,
+      categoryId: 'hoodies_sweatshirts',
+    },
   });
   expect(res.status(), await res.text()).toBe(201);
   return ((await res.json()) as { project: TechPackProject }).project;
 }
 
 const readPack = async (page: Page, id: string) =>
-  ((await (await page.request.get(`/api/v1/projects/${id}`, { headers: devHeaders('customer_alpha') })).json()) as { project: TechPackProject }).project;
+  (
+    (await (await page.request.get(`/api/v1/projects/${id}`, { headers: devHeaders('customer_alpha') })).json()) as {
+      project: TechPackProject;
+    }
+  ).project;
 
 test('step 4 meets the rules at six widths across every tab', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'widths are set here');
@@ -57,7 +65,9 @@ test('step 4 meets the rules at six widths across every tab', async ({ page }, t
       expectCalm(await measureScreen(page, PANEL), `${tab} at ${width}px`);
       if (width <= 390 && tab === 'Sewing') {
         const frame = await measureScreen(page, FRAME);
-        expect.soft(frame.controlsOnFirstScreen, `${tab} at ${width}px: controls on a phone's first screen`).toBeLessThanOrEqual(15);
+        expect
+          .soft(frame.controlsOnFirstScreen, `${tab} at ${width}px: controls on a phone's first screen`)
+          .toBeLessThanOrEqual(15);
       }
     }
   }
@@ -159,5 +169,10 @@ test('stitch types show plain words first and label sheets print legal languages
 
   // Save and verify the sewing step persisted
   await page.keyboard.press('ControlOrMeta+s');
-  await expect.poll(async () => (await readPack(page, pack.id)).constructionSpecs.find(op => op.operationCode === opCode)?.stitchTypeIsoCode).toBe('514');
+  await expect
+    .poll(
+      async () =>
+        (await readPack(page, pack.id)).constructionSpecs.find((op) => op.operationCode === opCode)?.stitchTypeIsoCode,
+    )
+    .toBe('514');
 });

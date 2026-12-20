@@ -1,8 +1,8 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import test from 'node:test';
 import { convertFabricWeight, formatImperialFraction } from '../domain/measurementEngine';
 import { summarizeOrderQuantities } from '../domain/orderQuantities';
 import { TechPackProjectSchema } from '../domain/schemas';
@@ -87,12 +87,12 @@ test('OrderQuantities schema round-trips and summarizeOrderQuantities calculates
     const summary = summarizeOrderQuantities(parsed);
 
     assert.equal(summary.byColorway[cwA], 225);
-    assert.equal(summary.byColorway['cw_navy'], 125);
-    assert.equal(summary.byColorway['deleted_cw'], undefined);
-    assert.equal(summary.bySize['S'], 75);
-    assert.equal(summary.bySize['M'], 150);
-    assert.equal(summary.bySize['L'], 125);
-    assert.equal(summary.bySize['STALE_SIZE'], undefined);
+    assert.equal(summary.byColorway.cw_navy, 125);
+    assert.equal(summary.byColorway.deleted_cw, undefined);
+    assert.equal(summary.bySize.S, 75);
+    assert.equal(summary.bySize.M, 150);
+    assert.equal(summary.bySize.L, 125);
+    assert.equal(summary.bySize.STALE_SIZE, undefined);
     assert.equal(summary.grandTotal, 350);
   } finally {
     store.driver.close?.();
