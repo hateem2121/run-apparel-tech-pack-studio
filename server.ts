@@ -943,36 +943,22 @@ export function createTechPackExpressApp(options?: {
         onlyFavorites: req.query.favorites === 'true',
         sortBy: ((req.query.sort as string) || 'updated_desc') as ProjectListFilter['sortBy'],
       };
-      const projects = await activeStore.listProjects(actor, filter);
       if (req.query.view === 'summary') {
+        const summaryEntries = await activeStore.listProjectSummaries(actor, filter);
         // Batch-fetch the newest submission summary for all returned projects in one query
         // (newest first; empty map with zero queries for factory accounts or empty lists).
         const latestSubmissions = await activeWorkflowSvc.getLatestSubmissionSummariesByProjectIds(
           actor,
-          projects.map((project) => project.id),
+          summaryEntries.map((entry) => entry.id),
         );
-        const entries: ProjectListEntry[] = projects.map((project) => {
-          const { id, organizationId, lifecycleState, revisionLabel, updatedAt } = project;
-          const { styleCode, styleName, categoryId, customCategoryName, seasonOrCollection, productSummary } =
-            project.style;
-          const { folder, tags, isFavorite } = project.organization;
-          const { errors, verifiedMeasurements, totalMeasurements } = validateTechPackProject(project).counts;
-          const latest = latestSubmissions.get(id);
-          return {
-            id,
-            organizationId,
-            lifecycleState,
-            revisionLabel,
-            updatedAt,
-            style: { styleCode, styleName, categoryId, customCategoryName, seasonOrCollection, productSummary },
-            organization: { folder, tags, isFavorite },
-            counts: { errors, verifiedMeasurements, totalMeasurements },
-            ...(latest ? { latestSubmission: latest } : {}),
-          };
+        const entries: ProjectListEntry[] = summaryEntries.map((entry) => {
+          const latest = latestSubmissions.get(entry.id);
+          return latest ? { ...entry, latestSubmission: latest } : entry;
         });
         res.json({ projects: entries, actor });
         return;
       }
+      const projects = await activeStore.listProjects(actor, filter);
       res.json({ projects, actor });
     }),
   );

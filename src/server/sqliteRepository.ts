@@ -108,6 +108,7 @@ import {
   AuditEventSchema,
   CURRENT_SCHEMA_VERSION,
   migrateProjectSchema,
+  type ProjectLifecycleState,
   type ProjectRevisionRecord,
   type ProjectRevisionSummary,
   type SubmissionSnapshotRecord,
@@ -145,6 +146,7 @@ import type {
   IPdfPublishingRepository,
   IProjectRepository,
   ITemplateLibraryRepository,
+  ProjectListEntry,
   ProjectListFilter,
   TemplateListFilter,
   UpdateProjectInput,
@@ -153,6 +155,12 @@ import type {
 import { type ID1CompatibleSqlDriver, type ID1PreparedStatement, NodeSqliteD1Driver } from './cloudStorageAbstraction';
 import { decodeHistoryCursor, encodeHistoryCursor } from './historyCursor';
 import { runSynchronousMigrations } from './migrations';
+import {
+  buildMaterializedProjectSummary,
+  type MaterializedProjectSummary,
+  parseMaterializedProjectSummary,
+  serializeMaterializedProjectSummary,
+} from './projectSummary';
 import { AuthRateLimiter } from './securityService';
 
 type SubmissionSummaryRow = {
@@ -551,14 +559,151 @@ export class SqliteTechPackStore
     return row ?? null;
   }
 
+  private async getLatestSubmissionSummaryRowsByProjectIdsAsync(projectIds: string[]): Promise<
+    Map<
+      string,
+      {
+        id: string;
+        review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
+        summary_json: string | null;
+      }
+    >
+  > {
+    const result = new Map<
+      string,
+      {
+        id: string;
+        review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
+        summary_json: string | null;
+      }
+    >();
+    const uniqueProjectIds = Array.from(new Set(projectIds));
+    if (uniqueProjectIds.length === 0) {
+      return result;
+    }
+
+    const CHUNK_SIZE = 500;
+    for (let i = 0; i < uniqueProjectIds.length; i += CHUNK_SIZE) {
+      const chunk = uniqueProjectIds.slice(i, i + CHUNK_SIZE);
+      const placeholders = chunk.map(() => '?').join(', ');
+      const rows = await this.driver
+        .prepare(
+          `SELECT project_id, id, review_status, summary_json
+           FROM (
+             SELECT
+               project_id,
+               id,
+               review_status,
+               summary_json,
+               ROW_NUMBER() OVER (PARTITION BY project_id ORDER BY submitted_at DESC) AS rn
+             FROM submissions
+             WHERE project_id IN (${placeholders})
+           )
+           WHERE rn = 1`,
+        )
+        .bind(...chunk)
+        .all<{
+          project_id: string;
+          id: string;
+          review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
+          summary_json: string | null;
+        }>();
+
+      for (const row of rows) {
+        result.set(row.project_id, {
+          id: row.id,
+          review_status: row.review_status,
+          summary_json: row.summary_json,
+        });
+      }
+    }
+
+    return result;
+  }
+
+  private async backfillProjectSummariesAsync(projectIds: string[]): Promise<Map<string, MaterializedProjectSummary>> {
+    const result = new Map<string, MaterializedProjectSummary>();
+    const uniqueProjectIds = Array.from(new Set(projectIds));
+    if (uniqueProjectIds.length === 0) {
+      return result;
+    }
+
+    const CHUNK_SIZE = 500;
+    const updateStmts: ID1PreparedStatement[] = [];
+    for (let i = 0; i < uniqueProjectIds.length; i += CHUNK_SIZE) {
+      const chunk = uniqueProjectIds.slice(i, i + CHUNK_SIZE);
+      const placeholders = chunk.map(() => '?').join(', ');
+      const rows = await this.driver
+        .prepare(`SELECT id, payload_json FROM projects WHERE id IN (${placeholders})`)
+        .bind(...chunk)
+        .all<{ id: string; payload_json: string }>();
+
+      for (const row of rows) {
+        const workingProject = migrateProjectSchema(JSON.parse(row.payload_json));
+        const summary = buildMaterializedProjectSummary(workingProject);
+        result.set(row.id, summary);
+        updateStmts.push(
+          this.driver
+            .prepare('UPDATE projects SET summary_json = ? WHERE id = ? AND summary_json IS NULL')
+            .bind(JSON.stringify(summary), row.id),
+        );
+      }
+    }
+
+    if (updateStmts.length > 0) {
+      await this.driver.batch(updateStmts);
+    }
+
+    return result;
+  }
+
+  private async backfillSubmissionSummariesAsync(
+    submissionIds: string[],
+  ): Promise<Map<string, MaterializedProjectSummary>> {
+    const result = new Map<string, MaterializedProjectSummary>();
+    const uniqueSubmissionIds = Array.from(new Set(submissionIds));
+    if (uniqueSubmissionIds.length === 0) {
+      return result;
+    }
+
+    const CHUNK_SIZE = 500;
+    const updateStmts: ID1PreparedStatement[] = [];
+    for (let i = 0; i < uniqueSubmissionIds.length; i += CHUNK_SIZE) {
+      const chunk = uniqueSubmissionIds.slice(i, i + CHUNK_SIZE);
+      const placeholders = chunk.map(() => '?').join(', ');
+      const rows = await this.driver
+        .prepare(`SELECT id, immutable_payload_json FROM submissions WHERE id IN (${placeholders})`)
+        .bind(...chunk)
+        .all<{ id: string; immutable_payload_json: string }>();
+
+      for (const row of rows) {
+        const submittedSnapshot = migrateProjectSchema(JSON.parse(row.immutable_payload_json));
+        const summary = buildMaterializedProjectSummary(submittedSnapshot, { includeFactorySharing: false });
+        result.set(row.id, summary);
+        updateStmts.push(
+          this.driver
+            .prepare('UPDATE submissions SET summary_json = ? WHERE id = ? AND summary_json IS NULL')
+            .bind(JSON.stringify(summary), row.id),
+        );
+      }
+    }
+
+    if (updateStmts.length > 0) {
+      await this.driver.batch(updateStmts);
+    }
+
+    return result;
+  }
+
   private buildInsertProjectStatement(project: TechPackProject): ID1PreparedStatement {
     const validated = TechPackProjectSchema.parse(project);
+    const summaryJson = serializeMaterializedProjectSummary(validated);
     return this.driver
       .prepare(
         `INSERT INTO projects (
           id, organization_id, owner_user_id, style_code, style_name, category_id,
-          lifecycle_state, folder, is_favorite, revision_number, updated_at, created_at, payload_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          lifecycle_state, folder, is_favorite, revision_number, updated_at, created_at, payload_json, summary_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         validated.id,
@@ -574,6 +719,7 @@ export class SqliteTechPackStore
         validated.updatedAt,
         validated.createdAt,
         JSON.stringify(validated),
+        summaryJson,
       );
   }
 
@@ -589,6 +735,7 @@ export class SqliteTechPackStore
     importJobId?: string,
   ): ID1PreparedStatement {
     const validated = TechPackProjectSchema.parse(project);
+    const summaryJson = serializeMaterializedProjectSummary(validated);
     return this.driver
       .prepare(
         `UPDATE projects SET
@@ -600,7 +747,8 @@ export class SqliteTechPackStore
           is_favorite = ?,
           revision_number = ?,
           updated_at = ?,
-          payload_json = ?
+          payload_json = ?,
+          summary_json = ?
         WHERE id = ?${priorPayload === undefined ? '' : ' AND payload_json = ?'}
           ${importJobId === undefined ? '' : 'AND EXISTS (SELECT 1 FROM import_jobs WHERE id = ?)'}`,
       )
@@ -614,6 +762,7 @@ export class SqliteTechPackStore
         validated.revisionNumber,
         validated.updatedAt,
         JSON.stringify(validated),
+        summaryJson,
         validated.id,
         ...(priorPayload === undefined ? [] : [priorPayload]),
         ...(importJobId === undefined ? [] : [importJobId]),
@@ -859,6 +1008,256 @@ export class SqliteTechPackStore
     return accessibleProjects;
   }
 
+  async listProjectSummaries(actor: ActorIdentity, filter?: ProjectListFilter): Promise<ProjectListEntry[]> {
+    if (!actor?.userId || !actor.organizationId) {
+      return [];
+    }
+    if (actor.accountStatus && actor.accountStatus !== 'active') {
+      return [];
+    }
+    if (actor.role !== 'customer' && actor.role !== 'staff' && actor.role !== 'admin' && actor.role !== 'factory') {
+      return [];
+    }
+
+    const draftFilterClauses: string[] = [];
+    const draftFilterBindings: Array<string | number> = [];
+    if (filter) {
+      if (filter.lifecycleState === 'all_active') {
+        draftFilterClauses.push("p.lifecycle_state != 'archived'");
+      } else if (filter.lifecycleState && filter.lifecycleState !== 'all') {
+        draftFilterClauses.push('p.lifecycle_state = ?');
+        draftFilterBindings.push(filter.lifecycleState);
+      }
+
+      if (filter.categoryId && filter.categoryId !== 'all') {
+        draftFilterClauses.push('p.category_id = ?');
+        draftFilterBindings.push(filter.categoryId);
+      }
+
+      if (filter.folder && filter.folder !== 'all') {
+        draftFilterClauses.push('p.folder = ?');
+        draftFilterBindings.push(filter.folder);
+      }
+
+      if (filter.onlyFavorites) {
+        draftFilterClauses.push('p.is_favorite = 1');
+      }
+    }
+
+    type ProjectSummaryRow = {
+      id: string;
+      organization_id: string;
+      lifecycle_state: ProjectLifecycleState;
+      summary_json: string | null;
+    };
+
+    let rows: ProjectSummaryRow[];
+    if (actor.role === 'customer') {
+      const whereSql = ['p.organization_id = ?', ...draftFilterClauses].join(' AND ');
+      rows = await this.driver
+        .prepare(
+          `SELECT p.id, p.organization_id, p.lifecycle_state, p.summary_json
+           FROM projects p
+           WHERE ${whereSql}
+           ORDER BY p.updated_at DESC`,
+        )
+        .bind(actor.organizationId, ...draftFilterBindings)
+        .all<ProjectSummaryRow>();
+    } else if (actor.role === 'staff' || actor.role === 'admin') {
+      const internalBranch = ['p.organization_id = ?', ...draftFilterClauses].join(' AND ');
+      rows = await this.driver
+        .prepare(
+          `SELECT p.id, p.organization_id, p.lifecycle_state,
+                  CASE WHEN p.organization_id = ? THEN p.summary_json ELSE NULL END AS summary_json
+           FROM projects p
+           WHERE (${internalBranch})
+              OR (p.organization_id != ? AND EXISTS (SELECT 1 FROM submissions s WHERE s.project_id = p.id))
+           ORDER BY p.updated_at DESC`,
+        )
+        .bind(actor.organizationId, actor.organizationId, ...draftFilterBindings, actor.organizationId)
+        .all<ProjectSummaryRow>();
+    } else {
+      rows = await this.driver
+        .prepare(
+          `SELECT p.id, p.organization_id, p.lifecycle_state, p.summary_json
+           FROM projects p
+           WHERE EXISTS (SELECT 1 FROM submissions s WHERE s.project_id = p.id)
+           ORDER BY p.updated_at DESC`,
+        )
+        .all<ProjectSummaryRow>();
+    }
+
+    const parsedProjectSummaries = new Map<string, MaterializedProjectSummary>();
+    const missingProjectSummaryIds: string[] = [];
+
+    for (const row of rows) {
+      const canReadDraft = actor.role !== 'factory' && row.organization_id === actor.organizationId;
+      if (canReadDraft || actor.role === 'factory') {
+        const parsed = parseMaterializedProjectSummary(row.summary_json);
+        if (parsed) {
+          parsedProjectSummaries.set(row.id, parsed);
+        } else {
+          missingProjectSummaryIds.push(row.id);
+        }
+      }
+    }
+
+    if (missingProjectSummaryIds.length > 0) {
+      const backfilled = await this.backfillProjectSummariesAsync(missingProjectSummaryIds);
+      for (const [projectId, summary] of backfilled.entries()) {
+        parsedProjectSummaries.set(projectId, summary);
+      }
+    }
+
+    const candidates: Array<{
+      row: ProjectSummaryRow;
+      canReadDraft: boolean;
+      workingSummary: MaterializedProjectSummary | null;
+    }> = [];
+    const externalProjectIds: string[] = [];
+
+    for (const row of rows) {
+      const canReadDraft = actor.role !== 'factory' && row.organization_id === actor.organizationId;
+      const workingSummary = parsedProjectSummaries.get(row.id) ?? null;
+
+      if (!canReadDraft) {
+        if (actor.role === 'customer') {
+          continue;
+        }
+        if (actor.role === 'factory') {
+          const sharedIds = workingSummary?.sharedWithFactoryOrganizationIds ?? [];
+          if (!sharedIds.includes(actor.organizationId)) {
+            continue;
+          }
+        }
+        externalProjectIds.push(row.id);
+      } else if (!workingSummary) {
+        continue;
+      }
+
+      candidates.push({ row, canReadDraft, workingSummary });
+    }
+
+    const latestSubRowsByProjectId =
+      externalProjectIds.length > 0
+        ? await this.getLatestSubmissionSummaryRowsByProjectIdsAsync(externalProjectIds)
+        : new Map<
+            string,
+            {
+              id: string;
+              review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
+              summary_json: string | null;
+            }
+          >();
+
+    const parsedSubmissionSummaries = new Map<string, MaterializedProjectSummary>();
+    const missingSubmissionIds: string[] = [];
+    for (const subRow of latestSubRowsByProjectId.values()) {
+      const parsed = parseMaterializedProjectSummary(subRow.summary_json);
+      if (parsed) {
+        parsedSubmissionSummaries.set(subRow.id, parsed);
+      } else {
+        missingSubmissionIds.push(subRow.id);
+      }
+    }
+
+    if (missingSubmissionIds.length > 0) {
+      const backfilled = await this.backfillSubmissionSummariesAsync(missingSubmissionIds);
+      for (const [subId, summary] of backfilled.entries()) {
+        parsedSubmissionSummaries.set(subId, summary);
+      }
+    }
+
+    const entries: ProjectListEntry[] = [];
+    for (const { row, canReadDraft, workingSummary } of candidates) {
+      let summary: MaterializedProjectSummary | null;
+      let lifecycleState: ProjectLifecycleState;
+
+      if (canReadDraft) {
+        summary = workingSummary;
+        lifecycleState = row.lifecycle_state;
+      } else {
+        const latestSub = latestSubRowsByProjectId.get(row.id);
+        if (!latestSub) {
+          continue;
+        }
+        summary = parsedSubmissionSummaries.get(latestSub.id) ?? null;
+        lifecycleState = latestSub.review_status === 'pending_staff_review' ? 'submitted' : 'reviewed';
+      }
+
+      if (!summary) {
+        continue;
+      }
+
+      if (filter) {
+        if (filter.lifecycleState === 'all_active' && lifecycleState === 'archived') {
+          continue;
+        } else if (
+          filter.lifecycleState &&
+          filter.lifecycleState !== 'all' &&
+          filter.lifecycleState !== 'all_active' &&
+          lifecycleState !== filter.lifecycleState
+        ) {
+          continue;
+        }
+
+        if (filter.categoryId && filter.categoryId !== 'all' && summary.style.categoryId !== filter.categoryId) {
+          continue;
+        }
+
+        if (filter.folder && filter.folder !== 'all' && summary.organization.folder !== filter.folder) {
+          continue;
+        }
+
+        if (filter.onlyFavorites && !summary.organization.isFavorite) {
+          continue;
+        }
+
+        if (filter.searchQuery && filter.searchQuery.trim().length > 0) {
+          const q = filter.searchQuery.trim().toLowerCase();
+          const hay = [
+            summary.style.styleCode,
+            summary.style.styleName,
+            summary.style.seasonOrCollection,
+            summary.style.customerReference,
+            summary.organization.folder,
+            ...summary.organization.tags,
+          ]
+            .join(' ')
+            .toLowerCase();
+          if (!hay.includes(q)) {
+            continue;
+          }
+        }
+      }
+
+      const { styleCode, styleName, categoryId, customCategoryName, seasonOrCollection, productSummary } =
+        summary.style;
+      const { folder, tags, isFavorite } = summary.organization;
+      const { errors, verifiedMeasurements, totalMeasurements } = summary.counts;
+      entries.push({
+        id: row.id,
+        organizationId: row.organization_id,
+        lifecycleState,
+        revisionLabel: summary.revisionLabel,
+        updatedAt: summary.updatedAt,
+        style: { styleCode, styleName, categoryId, customCategoryName, seasonOrCollection, productSummary },
+        organization: { folder, tags, isFavorite },
+        counts: { errors, verifiedMeasurements, totalMeasurements },
+      });
+    }
+
+    const sortBy = filter?.sortBy ?? 'updated_desc';
+    entries.sort((a, b) => {
+      if (sortBy === 'updated_asc') return a.updatedAt.localeCompare(b.updatedAt);
+      if (sortBy === 'name_asc') return a.style.styleName.localeCompare(b.style.styleName);
+      if (sortBy === 'code_asc') return a.style.styleCode.localeCompare(b.style.styleCode);
+      return b.updatedAt.localeCompare(a.updatedAt);
+    });
+
+    return entries;
+  }
+
   private async loadStoredProject(projectId: string): Promise<{ project: TechPackProject; rawPayload: string }> {
     const row = await this.driver
       .prepare('SELECT payload_json FROM projects WHERE id = ?')
@@ -982,9 +1381,10 @@ export class SqliteTechPackStore
     }
     const { project: working, rawPayload } = await this.loadStoredProject(projectId);
     const next = TechPackProjectSchema.parse({ ...working, sharedWithFactoryOrganizationIds: unique });
+    const nextSummaryJson = serializeMaterializedProjectSummary(next);
     const result = await this.driver
-      .prepare('UPDATE projects SET payload_json = ? WHERE id = ? AND payload_json = ?')
-      .bind(JSON.stringify(next), projectId, rawPayload)
+      .prepare('UPDATE projects SET payload_json = ?, summary_json = ? WHERE id = ? AND payload_json = ?')
+      .bind(JSON.stringify(next), nextSummaryJson, projectId, rawPayload)
       .run();
     if (Number(result.changes) !== 1)
       throw new OptimisticConcurrencyError('The pack changed while sharing was saved. Try again.');

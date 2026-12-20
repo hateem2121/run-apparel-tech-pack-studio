@@ -71,6 +71,7 @@ import {
   validateSafeStorageObjectKey,
 } from './cloudStorageAbstraction';
 import { decodeHistoryCursor, encodeHistoryCursor } from './historyCursor';
+import { serializeMaterializedProjectSummary } from './projectSummary';
 import type { AccountSessionService } from './securityService';
 import { NotFoundError, OptimisticConcurrencyError, type SqliteTechPackStore } from './sqliteRepository';
 
@@ -1390,13 +1391,17 @@ export class SubmissionWorkflowService {
       }
 
       // 8b. Insert legacy submissions row (keeps Milestones 1–8 compatible)
+      const submissionSummaryJson = serializeMaterializedProjectSummary(frozenProjectSnapshot, {
+        includeFactorySharing: false,
+        counts: validationReport.counts,
+      });
       batchStmts.push(
         this.store.driver
           .prepare(
             `INSERT INTO submissions (
               id, project_id, organization_id, submitted_revision, submitted_by_user_id, submitted_by_name,
-              submitted_at, customer_notes, review_status, immutable_payload_json, feedback_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_staff_review', ?, '[]')`,
+              submitted_at, customer_notes, review_status, immutable_payload_json, feedback_json, summary_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_staff_review', ?, '[]', ?)`,
           )
           .bind(
             submissionId,
@@ -1408,6 +1413,7 @@ export class SubmissionWorkflowService {
             now,
             input.customerNotes,
             immutablePayloadJson,
+            submissionSummaryJson,
           ),
       );
 
@@ -1589,14 +1595,17 @@ export class SubmissionWorkflowService {
         lifecycleState: 'submitted',
         updatedAt: now,
       };
+      const workingSummaryJson = serializeMaterializedProjectSummary(updatedWorkingProject, {
+        counts: validationReport.counts,
+      });
       batchStmts.push(
         this.store.driver
           .prepare(
             `UPDATE projects
-             SET lifecycle_state = 'submitted', payload_json = ?, updated_at = ?
+             SET lifecycle_state = 'submitted', payload_json = ?, updated_at = ?, summary_json = ?
              WHERE id = ?`,
           )
-          .bind(JSON.stringify(updatedWorkingProject), now, projectId),
+          .bind(JSON.stringify(updatedWorkingProject), now, workingSummaryJson, projectId),
       );
 
       await this.store.driver.batch(batchStmts);

@@ -152,6 +152,7 @@ export interface UpdateProjectInput {
  */
 export interface IProjectRepository {
   listProjects(actor: ActorIdentity, filter?: ProjectListFilter): Promise<TechPackProject[]>;
+  listProjectSummaries(actor: ActorIdentity, filter?: ProjectListFilter): Promise<ProjectListEntry[]>;
   getProjectById(actor: ActorIdentity, projectId: string): Promise<TechPackProject>;
   createProject(actor: ActorIdentity, input: CreateProjectInput): Promise<TechPackProject>;
   updateProject(actor: ActorIdentity, input: UpdateProjectInput): Promise<TechPackProject>;

@@ -871,3 +871,248 @@ test('4. Benchmark: 100 projects with 5 submissions each confirms lower p95 late
     h.cleanup();
   }
 });
+
+test('5. Materialized summary_json avoids payload_json reads on populated rows, preserves parity, and backfills legacy NULL rows', async () => {
+  const h = createHarness();
+  const srv = await startServer(h.app);
+  try {
+    const custAlpha = DEV_FIXTURE_IDENTITIES.customer_alpha;
+    const custBeta = DEV_FIXTURE_IDENTITIES.customer_beta;
+    const staff = DEV_FIXTURE_IDENTITIES.run_staff;
+    const admin = DEV_FIXTURE_IDENTITIES.run_admin;
+    const now = new Date().toISOString();
+
+    h.store.driver.exec(
+      `INSERT INTO organizations (id, name, slug, organization_type, status, created_at, updated_at)
+       VALUES ('org_factory_mat', 'Materialized Factory', 'org-factory-mat', 'factory', 'active', '${now}', '${now}')`,
+    );
+
+    const invite = await h.accountService.createInvitation(admin, {
+      email: 'factory-mat@example.test',
+      role: 'factory',
+      organizationId: 'org_factory_mat',
+      organizationName: 'Materialized Factory',
+    });
+    const factoryLogin = await h.accountService.acceptInvitation({
+      rawToken: invite.rawToken,
+      displayName: 'Materialized Factory QA',
+      password: 'FactoryPassword!2026',
+    });
+    const factoryActor: ActorIdentity = {
+      userId: factoryLogin.user.id,
+      displayName: factoryLogin.user.displayName,
+      email: factoryLogin.user.email,
+      role: 'factory',
+      organizationId: 'org_factory_mat',
+      organizationName: 'Materialized Factory',
+      isDevelopmentFixture: false,
+      accountStatus: 'active',
+    };
+
+    // 1. Alpha submitted project with divergent working draft + factory sharing
+    const p1 = await h.store.createProject(custAlpha, {
+      styleCode: 'MAT-001',
+      styleName: 'Alpine Shell Jacket',
+      categoryId: 'jackets_outerwear',
+      seasonOrCollection: 'FW26 Alpine',
+      customerReference: 'REF-ALP-01',
+      folder: 'Outerwear',
+    });
+    await h.store.setProjectFavorite(custAlpha, p1.id, true);
+    await h.workflowService.createSubmission(custAlpha, p1.id, {
+      confirmedByUser: true,
+      title: 'Alpine Sub 1',
+      customerNotes: 'Initial snapshot',
+      includeSubmissionPdf: false,
+    });
+    const p1Loaded = await h.store.getProjectById(custAlpha, p1.id);
+    await h.store.updateProject(custAlpha, {
+      project: {
+        ...p1Loaded,
+        style: { ...p1Loaded.style, styleName: 'Alpine Shell Jacket UNSUBMITTED DRAFT' },
+        organization: { ...p1Loaded.organization, folder: 'Draft Only Folder', isFavorite: false, tags: ['draft-tag'] },
+      },
+    });
+    await h.store.setFactorySharing(staff, p1.id, ['org_factory_mat']);
+
+    // 2. Beta submitted project (NOT shared with factory) + review_status updated to accepted
+    const p2 = await h.store.createProject(custBeta, {
+      styleCode: 'MAT-002',
+      styleName: 'Merino Base Tee',
+      categoryId: 'tshirts_polos',
+      seasonOrCollection: 'SS26 Core',
+      customerReference: 'REF-MER-02',
+      folder: 'Core Basics',
+    });
+    await h.workflowService.createSubmission(custBeta, p2.id, {
+      confirmedByUser: true,
+      title: 'Merino Sub 1',
+      customerNotes: 'Ready for review',
+      includeSubmissionPdf: false,
+    });
+    h.store.driver
+      .prepare(`UPDATE submissions SET review_status = 'accepted' WHERE project_id = ?`)
+      .bind(p2.id)
+      .runSync();
+
+    // 3. Alpha archived project
+    const p3 = await h.store.createProject(custAlpha, {
+      styleCode: 'MAT-003',
+      styleName: 'Archived Fleece',
+      categoryId: 'hoodies_sweatshirts',
+      folder: 'Archive',
+    });
+    await h.store.archiveProject(custAlpha, p3.id);
+
+    // 4. Internal staff project
+    await h.store.createProject(staff, {
+      styleCode: 'MAT-INT-01',
+      styleName: 'Internal Block Pant',
+      categoryId: 'shorts_trousers_leggings',
+      folder: 'Internal',
+    });
+
+    const recorder = instrumentDriver(h.store.driver);
+    const hasPayloadRead = (queries: RecordedQuery[]) =>
+      queries.some((q) => /\b(payload_json|immutable_payload_json)\b/i.test(q.sql));
+
+    // A. Verify populated summary_json queries execute ZERO payload_json / immutable_payload_json reads across all roles
+    const roleHeaders: Array<{ label: string; headers: Record<string, string>; actor: ActorIdentity }> = [
+      { label: 'customer_alpha', headers: { 'x-dev-actor-fixture': 'customer_alpha' }, actor: custAlpha },
+      { label: 'customer_beta', headers: { 'x-dev-actor-fixture': 'customer_beta' }, actor: custBeta },
+      { label: 'run_staff', headers: { 'x-dev-actor-fixture': 'run_staff' }, actor: staff },
+      { label: 'run_admin', headers: { 'x-dev-actor-fixture': 'run_admin' }, actor: admin },
+      {
+        label: 'factory',
+        headers: { cookie: `${SESSION_COOKIE_NAME}=${factoryLogin.rawSessionToken}` },
+        actor: factoryActor,
+      },
+    ];
+
+    for (const { label, headers, actor } of roleHeaders) {
+      recorder.reset();
+      const res = await fetch(`${srv.baseUrl}/api/v1/projects?view=summary`, { headers });
+      assert.equal(res.status, 200);
+      const body = (await res.json()) as { projects: ProjectListEntry[] };
+      assert.equal(
+        hasPayloadRead(recorder.queries),
+        false,
+        `Populated summary query for ${label} must not read payload_json or immutable_payload_json:\n${recorder.queries.map((q) => q.sql).join('\n---\n')}`,
+      );
+
+      // Verify exact field-for-field parity with legacyListSummaryReference (default filter: all_active, updated_desc)
+      const expected = await legacyListSummaryReference(h.store, h.workflowService, actor, {
+        lifecycleState: 'all_active',
+        sortBy: 'updated_desc',
+      });
+      // Compare JSON-normalized shapes (HTTP JSON omits undefined optional properties)
+      assert.deepEqual(
+        body.projects,
+        JSON.parse(JSON.stringify(expected)),
+        `HTTP summary parity mismatch for ${label}`,
+      );
+    }
+
+    // B. Verify exact in-process parity across all filters and sort orders
+    const filterMatrix: Array<ProjectListFilter | undefined> = [
+      undefined,
+      { lifecycleState: 'all_active', sortBy: 'updated_desc' },
+      { lifecycleState: 'all', sortBy: 'updated_asc' },
+      { lifecycleState: 'archived', sortBy: 'name_asc' },
+      { lifecycleState: 'submitted', sortBy: 'code_asc' },
+      { lifecycleState: 'reviewed', sortBy: 'updated_desc' },
+      { categoryId: 'jackets_outerwear', folder: 'Outerwear', onlyFavorites: true },
+      { searchQuery: 'REF-ALP-01' },
+      { searchQuery: 'draft-tag' },
+    ];
+    for (const { label, actor } of roleHeaders) {
+      for (const filter of filterMatrix) {
+        const expected = await legacyListSummaryReference(h.store, h.workflowService, actor, filter);
+        recorder.reset();
+        const summaryEntries = await h.store.listProjectSummaries(actor, filter);
+        assert.equal(
+          hasPayloadRead(recorder.queries),
+          false,
+          `listProjectSummaries for ${label} filter=${JSON.stringify(filter)} must not read payload columns`,
+        );
+        const latestMap = await h.workflowService.getLatestSubmissionSummariesByProjectIds(
+          actor,
+          summaryEntries.map((e) => e.id),
+        );
+        const actual = summaryEntries.map((entry) => {
+          const latest = latestMap.get(entry.id);
+          return latest ? { ...entry, latestSubmission: latest } : entry;
+        });
+        assert.deepEqual(actual, expected, `Parity mismatch for ${label} filter=${JSON.stringify(filter)}`);
+      }
+    }
+
+    // C. Verify external staff/factory immediately reflect setFactorySharing and never leak unsubmitted drafts
+    const staffBeforeUnshare = await h.store.listProjectSummaries(staff);
+    const staffP1 = staffBeforeUnshare.find((e) => e.id === p1.id);
+    assert.equal(staffP1?.style.styleName, 'Alpine Shell Jacket', 'Staff must see submitted snapshot, not draft edit');
+    assert.equal(staffP1?.organization.folder, 'Outerwear');
+
+    const factoryBeforeUnshare = await h.store.listProjectSummaries(factoryActor);
+    assert.deepEqual(
+      factoryBeforeUnshare.map((e) => e.id),
+      [p1.id],
+    );
+    await h.store.setFactorySharing(staff, p1.id, []);
+    const factoryAfterUnshare = await h.store.listProjectSummaries(factoryActor);
+    assert.equal(factoryAfterUnshare.length, 0, 'Revoking factory sharing must immediately hide pack from factory');
+    await h.store.setFactorySharing(staff, p1.id, ['org_factory_mat']);
+
+    // D. Verify lazy fallback and transparent backfill when summary_json is NULL (legacy database rows)
+    h.store.driver.exec('UPDATE projects SET summary_json = NULL; UPDATE submissions SET summary_json = NULL;');
+
+    for (const { label, actor } of [
+      { label: 'customer_alpha', actor: custAlpha },
+      { label: 'run_staff', actor: staff },
+      { label: 'factory', actor: factoryActor },
+    ]) {
+      const expected = await legacyListSummaryReference(h.store, h.workflowService, actor, {
+        lifecycleState: 'all',
+        sortBy: 'updated_desc',
+      });
+      const fallbackEntries = await h.store.listProjectSummaries(actor, {
+        lifecycleState: 'all',
+        sortBy: 'updated_desc',
+      });
+      const latestMap = await h.workflowService.getLatestSubmissionSummariesByProjectIds(
+        actor,
+        fallbackEntries.map((e) => e.id),
+      );
+      const actual = fallbackEntries.map((entry) => {
+        const latest = latestMap.get(entry.id);
+        return latest ? { ...entry, latestSubmission: latest } : entry;
+      });
+      assert.deepEqual(actual, expected, `Legacy NULL summary_json fallback parity mismatch for ${label}`);
+    }
+
+    // Verify all accessed summary_json columns were backfilled and subsequent calls do zero payload reads
+    const nullCounts = h.store.driver
+      .prepare(
+        `SELECT
+          (SELECT COUNT(*) FROM projects WHERE summary_json IS NULL) AS null_projects,
+          (SELECT COUNT(*) FROM submissions WHERE summary_json IS NULL) AS null_submissions`,
+      )
+      .firstSync<{ null_projects: number; null_submissions: number }>();
+    assert.equal(nullCounts?.null_projects, 0, 'All accessed projects.summary_json rows must be backfilled');
+    assert.equal(nullCounts?.null_submissions, 0, 'All accessed submissions.summary_json rows must be backfilled');
+
+    for (const { label, headers } of roleHeaders) {
+      recorder.reset();
+      const res = await fetch(`${srv.baseUrl}/api/v1/projects?view=summary`, { headers });
+      assert.equal(res.status, 200);
+      assert.equal(
+        hasPayloadRead(recorder.queries),
+        false,
+        `Post-backfill summary query for ${label} must execute zero payload_json/immutable_payload_json reads`,
+      );
+    }
+  } finally {
+    await srv.close();
+    h.cleanup();
+  }
+});
