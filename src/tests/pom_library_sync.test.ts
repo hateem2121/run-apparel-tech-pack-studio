@@ -593,3 +593,46 @@ test('Migration 0016 widens project_library_links to include pom while preservin
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('API routes enforce rate limiting when API_RATE_LIMIT_MAX is exceeded', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-pom-ratelimit-test-'));
+  const dbPath = path.join(tmpDir, 'ratelimit.sqlite');
+  const r2Dir = path.join(tmpDir, 'r2');
+
+  const driver = new NodeSqliteD1Driver(dbPath);
+  const r2Driver = new EphemeralFilesystemR2Driver(r2Dir);
+  const store = new SqliteTechPackStore(driver);
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    NODE_ENV: 'test',
+    ALLOW_DEV_AUTH_FIXTURES: 'true',
+    API_RATE_LIMIT_MAX: '2',
+  };
+  const accountService = new AccountSessionService(driver, { env });
+  const app = createTechPackExpressApp({
+    projectStore: store,
+    r2Driver,
+    accountService,
+    autoBackup: null,
+    env,
+  });
+
+  const server = app.listen(0);
+  const port = (server.address() as AddressInfo).port;
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    const first = await fetch(`${baseUrl}/api/v1/library/poms`);
+    assert.equal(first.status, 200);
+    const second = await fetch(`${baseUrl}/api/v1/library/poms`);
+    assert.equal(second.status, 200);
+    const third = await fetch(`${baseUrl}/api/v1/library/poms`);
+    assert.equal(third.status, 429);
+    const body = (await third.json()) as { error?: string };
+    assert.match(body.error ?? '', /too many requests/i);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    driver.close?.();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
