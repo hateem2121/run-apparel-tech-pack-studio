@@ -25,7 +25,9 @@ import { AppErrorBoundary } from '../ui/components/AppErrorBoundary';
 import { Button } from '../ui/components/Button';
 import { StatusMessage } from '../ui/components/StatusMessage';
 import { EDITOR, IMPORT_FLOW } from '../ui/copy/terms';
+import { type AutosaveState, combineSaveStates } from '../ui/editor/autosaveHelpers';
 import type { CustomerReplyDraft } from '../ui/editor/check/checkHelpers';
+import type { CostingFlushHandle } from '../ui/editor/costing/CostingPage';
 import { EditorBanners } from '../ui/editor/EditorBanners';
 import { EditorFrame, type EditorPlace, type MoreAction } from '../ui/editor/EditorFrame';
 import { createEditorHistory } from '../ui/editor/editorHistory';
@@ -144,6 +146,7 @@ export interface ProjectWorkspaceProps {
   onSubmissionCommitted?: () => Promise<void> | void;
   onStatusMessage?: (type: 'success' | 'error', message: string) => void;
   onCostingDirtyChange?: (dirty: boolean) => void;
+  onRegisterCostingFlush?: (handle: CostingFlushHandle | null) => void;
 }
 
 export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
@@ -179,6 +182,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   onSubmissionCommitted,
   onStatusMessage,
   onCostingDirtyChange,
+  onRegisterCostingFlush,
 }) => {
   // Step 2 measurements layout (Cards or Table) is this person's own choice, not the pack's.
   const [measurementLayout, setMeasurementLayout] = useMeasurementLayout(activeActor.userId, project.editingMode);
@@ -189,6 +193,16 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
 
   // Where the person is: one of the seven steps, "Check and send" or (staff) "Costing".
   const [place, setPlace] = useState<EditorPlace>('style');
+  const [costingSaveState, setCostingSaveState] = useState<AutosaveState>('saved');
+  const costingFlushRef = useRef<CostingFlushHandle | null>(null);
+  const handleRegisterCostingFlush = useCallback(
+    (handle: CostingFlushHandle | null) => {
+      costingFlushRef.current = handle;
+      onRegisterCostingFlush?.(handle);
+    },
+    [onRegisterCostingFlush],
+  );
+  const effectiveSaveState = combineSaveStates(autosaveStatus, costingSaveState);
 
   // One undo list for the whole pack (Plan 3, Task 3).
   const historyRef = useRef(createEditorHistory());
@@ -207,6 +221,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
     setHistoryTick((tick) => tick + 1);
     setUndoStatus('');
     setPendingFocusTarget(null);
+    setCostingSaveState('saved');
   }, [project.id]);
 
   useEffect(() => {
@@ -384,19 +399,49 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
     setPlace('measurements');
   }, []);
 
+  const flushCostingBeforeLeave = useCallback(async (): Promise<boolean> => {
+    if (placeRef.current !== 'costing') return true;
+    if (!costingFlushRef.current) return true;
+    return costingFlushRef.current.flush();
+  }, []);
+
+  const handleTopBarSave = useCallback(async () => {
+    if (isReadOnly) return;
+    if (placeRef.current === 'costing') {
+      if (autosaveStatus !== 'saved') {
+        await onSaveProject(false);
+      }
+      await costingFlushRef.current?.flush();
+      return;
+    }
+    await onSaveProject(false);
+  }, [isReadOnly, autosaveStatus, onSaveProject]);
+
+  const requestPlaceChange = useCallback(
+    async (next: EditorPlace) => {
+      if (next !== 'costing') {
+        const ok = await flushCostingBeforeLeave();
+        if (!ok) return;
+      }
+      setActiveTool(null);
+      setPendingFocusTarget(null);
+      setPlace(next);
+    },
+    [flushCostingBeforeLeave],
+  );
+
   // Keyboard shortcut Ctrl+S / Cmd+S to save changes (flushing any active focused input first)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
-        if (placeRef.current === 'costing') return;
         e.preventDefault();
         const previousActiveElement = document.activeElement instanceof HTMLElement ? document.activeElement : null;
         if (previousActiveElement && previousActiveElement !== document.body) {
           previousActiveElement.blur();
         }
         window.setTimeout(() => {
-          if (!isReadOnly && autosaveStatus !== 'saving') {
-            void onSaveProject(false);
+          if (!isReadOnly && effectiveSaveState !== 'saving') {
+            void handleTopBarSave();
           }
           if (isElementFocusableAfterFlush(previousActiveElement)) {
             focusWithoutScroll(previousActiveElement);
@@ -406,7 +451,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isReadOnly, autosaveStatus, onSaveProject]);
+  }, [isReadOnly, effectiveSaveState, handleTopBarSave]);
 
   const baseSizeEntry = useMemo(() => {
     const ordered = [...project.sizeSystem.sizes].sort((a, b) => a.sortOrder - b.sortOrder);
@@ -519,8 +564,13 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   const costingMode = isStaffCosting ? 'staff' : 'brand';
   const status = useMemo(() => stepStatus(project, validationReport), [project, validationReport]);
 
-  const applyHistory = (redo: boolean) => {
+  const applyHistory = async (redo: boolean) => {
     if (isReadOnly) return;
+    if (redo ? !historyRef.current.canRedo() : !historyRef.current.canUndo()) return;
+    if (placeRef.current === 'costing') {
+      const ok = await flushCostingBeforeLeave();
+      if (!ok) return;
+    }
     const step = redo ? historyRef.current.redo(projectRef.current) : historyRef.current.undo(projectRef.current);
     if (!step) return;
     setHistoryTick((tick) => tick + 1);
@@ -553,7 +603,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
       const target = event.target instanceof Element ? event.target : null;
       if (target?.closest('[role="dialog"], [data-own-undo]')) return;
       event.preventDefault();
-      applyHistoryRef.current(redo);
+      void applyHistoryRef.current(redo);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -585,11 +635,14 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
     if (key.startsWith('unit:')) handleConvertProjectUnit(key.slice(5) as MeasurementUnit);
     else if (key === 'import') setImportOpen(true);
     else if (key === 'past_imports') setPastImportsOpen(true);
-    else if (key === 'pdf') setActiveTool('pdf_publisher');
-    else if (key === 'duplicate') void onDuplicateProject(project.id);
+    else if (key === 'pdf') {
+      void flushCostingBeforeLeave().then((ok) => {
+        if (ok) setActiveTool('pdf_publisher');
+      });
+    } else if (key === 'duplicate') void onDuplicateProject(project.id);
     else if (key === 'download') void onExportBackup(project.id);
     else if (key === 'template') void handlePreviewTemplateMigration();
-    else if (key === 'redo') applyHistory(true);
+    else if (key === 'redo') void applyHistory(true);
   };
 
   const templateNotice = project.sourceTemplate && (
@@ -630,17 +683,15 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
     <EditorFrame
       packName={project.style.styleName || project.style.styleCode}
       styleCode={project.style.styleCode}
-      saveState={autosaveStatus}
+      saveState={effectiveSaveState}
       hasConflict={Boolean(conflictError)}
       isReadOnly={isReadOnly}
-      onSave={() => void onSaveProject(false)}
+      onSave={() => void handleTopBarSave()}
       onBack={onBackToDashboard}
       visibleStepKeys={visibleStepKeys}
       place={place}
       onPlaceChange={(next) => {
-        setActiveTool(null);
-        setPendingFocusTarget(null);
-        setPlace(next);
+        void requestPlaceChange(next);
       }}
       status={status}
       checkSummary={
@@ -684,7 +735,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                 variant="quiet"
                 aria-label={EDITOR.undo}
                 isDisabled={!historyRef.current.canUndo()}
-                onPress={() => applyHistory(false)}
+                onPress={() => void applyHistory(false)}
               >
                 <Undo2 aria-hidden className="size-5" />
               </Button>
@@ -694,7 +745,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                   variant="quiet"
                   aria-label={EDITOR.redo}
                   isDisabled={!historyRef.current.canRedo()}
-                  onPress={() => applyHistory(true)}
+                  onPress={() => void applyHistory(true)}
                 >
                   <Redo2 aria-hidden className="size-5" />
                 </Button>
@@ -745,8 +796,11 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
               onProjectUpdated={onAdoptProject}
               onGoToProjects={onBackToDashboard}
               onNavigateToStep={(targetStep, extraFields) => {
-                setPlace(targetStep);
-                focusSection(extraFields ? IMPORTED_EXTRA_FIELDS_SECTION_ID : undefined);
+                void flushCostingBeforeLeave().then((ok) => {
+                  if (!ok) return;
+                  setPlace(targetStep);
+                  focusSection(extraFields ? IMPORTED_EXTRA_FIELDS_SECTION_ID : undefined);
+                });
               }}
             />
           </WorkspaceTool>
@@ -1000,7 +1054,14 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
             {/* COSTING (FULL FOR STAFF/ADMIN, TARGET COSTING FOR CUSTOMERS) */}
             {canSeeCosting && place === 'costing' && (
               <WorkspaceTool projectId={project.id} label="costing">
-                <LazyCostingPage project={project} mode={costingMode} onDirtyChange={onCostingDirtyChange} />
+                <LazyCostingPage
+                  project={project}
+                  mode={costingMode}
+                  isReadOnly={isReadOnly}
+                  onDirtyChange={onCostingDirtyChange}
+                  onSaveStateChange={setCostingSaveState}
+                  onRegisterFlush={handleRegisterCostingFlush}
+                />
               </WorkspaceTool>
             )}
           </>

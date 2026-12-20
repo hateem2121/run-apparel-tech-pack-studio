@@ -22,6 +22,7 @@ import { Button } from '../../components/Button';
 import { SelectWithCustom } from '../../components/SelectWithCustom';
 import { TextField } from '../../components/TextField';
 import { COSTING_PAGE } from '../../copy/terms';
+import { type AutosaveState, createSerializedAutosaveController } from '../autosaveHelpers';
 import {
   buildCostingCsv,
   describeCostingTotals,
@@ -30,11 +31,21 @@ import {
   parseSignedNumber,
 } from './costingHelpers';
 
+export type CostingFlushHandle = {
+  flush: () => Promise<boolean>;
+  getLastError: () => string | null;
+};
+
 export type CostingPageProps = {
   project: TechPackProject;
   mode?: CostingAudience;
+  isReadOnly?: boolean;
   onDirtyChange?: (dirty: boolean) => void;
+  onSaveStateChange?: (state: AutosaveState) => void;
+  onRegisterFlush?: (handle: CostingFlushHandle | null) => void;
 };
+
+const COSTING_AUTOSAVE_DELAY_MS = 1200;
 
 const BRAND_OTHER_COSTS = [
   ['washingFinishing', 'Washing and finishing'],
@@ -57,7 +68,7 @@ function nextDefaultMoq(tiers: MoqTier[]): number {
 const INCOTERMS = ['FOB', 'CIF', 'DDP', 'EXW', 'other'] as const;
 
 const inputStyle =
-  'min-h-11 w-full min-w-[72px] rounded-button border border-line-control bg-raised px-3 font-mono text-body text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus';
+  'min-h-11 w-full min-w-[72px] rounded-button border border-line-control bg-raised px-3 font-mono text-body text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-60';
 
 /**
  * Costing page: full internal factory costing for staff/admin, and brand target-costing
@@ -65,42 +76,141 @@ const inputStyle =
  * Stacks into clean cards on phones/tablets so the page never scrolls sideways at 320px,
  * and shows totals in both plain words and numbers.
  */
-export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingPageProps) {
+export function CostingPage({
+  project,
+  mode = 'staff',
+  isReadOnly = false,
+  onDirtyChange,
+  onSaveStateChange,
+  onRegisterFlush,
+}: CostingPageProps) {
   const desktop = useMediaQuery('(min-width: 1024px)');
   const [sheet, setSheet] = useState<CostingSheetLike | null>(null);
   const [audience, setAudience] = useState<CostingAudience>(mode);
-  const [stateVersion, setStateVersion] = useState(0);
-  const [dirty, setDirty] = useState(false);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
 
   const effectiveMode: CostingAudience = mode === 'brand' || audience === 'brand' ? 'brand' : 'staff';
   const isStaff = effectiveMode === 'staff';
   const staffSheet = isStaff && sheet ? (sheet as CostingSheet) : null;
+
+  const sheetRef = useRef<CostingSheetLike | null>(null);
+  const stateVersionRef = useRef(0);
+  const dirtyRef = useRef(false);
+  const editSeqRef = useRef(0);
+  const lastErrorRef = useRef<string | null>(null);
+  const mountedRef = useRef(true);
+  const loadRequestIdRef = useRef(0);
+  const isReadOnlyRef = useRef(isReadOnly);
+  isReadOnlyRef.current = isReadOnly;
+  const isStaffRef = useRef(isStaff);
+  isStaffRef.current = isStaff;
+  const projectIdRef = useRef(project.id);
+  projectIdRef.current = project.id;
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  onDirtyChangeRef.current = onDirtyChange;
+  const onSaveStateChangeRef = useRef(onSaveStateChange);
+  onSaveStateChangeRef.current = onSaveStateChange;
+  const autosaveControllerRef = useRef<ReturnType<typeof createSerializedAutosaveController> | null>(null);
 
   useEffect(() => {
     setAudience(mode);
   }, [mode]);
 
   useEffect(() => {
-    onDirtyChange?.(dirty);
-    return () => onDirtyChange?.(false);
-  }, [dirty, onDirtyChange]);
-  const [saving, setSaving] = useState(false);
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
-  const loadRequestIdRef = useRef(0);
+    if (isReadOnly) {
+      autosaveControllerRef.current?.cancel();
+    }
+  }, [isReadOnly]);
+
+  const performSave = useCallback(async (): Promise<boolean> => {
+    const currentSheet = sheetRef.current;
+    if (!currentSheet || isReadOnlyRef.current) return true;
+    const saveProjectId = projectIdRef.current;
+    const saveEditSeq = editSeqRef.current;
+    const saveStateVersion = stateVersionRef.current;
+    const saveAsStaff = isStaffRef.current;
+
+    lastErrorRef.current = null;
+    onSaveStateChangeRef.current?.('saving');
+
+    try {
+      const payload = saveAsStaff
+        ? CostingSheetSchema.parse(currentSheet)
+        : BrandCostingSheetSchema.parse(currentSheet);
+      const { costing } = await techPackApiClient.saveProjectCosting(saveProjectId, payload, saveStateVersion);
+      if (projectIdRef.current !== saveProjectId) return true;
+
+      stateVersionRef.current = costing.stateVersion;
+      if (mountedRef.current && costing.audience) {
+        setAudience(costing.audience);
+      }
+
+      if (editSeqRef.current === saveEditSeq) {
+        sheetRef.current = costing.sheet;
+        dirtyRef.current = false;
+        if (mountedRef.current) {
+          setSheet(costing.sheet);
+          setDrafts({});
+          setMessage(null);
+        }
+        onDirtyChangeRef.current?.(false);
+        onSaveStateChangeRef.current?.('saved');
+      }
+      return true;
+    } catch (error) {
+      const errorText = error instanceof Error ? error.message : 'The costing could not be saved.';
+      lastErrorRef.current = errorText;
+      if (mountedRef.current) {
+        setMessage({
+          tone: 'error',
+          text: errorText,
+        });
+      }
+      onDirtyChangeRef.current?.(true);
+      onSaveStateChangeRef.current?.('error');
+      return false;
+    }
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const controller = createSerializedAutosaveController({
+      delayMs: COSTING_AUTOSAVE_DELAY_MS,
+      canSave: () => Boolean(sheetRef.current) && !isReadOnlyRef.current,
+      isDirty: () => dirtyRef.current,
+      performSave,
+    });
+    autosaveControllerRef.current = controller;
+    onRegisterFlush?.({
+      flush: () => controller.flush(),
+      getLastError: () => lastErrorRef.current,
+    });
+    return () => {
+      mountedRef.current = false;
+      controller.cancel();
+      autosaveControllerRef.current = null;
+      onRegisterFlush?.(null);
+    };
+  }, [onRegisterFlush, performSave]);
 
   const loadCosting = useCallback(async () => {
     const requestId = ++loadRequestIdRef.current;
+    autosaveControllerRef.current?.cancel();
     setMessage(null);
     try {
       const { costing } = await techPackApiClient.getProjectCosting(project.id);
       if (loadRequestIdRef.current !== requestId) return;
+      sheetRef.current = costing.sheet;
+      stateVersionRef.current = costing.stateVersion;
+      dirtyRef.current = false;
+      lastErrorRef.current = null;
       setSheet(costing.sheet);
       if (costing.audience) setAudience(costing.audience);
-      setStateVersion(costing.stateVersion);
-      setDirty(false);
       setDrafts({});
       setMessage(null);
+      onDirtyChangeRef.current?.(false);
+      onSaveStateChangeRef.current?.('saved');
     } catch (error) {
       if (loadRequestIdRef.current !== requestId) return;
       setMessage({
@@ -120,42 +230,49 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
   const result = useMemo(() => (sheet ? computeCosting(sheet) : null), [sheet]);
 
   const update = (patch: Partial<CostingSheet>) => {
-    if (!sheet) return;
-    setSheet({ ...sheet, ...patch } as CostingSheetLike);
-    setDirty(true);
+    if (!sheetRef.current || isReadOnlyRef.current) return;
+    const nextSheet = { ...sheetRef.current, ...patch } as CostingSheetLike;
+    sheetRef.current = nextSheet;
+    editSeqRef.current += 1;
+    dirtyRef.current = true;
+    lastErrorRef.current = null;
+    setSheet(nextSheet);
     setMessage(null);
+    onDirtyChangeRef.current?.(true);
+    onSaveStateChangeRef.current?.('unsaved_changes');
+    autosaveControllerRef.current?.schedule();
   };
 
   const setLine = (id: string, patch: Partial<CostLine>) => {
-    if (!sheet) return;
+    if (!sheetRef.current || isReadOnlyRef.current) return;
     update({
-      materialLines: sheet.materialLines.map((line) => (line.id === id ? { ...line, ...patch } : line)),
+      materialLines: sheetRef.current.materialLines.map((line) => (line.id === id ? { ...line, ...patch } : line)),
     });
   };
 
   const setLandedCost = (patch: Partial<LandedCostInputs>) => {
-    if (!sheet) return;
+    if (!sheetRef.current || isReadOnlyRef.current) return;
     update({
       landedCosts: {
-        freightPerUnit: sheet.landedCosts?.freightPerUnit ?? null,
-        dutyPct: sheet.landedCosts?.dutyPct ?? null,
-        insurancePerUnit: sheet.landedCosts?.insurancePerUnit ?? null,
+        freightPerUnit: sheetRef.current.landedCosts?.freightPerUnit ?? null,
+        dutyPct: sheetRef.current.landedCosts?.dutyPct ?? null,
+        insurancePerUnit: sheetRef.current.landedCosts?.insurancePerUnit ?? null,
         ...patch,
       },
     });
   };
 
   const setMoqTier = (id: string, patch: Partial<MoqTier>) => {
-    if (!sheet) return;
+    if (!sheetRef.current || isReadOnlyRef.current) return;
     update({
-      moqTiers: (sheet.moqTiers ?? []).map((tier) => (tier.id === id ? { ...tier, ...patch } : tier)),
+      moqTiers: (sheetRef.current.moqTiers ?? []).map((tier) => (tier.id === id ? { ...tier, ...patch } : tier)),
     });
   };
 
   const setQuote = (id: string, patch: Partial<FactoryQuote>) => {
-    if (!sheet) return;
+    if (!sheetRef.current || isReadOnlyRef.current) return;
     update({
-      quotes: sheet.quotes.map((quote) => (quote.id === id ? { ...quote, ...patch } : quote)),
+      quotes: sheetRef.current.quotes.map((quote) => (quote.id === id ? { ...quote, ...patch } : quote)),
     });
   };
 
@@ -163,11 +280,13 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
     key in drafts ? drafts[key] : saved === null ? '' : String(saved);
 
   const onNumChange = (key: string, raw: string, apply: (value: number | null) => void) => {
+    if (isReadOnlyRef.current) return;
     setDrafts((prev) => ({ ...prev, [key]: raw }));
     apply(parseNonNegativeNumber(raw));
   };
 
   const onSignedNumChange = (key: string, raw: string, apply: (value: number | null) => void) => {
+    if (isReadOnlyRef.current) return;
     setDrafts((prev) => ({ ...prev, [key]: raw }));
     apply(parseSignedNumber(raw));
   };
@@ -179,39 +298,6 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
       return next;
     });
   };
-
-  const save = useCallback(async () => {
-    if (!sheet) return;
-    setSaving(true);
-    try {
-      const payload = isStaff ? CostingSheetSchema.parse(sheet) : BrandCostingSheetSchema.parse(sheet);
-      const { costing } = await techPackApiClient.saveProjectCosting(project.id, payload, stateVersion);
-      setSheet(costing.sheet);
-      if (costing.audience) setAudience(costing.audience);
-      setStateVersion(costing.stateVersion);
-      setDirty(false);
-      setDrafts({});
-      setMessage({ tone: 'ok', text: 'Costing saved.' });
-    } catch (error) {
-      setMessage({
-        tone: 'error',
-        text: error instanceof Error ? error.message : 'The costing could not be saved.',
-      });
-    } finally {
-      setSaving(false);
-    }
-  }, [sheet, isStaff, project.id, stateVersion]);
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
-        event.preventDefault();
-        if (sheet && dirty && !saving) void save();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [sheet, dirty, saving, save]);
 
   const downloadCsv = () => {
     if (!sheet || !result) return;
@@ -232,9 +318,6 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
             <Button variant="quiet" isDisabled={!sheet} onPress={downloadCsv}>
               <Download className="size-4" aria-hidden />
               {COSTING_PAGE.downloadCsv}
-            </Button>
-            <Button isDisabled={!sheet || !dirty || saving} onPress={() => void save()}>
-              {saving ? COSTING_PAGE.saving : dirty ? COSTING_PAGE.saveCosting : COSTING_PAGE.saved}
             </Button>
           </div>
         </div>
@@ -332,6 +415,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
               <TextField
                 label="Cost currency"
                 value={sheet.costCurrency}
+                isDisabled={isReadOnly}
                 onChange={(value) => {
                   const code = value.toUpperCase().replace(/[^A-Z]/g, '');
                   if (code.length <= 3) update({ costCurrency: code });
@@ -340,6 +424,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
               <TextField
                 label="Quote currency"
                 value={sheet.quoteCurrency}
+                isDisabled={isReadOnly}
                 onChange={(value) => {
                   const code = value.toUpperCase().replace(/[^A-Z]/g, '');
                   if (code.length <= 3) update({ quoteCurrency: code });
@@ -352,6 +437,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                 <input
                   type="text"
                   inputMode="decimal"
+                  disabled={isReadOnly}
                   className={inputStyle}
                   value={numValue('exchangeRate', sheet.exchangeRate)}
                   onChange={(e) =>
@@ -366,6 +452,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                 <span className="text-body font-semibold text-text">Rate date</span>
                 <input
                   type="date"
+                  disabled={isReadOnly}
                   className={inputStyle}
                   value={sheet.exchangeRateDate ?? ''}
                   onChange={(e) => update({ exchangeRateDate: e.target.value || undefined })}
@@ -376,6 +463,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                 <input
                   type="text"
                   inputMode="numeric"
+                  disabled={isReadOnly}
                   className={inputStyle}
                   value={numValue('orderQuantity', sheet.orderQuantity)}
                   onChange={(e) =>
@@ -399,10 +487,15 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                 {COSTING_PAGE.materialsTitle} ({sheet.materialLines.length})
               </h3>
               <div className="flex flex-wrap gap-2">
-                <Button variant="quiet" onPress={() => update(fillCostLinesFromBom(sheet, project))}>
+                <Button
+                  variant="quiet"
+                  isDisabled={isReadOnly}
+                  onPress={() => update(fillCostLinesFromBom(sheet, project))}
+                >
                   {COSTING_PAGE.fillFromParts}
                 </Button>
                 <Button
+                  isDisabled={isReadOnly}
                   onPress={() =>
                     update({
                       materialLines: [
@@ -465,6 +558,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                             <input
                               type="text"
                               aria-label={`Line ${index + 1} description`}
+                              disabled={isReadOnly}
                               className={inputStyle}
                               maxLength={140}
                               value={line.description}
@@ -476,6 +570,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                               type="text"
                               inputMode="decimal"
                               aria-label={`Amount, line ${index + 1}`}
+                              disabled={isReadOnly}
                               className={inputStyle}
                               value={numValue(`${line.id}-cons`, line.consumption)}
                               onChange={(e) =>
@@ -490,6 +585,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                             <input
                               type="text"
                               aria-label={`Unit, line ${index + 1}`}
+                              disabled={isReadOnly}
                               className={inputStyle}
                               maxLength={16}
                               value={line.unit}
@@ -501,6 +597,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                               type="text"
                               inputMode="decimal"
                               aria-label={`Waste %, line ${index + 1}`}
+                              disabled={isReadOnly}
                               className={inputStyle}
                               value={numValue(`${line.id}-waste`, line.wastePct)}
                               onChange={(e) =>
@@ -516,6 +613,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                               type="text"
                               inputMode="decimal"
                               aria-label={`Price (${sheet.costCurrency}), line ${index + 1}`}
+                              disabled={isReadOnly}
                               className={inputStyle}
                               value={numValue(`${line.id}-price`, line.unitPrice)}
                               onChange={(e) =>
@@ -535,6 +633,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                             <Button
                               variant="quiet"
                               aria-label={`Remove line ${index + 1}`}
+                              isDisabled={isReadOnly}
                               onPress={() =>
                                 update({
                                   materialLines: sheet.materialLines.filter((entry) => entry.id !== line.id),
@@ -566,6 +665,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                         <Button
                           variant="quiet"
                           aria-label={`Remove line ${index + 1}`}
+                          isDisabled={isReadOnly}
                           onPress={() =>
                             update({
                               materialLines: sheet.materialLines.filter((entry) => entry.id !== line.id),
@@ -578,6 +678,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                       <TextField
                         label={`Line ${index + 1} description`}
                         value={line.description}
+                        isDisabled={isReadOnly}
                         onChange={(description) => setLine(line.id, { description: description.slice(0, 140) })}
                       />
                       <div className="grid grid-cols-2 gap-3">
@@ -587,6 +688,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                             type="text"
                             inputMode="decimal"
                             aria-label={`Amount, line ${index + 1}`}
+                            disabled={isReadOnly}
                             className={inputStyle}
                             value={numValue(`${line.id}-cons`, line.consumption)}
                             onChange={(e) =>
@@ -602,6 +704,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                           <input
                             type="text"
                             aria-label={`Unit, line ${index + 1}`}
+                            disabled={isReadOnly}
                             className={inputStyle}
                             maxLength={16}
                             value={line.unit}
@@ -614,6 +717,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                             type="text"
                             inputMode="decimal"
                             aria-label={`Waste %, line ${index + 1}`}
+                            disabled={isReadOnly}
                             className={inputStyle}
                             value={numValue(`${line.id}-waste`, line.wastePct)}
                             onChange={(e) =>
@@ -630,6 +734,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                             type="text"
                             inputMode="decimal"
                             aria-label={`Price (${sheet.costCurrency}), line ${index + 1}`}
+                            disabled={isReadOnly}
                             className={inputStyle}
                             value={numValue(`${line.id}-price`, line.unitPrice)}
                             onChange={(e) =>
@@ -664,6 +769,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                   type="text"
                   inputMode="decimal"
                   aria-label="Freight per unit"
+                  disabled={isReadOnly}
                   className={inputStyle}
                   value={numValue('landed-freight', sheet.landedCosts?.freightPerUnit ?? null)}
                   onChange={(e) =>
@@ -678,6 +784,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                   type="text"
                   inputMode="decimal"
                   aria-label="Duty percent"
+                  disabled={isReadOnly}
                   className={inputStyle}
                   value={numValue('landed-duty', sheet.landedCosts?.dutyPct ?? null)}
                   onChange={(e) =>
@@ -694,6 +801,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                   type="text"
                   inputMode="decimal"
                   aria-label="Insurance per unit"
+                  disabled={isReadOnly}
                   className={inputStyle}
                   value={numValue('landed-insurance', sheet.landedCosts?.insurancePerUnit ?? null)}
                   onChange={(e) =>
@@ -718,6 +826,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                 {COSTING_PAGE.moqTiersTitle} ({(sheet.moqTiers ?? []).length})
               </h3>
               <Button
+                isDisabled={isReadOnly}
                 onPress={() =>
                   update({
                     moqTiers: [
@@ -781,6 +890,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                               type="text"
                               aria-label={`Tier ${index + 1} label`}
                               placeholder={`${tier.minQuantity} pcs`}
+                              disabled={isReadOnly}
                               className={inputStyle}
                               maxLength={60}
                               value={tier.label}
@@ -792,6 +902,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                               type="text"
                               inputMode="numeric"
                               aria-label={`Tier ${index + 1} minimum quantity`}
+                              disabled={isReadOnly}
                               className={inputStyle}
                               value={numValue(`${tier.id}-qty`, tier.minQuantity)}
                               onChange={(e) =>
@@ -810,6 +921,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                               inputMode="decimal"
                               aria-label={`Tier ${index + 1} target FOB`}
                               placeholder={result.baseUnitFob.toFixed(2)}
+                              disabled={isReadOnly}
                               className={inputStyle}
                               value={numValue(`${tier.id}-fob`, tier.targetUnitFob)}
                               onChange={(e) =>
@@ -826,6 +938,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                               inputMode="decimal"
                               aria-label={`Tier ${index + 1} unit cost adjustment`}
                               placeholder="0.00"
+                              disabled={isReadOnly}
                               className={inputStyle}
                               value={numValue(`${tier.id}-adj`, tier.unitCostAdjustment)}
                               onChange={(e) =>
@@ -852,6 +965,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                             <Button
                               variant="quiet"
                               aria-label={`Remove tier ${index + 1}`}
+                              isDisabled={isReadOnly}
                               onPress={() =>
                                 update({
                                   moqTiers: (sheet.moqTiers ?? []).filter((entry) => entry.id !== tier.id),
@@ -881,6 +995,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                         <Button
                           variant="quiet"
                           aria-label={`Remove tier ${index + 1}`}
+                          isDisabled={isReadOnly}
                           onPress={() =>
                             update({
                               moqTiers: (sheet.moqTiers ?? []).filter((entry) => entry.id !== tier.id),
@@ -893,6 +1008,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                       <TextField
                         label={`Tier ${index + 1} label`}
                         value={tier.label}
+                        isDisabled={isReadOnly}
                         onChange={(label) => setMoqTier(tier.id, { label: label.slice(0, 60) })}
                       />
                       <div className="grid grid-cols-2 gap-3">
@@ -902,6 +1018,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                             type="text"
                             inputMode="numeric"
                             aria-label={`Tier ${index + 1} minimum quantity`}
+                            disabled={isReadOnly}
                             className={inputStyle}
                             value={numValue(`${tier.id}-qty`, tier.minQuantity)}
                             onChange={(e) =>
@@ -922,6 +1039,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                             type="text"
                             inputMode="decimal"
                             aria-label={`Tier ${index + 1} target FOB`}
+                            disabled={isReadOnly}
                             className={inputStyle}
                             value={numValue(`${tier.id}-fob`, tier.targetUnitFob)}
                             onChange={(e) =>
@@ -938,6 +1056,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                             type="text"
                             inputMode="decimal"
                             aria-label={`Tier ${index + 1} unit cost adjustment`}
+                            disabled={isReadOnly}
                             className={inputStyle}
                             value={numValue(`${tier.id}-adj`, tier.unitCostAdjustment)}
                             onChange={(e) =>
@@ -1010,6 +1129,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                     type="text"
                     inputMode="decimal"
                     aria-label={label}
+                    disabled={isReadOnly}
                     className={inputStyle}
                     value={numValue(key, key === 'labourCmt' ? (staffSheet?.labourCmt ?? null) : sheet[key])}
                     onChange={(e) =>
@@ -1026,6 +1146,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                     <input
                       type="text"
                       inputMode="decimal"
+                      disabled={isReadOnly}
                       className={inputStyle}
                       value={numValue('overheadPct', staffSheet.overheadPct)}
                       onChange={(e) =>
@@ -1041,6 +1162,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                     <input
                       type="text"
                       inputMode="decimal"
+                      disabled={isReadOnly}
                       className={inputStyle}
                       value={numValue('marginPct', staffSheet.marginPct)}
                       onChange={(e) =>
@@ -1064,6 +1186,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                 {isStaff ? COSTING_PAGE.quotesTitle : COSTING_PAGE.brandQuotesTitle} ({sheet.quotes.length})
               </h3>
               <Button
+                isDisabled={isReadOnly}
                 onPress={() =>
                   update({
                     quotes: [
@@ -1096,6 +1219,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                         <Button
                           variant="quiet"
                           aria-label={`Remove quote ${index + 1}`}
+                          isDisabled={isReadOnly}
                           onPress={() => update({ quotes: sheet.quotes.filter((entry) => entry.id !== quote.id) })}
                         >
                           <Trash2 className="size-4 text-danger" aria-hidden />
@@ -1105,6 +1229,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                         <TextField
                           label={`Quote ${index + 1} from`}
                           value={quote.party}
+                          isDisabled={isReadOnly}
                           onChange={(party) => setQuote(quote.id, { party: party.slice(0, 140) })}
                         />
                         <label className="flex flex-col gap-2">
@@ -1113,6 +1238,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                             type="text"
                             inputMode="decimal"
                             aria-label={`Quote ${index + 1} price`}
+                            disabled={isReadOnly}
                             className={inputStyle}
                             value={numValue(`${quote.id}-price`, quote.price)}
                             onChange={(e) =>
@@ -1129,6 +1255,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                           customValue={quote.customIncotermLabel ?? ''}
                           customFieldLabel="Delivery terms"
                           customPlaceholder="e.g. DAP Karachi Port"
+                          isDisabled={isReadOnly}
                           onSelectChange={(key) => setQuote(quote.id, { incoterm: key as FactoryQuote['incoterm'] })}
                           onCustomChange={(customIncotermLabel) => setQuote(quote.id, { customIncotermLabel })}
                         />
@@ -1138,6 +1265,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                             type="text"
                             inputMode="numeric"
                             aria-label={`Quote ${index + 1} MOQ`}
+                            disabled={isReadOnly}
                             className={inputStyle}
                             value={numValue(`${quote.id}-moq`, quote.moq)}
                             onChange={(e) =>
@@ -1154,6 +1282,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                             type="text"
                             inputMode="numeric"
                             aria-label={`Quote ${index + 1} lead time`}
+                            disabled={isReadOnly}
                             className={inputStyle}
                             value={numValue(`${quote.id}-lead`, quote.leadTimeDays)}
                             onChange={(e) =>
@@ -1187,6 +1316,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                 label="Costing notes"
                 multiline
                 value={staffSheet.notes}
+                isDisabled={isReadOnly}
                 onChange={(notes) => update({ notes: notes.slice(0, 1000) })}
               />
             </section>

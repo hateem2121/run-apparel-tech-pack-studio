@@ -92,8 +92,9 @@ test('staff saves full costing, and a brand customer sees target costing with MO
   await panel.getByLabel(/^Price \([^)]+\), line 1$/).fill('400');
   await expect(panel.getByRole('textbox', { name: 'Overhead %', exact: true })).toBeVisible();
   await expect(panel.getByRole('textbox', { name: 'Margin on price %', exact: true })).toBeVisible();
-  await panel.getByRole('button', { name: 'Save costing' }).click();
-  await expect(panel.getByRole('status')).toContainText('Costing saved');
+  await expect(panel.getByRole('button', { name: 'Save costing' })).toHaveCount(0);
+  await page.getByTestId('editor-bar').getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByTestId('editor-bar')).toContainText('Saved');
   await expect(panel.getByTestId('costing-totals-words')).toContainText('600.00');
 
   // Switch to customer: sees Target costing on own pack, API returns 200 without staff-only fields, and cross-org stays 403.
@@ -102,6 +103,8 @@ test('staff saves full costing, and a brand customer sees target costing with MO
   await openPack(page, custPack.id);
   await goToStep(page, 'Target costing');
   await expect(panel).toBeVisible();
+  await expect(panel).toContainText('Changes save automatically.');
+  await expect(panel.getByRole('button', { name: 'Save costing' })).toHaveCount(0);
   await expect(panel.getByLabel('Overhead percent')).toHaveCount(0);
   await expect(panel.getByLabel('Margin percent')).toHaveCount(0);
   await expect(panel.getByLabel('Cut, make and trim')).toHaveCount(0);
@@ -119,4 +122,133 @@ test('staff saves full costing, and a brand customer sees target costing with MO
     headers: devHeaders('customer_alpha'),
   });
   expect(otherRes.status()).toBe(403);
+});
+
+test('costing debounced autosave, flush-on-switch, failure retry, and Save and leave keep edits safe', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'workflow check; desktop is sufficient');
+  await signInAs(page, 'customer_alpha');
+  const pack = await makePack(page, 'customer_alpha');
+  await openPack(page, pack.id);
+  await goToStep(page, 'Target costing');
+
+  const bar = page.getByTestId('editor-bar');
+  const panel = page.getByTestId('costing-panel');
+  await expect(bar).toContainText('Saved');
+
+  // 1. Debounced autosave transitions top bar from Not saved yet -> Saved
+  await panel.getByRole('button', { name: 'Add line' }).click();
+  await panel.getByLabel('Line 1 description').fill('Autosaved jersey');
+  await expect(bar).toContainText('Not saved yet');
+  await expect(bar).toContainText('Saved', { timeout: 6_000 });
+
+  await expect
+    .poll(async () => {
+      const res = await page.request.get(`/api/v1/projects/${pack.id}/costing`, {
+        headers: devHeaders('customer_alpha'),
+      });
+      const { costing } = await res.json();
+      return costing?.sheet?.materialLines?.[0]?.description;
+    })
+    .toBe('Autosaved jersey');
+
+  // 2. Switching steps before debounce fires flushes costing edits cleanly
+  await panel.getByLabel('Line 1 description').fill('Flushed on step switch');
+  await expect(bar).toContainText('Not saved yet');
+  await goToStep(page, 'Materials (BOM) and colours');
+  await expect(page.getByRole('heading', { level: 2, name: 'Materials (BOM) and colours' })).toBeVisible();
+
+  await expect
+    .poll(async () => {
+      const res = await page.request.get(`/api/v1/projects/${pack.id}/costing`, {
+        headers: devHeaders('customer_alpha'),
+      });
+      const { costing } = await res.json();
+      return costing?.sheet?.materialLines?.[0]?.description;
+    })
+    .toBe('Flushed on step switch');
+
+  // 3. Failed costing save aborts step switch, keeps CostingPage mounted with error notice, and retries via top bar
+  await goToStep(page, 'Target costing');
+  await expect(panel).toBeVisible();
+
+  let failPut = true;
+  await page.route(`**/api/v1/projects/${pack.id}/costing`, async (route) => {
+    if (route.request().method() === 'PUT' && failPut) {
+      await route.fulfill({
+        status: 409,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'Costing was updated in another session.' }),
+      });
+      return;
+    }
+    await route.continue();
+  });
+
+  await panel.getByLabel('Line 1 description').fill('Unsaved on conflict');
+  await goToStep(page, 'Style and sizes');
+  await expect(panel).toBeVisible();
+  await expect(bar).toContainText('Could not save. Your edits are still here.');
+  await expect(panel.getByRole('status')).toContainText('Costing was updated in another session.');
+
+  failPut = false;
+  await bar.getByRole('button', { name: 'Try saving again' }).click();
+  await expect(bar).toContainText('Saved', { timeout: 6_000 });
+  await page.unroute(`**/api/v1/projects/${pack.id}/costing`);
+
+  // 4. Clicking Your tech packs while costing is dirty shows Save and leave and persists before exiting
+  await panel.getByLabel('Line 1 description').fill('Saved before leaving');
+  await expect(bar).toContainText('Not saved yet');
+  await bar.getByRole('button', { name: 'Your tech packs' }).click();
+
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'Save and leave' }).click();
+  await expect(dialog).toBeHidden({ timeout: 6_000 });
+
+  await expect
+    .poll(async () => {
+      const res = await page.request.get(`/api/v1/projects/${pack.id}/costing`, {
+        headers: devHeaders('customer_alpha'),
+      });
+      const { costing } = await res.json();
+      return costing?.sheet?.materialLines?.[0]?.description;
+    })
+    .toBe('Saved before leaving');
+});
+
+test('archived read-only pack disables all costing inputs and buttons while keeping Download CSV enabled', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'read-only check; desktop is sufficient');
+  await signInAs(page, 'run_staff');
+  const pack = await makePack(page, 'run_staff');
+
+  const archiveRes = await page.request.post(`/api/v1/projects/${pack.id}/archive`, {
+    headers: devHeaders('run_staff'),
+  });
+  expect(archiveRes.status(), await archiveRes.text()).toBe(200);
+
+  let putRequests = 0;
+  await page.route(`**/api/v1/projects/${pack.id}/costing`, async (route) => {
+    if (route.request().method() === 'PUT') putRequests += 1;
+    await route.continue();
+  });
+
+  await openPack(page, pack.id);
+  await goToStep(page, 'Costing (staff only)');
+
+  const panel = page.getByTestId('costing-panel');
+  await expect(panel).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Download CSV' })).toBeEnabled();
+  await expect(panel.getByRole('button', { name: 'Add line' })).toBeDisabled();
+  await expect(panel.getByRole('button', { name: 'Fill from parts list' })).toBeDisabled();
+  await expect(panel.getByRole('button', { name: 'Add MOQ tier' })).toBeDisabled();
+  await expect(panel.getByRole('button', { name: 'Add quote' })).toBeDisabled();
+  await expect(panel.getByLabel('Cost currency')).toBeDisabled();
+  await expect(panel.getByLabel('Order quantity')).toBeDisabled();
+  await expect(panel.getByLabel('Freight per unit')).toBeDisabled();
+  await expect(panel.getByLabel('Costing notes')).toBeDisabled();
+  expect(putRequests).toBe(0);
 });

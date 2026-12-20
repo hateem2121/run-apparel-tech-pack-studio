@@ -40,6 +40,7 @@ import {
   shouldBlockNavigationForUnsaved,
   shouldGuardAlertNavigation,
 } from './ui/editor/autosaveHelpers';
+import type { CostingFlushHandle } from './ui/editor/costing/CostingPage';
 import { measurementLayoutFromMode, writeMeasurementLayout } from './ui/editor/viewPreference';
 import { HomeFrame, HomeTitle, isFirstVisit } from './ui/home/HomeTitle';
 import type { NewPackTemplateSelection } from './ui/newpack/NewPackFlow';
@@ -442,6 +443,10 @@ export default function App() {
   const [leaveSaveError, setLeaveSaveError] = useState<string | null>(null);
   const autosaveStatusRef = useRef(autosaveStatus);
   const costingDirtyRef = useRef(costingDirty);
+  const costingFlushRef = useRef<CostingFlushHandle | null>(null);
+  const handleRegisterCostingFlush = useCallback((handle: CostingFlushHandle | null) => {
+    costingFlushRef.current = handle;
+  }, []);
   const isLeavingSavePendingRef = useRef(isLeavingSavePending);
   const lastSaveFailureMessageRef = useRef<string | null>(null);
   autosaveStatusRef.current = autosaveStatus;
@@ -1765,6 +1770,7 @@ export default function App() {
                   onDiscardBufferedDraft={handleDiscardBufferedDraft}
                   onReloadFromServer={() => void handleReviewLatestSave()}
                   onCostingDirtyChange={setCostingDirty}
+                  onRegisterCostingFlush={handleRegisterCostingFlush}
                   onBackToDashboard={() =>
                     navigateWithUnsavedGuard(() => {
                       setActiveNav('workspace');
@@ -2051,6 +2057,9 @@ export default function App() {
                 if (autosaveStatus === 'unsaved_changes' || autosaveStatus === 'error') {
                   void handleSaveProjectRef.current(false);
                 }
+                if (costingDirtyRef.current) {
+                  void costingFlushRef.current?.flush();
+                }
               });
             }}
           />
@@ -2113,36 +2122,39 @@ export default function App() {
                   >
                     Stay here
                   </Button>
-                  {!costingDirty && (
-                    <Button
-                      variant="primary"
-                      isDisabled={isLeavingSavePending}
-                      onPress={async () => {
-                        if (isLeavingSavePendingRef.current) return;
-                        const next = pendingLeaveAction;
-                        setIsLeavingSavePending(true);
-                        setLeaveSaveError(null);
-                        try {
-                          const result = await executeLeaveSave({
-                            saveProject: () => handleSaveProject(false),
-                            getFailureMessage: () => lastSaveFailureMessageRef.current || conflictError,
-                          });
-                          if (result.status === 'saved') {
-                            setPendingLeaveAction(null);
-                            setLeaveSaveError(null);
-                            close();
-                            next?.();
-                          } else {
-                            setLeaveSaveError(result.errorMessage);
-                          }
-                        } finally {
-                          setIsLeavingSavePending(false);
+                  <Button
+                    variant="primary"
+                    isDisabled={isLeavingSavePending}
+                    onPress={async () => {
+                      if (isLeavingSavePendingRef.current) return;
+                      const next = pendingLeaveAction;
+                      setIsLeavingSavePending(true);
+                      setLeaveSaveError(null);
+                      try {
+                        const result = await executeLeaveSave({
+                          saveProject: () =>
+                            autosaveStatus === 'saved' ? Promise.resolve(true) : handleSaveProject(false),
+                          saveCosting: costingDirtyRef.current
+                            ? () => costingFlushRef.current?.flush() ?? Promise.resolve(false)
+                            : undefined,
+                          getFailureMessage: () => lastSaveFailureMessageRef.current || conflictError,
+                          getCostingFailureMessage: () => costingFlushRef.current?.getLastError() ?? null,
+                        });
+                        if (result.status === 'saved') {
+                          setPendingLeaveAction(null);
+                          setLeaveSaveError(null);
+                          close();
+                          next?.();
+                        } else {
+                          setLeaveSaveError(result.errorMessage);
                         }
-                      }}
-                    >
-                      {isLeavingSavePending ? 'Saving…' : 'Save and leave'}
-                    </Button>
-                  )}
+                      } finally {
+                        setIsLeavingSavePending(false);
+                      }
+                    }}
+                  >
+                    {isLeavingSavePending ? 'Saving…' : 'Save and leave'}
+                  </Button>
                 </div>
               </div>
             )}
