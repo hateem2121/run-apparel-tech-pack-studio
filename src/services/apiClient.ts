@@ -1481,6 +1481,14 @@ export const techPackApiClient = {
     );
   },
 
+  compareProjectVersions(projectId: string, baseRef: string, targetRef: string) {
+    return apiRequest<{ comparison: SubmissionComparisonReport }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/compare?baseRef=${encodeURIComponent(
+        baseRef,
+      )}&targetRef=${encodeURIComponent(targetRef)}`,
+    );
+  },
+
   listWorkflowNotifications(options?: { unreadOnly?: boolean; limit?: number; before?: string }) {
     const params = new URLSearchParams();
     if (options?.unreadOnly) params.set('unreadOnly', 'true');

@@ -1,5 +1,6 @@
 import { ArrowLeftRight } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ProjectRevisionSummary } from '../../../domain/schemas';
 import type {
   DrawingSideBySideComparison,
   FieldChangeEntry,
@@ -22,10 +23,24 @@ import {
 
 export interface CompareVersionsPanelProps {
   submissions: EnrichedSubmissionSummary[];
+  projectId?: string;
+  workingDraft?: {
+    revisionNumber: number;
+    revisionLabel: string;
+  };
+  revisions?: ProjectRevisionSummary[];
   initialBaseId?: string;
   initialTargetId?: string;
+  initialBaseRef?: string;
+  initialTargetRef?: string;
   panelId?: string;
   onClose?: () => void;
+}
+
+interface ComparableVersionOption {
+  ref: string;
+  label: string;
+  shortLabel: string;
 }
 
 function DrawingPreviewCard({
@@ -68,21 +83,106 @@ function DrawingPreviewCard({
 }
 
 /**
- * Compare two submitted rounds side by side (Plan 4, Task 3).
+ * Compare any two versions side by side (working draft, saved revisions, or formal submissions).
  * Built on Paper & Ink building blocks: zero nested borders, 44px controls,
  * and changes grouped under the shared seven step names.
  */
 export function CompareVersionsPanel({
   submissions,
+  projectId,
+  workingDraft,
+  revisions = [],
   initialBaseId,
   initialTargetId,
+  initialBaseRef,
+  initialTargetRef,
   panelId,
   onClose,
 }: CompareVersionsPanelProps) {
-  const sorted = submissions.toSorted((a, b) => a.submissionSequence - b.submissionSequence);
-  const [targetId, setTargetId] = useState(initialTargetId || sorted.at(-1)?.id || '');
-  const targetIndex = sorted.findIndex((s) => s.id === targetId);
-  const [baseId, setBaseId] = useState(initialBaseId ?? (sorted[targetIndex - 1] ?? sorted[targetIndex + 1])?.id ?? '');
+  const isUnifiedMode = Boolean(projectId);
+  const sortedSubmissions = useMemo(
+    () => submissions.toSorted((a, b) => a.submissionSequence - b.submissionSequence),
+    [submissions],
+  );
+  const sortedRevisions = useMemo(() => revisions.toSorted((a, b) => b.revisionNumber - a.revisionNumber), [revisions]);
+
+  const versionOptions = useMemo<ComparableVersionOption[]>(() => {
+    if (!isUnifiedMode) {
+      return sortedSubmissions.map((sub) => ({
+        ref: sub.id,
+        label: `Submission #${sub.submissionSequence} · Rev ${sub.submittedRevision}`,
+        shortLabel: `Submission #${sub.submissionSequence}`,
+      }));
+    }
+
+    const opts: ComparableVersionOption[] = [];
+    if (workingDraft) {
+      opts.push({
+        ref: 'draft',
+        label: `${COMPARE_VIEW.workingDraft} (Rev #${workingDraft.revisionNumber})`,
+        shortLabel: COMPARE_VIEW.workingDraft,
+      });
+    }
+    for (const rev of sortedRevisions) {
+      const noteSuffix = rev.revisionNotes?.trim() ? ` · ${rev.revisionNotes.trim()}` : '';
+      opts.push({
+        ref: `revision:${rev.id}`,
+        label: `${rev.revisionLabel} (Rev #${rev.revisionNumber})${noteSuffix}`,
+        shortLabel: `${rev.revisionLabel} (Rev #${rev.revisionNumber})`,
+      });
+    }
+    for (const sub of sortedSubmissions.toReversed()) {
+      opts.push({
+        ref: `submission:${sub.id}`,
+        label: `Submission #${sub.submissionSequence} · Rev ${sub.submittedRevision}`,
+        shortLabel: `Submission #${sub.submissionSequence}`,
+      });
+    }
+    return opts;
+  }, [isUnifiedMode, sortedRevisions, sortedSubmissions, workingDraft]);
+
+  const defaultPair = useMemo(() => {
+    if (!isUnifiedMode) {
+      const tId = initialTargetId || sortedSubmissions.at(-1)?.id || '';
+      const tIdx = sortedSubmissions.findIndex((s) => s.id === tId);
+      const bId = initialBaseId ?? (sortedSubmissions[tIdx - 1] ?? sortedSubmissions[tIdx + 1])?.id ?? '';
+      return { base: bId, target: tId };
+    }
+
+    if (initialBaseRef && initialTargetRef) {
+      return { base: initialBaseRef, target: initialTargetRef };
+    }
+
+    // Preserve submission-to-submission default when two or more submissions exist
+    if (sortedSubmissions.length >= 2) {
+      const prevSub = sortedSubmissions.at(-2);
+      const latestSub = sortedSubmissions.at(-1);
+      return {
+        base: initialBaseRef ?? (prevSub ? `submission:${prevSub.id}` : (versionOptions[1]?.ref ?? '')),
+        target: initialTargetRef ?? (latestSub ? `submission:${latestSub.id}` : (versionOptions[0]?.ref ?? '')),
+      };
+    }
+
+    // Otherwise compare the most recent saved revision (or single submission) against the working draft
+    const fallbackTarget = workingDraft ? 'draft' : (versionOptions[0]?.ref ?? '');
+    const fallbackBase = versionOptions.find((opt) => opt.ref !== fallbackTarget)?.ref ?? '';
+    return {
+      base: initialBaseRef ?? fallbackBase,
+      target: initialTargetRef ?? fallbackTarget,
+    };
+  }, [
+    initialBaseId,
+    initialBaseRef,
+    initialTargetId,
+    initialTargetRef,
+    isUnifiedMode,
+    sortedSubmissions,
+    versionOptions,
+    workingDraft,
+  ]);
+
+  const [baseRef, setBaseRef] = useState(defaultPair.base);
+  const [targetRef, setTargetRef] = useState(defaultPair.target);
   const [activeSection, setActiveSection] = useState<FieldChangeEntry['section'] | 'all'>('all');
   const [result, setResult] = useState<{
     requestKey: string;
@@ -92,17 +192,34 @@ export function CompareVersionsPanel({
   const headingRef = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
+    if (initialBaseRef && initialTargetRef) {
+      setBaseRef(initialBaseRef);
+      setTargetRef(initialTargetRef);
+      setAttempt((n) => n + 1);
+    }
+  }, [initialBaseRef, initialTargetRef]);
+
+  useEffect(() => {
+    if (!baseRef && defaultPair.base) setBaseRef(defaultPair.base);
+    if (!targetRef && defaultPair.target) setTargetRef(defaultPair.target);
+  }, [baseRef, defaultPair.base, defaultPair.target, targetRef]);
+
+  useEffect(() => {
     if (panelId) headingRef.current?.focus({ preventScroll: true });
   }, [panelId]);
 
-  const sameSubmission = Boolean(baseId && baseId === targetId);
-  const canCompare = Boolean(baseId && targetId && !sameSubmission);
-  const requestKey = JSON.stringify([baseId, targetId, attempt]);
+  const sameVersion = Boolean(baseRef && baseRef === targetRef);
+  const canCompare = Boolean(baseRef && targetRef && !sameVersion);
+  const requestKey = JSON.stringify([projectId ?? 'submissions', baseRef, targetRef, attempt]);
 
   useEffect(() => {
     if (!canCompare) return;
     let current = true;
-    techPackApiClient.compareSubmissions(baseId, targetId).then(
+    const request = projectId
+      ? techPackApiClient.compareProjectVersions(projectId, baseRef, targetRef)
+      : techPackApiClient.compareSubmissions(baseRef, targetRef);
+
+    request.then(
       ({ comparison }) => {
         if (current) setResult({ requestKey, report: comparison });
       },
@@ -113,7 +230,7 @@ export function CompareVersionsPanel({
     return () => {
       current = false;
     };
-  }, [baseId, canCompare, requestKey, targetId]);
+  }, [baseRef, canCompare, projectId, requestKey, targetRef]);
 
   const currentResult = canCompare && result?.requestKey === requestKey ? result : null;
   const report = currentResult?.report;
@@ -125,12 +242,19 @@ export function CompareVersionsPanel({
       (drawing) => activeSection === 'drawings' || (activeSection === 'all' && drawing.changeKind !== 'unchanged'),
     ) ?? [];
 
-  const fromLabel = report ? `Submission #${report.baseSubmissionSequence}` : '';
-  const toLabel = report ? `Submission #${report.targetSubmissionSequence}` : '';
+  const optionByRef = useMemo(() => new Map(versionOptions.map((opt) => [opt.ref, opt])), [versionOptions]);
+  const fromShort =
+    optionByRef.get(baseRef)?.shortLabel ??
+    (report && report.baseSubmissionSequence > 0 ? `Submission #${report.baseSubmissionSequence}` : '');
+  const toShort =
+    optionByRef.get(targetRef)?.shortLabel ??
+    (report && report.targetSubmissionSequence > 0 ? `Submission #${report.targetSubmissionSequence}` : '');
+  const fromLabel = fromShort ? `${COMPARE_VIEW.beforeLabel} (${fromShort})` : COMPARE_VIEW.beforeLabel;
+  const toLabel = toShort ? `${COMPARE_VIEW.afterLabel} (${toShort})` : COMPARE_VIEW.afterLabel;
 
   const changePair = (nextBase: string, nextTarget: string) => {
-    setBaseId(nextBase);
-    setTargetId(nextTarget);
+    setBaseRef(nextBase);
+    setTargetRef(nextTarget);
     setAttempt((n) => n + 1);
   };
 
@@ -159,23 +283,23 @@ export function CompareVersionsPanel({
         )}
       </div>
 
-      {/* Round pickers + swap */}
+      {/* Version pickers + swap */}
       <div className="grid min-w-0 grid-cols-1 items-end gap-4 rounded-card bg-wash p-4 @[46rem]:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
         <div className="min-w-0">
           <Select
             label={COMPARE_VIEW.compareFrom}
-            value={baseId || null}
-            onChange={(key) => key && changePair(String(key), targetId)}
+            value={baseRef || null}
+            onChange={(key) => key && changePair(String(key), targetRef)}
           >
-            {sorted.map((sub) => (
-              <SelectItem key={sub.id} id={sub.id}>
-                {`Submission #${sub.submissionSequence} · Rev ${sub.submittedRevision}`}
+            {versionOptions.map((opt) => (
+              <SelectItem key={opt.ref} id={opt.ref}>
+                {opt.label}
               </SelectItem>
             ))}
           </Select>
         </div>
         <div className="flex @[46rem]:justify-center">
-          <Button size="small" isDisabled={!canCompare} onPress={() => changePair(targetId, baseId)}>
+          <Button size="small" isDisabled={!canCompare} onPress={() => changePair(targetRef, baseRef)}>
             <ArrowLeftRight aria-hidden className="size-4" />
             {COMPARE_VIEW.swap}
           </Button>
@@ -183,24 +307,26 @@ export function CompareVersionsPanel({
         <div className="min-w-0">
           <Select
             label={COMPARE_VIEW.compareTo}
-            value={targetId || null}
-            onChange={(key) => key && changePair(baseId, String(key))}
+            value={targetRef || null}
+            onChange={(key) => key && changePair(baseRef, String(key))}
           >
-            {sorted.map((sub) => (
-              <SelectItem key={sub.id} id={sub.id}>
-                {`Submission #${sub.submissionSequence} · Rev ${sub.submittedRevision}`}
+            {versionOptions.map((opt) => (
+              <SelectItem key={opt.ref} id={opt.ref}>
+                {opt.label}
               </SelectItem>
             ))}
           </Select>
         </div>
       </div>
 
-      <p className="text-label text-muted" role="status" aria-live="polite">
-        {sameSubmission && COMPARE_VIEW.chooseTwo}
+      <p className="text-label text-muted tabular-nums" role="status" aria-live="polite">
+        {sameVersion && COMPARE_VIEW.chooseTwo}
         {isLoading && COMPARE_VIEW.loading}
         {report && (
           <>
-            {report.summaryCounts.totalChanges === 1 ? '1 change' : `${report.summaryCounts.totalChanges} changes`}
+            <span className="font-semibold text-text">
+              {report.summaryCounts.totalChanges === 1 ? '1 change' : `${report.summaryCounts.totalChanges} changes`}
+            </span>
             {' · '}
             {report.summaryCounts.added} added, {report.summaryCounts.modified} changed, {report.summaryCounts.removed}{' '}
             removed
@@ -282,14 +408,22 @@ export function CompareVersionsPanel({
                       <dl className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:col-span-2">
                         <div className="min-w-0 rounded-card bg-surface p-3">
                           <dt className="text-meta text-muted">{fromLabel}</dt>
-                          <dd className="mt-1 whitespace-pre-line font-mono text-label text-text tabular-nums">
+                          <dd
+                            className={`mt-1 whitespace-pre-line font-mono text-label tabular-nums ${
+                              entry.changeKind === 'modified' || entry.changeKind === 'removed'
+                                ? 'text-muted line-through'
+                                : 'text-text'
+                            }`}
+                          >
                             {formatCompareValue(entry.fieldPath, entry.previousValue, entry.previousUnit)}
                           </dd>
                         </div>
                         <div className="min-w-0 rounded-card bg-wash p-3">
                           <dt className="text-meta text-muted">{toLabel}</dt>
                           <dd className="mt-1 whitespace-pre-line font-mono text-label font-semibold text-text tabular-nums">
-                            {formatCompareValue(entry.fieldPath, entry.currentValue, entry.currentUnit)}
+                            {entry.changeKind === 'removed'
+                              ? 'Removed'
+                              : formatCompareValue(entry.fieldPath, entry.currentValue, entry.currentUnit)}
                           </dd>
                         </div>
                       </dl>

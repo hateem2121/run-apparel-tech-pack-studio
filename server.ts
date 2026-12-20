@@ -1099,6 +1099,24 @@ export function createTechPackExpressApp(options?: {
     }),
   );
 
+  // 10b. Unified Project Version Comparison (draft, revision:<id>, or submission:<id>)
+  app.get(
+    '/api/v1/projects/:id/compare',
+    authedRoute(async (req, res, actor) => {
+      const baseRef = typeof req.query.baseRef === 'string' ? req.query.baseRef : '';
+      const targetRef = typeof req.query.targetRef === 'string' ? req.query.targetRef : '';
+      if (!baseRef || !targetRef) {
+        res.status(400).json({
+          error: 'Both baseRef and targetRef query parameters are required to compare project versions.',
+          code: 'BAD_REQUEST',
+        });
+        return;
+      }
+      const comparison = await activeWorkflowSvc.compareProjectVersions(actor, req.params.id, baseRef, targetRef);
+      res.json({ comparison });
+    }),
+  );
+
   // 11b. Milestone 9 — Create Reliable, Atomic, Idempotent Immutable Submission Snapshot
   app.post(
     '/api/v1/projects/:id/submissions',

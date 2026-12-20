@@ -1,6 +1,7 @@
 import { ArrowUpRight, Download, FileDiff, FileText, History, MoreHorizontal, RefreshCw, Send } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ProjectAssetRecord, ProjectRevisionSummary, TechPackProject } from '../../../domain/schemas';
+import type { FieldChangeEntry, SubmissionComparisonReport } from '../../../domain/submissionComparisonEngine';
 import type { EnrichedSubmissionSummary, FeedbackSection } from '../../../domain/submissionWorkflowSchemas';
 import type { ValidationFinding, ValidationReadinessReport } from '../../../domain/validationEngine';
 import { ApiRequestError, techPackApiClient } from '../../../services/apiClient';
@@ -11,7 +12,7 @@ import { DeferredMenu } from '../../components/DeferredMenu';
 import { Dialog } from '../../components/Dialog';
 import { StatusChip } from '../../components/StatusChip';
 import { TextField } from '../../components/TextField';
-import { CHECK_SEND } from '../../copy/terms';
+import { CHECK_SEND, COMPARE_VIEW } from '../../copy/terms';
 import { CompareVersionsPanel } from './CompareVersionsPanel';
 import {
   type CustomerReplyDraft,
@@ -23,6 +24,13 @@ import {
   submissionStateShortLabel,
   submissionStatusTone,
 } from './checkHelpers';
+import {
+  CHANGE_KIND_LABELS,
+  COMPARISON_SECTION_LABELS,
+  changeKindTone,
+  formatCompareFieldLabel,
+  formatCompareValue,
+} from './compareHelpers';
 import { FactorySharingPanel } from './FactorySharingPanel';
 import { SendForReviewDialog } from './SendForReviewDialog';
 import { SubmissionDetailSheet } from './SubmissionDetailSheet';
@@ -50,6 +58,7 @@ export interface CheckAndSendPageProps {
 
 const INITIAL_PRIORITY_FINDINGS = 3;
 const INITIAL_REVISIONS = 5;
+const INITIAL_RESTORE_SECTION_ITEMS = 5;
 
 /**
  * Calm, plain-English Check and send screen on Paper & Ink building blocks (Plan 4, Task 5).
@@ -85,6 +94,7 @@ export function CheckAndSendPage({
     initialSelectedSubmissionId || null,
   );
   const [showComparison, setShowComparison] = useState(false);
+  const [comparisonPair, setComparisonPair] = useState<{ baseRef: string; targetRef: string } | null>(null);
   const compareWrapRef = useRef<HTMLSpanElement>(null);
 
   const baseId = useId();
@@ -96,6 +106,13 @@ export function CheckAndSendPage({
   const [savingSnapshot, setSavingSnapshot] = useState(false);
   const [restoreTarget, setRestoreTarget] = useState<ProjectRevisionSummary | null>(null);
   const [isRestoring, setIsRestoring] = useState(false);
+  const [restorePreviewState, setRestorePreviewState] = useState<{
+    requestKey: string;
+    report: SubmissionComparisonReport | null;
+    error: string | null;
+  } | null>(null);
+  const [restorePreviewAttempt, setRestorePreviewAttempt] = useState(0);
+  const [expandedRestoreSections, setExpandedRestoreSections] = useState<Record<string, boolean>>({});
 
   const [withdrawTarget, setWithdrawTarget] = useState<EnrichedSubmissionSummary | null>(null);
   const [withdrawReason, setWithdrawReason] = useState('');
@@ -178,6 +195,62 @@ export function CheckAndSendPage({
 
   const visibleRevisions = showAllRevisions ? revisions : revisions.slice(0, INITIAL_REVISIONS);
   const openFeedbackTotal = submissions.reduce((sum, s) => sum + s.openFeedbackCount, 0);
+  const comparableStatesCount = 1 + revisions.length + submissions.length;
+  const canCompareVersions = comparableStatesCount >= 2;
+
+  const restorePreviewRequestKey = restoreTarget ? `${restoreTarget.id}:${restorePreviewAttempt}` : '';
+
+  useEffect(() => {
+    if (!restoreTarget || !restorePreviewRequestKey) return;
+    let active = true;
+    const targetRevId = restoreTarget.id;
+    setExpandedRestoreSections({});
+    techPackApiClient.compareProjectVersions(project.id, 'draft', `revision:${targetRevId}`).then(
+      ({ comparison }) => {
+        if (active) setRestorePreviewState({ requestKey: restorePreviewRequestKey, report: comparison, error: null });
+      },
+      (err) => {
+        if (active) {
+          setRestorePreviewState({
+            requestKey: restorePreviewRequestKey,
+            report: null,
+            error: err instanceof Error ? err.message : CHECK_SEND.restorePreviewFailed,
+          });
+        }
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [project.id, restorePreviewRequestKey, restoreTarget]);
+
+  const currentRestorePreview =
+    restorePreviewRequestKey && restorePreviewState?.requestKey === restorePreviewRequestKey
+      ? restorePreviewState
+      : null;
+  const isLoadingRestorePreview = Boolean(restoreTarget && !currentRestorePreview);
+  const restorePreviewReport = currentRestorePreview?.report ?? null;
+
+  const groupedRestoreChanges = useMemo(() => {
+    if (!restorePreviewReport) return [] as Array<{ section: FieldChangeEntry['section']; items: FieldChangeEntry[] }>;
+    const map = new Map<FieldChangeEntry['section'], FieldChangeEntry[]>();
+    for (const ch of restorePreviewReport.changes) {
+      const list = map.get(ch.section) ?? [];
+      list.push(ch);
+      map.set(ch.section, list);
+    }
+    return [...map.entries()].map(([section, items]) => ({ section, items }));
+  }, [restorePreviewReport]);
+
+  const openComparisonWithPair = (nextBaseRef: string, nextTargetRef: string) => {
+    setComparisonPair({ baseRef: nextBaseRef, targetRef: nextTargetRef });
+    setShowComparison(true);
+    requestAnimationFrame(() => {
+      document
+        .getElementById('customer-submission-comparison')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+  };
 
   const handleSaveSnapshot = async () => {
     if (savingSnapshot) return;
@@ -332,7 +405,7 @@ export function CheckAndSendPage({
                 },
               ]}
             />
-            {submissions.length >= 2 && (
+            {canCompareVersions && (
               <span ref={compareWrapRef}>
                 <Button
                   data-testid="btn-toggle-customer-comparison"
@@ -499,9 +572,14 @@ export function CheckAndSendPage({
           </Button>
         </div>
 
-        {showComparison && submissions.length >= 2 && (
+        {showComparison && canCompareVersions && (
           <CompareVersionsPanel
+            projectId={project.id}
+            workingDraft={{ revisionNumber: project.revisionNumber, revisionLabel: project.revisionLabel }}
+            revisions={revisions}
             submissions={submissions}
+            initialBaseRef={comparisonPair?.baseRef}
+            initialTargetRef={comparisonPair?.targetRef}
             panelId="customer-submission-comparison"
             onClose={() => {
               setShowComparison(false);
@@ -648,11 +726,26 @@ export function CheckAndSendPage({
                   </span>
                   <span className="text-label text-muted">{rev.revisionNotes}</span>
                 </div>
-                {!isReadOnly && (
-                  <Button size="small" onPress={() => setRestoreTarget(rev)}>
-                    Restore
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  <Button
+                    size="small"
+                    variant="quiet"
+                    data-testid={`btn-compare-revision-${rev.revisionNumber}`}
+                    onPress={() => openComparisonWithPair(`revision:${rev.id}`, 'draft')}
+                  >
+                    <FileDiff aria-hidden className="size-4" />
+                    {CHECK_SEND.compareVersionAction}
                   </Button>
-                )}
+                  {!isReadOnly && (
+                    <Button
+                      size="small"
+                      data-testid={`btn-restore-revision-${rev.revisionNumber}`}
+                      onPress={() => setRestoreTarget(rev)}
+                    >
+                      Restore
+                    </Button>
+                  )}
+                </div>
               </li>
             ))}
           </ul>
@@ -687,17 +780,138 @@ export function CheckAndSendPage({
             <p className="text-label text-muted">{CHECK_SEND.restoreBody}</p>
             {restoreTarget && (
               <div className="flex flex-col gap-0.5 rounded-card bg-wash p-4">
-                <span className="font-mono text-label font-semibold text-text">
+                <span className="font-mono text-label font-semibold text-text tabular-nums">
                   {restoreTarget.revisionLabel} (Rev #{restoreTarget.revisionNumber})
                 </span>
                 <span className="text-label text-muted">{restoreTarget.revisionNotes}</span>
               </div>
             )}
+
+            {/* Rollback Diff Preview */}
+            <div data-testid="restore-diff-preview" className="flex flex-col gap-3 rounded-card bg-wash p-4">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h4 className="text-label font-semibold text-text">{CHECK_SEND.restorePreviewHeading}</h4>
+                {restorePreviewReport && (
+                  <span className="font-mono text-meta text-muted tabular-nums">
+                    {restorePreviewReport.summaryCounts.totalChanges}{' '}
+                    {restorePreviewReport.summaryCounts.totalChanges === 1 ? 'change' : 'changes'} ·{' '}
+                    {restorePreviewReport.summaryCounts.added} added, {restorePreviewReport.summaryCounts.modified}{' '}
+                    changed, {restorePreviewReport.summaryCounts.removed} removed
+                  </span>
+                )}
+              </div>
+
+              {isLoadingRestorePreview && (
+                <p className="text-label text-muted" role="status">
+                  {CHECK_SEND.restorePreviewLoading}
+                </p>
+              )}
+
+              {currentRestorePreview?.error && (
+                <div role="alert" className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-label text-danger">{CHECK_SEND.restorePreviewFailed}</p>
+                  <Button size="small" variant="quiet" onPress={() => setRestorePreviewAttempt((n) => n + 1)}>
+                    {COMPARE_VIEW.tryAgain}
+                  </Button>
+                </div>
+              )}
+
+              {restorePreviewReport?.isIdenticalTechnicalContent && (
+                <p className="text-label text-muted">{CHECK_SEND.restorePreviewNoChanges}</p>
+              )}
+
+              {restorePreviewReport?.changes.some((c) => Boolean(c.unitMismatchWarning)) && (
+                <p
+                  data-testid="restore-unit-mismatch-warning"
+                  className="rounded-card bg-surface p-3 text-label text-text"
+                >
+                  {COMPARE_VIEW.unitMismatch}
+                </p>
+              )}
+
+              {groupedRestoreChanges.length > 0 && (
+                <div className="flex max-h-72 flex-col gap-2 overflow-y-auto pr-1">
+                  {groupedRestoreChanges.map(({ section, items }) => {
+                    const showAllInSection = Boolean(expandedRestoreSections[section]);
+                    const visibleItems = showAllInSection ? items : items.slice(0, INITIAL_RESTORE_SECTION_ITEMS);
+                    const seenKeys = new Map<string, number>();
+                    return (
+                      <details key={section} className="rounded-card bg-surface px-3 py-1">
+                        <summary className="flex min-h-11 cursor-pointer items-center justify-between gap-2 text-label font-semibold text-text">
+                          <span>{COMPARISON_SECTION_LABELS[section]}</span>
+                          <span className="font-mono text-meta text-muted tabular-nums">
+                            {items.length} {items.length === 1 ? 'change' : 'changes'}
+                          </span>
+                        </summary>
+                        <ul className="flex flex-col gap-2 pb-3">
+                          {visibleItems.map((entry) => {
+                            const baseEntryKey = `${entry.entityId}-${entry.fieldPath}`;
+                            const seenCount = seenKeys.get(baseEntryKey) ?? 0;
+                            seenKeys.set(baseEntryKey, seenCount + 1);
+                            const uniqueKey = seenCount === 0 ? baseEntryKey : `${baseEntryKey}-${seenCount}`;
+                            return (
+                              <li
+                                key={uniqueKey}
+                                className="flex flex-col gap-1 rounded-card bg-wash p-3 [overflow-wrap:anywhere]"
+                              >
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <StatusChip tone={changeKindTone(entry.changeKind)}>
+                                    {CHANGE_KIND_LABELS[entry.changeKind]}
+                                  </StatusChip>
+                                  {entry.unitMismatchWarning && (
+                                    <StatusChip tone="warning">{COMPARE_VIEW.unitChanged}</StatusChip>
+                                  )}
+                                  <span className="text-label font-semibold text-text">
+                                    {entry.entityCode ? `${entry.entityCode} · ` : ''}
+                                    {entry.entityLabel}
+                                  </span>
+                                </div>
+                                <span className="text-meta text-muted">{formatCompareFieldLabel(entry.fieldPath)}</span>
+                                <div className="font-mono text-meta text-text tabular-nums">
+                                  <span className="text-muted line-through">
+                                    {formatCompareValue(entry.fieldPath, entry.previousValue, entry.previousUnit)}
+                                  </span>
+                                  {' → '}
+                                  <span className="font-semibold">
+                                    {entry.changeKind === 'removed'
+                                      ? 'Removed'
+                                      : formatCompareValue(entry.fieldPath, entry.currentValue, entry.currentUnit)}
+                                  </span>
+                                </div>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                        {items.length > INITIAL_RESTORE_SECTION_ITEMS && (
+                          <div className="pb-2">
+                            <Button
+                              size="small"
+                              variant="quiet"
+                              onPress={() =>
+                                setExpandedRestoreSections((prev) => ({ ...prev, [section]: !prev[section] }))
+                              }
+                            >
+                              {showAllInSection ? 'Show fewer' : `Show all ${items.length} in section`}
+                            </Button>
+                          </div>
+                        )}
+                      </details>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
             <div className="flex flex-wrap justify-end gap-2">
               <Button variant="quiet" isDisabled={isRestoring} onPress={close}>
                 {CHECK_SEND.cancel}
               </Button>
-              <Button variant="primary" isDisabled={isRestoring} onPress={() => void handleConfirmRestore()}>
+              <Button
+                variant="primary"
+                data-testid="btn-confirm-restore-version"
+                isDisabled={isRestoring || isLoadingRestorePreview}
+                onPress={() => void handleConfirmRestore()}
+              >
                 {isRestoring ? 'Restoring…' : CHECK_SEND.restoreAction}
               </Button>
             </div>

@@ -84,6 +84,7 @@ import {
   captureConsistentExportSource,
   type ExportRevisionMetadata,
   type ExportSubmissionMetadata,
+  type PdfAutomatedChangelogSnapshot,
   type PdfResolvedBinaryAssets,
   type RenderedPdfDocumentResult,
   renderTechPackPdfDocument,
@@ -117,6 +118,7 @@ import {
   type TraceableNumber,
   updateTraceableNumberWithInvalidation,
 } from '../domain/schemas';
+import { compareSubmissionSnapshots } from '../domain/submissionComparisonEngine';
 import { BUILTIN_PRODUCT_TEMPLATE_CATALOG } from '../domain/templateCatalog';
 import {
   applyNonDestructiveTemplateMigration,
@@ -5146,6 +5148,93 @@ export class SqliteTechPackStore
         targetProject = rawLiveProject;
       }
 
+      let automatedChangelog: PdfAutomatedChangelogSnapshot | undefined;
+      if (config.includeAutomatedChangelog && config.changelogBaselineRef && actor.role !== 'factory') {
+        const baselineRef = config.changelogBaselineRef.trim();
+        let baselineProject: TechPackProject | null = null;
+        let baselineLabel = '';
+        let baselineSequence = 0;
+        let baselineRevisionNumber = 0;
+
+        if (baselineRef.startsWith('revision:')) {
+          if (!canReadLiveWorkingDraft) {
+            throw new AuthorizationError(
+              'Access denied: external staff cannot use private revision snapshots as a PDF changelog baseline.',
+            );
+          }
+          const revId = baselineRef.slice('revision:'.length).trim();
+          const baseRevMeta = visibleRevisions.find((r) => r.id === revId);
+          if (baseRevMeta) {
+            const baseRevRow = await this.driver
+              .prepare('SELECT snapshot_json FROM project_revisions WHERE id = ? AND project_id = ?')
+              .bind(revId, projectId)
+              .first<{ snapshot_json: string }>();
+            if (baseRevRow?.snapshot_json) {
+              baselineProject = migrateProjectSchema(JSON.parse(baseRevRow.snapshot_json));
+              baselineLabel = `${baseRevMeta.revisionLabel} (Rev #${baseRevMeta.revisionNumber})`;
+              baselineRevisionNumber = baseRevMeta.revisionNumber;
+            }
+          }
+        } else if (baselineRef.startsWith('submission:')) {
+          const subId = baselineRef.slice('submission:'.length).trim();
+          const baseSubMeta = submissions.find((s) => s.id === subId);
+          if (baseSubMeta) {
+            const baseSubRow = await this.driver
+              .prepare('SELECT immutable_payload_json FROM submissions WHERE id = ? AND project_id = ?')
+              .bind(subId, projectId)
+              .first<{ immutable_payload_json: string }>();
+            const baseSeqRow = await this.driver
+              .prepare('SELECT submission_sequence FROM submission_records_meta WHERE submission_id = ?')
+              .bind(subId)
+              .first<{ submission_sequence: number | null }>();
+            if (baseSubRow?.immutable_payload_json) {
+              baselineProject = migrateProjectSchema(JSON.parse(baseSubRow.immutable_payload_json));
+              baselineSequence = baseSeqRow?.submission_sequence ?? 0;
+              baselineRevisionNumber = baseSubMeta.submittedRevision;
+              baselineLabel =
+                baselineSequence > 0
+                  ? `Submission #${baselineSequence} (Rev #${baseSubMeta.submittedRevision})`
+                  : `Submitted Rev #${baseSubMeta.submittedRevision}`;
+            }
+          }
+        }
+
+        if (baselineProject) {
+          const targetLabel =
+            effectiveSourceType === 'submitted_snapshot'
+              ? resolvedSubmissionSequence
+                ? `Submission #${resolvedSubmissionSequence} (Rev #${targetProject.revisionNumber})`
+                : `Submitted Rev #${targetProject.revisionNumber}`
+              : effectiveSourceType === 'revision_snapshot'
+                ? `${targetProject.revisionLabel} (Rev #${targetProject.revisionNumber})`
+                : `Working draft (Rev #${targetProject.revisionNumber})`;
+
+          const changelogReport = compareSubmissionSnapshots({
+            baseSubmission: {
+              id: baselineRef,
+              submissionSequence: baselineSequence,
+              submittedRevision: baselineRevisionNumber || baselineProject.revisionNumber,
+              project: baselineProject,
+              frozenAssets: [],
+            },
+            targetSubmission: {
+              id: effectiveSourceReferenceId ?? 'draft',
+              submissionSequence: resolvedSubmissionSequence ?? 0,
+              submittedRevision: targetProject.revisionNumber,
+              project: targetProject,
+              frozenAssets: [],
+            },
+          });
+
+          automatedChangelog = {
+            baselineRef,
+            baselineLabel,
+            targetLabel,
+            report: changelogReport,
+          };
+        }
+      }
+
       const capturedSnapshot = captureConsistentExportSource({
         project: targetProject,
         revisions: visibleRevisions,
@@ -5158,6 +5247,7 @@ export class SqliteTechPackStore
         useProvidedProject,
         useProvidedProjectSnapshot: actor.role === 'factory',
         omitRevisionHistory: actor.role === 'factory',
+        automatedChangelog,
       });
 
       // Resolve all authorized section media assets (style photos, swatches, artwork, drawings, samples)
