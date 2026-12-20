@@ -127,6 +127,7 @@ export interface ProjectWorkspaceProps {
   onReloadFromServer?: () => void;
   onBackToDashboard: () => void;
   onChangeProjectDraft: (next: TechPackProject) => void;
+  onFlushValidation?: () => void;
   onSaveProject: (saveRevisionSnapshot: boolean, revisionNotes?: string) => Promise<boolean>;
   onRestoreRevision: (revisionId: string) => Promise<void>;
   onDuplicateProject: (projectId: string) => Promise<void>;
@@ -167,6 +168,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   onReloadFromServer,
   onBackToDashboard,
   onChangeProjectDraft: commitDraft,
+  onFlushValidation,
   onSaveProject,
   onRestoreRevision,
   onDuplicateProject,
@@ -265,9 +267,10 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
     const reviewKey = `${initialSelectedSubmissionId}:${reviewOpenRequest ?? 0}`;
     if (lastReviewOpenKeyRef.current === reviewKey) return;
     lastReviewOpenKeyRef.current = reviewKey;
+    onFlushValidation?.();
     setActiveTool(null);
     setPlace('check');
-  }, [initialSelectedSubmissionId, reviewOpenRequest]);
+  }, [initialSelectedSubmissionId, onFlushValidation, reviewOpenRequest]);
 
   const handleRetryLoadAssets = useCallback(() => {
     setAssetsReloadTick((tick) => tick + 1);
@@ -527,6 +530,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
     commitDraft(step.project);
     const moved = step.place !== placeRef.current;
     if (moved) {
+      if (step.place === 'check') onFlushValidation?.();
       setActiveTool(null);
       setPlace(step.place);
     }
@@ -638,6 +642,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
       visibleStepKeys={visibleStepKeys}
       place={place}
       onPlaceChange={(next) => {
+        if (next === 'check') onFlushValidation?.();
         setActiveTool(null);
         setPendingFocusTarget(null);
         setPlace(next);
