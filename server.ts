@@ -4,6 +4,7 @@ import { resolveAutoBackupTarget, resolveStudioStorage, studioLockPath } from '.
 import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import compression from 'compression';
 import express, { type Express, type Request, type Response } from 'express';
@@ -2715,13 +2716,14 @@ async function startServer() {
     throw new Error('Set TECHPACK_DATA_DIR to the persistent volume before starting the production build.');
   }
   const app = createTechPackExpressApp();
+  const httpServer = http.createServer(app);
 
   if (process.env.NODE_ENV !== 'production') {
     const disableHmr = process.env.TECHPACK_DISABLE_HMR === '1' || process.env.TECHPACK_DISABLE_HMR === 'true';
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        ...(disableHmr ? { hmr: false, ws: false } : {}),
+        ...(disableHmr ? { hmr: false, ws: { server: httpServer } } : {}),
       },
       appType: 'spa',
     });
@@ -2730,7 +2732,7 @@ async function startServer() {
     attachProductionStaticRoutes(app, path.join(process.cwd(), 'dist'));
   }
 
-  app.listen(PORT, host, () => {
+  httpServer.listen(PORT, host, () => {
     console.log(`RUN APPAREL Tech Pack Studio listening on http://${host}:${PORT} · storage ${store.dbPath}`);
     const lockPath = studioLockPath(DB_PATH);
     if (lockPath) {
