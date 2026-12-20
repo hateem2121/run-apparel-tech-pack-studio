@@ -1,4 +1,4 @@
-import { Archive, ArchiveRestore, BookMarked, Copy, Link2, Pencil, Plus, RefreshCw } from 'lucide-react';
+import { Archive, ArchiveRestore, BookMarked, Copy, Info, Link2, Pencil, Plus, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   LibraryColorwayRecord,
@@ -8,6 +8,12 @@ import type {
   LibraryWhereUsedEntry,
 } from '../../../domain/materialLibrarySchemas';
 import { instantiateColorwayFromLibrary, instantiateMaterialFromLibrary } from '../../../domain/materialLibrarySync';
+import {
+  COLOR_STANDARD_SYSTEM_LABELS,
+  type ColorStandardSystem,
+  inferColorStandardSystem,
+  PHYSICAL_LAB_DIP_DISCLAIMER,
+} from '../../../domain/pantoneCatalog';
 import {
   createMissingTraceableNumber,
   createMissingTraceableString,
@@ -20,7 +26,9 @@ import {
 } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
 import { Button } from '../../components/Button';
+import { PantoneSwatchCombobox } from '../../components/PantoneSwatchCombobox';
 import { SearchField } from '../../components/SearchField';
+import { Select, SelectItem } from '../../components/Select';
 import { Sheet } from '../../components/Sheet';
 import { StatusChip } from '../../components/StatusChip';
 import { TextField } from '../../components/TextField';
@@ -56,6 +64,7 @@ type ColorwayFormDraft = {
   code: string;
   name: string;
   pantoneRef: string;
+  colorStandardSystem?: ColorStandardSystem;
   hexPreview: string;
   notes: string;
 };
@@ -100,6 +109,7 @@ function emptyColorwayDraft(): ColorwayFormDraft {
     code: 'LIB-CW-01',
     name: '',
     pantoneRef: '',
+    colorStandardSystem: undefined,
     hexPreview: '',
     notes: '',
   };
@@ -110,6 +120,7 @@ function draftFromColorwayRecord(record: LibraryColorwayRecord): ColorwayFormDra
     code: record.spec.code,
     name: record.spec.name,
     pantoneRef: record.spec.pantoneOrColorRef.value ?? '',
+    colorStandardSystem: record.spec.colorStandardSystem,
     hexPreview: record.spec.hexPreview ?? '',
     notes: record.spec.notes,
   };
@@ -181,7 +192,8 @@ function buildColorwaySpecFromDraft(
 ): LibraryColorwaySpec {
   const ts = now();
   const ref = draft.pantoneRef.trim();
-  const hex = /^#[0-9A-Fa-f]{6}$/.test(draft.hexPreview.trim()) ? draft.hexPreview.trim() : null;
+  const hex = /^#[0-9A-Fa-f]{6}$/.test(draft.hexPreview.trim()) ? draft.hexPreview.trim().toUpperCase() : null;
+  const colorStandardSystem = draft.colorStandardSystem ?? inferColorStandardSystem(ref);
   return {
     ...(baseSpec ?? {
       status: 'active' as const,
@@ -190,7 +202,10 @@ function buildColorwaySpecFromDraft(
     code: draft.code.trim() || 'LIB-CW',
     name: draft.name.trim() || 'Library Colour',
     pantoneOrColorRef: ref ? createUserTraceableString(ref, actorId, ts) : createMissingTraceableString(actorId, ts),
+    colorStandardSystem,
     hexPreview: hex,
+    physicalSwatchApproved: false,
+    verificationStatus: 'unverified',
     notes: draft.notes.trim(),
   };
 }
@@ -515,18 +530,75 @@ export function MaterialLibraryDrawer({
                     placeholder="e.g. Obsidian Black"
                     onChange={(name) => setColorwayDraft((d) => ({ ...d, name }))}
                   />
-                  <TextField
+                  <PantoneSwatchCombobox
                     label="Pantone / colour reference"
                     value={colorwayDraft.pantoneRef}
+                    selectedSystem={colorwayDraft.colorStandardSystem}
                     placeholder="e.g. 19-4006 TCX"
-                    onChange={(pantoneRef) => setColorwayDraft((d) => ({ ...d, pantoneRef }))}
+                    isReadOnly={isReadOnly}
+                    inputTestId="library-pantone-combobox"
+                    onChange={(pantoneRef) =>
+                      setColorwayDraft((d) => ({
+                        ...d,
+                        pantoneRef,
+                        colorStandardSystem: inferColorStandardSystem(pantoneRef) ?? d.colorStandardSystem,
+                      }))
+                    }
+                    onSelectSwatch={(swatch) =>
+                      setColorwayDraft((d) => ({
+                        ...d,
+                        pantoneRef: swatch.code,
+                        colorStandardSystem: swatch.system,
+                        hexPreview: swatch.hex ?? d.hexPreview,
+                        name: d.name.trim() ? d.name : swatch.name,
+                      }))
+                    }
                   />
-                  <TextField
-                    label="Hex preview (optional)"
-                    value={colorwayDraft.hexPreview}
-                    placeholder="#1D1F1A"
-                    onChange={(hexPreview) => setColorwayDraft((d) => ({ ...d, hexPreview }))}
-                  />
+                  <Select
+                    label="Colour standard system"
+                    value={colorwayDraft.colorStandardSystem ?? 'auto'}
+                    isDisabled={isReadOnly}
+                    onChange={(value) => {
+                      const chosen = String(value ?? 'auto');
+                      setColorwayDraft((d) => ({
+                        ...d,
+                        colorStandardSystem: chosen === 'auto' ? undefined : (chosen as ColorStandardSystem),
+                      }));
+                    }}
+                  >
+                    <SelectItem id="auto">Auto-detect / custom</SelectItem>
+                    {Object.entries(COLOR_STANDARD_SYSTEM_LABELS).map(([id, label]) => (
+                      <SelectItem key={id} id={id}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </Select>
+                  <div className="flex items-end gap-2">
+                    <div className="min-w-0 flex-1">
+                      <TextField
+                        label="Screen preview hex (optional)"
+                        value={colorwayDraft.hexPreview}
+                        placeholder="#1E1D1B"
+                        isReadOnly={isReadOnly}
+                        onChange={(hexPreview) => setColorwayDraft((d) => ({ ...d, hexPreview }))}
+                      />
+                    </div>
+                    <span
+                      aria-hidden
+                      className="mb-0.5 size-12 shrink-0 rounded-button border border-line bg-wash"
+                      style={
+                        /^#[0-9A-Fa-f]{6}$/.test(colorwayDraft.hexPreview.trim())
+                          ? { backgroundColor: colorwayDraft.hexPreview.trim() }
+                          : undefined
+                      }
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <p className="flex items-start gap-2 text-compact text-muted">
+                      <Info aria-hidden className="mt-0.5 size-4 shrink-0" />
+                      <span>{PHYSICAL_LAB_DIP_DISCLAIMER}</span>
+                    </p>
+                  </div>
                   <div className="sm:col-span-2">
                     <TextField
                       label="Notes"

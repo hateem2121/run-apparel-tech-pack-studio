@@ -1,4 +1,10 @@
 import ExcelJS from 'exceljs';
+import {
+  buildArtworkColorwayInkRows,
+  formatApplicableColorwaysSummary,
+  formatApplicableSizesSummary,
+  formatColorwayInkBreakdownInline,
+} from './artworkFormatting';
 import { PRODUCT_CATEGORY_CATALOG } from './categories';
 import { TARGET_MARKET_LABELS } from './complianceSchemas';
 import { mergeFactoryOverlayIntoProject } from './factoryOverlayEngine';
@@ -520,17 +526,53 @@ export async function buildTechPackExcelWorkbook(
   // 6. ARTWORK, LABELS & SEWING
   // =========================================================================
   const prodWs = wb.addWorksheet('Artwork, Labels & Sewing');
-  styleSectionBanner(prodWs, 'Artwork & Decoration', 6);
-  styleHeaderRow(prodWs.addRow(['Code', 'Name', 'Method', 'Placement', 'Dimensions', 'Colours & notes']));
+  styleSectionBanner(prodWs, 'Artwork & Decoration', 9);
+  styleHeaderRow(
+    prodWs.addRow([
+      'Code',
+      'Name',
+      'Method',
+      'Placement',
+      'Dimensions',
+      'Ink Colours',
+      'Applicable Colourways',
+      'Applicable Sizes',
+      'Colourway Breakdown & Notes',
+    ]),
+  );
   for (const dec of graded.decorationSpecs) {
+    const inkBreakdown = formatColorwayInkBreakdownInline(dec, graded.colorways);
     prodWs.addRow([
       safeText(dec.code),
       safeText(dec.name),
       safeText(dec.method.replace(/_/g, ' ')),
       safeText(dec.placement),
       safeText(dec.dimensionsSpec.value ?? ''),
-      safeText([dec.colorwayNote, dec.productionNotes].filter(Boolean).join(' · ')),
+      safeText((dec.artworkColors ?? []).join(', ')),
+      safeText(formatApplicableColorwaysSummary(dec, graded.colorways)),
+      safeText(formatApplicableSizesSummary(dec) || 'All sizes'),
+      safeText(
+        [inkBreakdown ? `Per-colourway: ${inkBreakdown}` : '', dec.colorwayNote, dec.productionNotes]
+          .filter(Boolean)
+          .join(' · '),
+      ),
     ]);
+  }
+
+  const colorwayInkRows = buildArtworkColorwayInkRows(graded.decorationSpecs, graded.colorways);
+  if (colorwayInkRows.length > 0) {
+    prodWs.addRow([]);
+    styleSectionBanner(prodWs, 'Artwork Colourway Ink Breakdown', 5);
+    styleHeaderRow(prodWs.addRow(['Art Code', 'Artwork', 'Garment Colourway', 'Ink / Thread Colours', 'Ink Notes']));
+    for (const row of colorwayInkRows) {
+      prodWs.addRow([
+        safeText(row.artCode),
+        safeText(row.artName),
+        safeText(`${row.colorwayCode} · ${row.colorwayName}`),
+        safeText(row.inkColors),
+        safeText(row.note),
+      ]);
+    }
   }
 
   prodWs.addRow([]);

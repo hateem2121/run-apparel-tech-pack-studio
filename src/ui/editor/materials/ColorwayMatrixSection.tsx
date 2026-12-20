@@ -1,6 +1,11 @@
+import { useEffect, useState } from 'react';
 import { inferMaterialClass } from '../../../domain/bomSyncEngine';
+import type { LibraryColorwayRecord } from '../../../domain/materialLibrarySchemas';
+import { loadPantoneCatalog, type PantoneSwatch } from '../../../domain/pantoneCatalog';
 import type { TechPackProject } from '../../../domain/schemas';
+import { techPackApiClient } from '../../../services/apiClient';
 import { Button } from '../../components/Button';
+import { MatrixShadePicker } from './MatrixShadePicker';
 import { updateColorwayComponentShade } from './materialChanges';
 
 export type ColorwayMatrixSectionProps = {
@@ -20,6 +25,26 @@ const now = () => new Date().toISOString();
 export function ColorwayMatrixSection({ project, isReadOnly, actorId, onChange }: ColorwayMatrixSectionProps) {
   const colours = project.colorways;
   const components = project.materials ?? [];
+  const [pantoneCatalog, setPantoneCatalog] = useState<readonly PantoneSwatch[]>([]);
+  const [libraryColorways, setLibraryColorways] = useState<readonly LibraryColorwayRecord[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadPantoneCatalog().then((items) => {
+      if (!cancelled) setPantoneCatalog(items);
+    });
+    void techPackApiClient
+      .listLibraryColorways()
+      .then((res) => {
+        if (!cancelled) setLibraryColorways(res.colorways);
+      })
+      .catch(() => {
+        // Offline or unauthenticated sessions gracefully fall back to project & Pantone swatches.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   if (colours.length === 0 || components.length === 0) {
     return null;
@@ -52,8 +77,8 @@ export function ColorwayMatrixSection({ project, isReadOnly, actorId, onChange }
           Colourway shade matrix (which shade for each layer &amp; trim)
         </h3>
         <p className="text-label text-muted">
-          Tell the factory what colour each fabric layer and zipper/trim should be for every colourway (or click “Match
-          all” for dye-to-match).
+          Assign Pantone TCX, lab-dip, brand library, or dyed-to-match (DTM) shades per BOM component (or click “Match
+          all”).
         </p>
       </div>
 
@@ -65,7 +90,7 @@ export function ColorwayMatrixSection({ project, isReadOnly, actorId, onChange }
                 Colourway
               </th>
               {components.map((mat) => (
-                <th key={mat.id} scope="col" className="min-w-36 px-2 py-2 font-semibold">
+                <th key={mat.id} scope="col" className="min-w-44 px-2 py-2 font-semibold">
                   <span className="block font-mono text-micro">{mat.materialCode}</span>
                   <span className="line-clamp-1 font-normal text-text">{mat.materialName}</span>
                 </th>
@@ -88,7 +113,7 @@ export function ColorwayMatrixSection({ project, isReadOnly, actorId, onChange }
                     <div className="flex items-center gap-2">
                       <span
                         aria-hidden
-                        className="size-4 shrink-0 rounded-full border border-line"
+                        className="size-4 shrink-0 rounded-chip border border-line bg-wash"
                         style={colour.hexPreview ? { backgroundColor: colour.hexPreview } : undefined}
                       />
                       <span className="font-mono text-micro text-muted">{colour.code}</span>
@@ -100,25 +125,20 @@ export function ColorwayMatrixSection({ project, isReadOnly, actorId, onChange }
                     const value = getShade(colour.id, mat.id, mat.materialCode, isTrim);
                     return (
                       <td key={mat.id} className="px-2 py-2">
-                        <input
-                          type="text"
-                          disabled={isReadOnly}
-                          aria-label={`Shade for ${colour.name} on ${mat.materialName}`}
-                          placeholder={isTrim ? 'e.g. Matte Black / DTM' : 'e.g. DTM or Pantone'}
+                        <MatrixShadePicker
+                          ariaLabel={`Shade for ${colour.name} on ${mat.materialName}`}
                           value={value}
-                          onChange={(event) =>
+                          placeholder={isTrim ? 'Select trim shade / DTM' : 'Select Pantone / DTM'}
+                          isReadOnly={isReadOnly}
+                          rowColorway={colour}
+                          projectColorways={colours}
+                          libraryColorways={libraryColorways}
+                          pantoneCatalog={pantoneCatalog}
+                          onChange={(nextShade) =>
                             onChange(
-                              updateColorwayComponentShade(
-                                project,
-                                colour.id,
-                                mat.id,
-                                event.target.value,
-                                actorId,
-                                now(),
-                              ),
+                              updateColorwayComponentShade(project, colour.id, mat.id, nextShade, actorId, now()),
                             )
                           }
-                          className="h-11 w-full min-w-32 rounded-button border border-line-control bg-raised px-2.5 text-compact text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
                         />
                       </td>
                     );

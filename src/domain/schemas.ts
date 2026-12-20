@@ -422,22 +422,47 @@ export const ColorwayVariantSchema = z.object({
 });
 export type ColorwayVariant = z.infer<typeof ColorwayVariantSchema>;
 
-export function updateColorwayReference(colorway: ColorwayVariant, reference: TraceableString): ColorwayVariant {
-  if (colorway.pantoneOrColorRef.value === reference.value) return colorway;
-  const value = reference.value ?? '';
-  const colorStandardSystem = /\bTCX\b/i.test(value)
+export function updateColorwayReference(
+  colorway: ColorwayVariant,
+  reference: TraceableString,
+  options?: {
+    colorStandardSystem?: ColorwayVariant['colorStandardSystem'];
+    hexPreview?: string | null;
+  },
+): ColorwayVariant {
+  const refChanged = colorway.pantoneOrColorRef.value !== reference.value;
+  const systemChanged =
+    options?.colorStandardSystem !== undefined && options.colorStandardSystem !== colorway.colorStandardSystem;
+  const hexChanged = options?.hexPreview !== undefined && options.hexPreview !== colorway.hexPreview;
+  if (!refChanged && !systemChanged && !hexChanged) return colorway;
+
+  const value = (reference.value ?? '').trim();
+  const inferredSystem: ColorwayVariant['colorStandardSystem'] = /\bTCX\b/i.test(value)
     ? 'pantone_tcx'
     : /\bTPX\b/i.test(value)
       ? 'pantone_tpx'
-      : /^RAL\s+\d/i.test(value)
-        ? 'ral'
-        : undefined;
+      : /^(?:PANTONE\s+)?(?:\d{3,4}|Black(?:\s+\d)?|White|Cool\s+Gray\s+\d{1,2}|Warm\s+Gray\s+\d{1,2}|Process\s+[A-Za-z]+)\s+C(?:\s+.+)?$/i.test(
+            value,
+          )
+        ? 'pantone_c'
+        : /^RAL\s+\d/i.test(value)
+          ? 'ral'
+          : /\bArchroma\b/i.test(value)
+            ? 'archroma'
+            : /\bCSI\b/i.test(value)
+              ? 'csi'
+              : undefined;
+
+  const nextSystem = options?.colorStandardSystem ?? inferredSystem ?? colorway.colorStandardSystem;
+  const nextHex = options?.hexPreview !== undefined ? options.hexPreview : colorway.hexPreview;
+
   return {
     ...colorway,
     pantoneOrColorRef: reference,
-    colorStandardSystem,
-    physicalSwatchApproved: false,
-    verificationStatus: 'unverified',
+    colorStandardSystem: refChanged ? (options?.colorStandardSystem ?? inferredSystem) : nextSystem,
+    hexPreview: nextHex,
+    physicalSwatchApproved: refChanged ? false : colorway.physicalSwatchApproved,
+    verificationStatus: refChanged ? 'unverified' : colorway.verificationStatus,
   };
 }
 
@@ -607,6 +632,13 @@ export const DecorationMethodSchema = z.enum([
 ]);
 export type DecorationMethod = z.infer<typeof DecorationMethodSchema>;
 
+const DecorationColorwayInkMappingSchema = z.object({
+  colorwayId: z.string().min(1),
+  inkColors: z.array(z.string().max(80)).default([]),
+  note: z.string().max(240).default(''),
+});
+export type DecorationColorwayInkMapping = z.infer<typeof DecorationColorwayInkMappingSchema>;
+
 export const DecorationSpecSchema = z.object({
   id: z.string().min(1),
   code: z.string().min(1).max(32),
@@ -629,6 +661,7 @@ export const DecorationSpecSchema = z.object({
   artworkColors: z.array(z.string().max(80)).optional(),
   applicableColorwayIds: z.array(z.string()).optional(),
   applicableSizeCodes: z.array(z.string()).optional(),
+  colorwayInkMappings: z.array(DecorationColorwayInkMappingSchema).optional(),
   colorwayNote: z.string().max(240).default(''),
   productionNotes: z.string().max(400).default(''),
   artworkAssetId: z.string().optional(),

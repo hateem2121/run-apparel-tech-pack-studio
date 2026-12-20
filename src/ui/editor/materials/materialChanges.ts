@@ -897,6 +897,33 @@ export function setColourReference(
   );
 }
 
+export function applyColourSwatchSelection(
+  project: TechPackProject,
+  colourId: string,
+  selection: {
+    reference: string;
+    colorStandardSystem?: ColorwayVariant['colorStandardSystem'];
+    hexPreview?: string | null;
+  },
+  actorId: string,
+  now = new Date().toISOString(),
+): TechPackProject {
+  return updateColour(
+    project,
+    colourId,
+    (colour) =>
+      updateColorwayReference(
+        colour,
+        updateTraceableStringWithInvalidation(colour.pantoneOrColorRef, selection.reference, actorId),
+        {
+          colorStandardSystem: selection.colorStandardSystem,
+          hexPreview: selection.hexPreview,
+        },
+      ),
+    now,
+  );
+}
+
 export function updateColourTolerance(
   project: TechPackProject,
   colourId: string,
