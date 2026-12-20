@@ -41,22 +41,26 @@ export type StatusMessageProps = {
  */
 const IDLE_CLASS = 'pointer-events-none absolute m-0 h-0 w-0 overflow-hidden border-0 p-0';
 
-function defaultVisibleClass(tone: StatusMessageTone, hasControls: boolean): string {
+function defaultVisibleClass(tone: StatusMessageTone, hasControls: boolean, hasIcon: boolean): string {
   const colour = tone === 'error' ? 'text-danger' : 'text-text';
-  return hasControls
-    ? `flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash p-4 text-label ${colour}`
-    : `rounded-card bg-wash px-4 py-3 text-label ${colour}`;
+  if (hasControls) {
+    return `flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash p-4 text-label ${colour}`;
+  }
+  if (hasIcon) {
+    return `flex items-center gap-2 rounded-card bg-wash px-4 py-3 text-label ${colour}`;
+  }
+  return `rounded-card bg-wash px-4 py-3 text-label ${colour}`;
 }
 
 /**
  * Shared persistent live-region component (WCAG 2.2 SC 4.1.3).
  *
- * Always mounts two fixed live regions:
+ * Always mounts two fixed live regions inside a persistent wrapper:
  * - Polite container: role="status" aria-live="polite" aria-atomic="true" (ARIA22)
  * - Assertive container: role="alert" aria-live="assertive" aria-atomic="true" (ARIA19)
  *
- * Keeping both containers mounted and routing by tone prevents assistive technologies
- * from dropping announcements when a container is conditionally mounted or switches roles.
+ * Interactive controls (action / dismiss button) and decorative icons render as siblings
+ * outside the live-region nodes so assistive technologies announce only the status text.
  */
 export function StatusMessage({
   message,
@@ -127,34 +131,50 @@ export function StatusMessage({
   const politeMessage = activeMessage && !isError ? activeMessage : null;
   const assertiveMessage = activeMessage && isError ? activeMessage : null;
   const hasControls = Boolean(action || onDismiss);
-  const activeClass = visuallyHidden ? 'sr-only' : (className ?? defaultVisibleClass(tone, hasControls));
+  const hasIcon = Boolean(icon);
+  const isVisibleActive = Boolean(activeMessage) && !visuallyHidden;
+  const baseActiveClass = className ?? defaultVisibleClass(tone, hasControls, hasIcon);
+  const wrapperActiveClass =
+    hasIcon && !/\b(?:inline-)?flex\b|\bgrid\b/.test(baseActiveClass)
+      ? `${baseActiveClass} flex items-center gap-2`
+      : baseActiveClass;
+  const wrapperClass = isVisibleActive ? wrapperActiveClass : activeMessage && visuallyHidden ? 'sr-only' : IDLE_CLASS;
+  const activeLiveTextClass = visuallyHidden
+    ? 'sr-only'
+    : (textClassName ?? (hasControls || hasIcon ? 'min-w-0 flex-1' : undefined));
 
-  const renderContent = (text: string) => {
-    if (visuallyHidden) return text;
-
-    const body = title ? (
-      <div className={textClassName}>
-        <p className="font-bold">{title}</p>
-        <p className="mt-1">{text}</p>
-      </div>
-    ) : icon ? (
-      <span className={textClassName ?? 'flex items-center gap-2'}>
-        {icon}
-        <span>{text}</span>
-      </span>
-    ) : hasControls ? (
-      <span className={textClassName}>{text}</span>
-    ) : textClassName ? (
-      <span className={textClassName}>{text}</span>
-    ) : (
-      text
-    );
-
-    if (!hasControls) return body;
-
+  const renderLiveText = (text: string) => {
+    if (visuallyHidden || !title) return text;
     return (
       <>
-        {body}
+        <p className="font-bold">{title}</p>
+        <p className="mt-1">{text}</p>
+      </>
+    );
+  };
+
+  return (
+    <div data-testid={isVisibleActive ? testId : undefined} className={wrapperClass}>
+      {isVisibleActive && icon ? icon : null}
+      <div
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        data-testid={visuallyHidden && politeMessage ? testId : undefined}
+        className={politeMessage ? activeLiveTextClass : IDLE_CLASS}
+      >
+        {politeMessage ? renderLiveText(politeMessage) : null}
+      </div>
+      <div
+        role="alert"
+        aria-live="assertive"
+        aria-atomic="true"
+        data-testid={visuallyHidden && assertiveMessage ? testId : undefined}
+        className={assertiveMessage ? activeLiveTextClass : IDLE_CLASS}
+      >
+        {assertiveMessage ? renderLiveText(assertiveMessage) : null}
+      </div>
+      {isVisibleActive && hasControls ? (
         <div className="flex shrink-0 items-center gap-2">
           {action}
           {onDismiss &&
@@ -173,30 +193,7 @@ export function StatusMessage({
               </Button>
             ))}
         </div>
-      </>
-    );
-  };
-
-  return (
-    <>
-      <div
-        role="status"
-        aria-live="polite"
-        aria-atomic="true"
-        data-testid={politeMessage ? testId : undefined}
-        className={politeMessage ? activeClass : IDLE_CLASS}
-      >
-        {politeMessage ? renderContent(politeMessage) : null}
-      </div>
-      <div
-        role="alert"
-        aria-live="assertive"
-        aria-atomic="true"
-        data-testid={assertiveMessage ? testId : undefined}
-        className={assertiveMessage ? activeClass : IDLE_CLASS}
-      >
-        {assertiveMessage ? renderContent(assertiveMessage) : null}
-      </div>
-    </>
+      ) : null}
+    </div>
   );
 }
