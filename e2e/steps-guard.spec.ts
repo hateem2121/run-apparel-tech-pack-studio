@@ -129,7 +129,7 @@ test('step 3: a fabric, a trim, synced factory BOM, a colour with lab dip, and r
   await page.getByTestId('btn-add-colour').click();
   const colourSheet = page.getByRole('dialog', { name: new RegExp(colourCode) });
   await colourSheet.waitFor();
-  await colourSheet.getByRole('textbox', { name: 'Pantone or lab-dip reference' }).fill('19-4006 TCX');
+  await colourSheet.getByRole('combobox', { name: 'Pantone or lab-dip reference' }).fill('19-4006 TCX');
   const labDipBtn = colourSheet.getByRole('button', { name: 'New lab-dip round' });
   if (!(await labDipBtn.isVisible())) {
     await colourSheet.locator('summary').first().click();
