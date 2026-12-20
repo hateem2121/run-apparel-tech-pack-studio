@@ -690,13 +690,13 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
           </Button>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-label">
-          <span className="inline-flex items-center rounded-full border border-line bg-raised px-2.5 py-1 font-mono text-micro text-muted">
+          <span className="inline-flex items-center rounded-full border border-line bg-raised px-2.5 py-1 font-mono text-label text-muted">
             {careSymbolPack?.activeSource === 'licensed_iso3758' && careSymbolPack.licenseConfirmed
               ? `${CARE_SYMBOL_SOURCE_BADGES.licensed_iso3758} · ${careSymbolPack.packName}`
               : CARE_SYMBOL_SOURCE_BADGES.neutral_astm}
           </span>
         </div>
-        <p className="text-micro text-muted">{CARE_SYMBOL_LEGAL_NOTICE}</p>
+        <p className="text-label text-muted">{CARE_SYMBOL_LEGAL_NOTICE}</p>
       </section>
 
       <LicensedCarePackSheet
