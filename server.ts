@@ -2623,7 +2623,7 @@ export function createTechPackExpressApp(options?: {
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Content-Type', 'application/zip');
       res.setHeader('Content-Disposition', `attachment; filename="${bundle.fileName}"`);
-      res.send(Buffer.from(bundle.zipBytes));
+      res.send(Buffer.from(bundle.zipBytes.buffer, bundle.zipBytes.byteOffset, bundle.zipBytes.byteLength));
     }),
   );
 
