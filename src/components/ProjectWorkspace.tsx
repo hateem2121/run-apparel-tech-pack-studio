@@ -341,8 +341,12 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   const isExternalStaffSnapshotReader =
     project.organizationId !== activeActor.organizationId &&
     (activeActor.role === 'staff' || activeActor.role === 'admin');
+  const isBrandViewer = activeActor.role === 'customer' && activeActor.brandRole === 'viewer';
   const isReadOnly =
-    project.lifecycleState === 'archived' || isExternalStaffSnapshotReader || activeActor.role === 'factory';
+    project.lifecycleState === 'archived' ||
+    isExternalStaffSnapshotReader ||
+    activeActor.role === 'factory' ||
+    isBrandViewer;
   const canPostLiveFactoryComments =
     project.lifecycleState !== 'archived' &&
     (activeActor.role === 'factory' || activeActor.role === 'staff' || activeActor.role === 'admin');
@@ -351,7 +355,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
     (activeActor.role === 'factory' ||
       activeActor.role === 'staff' ||
       activeActor.role === 'admin' ||
-      activeActor.role === 'customer');
+      (activeActor.role === 'customer' && !isBrandViewer));
 
   const handleFactoryCommentUpdated = useCallback(
     (updated: FactoryComment) => {

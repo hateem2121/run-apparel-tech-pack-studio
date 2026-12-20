@@ -1067,6 +1067,9 @@ export class SqliteTechPackStore
     commentId: string,
     input: { text: string; mentions?: FactoryCommentMention[]; status?: FactoryComment['status'] },
   ): Promise<FactoryComment> {
+    if (actor.role === 'customer' && actor.brandRole === 'viewer') {
+      throw new AuthorizationError('Viewer accounts cannot reply to factory comments.');
+    }
     await this.getProjectById(actor, projectId);
     const text = input.text.trim().slice(0, 2000);
     if (!text) throw new Error('Write a reply first.');
@@ -1151,6 +1154,9 @@ export class SqliteTechPackStore
     commentId: string,
     status: FactoryComment['status'],
   ): Promise<FactoryComment> {
+    if (actor.role === 'customer' && actor.brandRole === 'viewer') {
+      throw new AuthorizationError('Viewer accounts cannot update factory comment status.');
+    }
     await this.getProjectById(actor, projectId);
     if (status !== 'open' && status !== 'answered' && status !== 'resolved') {
       throw new Error('Invalid comment status.');

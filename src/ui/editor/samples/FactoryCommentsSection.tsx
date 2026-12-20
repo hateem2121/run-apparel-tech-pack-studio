@@ -943,7 +943,11 @@ export function FactoryCommentsSection({
                         </div>
                       </>
                     ) : (
-                      <p className="text-compact text-muted">Replies are read-only on archived packs.</p>
+                      <p className="text-compact text-muted">
+                        {project.lifecycleState === 'archived'
+                          ? 'Replies are read-only on archived packs.'
+                          : 'Replies are read-only for viewer accounts.'}
+                      </p>
                     )}
                   </div>
                 </div>
