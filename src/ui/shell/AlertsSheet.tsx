@@ -150,7 +150,11 @@ export function AlertsSheet(props: AlertsSheetProps) {
                         props.onNavigateToNotification(alert);
                       }}
                     >
-                      {staffView ? 'Open review' : 'Open the pack'}
+                      {alert.eventType === 'factory_comment_mentioned' || alert.eventType === 'factory_comment_added'
+                        ? 'Open comment'
+                        : staffView
+                          ? 'Open review'
+                          : 'Open the pack'}
                       <ArrowUpRight aria-hidden className="size-4" />
                     </a>
                     {!alert.isRead && (

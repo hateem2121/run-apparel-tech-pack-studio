@@ -340,6 +340,40 @@ export function translateTopicLabel(topic: string, lang: PortalLanguageCode): st
   return translateFactoryText(topic, lang);
 }
 
+export function getPortalLanguageLabel(code: string | null | undefined): string {
+  if (!code) return 'Original';
+  const normalized = code.toLowerCase().split(/[-_]/)[0];
+  const found = PORTAL_LANGUAGES.find((lang) => lang.code === normalized);
+  if (found) {
+    return found.code === 'en' ? 'English' : found.label;
+  }
+  return code;
+}
+
+/**
+ * Protects @mentions, POM-* codes, and numeric measurement tokens (e.g. "1.5 cm", "+/- 0.5 in", "320 gsm", '3/4"')
+ * with deterministic placeholders before sending text to an external machine translation provider.
+ */
+const PROTECTED_TRANSLATION_TOKEN_RE =
+  /(@[a-zA-Z0-9._-]+|\bPOM-[A-Z0-9-]+\b|(?:(?:\+\/-|±|[+-])\s*)?\d+(?:[./]\d+)?(?:\s*(?:cm|mm|in|inch|inches|gsm|oz|yd|m|%|pts?|spi)\b|(?:\s*(?:["″]))))/gi;
+
+export function protectTranslationTokens(text: string): { protectedText: string; tokens: string[] } {
+  const tokens: string[] = [];
+  const protectedText = text.replace(PROTECTED_TRANSLATION_TOKEN_RE, (match) => {
+    const idx = tokens.push(match) - 1;
+    return `[[TP${idx}]]`;
+  });
+  return { protectedText, tokens };
+}
+
+export function restoreTranslationTokens(translatedText: string, tokens: readonly string[]): string {
+  if (tokens.length === 0) return translatedText;
+  return translatedText.replace(/\[\[\s*TP\s*(\d+)\s*\]\]/gi, (match, indexStr: string) => {
+    const idx = Number(indexStr);
+    return Number.isInteger(idx) && idx >= 0 && idx < tokens.length ? tokens[idx] : match;
+  });
+}
+
 /**
  * Display-only translation of factory comment or brand reply text.
  * Preserves @mentions, POM codes (e.g. POM-O01), numbers, and units untouched.
@@ -348,12 +382,7 @@ export function translateTopicLabel(topic: string, lang: PortalLanguageCode): st
 export function translateFactoryText(text: string, lang: PortalLanguageCode): string {
   if (lang === 'en' || !text.trim()) return text;
 
-  // Protect @mentions and POM codes from accidental substitution
-  const tokens: string[] = [];
-  const protectedText = text.replace(/(@[\w.-]+|\bPOM-[A-Z0-9-]+\b)/g, (match) => {
-    const idx = tokens.push(match) - 1;
-    return `__TOKEN_${idx}__`;
-  });
+  const { protectedText, tokens } = protectTranslationTokens(text);
 
   let translated = protectedText;
   let replacedAny = false;
@@ -365,8 +394,7 @@ export function translateFactoryText(text: string, lang: PortalLanguageCode): st
     }
   }
 
-  // Restore protected tokens
-  translated = translated.replace(/__TOKEN_(\d+)__/g, (_, i) => tokens[Number(i)] ?? '');
+  translated = restoreTranslationTokens(translated, tokens);
 
   if (replacedAny) {
     return translated;

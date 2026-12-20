@@ -48,6 +48,8 @@ export type SamplesStepProps = {
   onPortalLanguageChange?: (lang: PortalLanguageCode) => void;
   onFactoryCommentUpdated?: (comment: FactoryComment) => void;
   onNavigateToPom?: (pomId: string) => void;
+  focusCommentId?: string | null;
+  commentFocusRequest?: number;
   onChange(next: TechPackProject): void;
 };
 
@@ -91,6 +93,8 @@ export function SamplesStep({
   onPortalLanguageChange,
   onFactoryCommentUpdated,
   onNavigateToPom,
+  focusCommentId,
+  commentFocusRequest,
   onChange,
 }: SamplesStepProps) {
   const rounds = useMemo(() => sortedSampleRounds(project), [project]);
@@ -426,6 +430,8 @@ export function SamplesStep({
         onPortalLanguageChange={onPortalLanguageChange}
         onFactoryCommentUpdated={onFactoryCommentUpdated}
         onNavigateToPom={onNavigateToPom}
+        focusCommentId={focusCommentId}
+        commentFocusRequest={commentFocusRequest}
         onChange={onChange}
       />
 

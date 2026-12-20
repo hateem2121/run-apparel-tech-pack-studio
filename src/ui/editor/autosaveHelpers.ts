@@ -90,9 +90,10 @@ export function shouldGuardAlertNavigation(params: {
   currentProjectId: string | null;
   isStaff: boolean;
   notificationProjectId: string;
+  isFactoryCommentAlert?: boolean;
 }): boolean {
   if (params.activeNav !== 'active_spec') return false;
-  if (params.isStaff) return true;
+  if (params.isStaff && !params.isFactoryCommentAlert) return true;
   return params.currentProjectId !== params.notificationProjectId;
 }
 

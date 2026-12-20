@@ -573,6 +573,25 @@ export const techPackApiClient = {
     }>(`/api/v1/projects/${encodeURIComponent(projectId)}/factory-comments/mentionables`);
   },
 
+  translateFactoryComment(input: {
+    text: string;
+    targetLanguage: 'en' | 'zh' | 'vi' | 'tr' | 'ur' | 'es';
+    projectId?: string;
+  }) {
+    return apiRequest<{
+      available: boolean;
+      reason: 'unconfigured' | 'provider_error' | null;
+      translatedText: string | null;
+      targetLanguage: 'en' | 'zh' | 'vi' | 'tr' | 'ur' | 'es';
+      detectedSourceLanguage: string | null;
+      cached: boolean;
+      provider: string;
+    }>('/api/v1/translations/factory-comment', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
   cancelInvitation(invitationId: string) {
     return apiRequest<{ invitation: InvitationRecord }>(
       `/api/v1/auth/invitations/${encodeURIComponent(invitationId)}/cancel`,

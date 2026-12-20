@@ -1222,11 +1222,13 @@ export class SqliteTechPackStore
     const working = migrateProjectSchema(JSON.parse(row.payload_json));
 
     const allowedOrgIds = new Set<string>(['org_run_apparel_internal']);
+    if (working.organizationId) {
+      allowedOrgIds.add(working.organizationId);
+    }
     if (actor.role === 'factory') {
       allowedOrgIds.add(actor.organizationId);
-    } else if (actor.role === 'customer') {
+    } else if (actor.role === 'customer' || actor.role === 'staff' || actor.role === 'admin') {
       allowedOrgIds.add(actor.organizationId);
-    } else if (actor.role === 'staff' || actor.role === 'admin') {
       for (const factoryOrgId of working.sharedWithFactoryOrganizationIds ?? []) {
         allowedOrgIds.add(factoryOrgId);
       }

@@ -46,6 +46,10 @@ import {
 } from './src/server/cloudStorageAbstraction';
 import { devBackupRecoveryService } from './src/server/devBackupService';
 import {
+  type FactoryCommentTranslationProvider,
+  FactoryTranslationService,
+} from './src/server/factoryTranslationService';
+import {
   AccountSessionService,
   DEFAULT_INVITATION_TTL_HOURS,
   DEFAULT_SESSION_TTL_HOURS,
@@ -319,6 +323,8 @@ export function createTechPackExpressApp(options?: {
   accountService?: AccountSessionService;
   assetService?: ProjectAssetStorageService;
   workflowService?: SubmissionWorkflowService;
+  translationService?: FactoryTranslationService;
+  translationProvider?: FactoryCommentTranslationProvider;
   autoBackup?: AutoBackupService | null;
   env?: NodeJS.ProcessEnv;
 }): Express {
@@ -336,6 +342,12 @@ export function createTechPackExpressApp(options?: {
     options?.assetService ?? new ProjectAssetStorageService(activeStore.driver, activeR2, activeStore);
   const activeWorkflowSvc =
     options?.workflowService ?? new SubmissionWorkflowService(activeStore, activeR2, activeAccountSvc);
+  const activeTranslationSvc =
+    options?.translationService ??
+    new FactoryTranslationService(activeStore.driver, {
+      provider: options?.translationProvider,
+      env,
+    });
 
   const app = express();
   app.disable('x-powered-by');
@@ -2134,6 +2146,10 @@ export function createTechPackExpressApp(options?: {
         text: String(req.body?.text ?? ''),
         mentions: Array.isArray(req.body?.mentions) ? req.body.mentions : undefined,
       });
+      await activeWorkflowSvc.notifyFactoryCommentActivity(actor, {
+        projectId: req.params.id,
+        comment,
+      });
       res.status(201).json({ comment });
     }),
   );
@@ -2147,7 +2163,30 @@ export function createTechPackExpressApp(options?: {
         status:
           req.body?.status !== undefined ? (String(req.body.status) as 'open' | 'answered' | 'resolved') : undefined,
       });
+      const latestReply = comment.replies?.at(-1);
+      await activeWorkflowSvc.notifyFactoryCommentActivity(actor, {
+        projectId: req.params.id,
+        comment,
+        reply: latestReply,
+      });
       res.status(201).json({ comment });
+    }),
+  );
+
+  app.post(
+    '/api/v1/translations/factory-comment',
+    authedRoute(async (req, res, actor) => {
+      const projectId =
+        typeof req.body?.projectId === 'string' && req.body.projectId.trim() ? req.body.projectId.trim() : undefined;
+      if (projectId) {
+        await activeStore.getProjectById(actor, projectId);
+      }
+      const result = await activeTranslationSvc.translateFactoryComment(actor, {
+        text: req.body?.text,
+        targetLanguage: req.body?.targetLanguage,
+        ...(projectId ? { projectId } : {}),
+      });
+      res.json(result);
     }),
   );
 

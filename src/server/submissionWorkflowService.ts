@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { PDFDocument, rgb } from 'pdf-lib';
+import type { FactoryComment, FactoryCommentReply } from '../domain/factoryCommentSchemas';
 import {
   buildTypedDocumentLayoutModel,
   captureConsistentExportSource,
@@ -22,7 +23,12 @@ import {
   measurePdfText,
   preparePdfText,
 } from '../domain/pdfText';
-import { migrateProjectSchema, type ProductCategoryId, type TechPackProject } from '../domain/schemas';
+import {
+  migrateProjectSchema,
+  type ProductCategoryId,
+  type TechPackProject,
+  type WorkspaceRole,
+} from '../domain/schemas';
 import { compareSubmissionSnapshots, type SubmissionComparisonReport } from '../domain/submissionComparisonEngine';
 import {
   computeExplicitQueuePriority,
@@ -77,9 +83,30 @@ import { NotFoundError, OptimisticConcurrencyError, type SqliteTechPackStore } f
 const WORKFLOW_NOTIFICATION_AUDIENCE = `
   n.recipient_organization_id = ?
   AND (n.recipient_user_id IS NULL OR n.recipient_user_id = ?)
-  AND (n.recipient_role IS NULL OR CASE WHEN ? = 1
-    THEN n.recipient_role IN ('staff', 'admin')
-    ELSE n.recipient_role = 'customer' END)`;
+  AND (n.recipient_role IS NULL OR CASE
+    WHEN ? IN ('staff', 'admin') THEN n.recipient_role IN ('staff', 'admin')
+    ELSE n.recipient_role = ?
+  END)`;
+
+function normalizeMentionHandle(displayName: string): string {
+  const clean = displayName
+    .split('(')[0]
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '.')
+    .replace(/^\.+|\.+$/g, '');
+  return clean || 'member';
+}
+
+function extractHandlesFromText(text: string): Set<string> {
+  const handles = new Set<string>();
+  const matches = text.matchAll(/(?:^|\s)@([a-zA-Z0-9._-]{1,60})/g);
+  for (const match of matches) {
+    const handle = match[1]?.replace(/[.,!?;:]+$/, '').toLowerCase();
+    if (handle) handles.add(handle);
+  }
+  return handles;
+}
 
 export class InvalidWorkflowTransitionError extends Error {
   public readonly statusCode = 409;
@@ -923,7 +950,7 @@ export class SubmissionWorkflowService {
 
   private async dispatchWorkflowNotification(params: {
     recipientOrganizationId: string;
-    recipientRole?: 'customer' | 'staff' | 'admin' | null;
+    recipientRole?: WorkspaceRole | null;
     recipientUserId?: string | null;
     eventType: WorkflowNotificationEventType;
     projectId: string;
@@ -3642,9 +3669,190 @@ export class SubmissionWorkflowService {
   // 9. TENANT-ISOLATED IN-APP WORKFLOW NOTIFICATIONS
   // ============================================================================
 
-  private notificationAudience(actor: ActorIdentity): [string, string, number] {
+  async notifyFactoryCommentActivity(
+    actor: ActorIdentity,
+    params: {
+      projectId: string;
+      comment: FactoryComment;
+      reply?: FactoryCommentReply;
+    },
+  ): Promise<{ dispatchedCount: number; warnings: string[] }> {
+    const warnings: string[] = [];
+    let dispatchedCount = 0;
+
+    const projectRow = await this.store.driver
+      .prepare('SELECT id, organization_id, payload_json FROM projects WHERE id = ?')
+      .bind(params.projectId)
+      .first<{ id: string; organization_id: string; payload_json: string }>();
+    if (!projectRow) {
+      return { dispatchedCount: 0, warnings: [] };
+    }
+
+    const project = migrateProjectSchema(JSON.parse(projectRow.payload_json));
+    const styleCode = project.style.styleCode || project.style.styleName || 'Tech Pack';
+    const sharedFactoryOrgs = new Set(project.sharedWithFactoryOrganizationIds ?? []);
+
+    // Strict tenant isolation: only internal RUN staff/admin, the owning brand org,
+    // and factory orgs explicitly shared on this pack (narrowed to comment.factoryOrganizationId when set).
+    const allowedOrgIds = new Set<string>(['org_run_apparel_internal', projectRow.organization_id]);
+    if (params.comment.factoryOrganizationId) {
+      if (sharedFactoryOrgs.has(params.comment.factoryOrganizationId)) {
+        allowedOrgIds.add(params.comment.factoryOrganizationId);
+      }
+    } else {
+      for (const factoryOrgId of sharedFactoryOrgs) {
+        allowedOrgIds.add(factoryOrgId);
+      }
+    }
+
+    const orgList = [...allowedOrgIds];
+    const placeholders = orgList.map(() => '?').join(', ');
+    const eligibleUsers = await this.store.driver
+      .prepare(
+        `SELECT id, email, display_name, role, organization_id
+         FROM users
+         WHERE status = 'active' AND organization_id IN (${placeholders})`,
+      )
+      .bind(...orgList)
+      .all<{
+        id: string;
+        email: string;
+        display_name: string;
+        role: WorkspaceRole;
+        organization_id: string;
+      }>();
+
+    const isEligibleUser = (user: { role: WorkspaceRole; organization_id: string }): boolean => {
+      if (user.role === 'factory') {
+        if (!sharedFactoryOrgs.has(user.organization_id)) return false;
+        if (params.comment.factoryOrganizationId && user.organization_id !== params.comment.factoryOrganizationId) {
+          return false;
+        }
+      }
+      return allowedOrgIds.has(user.organization_id);
+    };
+
+    const userById = new Map<
+      string,
+      { id: string; email: string; display_name: string; role: WorkspaceRole; organization_id: string }
+    >();
+    const usersByHandle = new Map<
+      string,
+      Array<{ id: string; email: string; display_name: string; role: WorkspaceRole; organization_id: string }>
+    >();
+
+    for (const user of eligibleUsers) {
+      if (!isEligibleUser(user)) continue;
+      userById.set(user.id, user);
+      const handle = normalizeMentionHandle(user.display_name);
+      const existing = usersByHandle.get(handle) ?? [];
+      existing.push(user);
+      usersByHandle.set(handle, existing);
+      const firstToken = handle.split('.')[0];
+      if (firstToken && firstToken !== handle) {
+        const shortList = usersByHandle.get(firstToken) ?? [];
+        shortList.push(user);
+        usersByHandle.set(firstToken, shortList);
+      }
+    }
+
+    const activeText = params.reply ? params.reply.text : params.comment.text;
+    const rawMentions = params.reply ? params.reply.mentions : (params.comment.mentions ?? []);
+    const textHandles = extractHandlesFromText(activeText);
+    const previewSnippet = activeText.length > 220 ? `${activeText.slice(0, 217).trimEnd()}...` : activeText;
+    const actionUrl = `/?view=specification&project=${encodeURIComponent(params.projectId)}&place=samples&comment=${encodeURIComponent(params.comment.id)}`;
+    const entityKey = params.reply ? params.reply.id : params.comment.id;
+
+    // 1. Resolve valid @mentioned users (skipping the comment/reply author)
+    const mentionedUsers = new Map<
+      string,
+      { id: string; email: string; display_name: string; role: WorkspaceRole; organization_id: string }
+    >();
+
+    for (const mention of rawMentions) {
+      if (mention.userId) {
+        const direct = userById.get(mention.userId);
+        if (direct && direct.id !== actor.userId) {
+          mentionedUsers.set(direct.id, direct);
+          continue;
+        }
+      }
+      const handleKey = mention.handle.trim().toLowerCase();
+      const matched = usersByHandle.get(handleKey) ?? [];
+      for (const user of matched) {
+        if (user.id !== actor.userId) {
+          mentionedUsers.set(user.id, user);
+        }
+      }
+    }
+
+    for (const handle of textHandles) {
+      const matched = usersByHandle.get(handle) ?? [];
+      for (const user of matched) {
+        if (user.id !== actor.userId) {
+          mentionedUsers.set(user.id, user);
+        }
+      }
+    }
+
+    for (const recipient of mentionedUsers.values()) {
+      const warn = await this.dispatchWorkflowNotification({
+        recipientOrganizationId: recipient.organization_id,
+        recipientRole: recipient.role,
+        recipientUserId: recipient.id,
+        eventType: 'factory_comment_mentioned',
+        projectId: params.projectId,
+        submissionId: params.comment.id,
+        title: `${actor.displayName} mentioned you in ${styleCode}`,
+        message: previewSnippet,
+        actionUrl,
+        idempotencyKey: `fcm_mention:${entityKey}:${recipient.id}`,
+        recipientEmailFallback: recipient.email,
+      });
+      if (warn) warnings.push(warn);
+      else dispatchedCount++;
+    }
+
+    // 2. Notify active thread participants (skipping author and users already notified via @mention)
+    const participantUserIds = new Set<string>();
+    if (params.reply) {
+      if (params.comment.receivedByUserId) participantUserIds.add(params.comment.receivedByUserId);
+      for (const priorReply of params.comment.replies ?? []) {
+        if (priorReply.id !== params.reply.id && priorReply.authorUserId) {
+          participantUserIds.add(priorReply.authorUserId);
+        }
+      }
+    } else if (actor.role === 'factory' && project.ownerUserId) {
+      participantUserIds.add(project.ownerUserId);
+    }
+
+    for (const participantId of participantUserIds) {
+      if (participantId === actor.userId || mentionedUsers.has(participantId)) continue;
+      const recipient = userById.get(participantId);
+      if (!recipient) continue;
+      const warn = await this.dispatchWorkflowNotification({
+        recipientOrganizationId: recipient.organization_id,
+        recipientRole: recipient.role,
+        recipientUserId: recipient.id,
+        eventType: 'factory_comment_added',
+        projectId: params.projectId,
+        submissionId: params.comment.id,
+        title: params.reply ? `${actor.displayName} replied on ${styleCode}` : `New factory comment on ${styleCode}`,
+        message: previewSnippet,
+        actionUrl,
+        idempotencyKey: `fcm_added:${entityKey}:${recipient.id}`,
+        recipientEmailFallback: recipient.email,
+      });
+      if (warn) warnings.push(warn);
+      else dispatchedCount++;
+    }
+
+    return { dispatchedCount, warnings };
+  }
+
+  private notificationAudience(actor: ActorIdentity): [string, string, WorkspaceRole, WorkspaceRole] {
     this.assertActiveActor(actor);
-    return [actor.organizationId, actor.userId, actor.role === 'staff' || actor.role === 'admin' ? 1 : 0];
+    return [actor.organizationId, actor.userId, actor.role, actor.role];
   }
 
   private async countUnreadNotifications(actor: ActorIdentity): Promise<number> {

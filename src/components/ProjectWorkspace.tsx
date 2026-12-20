@@ -134,6 +134,9 @@ export interface ProjectWorkspaceProps {
   onExportBackup: (projectId: string) => Promise<void>;
   initialSelectedSubmissionId?: string | null;
   reviewOpenRequest?: number;
+  initialPlace?: EditorPlace;
+  focusCommentId?: string | null;
+  commentFocusRequest?: number;
   initialImportFile?: {
     fileName: string;
     mimeType: string;
@@ -174,6 +177,9 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   onExportBackup,
   initialSelectedSubmissionId,
   reviewOpenRequest,
+  initialPlace,
+  focusCommentId,
+  commentFocusRequest,
   initialImportFile,
   onConsumeInitialImportFile,
   onSubmissionCommitted,
@@ -188,7 +194,14 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   );
 
   // Where the person is: one of the seven steps, "Check and send" or (staff) "Costing".
-  const [place, setPlace] = useState<EditorPlace>('style');
+  const [place, setPlace] = useState<EditorPlace>(initialPlace ?? 'style');
+
+  useEffect(() => {
+    if (initialPlace && commentFocusRequest && commentFocusRequest > 0) {
+      setActiveTool(null);
+      setPlace(initialPlace);
+    }
+  }, [initialPlace, commentFocusRequest]);
 
   // One undo list for the whole pack (Plan 3, Task 3).
   const historyRef = useRef(createEditorHistory());
@@ -938,6 +951,8 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                   onPortalLanguageChange={setPortalLanguage}
                   onFactoryCommentUpdated={handleFactoryCommentUpdated}
                   onNavigateToPom={handleNavigateToPom}
+                  focusCommentId={focusCommentId}
+                  commentFocusRequest={commentFocusRequest}
                   onChange={changeDraft}
                 />
               </WorkspaceTool>
