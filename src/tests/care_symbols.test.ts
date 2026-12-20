@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { createTechPackExpressApp } from '../../server';
 import {
   CARE_SYMBOL_DOMAINS,
   CARE_SYMBOL_SOURCE_BADGES,
@@ -328,6 +329,61 @@ test('workspace care symbol pack CRUD, RBAC, and factory PDF vector strip render
     assert.equal(deleted.deleted, true);
     assert.equal(await store.getWorkspaceCareSymbolPack(ownerActor), null);
   } finally {
+    store.driver.close?.();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('extractSafeCareGlyphFromSvg strips nested tag payloads without leaving angle brackets', () => {
+  const payloads: Array<[string, string]> = [
+    [
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><text x="20" y="24"><<script>script>30</text></svg>',
+      '30',
+    ],
+    [
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><text x="20" y="24"><scr<script>ipt>40</text></svg>',
+      '40',
+    ],
+    [
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><text x="20" y="24"><tspan>60</tspan></text></svg>',
+      '60',
+    ],
+  ];
+
+  for (const [svg, expected] of payloads) {
+    const glyph = extractSafeCareGlyphFromSvg(svg);
+    assert.ok(glyph);
+    const textPrimitive = glyph.primitives.find((p) => p.kind === 'text');
+    assert.ok(textPrimitive && textPrimitive.kind === 'text');
+    assert.equal(textPrimitive.text, expected);
+    assert.ok(!textPrimitive.text.includes('<') && !textPrimitive.text.includes('>'));
+  }
+});
+
+test('workspace care-symbol-pack routes enforce express rate limiting (HTTP 429)', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'care-symbol-rl-'));
+  const store = new SqliteTechPackStore(path.join(tmpDir, 'test.sqlite'));
+  const app = createTechPackExpressApp({
+    projectStore: store,
+    autoBackup: null,
+    env: { ...process.env, NODE_ENV: 'test' },
+  });
+  const server = app.listen(0);
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address === 'object');
+    let rateLimitedCount = 0;
+    for (let i = 0; i < 125; i++) {
+      const res = await fetch(`http://127.0.0.1:${address.port}/api/v1/workspace/care-symbol-pack`);
+      if (res.status === 429) {
+        rateLimitedCount += 1;
+        const body = (await res.json()) as { code?: string };
+        assert.equal(body.code, 'RATE_LIMITED');
+      }
+    }
+    assert.equal(rateLimitedCount, 5, 'requests beyond 120/min must be rejected with HTTP 429');
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
     store.driver.close?.();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

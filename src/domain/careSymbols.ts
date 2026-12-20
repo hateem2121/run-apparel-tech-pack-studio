@@ -358,6 +358,26 @@ function paintFlags(attrs: string): { filled: boolean; stroked: boolean } {
   return { filled, stroked };
 }
 
+function extractPlainSvgText(raw: string): string {
+  let out = '';
+  let depth = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch === '<') {
+      depth += 1;
+      continue;
+    }
+    if (ch === '>') {
+      if (depth > 0) depth -= 1;
+      continue;
+    }
+    if (depth === 0) {
+      out += ch;
+    }
+  }
+  return out.trim();
+}
+
 /**
  * Extracts declarative geometric vector primitives from a pre-sanitized SVG string.
  * Enables safe React <svg> rendering (no innerHTML) and crisp pdf-lib vector rendering.
@@ -393,7 +413,7 @@ export function extractSafeCareGlyphFromSvg(sanitizedSvg: string): CareSymbolGly
   while (match !== null) {
     const tag = match[1].toLowerCase();
     const attrs = match[2] ?? '';
-    const innerText = (match[3] ?? '').replace(/<[^>]+>/g, '').trim();
+    const innerText = extractPlainSvgText(match[3] ?? '');
     const { filled, stroked } = paintFlags(attrs);
     const dashed = Boolean(parseStringAttr(attrs, 'stroke-dasharray'));
 

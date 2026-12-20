@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import compression from 'compression';
 import express, { type Express, type Request, type Response } from 'express';
+import { rateLimit } from 'express-rate-limit';
 import { createServer as createViteServer } from 'vite';
 import { BrandCostingSheetSchema, CostingSheetSchema } from './src/domain/costingSchemas';
 import { buildBomCsv, buildPomCsv, buildTechPackExcelWorkbook } from './src/domain/excelExportEngine';
@@ -2397,8 +2398,20 @@ export function createTechPackExpressApp(options?: {
   );
 
   // Workspace Licensed ISO 3758 Care Symbol Pack Slot
+  const careSymbolPackRateLimiter = rateLimit({
+    windowMs: 60_000,
+    limit: 120,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: {
+      error: 'Too many care symbol pack requests. Please try again shortly.',
+      code: 'RATE_LIMITED',
+    },
+  });
+
   app.get(
     '/api/v1/workspace/care-symbol-pack',
+    careSymbolPackRateLimiter,
     authedRoute(async (_req, res, actor) => {
       const pack = await activeStore.getWorkspaceCareSymbolPack(actor);
       res.json({ pack });
@@ -2407,6 +2420,7 @@ export function createTechPackExpressApp(options?: {
 
   app.put(
     '/api/v1/workspace/care-symbol-pack',
+    careSymbolPackRateLimiter,
     authedRoute(async (req, res, actor) => {
       const body = req.body ?? {};
       const pack = await activeStore.upsertWorkspaceCareSymbolPack(actor, {
@@ -2423,6 +2437,7 @@ export function createTechPackExpressApp(options?: {
 
   app.patch(
     '/api/v1/workspace/care-symbol-pack/source',
+    careSymbolPackRateLimiter,
     authedRoute(async (req, res, actor) => {
       const source = req.body?.activeSource === 'licensed_iso3758' ? 'licensed_iso3758' : 'neutral_astm';
       const pack = await activeStore.setWorkspaceCareSymbolSource(actor, source);
@@ -2432,6 +2447,7 @@ export function createTechPackExpressApp(options?: {
 
   app.delete(
     '/api/v1/workspace/care-symbol-pack',
+    careSymbolPackRateLimiter,
     authedRoute(async (_req, res, actor) => {
       const result = await activeStore.deleteWorkspaceCareSymbolPack(actor);
       res.json(result);
