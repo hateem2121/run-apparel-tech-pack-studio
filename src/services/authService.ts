@@ -282,6 +282,23 @@ class IdentityAccessService implements IIdentityAccessService {
     }
     return actor.role === 'admin';
   }
+
+  canReadLibrary(actor: ActorIdentity): boolean {
+    if (!this.isActiveActor(actor)) {
+      return false;
+    }
+    return actor.role !== 'factory';
+  }
+
+  canManageLibrary(actor: ActorIdentity): boolean {
+    if (!this.isActiveActor(actor)) {
+      return false;
+    }
+    if (actor.role === 'factory' || this.isBrandViewer(actor)) {
+      return false;
+    }
+    return true;
+  }
 }
 
 export const identityAccessService = new IdentityAccessService();

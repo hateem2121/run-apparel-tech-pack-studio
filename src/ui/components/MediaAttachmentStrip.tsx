@@ -1,5 +1,6 @@
 import { FileText, ImagePlus, Trash2, ZoomIn } from 'lucide-react';
 import { type DragEvent, useRef, useState } from 'react';
+import { isLibraryAssetId } from '../../domain/materialLibrarySchemas';
 import type { ProjectAssetCategory } from '../../domain/schemas';
 import { techPackApiClient } from '../../services/apiClient';
 import { blobToBase64, resolveUploadMimeType } from '../../services/browserUpload';
@@ -145,7 +146,9 @@ export function MediaAttachmentStrip({
       {assetIds.length > 0 && (
         <ul className="flex flex-wrap gap-3">
           {assetIds.map((assetId, idx) => {
-            const url = `/api/v1/assets/${encodeURIComponent(assetId)}/download`;
+            const url = isLibraryAssetId(assetId)
+              ? `/api/v1/library/assets/${encodeURIComponent(assetId)}`
+              : `/api/v1/assets/${encodeURIComponent(assetId)}/download`;
             const isNonImage = Boolean(nonImageIds[assetId]);
             return (
               <li key={assetId} className="flex flex-col items-center gap-1.5 rounded-card bg-raised p-2">
@@ -215,7 +218,11 @@ export function MediaAttachmentStrip({
           <div className="flex flex-col gap-4">
             {lightboxAssetId && (
               <img
-                src={`/api/v1/assets/${encodeURIComponent(lightboxAssetId)}/download`}
+                src={
+                  isLibraryAssetId(lightboxAssetId)
+                    ? `/api/v1/library/assets/${encodeURIComponent(lightboxAssetId)}`
+                    : `/api/v1/assets/${encodeURIComponent(lightboxAssetId)}/download`
+                }
                 alt={label}
                 className="max-h-[70vh] w-full rounded-card bg-wash object-contain"
               />
@@ -223,7 +230,11 @@ export function MediaAttachmentStrip({
             <div className="flex justify-between gap-2">
               {lightboxAssetId && (
                 <a
-                  href={`/api/v1/assets/${encodeURIComponent(lightboxAssetId)}/download`}
+                  href={
+                    isLibraryAssetId(lightboxAssetId)
+                      ? `/api/v1/library/assets/${encodeURIComponent(lightboxAssetId)}`
+                      : `/api/v1/assets/${encodeURIComponent(lightboxAssetId)}/download`
+                  }
                   target="_blank"
                   rel="noreferrer"
                   className="inline-flex min-h-11 items-center rounded-button border border-line-control bg-raised px-4 text-label font-semibold text-text"

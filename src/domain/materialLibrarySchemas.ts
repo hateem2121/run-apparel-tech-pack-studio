@@ -132,3 +132,63 @@ const PropagateLibraryItemResultSchema = z.object({
   ),
 });
 export type PropagateLibraryItemResult = z.infer<typeof PropagateLibraryItemResultSchema>;
+
+export const LIBRARY_ASSET_ID_PREFIX = 'libast_';
+
+export function isLibraryAssetId(assetId: string | undefined | null): boolean {
+  return typeof assetId === 'string' && assetId.startsWith(LIBRARY_ASSET_ID_PREFIX);
+}
+
+export const LibraryAssetRecordSchema = z.object({
+  id: z.string().min(1),
+  organizationId: z.string().min(1),
+  uploadedByUserId: z.string().min(1),
+  uploadedByName: z.string().default(''),
+  fileName: z.string().min(1),
+  sanitizedName: z.string().min(1),
+  mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp']),
+  sizeBytes: z.number().int().min(1),
+  sha256Hex: z.string().min(1),
+  r2ObjectKey: z.string().min(1),
+  createdAt: z.string(),
+});
+export type LibraryAssetRecord = z.infer<typeof LibraryAssetRecordSchema>;
+
+export const LibraryImportDuplicateStrategySchema = z.enum(['skip', 'update']);
+export type LibraryImportDuplicateStrategy = z.infer<typeof LibraryImportDuplicateStrategySchema>;
+
+const LibraryImportRowErrorSchema = z.object({
+  rowNumber: z.number().int().min(1),
+  materialCode: z.string().optional(),
+  field: z.string().optional(),
+  message: z.string(),
+});
+export type LibraryImportRowError = z.infer<typeof LibraryImportRowErrorSchema>;
+
+const LibraryImportPreviewRowSchema = z.object({
+  rowNumber: z.number().int().min(1),
+  action: z.enum(['create', 'update', 'skip', 'error']),
+  materialClass: MaterialClassSchema,
+  materialCode: z.string(),
+  materialName: z.string(),
+  supplierRef: z.string().optional(),
+  error: z.string().optional(),
+});
+export type LibraryImportPreviewRow = z.infer<typeof LibraryImportPreviewRowSchema>;
+
+export const LibraryImportResultSchema = z.object({
+  dryRun: z.boolean(),
+  headers: z.array(z.string()),
+  detectedMapping: z.record(z.string(), z.string()),
+  totalRows: z.number().int().min(0),
+  validRows: z.number().int().min(0),
+  createdCount: z.number().int().min(0),
+  updatedCount: z.number().int().min(0),
+  skippedCount: z.number().int().min(0),
+  errorCount: z.number().int().min(0),
+  errors: z.array(LibraryImportRowErrorSchema),
+  previewRows: z.array(LibraryImportPreviewRowSchema),
+  createdIds: z.array(z.string()),
+  updatedIds: z.array(z.string()),
+});
+export type LibraryImportResult = z.infer<typeof LibraryImportResultSchema>;

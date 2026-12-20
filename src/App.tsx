@@ -140,6 +140,9 @@ const SystemGovernanceView = React.lazy(() =>
 const TemplateLibraryStudio = React.lazy(() =>
   import('./components/TemplateLibraryStudio').then((module) => ({ default: module.TemplateLibraryStudio })),
 );
+const MaterialLibraryHub = React.lazy(() =>
+  import('./ui/materials/MaterialLibraryHub').then((module) => ({ default: module.MaterialLibraryHub })),
+);
 const StaffReviewQueuePage = React.lazy(() =>
   import('./ui/review/StaffReviewQueuePage').then((module) => ({ default: module.StaffReviewQueuePage })),
 );
@@ -168,11 +171,13 @@ const AlertsSheet = React.lazy(() =>
 
 import type { OnboardingImportFilePayload, PendingOnboardingImportFile } from './ui/home/ImportNewPackDialog';
 
-type TopNavView = 'workspace' | 'templates' | 'active_spec' | 'review_queue' | 'audit' | 'architecture' | 'account';
+type TopNavView =
+  'workspace' | 'templates' | 'materials' | 'active_spec' | 'review_queue' | 'audit' | 'architecture' | 'account';
 
 const viewRoutes: Record<TopNavView, string> = {
   workspace: 'projects',
   templates: 'templates',
+  materials: 'materials',
   active_spec: 'specification',
   review_queue: 'review-queue',
   audit: 'audit-log',
@@ -183,6 +188,7 @@ const viewRoutes: Record<TopNavView, string> = {
 const viewLabels: Record<TopNavView, string> = {
   workspace: 'your tech packs',
   templates: 'the template library',
+  materials: 'the material library',
   active_spec: 'the tech pack editor',
   review_queue: 'the review queue',
   audit: 'the audit log',
@@ -1710,6 +1716,17 @@ export default function App() {
                   onUseTemplate={(template, activeComponentIds) => {
                     setNewPackTemplateContext({ template, activeComponentIds });
                     setIsCreateModalOpen(true);
+                  }}
+                />
+              </div>
+            )}
+
+            {activeNav === 'materials' && (
+              <div className="rounded-panel bg-surface p-2 text-text sm:p-4">
+                <MaterialLibraryHub
+                  activeActor={activeActor || DEV_FIXTURE_IDENTITIES.customer_alpha}
+                  onOpenProject={(projectId) => {
+                    void handleOpenProject(projectId);
                   }}
                 />
               </div>

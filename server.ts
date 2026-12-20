@@ -27,6 +27,8 @@ import {
   ImportTargetDomainSchema,
   MAX_IMPORT_FILE_BYTES,
 } from './src/domain/importSchemas';
+import { LibraryImportDuplicateStrategySchema } from './src/domain/materialLibrarySchemas';
+import { exportMaterialsToSpreadsheet, generateMaterialImportTemplate } from './src/domain/materialLibrarySpreadsheet';
 import {
   BUILT_IN_PDF_PRESETS,
   PdfDocumentConfigurationSchema,
@@ -2219,7 +2221,124 @@ export function createTechPackExpressApp(options?: {
     }),
   );
 
-  // Brand-Scoped Shared Material & Colorway Library (Migration 0013)
+  // Brand-Scoped Shared Material & Colorway Library (Migration 0013 & 0016)
+  app.post(
+    '/api/v1/library/assets',
+    authedRoute(async (req, res, actor) => {
+      const { fileName, mimeType, contentBase64OrUtf8, encoding } = req.body ?? {};
+      const asset = await activeAssetSvc.uploadLibraryAsset(actor, {
+        fileName: String(fileName ?? ''),
+        mimeType: String(mimeType ?? ''),
+        contentBase64OrUtf8: String(contentBase64OrUtf8 ?? ''),
+        encoding: encoding === 'utf8' ? 'utf8' : 'base64',
+      });
+      res.status(201).json({ asset });
+    }),
+  );
+
+  app.get(
+    '/api/v1/library/assets/:assetId',
+    authedRoute(async (req, res, actor) => {
+      const { asset, body, safeHeaders } = await activeAssetSvc.downloadLibraryAsset(actor, req.params.assetId);
+      for (const [headerName, headerVal] of Object.entries(safeHeaders)) {
+        res.setHeader(headerName, headerVal);
+      }
+      if (req.query.format === 'json') {
+        res.setHeader('Content-Type', 'application/json');
+        res.json({
+          asset,
+          contentBase64: Buffer.from(body).toString('base64'),
+        });
+        return;
+      }
+      res.send(Buffer.from(body));
+    }),
+  );
+
+  app.delete(
+    '/api/v1/library/assets/:assetId',
+    authedRoute(async (req, res, actor) => {
+      await activeAssetSvc.deleteLibraryAsset(actor, req.params.assetId);
+      res.json({ deleted: true, assetId: req.params.assetId });
+    }),
+  );
+
+  app.post(
+    '/api/v1/library/materials/import',
+    authedRoute(async (req, res, actor) => {
+      if (!identityAccessService.canManageLibrary(actor)) {
+        res.status(403).json({ error: 'You do not have permission to import into the shared material library.' });
+        return;
+      }
+      const body = req.body ?? {};
+      const fileName = String(body.fileName ?? '').trim();
+      if (!fileName) {
+        res.status(400).json({ error: 'fileName is required.' });
+        return;
+      }
+      const encoding = body.encoding === 'utf8' ? 'utf8' : 'base64';
+      const content = String(body.contentBase64OrUtf8 ?? '');
+      const buffer = encoding === 'utf8' ? Buffer.from(content, 'utf8') : Buffer.from(content, 'base64');
+      if (buffer.byteLength === 0) {
+        res.status(400).json({ error: 'Spreadsheet file is empty.' });
+        return;
+      }
+      if (buffer.byteLength > MAX_IMPORT_FILE_BYTES) {
+        res.status(413).json({ error: 'Spreadsheet file exceeds the maximum allowed size.' });
+        return;
+      }
+      const dryRun = body.dryRun !== false;
+      const duplicateStrategy = LibraryImportDuplicateStrategySchema.parse(body.duplicateStrategy ?? 'skip');
+      const columnMapping =
+        body.columnMapping && typeof body.columnMapping === 'object' && !Array.isArray(body.columnMapping)
+          ? (body.columnMapping as Record<string, string>)
+          : undefined;
+
+      const result = await activeStore.importLibraryMaterials(actor, {
+        fileName,
+        buffer,
+        dryRun,
+        duplicateStrategy,
+        columnMapping,
+      });
+      res.status(dryRun ? 200 : 201).json({ result });
+    }),
+  );
+
+  app.get(
+    '/api/v1/library/materials/export',
+    authedRoute(async (req, res, actor) => {
+      const format = req.query.format === 'csv' ? 'csv' : 'xlsx';
+      const isTemplate = req.query.template === 'true';
+
+      if (isTemplate) {
+        const exported = await generateMaterialImportTemplate(format);
+        res.setHeader('Content-Type', exported.mimeType);
+        res.setHeader('Content-Disposition', `attachment; filename="material-library-template.${exported.extension}"`);
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.send(exported.buffer);
+        return;
+      }
+
+      const rawClass = typeof req.query.materialClass === 'string' ? req.query.materialClass : undefined;
+      const materialClass = rawClass === 'fabric' || rawClass === 'trim' ? rawClass : undefined;
+      const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+      const includeArchived = req.query.includeArchived === 'true';
+      const materials = await activeStore.listLibraryMaterials(actor, {
+        materialClass,
+        search,
+        includeArchived,
+      });
+
+      const exported = await exportMaterialsToSpreadsheet(materials, format);
+      const stamp = new Date().toISOString().slice(0, 10);
+      res.setHeader('Content-Type', exported.mimeType);
+      res.setHeader('Content-Disposition', `attachment; filename="material-library-${stamp}.${exported.extension}"`);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.send(exported.buffer);
+    }),
+  );
+
   app.get(
     '/api/v1/library/materials',
     authedRoute(async (req, res, actor) => {

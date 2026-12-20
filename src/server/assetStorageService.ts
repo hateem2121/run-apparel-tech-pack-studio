@@ -2,6 +2,11 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { scrubDeletedAssetReferences } from '../domain/assetReferences';
 import {
+  LIBRARY_ASSET_ID_PREFIX,
+  type LibraryAssetRecord,
+  LibraryAssetRecordSchema,
+} from '../domain/materialLibrarySchemas';
+import {
   type AuditAction,
   AuditEventSchema,
   type ProjectAssetCategory,
@@ -634,5 +639,246 @@ export class ProjectAssetStorageService {
     });
 
     return { scrubbedProject, projectUpdatedAt };
+  }
+
+  /**
+   * Uploads an organization-scoped library swatch image (PNG, JPEG, or WebP only, <= 5 MB).
+   * Stored independently of project_assets so deleting a tech pack never removes shared swatches.
+   */
+  async uploadLibraryAsset(
+    actor: ActorIdentity,
+    input: {
+      fileName: string;
+      mimeType: string;
+      contentBase64OrUtf8: string;
+      encoding?: 'base64' | 'utf8';
+    },
+  ): Promise<LibraryAssetRecord> {
+    if (!identityAccessService.canManageLibrary(actor)) {
+      await this.recordAssetAudit({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'asset.access_rejected',
+        summary: `Rejected unauthorized library swatch upload by ${actor.userId} (${actor.role})`,
+      });
+      throw new AuthorizationError('You do not have permission to upload library swatch images.');
+    }
+
+    const { originalName, sanitizedName, extension } = validateAndSanitizeFileName(input.fileName);
+    const allowedSwatchExtensions = new Set(['.png', '.jpg', '.jpeg', '.webp']);
+    const allowedSwatchMimes = new Set(['image/png', 'image/jpeg', 'image/webp']);
+
+    let mimeType = (input.mimeType ?? '').trim().toLowerCase();
+    if (mimeType === 'image/jpg') mimeType = 'image/jpeg';
+    if (!mimeType || mimeType === 'application/octet-stream') {
+      if (extension === '.png') mimeType = 'image/png';
+      else if (extension === '.jpg' || extension === '.jpeg') mimeType = 'image/jpeg';
+      else if (extension === '.webp') mimeType = 'image/webp';
+    }
+
+    if (!allowedSwatchMimes.has(mimeType) || !allowedSwatchExtensions.has(extension)) {
+      throw new Error('Library swatches must be PNG, JPEG, or WebP raster images.');
+    }
+
+    const encoding = input.encoding ?? 'base64';
+    const buffer =
+      encoding === 'utf8'
+        ? Buffer.from(input.contentBase64OrUtf8 ?? '', 'utf8')
+        : Buffer.from(input.contentBase64OrUtf8 ?? '', 'base64');
+
+    if (buffer.byteLength === 0) {
+      throw new Error('Cannot upload an empty (0-byte) swatch image.');
+    }
+    if (buffer.byteLength > MAX_ASSET_SIZE_BYTES) {
+      throw new Error(
+        `Swatch image size (${buffer.byteLength} bytes) exceeds maximum limit of ${MAX_ASSET_SIZE_BYTES} bytes (5 MB).`,
+      );
+    }
+
+    const sha256Hex = crypto.createHash('sha256').update(buffer).digest('hex');
+    const assetId = `${LIBRARY_ASSET_ID_PREFIX}${Date.now()}_${crypto.randomBytes(5).toString('hex')}`;
+    const safeOrgSegment = actor.organizationId.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const r2ObjectKey = validateSafeStorageObjectKey(
+      `orgs/${safeOrgSegment}/library/assets/${assetId}_${sanitizedName}`,
+    );
+    const nowIso = new Date().toISOString();
+
+    await this.r2Driver.put(r2ObjectKey, new Uint8Array(buffer), {
+      contentType: mimeType,
+      customMetadata: {
+        assetId,
+        organizationId: actor.organizationId,
+        sha256Hex,
+      },
+    });
+
+    try {
+      await this.driver
+        .prepare(
+          `INSERT INTO library_assets (
+            id, organization_id, uploaded_by_user_id, uploaded_by_name,
+            file_name, sanitized_name, mime_type, size_bytes, sha256_hex,
+            r2_object_key, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(
+          assetId,
+          actor.organizationId,
+          actor.userId,
+          actor.displayName,
+          originalName,
+          sanitizedName,
+          mimeType,
+          buffer.byteLength,
+          sha256Hex,
+          r2ObjectKey,
+          nowIso,
+        )
+        .run();
+    } catch (dbErr) {
+      await this.r2Driver.delete(r2ObjectKey).catch(() => false);
+      throw dbErr;
+    }
+
+    const record = LibraryAssetRecordSchema.parse({
+      id: assetId,
+      organizationId: actor.organizationId,
+      uploadedByUserId: actor.userId,
+      uploadedByName: actor.displayName,
+      fileName: originalName,
+      sanitizedName,
+      mimeType,
+      sizeBytes: buffer.byteLength,
+      sha256Hex,
+      r2ObjectKey,
+      createdAt: nowIso,
+    });
+
+    await this.recordAssetAudit({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'library.asset_uploaded',
+      summary: `Uploaded library swatch "${originalName}" (${buffer.byteLength} bytes)`,
+      metadata: { assetId, mimeType, sizeBytes: buffer.byteLength, sha256Hex },
+    });
+
+    return record;
+  }
+
+  /**
+   * Retrieves an organization-scoped library swatch image, enforcing strict organization isolation.
+   */
+  async downloadLibraryAsset(
+    actor: ActorIdentity,
+    assetId: string,
+  ): Promise<{ asset: LibraryAssetRecord; body: Uint8Array; safeHeaders: Record<string, string> }> {
+    if (!identityAccessService.canReadLibrary(actor)) {
+      throw new AuthorizationError('You do not have permission to view library swatch images.');
+    }
+
+    const row = await this.driver
+      .prepare(
+        `SELECT id, organization_id, uploaded_by_user_id, uploaded_by_name,
+                file_name, sanitized_name, mime_type, size_bytes, sha256_hex,
+                r2_object_key, created_at
+         FROM library_assets
+         WHERE id = ? AND deleted_at IS NULL`,
+      )
+      .bind(assetId)
+      .first<{
+        id: string;
+        organization_id: string;
+        uploaded_by_user_id: string;
+        uploaded_by_name: string;
+        file_name: string;
+        sanitized_name: string;
+        mime_type: string;
+        size_bytes: number;
+        sha256_hex: string;
+        r2_object_key: string;
+        created_at: string;
+      }>();
+
+    if (!row || row.organization_id !== actor.organizationId) {
+      throw new NotFoundError(`Library asset "${assetId}" not found.`);
+    }
+
+    const asset = LibraryAssetRecordSchema.parse({
+      id: row.id,
+      organizationId: row.organization_id,
+      uploadedByUserId: row.uploaded_by_user_id,
+      uploadedByName: row.uploaded_by_name,
+      fileName: row.file_name,
+      sanitizedName: row.sanitized_name,
+      mimeType: row.mime_type,
+      sizeBytes: row.size_bytes,
+      sha256Hex: row.sha256_hex,
+      r2ObjectKey: row.r2_object_key,
+      createdAt: row.created_at,
+    });
+
+    const r2Object = await this.r2Driver.get(asset.r2ObjectKey);
+    if (!r2Object) {
+      throw new NotFoundError(`Storage object for library asset "${asset.id}" is missing.`);
+    }
+
+    const safeHeaders: Record<string, string> = {
+      'Content-Type': asset.mimeType,
+      'Content-Length': String(r2Object.body.byteLength),
+      'Content-Disposition': `inline; filename="${asset.sanitizedName}"`,
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'private, max-age=3600',
+    };
+
+    return { asset, body: r2Object.body, safeHeaders };
+  }
+
+  /**
+   * Soft-deletes an organization-scoped library swatch image and removes it from R2 storage.
+   */
+  async deleteLibraryAsset(actor: ActorIdentity, assetId: string): Promise<void> {
+    if (!identityAccessService.canManageLibrary(actor)) {
+      await this.recordAssetAudit({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'asset.access_rejected',
+        summary: `Rejected unauthorized library swatch deletion attempt on ${assetId} by ${actor.userId}`,
+        metadata: { assetId },
+      });
+      throw new AuthorizationError('You do not have permission to delete library swatch images.');
+    }
+
+    const row = await this.driver
+      .prepare(
+        `SELECT id, organization_id, file_name, r2_object_key
+         FROM library_assets
+         WHERE id = ? AND organization_id = ? AND deleted_at IS NULL`,
+      )
+      .bind(assetId, actor.organizationId)
+      .first<{ id: string; organization_id: string; file_name: string; r2_object_key: string }>();
+
+    if (!row) {
+      throw new NotFoundError(`Library asset "${assetId}" not found.`);
+    }
+
+    const nowIso = new Date().toISOString();
+    await this.driver
+      .prepare('UPDATE library_assets SET deleted_at = ? WHERE id = ? AND organization_id = ?')
+      .bind(nowIso, assetId, actor.organizationId)
+      .run();
+
+    await this.r2Driver.delete(row.r2_object_key);
+
+    await this.recordAssetAudit({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'library.asset_deleted',
+      summary: `Deleted library swatch "${row.file_name}" (${assetId})`,
+      metadata: { assetId },
+    });
   }
 }

@@ -354,6 +354,11 @@ export const MaterialSpecSchema = z.object({
   placementUsage: z.string().max(200).default(''),
   supplierRef: z.string().max(140).default(''),
   supplierMaterialCode: z.string().max(80).default(''),
+  /** Optional sourcing metadata for brand material library & costing defaults. */
+  defaultUnitCost: z.number().min(0).optional(),
+  currency: z.string().trim().max(12).optional(),
+  moq: z.string().trim().max(80).optional(),
+  leadTimeDays: z.number().int().min(0).optional(),
   approvedAlternatives: z.array(z.string().max(140)).default([]),
   testingRequirements: z.string().max(400).default(''),
   supportingAssetIds: z.array(z.string()).default([]),
@@ -1238,6 +1243,9 @@ const AuditActionSchema = z.enum([
   'library.colorway_updated',
   'library.colorway_archived',
   'library.item_propagated',
+  'library.asset_uploaded',
+  'library.asset_deleted',
+  'library.materials_imported',
 ]);
 export type AuditAction = z.infer<typeof AuditActionSchema>;
 

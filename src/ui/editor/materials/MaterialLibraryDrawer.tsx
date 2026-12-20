@@ -24,6 +24,7 @@ import { SearchField } from '../../components/SearchField';
 import { Sheet } from '../../components/Sheet';
 import { StatusChip } from '../../components/StatusChip';
 import { TextField } from '../../components/TextField';
+import { getPrimarySwatchAssetId, resolveSwatchAssetUrl, SwatchUploader } from '../../materials/SwatchUploader';
 
 export type LibraryPickerKind = 'fabric' | 'trim' | 'colorway';
 
@@ -46,10 +47,15 @@ type MaterialFormDraft = {
   weightGsm: string;
   supplierRef: string;
   supplierMaterialCode: string;
+  defaultUnitCost: string;
+  currency: string;
+  moq: string;
+  leadTimeDays: string;
   finishTreatment: string;
   shrinkageNote: string;
   placementUsage: string;
   notes: string;
+  supportingAssetIds: string[];
 };
 
 type ColorwayFormDraft = {
@@ -58,6 +64,7 @@ type ColorwayFormDraft = {
   pantoneRef: string;
   hexPreview: string;
   notes: string;
+  supportingAssetIds: string[];
 };
 
 const now = () => new Date().toISOString();
@@ -70,10 +77,15 @@ function emptyMaterialDraft(kind: 'fabric' | 'trim'): MaterialFormDraft {
     weightGsm: '',
     supplierRef: '',
     supplierMaterialCode: '',
+    defaultUnitCost: '',
+    currency: 'USD',
+    moq: '',
+    leadTimeDays: '',
     finishTreatment: '',
     shrinkageNote: '',
     placementUsage: '',
     notes: '',
+    supportingAssetIds: [],
   };
 }
 
@@ -88,10 +100,15 @@ function draftFromMaterialRecord(record: LibraryMaterialRecord): MaterialFormDra
     weightGsm: record.spec.weightSpec.value !== null ? String(record.spec.weightSpec.value) : '',
     supplierRef: record.spec.supplierRef,
     supplierMaterialCode: record.spec.supplierMaterialCode,
+    defaultUnitCost: record.spec.defaultUnitCost !== undefined ? String(record.spec.defaultUnitCost) : '',
+    currency: record.spec.currency ?? 'USD',
+    moq: record.spec.moq ?? '',
+    leadTimeDays: record.spec.leadTimeDays !== undefined ? String(record.spec.leadTimeDays) : '',
     finishTreatment: record.spec.finishTreatment,
     shrinkageNote: record.spec.shrinkageRequirement.value ?? '',
     placementUsage: record.spec.placementUsage,
     notes: record.spec.notes,
+    supportingAssetIds: [...(record.spec.supportingAssetIds ?? [])],
   };
 }
 
@@ -102,6 +119,7 @@ function emptyColorwayDraft(): ColorwayFormDraft {
     pantoneRef: '',
     hexPreview: '',
     notes: '',
+    supportingAssetIds: [],
   };
 }
 
@@ -112,6 +130,7 @@ function draftFromColorwayRecord(record: LibraryColorwayRecord): ColorwayFormDra
     pantoneRef: record.spec.pantoneOrColorRef.value ?? '',
     hexPreview: record.spec.hexPreview ?? '',
     notes: record.spec.notes,
+    supportingAssetIds: [...(record.spec.supportingAssetIds ?? [])],
   };
 }
 
@@ -138,6 +157,9 @@ function buildMaterialSpecFromDraft(
     ? createUserTraceableString(shrinkText, actorId, ts)
     : createMissingTraceableString(actorId, ts);
 
+  const parsedCost = draft.defaultUnitCost.trim() ? Number(draft.defaultUnitCost.trim()) : undefined;
+  const parsedLead = draft.leadTimeDays.trim() ? Number.parseInt(draft.leadTimeDays.trim(), 10) : undefined;
+
   return {
     ...(baseSpec ?? {
       materialClass: kind,
@@ -157,7 +179,6 @@ function buildMaterialSpecFromDraft(
       performanceProperties: '',
       approvedAlternatives: [],
       testingRequirements: '',
-      supportingAssetIds: [],
       verificationStatus: 'unverified',
     }),
     materialCode: draft.materialCode.trim() || (kind === 'trim' ? 'LIB-TRM' : 'LIB-FAB'),
@@ -170,6 +191,13 @@ function buildMaterialSpecFromDraft(
     placementUsage: draft.placementUsage.trim(),
     supplierRef: draft.supplierRef.trim(),
     supplierMaterialCode: draft.supplierMaterialCode.trim(),
+    defaultUnitCost:
+      parsedCost !== undefined && Number.isFinite(parsedCost) && parsedCost >= 0 ? parsedCost : undefined,
+    currency: draft.currency.trim() ? draft.currency.trim().toUpperCase() : undefined,
+    moq: draft.moq.trim() || undefined,
+    leadTimeDays:
+      parsedLead !== undefined && Number.isFinite(parsedLead) && parsedLead >= 0 ? Math.trunc(parsedLead) : undefined,
+    supportingAssetIds: draft.supportingAssetIds,
     notes: draft.notes.trim(),
   };
 }
@@ -191,6 +219,7 @@ function buildColorwaySpecFromDraft(
     name: draft.name.trim() || 'Library Colour',
     pantoneOrColorRef: ref ? createUserTraceableString(ref, actorId, ts) : createMissingTraceableString(actorId, ts),
     hexPreview: hex,
+    supportingAssetIds: draft.supportingAssetIds.length > 0 ? draft.supportingAssetIds : undefined,
     notes: draft.notes.trim(),
   };
 }
@@ -528,6 +557,15 @@ export function MaterialLibraryDrawer({
                     onChange={(hexPreview) => setColorwayDraft((d) => ({ ...d, hexPreview }))}
                   />
                   <div className="sm:col-span-2">
+                    <SwatchUploader
+                      assetIds={colorwayDraft.supportingAssetIds}
+                      onChange={(supportingAssetIds) => setColorwayDraft((d) => ({ ...d, supportingAssetIds }))}
+                      isReadOnly={isReadOnly}
+                      label="Colorway swatch photo"
+                      compact
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
                     <TextField
                       label="Notes"
                       value={colorwayDraft.notes}
@@ -537,6 +575,15 @@ export function MaterialLibraryDrawer({
                 </div>
               ) : (
                 <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="sm:col-span-2">
+                    <SwatchUploader
+                      assetIds={materialDraft.supportingAssetIds}
+                      onChange={(supportingAssetIds) => setMaterialDraft((d) => ({ ...d, supportingAssetIds }))}
+                      isReadOnly={isReadOnly}
+                      label={kind === 'trim' ? 'Trim swatch photo' : 'Fabric swatch photo'}
+                      compact
+                    />
+                  </div>
                   <TextField
                     label={kind === 'trim' ? 'Trim code' : 'Material code'}
                     value={materialDraft.materialCode}
@@ -576,6 +623,32 @@ export function MaterialLibraryDrawer({
                     value={materialDraft.supplierMaterialCode}
                     placeholder="e.g. YKK-5VG-BLK"
                     onChange={(supplierMaterialCode) => setMaterialDraft((d) => ({ ...d, supplierMaterialCode }))}
+                  />
+                  <TextField
+                    label="Default unit cost"
+                    value={materialDraft.defaultUnitCost}
+                    inputMode="decimal"
+                    placeholder="e.g. 6.40"
+                    onChange={(defaultUnitCost) => setMaterialDraft((d) => ({ ...d, defaultUnitCost }))}
+                  />
+                  <TextField
+                    label="Currency"
+                    value={materialDraft.currency}
+                    placeholder="USD"
+                    onChange={(currency) => setMaterialDraft((d) => ({ ...d, currency }))}
+                  />
+                  <TextField
+                    label="MOQ"
+                    value={materialDraft.moq}
+                    placeholder="e.g. 300m"
+                    onChange={(moq) => setMaterialDraft((d) => ({ ...d, moq }))}
+                  />
+                  <TextField
+                    label="Lead time (days)"
+                    value={materialDraft.leadTimeDays}
+                    inputMode="numeric"
+                    placeholder="e.g. 18"
+                    onChange={(leadTimeDays) => setMaterialDraft((d) => ({ ...d, leadTimeDays }))}
                   />
                   <TextField
                     label="Finish / treatment"
@@ -734,87 +807,98 @@ export function MaterialLibraryDrawer({
                   </div>
                 ) : (
                   <ul className="flex flex-col gap-3">
-                    {colorways.map((item) => (
-                      <li
-                        key={item.id}
-                        className="flex flex-col gap-3 rounded-card border border-line bg-surface p-4"
-                        data-testid={`library-colorway-${item.code}`}
-                      >
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="flex items-start gap-3">
-                            <span
-                              aria-hidden
-                              className="mt-0.5 size-8 shrink-0 rounded-chip border border-line bg-wash"
-                              style={item.hexPreview ? { backgroundColor: item.hexPreview } : undefined}
-                            />
-                            <div>
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="font-mono text-meta font-semibold">{item.code}</span>
-                                <span className="rounded-chip bg-wash px-2 py-0.5 font-mono text-micro text-muted">
-                                  v{item.version}
-                                </span>
-                                {item.isArchived && (
-                                  <span className="rounded-chip bg-wash px-2 py-0.5 text-micro text-muted">
-                                    Archived
+                    {colorways.map((item) => {
+                      const cwSwatchId = getPrimarySwatchAssetId(item.spec.supportingAssetIds);
+                      return (
+                        <li
+                          key={item.id}
+                          className="flex flex-col gap-3 rounded-card border border-line bg-surface p-4"
+                          data-testid={`library-colorway-${item.code}`}
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="flex items-start gap-3">
+                              {cwSwatchId ? (
+                                <img
+                                  src={resolveSwatchAssetUrl(cwSwatchId)}
+                                  alt={`${item.name} swatch`}
+                                  className="mt-0.5 size-12 shrink-0 rounded-chip border border-line object-cover"
+                                />
+                              ) : (
+                                <span
+                                  aria-hidden
+                                  className="mt-0.5 size-10 shrink-0 rounded-chip border border-line bg-wash"
+                                  style={item.hexPreview ? { backgroundColor: item.hexPreview } : undefined}
+                                />
+                              )}
+                              <div>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-mono text-meta font-semibold">{item.code}</span>
+                                  <span className="rounded-chip bg-wash px-2 py-0.5 font-mono text-micro text-muted">
+                                    v{item.version}
                                   </span>
-                                )}
+                                  {item.isArchived && (
+                                    <span className="rounded-chip bg-wash px-2 py-0.5 text-micro text-muted">
+                                      Archived
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="font-semibold text-body">{item.name}</p>
+                                <p className="text-compact text-muted">
+                                  {item.pantoneOrColorRef || 'No colour reference'} · Used in {item.whereUsedCount}{' '}
+                                  {item.whereUsedCount === 1 ? 'style' : 'styles'} ({item.linkedDraftCount} draft)
+                                </p>
                               </div>
-                              <p className="font-semibold text-body">{item.name}</p>
-                              <p className="text-compact text-muted">
-                                {item.pantoneOrColorRef || 'No colour reference'} · Used in {item.whereUsedCount}{' '}
-                                {item.whereUsedCount === 1 ? 'style' : 'styles'} ({item.linkedDraftCount} draft)
-                              </p>
                             </div>
                           </div>
-                        </div>
 
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {!isReadOnly && !item.isArchived && (
-                              <>
-                                <Button
-                                  size="small"
-                                  variant="primary"
-                                  data-testid={`btn-link-library-${item.code}`}
-                                  onPress={() => handleInsertColorway(item, 'linked')}
-                                >
-                                  <Link2 aria-hidden className="size-4" />
-                                  Link to pack
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {!isReadOnly && !item.isArchived && (
+                                <>
+                                  <Button
+                                    size="small"
+                                    variant="primary"
+                                    data-testid={`btn-link-library-${item.code}`}
+                                    onPress={() => handleInsertColorway(item, 'linked')}
+                                  >
+                                    <Link2 aria-hidden className="size-4" />
+                                    Link to pack
+                                  </Button>
+                                  <Button
+                                    size="small"
+                                    data-testid={`btn-copy-library-${item.code}`}
+                                    onPress={() => handleInsertColorway(item, 'detached')}
+                                  >
+                                    <Copy aria-hidden className="size-4" />
+                                    Copy detached
+                                  </Button>
+                                </>
+                              )}
+                            </div>
+                            {!isReadOnly && (
+                              <div className="flex items-center gap-1">
+                                <Button size="small" variant="quiet" onPress={() => void openEditColorway(item)}>
+                                  <Pencil aria-hidden className="size-4" />
+                                  Edit &amp; sync
                                 </Button>
                                 <Button
                                   size="small"
-                                  data-testid={`btn-copy-library-${item.code}`}
-                                  onPress={() => handleInsertColorway(item, 'detached')}
+                                  variant="quiet"
+                                  aria-label={item.isArchived ? `Restore ${item.code}` : `Archive ${item.code}`}
+                                  onPress={() => void handleArchiveColorway(item)}
                                 >
-                                  <Copy aria-hidden className="size-4" />
-                                  Copy detached
+                                  {item.isArchived ? (
+                                    <ArchiveRestore aria-hidden className="size-4" />
+                                  ) : (
+                                    <Archive aria-hidden className="size-4" />
+                                  )}
                                 </Button>
-                              </>
+                              </div>
                             )}
                           </div>
-                          {!isReadOnly && (
-                            <div className="flex items-center gap-1">
-                              <Button size="small" variant="quiet" onPress={() => void openEditColorway(item)}>
-                                <Pencil aria-hidden className="size-4" />
-                                Edit &amp; sync
-                              </Button>
-                              <Button
-                                size="small"
-                                variant="quiet"
-                                aria-label={item.isArchived ? `Restore ${item.code}` : `Archive ${item.code}`}
-                                onPress={() => void handleArchiveColorway(item)}
-                              >
-                                {item.isArchived ? (
-                                  <ArchiveRestore aria-hidden className="size-4" />
-                                ) : (
-                                  <Archive aria-hidden className="size-4" />
-                                )}
-                              </Button>
-                            </div>
-                          )}
-                        </div>
-                      </li>
-                    ))}
+                        </li>
+                      );
+                    })}
                   </ul>
                 )
               ) : materials.length === 0 ? (
@@ -844,32 +928,53 @@ export function MaterialLibraryDrawer({
                       .filter(Boolean)
                       .join(' · ');
 
+                    const swatchId = getPrimarySwatchAssetId(item.spec.supportingAssetIds);
+                    const sourcingSummary = [
+                      item.spec.defaultUnitCost !== undefined
+                        ? `${item.spec.currency ?? 'USD'} ${item.spec.defaultUnitCost.toFixed(2)}`
+                        : null,
+                      item.spec.moq ? `MOQ ${item.spec.moq}` : null,
+                      item.spec.leadTimeDays !== undefined ? `${item.spec.leadTimeDays}d lead` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ');
+
                     return (
                       <li
                         key={item.id}
                         className="flex flex-col gap-3 rounded-card border border-line bg-surface p-4"
                         data-testid={`library-material-${item.materialCode}`}
                       >
-                        <div className="flex flex-col gap-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="rounded-chip bg-wash px-2 py-0.5 text-micro font-semibold text-muted">
-                              {kindBadge}
-                            </span>
-                            <span className="font-mono text-meta text-muted">{item.materialCode}</span>
-                            <span className="rounded-chip bg-wash px-2 py-0.5 font-mono text-micro text-muted">
-                              v{item.version}
-                            </span>
-                            {item.isArchived && (
-                              <span className="rounded-chip bg-wash px-2 py-0.5 text-micro text-muted">Archived</span>
-                            )}
+                        <div className="flex items-start gap-3">
+                          {swatchId && (
+                            <img
+                              src={resolveSwatchAssetUrl(swatchId)}
+                              alt={`${item.materialName} swatch`}
+                              className="size-16 shrink-0 rounded-button border border-line object-cover"
+                            />
+                          )}
+                          <div className="flex min-w-0 flex-1 flex-col gap-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="rounded-chip bg-wash px-2 py-0.5 text-micro font-semibold text-muted">
+                                {kindBadge}
+                              </span>
+                              <span className="font-mono text-meta text-muted">{item.materialCode}</span>
+                              <span className="rounded-chip bg-wash px-2 py-0.5 font-mono text-micro text-muted">
+                                v{item.version}
+                              </span>
+                              {item.isArchived && (
+                                <span className="rounded-chip bg-wash px-2 py-0.5 text-micro text-muted">Archived</span>
+                              )}
+                            </div>
+                            <p className="font-semibold text-body">{item.materialName}</p>
+                            {specSummary && <p className="text-compact text-muted">{specSummary}</p>}
+                            {sourcingSummary && <p className="font-mono text-micro text-muted">{sourcingSummary}</p>}
+                            <p className="text-meta text-muted">
+                              <BookMarked aria-hidden className="mr-1 inline size-3.5" />
+                              Used in {item.whereUsedCount} {item.whereUsedCount === 1 ? 'style' : 'styles'} (
+                              {item.linkedDraftCount} draft)
+                            </p>
                           </div>
-                          <p className="font-semibold text-body">{item.materialName}</p>
-                          {specSummary && <p className="text-compact text-muted">{specSummary}</p>}
-                          <p className="text-meta text-muted">
-                            <BookMarked aria-hidden className="mr-1 inline size-3.5" />
-                            Used in {item.whereUsedCount} {item.whereUsedCount === 1 ? 'style' : 'styles'} (
-                            {item.linkedDraftCount} draft)
-                          </p>
                         </div>
 
                         <div className="flex flex-wrap items-center justify-between gap-2">

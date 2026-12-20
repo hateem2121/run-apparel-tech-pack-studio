@@ -18,8 +18,11 @@ import type {
   SuggestedWorkbookSheetMapping,
 } from '../domain/importSchemas';
 import type {
+  LibraryAssetRecord,
   LibraryColorwayRecord,
   LibraryColorwaySpec,
+  LibraryImportDuplicateStrategy,
+  LibraryImportResult,
   LibraryItemType,
   LibraryMaterialRecord,
   LibraryMaterialSpec,
@@ -1633,5 +1636,56 @@ export const techPackApiClient = {
         body: JSON.stringify(options ?? {}),
       },
     );
+  },
+
+  uploadLibraryAsset(payload: {
+    fileName: string;
+    mimeType: string;
+    contentBase64OrUtf8: string;
+    encoding?: 'base64' | 'utf8';
+  }) {
+    return apiRequest<{ asset: LibraryAssetRecord }>('/api/v1/library/assets', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  deleteLibraryAsset(assetId: string) {
+    return apiRequest<{ deleted: true; assetId: string }>(`/api/v1/library/assets/${encodeURIComponent(assetId)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  importLibraryMaterials(payload: {
+    fileName: string;
+    contentBase64OrUtf8: string;
+    encoding?: 'base64' | 'utf8';
+    dryRun: boolean;
+    duplicateStrategy: LibraryImportDuplicateStrategy;
+    columnMapping?: Record<string, string>;
+  }) {
+    return apiRequest<{ result: LibraryImportResult }>('/api/v1/library/materials/import', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  libraryMaterialsExportUrl(options: {
+    format?: 'xlsx' | 'csv';
+    materialClass?: 'fabric' | 'trim';
+    search?: string;
+    includeArchived?: boolean;
+    template?: boolean;
+  }) {
+    const params = new URLSearchParams();
+    params.set('format', options.format ?? 'xlsx');
+    if (options.template) {
+      params.set('template', 'true');
+    } else {
+      if (options.materialClass) params.set('materialClass', options.materialClass);
+      if (options.search?.trim()) params.set('search', options.search.trim());
+      if (options.includeArchived) params.set('includeArchived', 'true');
+    }
+    return `/api/v1/library/materials/export?${params.toString()}`;
   },
 };
