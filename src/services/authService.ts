@@ -189,7 +189,7 @@ class IdentityAccessService implements IIdentityAccessService {
     return false;
   }
 
-  canMutateProject(actor: ActorIdentity, project: TechPackProject): boolean {
+  canMutateProject(actor: ActorIdentity, project: Pick<TechPackProject, 'organizationId'>): boolean {
     if (!this.isActiveActor(actor)) {
       return false;
     }

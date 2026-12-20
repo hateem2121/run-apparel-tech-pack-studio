@@ -18,7 +18,13 @@ import {
   createUserTraceableString,
   type TechPackProject,
 } from '../domain/schemas';
-import { EphemeralFilesystemR2Driver, NodeSqliteD1Driver } from '../server/cloudStorageAbstraction';
+import {
+  EphemeralFilesystemR2Driver,
+  type ID1CompatibleSqlDriver,
+  type ID1PreparedStatement,
+  NodeSqliteD1Driver,
+} from '../server/cloudStorageAbstraction';
+import { runSynchronousMigrations } from '../server/migrations';
 import { AccountSessionService } from '../server/securityService';
 import { SqliteTechPackStore } from '../server/sqliteRepository';
 import { DEV_FIXTURE_IDENTITIES } from '../services/authService';
@@ -572,7 +578,7 @@ test('Migration 0013 runs cleanly on an existing pre-0013 SQLite database and pr
     const migDir = path.resolve(process.cwd(), 'migrations');
     const legacyFiles = fs
       .readdirSync(migDir)
-      .filter((f) => /^\d{4}_.*\.sql$/.test(f) && !f.startsWith('0013_'))
+      .filter((f) => /^\d{4}_.*\.sql$/.test(f) && f < '0013_')
       .sort();
     for (const file of legacyFiles) {
       driver.exec(fs.readFileSync(path.join(migDir, file), 'utf8'));
@@ -609,6 +615,323 @@ test('Migration 0013 runs cleanly on an existing pre-0013 SQLite database and pr
     assert.equal(saved.revisionNotes, 'Verified after 0013 migration');
   } finally {
     driver.close?.();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Migration 0014 adds project_item_code to project_library_links and backfills existing material and colorway links', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-migration-0014-'));
+  const dbPath = path.join(tmpDir, 'pre-0014.sqlite');
+  const driver = new NodeSqliteD1Driver(dbPath);
+  try {
+    driver.exec(`
+      CREATE TABLE IF NOT EXISTS schema_migrations (
+        version TEXT PRIMARY KEY,
+        description TEXT NOT NULL,
+        applied_at TEXT NOT NULL
+      );
+    `);
+
+    const migDir = path.resolve(process.cwd(), 'migrations');
+    const upTo0013 = fs
+      .readdirSync(migDir)
+      .filter((f) => /^\d{4}_.*\.sql$/.test(f) && f <= '0013_shared_material_library.sql')
+      .sort();
+    for (const file of upTo0013) {
+      driver.exec(fs.readFileSync(path.join(migDir, file), 'utf8'));
+      const version = file.slice(0, -4);
+      driver
+        .prepare('INSERT INTO schema_migrations (version, description, applied_at) VALUES (?, ?, ?)')
+        .bind(version, version.slice(5).replaceAll('_', ' '), new Date().toISOString())
+        .runSync();
+    }
+
+    const now = new Date().toISOString();
+    const actor = DEV_FIXTURE_IDENTITIES.customer_alpha;
+    const payload = {
+      id: 'proj_legacy_0014',
+      organizationId: actor.organizationId,
+      style: { styleCode: 'LEG-100', styleName: 'Legacy Backfill Hoodie', categoryId: 'hoodies_sweatshirts' },
+      materials: [{ id: 'mat_leg_1', materialCode: 'FAB-LEG-01', libraryItemId: 'libmat_leg_1', syncMode: 'linked' }],
+      colorways: [{ id: 'cw_leg_1', code: 'CW-LEG-01', libraryItemId: 'libcw_leg_1', syncMode: 'linked' }],
+    };
+
+    driver
+      .prepare(
+        `INSERT INTO projects (
+          id, organization_id, owner_user_id, style_code, style_name, category_id, lifecycle_state,
+          revision_number, updated_at, created_at, payload_json
+        ) VALUES (?, ?, ?, ?, ?, ?, 'draft', 1, ?, ?, ?)`,
+      )
+      .bind(
+        'proj_legacy_0014',
+        actor.organizationId,
+        actor.userId,
+        'LEG-100',
+        'Legacy Backfill Hoodie',
+        'hoodies_sweatshirts',
+        now,
+        now,
+        JSON.stringify(payload),
+      )
+      .runSync();
+
+    driver
+      .prepare(
+        `INSERT INTO project_library_links (
+          id, organization_id, project_id, item_type, library_item_id,
+          project_item_id, linked_version, sync_mode, updated_at
+        ) VALUES (?, ?, ?, 'material', ?, ?, 1, 'linked', ?)`,
+      )
+      .bind('plink_leg_mat', actor.organizationId, 'proj_legacy_0014', 'libmat_leg_1', 'mat_leg_1', now)
+      .runSync();
+
+    driver
+      .prepare(
+        `INSERT INTO project_library_links (
+          id, organization_id, project_id, item_type, library_item_id,
+          project_item_id, linked_version, sync_mode, updated_at
+        ) VALUES (?, ?, ?, 'colorway', ?, ?, 1, 'linked', ?)`,
+      )
+      .bind('plink_leg_cw', actor.organizationId, 'proj_legacy_0014', 'libcw_leg_1', 'cw_leg_1', now)
+      .runSync();
+
+    // Run migrations including 0014_project_library_links_item_code.sql
+    const applied = runSynchronousMigrations(driver);
+    assert.ok(applied.includes('0014_project_library_links_item_code'));
+
+    const rows = driver
+      .prepare('SELECT id, item_type, project_item_code FROM project_library_links ORDER BY id ASC')
+      .allSync<{ id: string; item_type: string; project_item_code: string }>()
+      .map((r) => ({ ...r }));
+    assert.deepEqual(rows, [
+      { id: 'plink_leg_cw', item_type: 'colorway', project_item_code: 'CW-LEG-01' },
+      { id: 'plink_leg_mat', item_type: 'material', project_item_code: 'FAB-LEG-01' },
+    ]);
+
+    const store = new SqliteTechPackStore(driver);
+    const matWhereUsed = await store.getLibraryItemWhereUsed(actor, 'libmat_leg_1', 'material');
+    assert.equal(matWhereUsed.length, 1);
+    assert.equal(matWhereUsed[0].projectItemCode, 'FAB-LEG-01');
+    const cwWhereUsed = await store.getLibraryItemWhereUsed(actor, 'libcw_leg_1', 'colorway');
+    assert.equal(cwWhereUsed.length, 1);
+    assert.equal(cwWhereUsed[0].projectItemCode, 'CW-LEG-01');
+  } finally {
+    driver.close?.();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Library where-used, update, archive, and propagation avoid redundant queries and unnecessary payload_json reads', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-library-query-counts-'));
+  const dbPath = path.join(tmpDir, 'studio.sqlite');
+  const rawDriver = new NodeSqliteD1Driver(dbPath);
+
+  interface RecordedQuery {
+    sql: string;
+    boundValues: unknown[];
+  }
+  let recordedQueries: RecordedQuery[] = [];
+
+  const wrapStatement = (stmt: ID1PreparedStatement): ID1PreparedStatement => ({
+    get sql() {
+      return stmt.sql;
+    },
+    get boundValues() {
+      return stmt.boundValues;
+    },
+    bind(...values) {
+      return wrapStatement(stmt.bind(...values));
+    },
+    all<T>() {
+      recordedQueries.push({ sql: stmt.sql, boundValues: [...stmt.boundValues] });
+      return stmt.all<T>();
+    },
+    first<T>() {
+      recordedQueries.push({ sql: stmt.sql, boundValues: [...stmt.boundValues] });
+      return stmt.first<T>();
+    },
+    run() {
+      recordedQueries.push({ sql: stmt.sql, boundValues: [...stmt.boundValues] });
+      return stmt.run();
+    },
+    allSync<T>() {
+      recordedQueries.push({ sql: stmt.sql, boundValues: [...stmt.boundValues] });
+      return stmt.allSync<T>();
+    },
+    firstSync<T>() {
+      recordedQueries.push({ sql: stmt.sql, boundValues: [...stmt.boundValues] });
+      return stmt.firstSync<T>();
+    },
+    runSync() {
+      recordedQueries.push({ sql: stmt.sql, boundValues: [...stmt.boundValues] });
+      return stmt.runSync();
+    },
+  });
+
+  const instrumentedDriver: ID1CompatibleSqlDriver = {
+    get driverName() {
+      return rawDriver.driverName;
+    },
+    get storageLocation() {
+      return rawDriver.storageLocation;
+    },
+    get isProductionDurable() {
+      return rawDriver.isProductionDurable;
+    },
+    get persistenceTier() {
+      return rawDriver.persistenceTier;
+    },
+    get dataLossDisclaimer() {
+      return rawDriver.dataLossDisclaimer;
+    },
+    exec(sql: string) {
+      rawDriver.exec(sql);
+    },
+    prepare(sql: string) {
+      return wrapStatement(rawDriver.prepare(sql));
+    },
+    batch(statements: ID1PreparedStatement[]) {
+      return rawDriver.batch(statements);
+    },
+    close() {
+      rawDriver.close();
+    },
+  };
+
+  const countPayloadJsonReads = () => recordedQueries.filter((q) => /SELECT[\s\S]*payload_json/i.test(q.sql));
+  const countWhereUsedLinkQueries = () =>
+    recordedQueries.filter((q) => /SELECT[\s\S]*FROM\s+project_library_links/i.test(q.sql));
+
+  try {
+    const store = new SqliteTechPackStore(instrumentedDriver);
+    const actor = DEV_FIXTURE_IDENTITIES.customer_alpha;
+    const viewerActor = { ...actor, userId: 'usr_viewer_alpha', brandRole: 'viewer' as const, isOrgOwner: false };
+
+    const libFabric = await store.createLibraryMaterial(actor, { spec: makeFabricSpec() });
+    const libCw = await store.createLibraryColorway(actor, { spec: makeColorwaySpec() });
+
+    // Create 3 projects: draft linked, draft detached, submitted linked, plus a duplicate of the draft linked project
+    let draftLinked = await store.createProject(actor, {
+      styleCode: 'OPT-01',
+      styleName: 'Eligible Linked Draft',
+      categoryId: 'hoodies_sweatshirts',
+    });
+    const instMat1 = instantiateMaterialFromLibrary(draftLinked, libFabric, 'linked', actor.userId);
+    const instCw1 = instantiateColorwayFromLibrary(instMat1.project, libCw, 'linked');
+    draftLinked = await store.updateProject(actor, {
+      project: instCw1.project,
+      expectedRevision: draftLinked.revisionNumber,
+      expectedUpdatedAt: draftLinked.updatedAt,
+      saveRevisionSnapshot: false,
+    });
+
+    const duplicatedDraft = await store.duplicateProject(actor, draftLinked.id, 'OPT-01-COPY');
+
+    let draftDetached = await store.createProject(actor, {
+      styleCode: 'OPT-02',
+      styleName: 'Detached Draft',
+      categoryId: 'hoodies_sweatshirts',
+    });
+    const instMat2 = instantiateMaterialFromLibrary(draftDetached, libFabric, 'detached', actor.userId);
+    draftDetached = await store.updateProject(actor, {
+      project: instMat2.project,
+      expectedRevision: draftDetached.revisionNumber,
+      expectedUpdatedAt: draftDetached.updatedAt,
+      saveRevisionSnapshot: false,
+    });
+
+    let submittedLinked = await store.createProject(actor, {
+      styleCode: 'OPT-03',
+      styleName: 'Submitted Linked Style',
+      categoryId: 'hoodies_sweatshirts',
+    });
+    const instMat3 = instantiateMaterialFromLibrary(submittedLinked, libFabric, 'linked', actor.userId);
+    submittedLinked = await store.updateProject(actor, {
+      project: { ...instMat3.project, lifecycleState: 'submitted' },
+      expectedRevision: submittedLinked.revisionNumber,
+      expectedUpdatedAt: submittedLinked.updatedAt,
+      saveRevisionSnapshot: false,
+    });
+
+    // 1. getLibraryItemWhereUsed: 0 payload_json reads and exact projectItemCode values (including duplicated project)
+    recordedQueries = [];
+    const whereUsed = await store.getLibraryItemWhereUsed(actor, libFabric.id, 'material');
+    assert.equal(whereUsed.length, 4);
+    assert.equal(countPayloadJsonReads().length, 0, 'getLibraryItemWhereUsed must read 0 payload_json rows');
+    assert.equal(countWhereUsedLinkQueries().length, 1);
+    for (const entry of whereUsed) {
+      assert.equal(entry.projectItemCode, 'LIB-FAB-01');
+    }
+    assert.ok(
+      whereUsed.some((w) => w.projectId === duplicatedDraft.id && w.projectItemCode === 'LIB-FAB-01'),
+      'Duplicated project must persist project_item_code',
+    );
+
+    // 2. updateLibraryMaterial: 0 payload_json reads and at most 1 where-used query
+    recordedQueries = [];
+    const updatedMat = await store.updateLibraryMaterial(actor, libFabric.id, {
+      spec: makeFabricSpec({ materialName: 'Updated French Terry 450', weightGsm: 450 }),
+    });
+    assert.equal(updatedMat.version, 2);
+    assert.equal(countPayloadJsonReads().length, 0, 'updateLibraryMaterial must read 0 payload_json rows');
+    assert.equal(countWhereUsedLinkQueries().length, 1, 'updateLibraryMaterial must run at most 1 where-used query');
+
+    // 3. archiveLibraryMaterial: 0 payload_json reads and at most 1 where-used query
+    recordedQueries = [];
+    await store.archiveLibraryMaterial(actor, libFabric.id, true);
+    assert.equal(countPayloadJsonReads().length, 0, 'archiveLibraryMaterial must read 0 payload_json rows');
+    assert.equal(countWhereUsedLinkQueries().length, 1, 'archiveLibraryMaterial must run at most 1 where-used query');
+    await store.archiveLibraryMaterial(actor, libFabric.id, false);
+
+    // 4. updateLibraryColorway & archiveLibraryColorway: 0 payload_json reads and 1 where-used query each
+    recordedQueries = [];
+    const updatedCw = await store.updateLibraryColorway(actor, libCw.id, {
+      spec: makeColorwaySpec({ name: 'Obsidian Black v2' }),
+    });
+    assert.equal(updatedCw.version, 2);
+    assert.equal(countPayloadJsonReads().length, 0, 'updateLibraryColorway must read 0 payload_json rows');
+    assert.equal(countWhereUsedLinkQueries().length, 1, 'updateLibraryColorway must run at most 1 where-used query');
+
+    recordedQueries = [];
+    await store.archiveLibraryColorway(actor, libCw.id, true);
+    assert.equal(countPayloadJsonReads().length, 0, 'archiveLibraryColorway must read 0 payload_json rows');
+    assert.equal(countWhereUsedLinkQueries().length, 1, 'archiveLibraryColorway must run at most 1 where-used query');
+    await store.archiveLibraryColorway(actor, libCw.id, false);
+
+    // 5. propagateLibraryItem: 1 link metadata query, 0 payload_json reads for skipped projects (detached + not_draft)
+    recordedQueries = [];
+    const propRes = await store.propagateLibraryItem(actor, libFabric.id, { itemType: 'material' });
+    assert.equal(propRes.updatedProjectIds.length, 2);
+    assert.ok(propRes.updatedProjectIds.includes(draftLinked.id));
+    assert.ok(propRes.updatedProjectIds.includes(duplicatedDraft.id));
+    const skippedById = new Map(propRes.skippedProjects.map((s) => [s.projectId, s.reason]));
+    assert.equal(skippedById.get(draftDetached.id), 'detached');
+    assert.equal(skippedById.get(submittedLinked.id), 'not_draft');
+
+    assert.equal(countWhereUsedLinkQueries().length, 1, 'propagateLibraryItem must query project_library_links once');
+    const payloadReads = countPayloadJsonReads();
+    const skippedIds = new Set([draftDetached.id, submittedLinked.id]);
+    for (const q of payloadReads) {
+      for (const skippedId of skippedIds) {
+        assert.ok(
+          !q.boundValues.includes(skippedId),
+          `propagateLibraryItem must not read payload_json for skipped project ${skippedId}`,
+        );
+      }
+    }
+
+    // 6. Unauthorized actor (brand viewer): skips all projects with reason 'unauthorized' and 0 payload_json reads
+    recordedQueries = [];
+    const viewerProp = await store.propagateLibraryItem(viewerActor, libFabric.id, { itemType: 'material' });
+    assert.equal(viewerProp.updatedProjectIds.length, 0);
+    assert.equal(viewerProp.skippedProjects.length, 4);
+    for (const skipped of viewerProp.skippedProjects) {
+      assert.equal(skipped.reason, 'unauthorized');
+    }
+    assert.equal(countPayloadJsonReads().length, 0, 'Unauthorized propagation must read 0 payload_json rows');
+  } finally {
+    rawDriver.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
