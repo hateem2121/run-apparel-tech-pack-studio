@@ -4272,6 +4272,18 @@ export class SqliteTechPackStore
   ): Promise<StoredCosting<TSheet>> {
     const project = await this.requireCostingAccess(actor, projectId);
     const isStaff = this.isStaffCostingRole(actor);
+    if (!isStaff && !identityAccessService.canMutateProject(actor, project)) {
+      await this.recordEvent({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'auth.unauthorized_rejected',
+        targetProjectId: projectId,
+        summary: `Rejected costing write by ${actor.userId} (${actor.role}) on project ${projectId}`,
+        metadata: { brandRole: actor.brandRole ?? null },
+      });
+      throw new AuthorizationError('You are not authorized to save costing for this project.');
+    }
     let validated: CostingSheet;
     if (isStaff) {
       validated = CostingSheetSchema.parse(sheet);
