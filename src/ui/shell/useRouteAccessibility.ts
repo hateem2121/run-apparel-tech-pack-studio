@@ -16,7 +16,13 @@ export interface RouteAccessibilityOptions extends RouteTitleOptions {
   mainContentId?: string;
 }
 
-const AUTH_GATED_VIEWS: ReadonlySet<NavPlace> = new Set(['workspace', 'active_spec', 'review_queue', 'account']);
+const AUTH_GATED_VIEWS: ReadonlySet<NavPlace> = new Set([
+  'workspace',
+  'materials',
+  'active_spec',
+  'review_queue',
+  'account',
+]);
 
 /**
  * Computes a unique, descriptive document.title following WCAG 2.2 SC 2.4.2
@@ -40,6 +46,9 @@ export function computeDocumentTitle({
       break;
     case 'templates':
       viewTitle = 'Templates';
+      break;
+    case 'materials':
+      viewTitle = 'Materials';
       break;
     case 'active_spec': {
       const packName = activePackName?.trim();

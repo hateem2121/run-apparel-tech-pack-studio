@@ -7,7 +7,7 @@ import { parseThemeChoice, THEME_OPTIONS, useThemeChoice } from '../theme/themeP
 import { getSupportUrl, isExternalSupportUrl } from './supportLink';
 
 export type NavPlace =
-  'workspace' | 'templates' | 'active_spec' | 'review_queue' | 'audit' | 'architecture' | 'account';
+  'workspace' | 'templates' | 'materials' | 'active_spec' | 'review_queue' | 'audit' | 'architecture' | 'account';
 
 export type AppHeaderProps = {
   activeNav: NavPlace;
@@ -137,6 +137,9 @@ export function AppHeader(props: AppHeaderProps) {
       </NavLink>
       <NavLink place="templates" activeNav={activeNav} hrefFor={hrefFor} onGo={go}>
         Templates
+      </NavLink>
+      <NavLink place="materials" activeNav={activeNav} hrefFor={hrefFor} onGo={go}>
+        Materials
       </NavLink>
       <NavLink place="active_spec" activeNav={activeNav} hrefFor={hrefFor} onGo={go}>
         Editor
