@@ -22,6 +22,12 @@ import {
 import QRCode from 'qrcode';
 import { ensureHydratedDrawingDoc } from '../services/drawingAdapter';
 import { isPartSizeAmount } from './bomUnits';
+import {
+  type CareGlyphPrimitive,
+  mapCareInstructionsToSymbols,
+  type ResolvedCareSymbolStrip,
+  type WorkspaceCareSymbolPack,
+} from './careSymbols';
 import { approvedLabDip, evaluateLabDipOption, sortedLabDips } from './colourApprovalEngine';
 import { applicableSizeCodes, certificateLabel, certificateState, hasComplianceRecords } from './complianceEngine';
 import {
@@ -32,7 +38,7 @@ import {
 } from './complianceSchemas';
 import { mergeFactoryOverlayIntoProject } from './factoryOverlayEngine';
 import type { FactoryEngineeringOverlay } from './factoryOverlaySchemas';
-import { buildLabelSheets } from './labelSheetEngine';
+import { buildLabelSheets, careToFtcWords } from './labelSheetEngine';
 import {
   calculateBomEntryRequirement,
   formatMaterialFiberComposition,
@@ -565,7 +571,7 @@ function evaluateCategoryAwareSections(
         break;
       case 'labels_care':
         applicabilityKey = 'labels_packaging';
-        isEmpty = project.labelPackagingSpecs.length === 0;
+        isEmpty = project.labelPackagingSpecs.length === 0 && !project.compliance?.careInstructions;
         break;
       case 'packaging':
         applicabilityKey = 'labels_packaging';
@@ -1365,6 +1371,14 @@ interface PdfImageGalleryBlockModel {
   items: PdfImageGalleryItemModel[];
 }
 
+interface PdfCareSymbolStripBlockModel {
+  kind: 'care_symbol_strip';
+  title: string;
+  strip: ResolvedCareSymbolStrip;
+  ftcText: string;
+  iso3758SymbolNote?: string;
+}
+
 const drawingAnnotationLabels: Record<ResolvedDrawingCalloutLegendEntry['annotationKind'], string> = {
   callout_pom: 'Measurement',
   callout_bom: 'Material',
@@ -1409,7 +1423,8 @@ export type PdfSectionContentBlock =
   | PdfKeyValueGridBlockModel
   | PdfWarningCalloutBlockModel
   | PdfDrawingBlockModel
-  | PdfImageGalleryBlockModel;
+  | PdfImageGalleryBlockModel
+  | PdfCareSymbolStripBlockModel;
 
 interface PdfLogicalSectionModel {
   sectionId: PdfSectionId;
@@ -1491,6 +1506,7 @@ export function buildTypedDocumentLayoutModel(
   snapshot: CapturedExportSourceSnapshot,
   config: PdfDocumentConfiguration,
   actorDisplayName = 'Authorized User',
+  careSymbolPack?: WorkspaceCareSymbolPack | null,
 ): PdfDocumentLayoutModel {
   const { project, revisions, submissions } = snapshot;
   const validationReport = validateTechPackProject(project);
@@ -2598,13 +2614,24 @@ export function buildTypedDocumentLayoutModel(
         }
       }
     } else if (secId === 'labels_care') {
-      if (project.labelPackagingSpecs.length === 0) {
+      const care = project.compliance?.careInstructions;
+      if (care) {
+        const strip = mapCareInstructionsToSymbols(care, careSymbolPack);
+        blocks.push({
+          kind: 'care_symbol_strip',
+          title: 'Care Instructions & Visual Symbol Strip',
+          strip,
+          ftcText: careToFtcWords(care).join('. '),
+          iso3758SymbolNote: care.iso3758SymbolNote.trim() || undefined,
+        });
+      }
+      if (project.labelPackagingSpecs.length === 0 && !care) {
         blocks.push({
           kind: 'warning_box',
           title: 'Missing Labels & Care Specifications',
           items: ['No label or care marking entries have been defined for this project revision.'],
         });
-      } else {
+      } else if (project.labelPackagingSpecs.length > 0) {
         blocks.push({
           kind: 'table',
           tableTitle: `Labels, Care & Origin Marking Schedule (${project.labelPackagingSpecs.length} Item${project.labelPackagingSpecs.length === 1 ? '' : 's'})`,
@@ -3945,6 +3972,8 @@ export interface PdfResolvedBinaryAssets {
   factoryOverlay?: FactoryEngineeringOverlay | null;
   /** Optional live revision verification URL rendered as a crisp Factory-Floor QR code on the cover page. */
   verificationQrUrl?: string | null;
+  /** Optional workspace-level licensed ISO 3758 care symbol pack override. */
+  careSymbolPack?: WorkspaceCareSymbolPack | null;
 }
 
 export async function renderTechPackPdfDocument(
@@ -3961,7 +3990,12 @@ export async function renderTechPackPdfDocument(
     : snapshot;
   requireValidProjectDimensions(effectiveSnapshot.project);
   const startMs = performance.now();
-  const layoutModel = buildTypedDocumentLayoutModel(effectiveSnapshot, config, actorDisplayName);
+  const layoutModel = buildTypedDocumentLayoutModel(
+    effectiveSnapshot,
+    config,
+    actorDisplayName,
+    resolvedAssets?.careSymbolPack,
+  );
 
   const pdfDoc = await PDFDocument.create();
   const tags = beginPdfStructure(pdfDoc);
@@ -5022,6 +5056,272 @@ export async function renderTechPackPdfDocument(
           cursorY -= cardH + 10;
         }
         cursorY -= 4;
+      } else if (block.kind === 'care_symbol_strip') {
+        const ftcLines = wrapTextToLines(
+          preparePdfText(block.ftcText || 'Care instructions recorded.'),
+          fontSansRegular,
+          8.2,
+          tracked.contentWidthPt - 20,
+        );
+        const noteLines = block.iso3758SymbolNote
+          ? wrapTextToLines(
+              preparePdfText(`ISO 3758 note: ${block.iso3758SymbolNote}`),
+              fontMonoRegular,
+              7.2,
+              tracked.contentWidthPt - 20,
+            )
+          : [];
+        const sourceText =
+          block.strip.source === 'licensed_iso3758'
+            ? `Symbol source: User-supplied licensed ISO 3758 pack (${block.strip.packName ?? 'Workspace pack'}${block.strip.licenseReference ? ` · Ref: ${block.strip.licenseReference}` : ''}) · ${block.strip.legalNotice}`
+            : `Symbol source: ${block.strip.sourceBadge} · ${block.strip.legalNotice}`;
+        const disclaimerLines = wrapTextToLines(
+          preparePdfText(sourceText),
+          fontSansRegular,
+          6.8,
+          tracked.contentWidthPt - 20,
+        );
+
+        const iconRowH = 54;
+        const headerH = 22;
+        const ftcH = Math.max(1, ftcLines.length) * 11 + 8;
+        const noteH = noteLines.length > 0 ? noteLines.length * 10 + 4 : 0;
+        const disclaimerH = Math.max(1, disclaimerLines.length) * 9.5 + 8;
+        const panelH = headerH + iconRowH + ftcH + noteH + disclaimerH + 12;
+
+        if (cursorY - panelH < tracked.contentBottomY) {
+          ({ tracked, cursorY } = createNewPage(sec.preferredOrientation, sec, true));
+        }
+
+        const panelTopY = cursorY;
+        const panelBottomY = panelTopY - panelH;
+        const panelX = PAGE_MARGIN_PT;
+        const panelW = tracked.contentWidthPt;
+
+        // Outer card container
+        markPdfDecoration(tracked.page, () => {
+          tracked.page.drawRectangle({
+            x: panelX,
+            y: panelBottomY,
+            width: panelW,
+            height: panelH,
+            color: rgb(0.99, 0.99, 0.98),
+            borderColor: rgb(0.76, 0.75, 0.72),
+            borderWidth: 0.7,
+          });
+          tracked.page.drawLine({
+            start: { x: panelX, y: panelTopY - headerH },
+            end: { x: panelX + panelW, y: panelTopY - headerH },
+            color: rgb(0.84, 0.83, 0.8),
+            thickness: 0.5,
+          });
+        });
+
+        // Header title + source pill text
+        drawPdfText(tracked.page, preparePdfText(block.title), {
+          x: panelX + 10,
+          y: panelTopY - 14.5,
+          size: 8.6,
+          font: fontSansBold,
+          color: inkBannerColor,
+          role: 'H3',
+        });
+        const badgeLabel = preparePdfText(block.strip.sourceBadge);
+        const badgeW = fontMonoRegular.widthOfTextAtSize(badgeLabel, 6.8);
+        drawPdfText(tracked.page, badgeLabel, {
+          x: panelX + panelW - 10 - badgeW,
+          y: panelTopY - 14,
+          size: 6.8,
+          font: fontMonoRegular,
+          color: secondaryText,
+        });
+
+        // Five monochrome vector symbol cells
+        const cellW = (panelW - 20) / 5;
+        const iconSizePt = 28;
+        const iconBoxTopY = panelTopY - headerH - 6;
+        const inkColor = rgb(0.11, 0.12, 0.1);
+
+        const drawCarePrimitive = (
+          prim: CareGlyphPrimitive,
+          ox: number,
+          oyTop: number,
+          scale: number,
+          vbX: number,
+          vbY: number,
+        ) => {
+          const mapX = (px: number) => ox + (px - vbX) * scale;
+          const mapY = (py: number) => oyTop - (py - vbY) * scale;
+          const strokeW = Math.max(0.75, 1.65 * scale);
+          const dashArray = 'dashed' in prim && prim.dashed ? [2.2, 1.8] : undefined;
+
+          if (prim.kind === 'path') {
+            try {
+              tracked.page.drawSvgPath(prim.d, {
+                x: ox - vbX * scale,
+                y: oyTop + vbY * scale,
+                scale,
+                borderColor: prim.stroked !== false ? inkColor : undefined,
+                borderWidth: prim.stroked !== false ? strokeW : 0,
+                color: prim.filled ? inkColor : undefined,
+                borderDashArray: dashArray,
+              });
+            } catch {
+              // Skip any unsupported path command gracefully
+            }
+          } else if (prim.kind === 'line') {
+            tracked.page.drawLine({
+              start: { x: mapX(prim.x1), y: mapY(prim.y1) },
+              end: { x: mapX(prim.x2), y: mapY(prim.y2) },
+              color: inkColor,
+              thickness: strokeW,
+              dashArray,
+            });
+          } else if (prim.kind === 'rect') {
+            const rw = prim.width * scale;
+            const rh = prim.height * scale;
+            tracked.page.drawRectangle({
+              x: mapX(prim.x),
+              y: mapY(prim.y) - rh,
+              width: rw,
+              height: rh,
+              borderColor: prim.stroked !== false ? inkColor : undefined,
+              borderWidth: prim.stroked !== false ? strokeW : 0,
+              color: prim.filled ? inkColor : undefined,
+              borderDashArray: dashArray,
+            });
+          } else if (prim.kind === 'circle') {
+            tracked.page.drawEllipse({
+              x: mapX(prim.cx),
+              y: mapY(prim.cy),
+              xScale: prim.r * scale,
+              yScale: prim.r * scale,
+              borderColor: prim.stroked !== false ? inkColor : undefined,
+              borderWidth: prim.stroked !== false ? strokeW : 0,
+              color: prim.filled ? inkColor : undefined,
+              borderDashArray: dashArray,
+            });
+          } else if (prim.kind === 'ellipse') {
+            tracked.page.drawEllipse({
+              x: mapX(prim.cx),
+              y: mapY(prim.cy),
+              xScale: prim.rx * scale,
+              yScale: prim.ry * scale,
+              borderColor: prim.stroked !== false ? inkColor : undefined,
+              borderWidth: prim.stroked !== false ? strokeW : 0,
+              color: prim.filled ? inkColor : undefined,
+              borderDashArray: dashArray,
+            });
+          } else if ((prim.kind === 'polygon' || prim.kind === 'polyline') && prim.points.length >= 2) {
+            const pts = prim.points;
+            for (let i = 1; i < pts.length; i++) {
+              tracked.page.drawLine({
+                start: { x: mapX(pts[i - 1].x), y: mapY(pts[i - 1].y) },
+                end: { x: mapX(pts[i].x), y: mapY(pts[i].y) },
+                color: inkColor,
+                thickness: strokeW,
+              });
+            }
+            if (prim.kind === 'polygon' && pts.length >= 3) {
+              tracked.page.drawLine({
+                start: { x: mapX(pts[pts.length - 1].x), y: mapY(pts[pts.length - 1].y) },
+                end: { x: mapX(pts[0].x), y: mapY(pts[0].y) },
+                color: inkColor,
+                thickness: strokeW,
+              });
+            }
+          } else if (prim.kind === 'text' && prim.text) {
+            const fSize = Math.max(5.5, prim.fontSize * scale);
+            const cleanText = preparePdfText(prim.text);
+            const tw = fontMonoBold.widthOfTextAtSize(cleanText, fSize);
+            tracked.page.drawText(cleanText, {
+              x: mapX(prim.x) - tw / 2,
+              y: mapY(prim.y),
+              size: fSize,
+              font: fontMonoBold,
+              color: inkColor,
+            });
+          }
+        };
+
+        for (let idx = 0; idx < block.strip.symbols.length; idx++) {
+          const sym = block.strip.symbols[idx];
+          const cellX = panelX + 10 + idx * cellW;
+          const iconLeft = cellX + (cellW - iconSizePt) / 2;
+          const vb = sym.glyph.viewBox;
+          const scale = Math.min(iconSizePt / Math.max(1, vb.width), iconSizePt / Math.max(1, vb.height));
+          const drawW = vb.width * scale;
+          const drawH = vb.height * scale;
+          const ox = iconLeft + (iconSizePt - drawW) / 2;
+          const oyTop = iconBoxTopY - (iconSizePt - drawH) / 2;
+
+          // Wrap each care symbol glyph in a PDF/UA Figure tag with full accessible Alt text
+          tags.startFigure(tracked.page, preparePdfText(sym.accessibleLabel));
+          for (const prim of sym.glyph.primitives) {
+            drawCarePrimitive(prim, ox, oyTop, scale, vb.x, vb.y);
+          }
+          tags.endFigure(tracked.page);
+
+          // Short label underneath icon
+          const shortLbl = fitSingleLineToWidth(preparePdfText(sym.shortLabel), fontMonoRegular, 6.6, cellW - 6);
+          const lblW = fontMonoRegular.widthOfTextAtSize(shortLbl, 6.6);
+          drawPdfText(tracked.page, shortLbl, {
+            x: cellX + (cellW - lblW) / 2,
+            y: iconBoxTopY - iconSizePt - 10,
+            size: 6.6,
+            font: fontMonoRegular,
+            color: secondaryText,
+          });
+        }
+
+        // Divider between symbol strip and text
+        let textY = panelTopY - headerH - iconRowH;
+        markPdfDecoration(tracked.page, () => {
+          tracked.page.drawLine({
+            start: { x: panelX + 10, y: textY + 4 },
+            end: { x: panelX + panelW - 10, y: textY + 4 },
+            color: rgb(0.86, 0.85, 0.82),
+            thickness: 0.45,
+          });
+        });
+
+        textY -= 8;
+        for (const line of ftcLines) {
+          drawPdfText(tracked.page, line, {
+            x: panelX + 10,
+            y: textY,
+            size: 8.2,
+            font: fontSansRegular,
+            color: inkBannerColor,
+          });
+          textY -= 11;
+        }
+        if (noteLines.length > 0) {
+          textY -= 2;
+          for (const line of noteLines) {
+            drawPdfText(tracked.page, line, {
+              x: panelX + 10,
+              y: textY,
+              size: 7.2,
+              font: fontMonoRegular,
+              color: secondaryText,
+            });
+            textY -= 10;
+          }
+        }
+        textY -= 3;
+        for (const line of disclaimerLines) {
+          drawPdfText(tracked.page, line, {
+            x: panelX + 10,
+            y: textY,
+            size: 6.8,
+            font: fontSansRegular,
+            color: secondaryText,
+          });
+          textY -= 9.5;
+        }
+
+        cursorY = panelBottomY - 10;
       } else if (block.kind === 'table') {
         const headerFontSize = densityConfig.headerFontSize;
         const headerLineStep = headerFontSize + 2;

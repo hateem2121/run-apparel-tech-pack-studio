@@ -1,5 +1,12 @@
 import { collectReferencedAssetIds } from '../domain/assetReferences';
 import { inferMaterialClass, syncBomEntriesFromMaterials } from '../domain/bomSyncEngine';
+import {
+  type CareSymbolDomain,
+  type CareSymbolSource,
+  CareSymbolSourceSchema,
+  type WorkspaceCareSymbolPack,
+  WorkspaceCareSymbolPackSchema,
+} from '../domain/careSymbols';
 import { buildInitialCategoryStructures } from '../domain/categories';
 import { guardLabDipsOnSave } from '../domain/colourApprovalEngine';
 import { stampArabicReviewOnSave } from '../domain/complianceSchemas';
@@ -150,6 +157,7 @@ import type {
   UpdateProjectInput,
   UpdateTemplateDraftInput,
 } from '../services/contracts';
+import { sanitizeLicensedCareSymbolPackGlyphs } from './careSymbolPackSanitizer';
 import { type ID1CompatibleSqlDriver, type ID1PreparedStatement, NodeSqliteD1Driver } from './cloudStorageAbstraction';
 import { decodeHistoryCursor, encodeHistoryCursor } from './historyCursor';
 import { runSynchronousMigrations } from './migrations';
@@ -5208,12 +5216,14 @@ export class SqliteTechPackStore
 
       const publicBaseUrl = (process.env.STUDIO_PUBLIC_URL || 'https://studio.wear-run.com').replace(/\/+$/, '');
       const verificationQrUrl = `${publicBaseUrl}/?project=${encodeURIComponent(projectId)}&rev=${capturedSnapshot.project.revisionNumber}`;
+      const careSymbolPack = await this.readWorkspaceCareSymbolPackByOrg(rawLiveProject.organizationId);
 
       const mergedResolvedAssets = {
         ...(resolvedAssets ?? {}),
         embeddedAssets,
         factoryOverlay,
         verificationQrUrl,
+        careSymbolPack,
       };
 
       // 8. Render native PDF document
@@ -6305,5 +6315,208 @@ export class SqliteTechPackStore
       updatedProjectIds,
       skippedProjects,
     };
+  }
+
+  // ==========================================================================
+  // WORKSPACE LICENSED ISO 3758 CARE SYMBOL PACK SLOT
+  // ==========================================================================
+
+  private assertCanManageCareSymbolPack(actor: ActorIdentity): void {
+    if (!actor?.userId) {
+      throw new AuthorizationError('Authentication required to manage care symbol packs.');
+    }
+    if (actor.accountStatus && actor.accountStatus !== 'active') {
+      throw new AuthorizationError('Suspended or inactive accounts cannot manage care symbol packs.');
+    }
+    const canManage =
+      actor.role === 'admin' ||
+      actor.role === 'staff' ||
+      (actor.role === 'customer' && (actor.isOrgOwner || actor.brandRole === 'owner'));
+    if (!canManage) {
+      throw new AuthorizationError(
+        'Only workspace owners or administrators can manage licensed ISO 3758 symbol packs.',
+      );
+    }
+  }
+
+  private async readWorkspaceCareSymbolPackByOrg(organizationId: string): Promise<WorkspaceCareSymbolPack | null> {
+    if (!organizationId) return null;
+    const row = await this.driver
+      .prepare(
+        `SELECT organization_id, pack_name, license_holder, license_reference, license_confirmed,
+                active_source, glyphs_json, uploaded_by_user_id, updated_at
+         FROM workspace_care_symbol_packs WHERE organization_id = ?`,
+      )
+      .bind(organizationId)
+      .first<{
+        organization_id: string;
+        pack_name: string;
+        license_holder: string;
+        license_reference: string;
+        license_confirmed: number;
+        active_source: string;
+        glyphs_json: string;
+        uploaded_by_user_id: string;
+        updated_at: string;
+      }>();
+    if (!row) return null;
+    try {
+      return WorkspaceCareSymbolPackSchema.parse({
+        organizationId: row.organization_id,
+        packName: row.pack_name,
+        licenseHolder: row.license_holder,
+        licenseReference: row.license_reference,
+        licenseConfirmed: row.license_confirmed === 1,
+        activeSource: row.active_source,
+        glyphs: JSON.parse(row.glyphs_json || '{}'),
+        uploadedByUserId: row.uploaded_by_user_id,
+        updatedAt: row.updated_at,
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  async getWorkspaceCareSymbolPack(actor: ActorIdentity): Promise<WorkspaceCareSymbolPack | null> {
+    if (!actor?.userId) {
+      throw new AuthorizationError('Authentication required to view workspace care symbol packs.');
+    }
+    return this.readWorkspaceCareSymbolPackByOrg(actor.organizationId);
+  }
+
+  async upsertWorkspaceCareSymbolPack(
+    actor: ActorIdentity,
+    input: {
+      packName: string;
+      licenseHolder?: string;
+      licenseReference?: string;
+      licenseConfirmed: boolean;
+      activeSource?: CareSymbolSource;
+      glyphs: Partial<Record<CareSymbolDomain, string>>;
+    },
+  ): Promise<WorkspaceCareSymbolPack> {
+    this.assertCanManageCareSymbolPack(actor);
+
+    const packName = input.packName.trim();
+    if (!packName) {
+      throw new Error('Enter a name for the licensed ISO 3758 symbol pack.');
+    }
+    if (!input.licenseConfirmed) {
+      throw new Error('Confirm that your brand holds an active GINETEX ISO 3758 licence before saving.');
+    }
+
+    const sanitizedGlyphs = sanitizeLicensedCareSymbolPackGlyphs(input.glyphs);
+    const activeSource = CareSymbolSourceSchema.parse(input.activeSource ?? 'licensed_iso3758');
+    const nowIso = new Date().toISOString();
+
+    const record = WorkspaceCareSymbolPackSchema.parse({
+      organizationId: actor.organizationId,
+      packName,
+      licenseHolder: (input.licenseHolder ?? '').trim(),
+      licenseReference: (input.licenseReference ?? '').trim(),
+      licenseConfirmed: true,
+      activeSource,
+      glyphs: sanitizedGlyphs,
+      uploadedByUserId: actor.userId,
+      updatedAt: nowIso,
+    });
+
+    await this.driver
+      .prepare(
+        `INSERT INTO workspace_care_symbol_packs (
+           organization_id, pack_name, license_holder, license_reference, license_confirmed,
+           active_source, glyphs_json, uploaded_by_user_id, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(organization_id) DO UPDATE SET
+           pack_name = excluded.pack_name,
+           license_holder = excluded.license_holder,
+           license_reference = excluded.license_reference,
+           license_confirmed = excluded.license_confirmed,
+           active_source = excluded.active_source,
+           glyphs_json = excluded.glyphs_json,
+           uploaded_by_user_id = excluded.uploaded_by_user_id,
+           updated_at = excluded.updated_at`,
+      )
+      .bind(
+        record.organizationId,
+        record.packName,
+        record.licenseHolder,
+        record.licenseReference,
+        record.licenseConfirmed ? 1 : 0,
+        record.activeSource,
+        JSON.stringify(record.glyphs),
+        record.uploadedByUserId,
+        record.updatedAt,
+      )
+      .run();
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'workspace.care_symbol_pack_saved',
+      summary: `Saved licensed ISO 3758 care symbol pack "${record.packName}" (${record.activeSource})`,
+      metadata: {
+        packName: record.packName,
+        licenseReference: record.licenseReference,
+        activeSource: record.activeSource,
+      },
+    });
+
+    return record;
+  }
+
+  async setWorkspaceCareSymbolSource(
+    actor: ActorIdentity,
+    activeSource: CareSymbolSource,
+  ): Promise<WorkspaceCareSymbolPack | null> {
+    this.assertCanManageCareSymbolPack(actor);
+    const parsedSource = CareSymbolSourceSchema.parse(activeSource);
+    const existing = await this.readWorkspaceCareSymbolPackByOrg(actor.organizationId);
+    if (!existing) {
+      if (parsedSource === 'licensed_iso3758') {
+        throw new Error('Upload a licensed ISO 3758 SVG pack before switching to it.');
+      }
+      return null;
+    }
+
+    const nowIso = new Date().toISOString();
+    await this.driver
+      .prepare(`UPDATE workspace_care_symbol_packs SET active_source = ?, updated_at = ? WHERE organization_id = ?`)
+      .bind(parsedSource, nowIso, actor.organizationId)
+      .run();
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'workspace.care_symbol_source_changed',
+      summary: `Switched workspace care symbols to ${parsedSource}`,
+      metadata: { activeSource: parsedSource },
+    });
+
+    return { ...existing, activeSource: parsedSource, updatedAt: nowIso };
+  }
+
+  async deleteWorkspaceCareSymbolPack(actor: ActorIdentity): Promise<{ deleted: boolean }> {
+    this.assertCanManageCareSymbolPack(actor);
+    const existing = await this.readWorkspaceCareSymbolPackByOrg(actor.organizationId);
+    if (!existing) return { deleted: false };
+
+    await this.driver
+      .prepare(`DELETE FROM workspace_care_symbol_packs WHERE organization_id = ?`)
+      .bind(actor.organizationId)
+      .run();
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'workspace.care_symbol_pack_deleted',
+      summary: `Removed licensed ISO 3758 care symbol pack "${existing.packName}" and restored neutral ASTM defaults`,
+      metadata: { packName: existing.packName },
+    });
+
+    return { deleted: true };
   }
 }

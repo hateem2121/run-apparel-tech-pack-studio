@@ -2396,6 +2396,48 @@ export function createTechPackExpressApp(options?: {
     }),
   );
 
+  // Workspace Licensed ISO 3758 Care Symbol Pack Slot
+  app.get(
+    '/api/v1/workspace/care-symbol-pack',
+    authedRoute(async (_req, res, actor) => {
+      const pack = await activeStore.getWorkspaceCareSymbolPack(actor);
+      res.json({ pack });
+    }),
+  );
+
+  app.put(
+    '/api/v1/workspace/care-symbol-pack',
+    authedRoute(async (req, res, actor) => {
+      const body = req.body ?? {};
+      const pack = await activeStore.upsertWorkspaceCareSymbolPack(actor, {
+        packName: String(body.packName ?? ''),
+        licenseHolder: body.licenseHolder !== undefined ? String(body.licenseHolder) : '',
+        licenseReference: body.licenseReference !== undefined ? String(body.licenseReference) : '',
+        licenseConfirmed: Boolean(body.licenseConfirmed),
+        activeSource: body.activeSource === 'neutral_astm' ? 'neutral_astm' : 'licensed_iso3758',
+        glyphs: typeof body.glyphs === 'object' && body.glyphs !== null ? body.glyphs : {},
+      });
+      res.json({ pack });
+    }),
+  );
+
+  app.patch(
+    '/api/v1/workspace/care-symbol-pack/source',
+    authedRoute(async (req, res, actor) => {
+      const source = req.body?.activeSource === 'licensed_iso3758' ? 'licensed_iso3758' : 'neutral_astm';
+      const pack = await activeStore.setWorkspaceCareSymbolSource(actor, source);
+      res.json({ pack });
+    }),
+  );
+
+  app.delete(
+    '/api/v1/workspace/care-symbol-pack',
+    authedRoute(async (_req, res, actor) => {
+      const result = await activeStore.deleteWorkspaceCareSymbolPack(actor);
+      res.json(result);
+    }),
+  );
+
   // Generate / Publish Project Tech Pack PDF (Preview JSON or Direct Binary Attachment)
   app.post(
     '/api/v1/projects/:id/pdf-publish',
