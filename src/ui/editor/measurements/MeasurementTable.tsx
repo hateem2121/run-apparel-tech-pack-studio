@@ -874,23 +874,21 @@ export function MeasurementTable({
                         tabIndex={isActive ? 0 : -1}
                         title={pom.name}
                         {...common}
-                        className={`sticky left-0 z-10 w-[min(40vw,8.5rem)] min-w-[7.5rem] max-w-[8.5rem] border-r border-line bg-surface px-2.5 py-1.5 font-normal outline-hidden focus:outline-3 focus:outline-solid focus:-outline-offset-3 focus:outline-focus sm:w-auto sm:min-w-44 sm:max-w-72 sm:px-4 sm:py-2 ${
+                        className={`sticky left-0 z-10 w-[min(40vw,8.5rem)] min-w-[7.5rem] max-w-[8.5rem] border-r border-line bg-surface px-2.5 py-1 font-normal outline-hidden focus:outline-3 focus:outline-solid focus:-outline-offset-3 focus:outline-focus sm:w-auto sm:min-w-44 sm:max-w-72 sm:px-4 sm:py-2 ${
                           scrollShadows.left ? 'shadow-[4px_0_8px_-4px_var(--color-line-control)]' : ''
                         }`}
                       >
                         <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 sm:gap-2">
-                          <span className="font-mono text-micro leading-tight text-muted sm:text-meta">
-                            {pom.pomCode}
-                          </span>
+                          <span className="font-mono text-meta leading-tight text-muted">{pom.pomCode}</span>
                           {pom.linkedDrawingAnnotationIds.length > 0 && (
-                            <span className="inline-flex items-center gap-1 font-mono text-micro leading-tight text-accent sm:text-meta">
+                            <span className="inline-flex items-center gap-1 font-mono text-meta leading-tight text-accent">
                               <Link2 className="size-3 shrink-0 sm:size-3.5" aria-hidden />
                               Pin ({pom.linkedDrawingAnnotationIds.length})
                             </span>
                           )}
                         </span>
                         <span
-                          className="line-clamp-2 [overflow-wrap:anywhere] max-sm:text-compact max-sm:leading-snug sm:line-clamp-none"
+                          className="line-clamp-2 [overflow-wrap:anywhere] max-sm:text-label max-sm:leading-tight sm:line-clamp-none"
                           dir="auto"
                         >
                           {pom.name}
