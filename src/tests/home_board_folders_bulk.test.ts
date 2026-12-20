@@ -256,3 +256,38 @@ test('season/tag filters, season/status sorts, managed folders, and transactiona
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('API rate limiter enforces per-IP limit across /api/v1 routes', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'techpack-ratelimit-test-'));
+  const dbPath = path.join(tmpDir, 'studio.sqlite');
+  const r2Dir = path.join(tmpDir, 'r2');
+  const store = new SqliteTechPackStore(dbPath);
+  const r2 = new EphemeralFilesystemR2Driver(r2Dir);
+  const env = {
+    ...process.env,
+    NODE_ENV: 'test',
+    ALLOW_DEV_AUTH_FIXTURES: 'true',
+    TECHPACK_API_RATE_LIMIT_MAX: '2',
+  };
+  const app = createTechPackExpressApp({ projectStore: store, r2Driver: r2, autoBackup: null, env });
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const { port } = server.address() as { port: number };
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    const r1 = await fetch(`${baseUrl}/api/v1/folders`, { headers: { 'x-dev-actor-fixture': 'customer_alpha' } });
+    assert.equal(r1.status, 200);
+    const r2 = await fetch(`${baseUrl}/api/v1/folders`, { headers: { 'x-dev-actor-fixture': 'customer_alpha' } });
+    assert.equal(r2.status, 200);
+    const r3 = await fetch(`${baseUrl}/api/v1/folders`, { headers: { 'x-dev-actor-fixture': 'customer_alpha' } });
+    assert.equal(r3.status, 429);
+    assert.equal(r3.headers.get('retry-after'), '60');
+    const body = (await r3.json()) as { code?: string };
+    assert.equal(body.code, 'RATE_LIMITED');
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    store.driver.close?.();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

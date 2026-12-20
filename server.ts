@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import compression from 'compression';
 import express, { type Express, type Request, type Response } from 'express';
+import { rateLimit } from 'express-rate-limit';
 import { createServer as createViteServer } from 'vite';
 import { BrandCostingSheetSchema, CostingSheetSchema } from './src/domain/costingSchemas';
 import { buildBomCsv, buildPomCsv, buildTechPackExcelWorkbook } from './src/domain/excelExportEngine';
@@ -355,6 +356,30 @@ export function createTechPackExpressApp(options?: {
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     next();
   });
+
+  // Baseline per-IP API rate limiting across all /api/v1 routes (CWE-770 / CWE-307).
+  const parsedRateLimitMax = Number.parseInt(env.TECHPACK_API_RATE_LIMIT_MAX ?? '', 10);
+  const apiRateLimitMax =
+    Number.isFinite(parsedRateLimitMax) && parsedRateLimitMax > 0
+      ? parsedRateLimitMax
+      : env.NODE_ENV === 'production'
+        ? 300
+        : 5000;
+  const apiRateLimiter = rateLimit({
+    windowMs: 60_000,
+    limit: apiRateLimitMax,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    handler: (_req, res) => {
+      res.setHeader('Retry-After', '60');
+      res.status(429).json({
+        error: 'Too many requests. Please wait a moment and try again.',
+        code: 'RATE_LIMITED',
+        retryAfterSeconds: 60,
+      });
+    },
+  });
+  app.use('/api/v1', apiRateLimiter);
 
   const apiRoute =
     (handler: (req: Request<Record<string, string>>, res: Response) => Promise<void> | void) =>
