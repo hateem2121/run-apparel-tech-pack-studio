@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import compression from 'compression';
 import express, { type Express, type Request, type Response } from 'express';
+import { rateLimit } from 'express-rate-limit';
 import { createServer as createViteServer } from 'vite';
 import { BrandCostingSheetSchema, CostingSheetSchema } from './src/domain/costingSchemas';
 import { buildBomCsv, buildPomCsv, buildTechPackExcelWorkbook } from './src/domain/excelExportEngine';
@@ -355,6 +356,20 @@ export function createTechPackExpressApp(options?: {
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     next();
   });
+
+  // Express-level API rate limiting to protect authenticated and public routes from brute-force / DoS
+  const apiRateLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: env.NODE_ENV === 'production' ? 600 : 10_000,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    validate: { xForwardedForHeader: false },
+    message: {
+      error: 'Too many requests. Please try again shortly.',
+      code: 'RATE_LIMITED',
+    },
+  });
+  app.use('/api/v1', apiRateLimiter);
 
   const apiRoute =
     (handler: (req: Request<Record<string, string>>, res: Response) => Promise<void> | void) =>
