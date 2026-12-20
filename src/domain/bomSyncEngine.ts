@@ -7,6 +7,7 @@ import {
   createMissingTraceableString,
   createUserTraceableString,
   type GarmentLayer,
+  type MaterialClass,
   type MaterialSpec,
   type MaterialType,
   type TechPackProject,
