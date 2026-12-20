@@ -56,8 +56,10 @@ function nextDefaultMoq(tiers: MoqTier[]): number {
 
 const INCOTERMS = ['FOB', 'CIF', 'DDP', 'EXW', 'other'] as const;
 
-const inputStyle =
-  'min-h-11 w-full min-w-[72px] rounded-button border border-line-control bg-raised px-3 font-mono text-body text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus';
+const inputStyleBase =
+  'min-h-11 w-full rounded-button border border-line-control bg-raised px-3 font-mono text-body text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus';
+
+const inputStyle = `${inputStyleBase} min-w-[72px]`;
 
 /**
  * Costing page: full internal factory costing for staff/admin, and brand target-costing
@@ -66,7 +68,7 @@ const inputStyle =
  * and shows totals in both plain words and numbers.
  */
 export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingPageProps) {
-  const desktop = useMediaQuery('(min-width: 1024px)');
+  const desktop = useMediaQuery('(min-width: 1280px)');
   const [sheet, setSheet] = useState<CostingSheetLike | null>(null);
   const [audience, setAudience] = useState<CostingAudience>(mode);
   const [stateVersion, setStateVersion] = useState(0);
@@ -328,7 +330,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
             <h3 id="costing-currencies-title" className="text-body font-bold text-text">
               {COSTING_PAGE.currenciesTitle}
             </h3>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+            <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-5">
               <TextField
                 label="Cost currency"
                 value={sheet.costCurrency}
@@ -429,11 +431,11 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
             {sheet.materialLines.length === 0 ? (
               <p className="text-label text-muted">{COSTING_PAGE.noLines}</p>
             ) : desktop ? (
-              <div className="max-w-full overflow-x-auto rounded-card bg-raised" data-scroll-region>
-                <table className="w-full min-w-[760px] border-collapse text-left">
+              <div className="relative max-w-full overflow-x-auto rounded-card bg-raised" data-scroll-region>
+                <table className="w-full min-w-[880px] border-collapse text-left">
                   <thead>
                     <tr className="bg-wash text-label font-semibold text-text">
-                      <th scope="col" className="px-3 py-3">
+                      <th scope="col" className="min-w-[220px] px-3 py-3">
                         Line
                       </th>
                       <th scope="col" className="w-28 px-3 py-3">
@@ -451,7 +453,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                       <th scope="col" className="px-3 py-3">
                         Line cost
                       </th>
-                      <th scope="col" className="px-3 py-3">
+                      <th scope="col" className="relative px-3 py-3">
                         <span className="sr-only">Remove</span>
                       </th>
                     </tr>
@@ -465,7 +467,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                             <input
                               type="text"
                               aria-label={`Line ${index + 1} description`}
-                              className={inputStyle}
+                              className={`${inputStyleBase} min-w-[220px]`}
                               maxLength={140}
                               value={line.description}
                               onChange={(e) => setLine(line.id, { description: e.target.value })}
@@ -657,7 +659,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
             <h3 id="costing-landed-title" className="text-body font-bold text-text">
               {COSTING_PAGE.landedCostsTitle} ({result.landedCurrency})
             </h3>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-3">
               <label className="flex flex-col gap-2">
                 <span className="text-body font-semibold text-text">Freight per unit ({result.landedCurrency})</span>
                 <input
@@ -738,11 +740,11 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
             {(sheet.moqTiers ?? []).length === 0 ? (
               <p className="text-label text-muted">{COSTING_PAGE.noMoqTiers}</p>
             ) : desktop ? (
-              <div className="max-w-full overflow-x-auto rounded-card bg-raised" data-scroll-region>
-                <table className="w-full min-w-[820px] border-collapse text-left">
+              <div className="relative max-w-full overflow-x-auto rounded-card bg-raised" data-scroll-region>
+                <table className="w-full min-w-[920px] border-collapse text-left">
                   <thead>
                     <tr className="bg-wash text-label font-semibold text-text">
-                      <th scope="col" className="px-3 py-3">
+                      <th scope="col" className="min-w-[140px] px-3 py-3">
                         Tier label
                       </th>
                       <th scope="col" className="w-28 px-3 py-3">
@@ -766,7 +768,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                       <th scope="col" className="px-3 py-3">
                         Order landed
                       </th>
-                      <th scope="col" className="px-3 py-3">
+                      <th scope="col" className="relative px-3 py-3">
                         <span className="sr-only">Remove</span>
                       </th>
                     </tr>
@@ -781,7 +783,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                               type="text"
                               aria-label={`Tier ${index + 1} label`}
                               placeholder={`${tier.minQuantity} pcs`}
-                              className={inputStyle}
+                              className={`${inputStyleBase} min-w-[140px]`}
                               maxLength={60}
                               value={tier.label}
                               onChange={(e) => setMoqTier(tier.id, { label: e.target.value })}
@@ -1002,7 +1004,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
             <h3 id="costing-other-title" className="text-body font-bold text-text">
               {isStaff ? COSTING_PAGE.otherCostsTitle : COSTING_PAGE.brandOtherCostsTitle} ({sheet.costCurrency})
             </h3>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-4">
               {(isStaff ? STAFF_OTHER_COSTS : BRAND_OTHER_COSTS).map(([key, label]) => (
                 <label key={key} className="flex flex-col gap-2">
                   <span className="text-body font-semibold text-text">{label}</span>
@@ -1101,7 +1103,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                           <Trash2 className="size-4 text-danger" aria-hidden />
                         </Button>
                       </div>
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                      <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-5">
                         <TextField
                           label={`Quote ${index + 1} from`}
                           value={quote.party}
