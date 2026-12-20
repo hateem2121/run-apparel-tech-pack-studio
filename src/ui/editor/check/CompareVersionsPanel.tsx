@@ -8,6 +8,7 @@ import type {
 import type { EnrichedSubmissionSummary } from '../../../domain/submissionWorkflowSchemas';
 import { techPackApiClient } from '../../../services/apiClient';
 import { Button } from '../../components/Button';
+import { DrawingPreviewSurface } from '../../components/DrawingPreviewSurface';
 import { Select, SelectItem } from '../../components/Select';
 import { StatusChip } from '../../components/StatusChip';
 import { COMPARE_VIEW } from '../../copy/terms';
@@ -40,13 +41,15 @@ function DrawingPreviewCard({
     <figure className="flex min-w-0 flex-col gap-2 rounded-card bg-raised p-4">
       <figcaption className="text-label font-semibold text-text">{label}</figcaption>
       {drawing?.svgPayload && !failed && (
-        <img
-          src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(drawing.svgPayload)}`}
+        <DrawingPreviewSurface
+          svg={drawing.svgPayload}
           alt={`${drawing.title}, ${label}`}
           decoding="async"
           loading="lazy"
           onError={() => setFailed(true)}
-          className="aspect-5/3 w-full rounded-chip bg-surface object-contain"
+          data-testid="compare-svg-preview"
+          className="aspect-5/3 w-full rounded-chip"
+          imgClassName="h-full w-full object-contain"
         />
       )}
       {drawing ? (
