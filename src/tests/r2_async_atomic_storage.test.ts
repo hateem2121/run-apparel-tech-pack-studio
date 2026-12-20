@@ -1,9 +1,9 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import test from 'node:test';
 import { EphemeralFilesystemR2Driver } from '../server/cloudStorageAbstraction';
 
 test('EphemeralFilesystemR2Driver: async put/get/head/delete yield to the event loop and handle missing keys and path traversal', async () => {
@@ -126,7 +126,7 @@ test('EphemeralFilesystemR2Driver: concurrent put and get on the same key never 
             contentType: 'application/octet-stream',
             customMetadata: { v: isA ? 'A' : 'B' },
           })
-          .then(() => undefined)
+          .then(() => undefined),
       );
       ops.push(
         driver.get(key).then((res) => {
@@ -140,7 +140,7 @@ test('EphemeralFilesystemR2Driver: concurrent put and get on the same key never 
           // Metadata must be valid parsed JSON with expected fields
           assert.equal(res.metadata.key, key);
           assert.ok(res.metadata.customMetadata?.v === 'A' || res.metadata.customMetadata?.v === 'B');
-        })
+        }),
       );
     }
 
@@ -151,7 +151,7 @@ test('EphemeralFilesystemR2Driver: concurrent put and get on the same key never 
     assert.deepEqual(
       entries.filter((name) => name.endsWith('.tmp')),
       [],
-      'No temporary files should remain after concurrent atomic writes'
+      'No temporary files should remain after concurrent atomic writes',
     );
   } finally {
     await fsp.rm(tmpDir, { recursive: true, force: true });
@@ -175,7 +175,7 @@ test('EphemeralFilesystemR2Driver: cleans up temporary files on write failure an
     assert.deepEqual(
       parentEntries.filter((name) => name.endsWith('.tmp')),
       [],
-      'Temporary files must be removed when atomic write/rename fails'
+      'Temporary files must be removed when atomic write/rename fails',
     );
 
     // 2. Orphaned .meta.json without binary file: get() returns null, delete() removes .meta.json and returns false
@@ -190,7 +190,7 @@ test('EphemeralFilesystemR2Driver: cleans up temporary files on write failure an
         etag: 'dev-etag-10-1',
         uploadedAt: new Date().toISOString(),
       }),
-      'utf-8'
+      'utf-8',
     );
     assert.equal(await driver.get(orphanKey), null);
     assert.equal(await driver.delete(orphanKey), false);
@@ -201,10 +201,7 @@ test('EphemeralFilesystemR2Driver: cleans up temporary files on write failure an
 });
 
 test('EphemeralFilesystemR2Driver: contains zero synchronous fs calls in put, get, head, and delete', async () => {
-  const source = await fsp.readFile(
-    path.resolve(process.cwd(), 'src/server/cloudStorageAbstraction.ts'),
-    'utf-8'
-  );
+  const source = await fsp.readFile(path.resolve(process.cwd(), 'src/server/cloudStorageAbstraction.ts'), 'utf-8');
   const driverStart = source.indexOf('export class EphemeralFilesystemR2Driver');
   assert.ok(driverStart > 0);
   const driverSource = source.slice(driverStart);
@@ -212,5 +209,9 @@ test('EphemeralFilesystemR2Driver: contains zero synchronous fs calls in put, ge
   assert.ok(putStart > 0);
   const asyncMethodsSource = driverSource.slice(putStart);
 
-  assert.equal(/\bfs\.\w+Sync\b/.test(asyncMethodsSource), false, 'Found synchronous fs.*Sync call in async R2 driver methods');
+  assert.equal(
+    /\bfs\.\w+Sync\b/.test(asyncMethodsSource),
+    false,
+    'Found synchronous fs.*Sync call in async R2 driver methods',
+  );
 });

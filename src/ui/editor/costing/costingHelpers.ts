@@ -1,4 +1,4 @@
-import { roundMoney, type CostingResult } from '../../../domain/costingEngine';
+import { type CostingResult, roundMoney } from '../../../domain/costingEngine';
 import type { CostingAudience, CostingSheetLike } from '../../../domain/costingSchemas';
 import type { TechPackProject } from '../../../domain/schemas';
 
@@ -20,7 +20,7 @@ export function formatMoney(value: number | null, currency: string): string {
   return value === null ? '—' : `${roundMoney(value).toFixed(2)} ${currency}`;
 }
 
-export function csvCell(value: string | number | null): string {
+function csvCell(value: string | number | null): string {
   const text = value === null ? '' : String(value);
   return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
@@ -34,9 +34,7 @@ export function describeCostingTotals(
   if (mode === 'brand') {
     const materialsStr = formatMoney(result.materials, sheet.costCurrency);
     if (result.moqTiers.length > 0) {
-      const lowestLanded = result.moqTiers.reduce((min, tier) =>
-        tier.landedCost < min.landedCost ? tier : min,
-      );
+      const lowestLanded = result.moqTiers.reduce((min, tier) => (tier.landedCost < min.landedCost ? tier : min));
       return `Materials total ${materialsStr} per garment. Lowest landed cost is ${formatMoney(lowestLanded.landedCost, result.landedCurrency)} at ${lowestLanded.minQuantity} pcs.`;
     }
     const fobStr = formatMoney(result.baseUnitFob, result.landedCurrency);
@@ -72,16 +70,17 @@ export function buildCostingCsv(
       `Unit price (${sheet.costCurrency})`,
       `Line cost (${sheet.costCurrency})`,
     ],
-    ...sheet.materialLines.map((line, index) => [
-      line.description,
-      line.consumption,
-      line.unit,
-      line.wastePct,
-      line.unitPrice,
-      result.lines[index]?.cost === null || result.lines[index]?.cost === undefined
-        ? null
-        : roundMoney(result.lines[index].cost!),
-    ]),
+    ...sheet.materialLines.map((line, index) => {
+      const lineCost = result.lines[index]?.cost;
+      return [
+        line.description,
+        line.consumption,
+        line.unit,
+        line.wastePct,
+        line.unitPrice,
+        lineCost === null || lineCost === undefined ? null : roundMoney(lineCost),
+      ];
+    }),
     [],
     ['Materials', roundMoney(result.materials)],
   ];
@@ -106,10 +105,7 @@ export function buildCostingCsv(
   }
 
   const landed = sheet.landedCosts;
-  if (
-    landed &&
-    (landed.freightPerUnit !== null || landed.dutyPct !== null || landed.insurancePerUnit !== null)
-  ) {
+  if (landed && (landed.freightPerUnit !== null || landed.dutyPct !== null || landed.insurancePerUnit !== null)) {
     rows.push(
       [],
       ['Landed cost inputs', `Currency: ${result.landedCurrency}`],

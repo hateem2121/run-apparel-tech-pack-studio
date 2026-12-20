@@ -1,8 +1,5 @@
 import { useEffect, useState } from 'react';
-import {
-  FactoryEngineeringOverlaySchema,
-  type FactoryEngineeringOverlay,
-} from '../../domain/factoryOverlaySchemas';
+import { type FactoryEngineeringOverlay, FactoryEngineeringOverlaySchema } from '../../domain/factoryOverlaySchemas';
 import type { TechPackProject } from '../../domain/schemas';
 import { techPackApiClient } from '../../services/apiClient';
 import { Button } from '../components/Button';
@@ -32,14 +29,14 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
     setLoading(true);
     techPackApiClient
       .getProjectFactoryOverlay(project.id)
-      .then(res => {
+      .then((res) => {
         if (cancelled) return;
         setOverlay(res.overlay);
         setStateVersion(res.stateVersion);
         setDirty(false);
         setStatus(null);
       })
-      .catch(err => {
+      .catch((err) => {
         if (!cancelled) {
           setStatus({
             tone: 'error',
@@ -56,7 +53,7 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
   }, [project.id]);
 
   const update = (updater: (prev: FactoryEngineeringOverlay) => FactoryEngineeringOverlay) => {
-    setOverlay(prev => updater(prev));
+    setOverlay((prev) => updater(prev));
     setDirty(true);
     setStatus(null);
   };
@@ -81,7 +78,11 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
   };
 
   if (loading) {
-    return <p role="status" className="text-[15px] text-muted">Loading RUN factory specifications…</p>;
+    return (
+      <p role="status" className="text-label text-muted">
+        Loading RUN factory specifications…
+      </p>
+    );
   }
 
   const materials = project.materials ?? [];
@@ -90,9 +91,10 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
     <div className="flex flex-col gap-6" data-testid="staff-factory-overlay-panel">
       <div className="flex flex-wrap items-start justify-between gap-3 rounded-card bg-surface p-5">
         <div className="flex flex-col gap-1">
-          <h3 className="text-body font-bold">RUN APPAREL Factory Engineering Specs</h3>
-          <p className="max-w-prose text-[15px] text-muted">
-            Fill manufacturer-only specs here. The customer’s submitted snapshot stays untouched, and these values merge automatically into the Factory Production PDF and Excel export.
+          <h2 className="text-body font-bold">RUN APPAREL Factory Engineering Specs</h2>
+          <p className="max-w-prose text-label text-muted">
+            Fill manufacturer-only specs here. The customer’s submitted snapshot stays untouched, and these values merge
+            automatically into the Factory Production PDF and Excel export.
           </p>
         </div>
         <Button variant="primary" isDisabled={!dirty || saving} onPress={() => void handleSave()}>
@@ -101,7 +103,10 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
       </div>
 
       {status && (
-        <p role="status" className={`rounded-card bg-wash p-3 text-[15px] ${status.tone === 'error' ? 'text-danger' : 'text-accent'}`}>
+        <p
+          role="status"
+          className={`rounded-card bg-wash p-3 text-label ${status.tone === 'error' ? 'text-danger' : 'text-accent'}`}
+        >
           {status.text}
         </p>
       )}
@@ -109,9 +114,9 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
       {/* 1. Fabric Cuttable Width & Mill Codes */}
       {materials.length > 0 && (
         <section className="flex flex-col gap-3 rounded-card bg-surface p-5">
-          <h4 className="text-body font-bold">Fabrics — Cuttable Width & Mill Reference</h4>
+          <h3 className="text-body font-bold">Fabrics — Cuttable Width & Mill Reference</h3>
           <div className="flex flex-col gap-4">
-            {materials.map(mat => {
+            {materials.map((mat) => {
               const ov = overlay.materialOverrides[mat.id] ?? {};
               return (
                 <div key={mat.id} className="grid gap-3 rounded-card bg-raised p-4 sm:grid-cols-3">
@@ -122,8 +127,8 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
                     label={`Cuttable width (${ov.widthUnit ?? mat.widthUnit})`}
                     value={ov.usableWidth ?? mat.usableWidth.value}
                     allowZero={false}
-                    onCommit={usableWidth =>
-                      update(prev => ({
+                    onCommit={(usableWidth) =>
+                      update((prev) => ({
                         ...prev,
                         materialOverrides: {
                           ...prev.materialOverrides,
@@ -136,8 +141,8 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
                     label="Shrinkage allowance"
                     placeholder="e.g. ±3% warp / ±3% weft"
                     value={ov.shrinkageRequirement ?? mat.shrinkageRequirement.value ?? ''}
-                    onChange={shrinkageRequirement =>
-                      update(prev => ({
+                    onChange={(shrinkageRequirement) =>
+                      update((prev) => ({
                         ...prev,
                         materialOverrides: {
                           ...prev.materialOverrides,
@@ -149,8 +154,8 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
                   <TextField
                     label="Internal mill / article code"
                     value={ov.supplierMaterialCode ?? mat.supplierMaterialCode}
-                    onChange={supplierMaterialCode =>
-                      update(prev => ({
+                    onChange={(supplierMaterialCode) =>
+                      update((prev) => ({
                         ...prev,
                         materialOverrides: {
                           ...prev.materialOverrides,
@@ -169,9 +174,9 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
       {/* 2. BOM Marker Consumption & Waste % */}
       {project.bomEntries.length > 0 && (
         <section className="flex flex-col gap-3 rounded-card bg-surface p-5">
-          <h4 className="text-body font-bold">BOM — Marker Yield & Waste %</h4>
+          <h3 className="text-body font-bold">BOM — Marker Yield & Waste %</h3>
           <div className="flex flex-col gap-4">
-            {project.bomEntries.map(bom => {
+            {project.bomEntries.map((bom) => {
               const ov = overlay.bomOverrides[bom.id] ?? {};
               return (
                 <div key={bom.id} className="grid gap-3 rounded-card bg-raised p-4 sm:grid-cols-3">
@@ -181,8 +186,8 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
                   <DecimalField
                     label={`Consumption (${bom.consumptionUnit}/pc)`}
                     value={ov.consumptionPerUnit ?? bom.consumptionPerUnit.value}
-                    onCommit={consumptionPerUnit =>
-                      update(prev => ({
+                    onCommit={(consumptionPerUnit) =>
+                      update((prev) => ({
                         ...prev,
                         bomOverrides: {
                           ...prev.bomOverrides,
@@ -195,8 +200,8 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
                     label="Waste allowance (%)"
                     value={ov.wasteAllowancePct ?? bom.wasteAllowancePct?.value ?? null}
                     max={100}
-                    onCommit={wasteAllowancePct =>
-                      update(prev => ({
+                    onCommit={(wasteAllowancePct) =>
+                      update((prev) => ({
                         ...prev,
                         bomOverrides: {
                           ...prev.bomOverrides,
@@ -208,8 +213,8 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
                   <TextField
                     label="Width / marker note"
                     value={ov.widthSpec ?? bom.widthSpec.value ?? ''}
-                    onChange={widthSpec =>
-                      update(prev => ({
+                    onChange={(widthSpec) =>
+                      update((prev) => ({
                         ...prev,
                         bomOverrides: {
                           ...prev.bomOverrides,
@@ -228,9 +233,9 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
       {/* 3. Sewing ISO Stitch & Seam Allowances */}
       {project.constructionSpecs.length > 0 && (
         <section className="flex flex-col gap-3 rounded-card bg-surface p-5">
-          <h4 className="text-body font-bold">Sewing — ISO Stitch Codes & Seam Allowances</h4>
+          <h3 className="text-body font-bold">Sewing — ISO Stitch Codes & Seam Allowances</h3>
           <div className="flex flex-col gap-4">
-            {project.constructionSpecs.map(spec => {
+            {project.constructionSpecs.map((spec) => {
               const ov = overlay.constructionOverrides[spec.id] ?? {};
               return (
                 <div key={spec.id} className="grid gap-3 rounded-card bg-raised p-4 sm:grid-cols-4">
@@ -240,8 +245,8 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
                   <TextField
                     label="ISO 4915 stitch"
                     value={ov.stitchTypeIsoCode ?? spec.stitchTypeIsoCode}
-                    onChange={stitchTypeIsoCode =>
-                      update(prev => ({
+                    onChange={(stitchTypeIsoCode) =>
+                      update((prev) => ({
                         ...prev,
                         constructionOverrides: {
                           ...prev.constructionOverrides,
@@ -253,8 +258,8 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
                   <TextField
                     label="ISO 4916 seam"
                     value={ov.seamType ?? spec.seamType}
-                    onChange={seamType =>
-                      update(prev => ({
+                    onChange={(seamType) =>
+                      update((prev) => ({
                         ...prev,
                         constructionOverrides: {
                           ...prev.constructionOverrides,
@@ -266,8 +271,8 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
                   <TextField
                     label="SPI / SPC"
                     value={ov.stitchesPerInchOrCm ?? spec.stitchesPerInchOrCm.value ?? ''}
-                    onChange={stitchesPerInchOrCm =>
-                      update(prev => ({
+                    onChange={(stitchesPerInchOrCm) =>
+                      update((prev) => ({
                         ...prev,
                         constructionOverrides: {
                           ...prev.constructionOverrides,
@@ -279,8 +284,8 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
                   <TextField
                     label="Seam allowance"
                     value={ov.seamAllowance ?? spec.seamAllowance.value ?? ''}
-                    onChange={seamAllowance =>
-                      update(prev => ({
+                    onChange={(seamAllowance) =>
+                      update((prev) => ({
                         ...prev,
                         constructionOverrides: {
                           ...prev.constructionOverrides,
@@ -298,14 +303,18 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
 
       {/* 4. Master Carton & Engineering Notes */}
       <section className="flex flex-col gap-4 rounded-card bg-surface p-5">
-        <h4 className="text-body font-bold">Master Carton & Factory Notes</h4>
+        <h3 className="text-body font-bold">Master Carton & Factory Notes</h3>
         <div className="grid gap-4 sm:grid-cols-2">
           <TextField
             label="Master carton dimensions"
             placeholder="e.g. 60 × 40 × 35 cm"
-            value={overlay.packagingOverride?.masterCartonDimensions ?? project.packagingConfig?.masterCartonDimensionsSpec.value ?? ''}
-            onChange={masterCartonDimensions =>
-              update(prev => ({
+            value={
+              overlay.packagingOverride?.masterCartonDimensions ??
+              project.packagingConfig?.masterCartonDimensionsSpec.value ??
+              ''
+            }
+            onChange={(masterCartonDimensions) =>
+              update((prev) => ({
                 ...prev,
                 packagingOverride: { ...prev.packagingOverride, masterCartonDimensions },
               }))
@@ -315,8 +324,8 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
             label="Pieces per master carton"
             value={overlay.packagingOverride?.unitsPerCarton ?? project.packagingConfig?.unitsPerCarton.value ?? null}
             allowZero={false}
-            onCommit={unitsPerCarton =>
-              update(prev => ({
+            onCommit={(unitsPerCarton) =>
+              update((prev) => ({
                 ...prev,
                 packagingOverride: {
                   ...prev.packagingOverride,
@@ -330,7 +339,7 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
           label="RUN APPAREL engineering & pattern notes"
           multiline
           value={overlay.engineeringNotes}
-          onChange={engineeringNotes => update(prev => ({ ...prev, engineeringNotes }))}
+          onChange={(engineeringNotes) => update((prev) => ({ ...prev, engineeringNotes }))}
         />
       </section>
     </div>

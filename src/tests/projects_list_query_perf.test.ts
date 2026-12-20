@@ -1,18 +1,18 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
+import test from 'node:test';
 import { createTechPackExpressApp } from '../../server';
-import { migrateProjectSchema, TechPackProject } from '../domain/schemas';
+import { migrateProjectSchema, type TechPackProject } from '../domain/schemas';
 import { validateTechPackProject } from '../domain/validationEngine';
 import { ProjectAssetStorageService } from '../server/assetStorageService';
 import {
   EphemeralFilesystemR2Driver,
-  ID1CompatibleSqlDriver,
-  ID1PreparedStatement,
+  type ID1CompatibleSqlDriver,
+  type ID1PreparedStatement,
 } from '../server/cloudStorageAbstraction';
 import { AccountSessionService, SESSION_COOKIE_NAME } from '../server/securityService';
 import { SqliteTechPackStore } from '../server/sqliteRepository';
@@ -138,7 +138,7 @@ async function legacyListSummaryReference(
   store: SqliteTechPackStore,
   workflowService: SubmissionWorkflowService,
   actor: ActorIdentity,
-  filter?: ProjectListFilter
+  filter?: ProjectListFilter,
 ): Promise<ProjectListEntry[]> {
   const rows = await store.driver
     .prepare('SELECT id, payload_json FROM projects ORDER BY updated_at DESC')
@@ -150,13 +150,13 @@ async function legacyListSummaryReference(
     const canReadDraft = identityAccessService.canReadWorkingDraft(actor, project);
     const latestSub =
       !canReadDraft && identityAccessService.canReadProject(actor, project, true)
-        ? await store.driver
+        ? ((await store.driver
             .prepare(
               `SELECT id, submitted_revision, review_status, immutable_payload_json
                FROM submissions
                WHERE project_id = ?
                ORDER BY submitted_at DESC
-               LIMIT 1`
+               LIMIT 1`,
             )
             .bind(project.id)
             .first<{
@@ -164,7 +164,7 @@ async function legacyListSummaryReference(
               submitted_revision: number;
               review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
               immutable_payload_json: string;
-            }>() ?? null
+            }>()) ?? null)
         : null;
 
     if (!identityAccessService.canReadProject(actor, project, latestSub !== null)) {
@@ -177,15 +177,12 @@ async function legacyListSummaryReference(
       const workingComments = project.factoryComments ?? [];
       project = {
         ...submittedSnapshot,
-        lifecycleState:
-          latestSub.review_status === 'pending_staff_review' ? 'submitted' : 'reviewed',
+        lifecycleState: latestSub.review_status === 'pending_staff_review' ? 'submitted' : 'reviewed',
       };
       if (actor.role === 'factory') {
         project = {
           ...project,
-          factoryComments: workingComments.filter(
-            (comment) => comment.factoryOrganizationId === actor.organizationId
-          ),
+          factoryComments: workingComments.filter((comment) => comment.factoryOrganizationId === actor.organizationId),
           sharedWithFactoryOrganizationIds: undefined,
         };
       }
@@ -275,7 +272,7 @@ test('1. Migration 0013 creates composite indexes on projects and submissions', 
          FROM sqlite_master
          WHERE type = 'index'
            AND name IN ('idx_projects_org_updated', 'idx_submissions_project_submitted')
-         ORDER BY name ASC`
+         ORDER BY name ASC`,
       )
       .allSync<{ name: string; tbl_name: string; sql: string }>();
 
@@ -295,13 +292,13 @@ test('1. Migration 0013 creates composite indexes on projects and submissions', 
          SELECT p.id, p.organization_id, p.payload_json
          FROM projects p
          WHERE p.organization_id = ?
-         ORDER BY p.updated_at DESC`
+         ORDER BY p.updated_at DESC`,
       )
       .bind('org_customer_alpha')
       .allSync<{ detail: string }>();
     assert.ok(
       plan.some((row) => row.detail.includes('idx_projects_org_updated')),
-      `Expected query plan to use idx_projects_org_updated, got: ${plan.map((r) => r.detail).join(' | ')}`
+      `Expected query plan to use idx_projects_org_updated, got: ${plan.map((r) => r.detail).join(' | ')}`,
     );
   } finally {
     h.cleanup();
@@ -319,7 +316,7 @@ test('2. Bounded SQL query counts across customer, staff, admin, and factory rol
 
     h.store.driver.exec(
       `INSERT INTO organizations (id, name, slug, organization_type, status, created_at, updated_at)
-       VALUES ('org_factory_perf', 'Perf Factory', 'org-factory-perf', 'factory', 'active', '${now}', '${now}')`
+       VALUES ('org_factory_perf', 'Perf Factory', 'org-factory-perf', 'factory', 'active', '${now}', '${now}')`,
     );
 
     const factoryActor: ActorIdentity = {
@@ -357,8 +354,18 @@ test('2. Bounded SQL query counts across customer, staff, admin, and factory rol
             customerNotes: 'Revised',
           });
         } else {
-          await h.store.submitProjectToRunApparel(custAlpha, p.id, `Initial ${i}`);
-          await h.store.submitProjectToRunApparel(custAlpha, p.id, `Revised ${i}`);
+          await h.workflowService.createSubmission(custAlpha, p.id, {
+            confirmedByUser: true,
+            title: `Initial ${i}`,
+            customerNotes: `Initial ${i}`,
+            includeSubmissionPdf: false,
+          });
+          await h.workflowService.createSubmission(custAlpha, p.id, {
+            confirmedByUser: true,
+            title: `Revised ${i}`,
+            customerNotes: `Revised ${i}`,
+            includeSubmissionPdf: false,
+          });
         }
         if (i < 10) {
           await h.store.setFactorySharing(staff, p.id, ['org_factory_perf']);
@@ -375,7 +382,12 @@ test('2. Bounded SQL query counts across customer, staff, admin, and factory rol
         folder: 'Beta Collection',
       });
       if (i < 5) {
-        await h.store.submitProjectToRunApparel(custBeta, p.id, `Beta review ${i}`);
+        await h.workflowService.createSubmission(custBeta, p.id, {
+          confirmedByUser: true,
+          title: `Beta review ${i}`,
+          customerNotes: `Beta review ${i}`,
+          includeSubmissionPdf: false,
+        });
       }
     }
 
@@ -400,20 +412,20 @@ test('2. Bounded SQL query counts across customer, staff, admin, and factory rol
     assert.equal(
       recorder.queries.length,
       2,
-      `Customer GET /api/v1/projects?view=summary must execute exactly 2 SQL statements, got ${recorder.queries.length}:\n${recorder.queries.map((q) => q.sql).join('\n---\n')}`
+      `Customer GET /api/v1/projects?view=summary must execute exactly 2 SQL statements, got ${recorder.queries.length}:\n${recorder.queries.map((q) => q.sql).join('\n---\n')}`,
     );
     assert.ok(
       recorder.queries[0].sql.includes('p.organization_id = ?'),
-      'Customer query must scope projects by organization_id in SQL'
+      'Customer query must scope projects by organization_id in SQL',
     );
     assert.ok(
       custBody.projects.every((p) => p.organizationId === custAlpha.organizationId),
-      'Customer must only see projects in their own organization'
+      'Customer must only see projects in their own organization',
     );
     assert.equal(
       custBody.projects.filter((p) => p.latestSubmission !== undefined).length,
       20,
-      'All 20 submitted customer projects must include latestSubmission'
+      'All 20 submitted customer projects must include latestSubmission',
     );
 
     // 2. Staff actor: MUST execute at most 3 SQL statements regardless of 25 external submitted projects
@@ -427,7 +439,7 @@ test('2. Bounded SQL query counts across customer, staff, admin, and factory rol
     assert.equal(staffBody.projects.length, 28);
     assert.ok(
       recorder.queries.length <= 3,
-      `Staff GET /api/v1/projects?view=summary must execute at most 3 SQL statements, got ${recorder.queries.length}:\n${recorder.queries.map((q) => q.sql).join('\n---\n')}`
+      `Staff GET /api/v1/projects?view=summary must execute at most 3 SQL statements, got ${recorder.queries.length}:\n${recorder.queries.map((q) => q.sql).join('\n---\n')}`,
     );
 
     // 3. Admin actor: MUST execute at most 3 SQL statements
@@ -440,14 +452,14 @@ test('2. Bounded SQL query counts across customer, staff, admin, and factory rol
     assert.equal(adminBody.projects.length, 28);
     assert.ok(
       recorder.queries.length <= 3,
-      `Admin GET /api/v1/projects?view=summary must execute at most 3 SQL statements, got ${recorder.queries.length}`
+      `Admin GET /api/v1/projects?view=summary must execute at most 3 SQL statements, got ${recorder.queries.length}`,
     );
 
     // 4. Factory actor: zero submission-summary queries, latestSubmission omitted from every entry
     recorder.reset();
     const factorySummaryMap = await h.workflowService.getLatestSubmissionSummariesByProjectIds(
       factoryActor,
-      sharedProjectIds
+      sharedProjectIds,
     );
     assert.equal(factorySummaryMap.size, 0);
     assert.equal(recorder.queries.length, 0, 'Factory summary lookup must execute 0 SQL queries');
@@ -484,11 +496,11 @@ test('2. Bounded SQL query counts across customer, staff, admin, and factory rol
     assert.equal(factoryHttpBody.projects.length, 10);
     assert.ok(
       factoryHttpBody.projects.every((p) => p.latestSubmission === undefined),
-      'Factory summary entries must omit latestSubmission'
+      'Factory summary entries must omit latestSubmission',
     );
     assert.ok(
       !recorder.queries.some((q) => q.sql.includes('submission_records_meta')),
-      'Factory summary request must not run submission_records_meta summary query'
+      'Factory summary request must not run submission_records_meta summary query',
     );
   } finally {
     await srv.close();
@@ -507,7 +519,7 @@ test('3. Exact field-for-field parity across roles, filters, sorts, snapshot div
 
     h.store.driver.exec(
       `INSERT INTO organizations (id, name, slug, organization_type, status, created_at, updated_at)
-       VALUES ('org_factory_parity', 'Parity Factory', 'org-factory-parity', 'factory', 'active', '${now}', '${now}')`
+       VALUES ('org_factory_parity', 'Parity Factory', 'org-factory-parity', 'factory', 'active', '${now}', '${now}')`,
     );
     const factory: ActorIdentity = {
       userId: 'usr_factory_parity',
@@ -561,7 +573,13 @@ test('3. Exact field-for-field parity across roles, filters, sorts, snapshot div
       categoryId: 'tshirts_polos',
       folder: 'Legacy',
     });
-    await h.store.submitProjectToRunApparel(custAlpha, p3.id, 'Legacy submission');
+    await h.workflowService.createSubmission(custAlpha, p3.id, {
+      confirmedByUser: true,
+      title: 'Legacy submission',
+      customerNotes: 'Legacy submission',
+      includeSubmissionPdf: false,
+    });
+    h.store.driver.prepare(`DELETE FROM submission_records_meta WHERE project_id = ?`).bind(p3.id).runSync();
     h.store.driver
       .prepare(`UPDATE submissions SET review_status = 'accepted' WHERE project_id = ?`)
       .bind(p3.id)
@@ -574,7 +592,13 @@ test('3. Exact field-for-field parity across roles, filters, sorts, snapshot div
       categoryId: 'shorts_trousers_leggings',
       folder: 'Beta Legacy',
     });
-    await h.store.submitProjectToRunApparel(custBeta, p4.id, 'Legacy beta submission');
+    await h.workflowService.createSubmission(custBeta, p4.id, {
+      confirmedByUser: true,
+      title: 'Legacy beta submission',
+      customerNotes: 'Legacy beta submission',
+      includeSubmissionPdf: false,
+    });
+    h.store.driver.prepare(`DELETE FROM submission_records_meta WHERE project_id = ?`).bind(p4.id).runSync();
     h.store.driver
       .prepare(`UPDATE submissions SET review_status = 'revision_requested' WHERE project_id = ?`)
       .bind(p4.id)
@@ -616,7 +640,7 @@ test('3. Exact field-for-field parity across roles, filters, sorts, snapshot div
         const actualProjects = await h.store.listProjects(actor, filter);
         const latestMap = await h.workflowService.getLatestSubmissionSummariesByProjectIds(
           actor,
-          actualProjects.map((p) => p.id)
+          actualProjects.map((p) => p.id),
         );
         const actual: ProjectListEntry[] = actualProjects.map((project) => {
           const { id, organizationId, lifecycleState, revisionLabel, updatedAt } = project;
@@ -638,26 +662,16 @@ test('3. Exact field-for-field parity across roles, filters, sorts, snapshot div
           };
         });
 
-        assert.deepEqual(
-          actual,
-          expected,
-          `Mismatch for role=${actor.role} filter=${JSON.stringify(filter)}`
-        );
+        assert.deepEqual(actual, expected, `Mismatch for role=${actor.role} filter=${JSON.stringify(filter)}`);
       }
     }
 
     // Verify legacy fallback states specifically
-    const alphaSummaryMap = await h.workflowService.getLatestSubmissionSummariesByProjectIds(custAlpha, [
-      p3.id,
-      p4.id,
-    ]);
+    const alphaSummaryMap = await h.workflowService.getLatestSubmissionSummariesByProjectIds(custAlpha, [p3.id, p4.id]);
     assert.equal(alphaSummaryMap.get(p3.id)?.state, 'staff_accepted');
     assert.equal(alphaSummaryMap.get(p4.id), undefined, 'Customer must not see other org submission summaries');
 
-    const staffSummaryMap = await h.workflowService.getLatestSubmissionSummariesByProjectIds(staff, [
-      p3.id,
-      p4.id,
-    ]);
+    const staffSummaryMap = await h.workflowService.getLatestSubmissionSummariesByProjectIds(staff, [p3.id, p4.id]);
     assert.equal(staffSummaryMap.get(p3.id)?.state, 'staff_accepted');
     assert.equal(staffSummaryMap.get(p4.id)?.state, 'revision_requested');
 
@@ -696,13 +710,13 @@ test('4. Benchmark: 100 projects with 5 submissions each confirms lower p95 late
         `INSERT INTO projects (
           id, organization_id, owner_user_id, style_code, style_name, category_id,
           lifecycle_state, folder, is_favorite, revision_number, updated_at, created_at, payload_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       const insertSubmission = h.store.driver.prepare(
         `INSERT INTO submissions (
           id, project_id, organization_id, submitted_revision, submitted_by_user_id, submitted_by_name,
           submitted_at, customer_notes, review_status, immutable_payload_json, feedback_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]')`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]')`,
       );
       const insertMeta = h.store.driver.prepare(
         `INSERT INTO submission_records_meta (
@@ -711,7 +725,7 @@ test('4. Benchmark: 100 projects with 5 submissions each confirms lower p95 late
           snapshot_sha256_hex, drawings_sha256_hex, pdf_config_json,
           validation_warnings_count, validation_errors_count, validation_snapshot_json,
           state_version, commit_stage, retention_policy_state, updated_at
-        ) VALUES (?, ?, ?, ?, ?, 'not_approved', '', '', '[]', 'sha', 'dsha', '{}', 0, 0, '{}', 1, 'committed', 'retained_immutable', ?)`
+        ) VALUES (?, ?, ?, ?, ?, 'not_approved', '', '', '[]', 'sha', 'dsha', '{}', 0, 0, '{}', 1, 'committed', 'retained_immutable', ?)`,
       );
 
       const baseMs = Date.parse('2026-06-01T00:00:00.000Z');
@@ -749,7 +763,7 @@ test('4. Benchmark: 100 projects with 5 submissions each confirms lower p95 late
             1,
             updatedAt,
             updatedAt,
-            payloadJson
+            payloadJson,
           )
           .runSync();
 
@@ -767,18 +781,11 @@ test('4. Benchmark: 100 projects with 5 submissions each confirms lower p95 late
               subAt,
               `Notes ${s}`,
               'pending_staff_review',
-              payloadJson
+              payloadJson,
             )
             .runSync();
           insertMeta
-            .bind(
-              subId,
-              projId,
-              owner.organizationId,
-              s,
-              s === 5 ? 'under_staff_review' : 'superseded',
-              subAt
-            )
+            .bind(subId, projId, owner.organizationId, s, s === 5 ? 'under_staff_review' : 'superseded', subAt)
             .runSync();
         }
       }
@@ -819,7 +826,7 @@ test('4. Benchmark: 100 projects with 5 submissions each confirms lower p95 late
       });
       const latestMap = await h.workflowService.getLatestSubmissionSummariesByProjectIds(
         custAlpha,
-        projects.map((p) => p.id)
+        projects.map((p) => p.id),
       );
       const dt = performance.now() - t0;
       assert.equal(projects.length, 50);
@@ -836,7 +843,7 @@ test('4. Benchmark: 100 projects with 5 submissions each confirms lower p95 late
     });
     const staffLatestMap = await h.workflowService.getLatestSubmissionSummariesByProjectIds(
       staff,
-      staffProjects.map((p) => p.id)
+      staffProjects.map((p) => p.id),
     );
     const afterStaffQueries = recorder.queries.length;
     assert.equal(staffProjects.length, 100);
@@ -847,15 +854,18 @@ test('4. Benchmark: 100 projects with 5 submissions each confirms lower p95 late
     const speedup = beforeP95 / Math.max(afterP95, 0.001);
 
     console.log(
-      `[Benchmark 100 projects x 5 submissions] Customer queries: ${beforeCustomerQueries} -> ${afterCustomerQueries} | Staff queries (100 external): ${afterStaffQueries} | Customer p95: ${beforeP95.toFixed(2)}ms -> ${afterP95.toFixed(2)}ms (${speedup.toFixed(1)}x faster)`
+      `[Benchmark 100 projects x 5 submissions] Customer queries: ${beforeCustomerQueries} -> ${afterCustomerQueries} | Staff queries (100 external): ${afterStaffQueries} | Customer p95: ${beforeP95.toFixed(2)}ms -> ${afterP95.toFixed(2)}ms (${speedup.toFixed(1)}x faster)`,
     );
 
     assert.ok(beforeCustomerQueries > 100, `Expected legacy N+1 query count > 100, got ${beforeCustomerQueries}`);
     assert.equal(afterCustomerQueries, 2, 'Optimized customer summary path must execute exactly 2 SQL queries');
-    assert.ok(afterStaffQueries <= 3, `Optimized staff summary path must execute <= 3 SQL queries, got ${afterStaffQueries}`);
+    assert.ok(
+      afterStaffQueries <= 3,
+      `Optimized staff summary path must execute <= 3 SQL queries, got ${afterStaffQueries}`,
+    );
     assert.ok(
       afterP95 < beforeP95,
-      `Expected optimized p95 (${afterP95.toFixed(2)}ms) to be faster than baseline p95 (${beforeP95.toFixed(2)}ms)`
+      `Expected optimized p95 (${afterP95.toFixed(2)}ms) to be faster than baseline p95 (${beforeP95.toFixed(2)}ms)`,
     );
   } finally {
     h.cleanup();

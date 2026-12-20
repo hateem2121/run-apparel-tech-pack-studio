@@ -5,19 +5,42 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createTechPackExpressApp } from '../../server';
-import {
-  applyTraceableNumberVerification,
-  updateTraceableNumberWithInvalidation,
-} from '../domain/schemas';
+import { applyTraceableNumberVerification, updateTraceableNumberWithInvalidation } from '../domain/schemas';
 import { EphemeralFilesystemR2Driver } from '../server/cloudStorageAbstraction';
 import { SESSION_COOKIE_NAME } from '../server/securityService';
 import { SqliteTechPackStore } from '../server/sqliteRepository';
 import { isDevAuthFixturesAllowed } from '../services/authService';
+import { must } from './testHelpers';
+
+interface TestResponseBody {
+  code: string;
+  csrfToken: string;
+  previewInvitationToken: string;
+  previewRecoveryToken: string;
+  invitation: { id: string; email?: string; role?: string };
+  messages: Array<{ recipientEmail?: string }>;
+  user: { id: string };
+  project: {
+    id: string;
+    style: { styleName: string };
+    [key: string]: unknown;
+  };
+  projects: unknown[];
+  asset: { id: string };
+  bootstrapStatus: {
+    adminCount?: number;
+    isBootstrapped?: boolean;
+    bootstrapTokenConfigured?: boolean;
+  };
+  activeActor?: { role?: string } | null;
+  actor?: { role?: string } | null;
+  [key: string]: unknown;
+}
 
 interface TestHttpResponse {
   status: number;
   headers: http.IncomingHttpHeaders;
-  body: any;
+  body: TestResponseBody;
   rawText: string;
   cookieHeader?: string;
 }
@@ -32,7 +55,7 @@ async function sendRequest(
     csrfToken?: string;
     origin?: string;
     devFixture?: string;
-  }
+  },
 ): Promise<TestHttpResponse> {
   const headers: Record<string, string> = {
     connection: 'close',
@@ -41,13 +64,13 @@ async function sendRequest(
     headers['content-type'] = 'application/json';
   }
   if (options?.cookie) {
-    headers['cookie'] = options.cookie;
+    headers.cookie = options.cookie;
   }
   if (options?.csrfToken) {
     headers['x-csrf-token'] = options.csrfToken;
   }
   if (options?.origin) {
-    headers['origin'] = options.origin;
+    headers.origin = options.origin;
   }
   if (options?.devFixture) {
     headers['x-dev-actor-fixture'] = options.devFixture;
@@ -60,7 +83,7 @@ async function sendRequest(
   });
 
   const rawText = await res.text();
-  let parsedBody: any = null;
+  let parsedBody: unknown = null;
   try {
     parsedBody = rawText ? JSON.parse(rawText) : null;
   } catch {
@@ -81,7 +104,7 @@ async function sendRequest(
   return {
     status: res.status,
     headers: headerObj,
-    body: parsedBody,
+    body: parsedBody as TestResponseBody,
     rawText,
     cookieHeader: cookiePair,
   };
@@ -145,11 +168,8 @@ test('Milestone 3.1: First-Admin Bootstrap, Invitation-Only Accounts, Single-Use
     });
     assert.equal(goodBootstrap.status, 201);
     assert.ok(goodBootstrap.cookieHeader?.startsWith(`${SESSION_COOKIE_NAME}=`));
-    assert.ok(
-      goodBootstrap.headers['set-cookie']?.includes('HttpOnly'),
-      'Session cookie must be HttpOnly'
-    );
-    const adminCookie = goodBootstrap.cookieHeader!;
+    assert.ok(goodBootstrap.headers['set-cookie']?.includes('HttpOnly'), 'Session cookie must be HttpOnly');
+    const adminCookie = must(goodBootstrap.cookieHeader, 'admin cookie');
     const adminCsrf = goodBootstrap.body.csrfToken as string;
     assert.ok(adminCsrf.length >= 16);
 
@@ -221,15 +241,13 @@ test('Milestone 3.1: First-Admin Bootstrap, Invitation-Only Accounts, Single-Use
       cookie: adminCookie,
     });
     assert.equal(outboxRes.status, 200);
-    assert.ok(
-      outboxRes.body.messages.some((e: any) => e.recipientEmail === 'alice@brand-alpha.example')
-    );
+    assert.ok(outboxRes.body.messages.some((e) => e.recipientEmail === 'alice@brand-alpha.example'));
 
     // Inspect invitation metadata prior to acceptance
     const inspectRes = await sendRequest(
       baseUrl,
       'GET',
-      `/api/v1/auth/invitations/inspect?token=${encodeURIComponent(tokenCustA)}`
+      `/api/v1/auth/invitations/inspect?token=${encodeURIComponent(tokenCustA)}`,
     );
     assert.equal(inspectRes.status, 200);
     assert.equal(inspectRes.body.invitation.email, 'alice@brand-alpha.example');
@@ -254,7 +272,7 @@ test('Milestone 3.1: First-Admin Bootstrap, Invitation-Only Accounts, Single-Use
       },
     });
     assert.equal(acceptCustA.status, 201);
-    const custACookie = acceptCustA.cookieHeader!;
+    const custACookie = must(acceptCustA.cookieHeader, 'custA cookie');
     const custACsrf = acceptCustA.body.csrfToken as string;
 
     // Reusing single-use invitation token is rejected
@@ -298,7 +316,7 @@ test('Milestone 3.1: First-Admin Bootstrap, Invitation-Only Accounts, Single-Use
       {
         cookie: adminCookie,
         csrfToken: adminCsrf,
-      }
+      },
     );
     assert.equal(cancelRes.status, 200);
     const acceptCancelled = await sendRequest(baseUrl, 'POST', '/api/v1/auth/invitations/accept', {
@@ -348,7 +366,7 @@ test('Milestone 3.1: First-Admin Bootstrap, Invitation-Only Accounts, Single-Use
       },
     });
     assert.equal(reloginRes.status, 200);
-    const rotatedCookie = reloginRes.cookieHeader!;
+    const rotatedCookie = must(reloginRes.cookieHeader, 'rotated cookie');
     assert.notEqual(rotatedCookie, custACookie, 'Session cookie must rotate upon login');
 
     // Old session cookie must now be invalid (revoked on rotation)
@@ -396,19 +414,14 @@ test('Milestone 3.1: First-Admin Bootstrap, Invitation-Only Accounts, Single-Use
       },
     });
     assert.equal(loginNewPwd.status, 200);
-    const activeCustACookie = loginNewPwd.cookieHeader!;
+    const activeCustACookie = must(loginNewPwd.cookieHeader, 'activeCustA cookie');
 
     // Account suspension immediately revokes active sessions and blocks access
-    const suspendRes = await sendRequest(
-      baseUrl,
-      'POST',
-      `/api/v1/auth/users/${acceptCustA.body.user.id}/suspend`,
-      {
-        cookie: adminCookie,
-        csrfToken: adminCsrf,
-        body: { reason: 'Security audit suspension test' },
-      }
-    );
+    const suspendRes = await sendRequest(baseUrl, 'POST', `/api/v1/auth/users/${acceptCustA.body.user.id}/suspend`, {
+      cookie: adminCookie,
+      csrfToken: adminCsrf,
+      body: { reason: 'Security audit suspension test' },
+    });
     assert.equal(suspendRes.status, 200);
 
     const suspendedAccess = await sendRequest(baseUrl, 'GET', '/api/v1/projects', {
@@ -462,7 +475,7 @@ test('Milestone 3.2: Multi-Tenant Isolation, Snapshot-Only Staff Access Boundary
         password: 'AdminStrongPassword!2026',
       },
     });
-    const adminCookie = adminBoot.cookieHeader!;
+    const adminCookie = must(adminBoot.cookieHeader, 'adminBoot cookie');
     const adminCsrf = adminBoot.body.csrfToken;
 
     // 2. Invite & Activate Customer A, Customer B, and RUN APPAREL Staff
@@ -483,7 +496,7 @@ test('Milestone 3.2: Multi-Tenant Isolation, Snapshot-Only Staff Access Boundary
         password: 'CustomerAlphaPassword!2026',
       },
     });
-    const cookieA = accA.cookieHeader!;
+    const cookieA = must(accA.cookieHeader, 'cookieA');
     const csrfA = accA.body.csrfToken;
 
     const invB = await sendRequest(baseUrl, 'POST', '/api/v1/auth/invitations', {
@@ -503,7 +516,7 @@ test('Milestone 3.2: Multi-Tenant Isolation, Snapshot-Only Staff Access Boundary
         password: 'CustomerBravoPassword!2026',
       },
     });
-    const cookieB = accB.cookieHeader!;
+    const cookieB = must(accB.cookieHeader, 'cookieB');
 
     const invStaff = await sendRequest(baseUrl, 'POST', '/api/v1/auth/invitations', {
       cookie: adminCookie,
@@ -522,7 +535,7 @@ test('Milestone 3.2: Multi-Tenant Isolation, Snapshot-Only Staff Access Boundary
         password: 'StaffReviewerPassword!2026',
       },
     });
-    const cookieStaff = accStaff.cookieHeader!;
+    const cookieStaff = must(accStaff.cookieHeader, 'cookieStaff');
     const csrfStaff = accStaff.body.csrfToken;
 
     // 3. Customer A creates an unsubmitted draft project
@@ -558,86 +571,63 @@ test('Milestone 3.2: Multi-Tenant Isolation, Snapshot-Only Staff Access Boundary
     assert.equal(bBackup.status, 403);
 
     // 5. RUN APPAREL Staff CANNOT view Customer A's unsubmitted working draft!
-    const staffViewUnsubmitted = await sendRequest(
-      baseUrl,
-      'GET',
-      `/api/v1/projects/${projectId}`,
-      { cookie: cookieStaff }
-    );
+    const staffViewUnsubmitted = await sendRequest(baseUrl, 'GET', `/api/v1/projects/${projectId}`, {
+      cookie: cookieStaff,
+    });
     assert.equal(
       staffViewUnsubmitted.status,
       403,
-      'Staff must NOT be able to view unsubmitted customer working drafts'
+      'Staff must NOT be able to view unsubmitted customer working drafts',
     );
 
     // 6. R2 Asset Security tests on Customer A's project
     // 6a. Dangerous file extension (.exe) rejected
-    const badExtUpload = await sendRequest(
-      baseUrl,
-      'POST',
-      `/api/v1/projects/${projectId}/assets`,
-      {
-        cookie: cookieA,
-        csrfToken: csrfA,
-        body: {
-          fileName: 'malware.exe',
-          mimeType: 'application/pdf',
-          assetCategory: 'reference_spec',
-          contentBase64OrUtf8: Buffer.from('MZ-fake').toString('base64'),
-          encoding: 'base64',
-        },
-      }
-    );
+    const badExtUpload = await sendRequest(baseUrl, 'POST', `/api/v1/projects/${projectId}/assets`, {
+      cookie: cookieA,
+      csrfToken: csrfA,
+      body: {
+        fileName: 'malware.exe',
+        mimeType: 'application/pdf',
+        assetCategory: 'reference_spec',
+        contentBase64OrUtf8: Buffer.from('MZ-fake').toString('base64'),
+        encoding: 'base64',
+      },
+    });
     assert.equal(badExtUpload.status, 400);
 
     // 6b. Unsupported MIME type rejected
-    const badMimeUpload = await sendRequest(
-      baseUrl,
-      'POST',
-      `/api/v1/projects/${projectId}/assets`,
-      {
-        cookie: cookieA,
-        csrfToken: csrfA,
-        body: {
-          fileName: 'archive.zip',
-          mimeType: 'application/zip',
-          assetCategory: 'reference_spec',
-          contentBase64OrUtf8: Buffer.from('PK-fake').toString('base64'),
-          encoding: 'base64',
-        },
-      }
-    );
+    const badMimeUpload = await sendRequest(baseUrl, 'POST', `/api/v1/projects/${projectId}/assets`, {
+      cookie: cookieA,
+      csrfToken: csrfA,
+      body: {
+        fileName: 'archive.zip',
+        mimeType: 'application/zip',
+        assetCategory: 'reference_spec',
+        contentBase64OrUtf8: Buffer.from('PK-fake').toString('base64'),
+        encoding: 'base64',
+      },
+    });
     assert.equal(badMimeUpload.status, 400);
 
     // 6c. SVG with active <script>, onload=, and <foreignObject> is sanitized on upload
     const maliciousSvg = `<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>stealCookies()</script><foreignObject><iframe></iframe></foreignObject><rect width="100" height="100" fill="#141413" onclick="evil()"/></svg>`;
-    const svgUpload = await sendRequest(
-      baseUrl,
-      'POST',
-      `/api/v1/projects/${projectId}/assets`,
-      {
-        cookie: cookieA,
-        csrfToken: csrfA,
-        body: {
-          fileName: 'front-flat-sketch.svg',
-          mimeType: 'image/svg+xml',
-          assetCategory: 'technical_drawing',
-          isSubmissionShared: true,
-          contentBase64OrUtf8: maliciousSvg,
-          encoding: 'utf8',
-        },
-      }
-    );
+    const svgUpload = await sendRequest(baseUrl, 'POST', `/api/v1/projects/${projectId}/assets`, {
+      cookie: cookieA,
+      csrfToken: csrfA,
+      body: {
+        fileName: 'front-flat-sketch.svg',
+        mimeType: 'image/svg+xml',
+        assetCategory: 'technical_drawing',
+        isSubmissionShared: true,
+        contentBase64OrUtf8: maliciousSvg,
+        encoding: 'utf8',
+      },
+    });
     assert.equal(svgUpload.status, 201);
     const assetId = svgUpload.body.asset.id as string;
 
     // Download sanitized SVG as Customer A and verify active scripts were stripped + CSP sandbox header present
-    const downloadSvgA = await sendRequest(
-      baseUrl,
-      'GET',
-      `/api/v1/assets/${assetId}/download`,
-      { cookie: cookieA }
-    );
+    const downloadSvgA = await sendRequest(baseUrl, 'GET', `/api/v1/assets/${assetId}/download`, { cookie: cookieA });
     assert.equal(downloadSvgA.status, 200);
     assert.ok(!downloadSvgA.rawText.includes('<script'), 'SVG <script> must be stripped');
     assert.ok(!downloadSvgA.rawText.includes('onload='), 'SVG onload handler must be stripped');
@@ -645,96 +635,65 @@ test('Milestone 3.2: Multi-Tenant Isolation, Snapshot-Only Staff Access Boundary
     assert.ok(downloadSvgA.headers['content-security-policy']?.includes('sandbox'));
 
     // Customer B cannot download Customer A's asset
-    const downloadSvgB = await sendRequest(
-      baseUrl,
-      'GET',
-      `/api/v1/assets/${assetId}/download`,
-      { cookie: cookieB }
-    );
+    const downloadSvgB = await sendRequest(baseUrl, 'GET', `/api/v1/assets/${assetId}/download`, { cookie: cookieB });
     assert.equal(downloadSvgB.status, 403);
 
     // Staff cannot download Customer A's asset BEFORE the project is submitted
-    const downloadSvgStaffBeforeSubmit = await sendRequest(
-      baseUrl,
-      'GET',
-      `/api/v1/assets/${assetId}/download`,
-      { cookie: cookieStaff }
-    );
+    const downloadSvgStaffBeforeSubmit = await sendRequest(baseUrl, 'GET', `/api/v1/assets/${assetId}/download`, {
+      cookie: cookieStaff,
+    });
     assert.equal(downloadSvgStaffBeforeSubmit.status, 403);
 
     // 7. Customer A submits Revision 1 snapshot to RUN APPAREL
-    const submitRev1 = await sendRequest(
-      baseUrl,
-      'POST',
-      `/api/v1/projects/${projectId}/submissions`,
-      {
-        cookie: cookieA,
-        csrfToken: csrfA,
-        body: {
-          customerNotes: 'Submitting Rev 1 for RUN APPAREL technical review.',
-          confirmedByUser: true,
-          includeSubmissionPdf: false,
-        },
-      }
-    );
+    const submitRev1 = await sendRequest(baseUrl, 'POST', `/api/v1/projects/${projectId}/submissions`, {
+      cookie: cookieA,
+      csrfToken: csrfA,
+      body: {
+        customerNotes: 'Submitting Rev 1 for RUN APPAREL technical review.',
+        confirmedByUser: true,
+        includeSubmissionPdf: false,
+      },
+    });
     assert.equal(submitRev1.status, 201);
 
     // 8. Customer A now edits their working draft with unsubmitted secret changes!
-    const afterSubmitRes = await sendRequest(
-      baseUrl,
-      'GET',
-      `/api/v1/projects/${projectId}`,
-      { cookie: cookieA }
-    );
+    const afterSubmitRes = await sendRequest(baseUrl, 'GET', `/api/v1/projects/${projectId}`, { cookie: cookieA });
     assert.equal(afterSubmitRes.status, 200);
     const draftAfterSubmit = afterSubmitRes.body.project;
     draftAfterSubmit.style.styleName = 'UNSUBMITTED SECRET WORKING DRAFT V2';
-    const saveDraftV2 = await sendRequest(
-      baseUrl,
-      'PUT',
-      `/api/v1/projects/${projectId}`,
-      {
-        cookie: cookieA,
-        csrfToken: csrfA,
-        body: {
-          project: draftAfterSubmit,
-          saveRevisionSnapshot: false,
-        },
-      }
-    );
+    const saveDraftV2 = await sendRequest(baseUrl, 'PUT', `/api/v1/projects/${projectId}`, {
+      cookie: cookieA,
+      csrfToken: csrfA,
+      body: {
+        project: draftAfterSubmit,
+        saveRevisionSnapshot: false,
+      },
+    });
     assert.equal(saveDraftV2.status, 200);
     assert.equal(saveDraftV2.body.project.style.styleName, 'UNSUBMITTED SECRET WORKING DRAFT V2');
 
     // 9. Verify Staff can now read the project, BUT receives ONLY the immutable Revision 1 submitted snapshot ("Submitted V1 Windbreaker"), NEVER the unsubmitted working draft ("UNSUBMITTED SECRET WORKING DRAFT V2")!
-    const staffViewSubmitted = await sendRequest(
-      baseUrl,
-      'GET',
-      `/api/v1/projects/${projectId}`,
-      { cookie: cookieStaff }
-    );
+    const staffViewSubmitted = await sendRequest(baseUrl, 'GET', `/api/v1/projects/${projectId}`, {
+      cookie: cookieStaff,
+    });
     assert.equal(staffViewSubmitted.status, 200);
     assert.equal(
       staffViewSubmitted.body.project.style.styleName,
       'Submitted V1 Windbreaker',
-      'Staff must only see the immutable submitted snapshot, never subsequent unsubmitted working draft edits'
+      'Staff must only see the immutable submitted snapshot, never subsequent unsubmitted working draft edits',
     );
 
     // Staff can download the submission-shared technical sketch after submission
-    const downloadSvgStaffAfterSubmit = await sendRequest(
-      baseUrl,
-      'GET',
-      `/api/v1/assets/${assetId}/download`,
-      { cookie: cookieStaff }
-    );
+    const downloadSvgStaffAfterSubmit = await sendRequest(baseUrl, 'GET', `/api/v1/assets/${assetId}/download`, {
+      cookie: cookieStaff,
+    });
     assert.equal(downloadSvgStaffAfterSubmit.status, 200);
 
     // Staff cannot delete Customer A's asset
-    const deleteSvgStaff = await sendRequest(
-      baseUrl,
-      'DELETE',
-      `/api/v1/projects/${projectId}/assets/${assetId}`,
-      { cookie: cookieStaff, csrfToken: csrfStaff }
-    );
+    const deleteSvgStaff = await sendRequest(baseUrl, 'DELETE', `/api/v1/projects/${projectId}/assets/${assetId}`, {
+      cookie: cookieStaff,
+      csrfToken: csrfStaff,
+    });
     assert.equal(deleteSvgStaff.status, 403);
   } finally {
     server.closeAllConnections();
@@ -748,16 +707,10 @@ test('Milestone 3.3: Verification Provenance, Invalidation on Edit, Production F
   assert.equal(
     isDevAuthFixturesAllowed({ NODE_ENV: 'production', ALLOW_DEV_AUTH_FIXTURES: 'true' }),
     false,
-    'Production NODE_ENV must hard-disable dev auth fixtures even if ALLOW_DEV_AUTH_FIXTURES=true'
+    'Production NODE_ENV must hard-disable dev auth fixtures even if ALLOW_DEV_AUTH_FIXTURES=true',
   );
-  assert.equal(
-    isDevAuthFixturesAllowed({ NODE_ENV: 'development', ALLOW_DEV_AUTH_FIXTURES: 'false' }),
-    false
-  );
-  assert.equal(
-    isDevAuthFixturesAllowed({ NODE_ENV: 'development', ALLOW_DEV_AUTH_FIXTURES: 'true' }),
-    true
-  );
+  assert.equal(isDevAuthFixturesAllowed({ NODE_ENV: 'development', ALLOW_DEV_AUTH_FIXTURES: 'false' }), false);
+  assert.equal(isDevAuthFixturesAllowed({ NODE_ENV: 'development', ALLOW_DEV_AUTH_FIXTURES: 'true' }), true);
 
   // 2. Verification status & automatic invalidation on value edit
   const baseCell = {
@@ -777,7 +730,7 @@ test('Milestone 3.3: Verification Provenance, Invalidation on Edit, Production F
         method: 'factory_pp_sample',
         basis: 'Measured physical sample',
         revisionNumber: 1,
-      }
+      },
     );
   }, /Only authorized RUN APPAREL staff/);
 
@@ -789,7 +742,7 @@ test('Milestone 3.3: Verification Provenance, Invalidation on Edit, Production F
       method: 'customer_self_check',
       basis: 'Checked against brand size chart S/M/L',
       revisionNumber: 2,
-    }
+    },
   );
   assert.equal(customerChecked.verificationStatus, 'customer_checked');
   assert.equal(customerChecked.verificationMeta?.isFactoryApproved, false);
@@ -804,7 +757,7 @@ test('Milestone 3.3: Verification Provenance, Invalidation on Edit, Production F
       method: 'sample_garment_measure',
       basis: 'Measured proto sample #1 flat on table',
       revisionNumber: 2,
-    }
+    },
   );
   assert.equal(customerSampleChecked.verificationStatus, 'customer_checked');
   assert.equal(customerSampleChecked.origin, 'reference_derived');
@@ -819,7 +772,7 @@ test('Milestone 3.3: Verification Provenance, Invalidation on Edit, Production F
         method: 'customer_self_check',
         basis: '  ',
         revisionNumber: 2,
-      }
+      },
     );
   }, /declared verification basis/);
 
@@ -831,7 +784,7 @@ test('Milestone 3.3: Verification Provenance, Invalidation on Edit, Production F
       method: 'factory_pp_sample',
       basis: 'Approved against DXF production block',
       revisionNumber: 3,
-    }
+    },
   );
   assert.equal(factoryApproved.verificationStatus, 'factory_approved');
   assert.equal(factoryApproved.verificationMeta?.isFactoryApproved, true);
@@ -841,19 +794,17 @@ test('Milestone 3.3: Verification Provenance, Invalidation on Edit, Production F
     factoryApproved,
     57.5,
     'usr_cust_1',
-    '2026-11-15T00:00:00.000Z'
+    '2026-11-15T00:00:00.000Z',
   );
   assert.equal(editedAfterApproval.value, 57.5);
   assert.equal(
     editedAfterApproval.verificationStatus,
     'unverified',
-    'Editing a verified measurement must automatically reset verificationStatus to unverified'
+    'Editing a verified measurement must automatically reset verificationStatus to unverified',
   );
   assert.equal(editedAfterApproval.verificationMeta?.isFactoryApproved, false);
   assert.ok(editedAfterApproval.verificationMeta?.invalidatedAt);
-  assert.ok(
-    editedAfterApproval.verificationMeta?.invalidationReason?.includes('56 to 57.5')
-  );
+  assert.ok(editedAfterApproval.verificationMeta?.invalidationReason?.includes('56 to 57.5'));
 
   // 2b. Server-side repository enforcement of verification permissions, basis, audit events & edit invalidation
   const provStore = new SqliteTechPackStore(':memory:');
@@ -893,49 +844,42 @@ test('Milestone 3.3: Verification Provenance, Invalidation on Edit, Production F
   });
 
   // Server rejects customer attempt to forge verificationStatus='factory_approved' or 'verified'
-  await assert.rejects(
-    async () => {
-      await provStore.updateProject(custActor, {
-        project: {
-          ...withValuePrj,
-          pointsOfMeasure: [
-            {
-              ...withValuePrj.pointsOfMeasure[0],
-              baseSizeValue: {
-                ...withValuePrj.pointsOfMeasure[0].baseSizeValue,
-                verificationStatus: 'factory_approved',
-                origin: 'verified',
-                verifiedAt: new Date().toISOString(),
+  await assert.rejects(async () => {
+    await provStore.updateProject(custActor, {
+      project: {
+        ...withValuePrj,
+        pointsOfMeasure: [
+          {
+            ...withValuePrj.pointsOfMeasure[0],
+            baseSizeValue: {
+              ...withValuePrj.pointsOfMeasure[0].baseSizeValue,
+              verificationStatus: 'factory_approved',
+              origin: 'verified',
+              verifiedAt: new Date().toISOString(),
+              verifiedBy: custActor.userId,
+              verificationMeta: {
                 verifiedBy: custActor.userId,
-                verificationMeta: {
-                  verifiedBy: custActor.userId,
-                  verifiedByRole: 'customer',
-                  verifiedAt: new Date().toISOString(),
-                  verificationBasis: 'Forged factory approval attempt',
-                  verificationMethod: 'customer_self_check',
-                  verifiedRevision: 1,
-                  isFactoryApproved: true,
-                },
+                verifiedByRole: 'customer',
+                verifiedAt: new Date().toISOString(),
+                verificationBasis: 'Forged factory approval attempt',
+                verificationMethod: 'customer_self_check',
+                verifiedRevision: 1,
+                isFactoryApproved: true,
               },
             },
-            ...withValuePrj.pointsOfMeasure.slice(1),
-          ],
-        },
-      });
-    },
-    /Role "customer" cannot convert measurement/
-  );
+          },
+          ...withValuePrj.pointsOfMeasure.slice(1),
+        ],
+      },
+    });
+  }, /Role "customer" cannot convert measurement/);
 
   // Server accepts valid customer_checked with basis and records measurement.verified audit event
-  const checkedCell = applyTraceableNumberVerification(
-    withValuePrj.pointsOfMeasure[0].baseSizeValue,
-    custActor,
-    {
-      method: 'pattern_cad_check',
-      basis: 'Checked against Gerber 2D block rev A',
-      revisionNumber: 1,
-    }
-  );
+  const checkedCell = applyTraceableNumberVerification(withValuePrj.pointsOfMeasure[0].baseSizeValue, custActor, {
+    method: 'pattern_cad_check',
+    basis: 'Checked against Gerber 2D block rev A',
+    revisionNumber: 1,
+  });
   const afterCheckPrj = await provStore.updateProject(custActor, {
     project: {
       ...withValuePrj,
@@ -975,14 +919,11 @@ test('Milestone 3.3: Verification Provenance, Invalidation on Edit, Production F
   const tmpR2 = fs.mkdtempSync(path.join(os.tmpdir(), 'run-m3-r2-'));
   try {
     const r2Driver = new EphemeralFilesystemR2Driver(tmpR2);
-    await assert.rejects(
-      async () => {
-        await r2Driver.put('../../etc/passwd', new Uint8Array([1, 2, 3]), {
-          contentType: 'text/plain',
-        });
-      },
-      /Invalid storage key/
-    );
+    await assert.rejects(async () => {
+      await r2Driver.put('../../etc/passwd', new Uint8Array([1, 2, 3]), {
+        contentType: 'text/plain',
+      });
+    }, /Invalid storage key/);
   } finally {
     fs.rmSync(tmpR2, { recursive: true, force: true });
   }
@@ -1019,7 +960,7 @@ test('System status diagnostics and bootstrapStatus.adminCount are restricted to
     'appliedMigrations',
   ] as const;
 
-  const assertNoAdminDiagnostics = (body: Record<string, any>, label: string) => {
+  const assertNoAdminDiagnostics = (body: TestResponseBody, label: string) => {
     for (const field of adminOnlyStatusFields) {
       assert.equal(body[field], undefined, `${label} must not expose ${field}`);
     }
@@ -1027,31 +968,23 @@ test('System status diagnostics and bootstrapStatus.adminCount are restricted to
     assert.equal(
       typeof body.bootstrapStatus.isBootstrapped,
       'boolean',
-      `${label} must include bootstrapStatus.isBootstrapped`
+      `${label} must include bootstrapStatus.isBootstrapped`,
     );
     assert.equal(
       typeof body.bootstrapStatus.bootstrapTokenConfigured,
       'boolean',
-      `${label} must include bootstrapStatus.bootstrapTokenConfigured`
+      `${label} must include bootstrapStatus.bootstrapTokenConfigured`,
     );
-    assert.equal(
-      body.bootstrapStatus.adminCount,
-      undefined,
-      `${label} must not expose bootstrapStatus.adminCount`
-    );
+    assert.equal(body.bootstrapStatus.adminCount, undefined, `${label} must not expose bootstrapStatus.adminCount`);
   };
 
-  const assertHasAdminDiagnostics = (body: Record<string, any>, label: string) => {
+  const assertHasAdminDiagnostics = (body: TestResponseBody, label: string) => {
     for (const field of adminOnlyStatusFields) {
       assert.notEqual(body[field], undefined, `${label} must include ${field}`);
     }
     assert.ok(Array.isArray(body.tablesInitialized), `${label} tablesInitialized must be array`);
     assert.ok(Array.isArray(body.appliedMigrations), `${label} appliedMigrations must be array`);
-    assert.equal(
-      typeof body.bootstrapStatus?.adminCount,
-      'number',
-      `${label} must include bootstrapStatus.adminCount`
-    );
+    assert.equal(typeof body.bootstrapStatus?.adminCount, 'number', `${label} must include bootstrapStatus.adminCount`);
   };
 
   // 1. Production mode (NODE_ENV=production, ALLOW_DEV_AUTH_FIXTURES=false):
@@ -1100,7 +1033,7 @@ test('System status diagnostics and bootstrapStatus.adminCount are restricted to
     });
     assert.equal(prodBootstrap.status, 201);
     const prodAdminStatus = await sendRequest(prodBaseUrl, 'GET', '/api/v1/system/status', {
-      cookie: prodBootstrap.cookieHeader!,
+      cookie: must(prodBootstrap.cookieHeader, 'prodBootstrap cookie'),
     });
     assert.equal(prodAdminStatus.status, 200);
     assertHasAdminDiagnostics(prodAdminStatus.body, 'production admin /api/v1/system/status');
@@ -1157,7 +1090,7 @@ test('System status diagnostics and bootstrapStatus.adminCount are restricted to
       },
     });
     assert.equal(bootstrapRes.status, 201);
-    const adminCookie = bootstrapRes.cookieHeader!;
+    const adminCookie = must(bootstrapRes.cookieHeader, 'admin cookie');
     const adminCsrf = bootstrapRes.body.csrfToken as string;
 
     // Admin sees full diagnostics and adminCount
@@ -1215,7 +1148,7 @@ test('System status diagnostics and bootstrapStatus.adminCount are restricted to
         },
       });
       assert.equal(acceptRes.status, 201);
-      const userCookie = acceptRes.cookieHeader!;
+      const userCookie = must(acceptRes.cookieHeader, 'user cookie');
 
       const userStatus = await sendRequest(baseUrl, 'GET', '/api/v1/system/status', {
         cookie: userCookie,
@@ -1234,7 +1167,7 @@ test('System status diagnostics and bootstrapStatus.adminCount are restricted to
       assert.equal(
         userSession.body.bootstrapStatus.adminCount,
         undefined,
-        `${nonAdmin.role} /api/v1/auth/session must not expose bootstrapStatus.adminCount`
+        `${nonAdmin.role} /api/v1/auth/session must not expose bootstrapStatus.adminCount`,
       );
     }
   } finally {
@@ -1280,10 +1213,7 @@ test('System status diagnostics and bootstrapStatus.adminCount are restricted to
     });
     assert.equal(adminFixtureStatus.status, 200);
     assert.equal(adminFixtureStatus.body.activeActor?.role, 'admin');
-    assertHasAdminDiagnostics(
-      adminFixtureStatus.body,
-      'dev fixture run_admin /api/v1/system/status'
-    );
+    assertHasAdminDiagnostics(adminFixtureStatus.body, 'dev fixture run_admin /api/v1/system/status');
 
     const adminFixtureSession = await sendRequest(devBaseUrl, 'GET', '/api/v1/auth/session', {
       devFixture: 'run_admin',

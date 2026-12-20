@@ -1,5 +1,11 @@
-import { createUserTraceableNumber, type BomConsumptionUnit, type BomEntry, type SizeEntry, type TraceableNumber } from './schemas';
 import { MAX_DIMENSION_MAGNITUDE } from './measurementEngine';
+import {
+  type BomConsumptionUnit,
+  type BomEntry,
+  createUserTraceableNumber,
+  type SizeEntry,
+  type TraceableNumber,
+} from './schemas';
 
 export const BOM_QUANTITY_UNIT_LABELS: Record<BomConsumptionUnit, string> = {
   pcs: 'pieces',
@@ -23,7 +29,8 @@ export function partAppliesToSize(part: BomEntry, sizeCode: string) {
 }
 
 export function getApplicablePartSizes(part: BomEntry, sizes: SizeEntry[]) {
-  return sizes.filter(size => size.applicable !== false && partAppliesToSize(part, size.code))
+  return sizes
+    .filter((size) => size.applicable !== false && partAppliesToSize(part, size.code))
     .sort((a, b) => a.sortOrder - b.sortOrder);
 }
 
@@ -49,17 +56,20 @@ export function changePartQuantityUnit(part: BomEntry, unit: BomConsumptionUnit,
   if (part.consumptionUnit === unit) return part;
   const now = new Date().toISOString();
   const reason = `Quantity unit changed from ${part.consumptionUnit} to ${unit}. The number was kept.`;
-  const relabel = (amount: TraceableNumber): TraceableNumber => amount.value === null ? amount : {
-    ...createUserTraceableNumber(amount.value, actorId, now),
-    sourceNote: reason,
-    verificationMeta: amount.verificationMeta && {
-      ...amount.verificationMeta,
-      isFactoryApproved: false,
-      invalidatedAt: now,
-      invalidatedBy: actorId,
-      invalidationReason: reason,
-    },
-  };
+  const relabel = (amount: TraceableNumber): TraceableNumber =>
+    amount.value === null
+      ? amount
+      : {
+          ...createUserTraceableNumber(amount.value, actorId, now),
+          sourceNote: reason,
+          verificationMeta: amount.verificationMeta && {
+            ...amount.verificationMeta,
+            isFactoryApproved: false,
+            invalidatedAt: now,
+            invalidatedBy: actorId,
+            invalidationReason: reason,
+          },
+        };
   return {
     ...part,
     consumptionUnit: unit,

@@ -1,7 +1,4 @@
-import {
-  getSampleSizeMeasurement,
-  roundSizeCodes,
-} from '../../../domain/sampleEngine';
+import { getSampleSizeMeasurement, roundSizeCodes } from '../../../domain/sampleEngine';
 import type { SampleMeasurement, SampleRound, SampleSizeMeasurement } from '../../../domain/sampleSchemas';
 import { parseMeasureInput } from '../../components/measureInput';
 import { parseClipboardTable } from '../measurements/gridClipboard';
@@ -16,7 +13,7 @@ export type SampleCellEdit = {
   value: number | null;
 };
 
-export type SampleRejectedCell = {
+type SampleRejectedCell = {
   row: number;
   column: number;
   pomCode: string;
@@ -142,7 +139,7 @@ export function applySamplePasteEdits(round: SampleRound, edits: SampleCellEdit[
       const own = editsByPom.get(measurement.pomId);
       if (!own) return measurement;
       let next: SampleMeasurement = { ...measurement };
-      let nextBySize: Record<string, SampleSizeMeasurement> | undefined = measurement.bySize
+      const nextBySize: Record<string, SampleSizeMeasurement> | undefined = measurement.bySize
         ? { ...measurement.bySize }
         : undefined;
 
@@ -175,7 +172,7 @@ export function formatSamplePasteFeedback(plan: SamplePastePlan, field: SamplePa
       ? ''
       : ` ${plan.rejected.length} skipped: ${plan.rejected
           .slice(0, 3)
-          .map(r => `${r.pomCode} (${r.sizeCode}): "${r.text.trim()}" — ${r.reason}`)
+          .map((r) => `${r.pomCode} (${r.sizeCode}): "${r.text.trim()}" — ${r.reason}`)
           .join('; ')}${plan.rejected.length > 3 ? ` (+${plan.rejected.length - 3} more)` : ''}`;
   const ignoredPart =
     plan.ignoredOutOfBounds > 0

@@ -1,21 +1,21 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import test from 'node:test';
+import { complianceFindings } from '../domain/complianceEngine';
+import {
+  CertificateRecordSchema,
+  ComplianceProfileSchema,
+  SELECTABLE_CERTIFICATE_SCHEMES,
+} from '../domain/complianceSchemas';
+import { greenClaimFindings } from '../domain/greenClaimsEngine';
 import {
   createMissingTraceableNumber,
   createMissingTraceableString,
   createUserTraceableNumber,
   createUserTraceableString,
 } from '../domain/schemas';
-import {
-  CertificateRecordSchema,
-  ComplianceProfileSchema,
-  SELECTABLE_CERTIFICATE_SCHEMES,
-} from '../domain/complianceSchemas';
-import { complianceFindings } from '../domain/complianceEngine';
-import { greenClaimFindings } from '../domain/greenClaimsEngine';
 import { SqliteTechPackStore } from '../server/sqliteRepository';
 import { DEV_FIXTURE_IDENTITIES } from '../services/authService';
 
@@ -89,7 +89,9 @@ test('GOTS is excluded from SELECTABLE_CERTIFICATE_SCHEMES and compliance/green-
             rslReference: '',
             certificates: [],
             testReports: [],
-            fiberSourcing: [{ fiberName: 'Cotton', recycledPct: 0, recycledSource: 'unknown' as const, organicPct: 100 }],
+            fiberSourcing: [
+              { fiberName: 'Cotton', recycledPct: 0, recycledSource: 'unknown' as const, organicPct: 100 },
+            ],
             supplyChain: [],
           },
         },
@@ -98,11 +100,8 @@ test('GOTS is excluded from SELECTABLE_CERTIFICATE_SCHEMES and compliance/green-
         targetMarkets: ['EU'],
       }),
     };
-    const allHints = [
-      ...complianceFindings(withOrganic),
-      ...greenClaimFindings(withOrganic),
-    ]
-      .map(f => `${f.title} ${f.detail} ${f.remediationHint}`)
+    const allHints = [...complianceFindings(withOrganic), ...greenClaimFindings(withOrganic)]
+      .map((f) => `${f.title} ${f.detail} ${f.remediationHint}`)
       .join(' ');
     assert.doesNotMatch(allHints, /\bGOTS\b/i, 'Compliance and green-claim hints must not suggest GOTS');
   } finally {
@@ -128,7 +127,10 @@ test('deleteDraftProject deletes unsubmitted org draft and rejects cross-org or 
 
     await store.deleteDraftProject(owner, draft.id);
     const list = await store.listProjects(owner, { lifecycleState: 'all' });
-    assert.equal(list.some(item => item.id === draft.id), false);
+    assert.equal(
+      list.some((item) => item.id === draft.id),
+      false,
+    );
   } finally {
     cleanup();
   }

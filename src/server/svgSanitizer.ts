@@ -255,14 +255,7 @@ const URL_BEARING_PRESENTATION_ATTRS = new Set<string>([
   'marker-end',
 ]);
 
-const HREF_ALLOWED_ELEMENTS = new Set<string>([
-  'a',
-  'use',
-  'linearGradient',
-  'radialGradient',
-  'pattern',
-  'textPath',
-]);
+const HREF_ALLOWED_ELEMENTS = new Set<string>(['a', 'use', 'linearGradient', 'radialGradient', 'pattern', 'textPath']);
 
 const SAFE_FRAGMENT_REF_RE = /^#[A-Za-z_][A-Za-z0-9_.:-]*$/;
 const SAFE_PATH_D_RE = /^[MmLlHhVvCcSsQqTtAaZz0-9.,+\-\sEe]+$/;
@@ -334,9 +327,7 @@ function decodeXmlEntities(raw: string): string {
       }
       return String.fromCodePoint(cp);
     }
-    throw new Error(
-      `SVG security rejection: unknown or prohibited XML entity reference "${match}".`
-    );
+    throw new Error(`SVG security rejection: unknown or prohibited XML entity reference "${match}".`);
   });
 }
 
@@ -345,11 +336,7 @@ function escapeXmlText(text: string): string {
 }
 
 function escapeXmlAttr(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
 class StrictXmlParser {
@@ -359,7 +346,7 @@ class StrictXmlParser {
 
   constructor(
     private readonly src: string,
-    private readonly maxNodes: number
+    private readonly maxNodes: number,
   ) {
     this.len = src.length;
     if (this.len > 0 && src.charCodeAt(0) === 0xfeff) {
@@ -409,7 +396,7 @@ class StrictXmlParser {
       if (this.src.startsWith('<!', this.pos)) {
         if (/^<!(?:DOCTYPE|ENTITY|ELEMENT|ATTLIST)\b/i.test(this.src.slice(this.pos, this.pos + 16))) {
           throw new Error(
-            'SVG security rejection: XML DOCTYPE/ENTITY declarations (XXE / Billion Laughs) are prohibited.'
+            'SVG security rejection: XML DOCTYPE/ENTITY declarations (XXE / Billion Laughs) are prohibited.',
           );
         }
         throw new Error('SVG security rejection: malformed XML declaration in document prolog.');
@@ -475,7 +462,7 @@ class StrictXmlParser {
     this.nodeCount += 1;
     if (this.nodeCount > this.maxNodes) {
       throw new Error(
-        `SVG security rejection: element node count (${this.nodeCount}) exceeds maximum allowed (${this.maxNodes}).`
+        `SVG security rejection: element node count (${this.nodeCount}) exceeds maximum allowed (${this.maxNodes}).`,
       );
     }
 
@@ -502,47 +489,37 @@ class StrictXmlParser {
       // This rejects bypasses like <g/onload="..."> and <scr<script/>ipt>.
       if (!hadWhitespace) {
         throw new Error(
-          `SVG security rejection: malformed XML (unexpected character "${this.src[this.pos]}" in <${tagName}> tag).`
+          `SVG security rejection: malformed XML (unexpected character "${this.src[this.pos]}" in <${tagName}> tag).`,
         );
       }
 
       const attrName = this.readQName();
       if (seenAttrNames.has(attrName)) {
-        throw new Error(
-          `SVG security rejection: malformed XML (duplicate attribute "${attrName}" on <${tagName}>).`
-        );
+        throw new Error(`SVG security rejection: malformed XML (duplicate attribute "${attrName}" on <${tagName}>).`);
       }
       seenAttrNames.add(attrName);
 
       this.skipWhitespace();
       if (this.pos >= this.len || this.src[this.pos] !== '=') {
-        throw new Error(
-          `SVG security rejection: malformed XML (missing "=" after attribute "${attrName}").`
-        );
+        throw new Error(`SVG security rejection: malformed XML (missing "=" after attribute "${attrName}").`);
       }
       this.pos += 1;
       this.skipWhitespace();
 
       if (this.pos >= this.len || (this.src[this.pos] !== '"' && this.src[this.pos] !== "'")) {
-        throw new Error(
-          `SVG security rejection: malformed XML (unquoted attribute value for "${attrName}").`
-        );
+        throw new Error(`SVG security rejection: malformed XML (unquoted attribute value for "${attrName}").`);
       }
       const quote = this.src[this.pos];
       this.pos += 1;
       const valStart = this.pos;
       while (this.pos < this.len && this.src[this.pos] !== quote) {
         if (this.src[this.pos] === '<') {
-          throw new Error(
-            `SVG security rejection: malformed XML ("<" is prohibited inside attribute "${attrName}").`
-          );
+          throw new Error(`SVG security rejection: malformed XML ("<" is prohibited inside attribute "${attrName}").`);
         }
         this.pos += 1;
       }
       if (this.pos >= this.len) {
-        throw new Error(
-          `SVG security rejection: malformed XML (unterminated attribute value for "${attrName}").`
-        );
+        throw new Error(`SVG security rejection: malformed XML (unterminated attribute value for "${attrName}").`);
       }
       const rawVal = this.src.slice(valStart, this.pos);
       this.pos += 1; // closing quote
@@ -564,7 +541,7 @@ class StrictXmlParser {
         this.pos += 1;
         if (closeName !== tagName) {
           throw new Error(
-            `SVG security rejection: malformed XML (mismatched closing tag </${closeName}> for <${tagName}>).`
+            `SVG security rejection: malformed XML (mismatched closing tag </${closeName}> for <${tagName}>).`,
           );
         }
         return { kind: 'element', name: tagName, attributes, children };
@@ -590,7 +567,7 @@ class StrictXmlParser {
       if (this.src.startsWith('<!', this.pos)) {
         if (/^<!(?:DOCTYPE|ENTITY|ELEMENT|ATTLIST)\b/i.test(this.src.slice(this.pos, this.pos + 16))) {
           throw new Error(
-            'SVG security rejection: XML DOCTYPE/ENTITY declarations (XXE / Billion Laughs) are prohibited.'
+            'SVG security rejection: XML DOCTYPE/ENTITY declarations (XXE / Billion Laughs) are prohibited.',
           );
         }
         throw new Error('SVG security rejection: malformed XML markup declaration inside element.');
@@ -621,9 +598,17 @@ function splitQName(name: string): { prefix: string; local: string } {
   return { prefix: name.slice(0, idx), local: name.slice(idx + 1) };
 }
 
+function stripAsciiControlAndSpace(value: string): string {
+  let out = '';
+  for (let i = 0; i < value.length; i++) {
+    if (value.charCodeAt(i) > 0x20) out += value[i];
+  }
+  return out;
+}
+
 function classifyRejectedUri(rawValue: string): 'unsafe_uri_scheme' | 'external_resource_reference' {
   // Strip ASCII control characters and whitespace before scheme inspection
-  const normalized = rawValue.replace(/[\u0000-\u0020]+/g, '').toLowerCase();
+  const normalized = stripAsciiControlAndSpace(rawValue).toLowerCase();
   if (
     normalized.startsWith('javascript:') ||
     normalized.startsWith('vbscript:') ||
@@ -640,24 +625,27 @@ function decodeCssEscapes(css: string): string {
   // Strip CSS comments first so obfuscated tokens like @/*x*/import cannot hide
   const noComments = css.replace(/\/\*[\s\S]*?\*\//g, '');
   // Decode CSS hex escapes (\6a -> j) and single-char escapes (\u -> u)
-  return noComments.replace(/\\([0-9a-fA-F]{1,6})\s?|\\([^\r\n\f0-9a-fA-F])/g, (_m, hex: string | undefined, ch: string | undefined) => {
-    if (hex) {
-      const cp = parseInt(hex, 16);
-      if (cp > 0 && cp <= 0x10ffff) {
-        return String.fromCodePoint(cp);
+  return noComments.replace(
+    /\\([0-9a-fA-F]{1,6})\s?|\\([^\r\n\f0-9a-fA-F])/g,
+    (_m, hex: string | undefined, ch: string | undefined) => {
+      if (hex) {
+        const cp = parseInt(hex, 16);
+        if (cp > 0 && cp <= 0x10ffff) {
+          return String.fromCodePoint(cp);
+        }
+        return '';
       }
-      return '';
-    }
-    return ch ?? '';
-  });
+      return ch ?? '';
+    },
+  );
 }
 
-function sanitizeCssUrlReferences(
-  css: string,
-  threats: Set<string>
-): string {
+function sanitizeCssUrlReferences(css: string, threats: Set<string>): string {
   return css.replace(/url\s*\(([^)]*)\)/gi, (_match, rawInner: string) => {
-    const trimmed = rawInner.trim().replace(/^['"]|['"]$/g, '').trim();
+    const trimmed = rawInner
+      .trim()
+      .replace(/^['"]|['"]$/g, '')
+      .trim();
     if (SAFE_FRAGMENT_REF_RE.test(trimmed)) {
       return `url(${trimmed})`;
     }
@@ -697,13 +685,11 @@ function validatePathData(dValue: string, maxPathLength: number): void {
   const trimmed = dValue.trim();
   if (trimmed.length > maxPathLength) {
     throw new Error(
-      `SVG security rejection: <path d="..."> length (${trimmed.length}) exceeds maximum (${maxPathLength}).`
+      `SVG security rejection: <path d="..."> length (${trimmed.length}) exceeds maximum (${maxPathLength}).`,
     );
   }
   if (trimmed.length > 0 && !SAFE_PATH_D_RE.test(trimmed)) {
-    throw new Error(
-      'SVG security rejection: malformed <path d="..."> geometry contains illegal non-SVG path syntax.'
-    );
+    throw new Error('SVG security rejection: malformed <path d="..."> geometry contains illegal non-SVG path syntax.');
   }
 }
 
@@ -711,7 +697,7 @@ function sanitizeElement(
   node: XmlElementNode,
   threats: Set<string>,
   maxPathLength: number,
-  svgPrefixes: Set<string>
+  svgPrefixes: Set<string>,
 ): XmlElementNode | null {
   // Track any xmlns prefixes declared on this element
   const nextSvgPrefixes = new Set(svgPrefixes);
@@ -744,8 +730,14 @@ function sanitizeElement(
     // Also inspect attributes for embedded unsafe/external URIs on dropped elements
     for (const attr of node.attributes) {
       const attrLower = splitQName(attr.name).local.toLowerCase();
-      if (attrLower === 'href' || attrLower === 'src' || attrLower === 'values' || attrLower === 'to' || attrLower === 'from') {
-        if (/(?:javascript|vbscript|data|file):/i.test(attr.value.replace(/[\u0000-\u0020]+/g, ''))) {
+      if (
+        attrLower === 'href' ||
+        attrLower === 'src' ||
+        attrLower === 'values' ||
+        attrLower === 'to' ||
+        attrLower === 'from'
+      ) {
+        if (/(?:javascript|vbscript|data|file):/i.test(stripAsciiControlAndSpace(attr.value))) {
           threats.add('unsafe_uri_scheme');
         }
       }
@@ -914,9 +906,7 @@ function serializeNode(node: XmlChildNode): string {
   if (node.kind === 'text') {
     return escapeXmlText(node.text);
   }
-  const attrsStr = node.attributes
-    .map((a) => ` ${a.name}="${escapeXmlAttr(a.value)}"`)
-    .join('');
+  const attrsStr = node.attributes.map((a) => ` ${a.name}="${escapeXmlAttr(a.value)}"`).join('');
 
   if (node.children.length === 0) {
     if (node.name === 'svg') {
@@ -936,25 +926,20 @@ function serializeNode(node: XmlChildNode): string {
   return `<${node.name}${attrsStr}>${childrenStr}</${node.name}>`;
 }
 
-export function sanitizeSvgWithXmlAllowlist(
-  rawSvg: string,
-  options: SvgSanitizerOptions
-): SvgSanitizerResult {
+export function sanitizeSvgWithXmlAllowlist(rawSvg: string, options: SvgSanitizerOptions): SvgSanitizerResult {
   if (typeof rawSvg !== 'string' || !rawSvg.trim()) {
     throw new Error('SVG security rejection: empty SVG payload.');
   }
   const byteLen = Buffer.byteLength(rawSvg, 'utf8');
   if (byteLen > options.maxBytes) {
     throw new Error(
-      `SVG security rejection: payload size (${byteLen} bytes) exceeds limit of ${options.maxBytes} bytes.`
+      `SVG security rejection: payload size (${byteLen} bytes) exceeds limit of ${options.maxBytes} bytes.`,
     );
   }
 
   // 1. Reject XML DOCTYPE / ENTITY declarations outright (XXE / Billion Laughs)
   if (/<!ENTITY\b/i.test(rawSvg) || /<!DOCTYPE\b/i.test(rawSvg)) {
-    throw new Error(
-      'SVG security rejection: XML DOCTYPE/ENTITY declarations (XXE / Billion Laughs) are prohibited.'
-    );
+    throw new Error('SVG security rejection: XML DOCTYPE/ENTITY declarations (XXE / Billion Laughs) are prohibited.');
   }
 
   // 2. Pre-validate <path d="..."> syntax before strict XML parsing so embedded
@@ -971,9 +956,7 @@ export function sanitizeSvgWithXmlAllowlist(
   const root = parser.parseDocument();
   const rootQName = splitQName(root.name);
   if (rootQName.local !== 'svg') {
-    throw new Error(
-      `SVG security rejection: root element must be <svg>, found <${root.name}>.`
-    );
+    throw new Error(`SVG security rejection: root element must be <svg>, found <${root.name}>.`);
   }
 
   // 4. Walk parsed AST with element/attribute/URI/CSS allowlist

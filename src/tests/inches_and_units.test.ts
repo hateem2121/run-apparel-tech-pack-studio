@@ -1,8 +1,8 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import test from 'node:test';
 import { buildInitialCategoryStructures, hasMixedPomUnits } from '../domain/categories';
 import { validateTechPackProject } from '../domain/validationEngine';
 import { SqliteTechPackStore } from '../server/sqliteRepository';
@@ -40,7 +40,7 @@ test('creating a new jacket pack in inches seeds all POMs in inches with zero mi
     }
 
     const report = validateTechPackProject(project);
-    const mixedUnitFindings = report.findings.filter(f => f.ruleId === 'VAL-UNT-001');
+    const mixedUnitFindings = report.findings.filter((f) => f.ruleId === 'VAL-UNT-001');
     assert.equal(mixedUnitFindings.length, 0, 'New inches pack should have zero VAL-UNT-001 findings');
     assert.equal(hasMixedPomUnits(project), false);
   } finally {

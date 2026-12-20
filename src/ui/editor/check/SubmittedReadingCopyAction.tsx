@@ -33,9 +33,7 @@ export function SubmittedReadingCopyAction({
     } catch (error) {
       onStatusMessage?.(
         'error',
-        error instanceof ApiRequestError
-          ? error.message
-          : 'We could not download the reading copy. Try again.',
+        error instanceof ApiRequestError ? error.message : 'We could not download the reading copy. Try again.',
       );
     } finally {
       setDownloading(false);

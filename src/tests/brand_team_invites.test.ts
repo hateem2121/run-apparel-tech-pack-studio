@@ -1,9 +1,9 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import type { AddressInfo } from 'node:net';
+import test from 'node:test';
 import { createTechPackExpressApp } from '../../server';
 import { EphemeralFilesystemR2Driver, NodeSqliteD1Driver } from '../server/cloudStorageAbstraction';
 import { AccountSessionService } from '../server/securityService';
@@ -35,7 +35,7 @@ test('Brand-owner self-service team invites enforce org/role isolation, share pa
     env,
   });
 
-  const server = await new Promise<ReturnType<typeof app.listen>>(resolve => {
+  const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
   });
 
@@ -191,7 +191,7 @@ test('Brand-owner self-service team invites enforce org/role isolation, share pa
       projects: Array<{ style: { styleCode: string } }>;
     };
     assert.ok(
-      mateProjects.projects.some(p => p.style.styleCode === 'ALP-TEAM-01'),
+      mateProjects.projects.some((p) => p.style.styleCode === 'ALP-TEAM-01'),
       'Teammate must share access to their brand organization packs',
     );
 
@@ -265,7 +265,7 @@ test('Brand-owner self-service team invites enforce org/role isolation, share pa
     });
     assert.equal(acceptRevoked.status, 401);
   } finally {
-    await new Promise<void>(resolve => server.close(() => resolve()));
+    await new Promise<void>((resolve) => server.close(() => resolve()));
     driver.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -291,7 +291,7 @@ test('Brand RBAC enforces viewer read-only permissions, magic invite URLs, membe
     env,
   });
 
-  const server = await new Promise<ReturnType<typeof app.listen>>(resolve => {
+  const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
   });
 
@@ -420,7 +420,7 @@ test('Brand RBAC enforces viewer read-only permissions, magic invite URLs, membe
     const outboxJson = (await outboxRes.json()) as {
       messages: Array<{ recipientEmail: string; previewBodyText: string }>;
     };
-    const viewerEmail = outboxJson.messages.find(m => m.recipientEmail === 'merchandiser@atelier.example');
+    const viewerEmail = outboxJson.messages.find((m) => m.recipientEmail === 'merchandiser@atelier.example');
     assert.ok(viewerEmail, 'Invitation email must be captured in dev outbox');
     assert.ok(
       viewerEmail.previewBodyText.includes(`?invite=${encodeURIComponent(viewerInv.previewInvitationToken)}`),
@@ -469,10 +469,9 @@ test('Brand RBAC enforces viewer read-only permissions, magic invite URLs, membe
     assert.equal(viewerReadProj.status, 200, 'Viewer must be able to read workspace projects');
     const viewerProjPayload = (await viewerReadProj.json()) as { project: Record<string, unknown> };
 
-    const viewerDownloadAsset = await fetch(
-      `${base}/api/v1/assets/${encodeURIComponent(assetId)}/download`,
-      { headers: { Cookie: viewerCookie } },
-    );
+    const viewerDownloadAsset = await fetch(`${base}/api/v1/assets/${encodeURIComponent(assetId)}/download`, {
+      headers: { Cookie: viewerCookie },
+    });
     assert.equal(viewerDownloadAsset.status, 200, 'Viewer must be able to download workspace assets');
 
     // 5. Viewer gets HTTP 403 on all project and asset mutation routes
@@ -494,10 +493,14 @@ test('Brand RBAC enforces viewer read-only permissions, magic invite URLs, membe
     });
     assert.equal(viewerUpdate.status, 403, 'Viewer must receive 403 on project update');
 
-    const viewerSubmit = await fetch(`${base}/api/v1/projects/${encodeURIComponent(projectId)}/submit`, {
+    const viewerSubmit = await fetch(`${base}/api/v1/projects/${encodeURIComponent(projectId)}/submissions`, {
       method: 'POST',
       headers: { ...originHeaders, Cookie: viewerCookie, 'x-csrf-token': viewerData.csrfToken },
-      body: JSON.stringify({ customerNotes: 'Attempted viewer submit' }),
+      body: JSON.stringify({
+        customerNotes: 'Attempted viewer submit',
+        confirmedByUser: true,
+        includeSubmissionPdf: false,
+      }),
     });
     assert.equal(viewerSubmit.status, 403, 'Viewer must receive 403 on project submission');
 
@@ -642,12 +645,12 @@ test('Brand RBAC enforces viewer read-only permissions, magic invite URLs, membe
     const finalMembers = (await finalMembersRes.json()) as {
       members: Array<{ id: string; isOrgOwner: boolean; brandRole: string; status: string }>;
     };
-    const activeOwners = finalMembers.members.filter(m => m.status === 'active' && m.isOrgOwner);
+    const activeOwners = finalMembers.members.filter((m) => m.status === 'active' && m.isOrgOwner);
     assert.equal(activeOwners.length, 1, 'Brand must always have exactly one active owner');
     assert.equal(activeOwners[0].id, editorData.user.id);
     assert.equal(activeOwners[0].brandRole, 'owner');
   } finally {
-    await new Promise<void>(resolve => server.close(() => resolve()));
+    await new Promise<void>((resolve) => server.close(() => resolve()));
     driver.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

@@ -1,10 +1,22 @@
-import type { TemplateCatalogEntry } from '../domain/templateSchemas';
 import type { CostingSheetLike, StoredCosting } from '../domain/costingSchemas';
 import type { FactoryComment, FactoryCommentMention } from '../domain/factoryCommentSchemas';
+import type { FactoryEngineeringOverlay, StoredFactoryOverlayRecord } from '../domain/factoryOverlaySchemas';
 import type {
-  FactoryEngineeringOverlay,
-  StoredFactoryOverlayRecord,
-} from '../domain/factoryOverlaySchemas';
+  BatchImportCommitRequest,
+  BatchImportPreviewPlan,
+  FormatCapabilityMatrixEntry,
+  ImportCommitRequest,
+  ImportFileFormat,
+  ImportHistoryJobRecord,
+  ImportMappingConfiguration,
+  ImportPreviewPlan,
+  ImportTargetDomain,
+  OcrExtractionResult,
+  OnboardingImportInspection,
+  ParsedImportDocument,
+  SavedMappingProfile,
+  SuggestedWorkbookSheetMapping,
+} from '../domain/importSchemas';
 import type {
   LibraryColorwayRecord,
   LibraryColorwaySpec,
@@ -15,52 +27,8 @@ import type {
   PropagateLibraryItemInput,
   PropagateLibraryItemResult,
 } from '../domain/materialLibrarySchemas';
-import {
-  AuditEvent,
-  PortableProjectArchive,
-  ProjectAssetCategory,
-  ProjectAssetRecord,
-  ProjectRevisionRecord,
-  SubmissionSnapshotRecord,
-  TechPackProject,
-  WorkspaceRole,
-} from '../domain/schemas';
-import { ValidationReadinessReport } from '../domain/validationEngine';
-import {
-  AccountProfileRecord,
-  ActiveSessionSummary,
-  ActorIdentity,
-  CreateProjectInput,
-  CreateTemplateDraftInput,
-  DevOutboxEmailRecord,
-  InstantiateProjectFromTemplateInput,
-  InvitationRecord,
-  ProjectListEntry,
-  ProjectListFilter,
-  TeamMemberSummary,
-  TemplateListFilter,
-  UpdateProjectInput,
-  UpdateTemplateDraftInput,
-} from './contracts';
-import {
-  ProductTemplateBlueprint,
-  TemplateValidationReport,
-  TemplateVersionSnapshot,
-} from '../domain/templateSchemas';
-import { TemplateMigrationDiffReport } from '../domain/templateEngine';
-import {
-  FormatCapabilityMatrixEntry,
-  ImportCommitRequest,
-  ImportFileFormat,
-  ImportHistoryJobRecord,
-  ImportMappingConfiguration,
-  ImportPreviewPlan,
-  ImportTargetDomain,
-  OcrExtractionResult,
-  ParsedImportDocument,
-  SavedMappingProfile,
-} from '../domain/importSchemas';
-import {
+import type { PdfDocumentLayoutModel } from '../domain/pdfPublishingEngine';
+import type {
   BuiltInPdfPresetDefinition,
   PdfDocumentConfiguration,
   PdfExportAuditRecord,
@@ -69,7 +37,19 @@ import {
   PdfSectionId,
   SavedPdfLayoutPresetRecord,
 } from '../domain/pdfPublishingSchemas';
-import type { PdfDocumentLayoutModel } from '../domain/pdfPublishingEngine';
+import type {
+  AuditEvent,
+  PortableProjectArchive,
+  ProjectAssetCategory,
+  ProjectAssetRecord,
+  ProjectRevisionRecord,
+  ProjectRevisionSummary,
+  SubmissionSnapshotSummary,
+  TechPackProject,
+  WorkspaceRole,
+} from '../domain/schemas';
+import type { SubmissionComparisonReport } from '../domain/submissionComparisonEngine';
+import type { SubmissionTransitionTrigger } from '../domain/submissionStateMachine';
 import type {
   AssignReviewerRequest,
   CreateFeedbackRequestInput,
@@ -85,8 +65,30 @@ import type {
   WithdrawSubmissionRequest,
   WorkflowNotificationRecord,
 } from '../domain/submissionWorkflowSchemas';
-import type { SubmissionTransitionTrigger } from '../domain/submissionStateMachine';
-import type { SubmissionComparisonReport } from '../domain/submissionComparisonEngine';
+import type { TemplateMigrationDiffReport } from '../domain/templateEngine';
+import type {
+  ProductTemplateBlueprint,
+  TemplateCatalogEntry,
+  TemplateValidationReport,
+  TemplateVersionSnapshot,
+} from '../domain/templateSchemas';
+import type { ValidationReadinessReport } from '../domain/validationEngine';
+import type {
+  AccountProfileRecord,
+  ActiveSessionSummary,
+  ActorIdentity,
+  CreateProjectInput,
+  CreateTemplateDraftInput,
+  DevOutboxEmailRecord,
+  InstantiateProjectFromTemplateInput,
+  InvitationRecord,
+  ProjectListEntry,
+  ProjectListFilter,
+  TeamMemberSummary,
+  TemplateListFilter,
+  UpdateProjectInput,
+  UpdateTemplateDraftInput,
+} from './contracts';
 
 const ACTOR_STORAGE_KEY = 'run_techpack_dev_actor_fixture';
 
@@ -131,7 +133,11 @@ export function notifyUnauthorizedForTest(path: string): void {
 }
 
 export class ApiRequestError extends Error {
-  constructor(message: string, readonly status: number, readonly code?: string) {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: string,
+  ) {
     super(message);
     this.name = 'ApiRequestError';
   }
@@ -150,56 +156,197 @@ function takeEarlyRequest(path: string, method: string, options: RequestInit): P
   return pending;
 }
 
-async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
+const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+const DEFAULT_MAX_RETRIES = 2;
+const DEFAULT_RETRY_BASE_DELAY_MS = 250;
+
+export interface ApiRequestOptions extends RequestInit {
+  timeoutMs?: number;
+  maxRetries?: number;
+  retryBaseDelayMs?: number;
+}
+
+function hasIdempotencyKey(headers: Record<string, string>): boolean {
+  return Object.entries(headers).some(
+    ([key, value]) => /^(x-)?idempotency-key$/i.test(key) && typeof value === 'string' && value.trim().length > 0,
+  );
+}
+
+function isRetryableMethod(method: string, headers: Record<string, string>): boolean {
+  return (
+    method === 'GET' ||
+    method === 'HEAD' ||
+    method === 'PUT' ||
+    method === 'DELETE' ||
+    method === 'OPTIONS' ||
+    hasIdempotencyKey(headers)
+  );
+}
+
+function createAbortError(reason?: unknown): Error {
+  if (reason instanceof Error) return reason;
+  const err = new Error('The operation was aborted.');
+  err.name = 'AbortError';
+  return err;
+}
+
+function sleepWithSignal(delayMs: number, signal?: AbortSignal | null): Promise<void> {
+  if (delayMs <= 0) {
+    if (signal?.aborted) return Promise.reject(createAbortError(signal.reason));
+    return Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(createAbortError(signal.reason));
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(createAbortError(signal?.reason));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, delayMs);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+export async function apiRequest<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
+  const {
+    timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+    maxRetries = DEFAULT_MAX_RETRIES,
+    retryBaseDelayMs = DEFAULT_RETRY_BASE_DELAY_MS,
+    signal: callerSignal,
+    ...fetchOptions
+  } = options;
+
   const fixtureKey = getActiveFixtureKey();
-  const method = (options.method || 'GET').toUpperCase();
+  const method = (fetchOptions.method || 'GET').toUpperCase();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     'x-dev-actor-fixture': fixtureKey,
-    ...(options.headers as Record<string, string>),
+    ...(fetchOptions.headers as Record<string, string>),
   };
 
   if (inMemoryCsrfToken && method !== 'GET' && method !== 'HEAD') {
     headers['x-csrf-token'] = inMemoryCsrfToken;
   }
 
-  const early = takeEarlyRequest(path, method, options);
-  const response = await (early ?? fetch(path, {
-    ...options,
-    credentials: 'same-origin',
-    headers,
-  }));
+  const maxAttempts = 1 + (isRetryableMethod(method, headers) ? Math.max(0, maxRetries) : 0);
 
-  const data = await response.json().catch(() => {
-    if (response.ok) {
-      throw new ApiRequestError('The studio received an incomplete reply. Please try again.', response.status);
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    if (callerSignal?.aborted) {
+      throw createAbortError(callerSignal.reason);
     }
-    return null;
-  });
-  if (data && typeof data.csrfToken === 'string') {
-    inMemoryCsrfToken = data.csrfToken;
+
+    const attemptController = new AbortController();
+    let timedOut = false;
+    const onCallerAbort = () => {
+      attemptController.abort(callerSignal?.reason);
+    };
+    callerSignal?.addEventListener('abort', onCallerAbort, { once: true });
+
+    const timeoutId =
+      timeoutMs > 0
+        ? setTimeout(() => {
+            timedOut = true;
+            attemptController.abort(new Error('Request timed out'));
+          }, timeoutMs)
+        : null;
+
+    let shouldRetry = false;
+    try {
+      const early = attempt === 0 && !callerSignal ? takeEarlyRequest(path, method, fetchOptions) : undefined;
+      const response = await (early ??
+        fetch(path, {
+          ...fetchOptions,
+          credentials: 'same-origin',
+          headers,
+          signal: attemptController.signal,
+        }));
+
+      const data = await response.json().catch(() => {
+        if (response.ok) {
+          throw new ApiRequestError('The studio received an incomplete reply. Please try again.', response.status);
+        }
+        return null;
+      });
+      if (data && typeof data.csrfToken === 'string') {
+        inMemoryCsrfToken = data.csrfToken;
+      }
+
+      if (!response.ok) {
+        if (response.status === 401 && shouldNotifyUnauthorized(path)) {
+          for (const listener of unauthorizedListeners) listener();
+        }
+        const err = new ApiRequestError(
+          data?.error || `Request failed with status ${response.status}`,
+          response.status,
+          data?.code,
+        );
+        if (response.status >= 500 && response.status < 600 && attempt + 1 < maxAttempts) {
+          shouldRetry = true;
+        } else {
+          throw err;
+        }
+      } else {
+        return data as T;
+      }
+    } catch (err) {
+      if (callerSignal?.aborted) {
+        throw err;
+      }
+      if (timedOut) {
+        const timeoutError = new ApiRequestError(
+          'The request timed out. Please check your connection and try again.',
+          408,
+          'TIMEOUT',
+        );
+        if (attempt + 1 < maxAttempts) {
+          shouldRetry = true;
+        } else {
+          throw timeoutError;
+        }
+      } else if (err instanceof ApiRequestError) {
+        throw err;
+      } else if (attempt + 1 < maxAttempts) {
+        shouldRetry = true;
+      } else {
+        throw err;
+      }
+    } finally {
+      if (timeoutId !== null) clearTimeout(timeoutId);
+      callerSignal?.removeEventListener('abort', onCallerAbort);
+    }
+
+    if (shouldRetry) {
+      await sleepWithSignal(retryBaseDelayMs * (attempt + 1), callerSignal);
+    }
   }
 
-  if (!response.ok) {
-    if (response.status === 401 && shouldNotifyUnauthorized(path)) {
-      for (const listener of unauthorizedListeners) listener();
-    }
-    throw new ApiRequestError(data?.error || `Request failed with status ${response.status}`, response.status, data?.code);
-  }
-  return data as T;
+  throw new ApiRequestError('Request failed after retries.', 503);
 }
 
 async function apiBinaryDownload(
   path: string,
   fallbackFileName: string,
+  options?: { method?: 'GET' | 'POST'; body?: unknown },
 ): Promise<{ blob: Blob; fileName: string }> {
   const fixtureKey = getActiveFixtureKey();
+  const method = options?.method ?? 'GET';
+  const headers: Record<string, string> = {
+    'x-dev-actor-fixture': fixtureKey,
+  };
+  if (method === 'POST') {
+    headers['content-type'] = 'application/json';
+    if (inMemoryCsrfToken) headers['x-csrf-token'] = inMemoryCsrfToken;
+  }
   const response = await fetch(path, {
-    method: 'GET',
+    method,
     credentials: 'same-origin',
-    headers: {
-      'x-dev-actor-fixture': fixtureKey,
-    },
+    headers,
+    body: method === 'POST' ? JSON.stringify(options?.body ?? {}) : undefined,
   });
   if (!response.ok) {
     const errBody = await response.json().catch(() => null);
@@ -284,12 +431,7 @@ export const techPackApiClient = {
     }>('/api/v1/auth/session');
   },
 
-  bootstrapFirstAdmin(input: {
-    bootstrapSecret: string;
-    email: string;
-    displayName: string;
-    password: string;
-  }) {
+  bootstrapFirstAdmin(input: { bootstrapSecret: string; email: string; displayName: string; password: string }) {
     return apiRequest<{
       user: AccountProfileRecord;
       csrfToken: string;
@@ -379,48 +521,44 @@ export const techPackApiClient = {
       {
         method: 'PUT',
         body: JSON.stringify({ organizationIds }),
-      }
+      },
     );
   },
 
   addProjectFactoryComment(
     projectId: string,
-    input: { about: string; text: string; mentions?: FactoryCommentMention[] }
+    input: { about: string; text: string; mentions?: FactoryCommentMention[] },
   ) {
     return apiRequest<{ comment: FactoryComment }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/factory-comments`,
       {
         method: 'POST',
         body: JSON.stringify(input),
-      }
+      },
     );
   },
 
   addProjectFactoryCommentReply(
     projectId: string,
     commentId: string,
-    input: { text: string; mentions?: FactoryCommentMention[]; status?: FactoryComment['status'] }
+    input: { text: string; mentions?: FactoryCommentMention[]; status?: FactoryComment['status'] },
   ) {
     return apiRequest<{ comment: FactoryComment }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/factory-comments/${encodeURIComponent(commentId)}/replies`,
       {
         method: 'POST',
         body: JSON.stringify(input),
-      }
+      },
     );
   },
 
-  updateProjectFactoryCommentStatus(
-    projectId: string,
-    commentId: string,
-    status: FactoryComment['status']
-  ) {
+  updateProjectFactoryCommentStatus(projectId: string, commentId: string, status: FactoryComment['status']) {
     return apiRequest<{ comment: FactoryComment }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/factory-comments/${encodeURIComponent(commentId)}/status`,
       {
         method: 'PATCH',
         body: JSON.stringify({ status }),
-      }
+      },
     );
   },
 
@@ -440,7 +578,7 @@ export const techPackApiClient = {
       `/api/v1/auth/invitations/${encodeURIComponent(invitationId)}/cancel`,
       {
         method: 'POST',
-      }
+      },
     );
   },
 
@@ -471,7 +609,7 @@ export const techPackApiClient = {
       `/api/v1/auth/sessions/${encodeURIComponent(sessionId)}/revoke`,
       {
         method: 'POST',
-      }
+      },
     );
   },
 
@@ -480,22 +618,16 @@ export const techPackApiClient = {
   },
 
   suspendUser(userId: string, reason?: string) {
-    return apiRequest<{ user: AccountProfileRecord }>(
-      `/api/v1/auth/users/${encodeURIComponent(userId)}/suspend`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ reason }),
-      }
-    );
+    return apiRequest<{ user: AccountProfileRecord }>(`/api/v1/auth/users/${encodeURIComponent(userId)}/suspend`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
   },
 
   activateUser(userId: string) {
-    return apiRequest<{ user: AccountProfileRecord }>(
-      `/api/v1/auth/users/${encodeURIComponent(userId)}/activate`,
-      {
-        method: 'POST',
-      }
-    );
+    return apiRequest<{ user: AccountProfileRecord }>(`/api/v1/auth/users/${encodeURIComponent(userId)}/activate`, {
+      method: 'POST',
+    });
   },
 
   listDevEmailOutbox() {
@@ -529,20 +661,16 @@ export const techPackApiClient = {
   },
 
   updateTeamMemberRole(userId: string, brandRole: 'editor' | 'viewer') {
-    return apiRequest<{ member: TeamMemberSummary }>(
-      `/api/v1/team/members/${encodeURIComponent(userId)}/role`,
-      {
-        method: 'PATCH',
-        body: JSON.stringify({ brandRole }),
-      },
-    );
+    return apiRequest<{ member: TeamMemberSummary }>(`/api/v1/team/members/${encodeURIComponent(userId)}/role`, {
+      method: 'PATCH',
+      body: JSON.stringify({ brandRole }),
+    });
   },
 
   removeTeamMember(userId: string) {
-    return apiRequest<{ member: TeamMemberSummary }>(
-      `/api/v1/team/members/${encodeURIComponent(userId)}/remove`,
-      { method: 'POST' },
-    );
+    return apiRequest<{ member: TeamMemberSummary }>(`/api/v1/team/members/${encodeURIComponent(userId)}/remove`, {
+      method: 'POST',
+    });
   },
 
   transferBrandOwnership(targetUserId: string) {
@@ -568,7 +696,7 @@ export const techPackApiClient = {
     if (filter?.onlyFavorites) params.set('favorites', 'true');
     if (filter?.sortBy) params.set('sort', filter.sortBy);
     const result = await apiRequest<{ projects: ProjectListEntry[]; actor: ActorIdentity }>(
-      `/api/v1/projects?${params}`
+      `/api/v1/projects?${params}`,
     );
     if (!Array.isArray(result?.projects)) {
       throw new Error('The studio did not receive the project list. Please try again.');
@@ -579,8 +707,8 @@ export const techPackApiClient = {
   getProjectDetail(projectId: string, signal?: AbortSignal) {
     return apiRequest<{
       project: TechPackProject;
-      revisions: ProjectRevisionRecord[];
-      submissions: SubmissionSnapshotRecord[];
+      revisions: ProjectRevisionSummary[];
+      submissions: SubmissionSnapshotSummary[];
       validationReport: ValidationReadinessReport;
     }>(`/api/v1/projects/${encodeURIComponent(projectId)}`, { signal });
   },
@@ -598,7 +726,7 @@ export const techPackApiClient = {
   updateProject(input: UpdateProjectInput) {
     return apiRequest<{
       project: TechPackProject;
-      revisions: ProjectRevisionRecord[];
+      revisions: ProjectRevisionSummary[];
       validationReport: ValidationReadinessReport;
     }>(`/api/v1/projects/${encodeURIComponent(input.project.id)}`, {
       method: 'PUT',
@@ -607,84 +735,75 @@ export const techPackApiClient = {
   },
 
   setProjectFavorite(projectId: string, isFavorite: boolean) {
-    return apiRequest<{ isFavorite: boolean }>(
-      `/api/v1/projects/${encodeURIComponent(projectId)}/favorite`, {
-        method: 'PUT',
-        body: JSON.stringify({ isFavorite }),
-      }
-    );
+    return apiRequest<{ isFavorite: boolean }>(`/api/v1/projects/${encodeURIComponent(projectId)}/favorite`, {
+      method: 'PUT',
+      body: JSON.stringify({ isFavorite }),
+    });
   },
 
   renameProject(projectId: string, styleCode: string, styleName: string) {
-    return apiRequest<{ project: TechPackProject }>(
-      `/api/v1/projects/${encodeURIComponent(projectId)}/rename`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ styleCode, styleName }),
-      }
-    );
+    return apiRequest<{ project: TechPackProject }>(`/api/v1/projects/${encodeURIComponent(projectId)}/rename`, {
+      method: 'POST',
+      body: JSON.stringify({ styleCode, styleName }),
+    });
   },
 
   duplicateProject(projectId: string, overrideName?: string) {
-    return apiRequest<{ project: TechPackProject }>(
-      `/api/v1/projects/${encodeURIComponent(projectId)}/duplicate`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ overrideName }),
-      }
-    );
+    return apiRequest<{ project: TechPackProject }>(`/api/v1/projects/${encodeURIComponent(projectId)}/duplicate`, {
+      method: 'POST',
+      body: JSON.stringify({ overrideName }),
+    });
   },
 
   archiveProject(projectId: string) {
-    return apiRequest<{ project: TechPackProject }>(
-      `/api/v1/projects/${encodeURIComponent(projectId)}/archive`,
-      {
-        method: 'POST',
-      }
-    );
+    return apiRequest<{ project: TechPackProject }>(`/api/v1/projects/${encodeURIComponent(projectId)}/archive`, {
+      method: 'POST',
+    });
   },
 
   restoreProject(projectId: string) {
-    return apiRequest<{ project: TechPackProject }>(
-      `/api/v1/projects/${encodeURIComponent(projectId)}/restore`,
-      {
-        method: 'POST',
-      }
-    );
+    return apiRequest<{ project: TechPackProject }>(`/api/v1/projects/${encodeURIComponent(projectId)}/restore`, {
+      method: 'POST',
+    });
   },
 
   deleteDraftProject(projectId: string) {
-    return apiRequest<{ deletedProjectId: string }>(
-      `/api/v1/projects/${encodeURIComponent(projectId)}`,
-      {
-        method: 'DELETE',
-      }
-    );
+    return apiRequest<{ deletedProjectId: string }>(`/api/v1/projects/${encodeURIComponent(projectId)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  getProjectRevision(projectId: string, revisionId: string, signal?: AbortSignal) {
+    return apiRequest<{
+      revision: ProjectRevisionRecord;
+    }>(`/api/v1/projects/${encodeURIComponent(projectId)}/revisions/${encodeURIComponent(revisionId)}`, { signal });
   },
 
   restoreRevision(projectId: string, revisionId: string) {
     return apiRequest<{
       project: TechPackProject;
-      revisions: ProjectRevisionRecord[];
+      revisions: ProjectRevisionSummary[];
       validationReport: ValidationReadinessReport;
-    }>(
-      `/api/v1/projects/${encodeURIComponent(projectId)}/revisions/${encodeURIComponent(revisionId)}/restore`,
-      {
-        method: 'POST',
-      }
-    );
+    }>(`/api/v1/projects/${encodeURIComponent(projectId)}/revisions/${encodeURIComponent(revisionId)}/restore`, {
+      method: 'POST',
+    });
   },
 
   /** Full costing for staff/admin; brand-filtered target costing for customers on owned projects. */
   getProjectCosting(projectId: string) {
-    return apiRequest<{ costing: StoredCosting<CostingSheetLike> }>(`/api/v1/projects/${encodeURIComponent(projectId)}/costing`);
+    return apiRequest<{ costing: StoredCosting<CostingSheetLike> }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/costing`,
+    );
   },
 
   saveProjectCosting(projectId: string, sheet: CostingSheetLike, expectedStateVersion: number) {
-    return apiRequest<{ costing: StoredCosting<CostingSheetLike> }>(`/api/v1/projects/${encodeURIComponent(projectId)}/costing`, {
-      method: 'PUT',
-      body: JSON.stringify({ sheet, expectedStateVersion }),
-    });
+    return apiRequest<{ costing: StoredCosting<CostingSheetLike> }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/costing`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ sheet, expectedStateVersion }),
+      },
+    );
   },
 
   /** RUN Factory Engineering Overlay (staff & admin only; merged cleanly into Factory PDFs). */
@@ -711,9 +830,7 @@ export const techPackApiClient = {
   },
 
   listProjectAssets(projectId: string) {
-    return apiRequest<{ assets: ProjectAssetRecord[] }>(
-      `/api/v1/projects/${encodeURIComponent(projectId)}/assets`
-    );
+    return apiRequest<{ assets: ProjectAssetRecord[] }>(`/api/v1/projects/${encodeURIComponent(projectId)}/assets`);
   },
 
   uploadProjectAsset(
@@ -725,15 +842,12 @@ export const techPackApiClient = {
       encoding?: 'base64' | 'utf8';
       assetCategory?: ProjectAssetCategory;
       isSubmissionShared?: boolean;
-    }
+    },
   ) {
-    return apiRequest<{ asset: ProjectAssetRecord }>(
-      `/api/v1/projects/${encodeURIComponent(projectId)}/assets`,
-      {
-        method: 'POST',
-        body: JSON.stringify(input),
-      }
-    );
+    return apiRequest<{ asset: ProjectAssetRecord }>(`/api/v1/projects/${encodeURIComponent(projectId)}/assets`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
   },
 
   downloadProjectAssetJson(assetId: string) {
@@ -750,18 +864,13 @@ export const techPackApiClient = {
       assetId: string;
       projectUpdatedAt?: string;
       project?: TechPackProject;
-    }>(
-      `/api/v1/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}`,
-      {
-        method: 'DELETE',
-      }
-    );
+    }>(`/api/v1/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}`, {
+      method: 'DELETE',
+    });
   },
 
   exportBackup(projectId: string) {
-    return apiRequest<{ archive: PortableProjectArchive }>(
-      `/api/v1/projects/${encodeURIComponent(projectId)}/backup`
-    );
+    return apiRequest<{ archive: PortableProjectArchive }>(`/api/v1/projects/${encodeURIComponent(projectId)}/backup`);
   },
 
   importBackup(rawArchiveJson: string) {
@@ -776,7 +885,9 @@ export const techPackApiClient = {
     if (options.search) query.set('search', options.search);
     if (options.before) query.set('before', options.before);
     if (options.limit) query.set('limit', String(options.limit));
-    return apiRequest<{ events: AuditEvent[]; nextBefore: string | null }>(`/api/v1/audit-events?${query}`, { signal: options.signal });
+    return apiRequest<{ events: AuditEvent[]; nextBefore: string | null }>(`/api/v1/audit-events?${query}`, {
+      signal: options.signal,
+    });
   },
 
   // ============================================================================
@@ -820,13 +931,10 @@ export const techPackApiClient = {
   },
 
   updateTemplateDraft(templateId: string, input: UpdateTemplateDraftInput) {
-    return apiRequest<{ template: ProductTemplateBlueprint }>(
-      `/api/v1/templates/${encodeURIComponent(templateId)}`,
-      {
-        method: 'PUT',
-        body: JSON.stringify(input),
-      }
-    );
+    return apiRequest<{ template: ProductTemplateBlueprint }>(`/api/v1/templates/${encodeURIComponent(templateId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    });
   },
 
   submitTemplateForReview(templateId: string, reviewNotes?: string) {
@@ -835,7 +943,7 @@ export const techPackApiClient = {
       {
         method: 'POST',
         body: JSON.stringify({ reviewNotes }),
-      }
+      },
     );
   },
 
@@ -855,7 +963,7 @@ export const techPackApiClient = {
       {
         method: 'POST',
         body: JSON.stringify({ reason }),
-      }
+      },
     );
   },
 
@@ -865,7 +973,7 @@ export const techPackApiClient = {
       {
         method: 'POST',
         body: JSON.stringify({ reason }),
-      }
+      },
     );
   },
 
@@ -875,7 +983,7 @@ export const techPackApiClient = {
       {
         method: 'POST',
         body: JSON.stringify({ reason }),
-      }
+      },
     );
   },
 
@@ -886,28 +994,22 @@ export const techPackApiClient = {
       {
         method: 'POST',
         body: JSON.stringify(body),
-      }
+      },
     );
   },
 
   previewProjectTemplateMigration(projectId: string, targetTemplateId?: string) {
-    const qs = targetTemplateId
-      ? `?targetTemplateId=${encodeURIComponent(targetTemplateId)}`
-      : '';
+    const qs = targetTemplateId ? `?targetTemplateId=${encodeURIComponent(targetTemplateId)}` : '';
     return apiRequest<{ diff: TemplateMigrationDiffReport }>(
-      `/api/v1/projects/${encodeURIComponent(projectId)}/template-migration-preview${qs}`
+      `/api/v1/projects/${encodeURIComponent(projectId)}/template-migration-preview${qs}`,
     );
   },
 
-  migrateProjectToTemplateVersion(
-    projectId: string,
-    targetTemplateId: string,
-    userConfirmedMigration: boolean
-  ) {
+  migrateProjectToTemplateVersion(projectId: string, targetTemplateId: string, userConfirmedMigration: boolean) {
     return apiRequest<{
       project: TechPackProject;
       diff: TemplateMigrationDiffReport;
-      revisions: ProjectRevisionRecord[];
+      revisions: ProjectRevisionSummary[];
       validationReport: ValidationReadinessReport;
     }>(`/api/v1/projects/${encodeURIComponent(projectId)}/template-migration`, {
       method: 'POST',
@@ -934,7 +1036,13 @@ export const techPackApiClient = {
     );
   },
 
-  changeImportHeaderRow(projectId: string, sessionId: string, sheetId: string, rowNumber: number, targetDomain: ImportTargetDomain) {
+  changeImportHeaderRow(
+    projectId: string,
+    sessionId: string,
+    sheetId: string,
+    rowNumber: number,
+    targetDomain: ImportTargetDomain,
+  ) {
     return apiRequest<{ parsedDoc: ParsedImportDocument; suggestedMapping: ImportMappingConfiguration }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/imports/${encodeURIComponent(sessionId)}/header-row`,
       { method: 'POST', body: JSON.stringify({ sheetId, rowNumber, targetDomain }) },
@@ -964,8 +1072,20 @@ export const techPackApiClient = {
       `/api/v1/imports/mapping-profiles/${encodeURIComponent(profileId)}`,
       {
         method: 'DELETE',
-      }
+      },
     );
+  },
+
+  inspectOnboardingImport(input: {
+    fileName: string;
+    mimeType: string;
+    contentBase64OrUtf8: string;
+    encoding?: 'base64' | 'utf8';
+  }) {
+    return apiRequest<{ inspection: OnboardingImportInspection }>('/api/v1/imports/inspect-onboarding', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
   },
 
   uploadAndParseImportDocument(
@@ -977,13 +1097,15 @@ export const techPackApiClient = {
       encoding?: 'base64' | 'utf8';
       headerRowIndex?: number;
       assetCategory?: ProjectAssetCategory;
-    }
+    },
   ) {
     return apiRequest<{
       asset: ProjectAssetRecord;
       parsedDoc: ParsedImportDocument;
       suggestedMapping: ImportMappingConfiguration;
+      suggestedBatchMappings: SuggestedWorkbookSheetMapping[];
       previouslyImportedSameFileCount: number;
+      previouslyImportedSheetNames: string[];
     }>(`/api/v1/projects/${encodeURIComponent(projectId)}/imports/upload-and-parse`, {
       method: 'POST',
       body: JSON.stringify(input),
@@ -992,7 +1114,7 @@ export const techPackApiClient = {
 
   listImportHistory(projectId: string) {
     return apiRequest<{ history: ImportHistoryJobRecord[] }>(
-      `/api/v1/projects/${encodeURIComponent(projectId)}/imports/history`
+      `/api/v1/projects/${encodeURIComponent(projectId)}/imports/history`,
     );
   },
 
@@ -1000,10 +1122,9 @@ export const techPackApiClient = {
     return apiRequest<{
       parsedDoc: ParsedImportDocument;
       latestPreviewPlan: ImportPreviewPlan | null;
+      latestBatchPreviewPlan?: BatchImportPreviewPlan | null;
       status: string;
-    }>(
-      `/api/v1/projects/${encodeURIComponent(projectId)}/imports/${encodeURIComponent(sessionId)}`
-    );
+    }>(`/api/v1/projects/${encodeURIComponent(projectId)}/imports/${encodeURIComponent(sessionId)}`);
   },
 
   executeNonAiOcrOnImportSession(
@@ -1013,32 +1134,25 @@ export const techPackApiClient = {
       sourcePageOrRegion?: string;
       pageNumber?: number;
       manualOverrideText?: string;
-    } = {}
+    } = {},
   ) {
     return apiRequest<{
       parsedDoc: ParsedImportDocument;
       ocrResult: OcrExtractionResult;
       suggestedMapping?: ImportMappingConfiguration;
-    }>(
-      `/api/v1/projects/${encodeURIComponent(projectId)}/imports/${encodeURIComponent(sessionId)}/ocr`,
-      {
-        method: 'POST',
-        body: JSON.stringify(input),
-      }
-    );
+    }>(`/api/v1/projects/${encodeURIComponent(projectId)}/imports/${encodeURIComponent(sessionId)}/ocr`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
   },
 
-  generateImportPreviewPlan(
-    projectId: string,
-    sessionId: string,
-    mappingConfig: ImportMappingConfiguration
-  ) {
+  generateImportPreviewPlan(projectId: string, sessionId: string, mappingConfig: ImportMappingConfiguration) {
     return apiRequest<{ previewPlan: ImportPreviewPlan }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/imports/${encodeURIComponent(sessionId)}/preview`,
       {
         method: 'POST',
         body: JSON.stringify({ mappingConfig }),
-      }
+      },
     );
   },
 
@@ -1047,22 +1161,38 @@ export const techPackApiClient = {
       project: TechPackProject;
       importJob: ImportHistoryJobRecord;
       wasIdempotentReplay: boolean;
-      revisions: ProjectRevisionRecord[];
+      revisions: ProjectRevisionSummary[];
       validationReport: ValidationReadinessReport;
-    }>(
-      `/api/v1/projects/${encodeURIComponent(projectId)}/imports/${encodeURIComponent(sessionId)}/commit`,
+    }>(`/api/v1/projects/${encodeURIComponent(projectId)}/imports/${encodeURIComponent(sessionId)}/commit`, {
+      method: 'POST',
+      body: JSON.stringify(commitRequest),
+    });
+  },
+
+  generateBatchImportPreviewPlan(projectId: string, sessionId: string, sheetMappings: ImportMappingConfiguration[]) {
+    return apiRequest<{ batchPreviewPlan: BatchImportPreviewPlan }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/imports/${encodeURIComponent(sessionId)}/batch-preview`,
       {
         method: 'POST',
-        body: JSON.stringify(commitRequest),
-      }
+        body: JSON.stringify({ sheetMappings }),
+      },
     );
   },
 
-  importBackupClone(input: {
-    rawArchiveJson: string;
-    customStyleCode?: string;
-    customStyleName?: string;
-  }) {
+  commitBatchImportPlan(projectId: string, sessionId: string, commitRequest: BatchImportCommitRequest) {
+    return apiRequest<{
+      project: TechPackProject;
+      importJob: ImportHistoryJobRecord;
+      wasIdempotentReplay: boolean;
+      revisions: ProjectRevisionRecord[];
+      validationReport: ValidationReadinessReport;
+    }>(`/api/v1/projects/${encodeURIComponent(projectId)}/imports/${encodeURIComponent(sessionId)}/batch-commit`, {
+      method: 'POST',
+      body: JSON.stringify(commitRequest),
+    });
+  },
+
+  importBackupClone(input: { rawArchiveJson: string; customStyleCode?: string; customStyleName?: string }) {
     return apiRequest<{
       project: TechPackProject;
       remappedEntitiesSummary: {
@@ -1087,7 +1217,7 @@ export const techPackApiClient = {
 
   getProjectPdfConfig(projectId: string) {
     return apiRequest<{ config: PdfDocumentConfiguration }>(
-      `/api/v1/projects/${encodeURIComponent(projectId)}/pdf-config`
+      `/api/v1/projects/${encodeURIComponent(projectId)}/pdf-config`,
     );
   },
 
@@ -1097,7 +1227,7 @@ export const techPackApiClient = {
       {
         method: 'PUT',
         body: JSON.stringify({ config }),
-      }
+      },
     );
   },
 
@@ -1122,12 +1252,9 @@ export const techPackApiClient = {
   },
 
   deletePdfPreset(presetId: string) {
-    return apiRequest<{ deleted: boolean; presetId: string }>(
-      `/api/v1/pdf-presets/${encodeURIComponent(presetId)}`,
-      {
-        method: 'DELETE',
-      }
-    );
+    return apiRequest<{ deleted: boolean; presetId: string }>(`/api/v1/pdf-presets/${encodeURIComponent(presetId)}`, {
+      method: 'DELETE',
+    });
   },
 
   publishProjectPdf(
@@ -1137,7 +1264,7 @@ export const techPackApiClient = {
       sourceReferenceId?: string;
       configuration?: PdfDocumentConfiguration;
       recordAuditEvent?: boolean;
-    }
+    },
   ) {
     return apiRequest<{
       fileName: string;
@@ -1162,7 +1289,7 @@ export const techPackApiClient = {
 
   listPdfExportHistory(projectId: string) {
     return apiRequest<{ exports: PdfExportAuditRecord[] }>(
-      `/api/v1/projects/${encodeURIComponent(projectId)}/pdf-exports`
+      `/api/v1/projects/${encodeURIComponent(projectId)}/pdf-exports`,
     );
   },
 
@@ -1186,7 +1313,7 @@ export const techPackApiClient = {
 
   listEnrichedProjectSubmissions(projectId: string) {
     return apiRequest<{ submissions: EnrichedSubmissionSummary[] }>(
-      `/api/v1/projects/${encodeURIComponent(projectId)}/submissions`
+      `/api/v1/projects/${encodeURIComponent(projectId)}/submissions`,
     );
   },
 
@@ -1227,10 +1354,7 @@ export const techPackApiClient = {
     }>(`/api/v1/submissions/${encodeURIComponent(submissionId)}`);
   },
 
-  startSubmissionReview(
-    submissionId: string,
-    options?: { expectedStateVersion?: number; idempotencyKey?: string }
-  ) {
+  startSubmissionReview(submissionId: string, options?: { expectedStateVersion?: number; idempotencyKey?: string }) {
     return apiRequest<{
       submission: EnrichedSubmissionSummary;
       decision: SubmissionReviewDecisionRecord;
@@ -1246,7 +1370,7 @@ export const techPackApiClient = {
       {
         method: 'POST',
         body: JSON.stringify(input),
-      }
+      },
     );
   },
 
@@ -1267,20 +1391,17 @@ export const techPackApiClient = {
       {
         method: 'POST',
         body: JSON.stringify(input),
-      }
+      },
     );
   },
 
-  archiveSubmission(
-    submissionId: string,
-    input?: { note?: string; expectedStateVersion?: number }
-  ) {
+  archiveSubmission(submissionId: string, input?: { note?: string; expectedStateVersion?: number }) {
     return apiRequest<{ submission: EnrichedSubmissionSummary }>(
       `/api/v1/submissions/${encodeURIComponent(submissionId)}/archive`,
       {
         method: 'POST',
         body: JSON.stringify(input ?? {}),
-      }
+      },
     );
   },
 
@@ -1290,39 +1411,27 @@ export const techPackApiClient = {
       {
         method: 'POST',
         body: JSON.stringify(input),
-      }
+      },
     );
   },
 
-  respondToSubmissionFeedback(
-    submissionId: string,
-    feedbackId: string,
-    input: CustomerRespondFeedbackRequest
-  ) {
+  respondToSubmissionFeedback(submissionId: string, feedbackId: string, input: CustomerRespondFeedbackRequest) {
     return apiRequest<{ feedbackItem: StructuredFeedbackItem }>(
-      `/api/v1/submissions/${encodeURIComponent(submissionId)}/feedback/${encodeURIComponent(
-        feedbackId
-      )}/respond`,
+      `/api/v1/submissions/${encodeURIComponent(submissionId)}/feedback/${encodeURIComponent(feedbackId)}/respond`,
       {
         method: 'POST',
         body: JSON.stringify(input),
-      }
+      },
     );
   },
 
-  verifySubmissionFeedback(
-    submissionId: string,
-    feedbackId: string,
-    input: StaffVerifyFeedbackRequest
-  ) {
+  verifySubmissionFeedback(submissionId: string, feedbackId: string, input: StaffVerifyFeedbackRequest) {
     return apiRequest<{ feedbackItem: StructuredFeedbackItem }>(
-      `/api/v1/submissions/${encodeURIComponent(submissionId)}/feedback/${encodeURIComponent(
-        feedbackId
-      )}/verify`,
+      `/api/v1/submissions/${encodeURIComponent(submissionId)}/feedback/${encodeURIComponent(feedbackId)}/verify`,
       {
         method: 'POST',
         body: JSON.stringify(input),
-      }
+      },
     );
   },
 
@@ -1339,7 +1448,7 @@ export const techPackApiClient = {
 
   fetchSubmittedReadingCopy(submissionId: string) {
     return apiRequest<{ fileName: string; html: string }>(
-      `/api/v1/submissions/${encodeURIComponent(submissionId)}/reading-copy`
+      `/api/v1/submissions/${encodeURIComponent(submissionId)}/reading-copy`,
     );
   },
 
@@ -1359,16 +1468,16 @@ export const techPackApiClient = {
       contentBase64: string;
     }>(
       `/api/v1/submissions/${encodeURIComponent(submissionId)}/assets/${encodeURIComponent(
-        frozenAssetId
-      )}/download?format=json`
+        frozenAssetId,
+      )}/download?format=json`,
     );
   },
 
   compareSubmissions(baseSubmissionId: string, targetSubmissionId: string) {
     return apiRequest<{ comparison: SubmissionComparisonReport }>(
       `/api/v1/submissions/compare?baseId=${encodeURIComponent(
-        baseSubmissionId
-      )}&targetId=${encodeURIComponent(targetSubmissionId)}`
+        baseSubmissionId,
+      )}&targetId=${encodeURIComponent(targetSubmissionId)}`,
     );
   },
 
@@ -1388,7 +1497,7 @@ export const techPackApiClient = {
   markWorkflowNotificationRead(notificationId: string) {
     return apiRequest<{ ok: boolean; unreadCount: number }>(
       `/api/v1/notifications/${encodeURIComponent(notificationId)}/read`,
-      { method: 'POST' }
+      { method: 'POST' },
     );
   },
 
@@ -1399,17 +1508,15 @@ export const techPackApiClient = {
   },
 
   downloadProjectExcel(projectId: string) {
-    return apiBinaryDownload(
-      `/api/v1/projects/${encodeURIComponent(projectId)}/export/xlsx`,
-      'TechPack.xlsx',
-    );
+    return apiBinaryDownload(`/api/v1/projects/${encodeURIComponent(projectId)}/export/xlsx`, 'TechPack.xlsx');
   },
 
   downloadProjectBomCsv(projectId: string) {
-    return apiBinaryDownload(
-      `/api/v1/projects/${encodeURIComponent(projectId)}/export/bom.csv`,
-      'BOM.csv',
-    );
+    return apiBinaryDownload(`/api/v1/projects/${encodeURIComponent(projectId)}/export/bom.csv`, 'BOM.csv');
+  },
+
+  downloadProjectPomCsv(projectId: string) {
+    return apiBinaryDownload(`/api/v1/projects/${encodeURIComponent(projectId)}/export/pom.csv`, 'POM.csv');
   },
 
   downloadProjectAssetsZip(projectId: string) {
@@ -1419,12 +1526,26 @@ export const techPackApiClient = {
     );
   },
 
+  downloadBatchLineSheetPdf(input: { projectIds: string[]; layout?: 'grid' | 'list'; title?: string }) {
+    return apiBinaryDownload('/api/v1/projects/batch/line-sheet.pdf', 'Line_Sheet.pdf', {
+      method: 'POST',
+      body: input,
+    });
+  },
+
+  downloadBatchCollectionExcel(input: { projectIds: string[]; title?: string }) {
+    return apiBinaryDownload('/api/v1/projects/batch/summary.xlsx', 'Collection_Summary.xlsx', {
+      method: 'POST',
+      body: input,
+    });
+  },
+
+  downloadBatchExportZip(input: { projectIds: string[]; includeFactoryPdfs?: boolean; title?: string }) {
+    return apiBinaryDownload('/api/v1/projects/batch/export.zip', 'Batch_Export.zip', { method: 'POST', body: input });
+  },
+
   // Brand-Scoped Shared Material & Colorway Library
-  listLibraryMaterials(filter?: {
-    materialClass?: 'fabric' | 'trim';
-    search?: string;
-    includeArchived?: boolean;
-  }) {
+  listLibraryMaterials(filter?: { materialClass?: 'fabric' | 'trim'; search?: string; includeArchived?: boolean }) {
     const params = new URLSearchParams();
     if (filter?.materialClass) params.set('materialClass', filter.materialClass);
     if (filter?.search?.trim()) params.set('search', filter.search.trim());
@@ -1434,9 +1555,7 @@ export const techPackApiClient = {
   },
 
   getLibraryMaterial(id: string) {
-    return apiRequest<{ material: LibraryMaterialRecord }>(
-      `/api/v1/library/materials/${encodeURIComponent(id)}`
-    );
+    return apiRequest<{ material: LibraryMaterialRecord }>(`/api/v1/library/materials/${encodeURIComponent(id)}`);
   },
 
   createLibraryMaterial(spec: LibraryMaterialSpec) {
@@ -1447,13 +1566,10 @@ export const techPackApiClient = {
   },
 
   updateLibraryMaterial(id: string, spec: LibraryMaterialSpec) {
-    return apiRequest<{ material: LibraryMaterialRecord }>(
-      `/api/v1/library/materials/${encodeURIComponent(id)}`,
-      {
-        method: 'PUT',
-        body: JSON.stringify({ spec }),
-      }
-    );
+    return apiRequest<{ material: LibraryMaterialRecord }>(`/api/v1/library/materials/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ spec }),
+    });
   },
 
   archiveLibraryMaterial(id: string, archived = true) {
@@ -1462,7 +1578,7 @@ export const techPackApiClient = {
       {
         method: 'POST',
         body: JSON.stringify({ archived }),
-      }
+      },
     );
   },
 
@@ -1475,9 +1591,7 @@ export const techPackApiClient = {
   },
 
   getLibraryColorway(id: string) {
-    return apiRequest<{ colorway: LibraryColorwayRecord }>(
-      `/api/v1/library/colorways/${encodeURIComponent(id)}`
-    );
+    return apiRequest<{ colorway: LibraryColorwayRecord }>(`/api/v1/library/colorways/${encodeURIComponent(id)}`);
   },
 
   createLibraryColorway(spec: LibraryColorwaySpec) {
@@ -1488,13 +1602,10 @@ export const techPackApiClient = {
   },
 
   updateLibraryColorway(id: string, spec: LibraryColorwaySpec) {
-    return apiRequest<{ colorway: LibraryColorwayRecord }>(
-      `/api/v1/library/colorways/${encodeURIComponent(id)}`,
-      {
-        method: 'PUT',
-        body: JSON.stringify({ spec }),
-      }
-    );
+    return apiRequest<{ colorway: LibraryColorwayRecord }>(`/api/v1/library/colorways/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ spec }),
+    });
   },
 
   archiveLibraryColorway(id: string, archived = true) {
@@ -1503,14 +1614,14 @@ export const techPackApiClient = {
       {
         method: 'POST',
         body: JSON.stringify({ archived }),
-      }
+      },
     );
   },
 
   getLibraryItemWhereUsed(id: string, itemType?: LibraryItemType) {
     const qs = itemType ? `?itemType=${encodeURIComponent(itemType)}` : '';
     return apiRequest<{ whereUsed: LibraryWhereUsedEntry[] }>(
-      `/api/v1/library/items/${encodeURIComponent(id)}/where-used${qs}`
+      `/api/v1/library/items/${encodeURIComponent(id)}/where-used${qs}`,
     );
   },
 
@@ -1520,10 +1631,7 @@ export const techPackApiClient = {
       {
         method: 'POST',
         body: JSON.stringify(options ?? {}),
-      }
+      },
     );
   },
 };
-
-
-

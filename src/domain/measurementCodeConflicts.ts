@@ -2,17 +2,26 @@ import { groupMeasurementCodes, measurementCodeKey, nextUnusedMeasurementCode } 
 import type { PointOfMeasure } from './schemas';
 
 export function planMergedMeasurementCodes(
-  merged: PointOfMeasure[], draft: PointOfMeasure[], saved: PointOfMeasure[], alternate: PointOfMeasure[] = [],
+  merged: PointOfMeasure[],
+  draft: PointOfMeasure[],
+  saved: PointOfMeasure[],
+  alternate: PointOfMeasure[] = [],
 ) {
-  const byId = new Map(merged.map(row => [row.id, row]));
-  const collisions = [...groupMeasurementCodes(merged), ...groupMeasurementCodes(alternate.filter(row => byId.has(row.id)))]
-    .filter(([, rows]) => rows.length > 1);
+  const byId = new Map(merged.map((row) => [row.id, row]));
+  const collisions = [
+    ...groupMeasurementCodes(merged),
+    ...groupMeasurementCodes(alternate.filter((row) => byId.has(row.id))),
+  ].filter(([, rows]) => rows.length > 1);
   if (!collisions.length) return null;
 
   const draftGroups = groupMeasurementCodes(draft);
   const savedGroups = groupMeasurementCodes(saved);
-  const sharedCode = collisions.filter(([key, rows]) =>
-    ![draftGroups, savedGroups].some(groups => rows.every(row => groups.get(key)?.some(previous => previous.id === row.id))));
+  const sharedCode = collisions.filter(
+    ([key, rows]) =>
+      ![draftGroups, savedGroups].some((groups) =>
+        rows.every((row) => groups.get(key)?.some((previous) => previous.id === row.id)),
+      ),
+  );
   if (!sharedCode.length) return null;
 
   // A second code can be freed by an edit in the other tab. Keep those edits together too.
@@ -32,21 +41,23 @@ export function planMergedMeasurementCodes(
   const groups: PointOfMeasure[][] = [];
   for (const [, rows] of sharedCode) {
     if (visited.has(rows[0].id)) continue;
-    const ids = new Set(rows.map(row => row.id));
+    const ids = new Set(rows.map((row) => row.id));
     for (const id of ids) {
       for (const key of codesById.get(id) ?? []) {
         for (const linkedId of idsByCode.get(key) ?? []) ids.add(linkedId);
       }
       visited.add(id);
     }
-    groups.push(merged.filter(row => ids.has(row.id)));
+    groups.push(merged.filter((row) => ids.has(row.id)));
   }
 
-  const affected = new Set(groups.flatMap(rows => rows.map(row => row.id)));
+  const affected = new Set(groups.flatMap((rows) => rows.map((row) => row.id)));
   const reserveCodes = (preferred: PointOfMeasure[]) => {
-    const preferredById = new Map(preferred.map(row => [row.id, row.pomCode]));
+    const preferredById = new Map(preferred.map((row) => [row.id, row.pomCode]));
     const proposed = new Map<string, string>();
-    const occupied = new Set(merged.filter(row => !affected.has(row.id)).map(row => measurementCodeKey(row.pomCode)));
+    const occupied = new Set(
+      merged.filter((row) => !affected.has(row.id)).map((row) => measurementCodeKey(row.pomCode)),
+    );
     for (const row of merged) {
       const code = preferredById.get(row.id);
       if (affected.has(row.id) && code !== undefined) {
@@ -70,8 +81,11 @@ export function planMergedMeasurementCodes(
   return { groups, draftCodes, savedCodes };
 }
 
-export function applyMeasurementCodeChoices(rows: PointOfMeasure[], codes: ReadonlyMap<string, string>): PointOfMeasure[] {
-  return rows.map(row => {
+export function applyMeasurementCodeChoices(
+  rows: PointOfMeasure[],
+  codes: ReadonlyMap<string, string>,
+): PointOfMeasure[] {
+  return rows.map((row) => {
     const pomCode = codes.get(row.id);
     return pomCode !== undefined && pomCode !== row.pomCode ? { ...row, pomCode } : row;
   });

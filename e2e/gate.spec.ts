@@ -1,6 +1,6 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 import { axeViolations, measureScreen, type ScreenMetrics } from './support/metrics.ts';
-import { createLargePack, goToStep, openPack, setTheme, setView, signInAs } from './support/studio.ts';
+import { createLargePack, goToStep, must, openPack, setTheme, setView, signInAs } from './support/studio.ts';
 
 // Plan 1, Task 9: the gate. The pass marks of the plan and the programme
 // (docs/REDESIGN_PROGRAMME_2026-12-03.md), checked on the new parts only — the
@@ -43,7 +43,7 @@ function expectCalm(metrics: ScreenMetrics, label: string) {
 }
 
 test.describe('gate', () => {
-  test.beforeEach(({}, testInfo) => {
+  test.beforeEach(({ baseURL: _baseURL }, testInfo) => {
     test.skip(testInfo.project.name !== 'desktop', 'Widths are set here; one project runs the gate.');
   });
 
@@ -92,7 +92,7 @@ test.describe('gate', () => {
       await box.fill('52.5');
       await box.press('Tab');
       await expect(box).toHaveValue('52.5');
-      const size = (await box.boundingBox())!;
+      const size = must(await box.boundingBox(), 'box boundingBox');
       expect(size.width).toBeGreaterThanOrEqual(72);
       expect(size.x + size.width).toBeLessThanOrEqual(width);
     });

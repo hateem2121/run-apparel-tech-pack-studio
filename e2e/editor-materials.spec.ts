@@ -1,7 +1,7 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
+import type { TechPackProject } from '../src/domain/schemas.ts';
 import { axeViolations, measureScreen, type ScreenMetrics } from './support/metrics.ts';
 import { devHeaders, goToStep, openPack, setTheme, setView, signInAs } from './support/studio.ts';
-import type { TechPackProject } from '../src/domain/schemas.ts';
 
 // Plan 3, Task 5: step 3, Materials (BOM) and colours, lab dips.
 
@@ -25,14 +25,22 @@ async function makePack(page: Page) {
   counter += 1;
   const res = await page.request.post('/api/v1/projects', {
     headers: devHeaders('customer_alpha'),
-    data: { styleCode: `MAT-${Date.now().toString(36).toUpperCase()}-${counter}`, styleName: `Materials hoodie ${counter}`, categoryId: 'hoodies_sweatshirts' },
+    data: {
+      styleCode: `MAT-${Date.now().toString(36).toUpperCase()}-${counter}`,
+      styleName: `Materials hoodie ${counter}`,
+      categoryId: 'hoodies_sweatshirts',
+    },
   });
   expect(res.status(), await res.text()).toBe(201);
   return ((await res.json()) as { project: TechPackProject }).project;
 }
 
 const readPack = async (page: Page, id: string) =>
-  ((await (await page.request.get(`/api/v1/projects/${id}`, { headers: devHeaders('customer_alpha') })).json()) as { project: TechPackProject }).project;
+  (
+    (await (await page.request.get(`/api/v1/projects/${id}`, { headers: devHeaders('customer_alpha') })).json()) as {
+      project: TechPackProject;
+    }
+  ).project;
 
 test('step 3 meets the rules at six widths, in Simple and Expert view', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'widths are set here');
@@ -48,7 +56,9 @@ test('step 3 meets the rules at six widths, in Simple and Expert view', async ({
       expectCalm(await measureScreen(page, PANEL), `${view} at ${width}px`);
       if (width <= 390) {
         const frame = await measureScreen(page, FRAME);
-        expect.soft(frame.controlsOnFirstScreen, `${view} at ${width}px: controls on a phone's first screen`).toBeLessThanOrEqual(15);
+        expect
+          .soft(frame.controlsOnFirstScreen, `${view} at ${width}px: controls on a phone's first screen`)
+          .toBeLessThanOrEqual(15);
       }
     }
   }
@@ -68,12 +78,14 @@ test('step 3 is clean under axe in three looks (Simple and Expert)', async ({ pa
   }
 });
 
-test('changing a part unit and removing a part use Dialogs (no window.confirm) and Escape cancels both', async ({ page }, testInfo) => {
+test('changing a part unit and removing a part use Dialogs (no window.confirm) and Escape cancels both', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'saves a pack; once is enough');
   await signInAs(page, 'customer_alpha');
   const pack = await makePack(page);
   let browserDialogFired = false;
-  page.on('dialog', d => {
+  page.on('dialog', (d) => {
     browserDialogFired = true;
     void d.dismiss();
   });
@@ -111,21 +123,30 @@ test('fibre percentages enforce 100% auto-lock and Factory BOM table pastes from
 
   // Set 80%, pick Cotton -> instant add, remaining auto-prefills 20%
   await sheet.getByRole('textbox', { name: 'New fibre percentage' }).fill('80');
-  await sheet.getByTestId('fibre-mix-add-row').getByRole('button', { name: /Choose main fibre|Select a fibre/i }).click();
+  await sheet
+    .getByTestId('fibre-mix-add-row')
+    .getByRole('button', { name: /Choose main fibre|Select a fibre/i })
+    .click();
   await page.getByRole('option', { name: 'Cotton', exact: true }).click();
   await expect(sheet.getByRole('status')).toContainText('80%');
 
   // Pick Polyester at 20% -> reaches 100% and hides the Add row
-  await sheet.getByTestId('fibre-mix-add-row').getByRole('button', { name: /Add another fibre|Select a fibre/i }).click();
+  await sheet
+    .getByTestId('fibre-mix-add-row')
+    .getByRole('button', { name: /Add another fibre|Select a fibre/i })
+    .click();
   await page.getByRole('option', { name: 'Polyester', exact: true }).click();
   await expect(sheet.getByTestId('fibre-mix-add-row')).toHaveCount(0);
   await sheet.getByRole('button', { name: 'Done' }).click();
 
   // Open Factory BOM summary disclosure and paste a row from Excel into the Parts table
   await page.getByText(/Factory BOM summary/i).click();
-  const nameBox = page.getByTestId('parts-expert-table').getByRole('textbox', { name: /Part name for/ }).first();
+  const nameBox = page
+    .getByTestId('parts-expert-table')
+    .getByRole('textbox', { name: /Part name for/ })
+    .first();
   await nameBox.focus();
-  await nameBox.evaluate(el => {
+  await nameBox.evaluate((el) => {
     const dt = new DataTransfer();
     dt.setData('text/plain', 'Pasted Fleece\tBody shell\t80% cotton, 20% polyester\t380 gsm');
     el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));

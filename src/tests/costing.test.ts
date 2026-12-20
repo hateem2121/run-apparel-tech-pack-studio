@@ -1,16 +1,17 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import test from 'node:test';
 import { createTechPackExpressApp } from '../../server';
-import { EphemeralFilesystemR2Driver } from '../server/cloudStorageAbstraction';
 import { computeCosting, fillCostLinesFromBom, roundMoney } from '../domain/costingEngine';
 import { CostingSheetSchema } from '../domain/costingSchemas';
 import { createFictionalDemoProjectFixture } from '../domain/manufacturingEngine';
+import { EphemeralFilesystemR2Driver } from '../server/cloudStorageAbstraction';
 import { OptimisticConcurrencyError, SqliteTechPackStore } from '../server/sqliteRepository';
 import { AuthorizationError, DEV_FIXTURE_IDENTITIES } from '../services/authService';
+import { must } from './testHelpers.ts';
 
 test('cost per garment adds waste, other costs and overhead, prices on margin and converts at the typed rate', () => {
   const sheet = CostingSheetSchema.parse({
@@ -29,14 +30,17 @@ test('cost per garment adds waste, other costs and overhead, prices on margin an
     quotes: [{ id: 'q', party: 'Factory B', price: 5.1 }],
   });
   const result = computeCosting(sheet);
-  assert.deepEqual(result.lines.map(line => line.cost), [630, 120, null]);
+  assert.deepEqual(
+    result.lines.map((line) => line.cost),
+    [630, 120, null],
+  );
   assert.deepEqual(result.lines[2].missing, ['price']);
   assert.equal(result.materials, 750);
   assert.equal(result.direct, 1080);
   assert.equal(result.overhead, 108);
   assert.equal(result.cost, 1188);
   assert.equal(result.price, 1485, 'margin is on the selling price: 1188 / 0.8');
-  assert.equal(roundMoney(result.quotePrice!), 5.3);
+  assert.equal(roundMoney(must(result.quotePrice)), 5.3);
   assert.equal(result.quotes[0].differencePct, -3.84);
   assert.deepEqual(result.missing, ['Line 3 (Label): price']);
 
@@ -48,10 +52,14 @@ test('cost per garment adds waste, other costs and overhead, prices on margin an
 test('lines can be filled from the parts list once, without prices', () => {
   const project = createFictionalDemoProjectFixture('technical_outerwear_jacket');
   let n = 0;
-  const filled = fillCostLinesFromBom(CostingSheetSchema.parse({}), project, prefix => `${prefix}_${++n}`);
+  const filled = fillCostLinesFromBom(CostingSheetSchema.parse({}), project, (prefix) => `${prefix}_${++n}`);
   assert.equal(filled.materialLines.length, project.bomEntries.length);
-  assert.ok(filled.materialLines.every(line => line.unitPrice === null && line.bomEntryId));
-  assert.equal(fillCostLinesFromBom(filled, project).materialLines.length, project.bomEntries.length, 'a second fill adds nothing');
+  assert.ok(filled.materialLines.every((line) => line.unitPrice === null && line.bomEntryId));
+  assert.equal(
+    fillCostLinesFromBom(filled, project).materialLines.length,
+    project.bomEntries.length,
+    'a second fill adds nothing',
+  );
 });
 
 test('only staff and admin can read or save costing, stale saves are refused, and the pack never carries it', async () => {
@@ -61,12 +69,22 @@ test('only staff and admin can read or save costing, stale saves are refused, an
   const staff = DEV_FIXTURE_IDENTITIES.run_staff;
   const customer = DEV_FIXTURE_IDENTITIES.customer_alpha;
   try {
-    const own = await store.createProject(staff, { styleCode: 'RUN-COST-1', styleName: 'Costed hoodie', categoryId: 'hoodies_sweatshirts' });
+    const own = await store.createProject(staff, {
+      styleCode: 'RUN-COST-1',
+      styleName: 'Costed hoodie',
+      categoryId: 'hoodies_sweatshirts',
+    });
     await assert.rejects(store.getProjectCosting(customer, own.id), AuthorizationError);
 
     const empty = await store.getProjectCosting(staff, own.id);
     assert.equal(empty.stateVersion, 0);
-    const sheet = CostingSheetSchema.parse({ costCurrency: 'PKR', quoteCurrency: 'USD', exchangeRate: 280, labourCmt: 300, notes: 'secret margin' });
+    const sheet = CostingSheetSchema.parse({
+      costCurrency: 'PKR',
+      quoteCurrency: 'USD',
+      exchangeRate: 280,
+      labourCmt: 300,
+      notes: 'secret margin',
+    });
     const saved = await store.saveProjectCosting(staff, own.id, sheet, 0);
     assert.equal(saved.stateVersion, 1);
     assert.equal(saved.sheet.labourCmt, 300);
@@ -75,7 +93,10 @@ test('only staff and admin can read or save costing, stale saves are refused, an
     assert.equal(second.stateVersion, 2);
 
     const projectJson = JSON.stringify(await store.getProjectById(staff, own.id));
-    assert.ok(!projectJson.includes('secret margin') && !projectJson.includes('labourCmt'), 'costing stays out of the project payload');
+    assert.ok(
+      !projectJson.includes('secret margin') && !projectJson.includes('labourCmt'),
+      'costing stays out of the project payload',
+    );
 
     // The HTTP routes refuse a customer with 403 and serve staff.
     const app = createTechPackExpressApp({
@@ -84,16 +105,20 @@ test('only staff and admin can read or save costing, stale saves are refused, an
       env: { NODE_ENV: 'development', ALLOW_DEV_AUTH_FIXTURES: 'true' },
     });
     const server = http.createServer(app);
-    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
     try {
-      const asCustomer = await fetch(`${base}/api/v1/projects/${own.id}/costing`, { headers: { connection: 'close', 'x-dev-actor-fixture': 'customer_alpha' } });
+      const asCustomer = await fetch(`${base}/api/v1/projects/${own.id}/costing`, {
+        headers: { connection: 'close', 'x-dev-actor-fixture': 'customer_alpha' },
+      });
       assert.equal(asCustomer.status, 403);
-      const asStaff = await fetch(`${base}/api/v1/projects/${own.id}/costing`, { headers: { connection: 'close', 'x-dev-actor-fixture': 'run_staff' } });
+      const asStaff = await fetch(`${base}/api/v1/projects/${own.id}/costing`, {
+        headers: { connection: 'close', 'x-dev-actor-fixture': 'run_staff' },
+      });
       assert.equal(asStaff.status, 200);
       assert.equal((await asStaff.json()).costing.sheet.labourCmt, 320);
     } finally {
-      await new Promise<void>(resolve => server.close(() => resolve()));
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   } finally {
     store.driver.close?.();

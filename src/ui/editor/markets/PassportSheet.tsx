@@ -32,18 +32,18 @@ export function PassportSheet({
     importerEori: '',
   };
   const patchIds = (patch: Partial<typeof ids>) =>
-    onChange(patchProfile(project, p => ({ ...p, passportIdentifiers: { ...ids, ...patch } }), now()));
+    onChange(patchProfile(project, (p) => ({ ...p, passportIdentifiers: { ...ids, ...patch } }), now()));
 
   return (
     <Sheet
       title="EU product passport codes"
       width="wide"
       isOpen
-      onOpenChange={open => {
+      onOpenChange={(open) => {
         if (!open) onClose();
       }}
     >
-      {close => (
+      {(close) => (
         <div className="flex flex-col gap-6">
           <div className="grid gap-4 sm:grid-cols-2">
             <TextField
@@ -52,7 +52,7 @@ export function PassportSheet({
               value={ids.uniqueProductIdentifier}
               maxLength={80}
               isReadOnly={isReadOnly}
-              onChange={uniqueProductIdentifier => patchIds({ uniqueProductIdentifier })}
+              onChange={(uniqueProductIdentifier) => patchIds({ uniqueProductIdentifier })}
             />
             <TextField
               label="GTIN barcode (8–14 digits)"
@@ -60,7 +60,7 @@ export function PassportSheet({
               value={ids.gtin}
               maxLength={14}
               isReadOnly={isReadOnly}
-              onChange={val => patchIds({ gtin: digitsOnly(val, 14) })}
+              onChange={(val) => patchIds({ gtin: digitsOnly(val, 14) })}
             />
             <TextField
               label="HS or TARIC code"
@@ -68,28 +68,28 @@ export function PassportSheet({
               value={ids.commodityCode}
               maxLength={10}
               isReadOnly={isReadOnly}
-              onChange={val => patchIds({ commodityCode: digitsOnly(val, 10) })}
+              onChange={(val) => patchIds({ commodityCode: digitsOnly(val, 10) })}
             />
             <TextField
               label="Manufacturer operator ID"
               value={ids.manufacturerOperatorId}
               maxLength={40}
               isReadOnly={isReadOnly}
-              onChange={manufacturerOperatorId => patchIds({ manufacturerOperatorId })}
+              onChange={(manufacturerOperatorId) => patchIds({ manufacturerOperatorId })}
             />
             <TextField
               label="EU importer name"
               value={ids.importerName}
               maxLength={140}
               isReadOnly={isReadOnly}
-              onChange={importerName => patchIds({ importerName })}
+              onChange={(importerName) => patchIds({ importerName })}
             />
             <TextField
               label="EU importer EORI number"
               value={ids.importerEori}
               maxLength={17}
               isReadOnly={isReadOnly}
-              onChange={val => patchIds({ importerEori: val.toUpperCase() })}
+              onChange={(val) => patchIds({ importerEori: val.toUpperCase() })}
             />
           </div>
 

@@ -1,7 +1,7 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
+import type { TechPackProject } from '../src/domain/schemas.ts';
 import { axeViolations, measureScreen, type ScreenMetrics } from './support/metrics.ts';
 import { devHeaders, goToStep, openPack, setTheme, signInAs } from './support/studio.ts';
-import type { TechPackProject } from '../src/domain/schemas.ts';
 
 // Plan 3, Task 11: Costing (staff only).
 
@@ -46,7 +46,14 @@ test('costing meets the rules at six widths with zero sideways scroll at 320px',
     await goToStep(page, 'Costing (staff only)');
     await expect(page.getByTestId('costing-panel')).toBeVisible();
     if (width === 320) {
-      await page.getByTestId('costing-panel').getByRole('button', { name: 'Add line' }).click();
+      const panel = page.getByTestId('costing-panel');
+      await panel.getByRole('button', { name: 'Add line' }).click();
+      await expect(panel.getByLabel('Amount, line 1')).toBeVisible();
+      await expect(panel.getByLabel('Unit, line 1')).toBeVisible();
+      await expect(panel.getByLabel('Waste %, line 1')).toBeVisible();
+      await expect(panel.getByLabel(/^Price \([^)]+\), line 1$/)).toBeVisible();
+      await expect(panel.getByRole('textbox', { name: 'Overhead %', exact: true })).toBeVisible();
+      await expect(panel.getByRole('textbox', { name: 'Margin on price %', exact: true })).toBeVisible();
     }
     const m = await measureScreen(page, PANEL);
     expectCalm(m, `costing at ${width}px`);
@@ -67,7 +74,9 @@ test('costing is clean under axe in three looks', async ({ page }) => {
   }
 });
 
-test('staff saves full costing, and a brand customer sees target costing with MOQ tiers and landed costs without staff-only fields', async ({ page }, testInfo) => {
+test('staff saves full costing, and a brand customer sees target costing with MOQ tiers and landed costs without staff-only fields', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'API and role check; once is enough');
   await signInAs(page, 'run_staff');
   const staffPack = await makePack(page, 'run_staff');
@@ -77,8 +86,12 @@ test('staff saves full costing, and a brand customer sees target costing with MO
   const panel = page.getByTestId('costing-panel');
   await panel.getByRole('button', { name: 'Add line' }).click();
   await panel.getByLabel('Line 1 description').fill('Heavy fleece 420 gsm');
-  await panel.getByLabel('Line 1 consumption').fill('1.5');
-  await panel.getByLabel('Line 1 unit price').fill('400');
+  await panel.getByLabel('Amount, line 1').fill('1.5');
+  await expect(panel.getByLabel('Unit, line 1')).toBeVisible();
+  await expect(panel.getByLabel('Waste %, line 1')).toBeVisible();
+  await panel.getByLabel(/^Price \([^)]+\), line 1$/).fill('400');
+  await expect(panel.getByRole('textbox', { name: 'Overhead %', exact: true })).toBeVisible();
+  await expect(panel.getByRole('textbox', { name: 'Margin on price %', exact: true })).toBeVisible();
   await panel.getByRole('button', { name: 'Save costing' }).click();
   await expect(panel.getByRole('status')).toContainText('Costing saved');
   await expect(panel.getByTestId('costing-totals-words')).toContainText('600.00');

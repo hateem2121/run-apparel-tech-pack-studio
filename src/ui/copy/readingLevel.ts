@@ -14,7 +14,7 @@ export function countSyllables(word: string): number {
 export function fleschKincaidGrade(text: string): number {
   const words = text.match(/[A-Za-z][A-Za-z'’-]*/g) ?? [];
   if (words.length === 0) return 0;
-  const sentences = Math.max(1, text.split(/[.!?]+(?:\s|$)/).filter(part => /[A-Za-z]/.test(part)).length);
+  const sentences = Math.max(1, text.split(/[.!?]+(?:\s|$)/).filter((part) => /[A-Za-z]/.test(part)).length);
   const syllables = words.reduce((sum, word) => sum + countSyllables(word), 0);
   return 0.39 * (words.length / sentences) + 11.8 * (syllables / words.length) - 15.59;
 }

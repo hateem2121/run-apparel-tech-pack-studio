@@ -13,7 +13,7 @@
  * home and on the editor → print the median of each → stop and clean up.
  * Lighthouse runs through npx and is not a project dependency.
  */
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -53,7 +53,7 @@ async function waitFor(url: string, ms: number) {
     } catch {
       // not up yet
     }
-    await new Promise(resolve => setTimeout(resolve, 500));
+    await new Promise((resolve) => setTimeout(resolve, 500));
   }
   throw new Error(`The studio did not answer at ${url} within ${ms / 1000} s.`);
 }
@@ -126,8 +126,12 @@ try {
       password: `Speed-${randomBytes(12).toString('hex')}-check!`,
     }),
   });
-  if (!bootstrap.ok) throw new Error(`Creating the first administrator failed: ${bootstrap.status} ${await bootstrap.text()}`);
-  const session = bootstrap.headers.getSetCookie().map(c => c.split(';')[0]).find(c => c.startsWith('run_tp_session='));
+  if (!bootstrap.ok)
+    throw new Error(`Creating the first administrator failed: ${bootstrap.status} ${await bootstrap.text()}`);
+  const session = bootstrap.headers
+    .getSetCookie()
+    .map((c) => c.split(';')[0])
+    .find((c) => c.startsWith('run_tp_session='));
   const { csrfToken } = (await bootstrap.json()) as { csrfToken?: string };
   if (!session || !csrfToken) throw new Error('The studio did not return a session and a CSRF token.');
 
@@ -154,11 +158,11 @@ try {
   let failed = false;
   console.log(`\n${LIGHTHOUSE}, phone (mobile, simulated throttling), median of ${RUNS}:`);
   for (const [name, runs] of Object.entries(results)) {
-    const performance = median(runs.map(r => r.performance));
-    const accessibility = median(runs.map(r => r.accessibility));
-    const lcp = median(runs.map(r => r.lcpMs));
+    const performance = median(runs.map((r) => r.performance));
+    const accessibility = median(runs.map((r) => r.accessibility));
+    const lcp = median(runs.map((r) => r.lcpMs));
     console.log(
-      `  ${name.padEnd(7)} speed ${String(performance).padStart(3)}  accessibility ${String(accessibility).padStart(3)}  largest paint ${(lcp / 1000).toFixed(2)} s  (${runs[0].lcpElement})  runs: ${runs.map(r => r.performance).join(', ')}`,
+      `  ${name.padEnd(7)} speed ${String(performance).padStart(3)}  accessibility ${String(accessibility).padStart(3)}  largest paint ${(lcp / 1000).toFixed(2)} s  (${runs[0].lcpElement})  runs: ${runs.map((r) => r.performance).join(', ')}`,
     );
     const min = name === 'editor' ? editorMin : homeMin;
     if (min !== undefined && performance < min) {
@@ -176,9 +180,10 @@ try {
   process.exitCode = 1;
 } finally {
   if (server && server.exitCode === null) {
-    server.kill('SIGTERM');
-    await new Promise(resolve => {
-      server!.once('exit', resolve);
+    const runningServer = server;
+    runningServer.kill('SIGTERM');
+    await new Promise((resolve) => {
+      runningServer.once('exit', resolve);
       setTimeout(resolve, 10_000);
     });
   }

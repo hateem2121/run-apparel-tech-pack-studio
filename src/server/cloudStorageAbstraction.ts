@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { DatabaseSync, SQLInputValue } from 'node:sqlite';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 
 export interface D1RunResult {
   changes: number | bigint;
@@ -56,7 +56,7 @@ class NodeSqlitePreparedStatement implements ID1PreparedStatement {
 
   constructor(
     private readonly db: DatabaseSync,
-    public readonly sql: string
+    public readonly sql: string,
   ) {}
 
   bind(...values: SQLInputValue[]): ID1PreparedStatement {
@@ -116,8 +116,7 @@ export class NodeSqliteD1Driver implements ID1CompatibleSqlDriver {
   constructor(dbFilePath = '/tmp/techpack.sqlite') {
     const resolvedPath = dbFilePath === ':memory:' ? ':memory:' : path.resolve(dbFilePath);
     this.storageLocation = resolvedPath;
-    this.persistenceTier =
-      resolvedPath === ':memory:' ? 'in_memory_test' : 'local_file';
+    this.persistenceTier = resolvedPath === ':memory:' ? 'in_memory_test' : 'local_file';
     this.dataLossDisclaimer =
       resolvedPath === ':memory:'
         ? 'This test keeps records only while the studio is running.'
@@ -215,7 +214,7 @@ export interface IR2CompatibleObjectStorageDriver {
   put(
     key: string,
     data: Uint8Array | string,
-    options?: { contentType?: string; customMetadata?: Record<string, string> }
+    options?: { contentType?: string; customMetadata?: Record<string, string> },
   ): Promise<R2ObjectMetadata>;
   get(key: string): Promise<{ body: Uint8Array; metadata: R2ObjectMetadata } | null>;
   head(key: string): Promise<R2ObjectMetadata | null>;
@@ -275,18 +274,13 @@ export class EphemeralFilesystemR2Driver implements IR2CompatibleObjectStorageDr
   }
 
   private isEnoentError(err: unknown): boolean {
-    return (
-      typeof err === 'object' &&
-      err !== null &&
-      'code' in err &&
-      (err as NodeJS.ErrnoException).code === 'ENOENT'
-    );
+    return typeof err === 'object' && err !== null && 'code' in err && (err as NodeJS.ErrnoException).code === 'ENOENT';
   }
 
   private async atomicWriteFile(
     targetPath: string,
     data: Uint8Array | string,
-    encoding?: BufferEncoding
+    encoding?: BufferEncoding,
   ): Promise<void> {
     const tmpPath = `${targetPath}.${randomUUID()}.tmp`;
     try {
@@ -305,7 +299,7 @@ export class EphemeralFilesystemR2Driver implements IR2CompatibleObjectStorageDr
   async put(
     key: string,
     data: Uint8Array | string,
-    options?: { contentType?: string; customMetadata?: Record<string, string> }
+    options?: { contentType?: string; customMetadata?: Record<string, string> },
   ): Promise<R2ObjectMetadata> {
     const validatedKey = validateSafeStorageObjectKey(key);
     const filePath = this.resolveSafePath(validatedKey);
@@ -332,10 +326,7 @@ export class EphemeralFilesystemR2Driver implements IR2CompatibleObjectStorageDr
     const filePath = this.resolveSafePath(key);
     const metaPath = `${filePath}.meta.json`;
     try {
-      const [rawBody, rawMeta] = await Promise.all([
-        fsp.readFile(filePath),
-        fsp.readFile(metaPath, 'utf-8'),
-      ]);
+      const [rawBody, rawMeta] = await Promise.all([fsp.readFile(filePath), fsp.readFile(metaPath, 'utf-8')]);
       const body = new Uint8Array(rawBody.buffer, rawBody.byteOffset, rawBody.byteLength);
       const metadata = JSON.parse(rawMeta) as R2ObjectMetadata;
       return { body, metadata };
@@ -375,10 +366,7 @@ export class EphemeralFilesystemR2Driver implements IR2CompatibleObjectStorageDr
         throw err;
       }
     };
-    const [existed] = await Promise.all([
-      unlinkIfExists(filePath),
-      unlinkIfExists(metaPath),
-    ]);
+    const [existed] = await Promise.all([unlinkIfExists(filePath), unlinkIfExists(metaPath)]);
     return existed;
   }
 }

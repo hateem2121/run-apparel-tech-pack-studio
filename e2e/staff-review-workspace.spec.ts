@@ -1,7 +1,7 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
+import type { TechPackProject } from '../src/domain/schemas.ts';
 import { axeViolations, measureScreen, type ScreenMetrics } from './support/metrics.ts';
 import { devHeaders, setTheme, signInAs } from './support/studio.ts';
-import type { TechPackProject } from '../src/domain/schemas.ts';
 
 // Plan 5, Task 3: Staff Review Workspace rebuilt on Paper & Ink building blocks.
 
@@ -77,8 +77,7 @@ async function seedTwoRounds(page: Page, styleName?: string) {
 
   const updated = structuredClone(latestPack);
   if (updated.pointsOfMeasure[0]) {
-    updated.pointsOfMeasure[0].baseSizeValue.value =
-      (updated.pointsOfMeasure[0].baseSizeValue.value ?? 56) + 1;
+    updated.pointsOfMeasure[0].baseSizeValue.value = (updated.pointsOfMeasure[0].baseSizeValue.value ?? 56) + 1;
   }
   const saveRes = await page.request.put(`/api/v1/projects/${pack.id}`, {
     headers: devHeaders('customer_alpha'),
@@ -109,7 +108,9 @@ async function seedTwoRounds(page: Page, styleName?: string) {
   return { pack: savedPack, sub1, sub2 };
 }
 
-test('Staff review workspace meets the calm rules at six widths with 15 or fewer controls on phones', async ({ page }, testInfo) => {
+test('Staff review workspace meets the calm rules at six widths with 15 or fewer controls on phones', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'widths are set here');
   test.setTimeout(150_000);
   const { sub2 } = await seedTwoRounds(page, 'Calm Workspace Hoodie');
@@ -156,7 +157,9 @@ test('Staff review workspace meets the calm rules at six widths with 15 or fewer
   }
 });
 
-test('Staff review workspace is clean under axe in three looks across Overview, Measurements, Drawings, and phone sheets', async ({ page }) => {
+test('Staff review workspace is clean under axe in three looks across Overview, Measurements, Drawings, and phone sheets', async ({
+  page,
+}) => {
   test.setTimeout(120_000);
   const { sub2 } = await seedTwoRounds(page, 'Axe Workspace Parka');
   await signInAs(page, 'run_staff');
@@ -211,7 +214,9 @@ test('Staff review workspace is clean under axe in three looks across Overview, 
   }
 });
 
-test('Staff review workspace pins measurement and drawing notes, verifies customer replies, compares rounds, confirms archive, and separates factory sign-off', async ({ page }, testInfo) => {
+test('Staff review workspace pins measurement and drawing notes, verifies customer replies, compares rounds, confirms archive, and separates factory sign-off', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'Full workflow once is enough');
   test.setTimeout(120_000);
   const { pack, sub2 } = await seedTwoRounds(page, 'Full Flow Workspace Fleece');
@@ -247,16 +252,13 @@ test('Staff review workspace pins measurement and drawing notes, verifies custom
     await page.request.get(`/api/v1/submissions/${sub2.id}`, { headers: devHeaders('run_staff') })
   ).json();
   const firstFb = detailRes.feedbackItems[detailRes.feedbackItems.length - 1] as { id: string };
-  const replyRes = await page.request.post(
-    `/api/v1/submissions/${sub2.id}/feedback/${firstFb.id}/respond`,
-    {
-      headers: devHeaders('customer_alpha'),
-      data: {
-        customerResponseStatus: 'addressed_by_customer',
-        responseText: 'Updated in next proto draft.',
-      },
+  const replyRes = await page.request.post(`/api/v1/submissions/${sub2.id}/feedback/${firstFb.id}/respond`, {
+    headers: devHeaders('customer_alpha'),
+    data: {
+      customerResponseStatus: 'addressed_by_customer',
+      responseText: 'Updated in next proto draft.',
     },
-  );
+  });
   expect(replyRes.ok(), await replyRes.text()).toBe(true);
 
   await page.reload();
@@ -274,7 +276,9 @@ test('Staff review workspace pins measurement and drawing notes, verifies custom
   await page.getByTestId('input-review-decision-rationale').fill('Ready for proto sample stage.');
   await page.getByTestId('btn-record-review-decision').click();
   await expect(page.getByTestId('review-workspace-state-badge')).toContainText(/Staff Accepted/i, { timeout: 10_000 });
-  await expect(page.getByTestId('review-workspace-factory-approval-badge')).toContainText(/Not approved for factory use/i);
+  await expect(page.getByTestId('review-workspace-factory-approval-badge')).toContainText(
+    /Not approved for factory use/i,
+  );
 
   // 7. Archive uses a Paper & Ink confirmation dialog (cancelling keeps Staff Accepted; confirming archives)
   await page.getByRole('button', { name: 'Archive', exact: true }).click();

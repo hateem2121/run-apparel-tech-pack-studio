@@ -1,17 +1,18 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import fs from 'node:fs';
+import test from 'node:test';
+import {
+  FIBER_COMPOSITION_ROUNDING_TOLERANCE_PCT,
+  validateMaterialFiberComposition,
+} from '../domain/manufacturingEngine';
 import {
   BUILTIN_PRODUCT_TEMPLATE_CATALOG,
   getBuiltinTemplateById,
   getTemplateCatalogCoverageSummary,
 } from '../domain/templateCatalog';
-import {
-  POM_TEMPLATE_LIBRARY,
-  REUSABLE_COMPONENT_BLOCK_LIBRARY,
-} from '../domain/templateComponentsAndPoms';
+import { POM_TEMPLATE_LIBRARY, REUSABLE_COMPONENT_BLOCK_LIBRARY } from '../domain/templateComponentsAndPoms';
 import {
   composeTemplateBlueprint,
   detectComponentCompositionConflicts,
@@ -23,22 +24,19 @@ import {
   ProductTemplateBlueprintSchema,
   ReusableComponentBlockSchema,
   TEMPLATE_PRODUCT_FAMILY_METADATA,
-  TemplateProductFamilyId,
+  type TemplateProductFamilyId,
 } from '../domain/templateSchemas';
-import {
-  FIBER_COMPOSITION_ROUNDING_TOLERANCE_PCT,
-  validateMaterialFiberComposition,
-} from '../domain/manufacturingEngine';
 import { validateTechPackProject } from '../domain/validationEngine';
-import { SqliteTechPackStore, OptimisticConcurrencyError } from '../server/sqliteRepository';
+import { OptimisticConcurrencyError, SqliteTechPackStore } from '../server/sqliteRepository';
 import { AuthorizationError, DEV_FIXTURE_IDENTITIES } from '../services/authService';
 import { backupRestoreService } from '../services/backupService';
+import { must } from './testHelpers.ts';
 
 test('Milestone 6 §3 & §23.1: All 79 built-in templates across 10 product families pass 18-point schema, provenance, and zero-invented-data validation', () => {
   const summary = getTemplateCatalogCoverageSummary();
   assert.ok(
     BUILTIN_PRODUCT_TEMPLATE_CATALOG.length >= 75,
-    `Expected at least 75 built-in templates, found ${BUILTIN_PRODUCT_TEMPLATE_CATALOG.length}`
+    `Expected at least 75 built-in templates, found ${BUILTIN_PRODUCT_TEMPLATE_CATALOG.length}`,
   );
   assert.equal(summary.totalTemplates, BUILTIN_PRODUCT_TEMPLATE_CATALOG.length);
 
@@ -47,7 +45,7 @@ test('Milestone 6 §3 & §23.1: All 79 built-in templates across 10 product fami
     const count = summary.byFamily[famId] || 0;
     assert.ok(
       count > 0,
-      `Expected family ${famId} (${TEMPLATE_PRODUCT_FAMILY_METADATA[famId].code}) to have templates, found ${count}`
+      `Expected family ${famId} (${TEMPLATE_PRODUCT_FAMILY_METADATA[famId].code}) to have templates, found ${count}`,
     );
   }
 
@@ -65,7 +63,7 @@ test('Milestone 6 §3 & §23.1: All 79 built-in templates across 10 product fami
     assert.equal(
       parsed.success,
       true,
-      `Schema parse failed for ${tpl.id}: ${!parsed.success ? parsed.error.message : ''}`
+      `Schema parse failed for ${tpl.id}: ${!parsed.success ? parsed.error.message : ''}`,
     );
 
     // 2. Full 5-pillar template validation report
@@ -73,7 +71,7 @@ test('Milestone 6 §3 & §23.1: All 79 built-in templates across 10 product fami
     assert.equal(
       report.isValidForPublish,
       true,
-      `Template ${tpl.id} failed publish validation: ${JSON.stringify(report.errors)}`
+      `Template ${tpl.id} failed publish validation: ${JSON.stringify(report.errors)}`,
     );
     assert.equal(report.errors.length, 0, `Template ${tpl.id} has validation errors`);
     assert.equal(report.pillars.schemaValidity, 'valid');
@@ -88,7 +86,7 @@ test('Milestone 6 §3 & §23.1: All 79 built-in templates across 10 product fami
     assert.ok(
       tpl.drawingProvenance.sourceType === 'first_party_created' ||
         tpl.drawingProvenance.sourceType === 'procedural_generated',
-      `Template ${tpl.id} has unexpected drawing sourceType`
+      `Template ${tpl.id} has unexpected drawing sourceType`,
     );
     const frontSvg = generateTemplateDrawingSvg(tpl, 'front');
     const backSvg = generateTemplateDrawingSvg(tpl, 'back');
@@ -111,10 +109,8 @@ test('Milestone 6 §3 & §23.1: All 79 built-in templates across 10 product fami
     assert.equal(project.sourceTemplate?.templateVersion, tpl.version);
 
     // Verify every POM has null values and origin="missing" and verificationStatus="unverified"
-    const expectedComposedPomCount = composeTemplateBlueprint(
-      tpl,
-      tpl.defaultComponentBlockIds
-    ).composedTemplate.pomDefinitionIds.length;
+    const expectedComposedPomCount = composeTemplateBlueprint(tpl, tpl.defaultComponentBlockIds).composedTemplate
+      .pomDefinitionIds.length;
     assert.equal(project.pointsOfMeasure.length, expectedComposedPomCount);
     for (const pom of project.pointsOfMeasure) {
       assert.equal(pom.baseSizeValue.value, null, `Template ${tpl.id} POM ${pom.pomCode} invented baseSizeValue`);
@@ -168,29 +164,26 @@ test('Milestone 6 §§5–6 & §23.2: Reusable Component Block Library & Determi
   const pomTemplates = Object.values(POM_TEMPLATE_LIBRARY);
   assert.ok(pomTemplates.length >= 45, `Expected at least 45 POM templates, found ${pomTemplates.length}`);
 
-  const teeTpl = getBuiltinTemplateById('tpl_a01_crewneck_tshirt')!;
+  const teeTpl = must(getBuiltinTemplateById('tpl_a01_crewneck_tshirt'));
 
   // Mutual exclusion conflict: Crewneck + V-neck
   const neckConflicts = detectComponentCompositionConflicts(teeTpl, ['cmp_neck_crew_rib', 'cmp_neck_v_rib']);
   assert.equal(neckConflicts.isValid, false);
   assert.ok(
     neckConflicts.diagnostics.some((d) => d.code === 'CMP-MUTUAL-EXCLUSION'),
-    'Expected CMP-MUTUAL-EXCLUSION conflict between cmp_neck_crew_rib and cmp_neck_v_rib'
+    'Expected CMP-MUTUAL-EXCLUSION conflict between cmp_neck_crew_rib and cmp_neck_v_rib',
   );
 
   // Mutual exclusion conflict: Set-in sleeve + Raglan sleeve
-  const sleeveConflicts = detectComponentCompositionConflicts(teeTpl, [
-    'cmp_slv_set_in',
-    'cmp_slv_raglan',
-  ]);
+  const sleeveConflicts = detectComponentCompositionConflicts(teeTpl, ['cmp_slv_set_in', 'cmp_slv_raglan']);
   assert.equal(sleeveConflicts.isValid, false);
   assert.ok(
     sleeveConflicts.diagnostics.some((d) => d.code === 'CMP-MUTUAL-EXCLUSION'),
-    'Expected CMP-MUTUAL-EXCLUSION conflict between set-in sleeve and raglan sleeve'
+    'Expected CMP-MUTUAL-EXCLUSION conflict between set-in sleeve and raglan sleeve',
   );
 
   // Dependency conflict: Storm flap without center-front full zipper
-  const shellTpl = getBuiltinTemplateById('tpl_f02_3layer_waterproof_storm_shell')!;
+  const shellTpl = must(getBuiltinTemplateById('tpl_f02_3layer_waterproof_storm_shell'));
   const depConflicts = detectComponentCompositionConflicts(shellTpl, ['cmp_cls_storm_flap_velcro']);
   assert.equal(depConflicts.isValid, false);
   assert.ok(
@@ -198,9 +191,9 @@ test('Milestone 6 §§5–6 & §23.2: Reusable Component Block Library & Determi
       (d) =>
         d.code === 'CMP-MISSING-DEPENDENCY' &&
         d.blockId === 'cmp_cls_storm_flap_velcro' &&
-        d.relatedBlockId === 'cmp_cls_cf_full_zip'
+        d.relatedBlockId === 'cmp_cls_cf_full_zip',
     ),
-    'Expected CMP-MISSING-DEPENDENCY conflict when cmp_cls_storm_flap_velcro is selected without cmp_cls_cf_full_zip'
+    'Expected CMP-MISSING-DEPENDENCY conflict when cmp_cls_storm_flap_velcro is selected without cmp_cls_cf_full_zip',
   );
 
   // Satisfying dependency resolves conflict
@@ -263,7 +256,7 @@ test('Milestone 6 §24: 7 Representative End-to-End Product Acceptance Workflows
   assert.equal(soccerSwap.conflictReport.hasBlockingConflicts, false);
   assert.ok(
     soccerSwap.composedTemplate.pomDefinitionIds.includes('pom_top_placket_length'),
-    'Expected placket length POM after swapping to cmp_neck_polo_collar + cmp_cls_button_placket'
+    'Expected placket length POM after swapping to cmp_neck_polo_collar + cmp_cls_button_placket',
   );
 
   // 3. Performance Compression Leggings (Activewear + Flatlock Construction + Material Fiber Composition)
@@ -278,7 +271,7 @@ test('Milestone 6 §24: 7 Representative End-to-End Product Acceptance Workflows
   });
   assert.ok(
     leggingsProject.constructionSpecs.some((c) => c.stitchTypeIsoCode.includes('607')),
-    'Expected ISO 607 flatlock construction slot in compression tights'
+    'Expected ISO 607 flatlock construction slot in compression tights',
   );
 
   // 4. Pullover Hoodie vs Full-Zip Hoodie (Fleece + Hood/Pocket/Zipper Rules)
@@ -289,7 +282,7 @@ test('Milestone 6 §24: 7 Representative End-to-End Product Acceptance Workflows
   assert.ok(fullZipHoodie.defaultComponentBlockIds.includes('cmp_cls_cf_full_zip'));
   assert.ok(
     fullZipHoodie.pomDefinitionIds.includes('pom_top_cf_zip_length'),
-    'Full-zip hoodie must include Center-Front Zipper Length POM'
+    'Full-zip hoodie must include Center-Front Zipper Length POM',
   );
 
   // 5. Waterproof Hooded Shell Jacket (Outerwear + Storm Flap + Seam Strength ISO 13935-2:2026)
@@ -299,7 +292,7 @@ test('Milestone 6 §24: 7 Representative End-to-End Product Acceptance Workflows
   assert.ok(shellJacket.defaultComponentBlockIds.includes('cmp_slv_velcro_storm_tab'));
   assert.ok(
     shellJacket.qualitySlots.some((q) => q.suggestedStandardRef.includes('ISO 13935-2:2026')),
-    'Expected ISO 13935-2:2026 seam strength requirement in waterproof shell jacket'
+    'Expected ISO 13935-2:2026 seam strength requirement in waterproof shell jacket',
   );
 
   // 6. Structured 6-Panel Baseball Cap (Headwear + Crown/Visor/Sweatband POMs + Non-Applicable Garment POMs Excluded)
@@ -308,15 +301,11 @@ test('Milestone 6 §24: 7 Representative End-to-End Product Acceptance Workflows
   assert.equal(capTpl.productFamily, 'headwear');
   assert.ok(
     capTpl.pomDefinitionIds.includes('pom_hdw_inside_circumference') ||
-      capTpl.pomDefinitionIds.includes('pom_hdw_circumference')
+      capTpl.pomDefinitionIds.includes('pom_hdw_circumference'),
   );
   assert.ok(capTpl.pomDefinitionIds.includes('pom_hdw_visor_length'));
   // Ensure torso/leg POMs are not present
-  assert.ok(
-    !capTpl.pomDefinitionIds.some(
-      (p) => p.startsWith('pom_top_') || p.startsWith('pom_btm_')
-    )
-  );
+  assert.ok(!capTpl.pomDefinitionIds.some((p) => p.startsWith('pom_top_') || p.startsWith('pom_btm_')));
 
   // 7. Everyday Commuter Backpack (Bags & Packs + Height/Width/Depth/Strap POMs + Load-Bearing Hardware + Non-Applicable Garment Grading)
   const backpackTpl = getBuiltinTemplateById('tpl_i01_commuter_tech_backpack');
@@ -331,7 +320,7 @@ test('Milestone 6 §24: 7 Representative End-to-End Product Acceptance Workflows
   });
   assert.ok(
     backpackProject.pointsOfMeasure.some((p) => p.name.toLowerCase().includes('height') || p.pomCode.startsWith('BAG')),
-    'Expected bag dimensional POMs'
+    'Expected bag dimensional POMs',
   );
   const backpackValidation = validateTechPackProject(backpackProject);
   assert.ok(backpackValidation, 'Expected clean validation report on backpack project');
@@ -426,7 +415,7 @@ test('Milestone 6 §20: Revisited Material Fiber Composition Validator (±0.05% 
 test('Milestone 6 §§13–15, 22 & 23.4: Template Governance, Server-Side RBAC, Immutable Versioning & Non-Destructive Project Migration', async () => {
   const tempDbPath = path.join(
     os.tmpdir(),
-    `techpack_m6_governance_test_${Date.now()}_${Math.random().toString(36).slice(2)}.sqlite`
+    `techpack_m6_governance_test_${Date.now()}_${Math.random().toString(36).slice(2)}.sqlite`,
   );
   const store = new SqliteTechPackStore(tempDbPath);
 
@@ -453,7 +442,7 @@ test('Milestone 6 §§13–15, 22 & 23.4: Template Governance, Server-Side RBAC,
           description: 'Should be rejected by RBAC',
         }),
       AuthorizationError,
-      'Customer must be blocked from creating templates'
+      'Customer must be blocked from creating templates',
     );
 
     // 3. Staff CAN create a draft template, update it, and submit it for review
@@ -472,40 +461,27 @@ test('Milestone 6 §§13–15, 22 & 23.4: Template Governance, Server-Side RBAC,
     await assert.rejects(
       () => store.getTemplateById(customerAlpha, createdByStaff.id),
       AuthorizationError,
-      'Customer must be blocked from reading draft templates'
+      'Customer must be blocked from reading draft templates',
     );
 
     // Staff CAN submit for review
-    const inReviewTpl = await store.submitTemplateForReview(
-      staffReviewer,
-      createdByStaff.id,
-      'Ready for Admin review'
-    );
+    const inReviewTpl = await store.submitTemplateForReview(staffReviewer, createdByStaff.id, 'Ready for Admin review');
     assert.equal(inReviewTpl.lifecycleState, 'pending_review');
 
     // 4. Staff CANNOT publish, unpublish, archive, or deprecate templates
     await assert.rejects(
-      () =>
-        store.publishTemplate(
-          staffReviewer,
-          createdByStaff.id,
-          'Staff attempting unauthorized publish'
-        ),
+      () => store.publishTemplate(staffReviewer, createdByStaff.id, 'Staff attempting unauthorized publish'),
       AuthorizationError,
-      'Staff must be blocked from publishing templates'
+      'Staff must be blocked from publishing templates',
     );
     await assert.rejects(
       () => store.archiveTemplate(staffReviewer, 'tpl_a01_crewneck_tshirt', 'Unauthorized archive'),
       AuthorizationError,
-      'Staff must be blocked from archiving templates'
+      'Staff must be blocked from archiving templates',
     );
 
     // 5. Admin CAN publish the reviewed template
-    const publishedRes = await store.publishTemplate(
-      adminOps,
-      createdByStaff.id,
-      'Approved and published v1.0.0'
-    );
+    const publishedRes = await store.publishTemplate(adminOps, createdByStaff.id, 'Approved and published v1.0.0');
     assert.equal(publishedRes.template.lifecycleState, 'published');
     assert.equal(publishedRes.template.versionLabel, '1.0.0');
 
@@ -547,7 +523,7 @@ test('Milestone 6 §§13–15, 22 & 23.4: Template Governance, Server-Side RBAC,
           branchNewDraftVersion: false,
         }),
       OptimisticConcurrencyError,
-      'Published template versions must be immutable unless branching a new draft version'
+      'Published template versions must be immutable unless branching a new draft version',
     );
 
     // 7. Admin branches v2.0.0-draft, adds a new POM definition (pom_top_bicep_width), and publishes v2.0.0
@@ -563,7 +539,7 @@ test('Milestone 6 §§13–15, 22 & 23.4: Template Governance, Server-Side RBAC,
     const publishedV2 = await store.publishTemplate(
       adminOps,
       createdByStaff.id,
-      'Published v2.0.0 with Bicep Width POM'
+      'Published v2.0.0 with Bicep Width POM',
     );
     assert.equal(publishedV2.template.lifecycleState, 'published');
     assert.equal(publishedV2.template.versionNumber, 2);
@@ -579,7 +555,7 @@ test('Milestone 6 §§13–15, 22 & 23.4: Template Governance, Server-Side RBAC,
     const migrationDiff = await store.previewProjectTemplateMigration(
       customerAlpha,
       savedProject.id,
-      createdByStaff.id
+      createdByStaff.id,
     );
     assert.equal(migrationDiff.fromVersionNumber, 1);
     assert.equal(migrationDiff.toVersionNumber, 2);
@@ -592,7 +568,7 @@ test('Milestone 6 §§13–15, 22 & 23.4: Template Governance, Server-Side RBAC,
       customerAlpha,
       savedProject.id,
       createdByStaff.id,
-      true
+      true,
     );
     assert.equal(migratedRes.project.sourceTemplate?.templateVersion, 2);
     assert.equal(migratedRes.project.pointsOfMeasure.length, initialPomCount + 1);
@@ -615,17 +591,17 @@ test('Milestone 6 §21: Performance & Scalability Benchmarks across 79 Templates
   const startCatalogMs = performance.now();
   const summary = getTemplateCatalogCoverageSummary();
   const activewearTemplates = BUILTIN_PRODUCT_TEMPLATE_CATALOG.filter(
-    (t) => t.productFamily === 'activewear_compression'
+    (t) => t.productFamily === 'activewear_compression',
   );
   const catalogFilterDurationMs = performance.now() - startCatalogMs;
   assert.ok(summary.totalTemplates >= 75);
   assert.ok(activewearTemplates.length >= 8);
   assert.ok(
     catalogFilterDurationMs < 50,
-    `Expected catalog filter < 50ms, took ${catalogFilterDurationMs.toFixed(2)}ms`
+    `Expected catalog filter < 50ms, took ${catalogFilterDurationMs.toFixed(2)}ms`,
   );
 
-  const tpl = getBuiltinTemplateById('tpl_f02_3layer_waterproof_storm_shell')!;
+  const tpl = must(getBuiltinTemplateById('tpl_f02_3layer_waterproof_storm_shell'));
   const startComposeMs = performance.now();
   const composed = composeTemplateBlueprint(tpl, tpl.defaultComponentBlockIds);
   const frontSvg = generateTemplateDrawingSvg(composed.composedTemplate, 'front');
@@ -633,7 +609,7 @@ test('Milestone 6 §21: Performance & Scalability Benchmarks across 79 Templates
   assert.ok(frontSvg.length > 200);
   assert.ok(
     composeDurationMs < 50,
-    `Expected blueprint composition + SVG render < 50ms, took ${composeDurationMs.toFixed(2)}ms`
+    `Expected blueprint composition + SVG render < 50ms, took ${composeDurationMs.toFixed(2)}ms`,
   );
 
   const startInstantiateMs = performance.now();
@@ -648,6 +624,6 @@ test('Milestone 6 §21: Performance & Scalability Benchmarks across 79 Templates
   assert.equal(project.style.styleCode, 'PERF-01');
   assert.ok(
     instantiateDurationMs < 100,
-    `Expected project instantiation < 100ms, took ${instantiateDurationMs.toFixed(2)}ms`
+    `Expected project instantiation < 100ms, took ${instantiateDurationMs.toFixed(2)}ms`,
   );
 });

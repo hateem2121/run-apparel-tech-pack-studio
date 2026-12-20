@@ -15,7 +15,7 @@ export const SHARED_STEPS = [
   { key: 'samples', name: 'Samples and fit', line: 'Sample rounds, notes from the factory, and 3D.' },
 ] as const;
 
-export type SharedStepKey = (typeof SHARED_STEPS)[number]['key'];
+type SharedStepKey = (typeof SHARED_STEPS)[number]['key'];
 export type SharedStepOrWholePack = SharedStepKey | 'whole_pack';
 
 export const SHARED_WHOLE_PACK = 'Whole pack';
@@ -41,9 +41,7 @@ export const PDF_SECTION_STEP_KEY: Record<PdfSectionId, SharedStepOrWholePack> =
 };
 
 export function sharedStepName(key: SharedStepOrWholePack): string {
-  return key === 'whole_pack'
-    ? SHARED_WHOLE_PACK
-    : SHARED_STEPS.find(step => step.key === key)!.name;
+  return key === 'whole_pack' ? SHARED_WHOLE_PACK : (SHARED_STEPS.find((step) => step.key === key)?.name ?? key);
 }
 
 export function pdfSectionStepName(sectionId: PdfSectionId): string {

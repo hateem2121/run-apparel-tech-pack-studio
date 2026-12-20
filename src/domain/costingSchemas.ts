@@ -7,11 +7,11 @@ import { IsoDateSchema } from './sampleSchemas';
  * quote currency at a rate typed by hand with its date (no paid rate feed).
  */
 
-export const CurrencyCodeSchema = z.string().regex(/^[A-Z]{3}$/, 'Use a three-letter currency code such as PKR');
+const CurrencyCodeSchema = z.string().regex(/^[A-Z]{3}$/, 'Use a three-letter currency code such as PKR');
 
 const money = z.number().min(0).nullable().default(null);
 
-export const CostLineSchema = z.object({
+const CostLineSchema = z.object({
   id: z.string().min(1),
   bomEntryId: z.string().optional(),
   description: z.string().max(140).default(''),
@@ -51,7 +51,7 @@ export const MoqTierSchema = z.object({
 });
 export type MoqTier = z.infer<typeof MoqTierSchema>;
 
-export const LandedCostInputsSchema = z.object({
+const LandedCostInputsSchema = z.object({
   /** Freight per garment in the active tier currency. */
   freightPerUnit: money,
   /** Import duty / tariff percentage applied to unit FOB (0–200%). */
@@ -60,8 +60,6 @@ export const LandedCostInputsSchema = z.object({
   insurancePerUnit: money,
 });
 export type LandedCostInputs = z.infer<typeof LandedCostInputsSchema>;
-
-export const STAFF_ONLY_COSTING_FIELDS = ['labourCmt', 'overheadPct', 'marginPct', 'notes'] as const;
 
 export const CostingSheetSchema = z.object({
   costCurrency: CurrencyCodeSchema.default('PKR'),
@@ -103,10 +101,6 @@ export type BrandCostingSheet = z.infer<typeof BrandCostingSheetSchema>;
 export type CostingSheetLike = CostingSheet | BrandCostingSheet;
 export type CostingAudience = 'staff' | 'brand';
 
-export function isStaffCostingSheet(sheet: CostingSheetLike): sheet is CostingSheet {
-  return 'labourCmt' in sheet || 'overheadPct' in sheet || 'marginPct' in sheet || 'notes' in sheet;
-}
-
 /** Strips internal factory cost fields so customer responses never carry them. */
 export function toBrandCostingSheet(sheet: CostingSheetLike): BrandCostingSheet {
   return BrandCostingSheetSchema.parse(sheet);
@@ -120,5 +114,3 @@ export interface StoredCosting<TSheet extends CostingSheetLike = CostingSheet> {
   updatedAt: string | null;
   updatedByUserId: string | null;
 }
-
-export type BrandStoredCosting = StoredCosting<BrandCostingSheet>;
