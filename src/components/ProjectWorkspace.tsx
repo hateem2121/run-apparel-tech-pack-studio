@@ -39,6 +39,7 @@ import {
 } from '../ui/editor/steps';
 import { StyleStep } from '../ui/editor/style/StyleStep';
 import { measurementLayoutFromMode, useMeasurementLayout } from '../ui/editor/viewPreference';
+import type { HelpTab } from '../ui/shell/helpContent';
 import { focusWithoutScroll, isElementFocusableAfterFlush } from '../ui/shell/useRouteAccessibility';
 
 const LazyMeasurementStep = React.lazy(() =>
@@ -84,11 +85,12 @@ export interface WorkspaceToolProps {
   label: string;
   children: React.ReactNode;
   loadingTestId?: string;
+  onOpenHelp?: () => void;
 }
 
-export function WorkspaceTool({ projectId, label, children, loadingTestId }: WorkspaceToolProps) {
+export function WorkspaceTool({ projectId, label, children, loadingTestId, onOpenHelp }: WorkspaceToolProps) {
   return (
-    <AppErrorBoundary scope="tool" label={label} resetKeys={[projectId, label]}>
+    <AppErrorBoundary scope="tool" label={label} resetKeys={[projectId, label]} onOpenHelp={onOpenHelp}>
       <React.Suspense
         fallback={
           <p role="status" data-testid={loadingTestId} className="rounded-card bg-surface p-4 text-label text-muted">
@@ -144,6 +146,7 @@ export interface ProjectWorkspaceProps {
   onSubmissionCommitted?: () => Promise<void> | void;
   onStatusMessage?: (type: 'success' | 'error', message: string) => void;
   onCostingDirtyChange?: (dirty: boolean) => void;
+  onOpenHelp?: (tab?: HelpTab) => void;
 }
 
 export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
@@ -179,7 +182,10 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   onSubmissionCommitted,
   onStatusMessage,
   onCostingDirtyChange,
+  onOpenHelp,
 }) => {
+  const handleOpenSupportHelp = useMemo(() => (onOpenHelp ? () => onOpenHelp('support') : undefined), [onOpenHelp]);
+  const handleOpenShortcuts = useMemo(() => (onOpenHelp ? () => onOpenHelp('shortcuts') : undefined), [onOpenHelp]);
   // Step 2 measurements layout (Cards or Table) is this person's own choice, not the pack's.
   const [measurementLayout, setMeasurementLayout] = useMeasurementLayout(activeActor.userId, project.editingMode);
   const visibleStepKeys = useMemo(
@@ -730,7 +736,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
         className="flex min-w-0 scroll-mt-[var(--scroll-offset-gap)] flex-col gap-6 outline-hidden"
       >
         {importOpen && (
-          <WorkspaceTool projectId={project.id} label="the import tool">
+          <WorkspaceTool projectId={project.id} label="the import tool" onOpenHelp={handleOpenSupportHelp}>
             <LazyImportFlow
               isOpen={importOpen}
               onClose={() => {
@@ -753,7 +759,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
         )}
 
         {pastImportsOpen && (
-          <WorkspaceTool projectId={project.id} label="past imports">
+          <WorkspaceTool projectId={project.id} label="past imports" onOpenHelp={handleOpenSupportHelp}>
             <LazyPastImportsSheet
               isOpen={pastImportsOpen}
               onOpenChange={setPastImportsOpen}
@@ -766,7 +772,12 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
         )}
 
         {activeTool === 'pdf_publisher' && (
-          <WorkspaceTool projectId={project.id} label="the print preview" loadingTestId="pdf-studio-loading-fallback">
+          <WorkspaceTool
+            projectId={project.id}
+            label="the print preview"
+            loadingTestId="pdf-studio-loading-fallback"
+            onOpenHelp={handleOpenSupportHelp}
+          >
             <LazyFactoryPdfStudio
               project={project}
               revisions={revisions}
@@ -819,7 +830,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                 </div>
 
                 {measurementLayout === 'cards' ? (
-                  <WorkspaceTool projectId={project.id} label="measurements">
+                  <WorkspaceTool projectId={project.id} label="measurements" onOpenHelp={handleOpenSupportHelp}>
                     <LazyMeasurementStep
                       project={project}
                       isReadOnly={isReadOnly}
@@ -837,7 +848,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                     className="flex flex-col gap-4 rounded-panel bg-surface p-5 sm:p-8"
                     aria-label="Measurements table"
                   >
-                    <WorkspaceTool projectId={project.id} label="measurements table">
+                    <WorkspaceTool projectId={project.id} label="measurements table" onOpenHelp={handleOpenSupportHelp}>
                       <LazyMeasurementTable
                         project={project}
                         isReadOnly={isReadOnly}
@@ -849,6 +860,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                         onChangeProjectDraft={changeDraft}
                         onConvertProjectUnit={handleConvertProjectUnit}
                         onOpenDrawings={() => setPlace('drawings')}
+                        onOpenShortcuts={handleOpenShortcuts}
                         focusTarget={pendingFocusTarget}
                         onConsumeFocusTarget={consumeFocusTarget}
                       />
@@ -860,7 +872,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
 
             {/* STEP 3: MATERIALS (BOM) AND COLOURS */}
             {place === 'materials' && (
-              <WorkspaceTool projectId={project.id} label="materials and colours">
+              <WorkspaceTool projectId={project.id} label="materials and colours" onOpenHelp={handleOpenSupportHelp}>
                 <LazyMaterialsStep
                   project={project}
                   isReadOnly={isReadOnly}
@@ -875,7 +887,11 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
 
             {/* STEP 4: SEWING, ARTWORK AND LABELS */}
             {place === 'sewing' && (
-              <WorkspaceTool projectId={project.id} label="sewing, artwork and labels">
+              <WorkspaceTool
+                projectId={project.id}
+                label="sewing, artwork and labels"
+                onOpenHelp={handleOpenSupportHelp}
+              >
                 <LazySewingStep
                   project={project}
                   isReadOnly={isReadOnly}
@@ -892,7 +908,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
 
             {/* STEP 5: DRAWINGS */}
             {place === 'drawings' && (
-              <WorkspaceTool projectId={project.id} label="drawings and files">
+              <WorkspaceTool projectId={project.id} label="drawings and files" onOpenHelp={handleOpenSupportHelp}>
                 <LazyDrawingsStep
                   project={project}
                   assets={projectAssets}
@@ -912,7 +928,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
 
             {/* STEP 6: MARKETS AND RULES */}
             {place === 'markets' && (
-              <WorkspaceTool projectId={project.id} label="markets and rules">
+              <WorkspaceTool projectId={project.id} label="markets and rules" onOpenHelp={handleOpenSupportHelp}>
                 <LazyMarketsStep
                   project={project}
                   isReadOnly={isReadOnly}
@@ -927,7 +943,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
 
             {/* STEP 7: SAMPLES AND FIT */}
             {place === 'samples' && (
-              <WorkspaceTool projectId={project.id} label="samples and fit">
+              <WorkspaceTool projectId={project.id} label="samples and fit" onOpenHelp={handleOpenSupportHelp}>
                 <LazySamplesStep
                   project={project}
                   isReadOnly={isReadOnly}
@@ -945,7 +961,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
 
             {/* CHECK AND SEND */}
             {place === 'check' && (
-              <WorkspaceTool projectId={project.id} label="check and send">
+              <WorkspaceTool projectId={project.id} label="check and send" onOpenHelp={handleOpenSupportHelp}>
                 <LazyCheckAndSendPage
                   project={project}
                   revisions={revisions}
@@ -999,7 +1015,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
 
             {/* COSTING (FULL FOR STAFF/ADMIN, TARGET COSTING FOR CUSTOMERS) */}
             {canSeeCosting && place === 'costing' && (
-              <WorkspaceTool projectId={project.id} label="costing">
+              <WorkspaceTool projectId={project.id} label="costing" onOpenHelp={handleOpenSupportHelp}>
                 <LazyCostingPage project={project} mode={costingMode} onDirtyChange={onCostingDirtyChange} />
               </WorkspaceTool>
             )}

@@ -44,6 +44,7 @@ import { measurementLayoutFromMode, writeMeasurementLayout } from './ui/editor/v
 import { HomeFrame, HomeTitle, isFirstVisit } from './ui/home/HomeTitle';
 import type { NewPackTemplateSelection } from './ui/newpack/NewPackFlow';
 import { AppHeader } from './ui/shell/AppHeader';
+import { type HelpTab, shouldIgnoreHelpHotkey } from './ui/shell/helpContent';
 import { useRouteAccessibility } from './ui/shell/useRouteAccessibility';
 
 const AuthWorkspaceModal = React.lazy(() =>
@@ -165,6 +166,7 @@ const RenameDialog = React.lazy(() =>
 const AlertsSheet = React.lazy(() =>
   import('./ui/shell/AlertsSheet').then((module) => ({ default: module.AlertsSheet })),
 );
+const HelpDrawer = React.lazy(() => import('./ui/shell/HelpDrawer').then((module) => ({ default: module.HelpDrawer })));
 
 import type { OnboardingImportFilePayload, PendingOnboardingImportFile } from './ui/home/ImportNewPackDialog';
 
@@ -467,6 +469,12 @@ export default function App() {
   const [notifications, setNotifications] = useState<WorkflowNotificationRecord[]>([]);
   const [unreadNotificationsCount, setUnreadNotificationsCount] = useState<number>(0);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState<boolean>(false);
+  const [isHelpOpen, setIsHelpOpen] = useState<boolean>(false);
+  const [helpTab, setHelpTab] = useState<HelpTab>('guides');
+  const openHelp = useCallback((tab: HelpTab = 'guides') => {
+    setHelpTab(tab);
+    setIsHelpOpen(true);
+  }, []);
   // Each dialog is mounted from its first opening onwards (state adjusted during render, as React's
   // "You Might Not Need an Effect" guide describes), so its code stays out of the first download.
   const [isImportNewPackOpen, setIsImportNewPackOpen] = useState<boolean>(false);
@@ -476,20 +484,33 @@ export default function App() {
     importPack: false,
     rename: false,
     alerts: false,
+    help: false,
   });
   if (
     (isCreateModalOpen && !openedDialogs.create) ||
     (isImportNewPackOpen && !openedDialogs.importPack) ||
     (projectToRename && !openedDialogs.rename) ||
-    (isNotificationsOpen && !openedDialogs.alerts)
+    (isNotificationsOpen && !openedDialogs.alerts) ||
+    (isHelpOpen && !openedDialogs.help)
   ) {
     setOpenedDialogs({
       create: openedDialogs.create || isCreateModalOpen,
       importPack: openedDialogs.importPack || isImportNewPackOpen,
       rename: openedDialogs.rename || Boolean(projectToRename),
       alerts: openedDialogs.alerts || isNotificationsOpen,
+      help: openedDialogs.help || isHelpOpen,
     });
   }
+
+  useEffect(() => {
+    const handleHelpHotkey = (event: KeyboardEvent) => {
+      if (shouldIgnoreHelpHotkey(event, { hasOpenDialog: isHelpOpen })) return;
+      event.preventDefault();
+      openHelp('shortcuts');
+    };
+    window.addEventListener('keydown', handleHelpHotkey);
+    return () => window.removeEventListener('keydown', handleHelpHotkey);
+  }, [isHelpOpen, openHelp]);
   const [alertsLoading, setAlertsLoading] = useState(false);
   const [alertsError, setAlertsError] = useState(false);
   const [nextAlertPage, setNextAlertPage] = useState<string | null>(null);
@@ -1500,6 +1521,7 @@ export default function App() {
           loadNotifications();
           setIsNotificationsOpen(true);
         }}
+        onOpenHelp={() => openHelp('guides')}
         accountLabel={
           activeActor && authMode === 'session_cookie'
             ? 'Account'
@@ -1556,6 +1578,7 @@ export default function App() {
           scope="view"
           label={viewLabels[activeNav]}
           resetKeys={[activeNav, routeProjectId, routeSubmissionId]}
+          onOpenHelp={() => openHelp('support')}
         >
           <React.Suspense fallback={<SkeletonViewport label="Opening the studio…" />}>
             {(activeNav === 'workspace' ||
@@ -1765,6 +1788,7 @@ export default function App() {
                   onDiscardBufferedDraft={handleDiscardBufferedDraft}
                   onReloadFromServer={() => void handleReviewLatestSave()}
                   onCostingDirtyChange={setCostingDirty}
+                  onOpenHelp={openHelp}
                   onBackToDashboard={() =>
                     navigateWithUnsavedGuard(() => {
                       setActiveNav('workspace');
@@ -1863,6 +1887,7 @@ export default function App() {
           scope="dialog"
           label="the new pack form"
           resetKeys={[isCreateModalOpen, activeNav]}
+          onOpenHelp={() => openHelp('support')}
           onDismiss={() => {
             setIsCreateModalOpen(false);
             setNewPackTemplateContext(null);
@@ -1902,6 +1927,7 @@ export default function App() {
           scope="dialog"
           label="the import form"
           resetKeys={[isImportNewPackOpen, activeNav]}
+          onOpenHelp={() => openHelp('support')}
           onDismiss={() => {
             setIsImportNewPackOpen(false);
             setOpenedDialogs((prev) => ({ ...prev, importPack: false }));
@@ -1931,6 +1957,7 @@ export default function App() {
           scope="dialog"
           label="rename pack"
           resetKeys={[projectToRename?.id ?? null, activeNav]}
+          onOpenHelp={() => openHelp('support')}
           onDismiss={() => {
             setProjectToRename(null);
             setOpenedDialogs((prev) => ({ ...prev, rename: false }));
@@ -1951,6 +1978,7 @@ export default function App() {
           scope="dialog"
           label="your account"
           resetKeys={[isAuthModalOpen, authModalInitialTab, activeNav]}
+          onOpenHelp={() => openHelp('support')}
           onDismiss={() => setIsAuthModalOpen(false)}
         >
           <React.Suspense fallback={<SkeletonModalOverlay size="wide" label="Opening your account…" />}>
@@ -1978,6 +2006,7 @@ export default function App() {
           scope="dialog"
           label="alerts"
           resetKeys={[isNotificationsOpen, activeNav]}
+          onOpenHelp={() => openHelp('support')}
           onDismiss={() => {
             setIsNotificationsOpen(false);
             setOpenedDialogs((prev) => ({ ...prev, alerts: false }));
@@ -2035,6 +2064,27 @@ export default function App() {
                 }
                 openAlertTarget();
               }}
+            />
+          </React.Suspense>
+        </AppErrorBoundary>
+      )}
+      {openedDialogs.help && (
+        <AppErrorBoundary
+          scope="dialog"
+          label="help and shortcuts"
+          resetKeys={[isHelpOpen, helpTab, activeNav]}
+          onDismiss={() => {
+            setIsHelpOpen(false);
+            setOpenedDialogs((prev) => ({ ...prev, help: false }));
+          }}
+        >
+          <React.Suspense fallback={isHelpOpen ? <SkeletonSheetOverlay label="Opening help and shortcuts…" /> : null}>
+            <HelpDrawer
+              isOpen={isHelpOpen}
+              activeTab={helpTab}
+              onTabChange={setHelpTab}
+              onClose={() => setIsHelpOpen(false)}
+              activeViewLabel={viewLabels[activeNav]}
             />
           </React.Suspense>
         </AppErrorBoundary>
