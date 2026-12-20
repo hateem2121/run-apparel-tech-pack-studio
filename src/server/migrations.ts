@@ -1,7 +1,10 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import type { ID1CompatibleSqlDriver } from './cloudStorageAbstraction';
 
-const migrationDirectory = new URL('../../migrations/', import.meta.url);
+const bundledMigrationDirectory = new URL('./migrations/', import.meta.url);
+const migrationDirectory = existsSync(bundledMigrationDirectory)
+  ? bundledMigrationDirectory
+  : new URL('../../migrations/', import.meta.url);
 const migrations = readdirSync(migrationDirectory)
   .filter((file) => /^\d{4}_[a-z0-9_]+\.sql$/.test(file))
   .sort()

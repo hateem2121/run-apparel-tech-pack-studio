@@ -1,6 +1,8 @@
 node_modules/
 build/
 dist/
+server.js
+autoBackupWorker.js
 coverage/
 .DS_Store
 *.log

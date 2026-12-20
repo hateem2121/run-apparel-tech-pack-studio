@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import fontkit from '@pdf-lib/fontkit';
 import bidiFactory from 'bidi-js';
@@ -46,10 +47,15 @@ function glyphs(font: PDFFont) {
   return values;
 }
 
+const bundledFontDirectory = new URL('./assets/pdf-fonts/', import.meta.url);
+const fontDirectory = existsSync(bundledFontDirectory)
+  ? bundledFontDirectory
+  : new URL('../../assets/pdf-fonts/', import.meta.url);
+
 function loadFont(name: string): Promise<Buffer> {
   let data = fontBytes.get(name);
   if (!data) {
-    data = readFile(new URL(`../../assets/pdf-fonts/${name}.ttf`, import.meta.url));
+    data = readFile(new URL(`${name}.ttf`, fontDirectory));
     fontBytes.set(name, data);
     data.catch(() => fontBytes.delete(name));
   }

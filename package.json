@@ -5,10 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
-    "start": "node --import tsx server.ts",
-    "build": "vite build",
+    "start": "node server.js",
+    "build": "vite build && node scripts/build-server.mjs",
     "preview": "vite preview",
-    "clean": "rm -rf dist server.js",
+    "clean": "rm -rf dist server.js autoBackupWorker.js",
     "typecheck": "tsc --noEmit && node scripts/check-typography-tokens.mjs",
     "lint": "biome lint --error-on-warnings .",
     "format": "biome format --write .",
