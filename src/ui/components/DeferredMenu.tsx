@@ -1,4 +1,13 @@
-import { cloneElement, type ReactElement, type ReactNode, type Ref, useEffect, useRef, useState } from 'react';
+import {
+  cloneElement,
+  type ReactElement,
+  type ReactNode,
+  type Ref,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import type { Key, Selection, SelectionMode } from 'react-aria-components';
 
 type MenuModule = typeof import('./Menu');
@@ -9,7 +18,12 @@ type DeferredMenuItem = { id: string; textValue: string; content: ReactNode };
 
 export type DeferredMenuProps = {
   /** The button that opens the menu; it is shown at once. */
-  trigger: ReactElement<{ onPress?: () => void; ref?: Ref<HTMLButtonElement> }>;
+  trigger: ReactElement<{
+    onPress?: () => void;
+    ref?: Ref<HTMLButtonElement>;
+    'aria-haspopup'?: 'menu';
+    'aria-expanded'?: boolean;
+  }>;
   label: string;
   items: DeferredMenuItem[];
   onAction?(key: Key): void;
@@ -41,6 +55,8 @@ export function DeferredMenu({
   const [openWhenReady, setOpenWhenReady] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const restoreFocusRef = useRef(false);
+  const restorePassiveFocusRef = useRef(false);
+  const openWhenReadyRef = useRef(false);
 
   useEffect(() => {
     if (menu) return;
@@ -48,7 +64,11 @@ export function DeferredMenu({
     const start = () =>
       loadMenu().then(
         (module) => {
-          if (current) setMenu(module);
+          if (current) {
+            restorePassiveFocusRef.current =
+              triggerRef.current !== null && document.activeElement === triggerRef.current;
+            setMenu(module);
+          }
         },
         () => undefined,
       );
@@ -64,13 +84,29 @@ export function DeferredMenu({
     };
   }, [menu]);
 
+  useLayoutEffect(() => {
+    if (!menu || !restorePassiveFocusRef.current) return;
+    restorePassiveFocusRef.current = false;
+    if (!openWhenReadyRef.current) {
+      triggerRef.current?.focus({ preventScroll: true });
+    }
+  }, [menu]);
+
   if (!menu) {
     return cloneElement(trigger, {
+      ref: triggerRef,
+      'aria-haspopup': 'menu',
+      'aria-expanded': false,
       onPress: () => {
         restoreFocusRef.current = true;
+        openWhenReadyRef.current = true;
         setOpenWhenReady(true);
         void loadMenu().then(
-          (module) => setMenu(module),
+          (module) => {
+            restorePassiveFocusRef.current =
+              triggerRef.current !== null && document.activeElement === triggerRef.current;
+            setMenu(module);
+          },
           () => undefined,
         );
       },

@@ -65,7 +65,7 @@ test.describe('Height-aware modals, menus, and sheets', () => {
     await page.goto('/');
     await page.getByRole('button', { name: 'Manage access' }).click();
 
-    const dialog = page.getByRole('dialog', { name: 'Account' });
+    const dialog = page.getByRole('dialog', { name: 'Account', exact: true });
     await expect(dialog).toBeVisible();
 
     for (const theme of ['light', 'dark', 'high-contrast'] as const) {
@@ -218,7 +218,7 @@ test.describe('Height-aware modals, menus, and sheets', () => {
       await signInAs(page, 'run_admin');
       await page.goto('/');
       await page.getByRole('button', { name: 'Manage access' }).click();
-      const authModal = page.getByRole('dialog', { name: 'Account' });
+      const authModal = page.getByRole('dialog', { name: 'Account', exact: true });
       await expect(authModal).toBeVisible();
       const box = must(await authModal.locator('> div').first().boundingBox(), 'auth modal box');
       expect(box.y + box.height).toBeLessThanOrEqual(vp.height + 1);

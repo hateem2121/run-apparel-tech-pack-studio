@@ -1,7 +1,8 @@
 import { X } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useLayoutEffect } from 'react';
 import { Dialog as AriaDialog, Heading, Modal, ModalOverlay, type ModalOverlayProps } from 'react-aria-components';
 import { Button } from './Button';
+import { consumeSkeletonFocusRestoreTarget } from './Skeleton';
 
 export type SheetProps = Omit<ModalOverlayProps, 'children'> & {
   /** Every drawer says what it is about; screen readers read this first. */
@@ -19,6 +20,21 @@ const WIDTHS = { narrow: 'sm:max-w-md', wide: 'sm:max-w-xl' };
  * DialogTrigger, or control it with isOpen and onOpenChange.
  */
 export function Sheet({ title, children, width = 'narrow', ...overlayProps }: SheetProps) {
+  const isOpen = overlayProps.isOpen !== false;
+
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    const target = consumeSkeletonFocusRestoreTarget();
+    if (!target) return;
+    return () => {
+      window.requestAnimationFrame(() => {
+        if (target.isConnected && (!document.activeElement || document.activeElement === document.body)) {
+          target.focus({ preventScroll: true });
+        }
+      });
+    };
+  }, [isOpen]);
+
   return (
     <ModalOverlay
       {...overlayProps}

@@ -1,4 +1,23 @@
-import type { HTMLAttributes } from 'react';
+import { type HTMLAttributes, type ReactNode, useEffect, useLayoutEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
+
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+
+const activeOverlayStack: HTMLDivElement[] = [];
+let savedRootInert = false;
+let savedRootAriaHidden: string | null = null;
+let pendingFocusRestoreTarget: HTMLElement | null = null;
+
+/**
+ * Returns and clears the trigger element saved when a `SkeletonOverlayFrame`
+ * unmounted during the current commit, allowing a newly mounted React Aria
+ * `Dialog` or `Sheet` to restore focus to it on close.
+ */
+export function consumeSkeletonFocusRestoreTarget(): HTMLElement | null {
+  const target = pendingFocusRestoreTarget;
+  pendingFocusRestoreTarget = null;
+  return target;
+}
 
 type SkeletonProps = HTMLAttributes<HTMLDivElement> & {
   variant?: 'block' | 'text' | 'circle';
@@ -211,8 +230,8 @@ export function SkeletonShell({ label = 'Loading RUN APPAREL Tech Pack Studio…
           </div>
         </div>
       </div>
-      <main aria-hidden="true" className="mx-auto w-full max-w-[1600px] flex-1 px-4 py-6 sm:px-6">
-        <div className="mx-auto flex w-full max-w-6xl flex-col gap-8 rounded-panel bg-bg p-4 sm:p-8">
+      <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 py-6 sm:px-6">
+        <div aria-hidden="true" className="mx-auto flex w-full max-w-6xl flex-col gap-8 rounded-panel bg-bg p-4 sm:p-8">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div className="flex flex-col gap-2">
               <SkeletonText className="h-3.5 w-36" />
@@ -260,6 +279,105 @@ export function SkeletonViewport({ label = 'Opening the studio…' }: { label?: 
 }
 
 /**
+ * Shared modal focus-containment frame for lazy dialog and sheet Suspense
+ * fallbacks. Portals into `document.body`, marks `#root` as `inert` and
+ * `aria-hidden="true"`, traps Tab focus inside the loading dialog, and
+ * restores prior focus on unmount so React Aria `Dialog` / `Sheet` captures
+ * the original trigger when Suspense resolves.
+ */
+function SkeletonOverlayFrame({
+  testId,
+  label,
+  backdropClassName,
+  panelClassName,
+  children,
+}: {
+  testId: string;
+  label: string;
+  backdropClassName: string;
+  panelClassName: string;
+  children: ReactNode;
+}) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  useIsomorphicLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const root = document.getElementById('root');
+
+    if (activeOverlayStack.length === 0 && root) {
+      savedRootInert = root.inert;
+      savedRootAriaHidden = root.getAttribute('aria-hidden');
+      root.inert = true;
+      root.setAttribute('aria-hidden', 'true');
+    }
+    activeOverlayStack.push(dialog);
+
+    dialog.focus({ preventScroll: true });
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab') return;
+      if (activeOverlayStack[activeOverlayStack.length - 1] !== dialog) return;
+      event.preventDefault();
+      dialog.focus({ preventScroll: true });
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      const index = activeOverlayStack.lastIndexOf(dialog);
+      if (index !== -1) {
+        activeOverlayStack.splice(index, 1);
+      }
+      if (activeOverlayStack.length === 0 && root) {
+        root.inert = savedRootInert;
+        if (savedRootAriaHidden === null) {
+          root.removeAttribute('aria-hidden');
+        } else {
+          root.setAttribute('aria-hidden', savedRootAriaHidden);
+        }
+      }
+      if (previousFocus?.isConnected) {
+        pendingFocusRestoreTarget = previousFocus;
+        previousFocus.focus({ preventScroll: true });
+        queueMicrotask(() => {
+          if (pendingFocusRestoreTarget === previousFocus) {
+            pendingFocusRestoreTarget = null;
+          }
+        });
+      }
+    };
+  }, []);
+
+  const overlay = (
+    <div data-testid={testId} className={backdropClassName}>
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-busy="true"
+        aria-label={label}
+        tabIndex={-1}
+        className={`outline-hidden ${panelClassName}`}
+      >
+        <span role="status" className="sr-only">
+          {label}
+        </span>
+        {children}
+      </div>
+    </div>
+  );
+
+  if (typeof document === 'undefined') {
+    return overlay;
+  }
+  return createPortal(overlay, document.body);
+}
+
+/**
  * Centered overlay skeleton for lazy-loaded modals (`NewPackFlow`, `RenameDialog`, `AuthWorkspaceModal`).
  */
 export function SkeletonModalOverlay({
@@ -271,34 +389,29 @@ export function SkeletonModalOverlay({
 }) {
   const widthClass = size === 'wide' ? 'max-w-3xl' : 'max-w-lg';
   return (
-    <div
-      data-testid="skeleton-modal-overlay"
-      role="status"
-      aria-busy="true"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4"
+    <SkeletonOverlayFrame
+      testId="skeleton-modal-overlay"
+      label={label}
+      backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4"
+      panelClassName={`flex max-h-[calc(100dvh-2rem)] w-full flex-col gap-5 rounded-panel bg-raised p-8 text-text shadow-2xl ${widthClass}`}
     >
-      <div
-        className={`flex max-h-[calc(100dvh-2rem)] w-full flex-col gap-5 rounded-panel bg-raised p-8 text-text shadow-2xl ${widthClass}`}
-      >
-        <span className="sr-only">{label}</span>
-        <div aria-hidden="true" className="flex flex-col gap-5">
-          <SkeletonText className="h-6 w-48" />
-          <SkeletonText className="h-4 w-3/4" />
-          <div className="flex flex-col gap-3">
-            <SkeletonText className="h-3.5 w-28" />
-            <Skeleton className="h-11 w-full rounded-button" />
-          </div>
-          <div className="flex flex-col gap-3">
-            <SkeletonText className="h-3.5 w-24" />
-            <Skeleton className="h-11 w-full rounded-button" />
-          </div>
-          <div className="flex justify-end gap-3 pt-2">
-            <Skeleton className="h-11 w-24 rounded-button" />
-            <Skeleton className="h-11 w-28 rounded-button" />
-          </div>
+      <div aria-hidden="true" className="flex flex-col gap-5">
+        <SkeletonText className="h-6 w-48" />
+        <SkeletonText className="h-4 w-3/4" />
+        <div className="flex flex-col gap-3">
+          <SkeletonText className="h-3.5 w-28" />
+          <Skeleton className="h-11 w-full rounded-button" />
+        </div>
+        <div className="flex flex-col gap-3">
+          <SkeletonText className="h-3.5 w-24" />
+          <Skeleton className="h-11 w-full rounded-button" />
+        </div>
+        <div className="flex justify-end gap-3 pt-2">
+          <Skeleton className="h-11 w-24 rounded-button" />
+          <Skeleton className="h-11 w-28 rounded-button" />
         </div>
       </div>
-    </div>
+    </SkeletonOverlayFrame>
   );
 }
 
@@ -314,26 +427,23 @@ export function SkeletonSheetOverlay({
 }) {
   const widthClass = width === 'wide' ? 'sm:max-w-xl' : 'sm:max-w-md';
   return (
-    <div
-      data-testid="skeleton-sheet-overlay"
-      role="status"
-      aria-busy="true"
-      className="fixed inset-0 z-50 flex justify-end bg-scrim"
+    <SkeletonOverlayFrame
+      testId="skeleton-sheet-overlay"
+      label={label}
+      backdropClassName="fixed inset-0 z-50 flex justify-end bg-scrim"
+      panelClassName={`flex h-dvh w-full flex-col bg-raised text-text shadow-2xl ${widthClass}`}
     >
-      <div className={`flex h-dvh w-full flex-col bg-raised text-text shadow-2xl ${widthClass}`}>
-        <span className="sr-only">{label}</span>
-        <div aria-hidden="true" className="flex items-center justify-between gap-4 px-6 pt-4 pb-2">
-          <SkeletonText className="h-6 w-24" />
-          <Skeleton className="size-11 rounded-button" />
-        </div>
-        <div aria-hidden="true" className="flex flex-1 flex-col gap-5 overflow-hidden px-6 pt-3 pb-8">
-          <div className="flex items-center justify-between gap-3">
-            <SkeletonText className="h-4 w-24" />
-            <Skeleton className="h-11 w-24 rounded-button" />
-          </div>
-          <SkeletonAlertList count={3} />
-        </div>
+      <div aria-hidden="true" className="flex items-center justify-between gap-4 px-6 pt-4 pb-2">
+        <SkeletonText className="h-6 w-24" />
+        <Skeleton className="size-11 rounded-button" />
       </div>
-    </div>
+      <div aria-hidden="true" className="flex flex-1 flex-col gap-5 overflow-hidden px-6 pt-3 pb-8">
+        <div className="flex items-center justify-between gap-3">
+          <SkeletonText className="h-4 w-24" />
+          <Skeleton className="h-11 w-24 rounded-button" />
+        </div>
+        <SkeletonAlertList count={3} />
+      </div>
+    </SkeletonOverlayFrame>
   );
 }
