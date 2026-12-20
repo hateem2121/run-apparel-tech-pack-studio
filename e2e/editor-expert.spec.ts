@@ -158,7 +158,8 @@ test('every tool from All settings works inside the Expert measurement table and
   await settings.getByRole('button', { name: 'Done', exact: true }).click();
 
   // 6. Bulk check on the first measurement (which has baseSizeValue 54)
-  await table.getByRole('button', { name: 'Bulk check' }).click();
+  await table.getByRole('button', { name: 'Actions' }).click();
+  await page.getByRole('menuitem', { name: 'Bulk check' }).click();
   const bulk = page.getByRole('dialog', { name: 'Bulk check measurements' });
   await bulk.getByRole('checkbox', { name: new RegExp(firstPom.pomCode) }).check();
   await bulk.getByRole('textbox', { name: /Check note/ }).fill('Measured proto sample');

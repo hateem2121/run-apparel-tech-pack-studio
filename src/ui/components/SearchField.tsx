@@ -22,7 +22,9 @@ export function SearchField({ label, value, onChange, placeholder, hideLabel, in
           data-ui
           data-testid={inputTestId}
           placeholder={placeholder}
-          className="h-12 w-full rounded-button border border-line-control bg-raised pr-12 pl-10 text-body text-text outline-hidden placeholder:text-muted data-focused:outline-3 data-focused:outline-solid data-focused:outline-offset-2 data-focused:outline-focus [&::-webkit-search-cancel-button]:appearance-none"
+          className={`h-12 w-full rounded-button border border-line-control bg-raised pl-10 text-body text-text outline-hidden placeholder:text-muted data-focused:outline-3 data-focused:outline-solid data-focused:outline-offset-2 data-focused:outline-focus [&::-webkit-search-cancel-button]:appearance-none ${
+            value ? 'pr-12' : 'pr-4'
+          }`}
         />
         <Button
           aria-label="Clear search"

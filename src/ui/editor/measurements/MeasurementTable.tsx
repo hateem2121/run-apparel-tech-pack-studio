@@ -5,20 +5,7 @@ import {
   tableFeatures,
   useTable,
 } from '@tanstack/react-table';
-import {
-  ArrowDown,
-  ArrowUp,
-  Calculator,
-  CheckSquare,
-  Copy,
-  Link2,
-  LockOpen,
-  MoreHorizontal,
-  Plus,
-  RotateCcw,
-  Shirt,
-  SlidersHorizontal,
-} from 'lucide-react';
+import { Link2, LockOpen, MoreHorizontal, Plus, RotateCcw, Shirt, SlidersHorizontal } from 'lucide-react';
 import {
   type ClipboardEvent,
   type KeyboardEvent,
@@ -46,6 +33,7 @@ import type { ValidationFinding } from '../../../domain/validationEngine';
 import { Button } from '../../components/Button';
 import { DeferredMenu } from '../../components/DeferredMenu';
 import { SearchField } from '../../components/SearchField';
+import { Sheet } from '../../components/Sheet';
 import { TERMS } from '../../copy/terms';
 import {
   type ConsumeFocusTarget,
@@ -216,9 +204,22 @@ export function MeasurementTable({
   const [diagramOpen, setDiagramOpen] = useState(
     () => typeof window !== 'undefined' && window.matchMedia('(min-width: 1536px)').matches,
   );
+  const [isWideDiagramViewport, setIsWideDiagramViewport] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(min-width: 1536px)').matches,
+  );
   const [scrollShadows, setScrollShadows] = useState({ left: false, right: false });
   const scrollRegionRef = useRef<HTMLDivElement | null>(null);
+  const diagramButtonRef = useRef<HTMLButtonElement | null>(null);
   const lastConsumedNonceRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const media = window.matchMedia('(min-width: 1536px)');
+    const sync = () => setIsWideDiagramViewport(media.matches);
+    sync();
+    media.addEventListener('change', sync);
+    return () => media.removeEventListener('change', sync);
+  }, []);
 
   const resolvedActor = actor ?? { userId: actorId, displayName: 'User', role: 'customer' as WorkspaceRole };
 
@@ -749,29 +750,17 @@ export function MeasurementTable({
     setBulkOpen(true);
   };
 
-  const mobileMenuItems = [
-    {
-      id: 'row-settings',
-      textValue: activePom ? `Row settings (${activePom.pomCode})` : 'Row settings',
-      content: activePom ? `Row settings (${activePom.pomCode})` : 'Row settings',
-    },
-    ...(!isReadOnly
-      ? [
-          { id: 'move-up', textValue: 'Move up', content: 'Move up' },
-          { id: 'move-down', textValue: 'Move down', content: 'Move down' },
-          { id: 'duplicate-row', textValue: 'Duplicate row', content: 'Duplicate row' },
-          { id: 'bulk-check', textValue: 'Bulk check', content: 'Bulk check' },
-          { id: 'recalculate', textValue: 'Recalculate sizes', content: 'Recalculate sizes' },
-        ]
-      : []),
-    {
-      id: 'toggle-diagram',
-      textValue: diagramOpen ? 'Hide diagram' : 'Show diagram',
-      content: diagramOpen ? 'Hide diagram' : 'Show diagram',
-    },
-  ];
-  const mobileDisabledKeys = [
-    ...(!activePom ? ['row-settings', 'duplicate-row'] : []),
+  const desktopActionItems = !isReadOnly
+    ? [
+        { id: 'move-up', textValue: 'Move up', content: 'Move up' },
+        { id: 'move-down', textValue: 'Move down', content: 'Move down' },
+        { id: 'duplicate-row', textValue: 'Duplicate row', content: 'Duplicate row' },
+        { id: 'bulk-check', textValue: 'Bulk check', content: 'Bulk check' },
+        { id: 'recalculate', textValue: 'Recalculate sizes', content: 'Recalculate sizes' },
+      ]
+    : [];
+  const desktopDisabledKeys = [
+    ...(!activePom ? ['duplicate-row'] : []),
     ...(!activePom || isSearchFiltered || activeGlobalIndex <= 0 ? ['move-up'] : []),
     ...(!activePom || isSearchFiltered || activeGlobalIndex < 0 || activeGlobalIndex >= sortedRows.length - 1
       ? ['move-down']
@@ -779,7 +768,22 @@ export function MeasurementTable({
     ...(!isReadOnly && rows.length === 0 ? ['bulk-check'] : []),
   ];
 
-  const handleMobileAction = (actionKey: string) => {
+  const mobileMenuItems = [
+    {
+      id: 'row-settings',
+      textValue: activePom ? `Row settings (${activePom.pomCode})` : 'Row settings',
+      content: activePom ? `Row settings (${activePom.pomCode})` : 'Row settings',
+    },
+    ...desktopActionItems,
+    {
+      id: 'toggle-diagram',
+      textValue: diagramOpen ? 'Hide diagram' : 'Show diagram',
+      content: diagramOpen ? 'Hide diagram' : 'Show diagram',
+    },
+  ];
+  const mobileDisabledKeys = [...(!activePom ? ['row-settings'] : []), ...desktopDisabledKeys];
+
+  const handleToolbarAction = (actionKey: string) => {
     if (actionKey === 'row-settings') openRowSettings();
     else if (actionKey === 'move-up') handleMoveRow('up');
     else if (actionKey === 'move-down') handleMoveRow('down');
@@ -1006,10 +1010,10 @@ export function MeasurementTable({
     <div className="flex flex-col gap-3 sm:gap-4 font-display text-body text-text" data-testid="measurement-table">
       {/* Toolbar: search, add, row settings, bulk check, recalculate, diagram toggle */}
       <div
-        className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2"
+        className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-1.5"
         data-testid="measurement-table-toolbar"
       >
-        <div className="w-full sm:w-64 sm:shrink-0">
+        <div className="w-full sm:min-w-56 sm:flex-1 sm:max-w-72">
           <SearchField
             label="Search measurements"
             hideLabel
@@ -1040,57 +1044,38 @@ export function MeasurementTable({
             }
             items={mobileMenuItems}
             disabledKeys={mobileDisabledKeys}
-            onAction={(actionKey) => handleMobileAction(String(actionKey))}
+            onAction={(actionKey) => handleToolbarAction(String(actionKey))}
           />
         </div>
-        {/* Desktop & tablet inline actions (>= sm) */}
+        {/* Desktop & tablet single-row actions (>= sm) */}
         <div className="hidden sm:contents">
-          <Button size="small" isDisabled={!activePom} onPress={openRowSettings}>
+          {!isReadOnly && (
+            <Button size="compact" onPress={handleAddRow}>
+              <Plus className="size-4" aria-hidden />
+              Add measurement
+            </Button>
+          )}
+          <Button size="compact" isDisabled={!activePom} onPress={openRowSettings}>
             <SlidersHorizontal className="size-4" aria-hidden />
             {activePom ? `Row settings (${activePom.pomCode})` : 'Row settings'}
           </Button>
           {!isReadOnly && (
-            <>
-              <Button size="small" onPress={handleAddRow}>
-                <Plus className="size-4" aria-hidden />
-                Add measurement
-              </Button>
-              <Button
-                size="small"
-                variant="quiet"
-                isDisabled={!activePom || isSearchFiltered || activeGlobalIndex <= 0}
-                onPress={() => handleMoveRow('up')}
-              >
-                <ArrowUp className="size-4" aria-hidden />
-                Move up
-              </Button>
-              <Button
-                size="small"
-                variant="quiet"
-                isDisabled={
-                  !activePom || isSearchFiltered || activeGlobalIndex < 0 || activeGlobalIndex >= sortedRows.length - 1
-                }
-                onPress={() => handleMoveRow('down')}
-              >
-                <ArrowDown className="size-4" aria-hidden />
-                Move down
-              </Button>
-              <Button size="small" variant="quiet" isDisabled={!activePom} onPress={handleDuplicateRow}>
-                <Copy className="size-4" aria-hidden />
-                Duplicate row
-              </Button>
-              <Button size="small" variant="quiet" isDisabled={rows.length === 0} onPress={openBulkCheck}>
-                <CheckSquare className="size-4" aria-hidden />
-                Bulk check
-              </Button>
-              <Button size="small" variant="quiet" onPress={handleRecalculateAll}>
-                <Calculator className="size-4" aria-hidden />
-                Recalculate sizes
-              </Button>
-            </>
+            <DeferredMenu
+              label="Table actions"
+              trigger={
+                <Button size="compact">
+                  <MoreHorizontal className="size-4" aria-hidden />
+                  Actions
+                </Button>
+              }
+              items={desktopActionItems}
+              disabledKeys={desktopDisabledKeys}
+              onAction={(actionKey) => handleToolbarAction(String(actionKey))}
+            />
           )}
           <Button
-            size="small"
+            ref={diagramButtonRef}
+            size="compact"
             aria-pressed={diagramOpen}
             onPress={() => setDiagramOpen((open) => !open)}
             className="sm:ml-auto"
@@ -1142,10 +1127,10 @@ export function MeasurementTable({
         <p className="rounded-card bg-raised p-4 text-label text-muted">
           {searchQuery.trim() ? 'No measurements match your search.' : 'No measurements added yet.'}
         </p>
-      ) : diagramOpen ? (
-        <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_20rem] xl:items-start">
+      ) : diagramOpen && isWideDiagramViewport ? (
+        <div className="grid gap-6 2xl:grid-cols-[minmax(0,1fr)_20rem] 2xl:items-start">
           {tableContainer}
-          <div className="order-first xl:order-last">
+          <div className="order-first 2xl:order-last">
             <MeasurementDiagramPanel
               project={project}
               rows={rows}
@@ -1161,6 +1146,40 @@ export function MeasurementTable({
         </div>
       ) : (
         tableContainer
+      )}
+
+      {/* Slide-over diagram sheet below 2xl so all size columns remain visible */}
+      {diagramOpen && !isWideDiagramViewport && rows.length > 0 && (
+        <Sheet
+          isOpen
+          onOpenChange={(open) => {
+            if (!open) {
+              setDiagramOpen(false);
+              window.requestAnimationFrame(() => {
+                const btn = diagramButtonRef.current;
+                if (btn && btn.offsetParent !== null) {
+                  btn.focus();
+                }
+              });
+            }
+          }}
+          title="Where to measure"
+          width="narrow"
+        >
+          <MeasurementDiagramPanel
+            project={project}
+            rows={rows}
+            activePom={activePom ?? rows[0]}
+            isReadOnly={isReadOnly}
+            inSheet
+            onSelectPom={(pomId) => {
+              focusWanted.current = false;
+              const idx = pageRows.findIndex((r) => r.id === pomId);
+              if (idx >= 0) setActive((prev) => ({ ...prev, row: idx }));
+            }}
+            onChangeProjectDraft={onChangeProjectDraft}
+          />
+        </Sheet>
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-3">

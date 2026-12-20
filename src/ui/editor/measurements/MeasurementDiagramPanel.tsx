@@ -21,6 +21,8 @@ export type MeasurementDiagramPanelProps = {
   rows: PointOfMeasure[];
   activePom: PointOfMeasure | undefined;
   isReadOnly: boolean;
+  /** When rendered inside a Sheet that already provides the "Where to measure" title and surface padding. */
+  inSheet?: boolean;
   onSelectPom(pomId: string): void;
   onChangeProjectDraft(next: TechPackProject): void;
 };
@@ -36,6 +38,7 @@ export function MeasurementDiagramPanel({
   rows,
   activePom,
   isReadOnly,
+  inSheet = false,
   onSelectPom,
   onChangeProjectDraft,
 }: MeasurementDiagramPanelProps) {
@@ -305,7 +308,7 @@ export function MeasurementDiagramPanel({
     <aside
       aria-label="Visual measurement guide"
       data-testid="measurement-diagram-panel"
-      className="flex flex-col gap-3 rounded-card bg-raised p-4"
+      className={inSheet ? 'flex flex-col gap-3' : 'flex flex-col gap-3 rounded-card bg-raised p-4'}
     >
       <div
         role="status"
@@ -318,7 +321,7 @@ export function MeasurementDiagramPanel({
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <p className="m-0 text-label font-bold text-text">Where to measure</p>
+          {!inSheet && <p className="m-0 text-label font-bold text-text">Where to measure</p>}
           <p className="m-0 text-label text-muted">
             {activePom ? `${activePom.pomCode} · ${activePom.name}` : spec.title}
           </p>
