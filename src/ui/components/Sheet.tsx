@@ -20,22 +20,26 @@ const WIDTHS = { narrow: 'sm:max-w-md', wide: 'sm:max-w-xl' };
  */
 export function Sheet({ title, children, width = 'narrow', ...overlayProps }: SheetProps) {
   return (
-    <ModalOverlay {...overlayProps} isDismissable className="fixed inset-0 z-50 flex justify-end bg-text/40">
+    <ModalOverlay
+      {...overlayProps}
+      isDismissable
+      className="fixed inset-0 z-50 flex justify-end bg-scrim motion-safe:data-entering:animate-backdrop-in motion-safe:data-exiting:animate-backdrop-out"
+    >
       <Modal
-        className={`flex h-dvh w-full flex-col bg-raised text-text shadow-2xl motion-safe:data-entering:animate-sheet-in ${WIDTHS[width]}`}
+        className={`flex h-dvh w-full flex-col bg-raised text-text shadow-2xl motion-safe:data-entering:animate-sheet-in motion-safe:data-exiting:animate-sheet-out ${WIDTHS[width]}`}
       >
         <AriaDialog className="flex min-h-0 flex-1 flex-col outline-hidden">
           {({ close }) => (
             <>
-              <div className="flex items-center justify-between gap-4 px-6 pt-4 pb-2 short:px-4 short:py-2">
-                <Heading slot="title" className="font-display text-[22px] font-bold short:text-[18px]">
+              <div className="flex items-center justify-between gap-4 px-safe-6 pt-safe-4 pb-2 short:px-safe-4 short:pt-safe-2 short:pb-2">
+                <Heading slot="title" className="font-display text-title font-bold short:text-subhead">
                   {title}
                 </Heading>
                 <Button variant="quiet" aria-label="Close" onPress={close} className="px-0">
                   <X aria-hidden className="size-6" />
                 </Button>
               </div>
-              <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-6 pt-2 pb-8 short:gap-3 short:px-4 short:pb-3">
+              <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-safe-6 pt-2 pb-safe-8 short:gap-3 short:px-safe-4 short:pb-safe-3">
                 {typeof children === 'function' ? children(close) : children}
               </div>
             </>

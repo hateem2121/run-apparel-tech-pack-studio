@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 import { axeViolations, measureScreen, type ScreenMetrics } from './support/metrics.ts';
 import { devHeaders, setTheme, signInAs } from './support/studio.ts';
 
@@ -28,7 +28,8 @@ function expectCalm(m: ScreenMetrics, label: string, width: number) {
   expect.soft(m.primaryButtons, `${label}: main buttons`).toBeLessThanOrEqual(1);
   expect.soft(m.pctUppercaseText, `${label}: text in capitals`).toBeLessThanOrEqual(10);
   expect.soft(m.sideways, `${label}: page scrolls sideways`).toBe(false);
-  if (width <= 390) expect.soft(m.controlsOnFirstScreen, `${label}: controls on a phone's first screen`).toBeLessThanOrEqual(15);
+  if (width <= 390)
+    expect.soft(m.controlsOnFirstScreen, `${label}: controls on a phone's first screen`).toBeLessThanOrEqual(15);
 }
 
 let counter = 0;
@@ -41,7 +42,11 @@ async function makePack(page: Page) {
   });
   expect(res.status(), await res.text()).toBe(201);
   const { project } = await res.json();
-  return { id: project.id as string, name: project.style.styleName as string, revision: project.revisionNumber as number };
+  return {
+    id: project.id as string,
+    name: project.style.styleName as string,
+    revision: project.revisionNumber as number,
+  };
 }
 
 /** A pack with changes requested gives Alpha an unread alert and a "Changes requested" card. */
@@ -49,14 +54,30 @@ async function changesRequested(page: Page) {
   const pack = await makePack(page);
   const sent = await page.request.post(`/api/v1/projects/${pack.id}/submissions`, {
     headers: devHeaders('customer_alpha'),
-    data: { includeSubmissionPdf: false, expectedRevision: pack.revision, confirmedByUser: true, idempotencyKey: `gate2-${pack.id}` },
+    data: {
+      includeSubmissionPdf: false,
+      expectedRevision: pack.revision,
+      confirmedByUser: true,
+      idempotencyKey: `gate2-${pack.id}`,
+    },
   });
   expect(sent.ok(), await sent.text()).toBe(true);
   const submissionId = (await sent.json()).submission.id as string;
-  expect((await page.request.post(`/api/v1/submissions/${submissionId}/start-review`, { headers: devHeaders('run_staff'), data: {} })).ok()).toBe(true);
+  expect(
+    (
+      await page.request.post(`/api/v1/submissions/${submissionId}/start-review`, {
+        headers: devHeaders('run_staff'),
+        data: {},
+      })
+    ).ok(),
+  ).toBe(true);
   const decided = await page.request.post(`/api/v1/submissions/${submissionId}/decisions`, {
     headers: devHeaders('run_staff'),
-    data: { decision: 'revision_requested', rationale: 'Gate check: please confirm the hood depth.', associatedFeedbackIds: [] },
+    data: {
+      decision: 'revision_requested',
+      rationale: 'Gate check: please confirm the hood depth.',
+      associatedFeedbackIds: [],
+    },
   });
   expect(decided.ok(), await decided.text()).toBe(true);
   return pack;
@@ -101,7 +122,9 @@ async function realAccount(page: Page, width: number) {
     data: { bootstrapSecret: SETUP_CODE, email: ADMIN.email, displayName: ADMIN.name, password: ADMIN.password },
   });
   if (!boot.ok()) {
-    const login = await page.request.post(`${AUTH}/api/v1/auth/login`, { data: { email: ADMIN.email, password: ADMIN.password } });
+    const login = await page.request.post(`${AUTH}/api/v1/auth/login`, {
+      data: { email: ADMIN.email, password: ADMIN.password },
+    });
     expect(login.ok(), await login.text()).toBe(true);
   }
   await page.goto(`${AUTH}/?view=account`);
@@ -116,7 +139,7 @@ async function signedOut(page: Page, width: number) {
 }
 
 test.describe('gate 2', () => {
-  test.beforeEach(({}, testInfo) => {
+  test.beforeEach(({ baseURL: _baseURL }, testInfo) => {
     test.skip(testInfo.project.name !== 'desktop', 'Widths are set here; one project runs the gate.');
   });
 

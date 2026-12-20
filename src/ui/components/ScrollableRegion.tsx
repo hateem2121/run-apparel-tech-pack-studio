@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type ComponentPropsWithRef } from 'react';
+import { type ComponentPropsWithRef, useCallback, useEffect, useRef, useState } from 'react';
 
-export type ScrollableRegionProps = Omit<ComponentPropsWithRef<'div'>, 'role' | 'tabIndex' | 'aria-label'> & {
+export type ScrollableRegionProps = Omit<ComponentPropsWithRef<'section'>, 'role' | 'tabIndex' | 'aria-label'> & {
   'aria-label': string;
 };
 
@@ -9,18 +9,12 @@ export type ScrollableRegionProps = Omit<ComponentPropsWithRef<'div'>, 'role' | 
  * Adds `tabIndex={0}` only when content actually overflows horizontally or vertically,
  * avoiding unnecessary Tab stops when everything fits, and supports four-way arrow panning.
  */
-export function ScrollableRegion({
-  ref,
-  className,
-  onKeyDown,
-  children,
-  ...props
-}: ScrollableRegionProps) {
-  const regionRef = useRef<HTMLDivElement | null>(null);
+export function ScrollableRegion({ ref, className, onKeyDown, children, ...props }: ScrollableRegionProps) {
+  const regionRef = useRef<HTMLElement | null>(null);
   const [isOverflowing, setIsOverflowing] = useState(false);
 
   const assignRef = useCallback(
-    (node: HTMLDivElement | null) => {
+    (node: HTMLElement | null) => {
       regionRef.current = node;
       if (typeof ref === 'function') {
         ref(node);
@@ -36,14 +30,11 @@ export function ScrollableRegion({
     if (!region) return;
 
     const measure = () => {
-      const overflowing =
-        region.scrollWidth > region.clientWidth + 1 ||
-        region.scrollHeight > region.clientHeight + 1;
-      setIsOverflowing(prev => (prev === overflowing ? prev : overflowing));
+      const overflowing = region.scrollWidth > region.clientWidth + 1 || region.scrollHeight > region.clientHeight + 1;
+      setIsOverflowing((prev) => (prev === overflowing ? prev : overflowing));
     };
 
-    const resizeObserver =
-      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    const resizeObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
 
     const observeChildren = () => {
       if (!resizeObserver) return;
@@ -74,10 +65,10 @@ export function ScrollableRegion({
   }, []);
 
   return (
-    <div
+    // biome-ignore lint/a11y/noStaticElementInteractions: landmark <section> receives tabIndex={0} only when overflowing and supports WCAG 2.2 SC 2.1.1 G202 arrow-key scrolling
+    <section
       {...props}
       ref={assignRef}
-      role="region"
       tabIndex={isOverflowing ? 0 : undefined}
       className={[
         'overflow-auto outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus',
@@ -85,7 +76,7 @@ export function ScrollableRegion({
       ]
         .filter(Boolean)
         .join(' ')}
-      onKeyDown={event => {
+      onKeyDown={(event) => {
         onKeyDown?.(event);
         if (event.defaultPrevented || !isOverflowing || event.target !== event.currentTarget) {
           return;
@@ -122,6 +113,6 @@ export function ScrollableRegion({
       }}
     >
       {children}
-    </div>
+    </section>
   );
 }

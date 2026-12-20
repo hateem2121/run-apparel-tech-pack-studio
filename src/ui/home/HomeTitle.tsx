@@ -13,23 +13,39 @@ import { HOME } from '../copy/terms';
 export function HomeFrame({ children }: { children: ReactNode }) {
   // The home paints its own ground: the old page around it keeps a fixed light colour until every screen is rebuilt.
   return (
-    <div data-testid="projects-home" className="mx-auto flex w-full max-w-6xl flex-col gap-8 rounded-panel bg-bg p-4 font-display text-body text-text sm:p-8">
+    <div
+      data-testid="projects-home"
+      className="mx-auto flex w-full max-w-6xl flex-col gap-8 rounded-panel bg-bg p-4 font-display text-body text-text sm:p-8"
+    >
       {children}
     </div>
   );
 }
 
-export function HomeTitle({ organizationName, onNewPack }: { organizationName: string; onNewPack?: () => void }) {
+export function HomeTitle({
+  organizationName,
+  onNewPack,
+  onImportPack,
+}: {
+  organizationName: string;
+  onNewPack?: () => void;
+  onImportPack?: () => void;
+}) {
   return (
     <div className="flex flex-wrap items-end justify-between gap-4">
       <div className="flex flex-col gap-1">
-        <p className="font-mono text-[13px] text-muted">{organizationName}</p>
-        <h1 className="text-[28px] font-bold">{HOME.title}</h1>
+        <p className="font-mono text-meta text-muted">{organizationName}</p>
+        <h1 className="text-display font-bold">{HOME.title}</h1>
       </div>
-      {onNewPack && (
-        <Button variant="primary" onPress={onNewPack}>
-          {HOME.newPack}
-        </Button>
+      {(onNewPack || onImportPack) && (
+        <div className="flex flex-wrap items-center gap-3">
+          {onImportPack && <Button onPress={onImportPack}>{HOME.importPack}</Button>}
+          {onNewPack && (
+            <Button variant="primary" onPress={onNewPack}>
+              {HOME.newPack}
+            </Button>
+          )}
+        </div>
       )}
     </div>
   );
@@ -48,6 +64,11 @@ export function filterIsSet(filter: ProjectListFilter): boolean {
 }
 
 /** A first visit: nothing to list and nothing filtered. The empty state then owns the main button. */
-export function isFirstVisit(projects: ProjectListEntry[], isLoading: boolean, error: string | null, filter: ProjectListFilter): boolean {
+export function isFirstVisit(
+  projects: ProjectListEntry[],
+  isLoading: boolean,
+  error: string | null,
+  filter: ProjectListFilter,
+): boolean {
   return !isLoading && !error && projects.length === 0 && !filterIsSet(filter);
 }

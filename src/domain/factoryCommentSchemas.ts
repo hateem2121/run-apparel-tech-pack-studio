@@ -6,7 +6,7 @@ import { z } from 'zod';
  * Factory-facing text stays in English.
  */
 
-export const FACTORY_COMMENT_FILE_FORMAT = 'run-apparel-factory-comments-v1' as const;
+const FACTORY_COMMENT_FILE_FORMAT = 'run-apparel-factory-comments-v1' as const;
 
 /** The file the reading copy saves. Treated as untrusted input and checked field by field. */
 export const FactoryCommentFileSchema = z.object({
@@ -17,10 +17,15 @@ export const FactoryCommentFileSchema = z.object({
   author: z.string().trim().min(1).max(120),
   factory: z.string().trim().max(140).default(''),
   savedAt: z.string().max(40).default(''),
-  comments: z.array(z.object({
-    about: z.string().trim().max(160).default('General'),
-    text: z.string().trim().min(1).max(2000),
-  })).min(1).max(200),
+  comments: z
+    .array(
+      z.object({
+        about: z.string().trim().max(160).default('General'),
+        text: z.string().trim().min(1).max(2000),
+      }),
+    )
+    .min(1)
+    .max(200),
 });
 export type FactoryCommentFile = z.infer<typeof FactoryCommentFileSchema>;
 
@@ -31,7 +36,7 @@ export const FactoryCommentMentionSchema = z.object({
 });
 export type FactoryCommentMention = z.infer<typeof FactoryCommentMentionSchema>;
 
-export const FactoryCommentReplySchema = z.object({
+const FactoryCommentReplySchema = z.object({
   id: z.string().min(1),
   authorUserId: z.string().min(1),
   authorName: z.string().max(120),

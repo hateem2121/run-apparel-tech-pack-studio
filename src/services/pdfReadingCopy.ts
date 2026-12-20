@@ -1,6 +1,6 @@
+import { pdfLanguageParts } from '../domain/pdfEastAsianText';
 import type { PdfDocumentLayoutModel, PdfSectionContentBlock, PdfTableBlockModel } from '../domain/pdfPublishingEngine';
 import type { PdfEastAsianLocale } from '../domain/pdfPublishingSchemas';
-import { pdfLanguageParts } from '../domain/pdfEastAsianText';
 
 const tableKeyboardScript = `document.addEventListener('keydown', event => {
   const region = event.target;
@@ -52,8 +52,12 @@ export const commentFormScript = `(() => {
 export const commentFormScriptHash = 'QCOz/aQKergcpUbomkHgLrWQhlhafUx37qrAxMSMV14=';
 
 function escapeHtml(value: string) {
-  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
 }
 
 type RenderText = (value: string) => string;
@@ -62,20 +66,26 @@ function renderTable(table: PdfTableBlockModel, id: string, renderText: RenderTe
   const { columns, rows, tableTitle, tableSubtitle } = table;
   if (!columns.length) return '';
   const tableWidth = columns.reduce((total, column) => total + column.widthPt, 0);
-  const columnSizes = columns.map(column => `<col style="width:${(column.widthPt / tableWidth * 100).toFixed(3)}%">`).join('');
-  const heading = columns.map(column => `<th scope="col" dir="auto">${renderText(column.header)}</th>`).join('');
-  const body = rows.map((row, rowIndex) => {
-    const cells = columns.map(column => {
-      const value = row[column.key] ?? '—';
-      const language = table.rowLanguages?.[rowIndex]?.[column.key];
-      const content = language ? escapeHtml(value) : renderText(value);
-      const style = `${column.isMonospace ? ' class="technical-value"' : ''}${language ? ` lang="${escapeHtml(language)}"` : ''}`;
-      return column.isRowHeader && value.trim() && value !== '—'
-        ? `<th scope="row"${style} dir="auto">${content}</th>`
-        : `<td${style} dir="auto">${content}</td>`;
-    }).join('');
-    return `<tr>${cells}</tr>`;
-  }).join('\n');
+  const columnSizes = columns
+    .map((column) => `<col style="width:${((column.widthPt / tableWidth) * 100).toFixed(3)}%">`)
+    .join('');
+  const heading = columns.map((column) => `<th scope="col" dir="auto">${renderText(column.header)}</th>`).join('');
+  const body = rows
+    .map((row, rowIndex) => {
+      const cells = columns
+        .map((column) => {
+          const value = row[column.key] ?? '—';
+          const language = table.rowLanguages?.[rowIndex]?.[column.key];
+          const content = language ? escapeHtml(value) : renderText(value);
+          const style = `${column.isMonospace ? ' class="technical-value"' : ''}${language ? ` lang="${escapeHtml(language)}"` : ''}`;
+          return column.isRowHeader && value.trim() && value !== '—'
+            ? `<th scope="row"${style} dir="auto">${content}</th>`
+            : `<td${style} dir="auto">${content}</td>`;
+        })
+        .join('');
+      return `<tr>${cells}</tr>`;
+    })
+    .join('\n');
   return `
     <h3 id="${id}" dir="auto">${renderText(tableTitle)}</h3>
     ${tableSubtitle ? `<p id="${id}-note" class="detail" dir="auto">${renderText(tableSubtitle)}</p>` : ''}
@@ -89,44 +99,58 @@ function renderTable(table: PdfTableBlockModel, id: string, renderText: RenderTe
     </div>`;
 }
 
-function renderBlock(block: PdfSectionContentBlock, id: string, drawingSectionAnchor: string | null, renderText: RenderText): string {
+function renderBlock(
+  block: PdfSectionContentBlock,
+  id: string,
+  drawingSectionAnchor: string | null,
+  renderText: RenderText,
+): string {
   switch (block.kind) {
     case 'table':
       return renderTable(block, id, renderText);
     case 'key_value_grid':
       return `
         ${block.title ? `<h3 dir="auto">${renderText(block.title)}</h3>` : ''}
-        <dl class="values">${block.items.map(item => `
-          <div><dt dir="auto">${renderText(item.label)}</dt><dd dir="auto">${renderText(item.value)}</dd></div>`).join('')}
+        <dl class="values">${block.items
+          .map(
+            (item) => `
+          <div><dt dir="auto">${renderText(item.label)}</dt><dd dir="auto">${renderText(item.value)}</dd></div>`,
+          )
+          .join('')}
         </dl>`;
     case 'warning_box':
       return `
         <h3 dir="auto">${renderText(block.title)}</h3>
-        <ul class="notices">${block.items.map(item => `<li dir="auto">${renderText(item)}</li>`).join('')}</ul>`;
+        <ul class="notices">${block.items.map((item) => `<li dir="auto">${renderText(item)}</li>`).join('')}</ul>`;
     case 'drawing_panel': {
       const drawing = block.drawing;
       const title = `<h3 dir="auto">${renderText(drawing.title)} · ${renderText(drawing.viewType)} view</h3>`;
       if (block.notesInDrawingsSection && drawingSectionAnchor) {
         return `${title}<p><a href="#${drawingSectionAnchor}" tabindex="0">Read the drawing notes</a></p>`;
       }
-      const labels = drawing.vectorPrimitives.flatMap(primitive =>
-        primitive.kind === 'text' && primitive.textValue?.trim() ? [primitive.textValue] : []);
+      const labels = drawing.vectorPrimitives.flatMap((primitive) =>
+        primitive.kind === 'text' && primitive.textValue?.trim() ? [primitive.textValue] : [],
+      );
       return `
         ${title}
         <p dir="auto">${renderText(drawing.illustrativeDisclaimer)}</p>
-        ${labels.length ? `<h4>Labels on the drawing</h4>
-          <ul>${labels.map(label => `<li dir="auto">${renderText(label)}</li>`).join('')}</ul>` : ''}
+        ${
+          labels.length
+            ? `<h4>Labels on the drawing</h4>
+          <ul>${labels.map((label) => `<li dir="auto">${renderText(label)}</li>`).join('')}</ul>`
+            : ''
+        }
         ${drawing.unsupportedRasterOrFilterConstructs.length ? `<p>Drawing elements that may display differently: ${renderText(drawing.unsupportedRasterOrFilterConstructs.join(', '))}</p>` : ''}`;
     }
     case 'image_gallery':
       return `
         <h3 dir="auto">${renderText(block.title)}</h3>
-        <ul>${block.items.map(item => `<li dir="auto">${renderText(item.caption)}${item.subcaption ? ` — ${renderText(item.subcaption)}` : ''}</li>`).join('')}</ul>`;
+        <ul>${block.items.map((item) => `<li dir="auto">${renderText(item.caption)}${item.subcaption ? ` — ${renderText(item.subcaption)}` : ''}</li>`).join('')}</ul>`;
   }
 }
 
 function commentTopics(model: PdfDocumentLayoutModel): string[] {
-  const topics = ['General', ...model.sections.map(section => section.sectionTitle)];
+  const topics = ['General', ...model.sections.map((section) => section.sectionTitle)];
   for (const section of model.sections) {
     if (section.sectionId !== 'measurements') continue;
     for (const block of section.blocks) {
@@ -138,12 +162,15 @@ function commentTopics(model: PdfDocumentLayoutModel): string[] {
       }
     }
   }
-  return [...new Set(topics)].map(topic => topic.slice(0, 160));
+  return [...new Set(topics)].map((topic) => topic.slice(0, 160));
 }
 
 function renderCommentForm(model: PdfDocumentLayoutModel, renderText: RenderText): string {
-  const data = JSON.stringify({ styleCode: model.styleCode, revisionLabel: model.revisionLabel, generatedAt: model.generatedAt })
-    .replaceAll('<', '\\u003c');
+  const data = JSON.stringify({
+    styleCode: model.styleCode,
+    revisionLabel: model.revisionLabel,
+    generatedAt: model.generatedAt,
+  }).replaceAll('<', '\\u003c');
   return `
 <section id="comments" aria-labelledby="comments-heading">
   <h2 id="comments-heading">Send comments back</h2>
@@ -152,7 +179,9 @@ function renderCommentForm(model: PdfDocumentLayoutModel, renderText: RenderText
   <div class="comment-form">
     <p><label for="comment-author">Your name</label><br><input id="comment-author" maxlength="120" autocomplete="name"></p>
     <p><label for="comment-factory">Factory</label><br><input id="comment-factory" maxlength="140" autocomplete="organization"></p>
-    <p><label for="comment-about">About</label><br><select id="comment-about">${commentTopics(model).map(topic => `<option>${renderText(topic)}</option>`).join('')}</select></p>
+    <p><label for="comment-about">About</label><br><select id="comment-about">${commentTopics(model)
+      .map((topic) => `<option>${renderText(topic)}</option>`)
+      .join('')}</select></p>
     <p><label for="comment-text">Comment</label><br><textarea id="comment-text" rows="4" maxlength="2000"></textarea></p>
     <p><button type="button" id="comment-add">Add comment</button> <button type="button" id="comment-save">Save comment file</button></p>
     <p id="comment-status" role="status" aria-live="polite"></p>
@@ -168,21 +197,32 @@ export function buildPdfReadingCopy(
   rebuiltFromSubmission = false,
   includeCommentForm = true,
 ): string {
-  const renderText = (value: string) => pdfLanguageParts(value, locale).map(part =>
-    part.language ? `<span lang="${part.language}">${escapeHtml(part.text)}</span>` : escapeHtml(part.text)).join('');
+  const renderText = (value: string) =>
+    pdfLanguageParts(value, locale)
+      .map((part) =>
+        part.language ? `<span lang="${part.language}">${escapeHtml(part.text)}</span>` : escapeHtml(part.text),
+      )
+      .join('');
   const title = `${model.styleCode} · ${model.styleName}`;
-  const drawingsIndex = model.sections.findIndex(section => section.sectionId === 'drawings');
+  const drawingsIndex = model.sections.findIndex((section) => section.sectionId === 'drawings');
   const drawingSectionAnchor = drawingsIndex < 0 ? null : `section-${drawingsIndex + 1}`;
-  const sections = model.sections.map((section, index) => `
+  const sections = model.sections.map(
+    (section, index) => `
     <section id="section-${index + 1}" aria-labelledby="heading-${index + 1}">
       <h2 id="heading-${index + 1}" dir="auto">${renderText(section.sectionTitle)}</h2>
-      ${section.blocks.map((block, blockIndex) =>
-        block.kind === 'key_value_grid' && block.showsPackIdentity
-          ? ''
-          : renderBlock(block, `table-${index + 1}-${blockIndex + 1}`, drawingSectionAnchor, renderText)).join('\n')}
-    </section>`);
-  const showScrollHint = model.sections.some(section => section.blocks.some(block => block.kind === 'table'));
-  const hasDrawingNotes = model.sections.some(section => section.blocks.some(block => block.kind === 'drawing_panel'));
+      ${section.blocks
+        .map((block, blockIndex) =>
+          block.kind === 'key_value_grid' && block.showsPackIdentity
+            ? ''
+            : renderBlock(block, `table-${index + 1}-${blockIndex + 1}`, drawingSectionAnchor, renderText),
+        )
+        .join('\n')}
+    </section>`,
+  );
+  const showScrollHint = model.sections.some((section) => section.blocks.some((block) => block.kind === 'table'));
+  const hasDrawingNotes = model.sections.some((section) =>
+    section.blocks.some((block) => block.kind === 'drawing_panel'),
+  );
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -248,8 +288,16 @@ export function buildPdfReadingCopy(
   ${rebuiltFromSubmission ? '<p>This reading copy was rebuilt from the saved submission. It shows the submitted specifications and may omit older change notes.</p>' : ''}
   ${hasDrawingNotes ? '<p>Use this copy for written specifications and drawing notes. Use the factory PDF to view the artwork.</p>' : ''}
   ${showScrollHint ? '<p class="detail">On narrow screens, scroll wide tables sideways. Use Tab and the arrow keys to scroll with a keyboard.</p>' : ''}
-  ${includeContents && sections.length ? `<nav aria-label="Pack sections"><ol>${model.sections.map((section, index) =>
-    `<li><a href="#section-${index + 1}" dir="auto" tabindex="0">${renderText(section.sectionTitle)}</a> <span class="detail">(${renderText(section.stepName)})</span></li>`).join('')}</ol></nav>` : ''}
+  ${
+    includeContents && sections.length
+      ? `<nav aria-label="Pack sections"><ol>${model.sections
+          .map(
+            (section, index) =>
+              `<li><a href="#section-${index + 1}" dir="auto" tabindex="0">${renderText(section.sectionTitle)}</a> <span class="detail">(${renderText(section.stepName)})</span></li>`,
+          )
+          .join('')}</ol></nav>`
+      : ''
+  }
 </header>
 <main id="specifications" tabindex="-1">${sections.join('\n')}${includeCommentForm ? renderCommentForm(model, renderText) : ''}</main>
 <footer><p dir="auto">${renderText(model.confidentialityLabel)}</p></footer>

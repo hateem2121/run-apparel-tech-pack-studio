@@ -1,11 +1,4 @@
-import {
-  ArrowUpRight,
-  Download,
-  FileText,
-  Lock,
-  MessageSquare,
-  ShieldAlert,
-} from 'lucide-react';
+import { ArrowUpRight, Download, FileText, Lock, MessageSquare, ShieldAlert } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TechPackProject } from '../../../domain/schemas';
 import { evaluateFeedbackTargetFreshness } from '../../../domain/submissionComparisonEngine';
@@ -75,9 +68,7 @@ export function SubmissionDetailSheet({
   const [isLoading, setIsLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [respondingId, setRespondingId] = useState<string | null>(null);
-  const [replyMessages, setReplyMessages] = useState<
-    Record<string, { type: 'success' | 'error'; text: string }>
-  >({});
+  const [replyMessages, setReplyMessages] = useState<Record<string, { type: 'success' | 'error'; text: string }>>({});
   const requestSeq = useRef(0);
 
   const loadDetail = useCallback(
@@ -101,11 +92,7 @@ export function SubmissionDetailSheet({
         });
       } catch (err) {
         if (req === requestSeq.current) {
-          setLoadError(
-            err instanceof ApiRequestError
-              ? err.message
-              : 'We could not open this submission. Try again.',
-          );
+          setLoadError(err instanceof ApiRequestError ? err.message : 'We could not open this submission. Try again.');
         }
       } finally {
         if (req === requestSeq.current) setIsLoading(false);
@@ -132,10 +119,7 @@ export function SubmissionDetailSheet({
       downloadBase64File(res.pdfBase64, 'application/pdf', res.fileName);
       onStatusMessage?.('success', `Downloaded submitted PDF (${res.fileName}).`);
     } catch (err) {
-      onStatusMessage?.(
-        'error',
-        err instanceof Error ? err.message : 'We could not download the submitted PDF.',
-      );
+      onStatusMessage?.('error', err instanceof Error ? err.message : 'We could not download the submitted PDF.');
     }
   };
 
@@ -145,10 +129,7 @@ export function SubmissionDetailSheet({
       downloadBase64File(res.pdfBase64, 'application/pdf', res.fileName);
       onStatusMessage?.('success', `Downloaded review summary PDF (${res.fileName}).`);
     } catch (err) {
-      onStatusMessage?.(
-        'error',
-        err instanceof Error ? err.message : 'We could not create the review summary PDF.',
-      );
+      onStatusMessage?.('error', err instanceof Error ? err.message : 'We could not create the review summary PDF.');
     }
   };
 
@@ -158,51 +139,40 @@ export function SubmissionDetailSheet({
       downloadBase64File(res.contentBase64, res.asset.mimeType, res.asset.sanitizedName);
       onStatusMessage?.('success', `Downloaded file "${res.asset.fileName}".`);
     } catch (err) {
-      onStatusMessage?.(
-        'error',
-        err instanceof Error ? err.message : 'We could not download this file.',
-      );
+      onStatusMessage?.('error', err instanceof Error ? err.message : 'We could not download this file.');
     }
   };
 
   const submitReply = async (subId: string, feedbackId: string) => {
     const draft = responseDrafts[feedbackId];
-    if (!draft || !draft.status || draft.text.trim().length < 2 || respondingId) return;
+    if (!draft?.status || draft.text.trim().length < 2 || respondingId) return;
     setRespondingId(feedbackId);
-    setReplyMessages(prev => ({ ...prev, [feedbackId]: { type: 'success', text: '' } }));
+    setReplyMessages((prev) => ({ ...prev, [feedbackId]: { type: 'success', text: '' } }));
     const attemptKey =
       draft.attemptKey ??
-      Array.from(crypto.getRandomValues(new Uint32Array(4)), v =>
-        v.toString(16).padStart(8, '0'),
-      ).join('');
-    setResponseDrafts(current => ({ ...current, [feedbackId]: { ...draft, attemptKey } }));
+      Array.from(crypto.getRandomValues(new Uint32Array(4)), (v) => v.toString(16).padStart(8, '0')).join('');
+    setResponseDrafts((current) => ({ ...current, [feedbackId]: { ...draft, attemptKey } }));
     try {
-      const { feedbackItem } = await techPackApiClient.respondToSubmissionFeedback(
-        subId,
-        feedbackId,
-        {
-          idempotencyKey: attemptKey,
-          responseText: draft.text.trim(),
-          customerResponseStatus: draft.status,
-        },
-      );
-      setDetail(current =>
+      const { feedbackItem } = await techPackApiClient.respondToSubmissionFeedback(subId, feedbackId, {
+        idempotencyKey: attemptKey,
+        responseText: draft.text.trim(),
+        customerResponseStatus: draft.status,
+      });
+      setDetail((current) =>
         current?.submission.id === subId
           ? {
               ...current,
-              feedbackItems: current.feedbackItems.map(item =>
-                item.id === feedbackId ? feedbackItem : item,
-              ),
+              feedbackItems: current.feedbackItems.map((item) => (item.id === feedbackId ? feedbackItem : item)),
             }
           : current,
       );
-      setResponseDrafts(current => {
+      setResponseDrafts((current) => {
         if (current[feedbackId]?.attemptKey !== attemptKey) return current;
         const next = { ...current };
         delete next[feedbackId];
         return next;
       });
-      setReplyMessages(prev => ({
+      setReplyMessages((prev) => ({
         ...prev,
         [feedbackId]: { type: 'success', text: 'Reply saved.' },
       }));
@@ -212,7 +182,7 @@ export function SubmissionDetailSheet({
         err instanceof ApiRequestError
           ? err.message
           : 'We could not confirm that your reply saved. Try Save reply again.';
-      setReplyMessages(prev => ({ ...prev, [feedbackId]: { type: 'error', text } }));
+      setReplyMessages((prev) => ({ ...prev, [feedbackId]: { type: 'error', text } }));
     } finally {
       setRespondingId(null);
     }
@@ -230,20 +200,23 @@ export function SubmissionDetailSheet({
       title={title}
       width="wide"
       isOpen={Boolean(submissionId)}
-      onOpenChange={open => {
+      onOpenChange={(open) => {
         if (!open) onClose();
       }}
     >
       <div data-testid="customer-submission-inspector" className="flex flex-col gap-6">
         {loadError ? (
-          <div role="alert" className="flex flex-wrap items-center gap-3 rounded-card bg-wash p-4 text-[15px] text-danger">
+          <div
+            role="alert"
+            className="flex flex-wrap items-center gap-3 rounded-card bg-wash p-4 text-label text-danger"
+          >
             <span>{loadError}</span>
             <Button size="small" onPress={() => void loadDetail(submissionId)}>
               Try again
             </Button>
           </div>
         ) : isLoading || detail?.submission.id !== submissionId ? (
-          <p role="status" className="text-[15px] text-muted">
+          <p role="status" className="text-label text-muted">
             Opening submission…
           </p>
         ) : (
@@ -252,34 +225,23 @@ export function SubmissionDetailSheet({
             <div className="flex flex-col gap-3 rounded-card bg-surface p-4">
               <div className="flex flex-wrap items-center gap-2">
                 <Lock aria-hidden className="size-4 text-muted" />
-                <span className="text-[15px] font-semibold text-text">
+                <span className="text-label font-semibold text-text">
                   Locked copy · Rev {detail.submission.submittedRevision}
                 </span>
                 <StatusChip tone={submissionStatusTone(detail.submission.submissionState)}>
                   {submissionStateShortLabel(detail.submission.submissionState)}
                 </StatusChip>
               </div>
-              <p className="text-[15px] text-muted">
-                {factoryApprovalLabel(detail.submission.factoryApprovalStatus)}
-              </p>
+              <p className="text-label text-muted">{factoryApprovalLabel(detail.submission.factoryApprovalStatus)}</p>
               <div className="flex flex-wrap gap-2 pt-1">
                 {detail.submission.submittedPdfAvailable && (
-                  <Button
-                    size="small"
-                    onPress={() => void downloadSubmittedPdf(detail.submission.id)}
-                  >
+                  <Button size="small" onPress={() => void downloadSubmittedPdf(detail.submission.id)}>
                     <Download aria-hidden className="size-4" />
                     {CHECK_SEND.submittedPdf}
                   </Button>
                 )}
-                <SubmittedReadingCopyAction
-                  submissionId={detail.submission.id}
-                  onStatusMessage={onStatusMessage}
-                />
-                <Button
-                  size="small"
-                  onPress={() => void downloadReviewSummaryPdf(detail.submission.id)}
-                >
+                <SubmittedReadingCopyAction submissionId={detail.submission.id} onStatusMessage={onStatusMessage} />
+                <Button size="small" onPress={() => void downloadReviewSummaryPdf(detail.submission.id)}>
                   <FileText aria-hidden className="size-4" />
                   {CHECK_SEND.reviewSummaryPdf}
                 </Button>
@@ -288,14 +250,11 @@ export function SubmissionDetailSheet({
 
             {/* Highlight the latest review decision note first so a founder clicking "See what to change" reads it immediately */}
             {(() => {
-              const latestNote = detail.decisions.find(d => d.rationale?.trim());
+              const latestNote = detail.decisions.find((d) => d.rationale?.trim());
               if (!latestNote) return null;
               return (
-                <section
-                  aria-label="Latest review note"
-                  className="flex flex-col gap-1.5 rounded-card bg-wash p-4"
-                >
-                  <span className="text-[15px] font-bold text-text">
+                <section aria-label="Latest review note" className="flex flex-col gap-1.5 rounded-card bg-wash p-4">
+                  <span className="text-label font-bold text-text">
                     {formatDecisionLabel(latestNote.decision)} · {latestNote.reviewerName}
                   </span>
                   <p className="text-body text-text">{latestNote.rationale}</p>
@@ -305,30 +264,25 @@ export function SubmissionDetailSheet({
 
             {/* Staff Feedback */}
             <section aria-label="Staff feedback" className="flex flex-col gap-3">
-              <h3 className="flex items-center gap-2 text-[18px] font-bold text-text">
+              <h3 className="flex items-center gap-2 text-subhead font-bold text-text">
                 <MessageSquare aria-hidden className="size-5 text-accent" />
                 Staff feedback ({detail.feedbackItems.length})
               </h3>
 
               {detail.feedbackItems.length === 0 ? (
-                <p className="rounded-card bg-surface p-4 text-[15px] text-muted">
+                <p className="rounded-card bg-surface p-4 text-label text-muted">
                   No staff feedback notes have been added to this round yet.
                 </p>
               ) : (
                 <div className="flex flex-col gap-4">
-                  {detail.feedbackItems.map(fb => {
-                    const freshness = evaluateFeedbackTargetFreshness(
-                      fb,
-                      detail.snapshotProject,
-                      project,
-                    );
+                  {detail.feedbackItems.map((fb) => {
+                    const freshness = evaluateFeedbackTargetFreshness(fb, detail.snapshotProject, project);
                     const draft: CustomerReplyDraft = responseDrafts[fb.id] ?? {
                       text: '',
                       status: '',
                     };
                     const replyMessage = replyMessages[fb.id];
-                    const isMeasurement =
-                      fb.entityType === 'pom' && freshness.status !== 'stale_missing_in_draft';
+                    const isMeasurement = fb.entityType === 'pom' && freshness.status !== 'stale_missing_in_draft';
                     const isResolved = fb.reviewerVerificationStatus === 'verified_resolved';
                     const chipTone = isResolved
                       ? 'done'
@@ -351,21 +305,19 @@ export function SubmissionDetailSheet({
                           <div className="flex flex-col gap-1">
                             <div className="flex flex-wrap items-center gap-2">
                               <StatusChip tone={chipTone}>{chipLabel}</StatusChip>
-                              <span className="text-[13px] font-semibold text-muted">
+                              <span className="text-meta font-semibold text-muted">
                                 {feedbackStepName(fb.sectionId)}
                                 {fb.entityCodeOrLabel ? ` · ${fb.entityCodeOrLabel}` : ''}
                               </span>
                             </div>
                             <p className="text-body font-semibold text-text">{fb.description}</p>
                             {fb.requestedCorrection && (
-                              <p className="text-[15px] text-muted">
-                                Requested fix: {fb.requestedCorrection}
-                              </p>
+                              <p className="text-label text-muted">Requested fix: {fb.requestedCorrection}</p>
                             )}
                             {fb.drawingRef && (
-                              <p className="font-mono text-[13px] text-muted">
-                                Drawing pin: {fb.drawingRef.drawingTitle || fb.drawingRef.drawingId}{' '}
-                                ({fb.drawingRef.viewType})
+                              <p className="font-mono text-meta text-muted">
+                                Drawing pin: {fb.drawingRef.drawingTitle || fb.drawingRef.drawingId} (
+                                {fb.drawingRef.viewType})
                               </p>
                             )}
                           </div>
@@ -384,7 +336,7 @@ export function SubmissionDetailSheet({
                         </div>
 
                         {freshness.status === 'stale_missing_in_draft' && (
-                          <div className="flex items-start gap-2 rounded-card bg-wash p-3 text-[15px] text-warning">
+                          <div className="flex items-start gap-2 rounded-card bg-wash p-3 text-label text-warning">
                             <ShieldAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
                             <span>{freshness.message}</span>
                           </div>
@@ -392,20 +344,20 @@ export function SubmissionDetailSheet({
 
                         {fb.customerResponseText && (
                           <div className="flex flex-col gap-1 rounded-card bg-wash p-3">
-                            <span className="text-[13px] font-semibold text-text">
+                            <span className="text-meta font-semibold text-text">
                               Your reply
                               {fb.customerResponseStatus !== 'pending'
                                 ? ` · ${REPLY_STATUS_LABELS[fb.customerResponseStatus]}`
                                 : ''}
                             </span>
-                            <p className="text-[15px] text-text">{fb.customerResponseText}</p>
+                            <p className="text-label text-text">{fb.customerResponseText}</p>
                           </div>
                         )}
 
                         {canCustomerSubmit && !isResolved && (
                           <form
                             aria-label={`Reply to feedback for ${fb.entityCodeOrLabel || 'this step'}`}
-                            onSubmit={event => {
+                            onSubmit={(event) => {
                               event.preventDefault();
                               void submitReply(detail.submission.id, fb.id);
                             }}
@@ -415,8 +367,8 @@ export function SubmissionDetailSheet({
                               label="Reply type"
                               value={draft.status || null}
                               isDisabled={respondingId !== null}
-                              onChange={key =>
-                                setResponseDrafts(current => ({
+                              onChange={(key) =>
+                                setResponseDrafts((current) => ({
                                   ...current,
                                   [fb.id]: {
                                     text: draft.text,
@@ -440,8 +392,8 @@ export function SubmissionDetailSheet({
                               isDisabled={respondingId !== null}
                               value={draft.text}
                               inputTestId={`input-customer-feedback-response-${fb.id}`}
-                              onChange={text =>
-                                setResponseDrafts(current => ({
+                              onChange={(text) =>
+                                setResponseDrafts((current) => ({
                                   ...current,
                                   [fb.id]: { text, status: draft.status },
                                 }))
@@ -453,11 +405,7 @@ export function SubmissionDetailSheet({
                                 type="submit"
                                 size="small"
                                 data-testid={`btn-submit-customer-response-${fb.id}`}
-                                isDisabled={
-                                  respondingId !== null ||
-                                  !draft.status ||
-                                  draft.text.trim().length < 2
-                                }
+                                isDisabled={respondingId !== null || !draft.status || draft.text.trim().length < 2}
                               >
                                 {respondingId === fb.id ? 'Saving reply…' : 'Save reply'}
                               </Button>
@@ -468,8 +416,8 @@ export function SubmissionDetailSheet({
                                 role={replyMessage.type === 'error' ? 'alert' : 'status'}
                                 className={
                                   replyMessage.type === 'error'
-                                    ? 'rounded-card bg-wash p-3 text-[15px] text-danger'
-                                    : 'text-[15px] text-done'
+                                    ? 'rounded-card bg-wash p-3 text-label text-danger'
+                                    : 'text-label text-done'
                                 }
                               >
                                 {replyMessage.text}
@@ -486,31 +434,21 @@ export function SubmissionDetailSheet({
 
             {/* Review Decisions */}
             <section aria-label="Review decisions" className="flex flex-col gap-3">
-              <h3 className="text-[18px] font-bold text-text">
-                Review decisions ({detail.decisions.length})
-              </h3>
+              <h3 className="text-subhead font-bold text-text">Review decisions ({detail.decisions.length})</h3>
               {detail.decisions.length === 0 ? (
-                <p className="rounded-card bg-surface p-4 text-[15px] text-muted">
+                <p className="rounded-card bg-surface p-4 text-label text-muted">
                   Waiting for RUN APPAREL staff to start the review.
                 </p>
               ) : (
                 <ul className="flex flex-col gap-2">
-                  {detail.decisions.map(decision => (
-                    <li
-                      key={decision.id}
-                      className="flex flex-col gap-1 rounded-card bg-surface p-4"
-                    >
-                      <span className="text-[15px] font-semibold text-text">
+                  {detail.decisions.map((decision) => (
+                    <li key={decision.id} className="flex flex-col gap-1 rounded-card bg-surface p-4">
+                      <span className="text-label font-semibold text-text">
                         {formatDecisionLabel(decision.decision)}
                       </span>
-                      <span className="text-[15px] text-muted">{decision.reviewerName}</span>
-                      {decision.rationale && (
-                        <p className="text-[15px] text-text">{decision.rationale}</p>
-                      )}
-                      <time
-                        dateTime={decision.createdAt}
-                        className="font-mono text-[13px] text-muted tabular-nums"
-                      >
+                      <span className="text-label text-muted">{decision.reviewerName}</span>
+                      {decision.rationale && <p className="text-label text-text">{decision.rationale}</p>}
+                      <time dateTime={decision.createdAt} className="font-mono text-meta text-muted tabular-nums">
                         {new Date(decision.createdAt).toLocaleString()}
                       </time>
                     </li>
@@ -521,32 +459,25 @@ export function SubmissionDetailSheet({
 
             {/* Frozen Attachments */}
             <section aria-label="Files shared in this round" className="flex flex-col gap-3">
-              <h3 className="text-[18px] font-bold text-text">
+              <h3 className="text-subhead font-bold text-text">
                 Files shared in this round ({detail.frozenAssets.length})
               </h3>
               {detail.frozenAssets.length === 0 ? (
-                <p className="rounded-card bg-surface p-4 text-[15px] text-muted">
+                <p className="rounded-card bg-surface p-4 text-label text-muted">
                   No extra files were shared in this round.
                 </p>
               ) : (
                 <ul className="flex flex-col gap-2">
-                  {detail.frozenAssets.map(asset => (
+                  {detail.frozenAssets.map((asset) => (
                     <li
                       key={asset.id}
                       className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-surface p-4"
                     >
                       <div className="flex min-w-0 flex-col">
-                        <span className="truncate text-[15px] font-semibold text-text">
-                          {asset.fileName}
-                        </span>
-                        <span className="font-mono text-[13px] text-muted">
-                          {(asset.sizeBytes / 1024).toFixed(1)} KB
-                        </span>
+                        <span className="truncate text-label font-semibold text-text">{asset.fileName}</span>
+                        <span className="font-mono text-meta text-muted">{(asset.sizeBytes / 1024).toFixed(1)} KB</span>
                       </div>
-                      <Button
-                        size="small"
-                        onPress={() => void downloadFrozenAsset(detail.submission.id, asset.id)}
-                      >
+                      <Button size="small" onPress={() => void downloadFrozenAsset(detail.submission.id, asset.id)}>
                         <Download aria-hidden className="size-4" />
                         Download
                       </Button>

@@ -15,7 +15,11 @@ const draw = (categoryId: ProductCategoryId) => renderToStaticMarkup(createEleme
 test('every kind of product the studio offers has a picture', () => {
   assert.equal(categoryIds.length, 11);
   for (const id of categoryIds) assert.ok(GARMENT_ART[id], `no picture for ${id}`);
-  assert.deepEqual(Object.keys(GARMENT_ART).sort(), [...categoryIds].sort(), 'a picture for a kind the studio does not offer');
+  assert.deepEqual(
+    Object.keys(GARMENT_ART).sort(),
+    [...categoryIds].sort(),
+    'a picture for a kind the studio does not offer',
+  );
 });
 
 test('every picture has a plain name, read out as an image', () => {
@@ -51,7 +55,9 @@ test('ink lines only: no fill colours, the line takes the text colour', () => {
 });
 
 test('a picture inside something already named can be hidden from screen readers', () => {
-  const markup = renderToStaticMarkup(createElement(GarmentPicture, { categoryId: 'hoodies_sweatshirts', decorative: true }));
+  const markup = renderToStaticMarkup(
+    createElement(GarmentPicture, { categoryId: 'hoodies_sweatshirts', decorative: true }),
+  );
   assert.match(markup, /aria-hidden="true"/);
   assert.ok(!/role="img"/.test(markup));
 });

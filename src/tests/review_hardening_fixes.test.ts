@@ -1,9 +1,9 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import type { AddressInfo } from 'node:net';
+import test from 'node:test';
 import ExcelJS from 'exceljs';
 import { unzipSync } from 'fflate';
 import { createTechPackExpressApp } from '../../server';
@@ -16,9 +16,9 @@ import { captureConsistentExportSource, renderTechPackPdfDocument } from '../dom
 import { createDefaultPdfConfigurationForPreset } from '../domain/pdfPublishingSchemas';
 import {
   CURRENT_SCHEMA_VERSION,
-  TechPackProjectSchema,
   createMissingTraceableNumber,
   createUserTraceableString,
+  TechPackProjectSchema,
 } from '../domain/schemas';
 import { buildProjectAssetsZip } from '../server/artworkBundleService';
 import { ProjectAssetStorageService } from '../server/assetStorageService';
@@ -29,15 +29,14 @@ import { SubmissionWorkflowService } from '../server/submissionWorkflowService';
 import { AuthorizationError, DEV_FIXTURE_IDENTITIES } from '../services/authService';
 import { parseMeasureInput } from '../ui/components/measureInput';
 import { updateMaterial, updateMaterialCode } from '../ui/editor/materials/materialChanges';
+import { must } from './testHelpers.ts';
 
 const NOW = '2026-12-18T10:00:00.000Z';
 const TINY_PNG_B64 = Buffer.from([
-  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
-  0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
-  0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xde, 0x00, 0x00, 0x00,
-  0x0c, 0x49, 0x44, 0x41, 0x54, 0x08, 0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0x00,
-  0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d, 0xb0, 0x00, 0x00, 0x00,
-  0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00,
+  0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xde, 0x00, 0x00, 0x00, 0x0c, 0x49,
+  0x44, 0x41, 0x54, 0x08, 0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d, 0xb0,
+  0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
 ]).toString('base64');
 
 function buildBaseProject() {
@@ -75,9 +74,7 @@ function buildBaseProject() {
     constructionSpecs: s.constructionSpecs,
     decorationSpecs: [],
     labelPackagingSpecs: [],
-    drawings: s.drawings.map((d, idx) =>
-      idx === 0 ? { ...d, title: '¼-Zip Front View — 8.5 oz/yd²' } : d,
-    ),
+    drawings: s.drawings.map((d, idx) => (idx === 0 ? { ...d, title: '¼-Zip Front View — 8.5 oz/yd²' } : d)),
     customSections: [
       {
         id: 'cs_frac',
@@ -198,11 +195,11 @@ test('Finding #1: assets.zip blocks factory accounts and never leaks post-submis
     const staffBundle = await buildProjectAssetsZip(staff, updated.id, store, assetSvc, r2);
     const staffEntries = Object.keys(unzipSync(staffBundle.zipBytes));
     assert.ok(
-      staffEntries.some(p => p.endsWith('submitted-swatch.png')),
+      staffEntries.some((p) => p.endsWith('submitted-swatch.png')),
       `Staff ZIP should include submitted asset, got: ${staffEntries.join(', ')}`,
     );
     assert.ok(
-      !staffEntries.some(p => p.includes('secret-unsubmitted-draft.png')),
+      !staffEntries.some((p) => p.includes('secret-unsubmitted-draft.png')),
       `Staff ZIP must NOT leak unsubmitted post-submission draft asset, got: ${staffEntries.join(', ')}`,
     );
   } finally {
@@ -372,11 +369,11 @@ test('Finding #4: parseMeasureInput accepts standard 1/8-inch decimals (20.125, 
 
 test('Finding #5 & #6: material edits & code renames stay synced with BOM, clearing fields clears BOM, and deleting last material prunes BOM', () => {
   const base = buildBaseProject();
-  const firstMat = base.materials![0];
+  const firstMat = must(base.materials)[0];
 
   // Rename materialCode -> both materialCode & partCode on linked BOM must update
   const renamed = updateMaterialCode(base, firstMat.id, 'SHELL-99', NOW);
-  const renamedBom = renamed.bomEntries.find(b => b.materialId === firstMat.id)!;
+  const renamedBom = must(renamed.bomEntries.find((b) => b.materialId === firstMat.id));
   assert.equal(renamedBom.materialCode, 'SHELL-99');
   assert.equal(renamedBom.partCode, 'SHELL-99');
 
@@ -384,16 +381,16 @@ test('Finding #5 & #6: material edits & code renames stay synced with BOM, clear
   const withSupplier = updateMaterial(
     renamed,
     firstMat.id,
-    m => ({ ...m, supplierRef: 'Mill One', finishTreatment: 'DWR' }),
+    (m) => ({ ...m, supplierRef: 'Mill One', finishTreatment: 'DWR' }),
     NOW,
     'usr_1',
   );
-  assert.equal(withSupplier.bomEntries.find(b => b.materialId === firstMat.id)!.supplierRef, 'Mill One');
+  assert.equal(must(withSupplier.bomEntries.find((b) => b.materialId === firstMat.id)).supplierRef, 'Mill One');
 
   const cleared = updateMaterial(
     withSupplier,
     firstMat.id,
-    m => ({
+    (m) => ({
       ...m,
       supplierRef: '',
       finishTreatment: '',
@@ -402,7 +399,7 @@ test('Finding #5 & #6: material edits & code renames stay synced with BOM, clear
     NOW,
     'usr_1',
   );
-  const clearedBom = cleared.bomEntries.find(b => b.materialId === firstMat.id)!;
+  const clearedBom = must(cleared.bomEntries.find((b) => b.materialId === firstMat.id));
   assert.equal(clearedBom.supplierRef, '', 'Clearing material supplier must clear synced BOM supplier');
   assert.equal(clearedBom.finishAndPerformance, '', 'Clearing finishTreatment must clear synced BOM finish');
   assert.equal(clearedBom.weightSpec.value, null, 'Clearing weightSpec must clear synced BOM weight');
@@ -410,7 +407,7 @@ test('Finding #5 & #6: material edits & code renames stay synced with BOM, clear
   // Deleting ALL materials + running syncBomEntriesFromMaterials must prune linked BOM rows
   const allRemoved = syncBomEntriesFromMaterials({ ...cleared, materials: [] }, 'usr_1', NOW);
   assert.equal(
-    allRemoved.bomEntries.filter(b => Boolean(b.materialId)).length,
+    allRemoved.bomEntries.filter((b) => Boolean(b.materialId)).length,
     0,
     'Deleting the last material must prune all linked BOM entries',
   );
@@ -430,13 +427,9 @@ test('Finding #10: Excel banner, custom size codes, and untrimmed CSV formula st
     },
     sizeSystem: {
       ...base.sizeSystem,
-      sizes: base.sizeSystem.sizes.map((s, idx) =>
-        idx === 0 ? { ...s, code: '+M', label: '+M' } : s,
-      ),
+      sizes: base.sizeSystem.sizes.map((s, idx) => (idx === 0 ? { ...s, code: '+M', label: '+M' } : s)),
     },
-    materials: (base.materials ?? []).map((m, idx) =>
-      idx === 0 ? { ...m, materialName: ' =1+1' } : m,
-    ),
+    materials: (base.materials ?? []).map((m, idx) => (idx === 0 ? { ...m, materialName: ' =1+1' } : m)),
   });
 
   const csv = buildBomCsv(injected);
@@ -445,11 +438,8 @@ test('Finding #10: Excel banner, custom size codes, and untrimmed CSV formula st
   const xlsxBytes = await buildTechPackExcelWorkbook(injected);
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(Buffer.from(xlsxBytes) as never);
-  const bannerVal = String(wb.getWorksheet('Overview')!.getCell('A1').value ?? '');
-  assert.ok(
-    bannerVal.startsWith("'="),
-    `Overview!A1 banner must neutralize leading formula char, got: ${bannerVal}`,
-  );
+  const bannerVal = String(must(wb.getWorksheet('Overview')).getCell('A1').value ?? '');
+  assert.ok(bannerVal.startsWith("'="), `Overview!A1 banner must neutralize leading formula char, got: ${bannerVal}`);
 });
 
 test('Finding #11: POST /api/v1/team/invitations rejects NaN expiresInHours with HTTP 400 (never 500)', async () => {
@@ -466,7 +456,7 @@ test('Finding #11: POST /api/v1/team/invitations rejects NaN expiresInHours with
     autoBackup: null,
     env: { ...process.env, NODE_ENV: 'test', ALLOW_DEV_AUTH_FIXTURES: 'true' },
   });
-  const server = await new Promise<ReturnType<typeof app.listen>>(resolve => {
+  const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
   });
 
@@ -508,7 +498,7 @@ test('Finding #11: POST /api/v1/team/invitations rejects NaN expiresInHours with
     });
     assert.equal(res.status, 400, `Expected 400 BAD_REQUEST for NaN expiresInHours, got ${res.status}`);
   } finally {
-    await new Promise<void>(resolve => server.close(() => resolve()));
+    await new Promise<void>((resolve) => server.close(() => resolve()));
     driver.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -623,7 +613,7 @@ test('Factory accounts are blocked from saving/deleting mapping profiles and del
       autoBackup: null,
       env: testEnv,
     });
-    const server = await new Promise<ReturnType<typeof app.listen>>(resolve => {
+    const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
       const s = app.listen(0, '127.0.0.1', () => resolve(s));
     });
 
@@ -718,11 +708,7 @@ test('Factory accounts are blocked from saving/deleting mapping profiles and del
         cookie,
         csrfToken,
       });
-      assert.equal(
-        deletePresetRes.status,
-        403,
-        `Expected 403 on DELETE pdf-presets, got ${deletePresetRes.status}`,
-      );
+      assert.equal(deletePresetRes.status, 403, `Expected 403 on DELETE pdf-presets, got ${deletePresetRes.status}`);
 
       // Read endpoints remain unaffected
       const listProfilesRes = await req('GET', '/api/v1/imports/mapping-profiles', { cookie });
@@ -730,7 +716,7 @@ test('Factory accounts are blocked from saving/deleting mapping profiles and del
       const listPresetsRes = await req('GET', '/api/v1/pdf-presets', { cookie });
       assert.equal(listPresetsRes.status, 200);
     } finally {
-      await new Promise<void>(resolve => server.close(() => resolve()));
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   } finally {
     driver.close();

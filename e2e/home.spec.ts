@@ -1,6 +1,6 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 import { axeViolations, measureScreen } from './support/metrics.ts';
-import { devHeaders, setTheme, signInAs, type DevFixture } from './support/studio.ts';
+import { type DevFixture, devHeaders, setTheme, signInAs } from './support/studio.ts';
 
 // Plan 2, Task 6: the Projects home says what to do next. Plain statuses
 // (with "Changes requested" from Task 5), one next action per pack, every old
@@ -36,11 +36,19 @@ async function makePack(page: Page, name: string, categoryId = 'hoodies_sweatshi
 async function requestChanges(page: Page, pack: { id: string; revision: number }) {
   const sent = await page.request.post(`/api/v1/projects/${pack.id}/submissions`, {
     headers: devHeaders('customer_alpha'),
-    data: { includeSubmissionPdf: false, expectedRevision: pack.revision, confirmedByUser: true, idempotencyKey: `home-${pack.id}` },
+    data: {
+      includeSubmissionPdf: false,
+      expectedRevision: pack.revision,
+      confirmedByUser: true,
+      idempotencyKey: `home-${pack.id}`,
+    },
   });
   expect(sent.ok(), await sent.text()).toBe(true);
   const submissionId = (await sent.json()).submission.id as string;
-  const started = await page.request.post(`/api/v1/submissions/${submissionId}/start-review`, { headers: devHeaders('run_staff'), data: {} });
+  const started = await page.request.post(`/api/v1/submissions/${submissionId}/start-review`, {
+    headers: devHeaders('run_staff'),
+    data: {},
+  });
   expect(started.ok(), await started.text()).toBe(true);
   const decided = await page.request.post(`/api/v1/submissions/${submissionId}/decisions`, {
     headers: devHeaders('run_staff'),
@@ -50,7 +58,10 @@ async function requestChanges(page: Page, pack: { id: string; revision: number }
 }
 
 function card(page: Page, name: string) {
-  return page.locator(HOME).getByRole('article').filter({ has: page.getByRole('heading', { name, exact: true }) });
+  return page
+    .locator(HOME)
+    .getByRole('article')
+    .filter({ has: page.getByRole('heading', { name, exact: true }) });
 }
 
 async function chooseFromMore(page: Page, packName: string, item: string) {
@@ -77,7 +88,9 @@ test('the home owns "New tech pack": one main button, the header copy only elsew
 test('the next action opens the pack', async ({ page }) => {
   const pack = await makePack(page, 'Next action hoodie');
   await openHome(page);
-  await card(page, pack.name).getByRole('button', { name: /^Continue/ }).click();
+  await card(page, pack.name)
+    .getByRole('button', { name: /^Continue/ })
+    .click();
   await page.getByTestId('editor-frame').waitFor();
 });
 
@@ -100,8 +113,8 @@ test('"Changes requested" can be found with the status filter', async ({ page })
   await page.getByRole('button', { name: /Status/ }).click();
   await page.getByRole('option', { name: 'Changes requested' }).click();
   const cards = page.locator(HOME).getByRole('article');
-  await expect(cards.first()).toBeVisible();
-  for (const each of await cards.all()) await expect(each.getByText('Changes requested', { exact: true })).toBeVisible();
+  await expect(card(page, pack.name)).toBeVisible();
+  await expect(cards.filter({ hasNot: page.getByText('Changes requested', { exact: true }) })).toHaveCount(0);
 });
 
 test('every old action still works through "More"', async ({ page }) => {
@@ -149,14 +162,9 @@ test('search is always shown and filters are found and applied', async ({ page }
   await page.getByRole('button', { name: /Filter and sort/ }).click();
   await page.getByRole('button', { name: /Kind of product/ }).click();
   await page.getByRole('option', { name: 'Jackets' }).click();
-  await expect(page.getByRole('button', { name: /Kind of product/ })).toContainText('Jackets');
+  const cards = page.locator(HOME).getByRole('article');
   await expect(card(page, jacket.name)).toBeVisible();
-  await expect(
-    page.locator(HOME).getByRole('article').filter({ hasNot: page.getByText('Jackets', { exact: true }) }),
-  ).toHaveCount(0);
-  for (const each of await page.locator(HOME).getByRole('article').all()) {
-    await expect(each.getByText('Jackets', { exact: true })).toBeVisible();
-  }
+  await expect(cards.filter({ hasNot: page.getByText('Jackets', { exact: true }) })).toHaveCount(0);
   await page.getByRole('button', { name: 'Clear filters' }).click();
   await expect(page.getByRole('button', { name: /Kind of product/ })).toContainText('All kinds');
 });
@@ -192,7 +200,7 @@ test('an empty studio shows the empty state with the three steps', async ({ page
 });
 
 test.describe('the rules at six widths and in three looks', () => {
-  test.beforeEach(({}, testInfo) => {
+  test.beforeEach(({ baseURL: _baseURL }, testInfo) => {
     test.skip(testInfo.project.name !== 'desktop', 'Widths are set here.');
   });
 

@@ -1,12 +1,12 @@
+import { isInvalidDimension } from './measurementBounds';
 import {
   createMissingTraceableNumber,
-  MeasurementUnit,
-  PointOfMeasure,
-  SizeEntry,
-  TechPackProject,
-  TraceableNumber,
+  type MeasurementUnit,
+  type PointOfMeasure,
+  type SizeEntry,
+  type TechPackProject,
+  type TraceableNumber,
 } from './schemas';
-import { isInvalidDimension } from './measurementBounds';
 
 /**
  * Fixed-point scale factor (10,000 micro-units = 1.0000 unit).
@@ -22,7 +22,7 @@ export function toScaledInt(value: number): number {
   }
   if (Math.abs(value) > MAX_DIMENSION_MAGNITUDE) {
     throw new Error(
-      `Precision overflow: dimension value ${value} exceeds maximum allowed magnitude (${MAX_DIMENSION_MAGNITUDE}).`
+      `Precision overflow: dimension value ${value} exceeds maximum allowed magnitude (${MAX_DIMENSION_MAGNITUDE}).`,
     );
   }
   return Math.round(value * SCALE_FACTOR);
@@ -31,7 +31,7 @@ export function toScaledInt(value: number): number {
 export function fromScaledInt(scaled: number, precisionDecimals = 2): number {
   const raw = scaled / SCALE_FACTOR;
   const clampedPrecision = Math.max(0, Math.min(4, Math.trunc(precisionDecimals)));
-  const factor = Math.pow(10, clampedPrecision);
+  const factor = 10 ** clampedPrecision;
   // Half-away-from-zero deterministic rounding
   const sign = raw < 0 ? -1 : 1;
   return (sign * Math.round(Math.abs(raw) * factor + 1e-9)) / factor;
@@ -41,10 +41,7 @@ export function fromScaledInt(scaled: number, precisionDecimals = 2): number {
  * Distinguishes stored precision (4 decimal places in scaled integer space)
  * from displayed precision (`pom.precisionDecimals`, default 2).
  */
-export function formatDimensionDisplay(
-  value: number | null | undefined,
-  precisionDecimals = 2
-): string {
+export function formatDimensionDisplay(value: number | null | undefined, precisionDecimals = 2): string {
   if (value === null || value === undefined || !Number.isFinite(value)) {
     return '—';
   }
@@ -89,11 +86,7 @@ const OZ_YD2_TO_GSM = 33.9057474;
  * Converts fabric weight between GSM (g/m²) and imperial ounces per square yard (oz/yd²).
  * GSM returns whole integers; oz/yd² returns 1 decimal place.
  */
-export function convertFabricWeight(
-  value: number,
-  from: 'gsm' | 'oz_yd2',
-  to: 'gsm' | 'oz_yd2',
-): number {
+export function convertFabricWeight(value: number, from: 'gsm' | 'oz_yd2', to: 'gsm' | 'oz_yd2'): number {
   if (!Number.isFinite(value)) return 0;
   if (from === to) return from === 'gsm' ? Math.round(value) : Math.round(value * 10) / 10;
   if (from === 'oz_yd2' && to === 'gsm') {
@@ -106,11 +99,7 @@ export function safeAddDimensions(a: number, b: number, precisionDecimals = 2): 
   return fromScaledInt(toScaledInt(a) + toScaledInt(b), precisionDecimals);
 }
 
-export function safeMultiplyDimension(
-  value: number,
-  multiplier: number,
-  precisionDecimals = 2
-): number {
+export function safeMultiplyDimension(value: number, multiplier: number, precisionDecimals = 2): number {
   const scaledResult = Math.round((toScaledInt(value) * toScaledInt(multiplier)) / SCALE_FACTOR);
   return fromScaledInt(scaledResult, precisionDecimals);
 }
@@ -123,7 +112,7 @@ export function convertDimensionUnit(
   value: number,
   fromUnit: MeasurementUnit,
   toUnit: MeasurementUnit,
-  precisionDecimals = 4
+  precisionDecimals = 4,
 ): number {
   if (fromUnit === toUnit) {
     return fromScaledInt(toScaledInt(value), precisionDecimals);
@@ -180,7 +169,7 @@ export function extractReferencedPomTokens(expression: string): string[] {
  * Returns an array of POM codes participating in a cycle, or an empty array if acyclic.
  */
 export function detectPomFormulaCircularDependencies(
-  poms: PointOfMeasure[]
+  poms: PointOfMeasure[],
 ): Array<{ pomId: string; pomCode: string; cyclePath: string[] }> {
   const codeToPom = new Map<string, PointOfMeasure>();
   for (const pom of poms) {
@@ -198,7 +187,7 @@ export function detectPomFormulaCircularDependencies(
     const dfs = (currentToken: string): string[] | null => {
       visited.add(currentToken);
       const currPom = codeToPom.get(currentToken);
-      if (!currPom || currPom.gradingMethod !== 'formula' || !currPom.gradingFormula) {
+      if (currPom?.gradingMethod !== 'formula' || !currPom.gradingFormula) {
         return null;
       }
       const deps = extractReferencedPomTokens(currPom.gradingFormula);
@@ -246,7 +235,7 @@ export function detectPomFormulaCircularDependencies(
 export function evaluateGradingFormula(
   expression: string,
   context: GradingFormulaContext,
-  precisionDecimals = 2
+  precisionDecimals = 2,
 ): { ok: true; value: number } | { ok: false; error: string } {
   const trimmed = expression.trim();
   if (!trimmed) {
@@ -287,7 +276,7 @@ export function evaluateGradingFormula(
       return `(${context.STEP})`;
     }
 
-    if (context.POM_VARS && Object.prototype.hasOwnProperty.call(context.POM_VARS, norm)) {
+    if (context.POM_VARS && Object.hasOwn(context.POM_VARS, norm)) {
       const refVal = context.POM_VARS[norm];
       if (refVal === null || refVal === undefined || !Number.isFinite(refVal)) {
         missingInputError = `Enter or calculate a value for ${identifier}.`;
@@ -423,9 +412,16 @@ export interface RecalculatePomGradingOptions {
 
 export function isSizeMeasurementOverride(pom: PointOfMeasure, sizeCode: string): boolean {
   const cell = Object.hasOwn(pom.gradedValues, sizeCode) ? pom.gradedValues[sizeCode] : undefined;
-  return pom.manualSizeOverrides?.[sizeCode] ??
-    Boolean(pom.gradingMethod !== 'manual' && pom.gradingMethod !== 'not_applicable' &&
-      cell?.value != null && cell.origin === 'reference_derived' && cell.importProvenance);
+  return (
+    pom.manualSizeOverrides?.[sizeCode] ??
+    Boolean(
+      pom.gradingMethod !== 'manual' &&
+        pom.gradingMethod !== 'not_applicable' &&
+        cell?.value != null &&
+        cell.origin === 'reference_derived' &&
+        cell.importProvenance,
+    )
+  );
 }
 
 /**
@@ -439,11 +435,9 @@ export function recalculatePomGrading(
   actorId: string,
   revisionNumber: number,
   nowIso = new Date().toISOString(),
-  options: RecalculatePomGradingOptions = {}
+  options: RecalculatePomGradingOptions = {},
 ): PointOfMeasure {
-  const orderedSizes = [...sizes]
-    .filter((s) => s.applicable !== false)
-    .sort((a, b) => a.sortOrder - b.sortOrder);
+  const orderedSizes = [...sizes].filter((s) => s.applicable !== false).sort((a, b) => a.sortOrder - b.sortOrder);
   const baseIndex = orderedSizes.findIndex((s) => s.isBaseSize);
   if (baseIndex === -1) return pom;
   const baseVal = pom.baseSizeValue.value;
@@ -465,7 +459,7 @@ export function recalculatePomGrading(
   const applyCalculatedSizeValue = (
     sizeCode: string,
     calculatedVal: number | null,
-    calcMeta?: TraceableNumber['calculationMeta']
+    calcMeta?: TraceableNumber['calculationMeta'],
   ) => {
     const isManualOverride = isSizeMeasurementOverride(pom, sizeCode);
     if (isManualOverride && !options.forceOverwriteManualOverrides) {
@@ -482,23 +476,18 @@ export function recalculatePomGrading(
       prevGraded.calculationMeta?.method === calcMeta?.method &&
       prevGraded.calculationMeta?.formulaExpression === calcMeta?.formulaExpression &&
       JSON.stringify(prevGraded.calculationMeta?.inputs) === JSON.stringify(calcMeta?.inputs)
-    ) return;
+    )
+      return;
     const wasVerifiedAndChanged =
-      prevGraded &&
-      prevGraded.verificationStatus !== 'unverified' &&
-      prevGraded.value !== calculatedVal;
+      prevGraded && prevGraded.verificationStatus !== 'unverified' && prevGraded.value !== calculatedVal;
 
     updatedGraded[sizeCode] = {
       value: calculatedVal,
       origin: calculatedVal === null ? 'missing' : 'calculated',
       verificationStatus:
-        prevGraded && prevGraded.value === calculatedVal
-          ? prevGraded.verificationStatus
-          : 'unverified',
-      verifiedBy:
-        prevGraded && prevGraded.value === calculatedVal ? prevGraded.verifiedBy : undefined,
-      verifiedAt:
-        prevGraded && prevGraded.value === calculatedVal ? prevGraded.verifiedAt : undefined,
+        prevGraded && prevGraded.value === calculatedVal ? prevGraded.verificationStatus : 'unverified',
+      verifiedBy: prevGraded && prevGraded.value === calculatedVal ? prevGraded.verifiedBy : undefined,
+      verifiedAt: prevGraded && prevGraded.value === calculatedVal ? prevGraded.verifiedAt : undefined,
       sourceNote: wasVerifiedAndChanged
         ? `Prior ${prevGraded.verificationStatus} status invalidated by grading recalculation`
         : prevGraded?.sourceNote,
@@ -509,9 +498,10 @@ export function recalculatePomGrading(
               isFactoryApproved: false,
               invalidatedAt: nowIso,
               invalidatedBy: actorId,
-              invalidationReason: calculatedVal === null
-                ? 'The previous value could no longer be calculated.'
-                : `Graded value changed from ${prevGraded.value} to ${calculatedVal}`,
+              invalidationReason:
+                calculatedVal === null
+                  ? 'The previous value could no longer be calculated.'
+                  : `Graded value changed from ${prevGraded.value} to ${calculatedVal}`,
             }
           : prevGraded?.verificationMeta,
       calculationMeta: calcMeta,
@@ -624,7 +614,7 @@ export function recalculatePomGrading(
           POM_VARS: sizePomVars,
           allowNegativeResult: pom.allowNegativeValues ?? false,
         },
-        4
+        4,
       );
       if (!evalResult.ok) {
         markIssue(size.code, evalResult.error);
@@ -636,18 +626,18 @@ export function recalculatePomGrading(
         continue;
       }
       applyCalculatedSizeValue(size.code, calculated, {
-          method: 'formula',
-          ruleVersion: '1.0.0',
-          formulaExpression: pom.gradingFormula,
-          inputs: {
-            ...Object.fromEntries(Object.entries(sizePomVars ?? {}).filter(([, value]) => value !== null)),
-            BASE: formulaBase ?? baseVal,
-            INDEX: stepIndex,
-            ...(formulaStep === null ? {} : { STEP: formulaStep }),
-            UNIT: formulaUnit,
-          },
-          sourceRevision: revisionNumber,
-          calculatedAt: nowIso,
+        method: 'formula',
+        ruleVersion: '1.0.0',
+        formulaExpression: pom.gradingFormula,
+        inputs: {
+          ...Object.fromEntries(Object.entries(sizePomVars ?? {}).filter(([, value]) => value !== null)),
+          BASE: formulaBase ?? baseVal,
+          INDEX: stepIndex,
+          ...(formulaStep === null ? {} : { STEP: formulaStep }),
+          UNIT: formulaUnit,
+        },
+        sourceRevision: revisionNumber,
+        calculatedAt: nowIso,
       });
     }
   }
@@ -669,7 +659,7 @@ export function recalculateAllProjectPoms(
   actorId: string,
   revisionNumber: number,
   nowIso = new Date().toISOString(),
-  forceOverwriteManualOverrides = false
+  forceOverwriteManualOverrides = false,
 ): {
   poms: PointOfMeasure[];
   circularCycles: ReturnType<typeof detectPomFormulaCircularDependencies>;
@@ -705,11 +695,15 @@ export function recalculateAllProjectPoms(
         for (const size of sizes) {
           const cell = size.isBaseSize ? row.baseSizeValue : row.gradedValues[size.code];
           const value = cell?.value ?? null;
-          const references = (pomVariablesBySize[size.code] ??= {});
-          references[token] = value === null || isInvalidDimension(row, value) ||
-            Math.abs(value) > MAX_DIMENSION_MAGNITUDE || issues.get(row.id)?.has(size.code)
-            ? null
-            : convertDimensionUnit(value, row.unit, formulaUnit);
+          pomVariablesBySize[size.code] ??= {};
+          const references = pomVariablesBySize[size.code];
+          references[token] =
+            value === null ||
+            isInvalidDimension(row, value) ||
+            Math.abs(value) > MAX_DIMENSION_MAGNITUDE ||
+            issues.get(row.id)?.has(size.code)
+              ? null
+              : convertDimensionUnit(value, row.unit, formulaUnit);
         }
       }
     }
@@ -730,29 +724,36 @@ export function recalculateAllProjectPoms(
 export function findOutdatedCalculatedSizes(
   pom: PointOfMeasure,
   recalculated: PointOfMeasure,
-  sizes: SizeEntry[]
+  sizes: SizeEntry[],
 ): string[] {
-  return sizes.filter((size) => {
-    if (size.isBaseSize || size.applicable === false) return false;
-    const cell = pom.gradedValues[size.code];
-    return cell?.origin === 'calculated' && cell.value !== null && cell.value !== recalculated.gradedValues[size.code]?.value;
-  }).map((size) => size.code);
+  return sizes
+    .filter((size) => {
+      if (size.isBaseSize || size.applicable === false) return false;
+      const cell = pom.gradedValues[size.code];
+      return (
+        cell?.origin === 'calculated' &&
+        cell.value !== null &&
+        cell.value !== recalculated.gradedValues[size.code]?.value
+      );
+    })
+    .map((size) => size.code);
 }
 
 export function planBaseSizeChange(
   project: TechPackProject,
   nextSizeId: string,
   actorId: string,
-  nowIso = new Date().toISOString()
+  nowIso = new Date().toISOString(),
 ) {
-  const sizes = project.sizeSystem.sizes.filter(size => size.applicable !== false)
+  const sizes = project.sizeSystem.sizes
+    .filter((size) => size.applicable !== false)
     .sort((first, second) => first.sortOrder - second.sortOrder);
-  const previousIndex = sizes.findIndex(size => size.isBaseSize);
-  const nextIndex = sizes.findIndex(size => size.id === nextSizeId);
+  const previousIndex = sizes.findIndex((size) => size.isBaseSize);
+  const nextIndex = sizes.findIndex((size) => size.id === nextSizeId);
   if (nextIndex < 0 || nextIndex === previousIndex) return null;
   const previousSize = sizes[previousIndex];
   const nextSize = sizes[nextIndex];
-  const nextSizes = project.sizeSystem.sizes.map(size => ({ ...size, isBaseSize: size.id === nextSize.id }));
+  const nextSizes = project.sizeSystem.sizes.map((size) => ({ ...size, isBaseSize: size.id === nextSize.id }));
   const sourcePoms = project.pointsOfMeasure.map((pom) => {
     if (pom.gradingMethod === 'manual' || pom.gradingMethod === 'not_applicable') return pom;
     const manualSizeOverrides = { ...pom.manualSizeOverrides };
@@ -764,19 +765,23 @@ export function planBaseSizeChange(
     }
     return { ...pom, manualSizeOverrides };
   });
-  const oldGrades = recalculateAllProjectPoms(
-    sourcePoms, sizes, actorId, project.revisionNumber, nowIso
-  ).poms;
+  const oldGrades = recalculateAllProjectPoms(sourcePoms, sizes, actorId, project.revisionNumber, nowIso).poms;
   const nextPoms = sourcePoms.map((pom, index): PointOfMeasure => {
     const gradedValues = { ...pom.gradedValues };
     if (previousSize) gradedValues[previousSize.code] = pom.baseSizeValue;
     const recordedBase = gradedValues[nextSize.code];
-    const baseSizeValue = recordedBase?.value != null && recordedBase.origin !== 'calculated'
-      ? recordedBase
-      : oldGrades[index].gradedValues[nextSize.code] ?? createMissingTraceableNumber(actorId, nowIso);
+    const baseSizeValue =
+      recordedBase?.value != null && recordedBase.origin !== 'calculated'
+        ? recordedBase
+        : (oldGrades[index].gradedValues[nextSize.code] ?? createMissingTraceableNumber(actorId, nowIso));
 
     const manualSizeOverrides = { ...pom.manualSizeOverrides };
-    if (previousSize && pom.baseSizeValue.value !== null && pom.gradingMethod !== 'manual' && pom.gradingMethod !== 'not_applicable') {
+    if (
+      previousSize &&
+      pom.baseSizeValue.value !== null &&
+      pom.gradingMethod !== 'manual' &&
+      pom.gradingMethod !== 'not_applicable'
+    ) {
       manualSizeOverrides[previousSize.code] = true;
     }
     // The base field is authoritative for this size until a different base is chosen.
@@ -801,20 +806,26 @@ export function planBaseSizeChange(
   });
 
   const { poms: recalculated } = recalculateAllProjectPoms(
-    nextPoms, nextSizes, actorId, project.revisionNumber, nowIso
+    nextPoms,
+    nextSizes,
+    actorId,
+    project.revisionNumber,
+    nowIso,
   );
   const changes = recalculated.flatMap((pom, index) => {
     const original = project.pointsOfMeasure[index];
     return sizes.flatMap((size) => {
       const before = (size.isBaseSize ? original.baseSizeValue : original.gradedValues[size.code])?.value ?? null;
       const after = pom.gradedValues[size.code]?.value ?? null;
-      return before === after ? [] : [{ pomId: pom.id, name: pom.name, size: size.code, unit: pom.unit, before, after }];
+      return before === after
+        ? []
+        : [{ pomId: pom.id, name: pom.name, size: size.code, unit: pom.unit, before, after }];
     });
   });
   return {
     previousSize,
     nextSize,
-    missing: recalculated.filter(pom => pom.baseSizeValue.value === null).length,
+    missing: recalculated.filter((pom) => pom.baseSizeValue.value === null).length,
     changes,
     draft: {
       ...project,
@@ -831,7 +842,7 @@ export function convertTraceableDimension(
   toUnit: MeasurementUnit,
   actorId: string,
   revisionNumber: number,
-  nowIso: string
+  nowIso: string,
 ): TraceableNumber {
   if (fromUnit === toUnit || measurement.value === null) return measurement;
   return {
@@ -858,7 +869,7 @@ export function convertPomUnit(
   targetUnit: MeasurementUnit,
   actorId: string,
   revisionNumber: number,
-  nowIso = new Date().toISOString()
+  nowIso = new Date().toISOString(),
 ): PointOfMeasure {
   if (pom.unit === targetUnit) return pom;
   const fromUnit = pom.unit;
@@ -882,10 +893,7 @@ export function convertPomUnit(
     baseSizeValue: convertTraceable(pom.baseSizeValue),
     toleranceMinus: convertTraceable(pom.toleranceMinus),
     tolerancePlus: convertTraceable(pom.tolerancePlus),
-    stepIncrement:
-      pom.stepIncrement !== null
-        ? convertDimensionUnit(pom.stepIncrement, fromUnit, targetUnit)
-        : null,
+    stepIncrement: pom.stepIncrement !== null ? convertDimensionUnit(pom.stepIncrement, fromUnit, targetUnit) : null,
     perSizeStepIncrements: pom.perSizeStepIncrements && nextPerSizeSteps,
     gradedValues: nextGraded,
   };

@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, type Locator, type Page, test } from '@playwright/test';
 import type { TechPackProject } from '../src/domain/schemas.ts';
 import { devHeaders, goToStep, openPack, setView, signInAs } from './support/studio.ts';
 
@@ -101,20 +101,20 @@ test('DrawingCanvas ScrollableRegion omits tabIndex at 100% and pans with arrow 
   await focusViaKeyboard(page, viewport);
   await expect(viewport).toBeFocused();
 
-  const outline = await viewport.evaluate(el => {
+  const outline = await viewport.evaluate((el) => {
     const cs = getComputedStyle(el);
     return { width: cs.outlineWidth, style: cs.outlineStyle };
   });
   expect(outline.width).toBe('3px');
   expect(outline.style).toBe('solid');
 
-  const beforeScroll = await viewport.evaluate(el => el.scrollLeft);
+  const beforeScroll = await viewport.evaluate((el) => el.scrollLeft);
   await page.keyboard.press('ArrowRight');
-  const afterRight = await viewport.evaluate(el => el.scrollLeft);
+  const afterRight = await viewport.evaluate((el) => el.scrollLeft);
   expect(afterRight).toBeGreaterThan(beforeScroll);
 
   await page.keyboard.press('ArrowLeft');
-  const afterLeft = await viewport.evaluate(el => el.scrollLeft);
+  const afterLeft = await viewport.evaluate((el) => el.scrollLeft);
   expect(afterLeft).toBeLessThan(afterRight);
 
   // Reset zoom to 100% -> tabIndex removed again
@@ -152,16 +152,16 @@ test('FactoryPdfStudio ScrollableRegion omits tabIndex at 100% and pans with arr
   await focusViaKeyboard(page, viewport);
   await expect(viewport).toBeFocused();
 
-  const outline = await viewport.evaluate(el => {
+  const outline = await viewport.evaluate((el) => {
     const cs = getComputedStyle(el);
     return { width: cs.outlineWidth, style: cs.outlineStyle };
   });
   expect(outline.width).toBe('3px');
   expect(outline.style).toBe('solid');
 
-  const beforeScroll = await viewport.evaluate(el => el.scrollLeft);
+  const beforeScroll = await viewport.evaluate((el) => el.scrollLeft);
   await page.keyboard.press('ArrowRight');
-  const afterRight = await viewport.evaluate(el => el.scrollLeft);
+  const afterRight = await viewport.evaluate((el) => el.scrollLeft);
   expect(afterRight).toBeGreaterThan(beforeScroll);
 });
 
@@ -188,21 +188,18 @@ test('FileUploadButton renders visible focus outline and opens file dialog in Co
   await focusViaKeyboard(page, colourAttachBtn);
   await expect(colourAttachBtn).toBeFocused();
 
-  const colourOutline = await colourAttachBtn.evaluate(el => {
+  const colourOutline = await colourAttachBtn.evaluate((el) => {
     const cs = getComputedStyle(el);
     return { width: cs.outlineWidth, style: cs.outlineStyle };
   });
   expect(colourOutline.width).toBe('3px');
   expect(colourOutline.style).toBe('solid');
 
-  const [colourChooser] = await Promise.all([
-    page.waitForEvent('filechooser'),
-    page.keyboard.press('Enter'),
-  ]);
+  const [colourChooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Enter')]);
   expect(colourChooser).toBeTruthy();
 
   // Verify accept attribute on sibling hidden file input
-  const colourInputAccept = await colourAttachBtn.evaluate(el => {
+  const colourInputAccept = await colourAttachBtn.evaluate((el) => {
     const input = el.previousElementSibling as HTMLInputElement | null;
     return input?.getAttribute('accept');
   });
@@ -224,19 +221,16 @@ test('FileUploadButton renders visible focus outline and opens file dialog in Co
   await focusViaKeyboard(page, complianceAttachBtn);
   await expect(complianceAttachBtn).toBeFocused();
 
-  const complianceOutline = await complianceAttachBtn.evaluate(el => {
+  const complianceOutline = await complianceAttachBtn.evaluate((el) => {
     const cs = getComputedStyle(el);
     return { width: cs.outlineWidth, style: cs.outlineStyle };
   });
   expect(complianceOutline.width).toBe('3px');
   expect(complianceOutline.style).toBe('solid');
 
-  const [complianceChooser] = await Promise.all([
-    page.waitForEvent('filechooser'),
-    page.keyboard.press('Enter'),
-  ]);
+  const [complianceChooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Enter')]);
   expect(complianceChooser).toBeTruthy();
-  const complianceInputAccept = await complianceAttachBtn.evaluate(el => {
+  const complianceInputAccept = await complianceAttachBtn.evaluate((el) => {
     const input = el.previousElementSibling as HTMLInputElement | null;
     return input?.getAttribute('accept');
   });
@@ -250,16 +244,13 @@ test('FileUploadButton renders visible focus outline and opens file dialog in Co
   await focusViaKeyboard(page, uploadFileBtn);
   await expect(uploadFileBtn).toBeFocused();
 
-  const filesOutline = await uploadFileBtn.evaluate(el => {
+  const filesOutline = await uploadFileBtn.evaluate((el) => {
     const cs = getComputedStyle(el);
     return { width: cs.outlineWidth, style: cs.outlineStyle };
   });
   expect(filesOutline.width).toBe('3px');
   expect(filesOutline.style).toBe('solid');
 
-  const [filesChooser] = await Promise.all([
-    page.waitForEvent('filechooser'),
-    page.keyboard.press('Space'),
-  ]);
+  const [filesChooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Space')]);
   expect(filesChooser).toBeTruthy();
 });

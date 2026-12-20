@@ -1,5 +1,6 @@
-import { buildInitialCategoryStructures } from './categories';
+import { ensureHydratedDrawingDoc } from '../services/drawingAdapter';
 import { isPartSizeAmount, partAppliesToSize } from './bomUnits';
+import { buildInitialCategoryStructures } from './categories';
 import { indexPartsByReference } from './materialReferences';
 import {
   fromScaledInt,
@@ -9,15 +10,14 @@ import {
   toScaledInt,
 } from './measurementEngine';
 import {
-  BomEntry,
+  type BomEntry,
   createMissingTraceableString,
   createUserTraceableNumber,
   createUserTraceableString,
-  MaterialSpec,
-  ProductCategoryId,
-  TechPackProject,
+  type MaterialSpec,
+  type ProductCategoryId,
+  type TechPackProject,
 } from './schemas';
-import { ensureHydratedDrawingDoc } from '../services/drawingAdapter';
 import { sharedStepName } from './stepNames';
 
 // ============================================================================
@@ -90,7 +90,8 @@ export const OFFICIAL_STANDARDS_REFERENCES: Record<string, StandardReferenceMeta
   'ISO 13935-2:2026': {
     code: 'ISO 13935-2:2026',
     editionYear: 2026,
-    titleSummary: 'Textiles — Seam tensile properties of fabrics and made-up textile articles — Part 2: Determination of maximum force to seam rupture using the grab method',
+    titleSummary:
+      'Textiles — Seam tensile properties of fabrics and made-up textile articles — Part 2: Determination of maximum force to seam rupture using the grab method',
     applicableDomains: ['seam_tensile_testing'],
     scopeAndLimitationsNote:
       'Applicable to specific woven/non-stretch seam constructions where grab-method seam rupture testing is specified; not universally applicable to elastomeric knit seams or non-textile hardware.',
@@ -104,7 +105,7 @@ export const OFFICIAL_STANDARDS_REFERENCES: Record<string, StandardReferenceMeta
 export const FIBER_COMPOSITION_ROUNDING_TOLERANCE_PCT = 0.05;
 
 export function formatMaterialFiberComposition(fibers: MaterialSpec['compositionFibers']) {
-  return fibers.map(fiber => `${fiber.percentage}% ${fiber.fiberName}`).join(' / ');
+  return fibers.map((fiber) => `${fiber.percentage}% ${fiber.fiberName}`).join(' / ');
 }
 
 export interface FiberCompositionAuditResult {
@@ -122,10 +123,7 @@ export interface FiberCompositionAuditResult {
 }
 
 export function validateMaterialFiberComposition(
-  material: Pick<
-    MaterialSpec,
-    'materialCode' | 'materialType' | 'compositionFibers' | 'compositionMarkedComplete'
-  >
+  material: Pick<MaterialSpec, 'materialCode' | 'materialType' | 'compositionFibers' | 'compositionMarkedComplete'>,
 ): FiberCompositionAuditResult {
   const fibers = material.compositionFibers ?? [];
   const markedComplete = Boolean(material.compositionMarkedComplete);
@@ -216,30 +214,27 @@ export interface BomRequirementCalculation {
   netConsumptionPerUnit: number | null;
   wasteAllowancePct: number | null;
   grossRequirementPerUnit: number | null;
-  sizeSpecificGrossRequirements: Record<string, {
-    netQuantity: number | null;
-    grossQuantity: number | null;
-    dimensionOrLengthSpec?: string;
-    partCodeEffective: string;
-  }>;
+  sizeSpecificGrossRequirements: Record<
+    string,
+    {
+      netQuantity: number | null;
+      grossQuantity: number | null;
+      dimensionOrLengthSpec?: string;
+      partCodeEffective: string;
+    }
+  >;
 }
 
 /**
  * Calculates deterministic net and waste-adjusted gross material/component requirements
  * for a BOM entry across sizes without ever inventing consumption values (Prompt 05 §8).
  */
-export function calculateBomEntryRequirement(
-  entry: BomEntry,
-  sizeCodes: string[]
-): BomRequirementCalculation {
+export function calculateBomEntryRequirement(entry: BomEntry, sizeCodes: string[]): BomRequirementCalculation {
   const baseNet =
-    entry.consumptionPerUnit.value !== null
-      ? entry.consumptionPerUnit.value
-      : (entry.quantityPerUnit?.value ?? null);
+    entry.consumptionPerUnit.value !== null ? entry.consumptionPerUnit.value : (entry.quantityPerUnit?.value ?? null);
 
   const suppliedWaste = entry.wasteAllowancePct?.value;
-  const wastePct = suppliedWaste != null && suppliedWaste >= 0 && suppliedWaste <= 100
-    ? suppliedWaste : null;
+  const wastePct = suppliedWaste != null && suppliedWaste >= 0 && suppliedWaste <= 100 ? suppliedWaste : null;
 
   const computeGross = (net: number | null): number | null => {
     if (net === null || !isPartSizeAmount(net) || wastePct === null) return null;
@@ -251,7 +246,7 @@ export function calculateBomEntryRequirement(
   const grossBase = computeGross(baseNet);
   const sizeSpecificGrossRequirements: BomRequirementCalculation['sizeSpecificGrossRequirements'] = {};
 
-  const targetSizes = sizeCodes.filter(size => partAppliesToSize(entry, size));
+  const targetSizes = sizeCodes.filter((size) => partAppliesToSize(entry, size));
 
   for (const szCode of targetSizes) {
     const variant = entry.sizeVariants?.[szCode];
@@ -292,17 +287,11 @@ export interface ColorwayDependencyReport {
   totalDependentReferences: number;
 }
 
-export function inspectColorwayDependencies(
-  project: TechPackProject,
-  colorwayId: string
-): ColorwayDependencyReport {
+export function inspectColorwayDependencies(project: TechPackProject, colorwayId: string): ColorwayDependencyReport {
   const cw = project.colorways.find((c) => c.id === colorwayId);
   const dependentBomEntryIds: string[] = [];
   for (const bom of project.bomEntries) {
-    if (
-      Boolean(bom.colorwayMappings?.[colorwayId]?.trim()) ||
-      (bom.applicableColorwayIds ?? []).includes(colorwayId)
-    ) {
+    if (bom.colorwayMappings?.[colorwayId]?.trim() || (bom.applicableColorwayIds ?? []).includes(colorwayId)) {
       dependentBomEntryIds.push(bom.id);
     }
   }
@@ -328,9 +317,7 @@ export function inspectColorwayDependencies(
     dependentDecorationIds,
     dependentPackagingVariantKeys,
     totalDependentReferences:
-      dependentBomEntryIds.length +
-      dependentDecorationIds.length +
-      dependentPackagingVariantKeys.length,
+      dependentBomEntryIds.length + dependentDecorationIds.length + dependentPackagingVariantKeys.length,
   };
 }
 
@@ -341,8 +328,10 @@ export function inspectColorwayDependencies(
 export function removeColorwayWithSafeguard(
   project: TechPackProject,
   colorwayId: string,
-  options: { explicitResolution?: 'block_if_referenced' | 'detach_dependent_references'; nowIso?: string } = {}
-): { ok: true; project: TechPackProject; detachedReport: ColorwayDependencyReport } | { ok: false; error: string; dependencyReport: ColorwayDependencyReport } {
+  options: { explicitResolution?: 'block_if_referenced' | 'detach_dependent_references'; nowIso?: string } = {},
+):
+  | { ok: true; project: TechPackProject; detachedReport: ColorwayDependencyReport }
+  | { ok: false; error: string; dependencyReport: ColorwayDependencyReport } {
   const depReport = inspectColorwayDependencies(project, colorwayId);
   const mode = options.explicitResolution ?? 'block_if_referenced';
 
@@ -373,9 +362,7 @@ export function removeColorwayWithSafeguard(
     ? {
         ...project.packagingConfig,
         variantPackagingOverrides: Object.fromEntries(
-          Object.entries(project.packagingConfig.variantPackagingOverrides ?? {}).filter(
-            ([k]) => k !== colorwayId
-          )
+          Object.entries(project.packagingConfig.variantPackagingOverrides ?? {}).filter(([k]) => k !== colorwayId),
         ),
       }
     : undefined;
@@ -426,7 +413,7 @@ export interface CrossModuleBrokenLink {
  */
 export function synchronizeCrossModuleLinks(
   project: TechPackProject,
-  nowIso = new Date().toISOString()
+  nowIso = new Date().toISOString(),
 ): TechPackProject {
   const pomBacklinks = new Map<string, string[]>();
   const bomBacklinks = new Map<string, string[]>();
@@ -470,9 +457,7 @@ export function synchronizeCrossModuleLinks(
     constructionSpecs: project.constructionSpecs.map((c) => ({
       ...c,
       linkedAnnotationIds: conBacklinks.get(c.id) ?? [],
-      linkedDrawingIds: Array.from(
-        new Set([...(c.linkedDrawingIds ?? []), ...(conDrawingIds.get(c.id) ?? [])])
-      ),
+      linkedDrawingIds: Array.from(new Set([...(c.linkedDrawingIds ?? []), ...(conDrawingIds.get(c.id) ?? [])])),
     })),
     updatedAt: nowIso,
   };
@@ -481,9 +466,7 @@ export function synchronizeCrossModuleLinks(
 /**
  * Inspects all cross-module entity references across the entire TechPackProject (Prompt 05 §16).
  */
-export function inspectCrossModuleRelationships(
-  project: TechPackProject
-): CrossModuleBrokenLink[] {
+export function inspectCrossModuleRelationships(project: TechPackProject): CrossModuleBrokenLink[] {
   const broken: CrossModuleBrokenLink[] = [];
   let seq = 1;
 
@@ -764,9 +747,10 @@ export function createFictionalDemoProjectFixture(
   archetypeId: DemoArchetypeId,
   actorId = 'usr_cust_alpha_01',
   organizationId = 'org_customer_alpha',
-  nowIso = new Date().toISOString()
+  nowIso = new Date().toISOString(),
 ): TechPackProject {
-  const def = MANUFACTURING_DEMO_ARCHETYPES.find((a) => a.archetypeId === archetypeId)!;
+  const def = MANUFACTURING_DEMO_ARCHETYPES.find((a) => a.archetypeId === archetypeId);
+  if (!def) throw new Error(`Unknown demo archetype: ${archetypeId}`);
   const initial = buildInitialCategoryStructures(def.categoryId, actorId, nowIso);
 
   const cw1Id = `cw_${archetypeId}_01`;
@@ -835,7 +819,7 @@ export function createFictionalDemoProjectFixture(
       compositionSummary: createUserTraceableString(
         isBagOrCap ? '100% Recycled Polyamide [DEMO]' : '88% Recycled Polyester / 12% Elastane [DEMO]',
         actorId,
-        nowIso
+        nowIso,
       ),
       weightSpec: createUserTraceableNumber(isBagOrCap ? 320 : 210, actorId, nowIso),
       weightUnit: 'gsm',
@@ -844,8 +828,7 @@ export function createFictionalDemoProjectFixture(
       widthUnit: 'cm',
       colorOrShadeNote: 'Per colorway lab-dip matrix',
       finishTreatment: 'Moisture management / DWR C0 finish [DEMO]',
-      coatingOrLamination:
-        archetypeId === 'technical_outerwear_jacket' ? '3L hydrophilic PU membrane [DEMO]' : '',
+      coatingOrLamination: archetypeId === 'technical_outerwear_jacket' ? '3L hydrophilic PU membrane [DEMO]' : '',
       stretchProperties: isBagOrCap ? 'Rigid / non-stretch' : '4-way mechanical + elastane recovery [DEMO]',
       shrinkageRequirement: createUserTraceableString('Max +/- 3.0% Length & Width [DEMO]', actorId, nowIso),
       performanceProperties: 'Abrasion & pilling resistance [DEMO]',
@@ -920,9 +903,7 @@ export function createFictionalDemoProjectFixture(
       measurementLocation: 'Standard flat table inspection landmark [DEMO]',
       applicableComponent: 'Main Assembly',
       dimensionType:
-        archetypeId === 'expedition_backpack_duffel'
-          ? ('packaging_accessory' as const)
-          : ('finished_garment' as const),
+        archetypeId === 'expedition_backpack_duffel' ? ('packaging_accessory' as const) : ('finished_garment' as const),
       precisionDecimals: 2,
       allowNegativeValues: false,
       sortOrder: idx,
@@ -937,13 +918,7 @@ export function createFictionalDemoProjectFixture(
     };
   });
 
-  const { poms: gradedPoms } = recalculateAllProjectPoms(
-    rawPoms,
-    initial.sizeSystem.sizes,
-    actorId,
-    1,
-    nowIso
-  );
+  const { poms: gradedPoms } = recalculateAllProjectPoms(rawPoms, initial.sizeSystem.sizes, actorId, 1, nowIso);
 
   // Populate BOM entries linked to materials, colorways, and size variants
   const bomEntries: BomEntry[] = initial.bomEntries.map((bom, idx) => {
@@ -966,7 +941,7 @@ export function createFictionalDemoProjectFixture(
       composition: createUserTraceableString(
         idx === 0 ? '88% Recycled Polyester / 12% Elastane [DEMO]' : '100% Polyester [DEMO]',
         actorId,
-        nowIso
+        nowIso,
       ),
       weightSpec: createUserTraceableString(idx === 0 ? '210 GSM [DEMO]' : 'N/A', actorId, nowIso),
       widthSpec: createUserTraceableString(idx === 0 ? '148 cm cuttable [DEMO]' : 'Standard', actorId, nowIso),
@@ -1002,11 +977,9 @@ export function createFictionalDemoProjectFixture(
     assemblySequenceNote: `Step ${idx + 1} in standard room sequence`,
     qualityCheckpoints: 'Zero skipped stitches; uniform seam grinning check [DEMO]',
     standardReferenceNote: 'Reference ISO 4915 / ISO 4916 classifications [DEMO]',
-    customOperationFields: (
-      archetypeId === 'expedition_backpack_duffel'
-        ? { bartackStitchCount: '42-stitch Box-X reinforcement [DEMO]' }
-        : {}
-    ) as Record<string, string>,
+    customOperationFields: (archetypeId === 'expedition_backpack_duffel'
+      ? { bartackStitchCount: '42-stitch Box-X reinforcement [DEMO]' }
+      : {}) as Record<string, string>,
     linkedDrawingIds: initial.drawings[0] ? [initial.drawings[0].id] : [],
     linkedAnnotationIds: [],
     supportingAssetIds: [],
@@ -1040,7 +1013,7 @@ export function createFictionalDemoProjectFixture(
       positioningMeasurements: createUserTraceableString(
         '8.5 cm down from HPS, 7.0 cm left of CF [DEMO]',
         actorId,
-        nowIso
+        nowIso,
       ),
       isPositionManufacturingApproved: false,
       artworkColors: ['White #FFFFFF [DEMO]', 'Carbon #1C1917 [DEMO]'],
@@ -1086,17 +1059,17 @@ export function createFictionalDemoProjectFixture(
         ? 'Pack uncrushed with internal tissue support [DEMO]'
         : 'Standard 28cm × 35cm flat fold with acid-free tissue [DEMO]',
       actorId,
-      nowIso
+      nowIso,
     ),
     individualPackagingMaterial: createUserTraceableString(
       '100% recycled LDPE polybag with suffocation warning [DEMO]',
       actorId,
-      nowIso
+      nowIso,
     ),
     polybagDimensionsAndWarning: createUserTraceableString(
       '30 cm × 40 cm × 0.04 mm; multi-language warning print [DEMO]',
       actorId,
-      nowIso
+      nowIso,
     ),
     insertsAndTissueSpec: 'Recycled cardboard collar/crown support insert [DEMO]',
     hangtagAndStickerSpec: 'Attach swift-tack loop at left seam / zipper pull [DEMO]',
@@ -1105,7 +1078,7 @@ export function createFictionalDemoProjectFixture(
     masterCartonDimensionsSpec: createUserTraceableString(
       '60 cm × 40 cm × 30 cm 5-ply corrugated [DEMO]',
       actorId,
-      nowIso
+      nowIso,
     ),
     unitsPerCarton: createUserTraceableNumber(isBagOrCap ? 12 : 24, actorId, nowIso),
     assortmentRatioSpec: 'Solid colour / musical size ratio per PO [DEMO]',
@@ -1128,7 +1101,11 @@ export function createFictionalDemoProjectFixture(
       plannedTest: 'Flat table pre-production sample measurement check',
       testMethodStandard: 'ISO 8559-1:2017 / ASTM D5219-25 reference landmarks',
       standardApplicabilityJustification: 'Applicable to finished garment dimensional verification against spec sheet.',
-      acceptanceCriteria: createUserTraceableString('100% of critical POMs within +/- tolerance [DEMO]', actorId, nowIso),
+      acceptanceCriteria: createUserTraceableString(
+        '100% of critical POMs within +/- tolerance [DEMO]',
+        actorId,
+        nowIso,
+      ),
       actualResult: createMissingTraceableString(actorId, nowIso),
       supportingEvidenceNote: 'Pending physical PP sample measurement worksheet',
       supportingEvidenceAssetIds: [],
@@ -1151,7 +1128,7 @@ export function createFictionalDemoProjectFixture(
             acceptanceCriteria: createUserTraceableString(
               'Buyer target threshold to be confirmed by laboratory report [DEMO]',
               actorId,
-              nowIso
+              nowIso,
             ),
             actualResult: createMissingTraceableString(actorId, nowIso),
             supportingEvidenceNote: 'Requires accredited third-party lab test report',
@@ -1228,7 +1205,11 @@ export function createFictionalDemoProjectFixture(
       fitDescription: isBagOrCap ? 'Structured dimensional accessory form' : 'Athletic ergonomic block [DEMO]',
       silhouetteDescription: def.subcategory,
       productVersion: 'v1.0-DEMO',
-      targetGenderOrFit: isBagOrCap ? 'accessory_one_size' : initial.sizeSystem.sizes.length === 1 ? 'accessory_one_size' : 'unisex',
+      targetGenderOrFit: isBagOrCap
+        ? 'accessory_one_size'
+        : initial.sizeSystem.sizes.length === 1
+          ? 'accessory_one_size'
+          : 'unisex',
       countryOfOriginTarget: 'Vietnam [DEMO]',
       technicalNotes: 'All numerical values in this fixture are explicitly fictional test data.',
       externalReferenceUrls: [],

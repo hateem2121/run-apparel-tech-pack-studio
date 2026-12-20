@@ -8,12 +8,16 @@ export interface LabDipOptionEvaluation {
   withinTolerance: boolean | null;
 }
 
-export function evaluateLabDipOption(option: LabDipOption, tolerance: ColourTolerance | undefined): LabDipOptionEvaluation {
+export function evaluateLabDipOption(
+  option: LabDipOption,
+  tolerance: ColourTolerance | undefined,
+): LabDipOptionEvaluation {
   if (!tolerance) return { primaryOk: null, secondaryOk: null, withinTolerance: null };
   const primaryOk = option.deltaEPrimary === null ? null : option.deltaEPrimary <= tolerance.primaryMax;
-  const secondaryOk = option.deltaESecondary === null || tolerance.secondaryMax === undefined
-    ? null
-    : option.deltaESecondary <= tolerance.secondaryMax;
+  const secondaryOk =
+    option.deltaESecondary === null || tolerance.secondaryMax === undefined
+      ? null
+      : option.deltaESecondary <= tolerance.secondaryMax;
   const results = [primaryOk, secondaryOk].filter((value): value is boolean => value !== null);
   return { primaryOk, secondaryOk, withinTolerance: results.length === 0 ? null : results.every(Boolean) };
 }
@@ -35,7 +39,7 @@ export function createLabDipRound(
   input: { millName?: string; materialId?: string; submittedOn?: string; optionCodes?: string[] },
   actorId: string,
   nowIso = new Date().toISOString(),
-  makeId: (prefix: string) => string = newId
+  makeId: (prefix: string) => string = newId,
 ): LabDipRound {
   const rounds = sortedLabDips(colorway);
   return {
@@ -44,7 +48,12 @@ export function createLabDipRound(
     ...(input.materialId ? { materialId: input.materialId } : {}),
     millName: input.millName?.trim() ?? '',
     ...(input.submittedOn ? { submittedOn: input.submittedOn } : {}),
-    options: (input.optionCodes ?? ['A', 'B', 'C']).map((code) => ({ code, deltaEPrimary: null, deltaESecondary: null, note: '' })),
+    options: (input.optionCodes ?? ['A', 'B', 'C']).map((code) => ({
+      code,
+      deltaEPrimary: null,
+      deltaESecondary: null,
+      note: '',
+    })),
     decision: 'pending',
     decisionNote: '',
     spectralAssetIds: [],
@@ -103,7 +112,8 @@ export function colourApprovalFindings(project: TechPackProject): ColourFinding[
       });
       continue;
     }
-    if (evaluateLabDipOption(option, colorway.colourTolerance).withinTolerance === false) {
+    const tolerance = colorway.colourTolerance;
+    if (tolerance && evaluateLabDipOption(option, tolerance).withinTolerance === false) {
       findings.push({
         id: `col1_${colorway.id}`,
         ruleId: 'COL-001',
@@ -112,7 +122,7 @@ export function colourApprovalFindings(project: TechPackProject): ColourFinding[
         section: 'colorways',
         entityId: colorway.id,
         title: `Approved lab dip for ${colorway.code} is outside the colour tolerance`,
-        detail: `Option ${option.code}: ΔE ${option.deltaEPrimary ?? '–'} under ${colorway.colourTolerance!.primaryLight} (limit ${colorway.colourTolerance!.primaryMax})${colorway.colourTolerance!.secondaryLight ? `, ${option.deltaESecondary ?? '–'} under ${colorway.colourTolerance!.secondaryLight} (limit ${colorway.colourTolerance!.secondaryMax ?? '–'})` : ''}.`,
+        detail: `Option ${option.code}: ΔE ${option.deltaEPrimary ?? '–'} under ${tolerance.primaryLight} (limit ${tolerance.primaryMax})${tolerance.secondaryLight ? `, ${option.deltaESecondary ?? '–'} under ${tolerance.secondaryLight} (limit ${tolerance.secondaryMax ?? '–'})` : ''}.`,
         remediationHint: 'Record why it was accepted, or ask for a new dip.',
       });
     }
@@ -130,7 +140,7 @@ export function guardLabDipsOnSave(
   incomingColorways: ColorwayVariant[],
   actor: { userId: string; displayName: string; role: 'customer' | 'staff' | 'admin' | 'factory' },
   nowIso: string,
-  options: { historyNote?: string } = {}
+  options: { historyNote?: string } = {},
 ): ColorwayVariant[] {
   const existingById = new Map(existingColorways.map((colorway) => [colorway.id, colorway]));
   const result = incomingColorways.map((colorway) => {
@@ -143,9 +153,18 @@ export function guardLabDipsOnSave(
       const existing = beforeRounds.get(round.id);
       const { decidedByUserId: _u, decidedByName: _n, decidedAt: _a, decisionHistory: _h, ...rest } = round;
       const history = existing?.decisionHistory ?? [];
-      const decision = existing && existing.decision !== 'pending' && round.decision === 'pending' ? existing.decision : round.decision;
+      const decision =
+        existing && existing.decision !== 'pending' && round.decision === 'pending'
+          ? existing.decision
+          : round.decision;
       const base = existing
-        ? { ...rest, decision, roundNumber: existing.roundNumber, createdAt: existing.createdAt, createdByUserId: existing.createdByUserId }
+        ? {
+            ...rest,
+            decision,
+            roundNumber: existing.roundNumber,
+            createdAt: existing.createdAt,
+            createdByUserId: existing.createdByUserId,
+          }
         : (() => {
             let roundNumber = round.roundNumber;
             if (used.has(roundNumber)) roundNumber = next;
@@ -155,10 +174,21 @@ export function guardLabDipsOnSave(
           })();
       // On a decided round, a different approved option is a new decision by whoever changed it,
       // and changed colour differences are recorded as an edit.
-      const optionChanged = existing && existing.decision !== 'pending' && existing.approvedOptionCode !== round.approvedOptionCode;
-      const valuesChanged = existing && existing.decision !== 'pending' &&
-        JSON.stringify([...existing.options].sort((x, y) => x.code.localeCompare(y.code)).map(({ code, deltaEPrimary, deltaESecondary, note }) => [code, deltaEPrimary, deltaESecondary, note])) !==
-        JSON.stringify([...round.options].sort((x, y) => x.code.localeCompare(y.code)).map(({ code, deltaEPrimary, deltaESecondary, note }) => [code, deltaEPrimary, deltaESecondary, note]));
+      const optionChanged =
+        existing && existing.decision !== 'pending' && existing.approvedOptionCode !== round.approvedOptionCode;
+      const valuesChanged =
+        existing &&
+        existing.decision !== 'pending' &&
+        JSON.stringify(
+          [...existing.options]
+            .sort((x, y) => x.code.localeCompare(y.code))
+            .map(({ code, deltaEPrimary, deltaESecondary, note }) => [code, deltaEPrimary, deltaESecondary, note]),
+        ) !==
+          JSON.stringify(
+            [...round.options]
+              .sort((x, y) => x.code.localeCompare(y.code))
+              .map(({ code, deltaEPrimary, deltaESecondary, note }) => [code, deltaEPrimary, deltaESecondary, note]),
+          );
       if (existing && existing.decision === decision && !optionChanged) {
         return {
           ...base,
@@ -166,7 +196,17 @@ export function guardLabDipsOnSave(
           ...(existing.decidedByName ? { decidedByName: existing.decidedByName } : {}),
           ...(existing.decidedAt ? { decidedAt: existing.decidedAt } : {}),
           decisionHistory: valuesChanged
-            ? [...history, { decision, byUserId: actor.userId, byName: actor.displayName, byRole: actor.role, at: nowIso, note: 'Lab-dip options changed after the decision' }]
+            ? [
+                ...history,
+                {
+                  decision,
+                  byUserId: actor.userId,
+                  byName: actor.displayName,
+                  byRole: actor.role,
+                  at: nowIso,
+                  note: 'Lab-dip options changed after the decision',
+                },
+              ]
             : history,
         };
       }
@@ -179,15 +219,26 @@ export function guardLabDipsOnSave(
         decisionHistory: [
           ...history,
           {
-            decision, byUserId: actor.userId, byName: actor.displayName, byRole: actor.role, at: nowIso,
-            ...(options.historyNote ? { note: options.historyNote } : optionChanged && existing?.decision === decision ? { note: `Approved option changed from ${existing?.approvedOptionCode ?? 'none'} to ${round.approvedOptionCode ?? 'none'}` } : {}),
+            decision,
+            byUserId: actor.userId,
+            byName: actor.displayName,
+            byRole: actor.role,
+            at: nowIso,
+            ...(options.historyNote
+              ? { note: options.historyNote }
+              : optionChanged && existing?.decision === decision
+                ? {
+                    note: `Approved option changed from ${existing?.approvedOptionCode ?? 'none'} to ${round.approvedOptionCode ?? 'none'}`,
+                  }
+                : {}),
           },
         ],
       };
     });
     const incomingIds = new Set(guarded.map((round) => round.id));
     for (const round of before?.labDips ?? []) {
-      if (!incomingIds.has(round.id) && (round.decision !== 'pending' || round.decisionHistory.length > 0)) guarded.push(round);
+      if (!incomingIds.has(round.id) && (round.decision !== 'pending' || round.decisionHistory.length > 0))
+        guarded.push(round);
     }
     guarded.sort((a, b) => a.roundNumber - b.roundNumber);
     return { ...colorway, labDips: guarded };
@@ -195,8 +246,11 @@ export function guardLabDipsOnSave(
   // A colour removed from the pack keeps its decided lab dips: it comes back marked as dropped.
   const incomingIds = new Set(incomingColorways.map((colorway) => colorway.id));
   for (const colorway of existingColorways) {
-    const decided = (colorway.labDips ?? []).filter((round) => round.decision !== 'pending' || round.decisionHistory.length > 0);
-    if (!incomingIds.has(colorway.id) && decided.length > 0) result.push({ ...colorway, status: 'dropped', labDips: decided });
+    const decided = (colorway.labDips ?? []).filter(
+      (round) => round.decision !== 'pending' || round.decisionHistory.length > 0,
+    );
+    if (!incomingIds.has(colorway.id) && decided.length > 0)
+      result.push({ ...colorway, status: 'dropped', labDips: decided });
   }
   return result;
 }

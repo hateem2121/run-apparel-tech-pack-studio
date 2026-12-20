@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 import { axeViolations, measureScreen } from './support/metrics.ts';
 import { devHeaders, setTheme, signInAs } from './support/studio.ts';
 
@@ -14,7 +14,12 @@ async function makePack(page: Page, name: string) {
   });
   expect(res.status(), await res.text()).toBe(201);
   const { project } = await res.json();
-  return { id: project.id as string, code, name: project.style.styleName as string, revision: project.revisionNumber as number };
+  return {
+    id: project.id as string,
+    code,
+    name: project.style.styleName as string,
+    revision: project.revisionNumber as number,
+  };
 }
 
 /** Alpha sends a pack and RUN staff ask for changes: Alpha gets an unread alert. */
@@ -22,11 +27,23 @@ async function alertForAlpha(page: Page) {
   const pack = await makePack(page, 'Alert jacket');
   const sent = await page.request.post(`/api/v1/projects/${pack.id}/submissions`, {
     headers: devHeaders('customer_alpha'),
-    data: { includeSubmissionPdf: false, expectedRevision: pack.revision, confirmedByUser: true, idempotencyKey: `alert-${pack.id}` },
+    data: {
+      includeSubmissionPdf: false,
+      expectedRevision: pack.revision,
+      confirmedByUser: true,
+      idempotencyKey: `alert-${pack.id}`,
+    },
   });
   expect(sent.ok(), await sent.text()).toBe(true);
   const submissionId = (await sent.json()).submission.id as string;
-  expect((await page.request.post(`/api/v1/submissions/${submissionId}/start-review`, { headers: devHeaders('run_staff'), data: {} })).ok()).toBe(true);
+  expect(
+    (
+      await page.request.post(`/api/v1/submissions/${submissionId}/start-review`, {
+        headers: devHeaders('run_staff'),
+        data: {},
+      })
+    ).ok(),
+  ).toBe(true);
   const decided = await page.request.post(`/api/v1/submissions/${submissionId}/decisions`, {
     headers: devHeaders('run_staff'),
     data: { decision: 'revision_requested', rationale: 'Please check the hood depth.', associatedFeedbackIds: [] },
@@ -48,8 +65,11 @@ async function openHome(page: Page) {
 }
 
 test.describe('alerts', () => {
-  test.beforeEach(({}, testInfo) => {
-    test.skip(testInfo.project.name !== 'desktop', 'The header shows Alerts in its row from 1024px; the Sheet itself is checked at phone width in ui-kit.spec.ts.');
+  test.beforeEach(({ baseURL: _baseURL }, testInfo) => {
+    test.skip(
+      testInfo.project.name !== 'desktop',
+      'The header shows Alerts in its row from 1024px; the Sheet itself is checked at phone width in ui-kit.spec.ts.',
+    );
   });
 
   test('alerts open in a drawer titled "Alerts"; unread ones say so in words', async ({ page }) => {
@@ -73,11 +93,15 @@ test.describe('alerts', () => {
   test('marking one read lowers the count in the header', async ({ page }) => {
     await alertForAlpha(page);
     await openHome(page);
+    await expect(alertsButton(page)).toHaveText(/\(\d+\)/);
     const before = await unreadInHeader(page);
     expect(before).toBeGreaterThan(0);
     await alertsButton(page).click();
     const sheet = page.getByRole('dialog', { name: 'Alerts' });
-    await sheet.getByRole('button', { name: /^Mark as read/ }).first().click();
+    await sheet
+      .getByRole('button', { name: /^Mark as read/ })
+      .first()
+      .click();
     await expect.poll(() => unreadInHeader(page)).toBe(before - 1);
     await expect(sheet.getByText(`${before - 1} unread`)).toBeVisible();
   });

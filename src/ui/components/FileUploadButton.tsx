@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from 'react';
+import { type ReactNode, useRef } from 'react';
 import { Button, type ButtonProps } from './Button';
 
 export type FileUploadButtonProps = Omit<ButtonProps, 'onPress' | 'children'> & {
@@ -34,7 +34,7 @@ export function FileUploadButton({
         tabIndex={-1}
         aria-hidden="true"
         className="hidden"
-        onChange={event => {
+        onChange={(event) => {
           const files = event.target.files ? Array.from(event.target.files) : [];
           event.target.value = '';
           if (files.length > 0) {
@@ -42,11 +42,7 @@ export function FileUploadButton({
           }
         }}
       />
-      <Button
-        {...buttonProps}
-        isDisabled={isDisabled}
-        onPress={() => inputRef.current?.click()}
-      >
+      <Button {...buttonProps} isDisabled={isDisabled} onPress={() => inputRef.current?.click()}>
         {children}
       </Button>
     </>

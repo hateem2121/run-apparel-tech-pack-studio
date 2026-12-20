@@ -1,14 +1,15 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import test from 'node:test';
 import { scrubDeletedAssetReferences } from '../domain/assetReferences';
 import { ProjectAssetStorageService } from '../server/assetStorageService';
 import { EphemeralFilesystemR2Driver } from '../server/cloudStorageAbstraction';
 import { SqliteTechPackStore } from '../server/sqliteRepository';
 import { DEV_FIXTURE_IDENTITIES } from '../services/authService';
 import { addPin } from '../ui/editor/drawings/drawingChanges';
+import { must } from './testHelpers.ts';
 
 const NOW = '2026-12-17T00:00:00.000Z';
 
@@ -92,9 +93,7 @@ test('scrubDeletedAssetReferences removes deleted asset ID across every entity a
       materials: (base.materials ?? []).map((m, idx) =>
         idx === 0 ? { ...m, supportingAssetIds: [targetId, keepId] } : m,
       ),
-      drawings: base.drawings.map((d, idx) =>
-        idx === 0 ? { ...d, backgroundAssetId: targetId } : d,
-      ),
+      drawings: base.drawings.map((d, idx) => (idx === 0 ? { ...d, backgroundAssetId: targetId } : d)),
       decorationSpecs: [
         {
           id: 'dec_1',
@@ -118,7 +117,7 @@ test('scrubDeletedAssetReferences removes deleted asset ID across every entity a
     };
 
     const scrubbed = scrubDeletedAssetReferences(loaded, targetId, NOW);
-    assert.deepEqual(scrubbed.materials![0].supportingAssetIds, [keepId]);
+    assert.deepEqual(must(scrubbed.materials)[0].supportingAssetIds, [keepId]);
     assert.equal(scrubbed.drawings[0].backgroundAssetId, undefined);
     assert.equal(scrubbed.decorationSpecs[0].artworkAssetId, undefined);
     assert.deepEqual(scrubbed.decorationSpecs[0].supportingAssetIds, [keepId]);

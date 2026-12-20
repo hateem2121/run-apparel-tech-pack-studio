@@ -1,6 +1,15 @@
+import { useEffect, useRef, useState } from 'react';
 import type { TechPackProject } from '../../../domain/schemas';
 import { Tab, TabList, TabPanel, Tabs } from '../../components/Tabs';
 import { SEWING_STEP } from '../../copy/terms';
+import {
+  type ConsumeFocusTarget,
+  focusElementSafely,
+  type PendingFocusTarget,
+  resolveSewingFocusPlan,
+  type SewingTabKey,
+  VALIDATION_HIGHLIGHT_MS,
+} from '../focusTarget';
 import { ArtworkTab } from './ArtworkTab';
 import { LabelsCareTab } from './LabelsCareTab';
 import { PackingTab } from './PackingTab';
@@ -13,6 +22,8 @@ export type SewingStepProps = {
   actorId: string;
   onChange(next: TechPackProject): void;
   onCreateSample?: (project: TechPackProject) => Promise<void>;
+  focusTarget?: PendingFocusTarget | null;
+  onConsumeFocusTarget?: ConsumeFocusTarget;
 };
 
 /**
@@ -26,10 +37,60 @@ export function SewingStep({
   actorId,
   onChange,
   onCreateSample,
+  focusTarget,
+  onConsumeFocusTarget,
 }: SewingStepProps) {
+  const [selectedTab, setSelectedTab] = useState<SewingTabKey>('sewing');
+  const [highlightedEntityId, setHighlightedEntityId] = useState<string | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const lastConsumedNonceRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!highlightedEntityId) return;
+    const timer = window.setTimeout(() => setHighlightedEntityId(null), VALIDATION_HIGHLIGHT_MS);
+    return () => window.clearTimeout(timer);
+  }, [highlightedEntityId]);
+
+  useEffect(() => {
+    if (!focusTarget) return;
+    const plan = resolveSewingFocusPlan(focusTarget, project);
+    if (!plan) return;
+    if (lastConsumedNonceRef.current === focusTarget.nonce) return;
+
+    if (!plan.found) {
+      lastConsumedNonceRef.current = focusTarget.nonce;
+      onConsumeFocusTarget?.(focusTarget.nonce, true);
+      return;
+    }
+
+    if (selectedTab !== plan.tab) {
+      setSelectedTab(plan.tab);
+      return;
+    }
+
+    lastConsumedNonceRef.current = focusTarget.nonce;
+
+    if (!plan.highlightEntityId) {
+      onConsumeFocusTarget?.(focusTarget.nonce, true);
+      return;
+    }
+
+    const entityId = plan.highlightEntityId;
+    setHighlightedEntityId(entityId);
+    requestAnimationFrame(() => {
+      const el = containerRef.current?.querySelector<HTMLElement>(`[data-entity-id="${CSS.escape(entityId)}"]`);
+      if (el) {
+        focusElementSafely(el, { isReadOnly: true, fallbackEl: el });
+      }
+    });
+    onConsumeFocusTarget?.(focusTarget.nonce, false);
+  }, [focusTarget, onConsumeFocusTarget, project, selectedTab]);
+
+  const clearHighlight = () => setHighlightedEntityId(null);
+
   return (
-    <div data-testid="sewing-step">
-      <Tabs defaultSelectedKey="sewing">
+    <div ref={containerRef} data-testid="sewing-step">
+      <Tabs selectedKey={selectedTab} onSelectionChange={(key) => setSelectedTab(String(key) as SewingTabKey)}>
         <TabList aria-label="Sewing, artwork, labels, packing and quality">
           <Tab id="sewing">{SEWING_STEP.tabSewing}</Tab>
           <Tab id="artwork">{SEWING_STEP.tabArtwork}</Tab>
@@ -39,15 +100,36 @@ export function SewingStep({
         </TabList>
 
         <TabPanel id="sewing">
-          <SewingTab project={project} isReadOnly={isReadOnly} actorId={actorId} onChange={onChange} />
+          <SewingTab
+            project={project}
+            isReadOnly={isReadOnly}
+            actorId={actorId}
+            onChange={onChange}
+            highlightedEntityId={selectedTab === 'sewing' ? highlightedEntityId : null}
+            onClearHighlight={clearHighlight}
+          />
         </TabPanel>
 
         <TabPanel id="artwork">
-          <ArtworkTab project={project} isReadOnly={isReadOnly} actorId={actorId} onChange={onChange} />
+          <ArtworkTab
+            project={project}
+            isReadOnly={isReadOnly}
+            actorId={actorId}
+            onChange={onChange}
+            highlightedEntityId={selectedTab === 'artwork' ? highlightedEntityId : null}
+            onClearHighlight={clearHighlight}
+          />
         </TabPanel>
 
         <TabPanel id="labels">
-          <LabelsCareTab project={project} isReadOnly={isReadOnly} actorId={actorId} onChange={onChange} />
+          <LabelsCareTab
+            project={project}
+            isReadOnly={isReadOnly}
+            actorId={actorId}
+            onChange={onChange}
+            highlightedEntityId={selectedTab === 'labels' ? highlightedEntityId : null}
+            onClearHighlight={clearHighlight}
+          />
         </TabPanel>
 
         <TabPanel id="packing">
@@ -61,6 +143,8 @@ export function SewingStep({
             actorId={actorId}
             onChange={onChange}
             onCreateSample={onCreateSample}
+            highlightedEntityId={selectedTab === 'quality' ? highlightedEntityId : null}
+            onClearHighlight={clearHighlight}
           />
         </TabPanel>
       </Tabs>
