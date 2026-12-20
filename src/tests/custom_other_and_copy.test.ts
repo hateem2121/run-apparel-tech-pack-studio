@@ -1,22 +1,18 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
+import { ChildSafetySchema, PackagingComponentSchema, TestReportSchema } from '../domain/complianceSchemas';
+import { CostingSheetSchema } from '../domain/costingSchemas';
+import { ColourToleranceSchema } from '../domain/sampleSchemas';
 import {
   BomEntrySchema,
+  createMissingTraceableNumber,
+  createMissingTraceableString,
   DecorationSpecSchema,
   LabelPackagingSpecSchema,
   MaterialSpecSchema,
   PackagingConfigurationSchema,
   StyleIdentificationSchema,
-  createMissingTraceableNumber,
-  createMissingTraceableString,
 } from '../domain/schemas';
-import {
-  ChildSafetySchema,
-  PackagingComponentSchema,
-  TestReportSchema,
-} from '../domain/complianceSchemas';
-import { ColourToleranceSchema } from '../domain/sampleSchemas';
-import { CostingSheetSchema } from '../domain/costingSchemas';
 import { ThreeDLinkSchema } from '../domain/threeDSchemas';
 import { CUSTOM_OPTION_LABEL } from '../ui/components/SelectWithCustom';
 

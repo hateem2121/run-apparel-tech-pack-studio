@@ -12,7 +12,7 @@
  */
 
 @custom-variant dark {
-  &:where([data-theme='dark'], [data-theme='dark'] *) {
+  &:where([data-theme="dark"], [data-theme="dark"] *) {
     @slot;
   }
   @media (prefers-color-scheme: dark) {
@@ -38,6 +38,7 @@
   --color-muted: #62655a;
   --color-line: rgb(29 31 26 / 0.18);
   --color-line-control: rgb(29 31 26 / 0.55);
+  --color-scrim: rgb(29 31 26 / 0.45);
   --color-volt: #cdf345;
   --color-volt-deep: #586c05;
   --color-danger: #b3261e;
@@ -56,9 +57,9 @@
   --radius-card: 12px;
   --radius-panel: 18px;
 
-  --font-display: 'Archivo', -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-serif: 'Instrument Serif', Georgia, serif;
-  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+  --font-display: "Archivo", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-serif: "Instrument Serif", Georgia, serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
 
   --text-micro: 0.75rem;
   --text-meta: 0.8125rem;
@@ -73,12 +74,75 @@
 
   --ease-ui: cubic-bezier(0.22, 1, 0.36, 1);
   --ui: 220ms;
+  --ui-exit: 160ms;
 
-  /* A drawer slides in from the right edge (Sheet). */
+  /* Sticky chrome offsets for CSS scroll-padding / scroll-margin (WCAG 2.2 SC 2.4.11, Technique C43). */
+  --sticky-top-bar: 3.5rem;
+  --sticky-table-col: 14rem;
+  --sticky-wizard-footer: 8rem;
+  --scroll-offset-gap: 0.75rem;
+
+  /* Overlays fade their backdrop in and out cleanly (Dialog, Sheet). */
+  --animate-backdrop-in: backdrop-in var(--ui) var(--ease-ui);
+  @keyframes backdrop-in {
+    from {
+      opacity: 0;
+    }
+  }
+
+  --animate-backdrop-out: backdrop-out var(--ui-exit) var(--ease-ui) forwards;
+  @keyframes backdrop-out {
+    to {
+      opacity: 0;
+    }
+  }
+
+  /* A modal dialog scales and fades gently on enter and exit (Dialog). */
+  --animate-dialog-in: dialog-in var(--ui) var(--ease-ui);
+  @keyframes dialog-in {
+    from {
+      opacity: 0;
+      transform: scale(0.96);
+    }
+  }
+
+  --animate-dialog-out: dialog-out var(--ui-exit) var(--ease-ui) forwards;
+  @keyframes dialog-out {
+    to {
+      opacity: 0;
+      transform: scale(0.96);
+    }
+  }
+
+  /* A drawer slides in from and out to the right edge (Sheet). */
   --animate-sheet-in: sheet-in var(--ui) var(--ease-ui);
   @keyframes sheet-in {
     from {
       transform: translateX(100%);
+    }
+  }
+
+  --animate-sheet-out: sheet-out var(--ui-exit) var(--ease-ui) forwards;
+  @keyframes sheet-out {
+    to {
+      transform: translateX(100%);
+    }
+  }
+
+  /* A popover fades and shifts slightly from its placement anchor (Popover, Menu, Select). */
+  --animate-popover-in: popover-in var(--ui) var(--ease-ui);
+  @keyframes popover-in {
+    from {
+      opacity: 0;
+      transform: var(--popover-enter-transform, translateY(-4px) scale(0.98));
+    }
+  }
+
+  --animate-popover-out: popover-out var(--ui-exit) var(--ease-ui) forwards;
+  @keyframes popover-out {
+    to {
+      opacity: 0;
+      transform: var(--popover-enter-transform, translateY(-4px) scale(0.98));
     }
   }
 
@@ -92,8 +156,20 @@
   }
 }
 
+@media (min-width: 64rem) {
+  :root {
+    --sticky-top-bar: 4rem;
+  }
+}
+
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
 /* The Night Shift: chosen, or the system's choice when nothing is chosen. */
-:root[data-theme='dark'] {
+:root[data-theme="dark"] {
+  color-scheme: dark;
   --color-bg: #1c1f18;
   --color-surface: #23271f;
   --color-wash: #2c3126;
@@ -102,6 +178,7 @@
   --color-muted: #a2a695;
   --color-line: rgb(236 235 228 / 0.18);
   --color-line-control: rgb(236 235 228 / 0.55);
+  --color-scrim: rgb(10 12 8 / 0.72);
   --color-danger: #f2b8b5;
   --color-btn-bg: #cdf345;
   --color-btn-text: #1d1f1a;
@@ -115,6 +192,7 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
+    color-scheme: dark;
     --color-bg: #1c1f18;
     --color-surface: #23271f;
     --color-wash: #2c3126;
@@ -123,6 +201,7 @@
     --color-muted: #a2a695;
     --color-line: rgb(236 235 228 / 0.18);
     --color-line-control: rgb(236 235 228 / 0.55);
+    --color-scrim: rgb(10 12 8 / 0.72);
     --color-danger: #f2b8b5;
     --color-btn-bg: #cdf345;
     --color-btn-text: #1d1f1a;
@@ -140,12 +219,14 @@
  * values and their measured ratios are in the website's tokens.css; the lines
  * rise to ink at 50% and 65% so they reach 3:1 (WCAG 1.4.11).
  */
-:root[data-theme='high-contrast'] {
+:root[data-theme="high-contrast"] {
+  color-scheme: light;
   --color-muted: #47493f;
   --color-volt-deep: #3c4e00;
   --color-danger: #950000;
   --color-line: rgb(29 31 26 / 0.5);
   --color-line-control: rgb(29 31 26 / 0.65);
+  --color-scrim: rgb(29 31 26 / 0.65);
   --color-focus: #3c4e00;
   --color-accent: #3c4e00;
   --color-on-accent: #ffffff;
@@ -156,12 +237,13 @@
 
 @media (prefers-contrast: more) {
   :root:not([data-theme]),
-  :root[data-theme='light'] {
+  :root[data-theme="light"] {
     --color-muted: #47493f;
     --color-volt-deep: #3c4e00;
     --color-danger: #950000;
     --color-line: rgb(29 31 26 / 0.5);
     --color-line-control: rgb(29 31 26 / 0.65);
+    --color-scrim: rgb(29 31 26 / 0.65);
     --color-focus: #3c4e00;
     --color-accent: #3c4e00;
     --color-on-accent: #ffffff;
@@ -170,10 +252,11 @@
     --color-warning: #704000;
   }
 
-  :root[data-theme='dark'] {
+  :root[data-theme="dark"] {
     --color-muted: #cfd2c2;
     --color-volt-deep: #3c4e00;
     --color-line: rgb(236 235 228 / 0.55);
+    --color-scrim: rgb(0 0 0 / 0.8);
     --color-on-accent: #1d1f1a;
     --color-on-done: #1d1f1a;
   }
@@ -186,10 +269,32 @@
     --color-danger: #f2b8b5;
     --color-line: rgb(236 235 228 / 0.55);
     --color-line-control: rgb(236 235 228 / 0.55);
+    --color-scrim: rgb(0 0 0 / 0.8);
     --color-focus: #cdf345;
     --color-accent: #cdf345;
     --color-on-accent: #1d1f1a;
     --color-done: #cdf345;
     --color-on-done: #1d1f1a;
+    --color-warning: #f6c465;
+  }
+}
+
+@media (forced-colors: active) {
+  :root[data-theme],
+  :root:not([data-theme]) {
+    --color-bg: Canvas;
+    --color-surface: Canvas;
+    --color-wash: Canvas;
+    --color-raised: Canvas;
+    --color-text: CanvasText;
+    --color-muted: GrayText;
+    --color-line: ButtonBorder;
+    --color-line-control: ButtonBorder;
+    --color-focus: Highlight;
+    --color-accent: Highlight;
+  }
+
+  [role="dialog"] {
+    border: 1px solid CanvasText;
   }
 }

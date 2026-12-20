@@ -1,8 +1,8 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { createUserTraceableNumber, type TechPackProject } from '../src/domain/schemas.ts';
 import { axeViolations, measureScreen, type ScreenMetrics } from './support/metrics.ts';
 import { devHeaders, goToStep, openPack, setTheme, setView, signInAs } from './support/studio.ts';
-import { createUserTraceableNumber, type TechPackProject } from '../src/domain/schemas.ts';
 
 // Plan 4, Task 6: Gate 4. Verifies every screen Plan 4 rebuilt — Check and send,
 // 5-step Send for review, Submission feedback drawer, Compare two versions, and
@@ -135,12 +135,14 @@ async function seedTwoSubmissionPack(page: Page, includePdf = false) {
 }
 
 test.describe('gate 4', () => {
-  test.beforeEach(({}, testInfo) => {
+  test.beforeEach(({ baseURL: _baseURL }, testInfo) => {
     test.skip(testInfo.project.name !== 'desktop', 'Widths are set here; one project runs the gate.');
   });
 
   for (const width of WIDTHS) {
-    test(`Check and send, Send flow, Feedback drawer, Compare versions and Factory PDF meet the rules at ${width}px`, async ({ page }, testInfo) => {
+    test(`Check and send, Send flow, Feedback drawer, Compare versions and Factory PDF meet the rules at ${width}px`, async ({
+      page,
+    }, testInfo) => {
       test.setTimeout(180_000);
       await signInAs(page, 'customer_alpha');
       const { pack } = await seedTwoSubmissionPack(page, false);
@@ -159,7 +161,9 @@ test.describe('gate 4', () => {
       expectCalm(recorded.checkSend, `Check and send ${width}px`);
       if (width <= 390) {
         recorded.checkSendFrame = await measureScreen(page, FRAME);
-        expect.soft(recorded.checkSendFrame.controlsOnFirstScreen, `Check and send frame ${width}px`).toBeLessThanOrEqual(15);
+        expect
+          .soft(recorded.checkSendFrame.controlsOnFirstScreen, `Check and send frame ${width}px`)
+          .toBeLessThanOrEqual(15);
       }
 
       // 2. Send for review dialog / sheet
@@ -198,7 +202,9 @@ test.describe('gate 4', () => {
       expectCalm(recorded.factoryPdf, `Factory PDF ${width}px`);
       if (width <= 390) {
         recorded.factoryPdfFrame = await measureScreen(page, FRAME);
-        expect.soft(recorded.factoryPdfFrame.controlsOnFirstScreen, `Factory PDF frame ${width}px`).toBeLessThanOrEqual(15);
+        expect
+          .soft(recorded.factoryPdfFrame.controlsOnFirstScreen, `Factory PDF frame ${width}px`)
+          .toBeLessThanOrEqual(15);
       }
 
       testInfo.annotations.push({ type: `${width}px`, description: JSON.stringify(recorded) });
@@ -255,7 +261,9 @@ test.describe('gate 4', () => {
     });
   }
 
-  test('factory phone reading copy shows Submission #2 beside Rev 1.0 with 0px sideways scroll, and every submitted PDF page prints SUB #2', async ({ page }) => {
+  test('factory phone reading copy shows Submission #2 beside Rev 1.0 with 0px sideways scroll, and every submitted PDF page prints SUB #2', async ({
+    page,
+  }) => {
     test.setTimeout(90_000);
     await signInAs(page, 'customer_alpha');
     const { pack, sub2Id } = await seedTwoSubmissionPack(page, true);
@@ -272,7 +280,10 @@ test.describe('gate 4', () => {
     for (let p = 1; p <= doc.numPages; p += 1) {
       const pdfPage = await doc.getPage(p);
       const tc = await pdfPage.getTextContent();
-      const text = tc.items.map(item => ('str' in item ? item.str : '')).join(' ').replace(/\s+/g, ' ');
+      const text = tc.items
+        .map((item) => ('str' in item ? item.str : ''))
+        .join(' ')
+        .replace(/\s+/g, ' ');
       expect(text, `Submitted PDF page ${p} must print SUB #2 beside Rev`).toMatch(/REV:.*SUB #2/);
     }
     await doc.cleanup();

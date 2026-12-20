@@ -33,14 +33,14 @@ const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 export async function measureScreen(page: Page, root?: string): Promise<ScreenMetrics> {
   await page.waitForLoadState('networkidle');
   await page.evaluate(async () => {
-    const nextFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+    const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     const settled = (async () => {
       await document.fonts.ready;
-      const finite = document.getAnimations().filter(animation => {
+      const finite = document.getAnimations().filter((animation) => {
         const end = Number(animation.effect?.getComputedTiming().endTime);
         return Number.isFinite(end);
       });
-      await Promise.all(finite.map(animation => animation.finished.catch(() => undefined)));
+      await Promise.all(finite.map((animation) => animation.finished.catch(() => undefined)));
     })();
     // Under reduced motion src/index.css shortens every transition to 0.01ms,
     // and with `transition-property: all` any style change starts one, even on
@@ -48,10 +48,10 @@ export async function measureScreen(page: Page, root?: string): Promise<ScreenMe
     // painted, so paint two frames, then give the rest a short cap.
     await nextFrame();
     await nextFrame();
-    await Promise.race([settled, new Promise(resolve => setTimeout(resolve, 1500))]);
+    await Promise.race([settled, new Promise((resolve) => setTimeout(resolve, 1500))]);
   });
 
-  return page.evaluate(rootSelector => {
+  return page.evaluate((rootSelector) => {
     const scope = rootSelector ? document.querySelector(rootSelector) : document.body;
     if (!scope) throw new Error(`Nothing on the page matches ${rootSelector}`);
     const SKIP_LINK = 'a[href="#main-content"]';
@@ -96,7 +96,7 @@ export async function measureScreen(page: Page, root?: string): Promise<ScreenMe
     const controls = [
       ...new Set(
         [...scope.querySelectorAll(CONTROLS)]
-          .filter(el => !el.matches(SKIP_LINK) && !el.matches('[role=tabpanel]') && !formOnlyCopy(el))
+          .filter((el) => !el.matches(SKIP_LINK) && !el.matches('[role=tabpanel]') && !formOnlyCopy(el))
           .map(touchTarget)
           .filter(visible),
       ),
@@ -123,7 +123,8 @@ export async function measureScreen(page: Page, root?: string): Promise<ScreenMe
       // Codes like POM-T01 are typed in capitals in monospace; the rules allow them.
       // The company name is a name, not shouting: marked data-brand in the header.
       const isCode = /mono/i.test(style.fontFamily) || el.closest('[data-brand]') !== null;
-      const typedInCapitals = !isCode && letters.length >= 4 && letters === letters.toUpperCase() && letters !== letters.toLowerCase();
+      const typedInCapitals =
+        !isCode && letters.length >= 4 && letters === letters.toUpperCase() && letters !== letters.toLowerCase();
       if (style.textTransform === 'uppercase' || typedInCapitals) uppercase += text.length;
     }
 
@@ -131,7 +132,7 @@ export async function measureScreen(page: Page, root?: string): Promise<ScreenMe
     const lineColours = (el: Element): string[] => {
       const cs = getComputedStyle(el);
       return (['Top', 'Right', 'Bottom', 'Left'] as const)
-        .filter(side => {
+        .filter((side) => {
           const colour = cs.getPropertyValue(`border-${side.toLowerCase()}-color`);
           return (
             parseFloat(cs.getPropertyValue(`border-${side.toLowerCase()}-width`)) > 0 &&
@@ -140,14 +141,14 @@ export async function measureScreen(page: Page, root?: string): Promise<ScreenMe
             !/^rgba\(.*,\s*0\)$/.test(colour)
           );
         })
-        .map(side => cs.getPropertyValue(`border-${side.toLowerCase()}-color`));
+        .map((side) => cs.getPropertyValue(`border-${side.toLowerCase()}-color`));
     };
-    const bordered = [...scope.querySelectorAll('*')].filter(el => visible(el) && lineColours(el).length > 0);
+    const bordered = [...scope.querySelectorAll('*')].filter((el) => visible(el) && lineColours(el).length > 0);
     const colours = new Set(bordered.flatMap(lineColours));
     const EXEMPT = `${CONTROLS},td,th,tr,thead,tbody,tfoot`;
-    const boxes = bordered.filter(el => !el.matches(EXEMPT));
+    const boxes = bordered.filter((el) => !el.matches(EXEMPT));
     const boxSet = new Set(boxes);
-    const nested = boxes.filter(el => {
+    const nested = boxes.filter((el) => {
       for (let up = el.parentElement; up; up = up.parentElement) if (boxSet.has(up)) return true;
       return false;
     });
@@ -160,9 +161,9 @@ export async function measureScreen(page: Page, root?: string): Promise<ScreenMe
 
     return {
       controls: controls.length,
-      controlsUnder44: controls.filter(el => smallerThan(el, 44)).length,
-      controlsUnder24: controls.filter(el => smallerThan(el, 24)).length,
-      controlsOnFirstScreen: controls.filter(el => !isCanvasItem(el) && inView(el)).length,
+      controlsUnder44: controls.filter((el) => smallerThan(el, 44)).length,
+      controlsUnder24: controls.filter((el) => smallerThan(el, 24)).length,
+      controlsOnFirstScreen: controls.filter((el) => !isCanvasItem(el) && inView(el)).length,
       pctTextUnder12: chars ? Math.round((100 * under12) / chars) : 0,
       pctTextUnder14: chars ? Math.round((100 * under14) / chars) : 0,
       sideways: document.documentElement.scrollWidth > innerWidth + 1,
@@ -184,18 +185,20 @@ export async function measureScreen(page: Page, root?: string): Promise<ScreenMe
  */
 export async function waitForStillScreen(page: Page): Promise<void> {
   await page.evaluate(async () => {
-    const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+    const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
     // Endless animations (a loading pulse) never finish, so only the ones that end count.
     const finite = () =>
-      document.getAnimations().filter(animation => Number.isFinite(Number(animation.effect?.getComputedTiming().endTime)));
+      document
+        .getAnimations()
+        .filter((animation) => Number.isFinite(Number(animation.effect?.getComputedTiming().endTime)));
     // At most 60 frames, 1.5s each.
     let quiet = 0;
     for (let i = 0; i < 60 && quiet < 2; i++) {
       await frame();
       const running = finite();
       await Promise.race([
-        Promise.all(running.map(animation => animation.finished.catch(() => undefined))),
-        new Promise(resolve => setTimeout(resolve, 1500)),
+        Promise.all(running.map((animation) => animation.finished.catch(() => undefined))),
+        new Promise((resolve) => setTimeout(resolve, 1500)),
       ]);
       quiet = running.length === 0 ? quiet + 1 : 0;
     }
@@ -208,6 +211,6 @@ export async function axeViolations(page: Page, include: string[] = []): Promise
   for (const selector of include) builder = builder.include(selector);
   const results = await builder.analyze();
   return results.violations
-    .map(violation => ({ id: violation.id, nodes: violation.nodes.length }))
+    .map((violation) => ({ id: violation.id, nodes: violation.nodes.length }))
     .sort((a, b) => a.id.localeCompare(b.id));
 }

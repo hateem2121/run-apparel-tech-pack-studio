@@ -37,33 +37,73 @@ export type HomeFiltersProps = {
 };
 
 /** The panel under "Filter and sort". It sits in a React Aria Disclosure that the home owns. */
-export function HomeFilters({ filter, status, folders, onStatusChange, onFilterChange, onClear, hasActiveFilters }: HomeFiltersProps) {
+export function HomeFilters({
+  filter,
+  status,
+  folders,
+  onStatusChange,
+  onFilterChange,
+  onClear,
+  hasActiveFilters,
+}: HomeFiltersProps) {
   return (
     <DisclosurePanel className="rounded-card bg-surface">
       <div className="grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-4">
-        <Select label="Status" value={status} onChange={key => onStatusChange((key ?? 'all_active') as StatusChoice)}>
-          {STATUS_CHOICES.map(choice => <SelectItem key={choice.id} id={choice.id}>{choice.label}</SelectItem>)}
+        <Select label="Status" value={status} onChange={(key) => onStatusChange((key ?? 'all_active') as StatusChoice)}>
+          {STATUS_CHOICES.map((choice) => (
+            <SelectItem key={choice.id} id={choice.id}>
+              {choice.label}
+            </SelectItem>
+          ))}
         </Select>
         <Select
           label="Kind of product"
           value={filter.categoryId ?? 'all'}
-          onChange={key => onFilterChange({ ...filter, categoryId: (key ?? 'all') as ProjectListFilter['categoryId'] })}
+          onChange={(key) =>
+            onFilterChange({ ...filter, categoryId: (key ?? 'all') as ProjectListFilter['categoryId'] })
+          }
         >
-          {[<SelectItem key="all" id="all">All kinds</SelectItem>].concat(
-            Object.entries(KIND_NAMES).map(([id, name]) => <SelectItem key={id} id={id}>{name}</SelectItem>),
+          {[
+            <SelectItem key="all" id="all">
+              All kinds
+            </SelectItem>,
+          ].concat(
+            Object.entries(KIND_NAMES).map(([id, name]) => (
+              <SelectItem key={id} id={id}>
+                {name}
+              </SelectItem>
+            )),
           )}
         </Select>
-        <Select label="Folder" value={filter.folder ?? 'all'} onChange={key => onFilterChange({ ...filter, folder: String(key ?? 'all') })}>
-          {[<SelectItem key="all" id="all">All folders</SelectItem>].concat(
-            folders.map(folder => <SelectItem key={folder} id={folder}>{folder}</SelectItem>),
+        <Select
+          label="Folder"
+          value={filter.folder ?? 'all'}
+          onChange={(key) => onFilterChange({ ...filter, folder: String(key ?? 'all') })}
+        >
+          {[
+            <SelectItem key="all" id="all">
+              All folders
+            </SelectItem>,
+          ].concat(
+            folders.map((folder) => (
+              <SelectItem key={folder} id={folder}>
+                {folder}
+              </SelectItem>
+            )),
           )}
         </Select>
         <Select
           label="Sort by"
           value={filter.sortBy ?? 'updated_desc'}
-          onChange={key => onFilterChange({ ...filter, sortBy: (key ?? 'updated_desc') as ProjectListFilter['sortBy'] })}
+          onChange={(key) =>
+            onFilterChange({ ...filter, sortBy: (key ?? 'updated_desc') as ProjectListFilter['sortBy'] })
+          }
         >
-          {SORTS.map(sort => <SelectItem key={sort.id} id={sort.id}>{sort.label}</SelectItem>)}
+          {SORTS.map((sort) => (
+            <SelectItem key={sort.id} id={sort.id}>
+              {sort.label}
+            </SelectItem>
+          ))}
         </Select>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3 px-5 pb-5">
@@ -71,7 +111,7 @@ export function HomeFilters({ filter, status, folders, onStatusChange, onFilterC
           <CheckboxRow
             label="Favourites only"
             isSelected={Boolean(filter.onlyFavorites)}
-            onChange={onlyFavorites => onFilterChange({ ...filter, onlyFavorites })}
+            onChange={(onlyFavorites) => onFilterChange({ ...filter, onlyFavorites })}
           />
         </div>
         {hasActiveFilters && <Button onPress={onClear}>Clear filters</Button>}

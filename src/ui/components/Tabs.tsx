@@ -16,23 +16,20 @@ export function Tabs({ compact, ...props }: TabsProps & { compact?: boolean }) {
       {...props}
       className={composeRenderProps(
         props.className,
-        extra => `flex flex-col ${compact ? 'gap-3' : 'gap-6'} ${extra ?? ''}`,
+        (extra) => `flex flex-col ${compact ? 'gap-3' : 'gap-6'} ${extra ?? ''}`,
       )}
     />
   );
 }
 
 /** A soft band, not a line, holds the tabs. */
-export function TabList<T extends object>({
-  compact,
-  ...props
-}: TabListProps<T> & { compact?: boolean }) {
+export function TabList<T extends object>({ compact, ...props }: TabListProps<T> & { compact?: boolean }) {
   return (
     <AriaTabList
       {...props}
       className={composeRenderProps(
         props.className,
-        extra =>
+        (extra) =>
           `flex max-w-full gap-1 rounded-button bg-wash p-1 ${
             compact ? 'w-full flex-nowrap' : 'w-fit flex-wrap'
           } ${extra ?? ''}`,
@@ -47,7 +44,7 @@ export function Tab({ compact, ...props }: TabProps & { compact?: boolean }) {
       {...props}
       className={composeRenderProps(
         props.className,
-        extra =>
+        (extra) =>
           `flex min-h-11 cursor-pointer items-center rounded-button text-muted outline-hidden transition-colors duration-(--ui) ease-ui data-hovered:text-text data-selected:bg-raised data-selected:font-semibold data-selected:text-text data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-focus ${
             compact ? 'flex-1 justify-center whitespace-nowrap px-2 text-label' : 'px-4 text-body'
           } ${extra ?? ''}`,
@@ -60,7 +57,11 @@ export function TabPanel(props: TabPanelProps) {
   return (
     <AriaTabPanel
       {...props}
-      className={composeRenderProps(props.className, extra => `outline-hidden data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-focus ${extra ?? ''}`)}
+      className={composeRenderProps(
+        props.className,
+        (extra) =>
+          `outline-hidden motion-safe:animate-step-in data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-focus ${extra ?? ''}`,
+      )}
     />
   );
 }

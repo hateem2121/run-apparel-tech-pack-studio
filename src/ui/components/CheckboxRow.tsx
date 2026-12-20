@@ -1,4 +1,46 @@
 import { Check } from 'lucide-react';
+import type { ReactNode } from 'react';
+
+export type CheckboxGroupProps = {
+  legend: string;
+  /** Keeps the legend for screen readers only, when a heading above already says it. */
+  hideLegend?: boolean;
+  /** Optional description rendered below the legend. */
+  description?: string;
+  /** Layout classes applied to the inner container (never directly to <fieldset>). */
+  className?: string;
+  /** Extra classes for the visible <legend> element (defaults to bottom spacing). */
+  legendClassName?: string;
+  children: ReactNode;
+};
+
+/**
+ * Groups related CheckboxRow controls inside a native <fieldset> and <legend>
+ * (WCAG 2.2 Technique H71). Layout classes are applied to an inner <div>
+ * because Chromium and Safari mishandle CSS Grid/Flexbox directly on <fieldset>.
+ */
+export function CheckboxGroup({
+  legend,
+  hideLegend,
+  description,
+  className = 'flex flex-col gap-1',
+  legendClassName,
+  children,
+}: CheckboxGroupProps) {
+  return (
+    <fieldset className="m-0 min-w-0 border-0 p-0">
+      <legend
+        className={
+          hideLegend ? 'sr-only' : `block w-full p-0 text-label font-semibold text-text ${legendClassName ?? 'mb-1'}`
+        }
+      >
+        {legend}
+      </legend>
+      {description && <p className="mb-2 text-label text-muted">{description}</p>}
+      <div className={className}>{children}</div>
+    </fieldset>
+  );
+}
 
 export type CheckboxRowProps = {
   label: string;
@@ -18,7 +60,7 @@ export function CheckboxRow({ label, isSelected, onChange, description, isDisabl
         checked={isSelected}
         disabled={isDisabled}
         data-testid={inputTestId}
-        onChange={e => onChange(e.target.checked)}
+        onChange={(e) => onChange(e.target.checked)}
         className="absolute inset-0 z-10 m-0 size-full cursor-pointer appearance-none border-0 bg-transparent outline-hidden disabled:cursor-not-allowed"
       />
       <span

@@ -1,6 +1,6 @@
-import { useEffect, useState, type ClipboardEvent } from 'react';
-import { TextField } from './TextField';
+import { type ClipboardEvent, useEffect, useState } from 'react';
 import { parseMeasureInput } from './measureInput';
+import { TextField } from './TextField';
 
 export type DecimalFieldProps = {
   label: string;
@@ -34,6 +34,7 @@ export function DecimalField({
   const [error, setError] = useState<string | undefined>(undefined);
 
   useEffect(() => {
+    void formatted;
     setDraft(null);
     setError(undefined);
   }, [formatted]);
@@ -66,7 +67,7 @@ export function DecimalField({
       inputMode="decimal"
       isReadOnly={isReadOnly}
       value={draft ?? formatted}
-      onChange={raw => {
+      onChange={(raw) => {
         setDraft(raw);
         if (error) setError(undefined);
         // Only commit immediately if it is not a partial trailing-decimal draft like "1." or "-"
@@ -114,6 +115,7 @@ export function DecimalCellInput({
   const [draft, setDraft] = useState<string | null>(null);
 
   useEffect(() => {
+    void formatted;
     setDraft(null);
   }, [formatted]);
 
@@ -138,7 +140,7 @@ export function DecimalCellInput({
       value={draft ?? formatted}
       className={className}
       onPaste={onPaste}
-      onChange={e => {
+      onChange={(e) => {
         const raw = e.target.value;
         setDraft(raw);
         if (!/[.,-]$/.test(raw.trim())) commit(raw);

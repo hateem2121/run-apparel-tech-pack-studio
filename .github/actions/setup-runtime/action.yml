@@ -1,0 +1,27 @@
+name: Setup Runtime
+description: Install Node.js 24 and Bun 1.4.5, restore the Bun install cache, and install dependencies with a frozen lockfile.
+
+runs:
+  using: composite
+  steps:
+    - name: Setup Node.js 24
+      uses: actions/setup-node@v4
+      with:
+        node-version: '24'
+
+    - name: Setup Bun 1.4.5
+      uses: oven-sh/setup-bun@v2
+      with:
+        bun-version: '1.4.5'
+
+    - name: Cache Bun dependencies
+      uses: actions/cache@v4
+      with:
+        path: ~/.bun/install/cache
+        key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+        restore-keys: |
+          bun-${{ runner.os }}-
+
+    - name: Install dependencies
+      shell: bash
+      run: bun install --frozen-lockfile

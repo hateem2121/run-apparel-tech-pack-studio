@@ -36,7 +36,7 @@ export function ConfirmDialog({
       isOpen={isOpen}
       isDismissable={!isPending}
       isKeyboardDismissDisabled={isPending}
-      onOpenChange={open => {
+      onOpenChange={(open) => {
         if (!open && !isPending) {
           onCancel();
         }

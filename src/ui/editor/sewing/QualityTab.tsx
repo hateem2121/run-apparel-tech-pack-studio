@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import {
   CHILD_SIZE_SCALE,
-  ChildSafetySchema,
   type ChildSafety,
+  ChildSafetySchema,
   type ComplianceProfile,
   type Drawstring,
 } from '../../../domain/complianceSchemas';
@@ -17,15 +17,17 @@ import {
 } from '../../../domain/schemas';
 import { Button } from '../../components/Button';
 import { CheckboxRow } from '../../components/CheckboxRow';
-import { MediaAttachmentStrip } from '../../components/MediaAttachmentStrip';
 import { DecimalField } from '../../components/DecimalField';
+import { MediaAttachmentStrip } from '../../components/MediaAttachmentStrip';
 import { normalizeOptionalIsoDate } from '../../components/measureInput';
 import { Select, SelectItem } from '../../components/Select';
 import { SelectWithCustom } from '../../components/SelectWithCustom';
 import { Sheet } from '../../components/Sheet';
 import { StatusChip } from '../../components/StatusChip';
+import { StatusMessage } from '../../components/StatusMessage';
 import { TextField } from '../../components/TextField';
 import { SEWING_STEP } from '../../copy/terms';
+import { VALIDATION_HIGHLIGHT_RING } from '../focusTarget';
 import {
   addDrawstring,
   addQualityCheck,
@@ -44,6 +46,8 @@ export type QualityTabProps = {
   actorId: string;
   onChange(next: TechPackProject): void;
   onCreateSample?: (project: TechPackProject) => Promise<void>;
+  highlightedEntityId?: string | null;
+  onClearHighlight?: () => void;
 };
 
 const now = () => new Date().toISOString();
@@ -69,24 +73,24 @@ function QualitySheet({
       title={`${qa.code} · ${QUALITY_CATEGORY_NAMES[qa.category]}`}
       width="wide"
       isOpen
-      onOpenChange={open => {
+      onOpenChange={(open) => {
         if (!open) onClose();
       }}
     >
-      {close => (
+      {(close) => (
         <div className="flex flex-col gap-6">
           <div className="grid gap-4 sm:grid-cols-2">
             <Select
               label="Check type"
               value={qa.category}
               isDisabled={isReadOnly}
-              onChange={v =>
+              onChange={(v) =>
                 v &&
                 onChange(
                   updateQualityCheck(
                     project,
                     qa.id,
-                    q => ({ ...q, category: String(v) as QualityRequirementCategory }),
+                    (q) => ({ ...q, category: String(v) as QualityRequirementCategory }),
                     now(),
                   ),
                 )
@@ -102,13 +106,13 @@ function QualitySheet({
               label="Review decision"
               value={qa.reviewDecision}
               isDisabled={isReadOnly}
-              onChange={v =>
+              onChange={(v) =>
                 v &&
                 onChange(
                   updateQualityCheck(
                     project,
                     qa.id,
-                    q => ({ ...q, reviewDecision: String(v) as QualityReviewDecision }),
+                    (q) => ({ ...q, reviewDecision: String(v) as QualityReviewDecision }),
                     now(),
                   ),
                 )
@@ -127,8 +131,8 @@ function QualitySheet({
             value={qa.requiredSpecification}
             maxLength={300}
             isReadOnly={isReadOnly}
-            onChange={requiredSpecification =>
-              onChange(updateQualityCheck(project, qa.id, q => ({ ...q, requiredSpecification }), now()))
+            onChange={(requiredSpecification) =>
+              onChange(updateQualityCheck(project, qa.id, (q) => ({ ...q, requiredSpecification }), now()))
             }
           />
 
@@ -138,8 +142,8 @@ function QualitySheet({
             value={qa.plannedTest ?? ''}
             maxLength={240}
             isReadOnly={isReadOnly}
-            onChange={plannedTest =>
-              onChange(updateQualityCheck(project, qa.id, q => ({ ...q, plannedTest }), now()))
+            onChange={(plannedTest) =>
+              onChange(updateQualityCheck(project, qa.id, (q) => ({ ...q, plannedTest }), now()))
             }
           />
 
@@ -150,20 +154,20 @@ function QualitySheet({
               value={qa.testMethodStandard}
               maxLength={160}
               isReadOnly={isReadOnly}
-              onChange={testMethodStandard =>
-                onChange(updateQualityCheck(project, qa.id, q => ({ ...q, testMethodStandard }), now()))
+              onChange={(testMethodStandard) =>
+                onChange(updateQualityCheck(project, qa.id, (q) => ({ ...q, testMethodStandard }), now()))
               }
             />
             <TextField
               label="Pass rule (acceptance criteria)"
               value={qa.acceptanceCriteria.value ?? ''}
               isReadOnly={isReadOnly}
-              onChange={val =>
+              onChange={(val) =>
                 onChange(
                   updateQualityCheck(
                     project,
                     qa.id,
-                    q => ({ ...q, acceptanceCriteria: createUserTraceableString(val, actorId, now()) }),
+                    (q) => ({ ...q, acceptanceCriteria: createUserTraceableString(val, actorId, now()) }),
                     now(),
                   ),
                 )
@@ -177,12 +181,12 @@ function QualitySheet({
               placeholder="Pending sample or lab test"
               value={qa.actualResult.value ?? ''}
               isReadOnly={isReadOnly}
-              onChange={val =>
+              onChange={(val) =>
                 onChange(
                   updateQualityCheck(
                     project,
                     qa.id,
-                    q => ({ ...q, actualResult: createUserTraceableString(val, actorId, now()) }),
+                    (q) => ({ ...q, actualResult: createUserTraceableString(val, actorId, now()) }),
                     now(),
                   ),
                 )
@@ -194,8 +198,8 @@ function QualitySheet({
               value={qa.supportingEvidenceNote}
               maxLength={300}
               isReadOnly={isReadOnly}
-              onChange={supportingEvidenceNote =>
-                onChange(updateQualityCheck(project, qa.id, q => ({ ...q, supportingEvidenceNote }), now()))
+              onChange={(supportingEvidenceNote) =>
+                onChange(updateQualityCheck(project, qa.id, (q) => ({ ...q, supportingEvidenceNote }), now()))
               }
             />
           </div>
@@ -207,8 +211,8 @@ function QualitySheet({
             label="Test report or QC inspection photos (optional)"
             helpText="Upload lab test PDFs or close-up inspection photos."
             isReadOnly={isReadOnly}
-            onChange={supportingEvidenceAssetIds =>
-              onChange(updateQualityCheck(project, qa.id, q => ({ ...q, supportingEvidenceAssetIds }), now()))
+            onChange={(supportingEvidenceAssetIds) =>
+              onChange(updateQualityCheck(project, qa.id, (q) => ({ ...q, supportingEvidenceAssetIds }), now()))
             }
           />
 
@@ -255,7 +259,7 @@ function ChildrensWearSheet({
   const patchChild = (patch: Partial<ChildSafety>) => onChange(updateChildSafety(project, patch, now()));
   const patchDrawstring = (id: string, patch: Partial<Drawstring>) =>
     patchChild({
-      drawstrings: child.drawstrings.map(d => (d.id === id ? { ...d, ...patch } : d)),
+      drawstrings: child.drawstrings.map((d) => (d.id === id ? { ...d, ...patch } : d)),
     });
 
   return (
@@ -263,25 +267,25 @@ function ChildrensWearSheet({
       title="Children’s wear safety"
       width="wide"
       isOpen
-      onOpenChange={open => {
+      onOpenChange={(open) => {
         if (!open) onClose();
       }}
     >
-      {close => (
+      {(close) => (
         <div className="flex flex-col gap-6">
           <div className="grid gap-4 sm:grid-cols-2">
             <Select
               label="Youngest size (US equivalent)"
               value={child.youngestSize ?? 'none'}
               isDisabled={isReadOnly}
-              onChange={v =>
+              onChange={(v) =>
                 patchChild({
                   youngestSize: v && v !== 'none' ? (String(v) as ChildSafety['youngestSize']) : undefined,
                 })
               }
             >
               <SelectItem id="none">Not stated</SelectItem>
-              {CHILD_SIZE_SCALE.map(s => (
+              {CHILD_SIZE_SCALE.map((s) => (
                 <SelectItem key={s} id={s}>
                   {s}
                 </SelectItem>
@@ -291,14 +295,14 @@ function ChildrensWearSheet({
               label="Oldest size (US equivalent)"
               value={child.oldestSize ?? 'none'}
               isDisabled={isReadOnly}
-              onChange={v =>
+              onChange={(v) =>
                 patchChild({
                   oldestSize: v && v !== 'none' ? (String(v) as ChildSafety['oldestSize']) : undefined,
                 })
               }
             >
               <SelectItem id="none">Not stated</SelectItem>
-              {CHILD_SIZE_SCALE.map(s => (
+              {CHILD_SIZE_SCALE.map((s) => (
                 <SelectItem key={s} id={s}>
                   {s}
                 </SelectItem>
@@ -311,20 +315,20 @@ function ChildrensWearSheet({
               label="Upper outerwear (jacket, hoodie, sweatshirt, vest)"
               isSelected={child.isUpperOuterwear}
               isDisabled={isReadOnly}
-              onChange={isUpperOuterwear => patchChild({ isUpperOuterwear })}
+              onChange={(isUpperOuterwear) => patchChild({ isUpperOuterwear })}
             />
             <CheckboxRow
               label="Sleepwear"
               isSelected={child.isSleepwear}
               isDisabled={isReadOnly}
-              onChange={isSleepwear => patchChild({ isSleepwear })}
+              onChange={(isSleepwear) => patchChild({ isSleepwear })}
             />
             {child.isSleepwear && (
               <CheckboxRow
                 label="Meets the tight-fitting sleepwear definition"
                 isSelected={child.isTightFitting}
                 isDisabled={isReadOnly}
-                onChange={isTightFitting => patchChild({ isTightFitting })}
+                onChange={(isTightFitting) => patchChild({ isTightFitting })}
               />
             )}
           </div>
@@ -359,14 +363,14 @@ function ChildrensWearSheet({
                     customFieldLabel="Where is this drawstring?"
                     customPlaceholder="e.g. Sleeve cuff"
                     isDisabled={isReadOnly}
-                    onSelectChange={v => patchDrawstring(entry.id, { location: v as Drawstring['location'] })}
-                    onCustomChange={customLocationLabel => patchDrawstring(entry.id, { customLocationLabel })}
+                    onSelectChange={(v) => patchDrawstring(entry.id, { location: v as Drawstring['location'] })}
+                    onCustomChange={(customLocationLabel) => patchDrawstring(entry.id, { customLocationLabel })}
                   />
                   <DecimalField
                     label="Outside channel (mm)"
                     value={entry.lengthOutsideChannelMm}
                     isReadOnly={isReadOnly}
-                    onCommit={lengthOutsideChannelMm => patchDrawstring(entry.id, { lengthOutsideChannelMm })}
+                    onCommit={(lengthOutsideChannelMm) => patchDrawstring(entry.id, { lengthOutsideChannelMm })}
                   />
                 </div>
                 <div className="flex flex-wrap gap-4">
@@ -374,19 +378,19 @@ function ChildrensWearSheet({
                     label="Toggle or knot on an end"
                     isSelected={entry.hasToggleOrKnot}
                     isDisabled={isReadOnly}
-                    onChange={hasToggleOrKnot => patchDrawstring(entry.id, { hasToggleOrKnot })}
+                    onChange={(hasToggleOrKnot) => patchDrawstring(entry.id, { hasToggleOrKnot })}
                   />
                   <CheckboxRow
                     label="One continuous string"
                     isSelected={entry.isContinuous}
                     isDisabled={isReadOnly}
-                    onChange={isContinuous => patchDrawstring(entry.id, { isContinuous })}
+                    onChange={(isContinuous) => patchDrawstring(entry.id, { isContinuous })}
                   />
                   <CheckboxRow
                     label="Bar-tacked"
                     isSelected={entry.bartacked}
                     isDisabled={isReadOnly}
-                    onChange={bartacked => patchDrawstring(entry.id, { bartacked })}
+                    onChange={(bartacked) => patchDrawstring(entry.id, { bartacked })}
                   />
                 </div>
                 {!isReadOnly && (
@@ -395,7 +399,7 @@ function ChildrensWearSheet({
                       size="small"
                       variant="quiet"
                       onPress={() =>
-                        patchChild({ drawstrings: child.drawstrings.filter(item => item.id !== entry.id) })
+                        patchChild({ drawstrings: child.drawstrings.filter((item) => item.id !== entry.id) })
                       }
                     >
                       Remove drawstring {idx + 1}
@@ -414,14 +418,14 @@ function ChildrensWearSheet({
                 value={child.cpcReference}
                 maxLength={80}
                 isReadOnly={isReadOnly}
-                onChange={cpcReference => patchChild({ cpcReference })}
+                onChange={(cpcReference) => patchChild({ cpcReference })}
               />
               <TextField
                 label="Issued on"
                 type="date"
                 value={child.cpcIssuedOn ?? ''}
                 isReadOnly={isReadOnly}
-                onChange={cpcIssuedOn => patchChild({ cpcIssuedOn: normalizeOptionalIsoDate(cpcIssuedOn) })}
+                onChange={(cpcIssuedOn) => patchChild({ cpcIssuedOn: normalizeOptionalIsoDate(cpcIssuedOn) })}
               />
             </div>
             <TextField
@@ -429,7 +433,7 @@ function ChildrensWearSheet({
               value={child.cpcLaboratory}
               maxLength={140}
               isReadOnly={isReadOnly}
-              onChange={cpcLaboratory => patchChild({ cpcLaboratory })}
+              onChange={(cpcLaboratory) => patchChild({ cpcLaboratory })}
             />
           </section>
 
@@ -444,23 +448,26 @@ function ChildrensWearSheet({
   );
 }
 
-export function QualityTab({ project, isReadOnly, actorId, onChange }: QualityTabProps) {
+export function QualityTab({
+  project,
+  isReadOnly,
+  actorId,
+  onChange,
+  highlightedEntityId,
+  onClearHighlight,
+}: QualityTabProps) {
   const [editingQaId, setEditingQaId] = useState<string | null>(null);
   const [childOpen, setChildOpen] = useState(false);
   const [status, setStatus] = useState('');
 
   const list = project.qualityRequirements ?? [];
-  const editingQa = list.find(q => q.id === editingQaId) ?? null;
+  const editingQa = list.find((q) => q.id === editingQaId) ?? null;
   const profile = readComplianceProfile(project);
   const child = profile.childSafety ?? ChildSafetySchema.parse({});
 
   return (
     <div className="flex flex-col gap-6">
-      {status && (
-        <p role="status" aria-live="polite" className="sr-only">
-          {status}
-        </p>
-      )}
+      <StatusMessage message={status} tone="info" visuallyHidden />
 
       {/* 1. Quality & lab tests */}
       <section aria-labelledby="sewing-qa-title" className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6">
@@ -490,8 +497,21 @@ export function QualityTab({ project, isReadOnly, actorId, onChange }: QualityTa
           <p className="text-label text-muted">{SEWING_STEP.noQuality}</p>
         ) : (
           <ul className="grid gap-3 sm:grid-cols-2">
-            {list.map(qa => (
-              <li key={qa.id} className="flex flex-col justify-between gap-3 rounded-card bg-raised p-4">
+            {list.map((qa) => (
+              <li
+                key={qa.id}
+                data-entity-id={qa.id}
+                tabIndex={-1}
+                data-validation-highlight={highlightedEntityId === qa.id ? 'true' : undefined}
+                onBlur={(e) => {
+                  if (highlightedEntityId === qa.id && !e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    onClearHighlight?.();
+                  }
+                }}
+                className={`flex flex-col justify-between gap-3 rounded-card bg-raised p-4 outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+                  highlightedEntityId === qa.id ? VALIDATION_HIGHLIGHT_RING : ''
+                }`}
+              >
                 <div className="flex flex-col gap-1">
                   <p className="font-semibold text-body [overflow-wrap:anywhere]">
                     <span className="font-mono">{qa.code}</span> · {QUALITY_CATEGORY_NAMES[qa.category]}
@@ -499,9 +519,7 @@ export function QualityTab({ project, isReadOnly, actorId, onChange }: QualityTa
                   <p className="text-label text-muted [overflow-wrap:anywhere]">
                     {qa.requiredSpecification || 'Specification not written yet'}
                   </p>
-                  {qa.testMethodStandard && (
-                    <p className="font-mono text-label text-muted">{qa.testMethodStandard}</p>
-                  )}
+                  {qa.testMethodStandard && <p className="font-mono text-label text-muted">{qa.testMethodStandard}</p>}
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <StatusChip
@@ -535,12 +553,12 @@ export function QualityTab({ project, isReadOnly, actorId, onChange }: QualityTa
             label="US fabric flammability class (16 CFR 1610)"
             value={profile.flammabilityClass}
             isDisabled={isReadOnly}
-            onChange={v =>
+            onChange={(v) =>
               v &&
               onChange(
                 updateComplianceProfile(
                   project,
-                  p => ({ ...p, flammabilityClass: String(v) as ComplianceProfile['flammabilityClass'] }),
+                  (p) => ({ ...p, flammabilityClass: String(v) as ComplianceProfile['flammabilityClass'] }),
                   now(),
                 ),
               )
@@ -557,7 +575,7 @@ export function QualityTab({ project, isReadOnly, actorId, onChange }: QualityTa
               label="This is a children’s product"
               isSelected={child.isChildrensProduct}
               isDisabled={isReadOnly}
-              onChange={isChildrensProduct => onChange(updateChildSafety(project, { isChildrensProduct }, now()))}
+              onChange={(isChildrensProduct) => onChange(updateChildSafety(project, { isChildrensProduct }, now()))}
             />
             {child.isChildrensProduct && (
               <div>
@@ -577,7 +595,7 @@ export function QualityTab({ project, isReadOnly, actorId, onChange }: QualityTa
         </summary>
         <div className="mt-4 flex flex-col gap-4">
           <ul className="grid gap-2 text-label sm:grid-cols-2">
-            {Object.values(OFFICIAL_STANDARDS_REFERENCES).map(std => (
+            {Object.values(OFFICIAL_STANDARDS_REFERENCES).map((std) => (
               <li key={std.code} className="rounded-card bg-raised p-3">
                 <span className="font-mono font-semibold text-text">{std.code}</span>
                 <span className="text-muted"> · {std.titleSummary.split('—')[0].trim()}</span>

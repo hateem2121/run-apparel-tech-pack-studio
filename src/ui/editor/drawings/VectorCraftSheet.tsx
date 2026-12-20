@@ -2,7 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import type { TechnicalDrawingDoc, TechPackProject } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
 import { downloadBlob } from '../../../services/browserDownload';
-import { syncDrawingDocToVectorCraftWasm, type VectorCraftWasmGlobal } from '../../../services/drawingAdapter';
+import {
+  readVectorCraftWasmDrawing,
+  syncDrawingDocToVectorCraftWasm,
+  type VectorCraftWasmGlobal,
+} from '../../../services/drawingAdapter';
 import { Button } from '../../components/Button';
 import { Sheet } from '../../components/Sheet';
 import { DRAWINGS_STEP } from '../../copy/terms';
@@ -11,11 +15,15 @@ export function VectorCraftSheet({
   project,
   drawing,
   isOpen,
+  isReadOnly = false,
+  onSave,
   onClose,
 }: {
   project: TechPackProject;
   drawing: TechnicalDrawingDoc | null;
   isOpen: boolean;
+  isReadOnly?: boolean;
+  onSave(next: TechnicalDrawingDoc): void;
   onClose(): void;
 }) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -26,11 +34,18 @@ export function VectorCraftSheet({
     download?: { fileName: string; svg: string };
   }>({ status: 'idle', message: 'Send the current flat drawing to VectorCraft to edit paths directly.' });
 
+  const drawingId = drawing?.id ?? null;
+  const lastDrawingIdRef = useRef<string | null>(null);
   useEffect(() => {
     if (!isOpen) return;
+    lastDrawingIdRef.current = drawingId;
+    setSyncState({
+      status: 'idle',
+      message: 'Send the current flat drawing to VectorCraft to edit paths directly.',
+    });
     let active = true;
     techPackApiClient.getDrawingTools().then(
-      res => {
+      (res) => {
         if (active) setAvailable(res.vectorCraftAvailable);
       },
       () => {
@@ -40,25 +55,34 @@ export function VectorCraftSheet({
     return () => {
       active = false;
     };
-  }, [isOpen]);
+  }, [isOpen, drawingId]);
 
   if (!isOpen || !drawing) return null;
+
+  const getIframeVectorCraft = () => {
+    const iframeWin = iframeRef.current?.contentWindow as
+      | (Window & { Uint8Array: Uint8ArrayConstructor; vectorcraft?: VectorCraftWasmGlobal })
+      | null
+      | undefined;
+    if (!iframeWin?.vectorcraft) {
+      setSyncState((prev) => ({
+        ...prev,
+        status: 'error',
+        message: 'VectorCraft is still loading. Wait a moment and try again.',
+      }));
+      return null;
+    }
+    return { iframeWin, vc: iframeWin.vectorcraft };
+  };
+
+  const defaultFileName = `${project.style.styleCode}-${drawing.viewType}-vectorcraft.svg`;
 
   const handleSync = async () => {
     setSyncState({ status: 'syncing', message: 'Sending the drawing to VectorCraft…' });
     try {
-      const iframeWin = iframeRef.current?.contentWindow as
-        | (Window & { Uint8Array: Uint8ArrayConstructor; vectorcraft?: VectorCraftWasmGlobal })
-        | null
-        | undefined;
-      if (!iframeWin?.vectorcraft) {
-        setSyncState({
-          status: 'error',
-          message: 'VectorCraft is still loading. Wait a moment and try again.',
-        });
-        return;
-      }
-      const vc = iframeWin.vectorcraft;
+      const ctx = getIframeVectorCraft();
+      if (!ctx) return;
+      const { iframeWin, vc } = ctx;
       const result = await syncDrawingDocToVectorCraftWasm(
         {
           execute: (command, params) => vc.execute(command, params),
@@ -70,7 +94,7 @@ export function VectorCraftSheet({
         status: 'synced',
         message: `Synced ${result.syncedObjectCount} drawing shapes to VectorCraft.`,
         download: {
-          fileName: `${project.style.styleCode}-${drawing.viewType}-vectorcraft.svg`,
+          fileName: defaultFileName,
           svg: result.serializedSvg,
         },
       });
@@ -82,20 +106,80 @@ export function VectorCraftSheet({
     }
   };
 
+  const handleSaveToTechPack = async () => {
+    if (isReadOnly) return;
+    setSyncState((prev) => ({ ...prev, status: 'syncing', message: 'Saving VectorCraft edits to the tech pack…' }));
+    try {
+      const ctx = getIframeVectorCraft();
+      if (!ctx) return;
+      const result = await readVectorCraftWasmDrawing({
+        execute: (command, params) => ctx.vc.execute(command, params),
+      });
+      onSave({
+        ...drawing,
+        engineAdapter: 'vectorcraft_wasm_v023',
+        svgPayload: result.serializedSvg,
+        vectorcraftNativeJson: JSON.stringify(result.nativeDocJson),
+        updatedAt: new Date().toISOString(),
+      });
+      setSyncState({
+        status: 'synced',
+        message: 'Saved VectorCraft edits to the tech pack.',
+        download: {
+          fileName: defaultFileName,
+          svg: result.serializedSvg,
+        },
+      });
+    } catch (err) {
+      setSyncState((prev) => ({
+        ...prev,
+        status: 'error',
+        message: err instanceof Error ? err.message : 'Could not read the edited drawing from VectorCraft.',
+      }));
+    }
+  };
+
+  const handleDownloadSvg = async () => {
+    setSyncState((prev) => ({ ...prev, status: 'syncing', message: 'Preparing live SVG from VectorCraft…' }));
+    try {
+      const ctx = getIframeVectorCraft();
+      if (!ctx) return;
+      const result = await readVectorCraftWasmDrawing({
+        execute: (command, params) => ctx.vc.execute(command, params),
+      });
+      downloadBlob(new Blob([result.serializedSvg], { type: 'image/svg+xml;charset=utf-8' }), defaultFileName);
+      setSyncState({
+        status: 'synced',
+        message: 'Downloaded the live SVG from VectorCraft.',
+        download: {
+          fileName: defaultFileName,
+          svg: result.serializedSvg,
+        },
+      });
+    } catch (err) {
+      setSyncState((prev) => ({
+        ...prev,
+        status: 'error',
+        message: err instanceof Error ? err.message : 'Could not export the live SVG from VectorCraft.',
+      }));
+    }
+  };
+
   return (
     <Sheet
       title="VectorCraft CAD workbench"
       width="wide"
       isOpen
-      onOpenChange={open => {
+      onOpenChange={(open) => {
         if (!open) onClose();
       }}
     >
-      {close => (
+      {(close) => (
         <div className="flex min-h-0 flex-1 flex-col gap-4 short:gap-2">
           {available === false ? (
             <p className="rounded-card bg-surface p-4 text-label text-muted">
-              The advanced vector editor is not enabled on this studio. You can upload your own flat sketch, photo, SVG, PDF, or Adobe Illustrator (.ai) file directly in the Drawings or Files section instead.
+              The advanced vector editor is not enabled on this studio. You can upload your own flat sketch, photo, SVG,
+              PDF, or Adobe Illustrator (.ai) file directly in the Drawings or Files section instead.
             </p>
           ) : (
             <>
@@ -107,14 +191,21 @@ export function VectorCraftSheet({
                   <Button size="small" isDisabled={syncState.status === 'syncing'} onPress={() => void handleSync()}>
                     Send drawing to VectorCraft
                   </Button>
+                  {!isReadOnly && (
+                    <Button
+                      size="small"
+                      variant="primary"
+                      isDisabled={syncState.status === 'syncing'}
+                      onPress={() => void handleSaveToTechPack()}
+                    >
+                      Save to tech pack
+                    </Button>
+                  )}
                   {syncState.download && (
                     <Button
                       size="small"
-                      onPress={() => {
-                        const dl = syncState.download;
-                        if (!dl) return;
-                        downloadBlob(new Blob([dl.svg], { type: 'image/svg+xml;charset=utf-8' }), dl.fileName);
-                      }}
+                      isDisabled={syncState.status === 'syncing'}
+                      onPress={() => void handleDownloadSvg()}
                     >
                       Download SVG
                     </Button>
@@ -130,7 +221,7 @@ export function VectorCraftSheet({
             </>
           )}
           <div className="flex shrink-0 justify-end">
-            <Button variant="primary" onPress={close}>
+            <Button variant={available === false || isReadOnly ? 'primary' : 'secondary'} onPress={close}>
               {DRAWINGS_STEP.done}
             </Button>
           </div>

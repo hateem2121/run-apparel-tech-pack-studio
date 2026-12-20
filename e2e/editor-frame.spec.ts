@@ -1,17 +1,26 @@
-import { expect, test, type Page } from '@playwright/test';
-import { axeViolations, measureScreen } from './support/metrics.ts';
-import { devHeaders, goToStep, openPack, setTheme, setView, signInAs, STARTER_PACK_ID } from './support/studio.ts';
-import { STEPS } from '../src/ui/copy/terms.ts';
-import { completedSteps, stepStatus } from '../src/ui/editor/stepStatus.ts';
+import { expect, type Page, test } from '@playwright/test';
 import type { TechPackProject } from '../src/domain/schemas.ts';
 import type { ValidationReadinessReport } from '../src/domain/validationEngine.ts';
+import { STEPS } from '../src/ui/copy/terms.ts';
+import { completedSteps, stepStatus } from '../src/ui/editor/stepStatus.ts';
+import { axeViolations, measureScreen } from './support/metrics.ts';
+import {
+  devHeaders,
+  goToStep,
+  must,
+  openPack,
+  STARTER_PACK_ID,
+  setTheme,
+  setView,
+  signInAs,
+} from './support/studio.ts';
 
 // Plan 3, Task 2: the editor's frame and step list, its first screen.
 
 const FRAME = '[data-testid="editor-frame"]';
 const BAR = '[data-testid="editor-bar"]';
-const DRAFT_STEPS = STEPS.filter(step => step.key !== 'samples');
-const NAMES = DRAFT_STEPS.map(step => step.name);
+const DRAFT_STEPS = STEPS.filter((step) => step.key !== 'samples');
+const NAMES = DRAFT_STEPS.map((step) => step.name);
 
 async function open(page: Page, width = 1440) {
   await page.setViewportSize({ width, height: width < 640 ? 844 : 900 });
@@ -20,14 +29,20 @@ async function open(page: Page, width = 1440) {
 }
 
 test('the bar is one row: 64px or less at 1280, 56px or less at 390 and 320', async ({ page }) => {
-  for (const [width, most] of [[1280, 64], [390, 56], [320, 56]] as const) {
+  for (const [width, most] of [
+    [1280, 64],
+    [390, 56],
+    [320, 56],
+  ] as const) {
     await open(page, width);
-    const box = await page.locator(BAR).boundingBox();
-    expect(box!.height, `bar height at ${width}px`).toBeLessThanOrEqual(most);
+    const box = must(await page.locator(BAR).boundingBox(), `bar boundingBox at ${width}px`);
+    expect(box.height, `bar height at ${width}px`).toBeLessThanOrEqual(most);
   }
 });
 
-test('draft packs show the six active steps in order, any one can be chosen, done ones are ticked', async ({ page }) => {
+test('draft packs show the six active steps in order, any one can be chosen, done ones are ticked', async ({
+  page,
+}) => {
   await open(page, 1440);
   const tabs = page.getByRole('tablist', { name: 'Steps' }).getByRole('tab');
   await expect(tabs).toHaveCount(DRAFT_STEPS.length);
@@ -42,7 +57,10 @@ test('draft packs show the six active steps in order, any one can be chosen, don
 
   // Ticks come from the engine's checks.
   const res = await page.request.get(`/api/v1/projects/${STARTER_PACK_ID}`, { headers: devHeaders('customer_alpha') });
-  const { project, validationReport } = (await res.json()) as { project: TechPackProject; validationReport: ValidationReadinessReport };
+  const { project, validationReport } = (await res.json()) as {
+    project: TechPackProject;
+    validationReport: ValidationReadinessReport;
+  };
   const done = completedSteps(stepStatus(project, validationReport));
   for (const [index, step] of DRAFT_STEPS.entries()) {
     if (done.includes(step.key)) await expect(tabs.nth(index), step.name).toHaveAttribute('data-completed', 'true');
@@ -52,7 +70,12 @@ test('draft packs show the six active steps in order, any one can be chosen, don
 
 test('on a phone: "Step 1 of 6", 15 controls or fewer on the first screen', async ({ page }) => {
   await open(page, 390);
-  await expect(page.locator(FRAME).getByText(/^Step 1 of 6/).first()).toBeVisible();
+  await expect(
+    page
+      .locator(FRAME)
+      .getByText(/^Step 1 of 6/)
+      .first(),
+  ).toBeVisible();
   const m = await measureScreen(page, FRAME);
   expect(m.controlsOnFirstScreen).toBeLessThanOrEqual(15);
   await goToStep(page, NAMES[2]);
@@ -67,7 +90,9 @@ test('one main button, and none of the old words', async ({ page }) => {
       const m = await measureScreen(page, BAR);
       expect(m.primaryButtons, `${view} at ${width}px`).toBeLessThanOrEqual(1);
       const text = await page.locator(FRAME).innerText();
-      expect(text).not.toMatch(/Chapter \d|Guided editor|Professional|Dossier|Workspace Editing Mode|POM & Grading|BLUEPRINT/);
+      expect(text).not.toMatch(
+        /Chapter \d|Guided editor|Professional|Dossier|Workspace Editing Mode|POM & Grading|BLUEPRINT/,
+      );
       expect(text, 'no section codes like "02 POM"').not.toMatch(/^\s*(0\d|1[01])\s+[A-Z]/m);
     }
   }
@@ -76,7 +101,15 @@ test('one main button, and none of the old words', async ({ page }) => {
 test('every old pack tool is still there', async ({ page }) => {
   await open(page, 1440);
   await page.locator(BAR).getByRole('button', { name: 'More', exact: true }).click();
-  for (const name of [/centimetres/i, /millimetres/i, /inches/i, 'Bring in a file', 'Factory PDF', 'Duplicate this pack', 'Download a copy']) {
+  for (const name of [
+    /centimetres/i,
+    /millimetres/i,
+    /inches/i,
+    'Bring in a file',
+    'Factory PDF',
+    'Duplicate this pack',
+    'Download a copy',
+  ]) {
     await expect(page.getByRole('menuitem', { name })).toBeVisible();
   }
   await page.keyboard.press('Escape');
@@ -87,7 +120,8 @@ test('every old pack tool is still there', async ({ page }) => {
 
 test('a step change moves at 220ms, and at once under reduced motion', async ({ page }) => {
   await open(page, 1440);
-  const duration = () => page.locator('[data-testid="step-panel"]').evaluate(el => getComputedStyle(el).animationDuration);
+  const duration = () =>
+    page.locator('[data-testid="step-panel"]').evaluate((el) => getComputedStyle(el).animationDuration);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await goToStep(page, NAMES[1]);
   expect(await duration()).toBe('0.22s');

@@ -28,7 +28,7 @@ export function ChoiceCards({ label, choices, value, onChange, hideLabel }: Choi
     <RadioGroup value={value} onChange={onChange} className="flex flex-col gap-3">
       <Label className={hideLabel ? 'sr-only' : 'text-body font-semibold text-text'}>{label}</Label>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))]">
-        {choices.map(choice => (
+        {choices.map((choice) => (
           <RadioField key={choice.id} value={choice.id} className="flex">
             {/*
              * The label is the whole card, so a tap anywhere on it chooses it
@@ -37,7 +37,10 @@ export function ChoiceCards({ label, choices, value, onChange, hideLabel }: Choi
              */}
             <RadioButton className="flex min-h-11 w-full cursor-pointer flex-col gap-1 rounded-card border border-line-control bg-raised p-3 outline-hidden transition-colors duration-(--ui) ease-ui data-hovered:bg-wash data-selected:bg-wash data-selected:outline-2 data-selected:outline-solid data-selected:outline-text data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-offset-2 data-focus-visible:outline-focus">
               {choice.picture && (
-                <span aria-hidden className="mb-1 flex h-24 w-full items-center justify-center text-text sm:aspect-square sm:h-auto short:aspect-auto short:h-12">
+                <span
+                  aria-hidden
+                  className="mb-1 flex h-24 w-full items-center justify-center text-text sm:aspect-square sm:h-auto short:aspect-auto short:h-12"
+                >
                   {choice.picture}
                 </span>
               )}

@@ -3,30 +3,30 @@
 
 @font-face {
   font-family: Archivo;
-  src: url('./assets/fonts/archivo-latin-wdth-100-125.woff2') format('woff2');
+  src: url("./assets/fonts/archivo-latin-wdth-100-125.woff2") format("woff2");
   font-weight: 100 900;
   font-display: swap;
 }
 @font-face {
-  font-family: 'Instrument Serif';
-  src: url('./assets/fonts/instrument-serif-latin-400-normal.woff2') format('woff2');
+  font-family: "Instrument Serif";
+  src: url("./assets/fonts/instrument-serif-latin-400-normal.woff2") format("woff2");
   font-display: swap;
 }
 @font-face {
-  font-family: 'Instrument Serif';
-  src: url('./assets/fonts/instrument-serif-latin-400-italic.woff2') format('woff2');
+  font-family: "Instrument Serif";
+  src: url("./assets/fonts/instrument-serif-latin-400-italic.woff2") format("woff2");
   font-style: italic;
   font-display: swap;
 }
 @font-face {
-  font-family: 'IBM Plex Mono';
-  src: url('./assets/fonts/ibm-plex-mono-latin-400-normal.woff2') format('woff2');
+  font-family: "IBM Plex Mono";
+  src: url("./assets/fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2");
   font-weight: 400;
   font-display: swap;
 }
 @font-face {
-  font-family: 'IBM Plex Mono';
-  src: url('./assets/fonts/ibm-plex-mono-latin-500-normal.woff2') format('woff2');
+  font-family: "IBM Plex Mono";
+  src: url("./assets/fonts/ibm-plex-mono-latin-500-normal.woff2") format("woff2");
   font-weight: 500;
   font-display: swap;
 }
@@ -35,14 +35,11 @@
   :root {
     --font-sans: var(--font-display);
     --control-height: 44px;
+  }
 
-    /* Kept only for the four parked screens (Admin console, System status, Audit log, Templates) until Payload CMS integration. */
-    --surface-sheet: #FFFFFF;
-    --surface-interactive-hover: #ECE9E2;
-    --text-primary: #1C1917;
-    --action-ink: #1d1f1a;
-    --action-accent: #cdf345;
-    --border-strong: #A8A29E;
+  html {
+    /* Keep focused elements and scrollIntoView targets clear of the sticky editor bar (WCAG 2.2 SC 2.4.11, Technique C43). */
+    scroll-padding-top: calc(var(--sticky-top-bar) + var(--scroll-offset-gap));
   }
 
   body {
@@ -53,12 +50,19 @@
     -webkit-font-smoothing: antialiased;
   }
 
-  h1, h2, h3, h4, .font-display {
+  h1,
+  h2,
+  h3,
+  h4,
+  .font-display {
     font-family: var(--font-display);
     letter-spacing: -0.015em;
   }
 
-  .font-mono, code, pre, .tabular-nums {
+  .font-mono,
+  code,
+  pre,
+  .tabular-nums {
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
   }
@@ -75,15 +79,15 @@
   *,
   *::before,
   *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+    transition-duration: 0.01ms;
+    scroll-behavior: auto;
   }
 
   .skeleton-shimmer {
-    animation: none !important;
-    background-image: none !important;
+    animation: none;
+    background-image: none;
     background-color: var(--color-wash);
   }
 }
@@ -97,7 +101,6 @@
   }
 }
 
-/* Kept in the components layer for the four parked screens so utilities on the same element still win. */
 @layer components {
   .skeleton-shimmer {
     background-color: var(--color-wash);
@@ -110,46 +113,16 @@
     background-size: 200% 100%;
     animation: skeleton-shimmer 1.8s ease-in-out infinite;
   }
-  .studio-primary,
-  .studio-secondary {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0.375rem;
-    min-height: var(--control-height);
-    border-radius: 10px;
-    padding-inline: 1rem;
-    font-weight: 700;
-  }
-
-  .studio-primary {
-    background-color: var(--action-ink);
-    color: var(--action-accent);
-  }
-
-  .studio-primary:hover:not(:disabled) {
-    background-color: #333729;
-  }
-
-  .studio-secondary {
-    border: 1px solid var(--border-strong);
-    background-color: var(--surface-sheet);
-    color: var(--text-primary);
-  }
-
-  .studio-secondary:hover:not(:disabled) {
-    background-color: var(--surface-interactive-hover);
-  }
-
-  :is(.studio-primary, .studio-secondary):disabled {
-    cursor: not-allowed;
-    opacity: 0.6;
-  }
 
   [data-scroll-region] {
     max-width: 100%;
     overflow-x: auto;
     scrollbar-gutter: stable;
+  }
+
+  /* Keep keyboard-focused fields inside StepFlow panels clear of its sticky bottom bar (WCAG 2.2 SC 2.4.11). */
+  [data-step-flow-panels] :is(a, button, input, select, textarea, summary, [tabindex], [contenteditable]) {
+    scroll-margin-bottom: var(--sticky-wizard-footer);
   }
 }
 
@@ -202,14 +175,14 @@
  * stay 44px tall and form text stays 16px (smaller text makes phones zoom in).
  */
 @media (max-width: 767px), (pointer: coarse) {
-  main :is(button, input:not([type=checkbox]):not([type=radio]):not([type=file]), select),
-  [role=dialog] :is(button, input:not([type=checkbox]):not([type=radio]):not([type=file]), select) {
+  main :is(button, summary, input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select),
+  [role="dialog"] :is(button, summary, input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select) {
     min-height: var(--control-height);
   }
 
   /* Rebuilt boxes (data-ui) set 17px themselves, which phones do not zoom either. */
-  main :is(input:not([type=checkbox]):not([type=radio]):not([data-ui]), select, textarea),
-  [role=dialog] :is(input:not([type=checkbox]):not([type=radio]):not([data-ui]), select, textarea) {
+  main :is(input:not([type="checkbox"]):not([type="radio"]):not([data-ui]), select, textarea),
+  [role="dialog"] :is(input:not([type="checkbox"]):not([type="radio"]):not([data-ui]), select, textarea) {
     font-size: 1rem;
   }
 }

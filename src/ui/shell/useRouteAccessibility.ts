@@ -16,12 +16,7 @@ export interface RouteAccessibilityOptions extends RouteTitleOptions {
   mainContentId?: string;
 }
 
-const AUTH_GATED_VIEWS: ReadonlySet<NavPlace> = new Set([
-  'workspace',
-  'active_spec',
-  'review_queue',
-  'account',
-]);
+const AUTH_GATED_VIEWS: ReadonlySet<NavPlace> = new Set(['workspace', 'active_spec', 'review_queue', 'account']);
 
 /**
  * Computes a unique, descriptive document.title following WCAG 2.2 SC 2.4.2
@@ -90,14 +85,12 @@ export function focusWithoutScroll(element: Pick<HTMLElement, 'focus'> | null): 
  * Checks whether an element captured before blur is still connected and enabled
  * so keyboard focus can be safely restored after flushing an edit.
  */
-export function isElementFocusableAfterFlush(
-  element: HTMLElement | null,
-): element is HTMLElement {
+export function isElementFocusableAfterFlush(element: HTMLElement | null): element is HTMLElement {
   if (!element) return false;
   if (typeof document !== 'undefined' && element === document.body) return false;
   if (element.tagName === 'BODY') return false;
   if (!element.isConnected) return false;
-  if ('disabled' in element && Boolean((element as HTMLInputElement).disabled)) return false;
+  if ('disabled' in element && (element as HTMLInputElement).disabled) return false;
   if (element.getAttribute?.('aria-disabled') === 'true') return false;
   return true;
 }

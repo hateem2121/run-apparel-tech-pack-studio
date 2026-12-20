@@ -1,6 +1,6 @@
 import { Check } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { Wizard, WizardPanel, WizardPanels, WizardStep, WizardStepList, type Key } from 'react-aria-components';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { type Key, Wizard, WizardPanel, WizardPanels, WizardStep, WizardStepList } from 'react-aria-components';
 import { Button } from './Button';
 
 export type FlowStep = {
@@ -65,7 +65,10 @@ export function StepFlow({
   };
   const movedByNext = useRef(false);
   const rootId = useId();
-  const index = Math.max(0, steps.findIndex(step => step.id === current));
+  const index = Math.max(
+    0,
+    steps.findIndex((step) => step.id === current),
+  );
   const step = steps[index];
   const isLast = index === steps.length - 1;
   const currentComplete = step.isComplete !== false;
@@ -97,12 +100,20 @@ export function StepFlow({
   };
 
   return (
-    <Wizard selectedKey={current} onSelectionChange={setCurrent} completedKeys={completedKeys} className="flex flex-col gap-6 short:gap-2.5">
+    <Wizard
+      selectedKey={current}
+      onSelectionChange={setCurrent}
+      completedKeys={completedKeys}
+      className="flex flex-col gap-6 short:gap-2.5"
+    >
       <p className={`font-mono text-meta text-muted ${manySteps ? 'md:hidden short:block' : 'sm:hidden short:block'}`}>
         Step {index + 1} of {steps.length}
       </p>
-      <WizardStepList aria-label={label} className={`flex gap-2 short:hidden ${manySteps ? 'max-md:hidden flex-wrap' : 'max-sm:hidden'}`}>
-        {steps.map(each => (
+      <WizardStepList
+        aria-label={label}
+        className={`flex gap-2 short:hidden ${manySteps ? 'max-md:hidden flex-wrap' : 'max-sm:hidden'}`}
+      >
+        {steps.map((each) => (
           <WizardStep
             key={each.id}
             id={each.id}
@@ -126,10 +137,18 @@ export function StepFlow({
         ))}
       </WizardStepList>
 
-      <WizardPanels className="pb-6 short:pb-2">
-        {steps.map(each => (
-          <WizardPanel key={each.id} id={each.id} className="flex flex-col gap-6 outline-hidden short:gap-3">
-            <h3 id={`${rootId}-${each.id}`} tabIndex={-1} className="font-display text-title font-bold text-text outline-hidden short:text-subhead">
+      <WizardPanels data-step-flow-panels className="pb-6 short:pb-2">
+        {steps.map((each) => (
+          <WizardPanel
+            key={each.id}
+            id={each.id}
+            className="flex flex-col gap-6 outline-hidden short:gap-3 motion-safe:animate-step-in"
+          >
+            <h3
+              id={`${rootId}-${each.id}`}
+              tabIndex={-1}
+              className="font-display text-title font-bold text-text outline-hidden short:text-subhead"
+            >
               {each.title}
             </h3>
             {each.content}
@@ -139,7 +158,7 @@ export function StepFlow({
 
       {/* Stays in view at the bottom of a scrolling drawer or window, so Next is never out of reach.
           Its ground also covers the container's bottom padding, so nothing shows through below it. */}
-      <div className="sticky bottom-0 z-10 -mx-1 flex flex-col gap-3 bg-raised px-1 pt-3 pb-safe-3 short:gap-1.5 short:pt-2 short:pb-safe-2 after:absolute after:inset-x-0 after:top-full after:h-[calc(2.5rem+env(safe-area-inset-bottom,0px))] after:bg-raised short:after:hidden">
+      <div className="sticky bottom-0 z-10 -mx-1 flex flex-col gap-3 bg-raised px-1 py-3 short:gap-1.5 short:py-2 after:absolute after:inset-x-0 after:top-full after:h-10 after:bg-raised short:after:hidden">
         {!currentComplete && step.whyNotComplete && (
           <p className="text-label text-muted" aria-live="polite">
             {step.whyNotComplete}
@@ -147,11 +166,20 @@ export function StepFlow({
         )}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex gap-2">
-            {index > 0 && !step.hideBack && <Button slot="previous" isDisabled={isAdvancing || isFinishing}>Back</Button>}
+            {index > 0 && !step.hideBack && (
+              <Button slot="previous" isDisabled={isAdvancing || isFinishing}>
+                Back
+              </Button>
+            )}
             {extraAction}
           </div>
           {isLast ? (
-            <Button variant="primary" data-testid={finishTestId} isDisabled={!currentComplete || isFinishing} onPress={onFinish}>
+            <Button
+              variant="primary"
+              data-testid={finishTestId}
+              isDisabled={!currentComplete || isFinishing}
+              onPress={onFinish}
+            >
               {finishLabel}
             </Button>
           ) : onBeforeNext ? (

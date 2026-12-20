@@ -14,7 +14,7 @@ import { z } from 'zod';
  * process" (the spec sheet must reflect every measurement change).
  */
 
-export const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 export const IsoDateSchema = z.string().regex(ISO_DATE_PATTERN, 'Use the date format YYYY-MM-DD');
 
 export const SampleStageSchema = z.enum([
@@ -40,13 +40,7 @@ export const SAMPLE_STAGE_LABELS: Record<SampleStage, string> = {
   virtual: 'Virtual (3D) sample',
 };
 
-export const SampleDecisionSchema = z.enum([
-  'pending',
-  'approved',
-  'approved_with_changes',
-  'rejected',
-  'cancelled',
-]);
+export const SampleDecisionSchema = z.enum(['pending', 'approved', 'approved_with_changes', 'rejected', 'cancelled']);
 export type SampleDecision = z.infer<typeof SampleDecisionSchema>;
 
 export const SAMPLE_DECISION_LABELS: Record<SampleDecision, string> = {
@@ -79,10 +73,9 @@ export const FIT_COMMENT_CATEGORY_LABELS: Record<FitCommentCategory, string> = {
 export const FitCommentPrioritySchema = z.enum(['high', 'medium', 'low']);
 export type FitCommentPriority = z.infer<typeof FitCommentPrioritySchema>;
 
-export const PhotoAnnotationKindSchema = z.enum(['pin', 'arrow']);
-export type PhotoAnnotationKind = z.infer<typeof PhotoAnnotationKindSchema>;
+const PhotoAnnotationKindSchema = z.enum(['pin', 'arrow']);
 
-export const PhotoAnnotationSchema = z.object({
+const PhotoAnnotationSchema = z.object({
   id: z.string().min(1),
   kind: PhotoAnnotationKindSchema,
   number: z.number().int().min(1),
@@ -96,10 +89,9 @@ export const PhotoAnnotationSchema = z.object({
 });
 export type PhotoAnnotation = z.infer<typeof PhotoAnnotationSchema>;
 
-export const PhotoAnnotationsMapSchema = z.record(z.string(), z.array(PhotoAnnotationSchema));
-export type PhotoAnnotationsMap = z.infer<typeof PhotoAnnotationsMapSchema>;
+const PhotoAnnotationsMapSchema = z.record(z.string(), z.array(PhotoAnnotationSchema));
 
-export const SampleSizeMeasurementSchema = z.object({
+const SampleSizeMeasurementSchema = z.object({
   specValue: z.number().nullable(),
   measuredValue: z.number().nullable().default(null),
   requestedSpecValue: z.number().nullable().default(null),
@@ -108,7 +100,7 @@ export const SampleSizeMeasurementSchema = z.object({
 });
 export type SampleSizeMeasurement = z.infer<typeof SampleSizeMeasurementSchema>;
 
-export const SampleMeasurementSchema = z.object({
+const SampleMeasurementSchema = z.object({
   pomId: z.string().min(1),
   /** Snapshots taken when the round was created, so later spec edits never rewrite the record. */
   pomCode: z.string().max(32),
@@ -129,7 +121,7 @@ export const SampleMeasurementSchema = z.object({
 });
 export type SampleMeasurement = z.infer<typeof SampleMeasurementSchema>;
 
-export const FitCommentSchema = z.object({
+const FitCommentSchema = z.object({
   id: z.string().min(1),
   section: z.string().max(80).default(''),
   issue: z.string().min(1).max(400),
@@ -146,7 +138,7 @@ export const FitCommentSchema = z.object({
 export type FitComment = z.infer<typeof FitCommentSchema>;
 
 /** One decision change, written only by the server. */
-export const SampleDecisionEventSchema = z.object({
+const SampleDecisionEventSchema = z.object({
   decision: SampleDecisionSchema,
   byUserId: z.string(),
   byName: z.string(),
@@ -154,7 +146,6 @@ export const SampleDecisionEventSchema = z.object({
   at: z.string(),
   note: z.string().max(120).optional(),
 });
-export type SampleDecisionEvent = z.infer<typeof SampleDecisionEventSchema>;
 
 export const SampleRoundSchema = z.object({
   id: z.string().min(1),
@@ -192,14 +183,18 @@ export const SampleRoundSchema = z.object({
   /** Pre-production and top-of-production sign-off per area (item 20). */
   signOff: z.record(z.string(), z.enum(['pending', 'ok', 'not_ok', 'not_applicable'])).optional(),
   /** Who set each sign-off area and when, written only by the server. */
-  signOffHistory: z.array(z.object({
-    area: z.string(),
-    state: z.enum(['pending', 'ok', 'not_ok', 'not_applicable']),
-    byUserId: z.string(),
-    byName: z.string(),
-    byRole: z.enum(['customer', 'staff', 'admin', 'factory']),
-    at: z.string(),
-  })).default([]),
+  signOffHistory: z
+    .array(
+      z.object({
+        area: z.string(),
+        state: z.enum(['pending', 'ok', 'not_ok', 'not_applicable']),
+        byUserId: z.string(),
+        byName: z.string(),
+        byRole: z.enum(['customer', 'staff', 'admin', 'factory']),
+        at: z.string(),
+      }),
+    )
+    .default([]),
   createdAt: z.string(),
   createdByUserId: z.string(),
 });
@@ -209,14 +204,27 @@ export type SampleRound = z.infer<typeof SampleRoundSchema>;
  * Factory sign-off on pre-production and top-of-production samples (gap list item 20). Each area
  * is marked as checked against the pack before bulk goes ahead.
  */
-export const SIGN_OFF_AREAS = ['fabric', 'colour', 'trims', 'construction', 'measurements', 'artwork', 'labels', 'packaging'] as const;
+export const SIGN_OFF_AREAS = [
+  'fabric',
+  'colour',
+  'trims',
+  'construction',
+  'measurements',
+  'artwork',
+  'labels',
+  'packaging',
+] as const;
 export type SignOffArea = (typeof SIGN_OFF_AREAS)[number];
 export const SIGN_OFF_AREA_LABELS: Record<SignOffArea, string> = {
-  fabric: 'Fabric', colour: 'Colour', trims: 'Trims', construction: 'Construction', measurements: 'Measurements',
-  artwork: 'Artwork', labels: 'Labels', packaging: 'Packaging',
+  fabric: 'Fabric',
+  colour: 'Colour',
+  trims: 'Trims',
+  construction: 'Construction',
+  measurements: 'Measurements',
+  artwork: 'Artwork',
+  labels: 'Labels',
+  packaging: 'Packaging',
 };
-export const SignOffStateSchema = z.enum(['pending', 'ok', 'not_ok', 'not_applicable']);
-export type SignOffState = z.infer<typeof SignOffStateSchema>;
 
 /**
  * Colour approval by lab dips (gap list item 8). No formal standard sets one lab-dip process; buyers
@@ -224,7 +232,6 @@ export type SignOffState = z.infer<typeof SignOffStateSchema>;
  * the primary light, 1.2 under the secondary; seen in a search summary on 29 Nov 2026).
  */
 export const LightSourceSchema = z.enum(['D65', 'TL84', 'A', 'CWF', 'U30', 'U35', 'LED', 'other']);
-export type LightSource = z.infer<typeof LightSourceSchema>;
 
 export const ColourToleranceSchema = z.object({
   formula: z.enum(['cmc_2_1', 'cie_de2000', 'cie_lab']).default('cmc_2_1'),
@@ -237,7 +244,7 @@ export const ColourToleranceSchema = z.object({
 });
 export type ColourTolerance = z.infer<typeof ColourToleranceSchema>;
 
-export const LabDipOptionSchema = z.object({
+const LabDipOptionSchema = z.object({
   code: z.string().min(1).max(8),
   deltaEPrimary: z.number().min(0).nullable().default(null),
   deltaESecondary: z.number().min(0).nullable().default(null),
@@ -246,7 +253,6 @@ export const LabDipOptionSchema = z.object({
 export type LabDipOption = z.infer<typeof LabDipOptionSchema>;
 
 export const LabDipDecisionSchema = z.enum(['pending', 'approved', 'rejected', 'cancelled']);
-export type LabDipDecision = z.infer<typeof LabDipDecisionSchema>;
 
 export const LabDipRoundSchema = z.object({
   id: z.string().min(1),

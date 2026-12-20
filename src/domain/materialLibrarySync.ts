@@ -1,25 +1,18 @@
 import { inferMaterialClass, syncBomEntriesFromMaterials } from './bomSyncEngine';
-import { normalizeMaterialCode } from './materialReferences';
 import type {
   LibraryColorwayRecord,
   LibraryColorwaySpec,
   LibraryMaterialRecord,
   LibraryMaterialSpec,
 } from './materialLibrarySchemas';
-import type {
-  ColorwayVariant,
-  LibrarySyncMode,
-  MaterialSpec,
-  TechPackProject,
-} from './schemas';
+import { normalizeMaterialCode } from './materialReferences';
+import type { ColorwayVariant, LibrarySyncMode, MaterialSpec, TechPackProject } from './schemas';
 
 /**
  * Only working drafts (`draft` and `in_progress`) are eligible for library propagation.
  * Submitted, reviewed, and archived styles are strictly skipped.
  */
-export function isProjectEligibleForPropagation(
-  project: Pick<TechPackProject, 'lifecycleState'>,
-): boolean {
+export function isProjectEligibleForPropagation(project: Pick<TechPackProject, 'lifecycleState'>): boolean {
   return project.lifecycleState === 'draft' || project.lifecycleState === 'in_progress';
 }
 
@@ -62,7 +55,7 @@ export function extractLibraryColorwaySpec(colorway: ColorwayVariant): LibraryCo
 }
 
 function allocateUniqueMaterialCode(existing: MaterialSpec[], preferredCode: string, isTrim: boolean): string {
-  const used = new Set(existing.map(m => normalizeMaterialCode(m.materialCode)));
+  const used = new Set(existing.map((m) => normalizeMaterialCode(m.materialCode)));
   const cleaned = preferredCode.trim();
   if (cleaned && !used.has(normalizeMaterialCode(cleaned))) {
     return cleaned;
@@ -79,7 +72,7 @@ function allocateUniqueMaterialCode(existing: MaterialSpec[], preferredCode: str
 }
 
 function allocateUniqueColorwayCode(existing: ColorwayVariant[], preferredCode: string): string {
-  const used = new Set(existing.map(c => c.code.trim().toUpperCase()));
+  const used = new Set(existing.map((c) => c.code.trim().toUpperCase()));
   const cleaned = preferredCode.trim();
   if (cleaned && !used.has(cleaned.toUpperCase())) {
     return cleaned;

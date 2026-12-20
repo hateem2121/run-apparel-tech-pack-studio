@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, useState } from 'react';
 import { ArrowUpRight, ExternalLink, MapPin, MousePointer2, Trash2 } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { PhotoAnnotation } from '../../../domain/sampleSchemas';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
@@ -58,9 +58,11 @@ export function PhotoMarkupDialog({
   const arrowMarkerId = useId();
   const arrowSelectedMarkerId = useId();
 
+  const lastAssetIdRef = useRef(assetId);
   useEffect(() => {
+    lastAssetIdRef.current = assetId;
     if (isOpen) {
-      setDraft(annotations.map(item => ({ ...item })));
+      setDraft(annotations.map((item) => ({ ...item })));
       setSelectedId(annotations[0]?.id ?? null);
       setTool(isReadOnly ? 'select' : 'pin');
       setDrag(null);
@@ -93,7 +95,7 @@ export function PhotoMarkupDialog({
         y: pos.y,
         note: '',
       };
-      setDraft(prev => [...prev, created]);
+      setDraft((prev) => [...prev, created]);
       setSelectedId(id);
     } else if (tool === 'arrow') {
       const id = newAnnotationId();
@@ -107,7 +109,7 @@ export function PhotoMarkupDialog({
         y2: pos.y,
         note: '',
       };
-      setDraft(prev => [...prev, created]);
+      setDraft((prev) => [...prev, created]);
       setSelectedId(id);
       setDrag({ type: 'drawing-arrow', id, startX: pos.x, startY: pos.y });
       e.currentTarget.setPointerCapture?.(e.pointerId);
@@ -121,8 +123,8 @@ export function PhotoMarkupDialog({
     const pos = clientToPercent(e.clientX, e.clientY);
     if (!pos) return;
 
-    setDraft(prev =>
-      prev.map(item => {
+    setDraft((prev) =>
+      prev.map((item) => {
         if (item.id !== drag.id) return item;
         if (drag.type === 'pin' || drag.type === 'arrow-start') {
           return { ...item, x: pos.x, y: pos.y };
@@ -135,8 +137,8 @@ export function PhotoMarkupDialog({
   const handleStagePointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
     if (!drag) return;
     if (drag.type === 'drawing-arrow') {
-      setDraft(prev =>
-        prev.map(item => {
+      setDraft((prev) =>
+        prev.map((item) => {
           if (item.id !== drag.id) return item;
           const dx = (item.x2 ?? item.x) - drag.startX;
           const dy = (item.y2 ?? item.y) - drag.startY;
@@ -158,12 +160,12 @@ export function PhotoMarkupDialog({
   };
 
   const updateNote = (id: string, note: string) => {
-    setDraft(prev => prev.map(item => (item.id === id ? { ...item, note: note.slice(0, 300) } : item)));
+    setDraft((prev) => prev.map((item) => (item.id === id ? { ...item, note: note.slice(0, 300) } : item)));
   };
 
   const deleteAnnotation = (id: string) => {
-    setDraft(prev => renumberAnnotations(prev.filter(item => item.id !== id)));
-    setSelectedId(cur => (cur === id ? null : cur));
+    setDraft((prev) => renumberAnnotations(prev.filter((item) => item.id !== id)));
+    setSelectedId((cur) => (cur === id ? null : cur));
   };
 
   const handleSave = () => {
@@ -176,7 +178,7 @@ export function PhotoMarkupDialog({
       <div className="flex flex-col gap-4" data-testid="photo-markup-dialog">
         {!isReadOnly && (
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="inline-flex rounded-button bg-wash p-1" role="group" aria-label="Markup tool">
+            <fieldset aria-label="Markup tool" className="m-0 inline-flex min-w-0 rounded-button border-0 bg-wash p-1">
               <button
                 type="button"
                 aria-pressed={tool === 'pin'}
@@ -213,7 +215,7 @@ export function PhotoMarkupDialog({
                 <MousePointer2 className="size-4" aria-hidden />
                 Select / Move
               </button>
-            </div>
+            </fieldset>
             <p className="text-meta text-muted">
               {tool === 'pin'
                 ? 'Click on the photo to place a numbered pin.'
@@ -244,6 +246,7 @@ export function PhotoMarkupDialog({
                 onPointerUp={handleStagePointerUp}
                 onPointerCancel={handleStagePointerUp}
               >
+                <title>{`${title} markup overlay`}</title>
                 <defs>
                   <marker
                     id={arrowMarkerId}
@@ -269,7 +272,7 @@ export function PhotoMarkupDialog({
                   </marker>
                 </defs>
 
-                {draft.map(item => {
+                {draft.map((item) => {
                   const isSelected = item.id === selectedId;
                   const fill = isSelected ? '#1d4ed8' : '#b91c1c';
                   if (item.kind === 'arrow') {
@@ -299,12 +302,14 @@ export function PhotoMarkupDialog({
                         {/* Tail numbered badge (draggable) */}
                         <g
                           className={isReadOnly ? 'cursor-pointer' : 'cursor-grab'}
-                          onPointerDown={ev => {
+                          onPointerDown={(ev) => {
                             ev.stopPropagation();
                             setSelectedId(item.id);
                             if (!isReadOnly) {
                               setDrag({ type: 'arrow-start', id: item.id });
-                              (ev.currentTarget.ownerSVGElement as SVGSVGElement | null)?.setPointerCapture?.(ev.pointerId);
+                              (ev.currentTarget.ownerSVGElement as SVGSVGElement | null)?.setPointerCapture?.(
+                                ev.pointerId,
+                              );
                             }
                           }}
                         >
@@ -340,11 +345,13 @@ export function PhotoMarkupDialog({
                             stroke={fill}
                             strokeWidth="2"
                             className="cursor-grab"
-                            onPointerDown={ev => {
+                            onPointerDown={(ev) => {
                               ev.stopPropagation();
                               setSelectedId(item.id);
                               setDrag({ type: 'arrow-end', id: item.id });
-                              (ev.currentTarget.ownerSVGElement as SVGSVGElement | null)?.setPointerCapture?.(ev.pointerId);
+                              (ev.currentTarget.ownerSVGElement as SVGSVGElement | null)?.setPointerCapture?.(
+                                ev.pointerId,
+                              );
                             }}
                           />
                         )}
@@ -357,7 +364,7 @@ export function PhotoMarkupDialog({
                       key={item.id}
                       data-testid={`markup-pin-${item.number}`}
                       className={isReadOnly ? 'cursor-pointer' : 'cursor-grab'}
-                      onPointerDown={ev => {
+                      onPointerDown={(ev) => {
                         ev.stopPropagation();
                         setSelectedId(item.id);
                         if (!isReadOnly) {
@@ -395,9 +402,7 @@ export function PhotoMarkupDialog({
 
           {/* Numbered callout legend */}
           <div className="flex flex-col gap-3 rounded-card bg-surface p-4">
-            <h4 className="text-label font-bold text-text">
-              Callouts ({draft.length})
-            </h4>
+            <h4 className="text-label font-bold text-text">Callouts ({draft.length})</h4>
             {draft.length === 0 ? (
               <p className="text-compact text-muted">
                 {isReadOnly
@@ -406,18 +411,21 @@ export function PhotoMarkupDialog({
               </p>
             ) : (
               <ol className="flex max-h-[45vh] flex-col gap-2 overflow-y-auto pr-1">
-                {draft.map(item => {
+                {draft.map((item) => {
                   const isSelected = item.id === selectedId;
                   return (
                     <li
                       key={item.id}
-                      onClick={() => setSelectedId(item.id)}
                       className={`flex flex-col gap-1.5 rounded-button border p-2.5 ${
                         isSelected ? 'border-focus bg-raised' : 'border-line-control bg-raised/60'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedId(item.id)}
+                          className="flex cursor-pointer items-center gap-2 rounded-button text-left outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
+                        >
                           <span
                             className={`inline-flex size-6 items-center justify-center rounded-full font-mono text-micro font-bold text-white ${
                               isSelected ? 'bg-[#1d4ed8]' : 'bg-[#b91c1c]'
@@ -431,12 +439,12 @@ export function PhotoMarkupDialog({
                           <span className="font-mono text-micro text-muted">
                             {Math.round(item.x)}%, {Math.round(item.y)}%
                           </span>
-                        </div>
+                        </button>
                         {!isReadOnly && (
                           <button
                             type="button"
                             aria-label={`Delete callout ${item.number}`}
-                            onClick={ev => {
+                            onClick={(ev) => {
                               ev.stopPropagation();
                               deleteAnnotation(item.id);
                             }}
@@ -454,7 +462,8 @@ export function PhotoMarkupDialog({
                           aria-label={`Callout ${item.number} note`}
                           placeholder="Add fit note (e.g. Collar gaping 1 cm)"
                           value={item.note}
-                          onChange={ev => updateNote(item.id, ev.target.value)}
+                          onFocus={() => setSelectedId(item.id)}
+                          onChange={(ev) => updateNote(item.id, ev.target.value)}
                           className="min-h-9 w-full rounded-button border border-line-control bg-raised px-2.5 text-compact text-text outline-hidden focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus"
                         />
                       )}

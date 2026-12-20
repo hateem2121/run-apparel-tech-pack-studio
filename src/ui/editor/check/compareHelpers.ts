@@ -1,6 +1,6 @@
 import type { FieldChangeEntry } from '../../../domain/submissionComparisonEngine';
-import { groupByStep, STEP_OF_CHANGE_SECTION } from '../steps';
 import type { StatusTone } from '../../components/StatusChip';
+import { groupByStep, STEP_OF_CHANGE_SECTION } from '../steps';
 
 export const COMPARISON_SECTION_LABELS: Record<FieldChangeEntry['section'], string> = {
   product_metadata: 'Style details',
@@ -21,10 +21,7 @@ export const COMPARISON_SECTION_LABELS: Record<FieldChangeEntry['section'], stri
 };
 
 /** The "Show changes in" list, grouped under the seven shared STEPS names (Plan 3 & 4). */
-export const COMPARISON_SECTION_GROUPS = groupByStep(
-  COMPARISON_SECTION_LABELS,
-  STEP_OF_CHANGE_SECTION,
-);
+export const COMPARISON_SECTION_GROUPS = groupByStep(COMPARISON_SECTION_LABELS, STEP_OF_CHANGE_SECTION);
 
 const FIELD_LABELS: Record<string, string> = {
   allowNegativeValues: 'Allow zero or negative values',
@@ -80,11 +77,7 @@ export function formatCompareFieldLabel(path: string): string {
   return label.charAt(0).toUpperCase() + label.slice(1) + (bracket ? ` ${bracket}` : '');
 }
 
-export function formatCompareValue(
-  field: string,
-  value: FieldChangeEntry['previousValue'],
-  unit?: string,
-): string {
+export function formatCompareValue(field: string, value: FieldChangeEntry['previousValue'], unit?: string): string {
   if (value === null || value === '') {
     if (field.startsWith('perSizeStepIncrements.')) return 'No custom step';
     if (field.startsWith('quantityBySize.')) return 'Uses usual amount';

@@ -1,24 +1,45 @@
 import ExcelJS from 'exceljs';
 import { PRODUCT_CATEGORY_CATALOG } from './categories';
+import { TARGET_MARKET_LABELS } from './complianceSchemas';
 import { mergeFactoryOverlayIntoProject } from './factoryOverlayEngine';
 import type { FactoryEngineeringOverlay } from './factoryOverlaySchemas';
-import {
-  convertFabricWeight,
-  formatImperialFraction,
-  recalculateAllProjectPoms,
-} from './measurementEngine';
+import { convertFabricWeight, formatImperialFraction, recalculateAllProjectPoms } from './measurementEngine';
 import { summarizeOrderQuantities } from './orderQuantities';
+import { FIT_COMMENT_CATEGORY_LABELS, SAMPLE_DECISION_LABELS, SAMPLE_STAGE_LABELS } from './sampleSchemas';
 import {
   GARMENT_LAYER_LABELS,
-  TRIM_SUBTYPE_LABELS,
   type MaterialSpec,
+  type MeasurementUnit,
   type TechPackProject,
+  TRIM_SUBTYPE_LABELS,
 } from './schemas';
-import { TARGET_MARKET_LABELS } from './complianceSchemas';
 
 export interface StructuredExportOptions {
   factoryOverlay?: FactoryEngineeringOverlay | null;
   showSupplierNames?: boolean;
+}
+
+export interface CollectionSummaryEntry {
+  project: TechPackProject;
+  factoryOverlay?: FactoryEngineeringOverlay | null;
+  showSupplierNames: boolean;
+}
+
+function formatMeasurementUnitLabel(unit: MeasurementUnit): string {
+  if (unit === 'in') return 'Inches (in)';
+  if (unit === 'mm') return 'Millimetres (mm)';
+  return 'Centimetres (cm)';
+}
+
+function colIndexToLetter(colIndex: number): string {
+  let n = colIndex;
+  let result = '';
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    result = String.fromCharCode(65 + rem) + result;
+    n = Math.floor((n - 1) / 26);
+  }
+  return result;
 }
 
 const FORMULA_LEADING_RE = /^\s*[=+\-@]|^[\t\r\n]/;
@@ -45,9 +66,7 @@ function formatSupplier(raw: string | null | undefined, showSupplierNames: boole
 
 function formatFibreMix(material: MaterialSpec): string {
   if (!material.compositionFibers?.length) return '';
-  return material.compositionFibers
-    .map(f => `${f.percentage}% ${f.fiberName}`)
-    .join(' / ');
+  return material.compositionFibers.map((f) => `${f.percentage}% ${f.fiberName}`).join(' / ');
 }
 
 function csvCell(value: string | number | null | undefined): string {
@@ -87,11 +106,20 @@ function styleSectionBanner(ws: ExcelJS.Worksheet, title: string, spanCols: numb
   }
 }
 
+function cellDisplayLength(value: ExcelJS.CellValue): number {
+  if (value === null || value === undefined) return 0;
+  if (typeof value === 'object' && 'result' in value) {
+    const res = (value as ExcelJS.CellFormulaValue).result;
+    return String(res ?? '').length;
+  }
+  return String(value).length;
+}
+
 function autoFitColumns(ws: ExcelJS.Worksheet, minWidth = 10, maxWidth = 42): void {
-  ws.columns.forEach(col => {
+  ws.columns.forEach((col) => {
     let longest = minWidth;
-    col.eachCell?.({ includeEmpty: false }, cell => {
-      const len = String(cell.value ?? '').length;
+    col.eachCell?.({ includeEmpty: false }, (cell) => {
+      const len = cellDisplayLength(cell.value);
       if (len > longest) longest = len;
     });
     col.width = Math.min(maxWidth, Math.max(minWidth, longest + 3));
@@ -99,7 +127,7 @@ function autoFitColumns(ws: ExcelJS.Worksheet, minWidth = 10, maxWidth = 42): vo
 }
 
 /**
- * Generates a 6-sheet Paper & Ink factory Excel workbook (`.xlsx`) from a TechPackProject.
+ * Generates a 7-sheet Paper & Ink factory Excel workbook (`.xlsx`) from a TechPackProject.
  * Non-destructively merges RUN APPAREL's Staff Factory-Engineering Overlay when provided.
  */
 export async function buildTechPackExcelWorkbook(
@@ -115,7 +143,7 @@ export async function buildTechPackExcelWorkbook(
     merged.revisionNumber,
   ).poms;
   const graded: TechPackProject = { ...merged, pointsOfMeasure: recalculatedPoms };
-  const activeSizes = graded.sizeSystem.sizes.filter(s => s.applicable !== false);
+  const activeSizes = graded.sizeSystem.sizes.filter((s) => s.applicable !== false);
   const unit = graded.baseMeasurementUnit;
 
   const wb = new ExcelJS.Workbook();
@@ -133,15 +161,14 @@ export async function buildTechPackExcelWorkbook(
   overviewWs.addRow(['Field', 'Value']);
   styleHeaderRow(overviewWs.getRow(2));
 
-  const targetMarketNames = (graded.compliance?.targetMarkets ?? []).map(m =>
+  const targetMarketNames = (graded.compliance?.targetMarkets ?? []).map((m) =>
     m === 'CUSTOM' && graded.compliance?.customMarketLabel
       ? graded.compliance.customMarketLabel
-      : TARGET_MARKET_LABELS[m] ?? m,
+      : (TARGET_MARKET_LABELS[m] ?? m),
   );
   const allMarkets = targetMarketNames.join(', ');
 
-  const baseSizeCode =
-    graded.sizeSystem.sizes.find(s => s.isBaseSize)?.code ?? activeSizes[0]?.code ?? '';
+  const baseSizeCode = graded.sizeSystem.sizes.find((s) => s.isBaseSize)?.code ?? activeSizes[0]?.code ?? '';
   const overviewRows: Array<[string, string | number]> = [
     ['Style code', safeText(graded.style.styleCode)],
     ['Style name', safeText(graded.style.styleName)],
@@ -150,21 +177,15 @@ export async function buildTechPackExcelWorkbook(
     ['Season / Collection', safeText(graded.style.seasonOrCollection)],
     ['Gender / Target fit', safeText(graded.style.targetGenderOrFit ?? '')],
     ['Product subcategory', safeText(graded.style.productSubcategory ?? '')],
-    ['Base measurement unit', unit === 'in' ? 'Inches (in)' : 'Centimetres (cm)'],
+    ['Base measurement unit', formatMeasurementUnitLabel(unit)],
     ['Base size', safeText(baseSizeCode)],
-    ['Active size range', safeText(activeSizes.map(s => s.code).join(', '))],
+    ['Active size range', safeText(activeSizes.map((s) => s.code).join(', '))],
     ['Target markets', safeText(allMarkets) || 'Not set'],
-    [
-      "Children's garment (under 14)",
-      graded.compliance?.childSafety?.isChildrensProduct ? 'Yes' : 'No',
-    ],
+    ["Children's garment (under 14)", graded.compliance?.childSafety?.isChildrensProduct ? 'Yes' : 'No'],
     ['Product summary', safeText(graded.style.productSummary)],
   ];
   if (options.factoryOverlay?.engineeringNotes?.trim()) {
-    overviewRows.push([
-      'RUN Factory Engineering Notes',
-      safeText(options.factoryOverlay.engineeringNotes),
-    ]);
+    overviewRows.push(['RUN Factory Engineering Notes', safeText(options.factoryOverlay.engineeringNotes)]);
   }
   for (const [label, val] of overviewRows) {
     overviewWs.addRow([label, val]);
@@ -179,7 +200,7 @@ export async function buildTechPackExcelWorkbook(
   const measWs = wb.addWorksheet('Measurements (Graded)', {
     properties: { tabColor: { argb: 'FFCDF345' } },
   });
-  const unitTag = unit === 'in' ? 'in' : 'cm';
+  const unitTag = unit;
   const measHeaders = [
     'Code',
     'Measurement',
@@ -188,17 +209,75 @@ export async function buildTechPackExcelWorkbook(
     `Unit (${unitTag})`,
     `Tol - (${unitTag})`,
     `Tol + (${unitTag})`,
-    ...activeSizes.map(s => safeText(`${s.code} (${unitTag})`)),
+    ...activeSizes.map((s) => safeText(`${s.code} (${unitTag})`)),
     ...(unit === 'in' ? [safeText(`Base (${baseSizeCode}) fraction`)] : []),
     'Notes',
   ];
   const measHeaderRow = measWs.addRow(measHeaders);
   styleHeaderRow(measHeaderRow);
 
+  const orderedSizes = [...graded.sizeSystem.sizes].sort((a, b) => a.sortOrder - b.sortOrder);
+  const orderedIndexByCode = new Map(orderedSizes.map((s, idx) => [s.code, idx]));
+  const orderedBaseIdx = orderedSizes.findIndex((s) => s.code === baseSizeCode);
+  const activeColByCode = new Map(activeSizes.map((s, idx) => [s.code, 8 + idx]));
+  const baseColNum = activeColByCode.get(baseSizeCode);
+  const baseColLetter = baseColNum ? colIndexToLetter(baseColNum) : null;
+
   for (const pom of graded.pointsOfMeasure) {
-    const baseSizeVal =
-      pom.gradedValues[baseSizeCode]?.value ?? pom.baseSizeValue.value ?? null;
-    const rowValues: Array<string | number> = [
+    const baseSizeVal = pom.gradedValues[baseSizeCode]?.value ?? pom.baseSizeValue.value ?? null;
+    const rowNum = measWs.rowCount + 1;
+
+    const sizeCells: Array<ExcelJS.CellValue> = activeSizes.map((s) => {
+      const gradedEntry = pom.gradedValues[s.code];
+      const val = s.code === baseSizeCode ? (gradedEntry?.value ?? pom.baseSizeValue.value) : gradedEntry?.value;
+      if (typeof val !== 'number' || !Number.isFinite(val)) return '';
+
+      if (
+        s.code === baseSizeCode ||
+        !baseColLetter ||
+        typeof baseSizeVal !== 'number' ||
+        !Number.isFinite(baseSizeVal) ||
+        pom.manualSizeOverrides?.[s.code] ||
+        gradedEntry?.origin !== 'calculated'
+      ) {
+        return val;
+      }
+
+      const orderedIdx = orderedIndexByCode.get(s.code);
+      if (orderedIdx === undefined || orderedBaseIdx < 0) return val;
+
+      if (pom.gradingMethod === 'incremental' && pom.stepIncrement !== null) {
+        const stepIndex = orderedIdx - orderedBaseIdx;
+        return {
+          formula: `ROUND(${baseColLetter}${rowNum}+(${pom.stepIncrement}*${stepIndex}),4)`,
+          result: val,
+        };
+      }
+
+      if (pom.gradingMethod === 'asymmetric_per_size') {
+        const direction = orderedIdx > orderedBaseIdx ? 1 : -1;
+        const prevOrdered = orderedSizes[orderedIdx - direction];
+        const prevColNum = prevOrdered ? activeColByCode.get(prevOrdered.code) : undefined;
+        const customStep = pom.perSizeStepIncrements?.[s.code];
+        const step = customStep ?? (pom.stepIncrement === null ? null : direction * pom.stepIncrement);
+        if (prevColNum && step !== null && Number.isFinite(step)) {
+          const prevColLetter = colIndexToLetter(prevColNum);
+          return {
+            formula: `ROUND(${prevColLetter}${rowNum}+(${step}),4)`,
+            result: val,
+          };
+        }
+        const cumDelta = Number((val - baseSizeVal).toFixed(4));
+        return {
+          formula: `ROUND(${baseColLetter}${rowNum}+(${cumDelta}),4)`,
+          result: val,
+        };
+      }
+
+      return val;
+    });
+
+    const rowValues: Array<ExcelJS.CellValue> = [
       safeText(pom.pomCode),
       safeText(pom.name),
       safeText(pom.applicableComponent ?? pom.measurementLocation ?? ''),
@@ -206,16 +285,8 @@ export async function buildTechPackExcelWorkbook(
       pom.unit,
       pom.toleranceMinus.value !== null ? pom.toleranceMinus.value : '',
       pom.tolerancePlus.value !== null ? pom.tolerancePlus.value : '',
-      ...activeSizes.map(s => {
-        const val =
-          s.code === baseSizeCode
-            ? pom.gradedValues[s.code]?.value ?? pom.baseSizeValue.value
-            : pom.gradedValues[s.code]?.value;
-        return typeof val === 'number' && Number.isFinite(val) ? val : '';
-      }),
-      ...(unit === 'in'
-        ? [typeof baseSizeVal === 'number' ? formatImperialFraction(baseSizeVal) : '']
-        : []),
+      ...sizeCells,
+      ...(unit === 'in' ? [typeof baseSizeVal === 'number' ? formatImperialFraction(baseSizeVal) : ''] : []),
       safeText(pom.notes),
     ];
     measWs.addRow(rowValues);
@@ -227,7 +298,7 @@ export async function buildTechPackExcelWorkbook(
   // 3. FABRICS & LAYERS
   // =========================================================================
   const fabricsWs = wb.addWorksheet('Fabrics & Layers');
-  const fabricMaterials = (graded.materials ?? []).filter(m => m.materialClass !== 'trim');
+  const fabricMaterials = (graded.materials ?? []).filter((m) => m.materialClass !== 'trim');
   const fabricHeaders = [
     'Code',
     'Layer role',
@@ -268,7 +339,7 @@ export async function buildTechPackExcelWorkbook(
       mat.garmentLayer === 'other_layer' && mat.customLayerLabel
         ? mat.customLayerLabel
         : mat.garmentLayer
-          ? GARMENT_LAYER_LABELS[mat.garmentLayer] ?? mat.garmentLayer
+          ? (GARMENT_LAYER_LABELS[mat.garmentLayer] ?? mat.garmentLayer)
           : 'Outer shell';
     fabricsWs.addRow([
       safeText(mat.materialCode),
@@ -308,23 +379,26 @@ export async function buildTechPackExcelWorkbook(
   ];
   styleHeaderRow(trimsWs.addRow(trimHeaders));
 
-  const fabricCodes = new Set(fabricMaterials.map(m => m.materialCode.trim().toUpperCase()));
-  const trimMaterials = (graded.materials ?? []).filter(m => m.materialClass === 'trim');
-  const trimMaterialCodes = new Set(trimMaterials.map(m => m.materialCode.trim().toUpperCase()));
+  const fabricCodes = new Set(fabricMaterials.map((m) => m.materialCode.trim().toUpperCase()));
+  const trimMaterials = (graded.materials ?? []).filter((m) => m.materialClass === 'trim');
+  const trimMaterialCodes = new Set(trimMaterials.map((m) => m.materialCode.trim().toUpperCase()));
 
   for (const trim of trimMaterials) {
     const linkedBom = graded.bomEntries.find(
-      b => b.materialId === trim.id || b.partCode.trim().toUpperCase() === trim.materialCode.trim().toUpperCase(),
+      (b) => b.materialId === trim.id || b.partCode.trim().toUpperCase() === trim.materialCode.trim().toUpperCase(),
     );
-    const subtypeLabel = trim.trimSpecs?.customSubtypeLabel
-      || (trim.trimSpecs?.subtype ? TRIM_SUBTYPE_LABELS[trim.trimSpecs.subtype] : '')
-      || trim.materialType.replace(/_/g, ' ');
+    const subtypeLabel =
+      trim.trimSpecs?.customSubtypeLabel ||
+      (trim.trimSpecs?.subtype ? TRIM_SUBTYPE_LABELS[trim.trimSpecs.subtype] : '') ||
+      trim.materialType.replace(/_/g, ' ');
     trimsWs.addRow([
       safeText(trim.materialCode),
       safeText(trim.materialName),
       safeText([subtypeLabel, linkedBom?.placement || trim.placementUsage].filter(Boolean).join(' · ')),
       safeText([trim.trimSpecs?.sizeOrGauge, trim.trimSpecs?.lengthSpec].filter(Boolean).join(' · ')),
-      safeText([trim.trimSpecs?.finishNote, trim.trimSpecs?.attachmentNote, trim.finishTreatment].filter(Boolean).join(' · ')),
+      safeText(
+        [trim.trimSpecs?.finishNote, trim.trimSpecs?.attachmentNote, trim.finishTreatment].filter(Boolean).join(' · '),
+      ),
       safeText(trim.colorOrShadeNote),
       linkedBom?.consumptionPerUnit?.value !== null && linkedBom?.consumptionPerUnit?.value !== undefined
         ? `${linkedBom.consumptionPerUnit.value} ${linkedBom.consumptionUnit}`
@@ -343,7 +417,11 @@ export async function buildTechPackExcelWorkbook(
     trimsWs.addRow([
       safeText(bom.partCode),
       safeText(bom.componentName),
-      safeText([bom.customPartCategoryLabel || bom.componentCategory.replace(/_/g, ' '), bom.placement].filter(Boolean).join(' · ')),
+      safeText(
+        [bom.customPartCategoryLabel || bom.componentCategory.replace(/_/g, ' '), bom.placement]
+          .filter(Boolean)
+          .join(' · '),
+      ),
       safeText(bom.widthSpec.value ?? ''),
       safeText([bom.composition.value, bom.finishAndPerformance].filter(Boolean).join(' · ')),
       '',
@@ -378,28 +456,58 @@ export async function buildTechPackExcelWorkbook(
   const poSummary = summarizeOrderQuantities(graded);
   const poColsCount = 2 + activeSizes.length + 1;
   styleSectionBanner(colorWs, 'Order Quantities (PO Size-Run Breakdown)', poColsCount);
-  styleHeaderRow(
-    colorWs.addRow([
-      'Colour code',
-      'Colourway',
-      ...activeSizes.map(s => safeText(s.code)),
-      'Total units',
-    ]),
-  );
+  const poHeaderRow = colorWs.addRow([
+    'Colour code',
+    'Colourway',
+    ...activeSizes.map((s) => safeText(s.code)),
+    'Total units',
+  ]);
+  styleHeaderRow(poHeaderRow);
+
+  const poFirstSizeCol = colIndexToLetter(3);
+  const poLastSizeCol = colIndexToLetter(2 + activeSizes.length);
+  const poTotalCol = colIndexToLetter(3 + activeSizes.length);
+  const poFirstDataRow = poHeaderRow.number + 1;
+
   for (const cw of graded.colorways) {
     const rowMap = graded.orderQuantities?.byColorwaySize[cw.id] ?? {};
+    const rowNum = colorWs.rowCount + 1;
+    const rowTotal = poSummary.byColorway[cw.id] ?? 0;
+    const rowTotalCell: ExcelJS.CellValue =
+      activeSizes.length > 0
+        ? {
+            formula: `SUM(${poFirstSizeCol}${rowNum}:${poLastSizeCol}${rowNum})`,
+            result: rowTotal,
+          }
+        : rowTotal;
     colorWs.addRow([
       safeText(cw.code),
       safeText(cw.name),
-      ...activeSizes.map(s => rowMap[s.code] ?? 0),
-      poSummary.byColorway[cw.id] ?? 0,
+      ...activeSizes.map((s) => rowMap[s.code] ?? 0),
+      rowTotalCell,
     ]);
   }
+  const poLastDataRow = colorWs.rowCount;
+  const hasPoRows = graded.colorways.length > 0 && poLastDataRow >= poFirstDataRow;
   const totalRow = colorWs.addRow([
     'TOTAL',
     `${graded.colorways.length} colourway(s)`,
-    ...activeSizes.map(s => poSummary.bySize[s.code] ?? 0),
-    poSummary.grandTotal,
+    ...activeSizes.map((s, idx) => {
+      const sizeColLetter = colIndexToLetter(3 + idx);
+      const sizeSum = poSummary.bySize[s.code] ?? 0;
+      return hasPoRows
+        ? {
+            formula: `SUM(${sizeColLetter}${poFirstDataRow}:${sizeColLetter}${poLastDataRow})`,
+            result: sizeSum,
+          }
+        : sizeSum;
+    }),
+    hasPoRows
+      ? {
+          formula: `SUM(${poTotalCol}${poFirstDataRow}:${poTotalCol}${poLastDataRow})`,
+          result: poSummary.grandTotal,
+        }
+      : poSummary.grandTotal,
   ]);
   totalRow.font = { bold: true };
   if (graded.orderQuantities?.notes?.trim()) {
@@ -441,7 +549,16 @@ export async function buildTechPackExcelWorkbook(
 
   prodWs.addRow([]);
   styleSectionBanner(prodWs, 'Sewing & Construction', 6);
-  styleHeaderRow(prodWs.addRow(['Op code', 'Area / seam', 'ISO Stitch / Seam', 'Seam allowance', 'Stitch density', 'Workmanship & QC']));
+  styleHeaderRow(
+    prodWs.addRow([
+      'Op code',
+      'Area / seam',
+      'ISO Stitch / Seam',
+      'Seam allowance',
+      'Stitch density',
+      'Workmanship & QC',
+    ]),
+  );
   for (const op of graded.constructionSpecs) {
     prodWs.addRow([
       safeText(op.operationCode),
@@ -454,6 +571,135 @@ export async function buildTechPackExcelWorkbook(
   }
   autoFitColumns(prodWs, 12, 42);
 
+  // =========================================================================
+  // 7. SAMPLE ROUNDS
+  // =========================================================================
+  const sampleWs = wb.addWorksheet('Sample Rounds', {
+    properties: { tabColor: { argb: 'FF5A5E54' } },
+  });
+  const sampleRounds = [...(graded.sampleRounds ?? [])].sort((a, b) => a.roundNumber - b.roundNumber);
+  const summaryHeaders = [
+    'Round #',
+    'Stage',
+    'Label',
+    'Size',
+    'Cut from Rev',
+    ...(showSupplierNames ? ['Factory'] : []),
+    'Requested',
+    'Due',
+    'Received',
+    'Reviewed',
+    'Decision',
+    'Open comments',
+    'Decision notes',
+  ];
+  styleSectionBanner(sampleWs, 'Sample Rounds Summary', summaryHeaders.length);
+  styleHeaderRow(sampleWs.addRow(summaryHeaders));
+
+  if (sampleRounds.length === 0) {
+    sampleWs.addRow(['No sample rounds recorded yet.']);
+  } else {
+    for (const round of sampleRounds) {
+      const openCommentsCount = (round.comments ?? []).filter((c) => c.status === 'open').length;
+      const revDisplay = round.cutFromRevisionLabel
+        ? `${round.cutFromRevisionLabel} (Rev #${round.cutFromRevisionNumber})`
+        : `Rev #${round.cutFromRevisionNumber}`;
+      sampleWs.addRow([
+        round.roundNumber,
+        safeText(SAMPLE_STAGE_LABELS[round.stage] ?? round.stage),
+        safeText(round.label),
+        safeText(round.sizeCode),
+        safeText(revDisplay),
+        ...(showSupplierNames ? [formatSupplier(round.factoryName, showSupplierNames)] : []),
+        safeText(round.requestedOn ?? ''),
+        safeText(round.dueOn ?? ''),
+        safeText(round.receivedOn ?? ''),
+        safeText(round.reviewedOn ?? ''),
+        safeText(SAMPLE_DECISION_LABELS[round.decision] ?? round.decision),
+        openCommentsCount,
+        safeText(round.decisionNote),
+      ]);
+    }
+  }
+
+  const allSampleMeasurements = sampleRounds.flatMap((round) => (round.measurements ?? []).map((m) => ({ round, m })));
+  if (allSampleMeasurements.length > 0) {
+    sampleWs.addRow([]);
+    const smHeaders = [
+      'Round #',
+      'Stage',
+      'Size',
+      'POM Code',
+      'Measurement',
+      'Unit',
+      'Target Spec',
+      'Actual Measured',
+      'Variance',
+      'Tol -',
+      'Tol +',
+      'Requested Spec',
+      'Notes',
+    ];
+    styleSectionBanner(sampleWs, 'Sample Measurements (Target vs Actual)', smHeaders.length);
+    styleHeaderRow(sampleWs.addRow(smHeaders));
+
+    for (const { round, m } of allSampleMeasurements) {
+      const rowNum = sampleWs.rowCount + 1;
+      const hasBoth =
+        typeof m.specValue === 'number' &&
+        Number.isFinite(m.specValue) &&
+        typeof m.measuredValue === 'number' &&
+        Number.isFinite(m.measuredValue);
+      const varianceCell: ExcelJS.CellValue = hasBoth
+        ? {
+            formula: `ROUND(H${rowNum}-G${rowNum},4)`,
+            result: Number(((m.measuredValue as number) - (m.specValue as number)).toFixed(4)),
+          }
+        : '';
+      sampleWs.addRow([
+        round.roundNumber,
+        safeText(SAMPLE_STAGE_LABELS[round.stage] ?? round.stage),
+        safeText(round.sizeCode),
+        safeText(m.pomCode),
+        safeText(m.pomName),
+        m.unit,
+        m.specValue !== null ? m.specValue : '',
+        m.measuredValue !== null ? m.measuredValue : '',
+        varianceCell,
+        m.toleranceMinus !== null ? m.toleranceMinus : '',
+        m.tolerancePlus !== null ? m.tolerancePlus : '',
+        m.requestedSpecValue !== null ? m.requestedSpecValue : '',
+        safeText(m.note),
+      ]);
+    }
+  }
+
+  const openFitComments = sampleRounds.flatMap((round) =>
+    (round.comments ?? []).filter((c) => c.status === 'open').map((c) => ({ round, c })),
+  );
+  if (openFitComments.length > 0) {
+    sampleWs.addRow([]);
+    const fcHeaders = ['Round #', 'Stage', 'Size', 'Priority', 'Category', 'Section', 'Issue', 'Requested Change'];
+    styleSectionBanner(sampleWs, 'Open Fit Comments', fcHeaders.length);
+    styleHeaderRow(sampleWs.addRow(fcHeaders));
+
+    for (const { round, c } of openFitComments) {
+      sampleWs.addRow([
+        round.roundNumber,
+        safeText(SAMPLE_STAGE_LABELS[round.stage] ?? round.stage),
+        safeText(round.sizeCode),
+        safeText(c.priority),
+        safeText(FIT_COMMENT_CATEGORY_LABELS[c.category] ?? c.category),
+        safeText(c.section),
+        safeText(c.issue),
+        safeText(c.requestedChange),
+      ]);
+    }
+  }
+
+  sampleWs.views = [{ state: 'frozen', ySplit: 2 }];
+  autoFitColumns(sampleWs, 10, 42);
+
   const arrayBuffer = await wb.xlsx.writeBuffer();
   return new Uint8Array(arrayBuffer as ArrayBuffer);
 }
@@ -462,10 +708,7 @@ export async function buildTechPackExcelWorkbook(
  * Generates an RFC-4180 UTF-8 CSV Bill of Materials covering all fabrics, layers,
  * trims, and BOM entries, with formula-injection neutralization and supplier privacy.
  */
-export function buildBomCsv(
-  rawProject: TechPackProject,
-  options: StructuredExportOptions = {},
-): string {
+export function buildBomCsv(rawProject: TechPackProject, options: StructuredExportOptions = {}): string {
   const showSupplierNames = options.showSupplierNames ?? true;
   const project = mergeFactoryOverlayIntoProject(rawProject, options.factoryOverlay);
 
@@ -485,25 +728,24 @@ export function buildBomCsv(
     'Notes',
   ];
 
-  const rows: string[][] = [headers.map(h => csvCell(h))];
+  const rows: string[][] = [headers.map((h) => csvCell(h))];
   const coveredCodes = new Set<string>();
 
   for (const mat of project.materials ?? []) {
     const normCode = mat.materialCode.trim().toUpperCase();
     coveredCodes.add(normCode);
     const linkedBom = project.bomEntries.find(
-      b => b.materialId === mat.id || b.partCode.trim().toUpperCase() === normCode,
+      (b) => b.materialId === mat.id || b.partCode.trim().toUpperCase() === normCode,
     );
     const cls = mat.materialClass === 'trim' ? 'Trim / Hardware' : 'Fabric';
     const layer =
       mat.materialClass === 'trim'
         ? mat.materialType.replace(/_/g, ' ')
         : mat.garmentLayer
-          ? GARMENT_LAYER_LABELS[mat.garmentLayer] ?? mat.garmentLayer
+          ? (GARMENT_LAYER_LABELS[mat.garmentLayer] ?? mat.garmentLayer)
           : 'Outer shell';
     const trimDetailParts = [
-      mat.trimSpecs?.customSubtypeLabel
-        || (mat.trimSpecs?.subtype ? TRIM_SUBTYPE_LABELS[mat.trimSpecs.subtype] : ''),
+      mat.trimSpecs?.customSubtypeLabel || (mat.trimSpecs?.subtype ? TRIM_SUBTYPE_LABELS[mat.trimSpecs.subtype] : ''),
       mat.trimSpecs?.sizeOrGauge,
       mat.trimSpecs?.lengthSpec,
       mat.trimSpecs?.finishNote,
@@ -561,5 +803,222 @@ export function buildBomCsv(
     ]);
   }
 
-  return '\uFEFF' + rows.map(r => r.join(',')).join('\r\n') + '\r\n';
+  return `\uFEFF${rows.map((r) => r.join(',')).join('\r\n')}\r\n`;
+}
+
+/**
+ * Generates an RFC-4180 UTF-8 CSV Points of Measure (POM) graded measurement table
+ * covering all active sizes, tolerances, units, and notes, with formula-injection neutralization.
+ */
+export function buildPomCsv(rawProject: TechPackProject, options: StructuredExportOptions = {}): string {
+  const merged = mergeFactoryOverlayIntoProject(rawProject, options.factoryOverlay);
+  const recalculatedPoms = recalculateAllProjectPoms(
+    merged.pointsOfMeasure,
+    merged.sizeSystem.sizes,
+    'pom_csv_export',
+    merged.revisionNumber,
+  ).poms;
+  const graded: TechPackProject = { ...merged, pointsOfMeasure: recalculatedPoms };
+  const activeSizes = graded.sizeSystem.sizes.filter((s) => s.applicable !== false);
+  const unit = graded.baseMeasurementUnit;
+  const baseSizeCode = graded.sizeSystem.sizes.find((s) => s.isBaseSize)?.code ?? activeSizes[0]?.code ?? '';
+
+  const headers = [
+    'Code',
+    'Measurement',
+    'Group',
+    'How to measure',
+    `Unit (${unit})`,
+    `Tol - (${unit})`,
+    `Tol + (${unit})`,
+    ...activeSizes.map((s) => `${s.code} (${unit})`),
+    ...(unit === 'in' ? [`Base (${baseSizeCode}) fraction`] : []),
+    'Notes',
+  ];
+
+  const rows: string[][] = [headers.map((h) => csvCell(h))];
+
+  for (const pom of graded.pointsOfMeasure) {
+    const baseSizeVal = pom.gradedValues[baseSizeCode]?.value ?? pom.baseSizeValue.value ?? null;
+    rows.push([
+      csvCell(pom.pomCode),
+      csvCell(pom.name),
+      csvCell(pom.applicableComponent ?? pom.measurementLocation ?? ''),
+      csvCell(pom.measurementMethod ?? ''),
+      csvCell(pom.unit),
+      csvCell(pom.toleranceMinus.value !== null ? pom.toleranceMinus.value : ''),
+      csvCell(pom.tolerancePlus.value !== null ? pom.tolerancePlus.value : ''),
+      ...activeSizes.map((s) => {
+        const val =
+          s.code === baseSizeCode
+            ? (pom.gradedValues[s.code]?.value ?? pom.baseSizeValue.value)
+            : pom.gradedValues[s.code]?.value;
+        return csvCell(typeof val === 'number' && Number.isFinite(val) ? val : '');
+      }),
+      ...(unit === 'in' ? [csvCell(typeof baseSizeVal === 'number' ? formatImperialFraction(baseSizeVal) : '')] : []),
+      csvCell(pom.notes),
+    ]);
+  }
+
+  return `\uFEFF${rows.map((r) => r.join(',')).join('\r\n')}\r\n`;
+}
+
+/**
+ * Generates a multi-style Collection Summary Excel workbook (`.xlsx`) combining
+ * style metadata, main fabric, colourways, size range, and PO unit rollups with live SUM formulas.
+ */
+export async function buildCollectionSummaryWorkbook(
+  entries: CollectionSummaryEntry[],
+  options: { title?: string } = {},
+): Promise<Uint8Array> {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'RUN APPAREL Tech Pack Studio';
+  wb.created = new Date();
+  const title = (options.title ?? '').trim() || 'Collection Overview';
+  wb.subject = title;
+
+  const anyShowSupplier = entries.some((e) => e.showSupplierNames);
+
+  // =========================================================================
+  // 1. COLLECTION OVERVIEW
+  // =========================================================================
+  const ws = wb.addWorksheet('Collection Overview', {
+    properties: { tabColor: { argb: 'FF1D1F1A' } },
+  });
+  const headers = [
+    'Style code',
+    'Style name',
+    'Category',
+    'Season / Collection',
+    'Folder',
+    'Revision',
+    'Status',
+    'Unit',
+    'Base size',
+    'Size range',
+    'Colourways',
+    'Main fabric',
+    ...(anyShowSupplier ? ['Main fabric supplier'] : []),
+    'PO total units',
+    'Last updated',
+  ];
+  styleSectionBanner(ws, `${title} (${entries.length} ${entries.length === 1 ? 'style' : 'styles'})`, headers.length);
+  const headerRow = ws.addRow(headers);
+  styleHeaderRow(headerRow);
+
+  const firstDataRow = headerRow.number + 1;
+  let grandPoTotal = 0;
+
+  for (const entry of entries) {
+    const merged = mergeFactoryOverlayIntoProject(entry.project, entry.factoryOverlay);
+    const activeSizes = merged.sizeSystem.sizes.filter((s) => s.applicable !== false);
+    const baseSizeCode = merged.sizeSystem.sizes.find((s) => s.isBaseSize)?.code ?? activeSizes[0]?.code ?? '';
+    const mainFabric = (merged.materials ?? []).find((m) => m.materialClass !== 'trim');
+    const fabricDesc = mainFabric
+      ? [
+          mainFabric.materialName,
+          formatFibreMix(mainFabric),
+          mainFabric.weightSpec?.value !== null && mainFabric.weightSpec?.value !== undefined
+            ? `${mainFabric.weightSpec.value} ${mainFabric.weightUnit === 'oz_yd2' ? 'oz/yd²' : 'GSM'}`
+            : '',
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      : '';
+    const poSummary = summarizeOrderQuantities(merged);
+    grandPoTotal += poSummary.grandTotal;
+    const categoryLabel =
+      merged.style.categoryId === 'custom_category' && merged.style.customCategoryName
+        ? merged.style.customCategoryName
+        : (PRODUCT_CATEGORY_CATALOG[merged.style.categoryId]?.label ?? merged.style.categoryId);
+
+    ws.addRow([
+      safeText(merged.style.styleCode),
+      safeText(merged.style.styleName),
+      safeText(categoryLabel),
+      safeText(merged.style.seasonOrCollection),
+      safeText(merged.organization.folder),
+      safeText(`${merged.revisionLabel} (Rev #${merged.revisionNumber})`),
+      safeText(merged.lifecycleState.replace(/_/g, ' ')),
+      formatMeasurementUnitLabel(merged.baseMeasurementUnit),
+      safeText(baseSizeCode),
+      safeText(activeSizes.map((s) => s.code).join(', ')),
+      safeText(merged.colorways.map((c) => c.name || c.code).join(', ')),
+      safeText(fabricDesc),
+      ...(anyShowSupplier ? [formatSupplier(mainFabric?.supplierRef, entry.showSupplierNames)] : []),
+      poSummary.grandTotal,
+      safeText(merged.updatedAt.slice(0, 10)),
+    ]);
+  }
+
+  const lastDataRow = ws.rowCount;
+  const poColIdx = headers.indexOf('PO total units') + 1;
+  const poColLetter = colIndexToLetter(poColIdx);
+  if (entries.length > 0 && lastDataRow >= firstDataRow) {
+    const totalRowValues: Array<ExcelJS.CellValue> = new Array(headers.length).fill('');
+    totalRowValues[0] = 'TOTAL';
+    totalRowValues[1] = `${entries.length} ${entries.length === 1 ? 'style' : 'styles'}`;
+    totalRowValues[poColIdx - 1] = {
+      formula: `SUM(${poColLetter}${firstDataRow}:${poColLetter}${lastDataRow})`,
+      result: grandPoTotal,
+    };
+    const totalRow = ws.addRow(totalRowValues);
+    totalRow.font = { bold: true };
+  }
+  ws.views = [{ state: 'frozen', ySplit: 2, xSplit: 2 }];
+  autoFitColumns(ws, 12, 42);
+
+  // =========================================================================
+  // 2. PO ROLLUP BY COLOURWAY
+  // =========================================================================
+  const poWs = wb.addWorksheet('PO Rollup', {
+    properties: { tabColor: { argb: 'FFCDF345' } },
+  });
+  const poHeaders = ['Style code', 'Style name', 'Colour code', 'Colourway', 'Units'];
+  styleSectionBanner(poWs, 'Order Quantities Rollup by Style & Colourway', poHeaders.length);
+  const poHeaderRow = poWs.addRow(poHeaders);
+  styleHeaderRow(poHeaderRow);
+
+  const poFirstRow = poHeaderRow.number + 1;
+  let poRollupTotal = 0;
+
+  for (const entry of entries) {
+    const merged = mergeFactoryOverlayIntoProject(entry.project, entry.factoryOverlay);
+    const poSummary = summarizeOrderQuantities(merged);
+    if (merged.colorways.length === 0) {
+      poWs.addRow([safeText(merged.style.styleCode), safeText(merged.style.styleName), '', '(No colourways)', 0]);
+      continue;
+    }
+    for (const cw of merged.colorways) {
+      const units = poSummary.byColorway[cw.id] ?? 0;
+      poRollupTotal += units;
+      poWs.addRow([
+        safeText(merged.style.styleCode),
+        safeText(merged.style.styleName),
+        safeText(cw.code),
+        safeText(cw.name),
+        units,
+      ]);
+    }
+  }
+
+  const poLastRow = poWs.rowCount;
+  if (poLastRow >= poFirstRow) {
+    const totalRow = poWs.addRow([
+      'TOTAL',
+      '',
+      '',
+      '',
+      {
+        formula: `SUM(E${poFirstRow}:E${poLastRow})`,
+        result: poRollupTotal,
+      },
+    ]);
+    totalRow.font = { bold: true };
+  }
+  poWs.views = [{ state: 'frozen', ySplit: 2 }];
+  autoFitColumns(poWs, 12, 38);
+
+  const arrayBuffer = await wb.xlsx.writeBuffer();
+  return new Uint8Array(arrayBuffer as ArrayBuffer);
 }

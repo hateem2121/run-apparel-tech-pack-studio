@@ -1,16 +1,13 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import { buildInitialCategoryStructures } from '../domain/categories';
 import {
-  ProductCategoryIdSchema,
-  TechnicalDrawingDocSchema,
   createMissingTraceableNumber,
   type PointOfMeasure,
+  ProductCategoryIdSchema,
+  TechnicalDrawingDocSchema,
 } from '../domain/schemas';
-import {
-  getCategoryDiagramSpec,
-  resolvePomCalloutLine,
-} from '../ui/art/measurementDiagrams';
+import { getCategoryDiagramSpec, resolvePomCalloutLine } from '../ui/art/measurementDiagrams';
 
 const NOW = '2026-12-17T00:00:00.000Z';
 
@@ -42,7 +39,7 @@ test('all 11 garment categories have distinct non-empty front and back SVG silho
     const spec = getCategoryDiagramSpec(cat);
     assert.ok(spec.frontPaths.length >= 2, `${cat} must define front silhouette + detail paths`);
     assert.ok(spec.backPaths.length >= 2, `${cat} must define back silhouette + detail paths`);
-    frontSignatures.set(cat, spec.frontPaths.map(p => p.d).join('|'));
+    frontSignatures.set(cat, spec.frontPaths.map((p) => p.d).join('|'));
   }
 
   // Distinct silhouettes across key apparel families
@@ -58,16 +55,16 @@ test('all 11 garment categories have distinct non-empty front and back SVG silho
 
 test('resolvePomCalloutLine maps chest, length, sleeve, waist, and inseam to distinct garment zones', () => {
   const chest = resolvePomCalloutLine('jackets_outerwear', makePom('POM-O01', 'Chest Width (1/2) Below Armhole'));
-  const length = resolvePomCalloutLine('jackets_outerwear', makePom('POM-O02', 'Center Back Length from Neck Seam to Hem'));
+  const length = resolvePomCalloutLine(
+    'jackets_outerwear',
+    makePom('POM-O02', 'Center Back Length from Neck Seam to Hem'),
+  );
   const sleeve = resolvePomCalloutLine('jackets_outerwear', makePom('POM-O03', 'Sleeve Length from Center Back Neck'));
 
   // Chest is horizontal, Length is vertical, Sleeve spans out to cuff
   assert.ok(Math.abs(chest.x2 - chest.x1) > Math.abs(chest.y2 - chest.y1), 'Chest arrow should be horizontal');
   assert.ok(Math.abs(length.y2 - length.y1) > Math.abs(length.x2 - length.x1), 'Length arrow should be vertical');
-  assert.notDeepEqual(
-    [chest.x1, chest.y1, chest.x2, chest.y2],
-    [sleeve.x1, sleeve.y1, sleeve.x2, sleeve.y2],
-  );
+  assert.notDeepEqual([chest.x1, chest.y1, chest.x2, chest.y2], [sleeve.x1, sleeve.y1, sleeve.x2, sleeve.y2]);
 
   const waist = resolvePomCalloutLine('shorts_trousers_leggings', makePom('POM-B01', 'Relaxed Waist Width'));
   const inseam = resolvePomCalloutLine('shorts_trousers_leggings', makePom('POM-B03', 'Inseam Length'));
@@ -79,7 +76,7 @@ test('buildInitialCategoryStructures hydrates starter drawings with visible vect
   const struct = buildInitialCategoryStructures('jackets_outerwear', 'usr_1', NOW, 'in');
   const front = struct.drawings[0];
   assert.ok(front.vectorObjects.length >= 2, 'Starter front drawing must include hydrated vector silhouette');
-  assert.ok(front.vectorObjects.some(o => o.visible));
+  assert.ok(front.vectorObjects.some((o) => o.visible));
   assert.ok(front.annotations.length >= 2);
   // Not hardcoded dummy (250,180)->(550,180)
   const a0 = front.annotations[0];

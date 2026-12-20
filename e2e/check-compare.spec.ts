@@ -1,7 +1,7 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
+import type { TechPackProject } from '../src/domain/schemas.ts';
 import { axeViolations, measureScreen, type ScreenMetrics } from './support/metrics.ts';
 import { devHeaders, goToStep, openPack, setTheme, setView, signInAs } from './support/studio.ts';
-import type { TechPackProject } from '../src/domain/schemas.ts';
 
 // Plan 4, Task 3: Compare two versions on Paper & Ink building blocks.
 
@@ -32,13 +32,22 @@ async function makePackWithTwoSubmissions(page: Page) {
 
   const sub1 = await page.request.post(`/api/v1/projects/${pack.id}/submissions`, {
     headers: devHeaders('customer_alpha'),
-    data: { includeSubmissionPdf: false, expectedRevision: pack.revisionNumber, confirmedByUser: true, idempotencyKey: `cmp1-${pack.id}` },
+    data: {
+      includeSubmissionPdf: false,
+      expectedRevision: pack.revisionNumber,
+      confirmedByUser: true,
+      idempotencyKey: `cmp1-${pack.id}`,
+    },
   });
   expect(sub1.ok(), await sub1.text()).toBe(true);
 
-  const latest = ((await (await page.request.get(`/api/v1/projects/${pack.id}`, {
-    headers: devHeaders('customer_alpha'),
-  })).json()) as { project: TechPackProject }).project;
+  const latest = (
+    (await (
+      await page.request.get(`/api/v1/projects/${pack.id}`, {
+        headers: devHeaders('customer_alpha'),
+      })
+    ).json()) as { project: TechPackProject }
+  ).project;
   const updated: TechPackProject = {
     ...latest,
     style: { ...latest.style, styleName: `Compare V2 Hoodie ${counter}` },
@@ -51,7 +60,12 @@ async function makePackWithTwoSubmissions(page: Page) {
 
   const sub2 = await page.request.post(`/api/v1/projects/${pack.id}/submissions`, {
     headers: devHeaders('customer_alpha'),
-    data: { includeSubmissionPdf: false, expectedRevision: latest.revisionNumber, confirmedByUser: true, idempotencyKey: `cmp2-${pack.id}` },
+    data: {
+      includeSubmissionPdf: false,
+      expectedRevision: latest.revisionNumber,
+      confirmedByUser: true,
+      idempotencyKey: `cmp2-${pack.id}`,
+    },
   });
   expect(sub2.ok(), await sub2.text()).toBe(true);
   return { id: pack.id, v1: `Compare V1 Hoodie ${counter}`, v2: `Compare V2 Hoodie ${counter}` };
@@ -75,7 +89,9 @@ test('compare two versions meets the rules at six widths', async ({ page }, test
   }
 });
 
-test('compare two versions is clean under axe in three looks and supports swap and section filtering', async ({ page }) => {
+test('compare two versions is clean under axe in three looks and supports swap and section filtering', async ({
+  page,
+}) => {
   await signInAs(page, 'customer_alpha');
   const pack = await makePackWithTwoSubmissions(page);
   await openPack(page, pack.id);

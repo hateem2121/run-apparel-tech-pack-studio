@@ -1,25 +1,22 @@
 import { getApplicablePartSizes } from './bomUnits';
-import {
-  BOM_COMPONENT_CATEGORY_LABELS,
-  BomEntry,
-  ColorwayVariant,
-  ConstructionSpec,
-  CustomField,
-  DecorationSpec,
-  LabelPackagingSpec,
-  MaterialSpec,
-  PointOfMeasure,
-  QualityTestRequirement,
-  TechnicalDrawingDoc,
-  TechPackProject,
-} from './schemas';
 import { isSizeMeasurementOverride } from './measurementEngine';
 import {
-  StructuredFeedbackItem,
-  SubmissionFrozenAsset,
-} from './submissionWorkflowSchemas';
+  BOM_COMPONENT_CATEGORY_LABELS,
+  type BomEntry,
+  type ColorwayVariant,
+  type ConstructionSpec,
+  type CustomField,
+  type DecorationSpec,
+  type LabelPackagingSpec,
+  type MaterialSpec,
+  type PointOfMeasure,
+  type QualityTestRequirement,
+  type TechnicalDrawingDoc,
+  type TechPackProject,
+} from './schemas';
+import type { StructuredFeedbackItem, SubmissionFrozenAsset } from './submissionWorkflowSchemas';
 
-export type ComparisonChangeKind = 'added' | 'removed' | 'modified';
+type ComparisonChangeKind = 'added' | 'removed' | 'modified';
 
 export interface FieldChangeEntry {
   section:
@@ -125,7 +122,7 @@ function pushIfDifferent(
   fieldPath: string,
   prev: unknown,
   curr: unknown,
-  extra?: Pick<FieldChangeEntry, 'previousUnit' | 'currentUnit' | 'unitMismatchWarning' | 'formulaDiff'>
+  extra?: Pick<FieldChangeEntry, 'previousUnit' | 'currentUnit' | 'unitMismatchWarning' | 'formulaDiff'>,
 ): void {
   const p = fmtVal(prev);
   const c = fmtVal(curr);
@@ -144,10 +141,7 @@ function pushIfDifferent(
   });
 }
 
-function indexByStableKey<T extends { id: string }>(
-  items: T[],
-  fallbackKey: (item: T) => string
-): Map<string, T> {
+function indexByStableKey<T extends { id: string }>(items: T[], fallbackKey: (item: T) => string): Map<string, T> {
   const map = new Map<string, T>();
   for (const item of items) {
     const key = item.id || fallbackKey(item);
@@ -204,7 +198,11 @@ export function compareSubmissionSnapshots(params: {
     ['style.targetGenderOrFit', baseProj.style.targetGenderOrFit, targetProj.style.targetGenderOrFit],
     ['style.countryOfOriginTarget', baseProj.style.countryOfOriginTarget, targetProj.style.countryOfOriginTarget],
     ['style.technicalNotes', baseProj.style.technicalNotes, targetProj.style.technicalNotes],
-    ['style.externalReferenceUrls', baseProj.style.externalReferenceUrls?.join('\n'), targetProj.style.externalReferenceUrls?.join('\n')],
+    [
+      'style.externalReferenceUrls',
+      baseProj.style.externalReferenceUrls?.join('\n'),
+      targetProj.style.externalReferenceUrls?.join('\n'),
+    ],
     ['baseMeasurementUnit', baseProj.baseMeasurementUnit, targetProj.baseMeasurementUnit],
     ['sizeSystem.systemName', baseProj.sizeSystem.systemName, targetProj.sizeSystem.systemName],
     [
@@ -222,7 +220,7 @@ export function compareSubmissionSnapshots(params: {
       targetProj.style.styleName,
       fieldPath,
       prev,
-      curr
+      curr,
     );
   }
 
@@ -270,8 +268,12 @@ export function compareSubmissionSnapshots(params: {
         ? `Unit changed from "${bp.unit}" to "${tp.unit}" — numeric values are NOT equated across units without explicit conversion.`
         : undefined;
 
-    const compareDimension = (section: 'pom_values' | 'size_grading' | 'tolerances', field: string,
-      before: number | null | undefined, after: number | null | undefined) => {
+    const compareDimension = (
+      section: 'pom_values' | 'size_grading' | 'tolerances',
+      field: string,
+      before: number | null | undefined,
+      after: number | null | undefined,
+    ) => {
       if (before == null && after == null) return;
       pushIfDifferent(changes, section, tp.id, tp.pomCode, tp.name, field, before, after, {
         previousUnit: bp.unit,
@@ -281,17 +283,43 @@ export function compareSubmissionSnapshots(params: {
     };
 
     // Base POM metadata & base value
-    for (const field of ['pomCode', 'name', 'definition', 'measurementMethod', 'measurementLocation', 'applicableComponent', 'dimensionType', 'notes'] as const) {
+    for (const field of [
+      'pomCode',
+      'name',
+      'definition',
+      'measurementMethod',
+      'measurementLocation',
+      'applicableComponent',
+      'dimensionType',
+      'notes',
+    ] as const) {
       pushIfDifferent(changes, 'pom_values', tp.id, tp.pomCode, tp.name, field, bp[field], tp[field]);
     }
-    pushIfDifferent(changes, 'pom_values', tp.id, tp.pomCode, tp.name, 'precisionDecimals',
-      bp.precisionDecimals ?? 2, tp.precisionDecimals ?? 2);
-    pushIfDifferent(changes, 'pom_values', tp.id, tp.pomCode, tp.name, 'allowNegativeValues',
-      bp.allowNegativeValues ? 'Allowed' : 'Not allowed', tp.allowNegativeValues ? 'Allowed' : 'Not allowed');
+    pushIfDifferent(
+      changes,
+      'pom_values',
+      tp.id,
+      tp.pomCode,
+      tp.name,
+      'precisionDecimals',
+      bp.precisionDecimals ?? 2,
+      tp.precisionDecimals ?? 2,
+    );
+    pushIfDifferent(
+      changes,
+      'pom_values',
+      tp.id,
+      tp.pomCode,
+      tp.name,
+      'allowNegativeValues',
+      bp.allowNegativeValues ? 'Allowed' : 'Not allowed',
+      tp.allowNegativeValues ? 'Allowed' : 'Not allowed',
+    );
     compareDimension('pom_values', 'baseSizeValue', bp.baseSizeValue.value, tp.baseSizeValue.value);
     if (bp.baseSizeValue.value == null && tp.baseSizeValue.value == null) {
-      pushIfDifferent(changes, 'pom_values', tp.id, tp.pomCode, tp.name, 'unit', bp.unit, tp.unit,
-        { unitMismatchWarning });
+      pushIfDifferent(changes, 'pom_values', tp.id, tp.pomCode, tp.name, 'unit', bp.unit, tp.unit, {
+        unitMismatchWarning,
+      });
     }
 
     // Tolerances (Section 4)
@@ -307,7 +335,7 @@ export function compareSubmissionSnapshots(params: {
       tp.name,
       'gradingMethod',
       bp.gradingMethod,
-      tp.gradingMethod
+      tp.gradingMethod,
     );
     compareDimension('size_grading', 'stepIncrement', bp.stepIncrement, tp.stepIncrement);
     if ((bp.gradingFormula ?? '') !== (tp.gradingFormula ?? '')) {
@@ -331,9 +359,16 @@ export function compareSubmissionSnapshots(params: {
         },
       });
     }
-    pushIfDifferent(changes, 'size_grading', tp.id, tp.pomCode, tp.name, 'gradingFormulaUnit',
-      bp.gradingFormula?.trim() ? bp.gradingFormulaUnit ?? bp.unit : null,
-      tp.gradingFormula?.trim() ? tp.gradingFormulaUnit ?? tp.unit : null);
+    pushIfDifferent(
+      changes,
+      'size_grading',
+      tp.id,
+      tp.pomCode,
+      tp.name,
+      'gradingFormulaUnit',
+      bp.gradingFormula?.trim() ? (bp.gradingFormulaUnit ?? bp.unit) : null,
+      tp.gradingFormula?.trim() ? (tp.gradingFormulaUnit ?? tp.unit) : null,
+    );
 
     const allSizeCodes = new Set([
       ...Object.keys(bp.gradedValues ?? {}),
@@ -344,13 +379,28 @@ export function compareSubmissionSnapshots(params: {
       ...Object.keys(tp.manualSizeOverrides ?? {}),
     ]);
     for (const sizeCode of allSizeCodes) {
-      compareDimension('size_grading', `gradedValues.${sizeCode}`,
-        bp.gradedValues?.[sizeCode]?.value, tp.gradedValues?.[sizeCode]?.value);
-      compareDimension('size_grading', `perSizeStepIncrements.${sizeCode}`,
-        bp.perSizeStepIncrements?.[sizeCode], tp.perSizeStepIncrements?.[sizeCode]);
-      pushIfDifferent(changes, 'size_grading', tp.id, tp.pomCode, tp.name, `manualSizeOverrides.${sizeCode}`,
+      compareDimension(
+        'size_grading',
+        `gradedValues.${sizeCode}`,
+        bp.gradedValues?.[sizeCode]?.value,
+        tp.gradedValues?.[sizeCode]?.value,
+      );
+      compareDimension(
+        'size_grading',
+        `perSizeStepIncrements.${sizeCode}`,
+        bp.perSizeStepIncrements?.[sizeCode],
+        tp.perSizeStepIncrements?.[sizeCode],
+      );
+      pushIfDifferent(
+        changes,
+        'size_grading',
+        tp.id,
+        tp.pomCode,
+        tp.name,
+        `manualSizeOverrides.${sizeCode}`,
         isSizeMeasurementOverride(bp, sizeCode) ? 'Fixed value' : 'Follows grading rule',
-        isSizeMeasurementOverride(tp, sizeCode) ? 'Fixed value' : 'Follows grading rule');
+        isSizeMeasurementOverride(tp, sizeCode) ? 'Fixed value' : 'Follows grading rule',
+      );
     }
   }
 
@@ -388,7 +438,16 @@ export function compareSubmissionSnapshots(params: {
     }
     if (!bm || !tm) continue;
 
-    pushIfDifferent(changes, 'materials', tm.id, tm.materialCode, tm.materialName, 'materialName', bm.materialName, tm.materialName);
+    pushIfDifferent(
+      changes,
+      'materials',
+      tm.id,
+      tm.materialCode,
+      tm.materialName,
+      'materialName',
+      bm.materialName,
+      tm.materialName,
+    );
     pushIfDifferent(
       changes,
       'materials',
@@ -397,7 +456,7 @@ export function compareSubmissionSnapshots(params: {
       tm.materialName,
       'compositionSummary',
       bm.compositionSummary.value,
-      tm.compositionSummary.value
+      tm.compositionSummary.value,
     );
     pushIfDifferent(
       changes,
@@ -415,10 +474,28 @@ export function compareSubmissionSnapshots(params: {
           bm.weightUnit !== tm.weightUnit
             ? `Material weight unit changed from "${bm.weightUnit}" to "${tm.weightUnit}".`
             : undefined,
-      }
+      },
     );
-    pushIfDifferent(changes, 'materials', tm.id, tm.materialCode, tm.materialName, 'supplierRef', bm.supplierRef, tm.supplierRef);
-    pushIfDifferent(changes, 'materials', tm.id, tm.materialCode, tm.materialName, 'finishTreatment', bm.finishTreatment, tm.finishTreatment);
+    pushIfDifferent(
+      changes,
+      'materials',
+      tm.id,
+      tm.materialCode,
+      tm.materialName,
+      'supplierRef',
+      bm.supplierRef,
+      tm.supplierRef,
+    );
+    pushIfDifferent(
+      changes,
+      'materials',
+      tm.id,
+      tm.materialCode,
+      tm.materialName,
+      'finishTreatment',
+      bm.finishTreatment,
+      tm.finishTreatment,
+    );
   }
 
   // 6. BOM Entries
@@ -457,15 +534,57 @@ export function compareSubmissionSnapshots(params: {
     }
     if (!bb || !tb) continue;
 
-    pushIfDifferent(changes, 'bom', tb.id, tb.partCode, tb.componentName, 'componentName', bb.componentName, tb.componentName);
-    pushIfDifferent(changes, 'bom', tb.id, tb.partCode, tb.componentName, 'componentCategory',
-      BOM_COMPONENT_CATEGORY_LABELS[bb.componentCategory], BOM_COMPONENT_CATEGORY_LABELS[tb.componentCategory]);
-    pushIfDifferent(changes, 'bom', tb.id, tb.partCode, tb.componentName, 'materialCode',
-      baseProj.materials?.find(material => material.id === bb.materialId)?.materialCode || bb.materialCode,
-      targetProj.materials?.find(material => material.id === tb.materialId)?.materialCode || tb.materialCode);
+    pushIfDifferent(
+      changes,
+      'bom',
+      tb.id,
+      tb.partCode,
+      tb.componentName,
+      'componentName',
+      bb.componentName,
+      tb.componentName,
+    );
+    pushIfDifferent(
+      changes,
+      'bom',
+      tb.id,
+      tb.partCode,
+      tb.componentName,
+      'componentCategory',
+      BOM_COMPONENT_CATEGORY_LABELS[bb.componentCategory],
+      BOM_COMPONENT_CATEGORY_LABELS[tb.componentCategory],
+    );
+    pushIfDifferent(
+      changes,
+      'bom',
+      tb.id,
+      tb.partCode,
+      tb.componentName,
+      'materialCode',
+      baseProj.materials?.find((material) => material.id === bb.materialId)?.materialCode || bb.materialCode,
+      targetProj.materials?.find((material) => material.id === tb.materialId)?.materialCode || tb.materialCode,
+    );
     pushIfDifferent(changes, 'bom', tb.id, tb.partCode, tb.componentName, 'placement', bb.placement, tb.placement);
-    pushIfDifferent(changes, 'bom', tb.id, tb.partCode, tb.componentName, 'composition', bb.composition.value, tb.composition.value);
-    pushIfDifferent(changes, 'bom', tb.id, tb.partCode, tb.componentName, 'supplierRef', bb.supplierRef, tb.supplierRef);
+    pushIfDifferent(
+      changes,
+      'bom',
+      tb.id,
+      tb.partCode,
+      tb.componentName,
+      'composition',
+      bb.composition.value,
+      tb.composition.value,
+    );
+    pushIfDifferent(
+      changes,
+      'bom',
+      tb.id,
+      tb.partCode,
+      tb.componentName,
+      'supplierRef',
+      bb.supplierRef,
+      tb.supplierRef,
+    );
     pushIfDifferent(
       changes,
       'bom',
@@ -482,7 +601,7 @@ export function compareSubmissionSnapshots(params: {
           bb.consumptionUnit !== tb.consumptionUnit
             ? `BOM consumption unit changed from "${bb.consumptionUnit}" to "${tb.consumptionUnit}".`
             : undefined,
-      }
+      },
     );
     pushIfDifferent(
       changes,
@@ -493,22 +612,29 @@ export function compareSubmissionSnapshots(params: {
       'wasteAllowancePct',
       bb.wasteAllowancePct?.value ?? null,
       tb.wasteAllowancePct?.value ?? null,
-      { previousUnit: '%', currentUnit: '%' }
+      { previousUnit: '%', currentUnit: '%' },
     );
     if (bb.sizeVariants || tb.sizeVariants) {
-      const baseSizes = new Set(getApplicablePartSizes(bb, baseProj.sizeSystem.sizes).map(size => size.code));
-      const targetSizes = new Set(getApplicablePartSizes(tb, targetProj.sizeSystem.sizes).map(size => size.code));
+      const baseSizes = new Set(getApplicablePartSizes(bb, baseProj.sizeSystem.sizes).map((size) => size.code));
+      const targetSizes = new Set(getApplicablePartSizes(tb, targetProj.sizeSystem.sizes).map((size) => size.code));
       for (const code of new Set([...baseSizes, ...targetSizes])) {
-        const previous = baseSizes.has(code) ? bb.sizeVariants?.[code]?.quantityOverride ?? null : null;
-        const current = targetSizes.has(code) ? tb.sizeVariants?.[code]?.quantityOverride ?? null : null;
+        const previous = baseSizes.has(code) ? (bb.sizeVariants?.[code]?.quantityOverride ?? null) : null;
+        const current = targetSizes.has(code) ? (tb.sizeVariants?.[code]?.quantityOverride ?? null) : null;
         if (previous === null && current === null) continue;
-        pushIfDifferent(changes, 'bom', tb.id, tb.partCode, tb.componentName, `quantityBySize.${code}`,
+        pushIfDifferent(
+          changes,
+          'bom',
+          tb.id,
+          tb.partCode,
+          tb.componentName,
+          `quantityBySize.${code}`,
           baseSizes.has(code) ? previous : 'Size not used',
           targetSizes.has(code) ? current : 'Size not used',
           {
             previousUnit: previous === null ? undefined : bb.consumptionUnit,
             currentUnit: current === null ? undefined : tb.consumptionUnit,
-          });
+          },
+        );
       }
     }
   }
@@ -547,16 +673,106 @@ export function compareSubmissionSnapshots(params: {
     }
     if (!bc || !tc) continue;
 
-    pushIfDifferent(changes, 'construction', tc.id, tc.operationCode, tc.areaOrSeam, 'areaOrSeam', bc.areaOrSeam, tc.areaOrSeam);
-    pushIfDifferent(changes, 'construction', tc.id, tc.operationCode, tc.areaOrSeam, 'operationCategory', bc.operationCategory, tc.operationCategory);
-    pushIfDifferent(changes, 'construction', tc.id, tc.operationCode, tc.areaOrSeam, 'stitchTypeIsoCode', bc.stitchTypeIsoCode, tc.stitchTypeIsoCode);
-    pushIfDifferent(changes, 'construction', tc.id, tc.operationCode, tc.areaOrSeam, 'seamType', bc.seamType, tc.seamType);
-    pushIfDifferent(changes, 'construction', tc.id, tc.operationCode, tc.areaOrSeam, 'stitchesPerInchOrCm', bc.stitchesPerInchOrCm.value, tc.stitchesPerInchOrCm.value);
-    pushIfDifferent(changes, 'construction', tc.id, tc.operationCode, tc.areaOrSeam, 'seamAllowance', bc.seamAllowance.value, tc.seamAllowance.value);
-    pushIfDifferent(changes, 'construction', tc.id, tc.operationCode, tc.areaOrSeam, 'description', bc.description, tc.description);
-    pushIfDifferent(changes, 'construction', tc.id, tc.operationCode, tc.areaOrSeam, 'qualityCheckpoints', bc.qualityCheckpoints, tc.qualityCheckpoints);
-    pushIfDifferent(changes, 'construction', tc.id, tc.operationCode, tc.areaOrSeam, 'reinforcementDetail', bc.reinforcementDetail, tc.reinforcementDetail);
-    pushIfDifferent(changes, 'construction', tc.id, tc.operationCode, tc.areaOrSeam, 'workmanshipNote', bc.workmanshipNote, tc.workmanshipNote);
+    pushIfDifferent(
+      changes,
+      'construction',
+      tc.id,
+      tc.operationCode,
+      tc.areaOrSeam,
+      'areaOrSeam',
+      bc.areaOrSeam,
+      tc.areaOrSeam,
+    );
+    pushIfDifferent(
+      changes,
+      'construction',
+      tc.id,
+      tc.operationCode,
+      tc.areaOrSeam,
+      'operationCategory',
+      bc.operationCategory,
+      tc.operationCategory,
+    );
+    pushIfDifferent(
+      changes,
+      'construction',
+      tc.id,
+      tc.operationCode,
+      tc.areaOrSeam,
+      'stitchTypeIsoCode',
+      bc.stitchTypeIsoCode,
+      tc.stitchTypeIsoCode,
+    );
+    pushIfDifferent(
+      changes,
+      'construction',
+      tc.id,
+      tc.operationCode,
+      tc.areaOrSeam,
+      'seamType',
+      bc.seamType,
+      tc.seamType,
+    );
+    pushIfDifferent(
+      changes,
+      'construction',
+      tc.id,
+      tc.operationCode,
+      tc.areaOrSeam,
+      'stitchesPerInchOrCm',
+      bc.stitchesPerInchOrCm.value,
+      tc.stitchesPerInchOrCm.value,
+    );
+    pushIfDifferent(
+      changes,
+      'construction',
+      tc.id,
+      tc.operationCode,
+      tc.areaOrSeam,
+      'seamAllowance',
+      bc.seamAllowance.value,
+      tc.seamAllowance.value,
+    );
+    pushIfDifferent(
+      changes,
+      'construction',
+      tc.id,
+      tc.operationCode,
+      tc.areaOrSeam,
+      'description',
+      bc.description,
+      tc.description,
+    );
+    pushIfDifferent(
+      changes,
+      'construction',
+      tc.id,
+      tc.operationCode,
+      tc.areaOrSeam,
+      'qualityCheckpoints',
+      bc.qualityCheckpoints,
+      tc.qualityCheckpoints,
+    );
+    pushIfDifferent(
+      changes,
+      'construction',
+      tc.id,
+      tc.operationCode,
+      tc.areaOrSeam,
+      'reinforcementDetail',
+      bc.reinforcementDetail,
+      tc.reinforcementDetail,
+    );
+    pushIfDifferent(
+      changes,
+      'construction',
+      tc.id,
+      tc.operationCode,
+      tc.areaOrSeam,
+      'workmanshipNote',
+      bc.workmanshipNote,
+      tc.workmanshipNote,
+    );
   }
 
   // 8. Colorways
@@ -593,11 +809,27 @@ export function compareSubmissionSnapshots(params: {
     }
     if (!bw || !tw) continue;
     pushIfDifferent(changes, 'colorways', tw.id, tw.code, tw.name, 'name', bw.name, tw.name);
-    pushIfDifferent(changes, 'colorways', tw.id, tw.code, tw.name, 'pantoneOrColorRef', bw.pantoneOrColorRef.value, tw.pantoneOrColorRef.value);
+    pushIfDifferent(
+      changes,
+      'colorways',
+      tw.id,
+      tw.code,
+      tw.name,
+      'pantoneOrColorRef',
+      bw.pantoneOrColorRef.value,
+      tw.pantoneOrColorRef.value,
+    );
     pushIfDifferent(changes, 'colorways', tw.id, tw.code, tw.name, 'hexPreview', bw.hexPreview, tw.hexPreview);
-    pushIfDifferent(changes, 'colorways', tw.id, tw.code, tw.name, 'physicalSwatchApproved',
+    pushIfDifferent(
+      changes,
+      'colorways',
+      tw.id,
+      tw.code,
+      tw.name,
+      'physicalSwatchApproved',
       bw.physicalSwatchApproved ? 'Approved' : 'Needs approval',
-      tw.physicalSwatchApproved ? 'Approved' : 'Needs approval');
+      tw.physicalSwatchApproved ? 'Approved' : 'Needs approval',
+    );
     pushIfDifferent(changes, 'colorways', tw.id, tw.code, tw.name, 'status', bw.status, tw.status);
   }
 
@@ -636,8 +868,26 @@ export function compareSubmissionSnapshots(params: {
     if (!bd || !td) continue;
     pushIfDifferent(changes, 'artwork', td.id, td.code, td.name, 'method', bd.method, td.method);
     pushIfDifferent(changes, 'artwork', td.id, td.code, td.name, 'placement', bd.placement, td.placement);
-    pushIfDifferent(changes, 'artwork', td.id, td.code, td.name, 'dimensionsSpec', bd.dimensionsSpec.value, td.dimensionsSpec.value);
-    pushIfDifferent(changes, 'artwork', td.id, td.code, td.name, 'productionNotes', bd.productionNotes, td.productionNotes);
+    pushIfDifferent(
+      changes,
+      'artwork',
+      td.id,
+      td.code,
+      td.name,
+      'dimensionsSpec',
+      bd.dimensionsSpec.value,
+      td.dimensionsSpec.value,
+    );
+    pushIfDifferent(
+      changes,
+      'artwork',
+      td.id,
+      td.code,
+      td.name,
+      'productionNotes',
+      bd.productionNotes,
+      td.productionNotes,
+    );
   }
 
   // 10. Labels
@@ -674,9 +924,36 @@ export function compareSubmissionSnapshots(params: {
     }
     if (!bl || !tl) continue;
     pushIfDifferent(changes, 'labels', tl.id, tl.type, tl.placement, 'placement', bl.placement, tl.placement);
-    pushIfDifferent(changes, 'labels', tl.id, tl.type, tl.placement, 'attachmentMethod', bl.attachmentMethod, tl.attachmentMethod);
-    pushIfDifferent(changes, 'labels', tl.id, tl.type, tl.placement, 'careOrContentText', bl.careOrContentText, tl.careOrContentText);
-    pushIfDifferent(changes, 'labels', tl.id, tl.type, tl.placement, 'dimensionsSpec', bl.dimensionsSpec.value, tl.dimensionsSpec.value);
+    pushIfDifferent(
+      changes,
+      'labels',
+      tl.id,
+      tl.type,
+      tl.placement,
+      'attachmentMethod',
+      bl.attachmentMethod,
+      tl.attachmentMethod,
+    );
+    pushIfDifferent(
+      changes,
+      'labels',
+      tl.id,
+      tl.type,
+      tl.placement,
+      'careOrContentText',
+      bl.careOrContentText,
+      tl.careOrContentText,
+    );
+    pushIfDifferent(
+      changes,
+      'labels',
+      tl.id,
+      tl.type,
+      tl.placement,
+      'dimensionsSpec',
+      bl.dimensionsSpec.value,
+      tl.dimensionsSpec.value,
+    );
   }
 
   // 11. Packaging
@@ -730,11 +1007,56 @@ export function compareSubmissionSnapshots(params: {
       continue;
     }
     if (!bq || !tq) continue;
-    pushIfDifferent(changes, 'quality', tq.id, tq.code, tq.requiredSpecification, 'requiredSpecification', bq.requiredSpecification, tq.requiredSpecification);
-    pushIfDifferent(changes, 'quality', tq.id, tq.code, tq.requiredSpecification, 'testMethodStandard', bq.testMethodStandard, tq.testMethodStandard);
-    pushIfDifferent(changes, 'quality', tq.id, tq.code, tq.requiredSpecification, 'acceptanceCriteria', bq.acceptanceCriteria.value, tq.acceptanceCriteria.value);
-    pushIfDifferent(changes, 'quality', tq.id, tq.code, tq.requiredSpecification, 'actualResult', bq.actualResult.value, tq.actualResult.value);
-    pushIfDifferent(changes, 'quality', tq.id, tq.code, tq.requiredSpecification, 'reviewDecision', bq.reviewDecision, tq.reviewDecision);
+    pushIfDifferent(
+      changes,
+      'quality',
+      tq.id,
+      tq.code,
+      tq.requiredSpecification,
+      'requiredSpecification',
+      bq.requiredSpecification,
+      tq.requiredSpecification,
+    );
+    pushIfDifferent(
+      changes,
+      'quality',
+      tq.id,
+      tq.code,
+      tq.requiredSpecification,
+      'testMethodStandard',
+      bq.testMethodStandard,
+      tq.testMethodStandard,
+    );
+    pushIfDifferent(
+      changes,
+      'quality',
+      tq.id,
+      tq.code,
+      tq.requiredSpecification,
+      'acceptanceCriteria',
+      bq.acceptanceCriteria.value,
+      tq.acceptanceCriteria.value,
+    );
+    pushIfDifferent(
+      changes,
+      'quality',
+      tq.id,
+      tq.code,
+      tq.requiredSpecification,
+      'actualResult',
+      bq.actualResult.value,
+      tq.actualResult.value,
+    );
+    pushIfDifferent(
+      changes,
+      'quality',
+      tq.id,
+      tq.code,
+      tq.requiredSpecification,
+      'reviewDecision',
+      bq.reviewDecision,
+      tq.reviewDecision,
+    );
   }
 
   // 13. Drawing Documents (side-by-side historical reference + deterministic deltas)
@@ -764,8 +1086,7 @@ export function compareSubmissionSnapshots(params: {
         viewType: td.viewType,
         title: td.title,
         changeKind: 'added',
-        comparisonModeNote:
-          'Side-by-side historical rendering (exact pixel/vector overlay diff is not simulated).',
+        comparisonModeNote: 'Side-by-side historical rendering (exact pixel/vector overlay diff is not simulated).',
         baseDrawing: null,
         targetDrawing: {
           id: td.id,
@@ -798,8 +1119,7 @@ export function compareSubmissionSnapshots(params: {
         viewType: bd.viewType,
         title: bd.title,
         changeKind: 'removed',
-        comparisonModeNote:
-          'Side-by-side historical rendering (exact pixel/vector overlay diff is not simulated).',
+        comparisonModeNote: 'Side-by-side historical rendering (exact pixel/vector overlay diff is not simulated).',
         baseDrawing: {
           id: bd.id,
           title: bd.title,
@@ -823,16 +1143,12 @@ export function compareSubmissionSnapshots(params: {
       summaryDeltas.push('Saved picture changed');
     }
     if (bd.vectorObjects.length !== td.vectorObjects.length) {
-      summaryDeltas.push(
-        `Shapes changed from ${bd.vectorObjects.length} to ${td.vectorObjects.length}`
-      );
+      summaryDeltas.push(`Shapes changed from ${bd.vectorObjects.length} to ${td.vectorObjects.length}`);
     } else if (JSON.stringify(bd.vectorObjects) !== JSON.stringify(td.vectorObjects)) {
       summaryDeltas.push('Shape or line details changed');
     }
     if (bd.annotations.length !== td.annotations.length) {
-      summaryDeltas.push(
-        `Callouts changed from ${bd.annotations.length} to ${td.annotations.length}`
-      );
+      summaryDeltas.push(`Callouts changed from ${bd.annotations.length} to ${td.annotations.length}`);
     } else if (JSON.stringify(bd.annotations) !== JSON.stringify(td.annotations)) {
       summaryDeltas.push('Callout details changed');
     }
@@ -856,8 +1172,7 @@ export function compareSubmissionSnapshots(params: {
       viewType: td.viewType,
       title: td.title,
       changeKind: geometryChanged || bd.title !== td.title || bd.viewType !== td.viewType ? 'modified' : 'unchanged',
-      comparisonModeNote:
-        'Side-by-side historical rendering (exact pixel/vector overlay diff is not simulated).',
+      comparisonModeNote: 'Side-by-side historical rendering (exact pixel/vector overlay diff is not simulated).',
       baseDrawing: {
         id: bd.id,
         title: bd.title,
@@ -881,12 +1196,8 @@ export function compareSubmissionSnapshots(params: {
   }
 
   // 14. Included Frozen Attachments
-  const baseAssetsMap = new Map(
-    params.baseSubmission.frozenAssets.map((a) => [a.sourceAssetId, a])
-  );
-  const targetAssetsMap = new Map(
-    params.targetSubmission.frozenAssets.map((a) => [a.sourceAssetId, a])
-  );
+  const baseAssetsMap = new Map(params.baseSubmission.frozenAssets.map((a) => [a.sourceAssetId, a]));
+  const targetAssetsMap = new Map(params.targetSubmission.frozenAssets.map((a) => [a.sourceAssetId, a]));
   for (const key of new Set([...baseAssetsMap.keys(), ...targetAssetsMap.keys()])) {
     const ba = baseAssetsMap.get(key);
     const ta = targetAssetsMap.get(key);
@@ -927,29 +1238,85 @@ export function compareSubmissionSnapshots(params: {
   }
 
   // 15. Custom sections and their factory-facing fields
-  const baseCustom = indexByStableKey(baseProj.customSections, section => section.title);
-  const targetCustom = indexByStableKey(targetProj.customSections, section => section.title);
+  const baseCustom = indexByStableKey(baseProj.customSections, (section) => section.title);
+  const targetCustom = indexByStableKey(targetProj.customSections, (section) => section.title);
   for (const key of new Set([...baseCustom.keys(), ...targetCustom.keys()])) {
     const before = baseCustom.get(key);
     const after = targetCustom.get(key);
     const sectionTitle = after?.title ?? before?.title ?? '';
     pushIfDifferent(changes, 'custom_sections', key, '', sectionTitle, 'customSection', before?.title, after?.title);
-    pushIfDifferent(changes, 'custom_sections', key, '', sectionTitle, 'description', before?.description, after?.description);
-    const baseFields = indexByStableKey(before?.fields ?? [], field => field.key);
-    const targetFields = indexByStableKey(after?.fields ?? [], field => field.key);
+    pushIfDifferent(
+      changes,
+      'custom_sections',
+      key,
+      '',
+      sectionTitle,
+      'description',
+      before?.description,
+      after?.description,
+    );
+    const baseFields = indexByStableKey(before?.fields ?? [], (field) => field.key);
+    const targetFields = indexByStableKey(after?.fields ?? [], (field) => field.key);
     for (const fieldId of new Set([...baseFields.keys(), ...targetFields.keys()])) {
       const oldField = baseFields.get(fieldId);
       const newField = targetFields.get(fieldId);
       const label = newField?.label ?? oldField?.label ?? '';
-      pushIfDifferent(changes, 'custom_sections', fieldId, sectionTitle, label, 'fieldLabel', oldField?.label, newField?.label);
-      pushIfDifferent(changes, 'custom_sections', fieldId, sectionTitle, label, 'fieldType', oldField?.fieldType, newField?.fieldType);
-      pushIfDifferent(changes, 'custom_sections', fieldId, sectionTitle, label, 'value', oldField?.value.value, newField?.value.value, {
-        previousUnit: oldField?.unit,
-        currentUnit: newField?.unit,
-        unitMismatchWarning: oldField && newField && (oldField.unit || '') !== (newField.unit || '') ? 'Unit changed.' : undefined,
-      });
-      pushIfDifferent(changes, 'custom_sections', fieldId, sectionTitle, label, 'tableColumns', oldField?.tableColumns?.join(', '), newField?.tableColumns?.join(', '));
-      pushIfDifferent(changes, 'custom_sections', fieldId, sectionTitle, label, 'tableRows', customTableRows(oldField), customTableRows(newField));
+      pushIfDifferent(
+        changes,
+        'custom_sections',
+        fieldId,
+        sectionTitle,
+        label,
+        'fieldLabel',
+        oldField?.label,
+        newField?.label,
+      );
+      pushIfDifferent(
+        changes,
+        'custom_sections',
+        fieldId,
+        sectionTitle,
+        label,
+        'fieldType',
+        oldField?.fieldType,
+        newField?.fieldType,
+      );
+      pushIfDifferent(
+        changes,
+        'custom_sections',
+        fieldId,
+        sectionTitle,
+        label,
+        'value',
+        oldField?.value.value,
+        newField?.value.value,
+        {
+          previousUnit: oldField?.unit,
+          currentUnit: newField?.unit,
+          unitMismatchWarning:
+            oldField && newField && (oldField.unit || '') !== (newField.unit || '') ? 'Unit changed.' : undefined,
+        },
+      );
+      pushIfDifferent(
+        changes,
+        'custom_sections',
+        fieldId,
+        sectionTitle,
+        label,
+        'tableColumns',
+        oldField?.tableColumns?.join(', '),
+        newField?.tableColumns?.join(', '),
+      );
+      pushIfDifferent(
+        changes,
+        'custom_sections',
+        fieldId,
+        sectionTitle,
+        label,
+        'tableRows',
+        customTableRows(oldField),
+        customTableRows(newField),
+      );
     }
   }
 
@@ -992,9 +1359,9 @@ export function compareSubmissionSnapshots(params: {
 }
 
 function customTableRows(field?: CustomField): string | undefined {
-  return field?.tableRows?.map(row =>
-    field.tableColumns?.map(column => `${column}: ${row[column] ?? '—'}`).join(' · '),
-  ).join('\n');
+  return field?.tableRows
+    ?.map((row) => field.tableColumns?.map((column) => `${column}: ${row[column] ?? '—'}`).join(' · '))
+    .join('\n');
 }
 
 export interface FeedbackTargetFreshness {
@@ -1011,7 +1378,7 @@ export interface FeedbackTargetFreshness {
 export function evaluateFeedbackTargetFreshness(
   feedback: StructuredFeedbackItem,
   submittedProject: TechPackProject,
-  workingDraftProject: TechPackProject
+  workingDraftProject: TechPackProject,
 ): FeedbackTargetFreshness {
   const sectionToTab: Record<StructuredFeedbackItem['sectionId'], string> = {
     overview: 'overview',
@@ -1033,9 +1400,7 @@ export function evaluateFeedbackTargetFreshness(
   // Check drawing reference first if present
   if (feedback.drawingRef) {
     const subDrawing = submittedProject.drawings.find((d) => d.id === feedback.drawingRef?.drawingId);
-    const workDrawing = workingDraftProject.drawings.find(
-      (d) => d.id === feedback.drawingRef?.drawingId
-    );
+    const workDrawing = workingDraftProject.drawings.find((d) => d.id === feedback.drawingRef?.drawingId);
     if (!workDrawing) {
       return {
         status: 'stale_missing_in_draft',
@@ -1044,9 +1409,7 @@ export function evaluateFeedbackTargetFreshness(
       };
     }
     if (feedback.drawingRef.drawingObjectId) {
-      const workObj = workDrawing.vectorObjects.find(
-        (o) => o.id === feedback.drawingRef?.drawingObjectId
-      );
+      const workObj = workDrawing.vectorObjects.find((o) => o.id === feedback.drawingRef?.drawingObjectId);
       if (!workObj) {
         return {
           status: 'stale_missing_in_draft',
@@ -1054,9 +1417,7 @@ export function evaluateFeedbackTargetFreshness(
           targetWorkspaceTab: 'drawings',
         };
       }
-      const subObj = subDrawing?.vectorObjects.find(
-        (o) => o.id === feedback.drawingRef?.drawingObjectId
-      );
+      const subObj = subDrawing?.vectorObjects.find((o) => o.id === feedback.drawingRef?.drawingObjectId);
       if (subObj && JSON.stringify(subObj) !== JSON.stringify(workObj)) {
         return {
           status: 'matched_modified_in_draft',
@@ -1066,9 +1427,7 @@ export function evaluateFeedbackTargetFreshness(
       }
     }
     if (feedback.drawingRef.annotationId) {
-      const workAnn = workDrawing.annotations.find(
-        (a) => a.id === feedback.drawingRef?.annotationId
-      );
+      const workAnn = workDrawing.annotations.find((a) => a.id === feedback.drawingRef?.annotationId);
       if (!workAnn) {
         return {
           status: 'stale_missing_in_draft',
@@ -1076,9 +1435,7 @@ export function evaluateFeedbackTargetFreshness(
           targetWorkspaceTab: 'drawings',
         };
       }
-      const subAnn = subDrawing?.annotations.find(
-        (a) => a.id === feedback.drawingRef?.annotationId
-      );
+      const subAnn = subDrawing?.annotations.find((a) => a.id === feedback.drawingRef?.annotationId);
       if (subAnn && JSON.stringify(subAnn) !== JSON.stringify(workAnn)) {
         return {
           status: 'matched_modified_in_draft',
@@ -1109,9 +1466,7 @@ export function evaluateFeedbackTargetFreshness(
     };
   }
 
-  const findEntity = (
-    proj: TechPackProject
-  ): unknown | undefined => {
+  const findEntity = (proj: TechPackProject): unknown | undefined => {
     switch (feedback.entityType) {
       case 'pom':
         return proj.pointsOfMeasure.find((x) => x.id === feedback.entityId);

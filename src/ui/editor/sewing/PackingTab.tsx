@@ -1,14 +1,7 @@
 import { useState } from 'react';
-import {
-  EndOfLifeSchema,
-  type PackagingComponent,
-} from '../../../domain/complianceSchemas';
+import { EndOfLifeSchema, type PackagingComponent } from '../../../domain/complianceSchemas';
 import { endOfLifeSummary } from '../../../domain/productSafetyEngine';
-import {
-  createUserTraceableString,
-  type PackagingConfiguration,
-  type TechPackProject,
-} from '../../../domain/schemas';
+import { createUserTraceableString, type PackagingConfiguration, type TechPackProject } from '../../../domain/schemas';
 import { Button } from '../../components/Button';
 import { CheckboxRow } from '../../components/CheckboxRow';
 import { MediaAttachmentStrip } from '../../components/MediaAttachmentStrip';
@@ -65,7 +58,7 @@ function PackagingPartSheet({
       title={PACKAGING_PART_KIND_NAMES[part.kind]}
       width="wide"
       isOpen
-      onOpenChange={open => {
+      onOpenChange={(open) => {
         if (!open) {
           setWeightDraft(null);
           setRecycledDraft(null);
@@ -73,7 +66,7 @@ function PackagingPartSheet({
         }
       }}
     >
-      {close => (
+      {(close) => (
         <div className="flex flex-col gap-6">
           <div className="grid gap-4 sm:grid-cols-2">
             <SelectWithCustom
@@ -85,10 +78,10 @@ function PackagingPartSheet({
               customFieldLabel="What packaging part is this?"
               customPlaceholder="e.g. Cornstarch mailer"
               isDisabled={isReadOnly}
-              onSelectChange={v =>
+              onSelectChange={(v) =>
                 onChange(updatePackagingPart(project, part.id, { kind: v as PackagingComponent['kind'] }, now()))
               }
-              onCustomChange={customKindLabel =>
+              onCustomChange={(customKindLabel) =>
                 onChange(updatePackagingPart(project, part.id, { customKindLabel }, now()))
               }
             />
@@ -101,10 +94,12 @@ function PackagingPartSheet({
               customFieldLabel="What packaging material?"
               customPlaceholder="e.g. PLA bio-film"
               isDisabled={isReadOnly}
-              onSelectChange={v =>
-                onChange(updatePackagingPart(project, part.id, { material: v as PackagingComponent['material'] }, now()))
+              onSelectChange={(v) =>
+                onChange(
+                  updatePackagingPart(project, part.id, { material: v as PackagingComponent['material'] }, now()),
+                )
               }
-              onCustomChange={customMaterialLabel =>
+              onCustomChange={(customMaterialLabel) =>
                 onChange(updatePackagingPart(project, part.id, { customMaterialLabel }, now()))
               }
             />
@@ -113,7 +108,7 @@ function PackagingPartSheet({
               inputMode="decimal"
               value={weightDraft ?? (part.weightGrams === null ? '' : String(part.weightGrams))}
               isReadOnly={isReadOnly}
-              onChange={raw => {
+              onChange={(raw) => {
                 setWeightDraft(raw);
                 const parsed = parseMeasureInput(raw, false);
                 if (!('error' in parsed)) {
@@ -127,7 +122,7 @@ function PackagingPartSheet({
               inputMode="decimal"
               value={recycledDraft ?? (part.postConsumerRecycledPct ? String(part.postConsumerRecycledPct) : '')}
               isReadOnly={isReadOnly}
-              onChange={raw => {
+              onChange={(raw) => {
                 setRecycledDraft(raw);
                 const parsed = parseMeasureInput(raw, false);
                 if (!('error' in parsed)) {
@@ -141,10 +136,15 @@ function PackagingPartSheet({
               label="Recyclable"
               value={part.recyclable}
               isDisabled={isReadOnly}
-              onChange={v =>
+              onChange={(v) =>
                 v &&
                 onChange(
-                  updatePackagingPart(project, part.id, { recyclable: String(v) as PackagingComponent['recyclable'] }, now()),
+                  updatePackagingPart(
+                    project,
+                    part.id,
+                    { recyclable: String(v) as PackagingComponent['recyclable'] },
+                    now(),
+                  ),
                 )
               }
             >
@@ -158,7 +158,7 @@ function PackagingPartSheet({
             value={part.marking}
             maxLength={200}
             isReadOnly={isReadOnly}
-            onChange={marking => onChange(updatePackagingPart(project, part.id, { marking }, now()))}
+            onChange={(marking) => onChange(updatePackagingPart(project, part.id, { marking }, now()))}
           />
           <div className="flex flex-wrap items-center justify-between gap-3">
             {!isReadOnly ? (
@@ -206,11 +206,11 @@ function EndOfLifeSheet({
       title="End of life and take-back"
       width="wide"
       isOpen
-      onOpenChange={open => {
+      onOpenChange={(open) => {
         if (!open) onClose();
       }}
     >
-      {close => (
+      {(close) => (
         <div className="flex flex-col gap-6">
           <p className="text-label text-muted">
             Record take-back and recycling facts used for EU and California textile schemes.
@@ -219,13 +219,13 @@ function EndOfLifeSheet({
             label="Designed to come apart for recycling"
             isSelected={endOfLife.designedForDisassembly}
             isDisabled={isReadOnly}
-            onChange={designedForDisassembly => onChange(updateEndOfLife(project, { designedForDisassembly }, now()))}
+            onChange={(designedForDisassembly) => onChange(updateEndOfLife(project, { designedForDisassembly }, now()))}
           />
           <Select
             label="Trims removable"
             value={endOfLife.trimsRemovable}
             isDisabled={isReadOnly}
-            onChange={v =>
+            onChange={(v) =>
               v &&
               onChange(
                 updateEndOfLife(project, { trimsRemovable: String(v) as typeof endOfLife.trimsRemovable }, now()),
@@ -241,14 +241,14 @@ function EndOfLifeSheet({
             value={endOfLife.durabilityNote}
             maxLength={300}
             isReadOnly={isReadOnly}
-            onChange={durabilityNote => onChange(updateEndOfLife(project, { durabilityNote }, now()))}
+            onChange={(durabilityNote) => onChange(updateEndOfLife(project, { durabilityNote }, now()))}
           />
           <TextField
             label="Repair information"
             value={endOfLife.repairInformation}
             maxLength={300}
             isReadOnly={isReadOnly}
-            onChange={repairInformation => onChange(updateEndOfLife(project, { repairInformation }, now()))}
+            onChange={(repairInformation) => onChange(updateEndOfLife(project, { repairInformation }, now()))}
           />
           <TextField
             label="Recyclability note"
@@ -256,7 +256,7 @@ function EndOfLifeSheet({
             value={endOfLife.recyclabilityNote}
             maxLength={300}
             isReadOnly={isReadOnly}
-            onChange={recyclabilityNote => onChange(updateEndOfLife(project, { recyclabilityNote }, now()))}
+            onChange={(recyclabilityNote) => onChange(updateEndOfLife(project, { recyclabilityNote }, now()))}
           />
           <div className="flex justify-end">
             <Button variant="primary" onPress={close}>
@@ -277,14 +277,17 @@ export function PackingTab({ project, isReadOnly, actorId, onChange }: PackingTa
   const packaging = ensurePackagingConfig(project, actorId, now());
   const profile = readComplianceProfile(project);
   const parts = profile.packagingComponents;
-  const editingPart = parts.find(p => p.id === editingPartId) ?? null;
+  const editingPart = parts.find((p) => p.id === editingPartId) ?? null;
   const summary = endOfLifeSummary(project, profile);
   const weights = Object.entries(summary.totalWeightBySize);
 
   return (
     <div className="flex flex-col gap-6">
       {/* 1. Garment packing */}
-      <section aria-labelledby="sewing-packing-title" className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6">
+      <section
+        aria-labelledby="sewing-packing-title"
+        className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6"
+      >
         <div className="flex flex-col gap-1">
           <h3 id="sewing-packing-title" className="text-body font-bold">
             {SEWING_STEP.packingTitle}
@@ -297,7 +300,7 @@ export function PackingTab({ project, isReadOnly, actorId, onChange }: PackingTa
             label="Packing style"
             value={packaging.applicabilityMode}
             isDisabled={isReadOnly}
-            onChange={v => {
+            onChange={(v) => {
               if (!v) return;
               onChange(
                 updatePackagingConfig(
@@ -323,7 +326,7 @@ export function PackingTab({ project, isReadOnly, actorId, onChange }: PackingTa
               value={packaging.customPackingStyleLabel ?? ''}
               maxLength={120}
               isReadOnly={isReadOnly}
-              onChange={customPackingStyleLabel =>
+              onChange={(customPackingStyleLabel) =>
                 onChange(updatePackagingConfig(project, actorId, { customPackingStyleLabel }, now()))
               }
             />
@@ -334,7 +337,7 @@ export function PackingTab({ project, isReadOnly, actorId, onChange }: PackingTa
             placeholder="e.g. 28 × 35 cm flat fold"
             value={packaging.foldingInstructions.value ?? ''}
             isReadOnly={isReadOnly}
-            onChange={val =>
+            onChange={(val) =>
               onChange(
                 updatePackagingConfig(
                   project,
@@ -351,7 +354,7 @@ export function PackingTab({ project, isReadOnly, actorId, onChange }: PackingTa
             placeholder="e.g. Recycled LDPE bag with warning"
             value={packaging.polybagDimensionsAndWarning.value ?? ''}
             isReadOnly={isReadOnly}
-            onChange={val =>
+            onChange={(val) =>
               onChange(
                 updatePackagingConfig(
                   project,
@@ -369,7 +372,7 @@ export function PackingTab({ project, isReadOnly, actorId, onChange }: PackingTa
             value={packaging.assortmentRatioSpec}
             maxLength={240}
             isReadOnly={isReadOnly}
-            onChange={assortmentRatioSpec =>
+            onChange={(assortmentRatioSpec) =>
               onChange(updatePackagingConfig(project, actorId, { assortmentRatioSpec }, now()))
             }
           />
@@ -381,7 +384,7 @@ export function PackingTab({ project, isReadOnly, actorId, onChange }: PackingTa
           value={packaging.packingNotes}
           maxLength={500}
           isReadOnly={isReadOnly}
-          onChange={packingNotes => onChange(updatePackagingConfig(project, actorId, { packingNotes }, now()))}
+          onChange={(packingNotes) => onChange(updatePackagingConfig(project, actorId, { packingNotes }, now()))}
         />
 
         <MediaAttachmentStrip
@@ -391,7 +394,7 @@ export function PackingTab({ project, isReadOnly, actorId, onChange }: PackingTa
           label="Folding / packaging reference images (optional)"
           helpText="Upload polybag artwork, folding diagram, box layout, or carton sticker mockup."
           isReadOnly={isReadOnly}
-          onChange={supportingAssetIds =>
+          onChange={(supportingAssetIds) =>
             onChange(updatePackagingConfig(project, actorId, { supportingAssetIds }, now()))
           }
         />
@@ -406,9 +409,11 @@ export function PackingTab({ project, isReadOnly, actorId, onChange }: PackingTa
             label="Pieces per master carton"
             inputMode="numeric"
             placeholder="e.g. 24"
-            value={cartonDraft ?? (packaging.unitsPerCarton.value === null ? '' : String(packaging.unitsPerCarton.value))}
+            value={
+              cartonDraft ?? (packaging.unitsPerCarton.value === null ? '' : String(packaging.unitsPerCarton.value))
+            }
             isReadOnly={isReadOnly}
-            onChange={raw => {
+            onChange={(raw) => {
               setCartonDraft(raw);
               const parsed = parseMeasureInput(raw, false);
               if (!('error' in parsed)) {
@@ -422,7 +427,7 @@ export function PackingTab({ project, isReadOnly, actorId, onChange }: PackingTa
             placeholder="e.g. 60 × 40 × 35 cm"
             value={packaging.masterCartonDimensionsSpec.value ?? ''}
             isReadOnly={isReadOnly}
-            onChange={val =>
+            onChange={(val) =>
               onChange(
                 updatePackagingConfig(
                   project,
@@ -438,7 +443,7 @@ export function PackingTab({ project, isReadOnly, actorId, onChange }: PackingTa
             placeholder="e.g. 40 micron recycled LDPE or glassine paper"
             value={packaging.individualPackagingMaterial.value ?? ''}
             isReadOnly={isReadOnly}
-            onChange={val =>
+            onChange={(val) =>
               onChange(
                 updatePackagingConfig(
                   project,
@@ -455,96 +460,99 @@ export function PackingTab({ project, isReadOnly, actorId, onChange }: PackingTa
             value={packaging.barcodeOrCustomerRefFormat ?? ''}
             maxLength={200}
             isReadOnly={isReadOnly}
-            onChange={barcodeOrCustomerRefFormat =>
+            onChange={(barcodeOrCustomerRefFormat) =>
               onChange(updatePackagingConfig(project, actorId, { barcodeOrCustomerRefFormat }, now()))
             }
           />
         </div>
 
-      {/* 2. Packaging parts (EU 2025/40) */}
-      <section aria-labelledby="sewing-pkgparts-title" className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-col gap-1">
-            <h3 id="sewing-pkgparts-title" className="text-body font-bold">
-              {SEWING_STEP.packingPartsTitle} ({parts.length})
-            </h3>
-            <p className="text-label text-muted">
-              EU rules ask for each bag, carton and hang tag’s material and recycled share.
-            </p>
+        {/* 2. Packaging parts (EU 2025/40) */}
+        <section
+          aria-labelledby="sewing-pkgparts-title"
+          className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-col gap-1">
+              <h3 id="sewing-pkgparts-title" className="text-body font-bold">
+                {SEWING_STEP.packingPartsTitle} ({parts.length})
+              </h3>
+              <p className="text-label text-muted">
+                EU rules ask for each bag, carton and hang tag’s material and recycled share.
+              </p>
+            </div>
+            {!isReadOnly && (
+              <Button
+                size="small"
+                onPress={() => {
+                  const { project: next, created } = addPackagingPart(project, now());
+                  onChange(next);
+                  setEditingPartId(created.id);
+                }}
+              >
+                {SEWING_STEP.addPackingPart}
+              </Button>
+            )}
           </div>
-          {!isReadOnly && (
-            <Button
-              size="small"
-              onPress={() => {
-                const { project: next, created } = addPackagingPart(project, now());
-                onChange(next);
-                setEditingPartId(created.id);
-              }}
-            >
-              {SEWING_STEP.addPackingPart}
-            </Button>
+
+          {parts.length === 0 ? (
+            <p className="text-label text-muted">{SEWING_STEP.noPackingParts}</p>
+          ) : (
+            <ul className="grid gap-3 sm:grid-cols-2">
+              {parts.map((part, idx) => (
+                <li key={part.id} className="flex flex-col justify-between gap-3 rounded-card bg-raised p-4">
+                  <div className="flex flex-col gap-1">
+                    <p className="font-semibold text-body">
+                      {PACKAGING_PART_KIND_NAMES[part.kind]} · {PACKAGING_PART_MATERIAL_NAMES[part.material]}
+                    </p>
+                    <p className="text-label text-muted">
+                      {part.weightGrams === null ? 'Weight not set' : `${part.weightGrams} g`} ·{' '}
+                      {part.postConsumerRecycledPct}% recycled
+                    </p>
+                  </div>
+                  <div className="flex justify-end">
+                    <Button size="small" onPress={() => setEditingPartId(part.id)}>
+                      {SEWING_STEP.edit(`part ${idx + 1}`)}
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
           )}
-        </div>
+        </section>
 
-        {parts.length === 0 ? (
-          <p className="text-label text-muted">{SEWING_STEP.noPackingParts}</p>
-        ) : (
-          <ul className="grid gap-3 sm:grid-cols-2">
-            {parts.map((part, idx) => (
-              <li key={part.id} className="flex flex-col justify-between gap-3 rounded-card bg-raised p-4">
-                <div className="flex flex-col gap-1">
-                  <p className="font-semibold text-body">
-                    {PACKAGING_PART_KIND_NAMES[part.kind]} · {PACKAGING_PART_MATERIAL_NAMES[part.material]}
-                  </p>
-                  <p className="text-label text-muted">
-                    {part.weightGrams === null ? 'Weight not set' : `${part.weightGrams} g`} ·{' '}
-                    {part.postConsumerRecycledPct}% recycled
-                  </p>
-                </div>
-                <div className="flex justify-end">
-                  <Button size="small" onPress={() => setEditingPartId(part.id)}>
-                    {SEWING_STEP.edit(`part ${idx + 1}`)}
-                  </Button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      {/* 3. End of life & take-back */}
-      <section aria-labelledby="sewing-eol-title" className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h3 id="sewing-eol-title" className="text-body font-bold">
-            {SEWING_STEP.endOfLifeTitle}
-          </h3>
-          <Button size="small" onPress={() => setEolOpen(true)}>
-            {SEWING_STEP.editEndOfLife}
-          </Button>
-        </div>
-        <dl className="grid gap-3 rounded-card bg-raised p-4 text-label sm:grid-cols-2">
-          <div>
-            <dt className="font-semibold text-muted">Garment weight per size</dt>
-            <dd className="text-text">
-              {weights.length > 0 ? weights.map(([s, g]) => `${s} ${g} g`).join(' · ') : 'Not entered yet'}
-            </dd>
+        {/* 3. End of life & take-back */}
+        <section aria-labelledby="sewing-eol-title" className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h3 id="sewing-eol-title" className="text-body font-bold">
+              {SEWING_STEP.endOfLifeTitle}
+            </h3>
+            <Button size="small" onPress={() => setEolOpen(true)}>
+              {SEWING_STEP.editEndOfLife}
+            </Button>
           </div>
-          <div>
-            <dt className="font-semibold text-muted">Main fabric mix</dt>
-            <dd className="text-text">{summary.mainFabricMix || 'No fibre mix on shell material'}</dd>
-          </div>
-          <div>
-            <dt className="font-semibold text-muted">Single fibre (95% or more)</dt>
-            <dd className="text-text">{summary.monoMaterial ? 'Yes' : 'No'}</dd>
-          </div>
-          <div>
-            <dt className="font-semibold text-muted">Plastic packaging per garment</dt>
-            <dd className="text-text">
-              {summary.plasticPackagingGrams === null ? 'Not complete' : `${summary.plasticPackagingGrams} g`}
-            </dd>
-          </div>
-        </dl>
-      </section>
+          <dl className="grid gap-3 rounded-card bg-raised p-4 text-label sm:grid-cols-2">
+            <div>
+              <dt className="font-semibold text-muted">Garment weight per size</dt>
+              <dd className="text-text">
+                {weights.length > 0 ? weights.map(([s, g]) => `${s} ${g} g`).join(' · ') : 'Not entered yet'}
+              </dd>
+            </div>
+            <div>
+              <dt className="font-semibold text-muted">Main fabric mix</dt>
+              <dd className="text-text">{summary.mainFabricMix || 'No fibre mix on shell material'}</dd>
+            </div>
+            <div>
+              <dt className="font-semibold text-muted">Single fibre (95% or more)</dt>
+              <dd className="text-text">{summary.monoMaterial ? 'Yes' : 'No'}</dd>
+            </div>
+            <div>
+              <dt className="font-semibold text-muted">Plastic packaging per garment</dt>
+              <dd className="text-text">
+                {summary.plasticPackagingGrams === null ? 'Not complete' : `${summary.plasticPackagingGrams} g`}
+              </dd>
+            </div>
+          </dl>
+        </section>
       </TechnicalDetailsDisclosure>
 
       <PackagingPartSheet

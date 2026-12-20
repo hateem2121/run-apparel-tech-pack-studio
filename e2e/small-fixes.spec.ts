@@ -11,7 +11,7 @@ import { goToStep, openPack, signInAs } from './support/studio.ts';
 test('each editor step shows its name in one heading', async ({ page }) => {
   await signInAs(page, 'customer_alpha');
   await openPack(page);
-  await expect(page.getByTestId('editor-frame')).toHaveAttribute('data-view', 'simple');
+  await expect(page.getByTestId('editor-frame')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Style and sizes', exact: true })).toHaveCount(1);
 
   await goToStep(page, 'Measurements (POM)');

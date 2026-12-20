@@ -1,30 +1,30 @@
-import { useMemo, useState } from 'react';
 import { Plus } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import type { FactoryComment } from '../../../domain/factoryCommentSchemas';
+import type { PortalLanguageCode } from '../../../domain/factoryTranslation';
 import {
   applySampleRoundChanges,
-  baseSizeCode,
   BULK_RELEASE_LABELS,
+  baseSizeCode,
   bulkReleaseStatus,
   formatRoundSizes,
   sortedSampleRounds,
 } from '../../../domain/sampleEngine';
 import {
   SAMPLE_STAGE_LABELS,
-  SampleStageSchema,
   type SampleRound,
   type SampleStage,
+  SampleStageSchema,
 } from '../../../domain/sampleSchemas';
-import type { FactoryComment } from '../../../domain/factoryCommentSchemas';
-import type { PortalLanguageCode } from '../../../domain/factoryTranslation';
 import type { TechPackProject, WorkspaceRole } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
+import { blobToBase64 } from '../../../services/browserUpload';
 import { Button } from '../../components/Button';
 import { Select, SelectItem } from '../../components/Select';
 import { SAMPLES_STEP } from '../../copy/terms';
 import { FactoryCommentsSection } from './FactoryCommentsSection';
 import { RoundDetailsSheet } from './RoundDetailsSheet';
 import { SampleRoundCard } from './SampleRoundCard';
-import { ThreeDSection } from './ThreeDSection';
 import {
   addFitComment,
   removeFitComment,
@@ -35,6 +35,7 @@ import {
   updateRoundSizeMeasurement,
   updateSampleRound,
 } from './sampleChanges';
+import { ThreeDSection } from './ThreeDSection';
 
 export type SamplesStepProps = {
   project: TechPackProject;
@@ -70,14 +71,9 @@ async function photoToJpegBase64(file: File): Promise<string> {
   if (!context) throw new Error('This browser cannot prepare the photo.');
   context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   bitmap.close();
-  const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
   if (!blob) throw new Error('This browser cannot prepare the photo.');
-  const bytes = new Uint8Array(await blob.arrayBuffer());
-  let binary = '';
-  for (let index = 0; index < bytes.length; index += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
-  }
-  return btoa(binary);
+  return blobToBase64(blob);
 }
 
 /**
@@ -91,7 +87,6 @@ export function SamplesStep({
   canPostLiveFactoryComments,
   canReplyFactoryComments,
   actor,
-  view = 'simple',
   portalLanguage,
   onPortalLanguageChange,
   onFactoryCommentUpdated,
@@ -100,7 +95,7 @@ export function SamplesStep({
 }: SamplesStepProps) {
   const rounds = useMemo(() => sortedSampleRounds(project), [project]);
   const base = baseSizeCode(project);
-  const allSizeCodes = useMemo(() => project.sizeSystem.sizes.map(s => s.code), [project.sizeSystem.sizes]);
+  const allSizeCodes = useMemo(() => project.sizeSystem.sizes.map((s) => s.code), [project.sizeSystem.sizes]);
   const [stage, setStage] = useState<SampleStage>(rounds.length === 0 ? 'proto' : 'fit');
   const [sizeCode, setSizeCode] = useState(base ?? project.sizeSystem.sizes[0]?.code ?? '');
   const [selectedSizes, setSelectedSizes] = useState<string[]>(allSizeCodes);
@@ -111,14 +106,14 @@ export function SamplesStep({
 
   const isMultiSizeStage = stage === 'size_set';
   const effectiveSelectedSizes = useMemo(
-    () => selectedSizes.filter(code => allSizeCodes.includes(code)),
+    () => selectedSizes.filter((code) => allSizeCodes.includes(code)),
     [selectedSizes, allSizeCodes],
   );
 
   const release = useMemo(() => bulkReleaseStatus(project), [project]);
   const showReleaseBanner =
     release.status !== 'no_pp_sample' || (project.compliance?.productionOrders ?? []).length > 0;
-  const detailsRound = rounds.find(r => r.id === detailsRoundId) ?? null;
+  const detailsRound = rounds.find((r) => r.id === detailsRoundId) ?? null;
 
   const handleStageChange = (nextStage: SampleStage) => {
     setStage(nextStage);
@@ -128,12 +123,12 @@ export function SamplesStep({
   };
 
   const toggleSizeSelection = (code: string) => {
-    setSelectedSizes(prev => {
-      const valid = prev.filter(c => allSizeCodes.includes(c));
+    setSelectedSizes((prev) => {
+      const valid = prev.filter((c) => allSizeCodes.includes(c));
       if (valid.includes(code)) {
-        return valid.filter(c => c !== code);
+        return valid.filter((c) => c !== code);
       }
-      return allSizeCodes.filter(c => c === code || valid.includes(c));
+      return allSizeCodes.filter((c) => c === code || valid.includes(c));
     });
   };
 
@@ -176,13 +171,13 @@ export function SamplesStep({
         result.applied.length === 0
           ? 'No measurement changes were waiting.'
           : `Updated ${result.applied
-              .map(c => `${c.pomCode} (${c.sizeCode}: ${c.fromValue ?? '—'} → ${c.toValue} ${c.unit})`)
+              .map((c) => `${c.pomCode} (${c.sizeCode}: ${c.fromValue ?? '—'} → ${c.toValue} ${c.unit})`)
               .join(', ')}.`;
       const skippedText =
         result.skipped.length === 0
           ? ''
           : ` Not applied: ${result.skipped
-              .map(s => `${s.pomCode}${s.sizeCode ? ` (${s.sizeCode})` : ''} (${s.reason})`)
+              .map((s) => `${s.pomCode}${s.sizeCode ? ` (${s.sizeCode})` : ''} (${s.reason})`)
               .join(', ')}.`;
       setMessage({
         tone: result.skipped.length ? 'error' : 'ok',
@@ -196,10 +191,7 @@ export function SamplesStep({
     }
   };
 
-  const handleUploadPhotos = async (
-    files: FileList | null,
-    target: { roundId: string; commentId?: string },
-  ) => {
+  const handleUploadPhotos = async (files: FileList | null, target: { roundId: string; commentId?: string }) => {
     if (!files || files.length === 0) return;
     setUploading(target.commentId ?? target.roundId);
     setMessage(null);
@@ -222,14 +214,12 @@ export function SamplesStep({
         updateSampleRound(
           project,
           target.roundId,
-          round =>
+          (round) =>
             target.commentId
               ? {
                   ...round,
-                  comments: round.comments.map(c =>
-                    c.id === target.commentId
-                      ? { ...c, photoAssetIds: [...c.photoAssetIds, ...uploadedIds] }
-                      : c,
+                  comments: round.comments.map((c) =>
+                    c.id === target.commentId ? { ...c, photoAssetIds: [...c.photoAssetIds, ...uploadedIds] } : c,
                   ),
                 }
               : { ...round, photoAssetIds: [...round.photoAssetIds, ...uploadedIds] },
@@ -286,11 +276,11 @@ export function SamplesStep({
             <Select
               label="Sample type"
               value={stage}
-              onChange={key => {
+              onChange={(key) => {
                 if (key !== null) handleStageChange(SampleStageSchema.parse(String(key)));
               }}
             >
-              {SampleStageSchema.options.map(option => (
+              {SampleStageSchema.options.map((option) => (
                 <SelectItem key={option} id={option}>
                   {SAMPLE_STAGE_LABELS[option]}
                 </SelectItem>
@@ -313,13 +303,12 @@ export function SamplesStep({
                     </button>
                   )}
                 </div>
-                <div
-                  role="group"
+                <fieldset
                   aria-label="Sizes measured"
                   data-testid="size-set-selector"
-                  className="flex min-h-11 flex-wrap items-center gap-1.5 rounded-button border border-line-control bg-raised p-1.5"
+                  className="m-0 flex min-h-11 min-w-0 flex-wrap items-center gap-1.5 rounded-button border border-line-control bg-raised p-1.5"
                 >
-                  {project.sizeSystem.sizes.map(size => {
+                  {project.sizeSystem.sizes.map((size) => {
                     const checked = effectiveSelectedSizes.includes(size.code);
                     return (
                       <button
@@ -329,26 +318,24 @@ export function SamplesStep({
                         data-testid={`size-toggle-${size.code}`}
                         onClick={() => toggleSizeSelection(size.code)}
                         className={`min-h-8 cursor-pointer rounded-button px-2.5 font-mono text-compact font-semibold outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
-                          checked
-                            ? 'bg-accent text-white'
-                            : 'bg-wash text-muted hover:text-text'
+                          checked ? 'bg-accent text-white' : 'bg-wash text-muted hover:text-text'
                         }`}
                       >
                         {size.code}
                       </button>
                     );
                   })}
-                </div>
+                </fieldset>
               </div>
             ) : (
               <Select
                 label="Size measured"
                 value={sizeCode}
-                onChange={key => {
+                onChange={(key) => {
                   if (key !== null) setSizeCode(String(key));
                 }}
               >
-                {project.sizeSystem.sizes.map(size => (
+                {project.sizeSystem.sizes.map((size) => (
                   <SelectItem key={size.id} id={size.code}>
                     {`${size.code}${size.isBaseSize ? ' (starting size)' : ''}`}
                   </SelectItem>
@@ -377,11 +364,7 @@ export function SamplesStep({
 
         <div role="status" aria-live="polite">
           {message && (
-            <p
-              className={`rounded-card bg-wash p-3 text-label ${
-                message.tone === 'ok' ? 'text-text' : 'text-danger'
-              }`}
-            >
+            <p className={`rounded-card bg-wash p-3 text-label ${message.tone === 'ok' ? 'text-text' : 'text-danger'}`}>
               {message.text}
             </p>
           )}
@@ -391,9 +374,9 @@ export function SamplesStep({
           <p className="text-label text-muted">{SAMPLES_STEP.noRounds}</p>
         ) : (
           <ol className="flex flex-col gap-4" reversed>
-            {newestFirst.map(round => {
+            {newestFirst.map((round) => {
               const previous = newestFirst.find(
-                entry =>
+                (entry) =>
                   entry.roundNumber < round.roundNumber &&
                   entry.sizeCode === round.sizeCode &&
                   entry.decision !== 'cancelled',
@@ -406,27 +389,22 @@ export function SamplesStep({
                     project={project}
                     isReadOnly={isReadOnly}
                     isOpen={openRoundId === round.id}
-                    defaultShowAll={view === 'expert'}
                     uploading={uploading}
                     onToggleOpen={() => setOpenRoundId(openRoundId === round.id ? null : round.id)}
                     onOpenDetails={() => setDetailsRoundId(round.id)}
-                    onUpdate={change => onChange(updateSampleRound(project, round.id, change, now()))}
+                    onUpdate={(change) => onChange(updateSampleRound(project, round.id, change, now()))}
                     onUpdateMeasurement={(pomId, patch) =>
                       onChange(updateRoundMeasurement(project, round.id, pomId, patch, now()))
                     }
                     onUpdateSizeMeasurement={(pomId, targetSize, patch) =>
                       onChange(updateRoundSizeMeasurement(project, round.id, pomId, targetSize, patch, now()))
                     }
-                    onAddComment={draft => onChange(addFitComment(project, round.id, draft, now()))}
+                    onAddComment={(draft) => onChange(addFitComment(project, round.id, draft, now()))}
                     onUpdateComment={(commentId, patch) =>
                       onChange(updateFitComment(project, round.id, commentId, patch, now()))
                     }
-                    onRemoveComment={commentId =>
-                      onChange(removeFitComment(project, round.id, commentId, now()))
-                    }
-                    onUploadPhotos={(files, commentId) =>
-                      handleUploadPhotos(files, { roundId: round.id, commentId })
-                    }
+                    onRemoveComment={(commentId) => onChange(removeFitComment(project, round.id, commentId, now()))}
+                    onUploadPhotos={(files, commentId) => handleUploadPhotos(files, { roundId: round.id, commentId })}
                     onConfirmApply={() => handleApplyRound(round)}
                   />
                 </li>
@@ -452,28 +430,23 @@ export function SamplesStep({
       />
 
       {/* 3. 3D files */}
-      <ThreeDSection
-        project={project}
-        isReadOnly={isReadOnly}
-        actorId={actor.userId}
-        onChange={onChange}
-      />
+      <ThreeDSection project={project} isReadOnly={isReadOnly} actorId={actor.userId} onChange={onChange} />
 
       {/* Round details drawer */}
       <RoundDetailsSheet
         isOpen={detailsRound !== null}
-        onOpenChange={open => {
+        onOpenChange={(open) => {
           if (!open) setDetailsRoundId(null);
         }}
         round={detailsRound}
         project={project}
         isReadOnly={isReadOnly}
         uploading={uploading}
-        onUpdate={change => {
+        onUpdate={(change) => {
           if (!detailsRound) return;
           onChange(updateSampleRound(project, detailsRound.id, change, now()));
         }}
-        onUploadPhotos={files => {
+        onUploadPhotos={(files) => {
           if (!detailsRound) return;
           handleUploadPhotos(files, { roundId: detailsRound.id });
         }}

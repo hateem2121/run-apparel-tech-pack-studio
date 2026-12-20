@@ -1,10 +1,10 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import {
-  STUDIO_TITLE,
   computeDocumentTitle,
   focusWithoutScroll,
   isElementFocusableAfterFlush,
+  STUDIO_TITLE,
 } from '../ui/shell/useRouteAccessibility';
 
 test('computeDocumentTitle produces descriptive view-specific titles ending with studio name', () => {
@@ -28,10 +28,7 @@ test('computeDocumentTitle produces descriptive view-specific titles ending with
     }),
     `Alpine Shell Jacket - Editor - ${STUDIO_TITLE}`,
   );
-  assert.equal(
-    computeDocumentTitle({ activeNav: 'account', isStaffAuthorized: false }),
-    `Account - ${STUDIO_TITLE}`,
-  );
+  assert.equal(computeDocumentTitle({ activeNav: 'account', isStaffAuthorized: false }), `Account - ${STUDIO_TITLE}`);
 });
 
 test('computeDocumentTitle handles staff authorization and submission states', () => {
@@ -51,10 +48,7 @@ test('computeDocumentTitle handles staff authorization and submission states', (
     computeDocumentTitle({ activeNav: 'review_queue', isStaffAuthorized: false }),
     `Staff review page - ${STUDIO_TITLE}`,
   );
-  assert.equal(
-    computeDocumentTitle({ activeNav: 'audit', isStaffAuthorized: true }),
-    `Audit log - ${STUDIO_TITLE}`,
-  );
+  assert.equal(computeDocumentTitle({ activeNav: 'audit', isStaffAuthorized: true }), `Audit log - ${STUDIO_TITLE}`);
   assert.equal(
     computeDocumentTitle({ activeNav: 'audit', isStaffAuthorized: false }),
     `Staff access required - ${STUDIO_TITLE}`,

@@ -1,15 +1,15 @@
 import { Check, ChevronDown } from 'lucide-react';
 import type { ReactNode } from 'react';
 import {
+  Select as AriaSelect,
   Button,
+  type Key,
   Label,
   ListBox,
   ListBoxItem,
-  Select as AriaSelect,
+  type ListBoxItemProps,
   SelectValue,
   Text,
-  type Key,
-  type ListBoxItemProps,
 } from 'react-aria-components';
 import { Popover } from './Popover';
 
@@ -20,6 +20,7 @@ export type SelectProps = {
   children: ReactNode;
   description?: string;
   isDisabled?: boolean;
+  buttonTestId?: string;
   /** Hides the visible stacked label and applies `label` as `aria-label` for compact toolbars. */
   hideLabel?: boolean;
   /** Uses tighter horizontal padding and 15px text while preserving the 44px touch target. */
@@ -34,6 +35,7 @@ export function Select({
   children,
   description,
   isDisabled,
+  buttonTestId,
   hideLabel,
   compact,
 }: SelectProps) {
@@ -43,18 +45,26 @@ export function Select({
       value={value}
       onChange={onChange}
       isDisabled={isDisabled}
-      className={hideLabel ? 'flex min-w-0 flex-col' : 'flex flex-col gap-2'}
+      className={hideLabel ? 'group flex min-w-0 flex-col' : 'group flex flex-col gap-2'}
     >
       {!hideLabel && <Label className="text-body font-semibold text-text">{label}</Label>}
       <Button
+        data-testid={buttonTestId}
         className={`flex min-h-11 w-full cursor-pointer items-center justify-between rounded-button border border-line-control bg-raised text-left text-text outline-hidden data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-offset-2 data-focus-visible:outline-focus data-disabled:cursor-not-allowed data-disabled:opacity-50 ${
           compact ? 'gap-2 px-3 text-label' : 'gap-3 px-4 text-body'
         }`}
       >
         <SelectValue className="truncate data-placeholder:text-muted" />
-        <ChevronDown aria-hidden className={compact ? 'size-4 shrink-0 text-muted' : 'size-5 shrink-0 text-muted'} />
+        <ChevronDown
+          aria-hidden
+          className={`${compact ? 'size-4' : 'size-5'} shrink-0 text-muted transition-transform duration-(--ui) ease-ui group-data-open:rotate-180`}
+        />
       </Button>
-      {description && <Text slot="description" className="text-label text-muted">{description}</Text>}
+      {description && (
+        <Text slot="description" className="text-label text-muted">
+          {description}
+        </Text>
+      )}
       <Popover>
         <ListBox className="flex flex-col outline-hidden">{children}</ListBox>
       </Popover>

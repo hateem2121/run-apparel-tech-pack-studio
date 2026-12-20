@@ -9,11 +9,7 @@ const PX_TEXT_TOKEN_RE = /--text-[a-z0-9-]+\s*:\s*[^;]*\b\d+(?:\.\d+)?px\b/g;
 
 function isTestPath(filePath) {
   const rel = path.relative(SRC_ROOT, filePath).replaceAll(path.sep, '/');
-  return (
-    rel.startsWith('tests/') ||
-    rel.includes('/__tests__/') ||
-    /\.(test|spec)\.[jt]sx?$/.test(rel)
-  );
+  return rel.startsWith('tests/') || rel.includes('/__tests__/') || /\.(test|spec)\.[jt]sx?$/.test(rel);
 }
 
 function walk(dir, results = []) {
@@ -38,7 +34,9 @@ for (const filePath of files) {
     const matches = lines[i].match(ARBITRARY_PX_TEXT_RE);
     if (matches) {
       for (const match of matches) {
-        violations.push(`${path.relative(process.cwd(), filePath)}:${i + 1}: disallowed arbitrary pixel font utility "${match}" (use a semantic rem token such as text-label, text-meta, text-body)`);
+        violations.push(
+          `${path.relative(process.cwd(), filePath)}:${i + 1}: disallowed arbitrary pixel font utility "${match}" (use a semantic rem token such as text-label, text-meta, text-body)`,
+        );
       }
     }
   }
@@ -51,7 +49,9 @@ if (fs.existsSync(TOKENS_FILE)) {
     const matches = lines[i].match(PX_TEXT_TOKEN_RE);
     if (matches) {
       for (const match of matches) {
-        violations.push(`${path.relative(process.cwd(), TOKENS_FILE)}:${i + 1}: disallowed px typography token "${match.trim()}" (use rem units)`);
+        violations.push(
+          `${path.relative(process.cwd(), TOKENS_FILE)}:${i + 1}: disallowed px typography token "${match.trim()}" (use rem units)`,
+        );
       }
     }
   }
