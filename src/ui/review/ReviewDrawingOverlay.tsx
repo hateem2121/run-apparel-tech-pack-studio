@@ -1,8 +1,15 @@
 import { MapPin } from 'lucide-react';
+import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import type { TechPackProject } from '../../domain/schemas';
 import type { DrawingFeedbackReference, StructuredFeedbackItem } from '../../domain/submissionWorkflowSchemas';
 import { Button } from '../components/Button';
 import { STAFF_REVIEW } from '../copy/terms';
+import {
+  clampArtboardPoint,
+  cycleRovingFocusKey,
+  getNudgeDelta,
+  resolveRovingFocusKey,
+} from '../editor/drawings/canvasKeyboard';
 import { formatDrawingPinLabel, type PinFeedbackInput } from './reviewHelpers';
 
 export interface ReviewDrawingOverlayProps {
@@ -28,18 +35,44 @@ export function ReviewDrawingOverlay({
   onPinFeedback,
 }: ReviewDrawingOverlayProps) {
   const activeDrawing = drawings[activeDrawingIdx] ?? drawings[0];
+  const artWidth = activeDrawing?.artboard?.width || 1000;
+  const artHeight = activeDrawing?.artboard?.height || 620;
+  const pinHitSize = 256;
+  const pinHitHalf = pinHitSize / 2;
+
+  const [reticle, setReticle] = useState<{ x: number; y: number }>(() => ({
+    x: Math.round(artWidth / 2),
+    y: Math.round(artHeight / 2),
+  }));
+  const [rovingKey, setRovingKey] = useState<string | null>('reticle');
+  const [focusedKey, setFocusedKey] = useState<string | null>(null);
+  const [liveMessage, setLiveMessage] = useState('');
+  const itemRefs = useRef(new Map<string, HTMLButtonElement>());
+
+  const drawingPins = useMemo(
+    () => (activeDrawing ? feedbackItems.filter((item) => item.drawingRef?.drawingId === activeDrawing.id) : []),
+    [feedbackItems, activeDrawing],
+  );
+
+  const focusKeys = useMemo(() => ['reticle', ...drawingPins.map((fb) => `pin:${fb.id}`)], [drawingPins]);
+  const activeFocusKey = resolveRovingFocusKey(focusKeys, rovingKey, 'reticle');
+
+  const drawingKey = `${activeDrawing?.id ?? ''}:${artWidth}:${artHeight}`;
+  const prevDrawingKeyRef = useRef(drawingKey);
+  useEffect(() => {
+    if (prevDrawingKeyRef.current === drawingKey) return;
+    prevDrawingKeyRef.current = drawingKey;
+    setReticle({ x: Math.round(artWidth / 2), y: Math.round(artHeight / 2) });
+    setRovingKey('reticle');
+  }, [drawingKey, artWidth, artHeight]);
 
   if (drawings.length === 0 || !activeDrawing) {
     return (
-      <div className="rounded-card bg-wash p-5 text-[15px] text-muted">
+      <div className="rounded-card bg-wash p-5 text-label text-muted">
         No 2D technical drawings were included in this copy.
       </div>
     );
   }
-
-  const artWidth = activeDrawing.artboard?.width || 1000;
-  const artHeight = activeDrawing.artboard?.height || 620;
-  const drawingPins = feedbackItems.filter((item) => item.drawingRef?.drawingId === activeDrawing.id);
 
   const pinAt = (px: number, py: number) => {
     onPinFeedback({
@@ -57,6 +90,7 @@ export function ReviewDrawingOverlay({
         markerNote: `Pinned on ${activeDrawing.viewType} view`,
       },
     });
+    setLiveMessage(`Pinned review note on ${activeDrawing.title} at ${px}, ${py}.`);
   };
 
   const handleKeyboardPin = () => {
@@ -66,12 +100,105 @@ export function ReviewDrawingOverlay({
     pinAt(px, py);
   };
 
+  const focusByKey = (key: string | null) => {
+    if (!key) return;
+    setRovingKey(key);
+    itemRefs.current.get(key)?.focus();
+    if (key === 'reticle') {
+      setLiveMessage(`Focused review placement reticle at ${reticle.x}, ${reticle.y}.`);
+      return;
+    }
+    const idx = drawingPins.findIndex((fb) => `pin:${fb.id}` === key);
+    if (idx !== -1) {
+      const fb = drawingPins[idx];
+      const px = fb.drawingRef?.pointX ?? 100;
+      const py = fb.drawingRef?.pointY ?? 100;
+      setLiveMessage(
+        `Focused staff review pin R${idx + 1} at ${px}, ${py}: ${fb.description || fb.entityCodeOrLabel}.`,
+      );
+    }
+  };
+
+  const handleReticleKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    const delta = getNudgeDelta(event.key, 20, event.shiftKey, 4);
+    if (delta) {
+      event.preventDefault();
+      const nextPt = clampArtboardPoint({ x: reticle.x + delta.dx, y: reticle.y + delta.dy }, artWidth, artHeight);
+      setReticle(nextPt);
+      setLiveMessage(`Review placement reticle at ${nextPt.x}, ${nextPt.y}.`);
+      return;
+    }
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      pinAt(reticle.x, reticle.y);
+      return;
+    }
+    if (event.key === 'PageDown' || event.key === ']') {
+      event.preventDefault();
+      focusByKey(cycleRovingFocusKey(focusKeys, 'reticle', 1));
+      return;
+    }
+    if (event.key === 'PageUp' || event.key === '[') {
+      event.preventDefault();
+      focusByKey(cycleRovingFocusKey(focusKeys, 'reticle', -1));
+      return;
+    }
+    if (event.key === 'Home') {
+      event.preventDefault();
+      focusByKey(focusKeys[0] ?? null);
+      return;
+    }
+    if (event.key === 'End') {
+      event.preventDefault();
+      focusByKey(focusKeys[focusKeys.length - 1] ?? null);
+    }
+  };
+
+  const handlePinMarkerKeyDown = (event: KeyboardEvent<HTMLButtonElement>, fb: StructuredFeedbackItem, idx: number) => {
+    const pinKey = `pin:${fb.id}`;
+    if (event.key === 'PageDown' || event.key === ']' || event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+      event.preventDefault();
+      focusByKey(cycleRovingFocusKey(focusKeys, pinKey, 1));
+      return;
+    }
+    if (event.key === 'PageUp' || event.key === '[' || event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      focusByKey(cycleRovingFocusKey(focusKeys, pinKey, -1));
+      return;
+    }
+    if (event.key === 'Home') {
+      event.preventDefault();
+      focusByKey(focusKeys[0] ?? null);
+      return;
+    }
+    if (event.key === 'End') {
+      event.preventDefault();
+      focusByKey(focusKeys[focusKeys.length - 1] ?? null);
+      return;
+    }
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      const px = fb.drawingRef?.pointX ?? 100;
+      const py = fb.drawingRef?.pointY ?? 100;
+      setLiveMessage(`Staff review pin R${idx + 1} at ${px}, ${py}: ${fb.description || fb.entityCodeOrLabel}.`);
+    }
+  };
+
   return (
     <div className="flex min-w-0 flex-col gap-4">
+      <div
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        data-testid="review-drawing-live-region"
+        className="sr-only text-label"
+      >
+        {liveMessage}
+      </div>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1">
-          <h2 className="text-[20px] font-bold text-text">Drawings</h2>
-          <p className="text-[15px] text-muted">{STAFF_REVIEW.drawingPinHelp}</p>
+          <h2 className="text-heading font-bold text-text">Drawings</h2>
+          <p className="text-label text-muted">{STAFF_REVIEW.drawingPinHelp}</p>
         </div>
         <Button size="small" onPress={handleKeyboardPin}>
           <MapPin aria-hidden className="size-4" />
@@ -96,8 +223,10 @@ export function ReviewDrawingOverlay({
       )}
 
       <div className="flex flex-col gap-3 rounded-card bg-wash p-3">
+        {/* biome-ignore lint/a11y/useSemanticElements: SVG root uses role="group" per SVG-AAM; <fieldset> is invalid for SVG */}
+        {/* biome-ignore lint/a11y/useKeyWithClickEvents: keyboard pin placement is provided via the placement reticle button and Pin note button */}
         <svg
-          role="img"
+          role="group"
           aria-label={`${activeDrawing.title} drawing with ${drawingPins.length} staff review pins`}
           viewBox={`0 0 ${artWidth} ${artHeight}`}
           data-testid="review-drawing-overlay-svg"
@@ -107,12 +236,6 @@ export function ReviewDrawingOverlay({
             const px = Math.round(((event.clientX - rect.left) / rect.width) * artWidth);
             const py = Math.round(((event.clientY - rect.top) / rect.height) * artHeight);
             pinAt(px, py);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' || event.key === ' ') {
-              event.preventDefault();
-              pinAt(Math.round(artWidth / 2), Math.round(artHeight / 2));
-            }
           }}
         >
           <rect x={0} y={0} width={artWidth} height={artHeight} fill="var(--color-raised)" />
@@ -215,29 +338,120 @@ export function ReviewDrawingOverlay({
           ))}
 
           {/* Non-destructive staff review pins */}
-          {drawingPins.map((fb, idx) => (
-            <g key={fb.id}>
-              <circle
-                cx={fb.drawingRef?.pointX ?? 100}
-                cy={fb.drawingRef?.pointY ?? 100}
-                r={14}
-                fill="var(--color-btn-bg)"
-                stroke="var(--color-raised)"
-                strokeWidth={2.5}
+          {drawingPins.map((fb, idx) => {
+            const px = fb.drawingRef?.pointX ?? 100;
+            const py = fb.drawingRef?.pointY ?? 100;
+            const pinKey = `pin:${fb.id}`;
+            const isFocused = focusedKey === pinKey;
+            return (
+              <g key={fb.id}>
+                <circle
+                  cx={px}
+                  cy={py}
+                  r={14}
+                  fill="var(--color-btn-bg)"
+                  stroke="var(--color-raised)"
+                  strokeWidth={2.5}
+                  pointerEvents="none"
+                />
+                {isFocused && (
+                  <circle
+                    cx={px}
+                    cy={py}
+                    r={22}
+                    fill="none"
+                    stroke="var(--color-focus)"
+                    strokeWidth={3.5}
+                    pointerEvents="none"
+                  />
+                )}
+                <text
+                  x={px}
+                  y={py + 5}
+                  textAnchor="middle"
+                  fontSize={13}
+                  fontWeight="bold"
+                  fontFamily="var(--font-mono)"
+                  fill="var(--color-btn-text)"
+                  pointerEvents="none"
+                >
+                  R{idx + 1}
+                </text>
+                <foreignObject x={px - pinHitHalf} y={py - pinHitHalf} width={pinHitSize} height={pinHitSize}>
+                  <button
+                    ref={(el) => {
+                      if (el) itemRefs.current.set(pinKey, el);
+                      else itemRefs.current.delete(pinKey);
+                    }}
+                    type="button"
+                    data-review-pin={fb.id}
+                    aria-roledescription="staff review pin"
+                    aria-label={`Staff review pin R${idx + 1} at ${px}, ${py}: ${fb.description || fb.entityCodeOrLabel}`}
+                    tabIndex={activeFocusKey === pinKey ? 0 : -1}
+                    className="h-full w-full cursor-pointer border-0 bg-transparent p-0 outline-none"
+                    onFocus={() => {
+                      setRovingKey(pinKey);
+                      setFocusedKey(pinKey);
+                    }}
+                    onBlur={() => setFocusedKey((prev) => (prev === pinKey ? null : prev))}
+                    onKeyDown={(e) => handlePinMarkerKeyDown(e, fb, idx)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setRovingKey(pinKey);
+                      setLiveMessage(
+                        `Staff review pin R${idx + 1} at ${px}, ${py}: ${fb.description || fb.entityCodeOrLabel}.`,
+                      );
+                    }}
+                  />
+                </foreignObject>
+              </g>
+            );
+          })}
+
+          {/* Keyboard placement reticle */}
+          <g transform={`translate(${reticle.x}, ${reticle.y})`}>
+            <circle
+              r={focusedKey === 'reticle' ? 24 : 16}
+              fill="none"
+              stroke="var(--color-focus)"
+              strokeWidth={focusedKey === 'reticle' ? 3.5 : 2}
+              strokeDasharray="6,4"
+              opacity={focusedKey === 'reticle' ? 1 : 0.7}
+              pointerEvents="none"
+            />
+            <line x1={-26} y1={0} x2={-8} y2={0} stroke="var(--color-focus)" strokeWidth="2.5" pointerEvents="none" />
+            <line x1={8} y1={0} x2={26} y2={0} stroke="var(--color-focus)" strokeWidth="2.5" pointerEvents="none" />
+            <line x1={0} y1={-26} x2={0} y2={-8} stroke="var(--color-focus)" strokeWidth="2.5" pointerEvents="none" />
+            <line x1={0} y1={8} x2={0} y2={26} stroke="var(--color-focus)" strokeWidth="2.5" pointerEvents="none" />
+            <circle r={3.5} fill="var(--color-focus)" pointerEvents="none" />
+            <foreignObject x={-pinHitHalf} y={-pinHitHalf} width={pinHitSize} height={pinHitSize}>
+              <button
+                ref={(el) => {
+                  if (el) itemRefs.current.set('reticle', el);
+                  else itemRefs.current.delete('reticle');
+                }}
+                type="button"
+                data-testid="review-drawing-reticle"
+                data-reticle-x={reticle.x}
+                data-reticle-y={reticle.y}
+                tabIndex={activeFocusKey === 'reticle' ? 0 : -1}
+                aria-label={`Review pin placement reticle on ${activeDrawing.title} at ${reticle.x}, ${reticle.y}. Use arrow keys to move, Enter or Space to pin feedback.`}
+                className="h-full w-full cursor-crosshair border-0 bg-transparent p-0 outline-none"
+                onFocus={() => {
+                  setRovingKey('reticle');
+                  setFocusedKey('reticle');
+                }}
+                onBlur={() => setFocusedKey((prev) => (prev === 'reticle' ? null : prev))}
+                onKeyDown={handleReticleKeyDown}
+                onClick={(event) => {
+                  if (event.detail === 0) {
+                    event.stopPropagation();
+                    pinAt(reticle.x, reticle.y);
+                  }
+                }}
               />
-              <text
-                x={fb.drawingRef?.pointX ?? 100}
-                y={(fb.drawingRef?.pointY ?? 100) + 5}
-                textAnchor="middle"
-                fontSize={13}
-                fontWeight="bold"
-                fontFamily="var(--font-mono)"
-                fill="var(--color-btn-text)"
-              >
-                R{idx + 1}
-              </text>
-            </g>
-          ))}
+            </foreignObject>
+          </g>
 
           {/* Pending draft pin preview */}
           {pendingDrawingRef &&
@@ -255,7 +469,7 @@ export function ReviewDrawingOverlay({
             )}
         </svg>
 
-        <p className="flex flex-wrap items-center justify-between gap-2 font-mono text-[13px] text-muted tabular-nums">
+        <p className="flex flex-wrap items-center justify-between gap-2 font-mono text-meta text-muted tabular-nums">
           <span>
             {(activeDrawing.vectorObjects ?? []).length}{' '}
             {(activeDrawing.vectorObjects ?? []).length === 1 ? 'shape' : 'shapes'} ·{' '}

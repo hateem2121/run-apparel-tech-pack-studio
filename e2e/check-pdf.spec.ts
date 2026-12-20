@@ -166,6 +166,13 @@ test('factory PDF studio prints settings grouped under the seven step names, swi
   await setView(page, 'simple');
   await openPdfStudio(page);
 
+  // Verify Drawing views to print checkbox group uses native fieldset + legend
+  await expect(page.getByRole('group', { name: 'Drawing views to print' })).toBeVisible();
+
+  // Open Brand tab and verify Top and bottom bars checkbox group uses native fieldset + legend
+  await page.getByRole('tab', { name: 'Brand', exact: true }).click();
+  await expect(page.getByRole('group', { name: 'Top and bottom bars' })).toBeVisible();
+
   // Open Sections tab inside Print settings and verify shared 7-step group names
   await page.getByRole('tab', { name: 'Sections', exact: true }).click();
   const studio = page.getByTestId('pdf-publishing-studio');

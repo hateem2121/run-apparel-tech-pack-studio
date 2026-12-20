@@ -14,7 +14,7 @@ import { threeDFindings } from './threeDEngine';
 
 export type ValidationSeverity = 'error' | 'warning' | 'info';
 
-export type ValidationCategory =
+type ValidationCategory =
   | 'invalid_measurement'
   | 'missing_field'
   | 'unit_contradiction'
@@ -56,12 +56,13 @@ export interface ValidationFinding {
   category: ValidationCategory;
   section: ValidationSection;
   entityId?: string;
+  field?: string;
   title: string;
   detail: string;
   remediationHint: string;
 }
 
-export interface SectionReadinessSummary {
+interface SectionReadinessSummary {
   section: ValidationSection;
   status: 'ready' | 'warnings' | 'critical_incomplete' | 'not_applicable';
   errorCount: number;
@@ -135,6 +136,7 @@ export function validateTechPackProject(
       severity: 'warning',
       category: 'missing_field',
       section: 'style',
+      field: 'productSummary',
       title: 'Missing Product Technical Summary',
       detail: `Style "${project.style.styleCode}" does not yet have a product construction summary.`,
       remediationHint: 'Provide a concise technical description of silhouette, intended end-use, and fabric hand.',
@@ -147,6 +149,7 @@ export function validateTechPackProject(
       severity: 'error',
       category: 'missing_field',
       section: 'style',
+      field: 'customCategoryName',
       title: 'Custom Category Name Required',
       detail: 'Project uses "User-Defined Custom Product Category" without specifying a custom category label.',
       remediationHint: `Specify a descriptive custom product category name in ${sharedStepName('style')}.`,
@@ -164,6 +167,7 @@ export function validateTechPackProject(
       severity: 'error',
       category: 'missing_grading',
       section: 'measurements',
+      field: 'baseSize',
       title: 'Exactly One Base Size Required',
       detail: `Size scale currently designates ${baseSizes.length} active base sizes.`,
       remediationHint: 'Designate exactly one applicable size in the size scale as the Base Size.',
@@ -187,6 +191,7 @@ export function validateTechPackProject(
       category: 'invalid_measurement',
       section: 'measurements',
       entityId: rows[0].id,
+      field: 'pomCode',
       title: 'Measurements share a code',
       detail: `These measurements need distinct codes: ${labels}.`,
       remediationHint: `Open ${sharedStepName('measurements')}. Select a measurement code to change it, then check any formulas using the old code.`,
@@ -213,6 +218,7 @@ export function validateTechPackProject(
       category: 'circular_dependency',
       section: 'measurements',
       entityId: cycle.pomId,
+      field: 'gradingFormula',
       title: `Circular Grading Formula Dependency on ${cycle.pomCode}`,
       detail: `POM "${cycle.pomCode}" participates in a circular formula reference chain: ${cycle.cyclePath.join(' -> ')}.`,
       remediationHint:
@@ -227,6 +233,7 @@ export function validateTechPackProject(
       category: 'invalid_measurement',
       section: 'measurements',
       entityId: measurement.id,
+      field: size === 'base size' ? 'baseSizeValue' : `gradedSize:${size}`,
       title: `${measurement.name}: ${size} must be greater than zero`,
       detail: 'Physical dimensions must be greater than zero.',
       remediationHint: 'Enter a positive dimension or clear the field if the value is unknown.',
@@ -242,6 +249,7 @@ export function validateTechPackProject(
         category: 'missing_grading',
         section: 'measurements',
         entityId: pom.id,
+        field: 'gradedValues',
         title: `Saved sizes for ${pom.pomCode} need recalculating`,
         detail: `Sizes ${outdatedSizes.join(', ')} for ${pom.pomCode} no longer match the grading rule.`,
         remediationHint: `Open ${sharedStepName('measurements')}, choose Recalculate sizes, review the numbers, then save the pack.`,
@@ -264,6 +272,7 @@ export function validateTechPackProject(
         category: 'missing_field',
         section: 'measurements',
         entityId: pom.id,
+        field: 'measurementMethod',
         title: `Missing Measurement Method on ${pom.pomCode}`,
         detail: `POM "${pom.pomCode} (${pom.name})" does not describe how the measurement is taken.`,
         remediationHint: 'Describe the exact landmark-to-landmark measurement method and garment tension state.',
@@ -278,6 +287,7 @@ export function validateTechPackProject(
         category: 'unit_contradiction',
         section: 'measurements',
         entityId: pom.id,
+        field: 'unit',
         title: `Mixed Measurement Unit on ${pom.pomCode}`,
         detail: `POM "${pom.pomCode} (${pom.name})" uses "${pom.unit}" while project base unit is "${project.baseMeasurementUnit}".`,
         remediationHint: `Convert ${pom.pomCode} to ${project.baseMeasurementUnit} so factory spec sheets remain uniform.`,
@@ -292,6 +302,7 @@ export function validateTechPackProject(
         category: 'missing_field',
         section: 'measurements',
         entityId: pom.id,
+        field: 'baseSizeValue',
         title: `Missing Base-Size Measurement for ${pom.pomCode}`,
         detail: `${pom.pomCode} (${pom.name}) has no base-size dimension value entered.`,
         remediationHint: 'Enter a measured or specification base-size dimension.',
@@ -303,6 +314,7 @@ export function validateTechPackProject(
         category: 'unverified_critical',
         section: 'measurements',
         entityId: pom.id,
+        field: 'verificationStatus',
         title: `Unverified Base Dimension for ${pom.pomCode}`,
         detail: `${pom.pomCode} has value ${pom.baseSizeValue.value} ${pom.unit} (${pom.baseSizeValue.origin}, status: ${pom.baseSizeValue.verificationStatus}) and awaits staff/sample verification.`,
         remediationHint: 'Verify physical sample or pattern spec and record verification provenance.',
@@ -317,6 +329,7 @@ export function validateTechPackProject(
         category: 'missing_field',
         section: 'measurements',
         entityId: pom.id,
+        field: pom.toleranceMinus.value === null ? 'toleranceMinus' : 'tolerancePlus',
         title: `Missing Tolerance Bounds on ${pom.pomCode}`,
         detail: `${pom.pomCode} is missing minus or plus manufacturing tolerance values.`,
         remediationHint: 'Specify explicit +/- tolerances (e.g., -0.5 / +0.5 cm) for quality control inspection.',
@@ -340,6 +353,7 @@ export function validateTechPackProject(
           category: isFormula ? 'invalid_formula' : 'missing_grading',
           section: 'measurements',
           entityId: pom.id,
+          field: isFormula ? 'gradingFormula' : 'stepIncrement',
           title: `Check the ${isFormula ? 'formula' : 'size steps'} for ${pom.pomCode}`,
           detail: [...errorsByMessage].map(([message, sizes]) => `Sizes ${sizes.join(', ')}. ${message}`).join(' '),
           remediationHint: isFormula
@@ -356,6 +370,7 @@ export function validateTechPackProject(
         category: 'missing_grading',
         section: 'measurements',
         entityId: pom.id,
+        field: 'stepIncrement',
         title: `Missing Step Increment on ${pom.pomCode}`,
         detail: `${pom.pomCode} is set to Incremental Grading but has no step increment value.`,
         remediationHint: 'Provide a numeric grading step increment or switch to Manual grading.',
@@ -381,6 +396,7 @@ export function validateTechPackProject(
           category: 'missing_grading',
           section: 'measurements',
           entityId: pom.id,
+          field: `gradedSize:${missingSizes[0].code}`,
           title: `Incomplete Size Grading on ${pom.pomCode}`,
           detail: `${pom.pomCode} is missing graded values for size(s): ${missingSizes.map((s) => s.code).join(', ')}.`,
           remediationHint: 'Enter graded values manually or run Grading Recalculation.',
@@ -404,6 +420,7 @@ export function validateTechPackProject(
         category: 'bom_inconsistency',
         section: 'materials',
         entityId: mat.id,
+        field: 'materialCode',
         title: code ? `Repeated material code “${mat.materialCode.trim()}”` : 'Material code missing',
         detail: 'Each material needs its own code so the parts list and the factory file can show the right material.',
         remediationHint: 'Give this material a code that is different from every other material in the pack.',
@@ -417,6 +434,7 @@ export function validateTechPackProject(
         category: 'material_composition_error',
         section: 'materials',
         entityId: mat.id,
+        field: 'compositionFibers',
         title: `Invalid Fiber Composition Total on ${mat.materialCode}`,
         detail: fiberCheck.message,
         remediationHint: 'Adjust fiber percentages so all components are positive and sum to 100% (±0.05%).',
@@ -428,6 +446,7 @@ export function validateTechPackProject(
         category: 'material_composition_error',
         section: 'materials',
         entityId: mat.id,
+        field: 'compositionFibers',
         title: `Material "${mat.materialCode}" Marked Complete With Invalid Fiber Sum`,
         detail: fiberCheck.message,
         remediationHint:
@@ -440,6 +459,7 @@ export function validateTechPackProject(
         category: 'material_composition_error',
         section: 'materials',
         entityId: mat.id,
+        field: 'compositionFibers',
         title: `Incomplete Fiber Composition on ${mat.materialCode}`,
         detail: fiberCheck.message,
         remediationHint: 'Complete the fiber composition breakdown so percentages sum to 100% (±0.05%).',
@@ -456,6 +476,7 @@ export function validateTechPackProject(
       severity: 'warning',
       category: 'colorway_discrepancy',
       section: 'colorways',
+      field: 'colorways',
       title: 'No Colorways Defined',
       detail: 'Project does not specify any production colorways.',
       remediationHint: 'Add at least one colorway variant with colour reference code.',
@@ -472,6 +493,7 @@ export function validateTechPackProject(
         category: 'bom_inconsistency',
         section: 'bom',
         entityId: bom.id,
+        field: 'partCode',
         title: `Duplicate BOM Part Code "${bom.partCode}"`,
         detail: `Multiple BOM entries use part code "${bom.partCode}", causing ambiguous purchasing and construction references.`,
         remediationHint: 'Assign a unique part code to each BOM component (e.g., FAB-01, FAB-02, ZIP-01).',
@@ -493,6 +515,7 @@ export function validateTechPackProject(
         category: 'bom_inconsistency',
         section: 'bom',
         entityId: bom.id,
+        field: 'composition',
         title: `Missing Material Composition on ${bom.partCode}`,
         detail: `BOM item "${bom.partCode} (${bom.componentName})" has no fiber or material composition specified.`,
         remediationHint:
@@ -508,6 +531,7 @@ export function validateTechPackProject(
         category: 'bom_inconsistency',
         section: 'bom',
         entityId: bom.id,
+        field: 'consumptionPerUnit',
         title: `Unestimated Material Consumption on ${bom.partCode}`,
         detail: `BOM item "${bom.partCode}" does not yet have a unit consumption estimate.`,
         remediationHint: 'Record estimated consumption per unit for costing and marker planning.',
@@ -519,6 +543,7 @@ export function validateTechPackProject(
         category: 'bom_inconsistency',
         section: 'bom',
         entityId: bom.id,
+        field: 'consumptionPerUnit',
         title: `Check the usual amount for ${bom.partCode}`,
         detail: `The saved amount is ${usualAmount} ${bom.consumptionUnit}.`,
         remediationHint: `Enter an amount greater than zero and no more than ${MAX_DIMENSION_MAGNITUDE.toLocaleString('en')}.`,
@@ -536,6 +561,7 @@ export function validateTechPackProject(
           category: 'bom_inconsistency',
           section: 'bom',
           entityId: bom.id,
+          field: 'sizeVariants',
           title: `Check the amount for ${bom.partCode} in size ${size.code}`,
           detail: `The saved amount is ${amount} ${bom.consumptionUnit}.`,
           remediationHint: `Enter an amount from 0 to ${MAX_DIMENSION_MAGNITUDE.toLocaleString('en')}, or leave the size blank to use the usual amount.`,
@@ -549,6 +575,7 @@ export function validateTechPackProject(
         category: 'bom_inconsistency',
         section: 'bom',
         entityId: bom.id,
+        field: 'wasteAllowancePct',
         title: `Waste allowance outside 0–100% on ${bom.partCode}`,
         detail: `The saved waste allowance is ${wasteAllowance}%.`,
         remediationHint: 'Enter a percentage from 0 to 100, or leave it blank until known.',
@@ -564,6 +591,7 @@ export function validateTechPackProject(
           category: 'colorway_discrepancy',
           section: 'bom',
           entityId: bom.id,
+          field: 'colorwayMappings',
           title: `Missing Colorway Mapping on ${bom.partCode} for ${cw.name}`,
           detail: `BOM component "${bom.partCode}" does not specify the dye/trim shade for active colorway "${cw.code} - ${cw.name}".`,
           remediationHint: 'Assign the specific component shade or Pantone code per colorway.',
@@ -581,6 +609,7 @@ export function validateTechPackProject(
       severity: 'warning',
       category: 'incomplete_construction',
       section: 'construction',
+      field: 'constructionSpecs',
       title: 'No Seam or Stitch Construction Specifications',
       detail: 'Project has no construction or seam assembly instructions recorded.',
       remediationHint: 'Add stitch types (ISO 4915), seam types (ISO 4916), and SPI / seam allowance details.',
@@ -594,6 +623,7 @@ export function validateTechPackProject(
           category: 'incomplete_construction',
           section: 'construction',
           entityId: con.id,
+          field: !con.stitchTypeIsoCode.trim() ? 'stitchTypeIsoCode' : 'seamType',
           title: `Incomplete Stitch/Seam Spec on ${con.operationCode}`,
           detail: `Operation "${con.operationCode} (${con.areaOrSeam})" is missing stitch type or seam structure.`,
           remediationHint: 'Provide stitch class and seam construction detail.',
@@ -613,6 +643,7 @@ export function validateTechPackProject(
         category: 'artwork_placement_issue',
         section: 'artwork',
         entityId: dec.id,
+        field: 'dimensionsSpec',
         title: `Missing Artwork Dimensions on ${dec.code}`,
         detail: `Artwork "${dec.code} (${dec.name})" is missing explicit width/height dimensions.`,
         remediationHint: 'Specify exact width and height artwork dimensions and placement reference landmarks.',
@@ -628,6 +659,7 @@ export function validateTechPackProject(
         category: 'artwork_placement_issue',
         section: 'artwork',
         entityId: dec.id,
+        field: 'isPositionManufacturingApproved',
         title: `Artwork "${dec.code}" Verified Without Manufacturing Position Approval`,
         detail: `Artwork "${dec.code}" is marked ${dec.verificationStatus}, but its placement position is still flagged as visual preview only.`,
         remediationHint: 'Confirm placement reference landmarks and mark positioning as manufacturing-approved.',
@@ -643,6 +675,7 @@ export function validateTechPackProject(
         category: 'label_packaging_gap',
         section: 'labels_packaging',
         entityId: lbl.id,
+        field: 'dimensionsSpec',
         title: `Missing Dimensions on Label/Packaging Spec (${lbl.type})`,
         detail: `Label/packaging record "${lbl.type}" at "${lbl.placement}" has no dimensions entered.`,
         remediationHint: 'Specify label/packaging dimensions (e.g., 40 mm x 25 mm) and attachment method.',
@@ -658,6 +691,7 @@ export function validateTechPackProject(
         category: 'quality_verification_gap',
         section: 'quality',
         entityId: qa.id,
+        field: !qa.actualResult.value ? 'actualResult' : 'supportingEvidenceNote',
         title: `Verified Quality Requirement "${qa.code}" Missing Test Result or Evidence`,
         detail: `Quality requirement "${qa.code} (${qa.requiredSpecification})" is marked accepted_verified without recorded actual test results and supporting evidence.`,
         remediationHint:

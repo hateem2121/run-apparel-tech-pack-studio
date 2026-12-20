@@ -24,8 +24,10 @@ import { Select, SelectItem } from '../../components/Select';
 import { SelectWithCustom } from '../../components/SelectWithCustom';
 import { Sheet } from '../../components/Sheet';
 import { StatusChip } from '../../components/StatusChip';
+import { StatusMessage } from '../../components/StatusMessage';
 import { TextField } from '../../components/TextField';
 import { SEWING_STEP } from '../../copy/terms';
+import { VALIDATION_HIGHLIGHT_RING } from '../focusTarget';
 import {
   addDrawstring,
   addQualityCheck,
@@ -44,6 +46,8 @@ export type QualityTabProps = {
   actorId: string;
   onChange(next: TechPackProject): void;
   onCreateSample?: (project: TechPackProject) => Promise<void>;
+  highlightedEntityId?: string | null;
+  onClearHighlight?: () => void;
 };
 
 const now = () => new Date().toISOString();
@@ -338,7 +342,7 @@ function ChildrensWearSheet({
                 </Button>
               )}
             </div>
-            <p className="text-[15px] text-muted">
+            <p className="text-label text-muted">
               No hood or neck drawstrings up to size 12 in US/Canada. Waist or hem strings max{' '}
               {WAIST_DRAWSTRING_LIMIT_MM} mm (~3 in) outside the channel.
             </p>
@@ -444,7 +448,14 @@ function ChildrensWearSheet({
   );
 }
 
-export function QualityTab({ project, isReadOnly, actorId, onChange }: QualityTabProps) {
+export function QualityTab({
+  project,
+  isReadOnly,
+  actorId,
+  onChange,
+  highlightedEntityId,
+  onClearHighlight,
+}: QualityTabProps) {
   const [editingQaId, setEditingQaId] = useState<string | null>(null);
   const [childOpen, setChildOpen] = useState(false);
   const [status, setStatus] = useState('');
@@ -456,11 +467,7 @@ export function QualityTab({ project, isReadOnly, actorId, onChange }: QualityTa
 
   return (
     <div className="flex flex-col gap-6">
-      {status && (
-        <p role="status" aria-live="polite" className="sr-only">
-          {status}
-        </p>
-      )}
+      <StatusMessage message={status} tone="info" visuallyHidden />
 
       {/* 1. Quality & lab tests */}
       <section aria-labelledby="sewing-qa-title" className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6">
@@ -469,7 +476,7 @@ export function QualityTab({ project, isReadOnly, actorId, onChange }: QualityTa
             <h3 id="sewing-qa-title" className="text-body font-bold">
               {SEWING_STEP.qualityTitle} ({list.length})
             </h3>
-            <p className="text-[15px] text-muted">{SEWING_STEP.qualityHelp}</p>
+            <p className="text-label text-muted">{SEWING_STEP.qualityHelp}</p>
           </div>
           {!isReadOnly && (
             <Button
@@ -487,19 +494,32 @@ export function QualityTab({ project, isReadOnly, actorId, onChange }: QualityTa
         </div>
 
         {list.length === 0 ? (
-          <p className="text-[15px] text-muted">{SEWING_STEP.noQuality}</p>
+          <p className="text-label text-muted">{SEWING_STEP.noQuality}</p>
         ) : (
           <ul className="grid gap-3 sm:grid-cols-2">
             {list.map((qa) => (
-              <li key={qa.id} className="flex flex-col justify-between gap-3 rounded-card bg-raised p-4">
+              <li
+                key={qa.id}
+                data-entity-id={qa.id}
+                tabIndex={-1}
+                data-validation-highlight={highlightedEntityId === qa.id ? 'true' : undefined}
+                onBlur={(e) => {
+                  if (highlightedEntityId === qa.id && !e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    onClearHighlight?.();
+                  }
+                }}
+                className={`flex flex-col justify-between gap-3 rounded-card bg-raised p-4 outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+                  highlightedEntityId === qa.id ? VALIDATION_HIGHLIGHT_RING : ''
+                }`}
+              >
                 <div className="flex flex-col gap-1">
                   <p className="font-semibold text-body [overflow-wrap:anywhere]">
                     <span className="font-mono">{qa.code}</span> · {QUALITY_CATEGORY_NAMES[qa.category]}
                   </p>
-                  <p className="text-[15px] text-muted [overflow-wrap:anywhere]">
+                  <p className="text-label text-muted [overflow-wrap:anywhere]">
                     {qa.requiredSpecification || 'Specification not written yet'}
                   </p>
-                  {qa.testMethodStandard && <p className="font-mono text-[15px] text-muted">{qa.testMethodStandard}</p>}
+                  {qa.testMethodStandard && <p className="font-mono text-label text-muted">{qa.testMethodStandard}</p>}
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <StatusChip
@@ -574,7 +594,7 @@ export function QualityTab({ project, isReadOnly, actorId, onChange }: QualityTa
           {SEWING_STEP.standardsTitle} ({Object.keys(OFFICIAL_STANDARDS_REFERENCES).length})
         </summary>
         <div className="mt-4 flex flex-col gap-4">
-          <ul className="grid gap-2 text-[15px] sm:grid-cols-2">
+          <ul className="grid gap-2 text-label sm:grid-cols-2">
             {Object.values(OFFICIAL_STANDARDS_REFERENCES).map((std) => (
               <li key={std.code} className="rounded-card bg-raised p-3">
                 <span className="font-mono font-semibold text-text">{std.code}</span>

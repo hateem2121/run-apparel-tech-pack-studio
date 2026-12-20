@@ -20,9 +20,9 @@ import {
 import { NotFoundError, type SqliteTechPackStore } from './sqliteRepository';
 import { sanitizeSvgWithXmlAllowlist } from './svgSanitizer';
 
-export const MAX_ASSET_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
+const MAX_ASSET_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 
-export const ALLOWED_ASSET_MIME_TYPES = new Set<string>([
+const ALLOWED_ASSET_MIME_TYPES = new Set<string>([
   'image/svg+xml',
   'image/png',
   'image/jpeg',
@@ -42,7 +42,7 @@ export const ALLOWED_ASSET_MIME_TYPES = new Set<string>([
 ]);
 
 /** Apparel vector, embroidery, and layered artwork extensions allowed with safe binary download. */
-export const ALLOWED_APPAREL_DESIGN_EXTENSIONS = new Set<string>([
+const ALLOWED_APPAREL_DESIGN_EXTENSIONS = new Set<string>([
   '.ai',
   '.eps',
   '.dst',
@@ -54,7 +54,7 @@ export const ALLOWED_APPAREL_DESIGN_EXTENSIONS = new Set<string>([
   '.dxf',
 ]);
 
-export const BLOCKED_DANGEROUS_EXTENSIONS = new Set<string>([
+const BLOCKED_DANGEROUS_EXTENSIONS = new Set<string>([
   '.exe',
   '.sh',
   '.bat',
@@ -90,8 +90,8 @@ export const BLOCKED_DANGEROUS_EXTENSIONS = new Set<string>([
   '.pptm',
 ]);
 
-export const MAX_SVG_NODE_COUNT = 5000;
-export const MAX_SVG_PATH_LENGTH = 65536;
+const MAX_SVG_NODE_COUNT = 5000;
+const MAX_SVG_PATH_LENGTH = 65536;
 
 export interface SvgSecurityAuditResult {
   sanitizedSvg: string;

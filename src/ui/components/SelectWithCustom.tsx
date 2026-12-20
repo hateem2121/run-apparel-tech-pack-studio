@@ -3,7 +3,7 @@ import { TextField } from './TextField';
 
 export const CUSTOM_OPTION_LABEL = 'Not listed — type your own…';
 
-export type SelectWithCustomOption = {
+type SelectWithCustomOption = {
   id: string;
   label: string;
 };

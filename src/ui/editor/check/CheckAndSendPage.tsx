@@ -1,6 +1,6 @@
 import { ArrowUpRight, Download, FileDiff, FileText, History, MoreHorizontal, RefreshCw, Send } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ProjectAssetRecord, ProjectRevisionRecord, TechPackProject } from '../../../domain/schemas';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import type { ProjectAssetRecord, ProjectRevisionSummary, TechPackProject } from '../../../domain/schemas';
 import type { EnrichedSubmissionSummary, FeedbackSection } from '../../../domain/submissionWorkflowSchemas';
 import type { ValidationFinding, ValidationReadinessReport } from '../../../domain/validationEngine';
 import { ApiRequestError, techPackApiClient } from '../../../services/apiClient';
@@ -29,7 +29,7 @@ import { SubmissionDetailSheet } from './SubmissionDetailSheet';
 
 export interface CheckAndSendPageProps {
   project: TechPackProject;
-  revisions: ProjectRevisionRecord[];
+  revisions: ProjectRevisionSummary[];
   activeActor: ActorIdentity;
   validationReport: ValidationReadinessReport;
   isReadOnly: boolean;
@@ -87,20 +87,23 @@ export function CheckAndSendPage({
   const [showComparison, setShowComparison] = useState(false);
   const compareWrapRef = useRef<HTMLSpanElement>(null);
 
+  const baseId = useId();
+  const findingsListId = `${baseId}-priority-findings`;
+  const revisionsListId = `${baseId}-saved-versions`;
   const [showAllFindings, setShowAllFindings] = useState(false);
   const [showAllRevisions, setShowAllRevisions] = useState(false);
   const [revisionNotesInput, setRevisionNotesInput] = useState('');
   const [savingSnapshot, setSavingSnapshot] = useState(false);
-  const [restoreTarget, setRestoreTarget] = useState<ProjectRevisionRecord | null>(null);
+  const [restoreTarget, setRestoreTarget] = useState<ProjectRevisionSummary | null>(null);
   const [isRestoring, setIsRestoring] = useState(false);
 
   const [withdrawTarget, setWithdrawTarget] = useState<EnrichedSubmissionSummary | null>(null);
   const [withdrawReason, setWithdrawReason] = useState('');
   const [withdrawError, setWithdrawError] = useState<string | null>(null);
   const [isWithdrawing, setIsWithdrawing] = useState(false);
-  const [downloadingFormat, setDownloadingFormat] = useState<'xlsx' | 'csv' | 'zip' | null>(null);
+  const [downloadingFormat, setDownloadingFormat] = useState<'xlsx' | 'csv' | 'pom-csv' | 'zip' | null>(null);
 
-  const handleDownloadStructuredExport = async (format: 'xlsx' | 'csv' | 'zip') => {
+  const handleDownloadStructuredExport = async (format: 'xlsx' | 'csv' | 'pom-csv' | 'zip') => {
     if (downloadingFormat) return;
     setDownloadingFormat(format);
     try {
@@ -109,7 +112,9 @@ export function CheckAndSendPage({
           ? await techPackApiClient.downloadProjectExcel(project.id)
           : format === 'csv'
             ? await techPackApiClient.downloadProjectBomCsv(project.id)
-            : await techPackApiClient.downloadProjectAssetsZip(project.id);
+            : format === 'pom-csv'
+              ? await techPackApiClient.downloadProjectPomCsv(project.id)
+              : await techPackApiClient.downloadProjectAssetsZip(project.id);
       downloadBlob(result.blob, result.fileName);
       onStatusMessage?.('success', `Downloaded ${result.fileName}.`);
     } catch (err) {
@@ -144,8 +149,9 @@ export function CheckAndSendPage({
     void loadHistoryAndAssets();
   }, [loadHistoryAndAssets]);
 
+  const lastReviewOpenRef = useRef<number | undefined>(undefined);
   useEffect(() => {
-    void reviewOpenRequest;
+    lastReviewOpenRef.current = reviewOpenRequest;
     if (initialSelectedSubmissionId) {
       setInspectedSubmissionId(initialSelectedSubmissionId);
     }
@@ -264,11 +270,11 @@ export function CheckAndSendPage({
           <div className="flex max-w-prose flex-col gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <StatusChip tone={readiness.tone}>{readiness.label}</StatusChip>
-              <span className="font-mono text-[13px] text-muted tabular-nums">
+              <span className="font-mono text-meta text-muted tabular-nums">
                 {project.revisionLabel} (Rev #{project.revisionNumber})
               </span>
             </div>
-            <p className="text-[15px] text-muted">{readiness.help}</p>
+            <p className="text-label text-muted">{readiness.help}</p>
           </div>
 
           <div className="flex flex-wrap gap-2">
@@ -299,7 +305,7 @@ export function CheckAndSendPage({
                 </Button>
               }
               onAction={(key) => {
-                if (key === 'xlsx' || key === 'csv' || key === 'zip') {
+                if (key === 'xlsx' || key === 'csv' || key === 'pom-csv' || key === 'zip') {
                   void handleDownloadStructuredExport(key);
                 }
               }}
@@ -313,6 +319,11 @@ export function CheckAndSendPage({
                   id: 'csv',
                   textValue: 'Materials & trims CSV (.csv)',
                   content: 'Materials & trims CSV (.csv)',
+                },
+                {
+                  id: 'pom-csv',
+                  textValue: 'Measurements (POM) CSV (.csv)',
+                  content: 'Measurements (POM) CSV (.csv)',
                 },
                 {
                   id: 'zip',
@@ -351,14 +362,14 @@ export function CheckAndSendPage({
 
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="flex flex-col gap-1 rounded-card bg-wash p-4">
-            <span className="text-[13px] text-muted">Working draft (private)</span>
-            <span className="text-[15px] font-semibold text-text">
+            <span className="text-meta text-muted">Working draft (private)</span>
+            <span className="text-label font-semibold text-text">
               {project.revisionLabel} · {draftSaved ? 'Saved' : 'Unsaved edits'}
             </span>
           </div>
           <div className="flex flex-col gap-1 rounded-card bg-wash p-4">
-            <span className="text-[13px] text-muted">Latest sent copy (locked)</span>
-            <span className="text-[15px] font-semibold text-text">
+            <span className="text-meta text-muted">Latest sent copy (locked)</span>
+            <span className="text-label font-semibold text-text">
               {submissions[0]
                 ? `Submission #${submissions[0].submissionSequence} · ${submissionStateShortLabel(submissions[0].submissionState)}`
                 : 'Not sent yet'}
@@ -386,48 +397,56 @@ export function CheckAndSendPage({
         className="flex flex-col gap-4 rounded-panel bg-surface p-5 sm:p-6"
       >
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h3 className="text-[18px] font-bold text-text">{CHECK_SEND.missingHeading}</h3>
-          <span className="font-mono text-[13px] text-muted tabular-nums">
+          <h3 className="text-subhead font-bold text-text">{CHECK_SEND.missingHeading}</h3>
+          <span className="font-mono text-meta text-muted tabular-nums">
             {validationReport.counts.errors} missing · {validationReport.counts.warnings} to check
           </span>
         </div>
 
         {priorityFindings.length === 0 ? (
-          <p className="text-[15px] text-muted">{CHECK_SEND.nothingMissing}</p>
+          <p className="text-label text-muted">{CHECK_SEND.nothingMissing}</p>
         ) : (
           <div className="flex flex-col gap-4">
-            {groupedVisibleFindings.map((group) => (
-              <div key={group.stepKey} className="flex flex-col gap-2">
-                <h4 className="text-[15px] font-semibold text-muted">{group.stepName}</h4>
-                <ul className="flex flex-col gap-2">
-                  {group.items.map((finding) => (
-                    <li key={finding.id}>
-                      <button
-                        type="button"
-                        data-testid="check-finding-button"
-                        onClick={() => onJumpToFinding(finding)}
-                        className="flex min-h-11 w-full cursor-pointer items-start justify-between gap-3 rounded-card bg-wash p-4 text-left outline-hidden transition-colors duration-(--ui) ease-ui hover:bg-raised focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
-                      >
-                        <div className="flex min-w-0 flex-1 flex-col gap-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <StatusChip tone={severityTone(finding.severity)}>
-                              {severityLabel(finding.severity)}
-                            </StatusChip>
-                            <span className="text-[15px] font-semibold text-text">{finding.title}</span>
+            <div id={findingsListId} className="flex flex-col gap-4">
+              {groupedVisibleFindings.map((group) => (
+                <div key={group.stepKey} className="flex flex-col gap-2">
+                  <h4 className="text-label font-semibold text-muted">{group.stepName}</h4>
+                  <ul className="flex flex-col gap-2">
+                    {group.items.map((finding) => (
+                      <li key={finding.id}>
+                        <button
+                          type="button"
+                          data-testid="check-finding-button"
+                          onClick={() => onJumpToFinding(finding)}
+                          className="flex min-h-11 w-full cursor-pointer items-start justify-between gap-3 rounded-card bg-wash p-4 text-left outline-hidden transition-colors duration-(--ui) ease-ui hover:bg-raised focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
+                        >
+                          <div className="flex min-w-0 flex-1 flex-col gap-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <StatusChip tone={severityTone(finding.severity)}>
+                                {severityLabel(finding.severity)}
+                              </StatusChip>
+                              <span className="text-label font-semibold text-text">{finding.title}</span>
+                            </div>
+                            <span className="text-label text-muted">{finding.remediationHint}</span>
                           </div>
-                          <span className="text-[15px] text-muted">{finding.remediationHint}</span>
-                        </div>
-                        <ArrowUpRight aria-hidden className="mt-1 size-5 shrink-0 text-muted" />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
+                          <ArrowUpRight aria-hidden className="mt-1 size-5 shrink-0 text-muted" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
 
             {priorityFindings.length > INITIAL_PRIORITY_FINDINGS && (
               <div>
-                <Button size="small" variant="quiet" onPress={() => setShowAllFindings((open) => !open)}>
+                <Button
+                  size="small"
+                  variant="quiet"
+                  isExpanded={showAllFindings}
+                  aria-controls={findingsListId}
+                  onPress={() => setShowAllFindings((open) => !open)}
+                >
                   {showAllFindings ? 'Show fewer items' : `Show all ${priorityFindings.length} items`}
                 </Button>
               </div>
@@ -437,7 +456,7 @@ export function CheckAndSendPage({
 
         {infoFindings.length > 0 && (
           <details className="rounded-card bg-wash px-4 py-1">
-            <summary className="flex min-h-11 cursor-pointer items-center text-[15px] font-semibold text-text">
+            <summary className="flex min-h-11 cursor-pointer items-center text-label font-semibold text-text">
               Optional notes ({infoFindings.length})
             </summary>
             <ul className="flex flex-col gap-2 pb-3">
@@ -450,8 +469,8 @@ export function CheckAndSendPage({
                     className="flex min-h-11 w-full cursor-pointer items-start justify-between gap-3 rounded-card bg-surface p-3 text-left outline-hidden hover:bg-raised focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
                   >
                     <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                      <span className="text-[15px] font-semibold text-text">{finding.title}</span>
-                      <span className="text-[15px] text-muted">{finding.remediationHint}</span>
+                      <span className="text-label font-semibold text-text">{finding.title}</span>
+                      <span className="text-label text-muted">{finding.remediationHint}</span>
                     </div>
                     <ArrowUpRight aria-hidden className="mt-1 size-4 shrink-0 text-muted" />
                   </button>
@@ -469,10 +488,10 @@ export function CheckAndSendPage({
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-col gap-1">
-            <h3 className="text-[18px] font-bold text-text">
+            <h3 className="text-subhead font-bold text-text">
               {CHECK_SEND.historyHeading} ({submissions.length})
             </h3>
-            <p className="text-[15px] text-muted">{CHECK_SEND.historyHelp}</p>
+            <p className="text-label text-muted">{CHECK_SEND.historyHelp}</p>
           </div>
           <Button size="small" variant="quiet" isDisabled={isLoading} onPress={() => void loadHistoryAndAssets()}>
             <RefreshCw aria-hidden className="size-4" />
@@ -492,13 +511,13 @@ export function CheckAndSendPage({
         )}
 
         {loadError && (
-          <p role="alert" className="rounded-card bg-wash p-4 text-[15px] text-danger">
+          <p role="alert" className="rounded-card bg-wash p-4 text-label text-danger">
             {loadError}
           </p>
         )}
 
         {submissions.length === 0 ? (
-          <p className="rounded-card bg-wash p-4 text-[15px] text-muted">{CHECK_SEND.emptyHistory}</p>
+          <p className="rounded-card bg-wash p-4 text-label text-muted">{CHECK_SEND.emptyHistory}</p>
         ) : (
           <ul className="flex flex-col gap-3">
             {submissions.map((sub) => {
@@ -529,18 +548,18 @@ export function CheckAndSendPage({
                   <div className="flex min-w-0 flex-1 flex-col gap-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <h4 className="text-body font-bold text-text">Submission #{sub.submissionSequence}</h4>
-                      <span className="font-mono text-[13px] text-muted tabular-nums">Rev {sub.submittedRevision}</span>
+                      <span className="font-mono text-meta text-muted tabular-nums">Rev {sub.submittedRevision}</span>
                       <StatusChip tone={submissionStatusTone(sub.submissionState)}>
                         {nextRound
                           ? `${submissionStateShortLabel(sub.submissionState)} by #${nextRound}`
                           : submissionStateShortLabel(sub.submissionState)}
                       </StatusChip>
                     </div>
-                    <p className="text-[15px] text-muted">
+                    <p className="text-label text-muted">
                       {sub.submittedByName} ·{' '}
                       <time dateTime={sub.submittedAt}>{new Date(sub.submittedAt).toLocaleString()}</time>
                     </p>
-                    <p className="text-[15px] text-muted">
+                    <p className="text-label text-muted">
                       {factoryApprovalLabel(sub.factoryApprovalStatus)} ·{' '}
                       {sub.submissionState === 'revision_requested' && sub.totalFeedbackCount === 0
                         ? 'Changes requested — open to read notes'
@@ -596,11 +615,11 @@ export function CheckAndSendPage({
         className="flex flex-col gap-4 rounded-panel bg-surface p-5 sm:p-6"
       >
         <div className="flex flex-col gap-1">
-          <h3 className="flex items-center gap-2 text-[18px] font-bold text-text">
+          <h3 className="flex items-center gap-2 text-subhead font-bold text-text">
             <History aria-hidden className="size-5 text-accent" />
             {CHECK_SEND.versionsHeading} ({revisions.length})
           </h3>
-          <p className="text-[15px] text-muted">{CHECK_SEND.versionsHelp}</p>
+          <p className="text-label text-muted">{CHECK_SEND.versionsHelp}</p>
         </div>
 
         {!isReadOnly && (
@@ -620,14 +639,14 @@ export function CheckAndSendPage({
         )}
 
         {revisions.length > 0 && (
-          <ul className="flex flex-col gap-2">
+          <ul id={revisionsListId} className="flex flex-col gap-2">
             {visibleRevisions.map((rev) => (
               <li key={rev.id} className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash p-4">
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="font-mono text-[15px] font-semibold text-text tabular-nums">
+                  <span className="font-mono text-label font-semibold text-text tabular-nums">
                     {rev.revisionLabel} (Rev #{rev.revisionNumber})
                   </span>
-                  <span className="text-[15px] text-muted">{rev.revisionNotes}</span>
+                  <span className="text-label text-muted">{rev.revisionNotes}</span>
                 </div>
                 {!isReadOnly && (
                   <Button size="small" onPress={() => setRestoreTarget(rev)}>
@@ -641,7 +660,13 @@ export function CheckAndSendPage({
 
         {revisions.length > INITIAL_REVISIONS && (
           <div>
-            <Button size="small" variant="quiet" onPress={() => setShowAllRevisions((open) => !open)}>
+            <Button
+              size="small"
+              variant="quiet"
+              isExpanded={showAllRevisions}
+              aria-controls={revisionsListId}
+              onPress={() => setShowAllRevisions((open) => !open)}
+            >
               {showAllRevisions ? 'Show fewer versions' : `Show all ${revisions.length} versions`}
             </Button>
           </div>
@@ -659,13 +684,13 @@ export function CheckAndSendPage({
       >
         {(close) => (
           <div className="flex flex-col gap-4">
-            <p className="text-[15px] text-muted">{CHECK_SEND.restoreBody}</p>
+            <p className="text-label text-muted">{CHECK_SEND.restoreBody}</p>
             {restoreTarget && (
               <div className="flex flex-col gap-0.5 rounded-card bg-wash p-4">
-                <span className="font-mono text-[15px] font-semibold text-text">
+                <span className="font-mono text-label font-semibold text-text">
                   {restoreTarget.revisionLabel} (Rev #{restoreTarget.revisionNumber})
                 </span>
-                <span className="text-[15px] text-muted">{restoreTarget.revisionNotes}</span>
+                <span className="text-label text-muted">{restoreTarget.revisionNotes}</span>
               </div>
             )}
             <div className="flex flex-wrap justify-end gap-2">
@@ -696,7 +721,7 @@ export function CheckAndSendPage({
       >
         {(close) => (
           <div className="flex flex-col gap-4">
-            <p className="text-[15px] text-muted">{CHECK_SEND.withdrawHelp}</p>
+            <p className="text-label text-muted">{CHECK_SEND.withdrawHelp}</p>
             <TextField
               label={CHECK_SEND.withdrawReasonLabel}
               multiline

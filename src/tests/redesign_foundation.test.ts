@@ -21,7 +21,9 @@ function useMemoryStorage(): Map<string, string> {
   return items;
 }
 
-const { readEditorView, writeEditorView } = await import('../ui/editor/viewPreference.ts');
+const { readEditorView, writeEditorView, readMeasurementLayout, writeMeasurementLayout } = await import(
+  '../ui/editor/viewPreference.ts'
+);
 const { parseMeasureInput } = await import('../ui/components/measureInput.ts');
 const { fleschKincaidGrade, countSyllables } = await import('../ui/copy/readingLevel.ts');
 const { TERMS, HELP, termLabel } = await import('../ui/copy/terms.ts');
@@ -123,6 +125,42 @@ test('a damaged stored value falls back to simple', () => {
   assert.equal(readEditorView('u1'), 'simple');
 });
 
+test('readMeasurementLayout seeds from legacy editorViewByUser and project editingMode', () => {
+  const items = useMemoryStorage();
+  assert.equal(readMeasurementLayout('u1', 'professional'), 'table');
+  assert.equal(readMeasurementLayout('u1', 'guided'), 'cards');
+  assert.equal(readMeasurementLayout('u1'), 'cards');
+
+  // Existing table users stored in legacy editorViewByUser keep their preference.
+  items.set('run_tp_workspace_prefs_v1', JSON.stringify({ editorViewByUser: { u1: 'expert', u2: 'simple' } }));
+  assert.equal(readMeasurementLayout('u1', 'guided'), 'table');
+  assert.equal(readMeasurementLayout('u2', 'professional'), 'cards');
+});
+
+test('writeMeasurementLayout persists independently from editorViewByUser and survives other pref saves', () => {
+  const items = useMemoryStorage();
+  items.set('run_tp_workspace_prefs_v1', JSON.stringify({ editorViewByUser: { u1: 'simple' } }));
+
+  writeMeasurementLayout('u1', 'table');
+  assert.equal(readMeasurementLayout('u1'), 'table');
+  assert.equal(readMeasurementLayout('u1', 'guided'), 'table');
+  assert.equal(readMeasurementLayout('u2'), 'cards');
+  // Legacy editorViewByUser is not mutated when Step 2 layout changes.
+  assert.equal(readEditorView('u1'), 'simple');
+
+  saveWorkspacePreferences({ tableDensity: 'comfortable' });
+  assert.equal(readMeasurementLayout('u1'), 'table');
+
+  // Damaged measurementLayoutByUser falls back to legacy editorViewByUser or cards.
+  items.set(
+    'run_tp_workspace_prefs_v1',
+    JSON.stringify({ measurementLayoutByUser: { u1: 'grid' }, editorViewByUser: { u1: 'expert' } }),
+  );
+  assert.equal(readMeasurementLayout('u1'), 'table');
+  items.set('run_tp_workspace_prefs_v1', JSON.stringify({ measurementLayoutByUser: { u1: 'grid' } }));
+  assert.equal(readMeasurementLayout('u1'), 'cards');
+});
+
 test('Final Gate: theme preference defaults to system, saves valid choices, and ignores damaged values', async () => {
   const items = useMemoryStorage();
   const dataset: Record<string, string | undefined> = {};
@@ -186,4 +224,48 @@ test('Final Gate: THEME copy is British, grade 6 or lower, and index.html no lon
   const indexHtml = fs.readFileSync(path.resolve('index.html'), 'utf8');
   assert.doesNotMatch(indexHtml, /<html[^>]*data-theme=/, 'index.html must not lock data-theme on <html>');
   assert.match(indexHtml, /run_techpack_theme/, 'index.html startup script restores saved theme before first paint');
+});
+
+test('TEMPLATE_LIBRARY copy is British, help texts are grade 6 or lower, and all sentences are grade 9 or lower', async () => {
+  const { TEMPLATE_LIBRARY } = await import('../ui/copy/terms.ts');
+  const helpStrings = [
+    TEMPLATE_LIBRARY.subtitle,
+    TEMPLATE_LIBRARY.emptyHelp,
+    TEMPLATE_LIBRARY.partsHelp,
+    TEMPLATE_LIBRARY.fixedParts,
+    TEMPLATE_LIBRARY.partConflictHelp,
+    TEMPLATE_LIBRARY.drawingDetailsHint,
+    TEMPLATE_LIBRARY.measurementsHelp,
+    TEMPLATE_LIBRARY.materialsHelp,
+    TEMPLATE_LIBRARY.includedStepsHelp,
+    TEMPLATE_LIBRARY.fillNextHelp,
+  ];
+  for (const text of helpStrings) {
+    assert.ok(fleschKincaidGrade(text) <= 6, `help grade ${fleschKincaidGrade(text).toFixed(1)} — "${text}"`);
+  }
+
+  const allSentences: string[] = [
+    ...helpStrings,
+    ...TEMPLATE_LIBRARY.fillNextItems,
+    TEMPLATE_LIBRARY.emptyMessage,
+    TEMPLATE_LIBRARY.partConflictTitle,
+    TEMPLATE_LIBRARY.partClash('Short sleeve', 'Long sleeve'),
+    TEMPLATE_LIBRARY.partNeeds('Hood', 'Neck seam'),
+    TEMPLATE_LIBRARY.partOtherType('Hood'),
+  ].filter((text) => text.split(/\s+/).filter(Boolean).length >= 5);
+
+  for (const text of allSentences) {
+    assert.ok(fleschKincaidGrade(text) <= 9, `sentence grade ${fleschKincaidGrade(text).toFixed(1)} — "${text}"`);
+  }
+
+  const collectStrings = (value: unknown): string[] => {
+    if (typeof value === 'string') return [value];
+    if (Array.isArray(value)) return value.flatMap(collectStrings);
+    if (value && typeof value === 'object') return Object.values(value).flatMap(collectStrings);
+    return [];
+  };
+  const allCopy = collectStrings(TEMPLATE_LIBRARY).join(' ');
+  for (const american of [/\bcolor/i, /\bcenter/i, /\bgray\b/i, /\bmeter\b/i, /\bfiber/i]) {
+    assert.doesNotMatch(allCopy, american);
+  }
 });

@@ -1,18 +1,21 @@
 import { BookMarked, Link2, Paperclip, Trash2, Unlink } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { approvedLabDip, evaluateLabDipOption, sortedLabDips } from '../../../domain/colourApprovalEngine';
 import { extractLibraryColorwaySpec } from '../../../domain/materialLibrarySync';
 import { type ColourTolerance, LabDipDecisionSchema, LightSourceSchema } from '../../../domain/sampleSchemas';
 import type { ColorwayVariant, TechPackProject } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
+import { blobToBase64 } from '../../../services/browserUpload';
 import { Button } from '../../components/Button';
 import { DecimalField } from '../../components/DecimalField';
+import { FileUploadButton } from '../../components/FileUploadButton';
 import { MediaAttachmentStrip } from '../../components/MediaAttachmentStrip';
 import { normalizeOptionalIsoDate, parseMeasureInput } from '../../components/measureInput';
 import { Select, SelectItem } from '../../components/Select';
 import { SelectWithCustom } from '../../components/SelectWithCustom';
 import { Sheet } from '../../components/Sheet';
 import { StatusChip } from '../../components/StatusChip';
+import { StatusMessage } from '../../components/StatusMessage';
 import { TechnicalDetailsDisclosure } from '../../components/TechnicalDetailsDisclosure';
 import { TextField } from '../../components/TextField';
 import { MATERIALS_STEP } from '../../copy/terms';
@@ -41,15 +44,6 @@ export type ColourSheetProps = {
 const now = () => new Date().toISOString();
 const DEFAULT_PICKER_VALUE = [String.fromCharCode(35), '1d1f1a'].join('');
 
-async function fileToBase64(file: File): Promise<string> {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  }
-  return btoa(binary);
-}
-
 export function ColourSheet({ project, colour, isReadOnly, actorId, onChange, onClose }: ColourSheetProps) {
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
   const [refDraft, setRefDraft] = useState<string | null>(null);
@@ -57,8 +51,10 @@ export function ColourSheet({ project, colour, isReadOnly, actorId, onChange, on
   const [libraryNotice, setLibraryNotice] = useState<string | null>(null);
 
   const colourId = colour?.id ?? null;
+  const lastColourIdRef = useRef<string | null>(colourId);
   useEffect(() => {
-    void colourId;
+    if (lastColourIdRef.current === colourId) return;
+    lastColourIdRef.current = colourId;
     setLibraryNotice(null);
   }, [colourId]);
 
@@ -79,7 +75,7 @@ export function ColourSheet({ project, colour, isReadOnly, actorId, onChange, on
       const { asset } = await techPackApiClient.uploadProjectAsset(project.id, {
         fileName: file.name,
         mimeType: isSpectral ? 'text/plain' : mimeType,
-        contentBase64OrUtf8: await fileToBase64(file),
+        contentBase64OrUtf8: await blobToBase64(file),
         encoding: 'base64',
         assetCategory: 'color_swatch',
         isSubmissionShared: true,
@@ -110,7 +106,7 @@ export function ColourSheet({ project, colour, isReadOnly, actorId, onChange, on
             className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-line bg-surface px-4 py-3"
             data-testid="colour-library-banner"
           >
-            <div className="flex items-center gap-2 text-[14px]">
+            <div className="flex items-center gap-2 text-compact">
               {colour.libraryItemId && colour.syncMode !== 'detached' ? (
                 <>
                   <Link2 aria-hidden className="size-4 text-accent" />
@@ -190,7 +186,7 @@ export function ColourSheet({ project, colour, isReadOnly, actorId, onChange, on
             )}
           </div>
           {libraryNotice && (
-            <p role="status" className="text-[14px] text-muted">
+            <p role="status" className="text-compact text-muted">
               {libraryNotice}
             </p>
           )}
@@ -244,7 +240,7 @@ export function ColourSheet({ project, colour, isReadOnly, actorId, onChange, on
           </div>
 
           <div className="flex flex-wrap items-center gap-4 rounded-card bg-surface p-4">
-            <label className="flex min-h-11 cursor-pointer items-center gap-3 text-[15px] font-semibold">
+            <label className="flex min-h-11 cursor-pointer items-center gap-3 text-label font-semibold">
               <input
                 type="color"
                 disabled={isReadOnly}
@@ -411,7 +407,7 @@ export function ColourSheet({ project, colour, isReadOnly, actorId, onChange, on
                   <h3 id="colour-labdips-title" className="text-body font-bold">
                     Lab dips ({rounds.length})
                   </h3>
-                  <p className="text-[15px] text-muted">{MATERIALS_STEP.labDipsHelp}</p>
+                  <p className="text-label text-muted">{MATERIALS_STEP.labDipsHelp}</p>
                 </div>
                 <StatusChip tone={approved ? 'done' : 'todo'}>
                   {approved
@@ -420,11 +416,11 @@ export function ColourSheet({ project, colour, isReadOnly, actorId, onChange, on
                 </StatusChip>
               </div>
 
-              {uploadStatus && (
-                <p role="status" aria-live="polite" className="rounded-card bg-surface px-4 py-2 text-[15px]">
-                  {uploadStatus}
-                </p>
-              )}
+              <StatusMessage
+                message={uploadStatus}
+                tone="info"
+                className="rounded-card bg-surface px-4 py-2 text-label"
+              />
 
               {!isReadOnly && (
                 <div>
@@ -518,33 +514,29 @@ export function ColourSheet({ project, colour, isReadOnly, actorId, onChange, on
                           <a
                             key={assetId}
                             href={`/api/v1/assets/${encodeURIComponent(assetId)}/download`}
-                            className="inline-flex min-h-11 items-center gap-1.5 text-[15px] underline"
+                            className="inline-flex min-h-11 items-center gap-1.5 text-label underline"
                           >
                             <Paperclip aria-hidden className="size-4" />
                             File {idx + 1}
                           </a>
                         ))}
                         {!isReadOnly && (
-                          <label className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-button border border-line-control bg-raised px-3 text-[15px] font-semibold">
+                          <FileUploadButton
+                            size="small"
+                            accept=".cxf,.qtx,image/*,application/pdf"
+                            onFilesSelected={([file]) => {
+                              void attachFile(round.id, round.spectralAssetIds, file);
+                            }}
+                          >
                             <Paperclip aria-hidden className="size-4" />
-                            <span>Attach file</span>
-                            <input
-                              type="file"
-                              accept=".cxf,.qtx,image/*,application/pdf"
-                              className="sr-only"
-                              onChange={(event) => {
-                                const file = event.target.files?.[0];
-                                event.target.value = '';
-                                void attachFile(round.id, round.spectralAssetIds, file);
-                              }}
-                            />
-                          </label>
+                            Attach file
+                          </FileUploadButton>
                         )}
                       </div>
                     </div>
 
                     <div className="overflow-x-auto">
-                      <table className="w-full border-collapse text-left text-[15px]">
+                      <table className="w-full border-collapse text-left text-label">
                         <thead>
                           <tr className="border-b border-line text-muted">
                             <th scope="col" className="px-2 py-2 font-semibold">
@@ -595,7 +587,7 @@ export function ColourSheet({ project, colour, isReadOnly, actorId, onChange, on
                                         );
                                       }
                                     }}
-                                    className="min-h-11 w-20 rounded-button border border-line-control bg-raised px-2 font-mono text-[15px] text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
+                                    className="min-h-11 w-20 rounded-button border border-line-control bg-raised px-2 font-mono text-label text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
                                   />
                                 </td>
                                 <td className="px-2 py-2">
@@ -621,7 +613,7 @@ export function ColourSheet({ project, colour, isReadOnly, actorId, onChange, on
                                         );
                                       }
                                     }}
-                                    className="min-h-11 w-20 rounded-button border border-line-control bg-raised px-2 font-mono text-[15px] text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
+                                    className="min-h-11 w-20 rounded-button border border-line-control bg-raised px-2 font-mono text-label text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
                                   />
                                 </td>
                                 <td
@@ -654,7 +646,7 @@ export function ColourSheet({ project, colour, isReadOnly, actorId, onChange, on
                                         ),
                                       )
                                     }
-                                    className="min-h-11 w-full min-w-32 rounded-button border border-line-control bg-raised px-2 text-[15px] text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
+                                    className="min-h-11 w-full min-w-32 rounded-button border border-line-control bg-raised px-2 text-label text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
                                   />
                                 </td>
                               </tr>
@@ -719,14 +711,22 @@ export function ColourSheet({ project, colour, isReadOnly, actorId, onChange, on
                     {round.decisionHistory.length > 0 && (
                       <ol
                         aria-label={`Decision history for lab-dip round ${round.roundNumber}`}
-                        className="flex flex-col gap-1 text-[13px] text-muted"
+                        className="flex flex-col gap-1 text-meta text-muted"
                       >
-                        {round.decisionHistory.map((ev) => (
-                          <li key={`${ev.at}-${ev.byName}-${ev.decision}`}>
-                            {LAB_DIP_DECISION_NAMES[ev.decision]}: {ev.byName}, {ev.at.slice(0, 10)}
-                            {ev.note ? ` (${ev.note})` : ''}
-                          </li>
-                        ))}
+                        {(() => {
+                          const seen = new Map<string, number>();
+                          return round.decisionHistory.map((ev) => {
+                            const base = `${ev.at}-${ev.decision}-${ev.byName}`;
+                            const n = seen.get(base) ?? 0;
+                            seen.set(base, n + 1);
+                            return (
+                              <li key={n === 0 ? base : `${base}-${n}`}>
+                                {LAB_DIP_DECISION_NAMES[ev.decision]}: {ev.byName}, {ev.at.slice(0, 10)}
+                                {ev.note ? ` (${ev.note})` : ''}
+                              </li>
+                            );
+                          });
+                        })()}
                       </ol>
                     )}
                   </article>

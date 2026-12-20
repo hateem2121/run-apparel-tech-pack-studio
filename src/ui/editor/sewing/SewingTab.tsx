@@ -9,9 +9,11 @@ import { Button } from '../../components/Button';
 import { MediaAttachmentStrip } from '../../components/MediaAttachmentStrip';
 import { Select, SelectItem } from '../../components/Select';
 import { Sheet } from '../../components/Sheet';
+import { StatusMessage } from '../../components/StatusMessage';
 import { TechnicalDetailsDisclosure } from '../../components/TechnicalDetailsDisclosure';
 import { TextField } from '../../components/TextField';
 import { SEWING_STEP } from '../../copy/terms';
+import { VALIDATION_HIGHLIGHT_RING } from '../focusTarget';
 import {
   addSewingStep,
   extractStitchCode,
@@ -27,6 +29,8 @@ export type SewingTabProps = {
   isReadOnly: boolean;
   actorId: string;
   onChange(next: TechPackProject): void;
+  highlightedEntityId?: string | null;
+  onClearHighlight?: () => void;
 };
 
 const now = () => new Date().toISOString();
@@ -282,24 +286,27 @@ function SewingSheet({
   );
 }
 
-export function SewingTab({ project, isReadOnly, actorId, onChange }: SewingTabProps) {
+export function SewingTab({
+  project,
+  isReadOnly,
+  actorId,
+  onChange,
+  highlightedEntityId,
+  onClearHighlight,
+}: SewingTabProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [status, setStatus] = useState('');
   const editing = project.constructionSpecs.find((s) => s.id === editingId) ?? null;
 
   return (
     <section aria-labelledby="sewing-ops-title" className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6">
-      {status && (
-        <p role="status" aria-live="polite" className="sr-only">
-          {status}
-        </p>
-      )}
+      <StatusMessage message={status} tone="info" visuallyHidden />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-col gap-1">
           <h3 id="sewing-ops-title" className="text-body font-bold">
             {SEWING_STEP.sewingTitle} ({project.constructionSpecs.length})
           </h3>
-          <p className="text-[15px] text-muted">{SEWING_STEP.sewingHelp}</p>
+          <p className="text-label text-muted">{SEWING_STEP.sewingHelp}</p>
         </div>
         {!isReadOnly && (
           <Button
@@ -317,7 +324,7 @@ export function SewingTab({ project, isReadOnly, actorId, onChange }: SewingTabP
       </div>
 
       {project.constructionSpecs.length === 0 ? (
-        <p className="text-[15px] text-muted">{SEWING_STEP.noSewing}</p>
+        <p className="text-label text-muted">{SEWING_STEP.noSewing}</p>
       ) : (
         <ul className="grid gap-3 sm:grid-cols-2">
           {project.constructionSpecs.map((spec) => {
@@ -325,13 +332,26 @@ export function SewingTab({ project, isReadOnly, actorId, onChange }: SewingTabP
             const density = spec.stitchesPerInchOrCm.value || 'Density not set';
             const allowance = spec.seamAllowance.value || 'Allowance not set';
             return (
-              <li key={spec.id} className="flex flex-col justify-between gap-3 rounded-card bg-raised p-4">
+              <li
+                key={spec.id}
+                data-entity-id={spec.id}
+                tabIndex={-1}
+                data-validation-highlight={highlightedEntityId === spec.id ? 'true' : undefined}
+                onBlur={(e) => {
+                  if (highlightedEntityId === spec.id && !e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    onClearHighlight?.();
+                  }
+                }}
+                className={`flex flex-col justify-between gap-3 rounded-card bg-raised p-4 outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+                  highlightedEntityId === spec.id ? VALIDATION_HIGHLIGHT_RING : ''
+                }`}
+              >
                 <div className="flex flex-col gap-1">
                   <p className="font-semibold text-body [overflow-wrap:anywhere]">
                     <span className="font-mono">{spec.operationCode}</span> · {spec.areaOrSeam}
                   </p>
-                  <p className="text-[15px] text-text [overflow-wrap:anywhere]">{stitch}</p>
-                  <p className="text-[15px] text-muted [overflow-wrap:anywhere]">
+                  <p className="text-label text-text [overflow-wrap:anywhere]">{stitch}</p>
+                  <p className="text-label text-muted [overflow-wrap:anywhere]">
                     {density} · {allowance}
                   </p>
                 </div>

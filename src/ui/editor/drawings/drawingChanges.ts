@@ -72,6 +72,8 @@ export function commitDrawing(
   });
 }
 
+export const MAX_DRAWING_TITLE_LENGTH = 120;
+
 export function addDrawingView(
   project: TechPackProject,
   viewType: TechnicalDrawingDoc['viewType'],
@@ -89,6 +91,49 @@ export function addDrawingView(
       drawings: [...project.drawings, created],
       updatedAt: now,
     },
+  };
+}
+
+export function renameDrawingView(
+  project: TechPackProject,
+  drawingId: string,
+  title: string,
+  now = new Date().toISOString(),
+): TechPackProject {
+  const nextTitle = title.trim().slice(0, MAX_DRAWING_TITLE_LENGTH);
+  if (!nextTitle) return project;
+  const target = project.drawings.find((d) => d.id === drawingId);
+  if (!target) return project;
+  const hydrated = ensureHydratedDrawingDoc({ ...target, title: nextTitle, updatedAt: now }, project.style.categoryId);
+  return synchronizeCrossModuleLinks({
+    ...project,
+    drawings: project.drawings.map((d) => (d.id === drawingId ? hydrated : d)),
+    updatedAt: now,
+  });
+}
+
+export function deleteDrawingView(
+  project: TechPackProject,
+  drawingId: string,
+  now = new Date().toISOString(),
+): { project: TechPackProject; nextSelectedDrawingId: string | null } {
+  const removedIndex = project.drawings.findIndex((d) => d.id === drawingId);
+  if (removedIndex < 0) {
+    return {
+      project,
+      nextSelectedDrawingId: project.drawings[0]?.id ?? null,
+    };
+  }
+  const remaining = project.drawings.filter((d) => d.id !== drawingId);
+  const nextSelectedDrawingId =
+    remaining.length > 0 ? remaining[Math.min(removedIndex, remaining.length - 1)].id : null;
+  return {
+    nextSelectedDrawingId,
+    project: synchronizeCrossModuleLinks({
+      ...project,
+      drawings: remaining,
+      updatedAt: now,
+    }),
   };
 }
 

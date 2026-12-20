@@ -3,8 +3,10 @@ import { Form } from 'react-aria-components';
 import type { BrandRole, WorkspaceRole } from '../../domain/schemas';
 import { ApiRequestError, techPackApiClient } from '../../services/apiClient';
 import { Button } from '../components/Button';
+import { StatusMessage } from '../components/StatusMessage';
 import { TextField } from '../components/TextField';
 import { ACCOUNT } from '../copy/terms';
+import { getSupportUrl, isExternalSupportUrl } from '../shell/supportLink';
 
 export type EmailDeliveryMode = 'email' | 'development_outbox' | 'unavailable';
 type Mode = 'sign_in' | 'reset' | 'invite' | 'first_admin';
@@ -85,16 +87,16 @@ export function SignInPage({ emailDeliveryMode, bootstrapStatus, onAuthChanged, 
   return (
     <div className="mx-auto flex w-full max-w-md flex-col gap-6 rounded-panel bg-surface p-6 font-display text-body text-text sm:p-8">
       <div className="flex flex-col gap-2">
-        <h1 ref={heading} tabIndex={-1} className="text-[28px] font-bold outline-hidden">
+        <h1 ref={heading} tabIndex={-1} className="text-display font-bold outline-hidden">
           {title}
         </h1>
         {mode === 'sign_in' && <p className="text-muted">{ACCOUNT.signInIntro}</p>}
       </div>
-      {message && (
-        <p role={message.tone === 'error' ? 'alert' : 'status'} className="rounded-card bg-wash px-4 py-3">
-          {message.text}
-        </p>
-      )}
+      <StatusMessage
+        message={message?.text ?? null}
+        tone={message?.tone ?? 'info'}
+        className="rounded-card bg-wash px-4 py-3"
+      />
 
       {mode === 'sign_in' && (
         <SignInForm
@@ -211,7 +213,23 @@ export function ResetForm({
   const [newPassword, setNewPassword] = useState('');
   const [busy, setBusy] = useState(false);
 
-  if (emailDeliveryMode === 'unavailable') return <p>{ACCOUNT.resetNeedsEmail}</p>;
+  if (emailDeliveryMode === 'unavailable') {
+    const supportUrl = getSupportUrl();
+    const external = isExternalSupportUrl(supportUrl);
+    return (
+      <div className="space-y-3">
+        <p>{ACCOUNT.resetNeedsEmail}</p>
+        <a
+          href={supportUrl}
+          target={external ? '_blank' : undefined}
+          rel={external ? 'noopener noreferrer' : undefined}
+          className="inline-flex min-h-11 items-center font-semibold text-text underline underline-offset-4 decoration-line-control hover:decoration-text focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus"
+        >
+          Contact support
+        </a>
+      </div>
+    );
+  }
 
   const sendCode = async (event: FormEvent) => {
     event.preventDefault();

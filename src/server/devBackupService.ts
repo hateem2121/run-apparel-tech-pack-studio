@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { migrateProjectSchema, type TechPackProject } from '../domain/schemas';
 import { resolveStudioStorage } from './storagePaths';
 
-export interface DevBackupAssetEntry {
+interface DevBackupAssetEntry {
   assetId: string;
   projectId: string;
   organizationId: string;
@@ -20,7 +20,7 @@ export interface DevBackupAssetEntry {
   integrityMatch: boolean;
 }
 
-export interface SanitizedAccountSummary {
+interface SanitizedAccountSummary {
   id: string;
   email: string;
   displayName: string;

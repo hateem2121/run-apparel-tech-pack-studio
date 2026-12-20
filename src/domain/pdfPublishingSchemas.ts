@@ -4,19 +4,19 @@ import { WorkspaceRoleSchema } from './schemas';
 export const CURRENT_PDF_CONFIG_SCHEMA_VERSION = '1.0.0' as const;
 export const PDF_PUBLISHING_ENGINE_VERSION = 'run-pdf-publisher-1.0.0' as const;
 
-export const PdfPaperSizeSchema = z.enum(['A4', 'LETTER']);
+const PdfPaperSizeSchema = z.enum(['A4', 'LETTER']);
 export type PdfPaperSize = z.infer<typeof PdfPaperSizeSchema>;
 
-export const PdfPageOrientationSchema = z.enum(['portrait', 'landscape']);
+const PdfPageOrientationSchema = z.enum(['portrait', 'landscape']);
 export type PdfPageOrientation = z.infer<typeof PdfPageOrientationSchema>;
 
-export const PdfPageOrientationModeSchema = z.enum(['portrait', 'landscape', 'mixed_auto_landscape_matrices']);
+const PdfPageOrientationModeSchema = z.enum(['portrait', 'landscape', 'mixed_auto_landscape_matrices']);
 export type PdfPageOrientationMode = z.infer<typeof PdfPageOrientationModeSchema>;
 
-export const PdfTableDensitySchema = z.enum(['compact', 'standard', 'comfortable']);
+const PdfTableDensitySchema = z.enum(['compact', 'standard', 'comfortable']);
 export type PdfTableDensity = z.infer<typeof PdfTableDensitySchema>;
 
-export const PdfBrandingModeSchema = z.enum(['run_apparel', 'customer_brand', 'neutral_factory']);
+const PdfBrandingModeSchema = z.enum(['run_apparel', 'customer_brand', 'neutral_factory']);
 export type PdfBrandingMode = z.infer<typeof PdfBrandingModeSchema>;
 
 /**
@@ -175,7 +175,7 @@ export const PDF_SECTION_CATALOG: Array<{
   },
 ];
 
-export const PdfLayoutPresetIdSchema = z.enum([
+const PdfLayoutPresetIdSchema = z.enum([
   'compact_sample_room',
   'comprehensive_factory_tech_pack',
   'condensed_factory_review',
@@ -192,7 +192,7 @@ export type PdfLayoutPresetId = z.infer<typeof PdfLayoutPresetIdSchema>;
  * Prompt 08 §20: Truthful document statuses.
  * Never conflates software validation with factory approval.
  */
-export const PdfDocumentStatusLabelSchema = z.enum([
+const PdfDocumentStatusLabelSchema = z.enum([
   'Draft',
   'In Review',
   'Revision Requested',
@@ -205,22 +205,22 @@ export const PdfDocumentStatusLabelSchema = z.enum([
 ]);
 export type PdfDocumentStatusLabel = z.infer<typeof PdfDocumentStatusLabelSchema>;
 
-export const PdfExportSourceTypeSchema = z.enum(['live_draft', 'revision_snapshot', 'submitted_snapshot']);
+const PdfExportSourceTypeSchema = z.enum(['live_draft', 'revision_snapshot', 'submitted_snapshot']);
 export type PdfExportSourceType = z.infer<typeof PdfExportSourceTypeSchema>;
 
-export const PdfSectionConfigItemSchema = z.object({
+const PdfSectionConfigItemSchema = z.object({
   sectionId: PdfSectionIdSchema,
   included: z.boolean().default(true),
   order: z.number().int().min(0),
   forceIncludeIfEmpty: z.boolean().default(false),
   pageOrientationOverride: PdfPageOrientationSchema.optional(),
 });
-export type PdfSectionConfigItem = z.infer<typeof PdfSectionConfigItemSchema>;
+type PdfSectionConfigItem = z.infer<typeof PdfSectionConfigItemSchema>;
 
-export const PdfEastAsianLocaleSchema = z.enum(['auto', 'ja', 'ko', 'zh-Hans']);
+const PdfEastAsianLocaleSchema = z.enum(['auto', 'ja', 'ko', 'zh-Hans']);
 export type PdfEastAsianLocale = z.infer<typeof PdfEastAsianLocaleSchema>;
 
-export const PdfDrawingViewFilterSchema = z.enum(['front', 'back', 'side', 'detail', 'interior']);
+const PdfDrawingViewFilterSchema = z.enum(['front', 'back', 'side', 'detail', 'interior']);
 export type PdfDrawingViewFilter = z.infer<typeof PdfDrawingViewFilterSchema>;
 
 export const PdfDocumentConfigurationSchema = z.object({
@@ -276,7 +276,6 @@ export const PdfPublishRequestSchema = z.object({
   configuration: PdfDocumentConfigurationSchema,
   recordAuditEvent: z.boolean().default(true),
 });
-export type PdfPublishRequest = z.infer<typeof PdfPublishRequestSchema>;
 export type PdfPublishRequestInput = z.input<typeof PdfPublishRequestSchema>;
 
 export const SavedPdfLayoutPresetRecordSchema = z.object({
@@ -483,7 +482,7 @@ export function createDefaultPdfConfigurationForPreset(
 }
 
 /** Sections added after configurations could first be saved (29 Nov 2026 onwards). */
-export const PDF_SECTIONS_ADDED_LATER: readonly PdfSectionId[] = ['samples', 'compliance', 'label_sheets'];
+const PDF_SECTIONS_ADDED_LATER: readonly PdfSectionId[] = ['samples', 'compliance', 'label_sheets'];
 
 /**
  * A configuration saved before a section existed has no entry for it. Such a section is added

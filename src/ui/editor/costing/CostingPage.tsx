@@ -1,13 +1,19 @@
 import { Download, Plus, Trash2 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMediaQuery } from '../../../components/useMediaQuery';
-import { computeCosting, fillCostLinesFromBom, roundMoney } from '../../../domain/costingEngine';
+import { computeCosting, fillCostLinesFromBom } from '../../../domain/costingEngine';
 import {
+  BrandCostingSheetSchema,
+  type CostingAudience,
   type CostingSheet,
+  type CostingSheetLike,
   CostingSheetSchema,
   type CostLine,
   type FactoryQuote,
   FactoryQuoteSchema,
+  type LandedCostInputs,
+  type MoqTier,
+  MoqTierSchema,
 } from '../../../domain/costingSchemas';
 import type { TechPackProject } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
@@ -16,15 +22,21 @@ import { Button } from '../../components/Button';
 import { SelectWithCustom } from '../../components/SelectWithCustom';
 import { TextField } from '../../components/TextField';
 import { COSTING_PAGE } from '../../copy/terms';
-import { csvCell, describeCostingTotals, formatMoney, parseNonNegativeNumber } from './costingHelpers';
+import {
+  buildCostingCsv,
+  describeCostingTotals,
+  formatMoney,
+  parseNonNegativeNumber,
+  parseSignedNumber,
+} from './costingHelpers';
 
 export type CostingPageProps = {
   project: TechPackProject;
+  mode?: CostingAudience;
   onDirtyChange?: (dirty: boolean) => void;
 };
 
-const OTHER_COSTS = [
-  ['labourCmt', 'Cut, make and trim'],
+const BRAND_OTHER_COSTS = [
   ['washingFinishing', 'Washing and finishing'],
   ['embellishment', 'Print and embroidery'],
   ['packaging', 'Packaging'],
@@ -32,22 +44,41 @@ const OTHER_COSTS = [
   ['otherDirect', 'Other direct costs'],
 ] as const;
 
+const STAFF_OTHER_COSTS = [['labourCmt', 'Cut, make and trim'], ...BRAND_OTHER_COSTS] as const;
+
+function nextDefaultMoq(tiers: MoqTier[]): number {
+  if (tiers.length === 0) return 300;
+  const maxQty = Math.max(...tiers.map((t) => t.minQuantity));
+  if (maxQty < 500) return 500;
+  if (maxQty < 1000) return 1000;
+  return maxQty + 500;
+}
+
 const INCOTERMS = ['FOB', 'CIF', 'DDP', 'EXW', 'other'] as const;
 
 const inputStyle =
   'min-h-11 w-full min-w-[72px] rounded-button border border-line-control bg-raised px-3 font-mono text-body text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus';
 
 /**
- * Staff-only Costing page (Plan 3, Task 11).
- * Stored separately from the pack and never sent to customers or PDFs.
+ * Costing page: full internal factory costing for staff/admin, and brand target-costing
+ * (BOM rollup, MOQ quantity breaks, and landed costs) for customers on owned projects.
  * Stacks into clean cards on phones/tablets so the page never scrolls sideways at 320px,
  * and shows totals in both plain words and numbers.
  */
-export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
+export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingPageProps) {
   const desktop = useMediaQuery('(min-width: 1024px)');
-  const [sheet, setSheet] = useState<CostingSheet | null>(null);
+  const [sheet, setSheet] = useState<CostingSheetLike | null>(null);
+  const [audience, setAudience] = useState<CostingAudience>(mode);
   const [stateVersion, setStateVersion] = useState(0);
   const [dirty, setDirty] = useState(false);
+
+  const effectiveMode: CostingAudience = mode === 'brand' || audience === 'brand' ? 'brand' : 'staff';
+  const isStaff = effectiveMode === 'staff';
+  const staffSheet = isStaff && sheet ? (sheet as CostingSheet) : null;
+
+  useEffect(() => {
+    setAudience(mode);
+  }, [mode]);
 
   useEffect(() => {
     onDirtyChange?.(dirty);
@@ -56,36 +87,41 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
   const [saving, setSaving] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const loadRequestIdRef = useRef(0);
+
+  const loadCosting = useCallback(async () => {
+    const requestId = ++loadRequestIdRef.current;
+    setMessage(null);
+    try {
+      const { costing } = await techPackApiClient.getProjectCosting(project.id);
+      if (loadRequestIdRef.current !== requestId) return;
+      setSheet(costing.sheet);
+      if (costing.audience) setAudience(costing.audience);
+      setStateVersion(costing.stateVersion);
+      setDirty(false);
+      setDrafts({});
+      setMessage(null);
+    } catch (error) {
+      if (loadRequestIdRef.current !== requestId) return;
+      setMessage({
+        tone: 'error',
+        text: error instanceof Error ? error.message : 'The costing could not be loaded.',
+      });
+    }
+  }, [project.id]);
 
   useEffect(() => {
-    let cancelled = false;
-    techPackApiClient
-      .getProjectCosting(project.id)
-      .then(({ costing }) => {
-        if (cancelled) return;
-        setSheet(costing.sheet);
-        setStateVersion(costing.stateVersion);
-        setDirty(false);
-        setDrafts({});
-      })
-      .catch((error) => {
-        if (!cancelled) {
-          setMessage({
-            tone: 'error',
-            text: error instanceof Error ? error.message : 'The costing could not be loaded.',
-          });
-        }
-      });
+    void loadCosting();
     return () => {
-      cancelled = true;
+      loadRequestIdRef.current += 1;
     };
-  }, [project.id]);
+  }, [loadCosting]);
 
   const result = useMemo(() => (sheet ? computeCosting(sheet) : null), [sheet]);
 
   const update = (patch: Partial<CostingSheet>) => {
     if (!sheet) return;
-    setSheet({ ...sheet, ...patch });
+    setSheet({ ...sheet, ...patch } as CostingSheetLike);
     setDirty(true);
     setMessage(null);
   };
@@ -94,6 +130,25 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
     if (!sheet) return;
     update({
       materialLines: sheet.materialLines.map((line) => (line.id === id ? { ...line, ...patch } : line)),
+    });
+  };
+
+  const setLandedCost = (patch: Partial<LandedCostInputs>) => {
+    if (!sheet) return;
+    update({
+      landedCosts: {
+        freightPerUnit: sheet.landedCosts?.freightPerUnit ?? null,
+        dutyPct: sheet.landedCosts?.dutyPct ?? null,
+        insurancePerUnit: sheet.landedCosts?.insurancePerUnit ?? null,
+        ...patch,
+      },
+    });
+  };
+
+  const setMoqTier = (id: string, patch: Partial<MoqTier>) => {
+    if (!sheet) return;
+    update({
+      moqTiers: (sheet.moqTiers ?? []).map((tier) => (tier.id === id ? { ...tier, ...patch } : tier)),
     });
   };
 
@@ -112,6 +167,11 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
     apply(parseNonNegativeNumber(raw));
   };
 
+  const onSignedNumChange = (key: string, raw: string, apply: (value: number | null) => void) => {
+    setDrafts((prev) => ({ ...prev, [key]: raw }));
+    apply(parseSignedNumber(raw));
+  };
+
   const onNumBlur = (key: string) => {
     setDrafts((prev) => {
       const next = { ...prev };
@@ -120,16 +180,14 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
     });
   };
 
-  const save = async () => {
+  const save = useCallback(async () => {
     if (!sheet) return;
     setSaving(true);
     try {
-      const { costing } = await techPackApiClient.saveProjectCosting(
-        project.id,
-        CostingSheetSchema.parse(sheet),
-        stateVersion,
-      );
+      const payload = isStaff ? CostingSheetSchema.parse(sheet) : BrandCostingSheetSchema.parse(sheet);
+      const { costing } = await techPackApiClient.saveProjectCosting(project.id, payload, stateVersion);
       setSheet(costing.sheet);
+      if (costing.audience) setAudience(costing.audience);
       setStateVersion(costing.stateVersion);
       setDirty(false);
       setDrafts({});
@@ -142,65 +200,34 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
     } finally {
       setSaving(false);
     }
-  };
-
-  const saveRef = useRef(save);
-  saveRef.current = save;
+  }, [sheet, isStaff, project.id, stateVersion]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
         event.preventDefault();
-        if (sheet && dirty && !saving) void saveRef.current();
+        if (sheet && dirty && !saving) void save();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [sheet, dirty, saving]);
+  }, [sheet, dirty, saving, save]);
 
   const downloadCsv = () => {
     if (!sheet || !result) return;
-    const rows: Array<Array<string | number | null>> = [
-      ['Style', project.style.styleCode, project.style.styleName],
-      ['Cost currency', sheet.costCurrency, ''],
-      [
-        'Line',
-        'Consumption',
-        'Unit',
-        'Waste %',
-        `Unit price (${sheet.costCurrency})`,
-        `Line cost (${sheet.costCurrency})`,
-      ],
-      ...sheet.materialLines.map((line, index) => {
-        const lineCost = result.lines[index].cost;
-        return [
-          line.description,
-          line.consumption,
-          line.unit,
-          line.wastePct,
-          line.unitPrice,
-          lineCost === null ? null : roundMoney(lineCost),
-        ];
-      }),
-      [],
-      ['Materials', roundMoney(result.materials)],
-      ['Direct cost', roundMoney(result.direct)],
-      ['Overhead', roundMoney(result.overhead)],
-      ['Cost per garment', roundMoney(result.cost)],
-      [`Price (${sheet.costCurrency})`, roundMoney(result.price)],
-      [`Price (${sheet.quoteCurrency})`, result.quotePrice === null ? null : roundMoney(result.quotePrice)],
-      ['Exchange rate', sheet.exchangeRate, sheet.exchangeRateDate ?? ''],
-    ];
-    const csv = rows.map((row) => row.map(csvCell).join(',')).join('\n');
-    downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `${project.style.styleCode}-costing.csv`);
+    const csv = buildCostingCsv(project, sheet, result, effectiveMode);
+    downloadBlob(
+      new Blob([csv], { type: 'text/csv;charset=utf-8' }),
+      `${project.style.styleCode}-${isStaff ? 'costing' : 'target-costing'}.csv`,
+    );
   };
 
   return (
-    <div className="flex flex-col gap-8" data-testid="costing-panel">
+    <div className="flex flex-col gap-8" data-testid="costing-panel" data-costing-mode={effectiveMode}>
       {/* Header action bar */}
       <section className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <p className="max-w-prose text-[15px] text-muted">{COSTING_PAGE.help}</p>
+          <p className="max-w-prose text-label text-muted">{isStaff ? COSTING_PAGE.help : COSTING_PAGE.brandHelp}</p>
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="quiet" isDisabled={!sheet} onPress={downloadCsv}>
               <Download className="size-4" aria-hidden />
@@ -212,19 +239,37 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
           </div>
         </div>
 
-        <div role="status" aria-live="polite">
-          {message && (
-            <p
-              className={`rounded-card bg-wash p-3 text-[15px] ${message.tone === 'ok' ? 'text-text' : 'text-danger'}`}
+        {!sheet && message?.tone === 'error' ? (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash p-3 text-label text-danger"
+          >
+            <p className="m-0">{message.text}</p>
+            <Button
+              size="small"
+              onPress={() => {
+                setMessage(null);
+                void loadCosting();
+              }}
             >
-              {message.text}
-            </p>
-          )}
-        </div>
+              Try again
+            </Button>
+          </div>
+        ) : (
+          <div role="status" aria-live="polite">
+            {message && (
+              <p
+                className={`rounded-card bg-wash p-3 text-label ${message.tone === 'ok' ? 'text-text' : 'text-danger'}`}
+              >
+                {message.text}
+              </p>
+            )}
+          </div>
+        )}
       </section>
 
       {!sheet || !result ? (
-        !message && <p className="text-[15px] text-muted">Loading the costing…</p>
+        !message && <p className="text-label text-muted">Loading the costing…</p>
       ) : (
         <>
           {/* Totals in words and numbers */}
@@ -236,25 +281,40 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
               {COSTING_PAGE.totalsTitle}
             </h3>
             <p data-testid="costing-totals-words" className="text-body text-text">
-              {describeCostingTotals(sheet, result)}
+              {describeCostingTotals(sheet, result, effectiveMode)}
             </p>
-            <dl aria-label="Costing result" className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-              {[
-                ['Materials', formatMoney(result.materials, sheet.costCurrency)],
-                ['Direct cost', formatMoney(result.direct, sheet.costCurrency)],
-                ['Overhead', formatMoney(result.overhead, sheet.costCurrency)],
-                ['Cost per garment', formatMoney(result.cost, sheet.costCurrency)],
-                [`Price (${sheet.costCurrency})`, formatMoney(result.price, sheet.costCurrency)],
-                [`Price (${sheet.quoteCurrency})`, formatMoney(result.quotePrice, sheet.quoteCurrency)],
-              ].map(([label, val]) => (
+            <dl
+              aria-label="Costing result"
+              className={`grid grid-cols-2 gap-3 sm:grid-cols-3 ${isStaff ? 'lg:grid-cols-6' : 'lg:grid-cols-5'}`}
+            >
+              {(isStaff
+                ? [
+                    ['Materials', formatMoney(result.materials, sheet.costCurrency)],
+                    ['Direct cost', formatMoney(result.direct, sheet.costCurrency)],
+                    ['Overhead', formatMoney(result.overhead, sheet.costCurrency)],
+                    ['Cost per garment', formatMoney(result.cost, sheet.costCurrency)],
+                    [`Price (${sheet.costCurrency})`, formatMoney(result.price, sheet.costCurrency)],
+                    [`Price (${sheet.quoteCurrency})`, formatMoney(result.quotePrice, sheet.quoteCurrency)],
+                  ]
+                : [
+                    ['Materials', formatMoney(result.materials, sheet.costCurrency)],
+                    ['Direct cost', formatMoney(result.direct, sheet.costCurrency)],
+                    [`Base FOB (${result.landedCurrency})`, formatMoney(result.baseUnitFob, result.landedCurrency)],
+                    [`Duty (${result.landedCurrency})`, formatMoney(result.baseDutyAmount, result.landedCurrency)],
+                    [
+                      `Landed cost (${result.landedCurrency})`,
+                      formatMoney(result.baseLandedCost, result.landedCurrency),
+                    ],
+                  ]
+              ).map(([label, val]) => (
                 <div key={label} className="rounded-card bg-raised p-3">
-                  <dt className="text-[13px] text-muted">{label}</dt>
+                  <dt className="text-meta text-muted">{label}</dt>
                   <dd className="mt-1 font-mono text-body font-bold text-text">{val}</dd>
                 </div>
               ))}
             </dl>
             {result.missing.length > 0 && (
-              <p className="rounded-card bg-wash p-3 text-[15px] text-text">
+              <p className="rounded-card bg-wash p-3 text-label text-text">
                 Still needed for a full cost: {result.missing.join('; ')}.
               </p>
             )}
@@ -367,12 +427,12 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
             </div>
 
             {sheet.materialLines.length === 0 ? (
-              <p className="text-[15px] text-muted">{COSTING_PAGE.noLines}</p>
+              <p className="text-label text-muted">{COSTING_PAGE.noLines}</p>
             ) : desktop ? (
               <div className="max-w-full overflow-x-auto rounded-card bg-raised" data-scroll-region>
                 <table className="w-full min-w-[760px] border-collapse text-left">
                   <thead>
-                    <tr className="bg-wash text-[15px] font-semibold text-text">
+                    <tr className="bg-wash text-label font-semibold text-text">
                       <th scope="col" className="px-3 py-3">
                         Line
                       </th>
@@ -415,7 +475,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                             <input
                               type="text"
                               inputMode="decimal"
-                              aria-label={`Line ${index + 1} consumption`}
+                              aria-label={`Amount, line ${index + 1}`}
                               className={inputStyle}
                               value={numValue(`${line.id}-cons`, line.consumption)}
                               onChange={(e) =>
@@ -429,7 +489,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                           <td className="p-2">
                             <input
                               type="text"
-                              aria-label={`Line ${index + 1} unit`}
+                              aria-label={`Unit, line ${index + 1}`}
                               className={inputStyle}
                               maxLength={16}
                               value={line.unit}
@@ -440,7 +500,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                             <input
                               type="text"
                               inputMode="decimal"
-                              aria-label={`Line ${index + 1} waste percent`}
+                              aria-label={`Waste %, line ${index + 1}`}
                               className={inputStyle}
                               value={numValue(`${line.id}-waste`, line.wastePct)}
                               onChange={(e) =>
@@ -455,7 +515,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                             <input
                               type="text"
                               inputMode="decimal"
-                              aria-label={`Line ${index + 1} unit price`}
+                              aria-label={`Price (${sheet.costCurrency}), line ${index + 1}`}
                               className={inputStyle}
                               value={numValue(`${line.id}-price`, line.unitPrice)}
                               onChange={(e) =>
@@ -466,7 +526,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                               onBlur={() => onNumBlur(`${line.id}-price`)}
                             />
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2 font-mono text-[15px] text-text">
+                          <td className="whitespace-nowrap px-3 py-2 font-mono text-label text-text">
                             {lineResult.cost === null
                               ? `Needs ${lineResult.missing.join(' and ')}`
                               : formatMoney(lineResult.cost, sheet.costCurrency)}
@@ -497,7 +557,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                   return (
                     <li key={line.id} className="flex flex-col gap-3 rounded-card bg-raised p-4">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-[15px] font-bold text-text">
+                        <span className="font-mono text-label font-bold text-text">
                           Line {index + 1}:{' '}
                           {lineResult.cost === null
                             ? `Needs ${lineResult.missing.join(' and ')}`
@@ -522,11 +582,11 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                       />
                       <div className="grid grid-cols-2 gap-3">
                         <label className="flex flex-col gap-1.5">
-                          <span className="text-[15px] font-semibold text-text">Amount</span>
+                          <span className="text-label font-semibold text-text">Amount</span>
                           <input
                             type="text"
                             inputMode="decimal"
-                            aria-label={`Line ${index + 1} consumption`}
+                            aria-label={`Amount, line ${index + 1}`}
                             className={inputStyle}
                             value={numValue(`${line.id}-cons`, line.consumption)}
                             onChange={(e) =>
@@ -538,10 +598,10 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                           />
                         </label>
                         <label className="flex flex-col gap-1.5">
-                          <span className="text-[15px] font-semibold text-text">Unit</span>
+                          <span className="text-label font-semibold text-text">Unit</span>
                           <input
                             type="text"
-                            aria-label={`Line ${index + 1} unit`}
+                            aria-label={`Unit, line ${index + 1}`}
                             className={inputStyle}
                             maxLength={16}
                             value={line.unit}
@@ -549,11 +609,11 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                           />
                         </label>
                         <label className="flex flex-col gap-1.5">
-                          <span className="text-[15px] font-semibold text-text">Waste %</span>
+                          <span className="text-label font-semibold text-text">Waste %</span>
                           <input
                             type="text"
                             inputMode="decimal"
-                            aria-label={`Line ${index + 1} waste percent`}
+                            aria-label={`Waste %, line ${index + 1}`}
                             className={inputStyle}
                             value={numValue(`${line.id}-waste`, line.wastePct)}
                             onChange={(e) =>
@@ -565,11 +625,11 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                           />
                         </label>
                         <label className="flex flex-col gap-1.5">
-                          <span className="text-[15px] font-semibold text-text">Price ({sheet.costCurrency})</span>
+                          <span className="text-label font-semibold text-text">Price ({sheet.costCurrency})</span>
                           <input
                             type="text"
                             inputMode="decimal"
-                            aria-label={`Line ${index + 1} unit price`}
+                            aria-label={`Price (${sheet.costCurrency}), line ${index + 1}`}
                             className={inputStyle}
                             value={numValue(`${line.id}-price`, line.unitPrice)}
                             onChange={(e) =>
@@ -588,16 +648,362 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
             )}
           </section>
 
+          {/* Landed costs */}
+          <section
+            aria-labelledby="costing-landed-title"
+            className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6"
+            data-testid="costing-landed-section"
+          >
+            <h3 id="costing-landed-title" className="text-body font-bold text-text">
+              {COSTING_PAGE.landedCostsTitle} ({result.landedCurrency})
+            </h3>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <label className="flex flex-col gap-2">
+                <span className="text-body font-semibold text-text">Freight per unit ({result.landedCurrency})</span>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  aria-label="Freight per unit"
+                  className={inputStyle}
+                  value={numValue('landed-freight', sheet.landedCosts?.freightPerUnit ?? null)}
+                  onChange={(e) =>
+                    onNumChange('landed-freight', e.target.value, (freightPerUnit) => setLandedCost({ freightPerUnit }))
+                  }
+                  onBlur={() => onNumBlur('landed-freight')}
+                />
+              </label>
+              <label className="flex flex-col gap-2">
+                <span className="text-body font-semibold text-text">Duty %</span>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  aria-label="Duty percent"
+                  className={inputStyle}
+                  value={numValue('landed-duty', sheet.landedCosts?.dutyPct ?? null)}
+                  onChange={(e) =>
+                    onNumChange('landed-duty', e.target.value, (val) =>
+                      setLandedCost({ dutyPct: val === null ? null : Math.min(200, val) }),
+                    )
+                  }
+                  onBlur={() => onNumBlur('landed-duty')}
+                />
+              </label>
+              <label className="flex flex-col gap-2">
+                <span className="text-body font-semibold text-text">Insurance per unit ({result.landedCurrency})</span>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  aria-label="Insurance per unit"
+                  className={inputStyle}
+                  value={numValue('landed-insurance', sheet.landedCosts?.insurancePerUnit ?? null)}
+                  onChange={(e) =>
+                    onNumChange('landed-insurance', e.target.value, (insurancePerUnit) =>
+                      setLandedCost({ insurancePerUnit }),
+                    )
+                  }
+                  onBlur={() => onNumBlur('landed-insurance')}
+                />
+              </label>
+            </div>
+          </section>
+
+          {/* MOQ quantity break tiers */}
+          <section
+            aria-labelledby="costing-moq-title"
+            className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6"
+            data-testid="costing-moq-section"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h3 id="costing-moq-title" className="text-body font-bold text-text">
+                {COSTING_PAGE.moqTiersTitle} ({(sheet.moqTiers ?? []).length})
+              </h3>
+              <Button
+                onPress={() =>
+                  update({
+                    moqTiers: [
+                      ...(sheet.moqTiers ?? []),
+                      MoqTierSchema.parse({
+                        id: `tier_${crypto.randomUUID().slice(0, 12)}`,
+                        minQuantity: nextDefaultMoq(sheet.moqTiers ?? []),
+                      }),
+                    ],
+                  })
+                }
+              >
+                <Plus className="size-4" aria-hidden />
+                {COSTING_PAGE.addMoqTier}
+              </Button>
+            </div>
+
+            {(sheet.moqTiers ?? []).length === 0 ? (
+              <p className="text-label text-muted">{COSTING_PAGE.noMoqTiers}</p>
+            ) : desktop ? (
+              <div className="max-w-full overflow-x-auto rounded-card bg-raised" data-scroll-region>
+                <table className="w-full min-w-[820px] border-collapse text-left">
+                  <thead>
+                    <tr className="bg-wash text-label font-semibold text-text">
+                      <th scope="col" className="px-3 py-3">
+                        Tier label
+                      </th>
+                      <th scope="col" className="w-28 px-3 py-3">
+                        Min qty
+                      </th>
+                      <th scope="col" className="w-32 px-3 py-3">
+                        Target FOB ({result.landedCurrency})
+                      </th>
+                      <th scope="col" className="w-28 px-3 py-3">
+                        Cost adj.
+                      </th>
+                      <th scope="col" className="px-3 py-3">
+                        Unit FOB
+                      </th>
+                      <th scope="col" className="px-3 py-3">
+                        Duty
+                      </th>
+                      <th scope="col" className="px-3 py-3">
+                        Landed cost
+                      </th>
+                      <th scope="col" className="px-3 py-3">
+                        Order landed
+                      </th>
+                      <th scope="col" className="px-3 py-3">
+                        <span className="sr-only">Remove</span>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(sheet.moqTiers ?? []).map((tier, index) => {
+                      const tierResult = result.moqTiers[index];
+                      return (
+                        <tr key={tier.id} className="border-t border-line">
+                          <td className="p-2">
+                            <input
+                              type="text"
+                              aria-label={`Tier ${index + 1} label`}
+                              placeholder={`${tier.minQuantity} pcs`}
+                              className={inputStyle}
+                              maxLength={60}
+                              value={tier.label}
+                              onChange={(e) => setMoqTier(tier.id, { label: e.target.value })}
+                            />
+                          </td>
+                          <td className="p-2">
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              aria-label={`Tier ${index + 1} minimum quantity`}
+                              className={inputStyle}
+                              value={numValue(`${tier.id}-qty`, tier.minQuantity)}
+                              onChange={(e) =>
+                                onNumChange(`${tier.id}-qty`, e.target.value, (val) =>
+                                  setMoqTier(tier.id, {
+                                    minQuantity: Math.max(1, Math.round(val ?? 1)),
+                                  }),
+                                )
+                              }
+                              onBlur={() => onNumBlur(`${tier.id}-qty`)}
+                            />
+                          </td>
+                          <td className="p-2">
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              aria-label={`Tier ${index + 1} target FOB`}
+                              placeholder={result.baseUnitFob.toFixed(2)}
+                              className={inputStyle}
+                              value={numValue(`${tier.id}-fob`, tier.targetUnitFob)}
+                              onChange={(e) =>
+                                onNumChange(`${tier.id}-fob`, e.target.value, (targetUnitFob) =>
+                                  setMoqTier(tier.id, { targetUnitFob }),
+                                )
+                              }
+                              onBlur={() => onNumBlur(`${tier.id}-fob`)}
+                            />
+                          </td>
+                          <td className="p-2">
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              aria-label={`Tier ${index + 1} unit cost adjustment`}
+                              placeholder="0.00"
+                              className={inputStyle}
+                              value={numValue(`${tier.id}-adj`, tier.unitCostAdjustment)}
+                              onChange={(e) =>
+                                onSignedNumChange(`${tier.id}-adj`, e.target.value, (unitCostAdjustment) =>
+                                  setMoqTier(tier.id, { unitCostAdjustment }),
+                                )
+                              }
+                              onBlur={() => onNumBlur(`${tier.id}-adj`)}
+                            />
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2 font-mono text-label text-text">
+                            {formatMoney(tierResult.unitFob, result.landedCurrency)}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2 font-mono text-label text-text">
+                            {formatMoney(tierResult.dutyAmount, result.landedCurrency)}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2 font-mono text-label font-bold text-text">
+                            {formatMoney(tierResult.landedCost, result.landedCurrency)}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2 font-mono text-label text-text">
+                            {formatMoney(tierResult.totalOrderLanded, result.landedCurrency)}
+                          </td>
+                          <td className="p-2">
+                            <Button
+                              variant="quiet"
+                              aria-label={`Remove tier ${index + 1}`}
+                              onPress={() =>
+                                update({
+                                  moqTiers: (sheet.moqTiers ?? []).filter((entry) => entry.id !== tier.id),
+                                })
+                              }
+                            >
+                              <Trash2 className="size-4 text-danger" aria-hidden />
+                            </Button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <ul className="flex flex-col gap-3">
+                {(sheet.moqTiers ?? []).map((tier, index) => {
+                  const tierResult = result.moqTiers[index];
+                  return (
+                    <li key={tier.id} className="flex flex-col gap-3 rounded-card bg-raised p-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-label font-bold text-text">
+                          {tier.label || `${tier.minQuantity} pcs`} · Landed{' '}
+                          {formatMoney(tierResult.landedCost, result.landedCurrency)}
+                        </span>
+                        <Button
+                          variant="quiet"
+                          aria-label={`Remove tier ${index + 1}`}
+                          onPress={() =>
+                            update({
+                              moqTiers: (sheet.moqTiers ?? []).filter((entry) => entry.id !== tier.id),
+                            })
+                          }
+                        >
+                          <Trash2 className="size-4 text-danger" aria-hidden />
+                        </Button>
+                      </div>
+                      <TextField
+                        label={`Tier ${index + 1} label`}
+                        value={tier.label}
+                        onChange={(label) => setMoqTier(tier.id, { label: label.slice(0, 60) })}
+                      />
+                      <div className="grid grid-cols-2 gap-3">
+                        <label className="flex flex-col gap-1.5">
+                          <span className="text-label font-semibold text-text">Min qty</span>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            aria-label={`Tier ${index + 1} minimum quantity`}
+                            className={inputStyle}
+                            value={numValue(`${tier.id}-qty`, tier.minQuantity)}
+                            onChange={(e) =>
+                              onNumChange(`${tier.id}-qty`, e.target.value, (val) =>
+                                setMoqTier(tier.id, {
+                                  minQuantity: Math.max(1, Math.round(val ?? 1)),
+                                }),
+                              )
+                            }
+                            onBlur={() => onNumBlur(`${tier.id}-qty`)}
+                          />
+                        </label>
+                        <label className="flex flex-col gap-1.5">
+                          <span className="text-label font-semibold text-text">
+                            Target FOB ({result.landedCurrency})
+                          </span>
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            aria-label={`Tier ${index + 1} target FOB`}
+                            className={inputStyle}
+                            value={numValue(`${tier.id}-fob`, tier.targetUnitFob)}
+                            onChange={(e) =>
+                              onNumChange(`${tier.id}-fob`, e.target.value, (targetUnitFob) =>
+                                setMoqTier(tier.id, { targetUnitFob }),
+                              )
+                            }
+                            onBlur={() => onNumBlur(`${tier.id}-fob`)}
+                          />
+                        </label>
+                        <label className="flex flex-col gap-1.5">
+                          <span className="text-label font-semibold text-text">Cost adj.</span>
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            aria-label={`Tier ${index + 1} unit cost adjustment`}
+                            className={inputStyle}
+                            value={numValue(`${tier.id}-adj`, tier.unitCostAdjustment)}
+                            onChange={(e) =>
+                              onSignedNumChange(`${tier.id}-adj`, e.target.value, (unitCostAdjustment) =>
+                                setMoqTier(tier.id, { unitCostAdjustment }),
+                              )
+                            }
+                            onBlur={() => onNumBlur(`${tier.id}-adj`)}
+                          />
+                        </label>
+                        <div className="flex flex-col justify-center rounded-card bg-wash px-3 py-2">
+                          <span className="text-meta text-muted">Unit FOB / Duty</span>
+                          <span className="font-mono text-compact font-semibold text-text">
+                            {formatMoney(tierResult.unitFob, result.landedCurrency)} /{' '}
+                            {formatMoney(tierResult.dutyAmount, result.landedCurrency)}
+                          </span>
+                        </div>
+                      </div>
+                      <p className="font-mono text-compact text-muted">
+                        Order total: {formatMoney(tierResult.totalOrderLanded, result.landedCurrency)} landed
+                      </p>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+
+            {result.moqTiers.some((tier) => tier.matchedQuotes.length > 0) && (
+              <div className="flex flex-col gap-2 rounded-card bg-wash p-4" data-testid="moq-quote-comparisons">
+                <p className="text-label font-semibold text-text">Quote comparison by MOQ tier</p>
+                <ul className="flex flex-col gap-2">
+                  {result.moqTiers.flatMap((tier) =>
+                    tier.matchedQuotes.map((match) => (
+                      <li
+                        key={`${tier.id}-${match.quoteId}`}
+                        className="flex flex-wrap items-center justify-between gap-2 text-compact text-text"
+                      >
+                        <span>
+                          <strong>{tier.label || `${tier.minQuantity} pcs`}</strong> · {match.party || 'Vendor quote'} (
+                          {match.incoterm})
+                        </span>
+                        <span className="font-mono">
+                          Quoted {formatMoney(match.quotedFob, result.landedCurrency)} (landed{' '}
+                          {formatMoney(match.quotedLanded, result.landedCurrency)})
+                          {match.landedVariancePct !== null
+                            ? ` · ${match.landedVariancePct > 0 ? '+' : ''}${match.landedVariancePct.toFixed(1)}% vs target landed`
+                            : ''}
+                        </span>
+                      </li>
+                    )),
+                  )}
+                </ul>
+              </div>
+            )}
+          </section>
+
           {/* Other costs per garment */}
           <section
             aria-labelledby="costing-other-title"
             className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6"
           >
             <h3 id="costing-other-title" className="text-body font-bold text-text">
-              {COSTING_PAGE.otherCostsTitle} ({sheet.costCurrency})
+              {isStaff ? COSTING_PAGE.otherCostsTitle : COSTING_PAGE.brandOtherCostsTitle} ({sheet.costCurrency})
             </h3>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              {OTHER_COSTS.map(([key, label]) => (
+              {(isStaff ? STAFF_OTHER_COSTS : BRAND_OTHER_COSTS).map(([key, label]) => (
                 <label key={key} className="flex flex-col gap-2">
                   <span className="text-body font-semibold text-text">{label}</span>
                   <input
@@ -605,7 +1011,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                     inputMode="decimal"
                     aria-label={label}
                     className={inputStyle}
-                    value={numValue(key, sheet[key])}
+                    value={numValue(key, key === 'labourCmt' ? (staffSheet?.labourCmt ?? null) : sheet[key])}
                     onChange={(e) =>
                       onNumChange(key, e.target.value, (val) => update({ [key]: val } as Partial<CostingSheet>))
                     }
@@ -613,47 +1019,49 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                   />
                 </label>
               ))}
-              <label className="flex flex-col gap-2">
-                <span className="text-body font-semibold text-text">Overhead %</span>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  aria-label="Overhead percent"
-                  className={inputStyle}
-                  value={numValue('overheadPct', sheet.overheadPct)}
-                  onChange={(e) =>
-                    onNumChange('overheadPct', e.target.value, (val) =>
-                      update({ overheadPct: Math.min(500, val ?? 0) }),
-                    )
-                  }
-                  onBlur={() => onNumBlur('overheadPct')}
-                />
-              </label>
-              <label className="flex flex-col gap-2">
-                <span className="text-body font-semibold text-text">Margin on price %</span>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  aria-label="Margin percent"
-                  className={inputStyle}
-                  value={numValue('marginPct', sheet.marginPct)}
-                  onChange={(e) =>
-                    onNumChange('marginPct', e.target.value, (val) => update({ marginPct: Math.min(95, val ?? 0) }))
-                  }
-                  onBlur={() => onNumBlur('marginPct')}
-                />
-              </label>
+              {staffSheet && (
+                <>
+                  <label className="flex flex-col gap-2">
+                    <span className="text-body font-semibold text-text">Overhead %</span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      className={inputStyle}
+                      value={numValue('overheadPct', staffSheet.overheadPct)}
+                      onChange={(e) =>
+                        onNumChange('overheadPct', e.target.value, (val) =>
+                          update({ overheadPct: Math.min(500, val ?? 0) }),
+                        )
+                      }
+                      onBlur={() => onNumBlur('overheadPct')}
+                    />
+                  </label>
+                  <label className="flex flex-col gap-2">
+                    <span className="text-body font-semibold text-text">Margin on price %</span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      className={inputStyle}
+                      value={numValue('marginPct', staffSheet.marginPct)}
+                      onChange={(e) =>
+                        onNumChange('marginPct', e.target.value, (val) => update({ marginPct: Math.min(95, val ?? 0) }))
+                      }
+                      onBlur={() => onNumBlur('marginPct')}
+                    />
+                  </label>
+                </>
+              )}
             </div>
           </section>
 
-          {/* Factory quotes */}
+          {/* Factory / shared quotes */}
           <section
             aria-labelledby="costing-quotes-title"
             className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6"
           >
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h3 id="costing-quotes-title" className="text-body font-bold text-text">
-                {COSTING_PAGE.quotesTitle} ({sheet.quotes.length})
+                {isStaff ? COSTING_PAGE.quotesTitle : COSTING_PAGE.brandQuotesTitle} ({sheet.quotes.length})
               </h3>
               <Button
                 onPress={() =>
@@ -671,7 +1079,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
             </div>
 
             {sheet.quotes.length === 0 ? (
-              <p className="text-[15px] text-muted">{COSTING_PAGE.noQuotes}</p>
+              <p className="text-label text-muted">{COSTING_PAGE.noQuotes}</p>
             ) : (
               <ul className="flex flex-col gap-3">
                 {sheet.quotes.map((quote, index) => {
@@ -679,7 +1087,7 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
                   return (
                     <li key={quote.id} className="flex flex-col gap-3 rounded-card bg-raised p-4">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-mono text-[15px] text-text">
+                        <span className="font-mono text-label text-text">
                           Quote {index + 1}
                           {comparison?.differencePct !== null && comparison?.differencePct !== undefined
                             ? ` · ${comparison.differencePct > 0 ? '+' : ''}${comparison.differencePct.toFixed(1)}% vs target`
@@ -766,21 +1174,23 @@ export function CostingPage({ project, onDirtyChange }: CostingPageProps) {
             )}
           </section>
 
-          {/* Notes */}
-          <section
-            aria-labelledby="costing-notes-title"
-            className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6"
-          >
-            <h3 id="costing-notes-title" className="text-body font-bold text-text">
-              {COSTING_PAGE.notesTitle}
-            </h3>
-            <TextField
-              label="Costing notes"
-              multiline
-              value={sheet.notes}
-              onChange={(notes) => update({ notes: notes.slice(0, 1000) })}
-            />
-          </section>
+          {/* Internal staff notes (staff/admin only) */}
+          {staffSheet && (
+            <section
+              aria-labelledby="costing-notes-title"
+              className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6"
+            >
+              <h3 id="costing-notes-title" className="text-body font-bold text-text">
+                {COSTING_PAGE.notesTitle}
+              </h3>
+              <TextField
+                label="Costing notes"
+                multiline
+                value={staffSheet.notes}
+                onChange={(notes) => update({ notes: notes.slice(0, 1000) })}
+              />
+            </section>
+          )}
         </>
       )}
     </div>

@@ -1,5 +1,5 @@
 import { ArrowUpRight, AtSign, Languages, MessageSquarePlus, Send, Upload } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   commentsFromFile,
   createManualFactoryComment,
@@ -84,14 +84,15 @@ function collectMentionsInText(text: string, candidates: MentionCandidate[]): Fa
 
 function renderTextWithMentions(text: string) {
   const parts = text.split(/(@[a-zA-Z0-9._-]+)/g);
-  let offset = 0;
+  const seen = new Map<string, number>();
   return parts.map((part) => {
-    const key = `${offset}:${part}`;
-    offset += part.length;
+    const n = seen.get(part) ?? 0;
+    seen.set(part, n + 1);
+    const key = n === 0 ? part : `${part}:${n}`;
     return part.startsWith('@') && part.length > 1 ? (
       <span
         key={key}
-        className="inline-block rounded-chip bg-wash px-1.5 py-0.5 font-mono text-[13px] font-semibold text-accent"
+        className="inline-block rounded-chip bg-wash px-1.5 py-0.5 font-mono text-meta font-semibold text-accent"
       >
         {part}
       </span>
@@ -121,6 +122,9 @@ export function FactoryCommentsSection({
   onNavigateToPom,
   onChange,
 }: FactoryCommentsSectionProps) {
+  const baseId = useId();
+  const liveComposerId = `${baseId}-live-composer`;
+  const composerId = `${baseId}-manual-composer`;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [pending, setPending] = useState<{ file: FactoryCommentFile; fileName: string } | null>(null);
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
@@ -418,7 +422,7 @@ export function FactoryCommentsSection({
             {sectionTitle} ({comments.length})
           </h3>
           {activeLanguage !== 'en' && (
-            <p className="text-[13px] text-muted" data-testid="factory-translation-active-notice">
+            <p className="text-meta text-muted" data-testid="factory-translation-active-notice">
               {translateFactoryUiLabel(
                 'translatedNotice',
                 'Showing translation (original English preserved)',
@@ -426,7 +430,7 @@ export function FactoryCommentsSection({
               )}
             </p>
           )}
-          <p className="text-[15px] text-muted">{sectionHelp}</p>
+          <p className="text-label text-muted">{sectionHelp}</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -440,7 +444,7 @@ export function FactoryCommentsSection({
               data-testid="factory-translation-select"
               value={activeLanguage}
               onChange={(e) => setLanguage(e.target.value as PortalLanguageCode)}
-              className="min-h-11 rounded-button border border-line-control bg-raised px-2.5 py-1 text-[14px] text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
+              className="min-h-11 rounded-button border border-line-control bg-raised px-2.5 py-1 text-compact text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
             >
               {PORTAL_LANGUAGES.map((lang) => (
                 <option key={lang.code} value={lang.code}>
@@ -454,6 +458,8 @@ export function FactoryCommentsSection({
             <Button
               size="small"
               variant="primary"
+              isExpanded={liveComposerOpen}
+              aria-controls={liveComposerId}
               data-testid="btn-open-live-factory-comment"
               onPress={() => {
                 setLiveComposerOpen((open) => !open);
@@ -472,6 +478,8 @@ export function FactoryCommentsSection({
               <Button
                 size="small"
                 variant="quiet"
+                isExpanded={manualComposerOpen}
+                aria-controls={composerId}
                 data-testid="btn-open-manual-factory-comment"
                 onPress={() => {
                   setManualComposerOpen((open) => !open);
@@ -508,14 +516,15 @@ export function FactoryCommentsSection({
       {/* Live server-backed factory comment composer */}
       {canPostLiveFactoryComments && liveComposerOpen && (
         <div
+          id={liveComposerId}
           data-testid="live-factory-comment-form"
-          className="flex flex-col gap-3 rounded-card border border-hair bg-raised p-4"
+          className="flex flex-col gap-3 rounded-card border border-line bg-raised p-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-[15px] font-semibold text-text">
+            <p className="text-label font-semibold text-text">
               {translateFactoryUiLabel('writeComment', 'Post a live factory comment', activeLanguage)}
             </p>
-            <span className="font-mono text-[13px] text-muted">
+            <span className="font-mono text-meta text-muted">
               Active revision: {project.revisionLabel || `Rev ${project.revisionNumber}`}
             </span>
           </div>
@@ -547,7 +556,7 @@ export function FactoryCommentsSection({
               <ul
                 aria-label="Mention suggestions"
                 data-testid="live-comment-mention-menu"
-                className="flex flex-col gap-1 rounded-card border border-hair bg-surface p-1.5 shadow-sm"
+                className="flex flex-col gap-1 rounded-card border border-line bg-surface p-1.5 shadow-sm"
               >
                 {liveMentionSuggestions.map((candidate) => (
                   <li key={candidate.handle}>
@@ -555,10 +564,10 @@ export function FactoryCommentsSection({
                       type="button"
                       data-testid={`mention-option-${candidate.handle}`}
                       onClick={() => applyMentionToText(liveText, candidate, setLiveText)}
-                      className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-button px-2.5 py-1.5 text-left text-[14px] hover:bg-wash"
+                      className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-button px-2.5 py-1.5 text-left text-compact hover:bg-wash"
                     >
                       <span className="font-semibold text-text">@{candidate.handle}</span>
-                      <span className="text-[13px] text-muted">
+                      <span className="text-meta text-muted">
                         {candidate.displayName} · {ROLE_BADGE_LABELS[candidate.role]}
                       </span>
                     </button>
@@ -598,10 +607,11 @@ export function FactoryCommentsSection({
       {/* Manual offline note form (preserved for pack editors) */}
       {manualComposerOpen && !isReadOnly && (
         <div
+          id={composerId}
           data-testid="manual-factory-comment-form"
-          className="flex flex-col gap-3 rounded-card border border-hair bg-raised p-4"
+          className="flex flex-col gap-3 rounded-card border border-line bg-raised p-4"
         >
-          <p className="text-[15px] font-semibold text-text">Add a factory or sample-room note (saved with pack)</p>
+          <p className="text-label font-semibold text-text">Add a factory or sample-room note (saved with pack)</p>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <TextField
               label="From (name)"
@@ -651,7 +661,7 @@ export function FactoryCommentsSection({
         {message && (
           <p
             data-testid="factory-comments-status-message"
-            className={`rounded-card bg-wash p-3 text-[15px] ${message.tone === 'ok' ? 'text-text' : 'text-danger'}`}
+            className={`rounded-card bg-wash p-3 text-label ${message.tone === 'ok' ? 'text-text' : 'text-danger'}`}
           >
             {message.text}
           </p>
@@ -661,24 +671,32 @@ export function FactoryCommentsSection({
       {/* Offline .json import preview */}
       {pending && (
         <div className="flex flex-col gap-3 rounded-card bg-raised p-4">
-          <p className="text-[15px] text-text">
+          <p className="text-label text-text">
             <strong>{pending.fileName}</strong>: {pending.file.comments.length} comment
             {pending.file.comments.length === 1 ? '' : 's'} from {pending.file.author}
             {pending.file.factory ? `, ${pending.file.factory}` : ''}, written on{' '}
             {pending.file.revisionLabel || 'an unknown version'}.
           </p>
           {pending.file.styleCode !== project.style.styleCode && (
-            <p className="rounded-button bg-wash p-3 text-[15px] text-danger">
+            <p className="rounded-button bg-wash p-3 text-label text-danger">
               This file is for style {pending.file.styleCode}, not {project.style.styleCode}. Check you opened the right
               pack.
             </p>
           )}
-          <ul className="flex list-disc flex-col gap-1 pl-5 text-[15px] text-text">
-            {pending.file.comments.slice(0, 5).map((comment) => (
-              <li key={`${comment.about}:${comment.text}`}>
-                <strong>{comment.about}:</strong> {comment.text}
-              </li>
-            ))}
+          <ul className="flex list-disc flex-col gap-1 pl-5 text-label text-text">
+            {(() => {
+              const seen = new Map<string, number>();
+              return pending.file.comments.slice(0, 5).map((comment) => {
+                const base = `${comment.about}:${comment.text}`;
+                const n = seen.get(base) ?? 0;
+                seen.set(base, n + 1);
+                return (
+                  <li key={n === 0 ? base : `${base}:${n}`}>
+                    <strong>{comment.about}:</strong> {comment.text}
+                  </li>
+                );
+              });
+            })()}
           </ul>
           <div className="flex flex-wrap gap-2">
             <Button onPress={importPending}>Add to this pack</Button>
@@ -690,7 +708,7 @@ export function FactoryCommentsSection({
       )}
 
       {ordered.length === 0 ? (
-        <p className="text-[15px] text-muted">{SAMPLES_STEP.noFactoryComments}</p>
+        <p className="text-label text-muted">{SAMPLES_STEP.noFactoryComments}</p>
       ) : (
         <ul className="flex flex-col gap-4" data-testid="factory-comments-list">
           {ordered.map((comment) => {
@@ -725,27 +743,28 @@ export function FactoryCommentsSection({
                     </StatusChip>
                     {pomInfo &&
                       comment.pomId &&
-                      (onNavigateToPom ? (
-                        <button
-                          type="button"
-                          data-testid={`pom-link-chip-${pomInfo.code}`}
-                          onClick={() => {
-                            if (comment.pomId) onNavigateToPom(comment.pomId);
-                          }}
-                          className="inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-chip bg-wash px-2.5 py-0.5 font-mono text-[13px] font-semibold text-accent outline-hidden transition-colors hover:bg-surface focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
-                          title={`Jump to ${pomInfo.code} ${pomInfo.name} in Measurements`}
-                        >
-                          <span>{pomInfo.code}</span>
-                          <ArrowUpRight className="size-3.5" aria-hidden />
-                        </button>
-                      ) : (
-                        <StatusChip tone="todo">{pomInfo.code}</StatusChip>
-                      ))}
+                      (() => {
+                        const linkedPomId = comment.pomId;
+                        return onNavigateToPom ? (
+                          <button
+                            type="button"
+                            data-testid={`pom-link-chip-${pomInfo.code}`}
+                            onClick={() => onNavigateToPom(linkedPomId)}
+                            className="inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-chip bg-wash px-2.5 py-0.5 font-mono text-meta font-semibold text-accent outline-hidden transition-colors hover:bg-surface focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
+                            title={`Jump to ${pomInfo.code} ${pomInfo.name} in Measurements`}
+                          >
+                            <span>{pomInfo.code}</span>
+                            <ArrowUpRight className="size-3.5" aria-hidden />
+                          </button>
+                        ) : (
+                          <StatusChip tone="todo">{pomInfo.code}</StatusChip>
+                        );
+                      })()}
                     <StatusChip tone="todo">
                       {comment.source === 'factory_account' ? 'Factory account' : 'Comment file'}
                     </StatusChip>
                     {comment.revisionLabel && (
-                      <span className="font-mono text-[13px] text-muted">{comment.revisionLabel}</span>
+                      <span className="font-mono text-meta text-muted">{comment.revisionLabel}</span>
                     )}
                   </div>
 
@@ -763,7 +782,7 @@ export function FactoryCommentsSection({
                   )}
                 </div>
 
-                <p className="text-[15px] text-muted">
+                <p className="text-label text-muted">
                   <strong className="text-text">{displayedAbout}</strong> · {comment.author}
                   {comment.factory ? `, ${comment.factory}` : ''} · read {comment.revisionLabel || 'unknown version'} ·
                   received {comment.receivedAt.slice(0, 10)}
@@ -782,11 +801,11 @@ export function FactoryCommentsSection({
                     data-testid={`factory-comment-legacy-response-${comment.id}`}
                     className="flex flex-col gap-1 rounded-card border-l-2 border-accent bg-wash px-3.5 py-2.5"
                   >
-                    <p className="text-[13px] font-semibold text-muted">
+                    <p className="text-meta font-semibold text-muted">
                       {comment.respondedByName ? `${comment.respondedByName}` : 'Previous reply'}
                       {comment.respondedAt ? ` · ${comment.respondedAt.slice(0, 10)}` : ''}
                     </p>
-                    <p className="whitespace-pre-wrap text-[15px] text-text">
+                    <p className="whitespace-pre-wrap text-label text-text">
                       {renderTextWithMentions(translateFactoryText(comment.response, effectiveLang))}
                     </p>
                   </div>
@@ -795,7 +814,7 @@ export function FactoryCommentsSection({
                 {/* Multi-turn append-only threaded replies */}
                 {replies.length > 0 && (
                   <ol
-                    className="flex flex-col gap-2 border-l-2 border-hair pl-3.5"
+                    className="flex flex-col gap-2 border-l-2 border-line pl-3.5"
                     data-testid={`factory-comment-replies-${comment.id}`}
                   >
                     {replies.map((reply) => (
@@ -804,15 +823,15 @@ export function FactoryCommentsSection({
                         data-testid={`factory-comment-reply-${reply.id}`}
                         className="flex flex-col gap-1 rounded-card bg-wash px-3.5 py-2.5"
                       >
-                        <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted">
+                        <div className="flex flex-wrap items-center gap-2 text-meta text-muted">
                           <strong className="text-text">{reply.authorName}</strong>
-                          <span className="rounded-chip bg-surface px-1.5 py-0.5 text-[12px] font-semibold text-muted">
+                          <span className="rounded-chip bg-surface px-1.5 py-0.5 text-micro font-semibold text-muted">
                             {ROLE_BADGE_LABELS[reply.authorRole]}
                           </span>
                           {reply.organizationName && <span>{reply.organizationName}</span>}
                           <span>· {reply.createdAt.slice(0, 10)}</span>
                         </div>
-                        <p className="whitespace-pre-wrap text-[15px] text-text">
+                        <p className="whitespace-pre-wrap text-label text-text">
                           {renderTextWithMentions(translateFactoryText(reply.text, effectiveLang))}
                         </p>
                       </li>
@@ -821,7 +840,7 @@ export function FactoryCommentsSection({
                 )}
 
                 {/* Status & Threaded Reply Composer */}
-                <div className="grid grid-cols-1 gap-4 border-t border-hair pt-3 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-4 border-t border-line pt-3 sm:grid-cols-3">
                   <Select
                     label="Status"
                     value={comment.status}
@@ -866,7 +885,7 @@ export function FactoryCommentsSection({
                           <ul
                             aria-label="Reply mention suggestions"
                             data-testid={`reply-mention-menu-${comment.id}`}
-                            className="flex flex-col gap-1 rounded-card border border-hair bg-surface p-1.5 shadow-sm"
+                            className="flex flex-col gap-1 rounded-card border border-line bg-surface p-1.5 shadow-sm"
                           >
                             {replyMentionSuggestions.map((candidate) => (
                               <li key={candidate.handle}>
@@ -878,10 +897,10 @@ export function FactoryCommentsSection({
                                       setReplyDrafts((prev) => ({ ...prev, [comment.id]: next })),
                                     )
                                   }
-                                  className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-button px-2.5 py-1.5 text-left text-[14px] hover:bg-wash"
+                                  className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-button px-2.5 py-1.5 text-left text-compact hover:bg-wash"
                                 >
                                   <span className="font-semibold text-text">@{candidate.handle}</span>
-                                  <span className="text-[13px] text-muted">
+                                  <span className="text-meta text-muted">
                                     {candidate.displayName} · {ROLE_BADGE_LABELS[candidate.role]}
                                   </span>
                                 </button>
@@ -924,7 +943,7 @@ export function FactoryCommentsSection({
                         </div>
                       </>
                     ) : (
-                      <p className="text-[14px] text-muted">Replies are read-only on archived packs.</p>
+                      <p className="text-compact text-muted">Replies are read-only on archived packs.</p>
                     )}
                   </div>
                 </div>

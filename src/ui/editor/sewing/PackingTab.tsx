@@ -212,7 +212,7 @@ function EndOfLifeSheet({
     >
       {(close) => (
         <div className="flex flex-col gap-6">
-          <p className="text-[15px] text-muted">
+          <p className="text-label text-muted">
             Record take-back and recycling facts used for EU and California textile schemes.
           </p>
           <CheckboxRow
@@ -292,7 +292,7 @@ export function PackingTab({ project, isReadOnly, actorId, onChange }: PackingTa
           <h3 id="sewing-packing-title" className="text-body font-bold">
             {SEWING_STEP.packingTitle}
           </h3>
-          <p className="text-[15px] text-muted">{SEWING_STEP.packingHelp}</p>
+          <p className="text-label text-muted">{SEWING_STEP.packingHelp}</p>
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2">
@@ -476,7 +476,7 @@ export function PackingTab({ project, isReadOnly, actorId, onChange }: PackingTa
               <h3 id="sewing-pkgparts-title" className="text-body font-bold">
                 {SEWING_STEP.packingPartsTitle} ({parts.length})
               </h3>
-              <p className="text-[15px] text-muted">
+              <p className="text-label text-muted">
                 EU rules ask for each bag, carton and hang tag’s material and recycled share.
               </p>
             </div>
@@ -495,7 +495,7 @@ export function PackingTab({ project, isReadOnly, actorId, onChange }: PackingTa
           </div>
 
           {parts.length === 0 ? (
-            <p className="text-[15px] text-muted">{SEWING_STEP.noPackingParts}</p>
+            <p className="text-label text-muted">{SEWING_STEP.noPackingParts}</p>
           ) : (
             <ul className="grid gap-3 sm:grid-cols-2">
               {parts.map((part, idx) => (
@@ -504,7 +504,7 @@ export function PackingTab({ project, isReadOnly, actorId, onChange }: PackingTa
                     <p className="font-semibold text-body">
                       {PACKAGING_PART_KIND_NAMES[part.kind]} · {PACKAGING_PART_MATERIAL_NAMES[part.material]}
                     </p>
-                    <p className="text-[15px] text-muted">
+                    <p className="text-label text-muted">
                       {part.weightGrams === null ? 'Weight not set' : `${part.weightGrams} g`} ·{' '}
                       {part.postConsumerRecycledPct}% recycled
                     </p>
@@ -530,7 +530,7 @@ export function PackingTab({ project, isReadOnly, actorId, onChange }: PackingTa
               {SEWING_STEP.editEndOfLife}
             </Button>
           </div>
-          <dl className="grid gap-3 rounded-card bg-raised p-4 text-[15px] sm:grid-cols-2">
+          <dl className="grid gap-3 rounded-card bg-raised p-4 text-label sm:grid-cols-2">
             <div>
               <dt className="font-semibold text-muted">Garment weight per size</dt>
               <dd className="text-text">

@@ -169,6 +169,7 @@ test('Check and send jumps from missing item, confirms version restore, submits 
   await page.getByTestId('btn-wizard-next-2').click();
   await page.getByTestId('btn-wizard-next-3').click();
   await page.getByTestId('input-submission-notes').fill('Ready for round 1 fit review.');
+  await expect(page.getByRole('group', { name: 'Which steps should staff check first? (optional)' })).toBeVisible();
   await page.getByTestId('btn-wizard-next-4').click();
   await page.getByTestId('checkbox-confirm-submission').check();
   await page.getByTestId('btn-commit-submission').click();

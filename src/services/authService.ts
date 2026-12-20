@@ -136,7 +136,7 @@ export function resolveDevelopmentActor(
  *     never the customer's live unsubmitted working draft (`canReadWorkingDraft` is false for external orgs).
  *   - Cannot mutate customer working drafts.
  */
-export class IdentityAccessService implements IIdentityAccessService {
+class IdentityAccessService implements IIdentityAccessService {
   private isActiveActor(actor: ActorIdentity): boolean {
     if (!actor?.userId || !actor.organizationId) {
       return false;

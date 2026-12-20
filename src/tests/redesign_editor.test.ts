@@ -3,7 +3,7 @@ import test from 'node:test';
 import { PDF_SECTION_CATALOG, PdfSectionIdSchema } from '../domain/pdfPublishingSchemas.ts';
 import { pdfSectionStepName } from '../domain/stepNames.ts';
 import { FeedbackSectionSchema } from '../domain/submissionWorkflowSchemas.ts';
-import { must } from './testHelpers';
+import { must } from './testHelpers.ts';
 
 // Plan 3: the editor's other steps. One list of seven names that every screen
 // reads (programme rule "one name per place"), and each step's own words held
@@ -181,37 +181,90 @@ test("the editor frame's help and lines read at grade 6 or lower", async () => {
   }
 });
 
-test('Simple and Expert show the same seven names as everything else (the frame, rendered)', async () => {
+test('EditorFrame shows the same seven names as everything else (the frame, rendered)', async () => {
   const { createElement } = await import('react');
   const { renderToStaticMarkup } = await import('react-dom/server');
   const { EditorFrame } = await import('../ui/editor/EditorFrame.tsx');
   const project = demo();
   const status = stepStatus(project, validateTechPackProject(project));
-  for (const view of ['simple', 'expert'] as const) {
-    const markup = renderToStaticMarkup(
-      createElement(EditorFrame, {
-        packName: 'Names check',
-        styleCode: 'NAMES-01',
-        saveState: 'saved',
-        hasConflict: false,
-        isReadOnly: false,
-        onSave() {},
-        onBack() {},
-        view,
-        onViewChange() {},
-        place: 'style',
-        onPlaceChange() {},
-        status,
-        checkSummary: 'Ready to send',
-        showCosting: false,
-        moreActions: [],
-        onMoreAction() {},
-        children: null,
-      }),
-    );
-    const names = [...markup.matchAll(/data-step-name="[^"]*"[^>]*>([^<]+)</g)].map((match) => match[1]);
-    assert.deepEqual(names, NAMES, `${view} view`);
-  }
+  const markup = renderToStaticMarkup(
+    createElement(EditorFrame, {
+      packName: 'Names check',
+      styleCode: 'NAMES-01',
+      saveState: 'saved',
+      hasConflict: false,
+      isReadOnly: false,
+      onSave() {},
+      onBack() {},
+      place: 'style',
+      onPlaceChange() {},
+      status,
+      checkSummary: 'Ready to send',
+      showCosting: false,
+      moreActions: [],
+      onMoreAction() {},
+      children: null,
+    }),
+  );
+  const names = [...markup.matchAll(/data-step-name="[^"]*"[^>]*>([^<]+)</g)].map((match) => match[1]);
+  assert.deepEqual(names, NAMES);
+});
+
+test('DrawingsStep exposes Seam line and Rectangle in editable mode and hides toolbar actions when read-only', async () => {
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { DrawingsStep } = await import('../ui/editor/drawings/DrawingsStep.tsx');
+  const project = demo();
+  const editableMarkup = renderToStaticMarkup(
+    createElement(DrawingsStep, {
+      project,
+      assets: [],
+      isReadOnly: false,
+      actorId: 'usr_cust_alpha_01',
+      selectedDrawingId: project.drawings[0]?.id ?? null,
+      onSelectDrawingId() {},
+      onChange() {},
+      onAssetsChange() {},
+    }),
+  );
+  assert.match(editableMarkup, /role="toolbar"/);
+  assert.match(editableMarkup, /Seam line/);
+  assert.match(editableMarkup, /Rectangle/);
+  assert.doesNotMatch(editableMarkup, /Delete shape/);
+
+  const readOnlyMarkup = renderToStaticMarkup(
+    createElement(DrawingsStep, {
+      project,
+      assets: [],
+      isReadOnly: true,
+      actorId: 'usr_cust_alpha_01',
+      selectedDrawingId: project.drawings[0]?.id ?? null,
+      onSelectDrawingId() {},
+      onChange() {},
+      onAssetsChange() {},
+    }),
+  );
+  assert.doesNotMatch(readOnlyMarkup, /role="toolbar"/);
+  assert.doesNotMatch(readOnlyMarkup, /Seam line/);
+  assert.doesNotMatch(readOnlyMarkup, /Rectangle/);
+  assert.doesNotMatch(readOnlyMarkup, /Delete shape/);
+});
+
+test('StyleStep renders More about it as a local collapsible disclosure', async () => {
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { StyleStep } = await import('../ui/editor/style/StyleStep.tsx');
+  const project = demo();
+  const markup = renderToStaticMarkup(
+    createElement(StyleStep, {
+      project,
+      isReadOnly: false,
+      actorId: 'usr_cust_alpha_01',
+      onChange() {},
+    }),
+  );
+  assert.match(markup, /More about it ▾/);
+  assert.match(markup, /aria-expanded="false"/);
 });
 
 // Plan 3, Task 3: one undo list for the whole pack (Hateem, 4 Dec 2026), 100 changes.
@@ -260,7 +313,7 @@ test('the 101st change drops the oldest; a new change clears redo', () => {
 
   const fresh = createEditorHistory();
   fresh.record(states[0], { place: 'style', target: {}, at: 0 });
-  const back = must(fresh.undo(states[1]), 'fresh.undo');
+  const back = must(fresh.undo(states[1]), 'fresh undo entry');
   assert.ok(fresh.canRedo());
   fresh.record(back.project, { place: 'style', target: {}, at: 20_000 });
   assert.equal(fresh.canRedo(), false);
@@ -271,9 +324,9 @@ test('undo goes back to the step where the change was made, and redo comes forwa
   const history = createEditorHistory();
   history.record(p0, { place: 'materials', target: {}, at: 0 });
   const changed = withName(p0, 'Changed');
-  const back = must(history.undo(changed), 'history.undo');
+  const back = must(history.undo(changed), 'undo entry');
   assert.equal(back.place, 'materials');
-  const forward = must(history.redo(back.project), 'history.redo');
+  const forward = must(history.redo(back.project), 'redo entry');
   assert.equal(forward.place, 'materials');
   assert.equal(forward.project.style.styleName, 'Changed');
 });
@@ -283,7 +336,7 @@ test('an undone pack keeps the version the studio saved last, so a save cannot c
   const history = createEditorHistory();
   history.record(p0, { place: 'style', target: {}, at: 0 });
   const saved = { ...withName(p0, 'Saved name'), revisionNumber: p0.revisionNumber + 1, revisionLabel: 'Rev 2' };
-  const back = must(history.undo(saved), 'history.undo saved');
+  const back = must(history.undo(saved), 'undo entry after save');
   assert.equal(back.project.style.styleName, p0.style.styleName);
   assert.equal(back.project.revisionNumber, saved.revisionNumber);
   assert.equal(back.project.revisionLabel, 'Rev 2');
@@ -328,11 +381,11 @@ test('the starting size and the last size cannot be removed', () => {
   const project = demo();
   const base = must(
     project.sizeSystem.sizes.find((size) => size.isBaseSize),
-    'base size',
+    'starting size',
   );
   const other = must(
     project.sizeSystem.sizes.find((size) => !size.isBaseSize),
-    'other size',
+    'non-base size',
   );
   assert.ok('error' in style.removeSize(project, base.id, 'usr_cust_alpha_01', NOW));
   const removed = style.removeSize(project, other.id, 'usr_cust_alpha_01', NOW);
@@ -383,8 +436,8 @@ test('step 3 adds, renames, and protects linked materials while keeping fibre ch
   const f2 = materials.addMaterialFiber(f1.project, mat.id, 'Polyester', 20, 'usr_cust_alpha_01', NOW);
   assert.ok('project' in f2);
   const savedMat = must(
-    must(f2.project.materials, 'f2.project.materials').find((m) => m.id === mat.id),
-    'savedMat',
+    f2.project.materials?.find((m) => m.id === mat.id),
+    'saved material',
   );
   assert.equal(validateMaterialFiberComposition(savedMat).status, 'valid_complete_100');
 
@@ -423,7 +476,7 @@ test('step 3 asks before changing a part unit or removing a part, with no window
   );
   const partWithQty = must(
     withQty.bomEntries.find((e) => e.id === added.created.id),
-    'partWithQty',
+    'part with saved amount',
   );
   assert.equal(materials.needsPartUnitConfirm(partWithQty, 'cm'), true, 'part with saved amount asks first');
   const changed = materials.applyPartUnit(withQty, partWithQty.id, 'cm', 'usr_cust_alpha_01', NOW);
@@ -466,10 +519,10 @@ test('step 3 Expert tables paste tab-separated cells from Excel into parts and m
     NOW,
   );
   assert.ok(pastedMats.changed > 0);
-  const pastedList = must(pastedMats.project.materials, 'pastedMats.project.materials');
-  assert.equal(pastedList[idx].materialName, 'Brushed French Terry');
-  assert.equal(pastedList[idx].weightSpec.value, 360);
-  assert.equal(pastedList[idx].usableWidth.value, 165);
+  const pastedMat = must(pastedMats.project.materials?.[idx], 'pasted material');
+  assert.equal(pastedMat.materialName, 'Brushed French Terry');
+  assert.equal(pastedMat.weightSpec.value, 360);
+  assert.equal(pastedMat.usableWidth.value, 165);
 });
 
 test('step 3 adds colours, references and lab-dip rounds cleanly', async () => {
@@ -487,7 +540,7 @@ test('step 3 adds colours, references and lab-dip rounds cleanly', async () => {
   const withDip = materials.addLabDip(withRef, added.created.id, 'usr_cust_alpha_01', NOW);
   const colour = must(
     withDip.colorways.find((c) => c.id === added.created.id),
-    'colour',
+    'added colour',
   );
   assert.equal(colour.pantoneOrColorRef.value, '19-4006 TCX');
   assert.equal(colour.labDips?.length, 1);
@@ -525,7 +578,7 @@ test('step 4 names stitch types in plain words first with ISO code after, and ad
   const updated = sewing.updateSewingStep(added.project, spec.id, { stitchTypeIsoCode: '514' }, NOW);
   const saved = must(
     updated.constructionSpecs.find((s) => s.id === spec.id),
-    'saved spec',
+    'updated sewing step',
   );
   assert.equal(saved.stitchTypeIsoCode, '514');
   assert.equal(saved.iso4915Verified, false);
@@ -587,11 +640,11 @@ test('step 4 label sheets keep legal languages for EU and Saudi Arabia', async (
   const sheets = buildLabelSheets(withProfile);
   const eu = must(
     sheets.find((s) => s.market === 'EU'),
-    'EU sheet',
+    'EU label sheet',
   );
   const sa = must(
     sheets.find((s) => s.market === 'SA'),
-    'SA sheet',
+    'Saudi label sheet',
   );
   const euLangs = new Set(
     eu.sections
@@ -784,7 +837,7 @@ test('step 7 starts a round, flags out-of-range measurements in words, previews 
     { measuredValue: 53, requestedSpecValue: 51.5 },
     NOW,
   );
-  const round = must(measured.sampleRounds, 'measured.sampleRounds')[0];
+  const round = must(measured.sampleRounds?.[0], 'started sample round');
   const row = must(
     round.measurements.find((m) => m.pomId === pom.id),
     'sample measurement row',
@@ -936,7 +989,7 @@ test('Expert measurement helpers add rows, apply code changes with formulas, app
   );
   const row = must(
     checked.project.pointsOfMeasure.find((p) => p.id === added.created.id),
-    'checked pom row',
+    'checked measurement row',
   );
   assert.equal(row.baseSizeValue.verificationStatus, 'customer_checked');
 
@@ -1023,7 +1076,7 @@ test('Plan 4 Task 5: domain engines emit the seven STEPS names directly, helpers
   const applicableSizes = p0.sizeSystem.sizes.filter((s) => s.applicable !== false);
   const nonBaseSize = must(
     applicableSizes.find((s) => !s.isBaseSize),
-    'nonBaseSize',
+    'non-base applicable size',
   ).code;
   const { poms: recalculated } = recalculateAllProjectPoms(
     p0.pointsOfMeasure.map((pom, idx) =>
@@ -1233,6 +1286,5 @@ test('Plan 6: zero browser confirm/alert/prompt calls, zero prototype references
     'SystemGovernanceView.tsx',
     'TemplateLibraryStudio.tsx',
     'useMediaQuery.ts',
-    'useModalFocus.ts',
   ]);
 });

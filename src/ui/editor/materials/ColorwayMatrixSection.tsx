@@ -51,14 +51,14 @@ export function ColorwayMatrixSection({ project, isReadOnly, actorId, onChange }
         <h3 id="colorway-matrix-title" className="text-body font-bold">
           Colourway shade matrix (which shade for each layer &amp; trim)
         </h3>
-        <p className="text-[15px] text-muted">
+        <p className="text-label text-muted">
           Tell the factory what colour each fabric layer and zipper/trim should be for every colourway (or click “Match
           all” for dye-to-match).
         </p>
       </div>
 
       <div className="overflow-x-auto">
-        <table className="w-full border-collapse text-left text-[14px]">
+        <table className="w-full border-collapse text-left text-compact">
           <thead>
             <tr className="border-b border-line text-muted">
               <th scope="col" className="py-2 pr-3 font-semibold">
@@ -66,7 +66,7 @@ export function ColorwayMatrixSection({ project, isReadOnly, actorId, onChange }
               </th>
               {components.map((mat) => (
                 <th key={mat.id} scope="col" className="min-w-36 px-2 py-2 font-semibold">
-                  <span className="block font-mono text-[12px]">{mat.materialCode}</span>
+                  <span className="block font-mono text-micro">{mat.materialCode}</span>
                   <span className="line-clamp-1 font-normal text-text">{mat.materialName}</span>
                 </th>
               ))}
@@ -91,7 +91,7 @@ export function ColorwayMatrixSection({ project, isReadOnly, actorId, onChange }
                         className="size-4 shrink-0 rounded-full border border-line"
                         style={colour.hexPreview ? { backgroundColor: colour.hexPreview } : undefined}
                       />
-                      <span className="font-mono text-[12px] text-muted">{colour.code}</span>
+                      <span className="font-mono text-micro text-muted">{colour.code}</span>
                       <span>{colour.name}</span>
                     </div>
                   </th>
@@ -118,7 +118,7 @@ export function ColorwayMatrixSection({ project, isReadOnly, actorId, onChange }
                               ),
                             )
                           }
-                          className="h-10 w-full min-w-32 rounded-button border border-line-control bg-raised px-2.5 text-[14px] text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
+                          className="h-11 w-full min-w-32 rounded-button border border-line-control bg-raised px-2.5 text-compact text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
                         />
                       </td>
                     );

@@ -23,11 +23,11 @@ import { SqliteTechPackStore } from './sqliteRepository';
  */
 
 export const AUTO_BACKUP_FORMAT = 'run-apparel-studio-backup-v1';
-export const KEEP_GOOD_BACKUPS = 14;
-export const KEEP_FAILED_BACKUPS = 5;
+const KEEP_GOOD_BACKUPS = 14;
+const KEEP_FAILED_BACKUPS = 5;
 export const BACKUP_INTERVAL_MS = 6 * 60 * 60 * 1000;
 /** Checked against the wall clock, so time the Mac spends asleep still counts towards the 6 hours. */
-export const SCHEDULE_CHECK_MS = 15 * 60 * 1000;
+const SCHEDULE_CHECK_MS = 15 * 60 * 1000;
 export const IN_PROGRESS_PREFIX = '.in-progress-';
 export const STALE_IN_PROGRESS_MS = 24 * 60 * 60 * 1000;
 const FOLDER_PATTERN = /^\d{4}-\d{2}-\d{2}_\d{6}_(start|scheduled|shutdown|manual)(-\d+)?(_FAILED)?$/;
@@ -140,33 +140,50 @@ async function pathExists(filePath: string): Promise<boolean> {
  * CLI flags that Node.js forbids in worker threads (`--test*`, `-e`/`--eval`, `-p`/`--print`).
  */
 function workerExecArgv(): string[] {
+  const valueFlags = new Set([
+    '--import',
+    '--loader',
+    '--experimental-loader',
+    '--require',
+    '-r',
+    '--conditions',
+    '-C',
+    '--experimental-specifier-resolution',
+  ]);
+  const booleanFlags = new Set(['--no-warnings', '--experimental-sqlite', '--no-experimental-sqlite']);
   const out: string[] = [];
+  const seen = new Set<string>();
   const argv = process.execArgv;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === '-e' || arg === '--eval' || arg === '-p' || arg === '--print') {
-      i++;
-      continue;
-    }
-    if (arg.startsWith('--eval=') || arg.startsWith('--print=')) continue;
-    if (arg === '--test' || arg.startsWith('--test-')) {
-      if (
-        (arg === '--test-reporter' ||
-          arg === '--test-reporter-destination' ||
-          arg === '--test-name-pattern' ||
-          arg === '--test-skip-pattern' ||
-          arg === '--test-shard' ||
-          arg === '--test-concurrency' ||
-          arg === '--test-timeout') &&
-        i + 1 < argv.length &&
-        !argv[i + 1].startsWith('-')
-      ) {
-        i++;
+    if (booleanFlags.has(arg)) {
+      if (!seen.has(arg)) {
+        seen.add(arg);
+        out.push(arg);
       }
       continue;
     }
-    if (arg === '-c' || arg === '--check') continue;
-    out.push(arg);
+    const eqIdx = arg.indexOf('=');
+    if (eqIdx > 0) {
+      const flag = arg.slice(0, eqIdx);
+      const val = arg.slice(eqIdx + 1);
+      if (valueFlags.has(flag) && val) {
+        const key = `${flag}=${val}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          out.push(key);
+        }
+      }
+      continue;
+    }
+    if (valueFlags.has(arg) && i + 1 < argv.length) {
+      const val = argv[++i];
+      const key = `${arg}=${val}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(arg, val);
+      }
+    }
   }
   return out;
 }

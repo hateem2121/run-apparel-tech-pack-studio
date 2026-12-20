@@ -51,12 +51,9 @@ test('factory PDF places Arabic and Urdu words, brackets, and numbers in reading
   const draw = page.drawText.bind(page);
   const runs: { text: string; x: number; width: number }[] = [];
   page.drawText = (text, options) => {
-    const opts = must(options, 'drawText options');
-    runs.push({
-      text,
-      x: must(opts.x, 'drawText x'),
-      width: must(opts.font, 'drawText font').widthOfTextAtSize(text, 14),
-    });
+    const x = must(options?.x, 'drawText x option');
+    const runFont = must(options?.font, 'drawText font option');
+    runs.push({ text, x, width: runFont.widthOfTextAtSize(text, 14) });
     draw(text, options);
   };
   for (const [index, line] of lines.entries()) {
@@ -64,7 +61,7 @@ test('factory PDF places Arabic and Urdu words, brackets, and numbers in reading
     drawPdfText(page, line.input, { font, size: 14, x: 50, y: 700 - index * 25 });
     assert.equal(runs.map((run) => run.text).join(''), line.printed);
     assert.ok(runs.every((run, i) => i === 0 || run.x > runs[i - 1].x));
-    const last = must(runs.at(-1), 'last drawText run');
+    const last = must(runs.at(-1), 'last drawn run');
     assert.ok(Math.abs(last.x + last.width - 50 - measurePdfText(font, line.input, 14)) < 0.01);
   }
   const reopened = await PDFDocument.load(await pdf.save());
@@ -79,7 +76,7 @@ test('factory PDF places Arabic and Urdu words, brackets, and numbers in reading
     })
     .join('\n');
   for (const { input } of lines)
-    assert.ok(operators.includes('/ActualText ' + PDFHexString.fromText(input).toString()));
+    assert.ok(operators.includes(`/ActualText ${PDFHexString.fromText(input).toString()}`));
 });
 
 function createTempStore(prefix: string): { store: SqliteTechPackStore; tmpDir: string; cleanup: () => void } {
@@ -160,7 +157,7 @@ test('Measurement tables keep one set of headers and one logical row across PDF 
     assert.equal(scripts.length, 2);
     for (const script of scripts) {
       const allowedHash = createHash('sha256').update(script[1]).digest('base64');
-      assert.ok(reading.includes("'sha256-" + allowedHash + "'"), 'every script is allowed by its hash');
+      assert.ok(reading.includes(`'sha256-${allowedHash}'`), 'every script is allowed by its hash');
     }
     assert.match(reading, /<script type="application\/json" id="comment-data">\{"styleCode"/);
     assert.match(reading, /id="comment-save"/);
@@ -182,7 +179,7 @@ test('crowded factory covers keep long headers and every summary notice inside t
     const template = project.pointsOfMeasure[0];
     const baseSize = must(
       project.sizeSystem.sizes.find((size) => size.isBaseSize),
-      'baseSize',
+      'base size',
     );
     const sizes = [
       baseSize,
@@ -350,7 +347,7 @@ test('The full factory-approval warning stays inside the print margins', async (
 
 test('Factory files distinguish material links, missing links, and supplier codes', () => {
   const project = createFictionalDemoProjectFixture('technical_outerwear_jacket');
-  const [shell, lining] = must(project.materials, 'project.materials');
+  const [shell, lining] = must(project.materials, 'project materials');
   assert.ok(shell && lining);
   shell.materialCode = 'QA-SHELL';
   lining.materialCode = ' qa-shell ';
@@ -1644,9 +1641,10 @@ test('Milestone 8.12 — Repository Single-Target Payload Loading, listRevisionM
       revisionNotes: 'Prepare Rev 2 for submission',
     });
     const { submission } = await workflowService.createSubmission(customer, created.id, {
-      confirmedByUser: true,
       title: 'Rev 2 Submission',
       customerNotes: 'Submitting Rev 2 for review',
+      confirmedByUser: true,
+      includeSubmissionPdf: false,
     });
 
     await store.updateProject(customer, {
@@ -1714,7 +1712,7 @@ test('Milestone 8.12 — Repository Single-Target Payload Loading, listRevisionM
     // 3. revision_snapshot fetches snapshot_json only for the single target revision
     const rev1Record = must(
       metaRevsCustomer.find((r) => r.revisionNumber === 1),
-      'rev1Record',
+      'revision 1 record',
     );
     executedSql.length = 0;
     const revRes = await store.publishProjectTechPackPdf(customer, created.id, {

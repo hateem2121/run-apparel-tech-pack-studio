@@ -93,12 +93,12 @@ export function ThreeDSection({ project, isReadOnly, actorId, onChange }: ThreeD
         <h3 id="samples-3d-title" className="text-body font-bold">
           {SAMPLES_STEP.threeDTitle}
         </h3>
-        <p className="text-[15px] text-muted">{SAMPLES_STEP.threeDHelp}</p>
+        <p className="text-label text-muted">{SAMPLES_STEP.threeDHelp}</p>
       </div>
 
       <div role="status" aria-live="polite">
         {message && (
-          <p className={`rounded-card bg-wash p-3 text-[15px] ${message.tone === 'ok' ? 'text-text' : 'text-danger'}`}>
+          <p className={`rounded-card bg-wash p-3 text-label ${message.tone === 'ok' ? 'text-text' : 'text-danger'}`}>
             {message.text}
           </p>
         )}
@@ -106,9 +106,9 @@ export function ThreeDSection({ project, isReadOnly, actorId, onChange }: ThreeD
 
       {/* Fabric U3M files */}
       <div className="flex flex-col gap-3">
-        <h4 className="text-[15px] font-bold text-text">{SAMPLES_STEP.fabricThreeDTitle}</h4>
+        <h4 className="text-label font-bold text-text">{SAMPLES_STEP.fabricThreeDTitle}</h4>
         {fabrics.length === 0 ? (
-          <p className="text-[15px] text-muted">{SAMPLES_STEP.noFabricsForThreeD}</p>
+          <p className="text-label text-muted">{SAMPLES_STEP.noFabricsForThreeD}</p>
         ) : (
           <ul className="flex flex-col gap-3">
             {fabrics.map((material) => (
@@ -127,7 +127,7 @@ export function ThreeDSection({ project, isReadOnly, actorId, onChange }: ThreeD
       {/* Style 3D files */}
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h4 className="text-[15px] font-bold text-text">
+          <h4 className="text-label font-bold text-text">
             {SAMPLES_STEP.styleThreeDTitle} ({links.length})
           </h4>
           {!isReadOnly && (
@@ -139,7 +139,7 @@ export function ThreeDSection({ project, isReadOnly, actorId, onChange }: ThreeD
         </div>
 
         {links.length === 0 ? (
-          <p className="text-[15px] text-muted">{SAMPLES_STEP.noThreeDFiles}</p>
+          <p className="text-label text-muted">{SAMPLES_STEP.noThreeDFiles}</p>
         ) : (
           <ul className="flex flex-col gap-3">
             {links.map((link, index) => (
@@ -286,15 +286,15 @@ function FabricU3mCard({
       </div>
 
       {linked ? (
-        <dl className="grid grid-cols-1 gap-3 text-[15px] sm:grid-cols-2 lg:grid-cols-4">
+        <dl className="grid grid-cols-1 gap-3 text-label sm:grid-cols-2 lg:grid-cols-4">
           <div>
-            <dt className="text-[13px] text-muted">U3M material</dt>
+            <dt className="text-meta text-muted">U3M material</dt>
             <dd className="text-text">
               {linked.name} (U3M {linked.schemaVersion})
             </dd>
           </div>
           <div>
-            <dt className="text-[13px] text-muted">Weight</dt>
+            <dt className="text-meta text-muted">Weight</dt>
             <dd className="text-text">
               {linked.weightGsm === null ? 'Not in the file' : `${linked.weightGsm} g/m²`}
               {material.weightSpec.value !== null && material.weightUnit === 'gsm'
@@ -303,13 +303,13 @@ function FabricU3mCard({
             </dd>
           </div>
           <div>
-            <dt className="text-[13px] text-muted">Thickness</dt>
+            <dt className="text-meta text-muted">Thickness</dt>
             <dd className="text-text">
               {linked.thicknessMm === null ? 'Not in the file' : `${linked.thicknessMm} mm`}
             </dd>
           </div>
           <div>
-            <dt className="text-[13px] text-muted">Fibres in file</dt>
+            <dt className="text-meta text-muted">Fibres in file</dt>
             <dd className="text-text">
               {linked.composition.length === 0
                 ? 'Not in the file'
@@ -318,7 +318,7 @@ function FabricU3mCard({
           </div>
         </dl>
       ) : (
-        <p className="text-[15px] text-muted">No 3D material linked yet.</p>
+        <p className="text-label text-muted">No 3D material linked yet.</p>
       )}
     </li>
   );

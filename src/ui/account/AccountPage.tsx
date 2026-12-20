@@ -12,6 +12,7 @@ import { ChoiceCards } from '../components/ChoiceCards';
 import { Dialog } from '../components/Dialog';
 import { Select, SelectItem } from '../components/Select';
 import { StatusChip } from '../components/StatusChip';
+import { StatusMessage } from '../components/StatusMessage';
 import { TextField } from '../components/TextField';
 import { ACCOUNT, THEME } from '../copy/terms';
 import { parseThemeChoice, THEME_OPTIONS, useThemeChoice } from '../theme/themePreference';
@@ -221,8 +222,9 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
       });
       if (onActorChanged) {
         await onActorChanged();
+      } else {
+        await loadTeam();
       }
-      await loadTeam();
     } catch (err) {
       setMessage({
         tone: 'error',
@@ -283,15 +285,15 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
 
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-col gap-8 rounded-panel bg-bg p-4 font-display text-body text-text sm:p-8">
-      <h1 className="text-[28px] font-bold">{ACCOUNT.accountTitle}</h1>
-      {message && (
-        <p role={message.tone === 'error' ? 'alert' : 'status'} className="rounded-card bg-wash px-4 py-3">
-          {message.text}
-        </p>
-      )}
+      <h1 className="text-display font-bold">{ACCOUNT.accountTitle}</h1>
+      <StatusMessage
+        message={message?.text ?? null}
+        tone={message?.tone ?? 'info'}
+        className="rounded-card bg-wash px-4 py-3"
+      />
 
       <section aria-labelledby="account-who" className="flex flex-col gap-1 rounded-card bg-surface p-5">
-        <h2 id="account-who" className="text-[22px] font-bold break-words">
+        <h2 id="account-who" className="text-title font-bold break-words">
           {actor.displayName}
         </h2>
         {actor.email && <p className="break-all">{actor.email}</p>}
@@ -327,7 +329,7 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
                       <span className="font-semibold">
                         {session.isCurrent ? ACCOUNT.thisDevice : ACCOUNT.anotherDevice}
                       </span>
-                      <span className="text-[15px] text-muted">Signed in {when(session.createdAt)}</span>
+                      <span className="text-label text-muted">Signed in {when(session.createdAt)}</span>
                     </div>
                     {session.isCurrent ? (
                       <Button isDisabled={busy} onPress={() => void signOutHere()}>
@@ -350,7 +352,7 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
               <Button variant="link" isDisabled={busy} onPress={() => void signOutEverywhere()}>
                 {ACCOUNT.signOutEverywhere}
               </Button>
-              <p className="text-[15px] text-muted">{ACCOUNT.signOutEverywhereHelp}</p>
+              <p className="text-label text-muted">{ACCOUNT.signOutEverywhereHelp}</p>
             </div>
           </section>
 
@@ -385,7 +387,7 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
                   <h2 id="account-team" className="text-body font-semibold">
                     Your team ({actor.organizationName})
                   </h2>
-                  <p className="text-[15px] text-muted">
+                  <p className="text-label text-muted">
                     Everyone in your brand workspace shares access to your team’s tech packs according to their role.
                   </p>
                 </div>
@@ -424,7 +426,7 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="flex min-w-0 flex-col">
                                 <span className="font-semibold text-text break-words">{member.displayName}</span>
-                                <span className="text-[15px] text-muted break-all">{member.email}</span>
+                                <span className="text-label text-muted break-all">{member.email}</span>
                               </div>
                               <div className="flex flex-wrap items-center gap-2">
                                 <StatusChip tone={member.isOrgOwner ? 'done' : 'todo'}>
@@ -479,7 +481,7 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
                   )}
 
                   {actor.isOrgOwner && (
-                    <div className="flex flex-col gap-4 border-t border-hair pt-4">
+                    <div className="flex flex-col gap-4 border-t border-line pt-4">
                       <div className="flex flex-wrap items-end gap-3">
                         <div className="min-w-52 flex-1">
                           <TextField
@@ -516,7 +518,7 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
                       </div>
 
                       {(latestInviteUrl || latestInviteToken) && (
-                        <div className="flex flex-col gap-3 rounded-button bg-wash p-4 text-[15px] text-text">
+                        <div className="flex flex-col gap-3 rounded-button bg-wash p-4 text-label text-text">
                           {latestInviteUrl && (
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <p className="font-semibold">Shareable invite link ready</p>
@@ -531,14 +533,14 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
                             </div>
                           )}
                           {latestInviteUrl && (
-                            <code data-testid="latest-invite-url" className="block break-all font-mono text-[15px]">
+                            <code data-testid="latest-invite-url" className="block break-all font-mono text-label">
                               {latestInviteUrl}
                             </code>
                           )}
                           {latestInviteToken && (
                             <div>
                               <p className="font-semibold">One-time invite code (local preview):</p>
-                              <code className="mt-1 block break-all font-mono text-[15px]">{latestInviteToken}</code>
+                              <code className="mt-1 block break-all font-mono text-label">{latestInviteToken}</code>
                             </div>
                           )}
                         </div>
@@ -549,7 +551,7 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
                           {teamInvitations.map((inv) => (
                             <li
                               key={inv.id}
-                              className="flex flex-wrap items-center justify-between gap-2 rounded-button bg-raised px-3 py-2 text-[15px]"
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-button bg-raised px-3 py-2 text-label"
                             >
                               <div className="flex min-w-0 flex-col">
                                 <span className="font-medium text-text break-all">{inv.email}</span>
@@ -649,7 +651,7 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
         <h2 id="account-appearance" className="text-body font-semibold">
           {THEME.heading}
         </h2>
-        <p className="text-[15px] text-muted">{THEME.help}</p>
+        <p className="text-label text-muted">{THEME.help}</p>
         <ChoiceCards
           label={THEME.heading}
           hideLabel

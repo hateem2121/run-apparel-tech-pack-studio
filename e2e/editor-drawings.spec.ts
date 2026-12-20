@@ -124,6 +124,117 @@ test('a pin added by keyboard alone (no drag) links to a measurement and saves',
   expect(pin?.linkedPomId).toBe(pom.id);
 });
 
+test('drawing tools can add Side and Inside views, rename views, and delete views with confirmation', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'mutates a pack; once is enough');
+  await signInAs(page, 'customer_alpha');
+  const pack = await makePack(page);
+  const initialCount = pack.drawings.length;
+
+  await openPack(page, pack.id);
+  await setView(page, 'simple');
+  await goToStep(page, 'Drawings');
+
+  // Add Side view
+  await page.getByRole('button', { name: 'Drawing tools' }).click();
+  await page.getByRole('menuitem', { name: 'Add Side view' }).click();
+  await expect(
+    page.getByRole('heading', { name: new RegExp(`Flat drawings \\(${initialCount + 1}\\)`) }),
+  ).toBeVisible();
+
+  // Add Inside view
+  await page.getByRole('button', { name: 'Drawing tools' }).click();
+  await page.getByRole('menuitem', { name: 'Add Inside view' }).click();
+  await expect(
+    page.getByRole('heading', { name: new RegExp(`Flat drawings \\(${initialCount + 2}\\)`) }),
+  ).toBeVisible();
+
+  // Rename the active Inside view
+  await page.getByRole('button', { name: 'Drawing tools' }).click();
+  await page.getByRole('menuitem', { name: 'Rename view' }).click();
+  const renameDialog = page.getByRole('dialog', { name: 'Rename drawing view' });
+  await expect(renameDialog).toBeVisible();
+  await renameDialog.getByRole('textbox', { name: 'View title' }).fill('Interior Lining Detail');
+  await renameDialog.getByRole('button', { name: 'Save title' }).click();
+  await expect(renameDialog).toBeHidden();
+  await expect(page.getByTestId('drawings-step')).toContainText('Interior Lining Detail');
+
+  // Delete the renamed view with confirmation
+  await page.getByRole('button', { name: 'Drawing tools' }).click();
+  await page.getByRole('menuitem', { name: 'Delete view' }).click();
+  const deleteDialog = page.getByRole('dialog', { name: 'Delete drawing view' });
+  await expect(deleteDialog).toBeVisible();
+  await expect(deleteDialog).toContainText('Interior Lining Detail');
+  await deleteDialog.getByRole('button', { name: 'Delete view' }).click();
+  await expect(deleteDialog).toBeHidden();
+  await expect(
+    page.getByRole('heading', { name: new RegExp(`Flat drawings \\(${initialCount + 1}\\)`) }),
+  ).toBeVisible();
+  await expect(page.getByTestId('drawings-step')).not.toContainText('Interior Lining Detail');
+
+  await page.keyboard.press('ControlOrMeta+s');
+  await expect.poll(async () => (await readPack(page, pack.id)).drawings.length).toBe(initialCount + 1);
+  const saved = await readPack(page, pack.id);
+  expect(saved.drawings.some((d) => d.viewType === 'side')).toBe(true);
+});
+
+test('expert canvas supports drag-to-size rectangle placement and corner resize handles', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'pointer drag check; desktop is enough');
+  await signInAs(page, 'customer_alpha');
+  const pack = await makePack(page);
+
+  await openPack(page, pack.id);
+  await goToStep(page, 'Measurements');
+  await setView(page, 'expert');
+  await goToStep(page, 'Drawings');
+
+  const canvas = page.getByTestId('vector-cad-svg-canvas');
+  const box = await canvas.boundingBox();
+  expect(box).not.toBeNull();
+  if (!box) throw new Error('Expected canvas bounding box');
+
+  // Drag-to-size a new rectangle on the canvas
+  await page.getByRole('button', { name: 'Rectangle', exact: true }).click();
+  const startX = box.x + box.width * 0.25;
+  const startY = box.y + box.height * 0.25;
+  const endX = box.x + box.width * 0.45;
+  const endY = box.y + box.height * 0.5;
+
+  await page.mouse.move(startX, startY);
+  await page.mouse.down();
+  await page.mouse.move(endX, endY, { steps: 6 });
+  await page.mouse.up();
+
+  // Switch back to Select to interact with the newly created shape's resize handles
+  await page.getByRole('button', { name: 'Select' }).click();
+  const seHandle = canvas.locator('[data-resize-handle="se"]').first();
+  await expect(seHandle).toBeVisible();
+
+  // Capture initial width of the selected rectangle (skip the transparent hit-target rect)
+  const selectedRect = canvas
+    .locator('g[data-drawing-object]:has([data-resize-handle="se"]) rect:not([fill="transparent"])')
+    .first();
+  const widthBefore = Number(await selectedRect.getAttribute('width'));
+  expect(widthBefore).toBeGreaterThan(120);
+
+  // Drag the SE resize handle outward
+  const handleBox = await seHandle.boundingBox();
+  expect(handleBox).not.toBeNull();
+  if (!handleBox) throw new Error('Expected SE resize handle bounding box');
+  const hx = handleBox.x + handleBox.width / 2;
+  const hy = handleBox.y + handleBox.height / 2;
+  await page.mouse.move(hx, hy);
+  await page.mouse.down();
+  await page.mouse.move(hx + 80, hy + 40, { steps: 6 });
+  await page.mouse.up();
+
+  const widthAfter = Number(await selectedRect.getAttribute('width'));
+  expect(widthAfter).toBeGreaterThan(widthBefore + 40);
+});
+
 test('keyboard and single-pointer controls author shapes and move pin badges without dragging', async ({
   page,
 }, testInfo) => {
@@ -132,7 +243,7 @@ test('keyboard and single-pointer controls author shapes and move pin badges wit
   const pack = await makePack(page);
 
   await openPack(page, pack.id);
-  await goToStep(page, 'Measurements (POM)');
+  await goToStep(page, 'Measurements');
   await setView(page, 'expert');
   await goToStep(page, 'Drawings');
 
@@ -150,10 +261,10 @@ test('keyboard and single-pointer controls author shapes and move pin badges wit
 
   // 2. Single-click placement inserts shape and selects it
   const objectsBefore = await svg.locator('[data-drawing-object]').count();
-  await page.getByRole('button', { name: 'Place seam line' }).click();
+  await page.getByRole('button', { name: 'Place seam line', exact: true }).click();
   await expect(svg.locator('[data-drawing-object]')).toHaveCount(objectsBefore + 1);
 
-  const createdShape = svg.getByRole('button', { name: /^Seam line \(/ }).first();
+  const createdShape = svg.locator('[role="graphics-object"][aria-label^="Seam line ("]').first();
   const x1Before = Number(await createdShape.locator('line').getAttribute('x1'));
 
   // 3. Single-pointer nudge button moves selected shape

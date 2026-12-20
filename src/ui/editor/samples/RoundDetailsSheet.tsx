@@ -74,7 +74,7 @@ export function RoundDetailsSheet({
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           {DATE_FIELDS.map(([key, label]) => (
             <label key={key} className="flex flex-col gap-1.5">
-              <span className="text-[15px] font-semibold text-text">{label}</span>
+              <span className="text-label font-semibold text-text">{label}</span>
               <input
                 type="date"
                 disabled={isReadOnly}
@@ -148,7 +148,7 @@ export function RoundDetailsSheet({
             )}
           </div>
           {round.photoAssetIds.length === 0 ? (
-            <p className="text-[15px] text-muted">No sample photos uploaded yet.</p>
+            <p className="text-label text-muted">No sample photos uploaded yet.</p>
           ) : (
             <ul className="flex flex-wrap gap-2">
               {round.photoAssetIds.map((assetId, idx) => {
@@ -163,14 +163,14 @@ export function RoundDetailsSheet({
                     >
                       <img
                         src={`/api/v1/assets/${encodeURIComponent(assetId)}/download`}
-                        alt={`Round ${round.roundNumber}, sample ${idx + 1}`}
+                        alt={`Round ${round.roundNumber}, sample view ${idx + 1}`}
                         loading="lazy"
                         className="size-20 object-cover transition-opacity group-hover:opacity-85"
                       />
                       {count > 0 && (
                         <span
                           data-testid={`round-photo-badge-${assetId}`}
-                          className="absolute right-1 top-1 inline-flex items-center gap-0.5 rounded-full bg-[#b91c1c] px-1.5 py-0.5 font-mono text-[11px] font-bold text-white shadow"
+                          className="absolute right-1 top-1 inline-flex items-center gap-0.5 rounded-full bg-[#b91c1c] px-1.5 py-0.5 font-mono text-micro font-bold text-white shadow"
                         >
                           <MapPin className="size-3" aria-hidden />
                           {count}
@@ -187,7 +187,7 @@ export function RoundDetailsSheet({
                             photoAnnotations: setPhotoAnnotations(cur.photoAnnotations, assetId, []),
                           }))
                         }
-                        className="cursor-pointer text-[12px] font-semibold text-danger underline"
+                        className="cursor-pointer text-micro font-semibold text-danger underline"
                       >
                         Remove
                       </button>
@@ -249,15 +249,23 @@ export function RoundDetailsSheet({
             </div>
             {round.signOffHistory.length > 0 && (
               <ol
-                className="flex flex-col gap-1 text-[13px] text-muted"
+                className="flex flex-col gap-1 text-meta text-muted"
                 aria-label={`Sign-off history for round ${round.roundNumber}`}
               >
-                {round.signOffHistory.map((ev) => (
-                  <li key={`${ev.at}-${ev.area}-${ev.byName}-${ev.state}`}>
-                    {SIGN_OFF_AREA_LABELS[ev.area as keyof typeof SIGN_OFF_AREA_LABELS] ?? ev.area}:{' '}
-                    {ev.state.replace('_', ' ')}, {ev.byName}, {ev.at.slice(0, 10)}
-                  </li>
-                ))}
+                {(() => {
+                  const seen = new Map<string, number>();
+                  return round.signOffHistory.map((ev) => {
+                    const base = `${ev.at}-${ev.area}-${ev.state}`;
+                    const n = seen.get(base) ?? 0;
+                    seen.set(base, n + 1);
+                    return (
+                      <li key={n === 0 ? base : `${base}-${n}`}>
+                        {SIGN_OFF_AREA_LABELS[ev.area as keyof typeof SIGN_OFF_AREA_LABELS] ?? ev.area}:{' '}
+                        {ev.state.replace('_', ' ')}, {ev.byName}, {ev.at.slice(0, 10)}
+                      </li>
+                    );
+                  });
+                })()}
               </ol>
             )}
           </div>
@@ -293,15 +301,23 @@ export function RoundDetailsSheet({
           />
           {round.decisionHistory.length > 0 && (
             <ol
-              className="flex flex-col gap-1 text-[13px] text-muted"
+              className="flex flex-col gap-1 text-meta text-muted"
               aria-label={`Decision history for round ${round.roundNumber}`}
             >
-              {round.decisionHistory.map((ev) => (
-                <li key={`${ev.at}-${ev.decision}-${ev.byName}`}>
-                  {SAMPLE_DECISION_LABELS[ev.decision]}: {ev.byName}, {ev.at.slice(0, 10)}
-                  {ev.note ? ` (${ev.note})` : ''}
-                </li>
-              ))}
+              {(() => {
+                const seen = new Map<string, number>();
+                return round.decisionHistory.map((ev) => {
+                  const base = `${ev.at}-${ev.decision}-${ev.byName}`;
+                  const n = seen.get(base) ?? 0;
+                  seen.set(base, n + 1);
+                  return (
+                    <li key={n === 0 ? base : `${base}-${n}`}>
+                      {SAMPLE_DECISION_LABELS[ev.decision]}: {ev.byName}, {ev.at.slice(0, 10)}
+                      {ev.note ? ` (${ev.note})` : ''}
+                    </li>
+                  );
+                });
+              })()}
             </ol>
           )}
         </div>

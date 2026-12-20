@@ -14,7 +14,7 @@ import {
 } from './schemas';
 
 /** Formats a material's structured fibre mix or plain composition summary. */
-export function formatMaterialComposition(material: MaterialSpec): string | null {
+function formatMaterialComposition(material: MaterialSpec): string | null {
   if (material.compositionFibers.length > 0) {
     const sorted = [...material.compositionFibers].sort((a, b) => b.percentage - a.percentage);
     return sorted.map((f) => `${f.percentage}% ${f.fiberName.trim()}`).join(' / ');
@@ -39,7 +39,7 @@ export function inferMaterialClass(material: Pick<MaterialSpec, 'materialClass' 
 }
 
 /** Maps a MaterialSpec (fabric layer or trim) to its corresponding BOM componentCategory. */
-export function inferBomCategoryForMaterial(material: MaterialSpec): BomComponentCategory {
+function inferBomCategoryForMaterial(material: MaterialSpec): BomComponentCategory {
   if (inferMaterialClass(material) === 'trim') {
     const sub = material.trimSpecs?.subtype;
     switch (sub) {
@@ -95,7 +95,7 @@ export function inferBomCategoryForMaterial(material: MaterialSpec): BomComponen
   }
 }
 
-export function inferDefaultConsumptionUnit(material: MaterialSpec): BomConsumptionUnit {
+function inferDefaultConsumptionUnit(material: MaterialSpec): BomConsumptionUnit {
   if (inferMaterialClass(material) === 'fabric') return 'm';
   const sub = material.trimSpecs?.subtype;
   if (sub === 'thread') return 'cones';

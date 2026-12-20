@@ -107,9 +107,11 @@ test('sign in with a real account; a wrong password says what to do and not whet
 }) => {
   await signedOut(page);
   await signIn(page, ADMIN.email, 'Not-the-password-1');
-  const wrongPassword = await page.getByRole('alert').innerText();
+  const signInAlert = page.locator('#main-content').getByRole('alert');
+  await expect(signInAlert).toBeVisible();
+  const wrongPassword = await signInAlert.innerText();
   await signIn(page, 'nobody-here@example.test', 'Not-the-password-1');
-  await expect(page.getByRole('alert')).toHaveText(wrongPassword);
+  await expect(signInAlert).toHaveText(wrongPassword);
   expect(wrongPassword).toMatch(/try again|reset/i);
   expect(wrongPassword).not.toMatch(/not found|no account|unknown|exist/i);
 
@@ -155,7 +157,7 @@ test('reset a password with a code', async ({ page }) => {
   await page.getByRole('heading', SIGN_IN).waitFor();
 
   await signIn(page, CUSTOMER.email, CUSTOMER.password);
-  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(page.locator('#main-content').getByRole('alert')).toBeVisible();
   await signIn(page, CUSTOMER.email, CUSTOMER.newPassword);
   await page.getByRole('heading', { name: 'Your tech packs', level: 1 }).waitFor();
 });
@@ -219,10 +221,9 @@ test('brand owner invites a viewer with a magic link, manages roles/removal/owne
   await page.getByRole('heading', { name: 'Your tech packs', level: 1 }).waitFor();
 
   // 1. Simulated failure on /api/v1/team/members renders alert + working Try again button
-  let failOnce = true;
+  let shouldFailTeamLoad = true;
   await page.route('**/api/v1/team/members', async (route) => {
-    if (failOnce) {
-      failOnce = false;
+    if (shouldFailTeamLoad) {
       await route.fulfill({
         status: 503,
         contentType: 'application/json',
@@ -237,6 +238,7 @@ test('brand owner invites a viewer with a magic link, manages roles/removal/owne
   const teamSection = page.getByTestId('brand-team-section');
   await expect(teamSection.getByTestId('team-load-error')).toBeVisible();
   await expect(teamSection.getByRole('alert')).toContainText(/could not load your team/i);
+  shouldFailTeamLoad = false;
   await page.getByTestId('btn-retry-team-load').click();
   await expect(teamSection.getByTestId('active-seat-count')).toContainText('1 active seat');
 

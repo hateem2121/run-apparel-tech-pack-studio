@@ -843,11 +843,22 @@ export function getSeamDashArray(seamStyle: SeamStitchStyle): string | undefined
       return '1.5,3';
     case 'construction_guide':
       return '4,4';
-    case 'grainline_arrow':
-    case 'solid_contour':
     default:
       return undefined;
   }
+}
+
+function hasPreservedVectorCraftSvg(doc: TechnicalDrawingDoc): boolean {
+  return doc.engineAdapter === 'vectorcraft_wasm_v023' && /<svg[\s>]/i.test(doc.svgPayload);
+}
+
+function extractSerializedSvg(serialized: Record<string, unknown>): string {
+  const base64 = typeof serialized.dataBase64 === 'string' ? serialized.dataBase64 : '';
+  return typeof serialized.text === 'string'
+    ? serialized.text
+    : base64
+      ? new TextDecoder().decode(Uint8Array.from(atob(base64), (character) => character.charCodeAt(0)))
+      : '';
 }
 
 function normalizeDrawingDoc(
@@ -906,15 +917,17 @@ export function ensureHydratedDrawingDoc(
 ): TechnicalDrawingDoc {
   const hydrated = normalizeDrawingDoc(doc, categoryId);
 
-  const compiledSvg = compileDrawingToSvg(hydrated);
+  const preserveVectorCraftSvg = hasPreservedVectorCraftSvg(hydrated);
+  const resolvedSvg = preserveVectorCraftSvg ? hydrated.svgPayload : compileDrawingToSvg(hydrated);
   return {
     ...hydrated,
-    svgPayload: compiledSvg,
+    svgPayload: resolvedSvg,
     contentSha256: computeDrawingContentDigest(
       JSON.stringify({
         layers: hydrated.layers,
         vectorObjects: hydrated.vectorObjects,
         annotations: hydrated.annotations,
+        ...(preserveVectorCraftSvg ? { svgPayload: resolvedSvg } : {}),
       }),
     ),
   };
@@ -1074,7 +1087,7 @@ export function compileDrawingToSvg(
 // BIDIRECTIONAL SPECIFICATION LINKING & BROKEN-LINK INTEGRITY ENGINE (§8 & §9)
 // ============================================================================
 
-export type DrawingLinkIssueKind =
+type DrawingLinkIssueKind =
   | 'orphaned_pom_link'
   | 'orphaned_bom_link'
   | 'orphaned_construction_link'
@@ -1172,22 +1185,22 @@ export function inspectProjectDrawingLinks(project: TechPackProject): DrawingLin
         });
       }
 
-      if (ann.linkedPomId && !validPoms.has(ann.linkedPomId)) {
-        issues.push({
-          id: `lnk_pom_${ann.id}`,
-          severity: 'error',
-          kind: 'orphaned_pom_link',
-          drawingId: drw.id,
-          drawingTitle: drw.title,
-          annotationId: ann.id,
-          annotationLabel: ann.label,
-          brokenTargetId: ann.linkedPomId,
-          description: `Callout "${ann.label}" references deleted or non-existent POM ID "${ann.linkedPomId}".`,
-          suggestedResolution: 'Relink to an active Point of Measure or convert to an unlinked note.',
-        });
-      } else if (ann.linkedPomId) {
+      if (ann.linkedPomId) {
         const targetPom = validPoms.get(ann.linkedPomId);
-        if (targetPom && !targetPom.linkedDrawingAnnotationIds.includes(ann.id)) {
+        if (!targetPom) {
+          issues.push({
+            id: `lnk_pom_${ann.id}`,
+            severity: 'error',
+            kind: 'orphaned_pom_link',
+            drawingId: drw.id,
+            drawingTitle: drw.title,
+            annotationId: ann.id,
+            annotationLabel: ann.label,
+            brokenTargetId: ann.linkedPomId,
+            description: `Callout "${ann.label}" references deleted or non-existent POM ID "${ann.linkedPomId}".`,
+            suggestedResolution: 'Relink to an active Point of Measure or convert to an unlinked note.',
+          });
+        } else if (!targetPom.linkedDrawingAnnotationIds.includes(ann.id)) {
           issues.push({
             id: `lnk_asym_${ann.id}`,
             severity: 'warning',
@@ -1416,6 +1429,96 @@ export const vectorCadOperations = {
     return options?.deferRehydration ? nextDoc : ensureHydratedDrawingDoc(nextDoc);
   },
 
+  resizeObject(
+    doc: TechnicalDrawingDoc,
+    objectId: string,
+    bounds: {
+      x?: number;
+      y?: number;
+      width?: number;
+      height?: number;
+      x2?: number;
+      y2?: number;
+    },
+    nowIso = new Date().toISOString(),
+    options?: { deferRehydration?: boolean },
+  ): TechnicalDrawingDoc {
+    const MIN_SIZE = 4;
+    const normalized = normalizeDrawingDoc(doc);
+    let changed = false;
+
+    const nextObjects = normalized.vectorObjects.map((obj) => {
+      if (obj.id !== objectId || obj.locked) return obj;
+
+      if (obj.kind === 'line') {
+        const nextX1 = bounds.x !== undefined ? roundCoord(bounds.x) : obj.x;
+        const nextY1 = bounds.y !== undefined ? roundCoord(bounds.y) : obj.y;
+        const nextX2 = bounds.x2 !== undefined ? roundCoord(bounds.x2) : (obj.x2 ?? roundCoord(obj.x + obj.width));
+        const nextY2 = bounds.y2 !== undefined ? roundCoord(bounds.y2) : (obj.y2 ?? roundCoord(obj.y + obj.height));
+        if (Math.hypot(nextX2 - nextX1, nextY2 - nextY1) < MIN_SIZE) {
+          return obj;
+        }
+        changed = true;
+        return {
+          ...obj,
+          x: nextX1,
+          y: nextY1,
+          x2: nextX2,
+          y2: nextY2,
+          width: roundCoord(Math.abs(nextX2 - nextX1)),
+          height: roundCoord(Math.abs(nextY2 - nextY1)),
+        };
+      }
+
+      const nextX = bounds.x !== undefined ? roundCoord(bounds.x) : obj.x;
+      const nextY = bounds.y !== undefined ? roundCoord(bounds.y) : obj.y;
+      const nextWidth = bounds.width !== undefined ? roundCoord(Math.max(MIN_SIZE, bounds.width)) : obj.width;
+      const nextHeight = bounds.height !== undefined ? roundCoord(Math.max(MIN_SIZE, bounds.height)) : obj.height;
+
+      const oldW = Math.max(1, obj.width);
+      const oldH = Math.max(1, obj.height);
+      const scaleX = nextWidth / oldW;
+      const scaleY = nextHeight / oldH;
+
+      const nextPoints =
+        obj.points.length > 0
+          ? obj.points.map((pt) => ({
+              ...pt,
+              x: roundCoord(nextX + (pt.x - obj.x) * scaleX),
+              y: roundCoord(nextY + (pt.y - obj.y) * scaleY),
+              handleInX: pt.handleInX !== undefined ? roundCoord(nextX + (pt.handleInX - obj.x) * scaleX) : undefined,
+              handleInY: pt.handleInY !== undefined ? roundCoord(nextY + (pt.handleInY - obj.y) * scaleY) : undefined,
+              handleOutX:
+                pt.handleOutX !== undefined ? roundCoord(nextX + (pt.handleOutX - obj.x) * scaleX) : undefined,
+              handleOutY:
+                pt.handleOutY !== undefined ? roundCoord(nextY + (pt.handleOutY - obj.y) * scaleY) : undefined,
+            }))
+          : obj.points;
+
+      changed = true;
+      return {
+        ...obj,
+        x: nextX,
+        y: nextY,
+        width: nextWidth,
+        height: nextHeight,
+        points: nextPoints,
+      };
+    });
+
+    if (!changed) {
+      return options?.deferRehydration ? normalized : ensureHydratedDrawingDoc(normalized);
+    }
+
+    const nextDoc: TechnicalDrawingDoc = {
+      ...normalized,
+      vectorObjects: nextObjects,
+      updatedAt: nowIso,
+    };
+
+    return options?.deferRehydration ? nextDoc : ensureHydratedDrawingDoc(nextDoc);
+  },
+
   deleteObjects(doc: TechnicalDrawingDoc, objectIds: string[], nowIso = new Date().toISOString()): TechnicalDrawingDoc {
     const idSet = new Set(objectIds);
     const hydrated = ensureHydratedDrawingDoc(doc);
@@ -1453,7 +1556,9 @@ export async function syncDrawingDocToVectorCraftWasm(
   serializedSvg: string;
 }> {
   const hydrated = ensureHydratedDrawingDoc(doc);
-  const svg = compileDrawingToSvg(hydrated, { includeCalloutOverlays: true });
+  const svg = hasPreservedVectorCraftSvg(hydrated)
+    ? hydrated.svgPayload
+    : compileDrawingToSvg(hydrated, { includeCalloutOverlays: true });
   const name = `run-studio-${hydrated.viewType}-${Date.now()}.svg`;
   if (!vcApi.openFile(name, new TextEncoder().encode(svg))) {
     throw new Error('VectorCraft could not open this drawing. You can still export it from the built-in editor.');
@@ -1474,13 +1579,7 @@ export async function syncDrawingDocToVectorCraftWasm(
   }
 
   const serialized = await vcApi.execute('document.serialize', { format: 'svg' });
-  const base64 = typeof serialized.dataBase64 === 'string' ? serialized.dataBase64 : '';
-  const serializedSvg =
-    typeof serialized.text === 'string'
-      ? serialized.text
-      : base64
-        ? new TextDecoder().decode(Uint8Array.from(atob(base64), (character) => character.charCodeAt(0)))
-        : '';
+  const serializedSvg = extractSerializedSvg(serialized);
   if (!/<svg[\s>]/i.test(serializedSvg)) {
     throw new Error('The optional editor opened the drawing but could not return a valid vector file.');
   }
@@ -1491,10 +1590,26 @@ export async function syncDrawingDocToVectorCraftWasm(
   };
 }
 
+export async function readVectorCraftWasmDrawing(vcApi: Pick<VectorCraftWasmGlobal, 'execute'>): Promise<{
+  nativeDocJson: Record<string, unknown>;
+  serializedSvg: string;
+}> {
+  const serialized = await vcApi.execute('document.serialize', { format: 'svg' });
+  const serializedSvg = extractSerializedSvg(serialized);
+  if (!/<svg[\s>]/i.test(serializedSvg)) {
+    throw new Error('VectorCraft did not return a valid SVG drawing.');
+  }
+  const nativeDocJson = await vcApi.execute('document.json', {}).catch(() => ({}));
+  return {
+    nativeDocJson,
+    serializedSvg,
+  };
+}
+
 /**
  * Primary `IDrawingDocumentService` implementation (`svg_native_v1` + `vectorcraft_wasm_v023` bridge).
  */
-export class NativeSvgDrawingAdapter implements IDrawingDocumentService {
+class NativeSvgDrawingAdapter implements IDrawingDocumentService {
   readonly adapterName = 'svg_native_v1' as const;
 
   getEngineStatus() {
@@ -1586,6 +1701,9 @@ export class NativeSvgDrawingAdapter implements IDrawingDocumentService {
 
   exportStandaloneSvg(drawing: TechnicalDrawingDoc): string {
     const hydrated = ensureHydratedDrawingDoc(drawing);
+    if (hasPreservedVectorCraftSvg(hydrated)) {
+      return hydrated.svgPayload;
+    }
     return compileDrawingToSvg(hydrated, { includeCalloutOverlays: true });
   }
 }

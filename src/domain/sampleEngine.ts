@@ -81,7 +81,7 @@ export function baseSizeCode(project: Pick<TechPackProject, 'sizeSystem'>): stri
   return project.sizeSystem.sizes.find((size) => size.isBaseSize)?.code;
 }
 
-export function pomValueForSize(pom: PointOfMeasure, sizeCode: string, baseCode: string | undefined): number | null {
+function pomValueForSize(pom: PointOfMeasure, sizeCode: string, baseCode: string | undefined): number | null {
   if (sizeCode === baseCode) return pom.baseSizeValue.value;
   return Object.hasOwn(pom.gradedValues, sizeCode) ? pom.gradedValues[sizeCode].value : null;
 }
@@ -266,7 +266,7 @@ export function isPendingSampleChangeForSize(cell: SampleSizeMeasurement): boole
   return cell.requestedSpecValue !== null && !cell.changeAppliedAt && cell.requestedSpecValue !== cell.specValue;
 }
 
-export function isPendingSampleChange(measurement: SampleMeasurement): boolean {
+function isPendingSampleChange(measurement: SampleMeasurement): boolean {
   if (measurement.bySize && Object.keys(measurement.bySize).length > 0) {
     return Object.values(measurement.bySize).some(isPendingSampleChangeForSize);
   }
@@ -314,7 +314,7 @@ export function sampleDecisionAllowsChanges(round: SampleRound): boolean {
   return round.decision === 'approved_with_changes' || round.decision === 'rejected';
 }
 
-export interface AppliedSampleChange {
+interface AppliedSampleChange {
   pomId: string;
   pomCode: string;
   sizeCode: string;
@@ -323,7 +323,7 @@ export interface AppliedSampleChange {
   toValue: number;
 }
 
-export interface SkippedSampleChange {
+interface SkippedSampleChange {
   pomId: string;
   pomCode: string;
   sizeCode?: string;

@@ -11,8 +11,8 @@ import {
   type MeasurementUnit,
   type PointOfMeasure,
   type ProjectAssetRecord,
-  type ProjectRevisionRecord,
-  type SubmissionSnapshotRecord,
+  type ProjectRevisionSummary,
+  type SubmissionSnapshotSummary,
   type TechPackProject,
 } from '../domain/schemas';
 import type { FeedbackSection } from '../domain/submissionWorkflowSchemas';
@@ -21,12 +21,15 @@ import type { ValidationFinding, ValidationReadinessReport } from '../domain/val
 import { techPackApiClient } from '../services/apiClient';
 import type { ActorIdentity } from '../services/contracts';
 import type { BufferedDraftEnvelope } from '../services/draftRecoveryService';
+import { AppErrorBoundary } from '../ui/components/AppErrorBoundary';
 import { Button } from '../ui/components/Button';
+import { StatusMessage } from '../ui/components/StatusMessage';
 import { EDITOR, IMPORT_FLOW } from '../ui/copy/terms';
 import type { CustomerReplyDraft } from '../ui/editor/check/checkHelpers';
 import { EditorBanners } from '../ui/editor/EditorBanners';
 import { EditorFrame, type EditorPlace, type MoreAction } from '../ui/editor/EditorFrame';
 import { createEditorHistory } from '../ui/editor/editorHistory';
+import type { PendingFocusTarget } from '../ui/editor/focusTarget';
 import { stepStatus } from '../ui/editor/stepStatus';
 import {
   STEP_OF_FEEDBACK_SECTION,
@@ -35,7 +38,7 @@ import {
   visibleStepsForProject,
 } from '../ui/editor/steps';
 import { StyleStep } from '../ui/editor/style/StyleStep';
-import { editorViewFromMode, useMeasurementLayout } from '../ui/editor/viewPreference';
+import { measurementLayoutFromMode, useMeasurementLayout } from '../ui/editor/viewPreference';
 import { focusWithoutScroll, isElementFocusableAfterFlush } from '../ui/shell/useRouteAccessibility';
 
 const LazyMeasurementStep = React.lazy(() =>
@@ -76,47 +79,33 @@ const LazyMarketsStep = React.lazy(() =>
   import('../ui/editor/markets/MarketsStep').then((module) => ({ default: module.MarketsStep })),
 );
 
-interface WorkspaceToolProps {
+export interface WorkspaceToolProps {
+  projectId: string;
   label: string;
   children: React.ReactNode;
   loadingTestId?: string;
 }
 
-class WorkspaceTool extends React.Component<WorkspaceToolProps, { failed: boolean }> {
-  state = { failed: false };
-
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-
-  render() {
-    const { label, children, loadingTestId } = this.props;
-    if (this.state.failed) {
-      return (
-        <div role="alert" className="rounded-card bg-wash p-4 text-[15px] text-danger">
-          <p className="font-semibold">Couldn’t load {label}.</p>
-          <p>You can keep editing the pack. Reload the studio to try this tool again.</p>
-        </div>
-      );
-    }
-    return (
+export function WorkspaceTool({ projectId, label, children, loadingTestId }: WorkspaceToolProps) {
+  return (
+    <AppErrorBoundary scope="tool" label={label} resetKeys={[projectId, label]}>
       <React.Suspense
         fallback={
-          <p role="status" data-testid={loadingTestId} className="rounded-card bg-surface p-4 text-[15px] text-muted">
+          <p role="status" data-testid={loadingTestId} className="rounded-card bg-surface p-4 text-label text-muted">
             Loading {label}…
           </p>
         }
       >
         {children}
       </React.Suspense>
-    );
-  }
+    </AppErrorBoundary>
+  );
 }
 
 export interface ProjectWorkspaceProps {
   project: TechPackProject;
-  revisions: ProjectRevisionRecord[];
-  submissions: SubmissionSnapshotRecord[];
+  revisions: ProjectRevisionSummary[];
+  submissions: SubmissionSnapshotSummary[];
   validationReport: ValidationReadinessReport;
   savedProjectUpdatedAt?: string;
   activeActor: ActorIdentity;
@@ -130,7 +119,7 @@ export interface ProjectWorkspaceProps {
   onReopenSavedPack?: () => void;
   onAdoptProject: (
     project: TechPackProject,
-    revisions?: ProjectRevisionRecord[],
+    revisions?: ProjectRevisionSummary[],
     validation?: ValidationReadinessReport,
   ) => void;
   onRestoreBufferedDraft?: () => void;
@@ -145,6 +134,13 @@ export interface ProjectWorkspaceProps {
   onExportBackup: (projectId: string) => Promise<void>;
   initialSelectedSubmissionId?: string | null;
   reviewOpenRequest?: number;
+  initialImportFile?: {
+    fileName: string;
+    mimeType: string;
+    contentBase64OrUtf8: string;
+    encoding: 'base64' | 'utf8';
+  } | null;
+  onConsumeInitialImportFile?: () => void;
   onSubmissionCommitted?: () => Promise<void> | void;
   onStatusMessage?: (type: 'success' | 'error', message: string) => void;
   onCostingDirtyChange?: (dirty: boolean) => void;
@@ -178,13 +174,14 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   onExportBackup,
   initialSelectedSubmissionId,
   reviewOpenRequest,
+  initialImportFile,
+  onConsumeInitialImportFile,
   onSubmissionCommitted,
   onStatusMessage,
   onCostingDirtyChange,
 }) => {
-  // Simple or Expert is this person's own choice, not the pack's.
+  // Step 2 measurements layout (Cards or Table) is this person's own choice, not the pack's.
   const [measurementLayout, setMeasurementLayout] = useMeasurementLayout(activeActor.userId, project.editingMode);
-  const editorView = measurementLayout === 'table' ? 'expert' : 'simple';
   const visibleStepKeys = useMemo(
     () => visibleStepsForProject(project, submissions.length, activeActor.role),
     [project, submissions.length, activeActor.role],
@@ -202,11 +199,14 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   const placeRef = useRef(place);
   placeRef.current = place;
 
+  const prevProjectIdRef = useRef(project.id);
   useEffect(() => {
-    void project.id;
+    if (prevProjectIdRef.current === project.id) return;
+    prevProjectIdRef.current = project.id;
     historyRef.current = createEditorHistory();
     setHistoryTick((tick) => tick + 1);
     setUndoStatus('');
+    setPendingFocusTarget(null);
   }, [project.id]);
 
   useEffect(() => {
@@ -234,8 +234,16 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   );
 
   const [activeTool, setActiveTool] = useState<'pdf_publisher' | null>(null);
-  const [importOpen, setImportOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(Boolean(initialImportFile));
   const [pastImportsOpen, setPastImportsOpen] = useState(false);
+  const [pendingFocusTarget, setPendingFocusTarget] = useState<PendingFocusTarget | null>(null);
+  const focusNonceRef = useRef(0);
+
+  useEffect(() => {
+    if (initialImportFile) {
+      setImportOpen(true);
+    }
+  }, [initialImportFile]);
   const toolOpenerRef = useRef<HTMLButtonElement | null>(null);
   const mainSectionRef = useRef<HTMLElement>(null);
 
@@ -251,9 +259,12 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   const [portalLanguage, setPortalLanguage] = useState<PortalLanguageCode>('en');
   const [focusedPomId, setFocusedPomId] = useState<string | null>(null);
 
+  const lastReviewOpenKeyRef = useRef<string | null>(null);
   useEffect(() => {
-    void reviewOpenRequest;
     if (!initialSelectedSubmissionId) return;
+    const reviewKey = `${initialSelectedSubmissionId}:${reviewOpenRequest ?? 0}`;
+    if (lastReviewOpenKeyRef.current === reviewKey) return;
+    lastReviewOpenKeyRef.current = reviewKey;
     setActiveTool(null);
     setPlace('check');
   }, [initialSelectedSubmissionId, reviewOpenRequest]);
@@ -263,12 +274,14 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   }, []);
 
   useEffect(() => {
-    void assetsReloadTick;
     let cancelled = false;
     const key = `${project.id}:${activeActor.userId}`;
-    if (assetsKeyRef.current !== key) {
-      assetsKeyRef.current = key;
-      setProjectAssets([]);
+    const loadAttempt = assetsReloadTick;
+    if (assetsKeyRef.current !== key || loadAttempt === 0) {
+      if (assetsKeyRef.current !== key) {
+        assetsKeyRef.current = key;
+        setProjectAssets([]);
+      }
     }
     setProjectAssetsLoading(true);
     setProjectAssetsError(null);
@@ -291,7 +304,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
     };
   }, [project.id, activeActor.userId, assetsReloadTick]);
 
-  const focusSection = (fieldId?: string) => {
+  const focusSection = useCallback((fieldId?: string) => {
     requestAnimationFrame(() => {
       const field = fieldId ? document.getElementById(fieldId) : null;
       if (
@@ -305,7 +318,15 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
       mainSectionRef.current?.focus({ preventScroll: true });
       mainSectionRef.current?.scrollIntoView({ block: 'start' });
     });
-  };
+  }, []);
+
+  const consumeFocusTarget = useCallback(
+    (nonce: number, fallbackToHeading = false) => {
+      setPendingFocusTarget((prev) => (prev?.nonce === nonce ? null : prev));
+      if (fallbackToHeading) focusSection();
+    },
+    [focusSection],
+  );
 
   const closeTool = () => {
     setActiveTool(null);
@@ -405,7 +426,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   }, [draftConflicts, baseSizeEntry]);
 
   const handleSwitchEditingMode = (nextMode: EditingMode) => {
-    setMeasurementLayout(editorViewFromMode(nextMode) === 'expert' ? 'table' : 'cards');
+    setMeasurementLayout(measurementLayoutFromMode(nextMode));
   };
 
   const updateGrading = (poms: PointOfMeasure[], sizes = project.sizeSystem.sizes, nowIso = new Date().toISOString()) =>
@@ -461,12 +482,41 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   };
 
   const handleJumpToFinding = (finding: ValidationFinding) => {
+    const targetStep = STEP_OF_VALIDATION_SECTION[finding.section];
     setActiveTool(null);
-    setPlace(STEP_OF_VALIDATION_SECTION[finding.section]);
+    setPlace(targetStep);
+
+    if (targetStep === 'drawings' && finding.entityId) {
+      const matchedDrawing = project.drawings.find(
+        (d) => d.id === finding.entityId || d.annotations.some((ann) => ann.id === finding.entityId),
+      );
+      if (matchedDrawing) setSelectedDrawingId(matchedDrawing.id);
+    }
+
+    if (
+      targetStep === 'style' ||
+      targetStep === 'measurements' ||
+      targetStep === 'materials' ||
+      targetStep === 'sewing'
+    ) {
+      focusNonceRef.current += 1;
+      setPendingFocusTarget({
+        section: finding.section,
+        entityId: finding.entityId,
+        field: finding.field,
+        ruleId: finding.ruleId,
+        nonce: focusNonceRef.current,
+      });
+      return;
+    }
+
+    setPendingFocusTarget(null);
     focusSection();
   };
 
-  const canSeeCosting = activeActor.role === 'staff' || activeActor.role === 'admin';
+  const isStaffCosting = activeActor.role === 'staff' || activeActor.role === 'admin';
+  const canSeeCosting = isStaffCosting || activeActor.role === 'customer';
+  const costingMode = isStaffCosting ? 'staff' : 'brand';
   const status = useMemo(() => stepStatus(project, validationReport), [project, validationReport]);
 
   const applyHistory = (redo: boolean) => {
@@ -481,7 +531,13 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
       setPlace(step.place);
     }
     const where =
-      step.place === 'check' ? EDITOR.check : step.place === 'costing' ? EDITOR.costing : stepName(step.place);
+      step.place === 'check'
+        ? EDITOR.check
+        : step.place === 'costing'
+          ? isStaffCosting
+            ? EDITOR.costing
+            : EDITOR.brandCosting
+          : stepName(step.place);
     setUndoStatus(`${redo ? EDITOR.redone : EDITOR.undone}${moved ? ` ${EDITOR.backIn(where)}` : ''}`);
   };
   const applyHistoryRef = useRef(applyHistory);
@@ -541,7 +597,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
       className="mx-3 mt-3 flex flex-col gap-3 rounded-card bg-wash p-4 sm:mx-6"
       data-testid="project-source-template-banner"
     >
-      <p className="text-[15px]">
+      <p className="text-label">
         {EDITOR.template(project.sourceTemplate.templateName, project.sourceTemplate.templateVersionLabel)}
       </p>
       {migrationDiffPreview && (
@@ -564,7 +620,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
           )}
         </div>
       )}
-      {migrationStatusBanner && <p role="status">{migrationStatusBanner}</p>}
+      <StatusMessage message={migrationStatusBanner} tone="info" className="text-label text-text" />
     </div>
   );
 
@@ -579,11 +635,11 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
       isReadOnly={isReadOnly}
       onSave={() => void onSaveProject(false)}
       onBack={onBackToDashboard}
-      view={editorView}
       visibleStepKeys={visibleStepKeys}
       place={place}
       onPlaceChange={(next) => {
         setActiveTool(null);
+        setPendingFocusTarget(null);
         setPlace(next);
       }}
       status={status}
@@ -593,6 +649,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
           : `${validationReport.counts.errors} ${validationReport.counts.errors === 1 ? 'thing' : 'things'} missing`
       }
       showCosting={canSeeCosting}
+      costingMode={costingMode}
       moreActions={moreActions}
       onMoreAction={handleMoreAction}
       undoStatus={undoStatus}
@@ -610,7 +667,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                 data-testid="factory-portal-language-select"
                 value={portalLanguage}
                 onChange={(e) => setPortalLanguage(e.target.value as PortalLanguageCode)}
-                className="min-h-9 rounded-button border border-line-control bg-raised px-2 py-1 text-[13px] text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
+                className="min-h-9 rounded-button border border-line-control bg-raised px-2 py-1 text-meta text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
               >
                 {PORTAL_LANGUAGES.map((lang) => (
                   <option key={lang.code} value={lang.code}>
@@ -670,13 +727,18 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
         ref={mainSectionRef}
         tabIndex={-1}
         aria-label="Project work area"
-        className="flex min-w-0 flex-col gap-6 outline-hidden"
+        className="flex min-w-0 scroll-mt-[var(--scroll-offset-gap)] flex-col gap-6 outline-hidden"
       >
         {importOpen && (
-          <WorkspaceTool label="the import tool">
+          <WorkspaceTool projectId={project.id} label="the import tool">
             <LazyImportFlow
               isOpen={importOpen}
-              onClose={() => setImportOpen(false)}
+              onClose={() => {
+                setImportOpen(false);
+                if (initialImportFile) onConsumeInitialImportFile?.();
+              }}
+              initialFilePayload={initialImportFile ?? undefined}
+              onConsumeInitialFile={onConsumeInitialImportFile}
               project={project}
               readOnly={isReadOnly}
               hasUnsavedChanges={autosaveStatus !== 'saved'}
@@ -691,7 +753,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
         )}
 
         {pastImportsOpen && (
-          <WorkspaceTool label="past imports">
+          <WorkspaceTool projectId={project.id} label="past imports">
             <LazyPastImportsSheet
               isOpen={pastImportsOpen}
               onOpenChange={setPastImportsOpen}
@@ -704,7 +766,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
         )}
 
         {activeTool === 'pdf_publisher' && (
-          <WorkspaceTool label="the print preview" loadingTestId="pdf-studio-loading-fallback">
+          <WorkspaceTool projectId={project.id} label="the print preview" loadingTestId="pdf-studio-loading-fallback">
             <LazyFactoryPdfStudio
               project={project}
               revisions={revisions}
@@ -725,8 +787,9 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                 project={project}
                 isReadOnly={isReadOnly}
                 actorId={activeActor.userId}
-                view={editorView}
                 onChange={changeDraft}
+                focusTarget={pendingFocusTarget}
+                onConsumeFocusTarget={consumeFocusTarget}
               />
             )}
 
@@ -734,10 +797,13 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
             {place === 'measurements' && (
               <div className="flex flex-col gap-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <p className="m-0 text-[15px] text-muted">
+                  <p className="m-0 text-label text-muted">
                     Choose how to view and edit measurements — both views edit the exact same spec.
                   </p>
-                  <fieldset aria-label="Measurements layout" className="m-0 flex border-0 rounded-button bg-wash p-0.5">
+                  <fieldset
+                    aria-label="Measurements layout"
+                    className="m-0 flex min-w-0 rounded-button border-0 bg-wash p-0.5"
+                  >
                     {(['cards', 'table'] as const).map((option) => (
                       <Button
                         key={option}
@@ -753,7 +819,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                 </div>
 
                 {measurementLayout === 'cards' ? (
-                  <WorkspaceTool label="measurements">
+                  <WorkspaceTool projectId={project.id} label="measurements">
                     <LazyMeasurementStep
                       project={project}
                       isReadOnly={isReadOnly}
@@ -762,6 +828,8 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                       onFocusedPomHandled={() => setFocusedPomId(null)}
                       onChangeProjectDraft={changeDraft}
                       onOpenExpert={() => handleSwitchEditingMode('professional')}
+                      focusTarget={pendingFocusTarget}
+                      onConsumeFocusTarget={consumeFocusTarget}
                     />
                   </WorkspaceTool>
                 ) : (
@@ -769,7 +837,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                     className="flex flex-col gap-4 rounded-panel bg-surface p-5 sm:p-8"
                     aria-label="Measurements table"
                   >
-                    <WorkspaceTool label="measurements table">
+                    <WorkspaceTool projectId={project.id} label="measurements table">
                       <LazyMeasurementTable
                         project={project}
                         isReadOnly={isReadOnly}
@@ -779,7 +847,10 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                         focusedPomId={focusedPomId}
                         onFocusedPomHandled={() => setFocusedPomId(null)}
                         onChangeProjectDraft={changeDraft}
+                        onConvertProjectUnit={handleConvertProjectUnit}
                         onOpenDrawings={() => setPlace('drawings')}
+                        focusTarget={pendingFocusTarget}
+                        onConsumeFocusTarget={consumeFocusTarget}
                       />
                     </WorkspaceTool>
                   </section>
@@ -789,21 +860,22 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
 
             {/* STEP 3: MATERIALS (BOM) AND COLOURS */}
             {place === 'materials' && (
-              <WorkspaceTool label="materials and colours">
+              <WorkspaceTool projectId={project.id} label="materials and colours">
                 <LazyMaterialsStep
                   project={project}
                   isReadOnly={isReadOnly}
                   actorId={activeActor.userId}
-                  view={editorView}
                   onChange={changeDraft}
                   onReloadProject={onReloadFromServer}
+                  focusTarget={pendingFocusTarget}
+                  onConsumeFocusTarget={consumeFocusTarget}
                 />
               </WorkspaceTool>
             )}
 
             {/* STEP 4: SEWING, ARTWORK AND LABELS */}
             {place === 'sewing' && (
-              <WorkspaceTool label="sewing, artwork and labels">
+              <WorkspaceTool projectId={project.id} label="sewing, artwork and labels">
                 <LazySewingStep
                   project={project}
                   isReadOnly={isReadOnly}
@@ -812,13 +884,15 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                   onCreateSample={
                     activeActor.isDevelopmentFixture && activeActor.role === 'customer' ? onCreateSample : undefined
                   }
+                  focusTarget={pendingFocusTarget}
+                  onConsumeFocusTarget={consumeFocusTarget}
                 />
               </WorkspaceTool>
             )}
 
             {/* STEP 5: DRAWINGS */}
             {place === 'drawings' && (
-              <WorkspaceTool label="drawings and files">
+              <WorkspaceTool projectId={project.id} label="drawings and files">
                 <LazyDrawingsStep
                   project={project}
                   assets={projectAssets}
@@ -826,7 +900,6 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                   assetsError={projectAssetsError}
                   isReadOnly={isReadOnly}
                   actorId={activeActor.userId}
-                  view={editorView}
                   selectedDrawingId={selectedDrawingId}
                   onSelectDrawingId={setSelectedDrawingId}
                   onChange={changeDraft}
@@ -839,7 +912,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
 
             {/* STEP 6: MARKETS AND RULES */}
             {place === 'markets' && (
-              <WorkspaceTool label="markets and rules">
+              <WorkspaceTool projectId={project.id} label="markets and rules">
                 <LazyMarketsStep
                   project={project}
                   isReadOnly={isReadOnly}
@@ -854,14 +927,13 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
 
             {/* STEP 7: SAMPLES AND FIT */}
             {place === 'samples' && (
-              <WorkspaceTool label="samples and fit">
+              <WorkspaceTool projectId={project.id} label="samples and fit">
                 <LazySamplesStep
                   project={project}
                   isReadOnly={isReadOnly}
                   canPostLiveFactoryComments={canPostLiveFactoryComments}
                   canReplyFactoryComments={canReplyFactoryComments}
                   actor={activeActor}
-                  view={editorView}
                   portalLanguage={portalLanguage}
                   onPortalLanguageChange={setPortalLanguage}
                   onFactoryCommentUpdated={handleFactoryCommentUpdated}
@@ -873,7 +945,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
 
             {/* CHECK AND SEND */}
             {place === 'check' && (
-              <WorkspaceTool label="check and send">
+              <WorkspaceTool projectId={project.id} label="check and send">
                 <LazyCheckAndSendPage
                   project={project}
                   revisions={revisions}
@@ -886,7 +958,9 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                   onJumpToFinding={handleJumpToFinding}
                   onJumpToWorkingDraftSection={(section: FeedbackSection, entityId) => {
                     const target = STEP_OF_FEEDBACK_SECTION[section];
-                    setPlace(target === 'whole_pack' ? 'style' : target);
+                    const nextPlace = target === 'whole_pack' ? 'style' : target;
+                    setActiveTool(null);
+                    setPlace(nextPlace);
                     if (
                       (section === 'drawings' || section === 'attachments') &&
                       entityId &&
@@ -894,6 +968,21 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                     ) {
                       setSelectedDrawingId(entityId);
                     }
+                    if (
+                      nextPlace === 'style' ||
+                      nextPlace === 'measurements' ||
+                      nextPlace === 'materials' ||
+                      nextPlace === 'sewing'
+                    ) {
+                      focusNonceRef.current += 1;
+                      setPendingFocusTarget({
+                        section,
+                        entityId: entityId ?? undefined,
+                        nonce: focusNonceRef.current,
+                      });
+                      return;
+                    }
+                    setPendingFocusTarget(null);
                     focusSection();
                   }}
                   onOpenPdfPublisher={() => setActiveTool('pdf_publisher')}
@@ -908,10 +997,10 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
               </WorkspaceTool>
             )}
 
-            {/* COSTING (STAFF ONLY) */}
+            {/* COSTING (FULL FOR STAFF/ADMIN, TARGET COSTING FOR CUSTOMERS) */}
             {canSeeCosting && place === 'costing' && (
-              <WorkspaceTool label="costing">
-                <LazyCostingPage project={project} onDirtyChange={onCostingDirtyChange} />
+              <WorkspaceTool projectId={project.id} label="costing">
+                <LazyCostingPage project={project} mode={costingMode} onDirtyChange={onCostingDirtyChange} />
               </WorkspaceTool>
             )}
           </>

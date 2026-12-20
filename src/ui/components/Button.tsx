@@ -12,6 +12,8 @@ export type ButtonProps = AriaButtonProps & {
   variant?: ButtonVariant;
   /** "small" sets 15px text for bars like the header; both sizes stay 44px tall. */
   size?: 'regular' | 'small';
+  /** Sets `aria-expanded` for disclosure buttons toggling an adjacent region. */
+  isExpanded?: boolean;
 };
 
 export type ToggleButtonProps = AriaToggleButtonProps & {
@@ -22,13 +24,13 @@ export type ToggleButtonProps = AriaToggleButtonProps & {
 
 const BASE =
   'inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center gap-2 rounded-button font-semibold ' +
-  'outline-hidden transition-[background-color,transform] duration-(--ui) ease-ui ' +
+  'outline-hidden transition-[background-color,opacity,transform] duration-(--ui) ease-ui ' +
   'data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-offset-2 data-focus-visible:outline-focus ' +
   'data-disabled:cursor-not-allowed data-disabled:opacity-50 motion-safe:data-pressed:scale-[0.96]';
 
 const SIZES = {
   regular: 'px-5 text-body',
-  small: 'px-3 text-[15px]',
+  small: 'px-3 text-label',
 };
 
 const VARIANTS: Record<ButtonVariant, string> = {
@@ -45,15 +47,16 @@ const VARIANTS: Record<ButtonVariant, string> = {
  * screen. Extra classes should not set display or text size; wrap the button
  * to hide it, and use `size` for text.
  */
-export function Button({ variant = 'secondary', size = 'regular', className, ...props }: ButtonProps) {
+export function Button({ variant = 'secondary', size = 'regular', isExpanded, className, ...props }: ButtonProps) {
   return (
     <AriaButton
+      aria-expanded={isExpanded}
       {...props}
       data-variant={variant}
       className={composeRenderProps(className, (extra) =>
         [
           BASE,
-          variant === 'link' ? (size === 'small' ? 'text-[15px]' : 'text-body') : SIZES[size],
+          variant === 'link' ? (size === 'small' ? 'text-label' : 'text-body') : SIZES[size],
           VARIANTS[variant],
           extra,
         ]
@@ -75,7 +78,7 @@ export function ToggleButton({ variant = 'secondary', size = 'regular', classNam
       className={composeRenderProps(className, (extra) =>
         [
           BASE,
-          variant === 'link' ? (size === 'small' ? 'text-[15px]' : 'text-body') : SIZES[size],
+          variant === 'link' ? (size === 'small' ? 'text-label' : 'text-body') : SIZES[size],
           VARIANTS[variant],
           extra,
         ]

@@ -49,7 +49,7 @@ const SCREENS: { id: string; open: (page: Page) => Promise<void> }[] = [
     id: 'editor-simple',
     open: async (page) => {
       await openPack(page);
-      await expect(page.getByTestId('editor-frame')).toHaveAttribute('data-view', 'simple');
+      await expect(page.getByTestId('editor-frame')).toBeVisible();
     },
   },
   {
@@ -137,5 +137,5 @@ test('helper: createLargePack makes a pack with 210 measurements', async ({ page
 
   await signInAs(page, 'customer_alpha');
   await openPack(page, id);
-  await expect(page.getByTestId('editor-frame')).toHaveAttribute('data-view', 'simple');
+  await expect(page.getByTestId('editor-frame')).toBeVisible();
 });

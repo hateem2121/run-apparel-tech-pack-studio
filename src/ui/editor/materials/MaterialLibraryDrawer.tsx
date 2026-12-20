@@ -1,5 +1,5 @@
 import { Archive, ArchiveRestore, BookMarked, Copy, Link2, Pencil, Plus, RefreshCw } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   LibraryColorwayRecord,
   LibraryColorwaySpec,
@@ -252,9 +252,10 @@ export function MaterialLibraryDrawer({
     }
   }, [kind, search, showArchived]);
 
+  const lastKindRef = useRef(kind);
   useEffect(() => {
-    void kind;
     if (!isOpen) return;
+    lastKindRef.current = kind;
     setIsCreating(false);
     setEditingMaterial(null);
     setEditingColorway(null);
@@ -453,19 +454,22 @@ export function MaterialLibraryDrawer({
     >
       {() => (
         <div className="flex flex-col gap-5" data-testid="material-library-drawer">
-          <p className="text-[15px] text-muted">
+          <p className="text-label text-muted">
             Reuse approved specs across your brand’s styles. Linked items stay connected so future updates can push to
             draft tech packs without altering submitted snapshots.
           </p>
 
           {error && (
-            <div role="alert" className="rounded-card border border-danger/40 bg-danger/10 p-3 text-[14px] text-danger">
+            <div
+              role="alert"
+              className="rounded-card border border-danger/40 bg-danger/10 p-3 text-compact text-danger"
+            >
               {error}
             </div>
           )}
 
           {statusMessage && (
-            <div role="status" className="rounded-card border border-accent/30 bg-wash p-3 text-[14px] text-text">
+            <div role="status" className="rounded-card border border-accent/30 bg-wash p-3 text-compact text-text">
               {statusMessage}
             </div>
           )}
@@ -613,8 +617,8 @@ export function MaterialLibraryDrawer({
                 <div className="flex flex-col gap-3 border-t border-line pt-4" data-testid="library-where-used-panel">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <h5 className="text-[15px] font-bold">Where used ({whereUsed.length})</h5>
-                      <p className="text-[13px] text-muted">
+                      <h5 className="text-label font-bold">Where used ({whereUsed.length})</h5>
+                      <p className="text-meta text-muted">
                         {eligibleDraftEntries.length} linked draft style(s) eligible for update
                         {nonDraftOrDetachedEntries.length > 0
                           ? ` · ${nonDraftOrDetachedEntries.length} skipped (submitted or detached)`
@@ -646,19 +650,19 @@ export function MaterialLibraryDrawer({
                   </div>
 
                   {whereUsed.length === 0 ? (
-                    <p className="text-[14px] text-muted">Not linked to any tech packs yet.</p>
+                    <p className="text-compact text-muted">Not linked to any tech packs yet.</p>
                   ) : (
                     <ul className="flex flex-col gap-2">
                       {whereUsed.map((entry) => (
                         <li
                           key={`${entry.projectId}_${entry.projectItemId}`}
-                          className="flex flex-wrap items-center justify-between gap-2 rounded-button bg-raised px-3 py-2 text-[14px]"
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-button bg-raised px-3 py-2 text-compact"
                         >
                           <div className="flex flex-col">
                             <span className="font-semibold">
                               <span className="font-mono">{entry.styleCode}</span> · {entry.styleName}
                             </span>
-                            <span className="text-[13px] text-muted">
+                            <span className="text-meta text-muted">
                               Item {entry.projectItemCode || entry.projectItemId} · linked v{entry.linkedVersion}
                             </span>
                           </div>
@@ -719,10 +723,10 @@ export function MaterialLibraryDrawer({
 
               {/* Item List */}
               {loading ? (
-                <p className="text-[15px] text-muted">Loading brand library…</p>
+                <p className="text-label text-muted">Loading brand library…</p>
               ) : kind === 'colorway' ? (
                 colorways.length === 0 ? (
-                  <div className="rounded-card bg-surface p-5 text-[15px] text-muted">
+                  <div className="rounded-card bg-surface p-5 text-label text-muted">
                     <p className="font-semibold text-text">No colours in your brand library yet.</p>
                     <p className="mt-1">
                       Create one here or click “Save to library” inside any colour sheet to reuse it across styles.
@@ -745,18 +749,18 @@ export function MaterialLibraryDrawer({
                             />
                             <div>
                               <div className="flex flex-wrap items-center gap-2">
-                                <span className="font-mono text-[13px] font-semibold">{item.code}</span>
-                                <span className="rounded-chip bg-wash px-2 py-0.5 font-mono text-[12px] text-muted">
+                                <span className="font-mono text-meta font-semibold">{item.code}</span>
+                                <span className="rounded-chip bg-wash px-2 py-0.5 font-mono text-micro text-muted">
                                   v{item.version}
                                 </span>
                                 {item.isArchived && (
-                                  <span className="rounded-chip bg-wash px-2 py-0.5 text-[12px] text-muted">
+                                  <span className="rounded-chip bg-wash px-2 py-0.5 text-micro text-muted">
                                     Archived
                                   </span>
                                 )}
                               </div>
                               <p className="font-semibold text-body">{item.name}</p>
-                              <p className="text-[14px] text-muted">
+                              <p className="text-compact text-muted">
                                 {item.pantoneOrColorRef || 'No colour reference'} · Used in {item.whereUsedCount}{' '}
                                 {item.whereUsedCount === 1 ? 'style' : 'styles'} ({item.linkedDraftCount} draft)
                               </p>
@@ -814,7 +818,7 @@ export function MaterialLibraryDrawer({
                   </ul>
                 )
               ) : materials.length === 0 ? (
-                <div className="rounded-card bg-surface p-5 text-[15px] text-muted">
+                <div className="rounded-card bg-surface p-5 text-label text-muted">
                   <p className="font-semibold text-text">
                     No {kind === 'trim' ? 'trims' : 'fabrics'} in your brand library yet.
                   </p>
@@ -848,20 +852,20 @@ export function MaterialLibraryDrawer({
                       >
                         <div className="flex flex-col gap-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="rounded-chip bg-wash px-2 py-0.5 text-[12px] font-semibold text-muted">
+                            <span className="rounded-chip bg-wash px-2 py-0.5 text-micro font-semibold text-muted">
                               {kindBadge}
                             </span>
-                            <span className="font-mono text-[13px] text-muted">{item.materialCode}</span>
-                            <span className="rounded-chip bg-wash px-2 py-0.5 font-mono text-[12px] text-muted">
+                            <span className="font-mono text-meta text-muted">{item.materialCode}</span>
+                            <span className="rounded-chip bg-wash px-2 py-0.5 font-mono text-micro text-muted">
                               v{item.version}
                             </span>
                             {item.isArchived && (
-                              <span className="rounded-chip bg-wash px-2 py-0.5 text-[12px] text-muted">Archived</span>
+                              <span className="rounded-chip bg-wash px-2 py-0.5 text-micro text-muted">Archived</span>
                             )}
                           </div>
                           <p className="font-semibold text-body">{item.materialName}</p>
-                          {specSummary && <p className="text-[14px] text-muted">{specSummary}</p>}
-                          <p className="text-[13px] text-muted">
+                          {specSummary && <p className="text-compact text-muted">{specSummary}</p>}
+                          <p className="text-meta text-muted">
                             <BookMarked aria-hidden className="mr-1 inline size-3.5" />
                             Used in {item.whereUsedCount} {item.whereUsedCount === 1 ? 'style' : 'styles'} (
                             {item.linkedDraftCount} draft)

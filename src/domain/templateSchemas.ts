@@ -13,7 +13,7 @@ import {
   SectionApplicabilityLevelSchema,
 } from './schemas';
 
-export const LabelTypeSchema = z.enum([
+const LabelTypeSchema = z.enum([
   'main_brand_label',
   'size_label',
   'care_content_label',
@@ -26,7 +26,7 @@ export const LabelTypeSchema = z.enum([
   'custom_label',
 ]);
 
-export const PackagingApplicabilityModeSchema = z.enum([
+const PackagingApplicabilityModeSchema = z.enum([
   'apparel_folded',
   'apparel_hanging',
   'headwear_structured',
@@ -39,7 +39,7 @@ export const PackagingApplicabilityModeSchema = z.enum([
 // 1. PRODUCT TAXONOMY & FAMILY CLASSIFICATIONS (Prompt 06 §§3–4)
 // ============================================================================
 
-export const TemplateProductFamilyIdSchema = z.enum([
+const TemplateProductFamilyIdSchema = z.enum([
   'tshirts_polos_knit_tops', // Group A
   'teamwear_sports_uniforms', // Group B
   'activewear_compression', // Group C
@@ -191,7 +191,7 @@ export const TEMPLATE_PRODUCT_FAMILY_METADATA: Record<TemplateProductFamilyId, T
 // 2. TEMPLATE PUBLICATION, GOVERNANCE & QUALITY STATUSES (Prompt 06 §§3, 13, 19)
 // ============================================================================
 
-export const TemplatePublicationStatusSchema = z.enum([
+const TemplatePublicationStatusSchema = z.enum([
   'draft',
   'pending_review',
   'in_review',
@@ -200,17 +200,16 @@ export const TemplatePublicationStatusSchema = z.enum([
   'archived',
   'deprecated',
 ]);
-export type TemplatePublicationStatus = z.infer<typeof TemplatePublicationStatusSchema>;
+type TemplatePublicationStatus = z.infer<typeof TemplatePublicationStatusSchema>;
 export type TemplateLifecycleState = TemplatePublicationStatus;
 
-export const TemplateOriginKindSchema = z.enum(['builtin_system', 'staff_master']);
-export type TemplateOriginKind = z.infer<typeof TemplateOriginKindSchema>;
+const TemplateOriginKindSchema = z.enum(['builtin_system', 'staff_master']);
 
 /**
  * Prompt 06 §19: Five distinct template quality & validation pillars.
  * Never collapsed into a single "Ready" or "Verified" badge.
  */
-export const TemplateQualityStatusMatrixSchema = z.object({
+const TemplateQualityStatusMatrixSchema = z.object({
   schemaValidity: z.enum(['valid', 'invalid']),
   structuralCompleteness: z.enum(['complete', 'partial_draft', 'incomplete']),
   implementationCorrectness: z.enum(['verified_instantiable', 'untested', 'broken_references']),
@@ -227,7 +226,7 @@ export type TemplateQualityStatusMatrix = z.infer<typeof TemplateQualityStatusMa
 // 3. POM TEMPLATE DEFINITION LIBRARY SCHEMA (Prompt 06 §8)
 // ============================================================================
 
-export const PomTemplateDefinitionSchema = z.object({
+const PomTemplateDefinitionSchema = z.object({
   pomDefinitionId: z.string().min(1),
   pomCode: z.string().min(1).max(32),
   name: z.string().min(1).max(140),
@@ -257,7 +256,7 @@ export type PomTemplateDefinition = z.infer<typeof PomTemplateDefinitionSchema>;
 // 4. MATERIAL, BOM, CONSTRUCTION, ARTWORK, LABEL & QUALITY SLOTS (Prompt 06 §§9–11)
 // ============================================================================
 
-export const MaterialSlotTemplateSchema = z.object({
+const MaterialSlotTemplateSchema = z.object({
   slotId: z.string().min(1),
   materialCode: z.string().min(1).max(48),
   slotName: z.string().min(1).max(140),
@@ -269,7 +268,7 @@ export const MaterialSlotTemplateSchema = z.object({
 });
 export type MaterialSlotTemplate = z.infer<typeof MaterialSlotTemplateSchema>;
 
-export const BomSlotTemplateSchema = z.object({
+const BomSlotTemplateSchema = z.object({
   slotId: z.string().min(1),
   partCode: z.string().min(1).max(32),
   componentCategory: BomComponentCategorySchema,
@@ -282,7 +281,7 @@ export const BomSlotTemplateSchema = z.object({
 });
 export type BomSlotTemplate = z.infer<typeof BomSlotTemplateSchema>;
 
-export const ConstructionBlockTemplateSchema = z.object({
+const ConstructionBlockTemplateSchema = z.object({
   blockId: z.string().min(1),
   operationCode: z.string().min(1).max(32),
   operationCategory: z.string().min(1).max(80),
@@ -297,7 +296,7 @@ export const ConstructionBlockTemplateSchema = z.object({
 });
 export type ConstructionBlockTemplate = z.infer<typeof ConstructionBlockTemplateSchema>;
 
-export const DecorationSlotTemplateSchema = z.object({
+const DecorationSlotTemplateSchema = z.object({
   slotId: z.string().min(1),
   code: z.string().min(1).max(32),
   name: z.string().min(1).max(120),
@@ -308,7 +307,7 @@ export const DecorationSlotTemplateSchema = z.object({
 });
 export type DecorationSlotTemplate = z.infer<typeof DecorationSlotTemplateSchema>;
 
-export const LabelSlotTemplateSchema = z.object({
+const LabelSlotTemplateSchema = z.object({
   slotId: z.string().min(1),
   type: LabelTypeSchema,
   placementGuidance: z.string().min(1).max(160),
@@ -318,7 +317,7 @@ export const LabelSlotTemplateSchema = z.object({
 });
 export type LabelSlotTemplate = z.infer<typeof LabelSlotTemplateSchema>;
 
-export const QualitySlotTemplateSchema = z.object({
+const QualitySlotTemplateSchema = z.object({
   slotId: z.string().min(1),
   code: z.string().min(1).max(32),
   category: QualityRequirementCategorySchema,
@@ -334,7 +333,7 @@ export type QualitySlotTemplate = z.infer<typeof QualitySlotTemplateSchema>;
 // 5. REUSABLE COMPONENT BLOCK LIBRARY SCHEMA (Prompt 06 §§5–6)
 // ============================================================================
 
-export const ComponentBlockCategorySchema = z.enum([
+const ComponentBlockCategorySchema = z.enum([
   'necklines_collars',
   'sleeves_armholes',
   'closures',
@@ -342,7 +341,6 @@ export const ComponentBlockCategorySchema = z.enum([
   'waistbands_hems',
   'bags_accessories_hardware',
 ]);
-export type ComponentBlockCategory = z.infer<typeof ComponentBlockCategorySchema>;
 
 export const ReusableComponentBlockSchema = z.object({
   id: z.string().min(1),
@@ -365,7 +363,7 @@ export type ReusableComponentBlock = z.infer<typeof ReusableComponentBlockSchema
 // 6. MASTER PRODUCT TEMPLATE BLUEPRINT SCHEMA (Prompt 06 §§3, 7, 12, 14)
 // ============================================================================
 
-export const SpecificationSectionKeySchema = z.enum([
+const SpecificationSectionKeySchema = z.enum([
   'identity',
   'size_system',
   'measurements',
@@ -381,7 +379,7 @@ export const SpecificationSectionKeySchema = z.enum([
 ]);
 export type SpecificationSectionKey = z.infer<typeof SpecificationSectionKeySchema>;
 
-export const GuidedChapterBlueprintSchema = z.object({
+const GuidedChapterBlueprintSchema = z.object({
   chapterNumber: z.number().int().min(1).max(5),
   title: z.string().min(1).max(120),
   beginnerWhyItMatters: z.string().min(1).max(400),
@@ -548,24 +546,6 @@ export type TemplateCatalogEntry = Pick<
   | 'sizeScaleType'
   | 'defaultBaseSizeCode'
 > & { measurementCount: number; materialCount: number; defaultComponentCount: number };
-
-export const TemplateVersionRecordSchema = z.object({
-  id: z.string().min(1),
-  templateId: z.string().min(1),
-  version: z.number().int().min(1).optional(),
-  versionNumber: z.number().int().min(1).optional(),
-  versionLabel: z.string().min(1),
-  publicationStatus: TemplatePublicationStatusSchema.optional(),
-  lifecycleState: TemplatePublicationStatusSchema.optional(),
-  changeSummary: z.string(),
-  createdByUserId: z.string(),
-  publishedByUserId: z.string().optional(),
-  createdAt: z.string(),
-  publishedAt: z.string().optional(),
-  snapshotJson: z.string().optional(),
-  snapshotPayload: z.any().optional(),
-});
-export type TemplateVersionRecord = z.infer<typeof TemplateVersionRecordSchema>;
 
 export const TemplateVersionSnapshotSchema = z.object({
   id: z.string().min(1),

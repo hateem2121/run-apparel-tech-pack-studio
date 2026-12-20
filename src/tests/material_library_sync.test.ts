@@ -352,7 +352,11 @@ test('Brand-scoped SQLite material library enforces org isolation, CSRF, where-u
     const submitRes = await fetch(`${base}/api/v1/projects/${style3.id}/submissions`, {
       method: 'POST',
       headers: brandA.headers,
-      body: JSON.stringify({ customerNotes: 'Frozen production submission' }),
+      body: JSON.stringify({
+        customerNotes: 'Frozen production submission',
+        confirmedByUser: true,
+        includeSubmissionPdf: false,
+      }),
     });
     assert.equal(submitRes.status, 201);
     const { submission: style3Submission } = (await submitRes.json()) as {

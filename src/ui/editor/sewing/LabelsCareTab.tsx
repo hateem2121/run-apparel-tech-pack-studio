@@ -30,8 +30,10 @@ import { Select, SelectItem } from '../../components/Select';
 import { SelectWithCustom } from '../../components/SelectWithCustom';
 import { Sheet } from '../../components/Sheet';
 import { StatusChip } from '../../components/StatusChip';
+import { StatusMessage } from '../../components/StatusMessage';
 import { TextField } from '../../components/TextField';
 import { SEWING_STEP } from '../../copy/terms';
+import { VALIDATION_HIGHLIGHT_RING } from '../focusTarget';
 import {
   addLabelSpec,
   LABEL_TYPE_NAMES,
@@ -48,6 +50,8 @@ export type LabelsCareTabProps = {
   isReadOnly: boolean;
   actorId: string;
   onChange(next: TechPackProject): void;
+  highlightedEntityId?: string | null;
+  onClearHighlight?: () => void;
 };
 
 const now = () => new Date().toISOString();
@@ -368,7 +372,7 @@ function OperatorGroup({
     <section className="flex flex-col gap-4 rounded-card bg-surface p-4">
       <div className="flex flex-col gap-1">
         <h3 className="text-body font-bold">{title}</h3>
-        {hint && <p className="text-[15px] text-muted">{hint}</p>}
+        {hint && <p className="text-label text-muted">{hint}</p>}
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
         <TextField
@@ -729,7 +733,7 @@ function SizeLabelsSheet({
 
           {label.dimensions.length > 0 && (
             <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-left text-[15px]">
+              <table className="w-full border-collapse text-left text-label">
                 <thead>
                   <tr className="border-b border-line text-muted">
                     <th scope="col" className="px-2 py-2 font-semibold">
@@ -759,7 +763,7 @@ function SizeLabelsSheet({
                                 placeholder="From"
                                 value={range?.min ?? null}
                                 onCommit={(v) => setBound(size.code, dim, 'min', v === null ? '' : String(v))}
-                                className="min-h-11 w-20 rounded-button border border-line-control bg-raised px-2 font-mono text-[15px] text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
+                                className="min-h-11 w-20 rounded-button border border-line-control bg-raised px-2 font-mono text-label text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
                               />
                               <DecimalCellInput
                                 disabled={isReadOnly}
@@ -767,7 +771,7 @@ function SizeLabelsSheet({
                                 placeholder="To"
                                 value={range?.max ?? null}
                                 onCommit={(v) => setBound(size.code, dim, 'max', v === null ? '' : String(v))}
-                                className="min-h-11 w-20 rounded-button border border-line-control bg-raised px-2 font-mono text-[15px] text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
+                                className="min-h-11 w-20 rounded-button border border-line-control bg-raised px-2 font-mono text-label text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
                               />
                             </div>
                           </td>
@@ -777,7 +781,7 @@ function SizeLabelsSheet({
                   ))}
                 </tbody>
               </table>
-              <ul className="mt-4 flex flex-col gap-1 text-[15px]" aria-label="Size label lines">
+              <ul className="mt-4 flex flex-col gap-1 text-label" aria-label="Size label lines">
                 {lines.map((line) => (
                   <li key={line.sizeCode} className={line.complete ? 'text-text' : 'text-danger'}>
                     {line.text}
@@ -804,7 +808,14 @@ const LINE_STATUS_LABEL: Record<LabelLine['status'], string | null> = {
   draft: 'Check',
 };
 
-export function LabelsCareTab({ project, isReadOnly, actorId, onChange }: LabelsCareTabProps) {
+export function LabelsCareTab({
+  project,
+  isReadOnly,
+  actorId,
+  onChange,
+  highlightedEntityId,
+  onClearHighlight,
+}: LabelsCareTabProps) {
   const [editingLabelId, setEditingLabelId] = useState<string | null>(null);
   const [careOpen, setCareOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -821,11 +832,7 @@ export function LabelsCareTab({ project, isReadOnly, actorId, onChange }: Labels
 
   return (
     <div className="flex flex-col gap-6">
-      {status && (
-        <p role="status" aria-live="polite" className="sr-only">
-          {status}
-        </p>
-      )}
+      <StatusMessage message={status} tone="info" visuallyHidden />
 
       {/* 1. Garment labels */}
       <section aria-labelledby="sewing-labels-title" className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6">
@@ -834,7 +841,7 @@ export function LabelsCareTab({ project, isReadOnly, actorId, onChange }: Labels
             <h3 id="sewing-labels-title" className="text-body font-bold">
               {SEWING_STEP.labelsTitle} ({project.labelPackagingSpecs.length})
             </h3>
-            <p className="text-[15px] text-muted">{SEWING_STEP.labelsHelp}</p>
+            <p className="text-label text-muted">{SEWING_STEP.labelsHelp}</p>
           </div>
           {!isReadOnly && (
             <Button
@@ -852,19 +859,32 @@ export function LabelsCareTab({ project, isReadOnly, actorId, onChange }: Labels
         </div>
 
         {project.labelPackagingSpecs.length === 0 ? (
-          <p className="text-[15px] text-muted">{SEWING_STEP.noLabels}</p>
+          <p className="text-label text-muted">{SEWING_STEP.noLabels}</p>
         ) : (
           <ul className="grid gap-3 sm:grid-cols-2">
             {project.labelPackagingSpecs.map((lbl, idx) => (
-              <li key={lbl.id} className="flex flex-col justify-between gap-3 rounded-card bg-raised p-4">
+              <li
+                key={lbl.id}
+                data-entity-id={lbl.id}
+                tabIndex={-1}
+                data-validation-highlight={highlightedEntityId === lbl.id ? 'true' : undefined}
+                onBlur={(e) => {
+                  if (highlightedEntityId === lbl.id && !e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    onClearHighlight?.();
+                  }
+                }}
+                className={`flex flex-col justify-between gap-3 rounded-card bg-raised p-4 outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+                  highlightedEntityId === lbl.id ? VALIDATION_HIGHLIGHT_RING : ''
+                }`}
+              >
                 <div className="flex flex-col gap-1">
                   <p className="font-semibold text-body [overflow-wrap:anywhere]">{LABEL_TYPE_NAMES[lbl.type]}</p>
-                  <p className="text-[15px] text-muted [overflow-wrap:anywhere]">
+                  <p className="text-label text-muted [overflow-wrap:anywhere]">
                     {lbl.placement || 'Placement not set'}
                     {lbl.dimensionsSpec.value ? ` · ${lbl.dimensionsSpec.value}` : ''}
                   </p>
                   {lbl.careOrContentText && (
-                    <p className="text-[15px] text-text [overflow-wrap:anywhere]">{lbl.careOrContentText}</p>
+                    <p className="text-label text-text [overflow-wrap:anywhere]">{lbl.careOrContentText}</p>
                   )}
                 </div>
                 <div className="flex justify-end">
@@ -885,7 +905,7 @@ export function LabelsCareTab({ project, isReadOnly, actorId, onChange }: Labels
             <h3 id="sewing-care-title" className="text-body font-bold">
               {SEWING_STEP.careTitle}
             </h3>
-            <p className="text-[15px] text-muted">{SEWING_STEP.careHelp}</p>
+            <p className="text-label text-muted">{SEWING_STEP.careHelp}</p>
           </div>
           {!isReadOnly && (
             <div className="flex flex-wrap items-center gap-2">
@@ -922,14 +942,14 @@ export function LabelsCareTab({ project, isReadOnly, actorId, onChange }: Labels
           )}
         </div>
         {profile.careInstructions ? (
-          <div className="rounded-card bg-raised p-4 text-[15px]">
+          <div className="rounded-card bg-raised p-4 text-label">
             <p className="text-text">{careWords.join('. ') || 'Care instructions saved.'}</p>
             {profile.careInstructions.iso3758SymbolNote && (
               <p className="mt-1 text-muted">ISO 3758 symbols: {profile.careInstructions.iso3758SymbolNote}</p>
             )}
           </div>
         ) : (
-          <p className="text-[15px] text-muted">
+          <p className="text-label text-muted">
             No structured care instructions yet. Needed for the US, Saudi Arabia and the UAE.
           </p>
         )}
@@ -942,7 +962,7 @@ export function LabelsCareTab({ project, isReadOnly, actorId, onChange }: Labels
             <h3 id="sewing-sheets-title" className="text-body font-bold">
               {SEWING_STEP.labelSheetsTitle}
             </h3>
-            <p className="text-[15px] text-muted">{SEWING_STEP.labelSheetsHelp}</p>
+            <p className="text-label text-muted">{SEWING_STEP.labelSheetsHelp}</p>
           </div>
           {profile.targetMarkets.length > 0 && (
             <Button size="small" onPress={() => setDetailsOpen(true)}>
@@ -952,7 +972,7 @@ export function LabelsCareTab({ project, isReadOnly, actorId, onChange }: Labels
         </div>
 
         {profile.targetMarkets.length === 0 ? (
-          <p className="text-[15px] text-muted">{SEWING_STEP.noMarketsForLabels}</p>
+          <p className="text-label text-muted">{SEWING_STEP.noMarketsForLabels}</p>
         ) : (
           <>
             <div className="flex flex-col gap-4">
@@ -970,34 +990,37 @@ export function LabelsCareTab({ project, isReadOnly, actorId, onChange }: Labels
                   </div>
                   {sheet.sections.map((section) => (
                     <div key={section.heading} className="flex flex-col gap-1">
-                      <h5 className="text-[15px] font-semibold text-muted">{section.heading}</h5>
-                      <ul className="flex flex-col gap-1 text-[15px]">
-                        {section.lines.map((line) => {
-                          const tag = LINE_STATUS_LABEL[line.status];
-                          return (
-                            <li
-                              key={`${section.heading}-${line.label ?? ''}-${line.text}`}
-                              className="flex flex-wrap items-baseline gap-2"
-                            >
-                              {line.label && <span className="text-muted">{line.label}:</span>}
-                              <span
-                                lang={line.lang}
-                                dir={line.dir}
-                                className={line.status === 'missing' ? 'text-danger' : 'text-text'}
-                              >
-                                {line.text}
-                              </span>
-                              {tag && (
-                                <StatusChip tone={line.status === 'missing' ? 'error' : 'warning'}>{tag}</StatusChip>
-                              )}
-                            </li>
-                          );
-                        })}
+                      <h5 className="text-label font-semibold text-muted">{section.heading}</h5>
+                      <ul className="flex flex-col gap-1 text-label">
+                        {(() => {
+                          const seen = new Map<string, number>();
+                          return section.lines.map((line) => {
+                            const tag = LINE_STATUS_LABEL[line.status];
+                            const base = `${section.heading}-${line.label ?? ''}-${line.text}-${line.status}`;
+                            const n = seen.get(base) ?? 0;
+                            seen.set(base, n + 1);
+                            return (
+                              <li key={n === 0 ? base : `${base}-${n}`} className="flex flex-wrap items-baseline gap-2">
+                                {line.label && <span className="text-muted">{line.label}:</span>}
+                                <span
+                                  lang={line.lang}
+                                  dir={line.dir}
+                                  className={line.status === 'missing' ? 'text-danger' : 'text-text'}
+                                >
+                                  {line.text}
+                                </span>
+                                {tag && (
+                                  <StatusChip tone={line.status === 'missing' ? 'error' : 'warning'}>{tag}</StatusChip>
+                                )}
+                              </li>
+                            );
+                          });
+                        })()}
                       </ul>
                     </div>
                   ))}
                   {sheet.missing.length > 0 && (
-                    <div className="rounded-card bg-surface p-3 text-[15px]">
+                    <div className="rounded-card bg-surface p-3 text-label">
                       <p className="font-semibold text-danger">Still needed</p>
                       <ul className="mt-1 list-disc pl-5 text-danger">
                         {sheet.missing.map((item) => (
@@ -1007,7 +1030,7 @@ export function LabelsCareTab({ project, isReadOnly, actorId, onChange }: Labels
                     </div>
                   )}
                   {sheet.notes.length > 0 && (
-                    <ul className="list-disc pl-5 text-[15px] text-muted">
+                    <ul className="list-disc pl-5 text-label text-muted">
                       {sheet.notes.map((note) => (
                         <li key={note}>{note}</li>
                       ))}
@@ -1017,7 +1040,7 @@ export function LabelsCareTab({ project, isReadOnly, actorId, onChange }: Labels
               ))}
             </div>
 
-            <div className="rounded-card bg-raised p-4 text-[15px]">
+            <div className="rounded-card bg-raised p-4 text-label">
               <h4 className="font-bold text-body">Claims check ({claims.length})</h4>
               {claims.length === 0 ? (
                 <p className="mt-1 text-accent">No banned or unsupported environmental claims found.</p>
@@ -1049,7 +1072,7 @@ export function LabelsCareTab({ project, isReadOnly, actorId, onChange }: Labels
             <h3 id="sewing-sizelabels-title" className="text-body font-bold">
               {SEWING_STEP.sizeLabelsTitle}
             </h3>
-            <p className="text-[15px] text-muted">
+            <p className="text-label text-muted">
               {chosenSizeDims.length > 0
                 ? `Showing ${chosenSizeDims.map((d) => BODY_DIMENSION_LABELS[d]).join(', ')} on size labels.`
                 : 'Optional body measurement ranges printed on size labels (ISO 8559-2).'}

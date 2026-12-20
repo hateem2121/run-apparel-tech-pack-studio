@@ -14,6 +14,7 @@ import { useMemo, useRef, useState } from 'react';
 import type { ProjectAssetRecord, TechnicalDrawingDoc, TechPackProject } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
 import { downloadBlob } from '../../../services/browserDownload';
+import { blobToBase64 } from '../../../services/browserUpload';
 import {
   type DrawingLinkIntegrityIssue,
   drawingDocumentService,
@@ -23,17 +24,21 @@ import {
 } from '../../../services/drawingAdapter';
 import { Button, ToggleButton } from '../../components/Button';
 import { DeferredMenu } from '../../components/DeferredMenu';
+import { Dialog } from '../../components/Dialog';
 import { Select, SelectItem } from '../../components/Select';
 import { StatusChip } from '../../components/StatusChip';
+import { TextField } from '../../components/TextField';
 import { DRAWINGS_STEP } from '../../copy/terms';
-import type { EditorView } from '../EditorFrame';
 import { DrawingCanvas, type SimpleDrawingTool } from './DrawingCanvas';
 import {
   addDrawingView,
   canRepairLinkIssue,
   commitDrawing,
+  deleteDrawingView,
   describePinLink,
+  MAX_DRAWING_TITLE_LENGTH,
   MAX_FILE_BYTES,
+  renameDrawingView,
   VIEW_TYPE_NAMES,
 } from './drawingChanges';
 import { ExtraDetailsSection } from './ExtraDetailsSection';
@@ -48,9 +53,8 @@ export type DrawingsStepProps = {
   assetsError?: string | null;
   isReadOnly: boolean;
   actorId: string;
-  view: EditorView;
   selectedDrawingId: string | null;
-  onSelectDrawingId(id: string): void;
+  onSelectDrawingId(id: string | null): void;
   onChange(next: TechPackProject): void;
   onAssetsChange(next: ProjectAssetRecord[]): void;
   onProjectUpdated?(next: TechPackProject): void;
@@ -71,7 +75,6 @@ export function DrawingsStep({
   assetsError = null,
   isReadOnly,
   actorId,
-  view,
   selectedDrawingId,
   onSelectDrawingId,
   onChange,
@@ -91,6 +94,10 @@ export function DrawingsStep({
   } | null>(null);
   const [repairIssue, setRepairIssue] = useState<DrawingLinkIntegrityIssue | null>(null);
   const [vectorCraftOpen, setVectorCraftOpen] = useState(false);
+  const [renameDialogOpen, setRenameDialogOpen] = useState(false);
+  const [renameTitle, setRenameTitle] = useState('');
+  const [renameError, setRenameError] = useState<string | null>(null);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [underlayBusy, setUnderlayBusy] = useState(false);
   const [underlayError, setUnderlayError] = useState<string | null>(null);
   const underlayInputRef = useRef<HTMLInputElement>(null);
@@ -104,15 +111,10 @@ export function DrawingsStep({
     setUnderlayError(null);
     setUnderlayBusy(true);
     try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      let binary = '';
-      for (let i = 0; i < bytes.length; i += 0x8000) {
-        binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-      }
       const res = await techPackApiClient.uploadProjectAsset(project.id, {
         fileName: file.name,
         mimeType: file.type || 'image/png',
-        contentBase64OrUtf8: btoa(binary),
+        contentBase64OrUtf8: await blobToBase64(file),
         encoding: 'base64',
         assetCategory: 'technical_drawing',
         isSubmissionShared: true,
@@ -214,7 +216,19 @@ export function DrawingsStep({
     },
     'add-front': () => handleAddView('front'),
     'add-back': () => handleAddView('back'),
+    'add-side': () => handleAddView('side'),
+    'add-interior': () => handleAddView('interior'),
     'add-detail': () => handleAddView('detail'),
+    'rename-view': () => {
+      if (!activeDrawing || isReadOnly) return;
+      setRenameTitle(activeDrawing.title);
+      setRenameError(null);
+      setRenameDialogOpen(true);
+    },
+    'delete-view': () => {
+      if (!activeDrawing || isReadOnly) return;
+      setDeleteDialogOpen(true);
+    },
     'export-svg': () => {
       if (!activeDrawing) return;
       const svg = drawingDocumentService.exportStandaloneSvg(activeDrawing);
@@ -237,9 +251,21 @@ export function DrawingsStep({
             textValue: activeDrawing.artboard?.showGrid ? 'Hide grid' : 'Show grid',
             content: activeDrawing.artboard?.showGrid ? 'Hide grid' : 'Show grid',
           },
+        ]
+      : []),
+    ...(!isReadOnly
+      ? [
           { id: 'add-front', textValue: 'Add Front view', content: 'Add Front view' },
           { id: 'add-back', textValue: 'Add Back view', content: 'Add Back view' },
+          { id: 'add-side', textValue: 'Add Side view', content: 'Add Side view' },
+          { id: 'add-interior', textValue: 'Add Inside view', content: 'Add Inside view' },
           { id: 'add-detail', textValue: 'Add Detail view', content: 'Add Detail view' },
+        ]
+      : []),
+    ...(activeDrawing && !isReadOnly
+      ? [
+          { id: 'rename-view', textValue: 'Rename view', content: 'Rename view' },
+          { id: 'delete-view', textValue: 'Delete view', content: 'Delete view' },
         ]
       : []),
     ...(activeDrawing
@@ -261,11 +287,16 @@ export function DrawingsStep({
             <h3 id="drawings-main-title" className="text-body font-bold">
               {DRAWINGS_STEP.drawingsTitle} ({project.drawings.length})
             </h3>
-            <p className="text-[15px] text-muted">{DRAWINGS_STEP.drawingsHelp}</p>
+            <p className="text-label text-muted">{DRAWINGS_STEP.drawingsHelp}</p>
+            {project.drawings.length === 1 && activeDrawing && (
+              <p className="text-label text-muted" data-testid="active-drawing-title">
+                {activeDrawing.title}
+              </p>
+            )}
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
             {project.drawings.length > 1 && activeDrawing && (
-              <div className="min-w-44">
+              <div className="w-full min-w-0 max-w-full sm:w-64">
                 <Select
                   label="Drawing view"
                   value={activeDrawing.id}
@@ -273,7 +304,7 @@ export function DrawingsStep({
                 >
                   {project.drawings.map((d) => (
                     <SelectItem key={d.id} id={d.id}>
-                      {`${VIEW_TYPE_NAMES[d.viewType]} · ${d.annotations.length} pins`}
+                      {`${d.title.trim() || VIEW_TYPE_NAMES[d.viewType]} · ${d.annotations.length} pins`}
                     </SelectItem>
                   ))}
                 </Select>
@@ -291,7 +322,7 @@ export function DrawingsStep({
 
         {!activeDrawing ? (
           <div className="flex flex-col items-start gap-3 rounded-card bg-raised p-5">
-            <p className="text-[15px] text-muted">{DRAWINGS_STEP.noDrawings}</p>
+            <p className="text-label text-muted">{DRAWINGS_STEP.noDrawings}</p>
             {!isReadOnly && (
               <Button size="small" onPress={() => handleAddView('front')}>
                 Add Front view
@@ -302,8 +333,11 @@ export function DrawingsStep({
           <>
             {/* Short calm toolbar */}
             {!isReadOnly && (
-              <div className="flex flex-wrap items-center gap-3" role="toolbar" aria-label="Drawing toolbar">
-                <div className="flex flex-wrap gap-1 rounded-button bg-wash p-1">
+              <div className="flex flex-wrap items-center gap-2" role="toolbar" aria-label="Drawing toolbar">
+                <fieldset
+                  aria-label="Primary drawing tools"
+                  className="m-0 flex min-w-0 flex-wrap gap-0.5 rounded-button border-0 bg-wash p-1"
+                >
                   {(
                     [
                       { id: 'select', label: 'Select', Icon: MousePointer },
@@ -318,7 +352,7 @@ export function DrawingsStep({
                         type="button"
                         aria-pressed={active}
                         onClick={() => setActiveTool(id)}
-                        className={`inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-button px-4 text-body outline-hidden transition-colors duration-(--ui) ease-ui focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+                        className={`inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-button px-2.5 text-label outline-hidden transition-colors duration-(--ui) ease-ui focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
                           active ? 'bg-raised font-semibold text-text' : 'text-muted hover:text-text'
                         }`}
                       >
@@ -327,8 +361,9 @@ export function DrawingsStep({
                       </button>
                     );
                   })}
-                </div>
-                <Button size="small" onPress={() => setPinSheetState({ mode: 'add', kind: 'pin' })}>
+                </fieldset>
+                <div aria-hidden="true" className="hidden h-6 w-px bg-line sm:block" />
+                <Button size="small" className="px-2.5" onPress={() => setPinSheetState({ mode: 'add', kind: 'pin' })}>
                   {DRAWINGS_STEP.addPin}
                 </Button>
                 <input
@@ -345,6 +380,7 @@ export function DrawingsStep({
                 <Button
                   size="small"
                   variant="quiet"
+                  className="px-2.5"
                   isDisabled={underlayBusy}
                   onPress={() => underlayInputRef.current?.click()}
                 >
@@ -369,92 +405,88 @@ export function DrawingsStep({
                     Clear photo
                   </Button>
                 )}
-                {view === 'expert' && (
+                <ToggleButton
+                  size="small"
+                  variant={activeTool === 'add_line' ? 'secondary' : 'quiet'}
+                  isSelected={activeTool === 'add_line'}
+                  onChange={(selected) => setActiveTool(selected ? 'add_line' : 'select')}
+                >
+                  Seam line
+                </ToggleButton>
+                <ToggleButton
+                  size="small"
+                  variant={activeTool === 'add_rect' ? 'secondary' : 'quiet'}
+                  isSelected={activeTool === 'add_rect'}
+                  onChange={(selected) => setActiveTool(selected ? 'add_rect' : 'select')}
+                >
+                  Rectangle
+                </ToggleButton>
+                {(activeTool === 'add_line' || activeTool === 'add_rect') && (
+                  <Button size="small" onPress={() => handleInsertShapeAtCenter(activeTool)}>
+                    <Plus aria-hidden className="size-4" />
+                    {activeTool === 'add_line' ? 'Place seam line' : 'Place rectangle'}
+                  </Button>
+                )}
+                {selectedObjectIds.length > 0 && (
                   <>
-                    <ToggleButton
-                      size="small"
-                      variant={activeTool === 'add_line' ? 'secondary' : 'quiet'}
-                      isSelected={activeTool === 'add_line'}
-                      onChange={(selected) => setActiveTool(selected ? 'add_line' : 'select')}
+                    <fieldset
+                      aria-label="Nudge selected shape"
+                      className="m-0 flex min-w-0 flex-wrap items-center gap-1 border-0 p-0"
                     >
-                      Seam line
-                    </ToggleButton>
-                    <ToggleButton
-                      size="small"
-                      variant={activeTool === 'add_rect' ? 'secondary' : 'quiet'}
-                      isSelected={activeTool === 'add_rect'}
-                      onChange={(selected) => setActiveTool(selected ? 'add_rect' : 'select')}
-                    >
-                      Rectangle
-                    </ToggleButton>
-                    {(activeTool === 'add_line' || activeTool === 'add_rect') && (
-                      <Button size="small" onPress={() => handleInsertShapeAtCenter(activeTool)}>
-                        <Plus aria-hidden className="size-4" />
-                        {activeTool === 'add_line' ? 'Place seam line' : 'Place rectangle'}
+                      <Button
+                        size="small"
+                        variant="quiet"
+                        aria-label="Move shape left"
+                        onPress={() => handleNudgeSelectedShapes(-(activeDrawing.artboard?.gridSize || 20), 0)}
+                      >
+                        <ArrowLeft aria-hidden className="size-4" />
+                        Left
                       </Button>
-                    )}
-                    {selectedObjectIds.length > 0 && (
-                      <>
-                        <fieldset
-                          className="m-0 flex flex-wrap items-center gap-1 border-0 p-0"
-                          aria-label="Nudge selected shape"
-                        >
-                          <Button
-                            size="small"
-                            variant="quiet"
-                            aria-label="Move shape left"
-                            onPress={() => handleNudgeSelectedShapes(-(activeDrawing.artboard?.gridSize || 20), 0)}
-                          >
-                            <ArrowLeft aria-hidden className="size-4" />
-                            Left
-                          </Button>
-                          <Button
-                            size="small"
-                            variant="quiet"
-                            aria-label="Move shape right"
-                            onPress={() => handleNudgeSelectedShapes(activeDrawing.artboard?.gridSize || 20, 0)}
-                          >
-                            <ArrowRight aria-hidden className="size-4" />
-                            Right
-                          </Button>
-                          <Button
-                            size="small"
-                            variant="quiet"
-                            aria-label="Move shape up"
-                            onPress={() => handleNudgeSelectedShapes(0, -(activeDrawing.artboard?.gridSize || 20))}
-                          >
-                            <ArrowUp aria-hidden className="size-4" />
-                            Up
-                          </Button>
-                          <Button
-                            size="small"
-                            variant="quiet"
-                            aria-label="Move shape down"
-                            onPress={() => handleNudgeSelectedShapes(0, activeDrawing.artboard?.gridSize || 20)}
-                          >
-                            <ArrowDown aria-hidden className="size-4" />
-                            Down
-                          </Button>
-                        </fieldset>
-                        <Button
-                          size="small"
-                          variant="quiet"
-                          onPress={() => {
-                            handleCommitDrawing(vectorCadOperations.deleteObjects(activeDrawing, selectedObjectIds));
-                            setSelectedObjectIds([]);
-                          }}
-                        >
-                          Delete shape
-                        </Button>
-                      </>
-                    )}
+                      <Button
+                        size="small"
+                        variant="quiet"
+                        aria-label="Move shape right"
+                        onPress={() => handleNudgeSelectedShapes(activeDrawing.artboard?.gridSize || 20, 0)}
+                      >
+                        <ArrowRight aria-hidden className="size-4" />
+                        Right
+                      </Button>
+                      <Button
+                        size="small"
+                        variant="quiet"
+                        aria-label="Move shape up"
+                        onPress={() => handleNudgeSelectedShapes(0, -(activeDrawing.artboard?.gridSize || 20))}
+                      >
+                        <ArrowUp aria-hidden className="size-4" />
+                        Up
+                      </Button>
+                      <Button
+                        size="small"
+                        variant="quiet"
+                        aria-label="Move shape down"
+                        onPress={() => handleNudgeSelectedShapes(0, activeDrawing.artboard?.gridSize || 20)}
+                      >
+                        <ArrowDown aria-hidden className="size-4" />
+                        Down
+                      </Button>
+                    </fieldset>
+                    <Button
+                      size="small"
+                      variant="quiet"
+                      onPress={() => {
+                        handleCommitDrawing(vectorCadOperations.deleteObjects(activeDrawing, selectedObjectIds));
+                        setSelectedObjectIds([]);
+                      }}
+                    >
+                      Delete shape
+                    </Button>
                   </>
                 )}
               </div>
             )}
 
             {underlayError && (
-              <p role="alert" className="m-0 rounded-card bg-raised p-3 text-[15px] text-danger">
+              <p role="alert" className="m-0 rounded-card bg-raised p-3 text-label text-danger">
                 {underlayError}
               </p>
             )}
@@ -462,20 +494,29 @@ export function DrawingsStep({
             {/* Broken link warnings */}
             {linkIssues.length > 0 && (
               <div className="flex flex-col gap-2 rounded-card bg-raised p-4">
-                <p className="text-[15px] font-semibold text-danger">
+                <p className="text-label font-semibold text-danger">
                   {linkIssues.length} {linkIssues.length === 1 ? 'pin link needs fixing' : 'pin links need fixing'}
                 </p>
                 <ul className="flex flex-col gap-2">
-                  {linkIssues.map((issue) => (
-                    <li key={issue.id} className="flex flex-wrap items-center justify-between gap-2 text-[15px]">
-                      <span>{issue.annotationLabel}</span>
-                      {!isReadOnly && canRepairLinkIssue(issue) && (
-                        <Button size="small" onPress={() => setRepairIssue(issue)}>
-                          Fix link
-                        </Button>
-                      )}
-                    </li>
-                  ))}
+                  {(() => {
+                    const seenCounts = new Map<string, number>();
+                    return linkIssues.map((issue) => {
+                      const baseKey = `${issue.annotationId}-${issue.kind}`;
+                      const occurrence = seenCounts.get(baseKey) ?? 0;
+                      seenCounts.set(baseKey, occurrence + 1);
+                      const issueKey = occurrence === 0 ? baseKey : `${baseKey}-${occurrence}`;
+                      return (
+                        <li key={issueKey} className="flex flex-wrap items-center justify-between gap-2 text-label">
+                          <span>{issue.annotationLabel}</span>
+                          {!isReadOnly && canRepairLinkIssue(issue) && (
+                            <Button size="small" onPress={() => setRepairIssue(issue)}>
+                              Fix link
+                            </Button>
+                          )}
+                        </li>
+                      );
+                    });
+                  })()}
                 </ul>
               </div>
             )}
@@ -505,11 +546,11 @@ export function DrawingsStep({
                   <h4 className="text-body font-bold">
                     {DRAWINGS_STEP.pinsTitle} ({activeDrawing.annotations.length})
                   </h4>
-                  <p className="text-[15px] text-muted">{DRAWINGS_STEP.pinsHelp}</p>
+                  <p className="text-label text-muted">{DRAWINGS_STEP.pinsHelp}</p>
                 </div>
 
                 {activeDrawing.annotations.length === 0 ? (
-                  <p className="text-[15px] text-muted">{DRAWINGS_STEP.noPins}</p>
+                  <p className="text-label text-muted">{DRAWINGS_STEP.noPins}</p>
                 ) : (
                   <ol className="flex flex-col gap-3">
                     {activeDrawing.annotations.map((ann, idx) => {
@@ -524,7 +565,7 @@ export function DrawingsStep({
                             </p>
                             {isBroken && <StatusChip tone="error">Broken link</StatusChip>}
                           </div>
-                          <p className="text-[15px] text-muted [overflow-wrap:anywhere]">{linkText}</p>
+                          <p className="text-label text-muted [overflow-wrap:anywhere]">{linkText}</p>
                           <div className="flex justify-end">
                             <Button
                               size="small"
@@ -585,8 +626,85 @@ export function DrawingsStep({
         project={project}
         drawing={activeDrawing}
         isOpen={vectorCraftOpen}
+        isReadOnly={isReadOnly}
+        onSave={handleCommitDrawing}
         onClose={() => setVectorCraftOpen(false)}
       />
+
+      {activeDrawing && (
+        <Dialog title="Rename drawing view" isOpen={renameDialogOpen} onOpenChange={setRenameDialogOpen}>
+          {(close) => (
+            <form
+              className="flex flex-col gap-4"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const trimmed = renameTitle.trim();
+                if (!trimmed) {
+                  setRenameError('Write a title for this drawing view.');
+                  return;
+                }
+                onChange(renameDrawingView(project, activeDrawing.id, trimmed, now()));
+                close();
+              }}
+            >
+              <TextField
+                label="View title"
+                value={renameTitle}
+                onChange={(v) => {
+                  setRenameTitle(v.slice(0, MAX_DRAWING_TITLE_LENGTH));
+                  setRenameError(null);
+                }}
+                maxLength={MAX_DRAWING_TITLE_LENGTH}
+                description={`Up to ${MAX_DRAWING_TITLE_LENGTH} characters.`}
+                errorMessage={renameError}
+                autoFocus
+              />
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button onPress={close}>Cancel</Button>
+                <Button type="submit" variant="primary">
+                  Save title
+                </Button>
+              </div>
+            </form>
+          )}
+        </Dialog>
+      )}
+
+      {activeDrawing && (
+        <Dialog title="Delete drawing view" isOpen={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
+          {(close) => (
+            <div className="flex flex-col gap-4">
+              <p className="text-body text-text">
+                Delete <span className="font-semibold">{activeDrawing.title}</span>?
+                {activeDrawing.annotations.length > 0
+                  ? ` This will also remove its ${activeDrawing.annotations.length} ${activeDrawing.annotations.length === 1 ? 'pin' : 'pins'}.`
+                  : ''}
+              </p>
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button onPress={close}>Cancel</Button>
+                <Button
+                  variant="secondary"
+                  className="text-danger"
+                  onPress={() => {
+                    const { project: next, nextSelectedDrawingId } = deleteDrawingView(
+                      project,
+                      activeDrawing.id,
+                      now(),
+                    );
+                    onChange(next);
+                    onSelectDrawingId(nextSelectedDrawingId);
+                    setSelectedPinId(null);
+                    setSelectedObjectIds([]);
+                    close();
+                  }}
+                >
+                  Delete view
+                </Button>
+              </div>
+            </div>
+          )}
+        </Dialog>
+      )}
     </div>
   );
 }

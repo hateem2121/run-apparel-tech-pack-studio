@@ -25,13 +25,13 @@ export const DEFAULT_INVITATION_TTL_HOURS = Math.max(
   1,
   Number.parseInt(process.env.INVITATION_TTL_HOURS || '72', 10) || 72,
 );
-export const DEFAULT_RECOVERY_TTL_MINUTES = 30;
-export const DEFAULT_INVITE_BASE_URL = 'http://127.0.0.1:3100';
+const DEFAULT_RECOVERY_TTL_MINUTES = 30;
+const DEFAULT_INVITE_BASE_URL = 'http://127.0.0.1:3100';
 
 /**
  * Builds a full magic invite URL containing `?invite={rawToken}`.
  */
-export function buildInviteUrl(rawToken: string, baseUrl?: string | null): string {
+function buildInviteUrl(rawToken: string, baseUrl?: string | null): string {
   const candidate = (baseUrl || '').trim() || DEFAULT_INVITE_BASE_URL;
   const normalizedBase = candidate.replace(/\/+$/, '');
   return `${normalizedBase}/?invite=${encodeURIComponent(rawToken)}`;
@@ -40,7 +40,7 @@ export function buildInviteUrl(rawToken: string, baseUrl?: string | null): strin
 /**
  * Normalizes a persisted `brand_role` value for `customer` accounts, keeping legacy rows backward compatible.
  */
-export function normalizeBrandRole(
+function normalizeBrandRole(
   role: WorkspaceRole,
   brandRole?: string | null,
   isOrgOwner?: number | boolean | null,
@@ -53,10 +53,65 @@ export function normalizeBrandRole(
   return 'editor';
 }
 
+type InvitationStatus = 'pending' | 'accepted' | 'cancelled' | 'expired';
+
+interface InvitationSqlRow {
+  id: string;
+  email: string;
+  role: WorkspaceRole;
+  brand_role?: string | null;
+  organization_id: string;
+  organization_name: string;
+  invited_by_user_id: string;
+  status: InvitationStatus;
+  expires_at: string;
+  accepted_at: string | null;
+  accepted_by_user_id: string | null;
+  created_at: string;
+}
+
+type InspectedInvitationSqlRow = Pick<
+  InvitationSqlRow,
+  'id' | 'email' | 'role' | 'brand_role' | 'organization_id' | 'organization_name' | 'status' | 'expires_at'
+>;
+
+const INVITATION_SELECT_COLUMNS =
+  'id, email, role, brand_role, organization_id, organization_name, invited_by_user_id, status, expires_at, accepted_at, accepted_by_user_id, created_at';
+
+function isPendingInvitationExpired(
+  row: Pick<InvitationSqlRow, 'status' | 'expires_at'>,
+  nowMs: number = Date.now(),
+): boolean {
+  return row.status === 'pending' && new Date(row.expires_at).getTime() <= nowMs;
+}
+
+function mapInvitationRow(
+  row: InvitationSqlRow,
+  options?: { status?: InvitationStatus; nowMs?: number },
+): InvitationRecord {
+  const status: InvitationStatus =
+    options?.status ??
+    (options?.nowMs !== undefined && isPendingInvitationExpired(row, options.nowMs) ? 'expired' : row.status);
+  return {
+    id: row.id,
+    email: row.email,
+    role: row.role,
+    brandRole: normalizeBrandRole(row.role, row.brand_role, false),
+    organizationId: row.organization_id,
+    organizationName: row.organization_name,
+    invitedByUserId: row.invited_by_user_id,
+    status,
+    expiresAt: row.expires_at,
+    acceptedAt: row.accepted_at,
+    acceptedByUserId: row.accepted_by_user_id,
+    createdAt: row.created_at,
+  };
+}
+
 /**
  * Generates a cryptographically secure random base64url token (default 32 bytes = 256 bits).
  */
-export function generateSecureOpaqueToken(byteLength = 32): string {
+function generateSecureOpaqueToken(byteLength = 32): string {
   return crypto.randomBytes(byteLength).toString('base64url');
 }
 
@@ -64,14 +119,14 @@ export function generateSecureOpaqueToken(byteLength = 32): string {
  * Computes SHA-256 hex digest of an opaque token so raw session/invitation/recovery
  * tokens are never persisted in SQLite or Cloudflare D1.
  */
-export function hashOpaqueToken(rawToken: string): string {
+function hashOpaqueToken(rawToken: string): string {
   return crypto.createHash('sha256').update(rawToken, 'utf8').digest('hex');
 }
 
 /**
  * Constant-time string comparison using `crypto.timingSafeEqual`.
  */
-export function timingSafeStringEqual(a: string, b: string): boolean {
+function timingSafeStringEqual(a: string, b: string): boolean {
   const bufA = Buffer.from(a, 'utf8');
   const bufB = Buffer.from(b, 'utf8');
   if (bufA.byteLength !== bufB.byteLength) {
@@ -85,7 +140,7 @@ export function timingSafeStringEqual(a: string, b: string): boolean {
 /**
  * Validates password strength requirements.
  */
-export function validatePasswordStrength(password: string): void {
+function validatePasswordStrength(password: string): void {
   if (typeof password !== 'string' || password.length < 10) {
     throw new Error('Password must be at least 10 characters long.');
   }
@@ -100,7 +155,7 @@ export function validatePasswordStrength(password: string): void {
 /**
  * Hashes a password with a per-user 16-byte cryptographic salt using `crypto.scrypt`.
  */
-export async function hashPasswordScrypt(
+async function hashPasswordScrypt(
   password: string,
   existingSaltHex?: string,
 ): Promise<{ passwordHashHex: string; saltHex: string }> {
@@ -120,11 +175,7 @@ export async function hashPasswordScrypt(
 /**
  * Verifies a password against a stored `scrypt` hex hash and salt in constant time.
  */
-export async function verifyPasswordScrypt(
-  password: string,
-  storedHashHex: string,
-  storedSaltHex: string,
-): Promise<boolean> {
+async function verifyPasswordScrypt(password: string, storedHashHex: string, storedSaltHex: string): Promise<boolean> {
   const { passwordHashHex } = await hashPasswordScrypt(password, storedSaltHex);
   return timingSafeStringEqual(passwordHashHex, storedHashHex);
 }
@@ -192,35 +243,118 @@ export function parseCookiesHeader(cookieHeader?: string | null): Record<string,
   return out;
 }
 
+const MAX_RATE_LIMIT_KEY_LENGTH = 128;
+
 /**
- * Sliding-window in-memory authentication rate limiter (Prompt 03 §4 & §18).
+ * Hashes a caller-controlled rate-limit key component (such as an email address)
+ * into a fixed-length SHA-256 hex digest so oversized inputs cannot inflate heap usage.
+ */
+function hashRateLimitKeyPart(value: string): string {
+  const normalized = value.toLowerCase().trim();
+  return crypto.createHash('sha256').update(normalized, 'utf8').digest('hex');
+}
+
+/**
+ * Bounded sliding-window in-memory rate limiter (Prompt 03 §4 & §18).
+ *
+ * - Normalizes and hashes oversized bucket keys so large payloads cannot inflate memory.
+ * - Lazily prunes expired buckets past `windowMs` on writes.
+ * - Enforces a hard `maxEntries` cap using oldest-entry eviction.
  */
 export class AuthRateLimiter {
   private readonly buckets = new Map<string, number[]>();
+  private lastPruneAtMs: number | null = null;
 
   constructor(
     private readonly maxAttempts = 6,
     private readonly windowMs = 60_000,
-  ) {}
+    private readonly maxEntries = 10_000,
+    private readonly formatLimitError?: (retrySeconds: number, maxAttempts: number) => string,
+  ) {
+    if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
+      throw new RangeError('maxAttempts must be a positive integer.');
+    }
+    if (!Number.isFinite(windowMs) || windowMs <= 0) {
+      throw new RangeError('windowMs must be a positive number.');
+    }
+    if (!Number.isInteger(maxEntries) || maxEntries < 1) {
+      throw new RangeError('maxEntries must be a positive integer.');
+    }
+  }
 
-  public checkAndRecordAttempt(bucketKey: string, nowMs = Date.now()): void {
-    const key = bucketKey.toLowerCase().trim();
+  public get size(): number {
+    return this.buckets.size;
+  }
+
+  private normalizeKey(bucketKey: string): string {
+    const normalized = bucketKey.toLowerCase().trim();
+    if (normalized.length <= MAX_RATE_LIMIT_KEY_LENGTH) {
+      return normalized;
+    }
+    return `sha256:${crypto.createHash('sha256').update(normalized, 'utf8').digest('hex')}`;
+  }
+
+  public pruneExpired(nowMs = Date.now()): number {
+    const cutoff = nowMs - this.windowMs;
+    let evicted = 0;
+    for (const [key, timestamps] of this.buckets) {
+      if (timestamps.length === 0 || timestamps[timestamps.length - 1] <= cutoff) {
+        this.buckets.delete(key);
+        evicted++;
+      }
+    }
+    this.lastPruneAtMs = nowMs;
+    return evicted;
+  }
+
+  public checkAndRecordAttempt(bucketKey: string, nowMs = Date.now(), maxAttemptsOverride?: number): void {
+    const key = this.normalizeKey(bucketKey);
+    const effectiveMaxAttempts =
+      maxAttemptsOverride !== undefined && Number.isInteger(maxAttemptsOverride) && maxAttemptsOverride >= 1
+        ? maxAttemptsOverride
+        : this.maxAttempts;
+
+    if (this.buckets.size > 0 && this.lastPruneAtMs !== null && nowMs - this.lastPruneAtMs >= this.windowMs) {
+      this.pruneExpired(nowMs);
+    }
+
     const existing = this.buckets.get(key) ?? [];
     const cutoff = nowMs - this.windowMs;
     const recent = existing.filter((ts) => ts > cutoff);
-    if (recent.length >= this.maxAttempts) {
+    if (recent.length >= effectiveMaxAttempts) {
+      this.buckets.delete(key);
+      this.buckets.set(key, recent);
       const retrySeconds = Math.max(1, Math.ceil((recent[0] + this.windowMs - nowMs) / 1000));
-      throw new RateLimitError(
-        `Too many authentication attempts. Please wait ${retrySeconds} seconds before retrying.`,
-        retrySeconds,
-      );
+      const message = this.formatLimitError
+        ? this.formatLimitError(retrySeconds, effectiveMaxAttempts)
+        : `Too many authentication attempts. Please wait ${retrySeconds} seconds before retrying.`;
+      throw new RateLimitError(message, retrySeconds);
     }
+
+    if (!this.buckets.has(key) && this.buckets.size >= this.maxEntries) {
+      this.pruneExpired(nowMs);
+      while (this.buckets.size >= this.maxEntries) {
+        const oldestKey = this.buckets.keys().next().value;
+        if (oldestKey === undefined) break;
+        this.buckets.delete(oldestKey);
+      }
+    }
+
     recent.push(nowMs);
+    this.buckets.delete(key);
     this.buckets.set(key, recent);
+    if (this.lastPruneAtMs === null) {
+      this.lastPruneAtMs = nowMs;
+    }
   }
 
   public resetBucket(bucketKey: string): void {
-    this.buckets.delete(bucketKey.toLowerCase().trim());
+    this.buckets.delete(this.normalizeKey(bucketKey));
+  }
+
+  public clear(): void {
+    this.buckets.clear();
+    this.lastPruneAtMs = null;
   }
 }
 
@@ -249,7 +383,7 @@ export interface IEmailDeliveryAdapter {
   sendWorkflowNotificationEmail(params: { recipientEmail: string; subject: string; bodyText: string }): Promise<void>;
 }
 
-export class SqliteDevEmailCaptureAdapter implements IEmailDeliveryAdapter {
+class SqliteDevEmailCaptureAdapter implements IEmailDeliveryAdapter {
   public readonly adapterName =
     'SqliteDevEmailCaptureAdapter (Development Outbox Only — No External Provider Verified)';
   public readonly isProductionProviderVerified = false as const;
@@ -400,6 +534,7 @@ export function verifyCsrfAndOrigin(params: {
 export class AccountSessionService {
   public readonly emailAdapter: IEmailDeliveryAdapter;
   public readonly rateLimiter: AuthRateLimiter;
+  public readonly ipRateLimiter: AuthRateLimiter;
   private readonly env: NodeJS.ProcessEnv;
 
   constructor(
@@ -407,12 +542,14 @@ export class AccountSessionService {
     options?: {
       emailAdapter?: IEmailDeliveryAdapter;
       rateLimiter?: AuthRateLimiter;
+      ipRateLimiter?: AuthRateLimiter;
       env?: NodeJS.ProcessEnv;
     },
   ) {
     this.env = options?.env ?? process.env;
     this.emailAdapter = options?.emailAdapter ?? new SqliteDevEmailCaptureAdapter(driver, this.env);
-    this.rateLimiter = options?.rateLimiter ?? new AuthRateLimiter(6, 60_000);
+    this.rateLimiter = options?.rateLimiter ?? new AuthRateLimiter(6, 60_000, 10_000);
+    this.ipRateLimiter = options?.ipRateLimiter ?? new AuthRateLimiter(20, 60_000, 10_000);
   }
 
   private async recordAudit(event: {
@@ -533,7 +670,7 @@ export class AccountSessionService {
 
     const email = input.email.trim().toLowerCase();
     const displayName = input.displayName.trim();
-    if (!email?.includes('@') || displayName.length < 2) {
+    if (!email.includes('@') || displayName.length < 2) {
       throw new Error('Valid administrator email and display name are required.');
     }
     validatePasswordStrength(input.password);
@@ -632,7 +769,7 @@ export class AccountSessionService {
 
     const parsedRole = WorkspaceRoleSchema.parse(input.role);
     const email = input.email.trim().toLowerCase();
-    if (!email?.includes('@')) {
+    if (!email.includes('@')) {
       throw new Error('A valid recipient email address is required.');
     }
 
@@ -652,13 +789,12 @@ export class AccountSessionService {
     ) {
       throw new Error(`Choose an active ${workspaceType} workspace.`);
     }
-    const trimmedOrganizationName = input.organizationName?.trim();
-    if (!isInternalRole && !existingOrganization && !trimmedOrganizationName) {
+    const requestedOrgName = input.organizationName?.trim();
+    if (!isInternalRole && !existingOrganization && !requestedOrgName) {
       throw new Error(`Enter a name for the new ${workspaceType} workspace.`);
     }
     const targetOrgName =
-      existingOrganization?.name ??
-      (isInternalRole ? 'RUN APPAREL Technical Development' : (trimmedOrganizationName ?? ''));
+      existingOrganization?.name ?? (isInternalRole ? 'RUN APPAREL Technical Development' : (requestedOrgName ?? ''));
 
     const expiresInHours = input.expiresInHours ?? DEFAULT_INVITATION_TTL_HOURS;
     const now = new Date();
@@ -770,23 +906,14 @@ export class AccountSessionService {
          FROM invitations WHERE token_hash = ?`,
       )
       .bind(tokenHash)
-      .first<{
-        id: string;
-        email: string;
-        role: WorkspaceRole;
-        brand_role?: string | null;
-        organization_id: string;
-        organization_name: string;
-        status: 'pending' | 'accepted' | 'cancelled' | 'expired';
-        expires_at: string;
-      }>();
+      .first<InspectedInvitationSqlRow>();
 
     if (!row) {
       throw new AuthenticationError('Invitation token is invalid or does not exist.');
     }
 
-    let status = row.status;
-    if (status === 'pending' && new Date(row.expires_at).getTime() <= Date.now()) {
+    let status: InvitationStatus = row.status;
+    if (isPendingInvitationExpired(row)) {
       status = 'expired';
       await this.driver.prepare("UPDATE invitations SET status = 'expired' WHERE id = ?").bind(row.id).run();
     }
@@ -979,19 +1106,10 @@ export class AccountSessionService {
       throw new AuthorizationError('Only Administrators can cancel invitations.');
     }
 
-    const row = await this.driver.prepare('SELECT * FROM invitations WHERE id = ?').bind(invitationId).first<{
-      id: string;
-      email: string;
-      role: WorkspaceRole;
-      organization_id: string;
-      organization_name: string;
-      invited_by_user_id: string;
-      status: 'pending' | 'accepted' | 'cancelled' | 'expired';
-      expires_at: string;
-      accepted_at: string | null;
-      accepted_by_user_id: string | null;
-      created_at: string;
-    }>();
+    const row = await this.driver
+      .prepare(`SELECT ${INVITATION_SELECT_COLUMNS} FROM invitations WHERE id = ?`)
+      .bind(invitationId)
+      .first<InvitationSqlRow>();
 
     if (!row) {
       throw new Error('Invitation not found.');
@@ -1011,19 +1129,7 @@ export class AccountSessionService {
       metadata: { invitationId },
     });
 
-    return {
-      id: row.id,
-      email: row.email,
-      role: row.role,
-      organizationId: row.organization_id,
-      organizationName: row.organization_name,
-      invitedByUserId: row.invited_by_user_id,
-      status: 'cancelled',
-      expiresAt: row.expires_at,
-      acceptedAt: row.accepted_at,
-      acceptedByUserId: row.accepted_by_user_id,
-      createdAt: row.created_at,
-    };
+    return mapInvitationRow(row, { status: 'cancelled' });
   }
 
   /**
@@ -1042,7 +1148,10 @@ export class AccountSessionService {
     sessionId: string;
   }> {
     const email = (input.email ?? '').trim().toLowerCase();
-    const rateKey = `login:${email}:${input.ipAddress || 'local'}`;
+    const ip = (input.ipAddress || 'local').trim() || 'local';
+    const ipRateKey = `login-ip:${ip}`;
+    const rateKey = `login:${hashRateLimitKeyPart(email)}:${ip}`;
+    this.ipRateLimiter.checkAndRecordAttempt(ipRateKey);
     this.rateLimiter.checkAndRecordAttempt(rateKey);
 
     const row = await this.driver
@@ -1478,7 +1587,9 @@ export class AccountSessionService {
     ipAddress = '127.0.0.1',
   ): Promise<{ accepted: true; devTokenForTestingOnly?: string }> {
     const cleanEmail = (email ?? '').trim().toLowerCase();
-    this.rateLimiter.checkAndRecordAttempt(`recovery:${cleanEmail}:${ipAddress}`);
+    const ip = (ipAddress || '127.0.0.1').trim() || '127.0.0.1';
+    this.ipRateLimiter.checkAndRecordAttempt(`recovery-ip:${ip}`);
+    this.rateLimiter.checkAndRecordAttempt(`recovery:${hashRateLimitKeyPart(cleanEmail)}:${ip}`);
 
     const userRow = await this.driver
       .prepare("SELECT id, email, role, organization_id, status FROM users WHERE email = ? AND status = 'active'")
@@ -1683,40 +1794,13 @@ export class AccountSessionService {
 
     const rows = await this.driver
       .prepare(
-        `SELECT id, email, role, brand_role, organization_id, organization_name,
-                invited_by_user_id, status, expires_at, accepted_at, accepted_by_user_id, created_at
+        `SELECT ${INVITATION_SELECT_COLUMNS}
          FROM invitations ORDER BY created_at DESC`,
       )
-      .all<{
-        id: string;
-        email: string;
-        role: WorkspaceRole;
-        brand_role?: string | null;
-        organization_id: string;
-        organization_name: string;
-        invited_by_user_id: string;
-        status: 'pending' | 'accepted' | 'cancelled' | 'expired';
-        expires_at: string;
-        accepted_at: string | null;
-        accepted_by_user_id: string | null;
-        created_at: string;
-      }>();
+      .all<InvitationSqlRow>();
 
     const nowMs = Date.now();
-    return rows.map((r) => ({
-      id: r.id,
-      email: r.email,
-      role: r.role,
-      brandRole: normalizeBrandRole(r.role, r.brand_role, false),
-      organizationId: r.organization_id,
-      organizationName: r.organization_name,
-      invitedByUserId: r.invited_by_user_id,
-      status: r.status === 'pending' && new Date(r.expires_at).getTime() <= nowMs ? 'expired' : r.status,
-      expiresAt: r.expires_at,
-      acceptedAt: r.accepted_at,
-      acceptedByUserId: r.accepted_by_user_id,
-      createdAt: r.created_at,
-    }));
+    return rows.map((row) => mapInvitationRow(row, { nowMs }));
   }
 
   /**
@@ -1837,43 +1921,16 @@ export class AccountSessionService {
 
     const rows = await this.driver
       .prepare(
-        `SELECT id, email, role, brand_role, organization_id, organization_name, invited_by_user_id,
-                status, expires_at, accepted_at, accepted_by_user_id, created_at
+        `SELECT ${INVITATION_SELECT_COLUMNS}
          FROM invitations
          WHERE organization_id = ? AND role = 'customer'
          ORDER BY created_at DESC`,
       )
       .bind(actor.organizationId)
-      .all<{
-        id: string;
-        email: string;
-        role: WorkspaceRole;
-        brand_role?: string | null;
-        organization_id: string;
-        organization_name: string;
-        invited_by_user_id: string;
-        status: 'pending' | 'accepted' | 'cancelled' | 'expired';
-        expires_at: string;
-        accepted_at: string | null;
-        accepted_by_user_id: string | null;
-        created_at: string;
-      }>();
+      .all<InvitationSqlRow>();
 
     const nowMs = Date.now();
-    return rows.map((r) => ({
-      id: r.id,
-      email: r.email,
-      role: r.role,
-      brandRole: normalizeBrandRole(r.role, r.brand_role, false),
-      organizationId: r.organization_id,
-      organizationName: r.organization_name,
-      invitedByUserId: r.invited_by_user_id,
-      status: r.status === 'pending' && new Date(r.expires_at).getTime() <= nowMs ? 'expired' : r.status,
-      expiresAt: r.expires_at,
-      acceptedAt: r.accepted_at,
-      acceptedByUserId: r.accepted_by_user_id,
-      createdAt: r.created_at,
-    }));
+    return rows.map((row) => mapInvitationRow(row, { nowMs }));
   }
 
   async createBrandTeamInvitation(
@@ -1928,7 +1985,7 @@ export class AccountSessionService {
     const brandRole: BrandRole = requestedBrandRole;
 
     const email = input.email.trim().toLowerCase();
-    if (!email?.includes('@')) {
+    if (!email.includes('@')) {
       throw new Error('Enter a valid teammate email address.');
     }
 
@@ -2016,26 +2073,9 @@ export class AccountSessionService {
     await this.verifyActiveBrandOwner(actor);
 
     const row = await this.driver
-      .prepare(
-        `SELECT id, email, role, brand_role, organization_id, organization_name, invited_by_user_id,
-                status, expires_at, accepted_at, accepted_by_user_id, created_at
-         FROM invitations WHERE id = ?`,
-      )
+      .prepare(`SELECT ${INVITATION_SELECT_COLUMNS} FROM invitations WHERE id = ?`)
       .bind(invitationId)
-      .first<{
-        id: string;
-        email: string;
-        role: WorkspaceRole;
-        brand_role?: string | null;
-        organization_id: string;
-        organization_name: string;
-        invited_by_user_id: string;
-        status: 'pending' | 'accepted' | 'cancelled' | 'expired';
-        expires_at: string;
-        accepted_at: string | null;
-        accepted_by_user_id: string | null;
-        created_at: string;
-      }>();
+      .first<InvitationSqlRow>();
 
     if (!row) {
       throw new Error(`Invitation "${invitationId}" not found.`);
@@ -2065,20 +2105,7 @@ export class AccountSessionService {
       metadata: { invitationId, email: row.email },
     });
 
-    return {
-      id: row.id,
-      email: row.email,
-      role: row.role,
-      brandRole: normalizeBrandRole(row.role, row.brand_role, false),
-      organizationId: row.organization_id,
-      organizationName: row.organization_name,
-      invitedByUserId: row.invited_by_user_id,
-      status: 'cancelled',
-      expiresAt: row.expires_at,
-      acceptedAt: row.accepted_at,
-      acceptedByUserId: row.accepted_by_user_id,
-      createdAt: row.created_at,
-    };
+    return mapInvitationRow(row, { status: 'cancelled' });
   }
 
   /**

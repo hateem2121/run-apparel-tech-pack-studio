@@ -65,7 +65,7 @@ function createTemplateBomEntry(id: string, slot: BomSlotTemplate, actorId: stri
 // 1. COMPONENT BLOCK COMPOSITION & CONFLICT DETECTION (Prompt 06 §§5–6)
 // ============================================================================
 
-export interface ComponentCompositionDiagnostic {
+interface ComponentCompositionDiagnostic {
   severity: 'conflict_error' | 'dependency_error' | 'family_warning';
   code: string;
   blockId: string;
@@ -956,7 +956,7 @@ export function compareProjectWithTemplateVersion(
  * template version into an existing project without overwriting any user-entered values
  * or removing existing rows.
  */
-export function migrateProjectToTemplateVersion(
+function migrateProjectToTemplateVersion(
   project: TechPackProject,
   targetTemplate: ProductTemplateBlueprint,
   options: { userConfirmedMigration: boolean; actorUserId?: string; nowIso?: string },

@@ -15,7 +15,7 @@ export const SHARED_STEPS = [
   { key: 'samples', name: 'Samples and fit', line: 'Sample rounds, notes from the factory, and 3D.' },
 ] as const;
 
-export type SharedStepKey = (typeof SHARED_STEPS)[number]['key'];
+type SharedStepKey = (typeof SHARED_STEPS)[number]['key'];
 export type SharedStepOrWholePack = SharedStepKey | 'whole_pack';
 
 export const SHARED_WHOLE_PACK = 'Whole pack';

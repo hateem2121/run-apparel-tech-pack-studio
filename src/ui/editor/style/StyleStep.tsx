@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Disclosure, DisclosurePanel, Label, RadioButton, RadioField, RadioGroup, Text } from 'react-aria-components';
 import { planBaseSizeChange } from '../../../domain/measurementEngine';
 import type { TechPackProject } from '../../../domain/schemas';
@@ -8,25 +8,41 @@ import { MediaAttachmentStrip } from '../../components/MediaAttachmentStrip';
 import { SelectWithCustom } from '../../components/SelectWithCustom';
 import { TextField } from '../../components/TextField';
 import { KIND_NAMES, STYLE_STEP, termLabel } from '../../copy/terms';
-import type { EditorView } from '../EditorFrame';
+import {
+  type ConsumeFocusTarget,
+  focusElementSafely,
+  type PendingFocusTarget,
+  resolveStyleFocusField,
+  type StyleFocusField,
+  VALIDATION_HIGHLIGHT_MS,
+  VALIDATION_HIGHLIGHT_RING,
+} from '../focusTarget';
 import { addSize, FIT_NAMES, moveSize, removeSize, type StyleField, setStyleField } from './styleChanges';
 
 export type StyleStepProps = {
   project: TechPackProject;
   isReadOnly: boolean;
   actorId: string;
-  view: EditorView;
   onChange(next: TechPackProject): void;
+  focusTarget?: PendingFocusTarget | null;
+  onConsumeFocusTarget?: ConsumeFocusTarget;
 };
 
 const now = () => new Date().toISOString();
 
 /**
  * Step 1, Style and sizes (Plan 3, Task 4): the product's name, code and short
- * summary, its sizes with the starting size, and "More about it". Simple view
- * keeps the extra fields behind one button; Expert view shows them all.
+ * summary, its sizes with the starting size, and a local collapsible "More about it"
+ * disclosure for optional metadata.
  */
-export function StyleStep({ project, isReadOnly, actorId, view, onChange }: StyleStepProps) {
+export function StyleStep({
+  project,
+  isReadOnly,
+  actorId,
+  onChange,
+  focusTarget,
+  onConsumeFocusTarget,
+}: StyleStepProps) {
   const sizes = useMemo(
     () => [...project.sizeSystem.sizes].sort((a, b) => a.sortOrder - b.sortOrder),
     [project.sizeSystem.sizes],
@@ -36,13 +52,47 @@ export function StyleStep({ project, isReadOnly, actorId, view, onChange }: Styl
   const [sizesOpen, setSizesOpen] = useState(false);
   const [newSize, setNewSize] = useState('');
   const [sizeMessage, setSizeMessage] = useState<string | null>(null);
-  const initialSummaryTouched = Boolean(project.style.productSummary.trim());
-  const [summaryTouched, setSummaryTouched] = useState(initialSummaryTouched);
-  const [summaryProjectId, setSummaryProjectId] = useState(project.id);
-  if (summaryProjectId !== project.id) {
-    setSummaryProjectId(project.id);
-    setSummaryTouched(initialSummaryTouched);
-  }
+  const [summaryTouched, setSummaryTouched] = useState(() => Boolean(project.style.productSummary.trim()));
+  const [highlightedField, setHighlightedField] = useState<StyleFocusField | null>(null);
+  const summaryWrapRef = useRef<HTMLDivElement>(null);
+  const customCategoryWrapRef = useRef<HTMLDivElement>(null);
+  const lastConsumedNonceRef = useRef<number | null>(null);
+
+  const lastProjectIdRef = useRef(project.id);
+  const productSummaryTrimmed = project.style.productSummary.trim();
+  useEffect(() => {
+    if (lastProjectIdRef.current === project.id) return;
+    lastProjectIdRef.current = project.id;
+    setSummaryTouched(Boolean(productSummaryTrimmed));
+  }, [project.id, productSummaryTrimmed]);
+
+  useEffect(() => {
+    if (!highlightedField) return;
+    const timer = window.setTimeout(() => setHighlightedField(null), VALIDATION_HIGHLIGHT_MS);
+    return () => window.clearTimeout(timer);
+  }, [highlightedField]);
+
+  useEffect(() => {
+    if (!focusTarget) return;
+    if (focusTarget.section !== 'style' && focusTarget.section !== 'overview' && focusTarget.section !== 'general') {
+      return;
+    }
+    if (lastConsumedNonceRef.current === focusTarget.nonce) return;
+    lastConsumedNonceRef.current = focusTarget.nonce;
+
+    const targetField = resolveStyleFocusField(focusTarget, project.style.categoryId);
+    if (!targetField) {
+      onConsumeFocusTarget?.(focusTarget.nonce, true);
+      return;
+    }
+
+    setHighlightedField(targetField);
+    requestAnimationFrame(() => {
+      const wrap = targetField === 'customCategoryName' ? customCategoryWrapRef.current : summaryWrapRef.current;
+      focusElementSafely(wrap, { isReadOnly, fallbackEl: wrap });
+    });
+    onConsumeFocusTarget?.(focusTarget.nonce, false);
+  }, [focusTarget, isReadOnly, onConsumeFocusTarget, project.style.categoryId]);
   const plan = useMemo(
     () => (pendingBase ? planBaseSizeChange(project, pendingBase, actorId) : null),
     [pendingBase, project, actorId],
@@ -90,23 +140,34 @@ export function StyleStep({ project, isReadOnly, actorId, view, onChange }: Styl
 
   return (
     <div className="flex flex-col gap-8" data-testid="style-step">
-      <p className="text-[15px] text-muted">
+      <p className="text-label text-muted">
         {STYLE_STEP.kind(
           style.categoryId === 'custom_category' && style.customCategoryName ? style.customCategoryName : kind,
         )}
       </p>
 
       {style.categoryId === 'custom_category' && (
-        <TextField
-          label="Custom garment or product type"
-          placeholder="e.g. Technical Parka, Dog Harness"
-          value={style.customCategoryName ?? ''}
-          maxLength={80}
-          isReadOnly={isReadOnly}
-          onChange={(customCategoryName) =>
-            onChange({ ...project, style: { ...project.style, customCategoryName }, updatedAt: now() })
-          }
-        />
+        <div
+          ref={customCategoryWrapRef}
+          tabIndex={-1}
+          data-validation-highlight={highlightedField === 'customCategoryName' ? 'true' : undefined}
+          className={`rounded-card outline-hidden ${highlightedField === 'customCategoryName' ? VALIDATION_HIGHLIGHT_RING : ''}`}
+        >
+          <TextField
+            id="style-custom-category-name"
+            label="Custom garment or product type"
+            placeholder="e.g. Technical Parka, Dog Harness"
+            value={style.customCategoryName ?? ''}
+            maxLength={80}
+            isReadOnly={isReadOnly}
+            onChange={(customCategoryName) =>
+              onChange({ ...project, style: { ...project.style, customCategoryName }, updatedAt: now() })
+            }
+            onBlur={() => {
+              if (highlightedField === 'customCategoryName') setHighlightedField(null);
+            }}
+          />
+        </div>
       )}
 
       <div className="grid gap-6 sm:grid-cols-2">
@@ -126,8 +187,14 @@ export function StyleStep({ project, isReadOnly, actorId, view, onChange }: Styl
           isRequired
           errorMessage={style.styleCode.trim() ? null : STYLE_STEP.needCode}
         />
-        <div className="sm:col-span-2">
+        <div
+          ref={summaryWrapRef}
+          tabIndex={-1}
+          data-validation-highlight={highlightedField === 'productSummary' ? 'true' : undefined}
+          className={`rounded-card sm:col-span-2 outline-hidden ${highlightedField === 'productSummary' ? VALIDATION_HIGHLIGHT_RING : ''}`}
+        >
           <TextField
+            id="style-product-summary"
             label={STYLE_STEP.summary}
             description={STYLE_STEP.summaryHelp}
             multiline
@@ -136,7 +203,10 @@ export function StyleStep({ project, isReadOnly, actorId, view, onChange }: Styl
               setSummaryTouched(true);
               set('productSummary')(value);
             }}
-            onBlur={() => setSummaryTouched(true)}
+            onBlur={() => {
+              setSummaryTouched(true);
+              if (highlightedField === 'productSummary') setHighlightedField(null);
+            }}
             isReadOnly={isReadOnly}
             isRequired
             errorMessage={summaryTouched && !style.productSummary.trim() ? STYLE_STEP.needSummary : null}
@@ -158,7 +228,7 @@ export function StyleStep({ project, isReadOnly, actorId, view, onChange }: Styl
           className="flex flex-col gap-3"
         >
           <Label className="text-body font-semibold">{termLabel('startingSize')}</Label>
-          <Text slot="description" className="text-[15px] text-muted">
+          <Text slot="description" className="text-label text-muted">
             {STYLE_STEP.startingSizeHelp}
           </Text>
           <div className="flex flex-wrap gap-2">
@@ -202,23 +272,14 @@ export function StyleStep({ project, isReadOnly, actorId, view, onChange }: Styl
         }
       />
 
-      {view === 'expert' ? (
-        <section aria-labelledby="style-more-title" className="flex flex-col gap-4">
-          <h3 id="style-more-title" className="text-body font-bold">
-            {STYLE_STEP.more}
-          </h3>
-          {moreFields}
-        </section>
-      ) : (
-        <Disclosure className="flex flex-col data-expanded:gap-4">
-          <div>
-            <Button slot="trigger" size="small" variant="quiet">
-              {STYLE_STEP.more} ▾
-            </Button>
-          </div>
-          <DisclosurePanel>{moreFields}</DisclosurePanel>
-        </Disclosure>
-      )}
+      <Disclosure className="flex flex-col data-expanded:gap-4">
+        <div>
+          <Button slot="trigger" size="small" variant="quiet">
+            {STYLE_STEP.more} ▾
+          </Button>
+        </div>
+        <DisclosurePanel>{moreFields}</DisclosurePanel>
+      </Disclosure>
 
       {plan && (
         <Dialog
@@ -236,7 +297,7 @@ export function StyleStep({ project, isReadOnly, actorId, view, onChange }: Styl
               {plan.changes.length > 0 ? (
                 <div className="flex flex-col gap-2">
                   <p>{STYLE_STEP.baseChanges(plan.changes.length)}</p>
-                  <ul className="flex max-h-56 flex-col gap-1 overflow-y-auto pl-5 text-[15px]">
+                  <ul className="flex max-h-56 flex-col gap-1 overflow-y-auto pl-5 text-label">
                     {plan.changes.map((change) => (
                       <li key={`${change.pomId}-${change.size}`} className="list-disc">
                         {change.name}, size {change.size}:{' '}
@@ -339,7 +400,7 @@ export function StyleStep({ project, isReadOnly, actorId, view, onChange }: Styl
                 );
               })}
             </ul>
-            <p id="style-start-cannot-go" className="text-[15px] text-muted">
+            <p id="style-start-cannot-go" className="text-label text-muted">
               {STYLE_STEP.cannotRemoveStart}
             </p>
             <form
@@ -365,7 +426,7 @@ export function StyleStep({ project, isReadOnly, actorId, view, onChange }: Styl
               </div>
               <Button type="submit">{STYLE_STEP.addSize}</Button>
             </form>
-            <p role="status" aria-live="polite" className="text-[15px] text-danger">
+            <p role="status" aria-live="polite" className="text-label text-danger">
               {sizeMessage}
             </p>
             <div className="flex justify-end">

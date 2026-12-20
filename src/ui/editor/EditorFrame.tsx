@@ -9,7 +9,6 @@ import { completedSteps, type StepStatus } from './stepStatus';
 import type { StepKey } from './steps';
 
 export type EditorPlace = StepKey | 'check' | 'costing';
-export type EditorView = 'simple' | 'expert';
 type SaveState = 'saved' | 'unsaved_changes' | 'saving' | 'error';
 export type MoreAction = { key: string; label: string; isDisabled?: boolean };
 
@@ -21,8 +20,6 @@ export type EditorFrameProps = {
   isReadOnly: boolean;
   onSave(): void;
   onBack(): void;
-  view?: EditorView;
-  onViewChange?(view: EditorView): void;
   place: EditorPlace;
   onPlaceChange(place: EditorPlace): void;
   visibleStepKeys?: StepKey[];
@@ -30,6 +27,7 @@ export type EditorFrameProps = {
   /** "3 things missing" or "Ready to send", shown under "Check and send". */
   checkSummary: string;
   showCosting: boolean;
+  costingMode?: 'staff' | 'brand';
   moreActions: MoreAction[];
   onMoreAction(key: string): void;
   /** Undo and Redo (Plan 3, Task 3) sit before Save. */
@@ -87,13 +85,13 @@ export function EditorFrame(props: EditorFrameProps) {
     isReadOnly,
     onSave,
     onBack,
-    view = 'simple',
     place,
     onPlaceChange,
     visibleStepKeys,
     status,
     checkSummary,
     showCosting,
+    costingMode = 'staff',
     moreActions,
     onMoreAction,
     barTools,
@@ -103,7 +101,13 @@ export function EditorFrame(props: EditorFrameProps) {
     portalLanguage = 'en',
     children,
   } = props;
-  const placeName = (key: EditorPlace) => translatePlaceHeading(key, PLACE_NAMES[key], portalLanguage);
+  const costingName = costingMode === 'brand' ? EDITOR.brandCosting : EDITOR.costing;
+  const costingLine = costingMode === 'brand' ? EDITOR.brandCostingLine : EDITOR.costingLine;
+  const costingHelp = costingMode === 'brand' ? STEP_HELP.brandCosting : STEP_HELP.costing;
+  const rawPlaceName = (key: EditorPlace) => (key === 'costing' ? costingName : PLACE_NAMES[key]);
+  const placeName = (key: EditorPlace) => translatePlaceHeading(key, rawPlaceName(key), portalLanguage);
+  const placeLine = (key: EditorPlace) => (key === 'costing' ? costingLine : PLACE_LINES[key]);
+  const placeHelp = (key: EditorPlace) => (key === 'costing' ? costingHelp : STEP_HELP[key]);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   // The fade marks a change of step; the editor's first screen paints at once, so its
@@ -126,8 +130,10 @@ export function EditorFrame(props: EditorFrameProps) {
   const next = placeIndex >= 0 && placeIndex < places.length - 1 ? places[placeIndex + 1] : null;
 
   // After Back or Next, focus goes to the new place's heading so a screen reader says where you are.
+  const lastPlaceRef = useRef(place);
   useEffect(() => {
-    void place;
+    if (lastPlaceRef.current === place) return;
+    lastPlaceRef.current = place;
     if (!movedByButton.current) return;
     movedByButton.current = false;
     headingRef.current?.focus({ preventScroll: true });
@@ -165,7 +171,7 @@ export function EditorFrame(props: EditorFrameProps) {
       key={tool ? `tool:${tool.title}` : place}
       data-testid="step-panel"
       aria-labelledby={`${ids}-title`}
-      className={`flex min-w-0 flex-col gap-4 sm:gap-6 ${hasMoved ? 'animate-step-in' : ''}`}
+      className={`flex min-w-0 flex-col gap-4 sm:gap-6 ${hasMoved ? 'motion-safe:animate-step-in' : ''}`}
     >
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -173,16 +179,16 @@ export function EditorFrame(props: EditorFrameProps) {
             id={`${ids}-title`}
             ref={headingRef}
             tabIndex={-1}
-            className="text-[22px] leading-tight font-bold text-text outline-hidden"
+            className="scroll-mt-[var(--scroll-offset-gap)] text-title leading-tight font-bold text-text outline-hidden"
           >
             {tool ? tool.title : placeName(place)}
           </h2>
           {!tool && portalLanguage !== 'en' && (
-            <p className="text-[13px] text-muted" data-testid="translated-heading-original">
-              Original: {PLACE_NAMES[place]}
+            <p className="text-meta text-muted" data-testid="translated-heading-original">
+              Original: {rawPlaceName(place)}
             </p>
           )}
-          {!tool && <p className="text-[15px] text-muted">{PLACE_LINES[place]}</p>}
+          {!tool && <p className="text-label text-muted">{placeLine(place)}</p>}
         </div>
         {tool ? (
           <Button size="small" onPress={tool.onClose}>
@@ -203,14 +209,14 @@ export function EditorFrame(props: EditorFrameProps) {
       </div>
       {!tool && helpOpen && (
         <p id={`${ids}-help`} className="max-w-prose rounded-card bg-wash p-4">
-          {STEP_HELP[place]}
+          {placeHelp(place)}
         </p>
       )}
       {children}
       {!tool && (previous || next) && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           {previous ? <Button onPress={() => go(previous)}>{EDITOR.backStep}</Button> : <span />}
-          {next && <Button onPress={() => go(next)}>{EDITOR.next(PLACE_NAMES[next])}</Button>}
+          {next && <Button onPress={() => go(next)}>{EDITOR.next(placeName(next))}</Button>}
         </div>
       )}
     </section>
@@ -228,8 +234,8 @@ export function EditorFrame(props: EditorFrameProps) {
             <Button className="w-full justify-between" data-testid="step-menu">
               <span className="truncate">
                 {isStep(place)
-                  ? `${EDITOR.stepOf(stepIndex + 1, visibleSteps.length)}: ${PLACE_NAMES[place]}`
-                  : PLACE_NAMES[place]}
+                  ? `${EDITOR.stepOf(stepIndex + 1, visibleSteps.length)}: ${placeName(place)}`
+                  : placeName(place)}
               </span>
               <span aria-hidden>▾</span>
             </Button>
@@ -237,12 +243,12 @@ export function EditorFrame(props: EditorFrameProps) {
           onAction={(key) => onPlaceChange(key as EditorPlace)}
           items={places.map((key) => ({
             id: key,
-            textValue: PLACE_NAMES[key],
+            textValue: placeName(key),
             content: (
               <span className="flex min-w-0 flex-col py-1">
-                <span className={key === place ? 'font-semibold' : undefined}>{PLACE_NAMES[key]}</span>
-                <span className="text-[13px] text-muted">
-                  {isStep(key) ? status[key].summary : key === 'check' ? checkSummary : EDITOR.costingLine}
+                <span className={key === place ? 'font-semibold' : undefined}>{placeName(key)}</span>
+                <span className="text-meta text-muted">
+                  {isStep(key) ? status[key].summary : key === 'check' ? checkSummary : costingLine}
                 </span>
               </span>
             ),
@@ -266,17 +272,17 @@ export function EditorFrame(props: EditorFrameProps) {
                   <>
                     <span
                       aria-hidden
-                      className={`mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full font-mono text-[13px] ${
+                      className={`mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full font-mono text-meta ${
                         isStepActive ? 'bg-btn-bg text-btn-text' : 'bg-wash'
                       } ${isCompleted && !isStepActive ? 'text-accent' : ''}`}
                     >
                       {isCompleted ? <Check className="size-4" strokeWidth={3} /> : stepNumber}
                     </span>
                     <span className="flex min-w-0 flex-col">
-                      <span data-step-name className={`text-[15px] ${isStepActive ? 'font-semibold' : ''}`}>
+                      <span data-step-name className={`text-label ${isStepActive ? 'font-semibold' : ''}`}>
                         {placeName(step.key)}
                       </span>
-                      <span id={`${ids}-${step.key}-status`} aria-hidden className="text-[13px] text-muted">
+                      <span id={`${ids}-${step.key}-status`} aria-hidden className="text-meta text-muted">
                         {status[step.key].summary}
                       </span>
                     </span>
@@ -297,10 +303,8 @@ export function EditorFrame(props: EditorFrameProps) {
                 onClick={() => onPlaceChange(key)}
                 className={placeButton}
               >
-                <span className="text-[15px]">{placeName(key)}</span>
-                <span className="text-[13px] font-normal text-muted">
-                  {key === 'check' ? checkSummary : EDITOR.costingLine}
-                </span>
+                <span className="text-label">{placeName(key)}</span>
+                <span className="text-meta font-normal text-muted">{key === 'check' ? checkSummary : costingLine}</span>
               </button>
             ))}
         </div>
@@ -309,11 +313,7 @@ export function EditorFrame(props: EditorFrameProps) {
   );
 
   return (
-    <div
-      data-testid="editor-frame"
-      data-view={view}
-      className="flex min-w-0 flex-col bg-bg font-display text-body text-text"
-    >
+    <div data-testid="editor-frame" className="flex min-w-0 flex-col bg-bg font-display text-body text-text">
       <div
         data-testid="editor-bar"
         className="sticky top-0 z-20 flex min-h-14 items-center gap-2 bg-surface px-2 sm:gap-3 sm:px-6 lg:min-h-16"
@@ -326,7 +326,7 @@ export function EditorFrame(props: EditorFrameProps) {
         </Button>
         <div className="flex min-w-0 flex-1 flex-col">
           <h1 className="truncate text-body leading-snug font-bold">{packName}</h1>
-          <p className="truncate text-[13px] text-muted">
+          <p className="truncate text-meta text-muted">
             <span className="font-mono">{styleCode}</span>
             <span aria-hidden> · </span>
             <span role="status" aria-live="polite">

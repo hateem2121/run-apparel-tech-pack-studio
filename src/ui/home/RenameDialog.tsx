@@ -72,7 +72,7 @@ function RenameForm({
         onChange={setCode}
       />
       {!complete && (
-        <p className="text-[15px] text-muted" aria-live="polite">
+        <p className="text-label text-muted" aria-live="polite">
           Type a product name and a style code.
         </p>
       )}

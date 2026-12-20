@@ -25,13 +25,16 @@ import {
 import { COUNTRY_NAMES } from '../../../domain/labelSheetEngine';
 import type { MaterialSpec, TechPackProject } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
+import { blobToBase64 } from '../../../services/browserUpload';
 import { Button } from '../../components/Button';
 import { DecimalField } from '../../components/DecimalField';
+import { FileUploadButton } from '../../components/FileUploadButton';
 import { normalizeOptionalIsoDate } from '../../components/measureInput';
 import { Select, SelectItem } from '../../components/Select';
 import { SelectWithCustom } from '../../components/SelectWithCustom';
 import { Sheet } from '../../components/Sheet';
 import { StatusChip } from '../../components/StatusChip';
+import { StatusMessage } from '../../components/StatusMessage';
 import { TextField } from '../../components/TextField';
 import { MARKETS_STEP } from '../../copy/terms';
 import {
@@ -45,15 +48,6 @@ import {
 
 const now = () => new Date().toISOString();
 const COUNTRY_OPTIONS = Object.entries(COUNTRY_NAMES).toSorted((a, b) => a[1].localeCompare(b[1]));
-
-async function fileToBase64(file: File): Promise<string> {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  }
-  return btoa(binary);
-}
 
 const CERT_STATE_LABEL = {
   valid: { text: 'Valid', tone: 'done' as const },
@@ -92,7 +86,7 @@ export function MaterialComplianceSheet({
       const { asset } = await techPackApiClient.uploadProjectAsset(project.id, {
         fileName: file.name,
         mimeType: file.type || 'application/pdf',
-        contentBase64OrUtf8: await fileToBase64(file),
+        contentBase64OrUtf8: await blobToBase64(file),
         encoding: 'base64',
         assetCategory: 'specification_doc',
         isSubmissionShared: true,
@@ -149,11 +143,7 @@ export function MaterialComplianceSheet({
     >
       {(close) => (
         <div className="flex flex-col gap-6">
-          {uploadStatus && (
-            <p role="status" aria-live="polite" className="rounded-card bg-surface px-4 py-2 text-[15px]">
-              {uploadStatus}
-            </p>
-          )}
+          <StatusMessage message={uploadStatus} tone="info" className="rounded-card bg-surface px-4 py-2 text-label" />
 
           {/* Chemical checks */}
           <section className="flex flex-col gap-4 rounded-card bg-surface p-4">
@@ -382,25 +372,22 @@ export function MaterialComplianceSheet({
                     {cert.assetId ? (
                       <a
                         href={`/api/v1/assets/${encodeURIComponent(cert.assetId)}/download`}
-                        className="inline-flex min-h-11 items-center gap-1.5 text-[15px] underline"
+                        className="inline-flex min-h-11 items-center gap-1.5 text-label underline"
                       >
                         <Paperclip aria-hidden className="size-4" /> View file
                       </a>
                     ) : !isReadOnly ? (
-                      <label className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-button border border-line-control bg-surface px-3 text-[15px] font-semibold">
-                        <Paperclip aria-hidden className="size-4" /> Attach file
-                        <input
-                          type="file"
-                          accept="application/pdf,image/png,image/jpeg"
-                          className="sr-only"
-                          onChange={async (e) => {
-                            const f = e.target.files?.[0];
-                            e.target.value = '';
-                            const assetId = await attachFile(f);
-                            if (assetId) patchCert(cert.id, { assetId });
-                          }}
-                        />
-                      </label>
+                      <FileUploadButton
+                        size="small"
+                        accept="application/pdf,image/png,image/jpeg"
+                        onFilesSelected={async ([file]) => {
+                          const assetId = await attachFile(file);
+                          if (assetId) patchCert(cert.id, { assetId });
+                        }}
+                      >
+                        <Paperclip aria-hidden className="size-4" />
+                        Attach file
+                      </FileUploadButton>
                     ) : (
                       <span />
                     )}
@@ -517,7 +504,7 @@ export function MaterialComplianceSheet({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-col gap-1">
                 <h3 className="text-body font-bold">Supply chain ({record.supplyChain.length})</h3>
-                <p className="text-[15px] text-muted">{MARKETS_STEP.supplyChainWhy}</p>
+                <p className="text-label text-muted">{MARKETS_STEP.supplyChainWhy}</p>
               </div>
               {!isReadOnly && (
                 <Button

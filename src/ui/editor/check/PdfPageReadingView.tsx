@@ -56,7 +56,7 @@ function ReadingTable({
   headings: ReactNode[];
   rows: ReactNode[];
 }) {
-  const viewport = useRef<HTMLDivElement>(null);
+  const viewport = useRef<HTMLElement>(null);
   const table = useRef<HTMLTableElement>(null);
   const hintId = useId();
   const [hasSideScroll, setHasSideScroll] = useState(false);
@@ -75,7 +75,7 @@ function ReadingTable({
   return (
     <div className="my-3 flex flex-col gap-2">
       {hasSideScroll && (
-        <p id={hintId} className="text-[15px] text-muted">
+        <p id={hintId} className="text-label text-muted">
           Scroll sideways or use arrow keys to see every column.
         </p>
       )}
@@ -95,7 +95,7 @@ function ReadingTable({
           region.scrollLeft += event.key === 'ArrowLeft' ? -distance : distance;
         }}
       >
-        <table ref={table} aria-label={name} className="w-full border-collapse text-left text-[15px]">
+        <table ref={table} aria-label={name} className="w-full border-collapse text-left text-label">
           {headings.length > 0 && <thead>{headings}</thead>}
           <tbody>{rows}</tbody>
         </table>
@@ -114,8 +114,16 @@ function renderNode(
     const text = markedText.get(node.id);
     return text ? `${text} ` : null;
   }
-  const renderChildren = (nodes: (StructTreeNode | StructTreeContent)[]) =>
-    React.Children.toArray(nodes.map((child) => renderNode(child, markedText, page, tableHeaderLabels)));
+  const renderChildren = (nodes: (StructTreeNode | StructTreeContent)[]) => {
+    const seenCounts = new Map<string, number>();
+    return nodes.map((child) => {
+      const baseKey = 'role' in child ? (child.structId ?? child.role) : `content:${child.id}`;
+      const occurrence = seenCounts.get(baseKey) ?? 0;
+      seenCounts.set(baseKey, occurrence + 1);
+      const childKey = occurrence === 0 ? baseKey : `${baseKey}:${occurrence}`;
+      return <React.Fragment key={childKey}>{renderNode(child, markedText, page, tableHeaderLabels)}</React.Fragment>;
+    });
+  };
 
   if (node.role === 'Table') {
     const rows = tableRows(node);
@@ -138,7 +146,7 @@ function renderNode(
     }
     case 'H1':
       return hasPageText(node, markedText) ? (
-        <h3 className="mt-4 mb-2 text-[18px] font-bold text-text">{children}</h3>
+        <h3 className="mt-4 mb-2 text-subhead font-bold text-text">{children}</h3>
       ) : null;
     case 'H2':
       return hasPageText(node, markedText) ? (
@@ -146,11 +154,11 @@ function renderNode(
       ) : null;
     case 'H3':
       return hasPageText(node, markedText) ? (
-        <h5 className="mt-3 mb-1 text-[15px] font-semibold text-text">{children}</h5>
+        <h5 className="mt-3 mb-1 text-label font-semibold text-text">{children}</h5>
       ) : null;
     case 'Caption':
     case 'P':
-      return hasPageText(node, markedText) ? <p className="my-2 text-[15px] text-text">{children}</p> : null;
+      return hasPageText(node, markedText) ? <p className="my-2 text-label text-text">{children}</p> : null;
     case 'TR':
       return <tr>{children}</tr>;
     case 'TH':
@@ -183,7 +191,7 @@ function renderNode(
       const description = (node as StructTreeNode & { alt?: string }).alt;
       return description ? (
         <figure className="my-3 rounded-card bg-wash p-3">
-          <figcaption className="text-[15px] text-muted">{description}</figcaption>
+          <figcaption className="text-label text-muted">{description}</figcaption>
         </figure>
       ) : (
         children
@@ -208,7 +216,7 @@ export function PdfPageReadingView({
       {content.tree?.children.length ? (
         renderNode(content.tree, content.markedText, page, tableHeaderLabels)
       ) : (
-        <p className="whitespace-pre-line text-[15px]">{content.text || 'This page has no selectable text.'}</p>
+        <p className="whitespace-pre-line text-label">{content.text || 'This page has no selectable text.'}</p>
       )}
     </div>
   );

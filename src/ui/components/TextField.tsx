@@ -53,11 +53,11 @@ export function TextField({
         />
       )}
       {description && (
-        <Text slot="description" className="text-[15px] text-muted">
+        <Text slot="description" className="text-label text-muted">
           {description}
         </Text>
       )}
-      <FieldError className="text-[15px] text-danger">{errorMessage}</FieldError>
+      <FieldError className="text-label text-danger">{errorMessage}</FieldError>
     </AriaTextField>
   );
 }

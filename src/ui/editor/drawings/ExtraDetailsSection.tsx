@@ -6,6 +6,7 @@ import {
   updateTraceableStringWithInvalidation,
 } from '../../../domain/schemas';
 import { Button } from '../../components/Button';
+import { StatusMessage } from '../../components/StatusMessage';
 import { TextField } from '../../components/TextField';
 import { DRAWINGS_STEP } from '../../copy/terms';
 import {
@@ -44,17 +45,13 @@ export function ExtraDetailsSection({
 
   return (
     <section aria-labelledby="drawings-extras-title" className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6">
-      {status && (
-        <p role="status" aria-live="polite" className="sr-only">
-          {status}
-        </p>
-      )}
+      <StatusMessage message={status} tone="info" visuallyHidden />
 
       <div className="flex flex-col gap-1">
         <h3 id="drawings-extras-title" className="text-body font-bold">
           {DRAWINGS_STEP.extraDetailsTitle} ({project.customSections.length})
         </h3>
-        <p className="text-[15px] text-muted">{DRAWINGS_STEP.extraDetailsHelp}</p>
+        <p className="text-label text-muted">{DRAWINGS_STEP.extraDetailsHelp}</p>
       </div>
 
       {!isReadOnly && (
@@ -81,7 +78,7 @@ export function ExtraDetailsSection({
       )}
 
       {project.customSections.length === 0 ? (
-        <p className="text-[15px] text-muted">{DRAWINGS_STEP.noExtraDetails}</p>
+        <p className="text-label text-muted">{DRAWINGS_STEP.noExtraDetails}</p>
       ) : (
         <div className="flex flex-col gap-4">
           {project.customSections.map((sec) => (

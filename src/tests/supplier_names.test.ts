@@ -7,19 +7,24 @@ import { ComplianceProfileSchema, MaterialComplianceSchema } from '../domain/com
 import { createFictionalDemoProjectFixture } from '../domain/manufacturingEngine';
 import { buildPassportData } from '../domain/passportEngine';
 import type { TechPackProject } from '../domain/schemas';
+import { EphemeralFilesystemR2Driver } from '../server/cloudStorageAbstraction';
+import { AccountSessionService } from '../server/securityService';
 import { SqliteTechPackStore } from '../server/sqliteRepository';
+import { SubmissionWorkflowService } from '../server/submissionWorkflowService';
 import { DEV_FIXTURE_IDENTITIES } from '../services/authService';
 import type { ActorIdentity } from '../services/contracts';
 import { buildPdfReadingCopy } from '../services/pdfReadingCopy';
-import { must } from './testHelpers.ts';
 
 /** Hateem, 29 Nov 2026: one switch for supplier, factory and certificate-holder names; off on RUN packs. */
 const SECRET = 'Secret Mill Co';
 
 function withSuppliers(created: TechPackProject, name: string): TechPackProject {
   const demo = createFictionalDemoProjectFixture('technical_outerwear_jacket');
+  const demoMaterials = demo.materials ?? [];
+  const firstMaterial = demoMaterials[0];
+  if (!firstMaterial) throw new Error('Expected demo project to include at least one material.');
   const material = {
-    ...must(demo.materials)[0],
+    ...firstMaterial,
     supplierRef: name,
     compliance: MaterialComplianceSchema.parse({
       certificates: [{ id: 'c1', scheme: 'grs', certificateNumber: 'CU-1', holder: name }],
@@ -28,7 +33,7 @@ function withSuppliers(created: TechPackProject, name: string): TechPackProject 
   };
   return {
     ...created,
-    materials: [material, ...must(demo.materials).slice(1)],
+    materials: [material, ...demoMaterials.slice(1)],
     bomEntries: demo.bomEntries.map((entry, index) =>
       index === 0 ? { ...entry, materialId: material.id, supplierRef: name } : entry,
     ),
@@ -94,6 +99,62 @@ test('supplier names are withheld on RUN APPAREL packs unless the export asks, a
       !(await exportText(store, customer, brand.id, false)).includes('Brand Own Mill'),
       'and hides them when asked',
     );
+  } finally {
+    store.driver.close?.();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('factory accounts cannot override withheld supplier names during PDF publish', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-suppliers-factory-'));
+  const store = new SqliteTechPackStore(path.join(tmpDir, 'studio.sqlite'));
+  store.seedDevelopmentStarterIfEmpty();
+  const workflowService = new SubmissionWorkflowService(
+    store,
+    new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2')),
+    new AccountSessionService(store.driver),
+  );
+  const staff = DEV_FIXTURE_IDENTITIES.run_staff;
+  const customer = DEV_FIXTURE_IDENTITIES.customer_alpha;
+  const now = new Date().toISOString();
+  store.driver.exec(
+    `INSERT INTO organizations (id, name, slug, organization_type, status, created_at, updated_at) VALUES ('org_factory_sup', 'Factory Sup', 'org-factory-sup', 'factory', 'active', '${now}', '${now}')`,
+  );
+  const factory: ActorIdentity = {
+    userId: 'usr_factory_sup',
+    displayName: 'Factory Sup QA',
+    email: 'sup@factory.test',
+    role: 'factory',
+    organizationId: 'org_factory_sup',
+    organizationName: 'Factory Sup',
+    isDevelopmentFixture: true,
+    accountStatus: 'active',
+  };
+  try {
+    // 1. Customer pack with saved showSupplierNames: false -> factory cannot override to true
+    const brand = await store.createProject(customer, {
+      styleCode: 'BRAND-FAC-SUP',
+      styleName: 'Brand withheld jacket',
+      categoryId: 'jackets_outerwear',
+    });
+    await store.updateProject(customer, { project: withSuppliers(brand, SECRET) });
+    const brandConfig = await store.getProjectPdfConfiguration(customer, brand.id);
+    await store.saveProjectPdfConfiguration(customer, brand.id, { ...brandConfig, showSupplierNames: false });
+    await workflowService.createSubmission(customer, brand.id, {
+      customerNotes: 'Submit with withheld suppliers',
+      confirmedByUser: true,
+      includeSubmissionPdf: false,
+    });
+    await store.setFactorySharing(staff, brand.id, ['org_factory_sup']);
+
+    const factoryAttempt = await exportText(store, factory, brand.id, true);
+    assert.ok(!factoryAttempt.includes(SECRET), 'factory must not override saved showSupplierNames: false');
+    assert.match(factoryAttempt, /Supplier: withheld/);
+
+    // 2. Customer pack with saved showSupplierNames: true -> factory sees names per saved config
+    await store.saveProjectPdfConfiguration(customer, brand.id, { ...brandConfig, showSupplierNames: true });
+    const factoryAllowed = await exportText(store, factory, brand.id, false);
+    assert.ok(factoryAllowed.includes(SECRET), 'factory follows saved showSupplierNames: true');
   } finally {
     store.driver.close?.();
     fs.rmSync(tmpDir, { recursive: true, force: true });

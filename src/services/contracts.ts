@@ -7,7 +7,9 @@ import type {
   ProductCategoryId,
   ProjectLifecycleState,
   ProjectRevisionRecord,
+  ProjectRevisionSummary,
   SubmissionSnapshotRecord,
+  SubmissionSnapshotSummary,
   TechPackProject,
   WorkspaceRole,
 } from '../domain/schemas';
@@ -164,8 +166,11 @@ export interface IProjectRepository {
   archiveProject(actor: ActorIdentity, projectId: string): Promise<TechPackProject>;
   restoreProject(actor: ActorIdentity, projectId: string): Promise<TechPackProject>;
   listRevisions(actor: ActorIdentity, projectId: string): Promise<ProjectRevisionRecord[]>;
+  listRevisionSummaries(actor: ActorIdentity, projectId: string): Promise<ProjectRevisionSummary[]>;
+  getRevisionById(actor: ActorIdentity, projectId: string, revisionId: string): Promise<ProjectRevisionRecord>;
   restoreRevision(actor: ActorIdentity, projectId: string, revisionId: string): Promise<TechPackProject>;
   listSubmissionsForProject(actor: ActorIdentity, projectId: string): Promise<SubmissionSnapshotRecord[]>;
+  listSubmissionSummariesForProject(actor: ActorIdentity, projectId: string): Promise<SubmissionSnapshotSummary[]>;
 }
 
 /**
@@ -188,13 +193,6 @@ export interface IAuditLogService {
 }
 
 /**
- * 4. Specification Validation Boundary
- */
-export interface ISpecificationValidator {
-  validate(project: TechPackProject): ValidationReadinessReport;
-}
-
-/**
  * 5. Drawing Document Management Boundary (VectorCraft Adapter Gate)
  */
 export interface IDrawingDocumentService {
@@ -209,24 +207,6 @@ export interface IDrawingDocumentService {
     categoryId: ProductCategoryId,
     viewType: 'front' | 'back' | 'side' | 'interior' | 'detail',
   ): string;
-}
-
-/**
- * 6. Object / Asset Storage Boundary (Cloudflare R2 Compatible Contract)
- */
-export interface IStorageService {
-  getStorageDriverName(): string;
-  isConfiguredForProduction(): boolean;
-}
-
-/**
- * 7. PDF Publishing Boundary (Scheduled for Milestone: PDF Engine)
- */
-export interface IPdfPublishingService {
-  getServiceStatus(): {
-    implementedInMilestone1: false;
-    plannedMilestone: 'Milestone 5 — Configurable Factory PDF Publisher';
-  };
 }
 
 export interface TemplateListFilter {
@@ -343,6 +323,8 @@ export interface ITemplateLibraryRepository {
 }
 
 import type {
+  BatchImportCommitRequest,
+  BatchImportPreviewPlan,
   ImportCommitRequest,
   ImportHistoryJobRecord,
   ImportMappingConfiguration,
@@ -350,6 +332,7 @@ import type {
   ImportTargetDomain,
   ParsedImportDocument,
   SavedMappingProfile,
+  SuggestedWorkbookSheetMapping,
 } from '../domain/importSchemas';
 
 /**
@@ -363,7 +346,9 @@ export interface IDocumentImportRepository {
   ): Promise<{
     parsedDoc: ParsedImportDocument;
     suggestedMapping: ImportMappingConfiguration;
+    suggestedBatchMappings: SuggestedWorkbookSheetMapping[];
     previouslyImportedSameFileCount: number;
+    previouslyImportedSheetNames: string[];
   }>;
   getImportSession(
     actor: ActorIdentity,
@@ -372,6 +357,7 @@ export interface IDocumentImportRepository {
   ): Promise<{
     parsedDoc: ParsedImportDocument;
     latestPreviewPlan: ImportPreviewPlan | null;
+    latestBatchPreviewPlan: BatchImportPreviewPlan | null;
     status: string;
   }>;
   updateImportSessionParsedDoc(
@@ -392,6 +378,22 @@ export interface IDocumentImportRepository {
     projectId: string,
     importSessionId: string,
     commitRequest: ImportCommitRequest,
+  ): Promise<{
+    project: TechPackProject;
+    importJob: ImportHistoryJobRecord;
+    wasIdempotentReplay: boolean;
+  }>;
+  generateAndSaveBatchImportPreview(
+    actor: ActorIdentity,
+    projectId: string,
+    importSessionId: string,
+    sheetMappings: ImportMappingConfiguration[],
+  ): Promise<BatchImportPreviewPlan>;
+  commitBatchImportPlanTransactionally(
+    actor: ActorIdentity,
+    projectId: string,
+    importSessionId: string,
+    commitRequest: BatchImportCommitRequest,
   ): Promise<{
     project: TechPackProject;
     importJob: ImportHistoryJobRecord;

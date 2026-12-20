@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 import type { TechPackProject } from '../src/domain/schemas.ts';
-import { type DevFixture, devHeaders, goToStep, must, openPack, setView, signInAs } from './support/studio.ts';
+import { type DevFixture, devHeaders, goToStep, openPack, setView, signInAs } from './support/studio.ts';
 
 // Plan 3, Task 1: what the editor's other steps do today, proved through the
 // saved pack (GET /api/v1/projects/:id), not through words on screen. Nothing
@@ -47,32 +47,27 @@ async function saveAndRead(
   await expect
     .poll(
       async () => {
-        pack = await readPack(page, id, fixture);
-        return until(pack);
+        const current = await readPack(page, id, fixture);
+        pack = current;
+        return until(current);
       },
       { timeout: 10_000 },
     )
     .toBe(true);
-  return must(pack, 'saved pack');
+  if (!pack) throw new Error('Expected saved pack');
+  return pack;
 }
 
 test('step 1: name, add a size, change the starting size, remove a size', async ({ page }) => {
   await signInAs(page, 'customer_alpha');
   const pack = await makePack(page);
   const sizes = [...pack.sizeSystem.sizes].sort((a, b) => a.sortOrder - b.sortOrder);
-  const base = must(
-    sizes.find((size) => size.isBaseSize),
-    'base size',
-  );
-  const nextBase = must(
-    sizes.find((size) => !size.isBaseSize && size.sortOrder > base.sortOrder),
-    'next base size',
-  );
-  const removed = must(
-    sizes.find((size) => !size.isBaseSize && size.id !== nextBase.id),
-    'removed size',
-  );
+  const base = sizes.find((size) => size.isBaseSize);
+  if (!base) throw new Error('Expected starting size');
+  const nextBase = sizes.find((size) => !size.isBaseSize && size.sortOrder > base.sortOrder);
+  const removed = sizes.find((size) => !size.isBaseSize && size.id !== nextBase?.id);
   expect(nextBase && removed, 'the hoodie pack has sizes on both sides of its starting size').toBeTruthy();
+  if (!nextBase || !removed) throw new Error('Expected next base and removed sizes');
 
   await openSimple(page, pack.id);
   await goToStep(page, 'Style and sizes');
@@ -145,9 +140,10 @@ test('step 3: a fabric, a trim, synced factory BOM, a colour with lab dip, and r
   const saved = await saveAndRead(page, pack.id, (p) => p.colorways.length === coloursBefore + 1);
   const fleece = saved.materials?.find((m) => m.materialName === 'Guard fleece');
   expect(fleece, 'the new fabric is saved').toBeTruthy();
+  if (!fleece) throw new Error('Expected Guard fleece material');
   expect(saved.materials?.some((m) => m.materialCode === goneCode)).toBe(false);
   expect(saved.materials?.some((m) => m.materialName === 'YKK #5 Coil Zip')).toBe(true);
-  expect(saved.bomEntries.some((b) => b.materialId === must(fleece, 'fleece material').id)).toBe(true);
+  expect(saved.bomEntries.some((b) => b.materialId === fleece.id)).toBe(true);
   const colour = saved.colorways[coloursBefore];
   expect(colour.pantoneOrColorRef.value).toBe('19-4006 TCX');
   expect(colour.labDips?.length).toBe(1);
@@ -225,10 +221,8 @@ test('step 5: a pin linked to a measurement, and an extra details section with a
 test('step 6: a market and a garment weight', async ({ page }) => {
   await signInAs(page, 'customer_alpha');
   const pack = await makePack(page);
-  const base = must(
-    pack.sizeSystem.sizes.find((size) => size.isBaseSize),
-    'base size',
-  );
+  const base = pack.sizeSystem.sizes.find((size) => size.isBaseSize);
+  if (!base) throw new Error('Expected base size');
   await openSimple(page, pack.id);
   await goToStep(page, 'Markets and rules');
   await page.getByRole('checkbox', { name: 'European Union' }).check();
@@ -277,9 +271,9 @@ test('step 7: a sample round with a measured value, a factory comment file and a
   await page.getByLabel('File name').last().fill('GUARD_v1.zprj');
 
   const saved = await saveAndRead(page, pack.id, (p) => (p.sampleRounds ?? []).length === 1);
-  const measured = must(saved.sampleRounds?.[0], 'sample round 0').measurements.filter(
-    (m) => m.measuredValue !== null && m.measuredValue !== undefined,
-  );
+  const firstRound = saved.sampleRounds?.[0];
+  if (!firstRound) throw new Error('Expected first sample round');
+  const measured = firstRound.measurements.filter((m) => m.measuredValue !== null && m.measuredValue !== undefined);
   expect(measured.map((m) => m.measuredValue)).toContain(55);
   expect(saved.factoryComments?.map((c) => c.text)).toContain('Guard comment: please confirm the rib height.');
   expect(saved.threeDLinks?.map((link) => link.fileName)).toContain('GUARD_v1.zprj');
@@ -288,10 +282,8 @@ test('step 7: a sample round with a measured value, a factory comment file and a
 test('bring in a file: a measurement sheet updates a measurement', async ({ page }) => {
   await signInAs(page, 'customer_alpha');
   const pack = await makePack(page);
-  const base = must(
-    pack.sizeSystem.sizes.find((size) => size.isBaseSize),
-    'base size',
-  );
+  const base = pack.sizeSystem.sizes.find((size) => size.isBaseSize);
+  if (!base) throw new Error('Expected base size');
   const pom = pack.pointsOfMeasure[0];
   const csv = [`POM Code,Point of Measure,Unit,${base.code}`, `${pom.pomCode},${pom.name},${pom.unit},71.5`].join('\n');
 
@@ -339,10 +331,18 @@ test('costing (staff, own pack): a cost line is saved, and what a customer is to
     )
     .toContain('Guard fleece');
 
-  // A customer is never shown costing. On today's server Alpha asking for its own pack's costing gets:
+  // A customer gets a brand-filtered target costing payload on its own pack (never staff-only fields) and 403 on other orgs.
   const customerPack = await makePack(page);
   const asCustomer = await page.request.get(`/api/v1/projects/${customerPack.id}/costing`, {
     headers: devHeaders('customer_alpha'),
   });
-  expect(asCustomer.status()).toBe(403);
+  expect(asCustomer.status()).toBe(200);
+  const customerBody = await asCustomer.text();
+  expect(customerBody).not.toContain('labourCmt');
+  expect(customerBody).not.toContain('overheadPct');
+  expect(customerBody).not.toContain('marginPct');
+  const asCustomerOnStaff = await page.request.get(`/api/v1/projects/${pack.id}/costing`, {
+    headers: devHeaders('customer_alpha'),
+  });
+  expect(asCustomerOnStaff.status()).toBe(403);
 });

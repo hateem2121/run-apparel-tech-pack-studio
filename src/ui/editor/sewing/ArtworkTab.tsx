@@ -6,8 +6,10 @@ import { MediaAttachmentStrip } from '../../components/MediaAttachmentStrip';
 import { SelectWithCustom } from '../../components/SelectWithCustom';
 import { Sheet } from '../../components/Sheet';
 import { StatusChip } from '../../components/StatusChip';
+import { StatusMessage } from '../../components/StatusMessage';
 import { TextField } from '../../components/TextField';
 import { SEWING_STEP } from '../../copy/terms';
+import { VALIDATION_HIGHLIGHT_RING } from '../focusTarget';
 import {
   addArtwork,
   DECORATION_METHOD_NAMES,
@@ -21,6 +23,8 @@ export type ArtworkTabProps = {
   isReadOnly: boolean;
   actorId: string;
   onChange(next: TechPackProject): void;
+  highlightedEntityId?: string | null;
+  onClearHighlight?: () => void;
 };
 
 const now = () => new Date().toISOString();
@@ -175,24 +179,27 @@ function ArtworkSheet({
   );
 }
 
-export function ArtworkTab({ project, isReadOnly, actorId, onChange }: ArtworkTabProps) {
+export function ArtworkTab({
+  project,
+  isReadOnly,
+  actorId,
+  onChange,
+  highlightedEntityId,
+  onClearHighlight,
+}: ArtworkTabProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [status, setStatus] = useState('');
   const editing = project.decorationSpecs.find((d) => d.id === editingId) ?? null;
 
   return (
     <section aria-labelledby="sewing-artwork-title" className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6">
-      {status && (
-        <p role="status" aria-live="polite" className="sr-only">
-          {status}
-        </p>
-      )}
+      <StatusMessage message={status} tone="info" visuallyHidden />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-col gap-1">
           <h3 id="sewing-artwork-title" className="text-body font-bold">
             {SEWING_STEP.artworkTitle} ({project.decorationSpecs.length})
           </h3>
-          <p className="text-[15px] text-muted">{SEWING_STEP.artworkHelp}</p>
+          <p className="text-label text-muted">{SEWING_STEP.artworkHelp}</p>
         </div>
         {!isReadOnly && (
           <Button
@@ -210,19 +217,32 @@ export function ArtworkTab({ project, isReadOnly, actorId, onChange }: ArtworkTa
       </div>
 
       {project.decorationSpecs.length === 0 ? (
-        <p className="text-[15px] text-muted">{SEWING_STEP.noArtwork}</p>
+        <p className="text-label text-muted">{SEWING_STEP.noArtwork}</p>
       ) : (
         <ul className="grid gap-3 sm:grid-cols-2">
           {project.decorationSpecs.map((dec) => (
-            <li key={dec.id} className="flex flex-col justify-between gap-3 rounded-card bg-raised p-4">
+            <li
+              key={dec.id}
+              data-entity-id={dec.id}
+              tabIndex={-1}
+              data-validation-highlight={highlightedEntityId === dec.id ? 'true' : undefined}
+              onBlur={(e) => {
+                if (highlightedEntityId === dec.id && !e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                  onClearHighlight?.();
+                }
+              }}
+              className={`flex flex-col justify-between gap-3 rounded-card bg-raised p-4 outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+                highlightedEntityId === dec.id ? VALIDATION_HIGHLIGHT_RING : ''
+              }`}
+            >
               <div className="flex flex-col gap-1">
                 <p className="font-semibold text-body [overflow-wrap:anywhere]">
                   <span className="font-mono">{dec.code}</span> · {dec.name}
                 </p>
-                <p className="text-[15px] text-muted [overflow-wrap:anywhere]">
+                <p className="text-label text-muted [overflow-wrap:anywhere]">
                   {DECORATION_METHOD_NAMES[dec.method]} · {dec.placement || 'Placement not set'}
                 </p>
-                <p className="text-[15px] text-muted [overflow-wrap:anywhere]">
+                <p className="text-label text-muted [overflow-wrap:anywhere]">
                   {dec.dimensionsSpec.value || 'Size not set'}
                 </p>
               </div>

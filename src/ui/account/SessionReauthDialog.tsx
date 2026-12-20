@@ -59,7 +59,7 @@ export function SessionReauthDialog({ isOpen, defaultEmail = '', onDismiss, onSi
     >
       {(close) => (
         <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-5">
-          <p className="text-[15px] text-muted">
+          <p className="text-label text-muted">
             Your unsaved edits are still safely held on this page. Sign in again to resume saving.
           </p>
           <TextField label="Email" type="email" autoComplete="username" value={email} onChange={setEmail} />
@@ -71,7 +71,7 @@ export function SessionReauthDialog({ isOpen, defaultEmail = '', onDismiss, onSi
             onChange={setPassword}
           />
           {error && (
-            <p role="alert" className="text-[15px] text-danger">
+            <p role="alert" className="text-label text-danger">
               {error}
             </p>
           )}

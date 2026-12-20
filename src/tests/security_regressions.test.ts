@@ -378,7 +378,11 @@ test('GET /api/v1/projects/:id/pdf-exports scopes export history by role and sou
       method: 'POST',
       cookie: customer.cookie,
       csrf: customer.csrf,
-      body: { customerNotes: 'Submitting Rev 1' },
+      body: {
+        customerNotes: 'Submitting Rev 1',
+        confirmedByUser: true,
+        includeSubmissionPdf: false,
+      },
     });
     assert.equal(submitted.status, 201, JSON.stringify(submitted.body));
 

@@ -59,8 +59,8 @@ export function ReviewerCard({
   return (
     <section className="flex flex-col gap-3 rounded-panel bg-surface p-5">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="text-[20px] font-bold text-text">Reviewer</h2>
-        <span className="text-[15px] text-muted">{submission.assignedReviewerName || 'Unassigned'}</span>
+        <h2 className="text-heading font-bold text-text">Reviewer</h2>
+        <span className="text-label text-muted">{submission.assignedReviewerName || 'Unassigned'}</span>
       </div>
 
       {(canAssign || canArchive) && (
@@ -138,14 +138,14 @@ export function FeedbackComposerPanel({
       }
     >
       {!inSheet && (
-        <h2 id="staff-feedback-title" className="text-[20px] font-bold text-text">
+        <h2 id="staff-feedback-title" className="text-heading font-bold text-text">
           {STAFF_REVIEW.addFeedback}
         </h2>
       )}
 
       <fieldset disabled={isSaving} className="flex min-w-0 flex-col gap-4">
         {entityLabel ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-card bg-wash p-3 text-[15px]">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-card bg-wash p-3 text-label">
             <span className="min-w-0 text-text [overflow-wrap:anywhere]">
               Pinned to <strong>{entityLabel}</strong>
             </span>
@@ -154,7 +154,7 @@ export function FeedbackComposerPanel({
             </Button>
           </div>
         ) : (
-          <label className="block text-[15px] font-semibold text-text">
+          <label className="block text-label font-semibold text-text">
             Section
             <select
               value={section}
@@ -175,7 +175,7 @@ export function FeedbackComposerPanel({
         )}
 
         <div className="grid min-w-0 gap-3 sm:grid-cols-2">
-          <label className="min-w-0 text-[15px] font-semibold text-text">
+          <label className="min-w-0 text-label font-semibold text-text">
             Feedback type
             <select
               value={category}
@@ -190,7 +190,7 @@ export function FeedbackComposerPanel({
             </select>
           </label>
 
-          <label className="min-w-0 text-[15px] font-semibold text-text">
+          <label className="min-w-0 text-label font-semibold text-text">
             Priority
             <select
               value={priority}
@@ -206,7 +206,7 @@ export function FeedbackComposerPanel({
           </label>
         </div>
 
-        <label className="block text-[15px] font-semibold text-text">
+        <label className="block text-label font-semibold text-text">
           What needs attention?
           <textarea
             ref={descriptionRef}
@@ -221,7 +221,7 @@ export function FeedbackComposerPanel({
           />
         </label>
 
-        <label className="block text-[15px] font-semibold text-text">
+        <label className="block text-label font-semibold text-text">
           Suggested fix (optional)
           <input
             type="text"
@@ -244,12 +244,12 @@ export function FeedbackComposerPanel({
       </fieldset>
 
       {error && (
-        <p role="alert" className="rounded-card bg-wash p-3 text-[15px] text-danger">
+        <p role="alert" className="rounded-card bg-wash p-3 text-label text-danger">
           {error}
         </p>
       )}
       {status && (
-        <p role="status" className="text-[15px] font-semibold text-accent">
+        <p role="status" className="text-label font-semibold text-accent">
           {status}
         </p>
       )}
@@ -296,13 +296,13 @@ export function ReviewDecisionPanel({
       }
     >
       {!inSheet && (
-        <h2 id="staff-decision-title" className="text-[20px] font-bold text-text">
+        <h2 id="staff-decision-title" className="text-heading font-bold text-text">
           {STAFF_REVIEW.reviewDecision}
         </h2>
       )}
 
       <fieldset disabled={isSaving} className="flex min-w-0 flex-col gap-4">
-        <label className="block text-[15px] font-semibold text-text">
+        <label className="block text-label font-semibold text-text">
           Outcome
           <select
             ref={selectRef}
@@ -322,13 +322,13 @@ export function ReviewDecisionPanel({
         </label>
 
         {action === 'staff_accepted' && (
-          <div className="flex items-start gap-2.5 rounded-card bg-wash p-3 text-[15px] text-text">
+          <div className="flex items-start gap-2.5 rounded-card bg-wash p-3 text-label text-text">
             <AlertTriangle aria-hidden className="mt-0.5 size-5 shrink-0 text-text" />
             <p>{STAFF_REVIEW.acceptWarning}</p>
           </div>
         )}
 
-        <label className="block text-[15px] font-semibold text-text">
+        <label className="block text-label font-semibold text-text">
           Reason for your decision
           <textarea
             rows={3}
@@ -353,12 +353,12 @@ export function ReviewDecisionPanel({
       </fieldset>
 
       {error && (
-        <p role="alert" className="rounded-card bg-wash p-3 text-[15px] text-danger">
+        <p role="alert" className="rounded-card bg-wash p-3 text-label text-danger">
           {error}
         </p>
       )}
       {status && (
-        <p role="status" className="text-[15px] font-semibold text-accent">
+        <p role="status" className="text-label font-semibold text-accent">
           {status}
         </p>
       )}
@@ -376,11 +376,11 @@ export function FeedbackListPanel({ feedbackItems, verifyingId, onVerify }: Feed
   return (
     <section className="flex flex-col gap-3 rounded-panel bg-surface p-5">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="text-[20px] font-bold text-text">Notes ({feedbackItems.length})</h2>
+        <h2 className="text-heading font-bold text-text">Notes ({feedbackItems.length})</h2>
       </div>
 
       {feedbackItems.length === 0 ? (
-        <p className="text-[15px] text-muted">{STAFF_REVIEW.noFeedbackYet}</p>
+        <p className="text-label text-muted">{STAFF_REVIEW.noFeedbackYet}</p>
       ) : (
         <ul className="flex flex-col gap-3">
           {feedbackItems.map((fb) => (
@@ -390,19 +390,19 @@ export function FeedbackListPanel({ feedbackItems, verifyingId, onVerify }: Feed
                 <StatusChip tone={feedbackStatusTone(fb.status)}>{feedbackStatusLabel(fb.status)}</StatusChip>
               </div>
 
-              <p className="font-mono text-[13px] text-muted">{fb.entityCodeOrLabel || fb.sectionId}</p>
+              <p className="font-mono text-meta text-muted">{fb.entityCodeOrLabel || fb.sectionId}</p>
 
-              <p className="text-[15px] text-text">{fb.description}</p>
+              <p className="text-label text-text">{fb.description}</p>
 
               {fb.requestedCorrection && (
-                <p className="text-[15px] text-muted">
+                <p className="text-label text-muted">
                   <strong className="text-text">Suggested fix:</strong> {fb.requestedCorrection}
                 </p>
               )}
 
               {fb.customerResponseText && (
-                <div className="rounded-chip bg-surface p-3 text-[15px] text-text">
-                  <p className="font-mono text-[13px] text-muted">Customer reply</p>
+                <div className="rounded-chip bg-surface p-3 text-label text-text">
+                  <p className="font-mono text-meta text-muted">Customer reply</p>
                   <p>{fb.customerResponseText}</p>
                 </div>
               )}
@@ -441,19 +441,19 @@ export function FeedbackListPanel({ feedbackItems, verifyingId, onVerify }: Feed
 export function DecisionHistoryPanel({ decisions }: { decisions: SubmissionReviewDecisionRecord[] }) {
   return (
     <section className="flex flex-col gap-3 rounded-panel bg-surface p-5">
-      <h2 className="text-[20px] font-bold text-text">Decision history ({decisions.length})</h2>
+      <h2 className="text-heading font-bold text-text">Decision history ({decisions.length})</h2>
       {decisions.length === 0 ? (
-        <p className="text-[15px] text-muted">{STAFF_REVIEW.noDecisionsYet}</p>
+        <p className="text-label text-muted">{STAFF_REVIEW.noDecisionsYet}</p>
       ) : (
         <ul className="flex flex-col gap-2.5">
           {decisions.map((decision) => (
             <li key={decision.id} className="flex flex-col gap-1 rounded-card bg-wash p-4 [overflow-wrap:anywhere]">
-              <p className="text-[15px] font-bold text-text">{formatDecisionLabel(decision.decision)}</p>
-              <p className="font-mono text-[13px] text-muted">
+              <p className="text-label font-bold text-text">{formatDecisionLabel(decision.decision)}</p>
+              <p className="font-mono text-meta text-muted">
                 {submissionStateShortLabel(decision.fromState)} → {submissionStateShortLabel(decision.toState)}
               </p>
-              <p className="text-[15px] text-text">{decision.rationale}</p>
-              <p className="font-mono text-[13px] text-muted tabular-nums">
+              <p className="text-label text-text">{decision.rationale}</p>
+              <p className="font-mono text-meta text-muted tabular-nums">
                 {decision.reviewerName} ·{' '}
                 <time dateTime={decision.createdAt}>{new Date(decision.createdAt).toLocaleString()}</time>
               </p>

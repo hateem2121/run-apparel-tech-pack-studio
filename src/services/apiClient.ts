@@ -1,7 +1,9 @@
-import type { CostingSheet, StoredCosting } from '../domain/costingSchemas';
+import type { CostingSheetLike, StoredCosting } from '../domain/costingSchemas';
 import type { FactoryComment, FactoryCommentMention } from '../domain/factoryCommentSchemas';
 import type { FactoryEngineeringOverlay, StoredFactoryOverlayRecord } from '../domain/factoryOverlaySchemas';
 import type {
+  BatchImportCommitRequest,
+  BatchImportPreviewPlan,
   FormatCapabilityMatrixEntry,
   ImportCommitRequest,
   ImportFileFormat,
@@ -10,8 +12,10 @@ import type {
   ImportPreviewPlan,
   ImportTargetDomain,
   OcrExtractionResult,
+  OnboardingImportInspection,
   ParsedImportDocument,
   SavedMappingProfile,
+  SuggestedWorkbookSheetMapping,
 } from '../domain/importSchemas';
 import type {
   LibraryColorwayRecord,
@@ -39,7 +43,8 @@ import type {
   ProjectAssetCategory,
   ProjectAssetRecord,
   ProjectRevisionRecord,
-  SubmissionSnapshotRecord,
+  ProjectRevisionSummary,
+  SubmissionSnapshotSummary,
   TechPackProject,
   WorkspaceRole,
 } from '../domain/schemas';
@@ -151,58 +156,197 @@ function takeEarlyRequest(path: string, method: string, options: RequestInit): P
   return pending;
 }
 
-async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
+const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+const DEFAULT_MAX_RETRIES = 2;
+const DEFAULT_RETRY_BASE_DELAY_MS = 250;
+
+export interface ApiRequestOptions extends RequestInit {
+  timeoutMs?: number;
+  maxRetries?: number;
+  retryBaseDelayMs?: number;
+}
+
+function hasIdempotencyKey(headers: Record<string, string>): boolean {
+  return Object.entries(headers).some(
+    ([key, value]) => /^(x-)?idempotency-key$/i.test(key) && typeof value === 'string' && value.trim().length > 0,
+  );
+}
+
+function isRetryableMethod(method: string, headers: Record<string, string>): boolean {
+  return (
+    method === 'GET' ||
+    method === 'HEAD' ||
+    method === 'PUT' ||
+    method === 'DELETE' ||
+    method === 'OPTIONS' ||
+    hasIdempotencyKey(headers)
+  );
+}
+
+function createAbortError(reason?: unknown): Error {
+  if (reason instanceof Error) return reason;
+  const err = new Error('The operation was aborted.');
+  err.name = 'AbortError';
+  return err;
+}
+
+function sleepWithSignal(delayMs: number, signal?: AbortSignal | null): Promise<void> {
+  if (delayMs <= 0) {
+    if (signal?.aborted) return Promise.reject(createAbortError(signal.reason));
+    return Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(createAbortError(signal.reason));
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(createAbortError(signal?.reason));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, delayMs);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+export async function apiRequest<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
+  const {
+    timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+    maxRetries = DEFAULT_MAX_RETRIES,
+    retryBaseDelayMs = DEFAULT_RETRY_BASE_DELAY_MS,
+    signal: callerSignal,
+    ...fetchOptions
+  } = options;
+
   const fixtureKey = getActiveFixtureKey();
-  const method = (options.method || 'GET').toUpperCase();
+  const method = (fetchOptions.method || 'GET').toUpperCase();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     'x-dev-actor-fixture': fixtureKey,
-    ...(options.headers as Record<string, string>),
+    ...(fetchOptions.headers as Record<string, string>),
   };
 
   if (inMemoryCsrfToken && method !== 'GET' && method !== 'HEAD') {
     headers['x-csrf-token'] = inMemoryCsrfToken;
   }
 
-  const early = takeEarlyRequest(path, method, options);
-  const response = await (early ??
-    fetch(path, {
-      ...options,
-      credentials: 'same-origin',
-      headers,
-    }));
+  const maxAttempts = 1 + (isRetryableMethod(method, headers) ? Math.max(0, maxRetries) : 0);
 
-  const data = await response.json().catch(() => {
-    if (response.ok) {
-      throw new ApiRequestError('The studio received an incomplete reply. Please try again.', response.status);
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    if (callerSignal?.aborted) {
+      throw createAbortError(callerSignal.reason);
     }
-    return null;
-  });
-  if (data && typeof data.csrfToken === 'string') {
-    inMemoryCsrfToken = data.csrfToken;
+
+    const attemptController = new AbortController();
+    let timedOut = false;
+    const onCallerAbort = () => {
+      attemptController.abort(callerSignal?.reason);
+    };
+    callerSignal?.addEventListener('abort', onCallerAbort, { once: true });
+
+    const timeoutId =
+      timeoutMs > 0
+        ? setTimeout(() => {
+            timedOut = true;
+            attemptController.abort(new Error('Request timed out'));
+          }, timeoutMs)
+        : null;
+
+    let shouldRetry = false;
+    try {
+      const early = attempt === 0 && !callerSignal ? takeEarlyRequest(path, method, fetchOptions) : undefined;
+      const response = await (early ??
+        fetch(path, {
+          ...fetchOptions,
+          credentials: 'same-origin',
+          headers,
+          signal: attemptController.signal,
+        }));
+
+      const data = await response.json().catch(() => {
+        if (response.ok) {
+          throw new ApiRequestError('The studio received an incomplete reply. Please try again.', response.status);
+        }
+        return null;
+      });
+      if (data && typeof data.csrfToken === 'string') {
+        inMemoryCsrfToken = data.csrfToken;
+      }
+
+      if (!response.ok) {
+        if (response.status === 401 && shouldNotifyUnauthorized(path)) {
+          for (const listener of unauthorizedListeners) listener();
+        }
+        const err = new ApiRequestError(
+          data?.error || `Request failed with status ${response.status}`,
+          response.status,
+          data?.code,
+        );
+        if (response.status >= 500 && response.status < 600 && attempt + 1 < maxAttempts) {
+          shouldRetry = true;
+        } else {
+          throw err;
+        }
+      } else {
+        return data as T;
+      }
+    } catch (err) {
+      if (callerSignal?.aborted) {
+        throw err;
+      }
+      if (timedOut) {
+        const timeoutError = new ApiRequestError(
+          'The request timed out. Please check your connection and try again.',
+          408,
+          'TIMEOUT',
+        );
+        if (attempt + 1 < maxAttempts) {
+          shouldRetry = true;
+        } else {
+          throw timeoutError;
+        }
+      } else if (err instanceof ApiRequestError) {
+        throw err;
+      } else if (attempt + 1 < maxAttempts) {
+        shouldRetry = true;
+      } else {
+        throw err;
+      }
+    } finally {
+      if (timeoutId !== null) clearTimeout(timeoutId);
+      callerSignal?.removeEventListener('abort', onCallerAbort);
+    }
+
+    if (shouldRetry) {
+      await sleepWithSignal(retryBaseDelayMs * (attempt + 1), callerSignal);
+    }
   }
 
-  if (!response.ok) {
-    if (response.status === 401 && shouldNotifyUnauthorized(path)) {
-      for (const listener of unauthorizedListeners) listener();
-    }
-    throw new ApiRequestError(
-      data?.error || `Request failed with status ${response.status}`,
-      response.status,
-      data?.code,
-    );
-  }
-  return data as T;
+  throw new ApiRequestError('Request failed after retries.', 503);
 }
 
-async function apiBinaryDownload(path: string, fallbackFileName: string): Promise<{ blob: Blob; fileName: string }> {
+async function apiBinaryDownload(
+  path: string,
+  fallbackFileName: string,
+  options?: { method?: 'GET' | 'POST'; body?: unknown },
+): Promise<{ blob: Blob; fileName: string }> {
   const fixtureKey = getActiveFixtureKey();
+  const method = options?.method ?? 'GET';
+  const headers: Record<string, string> = {
+    'x-dev-actor-fixture': fixtureKey,
+  };
+  if (method === 'POST') {
+    headers['content-type'] = 'application/json';
+    if (inMemoryCsrfToken) headers['x-csrf-token'] = inMemoryCsrfToken;
+  }
   const response = await fetch(path, {
-    method: 'GET',
+    method,
     credentials: 'same-origin',
-    headers: {
-      'x-dev-actor-fixture': fixtureKey,
-    },
+    headers,
+    body: method === 'POST' ? JSON.stringify(options?.body ?? {}) : undefined,
   });
   if (!response.ok) {
     const errBody = await response.json().catch(() => null);
@@ -563,8 +707,8 @@ export const techPackApiClient = {
   getProjectDetail(projectId: string, signal?: AbortSignal) {
     return apiRequest<{
       project: TechPackProject;
-      revisions: ProjectRevisionRecord[];
-      submissions: SubmissionSnapshotRecord[];
+      revisions: ProjectRevisionSummary[];
+      submissions: SubmissionSnapshotSummary[];
       validationReport: ValidationReadinessReport;
     }>(`/api/v1/projects/${encodeURIComponent(projectId)}`, { signal });
   },
@@ -582,7 +726,7 @@ export const techPackApiClient = {
   updateProject(input: UpdateProjectInput) {
     return apiRequest<{
       project: TechPackProject;
-      revisions: ProjectRevisionRecord[];
+      revisions: ProjectRevisionSummary[];
       validationReport: ValidationReadinessReport;
     }>(`/api/v1/projects/${encodeURIComponent(input.project.id)}`, {
       method: 'PUT',
@@ -629,26 +773,37 @@ export const techPackApiClient = {
     });
   },
 
+  getProjectRevision(projectId: string, revisionId: string, signal?: AbortSignal) {
+    return apiRequest<{
+      revision: ProjectRevisionRecord;
+    }>(`/api/v1/projects/${encodeURIComponent(projectId)}/revisions/${encodeURIComponent(revisionId)}`, { signal });
+  },
+
   restoreRevision(projectId: string, revisionId: string) {
     return apiRequest<{
       project: TechPackProject;
-      revisions: ProjectRevisionRecord[];
+      revisions: ProjectRevisionSummary[];
       validationReport: ValidationReadinessReport;
     }>(`/api/v1/projects/${encodeURIComponent(projectId)}/revisions/${encodeURIComponent(revisionId)}/restore`, {
       method: 'POST',
     });
   },
 
-  /** Costing is staff and admin only; the server refuses customers. */
+  /** Full costing for staff/admin; brand-filtered target costing for customers on owned projects. */
   getProjectCosting(projectId: string) {
-    return apiRequest<{ costing: StoredCosting }>(`/api/v1/projects/${encodeURIComponent(projectId)}/costing`);
+    return apiRequest<{ costing: StoredCosting<CostingSheetLike> }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/costing`,
+    );
   },
 
-  saveProjectCosting(projectId: string, sheet: CostingSheet, expectedStateVersion: number) {
-    return apiRequest<{ costing: StoredCosting }>(`/api/v1/projects/${encodeURIComponent(projectId)}/costing`, {
-      method: 'PUT',
-      body: JSON.stringify({ sheet, expectedStateVersion }),
-    });
+  saveProjectCosting(projectId: string, sheet: CostingSheetLike, expectedStateVersion: number) {
+    return apiRequest<{ costing: StoredCosting<CostingSheetLike> }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/costing`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ sheet, expectedStateVersion }),
+      },
+    );
   },
 
   /** RUN Factory Engineering Overlay (staff & admin only; merged cleanly into Factory PDFs). */
@@ -854,7 +1009,7 @@ export const techPackApiClient = {
     return apiRequest<{
       project: TechPackProject;
       diff: TemplateMigrationDiffReport;
-      revisions: ProjectRevisionRecord[];
+      revisions: ProjectRevisionSummary[];
       validationReport: ValidationReadinessReport;
     }>(`/api/v1/projects/${encodeURIComponent(projectId)}/template-migration`, {
       method: 'POST',
@@ -921,6 +1076,18 @@ export const techPackApiClient = {
     );
   },
 
+  inspectOnboardingImport(input: {
+    fileName: string;
+    mimeType: string;
+    contentBase64OrUtf8: string;
+    encoding?: 'base64' | 'utf8';
+  }) {
+    return apiRequest<{ inspection: OnboardingImportInspection }>('/api/v1/imports/inspect-onboarding', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
   uploadAndParseImportDocument(
     projectId: string,
     input: {
@@ -936,7 +1103,9 @@ export const techPackApiClient = {
       asset: ProjectAssetRecord;
       parsedDoc: ParsedImportDocument;
       suggestedMapping: ImportMappingConfiguration;
+      suggestedBatchMappings: SuggestedWorkbookSheetMapping[];
       previouslyImportedSameFileCount: number;
+      previouslyImportedSheetNames: string[];
     }>(`/api/v1/projects/${encodeURIComponent(projectId)}/imports/upload-and-parse`, {
       method: 'POST',
       body: JSON.stringify(input),
@@ -953,6 +1122,7 @@ export const techPackApiClient = {
     return apiRequest<{
       parsedDoc: ParsedImportDocument;
       latestPreviewPlan: ImportPreviewPlan | null;
+      latestBatchPreviewPlan?: BatchImportPreviewPlan | null;
       status: string;
     }>(`/api/v1/projects/${encodeURIComponent(projectId)}/imports/${encodeURIComponent(sessionId)}`);
   },
@@ -991,9 +1161,32 @@ export const techPackApiClient = {
       project: TechPackProject;
       importJob: ImportHistoryJobRecord;
       wasIdempotentReplay: boolean;
-      revisions: ProjectRevisionRecord[];
+      revisions: ProjectRevisionSummary[];
       validationReport: ValidationReadinessReport;
     }>(`/api/v1/projects/${encodeURIComponent(projectId)}/imports/${encodeURIComponent(sessionId)}/commit`, {
+      method: 'POST',
+      body: JSON.stringify(commitRequest),
+    });
+  },
+
+  generateBatchImportPreviewPlan(projectId: string, sessionId: string, sheetMappings: ImportMappingConfiguration[]) {
+    return apiRequest<{ batchPreviewPlan: BatchImportPreviewPlan }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/imports/${encodeURIComponent(sessionId)}/batch-preview`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ sheetMappings }),
+      },
+    );
+  },
+
+  commitBatchImportPlan(projectId: string, sessionId: string, commitRequest: BatchImportCommitRequest) {
+    return apiRequest<{
+      project: TechPackProject;
+      importJob: ImportHistoryJobRecord;
+      wasIdempotentReplay: boolean;
+      revisions: ProjectRevisionRecord[];
+      validationReport: ValidationReadinessReport;
+    }>(`/api/v1/projects/${encodeURIComponent(projectId)}/imports/${encodeURIComponent(sessionId)}/batch-commit`, {
       method: 'POST',
       body: JSON.stringify(commitRequest),
     });
@@ -1322,11 +1515,33 @@ export const techPackApiClient = {
     return apiBinaryDownload(`/api/v1/projects/${encodeURIComponent(projectId)}/export/bom.csv`, 'BOM.csv');
   },
 
+  downloadProjectPomCsv(projectId: string) {
+    return apiBinaryDownload(`/api/v1/projects/${encodeURIComponent(projectId)}/export/pom.csv`, 'POM.csv');
+  },
+
   downloadProjectAssetsZip(projectId: string) {
     return apiBinaryDownload(
       `/api/v1/projects/${encodeURIComponent(projectId)}/export/assets.zip`,
       'Artwork_Files.zip',
     );
+  },
+
+  downloadBatchLineSheetPdf(input: { projectIds: string[]; layout?: 'grid' | 'list'; title?: string }) {
+    return apiBinaryDownload('/api/v1/projects/batch/line-sheet.pdf', 'Line_Sheet.pdf', {
+      method: 'POST',
+      body: input,
+    });
+  },
+
+  downloadBatchCollectionExcel(input: { projectIds: string[]; title?: string }) {
+    return apiBinaryDownload('/api/v1/projects/batch/summary.xlsx', 'Collection_Summary.xlsx', {
+      method: 'POST',
+      body: input,
+    });
+  },
+
+  downloadBatchExportZip(input: { projectIds: string[]; includeFactoryPdfs?: boolean; title?: string }) {
+    return apiBinaryDownload('/api/v1/projects/batch/export.zip', 'Batch_Export.zip', { method: 'POST', body: input });
   },
 
   // Brand-Scoped Shared Material & Colorway Library

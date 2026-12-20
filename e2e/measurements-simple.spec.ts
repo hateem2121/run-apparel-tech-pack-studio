@@ -176,7 +176,7 @@ test('keyboard callout selection and single-pointer photo pinning work without a
   await expect(diagram).toBeVisible();
 
   // 1. Focus a second callout arrow, verify SVG focus ring, activate with Enter
-  const callouts = diagram.locator('[data-diagram-callout]');
+  const callouts = diagram.locator('[data-measurement-callout]');
   const count = await callouts.count();
   expect(count).toBeGreaterThanOrEqual(2);
   const secondCallout = callouts.nth(1);
@@ -187,7 +187,7 @@ test('keyboard callout selection and single-pointer photo pinning work without a
   await expect(secondCallout).toHaveAttribute('aria-pressed', 'true');
   expect(secondLabel).toBeTruthy();
 
-  // 2. Upload a small PNG photo and verify Pin mode toggle exposes aria-pressed
+  // 2. Upload a small PNG photo and place a photo pin with the keyboard reticle
   const tinyPng = Buffer.from(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=',
     'base64',
@@ -198,23 +198,20 @@ test('keyboard callout selection and single-pointer photo pinning work without a
     buffer: tinyPng,
   });
 
-  const pinToggle = panel.getByRole('button', { name: /^(Pin|Click photo to place) POM_/ });
-  await expect(pinToggle).toBeVisible();
-  await expect(pinToggle).toHaveAttribute('aria-pressed', 'false');
-  await pinToggle.click();
-  await expect(pinToggle).toHaveAttribute('aria-pressed', 'true');
+  const pinButton = panel.getByRole('button', { name: /^Pin / });
+  await expect(pinButton).toBeVisible();
+  await pinButton.click();
 
-  // 3. Place photo pin via preset spot button, then via coordinate inputs
-  await panel.getByRole('button', { name: 'Chest', exact: true }).click();
-  await expect(pinToggle).toHaveAttribute('aria-pressed', 'false');
+  const reticle = panel.getByTestId('measurement-pin-reticle');
+  await expect(reticle).toBeVisible();
+  await expect(reticle).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(reticle).toBeHidden();
 
-  await panel.getByText(/Place .* by spot or coordinates/).click();
-  await panel.getByRole('textbox', { name: /^Pin X/ }).fill('180');
-  await panel.getByRole('textbox', { name: /^Pin Y/ }).fill('210');
-  await panel.getByRole('button', { name: /Place .* at coordinates/ }).click();
-
-  // 4. Focus photo pin in SVG, verify focus ring and keyboard activation
-  const photoPin = diagram.locator('[data-photo-pin]').first();
+  // 3. Focus photo pin in SVG, verify focus ring and keyboard activation
+  const photoPin = diagram.locator('[data-measurement-photo-pin]').first();
   await photoPin.focus();
   await expect(photoPin.locator('[data-focus-ring="photo-pin"]')).toBeVisible();
   await page.keyboard.press('Space');

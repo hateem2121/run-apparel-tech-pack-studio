@@ -181,9 +181,12 @@ test.describe('Height-aware modals, menus, and sheets', () => {
       { width: 390, height: 844 },
     ]) {
       await page.setViewportSize(vp);
-      const iframeBoxTall = must(await iframe.boundingBox(), `${vp.width}x${vp.height} iframe`);
+      await expect
+        .poll(async () => (await iframe.boundingBox())?.height ?? 0, {
+          message: `${vp.width}x${vp.height} canvas height`,
+        })
+        .toBeGreaterThanOrEqual(260);
       const doneBoxTall = must(await doneBtn.boundingBox(), `${vp.width}x${vp.height} done`);
-      expect(iframeBoxTall.height, `${vp.width}x${vp.height} canvas height`).toBeGreaterThanOrEqual(260);
       expect(doneBoxTall.y + doneBoxTall.height, `${vp.width}x${vp.height} done reachable`).toBeLessThanOrEqual(
         vp.height,
       );

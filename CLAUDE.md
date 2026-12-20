@@ -20,8 +20,8 @@ It runs on this Mac at `http://127.0.0.1:3100` (`npm run dev`; local demo with f
 | `biome.json`, `AGENTS.md` | Unified Biome linter/formatter config and local verification/E2E guide matching CI |
 | `.data/` | The working database and attachments. Real projects: private; never commit, upload or delete |
 
-Checks: `bun run check` (runs Biome lint, format, and import checks; standalone scripts: `bun run lint`,
-`bun run format:check`, `bun run format`), `bun run typecheck` (`tsc --noEmit`), `npm test` (it makes its own
+Checks: `bun run check:unused` (or `npm run check:unused`), `bun run check` (runs Biome lint, format, and import checks; standalone scripts: `bun run lint`,
+`bun run format:check`, `bun run format`), `bun run typecheck` (`tsc --noEmit && node scripts/check-typography-tokens.mjs`), `npm test` (it makes its own
 temporary database: always run tests through it, never one test file alone), `npm run build`, and Playwright E2E
 (`npm run test:e2e:fast`, or `STUDIO_E2E_TRACE=retain-on-failure npm run test:e2e` for failure traces; see
 `AGENTS.md`). A change counts as done only when these pass, with their output shown.

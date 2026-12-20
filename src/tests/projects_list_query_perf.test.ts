@@ -358,11 +358,13 @@ test('2. Bounded SQL query counts across customer, staff, admin, and factory rol
             confirmedByUser: true,
             title: `Initial ${i}`,
             customerNotes: `Initial ${i}`,
+            includeSubmissionPdf: false,
           });
           await h.workflowService.createSubmission(custAlpha, p.id, {
             confirmedByUser: true,
             title: `Revised ${i}`,
             customerNotes: `Revised ${i}`,
+            includeSubmissionPdf: false,
           });
         }
         if (i < 10) {
@@ -384,6 +386,7 @@ test('2. Bounded SQL query counts across customer, staff, admin, and factory rol
           confirmedByUser: true,
           title: `Beta review ${i}`,
           customerNotes: `Beta review ${i}`,
+          includeSubmissionPdf: false,
         });
       }
     }
@@ -574,6 +577,7 @@ test('3. Exact field-for-field parity across roles, filters, sorts, snapshot div
       confirmedByUser: true,
       title: 'Legacy submission',
       customerNotes: 'Legacy submission',
+      includeSubmissionPdf: false,
     });
     h.store.driver.prepare(`DELETE FROM submission_records_meta WHERE project_id = ?`).bind(p3.id).runSync();
     h.store.driver
@@ -592,6 +596,7 @@ test('3. Exact field-for-field parity across roles, filters, sorts, snapshot div
       confirmedByUser: true,
       title: 'Legacy beta submission',
       customerNotes: 'Legacy beta submission',
+      includeSubmissionPdf: false,
     });
     h.store.driver.prepare(`DELETE FROM submission_records_meta WHERE project_id = ?`).bind(p4.id).runSync();
     h.store.driver

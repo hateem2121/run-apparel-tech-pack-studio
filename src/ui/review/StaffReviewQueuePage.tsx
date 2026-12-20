@@ -138,8 +138,8 @@ export function StaffReviewQueuePage({
       {/* Header */}
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex min-w-0 flex-col gap-1">
-          <h1 className="text-[28px] leading-tight font-bold text-text">{STAFF_REVIEW.queueTitle}</h1>
-          <p className="max-w-prose text-[15px] text-muted">{STAFF_REVIEW.queueHelp}</p>
+          <h1 className="text-display leading-tight font-bold text-text">{STAFF_REVIEW.queueTitle}</h1>
+          <p className="max-w-prose text-label text-muted">{STAFF_REVIEW.queueHelp}</p>
         </div>
         <Button
           size="small"
@@ -200,11 +200,11 @@ export function StaffReviewQueuePage({
             id="review-results-heading"
             ref={resultsHeading}
             tabIndex={-1}
-            className="scroll-mt-24 text-[18px] font-bold text-text outline-hidden"
+            className="scroll-mt-24 text-subhead font-bold text-text outline-hidden"
           >
             Submissions
           </h2>
-          <p role="status" className="font-mono text-[13px] text-muted tabular-nums">
+          <p role="status" className="font-mono text-meta text-muted tabular-nums">
             {isLoading && 'Loading submissions…'}
             {queue && `${queue.totalCount} ${queue.totalCount === 1 ? 'submission' : 'submissions'}`}
           </p>
@@ -213,7 +213,7 @@ export function StaffReviewQueuePage({
         {lastAssigned && (
           <div
             role="status"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash px-4 py-3 text-[15px] text-text"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash px-4 py-3 text-label text-text"
           >
             <span>
               Assigned <strong>{lastAssigned.styleName}</strong> (Submission #{lastAssigned.submissionSequence}) to you.
@@ -231,7 +231,7 @@ export function StaffReviewQueuePage({
 
         {error !== null && (
           <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-panel bg-wash p-5">
-            <div className="flex flex-col gap-1 text-[15px] text-danger">
+            <div className="flex flex-col gap-1 text-label text-danger">
               <p className="font-semibold">We could not load the review queue.</p>
               {error && <p>{error}</p>}
             </div>
@@ -249,8 +249,8 @@ export function StaffReviewQueuePage({
 
         {queue?.items.length === 0 && (
           <div className="flex flex-col items-start gap-3 rounded-panel bg-surface p-6">
-            <h3 className="text-[18px] font-bold text-text">{STAFF_REVIEW.emptyTitle}</h3>
-            <p className="text-[15px] text-muted">{STAFF_REVIEW.emptyHelp}</p>
+            <h3 className="text-subhead font-bold text-text">{STAFF_REVIEW.emptyTitle}</h3>
+            <p className="text-label text-muted">{STAFF_REVIEW.emptyHelp}</p>
             {hasAnyFilter && (
               <Button size="small" onPress={() => applyFilters(INITIAL_QUEUE_FILTER)}>
                 {STAFF_REVIEW.clearFilters}
@@ -269,24 +269,24 @@ export function StaffReviewQueuePage({
               >
                 <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-[18px] font-bold text-text">{submission.styleName}</h3>
+                    <h3 className="text-subhead font-bold text-text">{submission.styleName}</h3>
                     <StatusChip tone={submissionStatusTone(submission.submissionState)}>
                       {submissionStateShortLabel(submission.submissionState)}
                     </StatusChip>
                     {submission.previousSubmissionId && <StatusChip tone="todo">Resubmission</StatusChip>}
                   </div>
 
-                  <p className="font-mono text-[13px] text-muted tabular-nums">
+                  <p className="font-mono text-meta text-muted tabular-nums">
                     {submission.styleCode} · Submission #{submission.submissionSequence} · Rev{' '}
                     {submission.submittedRevision}
                   </p>
 
-                  <p className="text-[15px] text-muted">
+                  <p className="text-label text-muted">
                     {submission.organizationName} · {submission.submittedByName} ·{' '}
                     <time dateTime={submission.submittedAt}>{new Date(submission.submittedAt).toLocaleString()}</time>
                   </p>
 
-                  <p className="text-[15px] text-muted">
+                  <p className="text-label text-muted">
                     {factoryApprovalLabel(submission.factoryApprovalStatus)} ·{' '}
                     {formatQueueIssueSummary(submission.validationErrorsCount, submission.validationWarningsCount)} ·{' '}
                     {formatQueueFeedbackSummary(
@@ -297,7 +297,7 @@ export function StaffReviewQueuePage({
                   </p>
 
                   {submission.assignedReviewerUserId && (
-                    <p className="text-[15px] font-semibold text-text">
+                    <p className="text-label font-semibold text-text">
                       Reviewer: {submission.assignedReviewerName || 'Assigned'}
                     </p>
                   )}
@@ -332,7 +332,7 @@ export function StaffReviewQueuePage({
             aria-label="Review list pages"
             className="flex flex-wrap items-center justify-between gap-3 rounded-panel bg-surface p-4"
           >
-            <p className="font-mono text-[13px] text-muted tabular-nums">
+            <p className="font-mono text-meta text-muted tabular-nums">
               Page {queue.page} of {queue.totalPages}
             </p>
             <div className="flex flex-wrap gap-2">
@@ -393,10 +393,10 @@ export function StaffReviewQueuePage({
 
           {previousData?.priorityPolicySummary && (
             <details className="rounded-card bg-wash px-4 py-1">
-              <summary className="flex min-h-11 cursor-pointer items-center text-[15px] font-semibold text-text">
+              <summary className="flex min-h-11 cursor-pointer items-center text-label font-semibold text-text">
                 How review order works
               </summary>
-              <p className="pb-3 text-[15px] text-muted">{previousData.priorityPolicySummary}</p>
+              <p className="pb-3 text-label text-muted">{previousData.priorityPolicySummary}</p>
             </details>
           )}
 

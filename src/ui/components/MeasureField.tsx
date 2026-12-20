@@ -94,7 +94,7 @@ export function MeasureField({
           data-ui
           inputMode="decimal"
           autoComplete="off"
-          className="h-14 w-28 rounded-button border border-line-control bg-raised px-4 font-mono text-[22px] text-text tabular-nums outline-hidden data-focused:outline-3 data-focused:outline-solid data-focused:outline-offset-2 data-focused:outline-focus data-invalid:border-danger"
+          className="h-14 w-28 rounded-button border border-line-control bg-raised px-4 font-mono text-title text-text tabular-nums outline-hidden data-focused:outline-3 data-focused:outline-solid data-focused:outline-offset-2 data-focused:outline-focus data-invalid:border-danger"
         />
         <span data-testid={id ? `${id}-unit` : undefined} className="font-mono text-body text-muted">
           {unit}
@@ -102,18 +102,18 @@ export function MeasureField({
         {fractionBadge && (
           <span
             data-testid={id ? `${id}-fraction` : undefined}
-            className="rounded-chip bg-wash px-2.5 py-1 font-mono text-[14px] font-semibold text-text tabular-nums"
+            className="rounded-chip bg-wash px-2.5 py-1 font-mono text-compact font-semibold text-text tabular-nums"
           >
             {fractionBadge}
           </span>
         )}
       </div>
       {effectiveDescription && (
-        <Text slot="description" className="text-[15px] text-muted">
+        <Text slot="description" className="text-label text-muted">
           {effectiveDescription}
         </Text>
       )}
-      <FieldError className="text-[15px] text-danger">{error}</FieldError>
+      <FieldError className="text-label text-danger">{error}</FieldError>
     </TextField>
   );
 }

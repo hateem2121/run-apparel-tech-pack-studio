@@ -12,6 +12,12 @@ import { Select, SelectItem } from '../../components/Select';
 import { Sheet } from '../../components/Sheet';
 import { StatusChip } from '../../components/StatusChip';
 import { TextField } from '../../components/TextField';
+import {
+  focusElementSafely,
+  type MeasurementSettingsFocusField,
+  VALIDATION_HIGHLIGHT_MS,
+  VALIDATION_HIGHLIGHT_RING,
+} from '../focusTarget';
 import { DIMENSION_TYPE_LABELS, GRADING_METHOD_LABELS, VERIFICATION_STATUS_LABELS } from './measurementTableHelpers';
 
 export type MeasurementSettingsSheetProps = {
@@ -22,6 +28,7 @@ export type MeasurementSettingsSheetProps = {
   isReadOnly: boolean;
   gradingIssue?: string;
   focusFormula?: boolean;
+  focusField?: MeasurementSettingsFocusField | null;
   onUpdatePom(pomId: string, updater: (pom: PointOfMeasure) => PointOfMeasure): void;
   onOpenCodeDialog(pomId: string): void;
   onOpenRemoveDialog(pomId: string): void;
@@ -45,6 +52,7 @@ export function MeasurementSettingsSheet({
   isReadOnly,
   gradingIssue,
   focusFormula,
+  focusField,
   onUpdatePom,
   onOpenCodeDialog,
   onOpenRemoveDialog,
@@ -54,24 +62,46 @@ export function MeasurementSettingsSheet({
 }: MeasurementSettingsSheetProps) {
   const [stepDraft, setStepDraft] = useState<string | null>(null);
   const [perSizeDrafts, setPerSizeDrafts] = useState<Record<string, string>>({});
+  const [highlightedField, setHighlightedField] = useState<MeasurementSettingsFocusField | null>(null);
   const formulaWrapRef = useRef<HTMLDivElement>(null);
+  const stepWrapRef = useRef<HTMLDivElement>(null);
+  const methodWrapRef = useRef<HTMLDivElement>(null);
 
+  const pomId = pom?.id ?? null;
+  const lastSettingsResetKeyRef = useRef(`${pomId ?? ''}:${isOpen}`);
   useEffect(() => {
-    void pom?.id;
-    void isOpen;
+    const resetKey = `${pomId ?? ''}:${isOpen}`;
+    if (lastSettingsResetKeyRef.current === resetKey) return;
+    lastSettingsResetKeyRef.current = resetKey;
     setStepDraft(null);
     setPerSizeDrafts({});
-  }, [pom?.id, isOpen]);
+  }, [pomId, isOpen]);
 
   useEffect(() => {
-    void pom?.id;
-    if (isOpen && focusFormula) {
-      requestAnimationFrame(() => {
-        const input = formulaWrapRef.current?.querySelector('input');
-        input?.focus();
-      });
-    }
-  }, [isOpen, focusFormula, pom?.id]);
+    if (!highlightedField) return;
+    const timer = window.setTimeout(() => setHighlightedField(null), VALIDATION_HIGHLIGHT_MS);
+    return () => window.clearTimeout(timer);
+  }, [highlightedField]);
+
+  const effectiveFocusField: MeasurementSettingsFocusField | null =
+    focusField ?? (focusFormula ? 'gradingFormula' : null);
+
+  const lastFocusPomIdRef = useRef<string | null>(pomId);
+  useEffect(() => {
+    if (!isOpen || !effectiveFocusField) return;
+    lastFocusPomIdRef.current = pomId;
+    setHighlightedField(effectiveFocusField);
+    const frame = requestAnimationFrame(() => {
+      const wrap =
+        effectiveFocusField === 'gradingFormula'
+          ? formulaWrapRef.current
+          : effectiveFocusField === 'stepIncrement'
+            ? stepWrapRef.current
+            : methodWrapRef.current;
+      focusElementSafely(wrap, { isReadOnly, fallbackEl: wrap });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [isOpen, effectiveFocusField, isReadOnly, pomId]);
 
   if (!pom) return null;
 
@@ -87,7 +117,7 @@ export function MeasurementSettingsSheet({
         {/* Code and pins */}
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-surface p-4">
           <div className="flex flex-col gap-1">
-            <span className="text-[13px] text-muted">Measurement code</span>
+            <span className="text-meta text-muted">Measurement code</span>
             <span className="font-mono text-body font-bold text-text">{pom.pomCode}</span>
           </div>
           {!isReadOnly && (
@@ -106,14 +136,24 @@ export function MeasurementSettingsSheet({
           onChange={(name) => onUpdatePom(pom.id, (cur) => ({ ...cur, name }))}
         />
 
-        <TextField
-          label="How to measure"
-          multiline
-          placeholder="Say where to place the tape on the flat garment"
-          value={pom.measurementMethod}
-          isReadOnly={isReadOnly}
-          onChange={(measurementMethod) => onUpdatePom(pom.id, (cur) => ({ ...cur, measurementMethod }))}
-        />
+        <div
+          ref={methodWrapRef}
+          tabIndex={-1}
+          data-validation-highlight={highlightedField === 'measurementMethod' ? 'true' : undefined}
+          className={`rounded-card outline-hidden ${highlightedField === 'measurementMethod' ? `${VALIDATION_HIGHLIGHT_RING} p-2` : ''}`}
+        >
+          <TextField
+            label="How to measure"
+            multiline
+            placeholder="Say where to place the tape on the flat garment"
+            value={pom.measurementMethod}
+            isReadOnly={isReadOnly}
+            onChange={(measurementMethod) => onUpdatePom(pom.id, (cur) => ({ ...cur, measurementMethod }))}
+            onBlur={() => {
+              if (highlightedField === 'measurementMethod') setHighlightedField(null);
+            }}
+          />
+        </div>
 
         {/* Type */}
         <Select
@@ -153,21 +193,36 @@ export function MeasurementSettingsSheet({
           </Select>
 
           {pom.gradingMethod !== 'manual' && (
-            <TextField
-              label={`Step (${pom.unit})`}
-              inputMode="decimal"
-              value={stepDisplay}
-              isReadOnly={isReadOnly}
-              onChange={(raw) => {
-                setStepDraft(raw);
-                onUpdatePom(pom.id, (cur) => ({ ...cur, stepIncrement: parseSignedDecimal(raw) }));
-              }}
-              onBlur={() => setStepDraft(null)}
-            />
+            <div
+              ref={stepWrapRef}
+              tabIndex={-1}
+              data-validation-highlight={highlightedField === 'stepIncrement' ? 'true' : undefined}
+              className={`rounded-card outline-hidden ${highlightedField === 'stepIncrement' ? `${VALIDATION_HIGHLIGHT_RING} p-2` : ''}`}
+            >
+              <TextField
+                label={`Step (${pom.unit})`}
+                inputMode="decimal"
+                value={stepDisplay}
+                isReadOnly={isReadOnly}
+                onChange={(raw) => {
+                  setStepDraft(raw);
+                  onUpdatePom(pom.id, (cur) => ({ ...cur, stepIncrement: parseSignedDecimal(raw) }));
+                }}
+                onBlur={() => {
+                  setStepDraft(null);
+                  if (highlightedField === 'stepIncrement') setHighlightedField(null);
+                }}
+              />
+            </div>
           )}
 
           {pom.gradingMethod === 'formula' && (
-            <div ref={formulaWrapRef} className="flex flex-col gap-2">
+            <div
+              ref={formulaWrapRef}
+              tabIndex={-1}
+              data-validation-highlight={highlightedField === 'gradingFormula' ? 'true' : undefined}
+              className={`flex flex-col gap-2 rounded-card outline-hidden ${highlightedField === 'gradingFormula' ? `${VALIDATION_HIGHLIGHT_RING} p-2` : ''}`}
+            >
               <TextField
                 label={`Formula (${pom.gradingFormulaUnit ?? pom.unit})`}
                 description="Try BASE + INDEX * STEP. Use underscores in place of dashes for another code."
@@ -180,13 +235,16 @@ export function MeasurementSettingsSheet({
                     gradingFormula: raw.slice(0, MEASUREMENT_FORMULA_LIMIT),
                   }))
                 }
+                onBlur={() => {
+                  if (highlightedField === 'gradingFormula') setHighlightedField(null);
+                }}
               />
             </div>
           )}
 
           {pom.gradingMethod === 'asymmetric_per_size' && (
             <div className="flex flex-col gap-3">
-              <p className="text-[15px] text-muted">
+              <p className="text-label text-muted">
                 Enter the change from the next size closer to the starting size. Use a minus sign for smaller steps.
               </p>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
@@ -224,7 +282,7 @@ export function MeasurementSettingsSheet({
                     );
                   })}
               </div>
-              {gradingIssue && <p className="text-[15px] text-danger">{gradingIssue}</p>}
+              {gradingIssue && <p className="text-label text-danger">{gradingIssue}</p>}
             </div>
           )}
         </div>
@@ -232,7 +290,7 @@ export function MeasurementSettingsSheet({
         {/* Verification status */}
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-surface p-4">
           <div className="flex flex-col gap-1">
-            <span className="text-[13px] text-muted">Check status</span>
+            <span className="text-meta text-muted">Check status</span>
             <StatusChip tone={pom.baseSizeValue.verificationStatus === 'unverified' ? 'todo' : 'done'}>
               {VERIFICATION_STATUS_LABELS[pom.baseSizeValue.verificationStatus]}
             </StatusChip>
@@ -254,7 +312,7 @@ export function MeasurementSettingsSheet({
 
         {/* Drawing pins */}
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-surface p-4">
-          <div className="flex items-center gap-2 text-[15px] text-text">
+          <div className="flex items-center gap-2 text-label text-text">
             <Link2 className="size-4 text-accent" aria-hidden />
             <span>
               {pom.linkedDrawingAnnotationIds.length === 0

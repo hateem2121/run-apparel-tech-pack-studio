@@ -117,16 +117,16 @@ import { validateTechPackProject } from './validationEngine';
 // 1. PAPER GEOMETRY & TYPOGRAPHIC CONSTANTS (Prompt 08 §§8–10)
 // ============================================================================
 
-export const PAPER_DIMENSIONS_PT: Record<PdfPaperSize, { widthPt: number; heightPt: number }> = {
+const PAPER_DIMENSIONS_PT: Record<PdfPaperSize, { widthPt: number; heightPt: number }> = {
   A4: { widthPt: 595.28, heightPt: 841.89 },
   LETTER: { widthPt: 612.0, heightPt: 792.0 },
 };
 
-export const PAGE_MARGIN_PT = 36;
-export const HEADER_ZONE_HEIGHT_PT = 40;
-export const FOOTER_ZONE_HEIGHT_PT = 30;
+const PAGE_MARGIN_PT = 36;
+const HEADER_ZONE_HEIGHT_PT = 40;
+const FOOTER_ZONE_HEIGHT_PT = 30;
 
-export function getPageDimensionsPt(
+function getPageDimensionsPt(
   paperSize: PdfPaperSize,
   orientation: PdfPageOrientation,
 ): { widthPt: number; heightPt: number; contentWidthPt: number; contentTopY: number; contentBottomY: number } {
@@ -143,14 +143,14 @@ export function getPageDimensionsPt(
  * Strips any internal server filesystem paths (`/tmp/...`), database IDs, or tokens
  * from import provenance filenames or notes (Prompt 08 §22).
  */
-export function sanitizeProvenanceFilename(rawName?: string | null): string {
+function sanitizeProvenanceFilename(rawName?: string | null): string {
   if (!rawName) return 'Unspecified Source';
   const cleaned = rawName.replace(/\\/g, '/');
   const base = path.posix.basename(cleaned);
   return preparePdfText(base || 'Source Document');
 }
 
-export function formatVerificationBadge(
+function formatVerificationBadge(
   status?: VerificationStatus,
   importProvenance?: ImportFieldProvenance,
   isManualOverride?: boolean,
@@ -184,7 +184,7 @@ export function formatVerificationBadge(
   return tags.join(' · ');
 }
 
-export function formatTraceableStringForPdf(ts: TraceableString | undefined | null, includeProvenance = false): string {
+function formatTraceableStringForPdf(ts: TraceableString | undefined | null, includeProvenance = false): string {
   if (!ts || ts.value === null || ts.value.trim() === '') {
     return 'MISSING (—)';
   }
@@ -193,7 +193,7 @@ export function formatTraceableStringForPdf(ts: TraceableString | undefined | nu
   return `${base} [${formatVerificationBadge(ts.verificationStatus, ts.importProvenance)}]`;
 }
 
-export function formatTraceableNumberForPdf(
+function formatTraceableNumberForPdf(
   tn: TraceableNumber | undefined | null,
   precisionDecimals = 2,
   unit?: string,
@@ -256,9 +256,10 @@ export interface CapturedExportSourceSnapshot {
   documentStatusLabel: PdfDocumentStatusLabel;
   statusJustification: string;
   isDraftOrUnapproved: boolean;
+  omitRevisionHistory?: boolean;
 }
 
-export function computeAuthoritativeDocumentStatus(
+function computeAuthoritativeDocumentStatus(
   project: TechPackProject,
   submissions: ExportSubmissionMetadata[],
   sourceType: PdfExportSourceType,
@@ -410,6 +411,8 @@ export function captureConsistentExportSource(params: {
   explicitSubmissionState?: string | null;
   explicitFactoryApprovalStatus?: 'not_approved' | 'factory_approved' | null;
   useProvidedProject?: boolean;
+  useProvidedProjectSnapshot?: boolean;
+  omitRevisionHistory?: boolean;
 }): CapturedExportSourceSnapshot {
   const sourceType = params.sourceType ?? 'live_draft';
   const useProvidedProject = params.useProvidedProject ?? false;
@@ -437,18 +440,21 @@ export function captureConsistentExportSource(params: {
     const sub = params.sourceReferenceId
       ? params.submissions.find((s) => s.id === params.sourceReferenceId)
       : params.submissions[0];
-    if (!sub) {
-      throw new Error(`Requested submitted project snapshot "${params.sourceReferenceId ?? 'latest'}" was not found.`);
-    }
-    if (useProvidedProject) {
+    if (sub) {
+      if (useProvidedProject) {
+        resolvedProject = JSON.parse(JSON.stringify(params.project)) as TechPackProject;
+      } else {
+        if (typeof sub.immutablePayloadJson !== 'string' || sub.immutablePayloadJson.length === 0) {
+          throw new Error(`Requested submitted project snapshot "${sub.id}" is missing its immutable payload.`);
+        }
+        resolvedProject = JSON.parse(sub.immutablePayloadJson) as TechPackProject;
+      }
+      sourceReferenceId = sub.id;
+    } else if (params.useProvidedProjectSnapshot && params.submissions.length === 0) {
       resolvedProject = JSON.parse(JSON.stringify(params.project)) as TechPackProject;
     } else {
-      if (typeof sub.immutablePayloadJson !== 'string' || sub.immutablePayloadJson.length === 0) {
-        throw new Error(`Requested submitted project snapshot "${sub.id}" is missing its immutable payload.`);
-      }
-      resolvedProject = JSON.parse(sub.immutablePayloadJson) as TechPackProject;
+      throw new Error(`Requested submitted project snapshot "${params.sourceReferenceId ?? 'latest'}" was not found.`);
     }
-    sourceReferenceId = sub.id;
   } else {
     resolvedProject = JSON.parse(JSON.stringify(params.project)) as TechPackProject;
   }
@@ -481,6 +487,7 @@ export function captureConsistentExportSource(params: {
     documentStatusLabel: statusInfo.statusLabel,
     statusJustification: statusInfo.justification,
     isDraftOrUnapproved: statusInfo.isDraftOrUnapproved,
+    omitRevisionHistory: params.omitRevisionHistory === true ? true : undefined,
   };
 }
 
@@ -488,7 +495,7 @@ export function captureConsistentExportSource(params: {
 // 3. CATEGORY-AWARE SECTION APPLICABILITY & READINESS AUDIT (Prompt 08 §§7, 13, 20)
 // ============================================================================
 
-export interface SectionApplicabilityEvaluation {
+interface SectionApplicabilityEvaluation {
   sectionId: PdfSectionId;
   includedInOutput: boolean;
   reason: string;
@@ -497,7 +504,7 @@ export interface SectionApplicabilityEvaluation {
   listedInGapSummary?: boolean;
 }
 
-export function evaluateCategoryAwareSections(
+function evaluateCategoryAwareSections(
   project: TechPackProject,
   config: PdfDocumentConfiguration,
 ): SectionApplicabilityEvaluation[] {
@@ -663,7 +670,7 @@ export function evaluateCategoryAwareSections(
 // 4. VECTOR DRAWING & CALLOUT LINK RESOLUTION (Prompt 08 §§12–13)
 // ============================================================================
 
-export interface ResolvedDrawingCalloutLegendEntry {
+interface ResolvedDrawingCalloutLegendEntry {
   annotationId: string;
   badgeNumber: number;
   annotationKind: DrawingAnnotation['annotationKind'];
@@ -680,7 +687,7 @@ export interface ResolvedDrawingCalloutLegendEntry {
   brokenLinkDetail?: string;
 }
 
-export interface PdfVectorPrimitive {
+interface PdfVectorPrimitive {
   kind: 'rect' | 'ellipse' | 'line' | 'polygon' | 'svg_path' | 'text';
   x: number;
   y: number;
@@ -1306,7 +1313,7 @@ export function resolveDrawingForPdf(
 // 5. TYPED DOCUMENT LAYOUT & PAGINATION MODEL (Prompt 08 §§5, 9, 10, 11)
 // ============================================================================
 
-export interface PdfTableColumnModel {
+interface PdfTableColumnModel {
   key: string;
   header: string;
   widthPt: number;
@@ -1326,7 +1333,7 @@ export interface PdfTableBlockModel {
   rowLanguages?: Array<Partial<Record<string, string>>>;
 }
 
-export interface PdfKeyValueGridBlockModel {
+interface PdfKeyValueGridBlockModel {
   kind: 'key_value_grid';
   title?: string;
   showsPackIdentity?: true;
@@ -1334,25 +1341,25 @@ export interface PdfKeyValueGridBlockModel {
   columnsCount: 1 | 2 | 3 | 4;
 }
 
-export interface PdfWarningCalloutBlockModel {
+interface PdfWarningCalloutBlockModel {
   kind: 'warning_box';
   title: string;
   items: string[];
 }
 
-export interface PdfDrawingBlockModel {
+interface PdfDrawingBlockModel {
   kind: 'drawing_panel';
   drawing: ResolvedPdfTechnicalDrawing;
   notesInDrawingsSection?: boolean;
 }
 
-export interface PdfImageGalleryItemModel {
+interface PdfImageGalleryItemModel {
   assetId: string;
   caption: string;
   subcaption?: string;
 }
 
-export interface PdfImageGalleryBlockModel {
+interface PdfImageGalleryBlockModel {
   kind: 'image_gallery';
   title: string;
   items: PdfImageGalleryItemModel[];
@@ -1404,7 +1411,7 @@ export type PdfSectionContentBlock =
   | PdfDrawingBlockModel
   | PdfImageGalleryBlockModel;
 
-export interface PdfLogicalSectionModel {
+interface PdfLogicalSectionModel {
   sectionId: PdfSectionId;
   sectionCode: string;
   stepName: string;
@@ -1414,7 +1421,7 @@ export interface PdfLogicalSectionModel {
   blocks: PdfSectionContentBlock[];
 }
 
-export type PdfPublishWarningCategory = 'validation_error' | 'validation_warning' | 'missing_section' | 'broken_link';
+type PdfPublishWarningCategory = 'validation_error' | 'validation_warning' | 'missing_section' | 'broken_link';
 
 export interface PdfPublishWarningItem {
   code: string;
@@ -1424,7 +1431,7 @@ export interface PdfPublishWarningItem {
   message: string;
 }
 
-export interface PdfPublishWarningSummary {
+interface PdfPublishWarningSummary {
   validationErrors: number;
   validationWarnings: number;
   missingSections: number;
@@ -3057,7 +3064,9 @@ export function buildTypedDocumentLayoutModel(
           ],
         });
       }
-      const materialsWithRecords = (project.materials ?? []).filter((material) => material.compliance);
+      const materialsWithRecords = (project.materials ?? []).flatMap((material) =>
+        material.compliance ? [{ material, record: material.compliance }] : [],
+      );
       if (materialsWithRecords.length > 0) {
         blocks.push({
           kind: 'table',
@@ -3070,52 +3079,46 @@ export function buildTypedDocumentLayoutModel(
             { key: 'certs', header: 'Certificates', widthPt: contentWidthPt * 0.3, align: 'left' },
             { key: 'tests', header: 'Test reports', widthPt: contentWidthPt * 0.3, align: 'left' },
           ],
-          rows: materialsWithRecords.flatMap((material) => {
-            const record = material.compliance;
-            if (!record) return [];
-            return [
-              {
-                material: preparePdfText(`${material.materialCode} ${material.materialName}`),
-                chem: preparePdfText(
-                  `PFAS: ${PFAS_STATUS_LABELS[record.pfasStatus]}. Restricted substances: ${
-                    record.rslStatus === 'conforms'
-                      ? 'conforms'
-                      : record.rslStatus === 'does_not_conform'
-                        ? 'DOES NOT CONFORM'
-                        : 'not assessed'
-                  } (${record.rslReference}).`,
-                ),
-                certs: preparePdfText(
-                  record.certificates.length === 0
-                    ? 'None recorded'
-                    : record.certificates
-                        .map((certificate) => {
-                          const state = certificateState(certificate, today);
-                          return `${certificateLabel(certificate)} ${certificate.certificateNumber}${certificate.validUntil ? `, until ${certificate.validUntil}` : ''}${state === 'expired' ? ' (EXPIRED)' : state === 'expiring' ? ' (expires soon)' : ''}`;
-                        })
-                        .join('; '),
-                ),
-                tests: preparePdfText(
-                  record.testReports.length === 0
-                    ? 'None recorded'
-                    : record.testReports
-                        .map(
-                          (report) =>
-                            `${TEST_SCOPE_LABELS[report.scope]}: ${report.result === 'see_report' ? 'see report' : report.result.toUpperCase()}${report.measuredValue === null ? '' : ` ${report.measuredValue} ${report.unit === 'mg_kg' ? 'mg/kg' : report.unit === 'percent' ? '%' : report.unit}`}${report.issuedOn ? ` (${report.issuedOn}${report.laboratory ? `, ${report.laboratory}` : ''})` : ''}`,
-                        )
-                        .join('; '),
-                ),
-              },
-            ];
+          rows: materialsWithRecords.map(({ material, record }) => {
+            return {
+              material: preparePdfText(`${material.materialCode} ${material.materialName}`),
+              chem: preparePdfText(
+                `PFAS: ${PFAS_STATUS_LABELS[record.pfasStatus]}. Restricted substances: ${
+                  record.rslStatus === 'conforms'
+                    ? 'conforms'
+                    : record.rslStatus === 'does_not_conform'
+                      ? 'DOES NOT CONFORM'
+                      : 'not assessed'
+                } (${record.rslReference}).`,
+              ),
+              certs: preparePdfText(
+                record.certificates.length === 0
+                  ? 'None recorded'
+                  : record.certificates
+                      .map((certificate) => {
+                        const state = certificateState(certificate, today);
+                        return `${certificateLabel(certificate)} ${certificate.certificateNumber}${certificate.validUntil ? `, until ${certificate.validUntil}` : ''}${state === 'expired' ? ' (EXPIRED)' : state === 'expiring' ? ' (expires soon)' : ''}`;
+                      })
+                      .join('; '),
+              ),
+              tests: preparePdfText(
+                record.testReports.length === 0
+                  ? 'None recorded'
+                  : record.testReports
+                      .map(
+                        (report) =>
+                          `${TEST_SCOPE_LABELS[report.scope]}: ${report.result === 'see_report' ? 'see report' : report.result.toUpperCase()}${report.measuredValue === null ? '' : ` ${report.measuredValue} ${report.unit === 'mg_kg' ? 'mg/kg' : report.unit === 'percent' ? '%' : report.unit}`}${report.issuedOn ? ` (${report.issuedOn}${report.laboratory ? `, ${report.laboratory}` : ''})` : ''}`,
+                      )
+                      .join('; '),
+              ),
+            };
           }),
         });
-        const sourcingRows = materialsWithRecords.flatMap((material) => {
-          const compliance = material.compliance;
-          if (!compliance) return [];
-          return compliance.fiberSourcing
+        const sourcingRows = materialsWithRecords.flatMap(({ material, record }) =>
+          record.fiberSourcing
             .filter((entry) => entry.recycledPct > 0 || entry.organicPct > 0)
             .map((entry) => {
-              const certificate = compliance.certificates.find((item) => item.id === entry.certificateId);
+              const certificate = record.certificates.find((item) => item.id === entry.certificateId);
               return {
                 material: preparePdfText(material.materialCode),
                 fibre: preparePdfText(entry.fiberName),
@@ -3129,8 +3132,8 @@ export function buildTypedDocumentLayoutModel(
                     : 'No certificate linked',
                 ),
               };
-            });
-        });
+            }),
+        );
         if (sourcingRows.length > 0) {
           blocks.push({
             kind: 'table',
@@ -3153,8 +3156,8 @@ export function buildTypedDocumentLayoutModel(
             rows: sourcingRows,
           });
         }
-        const chainRows = materialsWithRecords.flatMap((material) =>
-          (material.compliance?.supplyChain ?? []).map((entry) => ({
+        const chainRows = materialsWithRecords.flatMap(({ material, record }) =>
+          record.supplyChain.map((entry) => ({
             material: preparePdfText(material.materialCode),
             stage: preparePdfText(SUPPLY_CHAIN_TIER_LABELS[entry.tier]),
             supplier: preparePdfText(supplierName(entry.name, '-')),
@@ -3569,34 +3572,33 @@ export function buildTypedDocumentLayoutModel(
             { key: 'status', header: 'Lab dip', widthPt: contentWidthPt * 0.24, align: 'left' },
             { key: 'delta', header: 'Approved ΔE', widthPt: contentWidthPt * 0.18, align: 'left', isMonospace: true },
           ],
-          rows: dipColours.flatMap((colorway) => {
+          rows: dipColours.map((colorway) => {
             const approved = approvedLabDip(colorway);
             const latestDip = sortedLabDips(colorway).at(-1);
-            if (!latestDip) return [];
             const option = approved?.options.find((entry) => entry.code === approved.approvedOptionCode);
             const tol = colorway.colourTolerance;
             const within = option ? evaluateLabDipOption(option, tol).withinTolerance : null;
-            return [
-              {
-                colour: preparePdfText(`${colorway.code} ${colorway.name}`),
-                standard: preparePdfText(colorway.pantoneOrColorRef.value || '-'),
-                tolerance: preparePdfText(
-                  tol
-                    ? `${tol.formula.replace(/_/g, ' ').toUpperCase()} ${tol.primaryLight} ${tol.primaryMax}${tol.secondaryLight ? `, ${tol.secondaryLight} ${tol.secondaryMax ?? '-'}` : ''}`
-                    : 'Not set',
-                ),
-                status: preparePdfText(
-                  approved
-                    ? `Approved: round ${approved.roundNumber}, option ${approved.approvedOptionCode ?? '?'}${approved.millName ? ` (${approved.millName})` : ''}`
-                    : `Round ${latestDip.roundNumber}: ${latestDip.decision}`,
-                ),
-                delta: preparePdfText(
-                  option
-                    ? `${option.deltaEPrimary ?? '-'} / ${option.deltaESecondary ?? '-'}${within === false ? ' OUTSIDE' : ''}`
+            return {
+              colour: preparePdfText(`${colorway.code} ${colorway.name}`),
+              standard: preparePdfText(colorway.pantoneOrColorRef.value || '-'),
+              tolerance: preparePdfText(
+                tol
+                  ? `${tol.formula.replace(/_/g, ' ').toUpperCase()} ${tol.primaryLight} ${tol.primaryMax}${tol.secondaryLight ? `, ${tol.secondaryLight} ${tol.secondaryMax ?? '-'}` : ''}`
+                  : 'Not set',
+              ),
+              status: preparePdfText(
+                approved
+                  ? `Approved: round ${approved.roundNumber}, option ${approved.approvedOptionCode ?? '?'}${approved.millName ? ` (${approved.millName})` : ''}`
+                  : latestDip
+                    ? `Round ${latestDip.roundNumber}: ${latestDip.decision}`
                     : '-',
-                ),
-              },
-            ];
+              ),
+              delta: preparePdfText(
+                option
+                  ? `${option.deltaEPrimary ?? '-'} / ${option.deltaESecondary ?? '-'}${within === false ? ' OUTSIDE' : ''}`
+                  : '-',
+              ),
+            };
           }),
         });
       }
@@ -3624,6 +3626,10 @@ export function buildTypedDocumentLayoutModel(
         }
       }
     } else if (secId === 'revisions') {
+      const revisionsConfig = config.sections.find((s) => s.sectionId === 'revisions');
+      if (snapshot.omitRevisionHistory || (revisions.length === 0 && revisionsConfig?.included === false)) {
+        continue;
+      }
       const revRows =
         revisions.length > 0
           ? revisions.map((r) => ({
@@ -3924,7 +3930,7 @@ function fitSingleLineToWidth(text: string, font: PDFFont, size: number, maxWidt
   return `${out}...`;
 }
 
-export interface PdfResolvedBinaryAsset {
+interface PdfResolvedBinaryAsset {
   assetId: string;
   fileName: string;
   mimeType: string;
@@ -4186,7 +4192,7 @@ export async function renderTechPackPdfDocument(
   for (const sec of layoutModel.sections) {
     tags.enter('Sect');
     const previous = trackedPages.at(-1);
-    const canShare =
+    const shareTarget =
       useCompactLayout &&
       previous !== undefined &&
       previousSectionEnd !== undefined &&
@@ -4194,15 +4200,22 @@ export async function renderTechPackPdfDocument(
       !previous.sectionIds.includes('drawings') &&
       !previous.sectionIds.includes('cover') &&
       sec.sectionId !== 'drawings' &&
-      previousSectionEnd - previous.contentBottomY >= COMPACT_SHARE_MIN_SPACE_PT;
-    let { tracked, cursorY } =
-      canShare && previous && previousSectionEnd !== undefined
-        ? {
-            tracked: previous,
-            cursorY: drawSectionBanner(previous.page, previous.contentWidthPt, previousSectionEnd - 14, sec, false),
-          }
-        : createNewPage(sec.preferredOrientation, sec, false);
-    if (canShare) {
+      previousSectionEnd - previous.contentBottomY >= COMPACT_SHARE_MIN_SPACE_PT
+        ? { tracked: previous, sectionEnd: previousSectionEnd }
+        : null;
+    let { tracked, cursorY } = shareTarget
+      ? {
+          tracked: shareTarget.tracked,
+          cursorY: drawSectionBanner(
+            shareTarget.tracked.page,
+            shareTarget.tracked.contentWidthPt,
+            shareTarget.sectionEnd - 14,
+            sec,
+            false,
+          ),
+        }
+      : createNewPage(sec.preferredOrientation, sec, false);
+    if (shareTarget) {
       tracked.sectionIds.push(sec.sectionId);
       tracked.sectionTitles.push(sec.sectionTitle);
       if (!sectionFirstPageMap.has(sec.sectionId)) sectionFirstPageMap.set(sec.sectionId, trackedPages.length);
@@ -4614,14 +4627,14 @@ export async function renderTechPackPdfDocument(
         const clipH = Math.max(10, canvasBoxH - 14);
         tags.startFigure(
           tracked.page,
-          [
+          `${[
             `${rd.title}, ${rd.viewType} view`,
             ...(includesMeasurementTable ? ['See the measurement table for dimensions'] : []),
             ...(noteCount === 1 && !block.notesInDrawingsSection ? ['One numbered note follows the drawing'] : []),
             ...(noteCount > 1 && !block.notesInDrawingsSection
               ? [`${noteCount} numbered notes follow the drawing`]
               : []),
-          ].join('. ') + '.',
+          ].join('. ')}.`,
         );
         tracked.page.pushOperators(
           pushGraphicsState(),

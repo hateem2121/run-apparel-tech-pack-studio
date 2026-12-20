@@ -93,6 +93,7 @@ test.describe('alerts', () => {
   test('marking one read lowers the count in the header', async ({ page }) => {
     await alertForAlpha(page);
     await openHome(page);
+    await expect(alertsButton(page)).toHaveText(/\(\d+\)/);
     const before = await unreadInHeader(page);
     expect(before).toBeGreaterThan(0);
     await alertsButton(page).click();

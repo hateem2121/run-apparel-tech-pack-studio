@@ -2,8 +2,6 @@ import { z } from 'zod';
 import { PdfDocumentConfigurationSchema } from './pdfPublishingSchemas';
 import { ProductCategoryIdSchema, ProjectAssetCategorySchema, WorkspaceRoleSchema } from './schemas';
 
-export const SUBMISSION_WORKFLOW_SCHEMA_VERSION = '1.0.0' as const;
-
 /**
  * Explicit Submission Lifecycle States (Prompt 09 §4).
  * Strictly separated from:
@@ -11,7 +9,7 @@ export const SUBMISSION_WORKFLOW_SCHEMA_VERSION = '1.0.0' as const;
  * - Technical review decision (append-only reviewer records)
  * - Factory / manufacturing approval (separate status requiring explicit evidence)
  */
-export const SubmissionWorkflowStateSchema = z.enum([
+const SubmissionWorkflowStateSchema = z.enum([
   'submitted_awaiting_review',
   'in_technical_review',
   'revision_requested',
@@ -26,22 +24,21 @@ export type SubmissionWorkflowState = z.infer<typeof SubmissionWorkflowStateSche
  * Factory / Manufacturing Approval Status (Prompt 09 §5).
  * NEVER inferred from `staff_accepted`.
  */
-export const FactoryApprovalStatusSchema = z.enum(['not_approved', 'factory_approved']);
+const FactoryApprovalStatusSchema = z.enum(['not_approved', 'factory_approved']);
 export type FactoryApprovalStatus = z.infer<typeof FactoryApprovalStatusSchema>;
 
-export const FactoryApprovalEvidenceSchema = z.object({
+const FactoryApprovalEvidenceSchema = z.object({
   approvedByUserId: z.string().min(1),
   approvedByName: z.string().min(1),
   approvedAt: z.string(),
   verificationBasis: z.string().min(10).max(400),
   sampleOrEvidenceRef: z.string().min(3).max(200),
 });
-export type FactoryApprovalEvidence = z.infer<typeof FactoryApprovalEvidenceSchema>;
 
-export const ReviewDecisionActionSchema = z.enum(['comment_only', 'revision_requested', 'staff_accepted']);
+const ReviewDecisionActionSchema = z.enum(['comment_only', 'revision_requested', 'staff_accepted']);
 export type ReviewDecisionAction = z.infer<typeof ReviewDecisionActionSchema>;
 
-export const ReviewDecisionLogTypeSchema = z.enum([
+const ReviewDecisionLogTypeSchema = z.enum([
   'comment_only',
   'revision_requested',
   'staff_accepted',
@@ -51,9 +48,8 @@ export const ReviewDecisionLogTypeSchema = z.enum([
   'superseded',
   'archived',
 ]);
-export type ReviewDecisionLogType = z.infer<typeof ReviewDecisionLogTypeSchema>;
 
-export const StructuredFeedbackCategorySchema = z.enum([
+const StructuredFeedbackCategorySchema = z.enum([
   'measurement_clarification',
   'grading_correction',
   'bom_material_clarification',
@@ -67,7 +63,7 @@ export const StructuredFeedbackCategorySchema = z.enum([
 ]);
 export type StructuredFeedbackCategory = z.infer<typeof StructuredFeedbackCategorySchema>;
 
-export const FeedbackPrioritySchema = z.enum(['low', 'normal', 'high', 'critical']);
+const FeedbackPrioritySchema = z.enum(['low', 'normal', 'high', 'critical']);
 export type FeedbackPriority = z.infer<typeof FeedbackPrioritySchema>;
 
 export const FeedbackSectionSchema = z.enum([
@@ -87,7 +83,7 @@ export const FeedbackSectionSchema = z.enum([
 ]);
 export type FeedbackSection = z.infer<typeof FeedbackSectionSchema>;
 
-export const FeedbackEntityTypeSchema = z.enum([
+const FeedbackEntityTypeSchema = z.enum([
   'pom',
   'material',
   'bom',
@@ -104,27 +100,24 @@ export const FeedbackEntityTypeSchema = z.enum([
 ]);
 export type FeedbackEntityType = z.infer<typeof FeedbackEntityTypeSchema>;
 
-export const FeedbackStatusSchema = z.enum([
+const FeedbackStatusSchema = z.enum([
   'open',
   'customer_addressed',
   'reviewer_verified',
   'wont_fix_explained',
   'deferred',
 ]);
-export type FeedbackStatus = z.infer<typeof FeedbackStatusSchema>;
 
-export const CustomerFeedbackResponseStatusSchema = z.enum([
+const CustomerFeedbackResponseStatusSchema = z.enum([
   'pending',
   'addressed_by_customer',
   'needs_clarification',
   'acknowledged',
 ]);
-export type CustomerFeedbackResponseStatus = z.infer<typeof CustomerFeedbackResponseStatusSchema>;
 
-export const ReviewerVerificationStatusSchema = z.enum(['unverified', 'verified_resolved', 'still_open']);
-export type ReviewerVerificationStatus = z.infer<typeof ReviewerVerificationStatusSchema>;
+const ReviewerVerificationStatusSchema = z.enum(['unverified', 'verified_resolved', 'still_open']);
 
-export const DrawingFeedbackReferenceSchema = z.object({
+const DrawingFeedbackReferenceSchema = z.object({
   drawingId: z.string().min(1),
   drawingTitle: z.string().max(140).default(''),
   viewType: z.enum(['front', 'back', 'side', 'detail', 'interior']),
@@ -140,7 +133,7 @@ export const DrawingFeedbackReferenceSchema = z.object({
 });
 export type DrawingFeedbackReference = z.infer<typeof DrawingFeedbackReferenceSchema>;
 
-export const FeedbackResolutionHistoryEntrySchema = z.object({
+const FeedbackResolutionHistoryEntrySchema = z.object({
   id: z.string().min(1),
   timestamp: z.string(),
   actorUserId: z.string().min(1),
@@ -152,7 +145,7 @@ export const FeedbackResolutionHistoryEntrySchema = z.object({
 });
 export type FeedbackResolutionHistoryEntry = z.infer<typeof FeedbackResolutionHistoryEntrySchema>;
 
-export const StructuredFeedbackItemSchema = z.object({
+const StructuredFeedbackItemSchema = z.object({
   id: z.string().min(1),
   submissionId: z.string().min(1),
   projectId: z.string().min(1),
@@ -187,7 +180,7 @@ export const StructuredFeedbackItemSchema = z.object({
 });
 export type StructuredFeedbackItem = z.infer<typeof StructuredFeedbackItemSchema>;
 
-export const SubmissionFrozenAssetSchema = z.object({
+const SubmissionFrozenAssetSchema = z.object({
   id: z.string().min(1),
   submissionId: z.string().min(1),
   projectId: z.string().min(1),
@@ -205,7 +198,7 @@ export const SubmissionFrozenAssetSchema = z.object({
 });
 export type SubmissionFrozenAsset = z.infer<typeof SubmissionFrozenAssetSchema>;
 
-export const SubmissionReviewDecisionRecordSchema = z.object({
+const SubmissionReviewDecisionRecordSchema = z.object({
   id: z.string().min(1),
   submissionId: z.string().min(1),
   projectId: z.string().min(1),
@@ -223,14 +216,9 @@ export const SubmissionReviewDecisionRecordSchema = z.object({
 });
 export type SubmissionReviewDecisionRecord = z.infer<typeof SubmissionReviewDecisionRecordSchema>;
 
-export const SubmissionRetentionPolicyStateSchema = z.enum([
-  'retained_immutable',
-  'workspace_hidden',
-  'archived_retained',
-]);
-export type SubmissionRetentionPolicyState = z.infer<typeof SubmissionRetentionPolicyStateSchema>;
+const SubmissionRetentionPolicyStateSchema = z.enum(['retained_immutable', 'workspace_hidden', 'archived_retained']);
 
-export const EnrichedSubmissionSummarySchema = z.object({
+const EnrichedSubmissionSummarySchema = z.object({
   id: z.string().min(1),
   projectId: z.string().min(1),
   organizationId: z.string().min(1),
@@ -283,7 +271,7 @@ export const EnrichedSubmissionSummarySchema = z.object({
 });
 export type EnrichedSubmissionSummary = z.infer<typeof EnrichedSubmissionSummarySchema>;
 
-export const WorkflowNotificationEventTypeSchema = z.enum([
+const WorkflowNotificationEventTypeSchema = z.enum([
   'submission_received',
   'review_started',
   'reviewer_assigned',
@@ -297,7 +285,7 @@ export const WorkflowNotificationEventTypeSchema = z.enum([
 ]);
 export type WorkflowNotificationEventType = z.infer<typeof WorkflowNotificationEventTypeSchema>;
 
-export const WorkflowNotificationRecordSchema = z.object({
+const WorkflowNotificationRecordSchema = z.object({
   id: z.string().min(1),
   recipientUserId: z.string().nullable().default(null),
   recipientRole: WorkspaceRoleSchema.nullable().default(null),
@@ -332,7 +320,6 @@ export const CreateSubmissionRequestSchema = z.object({
   confirmedByUser: z.boolean().default(true),
   idempotencyKey: z.string().min(4).max(120).optional(),
 });
-export type CreateSubmissionRequest = z.infer<typeof CreateSubmissionRequestSchema>;
 export type CreateSubmissionRequestInput = z.input<typeof CreateSubmissionRequestSchema>;
 
 export const RecordReviewDecisionRequestSchema = z.object({
@@ -357,7 +344,6 @@ export const CreateFeedbackRequestSchema = z.object({
   requestedCorrection: z.string().max(1500).default(''),
   evidenceAssetIds: z.array(z.string()).default([]),
 });
-export type CreateFeedbackRequest = z.infer<typeof CreateFeedbackRequestSchema>;
 export type CreateFeedbackRequestInput = z.input<typeof CreateFeedbackRequestSchema>;
 
 export const CustomerRespondFeedbackRequestSchema = z.object({

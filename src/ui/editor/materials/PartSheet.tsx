@@ -63,12 +63,19 @@ export function ConfirmRemovePartDialog({
         <div className="flex flex-col gap-4">
           <p>{details.summary}</p>
           {details.references.length > 0 && (
-            <ul className="flex max-h-48 flex-col gap-1 overflow-y-auto pl-5 text-[15px]">
-              {details.references.slice(0, 5).map((ref) => (
-                <li key={ref} className="list-disc">
-                  {ref}
-                </li>
-              ))}
+            <ul className="flex max-h-48 flex-col gap-1 overflow-y-auto pl-5 text-label">
+              {(() => {
+                const seen = new Map<string, number>();
+                return details.references.slice(0, 5).map((ref) => {
+                  const n = seen.get(ref) ?? 0;
+                  seen.set(ref, n + 1);
+                  return (
+                    <li key={n === 0 ? ref : `${ref}-${n}`} className="list-disc">
+                      {ref}
+                    </li>
+                  );
+                });
+              })()}
               {details.references.length > 5 && (
                 <li className="list-disc">Plus {details.references.length - 5} more</li>
               )}
@@ -203,13 +210,13 @@ export function PartSizeAmountsDialog({
             close();
           }}
         >
-          <p className="text-[15px] text-muted">
+          <p className="text-label text-muted">
             {hasUsual
               ? `Usual amount per garment is ${usual} ${unit}. Leave a size blank to use the usual amount, or type 0 for none.`
               : 'Leave a size blank if its amount is not set yet, or type 0 for none.'}
           </p>
           {error && (
-            <p role="alert" className="text-[15px] text-danger">
+            <p role="alert" className="text-label text-danger">
               {error}
             </p>
           )}
@@ -218,7 +225,7 @@ export function PartSizeAmountsDialog({
               <div key={size.id} className="grid grid-cols-[5rem_minmax(0,1fr)] items-center gap-3">
                 <span className="font-mono text-body font-semibold">{size.code}</span>
                 {isReadOnly ? (
-                  <span className="font-mono text-[15px] text-muted">
+                  <span className="font-mono text-label text-muted">
                     {part.sizeVariants?.[size.code]?.quantityOverride == null
                       ? hasUsual
                         ? `Uses usual (${usual} ${unit})`
@@ -480,7 +487,7 @@ export function PartSheet({
 
             {applicableSizes.length > 0 && (
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <p className="text-[15px] text-muted">
+                <p className="text-label text-muted">
                   {sizeOverrideCount > 0
                     ? `${sizeOverrideCount} ${sizeOverrideCount === 1 ? 'size has' : 'sizes have'} a custom amount.`
                     : 'Every size uses the usual amount.'}

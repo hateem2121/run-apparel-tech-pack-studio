@@ -1,6 +1,6 @@
 import type { HTMLAttributes } from 'react';
 
-export type SkeletonProps = HTMLAttributes<HTMLDivElement> & {
+type SkeletonProps = HTMLAttributes<HTMLDivElement> & {
   variant?: 'block' | 'text' | 'circle';
 };
 
@@ -15,7 +15,7 @@ const VARIANT_CLASSES: Record<NonNullable<SkeletonProps['variant']>, string> = {
  * Uses `.skeleton-shimmer` for motion-safe shimmer and falls back to a static
  * `bg-wash` placeholder under `prefers-reduced-motion: reduce`.
  */
-export function Skeleton({ variant = 'block', className = '', ...props }: SkeletonProps) {
+function Skeleton({ variant = 'block', className = '', ...props }: SkeletonProps) {
   return (
     <div
       aria-hidden="true"
@@ -25,12 +25,12 @@ export function Skeleton({ variant = 'block', className = '', ...props }: Skelet
   );
 }
 
-export function SkeletonText({ className = 'w-full', ...props }: HTMLAttributes<HTMLDivElement>) {
+function SkeletonText({ className = 'w-full', ...props }: HTMLAttributes<HTMLDivElement>) {
   return <Skeleton variant="text" className={className} {...props} />;
 }
 
-export function SkeletonCircle({ className = 'size-10', ...props }: HTMLAttributes<HTMLDivElement>) {
-  return <Skeleton variant="circle" className={className} {...props} />;
+function skeletonKeys(prefix: string, count: number): string[] {
+  return Array.from({ length: count }, (_, offset) => `${prefix}-${offset + 1}`);
 }
 
 /**
@@ -41,8 +41,8 @@ export function SkeletonCircle({ className = 'size-10', ...props }: HTMLAttribut
 export function SkeletonCardGrid({ count = 6 }: { count?: number }) {
   return (
     <div data-testid="skeleton-card-grid" aria-hidden="true" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-      {Array.from({ length: count }, (_, i) => `card-${i}`).map((slot) => (
-        <div key={slot} className="flex min-w-0 flex-col gap-4 rounded-card bg-surface p-5">
+      {skeletonKeys('card', count).map((key) => (
+        <div key={key} className="flex min-w-0 flex-col gap-4 rounded-card bg-surface p-5">
           <div className="flex gap-4">
             <Skeleton className="size-16 rounded-button" />
             <div className="flex min-w-0 flex-1 flex-col gap-2.5 pt-0.5">
@@ -74,7 +74,7 @@ export function SkeletonTableRows({ count = 6 }: { count?: number }) {
     <div data-testid="skeleton-table-rows" aria-hidden="true" className="overflow-x-auto rounded-card bg-surface">
       <table className="w-full min-w-[56rem] border-collapse text-left">
         <thead>
-          <tr className="text-[15px] text-muted">
+          <tr className="text-label text-muted">
             <th scope="col" className="px-4 py-3 font-semibold">
               Name
             </th>
@@ -99,8 +99,8 @@ export function SkeletonTableRows({ count = 6 }: { count?: number }) {
           </tr>
         </thead>
         <tbody>
-          {Array.from({ length: count }, (_, i) => `row-${i}`).map((slot) => (
-            <tr key={slot} className="border-t border-line align-middle">
+          {skeletonKeys('row', count).map((key) => (
+            <tr key={key} className="border-t border-line align-middle">
               <td className="px-4 py-3.5">
                 <SkeletonText className="h-4 w-44" />
               </td>
@@ -138,9 +138,9 @@ export function SkeletonTableRows({ count = 6 }: { count?: number }) {
 export function SkeletonSubmissionList({ count = 4 }: { count?: number }) {
   return (
     <ul data-testid="skeleton-submission-list" aria-hidden="true" className="flex flex-col gap-3">
-      {Array.from({ length: count }, (_, i) => `sub-${i}`).map((slot) => (
+      {skeletonKeys('submission', count).map((key) => (
         <li
-          key={slot}
+          key={key}
           className="flex flex-col gap-4 rounded-panel bg-surface p-5 lg:flex-row lg:items-start lg:justify-between"
         >
           <div className="flex min-w-0 flex-1 flex-col gap-2.5">
@@ -168,8 +168,8 @@ export function SkeletonSubmissionList({ count = 4 }: { count?: number }) {
 export function SkeletonAlertList({ count = 3 }: { count?: number }) {
   return (
     <ul data-testid="skeleton-alert-list" aria-hidden="true" className="flex flex-col gap-3">
-      {Array.from({ length: count }, (_, i) => `alert-${i}`).map((slot, idx) => (
-        <li key={slot} className="flex flex-col gap-2.5 rounded-card bg-surface p-4">
+      {skeletonKeys('alert', count).map((key, idx) => (
+        <li key={key} className="flex flex-col gap-2.5 rounded-card bg-surface p-4">
           <div className="flex items-center justify-between gap-2">
             <SkeletonText className="h-3 w-28" />
             {idx === 0 && <Skeleton className="h-6 w-16 rounded-full" />}
@@ -242,7 +242,7 @@ export function SkeletonViewport({ label = 'Opening the studio…' }: { label?: 
       aria-busy="true"
       className="mx-auto flex w-full max-w-6xl flex-col gap-6 rounded-panel bg-bg p-4 sm:p-8"
     >
-      <p role="status" className="text-[15px] text-muted">
+      <p role="status" className="text-label text-muted">
         {label}
       </p>
       <div aria-hidden="true" className="flex flex-col gap-6">
@@ -275,7 +275,7 @@ export function SkeletonModalOverlay({
       data-testid="skeleton-modal-overlay"
       role="status"
       aria-busy="true"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-text/40 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4"
     >
       <div
         className={`flex max-h-[calc(100dvh-2rem)] w-full flex-col gap-5 rounded-panel bg-raised p-8 text-text shadow-2xl ${widthClass}`}
@@ -318,7 +318,7 @@ export function SkeletonSheetOverlay({
       data-testid="skeleton-sheet-overlay"
       role="status"
       aria-busy="true"
-      className="fixed inset-0 z-50 flex justify-end bg-text/40"
+      className="fixed inset-0 z-50 flex justify-end bg-scrim"
     >
       <div className={`flex h-dvh w-full flex-col bg-raised text-text shadow-2xl ${widthClass}`}>
         <span className="sr-only">{label}</span>

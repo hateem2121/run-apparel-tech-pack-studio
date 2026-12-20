@@ -117,7 +117,7 @@ test('the measurement unit chosen for a new pack carries directly into Measureme
   await page.getByRole('option', { name: 'Inches (in)' }).click();
   await flow.getByRole('button', { name: 'Create tech pack' }).click();
   await page.getByTestId('editor-frame').waitFor();
-  await expect(page.getByTestId('editor-frame')).toHaveAttribute('data-view', 'simple');
+  await expect(page.getByTestId('editor-frame')).toBeVisible();
 });
 
 test('"Something else" needs a name', async ({ page }) => {

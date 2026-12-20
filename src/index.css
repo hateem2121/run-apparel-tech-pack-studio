@@ -35,14 +35,11 @@
   :root {
     --font-sans: var(--font-display);
     --control-height: 44px;
+  }
 
-    /* Kept only for the four parked screens (Admin console, System status, Audit log, Templates) until Payload CMS integration. */
-    --surface-sheet: #ffffff;
-    --surface-interactive-hover: #ece9e2;
-    --text-primary: #1c1917;
-    --action-ink: #1d1f1a;
-    --action-accent: #cdf345;
-    --border-strong: #a8a29e;
+  html {
+    /* Keep focused elements and scrollIntoView targets clear of the sticky editor bar (WCAG 2.2 SC 2.4.11, Technique C43). */
+    scroll-padding-top: calc(var(--sticky-top-bar) + var(--scroll-offset-gap));
   }
 
   body {
@@ -104,7 +101,6 @@
   }
 }
 
-/* Kept in the components layer for the four parked screens so utilities on the same element still win. */
 @layer components {
   .skeleton-shimmer {
     background-color: var(--color-wash);
@@ -117,47 +113,60 @@
     background-size: 200% 100%;
     animation: skeleton-shimmer 1.8s ease-in-out infinite;
   }
-  .studio-primary,
-  .studio-secondary {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0.375rem;
-    min-height: var(--control-height);
-    border-radius: 10px;
-    padding-inline: 1rem;
-    font-weight: 700;
-  }
-
-  .studio-primary {
-    background-color: var(--action-ink);
-    color: var(--action-accent);
-  }
-
-  .studio-primary:hover:not(:disabled) {
-    background-color: #333729;
-  }
-
-  .studio-secondary {
-    border: 1px solid var(--border-strong);
-    background-color: var(--surface-sheet);
-    color: var(--text-primary);
-  }
-
-  .studio-secondary:hover:not(:disabled) {
-    background-color: var(--surface-interactive-hover);
-  }
-
-  :is(.studio-primary, .studio-secondary):disabled {
-    cursor: not-allowed;
-    opacity: 0.6;
-  }
 
   [data-scroll-region] {
     max-width: 100%;
     overflow-x: auto;
     scrollbar-gutter: stable;
   }
+
+  /* Keep keyboard-focused fields inside StepFlow panels clear of its sticky bottom bar (WCAG 2.2 SC 2.4.11). */
+  [data-step-flow-panels] :is(a, button, input, select, textarea, summary, [tabindex], [contenteditable]) {
+    scroll-margin-bottom: var(--sticky-wizard-footer);
+  }
+}
+
+/* Safe-area inset padding utilities for notched viewports and home indicators (viewport-fit=cover). */
+@utility pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+@utility pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@utility pl-safe {
+  padding-left: env(safe-area-inset-left, 0px);
+}
+
+@utility pr-safe {
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+@utility px-safe {
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+@utility pt-safe-* {
+  padding-top: calc(--spacing(--value(number)) + env(safe-area-inset-top, 0px));
+}
+
+@utility pb-safe-* {
+  padding-bottom: calc(--spacing(--value(number)) + env(safe-area-inset-bottom, 0px));
+}
+
+@utility pl-safe-* {
+  padding-left: calc(--spacing(--value(number)) + env(safe-area-inset-left, 0px));
+}
+
+@utility pr-safe-* {
+  padding-right: calc(--spacing(--value(number)) + env(safe-area-inset-right, 0px));
+}
+
+@utility px-safe-* {
+  padding-left: calc(--spacing(--value(number)) + env(safe-area-inset-left, 0px));
+  padding-right: calc(--spacing(--value(number)) + env(safe-area-inset-right, 0px));
 }
 
 /*
@@ -166,8 +175,8 @@
  * stay 44px tall and form text stays 16px (smaller text makes phones zoom in).
  */
 @media (max-width: 767px), (pointer: coarse) {
-  main :is(button, input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select),
-  [role="dialog"] :is(button, input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select) {
+  main :is(button, summary, input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select),
+  [role="dialog"] :is(button, summary, input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select) {
     min-height: var(--control-height);
   }
 

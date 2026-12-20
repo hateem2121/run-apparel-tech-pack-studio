@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { DrawingAnnotation, TechnicalDrawingDoc, TechPackProject } from '../../../domain/schemas';
 import type { DrawingLinkIntegrityIssue } from '../../../services/drawingAdapter';
 import { Button } from '../../components/Button';
@@ -294,8 +294,11 @@ export function PinSheet({
                 />
               </div>
               {!isReadOnly && (
-                <fieldset className="flex flex-wrap items-center gap-2" aria-label="Nudge spot position">
-                  <span className="text-[15px] text-muted">Nudge spot ({gridStep} units):</span>
+                <fieldset
+                  aria-label="Nudge spot position"
+                  className="m-0 flex min-w-0 flex-wrap items-center gap-2 border-0 p-0"
+                >
+                  <span className="text-label text-muted">Nudge spot ({gridStep} units):</span>
                   <Button
                     size="small"
                     aria-label="Nudge spot left"
@@ -354,8 +357,11 @@ export function PinSheet({
                 />
               </div>
               {!isReadOnly && (
-                <fieldset className="flex flex-wrap items-center gap-2" aria-label="Nudge badge position">
-                  <span className="text-[15px] text-muted">Nudge badge ({gridStep} units):</span>
+                <fieldset
+                  aria-label="Nudge badge position"
+                  className="m-0 flex min-w-0 flex-wrap items-center gap-2 border-0 p-0"
+                >
+                  <span className="text-label text-muted">Nudge badge ({gridStep} units):</span>
                   <Button
                     size="small"
                     aria-label="Nudge badge left"
@@ -444,8 +450,10 @@ export function RepairLinkDialog({
 }) {
   const [choice, setChoice] = useState('plain');
 
+  const lastIssueRef = useRef(issue);
   useEffect(() => {
-    void issue;
+    if (lastIssueRef.current === issue) return;
+    lastIssueRef.current = issue;
     setChoice('plain');
   }, [issue]);
 
@@ -478,7 +486,7 @@ export function RepairLinkDialog({
     >
       {(close) => (
         <div className="flex flex-col gap-4">
-          <p className="text-[15px] text-muted">
+          <p className="text-label text-muted">
             {issue.annotationLabel} ({issue.drawingTitle}). The pin stays on the drawing — pick what it should point to.
           </p>
           <Select label="Link this pin to" value={choice} onChange={(v) => v && setChoice(String(v))}>
