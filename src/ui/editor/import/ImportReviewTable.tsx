@@ -120,9 +120,10 @@ export function ImportReviewTable({
             <ToggleButton
               key={key}
               size="small"
-              variant={isSelected ? 'primary' : 'secondary'}
+              variant={isSelected ? 'quiet' : 'secondary'}
               isSelected={isSelected}
               onChange={() => handleSelectFilter(key)}
+              className="data-selected:bg-btn-bg data-selected:text-btn-text data-selected:data-hovered:opacity-90"
               data-testid={`review-filter-${key}`}
             >
               {`${label} (${count})`}
@@ -218,7 +219,7 @@ export function ImportReviewTable({
                   </div>
                 )}
 
-                <div className="overflow-hidden rounded-card border border-line bg-surface">
+                <div className="overflow-hidden rounded-card bg-surface">
                   {/* Column header on medium+ viewports */}
                   <div
                     aria-hidden="true"
@@ -386,7 +387,7 @@ function ReviewTableRow({
         <div
           id={detailId}
           data-testid={`record-details-${isMultiSheet ? `${sheetId}-` : ''}${rec.recordIndex}`}
-          className="flex flex-col gap-3 border-t border-line bg-raised/60 px-4 py-3"
+          className="flex flex-col gap-3 bg-raised/60 px-4 py-3"
         >
           {rec.validationErrors.length > 0 && (
             <div className="flex flex-col gap-1 rounded-button bg-wash p-3 text-danger">
