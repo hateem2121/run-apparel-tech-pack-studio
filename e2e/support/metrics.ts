@@ -92,11 +92,17 @@ export async function measureScreen(page: Page, root?: string): Promise<ScreenMe
     // wrapper only for form posts; nobody can see, tab to or tap it (4 Dec 2026).
     const formOnlyCopy = (el: Element) =>
       el.matches('[tabindex="-1"]') && (tiny(el.parentElement) || tiny(el.parentElement?.parentElement ?? null));
-    // A tab panel takes focus so keyboard users can reach its text; nobody taps it.
+    // A tab panel or scrollable region takes focus only so keyboard users can reach or pan its content; nobody taps it.
     const controls = [
       ...new Set(
         [...scope.querySelectorAll(CONTROLS)]
-          .filter((el) => !el.matches(SKIP_LINK) && !el.matches('[role=tabpanel]') && !formOnlyCopy(el))
+          .filter(
+            (el) =>
+              !el.matches(SKIP_LINK) &&
+              !el.matches('[role=tabpanel]') &&
+              !el.matches('[data-scrollable-region]') &&
+              !formOnlyCopy(el),
+          )
           .map(touchTarget)
           .filter(visible),
       ),

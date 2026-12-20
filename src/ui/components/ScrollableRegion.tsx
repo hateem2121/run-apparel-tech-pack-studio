@@ -113,6 +113,7 @@ export function ScrollableRegion({
     <section
       {...props}
       ref={assignRef}
+      data-scrollable-region=""
       style={mergedStyle}
       tabIndex={isOverflowing ? 0 : undefined}
       className={[
