@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import compression from 'compression';
 import express, { type Express, type Request, type Response } from 'express';
+import { rateLimit } from 'express-rate-limit';
 import { createServer as createViteServer } from 'vite';
 import { BrandCostingSheetSchema, CostingSheetSchema } from './src/domain/costingSchemas';
 import { buildBomCsv, buildPomCsv, buildTechPackExcelWorkbook } from './src/domain/excelExportEngine';
@@ -2173,8 +2174,20 @@ export function createTechPackExpressApp(options?: {
     }),
   );
 
+  const factoryTranslationRateLimiter = rateLimit({
+    windowMs: 60_000,
+    limit: 60,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: {
+      error: 'Too many translation requests. Please wait a minute and try again.',
+      code: 'RATE_LIMITED',
+    },
+  });
+
   app.post(
     '/api/v1/translations/factory-comment',
+    factoryTranslationRateLimiter,
     authedRoute(async (req, res, actor) => {
       const projectId =
         typeof req.body?.projectId === 'string' && req.body.projectId.trim() ? req.body.projectId.trim() : undefined;

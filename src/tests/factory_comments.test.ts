@@ -714,7 +714,7 @@ test('factory translation translates headings and comments without mutating sour
   assert.equal(translateFactoryText(source, 'en'), source, 'switching back to en returns exact original');
 
   // Token protection & restoration preserves @mentions, POM-* codes, and numeric measurements
-  const complex = '@sarah Please check POM-O01 chest width +1.5 cm and +/- 0.5 in (320 gsm) vs 3/4" seam.';
+  const complex = '@sarah Please check POM-O01 chest width +1.5 cm and +/- 0.5 in (320 gsm) vs 3/4" seam (5% shrink).';
   const { protectedText, tokens } = protectTranslationTokens(complex);
   assert.ok(!protectedText.includes('@sarah'));
   assert.ok(!protectedText.includes('POM-O01'));
@@ -722,7 +722,17 @@ test('factory translation translates headings and comments without mutating sour
   assert.ok(!protectedText.includes('+/- 0.5 in'));
   assert.ok(!protectedText.includes('320 gsm'));
   assert.ok(!protectedText.includes('3/4"'));
+  assert.ok(!protectedText.includes('5%'));
   assert.equal(restoreTranslationTokens(protectedText, tokens), complex);
+
+  // Guard against polynomial ReDoS on long digit runs
+  const start = performance.now();
+  const pathological = '0'.repeat(40_000);
+  const pathologicalResult = protectTranslationTokens(pathological);
+  const elapsedMs = performance.now() - start;
+  assert.equal(pathologicalResult.protectedText, pathological);
+  assert.equal(pathologicalResult.tokens.length, 0);
+  assert.ok(elapsedMs < 250, `expected linear-time token protection, took ${elapsedMs.toFixed(1)}ms`);
 });
 
 test('factory comment @mentions and replies dispatch role-scoped alerts and emails with strict tenant isolation', async () => {
@@ -1053,6 +1063,42 @@ test('POST /api/v1/translations/factory-comment supports cached bidirectional tr
     assert.equal(unconfiguredResult.available, false);
     assert.equal(unconfiguredResult.reason, 'unconfigured');
     assert.equal(unconfiguredResult.translatedText, null);
+
+    // 7. Route-level Express rate limiter blocks bursts before authorization
+    const unauthApp = createTechPackExpressApp({
+      projectStore: store,
+      translationService: unconfiguredSvc,
+      autoBackup: null,
+      env: {
+        ...process.env,
+        NODE_ENV: 'production',
+        ALLOW_DEV_AUTH_FIXTURES: 'false',
+      },
+    });
+    const unauthServer = unauthApp.listen(0);
+    const unauthAddr = unauthServer.address();
+    const unauthPort = typeof unauthAddr === 'object' && unauthAddr ? unauthAddr.port : 0;
+    const unauthUrl = `http://127.0.0.1:${unauthPort}/api/v1/translations/factory-comment`;
+    try {
+      let saw429 = false;
+      for (let i = 0; i < 65; i++) {
+        const res = await fetch(unauthUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: 'test', targetLanguage: 'en' }),
+        });
+        if (res.status === 429) {
+          saw429 = true;
+          const body = (await res.json()) as { code?: string };
+          assert.equal(body.code, 'RATE_LIMITED');
+          break;
+        }
+        assert.equal(res.status, 401);
+      }
+      assert.equal(saw429, true, 'expected Express route-level rate limiter to return 429');
+    } finally {
+      await new Promise<void>((resolve) => unauthServer.close(() => resolve()));
+    }
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     store.driver.close?.();

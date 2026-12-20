@@ -355,7 +355,7 @@ export function getPortalLanguageLabel(code: string | null | undefined): string 
  * with deterministic placeholders before sending text to an external machine translation provider.
  */
 const PROTECTED_TRANSLATION_TOKEN_RE =
-  /(@[a-zA-Z0-9._-]+|\bPOM-[A-Z0-9-]+\b|(?:(?:\+\/-|±|[+-])\s*)?\d+(?:[./]\d+)?(?:\s*(?:cm|mm|in|inch|inches|gsm|oz|yd|m|%|pts?|spi)\b|(?:\s*(?:["″]))))/gi;
+  /(@[a-zA-Z0-9._-]+|\bPOM-[A-Z0-9-]{1,32}\b|(?:(?:\+\/-|±|[+-])[ \t]{0,4}\d{1,12}|\b\d{1,12})(?:[./]\d{1,12})?[ \t]{0,4}(?:(?:cm|mm|in|inch|inches|gsm|oz|yd|m|pts?|spi)\b|[%"″]))/gi;
 
 export function protectTranslationTokens(text: string): { protectedText: string; tokens: string[] } {
   const tokens: string[] = [];
