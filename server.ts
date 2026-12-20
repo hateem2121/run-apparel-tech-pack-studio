@@ -44,7 +44,7 @@ import {
   EphemeralFilesystemR2Driver,
   type IR2CompatibleObjectStorageDriver,
 } from './src/server/cloudStorageAbstraction';
-import { devBackupRecoveryService } from './src/server/devBackupService';
+import { type DevelopmentBackupRecoveryService, devBackupRecoveryService } from './src/server/devBackupService';
 import {
   AccountSessionService,
   DEFAULT_INVITATION_TTL_HOURS,
@@ -320,9 +320,11 @@ export function createTechPackExpressApp(options?: {
   assetService?: ProjectAssetStorageService;
   workflowService?: SubmissionWorkflowService;
   autoBackup?: AutoBackupService | null;
+  devBackup?: DevelopmentBackupRecoveryService;
   env?: NodeJS.ProcessEnv;
 }): Express {
   const activeAutoBackup = options && 'autoBackup' in options ? (options.autoBackup ?? null) : autoBackupService;
+  const activeDevBackup = options?.devBackup ?? devBackupRecoveryService;
   const activeStore = options?.projectStore ?? store;
   const activeR2 = options?.r2Driver ?? r2PreviewStore;
   const env = options?.env ?? process.env;
@@ -1476,8 +1478,8 @@ export function createTechPackExpressApp(options?: {
         throw new AuthorizationError('Only administrators may trigger system development backups.');
       }
       const label = String(req.body?.label ?? 'admin-checkpoint');
-      const backupResult = devBackupRecoveryService.createConsistentDevelopmentBackup(label);
-      const restoreReport = devBackupRecoveryService.verifyIsolatedRestore(backupResult.sqliteSnapshotPath);
+      const backupResult = await activeDevBackup.createConsistentDevelopmentBackupAsync(label);
+      const restoreReport = await activeDevBackup.verifyIsolatedRestoreAsync(backupResult.sqliteSnapshotPath);
       await activeStore.recordEvent({
         actorUserId: actor.userId,
         actorRole: actor.role,
