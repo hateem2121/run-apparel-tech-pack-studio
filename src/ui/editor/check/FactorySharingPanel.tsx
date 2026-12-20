@@ -270,13 +270,13 @@ export function FactorySharingPanel({
     <section
       aria-label="Share with factory workspaces"
       data-testid="factory-sharing-panel"
-      className="flex flex-col gap-6 rounded-panel border border-line bg-surface p-5 sm:p-6"
+      className="flex flex-col gap-6 rounded-panel bg-surface p-5 sm:p-6"
     >
       {/* Panel Header */}
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5">
-            <h3 className="flex items-center gap-2 text-heading font-bold text-text">
+            <h3 className="flex items-center gap-2 text-subhead font-bold text-text">
               <Factory aria-hidden className="size-5 text-accent" />
               Factory workspace sharing
             </h3>
@@ -296,7 +296,7 @@ export function FactorySharingPanel({
             }}
           >
             <RefreshCw aria-hidden className="size-4" />
-            {isLoading ? 'Loading…' : 'Refresh'}
+            {isLoading ? 'Loading…' : 'Refresh sharing'}
           </Button>
         </div>
         <p className="max-w-2xl text-label text-muted">
@@ -342,13 +342,13 @@ export function FactorySharingPanel({
                 : 'No active factory workspaces exist yet. Invite a factory account from Admin & Invitations to share packs directly.'}
           </p>
         ) : (
-          <ul className="divide-y divide-line rounded-card bg-wash" data-testid="factory-workspaces-list">
+          <ul className="flex flex-col gap-2" data-testid="factory-workspaces-list">
             {workspaces.map((workspace) => {
               const isSelected = selectedIds.includes(workspace.id);
               const statusText =
                 workspace.linkStatus === 'invited' ? 'Invite pending' : isSelected ? 'Active workspace' : 'Not shared';
               return (
-                <li key={workspace.id}>
+                <li key={workspace.id} className="rounded-card bg-wash">
                   <label className="flex min-h-12 cursor-pointer items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-raised/60 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-70">
                     <span className="flex items-center gap-3">
                       <input
@@ -488,7 +488,7 @@ export function FactorySharingPanel({
 
           {canManageSharing && (
             <Button
-              variant="primary"
+              variant="secondary"
               size="small"
               data-testid="btn-save-factory-sharing"
               isDisabled={isSaving || isLoading || (!isDirty && workspaces.length > 0)}
@@ -513,7 +513,7 @@ export function FactorySharingPanel({
       </div>
 
       {/* Subtle Horizontal Divider */}
-      <hr className="border-line" />
+      <hr className="h-px border-0 bg-line" />
 
       {/* Section 2: Expiring guest links */}
       <div className="flex flex-col gap-4" data-testid="guest-links-section">
@@ -545,10 +545,7 @@ export function FactorySharingPanel({
         )}
 
         {showCreateGuestLink && canManageSharing && (
-          <div
-            data-testid="create-guest-link-form"
-            className="flex flex-col gap-3 rounded-card border border-line bg-wash p-4"
-          >
+          <div data-testid="create-guest-link-form" className="flex flex-col gap-3 rounded-card bg-wash p-4">
             <div className="grid gap-3 sm:grid-cols-3">
               <div className="flex flex-col gap-1 sm:col-span-2">
                 <label className="text-meta font-semibold text-text" htmlFor="guest-link-label">
@@ -602,7 +599,7 @@ export function FactorySharingPanel({
               </Button>
               <Button
                 size="small"
-                variant="primary"
+                variant="secondary"
                 isDisabled={isCreatingGuestLink}
                 data-testid="btn-submit-guest-link"
                 onPress={() => void handleCreateGuestLink()}
@@ -642,7 +639,7 @@ export function FactorySharingPanel({
                     {shareUrl && (
                       <code
                         data-testid={`guest-link-url-${link.id}`}
-                        className="break-all font-mono text-micro text-muted select-all"
+                        className="break-all font-mono text-meta text-muted select-all"
                       >
                         {shareUrl}
                       </code>

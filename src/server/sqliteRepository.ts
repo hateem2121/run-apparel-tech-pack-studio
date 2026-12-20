@@ -1203,7 +1203,10 @@ export class SqliteTechPackStore
       },
     });
 
-    const normalizedBase = (input.baseUrl ?? '').trim().replace(/\/+$/, '');
+    let normalizedBase = (input.baseUrl ?? '').trim();
+    while (normalizedBase.endsWith('/')) {
+      normalizedBase = normalizedBase.slice(0, -1);
+    }
     const shareUrl = normalizedBase
       ? `${normalizedBase}/?view=guest-share&token=${encodeURIComponent(rawToken)}`
       : `/?view=guest-share&token=${encodeURIComponent(rawToken)}`;

@@ -38,8 +38,10 @@ const DEFAULT_INVITE_BASE_URL = 'http://127.0.0.1:3100';
  * Builds a full magic invite URL containing `?invite={rawToken}`.
  */
 function buildInviteUrl(rawToken: string, baseUrl?: string | null): string {
-  const candidate = (baseUrl || '').trim() || DEFAULT_INVITE_BASE_URL;
-  const normalizedBase = candidate.replace(/\/+$/, '');
+  let normalizedBase = (baseUrl || '').trim() || DEFAULT_INVITE_BASE_URL;
+  while (normalizedBase.endsWith('/')) {
+    normalizedBase = normalizedBase.slice(0, -1);
+  }
   return `${normalizedBase}/?invite=${encodeURIComponent(rawToken)}`;
 }
 
