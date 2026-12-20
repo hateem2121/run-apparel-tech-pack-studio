@@ -20,7 +20,7 @@ const CUSTOMER = {
 };
 const SIGN_IN = { name: 'Sign in to Tech Pack Studio', level: 1 } as const;
 
-test.describe.configure({ mode: 'serial' });
+test.describe.configure({ mode: 'serial', retries: 0 });
 test.beforeEach(({ baseURL: _baseURL }, testInfo) => {
   test.skip(
     testInfo.project.name !== 'desktop',

@@ -2717,8 +2717,12 @@ async function startServer() {
   const app = createTechPackExpressApp();
 
   if (process.env.NODE_ENV !== 'production') {
+    const disableHmr = process.env.TECHPACK_DISABLE_HMR === '1' || process.env.TECHPACK_DISABLE_HMR === 'true';
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        ...(disableHmr ? { hmr: false, ws: false } : {}),
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);

@@ -61,7 +61,7 @@ bun run build
 
 Playwright E2E runs across `desktop` (1440×900) and `phone` (390×844) Chromium projects:
 
-- **Fast local E2E run** (parallel-safe specs with multiple workers, followed by 7 serial/timing specs with 1 worker):
+- **Fast local E2E run** (parallel-safe specs with multiple workers, followed by 8 serial/timing/stateful specs with 1 worker from `scripts/e2e-spec-manifest.mjs`):
   ```bash
   npm run test:e2e:fast
   ```
@@ -88,16 +88,17 @@ Playwright E2E runs across `desktop` (1440×900) and `phone` (390×844) Chromium
 
 ## Matching the CI E2E Workflow (`.github/workflows/e2e.yml`)
 
-GitHub Actions splits the 56 E2E specs into two jobs that run on every `pull_request` and `push` to `main`:
+GitHub Actions and `npm run test:e2e:fast` share the spec partition manifest in `scripts/e2e-spec-manifest.mjs`, splitting the 56 E2E specs into two jobs that run on every `pull_request` and `push` to `main`:
 
-- **Parallel sharded matrix (`e2e-parallel`)**: Runs the 49 parallel-safe specs across `project` (`desktop`, `phone`) and `shard` (`1/2`, `2/2`):
+- **Parallel sharded matrix (`e2e-parallel`)**: Runs the 48 parallel-safe specs across `project` (`desktop`, `phone`) and `shard` (`1/3`, `2/3`, `3/3`) with `STUDIO_E2E_WORKERS=1` so each shard has its own isolated SQLite database without intra-shard contention:
   ```bash
-  STUDIO_E2E_WORKERS=2 npx playwright test --project=desktop --shard=1/2 <parallel-specs>
+  STUDIO_E2E_WORKERS=1 npx playwright test --project=desktop --shard=1/3 $(node scripts/e2e-spec-manifest.mjs --parallel)
   ```
-- **Serial job (`e2e-serial`)**: Runs the 7 timing/shared-state specs with `STUDIO_E2E_WORKERS=1` across both `desktop` and `phone`:
+- **Serial job (`e2e-serial`)**: Runs the 8 timing/stateful specs (`e2e/account.spec.ts`, `e2e/baseline.spec.ts`, `e2e/editor-style.spec.ts`, `e2e/gate-3.spec.ts`, `e2e/measurements-expert.spec.ts`, `e2e/measurements-simple.spec.ts`, `e2e/new-pack.spec.ts`, `e2e/speed.spec.ts`) with `STUDIO_E2E_WORKERS=1` across both `desktop` and `phone`:
   ```bash
-  STUDIO_E2E_WORKERS=1 npx playwright test e2e/baseline.spec.ts e2e/editor-style.spec.ts e2e/gate-3.spec.ts e2e/measurements-expert.spec.ts e2e/measurements-simple.spec.ts e2e/new-pack.spec.ts e2e/speed.spec.ts
+  STUDIO_E2E_WORKERS=1 npx playwright test $(node scripts/e2e-spec-manifest.mjs --serial)
   ```
+- Both Playwright dev servers (ports `3996` and `3997`) set `TECHPACK_DISABLE_HMR=1` automatically so Vite never binds HMR port `24678` during E2E runs, while local `npm run dev` keeps HMR enabled. `e2e/account.spec.ts` pins `retries: 0` so stateful admin bootstrap tests never cascade retries against a mutated auth database; other specs honor `CI=true` (`retries: 1`) or `STUDIO_E2E_RETRIES`.
 
 ### Running a Single Spec or Debugging Traces
 
