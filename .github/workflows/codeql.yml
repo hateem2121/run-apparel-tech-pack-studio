@@ -1,12 +1,7 @@
 name: CodeQL
 
 on:
-  pull_request:
-    branches:
-      - main
-  push:
-    branches:
-      - main
+  workflow_call:
   schedule:
     - cron: '23 4 * * 1'
 
@@ -14,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: codeql-${{ github.ref }}
+  group: codeql-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -24,8 +19,8 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-      security-events: write
-      actions: read
+      security-events: write # Upload CodeQL SARIF analysis results to GitHub Code Scanning
+      actions: read # Allow CodeQL analysis of GitHub Actions workflows
     strategy:
       fail-fast: false
       matrix:

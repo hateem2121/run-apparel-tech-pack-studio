@@ -1,8 +1,13 @@
+$schema: https://lefthook.dev/schema.json
+
 pre-commit:
   parallel: true
-  commands:
-    staged-files-guard:
+  jobs:
+    - name: staged-files-guard
       run: node scripts/check-staged-files.mjs
-    typecheck:
-      glob: "{*.{ts,tsx,mts,cts},tsconfig.json}"
+    - name: biome
+      glob: '*.{js,jsx,ts,tsx,mts,cts,mjs,cjs,json,css}'
+      run: bunx biome check --error-on-warnings --no-errors-on-unmatched {staged_files}
+    - name: typecheck
+      glob: '{*.{ts,tsx,mts,cts},tsconfig.json}'
       run: bun run typecheck

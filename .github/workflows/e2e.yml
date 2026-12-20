@@ -1,17 +1,15 @@
 name: Playwright E2E
 
 on:
-  pull_request:
-  push:
-    branches:
-      - main
+  workflow_call:
+    inputs:
+      cache:
+        description: Enable Bun and Playwright caches (set false for release builds).
+        type: boolean
+        default: true
 
 permissions:
   contents: read
-
-concurrency:
-  group: e2e-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   e2e-parallel:
@@ -31,6 +29,8 @@ jobs:
 
       - name: Setup runtime and install dependencies
         uses: ./.github/actions/setup-runtime # zizmor: ignore[self-repository] actionlint 1.7.12 does not yet support $/ syntax
+        with:
+          cache: ${{ inputs.cache && 'true' || 'false' }}
 
       - name: Read Playwright version
         id: pw-version
@@ -39,6 +39,7 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Cache Playwright browsers
+        if: inputs.cache
         id: playwright-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -109,6 +110,8 @@ jobs:
 
       - name: Setup runtime and install dependencies
         uses: ./.github/actions/setup-runtime # zizmor: ignore[self-repository] actionlint 1.7.12 does not yet support $/ syntax
+        with:
+          cache: ${{ inputs.cache && 'true' || 'false' }}
 
       - name: Read Playwright version
         id: pw-version
@@ -117,6 +120,7 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Cache Playwright browsers
+        if: inputs.cache
         id: playwright-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

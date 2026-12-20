@@ -22,6 +22,7 @@ Git pre-commit hooks are managed by [Lefthook](https://github.com/evilmartians/l
 - **Automatic installation**: Run `bun install`. The `prepare` script in `package.json` runs `lefthook install` (when `.git` is present) to automatically install `.git/hooks/pre-commit`.
 - **What runs on every commit**:
   - `node scripts/check-staged-files.mjs` — blocks staged paths under `.data/` or `.env*` (except `.env.example`) and scans staged diffs for common secret patterns (such as private key headers and API tokens).
+  - `bunx biome check --error-on-warnings --no-errors-on-unmatched {staged_files}` — checks Biome lint, format, and import order on staged files.
   - `bun run typecheck` (`tsc --noEmit && node scripts/check-typography-tokens.mjs`) — runs automatically whenever staged files match `*.{ts,tsx,mts,cts}` or `tsconfig.json`.
 - **Never bypass hooks**: Do not pass `--no-verify` to `git commit` (or disable Lefthook locally) to skip pre-commit checks. Fix the underlying issue before committing.
 
@@ -73,12 +74,17 @@ Playwright E2E runs across `desktop` (1440×900) and `phone` (390×844) Chromium
   STUDIO_E2E_TRACE=retain-on-failure npm run test:e2e:fast
   ```
 
-## Matching the Core CI Workflow (`.github/workflows/ci.yml`)
+## Matching the Interconnected CI Pipeline (`.github/workflows/ci-gate.yml`)
 
-- `.github/workflows/ci.yml` runs `typecheck` (`bun run typecheck`), `lint` (`bun run check`), `test` (Node `24` and `26` matrix, `bun run test`), and `build` (`bun run build`) as parallel jobs on every `pull_request` and `push` to `main`.
-- Each job uses `.github/actions/setup-runtime` to install Node.js (from `.node-version`, or matrix override) and Bun (from `package.json`), cache `~/.bun/install/cache`, and run `bun install --frozen-lockfile`.
-- Browser E2E tests require Playwright browser binaries and are handled separately by `.github/workflows/e2e.yml`.
-- Security and hygiene automation run in `.github/workflows/security.yml` (`actionlint`, `zizmor`, and PR `dependency-review`), `.github/workflows/codeql.yml` (CodeQL for `javascript-typescript` and `actions`), `.github/dependabot.yml` (weekly `github-actions` and `bun` updates with cooldowns), and `bunfig.toml` (`minimumReleaseAge = 259200`).
+- `.github/workflows/ci-gate.yml` is the single orchestrator triggered on `pull_request`, `merge_group`, `push` to `main`, and `workflow_dispatch`.
+- It calls five reusable (`workflow_call`) workflows in parallel and concludes with an `All Checks Passed` aggregator gate (`if: always()` inspecting `needs`):
+  - `.github/workflows/ci.yml` — `typecheck` (`bun run typecheck`), `lint` (`bun run check`), `test` (Node `24` and `26` LTS matrix, `bun run test`), and `build` (`bun run build`).
+  - `.github/workflows/dead-code.yml` — `knip` (`bun run check:unused`).
+  - `.github/workflows/security.yml` — SHA-256-verified `actionlint`, `zizmor` (`persona: pedantic`), and PR `dependency-review` (also runs on a weekly Monday schedule).
+  - `.github/workflows/codeql.yml` — CodeQL analysis for `javascript-typescript` and `actions` (also runs on a weekly Monday schedule).
+  - `.github/workflows/e2e.yml` — sharded Playwright E2E suite (below).
+- Each Node/Bun job uses `.github/actions/setup-runtime` to install Node.js (from `.node-version`, or matrix override) and Bun (from `package.json`), cache `~/.bun/install/cache` (disabled for releases), and run `bun install --frozen-lockfile`.
+- Dependency updates run via `.github/dependabot.yml` (weekly `github-actions` and `bun` with cooldowns) alongside `bunfig.toml` (`minimumReleaseAge = 259200`).
 
 ## Matching the CI E2E Workflow (`.github/workflows/e2e.yml`)
 
@@ -127,8 +133,8 @@ RELEASE_TAG=v0.1.0-rc.1 npm run release:package
 
 ## GitHub Release Pipeline (`.github/workflows/release.yml`)
 
-- **Tag push (`v*.*.*`)**: Runs `verify-and-package` on Node `26` LTS with caching disabled (`bun run check`, `bun run check:unused`, `bun run typecheck`, `bun run test`, `bun run build`, `bun run release:package`, `bun run release:verify`), uploads a version-and-run-scoped artifact, generates SLSA build provenance via `actions/attest`, and publishes the GitHub Release with the archive and `SHA256SUMS.txt`.
-- **Manual dry run (`workflow_dispatch`)**: Runs `verify-and-package` with the supplied `release_label` input and uploads the release bundle artifact without publishing a GitHub Release.
+- **Tag push (`v*.*.*`)**: Calls the reusable `ci.yml`, `dead-code.yml`, `security.yml`, and `e2e.yml` workflows with caches disabled (`cache: false`), then runs `package` (`bun run build`, `bun run release:package`, `bun run release:verify`), uploads a version-and-run-scoped artifact, generates SLSA build provenance via `actions/attest`, and publishes the GitHub Release with the archive and `SHA256SUMS.txt`.
+- **Manual dry run (`workflow_dispatch`)**: Runs the same reusable gates and `package` job with the supplied `release_label` input and uploads the release bundle artifact without publishing a GitHub Release.
 - Top-level workflow permissions are read-only (`contents: read`); write permissions (`contents: write`, `id-token: write`, `attestations: write`) are scoped exclusively to the `publish-release` job.
 
 ## Database Migrations

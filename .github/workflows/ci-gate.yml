@@ -1,0 +1,65 @@
+name: CI Gate
+
+on:
+  pull_request:
+  merge_group:
+    types:
+      - checks_requested
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-gate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ci:
+    name: Core CI
+    uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository] actionlint 1.7.12 does not yet support $/ syntax
+
+  dead-code:
+    name: Dead Code
+    uses: ./.github/workflows/dead-code.yml # zizmor: ignore[self-repository] actionlint 1.7.12 does not yet support $/ syntax
+
+  security:
+    name: Security
+    uses: ./.github/workflows/security.yml # zizmor: ignore[self-repository] actionlint 1.7.12 does not yet support $/ syntax
+
+  codeql:
+    name: CodeQL
+    permissions:
+      contents: read
+      security-events: write # Upload CodeQL SARIF analysis results to GitHub Code Scanning
+      actions: read # Allow CodeQL analysis of GitHub Actions workflows
+    uses: ./.github/workflows/codeql.yml # zizmor: ignore[self-repository] actionlint 1.7.12 does not yet support $/ syntax
+
+  e2e:
+    name: Playwright E2E
+    uses: ./.github/workflows/e2e.yml # zizmor: ignore[self-repository] actionlint 1.7.12 does not yet support $/ syntax
+
+  gate:
+    name: All Checks Passed
+    needs: [ci, dead-code, security, codeql, e2e]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify all upstream workflows succeeded
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          node --input-type=module -e "
+            const needs = JSON.parse(process.env.NEEDS_JSON || '{}');
+            const entries = Object.entries(needs);
+            let failed = false;
+            for (const [name, info] of entries) {
+              console.log(name + ': ' + info.result);
+              if (info.result !== 'success') failed = true;
+            }
+            if (entries.length === 0 || failed) process.exit(1);
+          "

@@ -1,17 +1,15 @@
 name: Dead Code Check
 
 on:
-  pull_request:
-  push:
-    branches:
-      - main
+  workflow_call:
+    inputs:
+      cache:
+        description: Enable Bun dependency cache (set false for release builds).
+        type: boolean
+        default: true
 
 permissions:
   contents: read
-
-concurrency:
-  group: dead-code-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   knip:
@@ -26,6 +24,8 @@ jobs:
 
       - name: Setup runtime and install dependencies
         uses: ./.github/actions/setup-runtime # zizmor: ignore[self-repository] actionlint 1.7.12 does not yet support $/ syntax
+        with:
+          cache: ${{ inputs.cache && 'true' || 'false' }}
 
       - name: Run Knip dead-code check
         run: bun run check:unused
