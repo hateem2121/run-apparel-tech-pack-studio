@@ -230,7 +230,7 @@ export function ReviewDrawingOverlay({
           aria-label={`${activeDrawing.title} drawing with ${drawingPins.length} staff review pins`}
           viewBox={`0 0 ${artWidth} ${artHeight}`}
           data-testid="review-drawing-overlay-svg"
-          className="h-80 w-full cursor-crosshair rounded-chip bg-raised"
+          className="h-80 w-full cursor-crosshair rounded-chip border border-line bg-[#FAF9F6]"
           onClick={(event) => {
             const rect = event.currentTarget.getBoundingClientRect();
             const px = Math.round(((event.clientX - rect.left) / rect.width) * artWidth);
@@ -238,7 +238,7 @@ export function ReviewDrawingOverlay({
             pinAt(px, py);
           }}
         >
-          <rect x={0} y={0} width={artWidth} height={artHeight} fill="var(--color-raised)" />
+          <rect x={0} y={0} width={artWidth} height={artHeight} fill="#FAF9F6" />
 
           {activeDrawing.backgroundAssetId && (
             <image
@@ -256,7 +256,7 @@ export function ReviewDrawingOverlay({
           {/* Frozen vector shapes rendered read-only */}
           {(activeDrawing.vectorObjects ?? []).map((obj) => {
             if (!obj.visible) return null;
-            const stroke = obj.strokeColor || 'var(--color-text)';
+            const stroke = obj.strokeColor || '#1D1F1A';
             const strokeWidth = obj.strokeWidth || 1.5;
             if ((obj.kind === 'path' || obj.kind === 'bezier_path') && obj.svgPathD) {
               return (
@@ -321,17 +321,11 @@ export function ReviewDrawingOverlay({
                 y1={ann.anchorY}
                 x2={ann.targetX}
                 y2={ann.targetY}
-                stroke="var(--color-muted)"
+                stroke="#57534E"
                 strokeWidth={1.5}
               />
-              <circle cx={ann.anchorX} cy={ann.anchorY} r={5} fill="var(--color-text)" />
-              <text
-                x={ann.targetX + 8}
-                y={ann.targetY + 5}
-                fontSize={15}
-                fontFamily="var(--font-mono)"
-                fill="var(--color-text)"
-              >
+              <circle cx={ann.anchorX} cy={ann.anchorY} r={5} fill="#1D1F1A" />
+              <text x={ann.targetX + 8} y={ann.targetY + 5} fontSize={15} fontFamily="var(--font-mono)" fill="#1D1F1A">
                 {ann.label}
               </text>
             </g>
@@ -345,25 +339,9 @@ export function ReviewDrawingOverlay({
             const isFocused = focusedKey === pinKey;
             return (
               <g key={fb.id}>
-                <circle
-                  cx={px}
-                  cy={py}
-                  r={14}
-                  fill="var(--color-btn-bg)"
-                  stroke="var(--color-raised)"
-                  strokeWidth={2.5}
-                  pointerEvents="none"
-                />
+                <circle cx={px} cy={py} r={14} fill="#1D1F1A" stroke="#FAF9F6" strokeWidth={2.5} pointerEvents="none" />
                 {isFocused && (
-                  <circle
-                    cx={px}
-                    cy={py}
-                    r={22}
-                    fill="none"
-                    stroke="var(--color-focus)"
-                    strokeWidth={3.5}
-                    pointerEvents="none"
-                  />
+                  <circle cx={px} cy={py} r={22} fill="none" stroke="#3C4E00" strokeWidth={3.5} pointerEvents="none" />
                 )}
                 <text
                   x={px}
@@ -372,7 +350,7 @@ export function ReviewDrawingOverlay({
                   fontSize={13}
                   fontWeight="bold"
                   fontFamily="var(--font-mono)"
-                  fill="var(--color-btn-text)"
+                  fill="#FAF9F6"
                   pointerEvents="none"
                 >
                   R{idx + 1}
@@ -413,17 +391,17 @@ export function ReviewDrawingOverlay({
             <circle
               r={focusedKey === 'reticle' ? 24 : 16}
               fill="none"
-              stroke="var(--color-focus)"
+              stroke="#3C4E00"
               strokeWidth={focusedKey === 'reticle' ? 3.5 : 2}
               strokeDasharray="6,4"
               opacity={focusedKey === 'reticle' ? 1 : 0.7}
               pointerEvents="none"
             />
-            <line x1={-26} y1={0} x2={-8} y2={0} stroke="var(--color-focus)" strokeWidth="2.5" pointerEvents="none" />
-            <line x1={8} y1={0} x2={26} y2={0} stroke="var(--color-focus)" strokeWidth="2.5" pointerEvents="none" />
-            <line x1={0} y1={-26} x2={0} y2={-8} stroke="var(--color-focus)" strokeWidth="2.5" pointerEvents="none" />
-            <line x1={0} y1={8} x2={0} y2={26} stroke="var(--color-focus)" strokeWidth="2.5" pointerEvents="none" />
-            <circle r={3.5} fill="var(--color-focus)" pointerEvents="none" />
+            <line x1={-26} y1={0} x2={-8} y2={0} stroke="#3C4E00" strokeWidth="2.5" pointerEvents="none" />
+            <line x1={8} y1={0} x2={26} y2={0} stroke="#3C4E00" strokeWidth="2.5" pointerEvents="none" />
+            <line x1={0} y1={-26} x2={0} y2={-8} stroke="#3C4E00" strokeWidth="2.5" pointerEvents="none" />
+            <line x1={0} y1={8} x2={0} y2={26} stroke="#3C4E00" strokeWidth="2.5" pointerEvents="none" />
+            <circle r={3.5} fill="#3C4E00" pointerEvents="none" />
             <foreignObject x={-pinHitHalf} y={-pinHitHalf} width={pinHitSize} height={pinHitSize}>
               <button
                 ref={(el) => {
@@ -462,7 +440,7 @@ export function ReviewDrawingOverlay({
                 cy={pendingDrawingRef.pointY ?? 100}
                 r={16}
                 fill="none"
-                stroke="var(--color-danger)"
+                stroke="#B3261E"
                 strokeWidth={3}
                 strokeDasharray="5 3"
               />
