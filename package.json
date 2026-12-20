@@ -29,7 +29,7 @@
     "@tailwindcss/vite": "^4.3.3",
     "@tanstack/react-table": "9.3.1",
     "@vitejs/plugin-react": "^6.3.1",
-    "bidi-js": "1.0.3",
+    "bidi-js": "1.1.0",
     "compression": "^1.8.2",
     "dotenv": "^18.0.10",
     "exceljs": "^4.4.0",
@@ -48,21 +48,26 @@
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
     "@biomejs/biome": "2.6.11",
-    "@playwright/test": "1.65.2",
+    "@playwright/test": "1.66.0",
     "@types/compression": "^1.8.1",
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.12",
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "esbuild": "^0.25.0",
+    "esbuild": "^0.28.2",
     "knip": "^6.51.1",
     "lefthook": "^2.3.3",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.23.16",
     "typescript": "^7.0.2"
   },
-  "packageManager": "bun@1.4.5",
+  "overrides": {
+    "glob": "14.0.6",
+    "unzipper": "0.12.5",
+    "uuid": "11.1.1"
+  },
+  "packageManager": "bun@1.5.0",
   "engines": {
     "node": ">=24"
   }

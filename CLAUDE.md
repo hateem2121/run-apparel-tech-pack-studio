@@ -5,7 +5,7 @@ Written 17 Dec 2026 from a folder listing (Hateem's choice: "a short map, under 
 
 The studio builds garment tech packs (measurements, materials, drawings, costing) and their factory PDFs.
 It runs on this Mac at `http://127.0.0.1:3100` (`npm run dev`; local demo with fictional projects:
-`ALLOW_DEV_AUTH_FIXTURES=true npm run dev`). Node.js 24+ (`.node-version`: `26` LTS), Bun 1.4.5.
+`ALLOW_DEV_AUTH_FIXTURES=true npm run dev`). Node.js 24+ (`.node-version`: `26` LTS), Bun 1.5.0.
 
 | Folder or file | What it holds |
 |---|---|

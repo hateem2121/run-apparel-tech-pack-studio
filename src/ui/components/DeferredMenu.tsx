@@ -1,4 +1,4 @@
-import { cloneElement, type ReactElement, type ReactNode, useEffect, useState } from 'react';
+import { cloneElement, type ReactElement, type ReactNode, type Ref, useEffect, useRef, useState } from 'react';
 import type { Key, Selection, SelectionMode } from 'react-aria-components';
 
 type MenuModule = typeof import('./Menu');
@@ -9,7 +9,7 @@ type DeferredMenuItem = { id: string; textValue: string; content: ReactNode };
 
 export type DeferredMenuProps = {
   /** The button that opens the menu; it is shown at once. */
-  trigger: ReactElement<{ onPress?: () => void }>;
+  trigger: ReactElement<{ onPress?: () => void; ref?: Ref<HTMLButtonElement> }>;
   label: string;
   items: DeferredMenuItem[];
   onAction?(key: Key): void;
@@ -39,6 +39,8 @@ export function DeferredMenu({
 }: DeferredMenuProps) {
   const [menu, setMenu] = useState<MenuModule | null>(null);
   const [openWhenReady, setOpenWhenReady] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const restoreFocusRef = useRef(false);
 
   useEffect(() => {
     if (menu) return;
@@ -65,6 +67,7 @@ export function DeferredMenu({
   if (!menu) {
     return cloneElement(trigger, {
       onPress: () => {
+        restoreFocusRef.current = true;
         setOpenWhenReady(true);
         void loadMenu().then(
           (module) => setMenu(module),
@@ -77,7 +80,7 @@ export function DeferredMenu({
   const { Menu, MenuItem } = menu;
   return (
     <Menu
-      trigger={trigger}
+      trigger={cloneElement(trigger, { ref: triggerRef })}
       label={label}
       onAction={onAction}
       disabledKeys={disabledKeys}
@@ -86,6 +89,17 @@ export function DeferredMenu({
       onSelectionChange={onSelectionChange}
       disallowEmptySelection={disallowEmptySelection}
       defaultOpen={openWhenReady}
+      onOpenChange={(isOpen) => {
+        if (!isOpen && restoreFocusRef.current) {
+          restoreFocusRef.current = false;
+          // The placeholder trigger unmounted when the real Menu loaded, so restore focus if lost to body.
+          window.requestAnimationFrame(() => {
+            if (!document.activeElement || document.activeElement === document.body) {
+              triggerRef.current?.focus();
+            }
+          });
+        }
+      }}
     >
       {items.map((item) => (
         <MenuItem key={item.id} id={item.id} textValue={item.textValue}>

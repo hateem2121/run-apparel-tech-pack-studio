@@ -26,6 +26,7 @@ export type MenuProps = {
   disallowEmptySelection?: boolean;
   /** Opens as soon as it appears, for a menu whose code arrived after its button was pressed. */
   defaultOpen?: boolean;
+  onOpenChange?: (isOpen: boolean) => void;
 };
 
 /**
@@ -43,9 +44,10 @@ export function Menu({
   onSelectionChange,
   disallowEmptySelection,
   defaultOpen,
+  onOpenChange,
 }: MenuProps) {
   return (
-    <MenuTrigger defaultOpen={defaultOpen}>
+    <MenuTrigger defaultOpen={defaultOpen} onOpenChange={onOpenChange}>
       {trigger}
       <Popover placement="bottom end">
         <AriaMenu

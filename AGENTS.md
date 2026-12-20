@@ -1,11 +1,11 @@
 # Agent and Contributor Guide: RUN APPAREL Tech Pack Studio
 
-This repository is the RUN APPAREL Tech Pack Studio (React 19, TypeScript 7, Vite 8, Tailwind CSS v4, Bun 1.4.5, Node.js 24+).
+This repository is the RUN APPAREL Tech Pack Studio (React 19, TypeScript 7, Vite 8, Tailwind CSS v4, Bun 1.5.0, Node.js 24+).
 
 ## Runtime & Dependencies
 
 - **Node.js**: `>=24` (`engines.node: ">=24"` in `package.json`; `.node-version` pins `26` LTS; CI runs tests across Node `24` and `26` LTS)
-- **Package manager**: `bun@1.4.5` (`packageManager: "bun@1.4.5"` in `package.json`)
+- **Package manager**: `bun@1.5.0` (`packageManager: "bun@1.5.0"` in `package.json`)
 - Install dependencies cleanly with the committed lockfile:
   ```bash
   bun install --frozen-lockfile
@@ -83,7 +83,7 @@ Playwright E2E runs across `desktop` (1440×900) and `phone` (390×844) Chromium
   - `.github/workflows/security.yml` — SHA-256-verified `actionlint`, `zizmor` (`persona: pedantic`), and PR `dependency-review` (also runs on a weekly Monday schedule).
   - `.github/workflows/codeql.yml` — CodeQL analysis for `javascript-typescript` and `actions` (also runs on a weekly Monday schedule).
   - `.github/workflows/e2e.yml` — sharded Playwright E2E suite (below).
-- Each Node/Bun job uses `.github/actions/setup-runtime` to install Node.js (from `.node-version`, or matrix override) and Bun (from `package.json`), cache `~/.bun/install/cache` (disabled for releases), and run `bun install --frozen-lockfile`.
+- Each Node/Bun job runs `step-security/harden-runner` (`egress-policy: audit`) and uses `.github/actions/setup-runtime` to install Node.js (from `.node-version`, or matrix override) and Bun (from `package.json`), cache `~/.bun/install/cache` (disabled for releases), and run `bun install --frozen-lockfile`.
 - Dependency updates run via `.github/dependabot.yml` (weekly `github-actions` and `bun` with cooldowns) alongside `bunfig.toml` (`minimumReleaseAge = 259200`).
 
 ## Matching the CI E2E Workflow (`.github/workflows/e2e.yml`)
