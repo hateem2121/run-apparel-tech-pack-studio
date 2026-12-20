@@ -23,6 +23,7 @@ import type { ActorIdentity } from '../services/contracts';
 import type { BufferedDraftEnvelope } from '../services/draftRecoveryService';
 import { AppErrorBoundary } from '../ui/components/AppErrorBoundary';
 import { Button } from '../ui/components/Button';
+import { Select, SelectItem } from '../ui/components/Select';
 import { StatusMessage } from '../ui/components/StatusMessage';
 import { EDITOR, IMPORT_FLOW } from '../ui/copy/terms';
 import type { CustomerReplyDraft } from '../ui/editor/check/checkHelpers';
@@ -658,23 +659,23 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
         <>
           {activeActor.role === 'factory' && (
             <div className="flex items-center gap-1.5" data-testid="factory-portal-header-translate">
-              <Languages className="size-4 text-muted" aria-hidden />
-              <label htmlFor="factory-portal-header-lang" className="sr-only">
-                Translate portal
-              </label>
-              <select
-                id="factory-portal-header-lang"
-                data-testid="factory-portal-language-select"
+              <Languages className="size-4 shrink-0 text-muted" aria-hidden />
+              <Select
+                label="Translate portal"
+                hideLabel
+                compact
+                buttonTestId="factory-portal-language-select"
                 value={portalLanguage}
-                onChange={(e) => setPortalLanguage(e.target.value as PortalLanguageCode)}
-                className="min-h-9 rounded-button border border-line-control bg-raised px-2 py-1 text-meta text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
+                onChange={(key) => {
+                  if (key !== null) setPortalLanguage(String(key) as PortalLanguageCode);
+                }}
               >
                 {PORTAL_LANGUAGES.map((lang) => (
-                  <option key={lang.code} value={lang.code}>
+                  <SelectItem key={lang.code} id={lang.code}>
                     {lang.nativeLabel}
-                  </option>
+                  </SelectItem>
                 ))}
-              </select>
+              </Select>
             </div>
           )}
           {!isReadOnly && (

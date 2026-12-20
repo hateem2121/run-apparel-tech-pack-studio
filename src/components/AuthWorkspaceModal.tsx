@@ -23,7 +23,10 @@ const accessSections: Array<{ id: AccessSection; label: string }> = [
 ];
 
 function roleName(role: WorkspaceRole): string {
-  return role === 'admin' ? 'Administrator' : role === 'staff' ? 'RUN APPAREL staff' : 'Customer';
+  if (role === 'admin') return 'Administrator';
+  if (role === 'staff') return 'RUN APPAREL staff';
+  if (role === 'factory') return 'Factory partner';
+  return 'Customer';
 }
 
 export type AuthModalTab = 'profile' | 'login' | 'accept_invite' | 'recovery' | 'bootstrap' | 'admin_console';
@@ -103,6 +106,7 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
   const [newInviteOrgId, setNewInviteOrgId] = useState('');
   const [newInviteOrgName, setNewInviteOrgName] = useState('');
   const [customerWorkspaces, setCustomerWorkspaces] = useState<Array<{ id: string; name: string }>>([]);
+  const [factoryWorkspaces, setFactoryWorkspaces] = useState<Array<{ id: string; name: string }>>([]);
   const [newInviteHours, setNewInviteHours] = useState(48);
   const [lastIssuedTokenPreview, setLastIssuedTokenPreview] = useState<string | null>(null);
   const [invitationsList, setInvitationsList] = useState<InvitationRecord[]>([]);
@@ -136,10 +140,11 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
     const request = ++accessRequest.current;
     setAccessLoading(true);
     setAccessFailures([]);
-    const [invitations, users, workspaces, outbox] = await Promise.allSettled([
+    const [invitations, users, workspaces, factories, outbox] = await Promise.allSettled([
       techPackApiClient.listInvitations(),
       techPackApiClient.listUsers(),
       techPackApiClient.listCustomerWorkspaces(),
+      techPackApiClient.listFactoryWorkspaces(),
       emailDeliveryMode === 'development_outbox'
         ? techPackApiClient.listDevEmailOutbox()
         : Promise.resolve({ messages: [] }),
@@ -148,7 +153,10 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
     const failed: AccessSection[] = [];
     if (invitations.status === 'fulfilled') setInvitationsList(invitations.value.invitations);
     if (workspaces.status === 'fulfilled') setCustomerWorkspaces(workspaces.value.workspaces);
-    if (invitations.status === 'rejected' || workspaces.status === 'rejected') failed.push('invitations');
+    if (factories.status === 'fulfilled') setFactoryWorkspaces(factories.value.workspaces);
+    if (invitations.status === 'rejected' || workspaces.status === 'rejected' || factories.status === 'rejected') {
+      failed.push('invitations');
+    }
     if (users.status === 'fulfilled') setUsersList(users.value.users);
     else failed.push('accounts');
     if (outbox.status === 'fulfilled') setOutboxMessages(outbox.value.messages);
@@ -391,17 +399,26 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
     }
   };
 
+  const requiresWorkspace = newInviteRole === 'customer' || newInviteRole === 'factory';
+  const activeWorkspaces = newInviteRole === 'factory' ? factoryWorkspaces : customerWorkspaces;
+
   const handleCreateInvitation = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (busy || emailDeliveryMode === 'unavailable' || (newInviteRole === 'customer' && !newInviteOrgId)) return;
+    if (
+      busy ||
+      emailDeliveryMode === 'unavailable' ||
+      (requiresWorkspace && (!newInviteOrgId || (newInviteOrgId === 'new' && !newInviteOrgName.trim())))
+    ) {
+      return;
+    }
     setBusy(true);
     setStatusBanner(null);
     try {
       const res = await techPackApiClient.createInvitation({
         email: newInviteEmail,
         role: newInviteRole,
-        organizationId: newInviteRole === 'customer' && newInviteOrgId !== 'new' ? newInviteOrgId : undefined,
-        organizationName: newInviteRole === 'customer' && newInviteOrgId === 'new' ? newInviteOrgName : undefined,
+        organizationId: requiresWorkspace && newInviteOrgId !== 'new' ? newInviteOrgId : undefined,
+        organizationName: requiresWorkspace && newInviteOrgId === 'new' ? newInviteOrgName.trim() : undefined,
         expiresInHours: newInviteHours,
       });
       setNewInviteEmail('');
@@ -1019,18 +1036,23 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
                       <select
                         id="admin-invite-role"
                         value={newInviteRole}
-                        onChange={(e) => setNewInviteRole(e.target.value as WorkspaceRole)}
+                        onChange={(e) => {
+                          setNewInviteRole(e.target.value as WorkspaceRole);
+                          setNewInviteOrgId('');
+                          setNewInviteOrgName('');
+                        }}
                         className={accountField}
                       >
                         <option value="customer">Customer</option>
+                        <option value="factory">Factory partner</option>
                         <option value="staff">RUN APPAREL Staff</option>
                         <option value="admin">Administrator</option>
                       </select>
                     </div>
-                    {newInviteRole === 'customer' && (
+                    {requiresWorkspace && (
                       <div className="md:col-span-2 min-w-0">
                         <label htmlFor="admin-invite-org-id" className="block text-sm font-semibold">
-                          Customer workspace
+                          {newInviteRole === 'factory' ? 'Factory workspace' : 'Customer workspace'}
                         </label>
                         <select
                           id="admin-invite-org-id"
@@ -1040,7 +1062,7 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
                           className={accountField}
                         >
                           <option value="">Choose a workspace</option>
-                          {customerWorkspaces.map((workspace) => (
+                          {activeWorkspaces.map((workspace) => (
                             <option key={workspace.id} value={workspace.id}>
                               {workspace.name}
                             </option>
@@ -1087,7 +1109,7 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
                       disabled={
                         busy ||
                         emailDeliveryMode === 'unavailable' ||
-                        (newInviteRole === 'customer' &&
+                        (requiresWorkspace &&
                           (!newInviteOrgId || (newInviteOrgId === 'new' && !newInviteOrgName.trim())))
                       }
                       className="studio-primary text-sm"
