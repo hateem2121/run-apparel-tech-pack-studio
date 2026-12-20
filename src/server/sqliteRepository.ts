@@ -150,10 +150,55 @@ import type {
   UpdateProjectInput,
   UpdateTemplateDraftInput,
 } from '../services/contracts';
+import { BATCH_R2_READ_CONCURRENCY, mapWithConcurrency } from './asyncConcurrency';
 import { type ID1CompatibleSqlDriver, type ID1PreparedStatement, NodeSqliteD1Driver } from './cloudStorageAbstraction';
 import { decodeHistoryCursor, encodeHistoryCursor } from './historyCursor';
 import { runSynchronousMigrations } from './migrations';
 import { AuthRateLimiter } from './securityService';
+
+const ASSET_IN_CLAUSE_CHUNK_SIZE = 50;
+
+export interface BatchStructuredExportEntry {
+  project: TechPackProject;
+  workingProject: TechPackProject;
+  factoryOverlay: FactoryEngineeringOverlay | null;
+  showSupplierNames: boolean;
+  latestSubmission: {
+    id: string;
+    submitted_revision: number;
+    review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
+    immutable_payload_json: string;
+  } | null;
+}
+
+interface PreResolvedPdfAssetRow {
+  id: string;
+  project_id: string;
+  organization_id: string;
+  file_name: string;
+  mime_type: string;
+  r2_object_key: string;
+  is_submission_shared: number;
+  deleted_at: string | null;
+}
+
+interface PreResolvedSubmissionMetaRow {
+  submission_state: string;
+  factory_approval_status: string;
+  submission_sequence: number | null;
+}
+
+interface PreResolvedPdfPublishContext {
+  rawLiveProject?: TechPackProject;
+  savedPdfConfigRow?: { config_json: string } | null;
+  showSupplierNamesDefault?: boolean;
+  submissions?: ExportSubmissionMetadata[];
+  submissionMetaById?: Map<string, PreResolvedSubmissionMetaRow>;
+  latestSubmissionPayload?: { id: string; immutablePayloadJson: string } | null;
+  revisions?: ExportRevisionMetadata[];
+  assetsById?: Map<string, PreResolvedPdfAssetRow>;
+  factoryOverlay?: FactoryEngineeringOverlay | null;
+}
 
 type SubmissionSummaryRow = {
   id: string;
@@ -4717,6 +4762,402 @@ export class SqliteTechPackStore
   }
 
   /**
+   * Resolves up to `MAX_BATCH_EXPORT_STYLES` (25) authorized project snapshots, organization
+   * supplier-name defaults, and role-gated factory overlays in one constant-count batched SQL
+   * pass using parameterized `IN (?, ...)` clauses.
+   *
+   * Enforces active-actor checks, single export rate-limit check before batch reads, exact
+   * `canReadProject` / `canReadWorkingDraft` rules, snapshot-only substitution, factory comment
+   * filtering, and `auth.unauthorized_rejected` audit recording in input `projectIds` order.
+   */
+  async resolveAuthorizedStructuredExportBatch(
+    actor: ActorIdentity,
+    projectIds: readonly string[],
+  ): Promise<BatchStructuredExportEntry[]> {
+    if (!actor?.userId) {
+      throw new AuthorizationError('Authentication required to export tech pack files.');
+    }
+    if (actor.accountStatus && actor.accountStatus !== 'active') {
+      throw new AuthorizationError('Suspended or inactive accounts cannot export tech pack files.');
+    }
+
+    // Enforce export rate limit once per batch request before batch data reads
+    this.checkExportRateLimit(actor.userId);
+
+    if (projectIds.length === 0) {
+      return [];
+    }
+
+    // 1. Load all requested projects in one batched IN (...) query
+    const uniqueProjectIds = Array.from(new Set(projectIds));
+    const workingProjectsById = new Map<string, TechPackProject>();
+    for (let i = 0; i < uniqueProjectIds.length; i += ASSET_IN_CLAUSE_CHUNK_SIZE) {
+      const chunk = uniqueProjectIds.slice(i, i + ASSET_IN_CLAUSE_CHUNK_SIZE);
+      const placeholders = chunk.map(() => '?').join(', ');
+      const rows = await this.driver
+        .prepare(`SELECT id, payload_json FROM projects WHERE id IN (${placeholders})`)
+        .bind(...chunk)
+        .all<{ id: string; payload_json: string }>();
+      for (const row of rows) {
+        workingProjectsById.set(row.id, migrateProjectSchema(JSON.parse(row.payload_json)));
+      }
+    }
+
+    // 2. Load latest submission snapshots in one batched IN (...) query only for external projects
+    const externalProjectIds: string[] = [];
+    for (const id of uniqueProjectIds) {
+      const workingProject = workingProjectsById.get(id);
+      if (workingProject && !identityAccessService.canReadWorkingDraft(actor, workingProject)) {
+        externalProjectIds.push(id);
+      }
+    }
+    const latestSubmissionsByProjectId =
+      externalProjectIds.length > 0
+        ? await this.getLatestSubmissionRowsByProjectIdsAsync(externalProjectIds)
+        : new Map<
+            string,
+            {
+              id: string;
+              submitted_revision: number;
+              review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
+              immutable_payload_json: string;
+            }
+          >();
+
+    // 3. Enforce per-project existence, authorization, and snapshot substitution in exact input order
+    const resolvedItems: Array<{
+      project: TechPackProject;
+      workingProject: TechPackProject;
+      latestSubmission: {
+        id: string;
+        submitted_revision: number;
+        review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
+        immutable_payload_json: string;
+      } | null;
+    }> = [];
+
+    for (const projectId of projectIds) {
+      const workingProject = workingProjectsById.get(projectId);
+      if (!workingProject) {
+        throw new NotFoundError(`Project "${projectId}" was not found.`);
+      }
+
+      const canReadDraft = identityAccessService.canReadWorkingDraft(actor, workingProject);
+      const latestSub = !canReadDraft ? (latestSubmissionsByProjectId.get(projectId) ?? null) : null;
+      const hasSubmission = latestSub !== null;
+
+      if (!identityAccessService.canReadProject(actor, workingProject, hasSubmission)) {
+        await this.recordEvent({
+          actorUserId: actor.userId,
+          actorRole: actor.role,
+          organizationId: actor.organizationId,
+          action: 'auth.unauthorized_rejected',
+          targetProjectId: projectId,
+          summary: `Rejected unauthorized read attempt by ${actor.userId} (${actor.role}) on project ${projectId}`,
+          metadata: { projectOrganizationId: workingProject.organizationId },
+        });
+        throw new AuthorizationError(
+          `Access denied: role "${actor.role}" in organization "${actor.organizationId}" cannot access private project "${projectId}".`,
+        );
+      }
+
+      let resolvedProject: TechPackProject;
+      if (!canReadDraft) {
+        if (!latestSub) {
+          throw new AuthorizationError('Access denied: no submitted snapshot is available for staff inspection.');
+        }
+        const submittedSnapshot = migrateProjectSchema(JSON.parse(latestSub.immutable_payload_json));
+        const snapshot: TechPackProject = {
+          ...submittedSnapshot,
+          lifecycleState: latestSub.review_status === 'pending_staff_review' ? 'submitted' : 'reviewed',
+        };
+        if (actor.role === 'factory') {
+          resolvedProject = {
+            ...snapshot,
+            factoryComments: (workingProject.factoryComments ?? []).filter(
+              (comment) => comment.factoryOrganizationId === actor.organizationId,
+            ),
+            sharedWithFactoryOrganizationIds: undefined,
+          };
+        } else {
+          resolvedProject = {
+            ...snapshot,
+            sharedWithFactoryOrganizationIds: workingProject.sharedWithFactoryOrganizationIds,
+            factoryComments: workingProject.factoryComments,
+          };
+        }
+      } else {
+        resolvedProject = workingProject;
+      }
+
+      resolvedItems.push({
+        project: resolvedProject,
+        workingProject,
+        latestSubmission: latestSub,
+      });
+    }
+
+    // 4. Batch-load distinct organization defaults for supplierNamesShownByDefault
+    const distinctOrgIds = Array.from(new Set(resolvedItems.map((item) => item.project.organizationId)));
+    const showSupplierByOrgId = new Map<string, boolean>();
+    if (distinctOrgIds.length > 0) {
+      const orgPlaceholders = distinctOrgIds.map(() => '?').join(', ');
+      const orgRows = await this.driver
+        .prepare(`SELECT id, organization_type FROM organizations WHERE id IN (${orgPlaceholders})`)
+        .bind(...distinctOrgIds)
+        .all<{ id: string; organization_type: string }>();
+      for (const orgRow of orgRows) {
+        showSupplierByOrgId.set(orgRow.id, orgRow.organization_type !== 'internal');
+      }
+    }
+
+    // 5. Batch-load factory overlays for staff, admin, and factory roles
+    const overlaysByProjectId = new Map<string, FactoryEngineeringOverlay>();
+    if (actor.role === 'staff' || actor.role === 'admin' || actor.role === 'factory') {
+      for (let i = 0; i < uniqueProjectIds.length; i += ASSET_IN_CLAUSE_CHUNK_SIZE) {
+        const chunk = uniqueProjectIds.slice(i, i + ASSET_IN_CLAUSE_CHUNK_SIZE);
+        const placeholders = chunk.map(() => '?').join(', ');
+        const overlayRows = await this.driver
+          .prepare(
+            `SELECT project_id, overlay_json FROM project_factory_overlays WHERE project_id IN (${placeholders})`,
+          )
+          .bind(...chunk)
+          .all<{ project_id: string; overlay_json: string }>();
+        for (const row of overlayRows) {
+          overlaysByProjectId.set(row.project_id, FactoryEngineeringOverlaySchema.parse(JSON.parse(row.overlay_json)));
+        }
+      }
+    }
+
+    return resolvedItems.map((item) => ({
+      project: item.project,
+      workingProject: item.workingProject,
+      factoryOverlay: overlaysByProjectId.get(item.project.id) ?? null,
+      showSupplierNames: showSupplierByOrgId.get(item.project.organizationId) ?? false,
+      latestSubmission: item.latestSubmission,
+    }));
+  }
+
+  /**
+   * Pre-fetches `project_pdf_configs`, `submissions` metadata, `submission_records_meta`,
+   * `project_revisions`, and referenced `project_assets` rows across a batch of authorized
+   * entries in constant-count batched SQL queries for `buildBatchExportZip`.
+   */
+  async prefetchBatchPdfExportData(
+    actor: ActorIdentity,
+    entries: readonly BatchStructuredExportEntry[],
+  ): Promise<{
+    savedConfigByProjectId: Map<string, PdfDocumentConfiguration>;
+    preResolvedByProjectId: Map<string, PreResolvedPdfPublishContext>;
+    assetsById: Map<string, PreResolvedPdfAssetRow>;
+  }> {
+    const savedConfigByProjectId = new Map<string, PdfDocumentConfiguration>();
+    const preResolvedByProjectId = new Map<string, PreResolvedPdfPublishContext>();
+    const assetsById = new Map<string, PreResolvedPdfAssetRow>();
+
+    if (entries.length === 0) {
+      return { savedConfigByProjectId, preResolvedByProjectId, assetsById };
+    }
+
+    const projectIds = Array.from(new Set(entries.map((e) => e.project.id)));
+    const placeholders = projectIds.map(() => '?').join(', ');
+
+    // 1. Batch-load project_pdf_configs
+    const rawConfigRowByProjectId = new Map<string, { config_json: string }>();
+    const configRows = await this.driver
+      .prepare(`SELECT project_id, config_json FROM project_pdf_configs WHERE project_id IN (${placeholders})`)
+      .bind(...projectIds)
+      .all<{ project_id: string; config_json: string }>();
+    for (const row of configRows) {
+      rawConfigRowByProjectId.set(row.project_id, { config_json: row.config_json });
+      try {
+        savedConfigByProjectId.set(row.project_id, PdfDocumentConfigurationSchema.parse(JSON.parse(row.config_json)));
+      } catch {
+        savedConfigByProjectId.set(row.project_id, createDefaultPdfConfigurationForPreset('compact_sample_room'));
+      }
+    }
+    for (const projectId of projectIds) {
+      if (!savedConfigByProjectId.has(projectId)) {
+        savedConfigByProjectId.set(projectId, createDefaultPdfConfigurationForPreset('compact_sample_room'));
+      }
+    }
+
+    // 2. Batch-load submissions metadata (without immutable_payload_json)
+    const submissionsByProjectId = new Map<string, ExportSubmissionMetadata[]>();
+    for (const projectId of projectIds) {
+      submissionsByProjectId.set(projectId, []);
+    }
+    const subRows = await this.driver
+      .prepare(
+        `SELECT id, project_id, submitted_revision, submitted_by_user_id, submitted_by_name,
+                submitted_at, customer_notes, review_status, feedback_json
+         FROM submissions
+         WHERE project_id IN (${placeholders})
+         ORDER BY submitted_at DESC`,
+      )
+      .bind(...projectIds)
+      .all<{
+        id: string;
+        project_id: string;
+        submitted_revision: number;
+        submitted_by_user_id: string;
+        submitted_by_name: string;
+        submitted_at: string;
+        customer_notes: string;
+        review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
+        feedback_json: string;
+      }>();
+    for (const s of subRows) {
+      const bucket = submissionsByProjectId.get(s.project_id);
+      if (!bucket) continue;
+      bucket.push({
+        id: s.id,
+        projectId: s.project_id,
+        submittedRevision: s.submitted_revision,
+        submittedByUserId: s.submitted_by_user_id,
+        submittedByName: s.submitted_by_name,
+        submittedAt: s.submitted_at,
+        customerNotes: s.customer_notes,
+        reviewStatus: s.review_status,
+        feedbackEntries: JSON.parse(s.feedback_json || '[]'),
+      });
+    }
+
+    // 3. Batch-load submission_records_meta only for entries exporting a submitted snapshot
+    const targetSubmissionIds: string[] = [];
+    for (const entry of entries) {
+      const canReadLive = identityAccessService.canReadWorkingDraft(actor, entry.workingProject);
+      if (!canReadLive) {
+        const subs = submissionsByProjectId.get(entry.project.id) ?? [];
+        const targetSubId = subs[0]?.id ?? entry.latestSubmission?.id;
+        if (targetSubId) {
+          targetSubmissionIds.push(targetSubId);
+        }
+      }
+    }
+    const submissionMetaById = new Map<string, PreResolvedSubmissionMetaRow>();
+    const uniqueSubIds = Array.from(new Set(targetSubmissionIds));
+    if (uniqueSubIds.length > 0) {
+      const subPlaceholders = uniqueSubIds.map(() => '?').join(', ');
+      const metaRows = await this.driver
+        .prepare(
+          `SELECT submission_id, submission_state, factory_approval_status, submission_sequence
+           FROM submission_records_meta
+           WHERE submission_id IN (${subPlaceholders})`,
+        )
+        .bind(...uniqueSubIds)
+        .all<{
+          submission_id: string;
+          submission_state: string;
+          factory_approval_status: string;
+          submission_sequence: number | null;
+        }>();
+      for (const m of metaRows) {
+        submissionMetaById.set(m.submission_id, {
+          submission_state: m.submission_state,
+          factory_approval_status: m.factory_approval_status,
+          submission_sequence: m.submission_sequence ?? null,
+        });
+      }
+    }
+
+    // 4. Batch-load project_revisions metadata (skipped for factory role, which always omits revisions)
+    const revisionsByProjectId = new Map<string, ExportRevisionMetadata[]>();
+    for (const projectId of projectIds) {
+      revisionsByProjectId.set(projectId, []);
+    }
+    if (actor.role !== 'factory') {
+      const revRows = await this.driver
+        .prepare(
+          `SELECT id, project_id, organization_id, revision_number, revision_label,
+                  revision_notes, created_by_user_id, created_at
+           FROM project_revisions
+           WHERE project_id IN (${placeholders})
+           ORDER BY revision_number DESC`,
+        )
+        .bind(...projectIds)
+        .all<{
+          id: string;
+          project_id: string;
+          organization_id: string;
+          revision_number: number;
+          revision_label: string;
+          revision_notes: string;
+          created_by_user_id: string;
+          created_at: string;
+        }>();
+      for (const r of revRows) {
+        const bucket = revisionsByProjectId.get(r.project_id);
+        if (!bucket) continue;
+        bucket.push({
+          id: r.id,
+          projectId: r.project_id,
+          organizationId: r.organization_id,
+          revisionNumber: r.revision_number,
+          revisionLabel: r.revision_label,
+          revisionNotes: r.revision_notes,
+          createdByUserId: r.created_by_user_id,
+          createdAt: r.created_at,
+        });
+      }
+    }
+
+    // 5. Batch-load all referenced project_assets (embedded assets + customerLogoAssetId), chunked at 50
+    const allReferencedAssetIds = new Set<string>();
+    for (const entry of entries) {
+      for (const assetId of collectReferencedAssetIds(entry.project)) {
+        allReferencedAssetIds.add(assetId);
+      }
+      const savedConfig = savedConfigByProjectId.get(entry.project.id);
+      if (savedConfig?.customerLogoAssetId) {
+        allReferencedAssetIds.add(savedConfig.customerLogoAssetId);
+      }
+    }
+
+    const assetIdList = Array.from(allReferencedAssetIds);
+    for (let i = 0; i < assetIdList.length; i += ASSET_IN_CLAUSE_CHUNK_SIZE) {
+      const chunk = assetIdList.slice(i, i + ASSET_IN_CLAUSE_CHUNK_SIZE);
+      const assetPlaceholders = chunk.map(() => '?').join(', ');
+      const assetRows = await this.driver
+        .prepare(
+          `SELECT id, project_id, organization_id, file_name, mime_type, r2_object_key, is_submission_shared, deleted_at
+           FROM project_assets
+           WHERE id IN (${assetPlaceholders})`,
+        )
+        .bind(...chunk)
+        .all<PreResolvedPdfAssetRow>();
+      for (const row of assetRows) {
+        assetsById.set(row.id, row);
+      }
+    }
+
+    for (const entry of entries) {
+      preResolvedByProjectId.set(entry.project.id, {
+        rawLiveProject: entry.workingProject,
+        savedPdfConfigRow: rawConfigRowByProjectId.get(entry.project.id) ?? null,
+        showSupplierNamesDefault: entry.showSupplierNames,
+        submissions: submissionsByProjectId.get(entry.project.id) ?? [],
+        submissionMetaById,
+        latestSubmissionPayload: entry.latestSubmission
+          ? {
+              id: entry.latestSubmission.id,
+              immutablePayloadJson: entry.latestSubmission.immutable_payload_json,
+            }
+          : null,
+        revisions: revisionsByProjectId.get(entry.project.id) ?? [],
+        assetsById,
+        factoryOverlay: entry.factoryOverlay,
+      });
+    }
+
+    return {
+      savedConfigByProjectId,
+      preResolvedByProjectId,
+      assetsById,
+    };
+  }
+
+  /**
    * Resolves the authorized project and exact asset download scope for `/export/assets.zip`.
    * Enforces active actor, export rate limiting, `canDownloadProjectAsset` RBAC (blocking
    * factory accounts), and strict snapshot isolation so post-submission working-draft uploads
@@ -4825,7 +5266,7 @@ export class SqliteTechPackStore
     projectId: string,
     rawRequest: PdfPublishRequestInput,
     loadAuthorizedAssetBytes?: (r2ObjectKey: string) => Promise<Uint8Array | null>,
-    options: { skipRateLimit?: boolean } = {},
+    options: { skipRateLimit?: boolean; preResolved?: PreResolvedPdfPublishContext } = {},
   ): Promise<{
     rendered: RenderedPdfDocumentResult;
     auditRecord: PdfExportAuditRecord;
@@ -4845,23 +5286,33 @@ export class SqliteTechPackStore
     // 2. Validate request contract
     const parsedReq = PdfPublishRequestSchema.parse(rawRequest);
     const config = parsedReq.configuration;
+    const preResolved = options.preResolved;
 
     // 3. Load raw project row and submission history to enforce strict tenant & snapshot boundaries
-    const rawRow = await this.driver
-      .prepare('SELECT id, organization_id, payload_json FROM projects WHERE id = ?')
-      .bind(projectId)
-      .first<{ id: string; organization_id: string; payload_json: string }>();
+    let rawLiveProject: TechPackProject;
+    if (preResolved?.rawLiveProject) {
+      rawLiveProject = preResolved.rawLiveProject;
+    } else {
+      const rawRow = await this.driver
+        .prepare('SELECT id, organization_id, payload_json FROM projects WHERE id = ?')
+        .bind(projectId)
+        .first<{ id: string; organization_id: string; payload_json: string }>();
 
-    if (!rawRow) {
-      throw new NotFoundError(`Project "${projectId}" not found.`);
+      if (!rawRow) {
+        throw new NotFoundError(`Project "${projectId}" not found.`);
+      }
+
+      rawLiveProject = migrateProjectSchema(JSON.parse(rawRow.payload_json));
     }
 
-    const rawLiveProject = migrateProjectSchema(JSON.parse(rawRow.payload_json));
     if (actor.role === 'factory') {
-      const savedConfigRow = await this.driver
-        .prepare('SELECT config_json FROM project_pdf_configs WHERE project_id = ?')
-        .bind(projectId)
-        .first<{ config_json: string }>();
+      const savedConfigRow =
+        preResolved && 'savedPdfConfigRow' in preResolved
+          ? preResolved.savedPdfConfigRow
+          : await this.driver
+              .prepare('SELECT config_json FROM project_pdf_configs WHERE project_id = ?')
+              .bind(projectId)
+              .first<{ config_json: string }>();
       let persistedShowSupplierNames: boolean | undefined;
       if (savedConfigRow) {
         try {
@@ -4873,43 +5324,53 @@ export class SqliteTechPackStore
         }
       }
       config.showSupplierNames =
-        persistedShowSupplierNames ?? (await this.supplierNamesShownByDefault(rawRow.organization_id));
+        persistedShowSupplierNames ??
+        preResolved?.showSupplierNamesDefault ??
+        (await this.supplierNamesShownByDefault(rawLiveProject.organizationId));
       config.sections = completePdfSectionConfiguration(config).sections.map((section) =>
         section.sectionId === 'revisions' ? { ...section, included: false, forceIncludeIfEmpty: false } : section,
       );
     } else {
-      config.showSupplierNames ??= await this.supplierNamesShownByDefault(rawRow.organization_id);
+      config.showSupplierNames ??=
+        preResolved?.showSupplierNamesDefault ??
+        (await this.supplierNamesShownByDefault(rawLiveProject.organizationId));
     }
-    const allSubRows = await this.driver
-      .prepare(
-        `SELECT id, project_id, submitted_revision, submitted_by_user_id, submitted_by_name,
-                submitted_at, customer_notes, review_status, feedback_json
-         FROM submissions WHERE project_id = ? ORDER BY submitted_at DESC`,
-      )
-      .bind(projectId)
-      .all<{
-        id: string;
-        project_id: string;
-        submitted_revision: number;
-        submitted_by_user_id: string;
-        submitted_by_name: string;
-        submitted_at: string;
-        customer_notes: string;
-        review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
-        feedback_json: string;
-      }>();
 
-    const submissions: ExportSubmissionMetadata[] = allSubRows.map((s) => ({
-      id: s.id,
-      projectId: s.project_id,
-      submittedRevision: s.submitted_revision,
-      submittedByUserId: s.submitted_by_user_id,
-      submittedByName: s.submitted_by_name,
-      submittedAt: s.submitted_at,
-      customerNotes: s.customer_notes,
-      reviewStatus: s.review_status,
-      feedbackEntries: JSON.parse(s.feedback_json || '[]'),
-    }));
+    let submissions: ExportSubmissionMetadata[];
+    if (preResolved?.submissions !== undefined) {
+      submissions = preResolved.submissions;
+    } else {
+      const allSubRows = await this.driver
+        .prepare(
+          `SELECT id, project_id, submitted_revision, submitted_by_user_id, submitted_by_name,
+                  submitted_at, customer_notes, review_status, feedback_json
+           FROM submissions WHERE project_id = ? ORDER BY submitted_at DESC`,
+        )
+        .bind(projectId)
+        .all<{
+          id: string;
+          project_id: string;
+          submitted_revision: number;
+          submitted_by_user_id: string;
+          submitted_by_name: string;
+          submitted_at: string;
+          customer_notes: string;
+          review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
+          feedback_json: string;
+        }>();
+
+      submissions = allSubRows.map((s) => ({
+        id: s.id,
+        projectId: s.project_id,
+        submittedRevision: s.submitted_revision,
+        submittedByUserId: s.submitted_by_user_id,
+        submittedByName: s.submitted_by_name,
+        submittedAt: s.submitted_at,
+        customerNotes: s.customer_notes,
+        reviewStatus: s.review_status,
+        feedbackEntries: JSON.parse(s.feedback_json || '[]'),
+      }));
+    }
 
     const hasSubmittedSnapshot = submissions.length > 0;
     if (!identityAccessService.canReadProject(actor, rawLiveProject, hasSubmittedSnapshot)) {
@@ -4948,21 +5409,24 @@ export class SqliteTechPackStore
     // 5. Verify any referenced branding logo asset belongs to the project's organization & respects staff snapshot visibility (Prompt 08 §15 & §18)
     let resolvedAssets: PdfResolvedBinaryAssets | undefined;
     if (config.customerLogoAssetId) {
-      const assetRow = await this.driver
-        .prepare(
-          `SELECT id, organization_id, file_name, mime_type, r2_object_key, is_submission_shared, deleted_at
-           FROM project_assets WHERE id = ?`,
-        )
-        .bind(config.customerLogoAssetId)
-        .first<{
-          id: string;
-          organization_id: string;
-          file_name: string;
-          mime_type: string;
-          r2_object_key: string;
-          is_submission_shared: number;
-          deleted_at: string | null;
-        }>();
+      const assetRow =
+        preResolved?.assetsById !== undefined
+          ? preResolved.assetsById.get(config.customerLogoAssetId)
+          : await this.driver
+              .prepare(
+                `SELECT id, organization_id, file_name, mime_type, r2_object_key, is_submission_shared, deleted_at
+                 FROM project_assets WHERE id = ?`,
+              )
+              .bind(config.customerLogoAssetId)
+              .first<{
+                id: string;
+                organization_id: string;
+                file_name: string;
+                mime_type: string;
+                r2_object_key: string;
+                is_submission_shared: number;
+                deleted_at: string | null;
+              }>();
       if (!assetRow || assetRow.deleted_at) {
         throw new NotFoundError(`Referenced branding logo asset "${config.customerLogoAssetId}" was not found.`);
       }
@@ -5010,34 +5474,39 @@ export class SqliteTechPackStore
     }
 
     // 6. Load revision metadata records (filtered to submitted revision if staff viewing external customer project)
-    const revRows = await this.driver
-      .prepare(
-        `SELECT id, project_id, organization_id, revision_number, revision_label,
-                revision_notes, created_by_user_id, created_at
-         FROM project_revisions WHERE project_id = ? ORDER BY revision_number DESC`,
-      )
-      .bind(projectId)
-      .all<{
-        id: string;
-        project_id: string;
-        organization_id: string;
-        revision_number: number;
-        revision_label: string;
-        revision_notes: string;
-        created_by_user_id: string;
-        created_at: string;
-      }>();
+    let allRevisions: ExportRevisionMetadata[];
+    if (preResolved?.revisions !== undefined) {
+      allRevisions = preResolved.revisions;
+    } else {
+      const revRows = await this.driver
+        .prepare(
+          `SELECT id, project_id, organization_id, revision_number, revision_label,
+                  revision_notes, created_by_user_id, created_at
+           FROM project_revisions WHERE project_id = ? ORDER BY revision_number DESC`,
+        )
+        .bind(projectId)
+        .all<{
+          id: string;
+          project_id: string;
+          organization_id: string;
+          revision_number: number;
+          revision_label: string;
+          revision_notes: string;
+          created_by_user_id: string;
+          created_at: string;
+        }>();
 
-    const allRevisions: ExportRevisionMetadata[] = revRows.map((r) => ({
-      id: r.id,
-      projectId: r.project_id,
-      organizationId: r.organization_id,
-      revisionNumber: r.revision_number,
-      revisionLabel: r.revision_label,
-      revisionNotes: r.revision_notes,
-      createdByUserId: r.created_by_user_id,
-      createdAt: r.created_at,
-    }));
+      allRevisions = revRows.map((r) => ({
+        id: r.id,
+        projectId: r.project_id,
+        organizationId: r.organization_id,
+        revisionNumber: r.revision_number,
+        revisionLabel: r.revision_label,
+        revisionNotes: r.revision_notes,
+        createdByUserId: r.created_by_user_id,
+        createdAt: r.created_at,
+      }));
+    }
 
     const submittedRevisionSet = new Set(submissions.map((s) => s.submittedRevision));
     const visibleRevisions =
@@ -5077,17 +5546,20 @@ export class SqliteTechPackStore
           );
         }
 
-        const metaRow = await this.driver
-          .prepare(
-            `SELECT submission_state, factory_approval_status, submission_sequence
-             FROM submission_records_meta WHERE submission_id = ?`,
-          )
-          .bind(targetSub.id)
-          .first<{
-            submission_state: string;
-            factory_approval_status: string;
-            submission_sequence: number | null;
-          }>();
+        const metaRow =
+          preResolved?.submissionMetaById !== undefined
+            ? preResolved.submissionMetaById.get(targetSub.id)
+            : await this.driver
+                .prepare(
+                  `SELECT submission_state, factory_approval_status, submission_sequence
+                   FROM submission_records_meta WHERE submission_id = ?`,
+                )
+                .bind(targetSub.id)
+                .first<{
+                  submission_state: string;
+                  factory_approval_status: string;
+                  submission_sequence: number | null;
+                }>();
         if (metaRow) {
           explicitSubmissionState = metaRow.submission_state as typeof explicitSubmissionState;
           explicitFactoryApprovalStatus =
@@ -5104,14 +5576,19 @@ export class SqliteTechPackStore
                 : 'submitted_awaiting_review';
         }
 
-        const subPayloadRow = await this.driver
-          .prepare(`SELECT immutable_payload_json FROM submissions WHERE id = ? AND project_id = ?`)
-          .bind(targetSub.id, projectId)
-          .first<{ immutable_payload_json: string }>();
-        if (!subPayloadRow?.immutable_payload_json) {
+        const subPayloadJson =
+          preResolved?.latestSubmissionPayload && preResolved.latestSubmissionPayload.id === targetSub.id
+            ? preResolved.latestSubmissionPayload.immutablePayloadJson
+            : (
+                await this.driver
+                  .prepare(`SELECT immutable_payload_json FROM submissions WHERE id = ? AND project_id = ?`)
+                  .bind(targetSub.id, projectId)
+                  .first<{ immutable_payload_json: string }>()
+              )?.immutable_payload_json;
+        if (!subPayloadJson) {
           throw new NotFoundError(`Requested submitted project snapshot "${targetSub.id}" was not found.`);
         }
-        const parsedSubmissionProject = migrateProjectSchema(JSON.parse(subPayloadRow.immutable_payload_json));
+        const parsedSubmissionProject = migrateProjectSchema(JSON.parse(subPayloadJson));
         targetProject =
           actor.role === 'factory'
             ? {
@@ -5165,46 +5642,69 @@ export class SqliteTechPackStore
       const embeddedAssets: Record<string, { assetId: string; fileName: string; mimeType: string; bytes: Uint8Array }> =
         {};
       if (loadAuthorizedAssetBytes) {
-        const referencedIds = collectReferencedAssetIds(capturedSnapshot.project);
-        for (const assetId of referencedIds) {
-          const row = await this.driver
-            .prepare(
-              `SELECT id, organization_id, file_name, mime_type, r2_object_key, is_submission_shared, deleted_at
-               FROM project_assets WHERE id = ? AND project_id = ?`,
-            )
-            .bind(assetId, projectId)
-            .first<{
-              id: string;
-              organization_id: string;
-              file_name: string;
-              mime_type: string;
-              r2_object_key: string;
-              is_submission_shared: number;
-              deleted_at: string | null;
-            }>();
-          if (!row || row.deleted_at) continue;
-          if (row.organization_id !== rawLiveProject.organizationId) continue;
-          if (!canReadLiveWorkingDraft && row.is_submission_shared !== 1) continue;
-          try {
-            const bytes = await loadAuthorizedAssetBytes(row.r2_object_key);
-            if (bytes && bytes.byteLength > 0) {
-              embeddedAssets[row.id] = {
-                assetId: row.id,
-                fileName: row.file_name,
-                mimeType: row.mime_type,
-                bytes,
-              };
+        const referencedIds = Array.from(new Set(collectReferencedAssetIds(capturedSnapshot.project)));
+        if (referencedIds.length > 0) {
+          const candidateRows: PreResolvedPdfAssetRow[] = [];
+          if (preResolved?.assetsById !== undefined) {
+            for (const assetId of referencedIds) {
+              const row = preResolved.assetsById.get(assetId);
+              if (row && row.project_id === projectId) {
+                candidateRows.push(row);
+              }
             }
-          } catch {
-            // Skip unreadable asset gracefully so PDF generation still succeeds
+          } else {
+            for (let i = 0; i < referencedIds.length; i += ASSET_IN_CLAUSE_CHUNK_SIZE) {
+              const chunk = referencedIds.slice(i, i + ASSET_IN_CLAUSE_CHUNK_SIZE);
+              const placeholders = chunk.map(() => '?').join(', ');
+              const rows = await this.driver
+                .prepare(
+                  `SELECT id, project_id, organization_id, file_name, mime_type, r2_object_key, is_submission_shared, deleted_at
+                   FROM project_assets WHERE project_id = ? AND id IN (${placeholders})`,
+                )
+                .bind(projectId, ...chunk)
+                .all<PreResolvedPdfAssetRow>();
+              candidateRows.push(...rows);
+            }
+          }
+
+          const authorizedRows = candidateRows.filter((row) => {
+            if (row.deleted_at) return false;
+            if (row.organization_id !== rawLiveProject.organizationId) return false;
+            if (!canReadLiveWorkingDraft && row.is_submission_shared !== 1) return false;
+            return true;
+          });
+
+          const loadedAssets = await mapWithConcurrency(authorizedRows, BATCH_R2_READ_CONCURRENCY, async (row) => {
+            try {
+              const bytes = await loadAuthorizedAssetBytes(row.r2_object_key);
+              if (bytes && bytes.byteLength > 0) {
+                return {
+                  assetId: row.id,
+                  fileName: row.file_name,
+                  mimeType: row.mime_type,
+                  bytes,
+                };
+              }
+            } catch {
+              // Skip unreadable asset gracefully so PDF generation still succeeds
+            }
+            return null;
+          });
+
+          for (const loaded of loadedAssets) {
+            if (loaded) {
+              embeddedAssets[loaded.assetId] = loaded;
+            }
           }
         }
       }
 
       const factoryOverlay =
-        actor.role === 'staff' || actor.role === 'admin' || actor.role === 'factory'
-          ? await this.readStoredFactoryOverlayIfPresent(projectId)
-          : null;
+        preResolved && 'factoryOverlay' in preResolved
+          ? (preResolved.factoryOverlay ?? null)
+          : actor.role === 'staff' || actor.role === 'admin' || actor.role === 'factory'
+            ? await this.readStoredFactoryOverlayIfPresent(projectId)
+            : null;
 
       const publicBaseUrl = (process.env.STUDIO_PUBLIC_URL || 'https://studio.wear-run.com').replace(/\/+$/, '');
       const verificationQrUrl = `${publicBaseUrl}/?project=${encodeURIComponent(projectId)}&rev=${capturedSnapshot.project.revisionNumber}`;
