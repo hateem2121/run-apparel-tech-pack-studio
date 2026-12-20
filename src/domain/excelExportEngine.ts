@@ -1,26 +1,18 @@
 import ExcelJS from 'exceljs';
 import { PRODUCT_CATEGORY_CATALOG } from './categories';
+import { TARGET_MARKET_LABELS } from './complianceSchemas';
 import { mergeFactoryOverlayIntoProject } from './factoryOverlayEngine';
 import type { FactoryEngineeringOverlay } from './factoryOverlaySchemas';
-import {
-  convertFabricWeight,
-  formatImperialFraction,
-  recalculateAllProjectPoms,
-} from './measurementEngine';
+import { convertFabricWeight, formatImperialFraction, recalculateAllProjectPoms } from './measurementEngine';
 import { summarizeOrderQuantities } from './orderQuantities';
+import { FIT_COMMENT_CATEGORY_LABELS, SAMPLE_DECISION_LABELS, SAMPLE_STAGE_LABELS } from './sampleSchemas';
 import {
   GARMENT_LAYER_LABELS,
-  TRIM_SUBTYPE_LABELS,
   type MaterialSpec,
   type MeasurementUnit,
   type TechPackProject,
+  TRIM_SUBTYPE_LABELS,
 } from './schemas';
-import {
-  FIT_COMMENT_CATEGORY_LABELS,
-  SAMPLE_DECISION_LABELS,
-  SAMPLE_STAGE_LABELS,
-} from './sampleSchemas';
-import { TARGET_MARKET_LABELS } from './complianceSchemas';
 
 export interface StructuredExportOptions {
   factoryOverlay?: FactoryEngineeringOverlay | null;
@@ -33,7 +25,7 @@ export interface CollectionSummaryEntry {
   showSupplierNames: boolean;
 }
 
-export function formatMeasurementUnitLabel(unit: MeasurementUnit): string {
+function formatMeasurementUnitLabel(unit: MeasurementUnit): string {
   if (unit === 'in') return 'Inches (in)';
   if (unit === 'mm') return 'Millimetres (mm)';
   return 'Centimetres (cm)';
@@ -74,9 +66,7 @@ function formatSupplier(raw: string | null | undefined, showSupplierNames: boole
 
 function formatFibreMix(material: MaterialSpec): string {
   if (!material.compositionFibers?.length) return '';
-  return material.compositionFibers
-    .map(f => `${f.percentage}% ${f.fiberName}`)
-    .join(' / ');
+  return material.compositionFibers.map((f) => `${f.percentage}% ${f.fiberName}`).join(' / ');
 }
 
 function csvCell(value: string | number | null | undefined): string {
@@ -126,9 +116,9 @@ function cellDisplayLength(value: ExcelJS.CellValue): number {
 }
 
 function autoFitColumns(ws: ExcelJS.Worksheet, minWidth = 10, maxWidth = 42): void {
-  ws.columns.forEach(col => {
+  ws.columns.forEach((col) => {
     let longest = minWidth;
-    col.eachCell?.({ includeEmpty: false }, cell => {
+    col.eachCell?.({ includeEmpty: false }, (cell) => {
       const len = cellDisplayLength(cell.value);
       if (len > longest) longest = len;
     });
@@ -153,7 +143,7 @@ export async function buildTechPackExcelWorkbook(
     merged.revisionNumber,
   ).poms;
   const graded: TechPackProject = { ...merged, pointsOfMeasure: recalculatedPoms };
-  const activeSizes = graded.sizeSystem.sizes.filter(s => s.applicable !== false);
+  const activeSizes = graded.sizeSystem.sizes.filter((s) => s.applicable !== false);
   const unit = graded.baseMeasurementUnit;
 
   const wb = new ExcelJS.Workbook();
@@ -171,15 +161,14 @@ export async function buildTechPackExcelWorkbook(
   overviewWs.addRow(['Field', 'Value']);
   styleHeaderRow(overviewWs.getRow(2));
 
-  const targetMarketNames = (graded.compliance?.targetMarkets ?? []).map(m =>
+  const targetMarketNames = (graded.compliance?.targetMarkets ?? []).map((m) =>
     m === 'CUSTOM' && graded.compliance?.customMarketLabel
       ? graded.compliance.customMarketLabel
-      : TARGET_MARKET_LABELS[m] ?? m,
+      : (TARGET_MARKET_LABELS[m] ?? m),
   );
   const allMarkets = targetMarketNames.join(', ');
 
-  const baseSizeCode =
-    graded.sizeSystem.sizes.find(s => s.isBaseSize)?.code ?? activeSizes[0]?.code ?? '';
+  const baseSizeCode = graded.sizeSystem.sizes.find((s) => s.isBaseSize)?.code ?? activeSizes[0]?.code ?? '';
   const overviewRows: Array<[string, string | number]> = [
     ['Style code', safeText(graded.style.styleCode)],
     ['Style name', safeText(graded.style.styleName)],
@@ -190,19 +179,13 @@ export async function buildTechPackExcelWorkbook(
     ['Product subcategory', safeText(graded.style.productSubcategory ?? '')],
     ['Base measurement unit', formatMeasurementUnitLabel(unit)],
     ['Base size', safeText(baseSizeCode)],
-    ['Active size range', safeText(activeSizes.map(s => s.code).join(', '))],
+    ['Active size range', safeText(activeSizes.map((s) => s.code).join(', '))],
     ['Target markets', safeText(allMarkets) || 'Not set'],
-    [
-      "Children's garment (under 14)",
-      graded.compliance?.childSafety?.isChildrensProduct ? 'Yes' : 'No',
-    ],
+    ["Children's garment (under 14)", graded.compliance?.childSafety?.isChildrensProduct ? 'Yes' : 'No'],
     ['Product summary', safeText(graded.style.productSummary)],
   ];
   if (options.factoryOverlay?.engineeringNotes?.trim()) {
-    overviewRows.push([
-      'RUN Factory Engineering Notes',
-      safeText(options.factoryOverlay.engineeringNotes),
-    ]);
+    overviewRows.push(['RUN Factory Engineering Notes', safeText(options.factoryOverlay.engineeringNotes)]);
   }
   for (const [label, val] of overviewRows) {
     overviewWs.addRow([label, val]);
@@ -226,7 +209,7 @@ export async function buildTechPackExcelWorkbook(
     `Unit (${unitTag})`,
     `Tol - (${unitTag})`,
     `Tol + (${unitTag})`,
-    ...activeSizes.map(s => safeText(`${s.code} (${unitTag})`)),
+    ...activeSizes.map((s) => safeText(`${s.code} (${unitTag})`)),
     ...(unit === 'in' ? [safeText(`Base (${baseSizeCode}) fraction`)] : []),
     'Notes',
   ];
@@ -235,22 +218,18 @@ export async function buildTechPackExcelWorkbook(
 
   const orderedSizes = [...graded.sizeSystem.sizes].sort((a, b) => a.sortOrder - b.sortOrder);
   const orderedIndexByCode = new Map(orderedSizes.map((s, idx) => [s.code, idx]));
-  const orderedBaseIdx = orderedSizes.findIndex(s => s.code === baseSizeCode);
+  const orderedBaseIdx = orderedSizes.findIndex((s) => s.code === baseSizeCode);
   const activeColByCode = new Map(activeSizes.map((s, idx) => [s.code, 8 + idx]));
   const baseColNum = activeColByCode.get(baseSizeCode);
   const baseColLetter = baseColNum ? colIndexToLetter(baseColNum) : null;
 
   for (const pom of graded.pointsOfMeasure) {
-    const baseSizeVal =
-      pom.gradedValues[baseSizeCode]?.value ?? pom.baseSizeValue.value ?? null;
+    const baseSizeVal = pom.gradedValues[baseSizeCode]?.value ?? pom.baseSizeValue.value ?? null;
     const rowNum = measWs.rowCount + 1;
 
-    const sizeCells: Array<ExcelJS.CellValue> = activeSizes.map(s => {
+    const sizeCells: Array<ExcelJS.CellValue> = activeSizes.map((s) => {
       const gradedEntry = pom.gradedValues[s.code];
-      const val =
-        s.code === baseSizeCode
-          ? gradedEntry?.value ?? pom.baseSizeValue.value
-          : gradedEntry?.value;
+      const val = s.code === baseSizeCode ? (gradedEntry?.value ?? pom.baseSizeValue.value) : gradedEntry?.value;
       if (typeof val !== 'number' || !Number.isFinite(val)) return '';
 
       if (
@@ -280,8 +259,7 @@ export async function buildTechPackExcelWorkbook(
         const prevOrdered = orderedSizes[orderedIdx - direction];
         const prevColNum = prevOrdered ? activeColByCode.get(prevOrdered.code) : undefined;
         const customStep = pom.perSizeStepIncrements?.[s.code];
-        const step =
-          customStep ?? (pom.stepIncrement === null ? null : direction * pom.stepIncrement);
+        const step = customStep ?? (pom.stepIncrement === null ? null : direction * pom.stepIncrement);
         if (prevColNum && step !== null && Number.isFinite(step)) {
           const prevColLetter = colIndexToLetter(prevColNum);
           return {
@@ -308,9 +286,7 @@ export async function buildTechPackExcelWorkbook(
       pom.toleranceMinus.value !== null ? pom.toleranceMinus.value : '',
       pom.tolerancePlus.value !== null ? pom.tolerancePlus.value : '',
       ...sizeCells,
-      ...(unit === 'in'
-        ? [typeof baseSizeVal === 'number' ? formatImperialFraction(baseSizeVal) : '']
-        : []),
+      ...(unit === 'in' ? [typeof baseSizeVal === 'number' ? formatImperialFraction(baseSizeVal) : ''] : []),
       safeText(pom.notes),
     ];
     measWs.addRow(rowValues);
@@ -322,7 +298,7 @@ export async function buildTechPackExcelWorkbook(
   // 3. FABRICS & LAYERS
   // =========================================================================
   const fabricsWs = wb.addWorksheet('Fabrics & Layers');
-  const fabricMaterials = (graded.materials ?? []).filter(m => m.materialClass !== 'trim');
+  const fabricMaterials = (graded.materials ?? []).filter((m) => m.materialClass !== 'trim');
   const fabricHeaders = [
     'Code',
     'Layer role',
@@ -363,7 +339,7 @@ export async function buildTechPackExcelWorkbook(
       mat.garmentLayer === 'other_layer' && mat.customLayerLabel
         ? mat.customLayerLabel
         : mat.garmentLayer
-          ? GARMENT_LAYER_LABELS[mat.garmentLayer] ?? mat.garmentLayer
+          ? (GARMENT_LAYER_LABELS[mat.garmentLayer] ?? mat.garmentLayer)
           : 'Outer shell';
     fabricsWs.addRow([
       safeText(mat.materialCode),
@@ -403,23 +379,26 @@ export async function buildTechPackExcelWorkbook(
   ];
   styleHeaderRow(trimsWs.addRow(trimHeaders));
 
-  const fabricCodes = new Set(fabricMaterials.map(m => m.materialCode.trim().toUpperCase()));
-  const trimMaterials = (graded.materials ?? []).filter(m => m.materialClass === 'trim');
-  const trimMaterialCodes = new Set(trimMaterials.map(m => m.materialCode.trim().toUpperCase()));
+  const fabricCodes = new Set(fabricMaterials.map((m) => m.materialCode.trim().toUpperCase()));
+  const trimMaterials = (graded.materials ?? []).filter((m) => m.materialClass === 'trim');
+  const trimMaterialCodes = new Set(trimMaterials.map((m) => m.materialCode.trim().toUpperCase()));
 
   for (const trim of trimMaterials) {
     const linkedBom = graded.bomEntries.find(
-      b => b.materialId === trim.id || b.partCode.trim().toUpperCase() === trim.materialCode.trim().toUpperCase(),
+      (b) => b.materialId === trim.id || b.partCode.trim().toUpperCase() === trim.materialCode.trim().toUpperCase(),
     );
-    const subtypeLabel = trim.trimSpecs?.customSubtypeLabel
-      || (trim.trimSpecs?.subtype ? TRIM_SUBTYPE_LABELS[trim.trimSpecs.subtype] : '')
-      || trim.materialType.replace(/_/g, ' ');
+    const subtypeLabel =
+      trim.trimSpecs?.customSubtypeLabel ||
+      (trim.trimSpecs?.subtype ? TRIM_SUBTYPE_LABELS[trim.trimSpecs.subtype] : '') ||
+      trim.materialType.replace(/_/g, ' ');
     trimsWs.addRow([
       safeText(trim.materialCode),
       safeText(trim.materialName),
       safeText([subtypeLabel, linkedBom?.placement || trim.placementUsage].filter(Boolean).join(' · ')),
       safeText([trim.trimSpecs?.sizeOrGauge, trim.trimSpecs?.lengthSpec].filter(Boolean).join(' · ')),
-      safeText([trim.trimSpecs?.finishNote, trim.trimSpecs?.attachmentNote, trim.finishTreatment].filter(Boolean).join(' · ')),
+      safeText(
+        [trim.trimSpecs?.finishNote, trim.trimSpecs?.attachmentNote, trim.finishTreatment].filter(Boolean).join(' · '),
+      ),
       safeText(trim.colorOrShadeNote),
       linkedBom?.consumptionPerUnit?.value !== null && linkedBom?.consumptionPerUnit?.value !== undefined
         ? `${linkedBom.consumptionPerUnit.value} ${linkedBom.consumptionUnit}`
@@ -438,7 +417,11 @@ export async function buildTechPackExcelWorkbook(
     trimsWs.addRow([
       safeText(bom.partCode),
       safeText(bom.componentName),
-      safeText([bom.customPartCategoryLabel || bom.componentCategory.replace(/_/g, ' '), bom.placement].filter(Boolean).join(' · ')),
+      safeText(
+        [bom.customPartCategoryLabel || bom.componentCategory.replace(/_/g, ' '), bom.placement]
+          .filter(Boolean)
+          .join(' · '),
+      ),
       safeText(bom.widthSpec.value ?? ''),
       safeText([bom.composition.value, bom.finishAndPerformance].filter(Boolean).join(' · ')),
       '',
@@ -476,7 +459,7 @@ export async function buildTechPackExcelWorkbook(
   const poHeaderRow = colorWs.addRow([
     'Colour code',
     'Colourway',
-    ...activeSizes.map(s => safeText(s.code)),
+    ...activeSizes.map((s) => safeText(s.code)),
     'Total units',
   ]);
   styleHeaderRow(poHeaderRow);
@@ -500,7 +483,7 @@ export async function buildTechPackExcelWorkbook(
     colorWs.addRow([
       safeText(cw.code),
       safeText(cw.name),
-      ...activeSizes.map(s => rowMap[s.code] ?? 0),
+      ...activeSizes.map((s) => rowMap[s.code] ?? 0),
       rowTotalCell,
     ]);
   }
@@ -566,7 +549,16 @@ export async function buildTechPackExcelWorkbook(
 
   prodWs.addRow([]);
   styleSectionBanner(prodWs, 'Sewing & Construction', 6);
-  styleHeaderRow(prodWs.addRow(['Op code', 'Area / seam', 'ISO Stitch / Seam', 'Seam allowance', 'Stitch density', 'Workmanship & QC']));
+  styleHeaderRow(
+    prodWs.addRow([
+      'Op code',
+      'Area / seam',
+      'ISO Stitch / Seam',
+      'Seam allowance',
+      'Stitch density',
+      'Workmanship & QC',
+    ]),
+  );
   for (const op of graded.constructionSpecs) {
     prodWs.addRow([
       safeText(op.operationCode),
@@ -585,9 +577,7 @@ export async function buildTechPackExcelWorkbook(
   const sampleWs = wb.addWorksheet('Sample Rounds', {
     properties: { tabColor: { argb: 'FF5A5E54' } },
   });
-  const sampleRounds = [...(graded.sampleRounds ?? [])].sort(
-    (a, b) => a.roundNumber - b.roundNumber,
-  );
+  const sampleRounds = [...(graded.sampleRounds ?? [])].sort((a, b) => a.roundNumber - b.roundNumber);
   const summaryHeaders = [
     'Round #',
     'Stage',
@@ -610,7 +600,7 @@ export async function buildTechPackExcelWorkbook(
     sampleWs.addRow(['No sample rounds recorded yet.']);
   } else {
     for (const round of sampleRounds) {
-      const openCommentsCount = (round.comments ?? []).filter(c => c.status === 'open').length;
+      const openCommentsCount = (round.comments ?? []).filter((c) => c.status === 'open').length;
       const revDisplay = round.cutFromRevisionLabel
         ? `${round.cutFromRevisionLabel} (Rev #${round.cutFromRevisionNumber})`
         : `Rev #${round.cutFromRevisionNumber}`;
@@ -632,9 +622,7 @@ export async function buildTechPackExcelWorkbook(
     }
   }
 
-  const allSampleMeasurements = sampleRounds.flatMap(round =>
-    (round.measurements ?? []).map(m => ({ round, m })),
-  );
+  const allSampleMeasurements = sampleRounds.flatMap((round) => (round.measurements ?? []).map((m) => ({ round, m })));
   if (allSampleMeasurements.length > 0) {
     sampleWs.addRow([]);
     const smHeaders = [
@@ -686,23 +674,12 @@ export async function buildTechPackExcelWorkbook(
     }
   }
 
-  const openFitComments = sampleRounds.flatMap(round =>
-    (round.comments ?? [])
-      .filter(c => c.status === 'open')
-      .map(c => ({ round, c })),
+  const openFitComments = sampleRounds.flatMap((round) =>
+    (round.comments ?? []).filter((c) => c.status === 'open').map((c) => ({ round, c })),
   );
   if (openFitComments.length > 0) {
     sampleWs.addRow([]);
-    const fcHeaders = [
-      'Round #',
-      'Stage',
-      'Size',
-      'Priority',
-      'Category',
-      'Section',
-      'Issue',
-      'Requested Change',
-    ];
+    const fcHeaders = ['Round #', 'Stage', 'Size', 'Priority', 'Category', 'Section', 'Issue', 'Requested Change'];
     styleSectionBanner(sampleWs, 'Open Fit Comments', fcHeaders.length);
     styleHeaderRow(sampleWs.addRow(fcHeaders));
 
@@ -731,10 +708,7 @@ export async function buildTechPackExcelWorkbook(
  * Generates an RFC-4180 UTF-8 CSV Bill of Materials covering all fabrics, layers,
  * trims, and BOM entries, with formula-injection neutralization and supplier privacy.
  */
-export function buildBomCsv(
-  rawProject: TechPackProject,
-  options: StructuredExportOptions = {},
-): string {
+export function buildBomCsv(rawProject: TechPackProject, options: StructuredExportOptions = {}): string {
   const showSupplierNames = options.showSupplierNames ?? true;
   const project = mergeFactoryOverlayIntoProject(rawProject, options.factoryOverlay);
 
@@ -754,25 +728,24 @@ export function buildBomCsv(
     'Notes',
   ];
 
-  const rows: string[][] = [headers.map(h => csvCell(h))];
+  const rows: string[][] = [headers.map((h) => csvCell(h))];
   const coveredCodes = new Set<string>();
 
   for (const mat of project.materials ?? []) {
     const normCode = mat.materialCode.trim().toUpperCase();
     coveredCodes.add(normCode);
     const linkedBom = project.bomEntries.find(
-      b => b.materialId === mat.id || b.partCode.trim().toUpperCase() === normCode,
+      (b) => b.materialId === mat.id || b.partCode.trim().toUpperCase() === normCode,
     );
     const cls = mat.materialClass === 'trim' ? 'Trim / Hardware' : 'Fabric';
     const layer =
       mat.materialClass === 'trim'
         ? mat.materialType.replace(/_/g, ' ')
         : mat.garmentLayer
-          ? GARMENT_LAYER_LABELS[mat.garmentLayer] ?? mat.garmentLayer
+          ? (GARMENT_LAYER_LABELS[mat.garmentLayer] ?? mat.garmentLayer)
           : 'Outer shell';
     const trimDetailParts = [
-      mat.trimSpecs?.customSubtypeLabel
-        || (mat.trimSpecs?.subtype ? TRIM_SUBTYPE_LABELS[mat.trimSpecs.subtype] : ''),
+      mat.trimSpecs?.customSubtypeLabel || (mat.trimSpecs?.subtype ? TRIM_SUBTYPE_LABELS[mat.trimSpecs.subtype] : ''),
       mat.trimSpecs?.sizeOrGauge,
       mat.trimSpecs?.lengthSpec,
       mat.trimSpecs?.finishNote,
@@ -830,17 +803,14 @@ export function buildBomCsv(
     ]);
   }
 
-  return '\uFEFF' + rows.map(r => r.join(',')).join('\r\n') + '\r\n';
+  return `\uFEFF${rows.map((r) => r.join(',')).join('\r\n')}\r\n`;
 }
 
 /**
  * Generates an RFC-4180 UTF-8 CSV Points of Measure (POM) graded measurement table
  * covering all active sizes, tolerances, units, and notes, with formula-injection neutralization.
  */
-export function buildPomCsv(
-  rawProject: TechPackProject,
-  options: StructuredExportOptions = {},
-): string {
+export function buildPomCsv(rawProject: TechPackProject, options: StructuredExportOptions = {}): string {
   const merged = mergeFactoryOverlayIntoProject(rawProject, options.factoryOverlay);
   const recalculatedPoms = recalculateAllProjectPoms(
     merged.pointsOfMeasure,
@@ -849,10 +819,9 @@ export function buildPomCsv(
     merged.revisionNumber,
   ).poms;
   const graded: TechPackProject = { ...merged, pointsOfMeasure: recalculatedPoms };
-  const activeSizes = graded.sizeSystem.sizes.filter(s => s.applicable !== false);
+  const activeSizes = graded.sizeSystem.sizes.filter((s) => s.applicable !== false);
   const unit = graded.baseMeasurementUnit;
-  const baseSizeCode =
-    graded.sizeSystem.sizes.find(s => s.isBaseSize)?.code ?? activeSizes[0]?.code ?? '';
+  const baseSizeCode = graded.sizeSystem.sizes.find((s) => s.isBaseSize)?.code ?? activeSizes[0]?.code ?? '';
 
   const headers = [
     'Code',
@@ -862,16 +831,15 @@ export function buildPomCsv(
     `Unit (${unit})`,
     `Tol - (${unit})`,
     `Tol + (${unit})`,
-    ...activeSizes.map(s => `${s.code} (${unit})`),
+    ...activeSizes.map((s) => `${s.code} (${unit})`),
     ...(unit === 'in' ? [`Base (${baseSizeCode}) fraction`] : []),
     'Notes',
   ];
 
-  const rows: string[][] = [headers.map(h => csvCell(h))];
+  const rows: string[][] = [headers.map((h) => csvCell(h))];
 
   for (const pom of graded.pointsOfMeasure) {
-    const baseSizeVal =
-      pom.gradedValues[baseSizeCode]?.value ?? pom.baseSizeValue.value ?? null;
+    const baseSizeVal = pom.gradedValues[baseSizeCode]?.value ?? pom.baseSizeValue.value ?? null;
     rows.push([
       csvCell(pom.pomCode),
       csvCell(pom.name),
@@ -880,21 +848,19 @@ export function buildPomCsv(
       csvCell(pom.unit),
       csvCell(pom.toleranceMinus.value !== null ? pom.toleranceMinus.value : ''),
       csvCell(pom.tolerancePlus.value !== null ? pom.tolerancePlus.value : ''),
-      ...activeSizes.map(s => {
+      ...activeSizes.map((s) => {
         const val =
           s.code === baseSizeCode
-            ? pom.gradedValues[s.code]?.value ?? pom.baseSizeValue.value
+            ? (pom.gradedValues[s.code]?.value ?? pom.baseSizeValue.value)
             : pom.gradedValues[s.code]?.value;
         return csvCell(typeof val === 'number' && Number.isFinite(val) ? val : '');
       }),
-      ...(unit === 'in'
-        ? [csvCell(typeof baseSizeVal === 'number' ? formatImperialFraction(baseSizeVal) : '')]
-        : []),
+      ...(unit === 'in' ? [csvCell(typeof baseSizeVal === 'number' ? formatImperialFraction(baseSizeVal) : '')] : []),
       csvCell(pom.notes),
     ]);
   }
 
-  return '\uFEFF' + rows.map(r => r.join(',')).join('\r\n') + '\r\n';
+  return `\uFEFF${rows.map((r) => r.join(',')).join('\r\n')}\r\n`;
 }
 
 /**
@@ -911,7 +877,7 @@ export async function buildCollectionSummaryWorkbook(
   const title = (options.title ?? '').trim() || 'Collection Overview';
   wb.subject = title;
 
-  const anyShowSupplier = entries.some(e => e.showSupplierNames);
+  const anyShowSupplier = entries.some((e) => e.showSupplierNames);
 
   // =========================================================================
   // 1. COLLECTION OVERVIEW
@@ -945,10 +911,9 @@ export async function buildCollectionSummaryWorkbook(
 
   for (const entry of entries) {
     const merged = mergeFactoryOverlayIntoProject(entry.project, entry.factoryOverlay);
-    const activeSizes = merged.sizeSystem.sizes.filter(s => s.applicable !== false);
-    const baseSizeCode =
-      merged.sizeSystem.sizes.find(s => s.isBaseSize)?.code ?? activeSizes[0]?.code ?? '';
-    const mainFabric = (merged.materials ?? []).find(m => m.materialClass !== 'trim');
+    const activeSizes = merged.sizeSystem.sizes.filter((s) => s.applicable !== false);
+    const baseSizeCode = merged.sizeSystem.sizes.find((s) => s.isBaseSize)?.code ?? activeSizes[0]?.code ?? '';
+    const mainFabric = (merged.materials ?? []).find((m) => m.materialClass !== 'trim');
     const fabricDesc = mainFabric
       ? [
           mainFabric.materialName,
@@ -965,7 +930,7 @@ export async function buildCollectionSummaryWorkbook(
     const categoryLabel =
       merged.style.categoryId === 'custom_category' && merged.style.customCategoryName
         ? merged.style.customCategoryName
-        : PRODUCT_CATEGORY_CATALOG[merged.style.categoryId]?.label ?? merged.style.categoryId;
+        : (PRODUCT_CATEGORY_CATALOG[merged.style.categoryId]?.label ?? merged.style.categoryId);
 
     ws.addRow([
       safeText(merged.style.styleCode),
@@ -977,12 +942,10 @@ export async function buildCollectionSummaryWorkbook(
       safeText(merged.lifecycleState.replace(/_/g, ' ')),
       formatMeasurementUnitLabel(merged.baseMeasurementUnit),
       safeText(baseSizeCode),
-      safeText(activeSizes.map(s => s.code).join(', ')),
-      safeText(merged.colorways.map(c => c.name || c.code).join(', ')),
+      safeText(activeSizes.map((s) => s.code).join(', ')),
+      safeText(merged.colorways.map((c) => c.name || c.code).join(', ')),
       safeText(fabricDesc),
-      ...(anyShowSupplier
-        ? [formatSupplier(mainFabric?.supplierRef, entry.showSupplierNames)]
-        : []),
+      ...(anyShowSupplier ? [formatSupplier(mainFabric?.supplierRef, entry.showSupplierNames)] : []),
       poSummary.grandTotal,
       safeText(merged.updatedAt.slice(0, 10)),
     ]);
@@ -1023,13 +986,7 @@ export async function buildCollectionSummaryWorkbook(
     const merged = mergeFactoryOverlayIntoProject(entry.project, entry.factoryOverlay);
     const poSummary = summarizeOrderQuantities(merged);
     if (merged.colorways.length === 0) {
-      poWs.addRow([
-        safeText(merged.style.styleCode),
-        safeText(merged.style.styleName),
-        '',
-        '(No colourways)',
-        0,
-      ]);
+      poWs.addRow([safeText(merged.style.styleCode), safeText(merged.style.styleName), '', '(No colourways)', 0]);
       continue;
     }
     for (const cw of merged.colorways) {

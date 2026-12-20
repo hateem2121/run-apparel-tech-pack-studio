@@ -1,7 +1,7 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
+import type { TechPackProject } from '../src/domain/schemas.ts';
 import { axeViolations, measureScreen, type ScreenMetrics } from './support/metrics.ts';
 import { devHeaders, goToStep, openPack, setTheme, setView, signInAs } from './support/studio.ts';
-import type { TechPackProject } from '../src/domain/schemas.ts';
 
 // Plan 3, Task 7: step 5, Drawings, pins, extra details and files.
 
@@ -25,14 +25,22 @@ async function makePack(page: Page) {
   counter += 1;
   const res = await page.request.post('/api/v1/projects', {
     headers: devHeaders('customer_alpha'),
-    data: { styleCode: `DRW-${Date.now().toString(36).toUpperCase()}-${counter}`, styleName: `Drawing hoodie ${counter}`, categoryId: 'hoodies_sweatshirts' },
+    data: {
+      styleCode: `DRW-${Date.now().toString(36).toUpperCase()}-${counter}`,
+      styleName: `Drawing hoodie ${counter}`,
+      categoryId: 'hoodies_sweatshirts',
+    },
   });
   expect(res.status(), await res.text()).toBe(201);
   return ((await res.json()) as { project: TechPackProject }).project;
 }
 
 const readPack = async (page: Page, id: string) =>
-  ((await (await page.request.get(`/api/v1/projects/${id}`, { headers: devHeaders('customer_alpha') })).json()) as { project: TechPackProject }).project;
+  (
+    (await (await page.request.get(`/api/v1/projects/${id}`, { headers: devHeaders('customer_alpha') })).json()) as {
+      project: TechPackProject;
+    }
+  ).project;
 
 test('step 5 meets the rules at six widths', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'widths are set here');
@@ -47,7 +55,9 @@ test('step 5 meets the rules at six widths', async ({ page }, testInfo) => {
     expectCalm(await measureScreen(page, PANEL), `step 5 at ${width}px`);
     if (width <= 390) {
       const frame = await measureScreen(page, FRAME);
-      expect.soft(frame.controlsOnFirstScreen, `step 5 at ${width}px: controls on a phone's first screen`).toBeLessThanOrEqual(15);
+      expect
+        .soft(frame.controlsOnFirstScreen, `step 5 at ${width}px: controls on a phone's first screen`)
+        .toBeLessThanOrEqual(15);
     }
   }
 });
@@ -60,8 +70,14 @@ test('step 5 is clean under axe in three looks', async ({ page }) => {
   await goToStep(page, 'Drawings');
   for (const theme of ['light', 'dark', 'high-contrast'] as const) {
     await setTheme(page, theme);
-    const canvasFill = await page.getByTestId('vector-cad-svg-canvas').locator('> rect').first().evaluate(el => getComputedStyle(el).fill);
-    expect(canvasFill, `drawing canvas fill in ${theme} must use the Paper & Ink token, never fallback black`).not.toBe('rgb(0, 0, 0)');
+    const canvasFill = await page
+      .getByTestId('vector-cad-svg-canvas')
+      .locator('> rect')
+      .first()
+      .evaluate((el) => getComputedStyle(el).fill);
+    expect(canvasFill, `drawing canvas fill in ${theme} must use the Paper & Ink token, never fallback black`).not.toBe(
+      'rgb(0, 0, 0)',
+    );
     expect(await axeViolations(page, [PANEL]), `step 5 ${theme}`).toEqual([]);
   }
 });
@@ -100,13 +116,17 @@ test('a pin added by keyboard alone (no drag) links to a measurement and saves',
   await expect(page.getByTestId('drawings-step')).toContainText('PDF, PNG, JPG or SVG, up to 5 MB');
 
   await page.keyboard.press('ControlOrMeta+s');
-  await expect.poll(async () => (await readPack(page, pack.id)).drawings.flatMap(d => d.annotations).length).toBe(pinsBefore + 1);
+  await expect
+    .poll(async () => (await readPack(page, pack.id)).drawings.flatMap((d) => d.annotations).length)
+    .toBe(pinsBefore + 1);
   const saved = await readPack(page, pack.id);
-  const pin = saved.drawings.flatMap(d => d.annotations).find(a => a.label === 'Keyboard chest pin');
+  const pin = saved.drawings.flatMap((d) => d.annotations).find((a) => a.label === 'Keyboard chest pin');
   expect(pin?.linkedPomId).toBe(pom.id);
 });
 
-test('drawing tools can add Side and Inside views, rename views, and delete views with confirmation', async ({ page }, testInfo) => {
+test('drawing tools can add Side and Inside views, rename views, and delete views with confirmation', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'mutates a pack; once is enough');
   await signInAs(page, 'customer_alpha');
   const pack = await makePack(page);
@@ -119,12 +139,16 @@ test('drawing tools can add Side and Inside views, rename views, and delete view
   // Add Side view
   await page.getByRole('button', { name: 'Drawing tools' }).click();
   await page.getByRole('menuitem', { name: 'Add Side view' }).click();
-  await expect(page.getByRole('heading', { name: new RegExp(`Flat drawings \\(${initialCount + 1}\\)`) })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: new RegExp(`Flat drawings \\(${initialCount + 1}\\)`) }),
+  ).toBeVisible();
 
   // Add Inside view
   await page.getByRole('button', { name: 'Drawing tools' }).click();
   await page.getByRole('menuitem', { name: 'Add Inside view' }).click();
-  await expect(page.getByRole('heading', { name: new RegExp(`Flat drawings \\(${initialCount + 2}\\)`) })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: new RegExp(`Flat drawings \\(${initialCount + 2}\\)`) }),
+  ).toBeVisible();
 
   // Rename the active Inside view
   await page.getByRole('button', { name: 'Drawing tools' }).click();
@@ -144,16 +168,20 @@ test('drawing tools can add Side and Inside views, rename views, and delete view
   await expect(deleteDialog).toContainText('Interior Lining Detail');
   await deleteDialog.getByRole('button', { name: 'Delete view' }).click();
   await expect(deleteDialog).toBeHidden();
-  await expect(page.getByRole('heading', { name: new RegExp(`Flat drawings \\(${initialCount + 1}\\)`) })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: new RegExp(`Flat drawings \\(${initialCount + 1}\\)`) }),
+  ).toBeVisible();
   await expect(page.getByTestId('drawings-step')).not.toContainText('Interior Lining Detail');
 
   await page.keyboard.press('ControlOrMeta+s');
   await expect.poll(async () => (await readPack(page, pack.id)).drawings.length).toBe(initialCount + 1);
   const saved = await readPack(page, pack.id);
-  expect(saved.drawings.some(d => d.viewType === 'side')).toBe(true);
+  expect(saved.drawings.some((d) => d.viewType === 'side')).toBe(true);
 });
 
-test('expert canvas supports drag-to-size rectangle placement and corner resize handles', async ({ page }, testInfo) => {
+test('expert canvas supports drag-to-size rectangle placement and corner resize handles', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'pointer drag check; desktop is enough');
   await signInAs(page, 'customer_alpha');
   const pack = await makePack(page);
@@ -166,13 +194,14 @@ test('expert canvas supports drag-to-size rectangle placement and corner resize 
   const canvas = page.getByTestId('vector-cad-svg-canvas');
   const box = await canvas.boundingBox();
   expect(box).not.toBeNull();
+  if (!box) throw new Error('Expected canvas bounding box');
 
   // Drag-to-size a new rectangle on the canvas
   await page.getByRole('button', { name: 'Rectangle', exact: true }).click();
-  const startX = box!.x + box!.width * 0.25;
-  const startY = box!.y + box!.height * 0.25;
-  const endX = box!.x + box!.width * 0.45;
-  const endY = box!.y + box!.height * 0.5;
+  const startX = box.x + box.width * 0.25;
+  const startY = box.y + box.height * 0.25;
+  const endX = box.x + box.width * 0.45;
+  const endY = box.y + box.height * 0.5;
 
   await page.mouse.move(startX, startY);
   await page.mouse.down();
@@ -185,15 +214,18 @@ test('expert canvas supports drag-to-size rectangle placement and corner resize 
   await expect(seHandle).toBeVisible();
 
   // Capture initial width of the selected rectangle (skip the transparent hit-target rect)
-  const selectedRect = canvas.locator('g[data-drawing-object]:has([data-resize-handle="se"]) rect:not([fill="transparent"])').first();
+  const selectedRect = canvas
+    .locator('g[data-drawing-object]:has([data-resize-handle="se"]) rect:not([fill="transparent"])')
+    .first();
   const widthBefore = Number(await selectedRect.getAttribute('width'));
   expect(widthBefore).toBeGreaterThan(120);
 
   // Drag the SE resize handle outward
   const handleBox = await seHandle.boundingBox();
   expect(handleBox).not.toBeNull();
-  const hx = handleBox!.x + handleBox!.width / 2;
-  const hy = handleBox!.y + handleBox!.height / 2;
+  if (!handleBox) throw new Error('Expected SE resize handle bounding box');
+  const hx = handleBox.x + handleBox.width / 2;
+  const hy = handleBox.y + handleBox.height / 2;
   await page.mouse.move(hx, hy);
   await page.mouse.down();
   await page.mouse.move(hx + 80, hy + 40, { steps: 6 });
@@ -203,13 +235,15 @@ test('expert canvas supports drag-to-size rectangle placement and corner resize 
   expect(widthAfter).toBeGreaterThan(widthBefore + 40);
 });
 
-test('keyboard and single-pointer controls author shapes and move pin badges without dragging', async ({ page }, testInfo) => {
+test('keyboard and single-pointer controls author shapes and move pin badges without dragging', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'verifies full keyboard/single-pointer workflow once');
   await signInAs(page, 'customer_alpha');
   const pack = await makePack(page);
 
   await openPack(page, pack.id);
-  await goToStep(page, 'Measurements (POM)');
+  await goToStep(page, 'Measurements');
   await setView(page, 'expert');
   await goToStep(page, 'Drawings');
 
@@ -227,10 +261,10 @@ test('keyboard and single-pointer controls author shapes and move pin badges wit
 
   // 2. Single-click placement inserts shape and selects it
   const objectsBefore = await svg.locator('[data-drawing-object]').count();
-  await page.getByRole('button', { name: 'Place seam line' }).click();
+  await page.getByRole('button', { name: 'Place seam line', exact: true }).click();
   await expect(svg.locator('[data-drawing-object]')).toHaveCount(objectsBefore + 1);
 
-  const createdShape = svg.getByRole('button', { name: /^Seam line \(/ }).first();
+  const createdShape = svg.locator('[role="graphics-object"][aria-label^="Seam line ("]').first();
   const x1Before = Number(await createdShape.locator('line').getAttribute('x1'));
 
   // 3. Single-pointer nudge button moves selected shape

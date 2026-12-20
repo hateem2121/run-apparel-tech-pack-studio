@@ -34,15 +34,18 @@ export function VectorCraftSheet({
     download?: { fileName: string; svg: string };
   }>({ status: 'idle', message: 'Send the current flat drawing to VectorCraft to edit paths directly.' });
 
+  const drawingId = drawing?.id ?? null;
+  const lastDrawingIdRef = useRef<string | null>(null);
   useEffect(() => {
     if (!isOpen) return;
+    lastDrawingIdRef.current = drawingId;
     setSyncState({
       status: 'idle',
       message: 'Send the current flat drawing to VectorCraft to edit paths directly.',
     });
     let active = true;
     techPackApiClient.getDrawingTools().then(
-      res => {
+      (res) => {
         if (active) setAvailable(res.vectorCraftAvailable);
       },
       () => {
@@ -52,7 +55,7 @@ export function VectorCraftSheet({
     return () => {
       active = false;
     };
-  }, [isOpen, drawing?.id]);
+  }, [isOpen, drawingId]);
 
   if (!isOpen || !drawing) return null;
 
@@ -62,7 +65,7 @@ export function VectorCraftSheet({
       | null
       | undefined;
     if (!iframeWin?.vectorcraft) {
-      setSyncState(prev => ({
+      setSyncState((prev) => ({
         ...prev,
         status: 'error',
         message: 'VectorCraft is still loading. Wait a moment and try again.',
@@ -105,7 +108,7 @@ export function VectorCraftSheet({
 
   const handleSaveToTechPack = async () => {
     if (isReadOnly) return;
-    setSyncState(prev => ({ ...prev, status: 'syncing', message: 'Saving VectorCraft edits to the tech pack…' }));
+    setSyncState((prev) => ({ ...prev, status: 'syncing', message: 'Saving VectorCraft edits to the tech pack…' }));
     try {
       const ctx = getIframeVectorCraft();
       if (!ctx) return;
@@ -128,7 +131,7 @@ export function VectorCraftSheet({
         },
       });
     } catch (err) {
-      setSyncState(prev => ({
+      setSyncState((prev) => ({
         ...prev,
         status: 'error',
         message: err instanceof Error ? err.message : 'Could not read the edited drawing from VectorCraft.',
@@ -137,7 +140,7 @@ export function VectorCraftSheet({
   };
 
   const handleDownloadSvg = async () => {
-    setSyncState(prev => ({ ...prev, status: 'syncing', message: 'Preparing live SVG from VectorCraft…' }));
+    setSyncState((prev) => ({ ...prev, status: 'syncing', message: 'Preparing live SVG from VectorCraft…' }));
     try {
       const ctx = getIframeVectorCraft();
       if (!ctx) return;
@@ -154,7 +157,7 @@ export function VectorCraftSheet({
         },
       });
     } catch (err) {
-      setSyncState(prev => ({
+      setSyncState((prev) => ({
         ...prev,
         status: 'error',
         message: err instanceof Error ? err.message : 'Could not export the live SVG from VectorCraft.',
@@ -167,15 +170,16 @@ export function VectorCraftSheet({
       title="VectorCraft CAD workbench"
       width="wide"
       isOpen
-      onOpenChange={open => {
+      onOpenChange={(open) => {
         if (!open) onClose();
       }}
     >
-      {close => (
+      {(close) => (
         <div className="flex min-h-0 flex-1 flex-col gap-4 short:gap-2">
           {available === false ? (
             <p className="rounded-card bg-surface p-4 text-label text-muted">
-              The advanced vector editor is not enabled on this studio. You can upload your own flat sketch, photo, SVG, PDF, or Adobe Illustrator (.ai) file directly in the Drawings or Files section instead.
+              The advanced vector editor is not enabled on this studio. You can upload your own flat sketch, photo, SVG,
+              PDF, or Adobe Illustrator (.ai) file directly in the Drawings or Files section instead.
             </p>
           ) : (
             <>

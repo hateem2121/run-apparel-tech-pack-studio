@@ -633,9 +633,8 @@ export type SuggestedWorkbookSheetMapping = z.infer<typeof SuggestedWorkbookShee
 export const BatchImportPreviewRequestSchema = z.object({
   sheetMappings: z.array(ImportMappingConfigurationSchema).min(1),
 });
-export type BatchImportPreviewRequest = z.infer<typeof BatchImportPreviewRequestSchema>;
 
-export const BatchSheetPreviewPlanSchema = z.object({
+const BatchSheetPreviewPlanSchema = z.object({
   sheetId: z.string().min(1),
   sheetName: z.string().min(1),
   targetDomain: ImportTargetDomainSchema,
@@ -676,9 +675,7 @@ export const BatchImportCommitRequestSchema = z.object({
   idempotencyKey: z.string().min(4).max(120),
   userConfirmedCommit: z.boolean(),
   userConfirmedVerificationInvalidation: z.boolean().default(false),
-  rowActionOverridesBySheet: z
-    .record(z.string(), z.record(z.string(), ImportRowActionDecisionSchema))
-    .default({}),
+  rowActionOverridesBySheet: z.record(z.string(), z.record(z.string(), ImportRowActionDecisionSchema)).default({}),
 });
 export type BatchImportCommitRequest = z.infer<typeof BatchImportCommitRequestSchema>;
 
@@ -698,7 +695,7 @@ export const OnboardingImportInspectionSchema = z.object({
       rowCount: z.number().int().min(0),
       suggestedDomain: ImportTargetDomainSchema,
       recognized: z.boolean(),
-    })
+    }),
   ),
   warnings: z.array(z.string()).default([]),
 });

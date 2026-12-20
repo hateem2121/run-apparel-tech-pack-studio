@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
 import { RotateCcw, Trash2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import type { ImportHistoryJobRecord, SavedMappingProfile } from '../../../domain/importSchemas';
 import type { ProjectRevisionSummary, TechPackProject } from '../../../domain/schemas';
 import type { ValidationReadinessReport } from '../../../domain/validationEngine';
@@ -43,7 +43,10 @@ export function PastImportsSheet({
   const [profiles, setProfiles] = useState<SavedMappingProfile[]>([]);
   const [loading, setLoading] = useState(false);
   const [restoring, setRestoring] = useState(false);
-  const [confirmUndo, setConfirmUndo] = useState<{ job: ImportHistoryJobRecord; revision: ProjectRevisionSummary } | null>(null);
+  const [confirmUndo, setConfirmUndo] = useState<{
+    job: ImportHistoryJobRecord;
+    revision: ProjectRevisionSummary;
+  } | null>(null);
   const [confirmDeleteProfile, setConfirmDeleteProfile] = useState<SavedMappingProfile | null>(null);
   const [deletingProfileId, setDeletingProfileId] = useState<string | null>(null);
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
@@ -53,10 +56,7 @@ export function PastImportsSheet({
     let cancelled = false;
     setLoading(true);
     setMessage(null);
-    Promise.all([
-      techPackApiClient.listImportHistory(project.id),
-      techPackApiClient.listSavedMappingProfiles(),
-    ])
+    Promise.all([techPackApiClient.listImportHistory(project.id), techPackApiClient.listSavedMappingProfiles()])
       .then(([histRes, profRes]) => {
         if (cancelled) return;
         setHistory(histRes.history);
@@ -102,7 +102,7 @@ export function PastImportsSheet({
     setMessage(null);
     try {
       await techPackApiClient.deleteMappingProfile(target.id);
-      setProfiles(prev => prev.filter(p => p.id !== target.id));
+      setProfiles((prev) => prev.filter((p) => p.id !== target.id));
       setMessage({ tone: 'ok', text: `Removed saved column match "${target.name}".` });
       setConfirmDeleteProfile(null);
     } catch (error) {
@@ -124,9 +124,7 @@ export function PastImportsSheet({
         <StatusMessage
           message={message?.text ?? null}
           tone={message?.tone === 'error' ? 'error' : 'success'}
-          className={`rounded-card bg-wash p-3 text-label ${
-            message?.tone === 'ok' ? 'text-text' : 'text-danger'
-          }`}
+          className={`rounded-card bg-wash p-3 text-label ${message?.tone === 'ok' ? 'text-text' : 'text-danger'}`}
         />
 
         {loading ? (
@@ -135,8 +133,8 @@ export function PastImportsSheet({
           <p className="rounded-card bg-surface p-4 text-label text-muted">{IMPORT_FLOW.noPastImports}</p>
         ) : (
           <ul className="flex flex-col gap-3">
-            {history.map(job => {
-              const priorRev = revisions.find(r => r.revisionNumber === job.basedOnRevision);
+            {history.map((job) => {
+              const priorRev = revisions.find((r) => r.revisionNumber === job.basedOnRevision);
               return (
                 <li
                   key={job.id}
@@ -157,8 +155,7 @@ export function PastImportsSheet({
                     {job.sheetNames && job.sheetNames.length > 1
                       ? `${job.sheetNames.length} sheets (${job.sheetNames.join(', ')})`
                       : TARGET_DOMAIN_LABELS[job.targetDomain]}{' '}
-                    · Added or updated{' '}
-                    <strong className="text-text">{job.acceptedRecordsCount}</strong>{' '}
+                    · Added or updated <strong className="text-text">{job.acceptedRecordsCount}</strong>{' '}
                     {job.acceptedRecordsCount === 1 ? 'row' : 'rows'}
                     {job.rejectedRecordsCount > 0 ? ` · ${job.rejectedRecordsCount} held back` : ''}
                   </p>
@@ -171,10 +168,7 @@ export function PastImportsSheet({
 
                   {!isReadOnly && priorRev && (
                     <div className="flex justify-end">
-                      <Button
-                        variant="quiet"
-                        onPress={() => setConfirmUndo({ job, revision: priorRev })}
-                      >
+                      <Button variant="quiet" onPress={() => setConfirmUndo({ job, revision: priorRev })}>
                         <RotateCcw className="size-4" aria-hidden />
                         {IMPORT_FLOW.undoImport}
                       </Button>
@@ -192,7 +186,7 @@ export function PastImportsSheet({
               Saved column matches ({profiles.length})
             </h4>
             <ul className="flex flex-col gap-2">
-              {profiles.map(prof => (
+              {profiles.map((prof) => (
                 <li
                   key={prof.id}
                   className="flex flex-wrap items-center justify-between gap-2 rounded-card bg-surface p-3"
@@ -230,7 +224,7 @@ export function PastImportsSheet({
 
       <Dialog
         isOpen={confirmUndo !== null}
-        onOpenChange={open => {
+        onOpenChange={(open) => {
           if (!open) setConfirmUndo(null);
         }}
         title="Undo this import?"

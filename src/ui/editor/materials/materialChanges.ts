@@ -1,43 +1,37 @@
+import { inferMaterialClass, syncBomEntriesFromMaterials } from '../../../domain/bomSyncEngine';
 import {
   BOM_QUANTITY_UNIT_LABELS,
   changePartQuantityUnit,
-  updatePartSizeAmounts,
   type PartSizeAmount,
+  updatePartSizeAmounts,
 } from '../../../domain/bomUnits';
-import {
-  inferMaterialClass,
-  syncBomEntriesFromMaterials,
-} from '../../../domain/bomSyncEngine';
 import { createLabDipRound } from '../../../domain/colourApprovalEngine';
-import {
-  formatMaterialFiberComposition,
-  removeColorwayWithSafeguard,
-} from '../../../domain/manufacturingEngine';
+import { formatMaterialFiberComposition, removeColorwayWithSafeguard } from '../../../domain/manufacturingEngine';
 import { indexPartsByReference, normalizeMaterialCode } from '../../../domain/materialReferences';
 import { pruneOrderQuantities } from '../../../domain/orderQuantities';
 import { listPartReferences, removePartAndClearReferences } from '../../../domain/partReferences';
 import {
-  ColourToleranceSchema,
   type ColourTolerance,
+  ColourToleranceSchema,
   type LabDipOption,
   type LabDipRound,
 } from '../../../domain/sampleSchemas';
 import {
+  type BomConsumptionUnit,
+  type BomEntry,
+  type ColorwayVariant,
   createMissingTraceableNumber,
   createMissingTraceableString,
   createUserTraceableNumber,
   createUserTraceableString,
-  updateColorwayReference,
-  updateTraceableNumberWithInvalidation,
-  updateTraceableStringWithInvalidation,
-  type BomConsumptionUnit,
-  type BomEntry,
-  type ColorwayVariant,
   type GarmentLayer,
   type MaterialSpec,
   type MaterialType,
   type TechPackProject,
   type TrimSubtype,
+  updateColorwayReference,
+  updateTraceableNumberWithInvalidation,
+  updateTraceableStringWithInvalidation,
 } from '../../../domain/schemas';
 import { parseMeasureInput } from '../../components/measureInput';
 
@@ -88,13 +82,7 @@ export const UNIT_SELECT_LABELS: Record<BomConsumptionUnit, string> = {
 };
 
 export type PartPasteColumn =
-  | 'partCode'
-  | 'componentName'
-  | 'placement'
-  | 'composition'
-  | 'weightSpec'
-  | 'amount'
-  | 'wastePct';
+  'partCode' | 'componentName' | 'placement' | 'composition' | 'weightSpec' | 'amount' | 'wastePct';
 
 const PART_PASTE_COLUMNS: readonly PartPasteColumn[] = [
   'partCode',
@@ -121,7 +109,7 @@ function parseGrid(text: string): string[][] {
     .replace(/\r/g, '\n')
     .replace(/\n$/, '')
     .split('\n')
-    .map(row => row.split('\t'));
+    .map((row) => row.split('\t'));
 }
 
 // ---------------------------------------------------------------------------
@@ -135,7 +123,7 @@ export function addMaterial(
   options?: { garmentLayer?: GarmentLayer; materialName?: string; materialType?: MaterialType },
 ): { project: TechPackProject; created: MaterialSpec } {
   const existing = project.materials ?? [];
-  const usedCodes = new Set(existing.map(m => normalizeMaterialCode(m.materialCode)));
+  const usedCodes = new Set(existing.map((m) => normalizeMaterialCode(m.materialCode)));
   let seq = existing.length + 1;
   while (usedCodes.has(`MAT-${String(seq).padStart(2, '0')}`)) seq += 1;
   const layer = options?.garmentLayer ?? 'outer_shell';
@@ -157,7 +145,8 @@ export function addMaterial(
     materialClass: 'fabric',
     garmentLayer: layer,
     materialType: defaultType,
-    knitOrWoven: defaultType === 'woven_fabric' ? 'woven' : defaultType === 'nonwoven_interlining' ? 'nonwoven' : 'knit',
+    knitOrWoven:
+      defaultType === 'woven_fabric' ? 'woven' : defaultType === 'nonwoven_interlining' ? 'nonwoven' : 'knit',
     structureDescription: '',
     compositionFibers: [],
     compositionSummary: createMissingTraceableString(actorId, now),
@@ -199,8 +188,8 @@ export function addTrim(
   options?: { subtype?: TrimSubtype; materialName?: string },
 ): { project: TechPackProject; created: MaterialSpec } {
   const existing = project.materials ?? [];
-  const usedCodes = new Set(existing.map(m => normalizeMaterialCode(m.materialCode)));
-  let seq = existing.filter(m => inferMaterialClass(m) === 'trim').length + 1;
+  const usedCodes = new Set(existing.map((m) => normalizeMaterialCode(m.materialCode)));
+  let seq = existing.filter((m) => inferMaterialClass(m) === 'trim').length + 1;
   while (usedCodes.has(`TRM-${String(seq).padStart(2, '0')}`)) seq += 1;
   const subtype = options?.subtype ?? 'zipper';
   const created: MaterialSpec = {
@@ -209,7 +198,8 @@ export function addTrim(
     materialName: options?.materialName ?? 'New trim or hardware',
     materialClass: 'trim',
     trimSpecs: { subtype },
-    materialType: subtype === 'thread' ? 'thread_yarn' : subtype === 'elastic' ? 'elastomeric_trim' : 'hardware_metal_plastic',
+    materialType:
+      subtype === 'thread' ? 'thread_yarn' : subtype === 'elastic' ? 'elastomeric_trim' : 'hardware_metal_plastic',
     knitOrWoven: 'not_applicable',
     structureDescription: '',
     compositionFibers: [],
@@ -254,7 +244,7 @@ export function updateMaterial(
 ): TechPackProject {
   const existing = project.materials ?? [];
   let changed = false;
-  const materials = existing.map(material => {
+  const materials = existing.map((material) => {
     if (material.id !== matId) return material;
     const next = updater(material);
     if (next !== material) changed = true;
@@ -272,12 +262,12 @@ export function updateMaterialCode(
   now = new Date().toISOString(),
 ): TechPackProject {
   const existing = project.materials ?? [];
-  const target = existing.find(m => m.id === matId);
+  const target = existing.find((m) => m.id === matId);
   if (!target || target.materialCode === materialCode) return project;
   return {
     ...project,
-    materials: existing.map(m => (m.id === matId ? { ...m, materialCode } : m)),
-    bomEntries: project.bomEntries.map(part =>
+    materials: existing.map((m) => (m.id === matId ? { ...m, materialCode } : m)),
+    bomEntries: project.bomEntries.map((part) =>
       part.materialId === matId ? { ...part, partCode: materialCode, materialCode } : part,
     ),
     updatedAt: now,
@@ -290,15 +280,16 @@ export function deleteMaterial(
   now = new Date().toISOString(),
   options?: { cascade?: boolean },
 ): { project: TechPackProject } | { error: string } {
-  const mat = (project.materials ?? []).find(m => m.id === matId);
-  const linkedBom = project.bomEntries.filter(part => part.materialId === matId);
+  const mat = (project.materials ?? []).find((m) => m.id === matId);
+  const linkedBom = project.bomEntries.filter((part) => part.materialId === matId);
   const matCodeNorm = mat ? normalizeMaterialCode(mat.materialCode) : '';
-  const extraLinked = linkedBom.filter(
-    part => normalizeMaterialCode(part.partCode) !== matCodeNorm,
-  );
+  const extraLinked = linkedBom.filter((part) => normalizeMaterialCode(part.partCode) !== matCodeNorm);
   if (!options?.cascade && extraLinked.length > 0) {
     return {
-      error: `Used by ${extraLinked.slice(0, 4).map(p => p.partCode).join(', ')}. Change those part links before removing this material.`,
+      error: `Used by ${extraLinked
+        .slice(0, 4)
+        .map((p) => p.partCode)
+        .join(', ')}. Change those part links before removing this material.`,
     };
   }
   let next: TechPackProject = project;
@@ -308,7 +299,7 @@ export function deleteMaterial(
   return {
     project: {
       ...next,
-      materials: (next.materials ?? []).filter(m => m.id !== matId),
+      materials: (next.materials ?? []).filter((m) => m.id !== matId),
       updatedAt: now,
     },
   };
@@ -353,27 +344,24 @@ export function addMaterialFiber(
   if (!Number.isFinite(percentage) || percentage <= 0 || percentage > 100) {
     return { error: 'Type a share between 0 and 100.' };
   }
-  const target = (project.materials ?? []).find(m => m.id === matId);
+  const target = (project.materials ?? []).find((m) => m.id === matId);
   if (target) {
     const lowerName = name.toLowerCase();
-    if (target.compositionFibers.some(f => f.fiberName.trim().toLowerCase() === lowerName)) {
+    if (target.compositionFibers.some((f) => f.fiberName.trim().toLowerCase() === lowerName)) {
       return { error: `${name} is already listed in this fibre mix.` };
     }
     const currentTotal = target.compositionFibers.reduce((sum, f) => sum + f.percentage, 0);
     if (currentTotal + percentage > 100.05) {
       const rem = Math.max(0, Math.round((100 - currentTotal) * 100) / 100);
       return {
-        error:
-          rem === 0
-            ? 'This fibre mix is already at 100%.'
-            : `Total cannot exceed 100%. Only ${rem}% remains.`,
+        error: rem === 0 ? 'This fibre mix is already at 100%.' : `Total cannot exceed 100%. Only ${rem}% remains.`,
       };
     }
   }
   const updated = updateMaterial(
     project,
     matId,
-    material => applyFibers(material, [...material.compositionFibers, { fiberName: name, percentage }], actorId),
+    (material) => applyFibers(material, [...material.compositionFibers, { fiberName: name, percentage }], actorId),
     now,
   );
   return {
@@ -389,7 +377,7 @@ export function updateMaterialFiber(
   actorId: string,
   now = new Date().toISOString(),
 ): { project: TechPackProject } | { error: string } {
-  const target = (project.materials ?? []).find(m => m.id === matId);
+  const target = (project.materials ?? []).find((m) => m.id === matId);
   if (!target || index < 0 || index >= target.compositionFibers.length) {
     return { project };
   }
@@ -401,17 +389,10 @@ export function updateMaterialFiber(
     return { error: 'Type a share between 0 and 100.' };
   }
   const lower = nextName.toLowerCase();
-  if (
-    target.compositionFibers.some(
-      (f, idx) => idx !== index && f.fiberName.trim().toLowerCase() === lower,
-    )
-  ) {
+  if (target.compositionFibers.some((f, idx) => idx !== index && f.fiberName.trim().toLowerCase() === lower)) {
     return { error: `${nextName} is already listed in this fibre mix.` };
   }
-  const otherTotal = target.compositionFibers.reduce(
-    (sum, f, idx) => (idx === index ? sum : sum + f.percentage),
-    0,
-  );
+  const otherTotal = target.compositionFibers.reduce((sum, f, idx) => (idx === index ? sum : sum + f.percentage), 0);
   if (otherTotal + nextPct > 100.05) {
     const maxAllowed = Math.max(0, Math.round((100 - otherTotal) * 100) / 100);
     return { error: `Total cannot exceed 100%. Maximum for this row is ${maxAllowed}%.` };
@@ -419,12 +400,7 @@ export function updateMaterialFiber(
   const nextFibers = target.compositionFibers.map((f, idx) =>
     idx === index ? { fiberName: nextName, percentage: nextPct } : f,
   );
-  const updated = updateMaterial(
-    project,
-    matId,
-    material => applyFibers(material, nextFibers, actorId),
-    now,
-  );
+  const updated = updateMaterial(project, matId, (material) => applyFibers(material, nextFibers, actorId), now);
   return {
     project: syncBomEntriesFromMaterials(updated, actorId, now),
   };
@@ -440,7 +416,12 @@ export function removeMaterialFiber(
   const updated = updateMaterial(
     project,
     matId,
-    material => applyFibers(material, material.compositionFibers.filter((_, i) => i !== index), actorId),
+    (material) =>
+      applyFibers(
+        material,
+        material.compositionFibers.filter((_, i) => i !== index),
+        actorId,
+      ),
     now,
   );
   return syncBomEntriesFromMaterials(updated, actorId, now);
@@ -472,7 +453,7 @@ export function pasteMaterialsFromGrid(
         next = updateMaterialCode(next, mat.id, cell.slice(0, 48), now);
         changed += 1;
       } else if (col === 'materialName') {
-        next = updateMaterial(next, mat.id, m => ({ ...m, materialName: cell }), now, actorId);
+        next = updateMaterial(next, mat.id, (m) => ({ ...m, materialName: cell }), now, actorId);
         changed += 1;
       } else if (col === 'weightSpec') {
         const parsed = parseMeasureInput(cell, false);
@@ -480,7 +461,7 @@ export function pasteMaterialsFromGrid(
           next = updateMaterial(
             next,
             mat.id,
-            m => ({ ...m, weightSpec: createUserTraceableNumber(parsed.value, actorId, now) }),
+            (m) => ({ ...m, weightSpec: createUserTraceableNumber(parsed.value, actorId, now) }),
             now,
             actorId,
           );
@@ -492,7 +473,7 @@ export function pasteMaterialsFromGrid(
           next = updateMaterial(
             next,
             mat.id,
-            m => ({ ...m, usableWidth: createUserTraceableNumber(parsed.value, actorId, now) }),
+            (m) => ({ ...m, usableWidth: createUserTraceableNumber(parsed.value, actorId, now) }),
             now,
             actorId,
           );
@@ -513,7 +494,7 @@ export function addPart(
   actorId: string,
   now = new Date().toISOString(),
 ): { project: TechPackProject; created: BomEntry } {
-  const used = new Set(project.bomEntries.map(entry => entry.partCode.trim().toUpperCase()));
+  const used = new Set(project.bomEntries.map((entry) => entry.partCode.trim().toUpperCase()));
   let seq = project.bomEntries.length + 1;
   while (used.has(`BOM-${String(seq).padStart(2, '0')}`)) seq += 1;
   const created: BomEntry = {
@@ -550,28 +531,25 @@ export function updatePart(
   updater: (part: BomEntry) => BomEntry,
   now = new Date().toISOString(),
 ): TechPackProject {
-  const part = project.bomEntries.find(entry => entry.id === partId);
+  const part = project.bomEntries.find((entry) => entry.id === partId);
   if (!part) return project;
   const updated = updater(part);
   if (updated === part) return project;
   const oldCodeWasAUniqueReference =
-    part.partCode !== updated.partCode &&
-    indexPartsByReference(project.bomEntries).get(part.partCode) === partId;
+    part.partCode !== updated.partCode && indexPartsByReference(project.bomEntries).get(part.partCode) === partId;
   const constructionSpecs = oldCodeWasAUniqueReference
-    ? project.constructionSpecs.map(operation =>
+    ? project.constructionSpecs.map((operation) =>
         operation.componentRefs?.includes(part.partCode)
           ? {
               ...operation,
-              componentRefs: [
-                ...new Set(operation.componentRefs.map(ref => (ref === part.partCode ? partId : ref))),
-              ],
+              componentRefs: [...new Set(operation.componentRefs.map((ref) => (ref === part.partCode ? partId : ref)))],
             }
           : operation,
       )
     : project.constructionSpecs;
   return {
     ...project,
-    bomEntries: project.bomEntries.map(entry => (entry.id === partId ? updated : entry)),
+    bomEntries: project.bomEntries.map((entry) => (entry.id === partId ? updated : entry)),
     constructionSpecs,
     updatedAt: now,
   };
@@ -587,7 +565,7 @@ export function setPartAmount(
   return updatePart(
     project,
     partId,
-    part => {
+    (part) => {
       const current =
         part.consumptionPerUnit.value === null && part.quantityPerUnit?.value != null
           ? part.quantityPerUnit
@@ -597,8 +575,7 @@ export function setPartAmount(
         ...part,
         consumptionPerUnit: updateTraceableNumberWithInvalidation(current, amount, actorId),
         quantityPerUnit:
-          part.quantityPerUnit &&
-          updateTraceableNumberWithInvalidation(part.quantityPerUnit, null, actorId),
+          part.quantityPerUnit && updateTraceableNumberWithInvalidation(part.quantityPerUnit, null, actorId),
         verificationStatus: 'unverified',
       };
     },
@@ -616,7 +593,7 @@ export function setPartWaste(
   return updatePart(
     project,
     partId,
-    part => {
+    (part) => {
       if ((part.wasteAllowancePct?.value ?? null) === amount) return part;
       return {
         ...part,
@@ -636,36 +613,33 @@ export function setPartSizeAmounts(
   amounts: PartSizeAmount[],
   now = new Date().toISOString(),
 ): TechPackProject {
-  return updatePart(project, partId, entry => updatePartSizeAmounts(entry, amounts), now);
+  return updatePart(project, partId, (entry) => updatePartSizeAmounts(entry, amounts), now);
 }
 
 export function needsPartUnitConfirm(part: BomEntry, nextUnit: BomConsumptionUnit): boolean {
   if (part.consumptionUnit === nextUnit) return false;
   const amount = part.consumptionPerUnit.value ?? part.quantityPerUnit?.value ?? null;
-  const hasSizeQuantities = Object.values(part.sizeVariants ?? {}).some(
-    size => size.quantityOverride != null,
-  );
+  const hasSizeQuantities = Object.values(part.sizeVariants ?? {}).some((size) => size.quantityOverride != null);
   const partWasChecked = Boolean(part.verificationStatus && part.verificationStatus !== 'unverified');
   return amount !== null || hasSizeQuantities || partWasChecked;
 }
 
-export function partUnitDetails(part: BomEntry, nextUnit: BomConsumptionUnit): {
+export function partUnitDetails(
+  part: BomEntry,
+  nextUnit: BomConsumptionUnit,
+): {
   title: string;
   body: string;
 } {
   const amount = part.consumptionPerUnit.value ?? part.quantityPerUnit?.value ?? null;
-  const hasSizeQuantities = Object.values(part.sizeVariants ?? {}).some(
-    size => size.quantityOverride != null,
-  );
+  const hasSizeQuantities = Object.values(part.sizeVariants ?? {}).some((size) => size.quantityOverride != null);
   const currentLabel = BOM_QUANTITY_UNIT_LABELS[part.consumptionUnit];
   const nextLabel = BOM_QUANTITY_UNIT_LABELS[nextUnit];
   const lead =
     amount === null
       ? `Change the unit for ${part.partCode} from ${currentLabel} to ${nextLabel}?`
       : `Keep ${amount} for ${part.partCode} and change the unit from ${currentLabel} to ${nextLabel}?`;
-  const sizeNote = hasSizeQuantities
-    ? ' Numbers saved for single sizes will keep their values too.'
-    : '';
+  const sizeNote = hasSizeQuantities ? ' Numbers saved for single sizes will keep their values too.' : '';
   return {
     title: `Change unit for ${part.partCode}?`,
     body: `${lead}${sizeNote} Checked amounts will need a new check.`,
@@ -679,10 +653,13 @@ export function applyPartUnit(
   actorId: string,
   now = new Date().toISOString(),
 ): TechPackProject {
-  return updatePart(project, partId, entry => changePartQuantityUnit(entry, unit, actorId), now);
+  return updatePart(project, partId, (entry) => changePartQuantityUnit(entry, unit, actorId), now);
 }
 
-export function partRemovalDetails(project: TechPackProject, part: BomEntry): {
+export function partRemovalDetails(
+  project: TechPackProject,
+  part: BomEntry,
+): {
   title: string;
   references: string[];
   summary: string;
@@ -699,11 +676,7 @@ export function partRemovalDetails(project: TechPackProject, part: BomEntry): {
   };
 }
 
-export function removePart(
-  project: TechPackProject,
-  partId: string,
-  now = new Date().toISOString(),
-): TechPackProject {
+export function removePart(project: TechPackProject, partId: string, now = new Date().toISOString()): TechPackProject {
   return removePartAndClearReferences(project, partId, now);
 }
 
@@ -730,19 +703,19 @@ export function pastePartsFromGrid(
       if (!col) break;
       const cell = grid[r][c].trim();
       if (col === 'partCode') {
-        next = updatePart(next, part.id, p => ({ ...p, partCode: cell }), now);
+        next = updatePart(next, part.id, (p) => ({ ...p, partCode: cell }), now);
         changed += 1;
       } else if (col === 'placement') {
-        next = updatePart(next, part.id, p => ({ ...p, placement: cell }), now);
+        next = updatePart(next, part.id, (p) => ({ ...p, placement: cell }), now);
         changed += 1;
       } else if (col === 'componentName') {
-        next = updatePart(next, part.id, p => ({ ...p, componentName: cell }), now);
+        next = updatePart(next, part.id, (p) => ({ ...p, componentName: cell }), now);
         changed += 1;
       } else if (col === 'composition') {
         next = updatePart(
           next,
           part.id,
-          p => ({ ...p, composition: createUserTraceableString(cell, actorId, now) }),
+          (p) => ({ ...p, composition: createUserTraceableString(cell, actorId, now) }),
           now,
         );
         changed += 1;
@@ -750,7 +723,7 @@ export function pastePartsFromGrid(
         next = updatePart(
           next,
           part.id,
-          p => ({ ...p, weightSpec: createUserTraceableString(cell, actorId, now) }),
+          (p) => ({ ...p, weightSpec: createUserTraceableString(cell, actorId, now) }),
           now,
         );
         changed += 1;
@@ -781,7 +754,7 @@ export function addColour(
   actorId: string,
   now = new Date().toISOString(),
 ): { project: TechPackProject; created: ColorwayVariant } {
-  const used = new Set(project.colorways.map(c => c.code.trim().toUpperCase()));
+  const used = new Set(project.colorways.map((c) => c.code.trim().toUpperCase()));
   let seq = project.colorways.length + 1;
   while (used.has(`CW-${String(seq).padStart(2, '0')}`)) seq += 1;
   const created: ColorwayVariant = {
@@ -809,13 +782,13 @@ export function updateColour(
   updater: (colour: ColorwayVariant) => ColorwayVariant,
   now = new Date().toISOString(),
 ): TechPackProject {
-  const previous = project.colorways.find(c => c.id === colourId);
+  const previous = project.colorways.find((c) => c.id === colourId);
   if (!previous) return project;
   const next = updater(previous);
   if (next === previous) return project;
   return {
     ...project,
-    colorways: project.colorways.map(c => (c.id === colourId ? next : c)),
+    colorways: project.colorways.map((c) => (c.id === colourId ? next : c)),
     updatedAt: now,
   };
 }
@@ -850,9 +823,9 @@ export function removeLabDip(
   return updateColour(
     project,
     colourId,
-    colour => ({
+    (colour) => ({
       ...colour,
-      labDips: (colour.labDips ?? []).filter(round => round.id !== roundId),
+      labDips: (colour.labDips ?? []).filter((round) => round.id !== roundId),
     }),
     now,
   );
@@ -872,13 +845,13 @@ export function updateColorwayComponentShade(
   now = new Date().toISOString(),
 ): TechPackProject {
   const synced = syncBomEntriesFromMaterials(project, actorId, now);
-  const mat = (synced.materials ?? []).find(m => m.id === materialId);
+  const mat = (synced.materials ?? []).find((m) => m.id === materialId);
   if (!mat) return synced;
 
   const isTrim = inferMaterialClass(mat) === 'trim';
   const trimmed = shade.trim();
 
-  const nextColorways = synced.colorways.map(cw => {
+  const nextColorways = synced.colorways.map((cw) => {
     if (cw.id !== colorwayId) return cw;
     if (isTrim) {
       const nextMap = { ...(cw.trimColorMappings ?? {}) };
@@ -892,7 +865,7 @@ export function updateColorwayComponentShade(
     return { ...cw, materialColorMappings: nextMap };
   });
 
-  const nextBom = synced.bomEntries.map(bom => {
+  const nextBom = synced.bomEntries.map((bom) => {
     if (bom.materialId !== materialId && bom.partCode !== mat.materialCode) return bom;
     const nextMap = { ...bom.colorwayMappings };
     if (trimmed) nextMap[colorwayId] = shade;
@@ -918,11 +891,8 @@ export function setColourReference(
   return updateColour(
     project,
     colourId,
-    colour =>
-      updateColorwayReference(
-        colour,
-        updateTraceableStringWithInvalidation(colour.pantoneOrColorRef, value, actorId),
-      ),
+    (colour) =>
+      updateColorwayReference(colour, updateTraceableStringWithInvalidation(colour.pantoneOrColorRef, value, actorId)),
     now,
   );
 }
@@ -936,7 +906,7 @@ export function updateColourTolerance(
   return updateColour(
     project,
     colourId,
-    colour => {
+    (colour) => {
       if (patch === null) {
         const { colourTolerance: _removed, ...rest } = colour;
         return rest;
@@ -959,7 +929,7 @@ export function addLabDip(
   return updateColour(
     project,
     colourId,
-    colour => ({
+    (colour) => ({
       ...colour,
       labDips: [...(colour.labDips ?? []), createLabDipRound(colour, {}, actorId)],
     }),
@@ -977,11 +947,9 @@ export function updateLabDip(
   return updateColour(
     project,
     colourId,
-    colour => ({
+    (colour) => ({
       ...colour,
-      labDips: (colour.labDips ?? []).map(round =>
-        round.id === roundId ? { ...round, ...patch } : round,
-      ),
+      labDips: (colour.labDips ?? []).map((round) => (round.id === roundId ? { ...round, ...patch } : round)),
     }),
     now,
   );
@@ -998,16 +966,14 @@ export function updateLabDipOption(
   return updateColour(
     project,
     colourId,
-    colour => ({
+    (colour) => ({
       ...colour,
-      labDips: (colour.labDips ?? []).map(round =>
+      labDips: (colour.labDips ?? []).map((round) =>
         round.id !== roundId
           ? round
           : {
               ...round,
-              options: round.options.map(option =>
-                option.code === code ? { ...option, ...patch } : option,
-              ),
+              options: round.options.map((option) => (option.code === code ? { ...option, ...patch } : option)),
             },
       ),
     }),

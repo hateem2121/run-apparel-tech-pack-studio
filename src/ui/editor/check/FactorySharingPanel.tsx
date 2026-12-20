@@ -1,5 +1,5 @@
 import { Check, Copy, Factory, RefreshCw } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { TechPackProject } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
 import { Button } from '../../components/Button';
@@ -32,9 +32,13 @@ export function FactorySharingPanel({
     [project.sharedWithFactoryOrganizationIds],
   );
 
+  const savedIdsKey = `${project.id}:${savedKey}`;
+  const lastSavedIdsKeyRef = useRef(savedIdsKey);
   useEffect(() => {
+    if (lastSavedIdsKeyRef.current === savedIdsKey) return;
+    lastSavedIdsKeyRef.current = savedIdsKey;
     setSelectedIds(project.sharedWithFactoryOrganizationIds ?? []);
-  }, [project.id, savedKey]);
+  }, [savedIdsKey, project.sharedWithFactoryOrganizationIds]);
 
   const loadWorkspaces = useCallback(async () => {
     setIsLoading(true);
@@ -65,8 +69,8 @@ export function FactorySharingPanel({
 
   const toggleWorkspace = (workspaceId: string, checked: boolean) => {
     setSavedNotice(null);
-    setSelectedIds(prev =>
-      checked ? [...new Set([...prev, workspaceId])] : prev.filter(id => id !== workspaceId),
+    setSelectedIds((prev) =>
+      checked ? [...new Set([...prev, workspaceId])] : prev.filter((id) => id !== workspaceId),
     );
   };
 
@@ -132,12 +136,7 @@ export function FactorySharingPanel({
             Factories never see costing sheets, private drafts, or other factory workspaces.
           </p>
         </div>
-        <Button
-          size="small"
-          variant="quiet"
-          isDisabled={isLoading}
-          onPress={() => void loadWorkspaces()}
-        >
+        <Button size="small" variant="quiet" isDisabled={isLoading} onPress={() => void loadWorkspaces()}>
           <RefreshCw aria-hidden className="size-4" />
           {isLoading ? 'Loading…' : 'Refresh'}
         </Button>
@@ -145,8 +144,8 @@ export function FactorySharingPanel({
 
       {!hasSubmittedSnapshot && (
         <p className="rounded-card bg-wash p-3 text-label text-muted" data-testid="factory-sharing-unsubmitted-note">
-          This pack has not been submitted yet. You can pre-select factories now, and they will gain read-only access
-          as soon as a submitted snapshot is created.
+          This pack has not been submitted yet. You can pre-select factories now, and they will gain read-only access as
+          soon as a submitted snapshot is created.
         </p>
       )}
 
@@ -165,7 +164,7 @@ export function FactorySharingPanel({
         </p>
       ) : (
         <ul className="flex flex-col gap-1 rounded-card bg-wash p-2" data-testid="factory-workspaces-list">
-          {workspaces.map(workspace => (
+          {workspaces.map((workspace) => (
             <li key={workspace.id}>
               <CheckboxRow
                 label={workspace.name}
@@ -173,7 +172,7 @@ export function FactorySharingPanel({
                 isSelected={selectedIds.includes(workspace.id)}
                 isDisabled={isSaving}
                 inputTestId={`factory-workspace-checkbox-${workspace.id}`}
-                onChange={checked => toggleWorkspace(workspace.id, checked)}
+                onChange={(checked) => toggleWorkspace(workspace.id, checked)}
               />
             </li>
           ))}
@@ -203,10 +202,7 @@ export function FactorySharingPanel({
 
       <div className="flex flex-col gap-1 rounded-card bg-wash px-3 py-2.5">
         <span className="text-meta font-semibold text-muted">Direct link for signed-in factory reviewers</span>
-        <code
-          data-testid="factory-pack-direct-url"
-          className="break-all font-mono text-meta text-text select-all"
-        >
+        <code data-testid="factory-pack-direct-url" className="break-all font-mono text-meta text-text select-all">
           {packUrl}
         </code>
       </div>

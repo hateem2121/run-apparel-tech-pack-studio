@@ -1,5 +1,5 @@
+import { expect, test } from '@playwright/test';
 import ExcelJS from 'exceljs';
-import { test, expect } from '@playwright/test';
 import { signInAs } from './support/studio';
 
 async function buildMultiSheetXlsx(): Promise<Buffer> {
@@ -27,19 +27,43 @@ async function buildMultiSheetXlsx(): Promise<Buffer> {
   const artwork = wb.addWorksheet('Artwork');
   artwork.addRows([
     ['Artwork Code', 'Artwork Name', 'Method', 'Placement', 'Dimensions', 'Colors', 'Production Notes'],
-    ['ART-01', 'Chest Mountain Crest', 'Embroidery', 'Left Chest', '4.5cm x 3.0cm', 'Ivory, Slate', 'High-density satin stitch'],
+    [
+      'ART-01',
+      'Chest Mountain Crest',
+      'Embroidery',
+      'Left Chest',
+      '4.5cm x 3.0cm',
+      'Ivory, Slate',
+      'High-density satin stitch',
+    ],
   ]);
 
   const labels = wb.addWorksheet('Labels & Packaging');
   labels.addRows([
     ['Label Type', 'Material', 'Placement', 'Attachment', 'Care Text', 'Origin', 'Dimensions'],
-    ['Main Brand Label', 'Woven Damask', 'Center Back Neck', 'Sewn all 4 sides', 'Machine wash cold 30C', 'Made in Portugal', '50mm x 20mm'],
+    [
+      'Main Brand Label',
+      'Woven Damask',
+      'Center Back Neck',
+      'Sewn all 4 sides',
+      'Machine wash cold 30C',
+      'Made in Portugal',
+      '50mm x 20mm',
+    ],
   ]);
 
   const quality = wb.addWorksheet('Quality Checks');
   quality.addRows([
     ['QC Code', 'Category', 'Required Specification', 'Planned Test', 'Test Method', 'Acceptance Criteria', 'Notes'],
-    ['QC-SHR-01', 'Shrinkage', 'Dimensional stability after 3 washes', 'Home laundry test', 'ISO 6330', '<= 3% length and width', 'Test before bulk cut'],
+    [
+      'QC-SHR-01',
+      'Shrinkage',
+      'Dimensional stability after 3 washes',
+      'Home laundry test',
+      'ISO 6330',
+      '<= 3% length and width',
+      'Test before bulk cut',
+    ],
   ]);
 
   const scratch = wb.addWorksheet('Scratchpad');
@@ -51,7 +75,9 @@ async function buildMultiSheetXlsx(): Promise<Buffer> {
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
 
-test('onboarding multi-sheet workbook import creates draft pack, maps sheets, and commits atomically', async ({ page }) => {
+test('onboarding multi-sheet workbook import creates draft pack, maps sheets, and commits atomically', async ({
+  page,
+}) => {
   await signInAs(page, 'customer_alpha');
   await page.goto('/');
   await page.getByTestId('projects-home').waitFor();
@@ -134,7 +160,9 @@ test('onboarding multi-sheet workbook import creates draft pack, maps sheets, an
   await expect(flow).toBeHidden();
 });
 
-test('new-pack flow step 1 offers "Import a tech pack instead" and opens the onboarding import dialog', async ({ page }) => {
+test('new-pack flow step 1 offers "Import a tech pack instead" and opens the onboarding import dialog', async ({
+  page,
+}) => {
   await signInAs(page, 'customer_alpha');
   await page.goto('/');
   await page.getByTestId('projects-home').waitFor();

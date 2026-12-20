@@ -60,9 +60,7 @@ export function ReviewerCard({
     <section className="flex flex-col gap-3 rounded-panel bg-surface p-5">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-heading font-bold text-text">Reviewer</h2>
-        <span className="text-label text-muted">
-          {submission.assignedReviewerName || 'Unassigned'}
-        </span>
+        <span className="text-label text-muted">{submission.assignedReviewerName || 'Unassigned'}</span>
       </div>
 
       {(canAssign || canArchive) && (
@@ -74,12 +72,7 @@ export function ReviewerCard({
             </Button>
           )}
           {canArchive && (
-            <Button
-              size="small"
-              variant="quiet"
-              isDisabled={isTransitioning}
-              onPress={onRequestArchive}
-            >
+            <Button size="small" variant="quiet" isDisabled={isTransitioning} onPress={onRequestArchive}>
               <Archive aria-hidden className="size-4" />
               Archive
             </Button>
@@ -141,9 +134,7 @@ export function FeedbackComposerPanel({
       aria-label={inSheet ? 'Add feedback form' : undefined}
       data-testid="staff-feedback-composer"
       className={
-        inSheet
-          ? 'flex min-w-0 flex-col gap-4'
-          : 'scroll-mt-6 flex min-w-0 flex-col gap-4 rounded-panel bg-surface p-5'
+        inSheet ? 'flex min-w-0 flex-col gap-4' : 'scroll-mt-6 flex min-w-0 flex-col gap-4 rounded-panel bg-surface p-5'
       }
     >
       {!inSheet && (
@@ -167,10 +158,10 @@ export function FeedbackComposerPanel({
             Section
             <select
               value={section}
-              onChange={event => onSectionChange(event.target.value as FeedbackSection)}
+              onChange={(event) => onSectionChange(event.target.value as FeedbackSection)}
               className={SELECT_CLASS}
             >
-              {FEEDBACK_SECTION_GROUPS.map(group => (
+              {FEEDBACK_SECTION_GROUPS.map((group) => (
                 <optgroup key={group.name} label={group.name}>
                   {group.items.map(({ value, label }) => (
                     <option key={value} value={value}>
@@ -188,10 +179,10 @@ export function FeedbackComposerPanel({
             Feedback type
             <select
               value={category}
-              onChange={event => onCategoryChange(event.target.value as StructuredFeedbackCategory)}
+              onChange={(event) => onCategoryChange(event.target.value as StructuredFeedbackCategory)}
               className={SELECT_CLASS}
             >
-              {FEEDBACK_CATEGORIES.map(item => (
+              {FEEDBACK_CATEGORIES.map((item) => (
                 <option key={item.value} value={item.value}>
                   {item.label}
                 </option>
@@ -203,10 +194,10 @@ export function FeedbackComposerPanel({
             Priority
             <select
               value={priority}
-              onChange={event => onPriorityChange(event.target.value as FeedbackPriority)}
+              onChange={(event) => onPriorityChange(event.target.value as FeedbackPriority)}
               className={SELECT_CLASS}
             >
-              {FEEDBACK_PRIORITIES.map(item => (
+              {FEEDBACK_PRIORITIES.map((item) => (
                 <option key={item.value} value={item.value}>
                   {item.label}
                 </option>
@@ -224,7 +215,7 @@ export function FeedbackComposerPanel({
             minLength={3}
             maxLength={2000}
             value={description}
-            onChange={event => onDescriptionChange(event.target.value)}
+            onChange={(event) => onDescriptionChange(event.target.value)}
             data-testid="input-staff-feedback-description"
             className={TEXTAREA_CLASS}
           />
@@ -236,7 +227,7 @@ export function FeedbackComposerPanel({
             type="text"
             value={correction}
             maxLength={1500}
-            onChange={event => onCorrectionChange(event.target.value)}
+            onChange={(event) => onCorrectionChange(event.target.value)}
             data-testid="input-staff-feedback-correction"
             className={INPUT_CLASS}
           />
@@ -301,9 +292,7 @@ export function ReviewDecisionPanel({
       aria-label={inSheet ? 'Review decision form' : undefined}
       data-testid="staff-decision-panel"
       className={
-        inSheet
-          ? 'flex min-w-0 flex-col gap-4'
-          : 'scroll-mt-6 flex min-w-0 flex-col gap-4 rounded-panel bg-surface p-5'
+        inSheet ? 'flex min-w-0 flex-col gap-4' : 'scroll-mt-6 flex min-w-0 flex-col gap-4 rounded-panel bg-surface p-5'
       }
     >
       {!inSheet && (
@@ -319,7 +308,7 @@ export function ReviewDecisionPanel({
             ref={selectRef}
             value={action}
             required
-            onChange={event => onActionChange(event.target.value as ReviewDecisionAction | '')}
+            onChange={(event) => onActionChange(event.target.value as ReviewDecisionAction | '')}
             data-testid="select-review-decision"
             className={SELECT_CLASS}
           >
@@ -347,7 +336,7 @@ export function ReviewDecisionPanel({
             minLength={3}
             maxLength={2000}
             value={rationale}
-            onChange={event => onRationaleChange(event.target.value)}
+            onChange={(event) => onRationaleChange(event.target.value)}
             data-testid="input-review-decision-rationale"
             className={TEXTAREA_CLASS}
           />
@@ -383,11 +372,7 @@ export interface FeedbackListPanelProps {
   onVerify(feedbackId: string, verification: 'verified_resolved' | 'still_open'): void;
 }
 
-export function FeedbackListPanel({
-  feedbackItems,
-  verifyingId,
-  onVerify,
-}: FeedbackListPanelProps) {
+export function FeedbackListPanel({ feedbackItems, verifyingId, onVerify }: FeedbackListPanelProps) {
   return (
     <section className="flex flex-col gap-3 rounded-panel bg-surface p-5">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -398,23 +383,14 @@ export function FeedbackListPanel({
         <p className="text-label text-muted">{STAFF_REVIEW.noFeedbackYet}</p>
       ) : (
         <ul className="flex flex-col gap-3">
-          {feedbackItems.map(fb => (
-            <li
-              key={fb.id}
-              className="flex flex-col gap-2.5 rounded-card bg-wash p-4 [overflow-wrap:anywhere]"
-            >
+          {feedbackItems.map((fb) => (
+            <li key={fb.id} className="flex flex-col gap-2.5 rounded-card bg-wash p-4 [overflow-wrap:anywhere]">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <StatusChip tone={priorityTone(fb.priority)}>
-                  {priorityLabel(fb.priority)}
-                </StatusChip>
-                <StatusChip tone={feedbackStatusTone(fb.status)}>
-                  {feedbackStatusLabel(fb.status)}
-                </StatusChip>
+                <StatusChip tone={priorityTone(fb.priority)}>{priorityLabel(fb.priority)}</StatusChip>
+                <StatusChip tone={feedbackStatusTone(fb.status)}>{feedbackStatusLabel(fb.status)}</StatusChip>
               </div>
 
-              <p className="font-mono text-meta text-muted">
-                {fb.entityCodeOrLabel || fb.sectionId}
-              </p>
+              <p className="font-mono text-meta text-muted">{fb.entityCodeOrLabel || fb.sectionId}</p>
 
               <p className="text-label text-text">{fb.description}</p>
 
@@ -462,11 +438,7 @@ export function FeedbackListPanel({
   );
 }
 
-export function DecisionHistoryPanel({
-  decisions,
-}: {
-  decisions: SubmissionReviewDecisionRecord[];
-}) {
+export function DecisionHistoryPanel({ decisions }: { decisions: SubmissionReviewDecisionRecord[] }) {
   return (
     <section className="flex flex-col gap-3 rounded-panel bg-surface p-5">
       <h2 className="text-heading font-bold text-text">Decision history ({decisions.length})</h2>
@@ -474,24 +446,16 @@ export function DecisionHistoryPanel({
         <p className="text-label text-muted">{STAFF_REVIEW.noDecisionsYet}</p>
       ) : (
         <ul className="flex flex-col gap-2.5">
-          {decisions.map(decision => (
-            <li
-              key={decision.id}
-              className="flex flex-col gap-1 rounded-card bg-wash p-4 [overflow-wrap:anywhere]"
-            >
-              <p className="text-label font-bold text-text">
-                {formatDecisionLabel(decision.decision)}
-              </p>
+          {decisions.map((decision) => (
+            <li key={decision.id} className="flex flex-col gap-1 rounded-card bg-wash p-4 [overflow-wrap:anywhere]">
+              <p className="text-label font-bold text-text">{formatDecisionLabel(decision.decision)}</p>
               <p className="font-mono text-meta text-muted">
-                {submissionStateShortLabel(decision.fromState)} →{' '}
-                {submissionStateShortLabel(decision.toState)}
+                {submissionStateShortLabel(decision.fromState)} → {submissionStateShortLabel(decision.toState)}
               </p>
               <p className="text-label text-text">{decision.rationale}</p>
               <p className="font-mono text-meta text-muted tabular-nums">
                 {decision.reviewerName} ·{' '}
-                <time dateTime={decision.createdAt}>
-                  {new Date(decision.createdAt).toLocaleString()}
-                </time>
+                <time dateTime={decision.createdAt}>{new Date(decision.createdAt).toLocaleString()}</time>
               </p>
             </li>
           ))}

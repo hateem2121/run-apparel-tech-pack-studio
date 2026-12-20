@@ -1,7 +1,7 @@
 import React from 'react';
 import { Button } from './Button';
 
-export type AppErrorBoundaryScope = 'root' | 'view' | 'dialog' | 'tool';
+type AppErrorBoundaryScope = 'root' | 'view' | 'dialog' | 'tool';
 
 export interface AppErrorBoundaryProps {
   scope?: AppErrorBoundaryScope;
@@ -35,13 +35,10 @@ export function isChunkLoadError(error: unknown): boolean {
   if (!error) return false;
   const name = error instanceof Error ? error.name : '';
   const message = error instanceof Error ? error.message : String(error);
-  return CHUNK_ERROR_PATTERNS.some(pattern => pattern.test(name) || pattern.test(message));
+  return CHUNK_ERROR_PATTERNS.some((pattern) => pattern.test(name) || pattern.test(message));
 }
 
-export function haveResetKeysChanged(
-  prevKeys?: readonly unknown[],
-  nextKeys?: readonly unknown[],
-): boolean {
+export function haveResetKeysChanged(prevKeys?: readonly unknown[], nextKeys?: readonly unknown[]): boolean {
   if (prevKeys === nextKeys) return false;
   if (!prevKeys || !nextKeys) return Boolean(prevKeys?.length || nextKeys?.length);
   if (prevKeys.length !== nextKeys.length) return true;
@@ -51,7 +48,11 @@ export function haveResetKeysChanged(
   return false;
 }
 
-function describeBoundaryCopy(scope: AppErrorBoundaryScope, label: string | undefined, chunkError: boolean): {
+function describeBoundaryCopy(
+  scope: AppErrorBoundaryScope,
+  label: string | undefined,
+  chunkError: boolean,
+): {
   heading: string;
   body: string;
 } {
@@ -103,7 +104,7 @@ export class AppErrorBoundary extends React.Component<AppErrorBoundaryProps, App
 
   componentDidUpdate(prevProps: AppErrorBoundaryProps): void {
     if (this.state.error && haveResetKeysChanged(prevProps.resetKeys, this.props.resetKeys)) {
-      this.setState(prev => ({
+      this.setState((prev) => ({
         error: null,
         resetCount: prev.resetCount + 1,
       }));
@@ -112,7 +113,7 @@ export class AppErrorBoundary extends React.Component<AppErrorBoundaryProps, App
 
   handleRetry = (): void => {
     this.setState(
-      prev => ({
+      (prev) => ({
         error: null,
         resetCount: prev.resetCount + 1,
       }),

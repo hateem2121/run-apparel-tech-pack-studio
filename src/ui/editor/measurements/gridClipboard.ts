@@ -90,8 +90,7 @@ export function lockedReason(pom: PointOfMeasure, column: MeasurementColumn): st
 }
 
 function readCell(text: string, pom: PointOfMeasure, column: MeasurementColumn): number | null | { error: string } {
-  const negativeAllowed =
-    column === 'toleranceMinus' || column === 'stepIncrement' || pom.allowNegativeValues === true;
+  const negativeAllowed = column === 'toleranceMinus' || column === 'stepIncrement' || pom.allowNegativeValues === true;
   const result = parseMeasureInput(text, negativeAllowed);
   if ('error' in result) return result;
   if (column === 'toleranceMinus' && result.value !== null) return -Math.abs(result.value);

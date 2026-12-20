@@ -1,5 +1,5 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import { buildInitialCategoryStructures } from '../domain/categories';
 import {
   clampArtboardPoint,
@@ -13,6 +13,7 @@ import {
   pinTargetEntityKey,
   resolveRovingFocusKey,
 } from '../ui/editor/drawings/canvasKeyboard';
+import { must } from './testHelpers';
 
 const NOW = '2026-12-18T00:00:00.000Z';
 
@@ -25,9 +26,9 @@ test('getDrawingCanvasEntities lists visible objects in layer order followed by 
   const drawing = makeStarterDrawing();
   const entities = getDrawingCanvasEntities(drawing);
 
-  const objectEntities = entities.filter(e => e.kind === 'object');
-  const pinAnchors = entities.filter(e => e.kind === 'pin_anchor');
-  const pinTargets = entities.filter(e => e.kind === 'pin_target');
+  const objectEntities = entities.filter((e) => e.kind === 'object');
+  const pinAnchors = entities.filter((e) => e.kind === 'pin_anchor');
+  const pinTargets = entities.filter((e) => e.kind === 'pin_target');
 
   assert.ok(objectEntities.length >= 2);
   assert.equal(pinAnchors.length, drawing.annotations.length);
@@ -42,7 +43,10 @@ test('getDrawingCanvasEntities lists visible objects in layer order followed by 
     vectorObjects: drawing.vectorObjects.map((o, idx) => (idx === 0 ? { ...o, visible: false } : o)),
   };
   const nextEntities = getDrawingCanvasEntities(hiddenFirst);
-  assert.equal(nextEntities.some(e => e.key === objectEntityKey(drawing.vectorObjects[0].id)), false);
+  assert.equal(
+    nextEntities.some((e) => e.key === objectEntityKey(drawing.vectorObjects[0].id)),
+    false,
+  );
 });
 
 test('roving focus key resolves and cycles with wrap-around', () => {
@@ -76,28 +80,28 @@ test('nudgeDrawingEntity moves unlocked shapes, pin anchors, and pin badges and 
   const drawing = makeStarterDrawing();
   const entities = getDrawingCanvasEntities(drawing);
 
-  const shape = entities.find(e => e.kind === 'object' && !e.locked);
+  const shape = entities.find((e) => e.kind === 'object' && !e.locked);
   assert.ok(shape && shape.kind === 'object');
   const movedShape = nudgeDrawingEntity(drawing, shape, 20, -10, false);
   assert.ok(movedShape.next);
-  const updatedShape = movedShape.next.vectorObjects.find(o => o.id === shape.id);
+  const updatedShape = movedShape.next.vectorObjects.find((o) => o.id === shape.id);
   assert.equal(updatedShape?.x, shape.object.x + 20);
   assert.equal(updatedShape?.y, shape.object.y - 10);
   assert.match(movedShape.announcement, /Moved .* to /);
 
-  const anchor = entities.find(e => e.kind === 'pin_anchor');
+  const anchor = entities.find((e) => e.kind === 'pin_anchor');
   assert.ok(anchor && anchor.kind === 'pin_anchor');
   const movedAnchor = nudgeDrawingEntity(drawing, anchor, 20, 20, false);
   assert.ok(movedAnchor.next);
-  const updatedAnchor = movedAnchor.next.annotations.find(a => a.id === anchor.pinId);
+  const updatedAnchor = movedAnchor.next.annotations.find((a) => a.id === anchor.pinId);
   assert.equal(updatedAnchor?.anchorX, Math.min(drawing.artboard.width, Math.round(anchor.annotation.anchorX + 20)));
   assert.equal(updatedAnchor?.anchorY, Math.min(drawing.artboard.height, Math.round(anchor.annotation.anchorY + 20)));
 
-  const target = entities.find(e => e.kind === 'pin_target');
+  const target = entities.find((e) => e.kind === 'pin_target');
   assert.ok(target && target.kind === 'pin_target');
   const movedTarget = nudgeDrawingEntity(drawing, target, -20, 10, false);
   assert.ok(movedTarget.next);
-  const updatedTarget = movedTarget.next.annotations.find(a => a.id === target.pinId);
+  const updatedTarget = movedTarget.next.annotations.find((a) => a.id === target.pinId);
   assert.equal(updatedTarget?.targetX, Math.max(0, Math.round(target.annotation.targetX - 20)));
   assert.equal(updatedTarget?.targetY, Math.min(drawing.artboard.height, Math.round(target.annotation.targetY + 10)));
 });
@@ -105,7 +109,7 @@ test('nudgeDrawingEntity moves unlocked shapes, pin anchors, and pin badges and 
 test('nudgeDrawingEntity and deleteDrawingObjectByKeyboard respect isReadOnly, layer.locked, and obj.locked', () => {
   const drawing = makeStarterDrawing();
   const entities = getDrawingCanvasEntities(drawing);
-  const shape = entities.find(e => e.kind === 'object');
+  const shape = entities.find((e) => e.kind === 'object');
   assert.ok(shape && shape.kind === 'object');
 
   // Read-only guard
@@ -120,9 +124,12 @@ test('nudgeDrawingEntity and deleteDrawingObjectByKeyboard respect isReadOnly, l
   // Object locked guard
   const lockedObjDoc = {
     ...drawing,
-    vectorObjects: drawing.vectorObjects.map(o => (o.id === shape.id ? { ...o, locked: true } : o)),
+    vectorObjects: drawing.vectorObjects.map((o) => (o.id === shape.id ? { ...o, locked: true } : o)),
   };
-  const lockedObjEntity = getDrawingCanvasEntities(lockedObjDoc).find(e => e.key === shape.key)!;
+  const lockedObjEntity = must(
+    getDrawingCanvasEntities(lockedObjDoc).find((e) => e.key === shape.key),
+    'locked object entity',
+  );
   const lockedObjNudge = nudgeDrawingEntity(lockedObjDoc, lockedObjEntity, 20, 0, false);
   assert.equal(lockedObjNudge.next, null);
   assert.match(lockedObjNudge.announcement, /locked/i);
@@ -134,9 +141,12 @@ test('nudgeDrawingEntity and deleteDrawingObjectByKeyboard respect isReadOnly, l
   // Layer locked guard
   const lockedLayerDoc = {
     ...drawing,
-    layers: drawing.layers.map(l => (l.id === shape.object.layerId ? { ...l, locked: true } : l)),
+    layers: drawing.layers.map((l) => (l.id === shape.object.layerId ? { ...l, locked: true } : l)),
   };
-  const lockedLayerEntity = getDrawingCanvasEntities(lockedLayerDoc).find(e => e.key === shape.key)!;
+  const lockedLayerEntity = must(
+    getDrawingCanvasEntities(lockedLayerDoc).find((e) => e.key === shape.key),
+    'locked layer entity',
+  );
   const lockedLayerNudge = nudgeDrawingEntity(lockedLayerDoc, lockedLayerEntity, 20, 0, false);
   assert.equal(lockedLayerNudge.next, null);
   assert.match(lockedLayerNudge.announcement, /locked/i);
@@ -148,6 +158,9 @@ test('nudgeDrawingEntity and deleteDrawingObjectByKeyboard respect isReadOnly, l
   // Unlocked delete succeeds
   const deleted = deleteDrawingObjectByKeyboard(drawing, shape.id, false);
   assert.ok(deleted.next);
-  assert.equal(deleted.next.vectorObjects.some(o => o.id === shape.id), false);
+  assert.equal(
+    deleted.next.vectorObjects.some((o) => o.id === shape.id),
+    false,
+  );
   assert.match(deleted.announcement, /Deleted/);
 });

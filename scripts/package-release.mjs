@@ -1,14 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -16,14 +8,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..');
 
-const RELEASE_ENTRIES = [
-  'dist',
-  'server.ts',
-  'migrations',
-  'assets',
-  'package.json',
-  'bun.lock',
-];
+const RELEASE_ENTRIES = ['dist', 'server.ts', 'migrations', 'assets', 'package.json', 'bun.lock'];
 
 const SAFE_LABEL_RE = /^[A-Za-z0-9._-]+$/;
 
@@ -67,9 +52,7 @@ function parseArgs(argv) {
 function validateLabel(rawLabel) {
   const label = rawLabel.trim();
   if (!label || !SAFE_LABEL_RE.test(label) || label.includes('..')) {
-    throw new Error(
-      `Invalid release label "${rawLabel}". Allowed characters: A-Z, a-z, 0-9, ".", "_", "-" (no "..").`,
-    );
+    throw new Error(`Invalid release label "${rawLabel}". Allowed characters: A-Z, a-z, 0-9, ".", "_", "-" (no "..").`);
   }
   return label;
 }
@@ -121,9 +104,7 @@ function verifyChecksums(outDirPath) {
     }
     const actualDigest = sha256File(targetPath);
     if (actualDigest !== expectedDigest) {
-      throw new Error(
-        `SHA-256 mismatch for ${fileName}: expected ${expectedDigest}, got ${actualDigest}`,
-      );
+      throw new Error(`SHA-256 mismatch for ${fileName}: expected ${expectedDigest}, got ${actualDigest}`);
     }
   }
 

@@ -13,7 +13,7 @@ interface CostLineResult {
   missing: string[];
 }
 
-export interface TierQuoteComparison {
+interface TierQuoteComparison {
   quoteId: string;
   party: string;
   incoterm: string;
@@ -23,7 +23,7 @@ export interface TierQuoteComparison {
   landedVariancePct: number | null;
 }
 
-export interface MoqTierResult {
+interface MoqTierResult {
   id: string;
   minQuantity: number;
   label: string;
@@ -76,7 +76,10 @@ export function computeCosting(sheet: CostingSheetLike): CostingResult {
   const lines = sheet.materialLines.map(costLine);
   const missing: string[] = [];
   for (const [index, line] of lines.entries()) {
-    if (line.missing.length) missing.push(`Line ${index + 1} (${sheet.materialLines[index].description || 'unnamed'}): ${line.missing.join(' and ')}`);
+    if (line.missing.length)
+      missing.push(
+        `Line ${index + 1} (${sheet.materialLines[index].description || 'unnamed'}): ${line.missing.join(' and ')}`,
+      );
   }
   const hasStaffFields = 'labourCmt' in sheet;
   const labourCmt = hasStaffFields ? sheet.labourCmt : null;
@@ -84,7 +87,14 @@ export function computeCosting(sheet: CostingSheetLike): CostingResult {
   const marginPct = 'marginPct' in sheet ? sheet.marginPct : 0;
 
   const materials = fromScaled(lines.reduce((sum, line) => sum + toScaled(line.cost ?? 0), 0));
-  const extras = [labourCmt, sheet.washingFinishing, sheet.embellishment, sheet.packaging, sheet.testing, sheet.otherDirect];
+  const extras = [
+    labourCmt,
+    sheet.washingFinishing,
+    sheet.embellishment,
+    sheet.packaging,
+    sheet.testing,
+    sheet.otherDirect,
+  ];
   if (hasStaffFields && labourCmt === null) missing.push('Cut, make and trim (labour) cost');
   const direct = fromScaled(toScaled(materials) + extras.reduce<number>((sum, value) => sum + toScaled(value ?? 0), 0));
   const overhead = fromScaled(toScaled(direct * (overheadPct / 100)));
@@ -130,11 +140,14 @@ export function computeCosting(sheet: CostingSheetLike): CostingResult {
         const quotedLanded =
           quote.incoterm === 'DDP'
             ? quotedFob
-            : fromScaled(toScaled(quotedFob) + toScaled(freightPerUnit) + toScaled(quoteDuty) + toScaled(insurancePerUnit));
+            : fromScaled(
+                toScaled(quotedFob) + toScaled(freightPerUnit) + toScaled(quoteDuty) + toScaled(insurancePerUnit),
+              );
         return {
           quoteId: quote.id,
           party: quote.party,
-          incoterm: quote.incoterm === 'other' && quote.customIncotermLabel ? quote.customIncotermLabel : quote.incoterm,
+          incoterm:
+            quote.incoterm === 'other' && quote.customIncotermLabel ? quote.customIncotermLabel : quote.incoterm,
           quotedFob,
           quotedLanded,
           fobVariancePct: unitFob > 0 ? roundMoney(((quotedFob - unitFob) / unitFob) * 100) : null,

@@ -20,12 +20,21 @@ export type PackActions = {
 };
 
 export function kindName(entry: ProjectListEntry): string {
-  if (entry.style.categoryId === 'custom_category' && entry.style.customCategoryName) return entry.style.customCategoryName;
+  if (entry.style.categoryId === 'custom_category' && entry.style.customCategoryName)
+    return entry.style.customCategoryName;
   return KIND_NAMES[entry.style.categoryId] ?? KIND_NAMES.custom_category;
 }
 
 /** Rename, duplicate, download, archive or restore, and favourite: one menu, the same in cards and the table. */
-export function PackMenu({ entry, canChange, actions }: { entry: ProjectListEntry; canChange: boolean; actions: PackActions }) {
+export function PackMenu({
+  entry,
+  canChange,
+  actions,
+}: {
+  entry: ProjectListEntry;
+  canChange: boolean;
+  actions: PackActions;
+}) {
   const name = entry.style.styleName;
   const isArchived = entry.lifecycleState === 'archived';
   const run = (key: Key) => {
@@ -51,9 +60,12 @@ export function PackMenu({ entry, canChange, actions }: { entry: ProjectListEntr
       <MenuItem id="duplicate">Duplicate</MenuItem>
       <MenuItem id="download">Download a copy</MenuItem>
       {canChange && (
-        <MenuItem id="favourite">{entry.organization.isFavorite ? 'Remove from favourites' : 'Add to favourites'}</MenuItem>
+        <MenuItem id="favourite">
+          {entry.organization.isFavorite ? 'Remove from favourites' : 'Add to favourites'}
+        </MenuItem>
       )}
-      {canChange && (isArchived ? <MenuItem id="restore">Restore</MenuItem> : <MenuItem id="archive">Archive</MenuItem>)}
+      {canChange &&
+        (isArchived ? <MenuItem id="restore">Restore</MenuItem> : <MenuItem id="archive">Archive</MenuItem>)}
       {canChange && !entry.latestSubmission && actions.onDelete && (
         <MenuItem id="delete">Delete draft permanently</MenuItem>
       )}
@@ -126,7 +138,11 @@ export function PackCard({
       </div>
       <p className="text-label text-muted">{progressText(entry.counts)}</p>
       <div className="mt-auto flex items-center justify-between gap-2">
-        <Button aria-label={`${status.nextAction} ${name}`} data-testid={`open-project-${entry.id}`} onPress={() => actions.onOpen(entry)}>
+        <Button
+          aria-label={`${status.nextAction} ${name}`}
+          data-testid={`open-project-${entry.id}`}
+          onPress={() => actions.onOpen(entry)}
+        >
           {status.nextAction}
         </Button>
         <PackMenu entry={entry} canChange={canChange} actions={actions} />

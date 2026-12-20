@@ -1,15 +1,15 @@
 import { Check, ChevronDown } from 'lucide-react';
 import type { ReactNode } from 'react';
 import {
+  Select as AriaSelect,
   Button,
+  type Key,
   Label,
   ListBox,
   ListBoxItem,
-  Select as AriaSelect,
+  type ListBoxItemProps,
   SelectValue,
   Text,
-  type Key,
-  type ListBoxItemProps,
 } from 'react-aria-components';
 import { Popover } from './Popover';
 
@@ -60,7 +60,11 @@ export function Select({
           className={`${compact ? 'size-4' : 'size-5'} shrink-0 text-muted transition-transform duration-(--ui) ease-ui group-data-open:rotate-180`}
         />
       </Button>
-      {description && <Text slot="description" className="text-label text-muted">{description}</Text>}
+      {description && (
+        <Text slot="description" className="text-label text-muted">
+          {description}
+        </Text>
+      )}
       <Popover>
         <ListBox className="flex flex-col outline-hidden">{children}</ListBox>
       </Popover>

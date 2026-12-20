@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, type Locator, type Page, test } from '@playwright/test';
 import { devHeaders, goToStep, openPack, signInAs } from './support/studio.ts';
 
 async function makePack(page: Page) {
@@ -12,7 +12,7 @@ async function makePack(page: Page) {
 }
 
 async function expectZeroHeightIdle(locator: Locator) {
-  const metrics = await locator.evaluate(el => {
+  const metrics = await locator.evaluate((el) => {
     const rect = el.getBoundingClientRect();
     const cs = getComputedStyle(el);
     return {
@@ -37,7 +37,8 @@ async function expectZeroHeightIdle(locator: Locator) {
 }
 
 test.describe('StatusMessage persistent live regions', () => {
-  test.beforeEach(({}, testInfo) => {
+  test.beforeEach(({ page }, testInfo) => {
+    void page;
     test.skip(testInfo.project.name !== 'desktop', 'Live-region DOM persistence is viewport-independent.');
   });
 
@@ -46,9 +47,13 @@ test.describe('StatusMessage persistent live regions', () => {
     await page.goto('/');
     await page.getByRole('heading', { name: 'Your tech packs', level: 1 }).waitFor();
 
-    // Global ToastRegion renders persistent StatusMessage live regions inside [data-testid="toast-region"].
-    const globalStatus = page.locator('[data-testid="toast-region"] [role="status"]').first();
-    const globalAlert = page.locator('[data-testid="toast-region"] [role="alert"]').first();
+    // Global StatusMessage lives inside the persistent toast-region sibling of app-header.
+    const globalStatus = page
+      .locator('[data-testid="app-header"] ~ [data-testid="toast-region"] [role="status"]')
+      .first();
+    const globalAlert = page
+      .locator('[data-testid="app-header"] ~ [data-testid="toast-region"] [role="alert"]')
+      .first();
 
     const statusMetrics = await expectZeroHeightIdle(globalStatus);
     expect(statusMetrics.ariaLive).toBe('polite');
@@ -83,10 +88,10 @@ test.describe('StatusMessage persistent live regions', () => {
     expect(idleAlert.ariaLive).toBe('assertive');
 
     // Tag both DOM nodes so we can prove React never unmounts/remounts them.
-    await importStatus.evaluate(el => {
+    await importStatus.evaluate((el) => {
       (el as unknown as Record<string, string>).__statusMarker = 'persistent-status-node';
     });
-    await importAlert.evaluate(el => {
+    await importAlert.evaluate((el) => {
       (el as unknown as Record<string, string>).__alertMarker = 'persistent-alert-node';
     });
 
@@ -100,7 +105,7 @@ test.describe('StatusMessage persistent live regions', () => {
     await expect(importAlert).toBeVisible();
     await expect(importAlert).toContainText(/empty/i);
     await expect(importAlert).toHaveAttribute('aria-live', 'assertive');
-    expect(await importAlert.evaluate(el => (el as unknown as Record<string, string>).__alertMarker)).toBe(
+    expect(await importAlert.evaluate((el) => (el as unknown as Record<string, string>).__alertMarker)).toBe(
       'persistent-alert-node',
     );
     // Polite container stays empty and zero-height during error.
@@ -117,12 +122,12 @@ test.describe('StatusMessage persistent live regions', () => {
 
     await expect(importStatus).toBeVisible();
     await expect(importStatus).toHaveAttribute('aria-live', 'polite');
-    expect(await importStatus.evaluate(el => (el as unknown as Record<string, string>).__statusMarker)).toBe(
+    expect(await importStatus.evaluate((el) => (el as unknown as Record<string, string>).__statusMarker)).toBe(
       'persistent-status-node',
     );
     // Alert container returns to empty zero-height without unmounting.
     await expectZeroHeightIdle(importAlert);
-    expect(await importAlert.evaluate(el => (el as unknown as Record<string, string>).__alertMarker)).toBe(
+    expect(await importAlert.evaluate((el) => (el as unknown as Record<string, string>).__alertMarker)).toBe(
       'persistent-alert-node',
     );
   });
@@ -150,7 +155,10 @@ test.describe('StatusMessage persistent live regions', () => {
     // Factory PDF Studio -> persistent stale-preview & statusMessage live regions
     await page.getByTestId('editor-bar').getByRole('button', { name: 'More', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Factory PDF' }).click();
-    await expect(page.getByTestId('pdf-publishing-studio')).toBeVisible();
+    await page
+      .getByRole('button', { name: /Download PDF|Refresh/i })
+      .first()
+      .waitFor();
 
     const pdfAlerts = page.locator('#main-content [role="alert"][aria-live="assertive"][aria-atomic="true"]');
     expect(await pdfAlerts.count()).toBeGreaterThanOrEqual(2);

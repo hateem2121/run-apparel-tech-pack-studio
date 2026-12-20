@@ -41,7 +41,8 @@ export function ToastRegion({ toast, onDismiss, autoDismissMs = 6000 }: ToastReg
   const isError = toast?.type === 'error';
 
   return (
-    <div
+    <section
+      aria-label="Notifications"
       data-testid="toast-region"
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
@@ -71,6 +72,6 @@ export function ToastRegion({ toast, onDismiss, autoDismissMs = 6000 }: ToastReg
           isError ? 'border-danger' : 'border-line'
         }`}
       />
-    </div>
+    </section>
   );
 }

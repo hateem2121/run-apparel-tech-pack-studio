@@ -591,7 +591,7 @@ test('localized supplier headings keep the right rows, sizes, units, and origina
     const plans = [];
     for (const file of files) {
       const parsedDoc = await parseUploadedDocumentBuffer({
-        importSessionId: 'localized-' + file.label,
+        importSessionId: `localized-${file.label}`,
         projectId: project.id,
         sourceAssetId: file.label,
         fileName: file.label,

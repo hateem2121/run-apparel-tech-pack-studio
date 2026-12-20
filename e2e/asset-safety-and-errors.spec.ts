@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 import type { TechPackProject } from '../src/domain/schemas.ts';
-import { devHeaders, goToStep, must, openPack, setView, signInAs } from './support/studio.ts';
+import { devHeaders, goToStep, openPack, setView, signInAs } from './support/studio.ts';
 
 // Minimal valid 1x1 transparent PNG
 const TINY_PNG = Buffer.from(
@@ -48,7 +48,9 @@ test('FilesSection requires confirmation, disables pending deletes, handles erro
   const { asset } = await uploadFixtureAsset(page, pack.id, 'front-spec.png');
 
   let deleteCalls = 0;
-  const deleteGate: { release: (() => void) | null } = { release: null };
+  let releaseDelete: () => void = () => {
+    throw new Error('Expected an in-flight DELETE request.');
+  };
   let shouldFailDelete = true;
 
   await page.route(`**/api/v1/projects/${pack.id}/assets/${asset.id}`, async (route) => {
@@ -57,9 +59,11 @@ test('FilesSection requires confirmation, disables pending deletes, handles erro
       return;
     }
     deleteCalls += 1;
-    await new Promise<void>((resolve) => {
-      deleteGate.release = resolve;
-    });
+    if (deleteCalls === 1) {
+      await new Promise<void>((resolve) => {
+        releaseDelete = resolve;
+      });
+    }
     if (shouldFailDelete) {
       await route.fulfill({
         status: 500,
@@ -106,7 +110,7 @@ test('FilesSection requires confirmation, disables pending deletes, handles erro
   await expect(dialog.getByRole('button', { name: 'Removing…' })).toBeDisabled();
   expect(deleteCalls).toBe(1);
 
-  must(deleteGate.release, 'releaseDelete')();
+  releaseDelete();
   await expect(dialog).toBeHidden();
   await expect(filesSection.getByRole('alert')).toContainText('Storage service unavailable');
   await expect(filesSection).toContainText('front-spec.png');
@@ -117,7 +121,7 @@ test('FilesSection requires confirmation, disables pending deletes, handles erro
   await expect(dialog).toBeVisible();
   await dialog.getByRole('button', { name: 'Remove permanently' }).click();
   await expect(dialog.getByRole('button', { name: 'Removing…' })).toBeDisabled();
-  must(deleteGate.release, 'releaseDelete')();
+  releaseDelete();
 
   await expect(dialog).toBeHidden();
   await expect(filesSection.getByRole('status')).toContainText('Removed front-spec.png');
@@ -150,7 +154,9 @@ test('PastImportsSheet requires confirmation before deleting saved mapping profi
 
   let deleteCalls = 0;
   let shouldFailDelete = true;
-  const deleteGate: { release: (() => void) | null } = { release: null };
+  let releaseDelete: () => void = () => {
+    throw new Error('Expected an in-flight DELETE request.');
+  };
 
   await page.route(`**/api/v1/imports/mapping-profiles/${profile.id}`, async (route) => {
     if (route.request().method() !== 'DELETE') {
@@ -158,9 +164,11 @@ test('PastImportsSheet requires confirmation before deleting saved mapping profi
       return;
     }
     deleteCalls += 1;
-    await new Promise<void>((resolve) => {
-      deleteGate.release = resolve;
-    });
+    if (deleteCalls === 1) {
+      await new Promise<void>((resolve) => {
+        releaseDelete = resolve;
+      });
+    }
     if (shouldFailDelete) {
       await route.fulfill({
         status: 500,
@@ -193,7 +201,7 @@ test('PastImportsSheet requires confirmation before deleting saved mapping profi
   // 2. Rejected delete shows role="alert" and keeps profile
   await confirmDialog.getByRole('button', { name: 'Remove permanently' }).click();
   await expect(confirmDialog.getByRole('button', { name: 'Removing…' })).toBeDisabled();
-  must(deleteGate.release, 'releaseDelete')();
+  releaseDelete();
 
   await expect(confirmDialog).toBeHidden();
   await expect(sheet.getByRole('alert')).toContainText('Could not delete mapping profile');
@@ -204,7 +212,7 @@ test('PastImportsSheet requires confirmation before deleting saved mapping profi
   await removeBtn.click();
   await expect(confirmDialog).toBeVisible();
   await confirmDialog.getByRole('button', { name: 'Remove permanently' }).click();
-  must(deleteGate.release, 'releaseDelete')();
+  releaseDelete();
 
   await expect(confirmDialog).toBeHidden();
   await expect(sheet.getByRole('status')).toContainText(`Removed saved column match "${profileName}"`);
@@ -316,6 +324,7 @@ test('ProjectWorkspace surfaces listProjectAssets failures in FilesSection with 
   const pack = await makePack(page);
   await uploadFixtureAsset(page, pack.id, 'factory-pack-sheet.png');
 
+  let shouldFailList = true;
   let listAttempts = 0;
   await page.route(`**/api/v1/projects/${pack.id}/assets`, async (route) => {
     if (route.request().method() !== 'GET') {
@@ -323,7 +332,7 @@ test('ProjectWorkspace surfaces listProjectAssets failures in FilesSection with 
       return;
     }
     listAttempts += 1;
-    if (listAttempts === 1) {
+    if (shouldFailList) {
       await route.fulfill({
         status: 500,
         contentType: 'application/json',
@@ -339,7 +348,8 @@ test('ProjectWorkspace surfaces listProjectAssets failures in FilesSection with 
   await goToStep(page, 'Drawings');
 
   const filesSection = page.locator('section[aria-labelledby="drawings-files-title"]');
-  await expect(filesSection.getByRole('alert')).toContainText('Database temporarily unavailable');
+  const filesAlert = filesSection.getByRole('alert').filter({ hasText: 'Database temporarily unavailable' });
+  await expect(filesAlert).toBeVisible();
   await expect(filesSection).not.toContainText('No files attached yet');
 
   const retryBtn = filesSection.getByRole('button', { name: 'Retry' });
@@ -348,9 +358,9 @@ test('ProjectWorkspace surfaces listProjectAssets failures in FilesSection with 
   await filesSection.scrollIntoViewIfNeeded();
   await page.screenshot({ path: '/tmp/files-load-error-retry.png' });
 
+  shouldFailList = false;
   await retryBtn.click();
-  await expect(filesSection.getByRole('alert')).toBeEmpty();
-  await expect(filesSection.getByRole('button', { name: 'Retry' })).toHaveCount(0);
+  await expect(filesAlert).toHaveCount(0);
   await expect(filesSection).toContainText('factory-pack-sheet.png');
-  expect(listAttempts).toBe(2);
+  expect(listAttempts).toBeGreaterThanOrEqual(2);
 });

@@ -59,7 +59,7 @@ export function shouldBlockNavigationForUnsaved(autosaveStatus: AutosaveState, c
 
 export type OnlineAutosaveRecoveryOptions = {
   canRetry(): boolean;
-  onRetry(): Promise<unknown> | void;
+  onRetry(): Promise<unknown> | undefined;
   target?: Pick<EventTarget, 'addEventListener' | 'removeEventListener'> | null;
 };
 

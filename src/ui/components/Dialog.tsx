@@ -46,14 +46,21 @@ export function Dialog({
       >
         <AriaDialog
           aria-describedby={ariaDescribedBy}
-          className={dialogClassName ?? 'flex min-h-0 flex-1 flex-col gap-4 p-4 outline-hidden sm:p-8 short:gap-2 short:px-5 short:py-3'}
+          className={
+            dialogClassName ??
+            'flex min-h-0 flex-1 flex-col gap-4 p-4 outline-hidden sm:p-8 short:gap-2 short:px-5 short:py-3'
+          }
         >
           {({ close }) => {
             const content = typeof children === 'function' ? children(close) : children;
             return (
               <>
                 {header !== undefined ? (
-                  typeof header === 'function' ? header(close) : header
+                  typeof header === 'function' ? (
+                    header(close)
+                  ) : (
+                    header
+                  )
                 ) : (
                   <Heading slot="title" className="shrink-0 font-display text-title font-bold short:text-subhead">
                     {title}

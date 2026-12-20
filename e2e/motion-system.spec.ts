@@ -3,13 +3,15 @@ import { expect, test } from '@playwright/test';
 test.describe('shared compositor motion system (default motion)', () => {
   test.use({ reducedMotion: 'no-preference' });
 
-  test('Button transitions background-color, opacity, and transform at 0.22s; Tabs and Dialog animate cleanly', async ({ page }) => {
+  test('Button transitions background-color, opacity, and transform at 0.22s; Tabs and Dialog animate cleanly', async ({
+    page,
+  }) => {
     await page.goto('/?view=ui-kit');
     await page.getByRole('heading', { name: 'Building blocks', level: 1 }).waitFor();
 
     // Primary Button includes opacity in transitionProperty at 0.22s
     const primaryBtn = page.locator('[data-variant="primary"]');
-    const btnStyles = await primaryBtn.evaluate(el => {
+    const btnStyles = await primaryBtn.evaluate((el) => {
       const cs = getComputedStyle(el);
       return {
         property: cs.transitionProperty,
@@ -25,7 +27,7 @@ test.describe('shared compositor motion system (default motion)', () => {
     await page.getByRole('tab', { name: 'Expert' }).click();
     const tabPanel = page.getByRole('tabpanel');
     await expect(tabPanel).toContainText('Every size side by side.');
-    const tabAnim = await tabPanel.evaluate(el => getComputedStyle(el).animationName);
+    const tabAnim = await tabPanel.evaluate((el) => getComputedStyle(el).animationName);
     expect(tabAnim).toBe('step-in');
 
     // Dialog opens and closes cleanly, restoring focus to the opener
@@ -38,7 +40,9 @@ test.describe('shared compositor motion system (default motion)', () => {
     await expect(opener).toBeFocused();
   });
 
-  test('Sheet, Menu, Select (with chevron rotation), and StepFlow animate cleanly and unmount on dismiss', async ({ page }) => {
+  test('Sheet, Menu, Select (with chevron rotation), and StepFlow animate cleanly and unmount on dismiss', async ({
+    page,
+  }) => {
     await page.goto('/?view=ui-kit&part=2');
     await page.getByRole('heading', { name: 'More building blocks', level: 1 }).waitFor();
 
@@ -54,7 +58,7 @@ test.describe('shared compositor motion system (default motion)', () => {
     // Select popover opens, chevron rotates with 0.22s duration, and closes cleanly
     const selectTrigger = page.getByRole('button', { name: /Sort by/ });
     const chevron = selectTrigger.locator('svg.lucide-chevron-down');
-    const chevronClosed = await chevron.evaluate(el => {
+    const chevronClosed = await chevron.evaluate((el) => {
       const cs = getComputedStyle(el);
       return {
         property: cs.transitionProperty,
@@ -69,7 +73,7 @@ test.describe('shared compositor motion system (default motion)', () => {
     await selectTrigger.click();
     const listbox = page.getByRole('listbox');
     await expect(listbox).toBeVisible();
-    await expect.poll(async () => chevron.evaluate(el => getComputedStyle(el).rotate)).toBe('180deg');
+    await expect.poll(async () => chevron.evaluate((el) => getComputedStyle(el).rotate)).toBe('180deg');
     await page.keyboard.press('Escape');
     await expect(listbox).toBeHidden();
 
@@ -87,7 +91,7 @@ test.describe('shared compositor motion system (default motion)', () => {
     await flowOpener.click();
     const flow = page.getByRole('dialog', { name: 'New sample pack' });
     await expect(flow).toBeVisible();
-    const wizardPanelAnim = await flow.getByRole('tabpanel').evaluate(el => getComputedStyle(el).animationName);
+    const wizardPanelAnim = await flow.getByRole('tabpanel').evaluate((el) => getComputedStyle(el).animationName);
     expect(wizardPanelAnim).toBe('step-in');
     await page.keyboard.press('Escape');
     await expect(flow).toBeHidden();
@@ -103,12 +107,12 @@ test.describe('shared compositor motion system (reduced motion)', () => {
 
     // Button transition duration clamps to 0.01ms (0.00001s)
     const primaryBtn = page.locator('[data-variant="primary"]');
-    const duration = await primaryBtn.evaluate(el => getComputedStyle(el).transitionDuration);
+    const duration = await primaryBtn.evaluate((el) => getComputedStyle(el).transitionDuration);
     expect(parseFloat(duration)).toBeCloseTo(0.00001, 6);
 
     // Tabs panel has no transform animation under reduced motion
     await page.getByRole('tab', { name: 'Expert' }).click();
-    const tabAnim = await page.getByRole('tabpanel').evaluate(el => getComputedStyle(el).animationName);
+    const tabAnim = await page.getByRole('tabpanel').evaluate((el) => getComputedStyle(el).animationName);
     expect(tabAnim).toBe('none');
 
     // Dialog opens and dismisses immediately without getting stuck in data-exiting

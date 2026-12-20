@@ -10,21 +10,13 @@ export type PdfPaperSize = z.infer<typeof PdfPaperSizeSchema>;
 const PdfPageOrientationSchema = z.enum(['portrait', 'landscape']);
 export type PdfPageOrientation = z.infer<typeof PdfPageOrientationSchema>;
 
-const PdfPageOrientationModeSchema = z.enum([
-  'portrait',
-  'landscape',
-  'mixed_auto_landscape_matrices',
-]);
+const PdfPageOrientationModeSchema = z.enum(['portrait', 'landscape', 'mixed_auto_landscape_matrices']);
 export type PdfPageOrientationMode = z.infer<typeof PdfPageOrientationModeSchema>;
 
 const PdfTableDensitySchema = z.enum(['compact', 'standard', 'comfortable']);
 export type PdfTableDensity = z.infer<typeof PdfTableDensitySchema>;
 
-const PdfBrandingModeSchema = z.enum([
-  'run_apparel',
-  'customer_brand',
-  'neutral_factory',
-]);
+const PdfBrandingModeSchema = z.enum(['run_apparel', 'customer_brand', 'neutral_factory']);
 export type PdfBrandingMode = z.infer<typeof PdfBrandingModeSchema>;
 
 /**
@@ -76,7 +68,8 @@ export const PDF_SECTION_CATALOG: Array<{
     id: 'drawings',
     code: 'SEC-C',
     title: 'Technical Flat Drawings & Callout Legends',
-    subtitle: 'Vector front/back/side/detail illustrations, numbered callout pins, and resolved POM/BOM/Construction legends',
+    subtitle:
+      'Vector front/back/side/detail illustrations, numbered callout pins, and resolved POM/BOM/Construction legends',
     defaultIncluded: true,
   },
   {
@@ -139,21 +132,24 @@ export const PDF_SECTION_CATALOG: Array<{
     id: 'quality',
     code: 'SEC-L',
     title: 'Quality & Inspection Requirements',
-    subtitle: 'Inspection requirements, test methods (e.g. ISO 13935-2:2026), acceptance criteria, results, and review decisions',
+    subtitle:
+      'Inspection requirements, test methods (e.g. ISO 13935-2:2026), acceptance criteria, results, and review decisions',
     defaultIncluded: true,
   },
   {
     id: 'label_sheets',
     code: 'SEC-Q',
     title: 'Label Sheets per Market',
-    subtitle: 'Exact label text per target market: fibre names in the required languages, identity, origin, batch and care, with anything still missing',
+    subtitle:
+      'Exact label text per target market: fibre names in the required languages, identity, origin, batch and care, with anything still missing',
     defaultIncluded: true,
   },
   {
     id: 'compliance',
     code: 'SEC-P',
     title: 'Compliance & Traceability',
-    subtitle: 'Target markets, garment weights, batch numbers, chemical status, certificates, test reports, recycled content and supply chain per material',
+    subtitle:
+      'Target markets, garment weights, batch numbers, chemical status, certificates, test reports, recycled content and supply chain per material',
     defaultIncluded: true,
   },
   {
@@ -209,11 +205,7 @@ const PdfDocumentStatusLabelSchema = z.enum([
 ]);
 export type PdfDocumentStatusLabel = z.infer<typeof PdfDocumentStatusLabelSchema>;
 
-const PdfExportSourceTypeSchema = z.enum([
-  'live_draft',
-  'revision_snapshot',
-  'submitted_snapshot',
-]);
+const PdfExportSourceTypeSchema = z.enum(['live_draft', 'revision_snapshot', 'submitted_snapshot']);
 export type PdfExportSourceType = z.infer<typeof PdfExportSourceTypeSchema>;
 
 const PdfSectionConfigItemSchema = z.object({
@@ -255,9 +247,7 @@ export const PdfDocumentConfigurationSchema = z.object({
    * RUN APPAREL's own packs, on for customer packs, Hateem 29 Nov 2026).
    */
   showSupplierNames: z.boolean().optional(),
-  includedDrawingViews: z
-    .array(PdfDrawingViewFilterSchema)
-    .default(['front', 'back', 'side', 'detail', 'interior']),
+  includedDrawingViews: z.array(PdfDrawingViewFilterSchema).default(['front', 'back', 'side', 'detail', 'interior']),
   headerFooterConfig: z
     .object({
       showStyleCodeInHeader: z.boolean().default(true),
@@ -418,16 +408,24 @@ export const BUILT_IN_PDF_PRESETS: BuiltInPdfPresetDefinition[] = [
     description:
       'Final inspection, laboratory testing, care labeling, polybag/carton packing, and POM tolerance verification packet.',
     recommendedOrientationMode: 'portrait',
-    includedSections: ['cover', 'measurements', 'labels_care', 'label_sheets', 'packaging', 'quality', 'compliance', 'revisions'],
+    includedSections: [
+      'cover',
+      'measurements',
+      'labels_care',
+      'label_sheets',
+      'packaging',
+      'quality',
+      'compliance',
+      'revisions',
+    ],
   },
 ];
 
 export function createDefaultPdfConfigurationForPreset(
   presetId: PdfLayoutPresetId = 'compact_sample_room',
-  overrides?: Partial<PdfDocumentConfiguration>
+  overrides?: Partial<PdfDocumentConfiguration>,
 ): PdfDocumentConfiguration {
-  const preset =
-    BUILT_IN_PDF_PRESETS.find((p) => p.presetId === presetId) ?? BUILT_IN_PDF_PRESETS[0];
+  const preset = BUILT_IN_PDF_PRESETS.find((p) => p.presetId === presetId) ?? BUILT_IN_PDF_PRESETS[0];
   const includedSet = new Set<PdfSectionId>(preset.includedSections);
 
   const orderedSections: PdfSectionConfigItem[] = [];
@@ -463,8 +461,7 @@ export function createDefaultPdfConfigurationForPreset(
     coverLayoutStyle: 'dossier_grid',
     brandingMode: 'run_apparel',
     customBrandName: '',
-    confidentialityLabel:
-      'CONFIDENTIAL MANUFACTURING SPECIFICATION — DO NOT DISTRIBUTE WITHOUT AUTHORIZATION',
+    confidentialityLabel: 'CONFIDENTIAL MANUFACTURING SPECIFICATION — DO NOT DISTRIBUTE WITHOUT AUTHORIZATION',
     includeTableOfContents: true,
     includeDraftWatermark: true,
     includeProvenanceIndicators: true,
@@ -494,7 +491,9 @@ const PDF_SECTIONS_ADDED_LATER: readonly PdfSectionId[] = ['samples', 'complianc
  */
 export function completePdfSectionConfiguration(config: PdfDocumentConfiguration): PdfDocumentConfiguration {
   const present = new Set(config.sections.map((section) => section.sectionId));
-  const missing = PDF_SECTION_CATALOG.filter((meta) => PDF_SECTIONS_ADDED_LATER.includes(meta.id) && !present.has(meta.id));
+  const missing = PDF_SECTION_CATALOG.filter(
+    (meta) => PDF_SECTIONS_ADDED_LATER.includes(meta.id) && !present.has(meta.id),
+  );
   if (missing.length === 0) return config;
   const preset = BUILT_IN_PDF_PRESETS.find((entry) => entry.presetId === config.presetId);
   let order = Math.max(-1, ...config.sections.map((section) => section.order)) + 1;

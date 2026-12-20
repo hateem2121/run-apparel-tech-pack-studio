@@ -1,12 +1,13 @@
 import { ChevronDown, HelpCircle, Menu as MenuIcon, Plus, SunMoon, X } from 'lucide-react';
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { Button } from '../components/Button';
-import { Menu, MenuItem } from '../components/Menu';
+import { DeferredMenu } from '../components/DeferredMenu';
 import { THEME } from '../copy/terms';
 import { parseThemeChoice, THEME_OPTIONS, useThemeChoice } from '../theme/themePreference';
 import { getSupportUrl, isExternalSupportUrl } from './supportLink';
 
-export type NavPlace = 'workspace' | 'templates' | 'active_spec' | 'review_queue' | 'audit' | 'architecture' | 'account';
+export type NavPlace =
+  'workspace' | 'templates' | 'active_spec' | 'review_queue' | 'audit' | 'architecture' | 'account';
 
 export type AppHeaderProps = {
   activeNav: NavPlace;
@@ -69,7 +70,19 @@ function NavLink({
  * aria-current="page" and a volt bar, never colour alone.
  */
 export function AppHeader(props: AppHeaderProps) {
-  const { activeNav, hrefFor, onNavigate, canReview, adminLinks, unreadAlerts, onOpenAlerts, accountLabel, onOpenAccount, onSignOut, onNewPack } = props;
+  const {
+    activeNav,
+    hrefFor,
+    onNavigate,
+    canReview,
+    adminLinks,
+    unreadAlerts,
+    onOpenAlerts,
+    accountLabel,
+    onOpenAccount,
+    onSignOut,
+    onNewPack,
+  } = props;
   const [menuOpen, setMenuOpen] = useState(false);
   const [themeChoice, setThemeChoice] = useThemeChoice();
   const adminRef = useRef<HTMLDetailsElement>(null);
@@ -85,8 +98,11 @@ export function AppHeader(props: AppHeaderProps) {
     onNavigate(place);
   };
 
+  const prevNavRef = useRef(activeNav);
   // Any change of place closes the menus, including Back and links outside the header.
   useEffect(() => {
+    if (prevNavRef.current === activeNav) return;
+    prevNavRef.current = activeNav;
     setMenuOpen(false);
     if (adminRef.current) adminRef.current.open = false;
   }, [activeNav]);
@@ -102,11 +118,7 @@ export function AppHeader(props: AppHeaderProps) {
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Node;
       if (target instanceof Element && target.closest('[role="menu"]')) return;
-      if (
-        menuRef.current &&
-        !menuRef.current.contains(target) &&
-        (!menuButtonRef.current || !menuButtonRef.current.contains(target))
-      ) {
+      if (menuRef.current && !menuRef.current.contains(target) && !menuButtonRef.current?.contains(target)) {
         setMenuOpen(false);
       }
     };
@@ -120,11 +132,19 @@ export function AppHeader(props: AppHeaderProps) {
 
   const links = (
     <>
-      <NavLink place="workspace" activeNav={activeNav} hrefFor={hrefFor} onGo={go}>Projects</NavLink>
-      <NavLink place="templates" activeNav={activeNav} hrefFor={hrefFor} onGo={go}>Templates</NavLink>
-      <NavLink place="active_spec" activeNav={activeNav} hrefFor={hrefFor} onGo={go}>Editor</NavLink>
+      <NavLink place="workspace" activeNav={activeNav} hrefFor={hrefFor} onGo={go}>
+        Projects
+      </NavLink>
+      <NavLink place="templates" activeNav={activeNav} hrefFor={hrefFor} onGo={go}>
+        Templates
+      </NavLink>
+      <NavLink place="active_spec" activeNav={activeNav} hrefFor={hrefFor} onGo={go}>
+        Editor
+      </NavLink>
       {canReview && (
-        <NavLink place="review_queue" activeNav={activeNav} hrefFor={hrefFor} onGo={go}>Review queue</NavLink>
+        <NavLink place="review_queue" activeNav={activeNav} hrefFor={hrefFor} onGo={go}>
+          Review queue
+        </NavLink>
       )}
       {adminLinks.length > 0 && (
         <details ref={adminRef} className="group relative">
@@ -134,10 +154,13 @@ export function AppHeader(props: AppHeaderProps) {
             }`}
           >
             Admin tools
-            <ChevronDown aria-hidden className="size-4 transition-transform duration-(--ui) ease-ui group-open:rotate-180" />
+            <ChevronDown
+              aria-hidden
+              className="size-4 transition-transform duration-(--ui) ease-ui group-open:rotate-180"
+            />
           </summary>
           <div className="z-40 mt-1 flex min-w-48 flex-col rounded-card bg-raised p-2 shadow-lg lg:absolute lg:right-0">
-            {adminLinks.map(link => (
+            {adminLinks.map((link) => (
               <NavLink key={link.place} place={link.place} activeNav={activeNav} hrefFor={hrefFor} onGo={go}>
                 {link.label}
               </NavLink>
@@ -150,12 +173,12 @@ export function AppHeader(props: AppHeaderProps) {
 
   const actions = (
     <>
-      <Menu
+      <DeferredMenu
         label={THEME.menuLabel}
         selectionMode="single"
         disallowEmptySelection
         selectedKeys={[themeChoice]}
-        onSelectionChange={keys => {
+        onSelectionChange={(keys) => {
           if (keys === 'all') return;
           const next = keys.values().next().value;
           if (typeof next === 'string') {
@@ -163,6 +186,11 @@ export function AppHeader(props: AppHeaderProps) {
             setMenuOpen(false);
           }
         }}
+        items={THEME_OPTIONS.map((option) => ({
+          id: option.id,
+          textValue: option.label,
+          content: option.label,
+        }))}
         trigger={
           <Button
             variant="quiet"
@@ -175,13 +203,7 @@ export function AppHeader(props: AppHeaderProps) {
             <span className="lg:hidden 2xl:inline">{THEME.menuLabel}</span>
           </Button>
         }
-      >
-        {THEME_OPTIONS.map(option => (
-          <MenuItem key={option.id} id={option.id}>
-            {option.label}
-          </MenuItem>
-        ))}
-      </Menu>
+      />
       <a
         href={supportUrl}
         target={supportIsExternal ? '_blank' : undefined}
@@ -195,7 +217,13 @@ export function AppHeader(props: AppHeaderProps) {
         <span className="lg:hidden 2xl:inline">Support</span>
       </a>
       {unreadAlerts !== null && (
-        <Button variant="quiet" size="small" onPress={onOpenAlerts} data-testid="btn-open-notifications" className="whitespace-nowrap">
+        <Button
+          variant="quiet"
+          size="small"
+          onPress={onOpenAlerts}
+          data-testid="btn-open-notifications"
+          className="whitespace-nowrap"
+        >
           Alerts{unreadAlerts > 0 ? ` (${unreadAlerts})` : ''}
         </Button>
       )}
@@ -215,14 +243,16 @@ export function AppHeader(props: AppHeaderProps) {
       <div className="flex min-h-14 items-center gap-2 px-4 py-1.5 lg:min-h-16 lg:gap-2 lg:px-4 lg:py-2 xl:gap-4 xl:px-6">
         <a
           href="/"
-          onClick={event => {
+          onClick={(event) => {
             event.preventDefault();
             go('workspace');
           }}
           className="inline-flex min-h-11 shrink-0 items-baseline gap-2 rounded-button text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
         >
-          <span data-brand className="text-body font-extrabold tracking-wide text-text">RUN APPAREL</span>
-          <span className="hidden text-label text-muted xl:inline">Tech Pack Studio</span>
+          <span data-brand className="text-body font-extrabold tracking-wide text-text">
+            RUN APPAREL
+          </span>
+          <span className="hidden text-label text-muted 2xl:inline">Tech Pack Studio</span>
         </a>
 
         {/* One set of links: in the row from 1024px, in the Menu panel below that. */}
@@ -234,15 +264,19 @@ export function AppHeader(props: AppHeaderProps) {
           <nav aria-label="Primary Navigation" className="flex flex-col lg:flex-row lg:items-center lg:gap-1">
             {links}
           </nav>
-          <div className="flex flex-wrap items-center gap-1 lg:ml-auto lg:flex-nowrap">
-            {actions}
-          </div>
+          <div className="flex flex-wrap items-center gap-1 lg:ml-auto lg:flex-nowrap">{actions}</div>
         </div>
 
         <div className="ml-auto flex items-center gap-1 lg:ml-0">
           {onNewPack && (
             // On narrow phones the button shows "+ New"; its name stays "New tech pack".
-            <Button variant="primary" size="small" onPress={onNewPack} aria-label="New tech pack" className="whitespace-nowrap">
+            <Button
+              variant="primary"
+              size="small"
+              onPress={onNewPack}
+              aria-label="New tech pack"
+              className="whitespace-nowrap"
+            >
               <Plus aria-hidden className="size-5 sm:hidden" />
               <span>
                 New<span className="hidden sm:inline">&nbsp;tech pack</span>
@@ -255,7 +289,7 @@ export function AppHeader(props: AppHeaderProps) {
               size="small"
               aria-expanded={menuOpen}
               aria-controls="studio-menu"
-              onPress={() => setMenuOpen(open => !open)}
+              onPress={() => setMenuOpen((open) => !open)}
             >
               {menuOpen ? <X aria-hidden className="size-5" /> : <MenuIcon aria-hidden className="size-5" />}
               <span className="sr-only sm:not-sr-only">Menu</span>

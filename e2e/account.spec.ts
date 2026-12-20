@@ -221,10 +221,9 @@ test('brand owner invites a viewer with a magic link, manages roles/removal/owne
   await page.getByRole('heading', { name: 'Your tech packs', level: 1 }).waitFor();
 
   // 1. Simulated failure on /api/v1/team/members renders alert + working Try again button
-  let failOnce = true;
+  let shouldFailTeamLoad = true;
   await page.route('**/api/v1/team/members', async (route) => {
-    if (failOnce) {
-      failOnce = false;
+    if (shouldFailTeamLoad) {
       await route.fulfill({
         status: 503,
         contentType: 'application/json',
@@ -239,6 +238,7 @@ test('brand owner invites a viewer with a magic link, manages roles/removal/owne
   const teamSection = page.getByTestId('brand-team-section');
   await expect(teamSection.getByTestId('team-load-error')).toBeVisible();
   await expect(teamSection.getByRole('alert')).toContainText(/could not load your team/i);
+  shouldFailTeamLoad = false;
   await page.getByTestId('btn-retry-team-load').click();
   await expect(teamSection.getByTestId('active-seat-count')).toContainText('1 active seat');
 

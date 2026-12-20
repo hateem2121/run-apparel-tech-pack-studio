@@ -1,13 +1,8 @@
-import { downloadBlob } from './services/browserDownload';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { AuthModalTab } from './components/AuthWorkspaceModal';
-import type { WorkflowNotificationRecord } from './domain/submissionWorkflowSchemas';
-import type {
-  ProjectRevisionSummary,
-  SubmissionSnapshotSummary,
-  TechPackProject,
-} from './domain/schemas';
 import type { DraftConflict } from './domain/mergeProjectDraft';
+import type { ProjectRevisionSummary, SubmissionSnapshotSummary, TechPackProject } from './domain/schemas';
+import type { WorkflowNotificationRecord } from './domain/submissionWorkflowSchemas';
 import type { ValidationReadinessReport } from './domain/validationEngine';
 import {
   ApiRequestError,
@@ -17,8 +12,26 @@ import {
   setInMemoryCsrfToken,
   techPackApiClient,
 } from './services/apiClient';
-import { SessionReauthDialog } from './ui/account/SessionReauthDialog';
-import { Dialog } from './ui/components/Dialog';
+import { DEV_FIXTURE_IDENTITIES } from './services/authService';
+import { downloadBlob } from './services/browserDownload';
+import type {
+  ActorIdentity,
+  CreateProjectInput,
+  InstantiateProjectFromTemplateInput,
+  ProjectListEntry,
+  ProjectListFilter,
+} from './services/contracts';
+import type { BufferedDraftEnvelope } from './services/draftRecoveryService';
+import { AppErrorBoundary } from './ui/components/AppErrorBoundary';
+import { Button } from './ui/components/Button';
+import {
+  SkeletonCardGrid,
+  SkeletonModalOverlay,
+  SkeletonSheetOverlay,
+  SkeletonShell,
+  SkeletonViewport,
+} from './ui/components/Skeleton';
+import { type ToastMessage, ToastRegion } from './ui/components/ToastRegion';
 import {
   createDebouncedAutosaveScheduler,
   createOnlineAutosaveRecovery,
@@ -27,40 +40,35 @@ import {
   shouldBlockNavigationForUnsaved,
   shouldGuardAlertNavigation,
 } from './ui/editor/autosaveHelpers';
-import { DEV_FIXTURE_IDENTITIES } from './services/authService';
-import type { ActorIdentity, CreateProjectInput, InstantiateProjectFromTemplateInput, ProjectListEntry, ProjectListFilter } from './services/contracts';
-import type { NewPackTemplateSelection } from './ui/newpack/NewPackFlow';
-import { AppErrorBoundary } from './ui/components/AppErrorBoundary';
-import { Button } from './ui/components/Button';
 import { measurementLayoutFromMode, writeMeasurementLayout } from './ui/editor/viewPreference';
-import {
-  SkeletonCardGrid,
-  SkeletonModalOverlay,
-  SkeletonSheetOverlay,
-  SkeletonShell,
-  SkeletonViewport,
-} from './ui/components/Skeleton';
-import { ToastRegion, type ToastMessage } from './ui/components/ToastRegion';
 import { HomeFrame, HomeTitle, isFirstVisit } from './ui/home/HomeTitle';
+import type { NewPackTemplateSelection } from './ui/newpack/NewPackFlow';
 import { AppHeader } from './ui/shell/AppHeader';
 import { useRouteAccessibility } from './ui/shell/useRouteAccessibility';
-import type { BufferedDraftEnvelope } from './services/draftRecoveryService';
 
-const AuthWorkspaceModal = React.lazy(() => import('./components/AuthWorkspaceModal').then(module => ({ default: module.AuthWorkspaceModal })));
+const AuthWorkspaceModal = React.lazy(() =>
+  import('./components/AuthWorkspaceModal').then((module) => ({ default: module.AuthWorkspaceModal })),
+);
+const SessionReauthDialog = React.lazy(() =>
+  import('./ui/account/SessionReauthDialog').then((module) => ({ default: module.SessionReauthDialog })),
+);
+const Dialog = React.lazy(() => import('./ui/components/Dialog').then((module) => ({ default: module.Dialog })));
 // The editor's code loads outside Suspense: React reveals suspended content at
 // most once every 300 ms, which held the editor back after its code had arrived
 // (Plan 2, Task 2). On a pack's address it downloads alongside the pack.
 type WorkspaceModule = typeof import('./components/ProjectWorkspace');
 let workspaceModule: WorkspaceModule | null = null;
 let workspaceLoad: Promise<WorkspaceModule> | null = null;
-const loadProjectWorkspace = () => (workspaceLoad ??= import('./components/ProjectWorkspace').then(
-  module => (workspaceModule = module),
-  error => {
-    workspaceLoad = null;
-    throw error;
-  },
-));
-if (new URLSearchParams(window.location.search).get('view') === 'specification') void loadProjectWorkspace().catch(() => undefined);
+const loadProjectWorkspace = () =>
+  (workspaceLoad ??= import('./components/ProjectWorkspace').then(
+    (module) => (workspaceModule = module),
+    (error) => {
+      workspaceLoad = null;
+      throw error;
+    },
+  ));
+if (new URLSearchParams(window.location.search).get('view') === 'specification')
+  void loadProjectWorkspace().catch(() => undefined);
 // The Projects home's body loads on its own too (Plan 2, Task 6): its React Aria
 // lists and menus would otherwise add about 57 KB (compressed) to the code every
 // page waits for. It is asked for after the first paint, so the home's title
@@ -69,79 +77,98 @@ if (new URLSearchParams(window.location.search).get('view') === 'specification')
 type HomeModule = typeof import('./ui/home/ProjectsHome');
 let homeModule: HomeModule | null = null;
 let homeLoad: Promise<HomeModule> | null = null;
-const loadProjectsHome = () => (homeLoad ??= import('./ui/home/ProjectsHome').then(
-  module => (homeModule = module),
-  error => {
-    homeLoad = null;
-    throw error;
-  },
-));
+const loadProjectsHome = () =>
+  (homeLoad ??= import('./ui/home/ProjectsHome').then(
+    (module) => (homeModule = module),
+    (error) => {
+      homeLoad = null;
+      throw error;
+    },
+  ));
 // Editor-only domain engines, backup archiving, and draft recovery load on demand
 // so Sign-In, Home, and initial Editor paint stay free of zod and domain tables.
 type BackupServiceModule = typeof import('./services/backupService');
 let backupServiceModule: BackupServiceModule | null = null;
 let backupServiceLoad: Promise<BackupServiceModule> | null = null;
-const loadBackupService = () => (backupServiceLoad ??= import('./services/backupService').then(
-  module => (backupServiceModule = module),
-  error => {
-    backupServiceLoad = null;
-    throw error;
-  },
-));
+const loadBackupService = () =>
+  (backupServiceLoad ??= import('./services/backupService').then(
+    (module) => (backupServiceModule = module),
+    (error) => {
+      backupServiceLoad = null;
+      throw error;
+    },
+  ));
 
 type MergeProjectDraftModule = typeof import('./domain/mergeProjectDraft');
 let mergeProjectDraftModule: MergeProjectDraftModule | null = null;
 let mergeProjectDraftLoad: Promise<MergeProjectDraftModule> | null = null;
-const loadMergeProjectDraft = () => (mergeProjectDraftLoad ??= import('./domain/mergeProjectDraft').then(
-  module => (mergeProjectDraftModule = module),
-  error => {
-    mergeProjectDraftLoad = null;
-    throw error;
-  },
-));
+const loadMergeProjectDraft = () =>
+  (mergeProjectDraftLoad ??= import('./domain/mergeProjectDraft').then(
+    (module) => (mergeProjectDraftModule = module),
+    (error) => {
+      mergeProjectDraftLoad = null;
+      throw error;
+    },
+  ));
 
 type ValidationEngineModule = typeof import('./domain/validationEngine');
 let validationEngineModule: ValidationEngineModule | null = null;
 let validationEngineLoad: Promise<ValidationEngineModule> | null = null;
-const loadValidationEngine = () => (validationEngineLoad ??= import('./domain/validationEngine').then(
-  module => (validationEngineModule = module),
-  error => {
-    validationEngineLoad = null;
-    throw error;
-  },
-));
+const loadValidationEngine = () =>
+  (validationEngineLoad ??= import('./domain/validationEngine').then(
+    (module) => (validationEngineModule = module),
+    (error) => {
+      validationEngineLoad = null;
+      throw error;
+    },
+  ));
 
 type DraftRecoveryModule = typeof import('./services/draftRecoveryService');
 let draftRecoveryModule: DraftRecoveryModule | null = null;
 let draftRecoveryLoad: Promise<DraftRecoveryModule> | null = null;
-const loadDraftRecovery = () => (draftRecoveryLoad ??= import('./services/draftRecoveryService').then(
-  module => (draftRecoveryModule = module),
-  error => {
-    draftRecoveryLoad = null;
-    throw error;
-  },
-));
-const SystemGovernanceView = React.lazy(() => import('./components/SystemGovernanceView').then(module => ({ default: module.SystemGovernanceView })));
-const TemplateLibraryStudio = React.lazy(() => import('./components/TemplateLibraryStudio').then(module => ({ default: module.TemplateLibraryStudio })));
-const StaffReviewQueuePage = React.lazy(() => import('./ui/review/StaffReviewQueuePage').then(module => ({ default: module.StaffReviewQueuePage })));
-const StaffReviewWorkspacePage = React.lazy(() => import('./ui/review/StaffReviewWorkspacePage').then(module => ({ default: module.StaffReviewWorkspacePage })));
+const loadDraftRecovery = () =>
+  (draftRecoveryLoad ??= import('./services/draftRecoveryService').then(
+    (module) => (draftRecoveryModule = module),
+    (error) => {
+      draftRecoveryLoad = null;
+      throw error;
+    },
+  ));
+const SystemGovernanceView = React.lazy(() =>
+  import('./components/SystemGovernanceView').then((module) => ({ default: module.SystemGovernanceView })),
+);
+const TemplateLibraryStudio = React.lazy(() =>
+  import('./components/TemplateLibraryStudio').then((module) => ({ default: module.TemplateLibraryStudio })),
+);
+const StaffReviewQueuePage = React.lazy(() =>
+  import('./ui/review/StaffReviewQueuePage').then((module) => ({ default: module.StaffReviewQueuePage })),
+);
+const StaffReviewWorkspacePage = React.lazy(() =>
+  import('./ui/review/StaffReviewWorkspacePage').then((module) => ({ default: module.StaffReviewWorkspacePage })),
+);
 // Dialogs load the first time they open, then stay mounted so a half-typed form survives closing.
-const SignInPage = React.lazy(() => import('./ui/account/SignInPage').then(module => ({ default: module.SignInPage })));
-const AccountPage = React.lazy(() => import('./ui/account/AccountPage').then(module => ({ default: module.AccountPage })));
-const NewPackFlow = React.lazy(() => import('./ui/newpack/NewPackFlow').then(module => ({ default: module.NewPackFlow })));
-const ImportNewPackDialog = React.lazy(() => import('./ui/home/ImportNewPackDialog').then(module => ({ default: module.ImportNewPackDialog })));
-const RenameDialog = React.lazy(() => import('./ui/home/RenameDialog').then(module => ({ default: module.RenameDialog })));
-const AlertsSheet = React.lazy(() => import('./ui/shell/AlertsSheet').then(module => ({ default: module.AlertsSheet })));
+const SignInPage = React.lazy(() =>
+  import('./ui/account/SignInPage').then((module) => ({ default: module.SignInPage })),
+);
+const AccountPage = React.lazy(() =>
+  import('./ui/account/AccountPage').then((module) => ({ default: module.AccountPage })),
+);
+const NewPackFlow = React.lazy(() =>
+  import('./ui/newpack/NewPackFlow').then((module) => ({ default: module.NewPackFlow })),
+);
+const ImportNewPackDialog = React.lazy(() =>
+  import('./ui/home/ImportNewPackDialog').then((module) => ({ default: module.ImportNewPackDialog })),
+);
+const RenameDialog = React.lazy(() =>
+  import('./ui/home/RenameDialog').then((module) => ({ default: module.RenameDialog })),
+);
+const AlertsSheet = React.lazy(() =>
+  import('./ui/shell/AlertsSheet').then((module) => ({ default: module.AlertsSheet })),
+);
+
 import type { OnboardingImportFilePayload, PendingOnboardingImportFile } from './ui/home/ImportNewPackDialog';
 
-type TopNavView =
-  | 'workspace'
-  | 'templates'
-  | 'active_spec'
-  | 'review_queue'
-  | 'audit'
-  | 'architecture'
-  | 'account';
+type TopNavView = 'workspace' | 'templates' | 'active_spec' | 'review_queue' | 'audit' | 'architecture' | 'account';
 
 const viewRoutes: Record<TopNavView, string> = {
   workspace: 'projects',
@@ -176,14 +203,29 @@ function resolveInitialNavFromUrl() {
   const page = params.get('view');
   const reviewPath = window.location.pathname.match(/^\/review-queue\/([^/]+)\/?$/);
   const submissionPath = window.location.pathname.match(/^\/projects\/([^/]+)\/submissions\/([^/]+)\/?$/);
-  let nav = (Object.keys(viewRoutes) as TopNavView[]).find(key => viewRoutes[key] === page) ?? 'workspace';
+  let nav = (Object.keys(viewRoutes) as TopNavView[]).find((key) => viewRoutes[key] === page) ?? 'workspace';
   if (reviewPath) nav = 'review_queue';
   if (submissionPath) nav = 'active_spec';
   if (page === 'template-library') nav = 'templates';
   return {
-    nav, projectId: submissionPath?.[1] ?? params.get('project'),
+    nav,
+    projectId: submissionPath?.[1] ?? params.get('project'),
     submissionId: reviewPath?.[1] ?? submissionPath?.[2] ?? params.get('submission'),
   };
+}
+
+function isTypingSearchOnly(prev: ProjectListFilter | null, next: ProjectListFilter): boolean {
+  if (!prev) return false;
+  const prevSearch = prev.searchQuery ?? '';
+  const nextSearch = next.searchQuery ?? '';
+  if (prevSearch === nextSearch || nextSearch === '') return false;
+  return (
+    prev.categoryId === next.categoryId &&
+    prev.lifecycleState === next.lifecycleState &&
+    prev.folder === next.folder &&
+    prev.onlyFavorites === next.onlyFavorites &&
+    prev.sortBy === next.sortBy
+  );
 }
 
 export default function App() {
@@ -198,7 +240,7 @@ export default function App() {
   activeNavRef.current = activeNav;
   routeProjectIdRef.current = routeProjectId;
 
-  const setActiveNav = (view: TopNavView, projectId?: string, submissionId?: string) => {
+  const setActiveNav = useCallback((view: TopNavView, projectId?: string, submissionId?: string) => {
     const id = view === 'active_spec' ? (projectId ?? projectDraftRef.current?.id ?? null) : null;
     const href = navigationHref(view, id, submissionId);
     const url = new URL(href, window.location.href);
@@ -211,8 +253,8 @@ export default function App() {
     setNavigationState(view);
     setRouteProjectId(id);
     setRouteSubmissionId(submissionId ?? null);
-    if (submissionId) setReviewOpenRequest(request => request + 1);
-  };
+    if (submissionId) setReviewOpenRequest((request) => request + 1);
+  }, []);
 
   useEffect(() => {
     const applyRoute = (next: ReturnType<typeof resolveInitialNavFromUrl>, targetHref: string) => {
@@ -226,7 +268,7 @@ export default function App() {
       setNavigationState(next.nav);
       setRouteProjectId(next.projectId);
       setRouteSubmissionId(next.submissionId);
-      if (next.submissionId) setReviewOpenRequest(request => request + 1);
+      if (next.submissionId) setReviewOpenRequest((request) => request + 1);
     };
 
     const update = () => {
@@ -241,13 +283,13 @@ export default function App() {
         autosaveStatus: autosaveStatusRef.current,
         costingDirty: costingDirtyRef.current,
         isSavePending: isLeavingSavePendingRef.current,
-        restoreHref: href => {
+        restoreHref: (href) => {
           if (href !== window.location.href) {
             window.history.pushState({}, '', href);
           }
         },
         applyRoute,
-        requestLeaveConfirmation: confirmAction => {
+        requestLeaveConfirmation: (confirmAction) => {
           setLeaveSaveError(null);
           setPendingLeaveAction(() => confirmAction);
         },
@@ -258,11 +300,13 @@ export default function App() {
   }, []);
   const [activeFixtureKey, setActiveFixtureKeyState] = useState<string>(() => getActiveFixtureKey());
   const [activeActor, setActiveActor] = useState<ActorIdentity | null>(null);
-  const [authMode, setAuthMode] = useState<
-    'session_cookie' | 'development_fixture_preview' | 'unauthenticated'
-  >('unauthenticated');
+  const [authMode, setAuthMode] = useState<'session_cookie' | 'development_fixture_preview' | 'unauthenticated'>(
+    'unauthenticated',
+  );
   const [devAuthFixturesEnabled, setDevAuthFixturesEnabled] = useState<boolean>(false);
-  const [emailDeliveryMode, setEmailDeliveryMode] = useState<'email' | 'development_outbox' | 'unavailable'>('unavailable');
+  const [emailDeliveryMode, setEmailDeliveryMode] = useState<'email' | 'development_outbox' | 'unavailable'>(
+    'unavailable',
+  );
   const [bootstrapStatus, setBootstrapStatus] = useState<{
     isBootstrapped: boolean;
     adminCount?: number;
@@ -271,9 +315,7 @@ export default function App() {
     isBootstrapped: false,
     bootstrapTokenConfigured: true,
   });
-  const [availableFixtures, setAvailableFixtures] = useState<Array<ActorIdentity & { key: string }>>(
-    []
-  );
+  const [availableFixtures, setAvailableFixtures] = useState<Array<ActorIdentity & { key: string }>>([]);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
   const [authModalInitialTab, setAuthModalInitialTab] = useState<AuthModalTab>('login');
   const [signInNotice, setSignInNotice] = useState<string | null>(null);
@@ -287,24 +329,38 @@ export default function App() {
     if (workspace || workspaceLoadFailed || activeNav !== 'active_spec') return;
     let current = true;
     loadProjectWorkspace().then(
-      module => { if (current) setWorkspace(module); },
-      () => { if (current) setWorkspaceLoadFailed(true); },
+      (module) => {
+        if (current) setWorkspace(module);
+      },
+      () => {
+        if (current) setWorkspaceLoadFailed(true);
+      },
     );
-    return () => { current = false; };
+    return () => {
+      current = false;
+    };
   }, [activeNav, workspace, workspaceLoadFailed]);
   const [home, setHome] = useState<HomeModule | null>(homeModule);
   const [homeLoadFailed, setHomeLoadFailed] = useState(false);
   useEffect(() => {
     if (home || homeLoadFailed || activeNav !== 'workspace') return;
     let current = true;
-    const start = () => loadProjectsHome().then(
-      module => { if (current) setHome(module); },
-      () => { if (current) setHomeLoadFailed(true); },
-    );
+    const start = () =>
+      loadProjectsHome().then(
+        (module) => {
+          if (current) setHome(module);
+        },
+        () => {
+          if (current) setHomeLoadFailed(true);
+        },
+      );
     // Asked for once the browser is idle after painting the title: requested any
     // earlier, a phone speed check charged this file to the largest paint whenever
     // that paint came a few milliseconds after the first (measured 4 Dec 2026).
-    const idle = typeof window.requestIdleCallback === 'function' ? window.requestIdleCallback(start, { timeout: 300 }) : undefined;
+    const idle =
+      typeof window.requestIdleCallback === 'function'
+        ? window.requestIdleCallback(start, { timeout: 300 })
+        : undefined;
     const timer = idle === undefined ? window.setTimeout(start, 50) : undefined;
     return () => {
       current = false;
@@ -328,20 +384,6 @@ export default function App() {
   const accountRequestRef = useRef(0);
   const currentActorRef = useRef<ActorIdentity | null>(null);
 
-  const isTypingSearchOnly = (prev: ProjectListFilter | null, next: ProjectListFilter): boolean => {
-    if (!prev) return false;
-    const prevSearch = prev.searchQuery ?? '';
-    const nextSearch = next.searchQuery ?? '';
-    if (prevSearch === nextSearch || nextSearch === '') return false;
-    return (
-      prev.categoryId === next.categoryId &&
-      prev.lifecycleState === next.lifecycleState &&
-      prev.folder === next.folder &&
-      prev.onlyFavorites === next.onlyFavorites &&
-      prev.sortBy === next.sortBy
-    );
-  };
-
   const setFilter = (nextFilter: ProjectListFilter) => {
     listRequestRef.current++;
     filterRef.current = nextFilter;
@@ -361,34 +403,37 @@ export default function App() {
   const currentSaveRef = useRef<Promise<boolean> | null>(null);
   const draftEditVersionRef = useRef(0);
 
-  const cancelPendingBrowserDraft = () => {
+  const cancelPendingBrowserDraft = useCallback(() => {
     if (pendingBrowserDraftTimerRef.current !== null) {
       window.clearTimeout(pendingBrowserDraftTimerRef.current);
       pendingBrowserDraftTimerRef.current = null;
     }
     pendingBrowserDraftPayloadRef.current = null;
-  };
+  }, []);
 
-  const showProjectDraft = (project: TechPackProject | null) => {
+  const showProjectDraft = useCallback((project: TechPackProject | null) => {
     projectDraftRef.current = project;
     setProjectState(project);
-  };
+  }, []);
 
-  const setActiveProject = (project: TechPackProject | null) => {
-    draftEditVersionRef.current++;
-    autosaveSchedulerRef.current?.cancel();
-    cancelPendingBrowserDraft();
-    savedProjectRef.current = project;
-    latestBufferRef.current = null;
-    setDraftCopyUnavailable(false);
-    showProjectDraft(project);
-  };
+  const setActiveProject = useCallback(
+    (project: TechPackProject | null) => {
+      draftEditVersionRef.current++;
+      autosaveSchedulerRef.current?.cancel();
+      cancelPendingBrowserDraft();
+      savedProjectRef.current = project;
+      latestBufferRef.current = null;
+      setDraftCopyUnavailable(false);
+      showProjectDraft(project);
+    },
+    [cancelPendingBrowserDraft, showProjectDraft],
+  );
   const [activeRevisions, setActiveRevisions] = useState<ProjectRevisionSummary[]>([]);
   const [activeSubmissions, setActiveSubmissions] = useState<SubmissionSnapshotSummary[]>([]);
+  const activeSubmissionsRef = useRef<SubmissionSnapshotSummary[]>(activeSubmissions);
+  activeSubmissionsRef.current = activeSubmissions;
   const [activeValidation, setActiveValidation] = useState<ValidationReadinessReport | null>(null);
-  const [autosaveStatus, setAutosaveStatus] = useState<
-    'saved' | 'unsaved_changes' | 'saving' | 'error'
-  >('saved');
+  const [autosaveStatus, setAutosaveStatus] = useState<'saved' | 'unsaved_changes' | 'saving' | 'error'>('saved');
   const [recoverableDraft, setRecoverableDraft] = useState<BufferedDraftEnvelope | null>(null);
   const [draftCopyUnavailable, setDraftCopyUnavailable] = useState(false);
   const [costingDirty, setCostingDirty] = useState(false);
@@ -426,7 +471,12 @@ export default function App() {
   // "You Might Not Need an Effect" guide describes), so its code stays out of the first download.
   const [isImportNewPackOpen, setIsImportNewPackOpen] = useState<boolean>(false);
   const [pendingOnboardingImport, setPendingOnboardingImport] = useState<PendingOnboardingImportFile | null>(null);
-  const [openedDialogs, setOpenedDialogs] = useState({ create: false, importPack: false, rename: false, alerts: false });
+  const [openedDialogs, setOpenedDialogs] = useState({
+    create: false,
+    importPack: false,
+    rename: false,
+    alerts: false,
+  });
   if (
     (isCreateModalOpen && !openedDialogs.create) ||
     (isImportNewPackOpen && !openedDialogs.importPack) ||
@@ -463,9 +513,9 @@ export default function App() {
     try {
       const res = await techPackApiClient.listWorkflowNotifications({ limit: 40 });
       if (!isCurrent()) return;
-      setNotifications(current => {
-        const alreadyRead = new Set(current.filter(alert => alert.isRead).map(alert => alert.id));
-        return res.notifications.map(alert => alreadyRead.has(alert.id) ? { ...alert, isRead: true } : alert);
+      setNotifications((current) => {
+        const alreadyRead = new Set(current.filter((alert) => alert.isRead).map((alert) => alert.id));
+        return res.notifications.map((alert) => (alreadyRead.has(alert.id) ? { ...alert, isRead: true } : alert));
       });
       setNextAlertPage(res.nextBefore);
       if (readVersion === alertsReadVersion.current) setUnreadNotificationsCount(res.unreadCount);
@@ -480,16 +530,19 @@ export default function App() {
     if (!currentActorRef.current || !nextAlertPage || alertsLoading || olderAlertRequest.current !== null) return;
     const request = alertsRequest.current;
     const account = accountRequestRef.current;
-    const isCurrent = () => request === alertsRequest.current && account === accountRequestRef.current && olderAlertRequest.current === request;
+    const isCurrent = () =>
+      request === alertsRequest.current &&
+      account === accountRequestRef.current &&
+      olderAlertRequest.current === request;
     olderAlertRequest.current = request;
     setOlderAlertsLoading(true);
     setOlderAlertsError(false);
     try {
       const res = await techPackApiClient.listWorkflowNotifications({ limit: 40, before: nextAlertPage });
       if (!isCurrent()) return;
-      setNotifications(current => {
-        const shownIds = new Set(current.map(alert => alert.id));
-        return [...current, ...res.notifications.filter(alert => !shownIds.has(alert.id))];
+      setNotifications((current) => {
+        const shownIds = new Set(current.map((alert) => alert.id));
+        return [...current, ...res.notifications.filter((alert) => !shownIds.has(alert.id))];
       });
       setNextAlertPage(res.nextBefore);
     } catch {
@@ -509,9 +562,9 @@ export default function App() {
       : await techPackApiClient.markAllWorkflowNotificationsRead();
     if (account !== accountRequestRef.current) return;
     alertsReadVersion.current++;
-    setNotifications(current => current.map(alert =>
-      !notificationId || alert.id === notificationId ? { ...alert, isRead: true } : alert,
-    ));
+    setNotifications((current) =>
+      current.map((alert) => (!notificationId || alert.id === notificationId ? { ...alert, isRead: true } : alert)),
+    );
     setUnreadNotificationsCount(unreadCount);
   };
 
@@ -592,7 +645,11 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, []);
 
+  const lastRefreshedFixtureRef = useRef<string | null>(null);
   useEffect(() => {
+    if (lastRefreshedFixtureRef.current !== activeFixtureKey) {
+      lastRefreshedFixtureRef.current = activeFixtureKey;
+    }
     void refreshAccount();
   }, [activeFixtureKey, refreshAccount]);
 
@@ -622,110 +679,113 @@ export default function App() {
     setActiveNav('workspace');
     setStatusBanner({
       type: 'success',
-      message: `Switched development identity fixture to ${
-        DEV_FIXTURE_IDENTITIES[nextKey]?.displayName || nextKey
-      }.`,
+      message: `Switched development identity fixture to ${DEV_FIXTURE_IDENTITIES[nextKey]?.displayName || nextKey}.`,
     });
   };
 
   const projectOpenRef = useRef(0);
-  const handleOpenProject = async (
-    projectId: string,
-    navigate = true,
-    forceReload = false,
-    openChanges = false,
-  ) => {
-    const changesSubmissionId = (list: typeof activeSubmissions) =>
-      list.find(sub => sub.reviewStatus === 'revision_requested')?.id ?? list[0]?.id;
+  const handleOpenProject = useCallback(
+    async (projectId: string, navigate = true, forceReload = false, openChanges = false) => {
+      const changesSubmissionId = (list: typeof activeSubmissionsRef.current) =>
+        list.find((sub) => sub.reviewStatus === 'revision_requested')?.id ?? list[0]?.id;
 
-    if (!forceReload && navigate && projectDraftRef.current?.id === projectId) {
-      setActiveNav('active_spec', projectId, openChanges ? changesSubmissionId(activeSubmissions) : undefined);
-      return;
-    }
-    void loadProjectWorkspace().catch(() => undefined);
-    const request = ++projectOpenRef.current;
-    const accountToken = accountRequestRef.current;
-    try {
-      const detail = await techPackApiClient.getProjectDetail(projectId);
-      if (request !== projectOpenRef.current || accountToken !== accountRequestRef.current) return;
-      setActiveProject(detail.project);
-      setActiveRevisions(detail.revisions);
-      setActiveSubmissions(detail.submissions);
-      setActiveValidation(detail.validationReport);
-      setAutosaveStatus('saved');
-      setConflictError(null);
-      setDraftConflict(null);
-      setRecoverableDraft(null);
-
-      if (navigate) {
+      if (!forceReload && navigate && projectDraftRef.current?.id === projectId) {
         setActiveNav(
           'active_spec',
           projectId,
-          openChanges ? changesSubmissionId(detail.submissions) : undefined,
+          openChanges ? changesSubmissionId(activeSubmissionsRef.current) : undefined,
         );
+        return;
       }
+      void loadProjectWorkspace().catch(() => undefined);
+      const request = ++projectOpenRef.current;
+      const accountToken = accountRequestRef.current;
+      try {
+        const detail = await techPackApiClient.getProjectDetail(projectId);
+        if (request !== projectOpenRef.current || accountToken !== accountRequestRef.current) return;
+        setActiveProject(detail.project);
+        setActiveRevisions(detail.revisions);
+        setActiveSubmissions(detail.submissions);
+        setActiveValidation(detail.validationReport);
+        setAutosaveStatus('saved');
+        setConflictError(null);
+        setDraftConflict(null);
+        setRecoverableDraft(null);
 
-      // Warm validation and check for an interrupted local draft buffer once the
-      // browser is idle after painting the editor, so heavy domain engines do
-      // not compete with initial paint on mobile connections.
-      const warmEditorEngines = () => {
-        if (
-          request !== projectOpenRef.current ||
-          accountToken !== accountRequestRef.current ||
-          projectDraftRef.current !== detail.project
-        ) {
-          return;
+        if (navigate) {
+          setActiveNav('active_spec', projectId, openChanges ? changesSubmissionId(detail.submissions) : undefined);
         }
-        void loadValidationEngine().catch(() => undefined);
-        void loadDraftRecovery()
-          .then(({ draftRecoveryService, evaluateBufferedDraftStatus }) => {
-            if (
-              request !== projectOpenRef.current ||
-              accountToken !== accountRequestRef.current ||
-              projectDraftRef.current !== detail.project
-            ) {
-              return;
-            }
-            const buffered = draftRecoveryService.loadBufferedDraft(projectId, currentActorRef.current?.userId);
-            const evalStatus = evaluateBufferedDraftStatus(buffered, detail.project);
-            if (evalStatus.status === 'recoverable_same_revision') {
-              setRecoverableDraft(evalStatus.envelope);
-            } else if (evalStatus.status === 'stale_conflict_newer_on_server') {
-              setRecoverableDraft(evalStatus.envelope);
-            } else {
-              setRecoverableDraft(null);
-            }
-          })
-          .catch(() => undefined);
-      };
-      if (typeof window.requestIdleCallback === 'function') {
-        window.requestIdleCallback(warmEditorEngines, { timeout: 300 });
-      } else {
-        window.setTimeout(warmEditorEngines, 50);
+
+        // Warm validation and check for an interrupted local draft buffer once the
+        // browser is idle after painting the editor, so heavy domain engines do
+        // not compete with initial paint on mobile connections.
+        const warmEditorEngines = () => {
+          if (
+            request !== projectOpenRef.current ||
+            accountToken !== accountRequestRef.current ||
+            projectDraftRef.current !== detail.project
+          ) {
+            return;
+          }
+          void loadValidationEngine().catch(() => undefined);
+          void loadDraftRecovery()
+            .then(({ draftRecoveryService, evaluateBufferedDraftStatus }) => {
+              if (
+                request !== projectOpenRef.current ||
+                accountToken !== accountRequestRef.current ||
+                projectDraftRef.current !== detail.project
+              ) {
+                return;
+              }
+              const buffered = draftRecoveryService.loadBufferedDraft(projectId, currentActorRef.current?.userId);
+              const evalStatus = evaluateBufferedDraftStatus(buffered, detail.project);
+              if (evalStatus.status === 'recoverable_same_revision') {
+                setRecoverableDraft(evalStatus.envelope);
+              } else if (evalStatus.status === 'stale_conflict_newer_on_server') {
+                setRecoverableDraft(evalStatus.envelope);
+              } else {
+                setRecoverableDraft(null);
+              }
+            })
+            .catch(() => undefined);
+        };
+        if (typeof window.requestIdleCallback === 'function') {
+          window.requestIdleCallback(warmEditorEngines, { timeout: 300 });
+        } else {
+          window.setTimeout(warmEditorEngines, 50);
+        }
+      } catch (err) {
+        if (request !== projectOpenRef.current || accountToken !== accountRequestRef.current) return;
+        if (!navigate) {
+          setActiveProject(null);
+          setActiveNav('workspace');
+        }
+        setStatusBanner({
+          type: 'error',
+          message: err instanceof Error ? err.message : 'Could not open project.',
+        });
       }
-    } catch (err) {
-      if (request !== projectOpenRef.current || accountToken !== accountRequestRef.current) return;
-      if (!navigate) {
-        setActiveProject(null);
-        setActiveNav('workspace');
-      }
-      setStatusBanner({
-        type: 'error',
-        message: err instanceof Error ? err.message : 'Could not open project.',
-      });
-    }
-  };
+    },
+    [setActiveNav, setActiveProject],
+  );
 
   const routeActorId = activeActor?.userId;
 
   useEffect(() => {
-    if (activeNav !== 'active_spec' || !routeProjectId || !routeActorId ||
-      projectDraftRef.current?.id === routeProjectId) return;
+    if (
+      activeNav !== 'active_spec' ||
+      !routeProjectId ||
+      !routeActorId ||
+      projectDraftRef.current?.id === routeProjectId
+    )
+      return;
     void handleOpenProject(routeProjectId, false);
-    return () => { projectOpenRef.current++; };
-  }, [activeNav, routeProjectId, routeActorId]);
+    return () => {
+      projectOpenRef.current++;
+    };
+  }, [activeNav, routeProjectId, routeActorId, handleOpenProject]);
 
-  const keepBrowserDraft = (draft: TechPackProject, base?: TechPackProject, editVersion?: number) => {
+  const keepBrowserDraft = useCallback((draft: TechPackProject, base?: TechPackProject, editVersion?: number) => {
     const targetVersion = editVersion ?? draftEditVersionRef.current;
     const actorId = currentActorRef.current?.userId;
     const run = ({ draftRecoveryService }: DraftRecoveryModule) => {
@@ -743,8 +803,10 @@ export default function App() {
       run(draftRecoveryModule);
       return;
     }
-    void loadDraftRecovery().then(run).catch(() => undefined);
-  };
+    void loadDraftRecovery()
+      .then(run)
+      .catch(() => undefined);
+  }, []);
 
   const clearBrowserDraft = (projectId: string, ownDraft?: BufferedDraftEnvelope | null) => {
     if (draftRecoveryModule) {
@@ -773,11 +835,11 @@ export default function App() {
       .catch(() => undefined);
   };
 
-  const flushPendingBrowserDraft = () => {
+  const flushPendingBrowserDraft = useCallback(() => {
     const pending = pendingBrowserDraftPayloadRef.current;
     if (!pending) return;
     keepBrowserDraft(pending.draft, pending.base);
-  };
+  }, [keepBrowserDraft]);
 
   const scheduleBrowserDraft = (draft: TechPackProject, base?: TechPackProject) => {
     pendingBrowserDraftPayloadRef.current = { draft, base };
@@ -800,7 +862,7 @@ export default function App() {
 
   const applyLatestProject = (
     latest: Awaited<ReturnType<typeof techPackApiClient.getProjectDetail>>,
-    draft: TechPackProject
+    draft: TechPackProject,
   ) => {
     setActiveRevisions(latest.revisions);
     setActiveSubmissions(latest.submissions);
@@ -814,7 +876,7 @@ export default function App() {
     const stored = savedProjectRef.current;
     const draftToRestore = recoverableDraft;
     if (!draftToRestore || !stored) return;
-    const { evaluateBufferedDraftStatus } = draftRecoveryModule ?? await loadDraftRecovery();
+    const { evaluateBufferedDraftStatus } = draftRecoveryModule ?? (await loadDraftRecovery());
     if (savedProjectRef.current !== stored) return;
     latestBufferRef.current = draftToRestore;
     if (evaluateBufferedDraftStatus(draftToRestore, stored).status !== 'stale_conflict_newer_on_server') {
@@ -844,7 +906,8 @@ export default function App() {
   const handleCreateProject = async (input: CreateProjectInput) => {
     const res = await techPackApiClient.createProject(input);
     // The starting layout chosen in the form becomes this person's Step 2 measurements layout.
-    if (input.editingMode && activeActor) writeMeasurementLayout(activeActor.userId, measurementLayoutFromMode(input.editingMode));
+    if (input.editingMode && activeActor)
+      writeMeasurementLayout(activeActor.userId, measurementLayoutFromMode(input.editingMode));
     await loadProjects();
     await handleOpenProject(res.project.id);
     setStatusBanner({
@@ -853,12 +916,10 @@ export default function App() {
     });
   };
 
-  const handleCreateAndImportProject = async (
-    input: CreateProjectInput,
-    filePayload: OnboardingImportFilePayload,
-  ) => {
+  const handleCreateAndImportProject = async (input: CreateProjectInput, filePayload: OnboardingImportFilePayload) => {
     const res = await techPackApiClient.createProject(input);
-    if (input.editingMode && activeActor) writeMeasurementLayout(activeActor.userId, measurementLayoutFromMode(input.editingMode));
+    if (input.editingMode && activeActor)
+      writeMeasurementLayout(activeActor.userId, measurementLayoutFromMode(input.editingMode));
     setPendingOnboardingImport({
       projectId: res.project.id,
       ...filePayload,
@@ -873,7 +934,8 @@ export default function App() {
 
   const handleInstantiateFromTemplate = async (input: InstantiateProjectFromTemplateInput) => {
     const res = await techPackApiClient.instantiateProjectFromTemplate(input);
-    if (input.editingMode && activeActor) writeMeasurementLayout(activeActor.userId, measurementLayoutFromMode(input.editingMode));
+    if (input.editingMode && activeActor)
+      writeMeasurementLayout(activeActor.userId, measurementLayoutFromMode(input.editingMode));
     setNewPackTemplateContext(null);
     await loadProjects();
     await handleOpenProject(res.project.id);
@@ -892,7 +954,7 @@ export default function App() {
     if (activeConflict) {
       const applyConflictCheck = ({ mergeProjectDraft }: MergeProjectDraftModule) => {
         if (editVersion !== draftEditVersionRef.current) return;
-        setDraftConflict(current => {
+        setDraftConflict((current) => {
           if (!current || current.base !== activeConflict.base || current.latest !== activeConflict.latest) {
             return current;
           }
@@ -905,7 +967,9 @@ export default function App() {
       if (mergeProjectDraftModule) {
         applyConflictCheck(mergeProjectDraftModule);
       } else {
-        void loadMergeProjectDraft().then(applyConflictCheck).catch(() => undefined);
+        void loadMergeProjectDraft()
+          .then(applyConflictCheck)
+          .catch(() => undefined);
       }
     }
     if (!currentSaveRef.current) setAutosaveStatus('unsaved_changes');
@@ -918,7 +982,9 @@ export default function App() {
     const base = savedProjectRef.current;
     if (!draft) return;
     if (!base) {
-      setConflictError('This older browser draft has no comparison copy. Download it before opening the latest saved pack.');
+      setConflictError(
+        'This older browser draft has no comparison copy. Download it before opening the latest saved pack.',
+      );
       return;
     }
     try {
@@ -934,10 +1000,15 @@ export default function App() {
         setConflictError('Some edits need review before the two versions can be combined.');
       } else {
         applyLatestProject(latest, merged.project);
-        setStatusBanner({ type: 'success', message: 'Combined the latest saved values with your edits. Review and save when ready.' });
+        setStatusBanner({
+          type: 'success',
+          message: 'Combined the latest saved values with your edits. Review and save when ready.',
+        });
       }
     } catch {
-      setConflictError('The latest saved pack could not be opened. Your edits are still here. Try again when connected.');
+      setConflictError(
+        'The latest saved pack could not be opened. Your edits are still here. Try again when connected.',
+      );
     }
   };
 
@@ -947,15 +1018,21 @@ export default function App() {
     if (!activeConflict || !draft || draft.id !== activeConflict.latest.project.id) return;
     const { base, latest } = activeConflict;
     try {
-      const { mergeProjectDraft } = mergeProjectDraftModule ?? await loadMergeProjectDraft();
+      const { mergeProjectDraft } = mergeProjectDraftModule ?? (await loadMergeProjectDraft());
       const currentDraft = projectDraftRef.current;
       if (!currentDraft || currentDraft.id !== latest.project.id || savedProjectRef.current !== base) return;
       const merged = mergeProjectDraft(base, currentDraft, latest.project, preferDraft);
       applyLatestProject(latest, merged.project);
-      if (merged.conflicts.some(conflict => conflict.formulaCodeProtection)) {
-        setStatusBanner({ type: 'success', message: 'The combined draft keeps a code its formulas can use. Review it before saving.' });
-      } else if (merged.conflicts.some(conflict => conflict.linkedRemoval)) {
-        setStatusBanner({ type: 'success', message: 'The combined draft keeps measurements or parts still in use. Review it before saving.' });
+      if (merged.conflicts.some((conflict) => conflict.formulaCodeProtection)) {
+        setStatusBanner({
+          type: 'success',
+          message: 'The combined draft keeps a code its formulas can use. Review it before saving.',
+        });
+      } else if (merged.conflicts.some((conflict) => conflict.linkedRemoval)) {
+        setStatusBanner({
+          type: 'success',
+          message: 'The combined draft keeps measurements or parts still in use. Review it before saving.',
+        });
       }
     } catch {
       setConflictError('Could not load the conflict resolver. Your edits are still here. Try again.');
@@ -969,11 +1046,14 @@ export default function App() {
     let fileName = `${draft.style.styleCode}-unsaved-draft.json`;
     let archive = JSON.stringify(draft, null, 2);
     try {
-      const { backupRestoreService } = backupServiceModule ?? await loadBackupService();
+      const { backupRestoreService } = backupServiceModule ?? (await loadBackupService());
       archive = JSON.stringify(backupRestoreService.createPortableArchive(actor, draft, []), null, 2);
       fileName = `${draft.style.styleCode}-unsaved.runpack.json`;
     } catch {
-      setStatusBanner({ type: 'error', message: 'The pack has an incomplete field. This download keeps its values in a plain file for reference.' });
+      setStatusBanner({
+        type: 'error',
+        message: 'The pack has an incomplete field. This download keeps its values in a plain file for reference.',
+      });
     }
     downloadBlob(new Blob([archive], { type: 'application/json' }), fileName);
   };
@@ -984,8 +1064,7 @@ export default function App() {
     const draft = projectDraftRef.current;
     const base = savedProjectRef.current;
     if (!draft || !base || conflictError) {
-      lastSaveFailureMessageRef.current =
-        conflictError || 'Your changes could not be saved right now.';
+      lastSaveFailureMessageRef.current = conflictError || 'Your changes could not be saved right now.';
       return Promise.resolve(false);
     }
     lastSaveFailureMessageRef.current = null;
@@ -1009,17 +1088,22 @@ export default function App() {
         setActiveRevisions(res.revisions);
         setRecoverableDraft(null);
         if (latest !== draft) {
-          const { mergeProjectDraft } = mergeProjectDraftModule ?? await loadMergeProjectDraft();
+          const { mergeProjectDraft } = mergeProjectDraftModule ?? (await loadMergeProjectDraft());
           const currentLatest = projectDraftRef.current;
           if (!currentLatest || currentLatest.id !== draft.id || savedProjectRef.current !== base) return false;
           const merged = mergeProjectDraft(draft, currentLatest, res.project, true);
-          if (merged.conflicts.some(conflict => conflict.measurementCodeConflict || conflict.formulaCodeProtection)) {
+          if (merged.conflicts.some((conflict) => conflict.measurementCodeConflict || conflict.formulaCodeProtection)) {
             const conflictMessage =
               'Earlier changes saved. Review the measurement codes before combining them with your latest edits.';
             savedProjectRef.current = draft;
             setDraftConflict({
               base: draft,
-              latest: { project: res.project, revisions: res.revisions, submissions: activeSubmissions, validationReport: res.validationReport },
+              latest: {
+                project: res.project,
+                revisions: res.revisions,
+                submissions: activeSubmissions,
+                validationReport: res.validationReport,
+              },
               fields: merged.conflicts,
             });
             setConflictError(conflictMessage);
@@ -1029,7 +1113,7 @@ export default function App() {
             return false;
           }
           stageDraft(merged.project, res.project);
-          const hasLinkedRemoval = merged.conflicts.some(conflict => conflict.linkedRemoval);
+          const hasLinkedRemoval = merged.conflicts.some((conflict) => conflict.linkedRemoval);
           if (!hasLinkedRemoval) {
             autosaveSchedulerRef.current?.schedule();
           }
@@ -1081,15 +1165,14 @@ export default function App() {
   const handleAdoptProject = async (
     saved: TechPackProject,
     revisions?: ProjectRevisionSummary[],
-    validationReport?: ValidationReadinessReport
+    validationReport?: ValidationReadinessReport,
   ) => {
     const base = savedProjectRef.current;
     const draft = projectDraftRef.current;
     if (!base || !draft || saved.id !== draft.id) return;
     if (saved.updatedAt < base.updatedAt) return;
     const resolvedValidation =
-      validationReport ??
-      (validationEngineModule ?? await loadValidationEngine()).validateTechPackProject(saved);
+      validationReport ?? (validationEngineModule ?? (await loadValidationEngine())).validateTechPackProject(saved);
     const currentBase = savedProjectRef.current;
     const currentDraft = projectDraftRef.current;
     if (!currentBase || !currentDraft || saved.id !== currentDraft.id) return;
@@ -1097,7 +1180,7 @@ export default function App() {
     const mergedRevisions = revisions ?? activeRevisions;
     setActiveRevisions(mergedRevisions);
     if (currentDraft !== currentBase) {
-      const { mergeProjectDraft } = mergeProjectDraftModule ?? await loadMergeProjectDraft();
+      const { mergeProjectDraft } = mergeProjectDraftModule ?? (await loadMergeProjectDraft());
       const latestBase = savedProjectRef.current;
       const latestDraft = projectDraftRef.current;
       if (!latestBase || !latestDraft || saved.id !== latestDraft.id || saved.updatedAt < latestBase.updatedAt) return;
@@ -1105,7 +1188,12 @@ export default function App() {
       if (merged.conflicts.length) {
         setDraftConflict({
           base: latestBase,
-          latest: { project: saved, revisions: mergedRevisions, submissions: activeSubmissions, validationReport: resolvedValidation },
+          latest: {
+            project: saved,
+            revisions: mergedRevisions,
+            submissions: activeSubmissions,
+            validationReport: resolvedValidation,
+          },
           fields: merged.conflicts,
         });
         setConflictError('Some edits need review before the two versions can be combined.');
@@ -1121,11 +1209,7 @@ export default function App() {
     setAutosaveStatus('saved');
   };
 
-  const handleRenameProject = async (
-    projectId: string,
-    newStyleCode: string,
-    newStyleName: string
-  ) => {
+  const handleRenameProject = async (projectId: string, newStyleCode: string, newStyleName: string) => {
     const res = await techPackApiClient.renameProject(projectId, newStyleCode, newStyleName);
     if (activeProject && activeProject.id === projectId) {
       handleAdoptProject(res.project);
@@ -1229,7 +1313,10 @@ export default function App() {
       const blob = new Blob([JSON.stringify(archive, null, 2)], {
         type: 'application/json',
       });
-      downloadBlob(blob, `${archive.project.style.styleCode.toLowerCase()}-rev${archive.project.revisionNumber}.runpack.json`);
+      downloadBlob(
+        blob,
+        `${archive.project.style.styleCode.toLowerCase()}-rev${archive.project.revisionNumber}.runpack.json`,
+      );
       setStatusBanner({
         type: 'success',
         message: `Backup ready for ${archive.project.style.styleCode}.`,
@@ -1346,7 +1433,7 @@ export default function App() {
       window.removeEventListener('beforeunload', onBeforeUnload);
       window.removeEventListener('pagehide', onPageHide);
     };
-  }, [activeNav, autosaveStatus, costingDirty]);
+  }, [activeNav, autosaveStatus, costingDirty, flushPendingBrowserDraft]);
 
   const navigateWithUnsavedGuard = (action: () => void) => {
     if (activeNav === 'active_spec' && shouldBlockNavigationForUnsaved(autosaveStatus, costingDirty)) {
@@ -1362,9 +1449,7 @@ export default function App() {
   const isStaffAuthorized = activeActor?.role === 'staff' || activeActor?.role === 'admin';
   const routeKey = `${activeNav}:${routeProjectId ?? ''}:${routeSubmissionId ?? ''}`;
   const activePackTitleName =
-    activeNav === 'active_spec' &&
-    activeProject &&
-    (!routeProjectId || activeProject.id === routeProjectId)
+    activeNav === 'active_spec' && activeProject && (!routeProjectId || activeProject.id === routeProjectId)
       ? activeProject.style.styleName.trim() || activeProject.style.styleCode.trim()
       : null;
 
@@ -1389,8 +1474,10 @@ export default function App() {
       </a>
       <AppHeader
         activeNav={activeNav}
-        hrefFor={place => navigationHref(place, place === 'active_spec' ? activeProject?.id ?? projects[0]?.id : undefined)}
-        onNavigate={place => {
+        hrefFor={(place) =>
+          navigationHref(place, place === 'active_spec' ? (activeProject?.id ?? projects[0]?.id) : undefined)
+        }
+        onNavigate={(place) => {
           const go = () => {
             if (place !== 'active_spec') setActiveNav(place);
             else if (activeProject) setActiveNav('active_spec');
@@ -1433,7 +1520,10 @@ export default function App() {
                       await refreshAccount();
                       setStatusBanner({ type: 'success', message: 'You’re signed out.' });
                     } catch (err) {
-                      setStatusBanner({ type: 'error', message: err instanceof Error ? err.message : 'Sign out failed.' });
+                      setStatusBanner({
+                        type: 'error',
+                        message: err instanceof Error ? err.message : 'Sign out failed.',
+                      });
                     }
                   })();
                 })
@@ -1467,268 +1557,303 @@ export default function App() {
           label={viewLabels[activeNav]}
           resetKeys={[activeNav, routeProjectId, routeSubmissionId]}
         >
-        <React.Suspense fallback={<SkeletonViewport label="Opening the studio…" />}>
-        {(activeNav === 'workspace' || activeNav === 'active_spec' || activeNav === 'review_queue' || activeNav === 'account') && !activeActor && (
-          isLoadingProjects ? <p role="status">Opening your workspace…</p> : (
-            <>
-              {dashboardError && <p role="alert" className="mx-auto mb-4 max-w-md text-danger">{dashboardError}</p>}
-              <SignInPage
+          <React.Suspense fallback={<SkeletonViewport label="Opening the studio…" />}>
+            {(activeNav === 'workspace' ||
+              activeNav === 'active_spec' ||
+              activeNav === 'review_queue' ||
+              activeNav === 'account') &&
+              !activeActor &&
+              (isLoadingProjects ? (
+                <p role="status">Opening your workspace…</p>
+              ) : (
+                <>
+                  {dashboardError && (
+                    <p role="alert" className="mx-auto mb-4 max-w-md text-danger">
+                      {dashboardError}
+                    </p>
+                  )}
+                  <SignInPage
+                    emailDeliveryMode={emailDeliveryMode}
+                    bootstrapStatus={bootstrapStatus}
+                    notice={signInNotice}
+                    onAuthChanged={async () => {
+                      setSignInNotice(null);
+                      await refreshAccount();
+                    }}
+                  />
+                </>
+              ))}
+
+            {activeNav === 'account' && activeActor && (
+              <AccountPage
+                actor={activeActor}
+                authMode={authMode}
                 emailDeliveryMode={emailDeliveryMode}
-                bootstrapStatus={bootstrapStatus}
-                notice={signInNotice}
-                onAuthChanged={async () => {
-                  setSignInNotice(null);
+                onActorChanged={refreshAccount}
+                onSignedOut={async (notice) => {
+                  setActiveProject(null);
+                  setSignInNotice(notice ?? null);
+                  setActiveNav('workspace');
                   await refreshAccount();
                 }}
               />
-            </>
-          )
-        )}
-
-        {activeNav === 'account' && activeActor && (
-          <AccountPage
-            actor={activeActor}
-            authMode={authMode}
-            emailDeliveryMode={emailDeliveryMode}
-            onActorChanged={refreshAccount}
-            onSignedOut={async notice => {
-              setActiveProject(null);
-              setSignInNotice(notice ?? null);
-              setActiveNav('workspace');
-              await refreshAccount();
-            }}
-          />
-        )}
-
-        {activeNav === 'workspace' && activeActor && (
-          <div className="space-y-6">
-            {activeActor.role === 'admin' && (
-              <section aria-label="Administration" className="space-y-3 rounded-card bg-surface p-4 text-text sm:p-5">
-                <h2 className="text-subhead font-semibold text-text">Administration</h2>
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    variant="secondary"
-                    size="small"
-                    onPress={() => {
-                      setAuthModalInitialTab('admin_console');
-                      setIsAuthModalOpen(true);
-                    }}
-                  >
-                    Manage access
-                  </Button>
-                  <Button variant="secondary" size="small" onPress={() => setActiveNav('review_queue')}>Review queue</Button>
-                  <Button variant="secondary" size="small" onPress={() => setActiveNav('audit')}>Audit log</Button>
-                  <Button variant="secondary" size="small" onPress={() => setActiveNav('architecture')}>System status</Button>
-                </div>
-              </section>
             )}
 
-            <HomeFrame>
-              <HomeTitle
-                organizationName={activeActor.organizationName}
-                onNewPack={
-                  canCreatePacks && !isFirstVisit(projects, isLoadingProjects, dashboardError, filter)
-                    ? () => {
-                        setNewPackTemplateContext(null);
-                        setIsCreateModalOpen(true);
+            {activeNav === 'workspace' && activeActor && (
+              <div className="space-y-6">
+                {activeActor.role === 'admin' && (
+                  <section
+                    aria-label="Administration"
+                    className="space-y-3 rounded-card bg-surface p-4 text-text sm:p-5"
+                  >
+                    <h2 className="text-subhead font-semibold text-text">Administration</h2>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        variant="secondary"
+                        size="small"
+                        onPress={() => {
+                          setAuthModalInitialTab('admin_console');
+                          setIsAuthModalOpen(true);
+                        }}
+                      >
+                        Manage access
+                      </Button>
+                      <Button variant="secondary" size="small" onPress={() => setActiveNav('review_queue')}>
+                        Review queue
+                      </Button>
+                      <Button variant="secondary" size="small" onPress={() => setActiveNav('audit')}>
+                        Audit log
+                      </Button>
+                      <Button variant="secondary" size="small" onPress={() => setActiveNav('architecture')}>
+                        System status
+                      </Button>
+                    </div>
+                  </section>
+                )}
+
+                <HomeFrame>
+                  <HomeTitle
+                    organizationName={activeActor.organizationName}
+                    onNewPack={
+                      canCreatePacks && !isFirstVisit(projects, isLoadingProjects, dashboardError, filter)
+                        ? () => {
+                            setNewPackTemplateContext(null);
+                            setIsCreateModalOpen(true);
+                          }
+                        : undefined
+                    }
+                    onImportPack={
+                      canCreatePacks && !isFirstVisit(projects, isLoadingProjects, dashboardError, filter)
+                        ? () => setIsImportNewPackOpen(true)
+                        : undefined
+                    }
+                  />
+                  {homeLoadFailed ? (
+                    <section
+                      role="alert"
+                      className="flex flex-col items-start gap-3 rounded-card bg-surface p-5 text-text"
+                    >
+                      <p>Your tech packs could not open. Check your connection, then try again.</p>
+                      <Button onPress={() => setHomeLoadFailed(false)}>Try again</Button>
+                    </section>
+                  ) : !home ? (
+                    <div aria-busy="true" className="flex flex-col gap-5">
+                      <p role="status" className="text-label text-muted">
+                        Opening your tech packs…
+                      </p>
+                      <SkeletonCardGrid />
+                    </div>
+                  ) : (
+                    <home.ProjectsHome
+                      projects={projects}
+                      isLoading={isLoadingProjects}
+                      error={dashboardError}
+                      filter={filter}
+                      onFilterChange={setFilter}
+                      onOpenProject={(projectId, openChanges) =>
+                        void handleOpenProject(projectId, true, false, openChanges)
                       }
-                    : undefined
-                }
-                onImportPack={canCreatePacks && !isFirstVisit(projects, isLoadingProjects, dashboardError, filter) ? () => setIsImportNewPackOpen(true) : undefined}
-              />
-              {homeLoadFailed ? (
-                <section role="alert" className="flex flex-col items-start gap-3 rounded-card bg-surface p-5 text-text">
-                  <p>Your tech packs could not open. Check your connection, then try again.</p>
-                  <Button onPress={() => setHomeLoadFailed(false)}>Try again</Button>
+                      onNewPack={
+                        canCreatePacks
+                          ? () => {
+                              setNewPackTemplateContext(null);
+                              setIsCreateModalOpen(true);
+                            }
+                          : undefined
+                      }
+                      onImportPack={canCreatePacks ? () => setIsImportNewPackOpen(true) : undefined}
+                      onOpenRenameModal={(prj) => setProjectToRename(prj)}
+                      onDuplicateProject={handleDuplicateProject}
+                      onArchiveProject={handleArchiveProject}
+                      onRestoreProject={handleRestoreProject}
+                      onDeleteDraftProject={handleDeleteDraftProject}
+                      onToggleFavorite={handleToggleFavorite}
+                      onExportBackup={handleExportBackup}
+                      onImportBackupFile={handleImportBackupFile}
+                      activeActor={activeActor}
+                      availableFixtures={
+                        authMode === 'development_fixture_preview' && devAuthFixturesEnabled ? availableFixtures : []
+                      }
+                      activeFixtureKey={activeFixtureKey}
+                      onSwitchFixture={handleSwitchFixture}
+                      onRetryLoad={() => (currentActorRef.current ? loadProjects() : refreshAccount())}
+                    />
+                  )}
+                </HomeFrame>
+              </div>
+            )}
+
+            {activeNav === 'templates' && (
+              <div className="rounded-panel bg-surface p-2 text-text sm:p-4">
+                <TemplateLibraryStudio
+                  activeActor={activeActor || DEV_FIXTURE_IDENTITIES.customer_alpha}
+                  onUseTemplate={(template, activeComponentIds) => {
+                    setNewPackTemplateContext({ template, activeComponentIds });
+                    setIsCreateModalOpen(true);
+                  }}
+                />
+              </div>
+            )}
+
+            {activeNav === 'active_spec' && activeActor && routeProjectId && activeProject?.id !== routeProjectId && (
+              <p role="status">Opening the selected pack…</p>
+            )}
+            {activeNav === 'active_spec' &&
+              activeProject &&
+              activeValidation &&
+              activeActor &&
+              (!routeProjectId || activeProject.id === routeProjectId) &&
+              (workspaceLoadFailed ? (
+                <section
+                  role="alert"
+                  className="mx-auto flex max-w-lg flex-col items-start gap-3 rounded-card bg-surface p-5 text-text"
+                >
+                  <p>The editor could not open. Check your connection, then try again.</p>
+                  <Button onPress={() => setWorkspaceLoadFailed(false)}>Try again</Button>
                 </section>
-              ) : !home ? (
-                <div aria-busy="true" className="flex flex-col gap-5">
-                  <p role="status" className="text-label text-muted">Opening your tech packs…</p>
-                  <SkeletonCardGrid />
+              ) : !workspace ? (
+                <p role="status">Opening the editor…</p>
+              ) : (
+                <workspace.ProjectWorkspace
+                  key={activeProject.id}
+                  project={activeProject}
+                  revisions={activeRevisions}
+                  submissions={activeSubmissions}
+                  validationReport={activeValidation}
+                  savedProjectUpdatedAt={savedProjectRef.current?.updatedAt}
+                  activeActor={activeActor}
+                  autosaveStatus={autosaveStatus}
+                  recoverableDraft={recoverableDraft}
+                  draftCopyUnavailable={draftCopyUnavailable}
+                  conflictError={conflictError}
+                  draftConflicts={draftConflict?.fields}
+                  onResolveDraftConflict={handleResolveDraftConflict}
+                  onDownloadLocalDraft={handleDownloadLocalDraft}
+                  onReopenSavedPack={() => handleOpenProject(activeProject.id, true, true)}
+                  onAdoptProject={handleAdoptProject}
+                  initialSelectedSubmissionId={
+                    activeSubmissions.some((submission) => submission.id === routeSubmissionId)
+                      ? routeSubmissionId
+                      : null
+                  }
+                  reviewOpenRequest={reviewOpenRequest}
+                  initialImportFile={
+                    pendingOnboardingImport?.projectId === activeProject.id ? pendingOnboardingImport : null
+                  }
+                  onConsumeInitialImportFile={() => setPendingOnboardingImport(null)}
+                  onRestoreBufferedDraft={handleRestoreBufferedDraft}
+                  onDiscardBufferedDraft={handleDiscardBufferedDraft}
+                  onReloadFromServer={() => void handleReviewLatestSave()}
+                  onCostingDirtyChange={setCostingDirty}
+                  onBackToDashboard={() =>
+                    navigateWithUnsavedGuard(() => {
+                      setActiveNav('workspace');
+                      void loadProjects();
+                    })
+                  }
+                  onChangeProjectDraft={handleChangeProjectDraft}
+                  onSaveProject={handleSaveProject}
+                  onRestoreRevision={handleRestoreRevision}
+                  onDuplicateProject={handleDuplicateProject}
+                  onCreateSample={async (sample) => {
+                    try {
+                      const { backupRestoreService } = backupServiceModule ?? (await loadBackupService());
+                      const archive = backupRestoreService.createPortableArchive(activeActor, sample, []);
+                      const result = await techPackApiClient.importBackup(JSON.stringify(archive));
+                      await loadProjects();
+                      await handleOpenProject(result.project.id);
+                    } catch (error) {
+                      setStatusBanner({
+                        type: 'error',
+                        message: error instanceof Error ? error.message : 'Could not create the sample pack.',
+                      });
+                    }
+                  }}
+                  onExportBackup={handleExportBackup}
+                  onSubmissionCommitted={async () => {
+                    // The Simple or Expert view is each person's own setting, so the saved pack is used as it is.
+                    const detail = await techPackApiClient.getProjectDetail(activeProject.id);
+                    setActiveProject(detail.project);
+                    setActiveRevisions(detail.revisions);
+                    setActiveSubmissions(detail.submissions);
+                    setActiveValidation(detail.validationReport);
+                    await loadProjects();
+                    await loadNotifications();
+                  }}
+                  onStatusMessage={(type, message) => setStatusBanner({ type, message })}
+                />
+              ))}
+
+            {activeNav === 'review_queue' && activeActor?.role === 'customer' && (
+              <section className="mx-auto flex max-w-lg flex-col items-start gap-3 rounded-panel bg-surface p-6 font-display text-body text-text">
+                <h1 className="text-title font-bold text-text">Staff review page</h1>
+                <p className="text-label text-muted">Open a pack from Projects to see your sent rounds and notes.</p>
+                <Button onPress={() => setActiveNav('workspace')}>Go to Projects</Button>
+              </section>
+            )}
+            {activeNav === 'review_queue' &&
+              activeActor &&
+              (activeActor.role === 'staff' || activeActor.role === 'admin') &&
+              (routeSubmissionId ? (
+                <StaffReviewWorkspacePage
+                  key={routeSubmissionId}
+                  submissionId={routeSubmissionId}
+                  activeActor={activeActor}
+                  onBackToQueue={() => setActiveNav('review_queue')}
+                  onStatusMessage={(type, message) => {
+                    setStatusBanner({ type, message });
+                    loadNotifications();
+                  }}
+                />
+              ) : (
+                <StaffReviewQueuePage
+                  activeActor={activeActor}
+                  onOpenSubmissionWorkspace={(subId) => setActiveNav('review_queue', undefined, subId)}
+                  onStatusMessage={(type, message) => {
+                    setStatusBanner({ type, message });
+                    loadNotifications();
+                  }}
+                />
+              ))}
+
+            {(activeNav === 'audit' || activeNav === 'architecture') &&
+              (activeActor?.role === 'staff' || activeActor?.role === 'admin' ? (
+                <div className="rounded-panel bg-surface p-2 text-text sm:p-4">
+                  <SystemGovernanceView activeTab={activeNav} activeActor={activeActor} />
                 </div>
               ) : (
-                <home.ProjectsHome
-                  projects={projects}
-                  isLoading={isLoadingProjects}
-                  error={dashboardError}
-                  filter={filter}
-                  onFilterChange={setFilter}
-                  onOpenProject={(projectId, openChanges) => void handleOpenProject(projectId, true, false, openChanges)}
-                  onNewPack={
-                    canCreatePacks
-                      ? () => {
-                          setNewPackTemplateContext(null);
-                          setIsCreateModalOpen(true);
-                        }
-                      : undefined
-                  }
-                  onImportPack={canCreatePacks ? () => setIsImportNewPackOpen(true) : undefined}
-                  onOpenRenameModal={(prj) => setProjectToRename(prj)}
-                  onDuplicateProject={handleDuplicateProject}
-                  onArchiveProject={handleArchiveProject}
-                  onRestoreProject={handleRestoreProject}
-                  onDeleteDraftProject={handleDeleteDraftProject}
-                  onToggleFavorite={handleToggleFavorite}
-                  onExportBackup={handleExportBackup}
-                  onImportBackupFile={handleImportBackupFile}
-                  activeActor={activeActor}
-                  availableFixtures={
-                    authMode === 'development_fixture_preview' && devAuthFixturesEnabled
-                      ? availableFixtures
-                      : []
-                  }
-                  activeFixtureKey={activeFixtureKey}
-                  onSwitchFixture={handleSwitchFixture}
-                  onRetryLoad={() => currentActorRef.current ? loadProjects() : refreshAccount()}
-                />
-              )}
-            </HomeFrame>
-          </div>
-        )}
-
-        {activeNav === 'templates' && (
-          <div className="rounded-panel bg-surface p-2 text-text sm:p-4">
-            <TemplateLibraryStudio
-              activeActor={activeActor || DEV_FIXTURE_IDENTITIES.customer_alpha}
-              onUseTemplate={(template, activeComponentIds) => {
-                setNewPackTemplateContext({ template, activeComponentIds });
-                setIsCreateModalOpen(true);
-              }}
-            />
-          </div>
-        )}
-
-        {activeNav === 'active_spec' && activeActor && routeProjectId && activeProject?.id !== routeProjectId && (
-          <p role="status">Opening the selected pack…</p>
-        )}
-        {activeNav === 'active_spec' && activeProject && activeValidation && activeActor &&
-          (!routeProjectId || activeProject.id === routeProjectId) && (workspaceLoadFailed ? (
-          <section role="alert" className="mx-auto flex max-w-lg flex-col items-start gap-3 rounded-card bg-surface p-5 text-text">
-            <p>The editor could not open. Check your connection, then try again.</p>
-            <Button onPress={() => setWorkspaceLoadFailed(false)}>Try again</Button>
-          </section>
-        ) : !workspace ? (
-          <p role="status">Opening the editor…</p>
-        ) : (
-          <workspace.ProjectWorkspace
-            key={activeProject.id}
-            project={activeProject}
-            revisions={activeRevisions}
-            submissions={activeSubmissions}
-            validationReport={activeValidation}
-            savedProjectUpdatedAt={savedProjectRef.current?.updatedAt}
-            activeActor={activeActor}
-            autosaveStatus={autosaveStatus}
-            recoverableDraft={recoverableDraft}
-            draftCopyUnavailable={draftCopyUnavailable}
-            conflictError={conflictError}
-            draftConflicts={draftConflict?.fields}
-            onResolveDraftConflict={handleResolveDraftConflict}
-            onDownloadLocalDraft={handleDownloadLocalDraft}
-            onReopenSavedPack={() => handleOpenProject(activeProject.id, true, true)}
-            onAdoptProject={handleAdoptProject}
-            initialSelectedSubmissionId={activeSubmissions.some(submission => submission.id === routeSubmissionId) ? routeSubmissionId : null}
-            reviewOpenRequest={reviewOpenRequest}
-            initialImportFile={pendingOnboardingImport?.projectId === activeProject.id ? pendingOnboardingImport : null}
-            onConsumeInitialImportFile={() => setPendingOnboardingImport(null)}
-            onRestoreBufferedDraft={handleRestoreBufferedDraft}
-            onDiscardBufferedDraft={handleDiscardBufferedDraft}
-            onReloadFromServer={() => void handleReviewLatestSave()}
-            onCostingDirtyChange={setCostingDirty}
-            onBackToDashboard={() =>
-              navigateWithUnsavedGuard(() => {
-                setActiveNav('workspace');
-                void loadProjects();
-              })
-            }
-            onChangeProjectDraft={handleChangeProjectDraft}
-            onSaveProject={handleSaveProject}
-            onRestoreRevision={handleRestoreRevision}
-            onDuplicateProject={handleDuplicateProject}
-            onCreateSample={async sample => {
-              try {
-                const { backupRestoreService } = backupServiceModule ?? await loadBackupService();
-                const archive = backupRestoreService.createPortableArchive(activeActor, sample, []);
-                const result = await techPackApiClient.importBackup(JSON.stringify(archive));
-                await loadProjects();
-                await handleOpenProject(result.project.id);
-              } catch (error) {
-                setStatusBanner({ type: 'error', message: error instanceof Error ? error.message : 'Could not create the sample pack.' });
-              }
-            }}
-            onExportBackup={handleExportBackup}
-            onSubmissionCommitted={async () => {
-              // The Simple or Expert view is each person's own setting, so the saved pack is used as it is.
-              const detail = await techPackApiClient.getProjectDetail(activeProject.id);
-              setActiveProject(detail.project);
-              setActiveRevisions(detail.revisions);
-              setActiveSubmissions(detail.submissions);
-              setActiveValidation(detail.validationReport);
-              await loadProjects();
-              await loadNotifications();
-            }}
-            onStatusMessage={(type, message) => setStatusBanner({ type, message })}
-          />
-        ))}
-
-        {activeNav === 'review_queue' && activeActor?.role === 'customer' && (
-          <section className="mx-auto flex max-w-lg flex-col items-start gap-3 rounded-panel bg-surface p-6 font-display text-body text-text">
-            <h1 className="text-title font-bold text-text">Staff review page</h1>
-            <p className="text-label text-muted">
-              Open a pack from Projects to see your sent rounds and notes.
-            </p>
-            <Button onPress={() => setActiveNav('workspace')}>Go to Projects</Button>
-          </section>
-        )}
-        {activeNav === 'review_queue' &&
-          activeActor &&
-          (activeActor.role === 'staff' || activeActor.role === 'admin') && (
-            routeSubmissionId ? (
-              <StaffReviewWorkspacePage
-                key={routeSubmissionId}
-                submissionId={routeSubmissionId}
-                activeActor={activeActor}
-                onBackToQueue={() => setActiveNav('review_queue')}
-                onStatusMessage={(type, message) => {
-                  setStatusBanner({ type, message });
-                  loadNotifications();
-                }}
-              />
-            ) : (
-              <StaffReviewQueuePage
-                activeActor={activeActor}
-                onOpenSubmissionWorkspace={(subId) => setActiveNav('review_queue', undefined, subId)}
-                onStatusMessage={(type, message) => {
-                  setStatusBanner({ type, message });
-                  loadNotifications();
-                }}
-              />
-            )
-          )}
-
-        {(activeNav === 'audit' || activeNav === 'architecture') && (
-          activeActor?.role === 'staff' || activeActor?.role === 'admin' ? (
-            <div className="rounded-panel bg-surface p-2 text-text sm:p-4">
-              <SystemGovernanceView
-                activeTab={activeNav}
-                activeActor={activeActor}
-              />
-            </div>
-          ) : (
-            <section
-              role="region"
-              aria-label="Staff access required"
-              className="mx-auto flex max-w-lg flex-col items-start gap-3 rounded-panel bg-surface p-6 text-text"
-            >
-              <h1 className="text-heading font-bold text-text">Staff access required</h1>
-              <p className="text-label text-muted">
-                System status and audit history are available to RUN APPAREL staff and administrators only.
-              </p>
-              <Button onPress={() => setActiveNav('workspace')}>Back to your packs</Button>
-            </section>
-          )
-        )}
-        </React.Suspense>
+                <section
+                  aria-label="Staff access required"
+                  className="mx-auto flex max-w-lg flex-col items-start gap-3 rounded-panel bg-surface p-6 text-text"
+                >
+                  <h1 className="text-heading font-bold text-text">Staff access required</h1>
+                  <p className="text-label text-muted">
+                    System status and audit history are available to RUN APPAREL staff and administrators only.
+                  </p>
+                  <Button onPress={() => setActiveNav('workspace')}>Back to your packs</Button>
+                </section>
+              ))}
+          </React.Suspense>
         </AppErrorBoundary>
       </main>
 
@@ -1741,10 +1866,14 @@ export default function App() {
           onDismiss={() => {
             setIsCreateModalOpen(false);
             setNewPackTemplateContext(null);
-            setOpenedDialogs(prev => ({ ...prev, create: false }));
+            setOpenedDialogs((prev) => ({ ...prev, create: false }));
           }}
         >
-          <React.Suspense fallback={isCreateModalOpen ? <SkeletonModalOverlay size="wide" label="Opening the new pack form…" /> : null}>
+          <React.Suspense
+            fallback={
+              isCreateModalOpen ? <SkeletonModalOverlay size="wide" label="Opening the new pack form…" /> : null
+            }
+          >
             <NewPackFlow
               isOpen={isCreateModalOpen}
               onClose={() => {
@@ -1775,10 +1904,18 @@ export default function App() {
           resetKeys={[isImportNewPackOpen, activeNav]}
           onDismiss={() => {
             setIsImportNewPackOpen(false);
-            setOpenedDialogs(prev => ({ ...prev, importPack: false }));
+            setOpenedDialogs((prev) => ({ ...prev, importPack: false }));
           }}
         >
-          <React.Suspense fallback={isImportNewPackOpen ? <p role="status" className="p-3">Opening the import form…</p> : null}>
+          <React.Suspense
+            fallback={
+              isImportNewPackOpen ? (
+                <p role="status" className="p-3">
+                  Opening the import form…
+                </p>
+              ) : null
+            }
+          >
             <ImportNewPackDialog
               isOpen={isImportNewPackOpen}
               onClose={() => setIsImportNewPackOpen(false)}
@@ -1796,7 +1933,7 @@ export default function App() {
           resetKeys={[projectToRename?.id ?? null, activeNav]}
           onDismiss={() => {
             setProjectToRename(null);
-            setOpenedDialogs(prev => ({ ...prev, rename: false }));
+            setOpenedDialogs((prev) => ({ ...prev, rename: false }));
           }}
         >
           <React.Suspense fallback={projectToRename ? <SkeletonModalOverlay label="Opening rename…" /> : null}>
@@ -1843,7 +1980,7 @@ export default function App() {
           resetKeys={[isNotificationsOpen, activeNav]}
           onDismiss={() => {
             setIsNotificationsOpen(false);
-            setOpenedDialogs(prev => ({ ...prev, alerts: false }));
+            setOpenedDialogs((prev) => ({ ...prev, alerts: false }));
           }}
         >
           <React.Suspense fallback={isNotificationsOpen ? <SkeletonSheetOverlay label="Opening alerts…" /> : null}>
@@ -1862,10 +1999,12 @@ export default function App() {
               staffView={activeActor?.role === 'staff' || activeActor?.role === 'admin'}
               onMarkRead={markAlertsRead}
               onMarkAllRead={markAlertsRead}
-              alertHref={ntf => activeActor?.role === 'staff' || activeActor?.role === 'admin'
-                ? navigationHref('review_queue', null, ntf.submissionId)
-                : navigationHref('active_spec', ntf.projectId, ntf.submissionId)}
-              onNavigateToNotification={ntf => {
+              alertHref={(ntf) =>
+                activeActor?.role === 'staff' || activeActor?.role === 'admin'
+                  ? navigationHref('review_queue', null, ntf.submissionId)
+                  : navigationHref('active_spec', ntf.projectId, ntf.submissionId)
+              }
+              onNavigateToNotification={(ntf) => {
                 const isStaff = activeActor?.role === 'staff' || activeActor?.role === 'admin';
                 const openAlertTarget = () => {
                   if (isStaff) {
@@ -1874,8 +2013,12 @@ export default function App() {
                     setActiveNav('active_spec', ntf.projectId, ntf.submissionId);
                   }
                   if (!ntf.isRead) {
-                    void markAlertsRead(ntf.id)
-                      .catch(() => setStatusBanner({ type: 'error', message: 'Couldn’t mark the alert as read. You can try again from Alerts.' }));
+                    void markAlertsRead(ntf.id).catch(() =>
+                      setStatusBanner({
+                        type: 'error',
+                        message: 'Couldn’t mark the alert as read. You can try again from Alerts.',
+                      }),
+                    );
                   }
                 };
 
@@ -1896,109 +2039,116 @@ export default function App() {
           </React.Suspense>
         </AppErrorBoundary>
       )}
-      <SessionReauthDialog
-        isOpen={sessionExpiredOpen}
-        defaultEmail={activeActor?.email ?? ''}
-        onDismiss={() => setSessionExpiredOpen(false)}
-        onSignedIn={() => {
-          setSessionExpiredOpen(false);
-          void refreshAccount().then(() => {
-            if (autosaveStatus === 'unsaved_changes' || autosaveStatus === 'error') {
-              void handleSaveProjectRef.current(false);
-            }
-          });
-        }}
-      />
+      {sessionExpiredOpen && (
+        <React.Suspense fallback={<SkeletonModalOverlay label="Opening sign in…" />}>
+          <SessionReauthDialog
+            isOpen
+            defaultEmail={activeActor?.email ?? ''}
+            onDismiss={() => setSessionExpiredOpen(false)}
+            onSignedIn={() => {
+              setSessionExpiredOpen(false);
+              void refreshAccount().then(() => {
+                if (autosaveStatus === 'unsaved_changes' || autosaveStatus === 'error') {
+                  void handleSaveProjectRef.current(false);
+                }
+              });
+            }}
+          />
+        </React.Suspense>
+      )}
 
-      <Dialog
-        title="You have unsaved changes"
-        isOpen={pendingLeaveAction !== null}
-        isDismissable={!isLeavingSavePending}
-        isKeyboardDismissDisabled={isLeavingSavePending}
-        onOpenChange={open => {
-          if (!open && !isLeavingSavePending) {
-            setPendingLeaveAction(null);
-            setLeaveSaveError(null);
-          }
-        }}
-      >
-        {close => (
-          <div className="flex flex-col gap-5">
-            <p className="text-label text-muted">
-              {costingDirty
-                ? 'Your costing sheet has unsaved changes. Save before leaving or your costing edits will be lost.'
-                : autosaveStatus === 'error'
-                  ? 'Your latest edits could not be saved yet. Would you like to try saving before leaving this pack?'
-                  : 'Your latest edits are still saving. Would you like to save before leaving this pack?'}
-            </p>
-            {leaveSaveError && (
-              <p
-                role="alert"
-                className="rounded-card border border-danger bg-surface px-4 py-3 text-compact text-danger"
-              >
-                {leaveSaveError}
-              </p>
-            )}
-            <div className="flex flex-wrap justify-end gap-3">
-              <Button
-                variant="quiet"
-                isDisabled={isLeavingSavePending}
-                onPress={() => {
-                  const next = pendingLeaveAction;
-                  setPendingLeaveAction(null);
-                  setLeaveSaveError(null);
-                  setCostingDirty(false);
-                  close();
-                  next?.();
-                }}
-              >
-                Leave without saving
-              </Button>
-              <Button
-                isDisabled={isLeavingSavePending}
-                onPress={() => {
-                  setPendingLeaveAction(null);
-                  setLeaveSaveError(null);
-                  close();
-                }}
-              >
-                Stay here
-              </Button>
-              {!costingDirty && (
-                <Button
-                  variant="primary"
-                  isDisabled={isLeavingSavePending}
-                  onPress={async () => {
-                    if (isLeavingSavePendingRef.current) return;
-                    const next = pendingLeaveAction;
-                    setIsLeavingSavePending(true);
-                    setLeaveSaveError(null);
-                    try {
-                      const result = await executeLeaveSave({
-                        saveProject: () => handleSaveProject(false),
-                        getFailureMessage: () => lastSaveFailureMessageRef.current || conflictError,
-                      });
-                      if (result.status === 'saved') {
-                        setPendingLeaveAction(null);
+      {pendingLeaveAction !== null && (
+        <React.Suspense fallback={<SkeletonModalOverlay label="Opening unsaved changes…" />}>
+          <Dialog
+            title="You have unsaved changes"
+            isOpen
+            isDismissable={!isLeavingSavePending}
+            isKeyboardDismissDisabled={isLeavingSavePending}
+            onOpenChange={(open) => {
+              if (!open && !isLeavingSavePending) {
+                setPendingLeaveAction(null);
+                setLeaveSaveError(null);
+              }
+            }}
+          >
+            {(close) => (
+              <div className="flex flex-col gap-5">
+                <p className="text-label text-muted">
+                  {costingDirty
+                    ? 'Your costing sheet has unsaved changes. Save before leaving or your costing edits will be lost.'
+                    : autosaveStatus === 'error'
+                      ? 'Your latest edits could not be saved yet. Would you like to try saving before leaving this pack?'
+                      : 'Your latest edits are still saving. Would you like to save before leaving this pack?'}
+                </p>
+                {leaveSaveError && (
+                  <p
+                    role="alert"
+                    className="rounded-card border border-danger bg-surface px-4 py-3 text-compact text-danger"
+                  >
+                    {leaveSaveError}
+                  </p>
+                )}
+                <div className="flex flex-wrap justify-end gap-3">
+                  <Button
+                    variant="quiet"
+                    isDisabled={isLeavingSavePending}
+                    onPress={() => {
+                      const next = pendingLeaveAction;
+                      setPendingLeaveAction(null);
+                      setLeaveSaveError(null);
+                      setCostingDirty(false);
+                      close();
+                      next?.();
+                    }}
+                  >
+                    Leave without saving
+                  </Button>
+                  <Button
+                    isDisabled={isLeavingSavePending}
+                    onPress={() => {
+                      setPendingLeaveAction(null);
+                      setLeaveSaveError(null);
+                      close();
+                    }}
+                  >
+                    Stay here
+                  </Button>
+                  {!costingDirty && (
+                    <Button
+                      variant="primary"
+                      isDisabled={isLeavingSavePending}
+                      onPress={async () => {
+                        if (isLeavingSavePendingRef.current) return;
+                        const next = pendingLeaveAction;
+                        setIsLeavingSavePending(true);
                         setLeaveSaveError(null);
-                        close();
-                        next?.();
-                      } else {
-                        setLeaveSaveError(result.errorMessage);
-                      }
-                    } finally {
-                      setIsLeavingSavePending(false);
-                    }
-                  }}
-                >
-                  {isLeavingSavePending ? 'Saving…' : 'Save and leave'}
-                </Button>
-              )}
-            </div>
-          </div>
-        )}
-      </Dialog>
+                        try {
+                          const result = await executeLeaveSave({
+                            saveProject: () => handleSaveProject(false),
+                            getFailureMessage: () => lastSaveFailureMessageRef.current || conflictError,
+                          });
+                          if (result.status === 'saved') {
+                            setPendingLeaveAction(null);
+                            setLeaveSaveError(null);
+                            close();
+                            next?.();
+                          } else {
+                            setLeaveSaveError(result.errorMessage);
+                          }
+                        } finally {
+                          setIsLeavingSavePending(false);
+                        }
+                      }}
+                    >
+                      {isLeavingSavePending ? 'Saving…' : 'Save and leave'}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
+          </Dialog>
+        </React.Suspense>
+      )}
     </div>
   );
 }
-

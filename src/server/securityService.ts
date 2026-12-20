@@ -1,20 +1,15 @@
 import crypto from 'node:crypto';
 import {
-  AuditAction,
-  AuditEvent,
+  type AuditAction,
+  type AuditEvent,
   AuditEventSchema,
-  BrandRole,
+  type BrandRole,
   BrandRoleSchema,
-  WorkspaceRole,
+  type WorkspaceRole,
   WorkspaceRoleSchema,
 } from '../domain/schemas';
-import {
-  AuthenticationError,
-  AuthorizationError,
-  CsrfValidationError,
-  RateLimitError,
-} from '../services/authService';
-import {
+import { AuthenticationError, AuthorizationError, CsrfValidationError, RateLimitError } from '../services/authService';
+import type {
   AccountProfileRecord,
   ActiveSessionSummary,
   ActorIdentity,
@@ -22,16 +17,13 @@ import {
   InvitationRecord,
   TeamMemberSummary,
 } from '../services/contracts';
-import { ID1CompatibleSqlDriver } from './cloudStorageAbstraction';
+import type { ID1CompatibleSqlDriver } from './cloudStorageAbstraction';
 
 export const SESSION_COOKIE_NAME = 'run_tp_session';
-export const DEFAULT_SESSION_TTL_HOURS = Math.max(
-  1,
-  Number.parseInt(process.env.SESSION_TTL_HOURS || '24', 10) || 24
-);
+export const DEFAULT_SESSION_TTL_HOURS = Math.max(1, Number.parseInt(process.env.SESSION_TTL_HOURS || '24', 10) || 24);
 export const DEFAULT_INVITATION_TTL_HOURS = Math.max(
   1,
-  Number.parseInt(process.env.INVITATION_TTL_HOURS || '72', 10) || 72
+  Number.parseInt(process.env.INVITATION_TTL_HOURS || '72', 10) || 72,
 );
 const DEFAULT_RECOVERY_TTL_MINUTES = 30;
 const DEFAULT_INVITE_BASE_URL = 'http://127.0.0.1:3100';
@@ -51,7 +43,7 @@ function buildInviteUrl(rawToken: string, baseUrl?: string | null): string {
 function normalizeBrandRole(
   role: WorkspaceRole,
   brandRole?: string | null,
-  isOrgOwner?: number | boolean | null
+  isOrgOwner?: number | boolean | null,
 ): BrandRole | undefined {
   if (role !== 'customer') return undefined;
   if (Number(isOrgOwner ?? 0) === 1 || isOrgOwner === true) return 'owner';
@@ -88,20 +80,18 @@ const INVITATION_SELECT_COLUMNS =
 
 function isPendingInvitationExpired(
   row: Pick<InvitationSqlRow, 'status' | 'expires_at'>,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
 ): boolean {
   return row.status === 'pending' && new Date(row.expires_at).getTime() <= nowMs;
 }
 
 function mapInvitationRow(
   row: InvitationSqlRow,
-  options?: { status?: InvitationStatus; nowMs?: number }
+  options?: { status?: InvitationStatus; nowMs?: number },
 ): InvitationRecord {
   const status: InvitationStatus =
     options?.status ??
-    (options?.nowMs !== undefined && isPendingInvitationExpired(row, options.nowMs)
-      ? 'expired'
-      : row.status);
+    (options?.nowMs !== undefined && isPendingInvitationExpired(row, options.nowMs) ? 'expired' : row.status);
   return {
     id: row.id,
     email: row.email,
@@ -167,7 +157,7 @@ function validatePasswordStrength(password: string): void {
  */
 async function hashPasswordScrypt(
   password: string,
-  existingSaltHex?: string
+  existingSaltHex?: string,
 ): Promise<{ passwordHashHex: string; saltHex: string }> {
   const saltHex = existingSaltHex || crypto.randomBytes(16).toString('hex');
   const derivedKey = await new Promise<Buffer>((resolve, reject) => {
@@ -185,11 +175,7 @@ async function hashPasswordScrypt(
 /**
  * Verifies a password against a stored `scrypt` hex hash and salt in constant time.
  */
-async function verifyPasswordScrypt(
-  password: string,
-  storedHashHex: string,
-  storedSaltHex: string
-): Promise<boolean> {
+async function verifyPasswordScrypt(password: string, storedHashHex: string, storedSaltHex: string): Promise<boolean> {
   const { passwordHashHex } = await hashPasswordScrypt(password, storedSaltHex);
   return timingSafeStringEqual(passwordHashHex, storedHashHex);
 }
@@ -199,7 +185,7 @@ async function verifyPasswordScrypt(
  */
 export function serializeSessionCookie(
   rawSessionToken: string,
-  options: { maxAgeSeconds?: number; isSecureContext?: boolean } = {}
+  options: { maxAgeSeconds?: number; isSecureContext?: boolean } = {},
 ): string {
   const maxAge = options.maxAgeSeconds ?? DEFAULT_SESSION_TTL_HOURS * 3600;
   const isSecure = options.isSecureContext ?? process.env.NODE_ENV === 'production';
@@ -263,7 +249,7 @@ const MAX_RATE_LIMIT_KEY_LENGTH = 128;
  * Hashes a caller-controlled rate-limit key component (such as an email address)
  * into a fixed-length SHA-256 hex digest so oversized inputs cannot inflate heap usage.
  */
-export function hashRateLimitKeyPart(value: string): string {
+function hashRateLimitKeyPart(value: string): string {
   const normalized = value.toLowerCase().trim();
   return crypto.createHash('sha256').update(normalized, 'utf8').digest('hex');
 }
@@ -283,7 +269,7 @@ export class AuthRateLimiter {
     private readonly maxAttempts = 6,
     private readonly windowMs = 60_000,
     private readonly maxEntries = 10_000,
-    private readonly formatLimitError?: (retrySeconds: number, maxAttempts: number) => string
+    private readonly formatLimitError?: (retrySeconds: number, maxAttempts: number) => string,
   ) {
     if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
       throw new RangeError('maxAttempts must be a positive integer.');
@@ -321,22 +307,14 @@ export class AuthRateLimiter {
     return evicted;
   }
 
-  public checkAndRecordAttempt(
-    bucketKey: string,
-    nowMs = Date.now(),
-    maxAttemptsOverride?: number
-  ): void {
+  public checkAndRecordAttempt(bucketKey: string, nowMs = Date.now(), maxAttemptsOverride?: number): void {
     const key = this.normalizeKey(bucketKey);
     const effectiveMaxAttempts =
       maxAttemptsOverride !== undefined && Number.isInteger(maxAttemptsOverride) && maxAttemptsOverride >= 1
         ? maxAttemptsOverride
         : this.maxAttempts;
 
-    if (
-      this.buckets.size > 0 &&
-      this.lastPruneAtMs !== null &&
-      nowMs - this.lastPruneAtMs >= this.windowMs
-    ) {
+    if (this.buckets.size > 0 && this.lastPruneAtMs !== null && nowMs - this.lastPruneAtMs >= this.windowMs) {
       this.pruneExpired(nowMs);
     }
 
@@ -401,25 +379,18 @@ export interface IEmailDeliveryAdapter {
     inviteUrl?: string;
     expiresAt: string;
   }): Promise<void>;
-  sendPasswordRecoveryEmail(params: {
-    recipientEmail: string;
-    rawToken: string;
-    expiresAt: string;
-  }): Promise<void>;
-  sendWorkflowNotificationEmail(params: {
-    recipientEmail: string;
-    subject: string;
-    bodyText: string;
-  }): Promise<void>;
+  sendPasswordRecoveryEmail(params: { recipientEmail: string; rawToken: string; expiresAt: string }): Promise<void>;
+  sendWorkflowNotificationEmail(params: { recipientEmail: string; subject: string; bodyText: string }): Promise<void>;
 }
 
 class SqliteDevEmailCaptureAdapter implements IEmailDeliveryAdapter {
-  public readonly adapterName = 'SqliteDevEmailCaptureAdapter (Development Outbox Only — No External Provider Verified)';
+  public readonly adapterName =
+    'SqliteDevEmailCaptureAdapter (Development Outbox Only — No External Provider Verified)';
   public readonly isProductionProviderVerified = false as const;
 
   constructor(
     private readonly driver: ID1CompatibleSqlDriver,
-    private readonly env: NodeJS.ProcessEnv = process.env
+    private readonly env: NodeJS.ProcessEnv = process.env,
   ) {}
 
   async sendInvitationEmail(params: {
@@ -437,16 +408,16 @@ class SqliteDevEmailCaptureAdapter implements IEmailDeliveryAdapter {
     }
     const id = `eml_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
     const subject = `RUN APPAREL Tech Pack Studio — Workspace Invitation (${params.organizationName})`;
-    const roleLabel = params.role === 'customer' && params.brandRole ? `${params.role} (${params.brandRole})` : params.role;
+    const roleLabel =
+      params.role === 'customer' && params.brandRole ? `${params.role} (${params.brandRole})` : params.role;
     const inviteUrl =
-      params.inviteUrl ||
-      buildInviteUrl(params.rawToken, this.env.PUBLIC_APP_URL || this.env.APP_BASE_URL);
+      params.inviteUrl || buildInviteUrl(params.rawToken, this.env.PUBLIC_APP_URL || this.env.APP_BASE_URL);
     const body = `You have been invited to join ${params.organizationName} as "${roleLabel}". Open your invite link to join: ${inviteUrl} (expires at ${params.expiresAt}).`;
     await this.driver
       .prepare(
         `INSERT INTO dev_email_outbox (
           id, recipient_email, subject, template_type, preview_body_text, action_token_preview_only, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         id,
@@ -455,7 +426,7 @@ class SqliteDevEmailCaptureAdapter implements IEmailDeliveryAdapter {
         'invitation',
         body,
         params.rawToken,
-        new Date().toISOString()
+        new Date().toISOString(),
       )
       .run();
   }
@@ -475,7 +446,7 @@ class SqliteDevEmailCaptureAdapter implements IEmailDeliveryAdapter {
       .prepare(
         `INSERT INTO dev_email_outbox (
           id, recipient_email, subject, template_type, preview_body_text, action_token_preview_only, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         id,
@@ -484,7 +455,7 @@ class SqliteDevEmailCaptureAdapter implements IEmailDeliveryAdapter {
         'password_recovery',
         body,
         params.rawToken,
-        new Date().toISOString()
+        new Date().toISOString(),
       )
       .run();
   }
@@ -507,7 +478,7 @@ class SqliteDevEmailCaptureAdapter implements IEmailDeliveryAdapter {
       .prepare(
         `INSERT INTO dev_email_outbox (
           id, recipient_email, subject, template_type, preview_body_text, action_token_preview_only, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         id,
@@ -516,7 +487,7 @@ class SqliteDevEmailCaptureAdapter implements IEmailDeliveryAdapter {
         'workflow_notification',
         params.bodyText.slice(0, 800),
         null,
-        new Date().toISOString()
+        new Date().toISOString(),
       )
       .run();
   }
@@ -547,7 +518,7 @@ export function verifyCsrfAndOrigin(params: {
       const expectedHost = params.hostHeader.split(',')[0].trim();
       if (parsedOrigin.host !== expectedHost) {
         throw new CsrfValidationError(
-          `Cross-origin state-changing request rejected: Origin "${parsedOrigin.host}" does not match Host "${expectedHost}".`
+          `Cross-origin state-changing request rejected: Origin "${parsedOrigin.host}" does not match Host "${expectedHost}".`,
         );
       }
     } catch (err) {
@@ -573,11 +544,10 @@ export class AccountSessionService {
       rateLimiter?: AuthRateLimiter;
       ipRateLimiter?: AuthRateLimiter;
       env?: NodeJS.ProcessEnv;
-    }
+    },
   ) {
     this.env = options?.env ?? process.env;
-    this.emailAdapter =
-      options?.emailAdapter ?? new SqliteDevEmailCaptureAdapter(driver, this.env);
+    this.emailAdapter = options?.emailAdapter ?? new SqliteDevEmailCaptureAdapter(driver, this.env);
     this.rateLimiter = options?.rateLimiter ?? new AuthRateLimiter(6, 60_000, 10_000);
     this.ipRateLimiter = options?.ipRateLimiter ?? new AuthRateLimiter(20, 60_000, 10_000);
   }
@@ -606,7 +576,7 @@ export class AccountSessionService {
         `INSERT INTO audit_events (
           id, timestamp, actor_user_id, actor_role, organization_id,
           action, target_project_id, summary, metadata_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         fullEvent.id,
@@ -617,7 +587,7 @@ export class AccountSessionService {
         fullEvent.action,
         null,
         fullEvent.summary,
-        JSON.stringify(fullEvent.metadata)
+        JSON.stringify(fullEvent.metadata),
       )
       .run();
 
@@ -663,7 +633,7 @@ export class AccountSessionService {
       ipAddress?: string;
       userAgent?: string;
     },
-    env: NodeJS.ProcessEnv = process.env
+    env: NodeJS.ProcessEnv = process.env,
   ): Promise<{
     user: AccountProfileRecord;
     rawSessionToken: string;
@@ -675,14 +645,14 @@ export class AccountSessionService {
     const status = await this.getBootstrapStatus(env);
     if (status.isBootstrapped) {
       throw new AuthorizationError(
-        'First-admin bootstrap is permanently locked because an administrator account has already been initialized.'
+        'First-admin bootstrap is permanently locked because an administrator account has already been initialized.',
       );
     }
 
     const configuredSecret = (env.ADMIN_BOOTSTRAP_TOKEN ?? '').trim();
     if (!configuredSecret) {
       throw new AuthorizationError(
-        'First-admin bootstrap requires ADMIN_BOOTSTRAP_TOKEN to be configured in the server environment.'
+        'First-admin bootstrap requires ADMIN_BOOTSTRAP_TOKEN to be configured in the server environment.',
       );
     }
 
@@ -700,7 +670,7 @@ export class AccountSessionService {
 
     const email = input.email.trim().toLowerCase();
     const displayName = input.displayName.trim();
-    if (!email || !email.includes('@') || displayName.length < 2) {
+    if (!email.includes('@') || displayName.length < 2) {
       throw new Error('Valid administrator email and display name are required.');
     }
     validatePasswordStrength(input.password);
@@ -716,7 +686,7 @@ export class AccountSessionService {
         .prepare(
           `INSERT INTO organizations (id, name, slug, organization_type, status, created_at, updated_at)
            VALUES (?, ?, 'run-apparel-internal', 'internal', 'active', ?, ?)
-           ON CONFLICT(id) DO NOTHING`
+           ON CONFLICT(id) DO NOTHING`,
         )
         .bind(orgId, orgName, nowIso, nowIso),
       this.driver
@@ -724,13 +694,13 @@ export class AccountSessionService {
           `INSERT INTO users (
             id, email, display_name, password_hash, password_salt, role,
             organization_id, organization_name, status, created_at, updated_at, last_login_at
-          ) VALUES (?, ?, ?, ?, ?, 'admin', ?, ?, 'active', ?, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, 'admin', ?, ?, 'active', ?, ?, ?)`,
         )
         .bind(userId, email, displayName, passwordHashHex, saltHex, orgId, orgName, nowIso, nowIso, nowIso),
       this.driver
         .prepare(
           `INSERT INTO system_settings (key, value_json, updated_at)
-           VALUES ('admin_bootstrap_completed', ?, ?)`
+           VALUES ('admin_bootstrap_completed', ?, ?)`,
         )
         .bind(JSON.stringify({ bootstrappedByUserId: userId, completedAt: nowIso }), nowIso),
     ]);
@@ -783,7 +753,7 @@ export class AccountSessionService {
       organizationName?: string;
       expiresInHours?: number;
       inviteBaseUrl?: string;
-    }
+    },
   ): Promise<{ invitation: InvitationRecord; rawToken: string; inviteUrl: string }> {
     if (actor.role !== 'admin') {
       await this.recordAudit({
@@ -799,7 +769,7 @@ export class AccountSessionService {
 
     const parsedRole = WorkspaceRoleSchema.parse(input.role);
     const email = input.email.trim().toLowerCase();
-    if (!email || !email.includes('@')) {
+    if (!email.includes('@')) {
       throw new Error('A valid recipient email address is required.');
     }
 
@@ -812,16 +782,19 @@ export class AccountSessionService {
       .prepare('SELECT name, organization_type, status FROM organizations WHERE id = ?')
       .bind(targetOrgId)
       .first<{ name: string; organization_type: string; status: string }>();
-    if (!isInternalRole && existingOrganization &&
-      (existingOrganization.organization_type !== workspaceType || existingOrganization.status !== 'active')) {
+    if (
+      !isInternalRole &&
+      existingOrganization &&
+      (existingOrganization.organization_type !== workspaceType || existingOrganization.status !== 'active')
+    ) {
       throw new Error(`Choose an active ${workspaceType} workspace.`);
     }
-    if (!isInternalRole && !existingOrganization && !input.organizationName?.trim()) {
+    const requestedOrgName = input.organizationName?.trim();
+    if (!isInternalRole && !existingOrganization && !requestedOrgName) {
       throw new Error(`Enter a name for the new ${workspaceType} workspace.`);
     }
-    const targetOrgName = existingOrganization?.name ?? (isInternalRole
-      ? 'RUN APPAREL Technical Development'
-      : input.organizationName!.trim());
+    const targetOrgName =
+      existingOrganization?.name ?? (isInternalRole ? 'RUN APPAREL Technical Development' : (requestedOrgName ?? ''));
 
     const expiresInHours = input.expiresInHours ?? DEFAULT_INVITATION_TTL_HOURS;
     const now = new Date();
@@ -833,37 +806,23 @@ export class AccountSessionService {
     const invitationId = `invrec_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
     const slug = targetOrgId.replace(/[^a-z0-9-]/gi, '-').toLowerCase();
     const resolvedBrandRole: BrandRole | undefined =
-      parsedRole === 'customer'
-        ? input.brandRole
-          ? BrandRoleSchema.parse(input.brandRole)
-          : 'editor'
-        : undefined;
-    const inviteUrl = buildInviteUrl(
-      rawToken,
-      input.inviteBaseUrl || this.env.PUBLIC_APP_URL || this.env.APP_BASE_URL
-    );
+      parsedRole === 'customer' ? (input.brandRole ? BrandRoleSchema.parse(input.brandRole) : 'editor') : undefined;
+    const inviteUrl = buildInviteUrl(rawToken, input.inviteBaseUrl || this.env.PUBLIC_APP_URL || this.env.APP_BASE_URL);
 
     await this.driver.batch([
       this.driver
         .prepare(
           `INSERT INTO organizations (id, name, slug, organization_type, status, created_at, updated_at)
            VALUES (?, ?, ?, ?, 'active', ?, ?)
-           ON CONFLICT(id) DO NOTHING`
+           ON CONFLICT(id) DO NOTHING`,
         )
-        .bind(
-          targetOrgId,
-          targetOrgName,
-          slug,
-          workspaceType,
-          nowIso,
-          nowIso
-        ),
+        .bind(targetOrgId, targetOrgName, slug, workspaceType, nowIso, nowIso),
       this.driver
         .prepare(
           `INSERT INTO invitations (
             id, token_hash, email, role, brand_role, organization_id, organization_name,
             invited_by_user_id, status, expires_at, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
         )
         .bind(
           invitationId,
@@ -875,7 +834,7 @@ export class AccountSessionService {
           targetOrgName,
           actor.userId,
           expiresAtIso,
-          nowIso
+          nowIso,
         ),
     ]);
 
@@ -944,7 +903,7 @@ export class AccountSessionService {
     const row = await this.driver
       .prepare(
         `SELECT id, email, role, brand_role, organization_id, organization_name, status, expires_at
-         FROM invitations WHERE token_hash = ?`
+         FROM invitations WHERE token_hash = ?`,
       )
       .bind(tokenHash)
       .first<InspectedInvitationSqlRow>();
@@ -956,10 +915,7 @@ export class AccountSessionService {
     let status: InvitationStatus = row.status;
     if (isPendingInvitationExpired(row)) {
       status = 'expired';
-      await this.driver
-        .prepare("UPDATE invitations SET status = 'expired' WHERE id = ?")
-        .bind(row.id)
-        .run();
+      await this.driver.prepare("UPDATE invitations SET status = 'expired' WHERE id = ?").bind(row.id).run();
     }
 
     return {
@@ -1002,7 +958,9 @@ export class AccountSessionService {
         summary: `Rejected expired invitation acceptance for ${inspected.email}`,
         metadata: { invitationId: inspected.id, reason: 'expired' },
       });
-      throw new AuthenticationError('This invitation has expired. Please request a new invitation from an administrator.');
+      throw new AuthenticationError(
+        'This invitation has expired. Please request a new invitation from an administrator.',
+      );
     }
     if (inspected.status === 'accepted') {
       await this.recordAudit({
@@ -1047,9 +1005,7 @@ export class AccountSessionService {
       'marcus@vertextrack.example': 'usr_cust_beta_01',
       'sora.takahashi@wear-run.example': 'usr_run_staff_01',
     };
-    const userId =
-      knownEmailUserIdMap[inspected.email] ||
-      `usr_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const userId = knownEmailUserIdMap[inspected.email] || `usr_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
 
     const { passwordHashHex, saltHex } = await hashPasswordScrypt(input.password);
     const nowIso = new Date().toISOString();
@@ -1076,7 +1032,7 @@ export class AccountSessionService {
           `INSERT INTO users (
             id, email, display_name, password_hash, password_salt, role, brand_role,
             organization_id, organization_name, status, is_org_owner, created_at, updated_at, last_login_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)`,
         )
         .bind(
           userId,
@@ -1091,13 +1047,13 @@ export class AccountSessionService {
           isOrgOwnerFlag,
           nowIso,
           nowIso,
-          nowIso
+          nowIso,
         ),
       this.driver
         .prepare(
           `UPDATE invitations
            SET status = 'accepted', accepted_at = ?, accepted_by_user_id = ?
-           WHERE id = ? AND status = 'pending'`
+           WHERE id = ? AND status = 'pending'`,
         )
         .bind(nowIso, userId, inspected.id),
     ]);
@@ -1162,10 +1118,7 @@ export class AccountSessionService {
       throw new Error(`Cannot cancel invitation with status "${row.status}".`);
     }
 
-    await this.driver
-      .prepare("UPDATE invitations SET status = 'cancelled' WHERE id = ?")
-      .bind(invitationId)
-      .run();
+    await this.driver.prepare("UPDATE invitations SET status = 'cancelled' WHERE id = ?").bind(invitationId).run();
 
     await this.recordAudit({
       actorUserId: actor.userId,
@@ -1205,7 +1158,7 @@ export class AccountSessionService {
       .prepare(
         `SELECT id, email, display_name, password_hash, password_salt, role, brand_role,
                 organization_id, organization_name, status, is_org_owner, created_at, updated_at, last_login_at
-         FROM users WHERE email = ?`
+         FROM users WHERE email = ?`,
       )
       .bind(email)
       .first<{
@@ -1239,11 +1192,7 @@ export class AccountSessionService {
       throw new AuthenticationError('Invalid email address or password.');
     }
 
-    const passwordValid = await verifyPasswordScrypt(
-      input.password || '',
-      row.password_hash,
-      row.password_salt
-    );
+    const passwordValid = await verifyPasswordScrypt(input.password || '', row.password_hash, row.password_salt);
 
     if (!passwordValid) {
       await this.recordAudit({
@@ -1344,7 +1293,7 @@ export class AccountSessionService {
         `INSERT INTO sessions (
           id, token_hash, csrf_token, user_id, organization_id, role,
           ip_address, user_agent, created_at, expires_at, last_active_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         sessionId,
@@ -1357,7 +1306,7 @@ export class AccountSessionService {
         (params.userAgent || 'unknown').slice(0, 240),
         nowIso,
         expiresAtIso,
-        nowIso
+        nowIso,
       )
       .run();
 
@@ -1374,7 +1323,7 @@ export class AccountSessionService {
     sessionId: string;
     expiresAt: string;
   } | null> {
-    if (!rawSessionToken || !rawSessionToken.trim()) {
+    if (!rawSessionToken?.trim()) {
       return null;
     }
 
@@ -1397,7 +1346,7 @@ export class AccountSessionService {
           u.status as user_status
          FROM sessions s
          INNER JOIN users u ON u.id = s.user_id
-         WHERE s.token_hash = ?`
+         WHERE s.token_hash = ?`,
       )
       .bind(tokenHash)
       .first<{
@@ -1437,10 +1386,7 @@ export class AccountSessionService {
     }
 
     const nowIso = new Date().toISOString();
-    await this.driver
-      .prepare('UPDATE sessions SET last_active_at = ? WHERE id = ?')
-      .bind(nowIso, row.session_id)
-      .run();
+    await this.driver.prepare('UPDATE sessions SET last_active_at = ? WHERE id = ?').bind(nowIso, row.session_id).run();
 
     return {
       actor: {
@@ -1477,10 +1423,7 @@ export class AccountSessionService {
     }
 
     const nowIso = new Date().toISOString();
-    await this.driver
-      .prepare('UPDATE sessions SET revoked_at = ? WHERE id = ?')
-      .bind(nowIso, existing.id)
-      .run();
+    await this.driver.prepare('UPDATE sessions SET revoked_at = ? WHERE id = ?').bind(nowIso, existing.id).run();
 
     await this.recordAudit({
       actorUserId: actor?.userId || existing.user_id,
@@ -1529,10 +1472,7 @@ export class AccountSessionService {
   /**
    * Lists active (non-revoked, non-expired) sessions for a user.
    */
-  async listActiveSessionsForUser(
-    actor: ActorIdentity,
-    targetUserId = actor.userId
-  ): Promise<ActiveSessionSummary[]> {
+  async listActiveSessionsForUser(actor: ActorIdentity, targetUserId = actor.userId): Promise<ActiveSessionSummary[]> {
     if (actor.role !== 'admin' && targetUserId !== actor.userId) {
       throw new AuthorizationError('Cannot inspect sessions belonging to another user.');
     }
@@ -1544,7 +1484,7 @@ export class AccountSessionService {
                 created_at, expires_at, last_active_at
          FROM sessions
          WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?
-         ORDER BY last_active_at DESC`
+         ORDER BY last_active_at DESC`,
       )
       .bind(targetUserId, nowIso)
       .all<{
@@ -1579,7 +1519,7 @@ export class AccountSessionService {
   async suspendUserAccount(
     actor: ActorIdentity,
     targetUserId: string,
-    reason = 'Administrative suspension'
+    reason = 'Administrative suspension',
   ): Promise<AccountProfileRecord> {
     if (actor.role !== 'admin') {
       throw new AuthorizationError('Only Administrators can suspend user accounts.');
@@ -1614,10 +1554,7 @@ export class AccountSessionService {
   /**
    * Reactivates a suspended user account (Admin only).
    */
-  async reactivateUserAccount(
-    actor: ActorIdentity,
-    targetUserId: string
-  ): Promise<AccountProfileRecord> {
+  async reactivateUserAccount(actor: ActorIdentity, targetUserId: string): Promise<AccountProfileRecord> {
     if (actor.role !== 'admin') {
       throw new AuthorizationError('Only Administrators can reactivate user accounts.');
     }
@@ -1647,7 +1584,7 @@ export class AccountSessionService {
    */
   async requestPasswordRecovery(
     email: string,
-    ipAddress = '127.0.0.1'
+    ipAddress = '127.0.0.1',
   ): Promise<{ accepted: true; devTokenForTestingOnly?: string }> {
     const cleanEmail = (email ?? '').trim().toLowerCase();
     const ip = (ipAddress || '127.0.0.1').trim() || '127.0.0.1';
@@ -1674,14 +1611,12 @@ export class AccountSessionService {
     const id = `prt_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
     const now = new Date();
     const nowIso = now.toISOString();
-    const expiresAtIso = new Date(
-      now.getTime() + DEFAULT_RECOVERY_TTL_MINUTES * 60 * 1000
-    ).toISOString();
+    const expiresAtIso = new Date(now.getTime() + DEFAULT_RECOVERY_TTL_MINUTES * 60 * 1000).toISOString();
 
     await this.driver
       .prepare(
         `INSERT INTO password_recovery_tokens (id, token_hash, user_id, expires_at, created_at)
-         VALUES (?, ?, ?, ?, ?)`
+         VALUES (?, ?, ?, ?, ?)`,
       )
       .bind(id, tokenHash, userRow.id, expiresAtIso, nowIso)
       .run();
@@ -1710,11 +1645,7 @@ export class AccountSessionService {
   /**
    * Resets a user's password using a valid single-use recovery token and revokes all existing sessions.
    */
-  async resetPasswordWithToken(input: {
-    rawToken: string;
-    newPassword: string;
-    ipAddress?: string;
-  }): Promise<void> {
+  async resetPasswordWithToken(input: { rawToken: string; newPassword: string; ipAddress?: string }): Promise<void> {
     this.rateLimiter.checkAndRecordAttempt(`reset:${input.ipAddress || 'local'}`);
     if (!input.rawToken || input.rawToken.trim().length < 10) {
       throw new AuthenticationError('Invalid or expired password recovery token.');
@@ -1725,7 +1656,7 @@ export class AccountSessionService {
     const recRow = await this.driver
       .prepare(
         `SELECT id, user_id, expires_at, used_at
-         FROM password_recovery_tokens WHERE token_hash = ?`
+         FROM password_recovery_tokens WHERE token_hash = ?`,
       )
       .bind(tokenHash)
       .first<{ id: string; user_id: string; expires_at: string; used_at: string | null }>();
@@ -1739,7 +1670,7 @@ export class AccountSessionService {
       .bind(recRow.user_id)
       .first<{ id: string; role: WorkspaceRole; organization_id: string; status: string }>();
 
-    if (!userRow || userRow.status !== 'active') {
+    if (userRow?.status !== 'active') {
       throw new AuthorizationError('Cannot reset password for an inactive or suspended account.');
     }
 
@@ -1747,9 +1678,7 @@ export class AccountSessionService {
     const nowIso = new Date().toISOString();
 
     await this.driver.batch([
-      this.driver
-        .prepare('UPDATE password_recovery_tokens SET used_at = ? WHERE id = ?')
-        .bind(nowIso, recRow.id),
+      this.driver.prepare('UPDATE password_recovery_tokens SET used_at = ? WHERE id = ?').bind(nowIso, recRow.id),
       this.driver
         .prepare('UPDATE users SET password_hash = ?, password_salt = ?, updated_at = ? WHERE id = ?')
         .bind(passwordHashHex, saltHex, nowIso, userRow.id),
@@ -1771,10 +1700,7 @@ export class AccountSessionService {
   /**
    * Returns a user's account profile (own profile or Admin inspection).
    */
-  async getAccountProfile(
-    actor: ActorIdentity,
-    targetUserId = actor.userId
-  ): Promise<AccountProfileRecord> {
+  async getAccountProfile(actor: ActorIdentity, targetUserId = actor.userId): Promise<AccountProfileRecord> {
     if (actor.role !== 'admin' && targetUserId !== actor.userId) {
       throw new AuthorizationError('You do not have permission to view another user profile.');
     }
@@ -1783,7 +1709,7 @@ export class AccountSessionService {
       .prepare(
         `SELECT id, email, display_name, role, organization_id, organization_name,
                 status, created_at, updated_at, last_login_at
-         FROM users WHERE id = ?`
+         FROM users WHERE id = ?`,
       )
       .bind(targetUserId)
       .first<{
@@ -1829,7 +1755,7 @@ export class AccountSessionService {
       .prepare(
         `SELECT id, email, display_name, role, organization_id, organization_name,
                 status, created_at, updated_at, last_login_at
-         FROM users ORDER BY created_at DESC`
+         FROM users ORDER BY created_at DESC`,
       )
       .all<{
         id: string;
@@ -1869,7 +1795,7 @@ export class AccountSessionService {
     const rows = await this.driver
       .prepare(
         `SELECT ${INVITATION_SELECT_COLUMNS}
-         FROM invitations ORDER BY created_at DESC`
+         FROM invitations ORDER BY created_at DESC`,
       )
       .all<InvitationSqlRow>();
 
@@ -1882,7 +1808,7 @@ export class AccountSessionService {
    */
   async listDevEmailOutbox(
     actor: ActorIdentity,
-    env: NodeJS.ProcessEnv = process.env
+    env: NodeJS.ProcessEnv = process.env,
   ): Promise<DevOutboxEmailRecord[]> {
     if (env.NODE_ENV === 'production') {
       throw new AuthorizationError('Development email capture outbox is disabled in production.');
@@ -1895,7 +1821,7 @@ export class AccountSessionService {
       .prepare(
         `SELECT id, recipient_email, subject, template_type, preview_body_text,
                 action_token_preview_only, created_at
-         FROM dev_email_outbox ORDER BY created_at DESC LIMIT 50`
+         FROM dev_email_outbox ORDER BY created_at DESC LIMIT 50`,
       )
       .all<{
         id: string;
@@ -1927,7 +1853,7 @@ export class AccountSessionService {
       throw new AuthorizationError('Only a brand account owner can manage team invitations.');
     }
     const row = await this.driver
-      .prepare("SELECT is_org_owner, status, organization_id FROM users WHERE id = ?")
+      .prepare('SELECT is_org_owner, status, organization_id FROM users WHERE id = ?')
       .bind(actor.userId)
       .first<{ is_org_owner?: number; status: string; organization_id: string }>();
 
@@ -1959,7 +1885,7 @@ export class AccountSessionService {
         `SELECT id, email, display_name, role, brand_role, status, is_org_owner, created_at, last_login_at
          FROM users
          WHERE organization_id = ? AND role = 'customer'
-         ORDER BY is_org_owner DESC, CASE WHEN status = 'active' THEN 0 ELSE 1 END ASC, created_at ASC`
+         ORDER BY is_org_owner DESC, CASE WHEN status = 'active' THEN 0 ELSE 1 END ASC, created_at ASC`,
       )
       .bind(actor.organizationId)
       .all<{
@@ -1998,7 +1924,7 @@ export class AccountSessionService {
         `SELECT ${INVITATION_SELECT_COLUMNS}
          FROM invitations
          WHERE organization_id = ? AND role = 'customer'
-         ORDER BY created_at DESC`
+         ORDER BY created_at DESC`,
       )
       .bind(actor.organizationId)
       .all<InvitationSqlRow>();
@@ -2016,7 +1942,7 @@ export class AccountSessionService {
       organizationId?: string;
       expiresInHours?: number;
       inviteBaseUrl?: string;
-    }
+    },
   ): Promise<{ invitation: InvitationRecord; rawToken: string; inviteUrl: string }> {
     await this.verifyActiveBrandOwner(actor);
 
@@ -2059,7 +1985,7 @@ export class AccountSessionService {
     const brandRole: BrandRole = requestedBrandRole;
 
     const email = input.email.trim().toLowerCase();
-    if (!email || !email.includes('@')) {
+    if (!email.includes('@')) {
       throw new Error('Enter a valid teammate email address.');
     }
 
@@ -2082,17 +2008,14 @@ export class AccountSessionService {
     const rawToken = `inv_${generateSecureOpaqueToken(32)}`;
     const tokenHash = hashOpaqueToken(rawToken);
     const invitationId = `invrec_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-    const inviteUrl = buildInviteUrl(
-      rawToken,
-      input.inviteBaseUrl || this.env.PUBLIC_APP_URL || this.env.APP_BASE_URL
-    );
+    const inviteUrl = buildInviteUrl(rawToken, input.inviteBaseUrl || this.env.PUBLIC_APP_URL || this.env.APP_BASE_URL);
 
     await this.driver
       .prepare(
         `INSERT INTO invitations (
           id, token_hash, email, role, brand_role, organization_id, organization_name,
           invited_by_user_id, status, expires_at, created_at
-        ) VALUES (?, ?, ?, 'customer', ?, ?, ?, ?, 'pending', ?, ?)`
+        ) VALUES (?, ?, ?, 'customer', ?, ?, ?, ?, 'pending', ?, ?)`,
       )
       .bind(
         invitationId,
@@ -2103,7 +2026,7 @@ export class AccountSessionService {
         actor.organizationName,
         actor.userId,
         expiresAtIso,
-        nowIso
+        nowIso,
       )
       .run();
 
@@ -2146,10 +2069,7 @@ export class AccountSessionService {
     };
   }
 
-  async revokeBrandTeamInvitation(
-    actor: ActorIdentity,
-    invitationId: string
-  ): Promise<InvitationRecord> {
+  async revokeBrandTeamInvitation(actor: ActorIdentity, invitationId: string): Promise<InvitationRecord> {
     await this.verifyActiveBrandOwner(actor);
 
     const row = await this.driver
@@ -2174,10 +2094,7 @@ export class AccountSessionService {
       throw new Error(`Only pending invitations can be revoked (current status: ${row.status}).`);
     }
 
-    await this.driver
-      .prepare("UPDATE invitations SET status = 'cancelled' WHERE id = ?")
-      .bind(invitationId)
-      .run();
+    await this.driver.prepare("UPDATE invitations SET status = 'cancelled' WHERE id = ?").bind(invitationId).run();
 
     await this.recordAudit({
       actorUserId: actor.userId,
@@ -2198,7 +2115,7 @@ export class AccountSessionService {
   async updateBrandMemberRole(
     actor: ActorIdentity,
     targetUserId: string,
-    nextBrandRoleRaw: string
+    nextBrandRoleRaw: string,
   ): Promise<TeamMemberSummary> {
     await this.verifyActiveBrandOwner(actor);
 
@@ -2215,7 +2132,7 @@ export class AccountSessionService {
       throw new AuthorizationError(
         requested === 'owner'
           ? 'Use ownership transfer to assign the brand owner role.'
-          : 'Brand member role must be either editor or viewer.'
+          : 'Brand member role must be either editor or viewer.',
       );
     }
     const nextBrandRole: BrandRole = requested;
@@ -2223,7 +2140,7 @@ export class AccountSessionService {
     const target = await this.driver
       .prepare(
         `SELECT id, email, display_name, role, brand_role, status, is_org_owner, created_at, last_login_at, organization_id
-         FROM users WHERE id = ?`
+         FROM users WHERE id = ?`,
       )
       .bind(targetUserId)
       .first<{
@@ -2263,7 +2180,7 @@ export class AccountSessionService {
         metadata: { targetUserId, requestedBrandRole: nextBrandRole },
       });
       throw new AuthorizationError(
-        'You cannot demote the brand owner. Transfer ownership to another active teammate first.'
+        'You cannot demote the brand owner. Transfer ownership to another active teammate first.',
       );
     }
     if (target.status !== 'active') {
@@ -2304,16 +2221,13 @@ export class AccountSessionService {
    * Owner-only: Removes a brand teammate by marking their account suspended and immediately
    * revoking all active sessions. Blocks self-removal and cross-organization removal.
    */
-  async removeBrandMember(
-    actor: ActorIdentity,
-    targetUserId: string
-  ): Promise<TeamMemberSummary> {
+  async removeBrandMember(actor: ActorIdentity, targetUserId: string): Promise<TeamMemberSummary> {
     await this.verifyActiveBrandOwner(actor);
 
     const target = await this.driver
       .prepare(
         `SELECT id, email, display_name, role, brand_role, status, is_org_owner, created_at, last_login_at, organization_id
-         FROM users WHERE id = ?`
+         FROM users WHERE id = ?`,
       )
       .bind(targetUserId)
       .first<{
@@ -2353,7 +2267,7 @@ export class AccountSessionService {
         metadata: { targetUserId },
       });
       throw new AuthorizationError(
-        'You cannot remove yourself as brand owner. Transfer ownership to another active teammate first.'
+        'You cannot remove yourself as brand owner. Transfer ownership to another active teammate first.',
       );
     }
 
@@ -2395,7 +2309,7 @@ export class AccountSessionService {
    */
   async transferBrandOwnership(
     actor: ActorIdentity,
-    targetUserId: string
+    targetUserId: string,
   ): Promise<{ previousOwner: TeamMemberSummary; newOwner: TeamMemberSummary }> {
     await this.verifyActiveBrandOwner(actor);
 
@@ -2407,7 +2321,7 @@ export class AccountSessionService {
       this.driver
         .prepare(
           `SELECT id, email, display_name, role, brand_role, status, is_org_owner, created_at, last_login_at, organization_id
-           FROM users WHERE id = ?`
+           FROM users WHERE id = ?`,
         )
         .bind(actor.userId)
         .first<{
@@ -2425,7 +2339,7 @@ export class AccountSessionService {
       this.driver
         .prepare(
           `SELECT id, email, display_name, role, brand_role, status, is_org_owner, created_at, last_login_at, organization_id
-           FROM users WHERE id = ?`
+           FROM users WHERE id = ?`,
         )
         .bind(targetUserId.trim())
         .first<{
@@ -2454,7 +2368,9 @@ export class AccountSessionService {
         summary: `Rejected cross-organization ownership transfer (${targetUserId}) by ${actor.userId}`,
         metadata: { targetUserId },
       });
-      throw new AuthorizationError('You can only transfer ownership to an active teammate in your own brand workspace.');
+      throw new AuthorizationError(
+        'You can only transfer ownership to an active teammate in your own brand workspace.',
+      );
     }
     if (target.status !== 'active') {
       throw new Error('Ownership can only be transferred to an active teammate.');
@@ -2469,14 +2385,14 @@ export class AccountSessionService {
         .prepare(
           `UPDATE users
            SET is_org_owner = 0, brand_role = 'editor', updated_at = ?
-           WHERE id = ? AND organization_id = ? AND is_org_owner = 1`
+           WHERE id = ? AND organization_id = ? AND is_org_owner = 1`,
         )
         .bind(nowIso, currentOwner.id, actor.organizationId),
       this.driver
         .prepare(
           `UPDATE users
            SET is_org_owner = 1, brand_role = 'owner', updated_at = ?
-           WHERE id = ? AND organization_id = ? AND status = 'active'`
+           WHERE id = ? AND organization_id = ? AND status = 'active'`,
         )
         .bind(nowIso, target.id, actor.organizationId),
     ]);

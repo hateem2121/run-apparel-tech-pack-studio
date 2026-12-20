@@ -1,11 +1,13 @@
 import { Check, Minus } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import type { ProjectListEntry } from '../../services/contracts';
+import { ScrollableRegion } from '../components/ScrollableRegion';
 import { StatusChip } from '../components/StatusChip';
-import { FavouriteMark, kindName, PackMenu, type PackActions } from './PackCard';
+import { FavouriteMark, kindName, type PackActions, PackMenu } from './PackCard';
 import { packStatus, progressText } from './packStatus';
 
-const changedOn = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+const changedOn = (iso: string) =>
+  new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 
 /** The same packs and actions as the cards, in rows, for people who prefer a table. It scrolls inside itself. */
 export function PackTable({
@@ -24,9 +26,7 @@ export function PackTable({
   onToggleSelectAllVisible?: (entries: ProjectListEntry[]) => void;
 }) {
   const showSelection = Boolean(selectedIds && onToggleSelect && onToggleSelectAllVisible);
-  const selectedVisibleCount = showSelection
-    ? entries.filter(e => selectedIds!.has(e.id)).length
-    : 0;
+  const selectedVisibleCount = showSelection && selectedIds ? entries.filter((e) => selectedIds.has(e.id)).length : 0;
   const allVisibleSelected = entries.length > 0 && selectedVisibleCount === entries.length;
   const someVisibleSelected = selectedVisibleCount > 0 && !allVisibleSelected;
   const selectAllRef = useRef<HTMLInputElement>(null);
@@ -38,7 +38,7 @@ export function PackTable({
   }, [someVisibleSelected]);
 
   return (
-    <div role="region" aria-label="Tech packs as a table" tabIndex={0} className="overflow-x-auto rounded-card bg-surface outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus">
+    <ScrollableRegion aria-label="Tech packs as a table" className="rounded-card bg-surface">
       <table className="w-full min-w-[56rem] border-collapse text-left">
         <caption className="sr-only">Your tech packs</caption>
         <thead>
@@ -50,8 +50,10 @@ export function PackTable({
                     ref={selectAllRef}
                     type="checkbox"
                     checked={allVisibleSelected}
-                    onChange={() => onToggleSelectAllVisible!(entries)}
-                    aria-label={allVisibleSelected ? 'Deselect all tech packs on this page' : 'Select all tech packs on this page'}
+                    onChange={() => onToggleSelectAllVisible?.(entries)}
+                    aria-label={
+                      allVisibleSelected ? 'Deselect all tech packs on this page' : 'Select all tech packs on this page'
+                    }
                     data-testid="select-all-projects"
                     className="absolute inset-0 z-10 m-0 size-full cursor-pointer appearance-none border-0 bg-transparent outline-hidden"
                   />
@@ -72,20 +74,34 @@ export function PackTable({
                 </label>
               </th>
             )}
-            <th scope="col" className="px-4 py-3 font-semibold">Name</th>
-            <th scope="col" className="px-4 py-3 font-semibold">Code</th>
-            <th scope="col" className="px-4 py-3 font-semibold">Kind</th>
-            <th scope="col" className="px-4 py-3 font-semibold">Status</th>
-            <th scope="col" className="px-4 py-3 font-semibold">Progress</th>
-            <th scope="col" className="px-4 py-3 font-semibold">Changed</th>
-            <th scope="col" className="px-4 py-3"><span className="sr-only">Actions</span></th>
+            <th scope="col" className="px-4 py-3 font-semibold">
+              Name
+            </th>
+            <th scope="col" className="px-4 py-3 font-semibold">
+              Code
+            </th>
+            <th scope="col" className="px-4 py-3 font-semibold">
+              Kind
+            </th>
+            <th scope="col" className="px-4 py-3 font-semibold">
+              Status
+            </th>
+            <th scope="col" className="px-4 py-3 font-semibold">
+              Progress
+            </th>
+            <th scope="col" className="px-4 py-3 font-semibold">
+              Changed
+            </th>
+            <th scope="col" className="px-4 py-3">
+              <span className="sr-only">Actions</span>
+            </th>
           </tr>
         </thead>
         <tbody>
-          {entries.map(entry => {
+          {entries.map((entry) => {
             const mayChange = canChange(entry);
             const status = packStatus(entry, mayChange);
-            const isSelected = showSelection ? selectedIds!.has(entry.id) : false;
+            const isSelected = Boolean(showSelection && selectedIds?.has(entry.id));
             return (
               <tr key={entry.id} className={`border-t border-line align-middle ${isSelected ? 'bg-wash/60' : ''}`}>
                 {showSelection && (
@@ -94,7 +110,7 @@ export function PackTable({
                       <input
                         type="checkbox"
                         checked={isSelected}
-                        onChange={() => onToggleSelect!(entry)}
+                        onChange={() => onToggleSelect?.(entry)}
                         aria-label={`Select ${entry.style.styleName}`}
                         data-testid={`select-project-${entry.id}`}
                         className="absolute inset-0 z-10 m-0 size-full cursor-pointer appearance-none border-0 bg-transparent outline-hidden"
@@ -119,11 +135,17 @@ export function PackTable({
                   >
                     {entry.style.styleName}
                   </button>
-                  {entry.organization.isFavorite && <div><FavouriteMark /></div>}
+                  {entry.organization.isFavorite && (
+                    <div>
+                      <FavouriteMark />
+                    </div>
+                  )}
                 </td>
                 <td className="px-4 py-2 font-mono text-meta whitespace-nowrap text-muted">{entry.style.styleCode}</td>
                 <td className="px-4 py-2 text-label text-muted">{kindName(entry)}</td>
-                <td className="px-4 py-2 whitespace-nowrap"><StatusChip tone={status.tone}>{status.label}</StatusChip></td>
+                <td className="px-4 py-2 whitespace-nowrap">
+                  <StatusChip tone={status.tone}>{status.label}</StatusChip>
+                </td>
                 <td className="px-4 py-2 text-label text-muted">{progressText(entry.counts)}</td>
                 <td className="px-4 py-2 text-label whitespace-nowrap text-muted">{changedOn(entry.updatedAt)}</td>
                 <td className="px-4 py-2 text-right">
@@ -134,6 +156,6 @@ export function PackTable({
           })}
         </tbody>
       </table>
-    </div>
+    </ScrollableRegion>
   );
 }

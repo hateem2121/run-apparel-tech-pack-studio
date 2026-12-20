@@ -1,4 +1,4 @@
-import {
+import type {
   AuditEvent,
   BrandRole,
   EditingMode,
@@ -13,16 +13,16 @@ import {
   TechPackProject,
   WorkspaceRole,
 } from '../domain/schemas';
-import { ValidationReadinessReport } from '../domain/validationEngine';
-import {
+import type { SubmissionWorkflowState } from '../domain/submissionWorkflowSchemas';
+import type { TemplateMigrationDiffReport } from '../domain/templateEngine';
+import type {
   ProductTemplateBlueprint,
   TemplateLifecycleState,
   TemplateProductFamilyId,
   TemplateValidationReport,
   TemplateVersionSnapshot,
 } from '../domain/templateSchemas';
-import { TemplateMigrationDiffReport } from '../domain/templateEngine';
-import type { SubmissionWorkflowState } from '../domain/submissionWorkflowSchemas';
+import type { ValidationReadinessReport } from '../domain/validationEngine';
 
 export interface ActorIdentity {
   userId: string;
@@ -113,10 +113,13 @@ export interface ProjectListFilter {
 }
 
 export type ProjectListEntry = Pick<
-  TechPackProject, 'id' | 'organizationId' | 'lifecycleState' | 'revisionLabel' | 'updatedAt'
+  TechPackProject,
+  'id' | 'organizationId' | 'lifecycleState' | 'revisionLabel' | 'updatedAt'
 > & {
-  style: Pick<TechPackProject['style'],
-    'styleCode' | 'styleName' | 'categoryId' | 'customCategoryName' | 'seasonOrCollection' | 'productSummary'>;
+  style: Pick<
+    TechPackProject['style'],
+    'styleCode' | 'styleName' | 'categoryId' | 'customCategoryName' | 'seasonOrCollection' | 'productSummary'
+  >;
   organization: Pick<TechPackProject['organization'], 'folder' | 'tags' | 'isFavorite'>;
   counts: Pick<ValidationReadinessReport['counts'], 'errors' | 'verifiedMeasurements' | 'totalMeasurements'>;
   /** The pack's newest submission to RUN APPAREL, from the existing records; absent when never sent. */
@@ -157,35 +160,17 @@ export interface IProjectRepository {
     actor: ActorIdentity,
     projectId: string,
     newStyleCode: string,
-    newStyleName: string
+    newStyleName: string,
   ): Promise<TechPackProject>;
-  duplicateProject(
-    actor: ActorIdentity,
-    projectId: string,
-    overrideName?: string
-  ): Promise<TechPackProject>;
+  duplicateProject(actor: ActorIdentity, projectId: string, overrideName?: string): Promise<TechPackProject>;
   archiveProject(actor: ActorIdentity, projectId: string): Promise<TechPackProject>;
   restoreProject(actor: ActorIdentity, projectId: string): Promise<TechPackProject>;
   listRevisions(actor: ActorIdentity, projectId: string): Promise<ProjectRevisionRecord[]>;
   listRevisionSummaries(actor: ActorIdentity, projectId: string): Promise<ProjectRevisionSummary[]>;
-  getRevisionById(
-    actor: ActorIdentity,
-    projectId: string,
-    revisionId: string
-  ): Promise<ProjectRevisionRecord>;
-  restoreRevision(
-    actor: ActorIdentity,
-    projectId: string,
-    revisionId: string
-  ): Promise<TechPackProject>;
-  listSubmissionsForProject(
-    actor: ActorIdentity,
-    projectId: string
-  ): Promise<SubmissionSnapshotRecord[]>;
-  listSubmissionSummariesForProject(
-    actor: ActorIdentity,
-    projectId: string
-  ): Promise<SubmissionSnapshotSummary[]>;
+  getRevisionById(actor: ActorIdentity, projectId: string, revisionId: string): Promise<ProjectRevisionRecord>;
+  restoreRevision(actor: ActorIdentity, projectId: string, revisionId: string): Promise<TechPackProject>;
+  listSubmissionsForProject(actor: ActorIdentity, projectId: string): Promise<SubmissionSnapshotRecord[]>;
+  listSubmissionSummariesForProject(actor: ActorIdentity, projectId: string): Promise<SubmissionSnapshotSummary[]>;
 }
 
 /**
@@ -220,7 +205,7 @@ export interface IDrawingDocumentService {
   };
   generateCategorySchematicSvg(
     categoryId: ProductCategoryId,
-    viewType: 'front' | 'back' | 'side' | 'interior' | 'detail'
+    viewType: 'front' | 'back' | 'side' | 'interior' | 'detail',
   ): string;
 }
 
@@ -282,7 +267,7 @@ export interface IBackupRestoreService {
   createPortableArchive(
     actor: ActorIdentity,
     project: TechPackProject,
-    revisions: ProjectRevisionRecord[]
+    revisions: ProjectRevisionRecord[],
   ): PortableProjectArchive;
   parseAndVerifyArchive(rawJson: string): PortableProjectArchive;
 }
@@ -292,70 +277,52 @@ export interface IBackupRestoreService {
  */
 export interface ITemplateLibraryRepository {
   seedBuiltinTemplatesIfEmpty(): void;
-  listTemplates(
-    actor: ActorIdentity,
-    filter?: TemplateListFilter
-  ): Promise<ProductTemplateBlueprint[]>;
+  listTemplates(actor: ActorIdentity, filter?: TemplateListFilter): Promise<ProductTemplateBlueprint[]>;
   getTemplateById(
     actor: ActorIdentity,
-    templateId: string
+    templateId: string,
   ): Promise<{
     template: ProductTemplateBlueprint;
     versions: TemplateVersionSnapshot[];
     validation: TemplateValidationReport;
   }>;
-  createTemplateDraft(
-    actor: ActorIdentity,
-    input: CreateTemplateDraftInput
-  ): Promise<ProductTemplateBlueprint>;
+  createTemplateDraft(actor: ActorIdentity, input: CreateTemplateDraftInput): Promise<ProductTemplateBlueprint>;
   updateTemplateDraft(
     actor: ActorIdentity,
     templateId: string,
-    input: UpdateTemplateDraftInput
+    input: UpdateTemplateDraftInput,
   ): Promise<ProductTemplateBlueprint>;
   submitTemplateForReview(
     actor: ActorIdentity,
     templateId: string,
-    reviewNotes?: string
+    reviewNotes?: string,
   ): Promise<ProductTemplateBlueprint>;
   publishTemplate(
     actor: ActorIdentity,
     templateId: string,
-    changeSummary?: string
+    changeSummary?: string,
   ): Promise<{ template: ProductTemplateBlueprint; versionSnapshot: TemplateVersionSnapshot }>;
-  unpublishTemplate(
-    actor: ActorIdentity,
-    templateId: string,
-    reason?: string
-  ): Promise<ProductTemplateBlueprint>;
-  archiveTemplate(
-    actor: ActorIdentity,
-    templateId: string,
-    reason?: string
-  ): Promise<ProductTemplateBlueprint>;
-  deprecateTemplate(
-    actor: ActorIdentity,
-    templateId: string,
-    reason?: string
-  ): Promise<ProductTemplateBlueprint>;
+  unpublishTemplate(actor: ActorIdentity, templateId: string, reason?: string): Promise<ProductTemplateBlueprint>;
+  archiveTemplate(actor: ActorIdentity, templateId: string, reason?: string): Promise<ProductTemplateBlueprint>;
+  deprecateTemplate(actor: ActorIdentity, templateId: string, reason?: string): Promise<ProductTemplateBlueprint>;
   instantiateProjectFromTemplate(
     actor: ActorIdentity,
-    input: InstantiateProjectFromTemplateInput
+    input: InstantiateProjectFromTemplateInput,
   ): Promise<TechPackProject>;
   previewProjectTemplateMigration(
     actor: ActorIdentity,
     projectId: string,
-    targetTemplateId?: string
+    targetTemplateId?: string,
   ): Promise<TemplateMigrationDiffReport>;
   migrateProjectToTemplateVersion(
     actor: ActorIdentity,
     projectId: string,
     targetTemplateId: string,
-    userConfirmedMigration: boolean
+    userConfirmedMigration: boolean,
   ): Promise<{ project: TechPackProject; diff: TemplateMigrationDiffReport }>;
 }
 
-import {
+import type {
   BatchImportCommitRequest,
   BatchImportPreviewPlan,
   ImportCommitRequest,
@@ -375,7 +342,7 @@ export interface IDocumentImportRepository {
   saveImportSession(
     actor: ActorIdentity,
     projectId: string,
-    parsedDoc: ParsedImportDocument
+    parsedDoc: ParsedImportDocument,
   ): Promise<{
     parsedDoc: ParsedImportDocument;
     suggestedMapping: ImportMappingConfiguration;
@@ -386,7 +353,7 @@ export interface IDocumentImportRepository {
   getImportSession(
     actor: ActorIdentity,
     projectId: string,
-    importSessionId: string
+    importSessionId: string,
   ): Promise<{
     parsedDoc: ParsedImportDocument;
     latestPreviewPlan: ImportPreviewPlan | null;
@@ -398,19 +365,19 @@ export interface IDocumentImportRepository {
     projectId: string,
     importSessionId: string,
     updatedParsedDoc: ParsedImportDocument,
-    expectedParsedDocumentJson: string
+    expectedParsedDocumentJson: string,
   ): Promise<ParsedImportDocument>;
   generateAndSaveImportPreview(
     actor: ActorIdentity,
     projectId: string,
     importSessionId: string,
-    mappingConfig: ImportMappingConfiguration
+    mappingConfig: ImportMappingConfiguration,
   ): Promise<ImportPreviewPlan>;
   commitImportPlanTransactionally(
     actor: ActorIdentity,
     projectId: string,
     importSessionId: string,
-    commitRequest: ImportCommitRequest
+    commitRequest: ImportCommitRequest,
   ): Promise<{
     project: TechPackProject;
     importJob: ImportHistoryJobRecord;
@@ -420,26 +387,20 @@ export interface IDocumentImportRepository {
     actor: ActorIdentity,
     projectId: string,
     importSessionId: string,
-    sheetMappings: ImportMappingConfiguration[]
+    sheetMappings: ImportMappingConfiguration[],
   ): Promise<BatchImportPreviewPlan>;
   commitBatchImportPlanTransactionally(
     actor: ActorIdentity,
     projectId: string,
     importSessionId: string,
-    commitRequest: BatchImportCommitRequest
+    commitRequest: BatchImportCommitRequest,
   ): Promise<{
     project: TechPackProject;
     importJob: ImportHistoryJobRecord;
     wasIdempotentReplay: boolean;
   }>;
-  listImportHistoryForProject(
-    actor: ActorIdentity,
-    projectId: string
-  ): Promise<ImportHistoryJobRecord[]>;
-  listSavedMappingProfiles(
-    actor: ActorIdentity,
-    targetDomain?: ImportTargetDomain
-  ): Promise<SavedMappingProfile[]>;
+  listImportHistoryForProject(actor: ActorIdentity, projectId: string): Promise<ImportHistoryJobRecord[]>;
+  listSavedMappingProfiles(actor: ActorIdentity, targetDomain?: ImportTargetDomain): Promise<SavedMappingProfile[]>;
   saveMappingProfile(
     actor: ActorIdentity,
     input: {
@@ -448,7 +409,7 @@ export interface IDocumentImportRepository {
       description?: string;
       targetDomain: ImportTargetDomain;
       config: ImportMappingConfiguration;
-    }
+    },
   ): Promise<SavedMappingProfile>;
   deleteMappingProfile(actor: ActorIdentity, profileId: string): Promise<void>;
   importPortableArchiveAsNewProject(
@@ -457,7 +418,7 @@ export interface IDocumentImportRepository {
       rawArchiveJson: string;
       customStyleCode?: string;
       customStyleName?: string;
-    }
+    },
   ): Promise<{
     project: TechPackProject;
     remappedEntitiesSummary: {
@@ -472,26 +433,23 @@ export interface IDocumentImportRepository {
   }>;
 }
 
-import {
+import type { RenderedPdfDocumentResult } from '../domain/pdfPublishingEngine';
+import type {
   PdfDocumentConfiguration,
   PdfExportAuditRecord,
   PdfPublishRequestInput,
   SavedPdfLayoutPresetRecord,
 } from '../domain/pdfPublishingSchemas';
-import { RenderedPdfDocumentResult } from '../domain/pdfPublishingEngine';
 
 /**
  * 11. Factory-Grade PDF Tech-Pack Publishing Boundary (Milestone 8)
  */
 export interface IPdfPublishingRepository {
-  getProjectPdfConfiguration(
-    actor: ActorIdentity,
-    projectId: string
-  ): Promise<PdfDocumentConfiguration>;
+  getProjectPdfConfiguration(actor: ActorIdentity, projectId: string): Promise<PdfDocumentConfiguration>;
   saveProjectPdfConfiguration(
     actor: ActorIdentity,
     projectId: string,
-    configuration: PdfDocumentConfiguration
+    configuration: PdfDocumentConfiguration,
   ): Promise<PdfDocumentConfiguration>;
   listPdfLayoutPresets(actor: ActorIdentity): Promise<SavedPdfLayoutPresetRecord[]>;
   savePdfLayoutPreset(
@@ -502,22 +460,16 @@ export interface IPdfPublishingRepository {
       description?: string;
       scope?: 'workspace' | 'system_shared';
       configuration: PdfDocumentConfiguration;
-    }
+    },
   ): Promise<SavedPdfLayoutPresetRecord>;
   deletePdfLayoutPreset(actor: ActorIdentity, presetId: string): Promise<void>;
   publishProjectTechPackPdf(
     actor: ActorIdentity,
     projectId: string,
-    request: PdfPublishRequestInput
+    request: PdfPublishRequestInput,
   ): Promise<{
     rendered: RenderedPdfDocumentResult;
     auditRecord: PdfExportAuditRecord;
   }>;
-  listPdfExportHistoryForProject(
-    actor: ActorIdentity,
-    projectId: string
-  ): Promise<PdfExportAuditRecord[]>;
+  listPdfExportHistoryForProject(actor: ActorIdentity, projectId: string): Promise<PdfExportAuditRecord[]>;
 }
-
-
-

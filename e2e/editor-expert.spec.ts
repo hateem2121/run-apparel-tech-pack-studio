@@ -123,7 +123,7 @@ test('every tool from All settings works inside the Expert measurement table and
 
   // 1. Pins indicator is visible on linked row
   await expect(
-    table.locator('tbody th[role="rowheader"]').filter({ hasText: firstPom.pomCode }).getByText('Pin (1)'),
+    table.locator('tbody th[scope="row"]').filter({ hasText: firstPom.pomCode }).getByText('Pin (1)'),
   ).toBeVisible();
 
   // 2. Search filters rows
@@ -179,7 +179,7 @@ test('every tool from All settings works inside the Expert measurement table and
   );
 
   // 7. Remove measurement via MeasurementRemovalDialog
-  await table.locator('tbody th[role="rowheader"]').filter({ hasText: 'POM-EXP9' }).click();
+  await table.locator('tbody th[scope="row"]').filter({ hasText: 'POM-EXP9' }).click();
   await table.getByRole('button', { name: /Row settings/ }).click();
   await page
     .getByRole('dialog', { name: /Measurement settings/ })

@@ -21,7 +21,9 @@ function useMemoryStorage(): Map<string, string> {
   return items;
 }
 
-const { readEditorView, writeEditorView, readMeasurementLayout, writeMeasurementLayout } = await import('../ui/editor/viewPreference.ts');
+const { readEditorView, writeEditorView, readMeasurementLayout, writeMeasurementLayout } = await import(
+  '../ui/editor/viewPreference.ts'
+);
 const { parseMeasureInput } = await import('../ui/components/measureInput.ts');
 const { fleschKincaidGrade, countSyllables } = await import('../ui/copy/readingLevel.ts');
 const { TERMS, HELP, termLabel } = await import('../ui/copy/terms.ts');
@@ -250,7 +252,7 @@ test('TEMPLATE_LIBRARY copy is British, help texts are grade 6 or lower, and all
     TEMPLATE_LIBRARY.partClash('Short sleeve', 'Long sleeve'),
     TEMPLATE_LIBRARY.partNeeds('Hood', 'Neck seam'),
     TEMPLATE_LIBRARY.partOtherType('Hood'),
-  ].filter(text => text.split(/\s+/).filter(Boolean).length >= 5);
+  ].filter((text) => text.split(/\s+/).filter(Boolean).length >= 5);
 
   for (const text of allSentences) {
     assert.ok(fleschKincaidGrade(text) <= 9, `sentence grade ${fleschKincaidGrade(text).toFixed(1)} — "${text}"`);

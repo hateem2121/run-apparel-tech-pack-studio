@@ -1,23 +1,19 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, AtSign, Languages, MessageSquarePlus, Send, Upload } from 'lucide-react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   commentsFromFile,
   createManualFactoryComment,
   isDuplicateComment,
   parseFactoryCommentFile,
 } from '../../../domain/factoryCommentEngine';
-import type {
-  FactoryComment,
-  FactoryCommentFile,
-  FactoryCommentMention,
-} from '../../../domain/factoryCommentSchemas';
+import type { FactoryComment, FactoryCommentFile, FactoryCommentMention } from '../../../domain/factoryCommentSchemas';
 import {
   PORTAL_LANGUAGES,
+  type PortalLanguageCode,
   translateFactoryStatus,
   translateFactoryText,
   translateFactoryUiLabel,
   translateTopicLabel,
-  type PortalLanguageCode,
 } from '../../../domain/factoryTranslation';
 import type { TechPackProject, WorkspaceRole } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
@@ -88,18 +84,22 @@ function collectMentionsInText(text: string, candidates: MentionCandidate[]): Fa
 
 function renderTextWithMentions(text: string) {
   const parts = text.split(/(@[a-zA-Z0-9._-]+)/g);
-  return parts.map((part, idx) =>
-    part.startsWith('@') && part.length > 1 ? (
+  const seen = new Map<string, number>();
+  return parts.map((part) => {
+    const n = seen.get(part) ?? 0;
+    seen.set(part, n + 1);
+    const key = n === 0 ? part : `${part}:${n}`;
+    return part.startsWith('@') && part.length > 1 ? (
       <span
-        key={idx}
+        key={key}
         className="inline-block rounded-chip bg-wash px-1.5 py-0.5 font-mono text-meta font-semibold text-accent"
       >
         {part}
       </span>
     ) : (
-      <span key={idx}>{part}</span>
-    ),
-  );
+      <span key={key}>{part}</span>
+    );
+  });
 }
 
 const ROLE_BADGE_LABELS: Record<WorkspaceRole, string> = {
@@ -164,10 +164,10 @@ export function FactoryCommentsSection({
     let cancelled = false;
     techPackApiClient
       .listProjectMentionableMembers(project.id)
-      .then(res => {
+      .then((res) => {
         if (cancelled) return;
         setRemoteMembers(
-          res.members.map(m => ({
+          res.members.map((m) => ({
             userId: m.userId,
             displayName: m.displayName,
             handle: toHandle(m.displayName),
@@ -221,12 +221,12 @@ export function FactoryCommentsSection({
 
   const topicOptions = useMemo(() => {
     const base = ['General', 'Measurements', 'Materials & trims', 'Colours', 'Artwork & labels', 'Sewing & packing'];
-    const poms = project.pointsOfMeasure.map(p => `${p.pomCode} ${p.name}`);
+    const poms = project.pointsOfMeasure.map((p) => `${p.pomCode} ${p.name}`);
     return [...base, ...poms];
   }, [project.pointsOfMeasure]);
 
   const pomById = useMemo(
-    () => new Map(project.pointsOfMeasure.map(p => [p.id, { code: p.pomCode, name: p.name }])),
+    () => new Map(project.pointsOfMeasure.map((p) => [p.id, { code: p.pomCode, name: p.name }])),
     [project.pointsOfMeasure],
   );
 
@@ -244,11 +244,7 @@ export function FactoryCommentsSection({
     [comments],
   );
 
-  const applyMentionToText = (
-    currentText: string,
-    candidate: MentionCandidate,
-    setter: (next: string) => void,
-  ) => {
+  const applyMentionToText = (currentText: string, candidate: MentionCandidate, setter: (next: string) => void) => {
     const active = activeMentionQuery(currentText);
     if (active) {
       const before = currentText.slice(0, active.startIndex);
@@ -310,7 +306,7 @@ export function FactoryCommentsSection({
       } else {
         onChange(updateFactoryComment(project, comment.id, updated, now()));
       }
-      setReplyDrafts(prev => ({ ...prev, [comment.id]: '' }));
+      setReplyDrafts((prev) => ({ ...prev, [comment.id]: '' }));
       setMessage({ tone: 'ok', text: 'Reply posted to thread.' });
     } catch (err) {
       setMessage({
@@ -390,7 +386,7 @@ export function FactoryCommentsSection({
   const importPending = () => {
     if (!pending) return;
     const candidates = commentsFromFile(project, pending.file, actorId);
-    const fresh = candidates.filter(candidate => !isDuplicateComment(comments, candidate));
+    const fresh = candidates.filter((candidate) => !isDuplicateComment(comments, candidate));
     onChange({ ...project, factoryComments: [...comments, ...fresh], updatedAt: now() });
     setMessage({
       tone: 'ok',
@@ -408,9 +404,7 @@ export function FactoryCommentsSection({
   const liveMentionSuggestions = useMemo(() => {
     if (!liveMentionActive) return [];
     const q = liveMentionActive.query;
-    return mentionCandidates
-      .filter(c => c.handle.includes(q) || c.displayName.toLowerCase().includes(q))
-      .slice(0, 6);
+    return mentionCandidates.filter((c) => c.handle.includes(q) || c.displayName.toLowerCase().includes(q)).slice(0, 6);
   }, [liveMentionActive, mentionCandidates]);
 
   const sectionTitle = translateFactoryUiLabel('factoryTitle', SAMPLES_STEP.factoryTitle, activeLanguage);
@@ -449,10 +443,10 @@ export function FactoryCommentsSection({
               id="factory-comments-lang-select"
               data-testid="factory-translation-select"
               value={activeLanguage}
-              onChange={e => setLanguage(e.target.value as PortalLanguageCode)}
+              onChange={(e) => setLanguage(e.target.value as PortalLanguageCode)}
               className="min-h-11 rounded-button border border-line-control bg-raised px-2.5 py-1 text-compact text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
             >
-              {PORTAL_LANGUAGES.map(lang => (
+              {PORTAL_LANGUAGES.map((lang) => (
                 <option key={lang.code} value={lang.code}>
                   {lang.code === 'en' ? lang.label : `${lang.nativeLabel} — ${lang.label}`}
                 </option>
@@ -468,7 +462,7 @@ export function FactoryCommentsSection({
               aria-controls={liveComposerId}
               data-testid="btn-open-live-factory-comment"
               onPress={() => {
-                setLiveComposerOpen(open => !open);
+                setLiveComposerOpen((open) => !open);
                 setMessage(null);
               }}
             >
@@ -488,7 +482,7 @@ export function FactoryCommentsSection({
                 aria-controls={composerId}
                 data-testid="btn-open-manual-factory-comment"
                 onPress={() => {
-                  setManualComposerOpen(open => !open);
+                  setManualComposerOpen((open) => !open);
                   setMessage(null);
                 }}
               >
@@ -500,7 +494,7 @@ export function FactoryCommentsSection({
                 type="file"
                 accept="application/json,.json"
                 className="hidden"
-                onChange={e => {
+                onChange={(e) => {
                   handleFile(e.target.files?.[0]);
                   e.target.value = '';
                 }}
@@ -538,11 +532,11 @@ export function FactoryCommentsSection({
           <Select
             label="Topic or measurement (POM)"
             value={liveAbout}
-            onChange={key => {
+            onChange={(key) => {
               if (key !== null) setLiveAbout(String(key));
             }}
           >
-            {topicOptions.map(topic => (
+            {topicOptions.map((topic) => (
               <SelectItem key={topic} id={topic}>
                 {topic}
               </SelectItem>
@@ -560,18 +554,17 @@ export function FactoryCommentsSection({
             />
             {liveMentionSuggestions.length > 0 && (
               <ul
-                role="listbox"
                 aria-label="Mention suggestions"
                 data-testid="live-comment-mention-menu"
                 className="flex flex-col gap-1 rounded-card border border-line bg-surface p-1.5 shadow-sm"
               >
-                {liveMentionSuggestions.map(candidate => (
+                {liveMentionSuggestions.map((candidate) => (
                   <li key={candidate.handle}>
                     <button
                       type="button"
                       data-testid={`mention-option-${candidate.handle}`}
                       onClick={() => applyMentionToText(liveText, candidate, setLiveText)}
-                      className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-button px-2.5 py-1.5 text-left text-compact hover:bg-wash"
+                      className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-button px-2.5 py-1.5 text-left text-compact hover:bg-wash"
                     >
                       <span className="font-semibold text-text">@{candidate.handle}</span>
                       <span className="text-meta text-muted">
@@ -599,7 +592,9 @@ export function FactoryCommentsSection({
               <Button
                 size="small"
                 variant="quiet"
-                onPress={() => setLiveText(prev => (prev.endsWith('@') ? prev : `${prev}${prev && !/\s$/.test(prev) ? ' ' : ''}@`))}
+                onPress={() =>
+                  setLiveText((prev) => (prev.endsWith('@') ? prev : `${prev}${prev && !/\s$/.test(prev) ? ' ' : ''}@`))
+                }
               >
                 <AtSign className="size-4" aria-hidden />
                 Mention
@@ -633,11 +628,11 @@ export function FactoryCommentsSection({
             <Select
               label="Topic"
               value={manualAbout}
-              onChange={key => {
+              onChange={(key) => {
                 if (key !== null) setManualAbout(String(key));
               }}
             >
-              {topicOptions.map(topic => (
+              {topicOptions.map((topic) => (
                 <SelectItem key={topic} id={topic}>
                   {topic}
                 </SelectItem>
@@ -666,9 +661,7 @@ export function FactoryCommentsSection({
         {message && (
           <p
             data-testid="factory-comments-status-message"
-            className={`rounded-card bg-wash p-3 text-label ${
-              message.tone === 'ok' ? 'text-text' : 'text-danger'
-            }`}
+            className={`rounded-card bg-wash p-3 text-label ${message.tone === 'ok' ? 'text-text' : 'text-danger'}`}
           >
             {message.text}
           </p>
@@ -686,15 +679,24 @@ export function FactoryCommentsSection({
           </p>
           {pending.file.styleCode !== project.style.styleCode && (
             <p className="rounded-button bg-wash p-3 text-label text-danger">
-              This file is for style {pending.file.styleCode}, not {project.style.styleCode}. Check you opened the right pack.
+              This file is for style {pending.file.styleCode}, not {project.style.styleCode}. Check you opened the right
+              pack.
             </p>
           )}
           <ul className="flex list-disc flex-col gap-1 pl-5 text-label text-text">
-            {pending.file.comments.slice(0, 5).map((comment, idx) => (
-              <li key={idx}>
-                <strong>{comment.about}:</strong> {comment.text}
-              </li>
-            ))}
+            {(() => {
+              const seen = new Map<string, number>();
+              return pending.file.comments.slice(0, 5).map((comment) => {
+                const base = `${comment.about}:${comment.text}`;
+                const n = seen.get(base) ?? 0;
+                seen.set(base, n + 1);
+                return (
+                  <li key={n === 0 ? base : `${base}:${n}`}>
+                    <strong>{comment.about}:</strong> {comment.text}
+                  </li>
+                );
+              });
+            })()}
           </ul>
           <div className="flex flex-wrap gap-2">
             <Button onPress={importPending}>Add to this pack</Button>
@@ -709,7 +711,7 @@ export function FactoryCommentsSection({
         <p className="text-label text-muted">{SAMPLES_STEP.noFactoryComments}</p>
       ) : (
         <ul className="flex flex-col gap-4" data-testid="factory-comments-list">
-          {ordered.map(comment => {
+          {ordered.map((comment) => {
             const pomInfo = comment.pomId ? pomById.get(comment.pomId) : undefined;
             const showOriginal = Boolean(showOriginalByComment[comment.id]);
             const effectiveLang: PortalLanguageCode = showOriginal ? 'en' : activeLanguage;
@@ -721,7 +723,7 @@ export function FactoryCommentsSection({
             const replyMentionSuggestions = replyMentionActive
               ? mentionCandidates
                   .filter(
-                    c =>
+                    (c) =>
                       c.handle.includes(replyMentionActive.query) ||
                       c.displayName.toLowerCase().includes(replyMentionActive.query),
                   )
@@ -739,22 +741,25 @@ export function FactoryCommentsSection({
                     <StatusChip tone={comment.status === 'open' ? 'warning' : 'done'}>
                       {translateFactoryStatus(comment.status, effectiveLang)}
                     </StatusChip>
-                    {pomInfo && comment.pomId && (
-                      onNavigateToPom ? (
-                        <button
-                          type="button"
-                          data-testid={`pom-link-chip-${pomInfo.code}`}
-                          onClick={() => onNavigateToPom(comment.pomId!)}
-                          className="inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-chip bg-wash px-2.5 py-0.5 font-mono text-meta font-semibold text-accent outline-hidden transition-colors hover:bg-surface focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
-                          title={`Jump to ${pomInfo.code} ${pomInfo.name} in Measurements`}
-                        >
-                          <span>{pomInfo.code}</span>
-                          <ArrowUpRight className="size-3.5" aria-hidden />
-                        </button>
-                      ) : (
-                        <StatusChip tone="todo">{pomInfo.code}</StatusChip>
-                      )
-                    )}
+                    {pomInfo &&
+                      comment.pomId &&
+                      (() => {
+                        const linkedPomId = comment.pomId;
+                        return onNavigateToPom ? (
+                          <button
+                            type="button"
+                            data-testid={`pom-link-chip-${pomInfo.code}`}
+                            onClick={() => onNavigateToPom(linkedPomId)}
+                            className="inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-chip bg-wash px-2.5 py-0.5 font-mono text-meta font-semibold text-accent outline-hidden transition-colors hover:bg-surface focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
+                            title={`Jump to ${pomInfo.code} ${pomInfo.name} in Measurements`}
+                          >
+                            <span>{pomInfo.code}</span>
+                            <ArrowUpRight className="size-3.5" aria-hidden />
+                          </button>
+                        ) : (
+                          <StatusChip tone="todo">{pomInfo.code}</StatusChip>
+                        );
+                      })()}
                     <StatusChip tone="todo">
                       {comment.source === 'factory_account' ? 'Factory account' : 'Comment file'}
                     </StatusChip>
@@ -768,9 +773,7 @@ export function FactoryCommentsSection({
                       size="small"
                       variant="quiet"
                       data-testid={`btn-toggle-original-${comment.id}`}
-                      onPress={() =>
-                        setShowOriginalByComment(prev => ({ ...prev, [comment.id]: !prev[comment.id] }))
-                      }
+                      onPress={() => setShowOriginalByComment((prev) => ({ ...prev, [comment.id]: !prev[comment.id] }))}
                     >
                       {showOriginal
                         ? translateFactoryUiLabel('showTranslated', 'Show translation', activeLanguage)
@@ -781,11 +784,14 @@ export function FactoryCommentsSection({
 
                 <p className="text-label text-muted">
                   <strong className="text-text">{displayedAbout}</strong> · {comment.author}
-                  {comment.factory ? `, ${comment.factory}` : ''} · read{' '}
-                  {comment.revisionLabel || 'unknown version'} · received {comment.receivedAt.slice(0, 10)}
+                  {comment.factory ? `, ${comment.factory}` : ''} · read {comment.revisionLabel || 'unknown version'} ·
+                  received {comment.receivedAt.slice(0, 10)}
                 </p>
 
-                <p className="whitespace-pre-wrap text-body text-text" data-testid={`factory-comment-body-${comment.id}`}>
+                <p
+                  className="whitespace-pre-wrap text-body text-text"
+                  data-testid={`factory-comment-body-${comment.id}`}
+                >
                   {renderTextWithMentions(displayedText)}
                 </p>
 
@@ -811,7 +817,7 @@ export function FactoryCommentsSection({
                     className="flex flex-col gap-2 border-l-2 border-line pl-3.5"
                     data-testid={`factory-comment-replies-${comment.id}`}
                   >
-                    {replies.map(reply => (
+                    {replies.map((reply) => (
                       <li
                         key={reply.id}
                         data-testid={`factory-comment-reply-${reply.id}`}
@@ -841,9 +847,11 @@ export function FactoryCommentsSection({
                     isDisabled={
                       statusUpdatingId === comment.id ||
                       (!canReplyFactoryComments && isReadOnly) ||
-                      (actorRole === 'factory' && comment.status === 'answered' && !availableStatuses.includes('answered'))
+                      (actorRole === 'factory' &&
+                        comment.status === 'answered' &&
+                        !availableStatuses.includes('answered'))
                     }
-                    onChange={key => {
+                    onChange={(key) => {
                       if (key === null) return;
                       void handleStatusChange(comment, String(key) as FactoryComment['status']);
                     }}
@@ -851,7 +859,7 @@ export function FactoryCommentsSection({
                     {(actorRole === 'factory' && comment.status === 'answered'
                       ? (['open', 'answered', 'resolved'] as const)
                       : availableStatuses
-                    ).map(val => (
+                    ).map((val) => (
                       <SelectItem key={val} id={val}>
                         {translateFactoryStatus(val, effectiveLang)}
                       </SelectItem>
@@ -871,26 +879,25 @@ export function FactoryCommentsSection({
                             'Write a reply. Type @ to mention a teammate…',
                             effectiveLang,
                           )}
-                          onChange={val => setReplyDrafts(prev => ({ ...prev, [comment.id]: val }))}
+                          onChange={(val) => setReplyDrafts((prev) => ({ ...prev, [comment.id]: val }))}
                         />
                         {replyMentionSuggestions.length > 0 && (
                           <ul
-                            role="listbox"
                             aria-label="Reply mention suggestions"
                             data-testid={`reply-mention-menu-${comment.id}`}
                             className="flex flex-col gap-1 rounded-card border border-line bg-surface p-1.5 shadow-sm"
                           >
-                            {replyMentionSuggestions.map(candidate => (
+                            {replyMentionSuggestions.map((candidate) => (
                               <li key={candidate.handle}>
                                 <button
                                   type="button"
                                   data-testid={`reply-mention-option-${candidate.handle}`}
                                   onClick={() =>
-                                    applyMentionToText(replyDraft, candidate, next =>
-                                      setReplyDrafts(prev => ({ ...prev, [comment.id]: next })),
+                                    applyMentionToText(replyDraft, candidate, (next) =>
+                                      setReplyDrafts((prev) => ({ ...prev, [comment.id]: next })),
                                     )
                                   }
-                                  className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-button px-2.5 py-1.5 text-left text-compact hover:bg-wash"
+                                  className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-button px-2.5 py-1.5 text-left text-compact hover:bg-wash"
                                 >
                                   <span className="font-semibold text-text">@{candidate.handle}</span>
                                   <span className="text-meta text-muted">
@@ -918,7 +925,7 @@ export function FactoryCommentsSection({
                               size="small"
                               variant="quiet"
                               onPress={() =>
-                                setReplyDrafts(prev => {
+                                setReplyDrafts((prev) => {
                                   const cur = prev[comment.id] ?? '';
                                   return {
                                     ...prev,

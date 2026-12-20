@@ -170,7 +170,7 @@ test('validationEngine populates canonical field metadata across style, measurem
   ];
 
   const report = validateTechPackProject(project);
-  const byRule = (ruleId: string) => report.findings.find(f => f.ruleId === ruleId);
+  const byRule = (ruleId: string) => report.findings.find((f) => f.ruleId === ruleId);
 
   assert.equal(byRule('VAL-ID-001')?.field, 'productSummary');
   assert.equal(byRule('VAL-ID-002')?.field, 'customCategoryName');

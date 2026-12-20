@@ -1,10 +1,10 @@
 import { ArrowLeft, Check } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { Wizard, WizardPanel, WizardPanels, WizardStep, WizardStepList, type Key } from 'react-aria-components';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { type Key, Wizard, WizardPanel, WizardPanels, WizardStep, WizardStepList } from 'react-aria-components';
+import { type PortalLanguageCode, translatePlaceHeading } from '../../domain/factoryTranslation';
 import { Button } from '../components/Button';
 import { DeferredMenu } from '../components/DeferredMenu';
 import { EDITOR, STEP_HELP, STEPS } from '../copy/terms';
-import { translatePlaceHeading, type PortalLanguageCode } from '../../domain/factoryTranslation';
 import { completedSteps, type StepStatus } from './stepStatus';
 import type { StepKey } from './steps';
 
@@ -44,18 +44,18 @@ export type EditorFrameProps = {
 };
 
 const PLACE_NAMES: Record<EditorPlace, string> = {
-  ...(Object.fromEntries(STEPS.map(step => [step.key, step.name])) as Record<StepKey, string>),
+  ...(Object.fromEntries(STEPS.map((step) => [step.key, step.name])) as Record<StepKey, string>),
   check: EDITOR.check,
   costing: EDITOR.costing,
 };
 
 const PLACE_LINES: Record<EditorPlace, string> = {
-  ...(Object.fromEntries(STEPS.map(step => [step.key, step.line])) as Record<StepKey, string>),
+  ...(Object.fromEntries(STEPS.map((step) => [step.key, step.line])) as Record<StepKey, string>),
   check: EDITOR.checkLine,
   costing: EDITOR.costingLine,
 };
 
-const isStep = (place: EditorPlace): place is StepKey => STEPS.some(step => step.key === place);
+const isStep = (place: EditorPlace): place is StepKey => STEPS.some((step) => step.key === place);
 
 const SAVE_WORDS: Record<SaveState, string> = {
   saved: EDITOR.saved,
@@ -78,9 +78,28 @@ const placeButton =
  */
 export function EditorFrame(props: EditorFrameProps) {
   const {
-    packName, styleCode, saveState, hasConflict, isReadOnly, onSave, onBack, place, onPlaceChange,
-    visibleStepKeys, status, checkSummary, showCosting, costingMode = 'staff', moreActions, onMoreAction, barTools, undoStatus, notices, tool,
-    portalLanguage = 'en', children,
+    packName,
+    styleCode,
+    saveState,
+    hasConflict,
+    isReadOnly,
+    onSave,
+    onBack,
+    place,
+    onPlaceChange,
+    visibleStepKeys,
+    status,
+    checkSummary,
+    showCosting,
+    costingMode = 'staff',
+    moreActions,
+    onMoreAction,
+    barTools,
+    undoStatus,
+    notices,
+    tool,
+    portalLanguage = 'en',
+    children,
   } = props;
   const costingName = costingMode === 'brand' ? EDITOR.brandCosting : EDITOR.costing;
   const costingLine = costingMode === 'brand' ? EDITOR.brandCostingLine : EDITOR.costingLine;
@@ -101,17 +120,20 @@ export function EditorFrame(props: EditorFrameProps) {
   const movedByButton = useRef(false);
   const ids = useId();
   const visibleSteps = visibleStepKeys
-    ? STEPS.filter(step => visibleStepKeys.includes(step.key) || step.key === place)
+    ? STEPS.filter((step) => visibleStepKeys.includes(step.key) || step.key === place)
     : STEPS;
-  const visibleKeys = visibleSteps.map(step => step.key);
-  const stepIndex = visibleSteps.findIndex(step => step.key === place);
+  const visibleKeys = visibleSteps.map((step) => step.key);
+  const stepIndex = visibleSteps.findIndex((step) => step.key === place);
   const places: EditorPlace[] = [...visibleKeys, 'check', ...(showCosting ? ['costing' as const] : [])];
   const placeIndex = places.indexOf(place);
   const previous = placeIndex > 0 ? places[placeIndex - 1] : null;
   const next = placeIndex >= 0 && placeIndex < places.length - 1 ? places[placeIndex + 1] : null;
 
   // After Back or Next, focus goes to the new place's heading so a screen reader says where you are.
+  const lastPlaceRef = useRef(place);
   useEffect(() => {
+    if (lastPlaceRef.current === place) return;
+    lastPlaceRef.current = place;
     if (!movedByButton.current) return;
     movedByButton.current = false;
     headingRef.current?.focus({ preventScroll: true });
@@ -133,19 +155,32 @@ export function EditorFrame(props: EditorFrameProps) {
     onPlaceChange(target);
   };
 
-  const saveLabel = hasConflict ? EDITOR.reviewChanges
-    : saveState === 'saving' ? EDITOR.saving
-    : saveState === 'error' ? EDITOR.retrySave
-    : EDITOR.save;
+  const saveLabel = hasConflict
+    ? EDITOR.reviewChanges
+    : saveState === 'saving'
+      ? EDITOR.saving
+      : saveState === 'error'
+        ? EDITOR.retrySave
+        : EDITOR.save;
   const stateWords = isReadOnly ? EDITOR.readOnly : hasConflict ? EDITOR.conflict : SAVE_WORDS[saveState];
 
   const more: MoreAction[] = [...moreActions];
 
   const content = (
-    <section key={tool ? `tool:${tool.title}` : place} data-testid="step-panel" aria-labelledby={`${ids}-title`} className={`flex min-w-0 flex-col gap-4 sm:gap-6 ${hasMoved ? 'motion-safe:animate-step-in' : ''}`}>
+    <section
+      key={tool ? `tool:${tool.title}` : place}
+      data-testid="step-panel"
+      aria-labelledby={`${ids}-title`}
+      className={`flex min-w-0 flex-col gap-4 sm:gap-6 ${hasMoved ? 'motion-safe:animate-step-in' : ''}`}
+    >
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <h2 id={`${ids}-title`} ref={headingRef} tabIndex={-1} className="scroll-mt-[var(--scroll-offset-gap)] text-title leading-tight font-bold text-text outline-hidden">
+          <h2
+            id={`${ids}-title`}
+            ref={headingRef}
+            tabIndex={-1}
+            className="scroll-mt-[var(--scroll-offset-gap)] text-title leading-tight font-bold text-text outline-hidden"
+          >
             {tool ? tool.title : placeName(place)}
           </h2>
           {!tool && portalLanguage !== 'en' && (
@@ -166,7 +201,7 @@ export function EditorFrame(props: EditorFrameProps) {
             aria-label={EDITOR.help}
             aria-expanded={helpOpen}
             aria-controls={helpOpen ? `${ids}-help` : undefined}
-            onPress={() => setHelpOpen(open => !open)}
+            onPress={() => setHelpOpen((open) => !open)}
           >
             {EDITOR.helpShort}
           </Button>
@@ -198,19 +233,23 @@ export function EditorFrame(props: EditorFrameProps) {
           trigger={
             <Button className="w-full justify-between" data-testid="step-menu">
               <span className="truncate">
-                {isStep(place) ? `${EDITOR.stepOf(stepIndex + 1, visibleSteps.length)}: ${placeName(place)}` : placeName(place)}
+                {isStep(place)
+                  ? `${EDITOR.stepOf(stepIndex + 1, visibleSteps.length)}: ${placeName(place)}`
+                  : placeName(place)}
               </span>
               <span aria-hidden>▾</span>
             </Button>
           }
-          onAction={key => onPlaceChange(key as EditorPlace)}
-          items={places.map(key => ({
+          onAction={(key) => onPlaceChange(key as EditorPlace)}
+          items={places.map((key) => ({
             id: key,
             textValue: placeName(key),
             content: (
               <span className="flex min-w-0 flex-col py-1">
                 <span className={key === place ? 'font-semibold' : undefined}>{placeName(key)}</span>
-                <span className="text-meta text-muted">{isStep(key) ? status[key].summary : key === 'check' ? checkSummary : costingLine}</span>
+                <span className="text-meta text-muted">
+                  {isStep(key) ? status[key].summary : key === 'check' ? checkSummary : costingLine}
+                </span>
               </span>
             ),
           }))}
@@ -218,7 +257,7 @@ export function EditorFrame(props: EditorFrameProps) {
       </div>
       <div className="flex flex-col gap-1 max-lg:hidden">
         <WizardStepList aria-label={EDITOR.steps} className="flex flex-col gap-1">
-          {visibleSteps.map(step => {
+          {visibleSteps.map((step) => {
             const isStepActive = !tool && place === step.key;
             return (
               <WizardStep
@@ -240,7 +279,9 @@ export function EditorFrame(props: EditorFrameProps) {
                       {isCompleted ? <Check className="size-4" strokeWidth={3} /> : stepNumber}
                     </span>
                     <span className="flex min-w-0 flex-col">
-                      <span data-step-name className={`text-label ${isStepActive ? 'font-semibold' : ''}`}>{placeName(step.key)}</span>
+                      <span data-step-name className={`text-label ${isStepActive ? 'font-semibold' : ''}`}>
+                        {placeName(step.key)}
+                      </span>
                       <span id={`${ids}-${step.key}-status`} aria-hidden className="text-meta text-muted">
                         {status[step.key].summary}
                       </span>
@@ -252,18 +293,20 @@ export function EditorFrame(props: EditorFrameProps) {
           })}
         </WizardStepList>
         <div className="mt-2 flex flex-col gap-1">
-          {places.filter(key => !isStep(key)).map(key => (
-            <button
-              key={key}
-              type="button"
-              aria-current={!tool && key === place ? 'step' : undefined}
-              onClick={() => onPlaceChange(key)}
-              className={placeButton}
-            >
-              <span className="text-label">{placeName(key)}</span>
-              <span className="text-meta font-normal text-muted">{key === 'check' ? checkSummary : costingLine}</span>
-            </button>
-          ))}
+          {places
+            .filter((key) => !isStep(key))
+            .map((key) => (
+              <button
+                key={key}
+                type="button"
+                aria-current={!tool && key === place ? 'step' : undefined}
+                onClick={() => onPlaceChange(key)}
+                className={placeButton}
+              >
+                <span className="text-label">{placeName(key)}</span>
+                <span className="text-meta font-normal text-muted">{key === 'check' ? checkSummary : costingLine}</span>
+              </button>
+            ))}
         </div>
       </div>
     </div>
@@ -271,27 +314,40 @@ export function EditorFrame(props: EditorFrameProps) {
 
   return (
     <div data-testid="editor-frame" className="flex min-w-0 flex-col bg-bg font-display text-body text-text">
-      <div data-testid="editor-bar" className="sticky top-0 z-20 flex min-h-14 items-center gap-2 bg-surface px-2 sm:gap-3 sm:px-6 lg:min-h-16">
+      <div
+        data-testid="editor-bar"
+        className="sticky top-0 z-20 flex min-h-14 items-center gap-2 bg-surface px-2 sm:gap-3 sm:px-6 lg:min-h-16"
+      >
         <Button variant="quiet" size="small" onPress={onBack} aria-label={EDITOR.back}>
           <ArrowLeft aria-hidden className="size-5" />
-          <span aria-hidden className="max-lg:hidden">{EDITOR.back}</span>
+          <span aria-hidden className="max-lg:hidden">
+            {EDITOR.back}
+          </span>
         </Button>
         <div className="flex min-w-0 flex-1 flex-col">
           <h1 className="truncate text-body leading-snug font-bold">{packName}</h1>
           <p className="truncate text-meta text-muted">
             <span className="font-mono">{styleCode}</span>
             <span aria-hidden> · </span>
-            <span role="status" aria-live="polite">{stateWords}</span>
-            <span data-testid="undo-status" role="status" aria-live="polite">{undoStatus ? ` · ${undoStatus}` : ''}</span>
+            <span role="status" aria-live="polite">
+              {stateWords}
+            </span>
+            <span data-testid="undo-status" role="status" aria-live="polite">
+              {undoStatus ? ` · ${undoStatus}` : ''}
+            </span>
           </p>
         </div>
         {barTools}
         <DeferredMenu
           label={`${EDITOR.more} for ${packName}`}
-          trigger={<Button size="small" variant="quiet">{EDITOR.more}</Button>}
-          disabledKeys={more.filter(action => action.isDisabled).map(action => action.key)}
-          onAction={key => onMoreAction(String(key))}
-          items={more.map(action => ({ id: action.key, textValue: action.label, content: action.label }))}
+          trigger={
+            <Button size="small" variant="quiet">
+              {EDITOR.more}
+            </Button>
+          }
+          disabledKeys={more.filter((action) => action.isDisabled).map((action) => action.key)}
+          onAction={(key) => onMoreAction(String(key))}
+          items={more.map((action) => ({ id: action.key, textValue: action.label, content: action.label }))}
         />
         {!isReadOnly && (
           <Button variant="primary" size="small" onPress={onSave} isDisabled={saveState === 'saving' || hasConflict}>
@@ -316,7 +372,7 @@ export function EditorFrame(props: EditorFrameProps) {
           {sidebar}
           <div className="min-w-0">
             <WizardPanels>
-              {visibleSteps.map(step => (
+              {visibleSteps.map((step) => (
                 <WizardPanel key={step.key} id={step.key} className="outline-hidden">
                   {step.key === place && content}
                 </WizardPanel>
@@ -340,7 +396,7 @@ export function EditorFrame(props: EditorFrameProps) {
             {/* Keeps React Aria WizardStep aria-controls IDs valid while Check and send, Costing, or a tool is shown. */}
             <div hidden>
               <WizardPanels>
-                {visibleSteps.map(step => (
+                {visibleSteps.map((step) => (
                   <WizardPanel key={step.key} id={step.key} />
                 ))}
               </WizardPanels>

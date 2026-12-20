@@ -1,86 +1,78 @@
-import { beginPdfStructure, markPdfDecoration } from '../domain/pdfStructure';
-import { drawPdfText, embedPdfBodyFont, installPdfLanguageFonts, measurePdfText, preparePdfText } from '../domain/pdfText';
 import crypto from 'node:crypto';
 import { PDFDocument, rgb } from 'pdf-lib';
 import {
-  migrateProjectSchema,
-  ProductCategoryId,
-  TechPackProject,
-} from '../domain/schemas';
-import {
-  validateTechPackProject,
-  ValidationReadinessReport,
-} from '../domain/validationEngine';
-import {
   buildTypedDocumentLayoutModel,
   captureConsistentExportSource,
-  renderTechPackPdfDocument,
   type ExportSubmissionMetadata,
   type PdfDocumentLayoutModel,
+  renderTechPackPdfDocument,
 } from '../domain/pdfPublishingEngine';
 import {
-  createDefaultPdfConfigurationForPreset,
   CURRENT_PDF_CONFIG_SCHEMA_VERSION,
+  createDefaultPdfConfigurationForPreset,
   PDF_PUBLISHING_ENGINE_VERSION,
-  PdfDocumentConfiguration,
+  type PdfDocumentConfiguration,
   PdfDocumentConfigurationSchema,
 } from '../domain/pdfPublishingSchemas';
-import { buildPdfReadingCopy } from '../services/pdfReadingCopy';
+import { beginPdfStructure, markPdfDecoration } from '../domain/pdfStructure';
 import {
-  AssignReviewerRequest,
-  AssignReviewerRequestSchema,
-  CreateFeedbackRequestInput,
-  CreateFeedbackRequestSchema,
-  CreateSubmissionRequestInput,
-  CreateSubmissionRequestSchema,
-  CustomerRespondFeedbackRequest,
-  CustomerRespondFeedbackRequestSchema,
-  EnrichedSubmissionSummary,
-  FactoryApprovalStatus,
-  FeedbackResolutionHistoryEntry,
-  RecordReviewDecisionRequest,
-  RecordReviewDecisionRequestSchema,
-  StaffQueueFilter,
-  StaffQueueFilterInput,
-  StaffQueueFilterSchema,
-  StaffVerifyFeedbackRequest,
-  StaffVerifyFeedbackRequestSchema,
-  StructuredFeedbackItem,
-  SubmissionFrozenAsset,
-  SubmissionReviewDecisionRecord,
-  SubmissionWorkflowState,
-  WithdrawSubmissionRequest,
-  WithdrawSubmissionRequestSchema,
-  WorkflowNotificationEventType,
-  WorkflowNotificationRecord,
-} from '../domain/submissionWorkflowSchemas';
+  drawPdfText,
+  embedPdfBodyFont,
+  installPdfLanguageFonts,
+  measurePdfText,
+  preparePdfText,
+} from '../domain/pdfText';
+import { migrateProjectSchema, type ProductCategoryId, type TechPackProject } from '../domain/schemas';
+import { compareSubmissionSnapshots, type SubmissionComparisonReport } from '../domain/submissionComparisonEngine';
 import {
   computeExplicitQueuePriority,
   getAllowedTriggersForActor,
   mapDecisionActionToTrigger,
   mapWorkflowStateToLegacyReviewStatus,
   SUBMISSION_STATE_LABELS,
-  SubmissionTransitionTrigger,
+  type SubmissionTransitionTrigger,
   validateSubmissionStateTransition,
 } from '../domain/submissionStateMachine';
 import {
-  compareSubmissionSnapshots,
-  SubmissionComparisonReport,
-} from '../domain/submissionComparisonEngine';
+  type AssignReviewerRequest,
+  AssignReviewerRequestSchema,
+  type CreateFeedbackRequestInput,
+  CreateFeedbackRequestSchema,
+  type CreateSubmissionRequestInput,
+  CreateSubmissionRequestSchema,
+  type CustomerRespondFeedbackRequest,
+  CustomerRespondFeedbackRequestSchema,
+  type EnrichedSubmissionSummary,
+  type FactoryApprovalStatus,
+  type FeedbackResolutionHistoryEntry,
+  type RecordReviewDecisionRequest,
+  RecordReviewDecisionRequestSchema,
+  type StaffQueueFilter,
+  type StaffQueueFilterInput,
+  StaffQueueFilterSchema,
+  type StaffVerifyFeedbackRequest,
+  StaffVerifyFeedbackRequestSchema,
+  type StructuredFeedbackItem,
+  type SubmissionFrozenAsset,
+  type SubmissionReviewDecisionRecord,
+  type SubmissionWorkflowState,
+  type WithdrawSubmissionRequest,
+  WithdrawSubmissionRequestSchema,
+  type WorkflowNotificationEventType,
+  type WorkflowNotificationRecord,
+} from '../domain/submissionWorkflowSchemas';
+import { type ValidationReadinessReport, validateTechPackProject } from '../domain/validationEngine';
 import { AuthorizationError, identityAccessService } from '../services/authService';
-import { ActorIdentity } from '../services/contracts';
+import type { ActorIdentity } from '../services/contracts';
+import { buildPdfReadingCopy } from '../services/pdfReadingCopy';
 import {
-  ID1PreparedStatement,
-  IR2CompatibleObjectStorageDriver,
+  type ID1PreparedStatement,
+  type IR2CompatibleObjectStorageDriver,
   validateSafeStorageObjectKey,
 } from './cloudStorageAbstraction';
-import { AccountSessionService } from './securityService';
 import { decodeHistoryCursor, encodeHistoryCursor } from './historyCursor';
-import {
-  NotFoundError,
-  OptimisticConcurrencyError,
-  SqliteTechPackStore,
-} from './sqliteRepository';
+import type { AccountSessionService } from './securityService';
+import { NotFoundError, OptimisticConcurrencyError, type SqliteTechPackStore } from './sqliteRepository';
 
 const WORKFLOW_NOTIFICATION_AUDIENCE = `
   n.recipient_organization_id = ?
@@ -141,7 +133,10 @@ function sha256Hex(data: string | Uint8Array): string {
 }
 
 function sanitizeSegment(raw: string, maxLen = 80): string {
-  const cleaned = raw.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/_{2,}/g, '_').replace(/^\.+/, '');
+  const cleaned = raw
+    .replace(/[^a-zA-Z0-9._-]/g, '_')
+    .replace(/_{2,}/g, '_')
+    .replace(/^\.+/, '');
   return (cleaned || 'file').slice(0, maxLen);
 }
 
@@ -325,25 +320,25 @@ export function buildStaffReviewQueueSql(params: {
     conditions.push(
       `(m.submission_state IN ('submitted_awaiting_review', 'in_technical_review')
         OR ((m.submission_state IS NULL OR m.submission_state = '')
-            AND s.review_status NOT IN ('accepted', 'revision_requested')))`
+            AND s.review_status NOT IN ('accepted', 'revision_requested')))`,
     );
   } else if (filter.state === 'submitted_awaiting_review') {
     conditions.push(
       `(m.submission_state = 'submitted_awaiting_review'
         OR ((m.submission_state IS NULL OR m.submission_state = '')
-            AND s.review_status NOT IN ('accepted', 'revision_requested')))`
+            AND s.review_status NOT IN ('accepted', 'revision_requested')))`,
     );
   } else if (filter.state === 'staff_accepted') {
     conditions.push(
       `(m.submission_state = 'staff_accepted'
         OR ((m.submission_state IS NULL OR m.submission_state = '')
-            AND s.review_status = 'accepted'))`
+            AND s.review_status = 'accepted'))`,
     );
   } else if (filter.state === 'revision_requested') {
     conditions.push(
       `(m.submission_state = 'revision_requested'
         OR ((m.submission_state IS NULL OR m.submission_state = '')
-            AND s.review_status = 'revision_requested'))`
+            AND s.review_status = 'revision_requested'))`,
     );
   } else if (filter.state !== 'all') {
     conditions.push('m.submission_state = ?');
@@ -437,7 +432,8 @@ export function buildStaffReviewQueueSql(params: {
         ELSE NULL
       END AS _sort_desc_ts`;
     innerOrderBy = '_sort_tier ASC, _sort_asc_ts ASC, _sort_desc_ts DESC, s.submitted_at DESC, s.id ASC';
-    outerOrderBy = 'pi._sort_tier ASC, pi._sort_asc_ts ASC, pi._sort_desc_ts DESC, pi._sort_submitted_at DESC, pi.id ASC';
+    outerOrderBy =
+      'pi._sort_tier ASC, pi._sort_asc_ts ASC, pi._sort_desc_ts DESC, pi._sort_submitted_at DESC, pi.id ASC';
   }
 
   const pageSql = `
@@ -555,7 +551,7 @@ export function buildStaffReviewQueueSql(params: {
 }
 
 function mapLegacyStatusToWorkflowState(
-  reviewStatus: 'pending_staff_review' | 'accepted' | 'revision_requested'
+  reviewStatus: 'pending_staff_review' | 'accepted' | 'revision_requested',
 ): SubmissionWorkflowState {
   switch (reviewStatus) {
     case 'accepted':
@@ -573,9 +569,7 @@ function hydrateSummaryRow(row: RawSubmissionJoinedRow): EnrichedSubmissionSumma
     : mapLegacyStatusToWorkflowState(row.review_status);
 
   const factoryApprovalStatus: FactoryApprovalStatus =
-    row.meta_factory_approval_status === 'factory_approved'
-      ? 'factory_approved'
-      : 'not_approved';
+    row.meta_factory_approval_status === 'factory_approved' ? 'factory_approved' : 'not_approved';
 
   let parsedAreas: string[] = [];
   if (row.meta_requested_review_areas_json) {
@@ -645,8 +639,7 @@ function hydrateSummaryRow(row: RawSubmissionJoinedRow): EnrichedSubmissionSumma
     withdrawnByUserId: row.meta_withdrawn_by_user_id ?? null,
     withdrawalReason: row.meta_withdrawal_reason ?? null,
     retentionPolicyState:
-      (row.meta_retention_policy_state as EnrichedSubmissionSummary['retentionPolicyState']) ??
-      'retained_immutable',
+      (row.meta_retention_policy_state as EnrichedSubmissionSummary['retentionPolicyState']) ?? 'retained_immutable',
     updatedAt: row.meta_updated_at || row.submitted_at,
   };
 
@@ -658,11 +651,11 @@ export class SubmissionWorkflowService {
   constructor(
     private readonly store: SqliteTechPackStore,
     private readonly r2Driver: IR2CompatibleObjectStorageDriver,
-    private readonly accountService: AccountSessionService
+    private readonly accountService: AccountSessionService,
   ) {}
 
   private assertActiveActor(actor: ActorIdentity): void {
-    if (!actor || !actor.userId || !actor.organizationId) {
+    if (!actor?.userId || !actor.organizationId) {
       throw new AuthorizationError('Authentication required.');
     }
     if (actor.accountStatus && actor.accountStatus !== 'active') {
@@ -683,7 +676,7 @@ export class SubmissionWorkflowService {
                 s.immutable_payload_json, p.organization_id
          FROM submissions s
          INNER JOIN projects p ON p.id = s.project_id
-         WHERE s.id = ?`
+         WHERE s.id = ?`,
       )
       .bind(submissionId)
       .first<{
@@ -700,7 +693,7 @@ export class SubmissionWorkflowService {
     const seqRow = await this.store.driver
       .prepare(
         `SELECT COUNT(*) AS cnt FROM submissions
-         WHERE project_id = ? AND submitted_at <= ?`
+         WHERE project_id = ? AND submitted_at <= ?`,
       )
       .bind(legacy.project_id, legacy.submitted_at)
       .first<{ cnt: number }>();
@@ -720,7 +713,7 @@ export class SubmissionWorkflowService {
           validation_warnings_count, validation_errors_count, validation_snapshot_json,
           state_version, commit_stage, retention_policy_state, updated_at,
           style_code, style_name, category_id
-        ) VALUES (?, ?, ?, ?, ?, 'not_approved', ?, '', '[]', ?, ?, ?, ?, ?, 1, 'committed', 'retained_immutable', ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, 'not_approved', ?, '', '[]', ?, ?, ?, ?, ?, 1, 'committed', 'retained_immutable', ?, ?, ?, ?)`,
       )
       .bind(
         legacy.id,
@@ -737,7 +730,7 @@ export class SubmissionWorkflowService {
         legacy.submitted_at,
         parsedProject.style?.styleCode ?? null,
         parsedProject.style?.styleName ?? null,
-        parsedProject.style?.categoryId ?? null
+        parsedProject.style?.categoryId ?? null,
       )
       .run();
   }
@@ -758,7 +751,7 @@ export class SubmissionWorkflowService {
                 immutable_r2_key, asset_category, sharing_scope, preserved_at
          FROM submission_frozen_assets
          WHERE submission_id = ?
-         ORDER BY preserved_at ASC, file_name ASC`
+         ORDER BY preserved_at ASC, file_name ASC`,
       )
       .bind(submissionId)
       .all<{
@@ -796,9 +789,7 @@ export class SubmissionWorkflowService {
     }));
   }
 
-  private async listDecisionsInternal(
-    submissionId: string
-  ): Promise<SubmissionReviewDecisionRecord[]> {
+  private async listDecisionsInternal(submissionId: string): Promise<SubmissionReviewDecisionRecord[]> {
     const rows = await this.store.driver
       .prepare(
         `SELECT id, submission_id, project_id, organization_id, reviewer_user_id,
@@ -806,7 +797,7 @@ export class SubmissionWorkflowService {
                 rationale, associated_feedback_ids_json, idempotency_key, created_at
          FROM submission_review_decisions
          WHERE submission_id = ?
-         ORDER BY created_at DESC`
+         ORDER BY created_at DESC`,
       )
       .bind(submissionId)
       .all<{
@@ -858,7 +849,7 @@ export class SubmissionWorkflowService {
                 resolution_history_json, created_at, updated_at
          FROM submission_feedback_items
          WHERE submission_id = ?
-         ORDER BY created_at DESC`
+         ORDER BY created_at DESC`,
       )
       .bind(submissionId)
       .all<{
@@ -956,7 +947,7 @@ export class SubmissionWorkflowService {
             id, recipient_user_id, recipient_role, recipient_organization_id,
             event_type, project_id, submission_id, title, message, action_url,
             is_read, read_at, idempotency_key, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)`,
         )
         .bind(
           notifId,
@@ -970,7 +961,7 @@ export class SubmissionWorkflowService {
           params.message.slice(0, 600),
           params.actionUrl.slice(0, 300),
           params.idempotencyKey,
-          now
+          now,
         )
         .run();
 
@@ -988,7 +979,7 @@ export class SubmissionWorkflowService {
           .prepare(
             `SELECT email FROM users
              WHERE organization_id = ? AND status = 'active'
-             ORDER BY created_at ASC LIMIT 1`
+             ORDER BY created_at ASC LIMIT 1`,
           )
           .bind(params.recipientOrganizationId)
           .first<{ email: string }>();
@@ -1030,15 +1021,13 @@ export class SubmissionWorkflowService {
     actor: ActorIdentity,
     projectId: string,
     rawInput: CreateSubmissionRequestInput,
-    hooks?: SubmissionFailureInjectionHooks
+    hooks?: SubmissionFailureInjectionHooks,
   ): Promise<CreateSubmissionResult> {
     this.assertActiveActor(actor);
     const input = CreateSubmissionRequestSchema.parse(rawInput ?? {});
 
     if (!input.confirmedByUser) {
-      throw new Error(
-        'Explicit user confirmation is required before sharing an immutable snapshot with RUN APPAREL.'
-      );
+      throw new Error('Explicit user confirmation is required before sharing an immutable snapshot with RUN APPAREL.');
     }
 
     // 1. Load live project row & enforce strict customer ownership
@@ -1068,7 +1057,7 @@ export class SubmissionWorkflowService {
         metadata: { projectOrgId: project.organizationId },
       });
       throw new AuthorizationError(
-        'Only the owning Customer organization can formally submit a project snapshot to RUN APPAREL.'
+        'Only the owning Customer organization can formally submit a project snapshot to RUN APPAREL.',
       );
     }
 
@@ -1077,7 +1066,7 @@ export class SubmissionWorkflowService {
       const existingMeta = await this.store.driver
         .prepare(
           `SELECT submission_id FROM submission_records_meta
-           WHERE project_id = ? AND idempotency_key = ?`
+           WHERE project_id = ? AND idempotency_key = ?`,
         )
         .bind(projectId, input.idempotencyKey)
         .first<{ submission_id: string }>();
@@ -1110,17 +1099,14 @@ export class SubmissionWorkflowService {
     }
 
     // 3. Optimistic concurrency check against live draft revision & updatedAt (Prompt 09 §20)
-    if (
-      typeof input.expectedRevision === 'number' &&
-      input.expectedRevision !== project.revisionNumber
-    ) {
+    if (typeof input.expectedRevision === 'number' && input.expectedRevision !== project.revisionNumber) {
       throw new OptimisticConcurrencyError(
-        `Project revision changed from Rev ${input.expectedRevision} to Rev ${project.revisionNumber} before submission. Reload and confirm the latest revision.`
+        `Project revision changed from Rev ${input.expectedRevision} to Rev ${project.revisionNumber} before submission. Reload and confirm the latest revision.`,
       );
     }
     if (input.expectedUpdatedAt && input.expectedUpdatedAt !== project.updatedAt) {
       throw new OptimisticConcurrencyError(
-        `Project working draft was modified concurrently (expected updatedAt ${input.expectedUpdatedAt}, current ${project.updatedAt}). Review the updated draft before submitting.`
+        `Project working draft was modified concurrently (expected updatedAt ${input.expectedUpdatedAt}, current ${project.updatedAt}). Review the updated draft before submitting.`,
       );
     }
 
@@ -1128,7 +1114,7 @@ export class SubmissionWorkflowService {
     const seqRow = await this.store.driver
       .prepare(
         `SELECT COALESCE(MAX(submission_sequence), 0) AS max_seq
-         FROM submission_records_meta WHERE project_id = ?`
+         FROM submission_records_meta WHERE project_id = ?`,
       )
       .bind(projectId)
       .first<{ max_seq: number }>();
@@ -1137,8 +1123,7 @@ export class SubmissionWorkflowService {
       .bind(projectId)
       .first<{ cnt: number }>();
 
-    const nextSequence =
-      Math.max(Number(seqRow?.max_seq ?? 0), Number(legacyCountRow?.cnt ?? 0)) + 1;
+    const nextSequence = Math.max(Number(seqRow?.max_seq ?? 0), Number(legacyCountRow?.cnt ?? 0)) + 1;
 
     const priorActiveRows = await this.store.driver
       .prepare(
@@ -1146,7 +1131,7 @@ export class SubmissionWorkflowService {
          FROM submission_records_meta m
          WHERE m.project_id = ?
            AND m.submission_state IN ('submitted_awaiting_review', 'in_technical_review', 'revision_requested')
-         ORDER BY m.submission_sequence DESC`
+         ORDER BY m.submission_sequence DESC`,
       )
       .bind(projectId)
       .all<{
@@ -1164,14 +1149,12 @@ export class SubmissionWorkflowService {
         .first<{ id: string }>();
       if (!prevCheck) {
         throw new NotFoundError(
-          `Previous submission reference "${resolvedPreviousSubmissionId}" does not belong to this project.`
+          `Previous submission reference "${resolvedPreviousSubmissionId}" does not belong to this project.`,
         );
       }
     } else if (input.previousSubmissionId !== null) {
       const latestSubRow = await this.store.driver
-        .prepare(
-          'SELECT id FROM submissions WHERE project_id = ? ORDER BY submitted_at DESC LIMIT 1'
-        )
+        .prepare('SELECT id FROM submissions WHERE project_id = ? ORDER BY submitted_at DESC LIMIT 1')
         .bind(projectId)
         .first<{ id: string }>();
       resolvedPreviousSubmissionId = latestSubRow?.id ?? null;
@@ -1183,14 +1166,13 @@ export class SubmissionWorkflowService {
     if (outdatedGrading) {
       throw new InvalidWorkflowTransitionError(
         `${outdatedGrading.detail} ${outdatedGrading.remediationHint}`,
-        'OUTDATED_GRADING'
+        'OUTDATED_GRADING',
       );
     }
     const now = new Date().toISOString();
     const submissionId = `sub_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
     const submissionTitle =
-      input.title.trim() ||
-      `${project.style.styleCode} — Submission #${nextSequence} (Rev ${project.revisionNumber})`;
+      input.title.trim() || `${project.style.styleCode} — Submission #${nextSequence} (Rev ${project.revisionNumber})`;
 
     // Snapshot payload freezes the exact project revision as submitted
     const frozenProjectSnapshot: TechPackProject = {
@@ -1212,7 +1194,7 @@ export class SubmissionWorkflowService {
                   asset_category, is_submission_shared, deleted_at
            FROM project_assets
            WHERE project_id = ? AND deleted_at IS NULL
-           ORDER BY created_at ASC`
+           ORDER BY created_at ASC`,
         )
         .bind(projectId)
         .all<{
@@ -1237,13 +1219,11 @@ export class SubmissionWorkflowService {
         for (const requestedId of requestedSet) {
           const match = allProjectAssets.find((a) => a.id === requestedId);
           if (!match) {
-            throw new AuthorizationError(
-              `Asset "${requestedId}" does not belong to this project or has been deleted.`
-            );
+            throw new AuthorizationError(`Asset "${requestedId}" does not belong to this project or has been deleted.`);
           }
           if (match.is_submission_shared !== 1) {
             throw new AuthorizationError(
-              `Asset "${match.file_name}" is marked private and cannot be included in a submission without enabling submission sharing first.`
+              `Asset "${match.file_name}" is marked private and cannot be included in a submission without enabling submission sharing first.`,
             );
           }
         }
@@ -1255,7 +1235,7 @@ export class SubmissionWorkflowService {
         const fetched = await this.r2Driver.get(srcAsset.r2_object_key);
         if (!fetched) {
           throw new Error(
-            `Submission aborted: shared attachment "${srcAsset.file_name}" binary object is missing in storage.`
+            `Submission aborted: shared attachment "${srcAsset.file_name}" binary object is missing in storage.`,
           );
         }
         const verifiedSha = sha256Hex(fetched.body);
@@ -1263,11 +1243,11 @@ export class SubmissionWorkflowService {
         const frozenKey = validateSafeStorageObjectKey(
           `orgs/${sanitizeSegment(project.organizationId, 60)}/projects/${sanitizeSegment(
             projectId,
-            60
+            60,
           )}/submissions/${sanitizeSegment(submissionId, 60)}/assets/${sanitizeSegment(
             srcAsset.id,
-            50
-          )}_${verifiedSha.slice(0, 8)}_${safeName}`
+            50,
+          )}_${verifiedSha.slice(0, 8)}_${safeName}`,
         );
 
         await this.r2Driver.put(frozenKey, fetched.body, {
@@ -1305,8 +1285,7 @@ export class SubmissionWorkflowService {
 
       // Stage the submitted pack files from the same frozen content and print settings.
       const pdfConfig: PdfDocumentConfiguration =
-        input.pdfConfiguration ??
-        createDefaultPdfConfigurationForPreset('compact_sample_room');
+        input.pdfConfiguration ?? createDefaultPdfConfigurationForPreset('compact_sample_room');
       pdfConfig.showSupplierNames ??= await this.store.supplierNamesShownByDefault(project.organizationId);
       const revisions = await this.store.listRevisionMetadata(actor, projectId);
       const submissionRecord: ExportSubmissionMetadata = {
@@ -1321,8 +1300,11 @@ export class SubmissionWorkflowService {
         feedbackEntries: [],
       };
       const captured = captureConsistentExportSource({
-        project: frozenProjectSnapshot, revisions, submissions: [submissionRecord],
-        sourceType: 'submitted_snapshot', sourceReferenceId: submissionId,
+        project: frozenProjectSnapshot,
+        revisions,
+        submissions: [submissionRecord],
+        sourceType: 'submitted_snapshot',
+        sourceReferenceId: submissionId,
         submissionSequence: nextSequence,
         explicitSubmissionState: 'submitted_awaiting_review',
         useProvidedProject: true,
@@ -1368,7 +1350,9 @@ export class SubmissionWorkflowService {
 
       readingLayout ??= buildTypedDocumentLayoutModel(captured, pdfConfig, actorLabel);
       const readingCopyKey = validateSafeStorageObjectKey(`${submissionStoragePath}/reading_copy.html`);
-      const readingCopy = Buffer.from(buildPdfReadingCopy(readingLayout, pdfConfig.includeTableOfContents, pdfConfig.eastAsianLocale));
+      const readingCopy = Buffer.from(
+        buildPdfReadingCopy(readingLayout, pdfConfig.includeTableOfContents, pdfConfig.eastAsianLocale),
+      );
       const readingCopyHash = sha256Hex(readingCopy);
       await this.r2Driver.put(readingCopyKey, readingCopy, { contentType: 'text/html; charset=utf-8' });
       stagedR2Keys.push(readingCopyKey);
@@ -1378,9 +1362,7 @@ export class SubmissionWorkflowService {
 
       // 8a. Ensure revision snapshot exists for current revision number
       const existingRev = await this.store.driver
-        .prepare(
-          'SELECT id FROM project_revisions WHERE project_id = ? AND revision_number = ?'
-        )
+        .prepare('SELECT id FROM project_revisions WHERE project_id = ? AND revision_number = ?')
         .bind(projectId, project.revisionNumber)
         .first<{ id: string }>();
       if (!existingRev) {
@@ -1391,7 +1373,7 @@ export class SubmissionWorkflowService {
               `INSERT INTO project_revisions (
                 id, project_id, organization_id, revision_number, revision_label,
                 revision_notes, created_by_user_id, created_at, snapshot_json
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             )
             .bind(
               revId,
@@ -1402,8 +1384,8 @@ export class SubmissionWorkflowService {
               input.customerNotes || `Auto-captured on Submission #${nextSequence}`,
               actor.userId,
               now,
-              JSON.stringify(project)
-            )
+              JSON.stringify(project),
+            ),
         );
       }
 
@@ -1414,7 +1396,7 @@ export class SubmissionWorkflowService {
             `INSERT INTO submissions (
               id, project_id, organization_id, submitted_revision, submitted_by_user_id, submitted_by_name,
               submitted_at, customer_notes, review_status, immutable_payload_json, feedback_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_staff_review', ?, '[]')`
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_staff_review', ?, '[]')`,
           )
           .bind(
             submissionId,
@@ -1425,8 +1407,8 @@ export class SubmissionWorkflowService {
             actor.displayName,
             now,
             input.customerNotes,
-            immutablePayloadJson
-          )
+            immutablePayloadJson,
+          ),
       );
 
       // 8c. Insert Milestone 9 submission_records_meta row
@@ -1455,7 +1437,7 @@ export class SubmissionWorkflowService {
               ?, ?, ?,
               ?, 1, 'committed', 'retained_immutable', ?,
               ?, ?, ?
-            )`
+            )`,
           )
           .bind(
             submissionId,
@@ -1481,8 +1463,8 @@ export class SubmissionWorkflowService {
             now,
             project.style.styleCode,
             project.style.styleName,
-            project.style.categoryId
-          )
+            project.style.categoryId,
+          ),
       );
 
       // 8d. Insert frozen asset records
@@ -1494,7 +1476,7 @@ export class SubmissionWorkflowService {
                 id, submission_id, project_id, organization_id, source_asset_id,
                 file_name, sanitized_name, mime_type, size_bytes, sha256_hex,
                 immutable_r2_key, asset_category, sharing_scope, preserved_at
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'submission_shared', ?)`
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'submission_shared', ?)`,
             )
             .bind(
               fa.id,
@@ -1509,14 +1491,18 @@ export class SubmissionWorkflowService {
               fa.sha256Hex,
               fa.immutableR2Key,
               fa.assetCategory,
-              fa.preservedAt
-            )
+              fa.preservedAt,
+            ),
         );
       }
 
-      batchStmts.push(this.store.driver.prepare(
-        'INSERT INTO submission_reading_copies (submission_id, immutable_r2_key, sha256_hex) VALUES (?, ?, ?)'
-      ).bind(submissionId, readingCopyKey, readingCopyHash));
+      batchStmts.push(
+        this.store.driver
+          .prepare(
+            'INSERT INTO submission_reading_copies (submission_id, immutable_r2_key, sha256_hex) VALUES (?, ?, ?)',
+          )
+          .bind(submissionId, readingCopyKey, readingCopyHash),
+      );
 
       // 8e. Record PDF export audit row for frozen submission PDF
       if (submittedPdfR2Key && submittedPdfSha256Hex) {
@@ -1531,7 +1517,7 @@ export class SubmissionWorkflowService {
                 preset_id, document_status_label, result_status, file_sha256_hex,
                 file_size_bytes, page_count, warnings_count, failure_reason,
                 config_json
-              ) VALUES (?, ?, ?, ?, 'submitted_snapshot', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'succeeded', ?, ?, ?, ?, NULL, ?)`
+              ) VALUES (?, ?, ?, ?, 'submitted_snapshot', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'succeeded', ?, ?, ?, ?, NULL, ?)`,
             )
             .bind(
               pdfAuditId,
@@ -1551,8 +1537,8 @@ export class SubmissionWorkflowService {
               submittedPdfSizeBytes,
               submittedPdfPageCount,
               submittedPdfWarningsCount,
-              JSON.stringify(pdfConfig)
-            )
+              JSON.stringify(pdfConfig),
+            ),
         );
       }
 
@@ -1568,9 +1554,9 @@ export class SubmissionWorkflowService {
                    superseded_by_submission_id = ?,
                    state_version = state_version + 1,
                    updated_at = ?
-               WHERE submission_id = ?`
+               WHERE submission_id = ?`,
             )
-            .bind(submissionId, now, prior.submission_id)
+            .bind(submissionId, now, prior.submission_id),
         );
         const supDecisionId = `dec_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
         batchStmts.push(
@@ -1580,7 +1566,7 @@ export class SubmissionWorkflowService {
                 id, submission_id, project_id, organization_id, reviewer_user_id,
                 reviewer_name, reviewer_role, decision, from_state, to_state,
                 rationale, associated_feedback_ids_json, idempotency_key, created_at
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, 'superseded', ?, 'superseded', ?, '[]', NULL, ?)`
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, 'superseded', ?, 'superseded', ?, '[]', NULL, ?)`,
             )
             .bind(
               supDecisionId,
@@ -1592,8 +1578,8 @@ export class SubmissionWorkflowService {
               actor.role,
               prior.submission_state,
               `Superseded automatically by Submission #${nextSequence} (Rev ${project.revisionNumber}).`,
-              now
-            )
+              now,
+            ),
         );
       }
 
@@ -1608,9 +1594,9 @@ export class SubmissionWorkflowService {
           .prepare(
             `UPDATE projects
              SET lifecycle_state = 'submitted', payload_json = ?, updated_at = ?
-             WHERE id = ?`
+             WHERE id = ?`,
           )
-          .bind(JSON.stringify(updatedWorkingProject), now, projectId)
+          .bind(JSON.stringify(updatedWorkingProject), now, projectId),
       );
 
       await this.store.driver.batch(batchStmts);
@@ -1695,10 +1681,7 @@ export class SubmissionWorkflowService {
   // 2. LIST PROJECT SUBMISSIONS (CUSTOMER OR AUTHORIZED STAFF)
   // ============================================================================
 
-  async listProjectSubmissions(
-    actor: ActorIdentity,
-    projectId: string
-  ): Promise<EnrichedSubmissionSummary[]> {
+  async listProjectSubmissions(actor: ActorIdentity, projectId: string): Promise<EnrichedSubmissionSummary[]> {
     this.assertActiveActor(actor);
 
     const projectRow = await this.store.driver
@@ -1736,7 +1719,7 @@ export class SubmissionWorkflowService {
       .prepare(
         `${SUBMISSION_SUMMARY_SELECT_SQL}
          WHERE s.project_id = ?
-         ORDER BY COALESCE(m.submission_sequence, 0) DESC, s.submitted_at DESC`
+         ORDER BY COALESCE(m.submission_sequence, 0) DESC, s.submitted_at DESC`,
       )
       .bind(projectId)
       .all<RawSubmissionJoinedRow>();
@@ -1746,7 +1729,7 @@ export class SubmissionWorkflowService {
 
   async getLatestSubmissionSummariesByProjectIds(
     actor: ActorIdentity,
-    projectIds: string[]
+    projectIds: string[],
   ): Promise<Map<string, { state: SubmissionWorkflowState; submittedAt: string }>> {
     this.assertActiveActor(actor);
 
@@ -1791,7 +1774,7 @@ export class SubmissionWorkflowService {
              LEFT JOIN submission_records_meta m ON m.submission_id = s.id
              WHERE s.project_id IN (${placeholders})${orgFilterSql}
            )
-           WHERE rn = 1`
+           WHERE rn = 1`,
         )
         .bind(...bindings)
         .all<{
@@ -1819,10 +1802,7 @@ export class SubmissionWorkflowService {
   // 3. STAFF TECHNICAL REVIEW QUEUE (PAGINATED, FILTERED, LIGHTWEIGHT)
   // ============================================================================
 
-  async listStaffReviewQueue(
-    actor: ActorIdentity,
-    rawFilter?: StaffQueueFilterInput
-  ): Promise<StaffReviewQueuePage> {
+  async listStaffReviewQueue(actor: ActorIdentity, rawFilter?: StaffQueueFilterInput): Promise<StaffReviewQueuePage> {
     this.assertActiveActor(actor);
     if (!identityAccessService.canReviewSubmission(actor)) {
       await this.store.recordEvent({
@@ -1833,9 +1813,7 @@ export class SubmissionWorkflowService {
         summary: `Rejected non-staff access to RUN APPAREL Review Queue by ${actor.userId} (${actor.role})`,
         metadata: {},
       });
-      throw new AuthorizationError(
-        'Only RUN APPAREL Staff or Administrators may access the Technical Review Queue.'
-      );
+      throw new AuthorizationError('Only RUN APPAREL Staff or Administrators may access the Technical Review Queue.');
     }
 
     const filter = StaffQueueFilterSchema.parse(rawFilter ?? {});
@@ -1843,9 +1821,7 @@ export class SubmissionWorkflowService {
     // 1. Compute global state and organization facets via lightweight SQL GROUP BY
     //    (never reads immutable_payload_json or child tables).
     const [stateFacetRows, orgFacetRows] = await Promise.all([
-      this.store.driver
-        .prepare(REVIEW_QUEUE_STATE_FACETS_SQL)
-        .all<{ submission_state: string; cnt: number }>(),
+      this.store.driver.prepare(REVIEW_QUEUE_STATE_FACETS_SQL).all<{ submission_state: string; cnt: number }>(),
       this.store.driver
         .prepare(REVIEW_QUEUE_ORG_FACETS_SQL)
         .all<{ organization_id: string; org_name_lookup: string | null; cnt: number }>(),
@@ -1867,10 +1843,7 @@ export class SubmissionWorkflowService {
       const cnt = Number(row.cnt ?? 0);
       stateCounts.all += cnt;
       stateCounts[row.submission_state] = (stateCounts[row.submission_state] ?? 0) + cnt;
-      if (
-        row.submission_state === 'submitted_awaiting_review' ||
-        row.submission_state === 'in_technical_review'
-      ) {
+      if (row.submission_state === 'submitted_awaiting_review' || row.submission_state === 'in_technical_review') {
         stateCounts.active_queue += cnt;
       }
     }
@@ -1937,7 +1910,7 @@ export class SubmissionWorkflowService {
         hydrateSummaryRow({
           ...row,
           org_name_lookup: orgNameLookupById.get(row.project_org_id) ?? null,
-        })
+        }),
       );
     }
 
@@ -1960,7 +1933,7 @@ export class SubmissionWorkflowService {
 
   private async authorizeSubmissionRead(
     actor: ActorIdentity,
-    submissionId: string
+    submissionId: string,
   ): Promise<{
     summary: EnrichedSubmissionSummary;
     immutablePayloadJson: string;
@@ -1976,8 +1949,7 @@ export class SubmissionWorkflowService {
     }
 
     const isStaffOrAdmin = identityAccessService.canReviewSubmission(actor);
-    const isOwningCustomer =
-      actor.role === 'customer' && actor.organizationId === summary.organizationId;
+    const isOwningCustomer = actor.role === 'customer' && actor.organizationId === summary.organizationId;
 
     if (!isStaffOrAdmin && !isOwningCustomer) {
       await this.store.recordEvent({
@@ -1989,9 +1961,7 @@ export class SubmissionWorkflowService {
         summary: `Rejected cross-tenant submission inspection (${submissionId}) by ${actor.userId} (${actor.organizationId})`,
         metadata: { submissionId, owningOrgId: summary.organizationId },
       });
-      throw new AuthorizationError(
-        'Access denied: you are not authorized to inspect this submission.'
-      );
+      throw new AuthorizationError('Access denied: you are not authorized to inspect this submission.');
     }
 
     const raw = await this.store.driver
@@ -1999,7 +1969,7 @@ export class SubmissionWorkflowService {
         `SELECT s.immutable_payload_json, m.submitted_pdf_r2_key, m.pdf_config_json
          FROM submissions s
          LEFT JOIN submission_records_meta m ON m.submission_id = s.id
-         WHERE s.id = ?`
+         WHERE s.id = ?`,
       )
       .bind(submissionId)
       .first<{ immutable_payload_json: string; submitted_pdf_r2_key: string | null; pdf_config_json: string }>();
@@ -2016,14 +1986,8 @@ export class SubmissionWorkflowService {
     };
   }
 
-  async getSubmissionDetail(
-    actor: ActorIdentity,
-    submissionId: string
-  ): Promise<SubmissionDetailPayload> {
-    const { summary, immutablePayloadJson } = await this.authorizeSubmissionRead(
-      actor,
-      submissionId
-    );
+  async getSubmissionDetail(actor: ActorIdentity, submissionId: string): Promise<SubmissionDetailPayload> {
+    const { summary, immutablePayloadJson } = await this.authorizeSubmissionRead(actor, submissionId);
 
     const snapshotProject = migrateProjectSchema(JSON.parse(immutablePayloadJson));
     const validationReport = validateTechPackProject(snapshotProject);
@@ -2071,7 +2035,7 @@ export class SubmissionWorkflowService {
   async startTechnicalReview(
     actor: ActorIdentity,
     submissionId: string,
-    options?: { expectedStateVersion?: number; idempotencyKey?: string }
+    options?: { expectedStateVersion?: number; idempotencyKey?: string },
   ): Promise<{ submission: EnrichedSubmissionSummary; decision: SubmissionReviewDecisionRecord }> {
     this.assertActiveActor(actor);
     await this.ensureMetaRowExistsForLegacySubmission(submissionId);
@@ -2083,9 +2047,7 @@ export class SubmissionWorkflowService {
     // Check idempotency replay first
     if (options?.idempotencyKey) {
       const existingDec = await this.store.driver
-        .prepare(
-          'SELECT id FROM submission_review_decisions WHERE submission_id = ? AND idempotency_key = ?'
-        )
+        .prepare('SELECT id FROM submission_review_decisions WHERE submission_id = ? AND idempotency_key = ?')
         .bind(submissionId, options.idempotencyKey)
         .first<{ id: string }>();
       if (existingDec) {
@@ -2118,16 +2080,13 @@ export class SubmissionWorkflowService {
       }
       throw new InvalidWorkflowTransitionError(
         validation.errorMessage || 'Invalid workflow transition.',
-        validation.errorCode
+        validation.errorCode,
       );
     }
 
-    if (
-      typeof options?.expectedStateVersion === 'number' &&
-      options.expectedStateVersion !== current.stateVersion
-    ) {
+    if (typeof options?.expectedStateVersion === 'number' && options.expectedStateVersion !== current.stateVersion) {
       throw new OptimisticConcurrencyError(
-        `Submission state changed concurrently (expected version ${options.expectedStateVersion}, current ${current.stateVersion}). Refresh before retrying.`
+        `Submission state changed concurrently (expected version ${options.expectedStateVersion}, current ${current.stateVersion}). Refresh before retrying.`,
       );
     }
 
@@ -2147,7 +2106,7 @@ export class SubmissionWorkflowService {
                assigned_at = ?,
                state_version = state_version + 1,
                updated_at = ?
-           WHERE submission_id = ? AND state_version = ?`
+           WHERE submission_id = ? AND state_version = ?`,
         )
         .bind(assignUserId, assignName, assignedAt, now, submissionId, current.stateVersion),
       this.store.driver
@@ -2157,7 +2116,7 @@ export class SubmissionWorkflowService {
             reviewer_name, reviewer_role, decision, from_state, to_state,
             rationale, associated_feedback_ids_json, idempotency_key, created_at
           ) SELECT ?, ?, ?, ?, ?, ?, ?, 'review_started', ?, 'in_technical_review', ?, '[]', ?, ?
-            WHERE changes() = 1`
+            WHERE changes() = 1`,
         )
         .bind(
           decisionId,
@@ -2170,13 +2129,13 @@ export class SubmissionWorkflowService {
           current.submissionState,
           `Technical review started by ${actor.displayName}.`,
           options?.idempotencyKey ?? null,
-          now
+          now,
         ),
     ]);
 
     if (Number(results[0].changes) === 0) {
       throw new OptimisticConcurrencyError(
-        'Submission was updated concurrently by another reviewer. Refresh and retry.'
+        'Submission was updated concurrently by another reviewer. Refresh and retry.',
       );
     }
 
@@ -2202,7 +2161,10 @@ export class SubmissionWorkflowService {
       idempotencyKey: `notif:review_started:${submissionId}:${decisionId}`,
     });
 
-    const updated = (await this.getSummaryByIdInternal(submissionId))!;
+    const updated = await this.getSummaryByIdInternal(submissionId);
+    if (!updated) {
+      throw new NotFoundError(`Submission "${submissionId}" not found.`);
+    }
     const decisions = await this.listDecisionsInternal(submissionId);
     return {
       submission: updated,
@@ -2213,7 +2175,7 @@ export class SubmissionWorkflowService {
   async assignReviewer(
     actor: ActorIdentity,
     submissionId: string,
-    rawInput: AssignReviewerRequest
+    rawInput: AssignReviewerRequest,
   ): Promise<EnrichedSubmissionSummary> {
     this.assertActiveActor(actor);
     if (!identityAccessService.canReviewSubmission(actor)) {
@@ -2227,12 +2189,9 @@ export class SubmissionWorkflowService {
       throw new NotFoundError(`Submission "${submissionId}" not found.`);
     }
 
-    if (
-      typeof input.expectedStateVersion === 'number' &&
-      input.expectedStateVersion !== current.stateVersion
-    ) {
+    if (typeof input.expectedStateVersion === 'number' && input.expectedStateVersion !== current.stateVersion) {
       throw new OptimisticConcurrencyError(
-        `Submission state changed concurrently (expected version ${input.expectedStateVersion}, current ${current.stateVersion}).`
+        `Submission state changed concurrently (expected version ${input.expectedStateVersion}, current ${current.stateVersion}).`,
       );
     }
 
@@ -2273,7 +2232,7 @@ export class SubmissionWorkflowService {
                assigned_at = ?,
                state_version = state_version + 1,
                updated_at = ?
-           WHERE submission_id = ? AND state_version = ?`
+           WHERE submission_id = ? AND state_version = ?`,
         )
         .bind(
           input.reviewerUserId,
@@ -2281,7 +2240,7 @@ export class SubmissionWorkflowService {
           input.reviewerUserId ? now : null,
           now,
           submissionId,
-          current.stateVersion
+          current.stateVersion,
         ),
       this.store.driver
         .prepare(
@@ -2290,7 +2249,7 @@ export class SubmissionWorkflowService {
             reviewer_name, reviewer_role, decision, from_state, to_state,
             rationale, associated_feedback_ids_json, idempotency_key, created_at
           ) SELECT ?, ?, ?, ?, ?, ?, ?, 'reassigned', ?, ?, ?, '[]', NULL, ?
-            WHERE changes() = 1`
+            WHERE changes() = 1`,
         )
         .bind(
           decisionId,
@@ -2305,13 +2264,13 @@ export class SubmissionWorkflowService {
           input.reviewerUserId
             ? `Assigned to ${resolvedReviewerName}${input.note ? `: ${input.note}` : ''}`
             : `Unassigned reviewer${input.note ? `: ${input.note}` : ''}`,
-          now
+          now,
         ),
     ]);
 
     if (Number(results[0].changes) === 0) {
       throw new OptimisticConcurrencyError(
-        'Submission was updated concurrently by another reviewer. Refresh and retry.'
+        'Submission was updated concurrently by another reviewer. Refresh and retry.',
       );
     }
 
@@ -2345,13 +2304,17 @@ export class SubmissionWorkflowService {
       });
     }
 
-    return (await this.getSummaryByIdInternal(submissionId))!;
+    const updated = await this.getSummaryByIdInternal(submissionId);
+    if (!updated) {
+      throw new NotFoundError(`Submission "${submissionId}" not found.`);
+    }
+    return updated;
   }
 
   async recordReviewDecision(
     actor: ActorIdentity,
     submissionId: string,
-    rawInput: RecordReviewDecisionRequest
+    rawInput: RecordReviewDecisionRequest,
   ): Promise<{
     submission: EnrichedSubmissionSummary;
     decision: SubmissionReviewDecisionRecord;
@@ -2369,9 +2332,7 @@ export class SubmissionWorkflowService {
     // 1. Check idempotency key replay
     if (input.idempotencyKey) {
       const existingDec = await this.store.driver
-        .prepare(
-          'SELECT id FROM submission_review_decisions WHERE submission_id = ? AND idempotency_key = ?'
-        )
+        .prepare('SELECT id FROM submission_review_decisions WHERE submission_id = ? AND idempotency_key = ?')
         .bind(submissionId, input.idempotencyKey)
         .first<{ id: string }>();
       if (existingDec) {
@@ -2412,17 +2373,14 @@ export class SubmissionWorkflowService {
       }
       throw new InvalidWorkflowTransitionError(
         validation.errorMessage || 'Invalid review transition.',
-        validation.errorCode
+        validation.errorCode,
       );
     }
 
     // 3. Optimistic concurrency check against concurrent reviewers (Prompt 09 §20)
-    if (
-      typeof input.expectedStateVersion === 'number' &&
-      input.expectedStateVersion !== current.stateVersion
-    ) {
+    if (typeof input.expectedStateVersion === 'number' && input.expectedStateVersion !== current.stateVersion) {
       throw new OptimisticConcurrencyError(
-        `Submission was modified concurrently (expected stateVersion ${input.expectedStateVersion}, current ${current.stateVersion}). Refresh to inspect the latest review state before submitting your decision.`
+        `Submission was modified concurrently (expected stateVersion ${input.expectedStateVersion}, current ${current.stateVersion}). Refresh to inspect the latest review state before submitting your decision.`,
       );
     }
 
@@ -2460,17 +2418,9 @@ export class SubmissionWorkflowService {
                assigned_at = COALESCE(assigned_at, ?),
                state_version = state_version + 1,
                updated_at = ?
-           WHERE submission_id = ? AND state_version = ?`
+           WHERE submission_id = ? AND state_version = ?`,
         )
-        .bind(
-          nextState,
-          actor.userId,
-          actor.displayName,
-          now,
-          now,
-          submissionId,
-          current.stateVersion
-        ),
+        .bind(nextState, actor.userId, actor.displayName, now, now, submissionId, current.stateVersion),
       // The history entry is written only when the guarded save above changed a row, and the
       // legacy status below changes only when that entry exists, so a lost race writes nothing.
       this.store.driver
@@ -2480,7 +2430,7 @@ export class SubmissionWorkflowService {
             reviewer_name, reviewer_role, decision, from_state, to_state,
             rationale, associated_feedback_ids_json, idempotency_key, created_at
           ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-            WHERE changes() = 1`
+            WHERE changes() = 1`,
         )
         .bind(
           decisionId,
@@ -2496,13 +2446,13 @@ export class SubmissionWorkflowService {
           input.rationale.trim(),
           JSON.stringify(input.associatedFeedbackIds),
           input.idempotencyKey ?? null,
-          now
+          now,
         ),
       this.store.driver
         .prepare(
           `UPDATE submissions
            SET review_status = ?, feedback_json = ?
-           WHERE id = ? AND EXISTS (SELECT 1 FROM submission_review_decisions WHERE id = ?)`
+           WHERE id = ? AND EXISTS (SELECT 1 FROM submission_review_decisions WHERE id = ?)`,
         )
         .bind(legacyReviewStatus, JSON.stringify(legacyFeedback), submissionId, decisionId),
     ];
@@ -2510,7 +2460,7 @@ export class SubmissionWorkflowService {
     const results = await this.store.driver.batch(batchStmts);
     if (Number(results[0].changes) === 0) {
       throw new OptimisticConcurrencyError(
-        'Concurrent review update detected. Reload the submission and verify the latest decision.'
+        'Concurrent review update detected. Reload the submission and verify the latest decision.',
       );
     }
 
@@ -2558,7 +2508,10 @@ export class SubmissionWorkflowService {
       idempotencyKey: `notif:decision:${submissionId}:${decisionId}`,
     });
 
-    const updated = (await this.getSummaryByIdInternal(submissionId))!;
+    const updated = await this.getSummaryByIdInternal(submissionId);
+    if (!updated) {
+      throw new NotFoundError(`Submission "${submissionId}" not found.`);
+    }
     const decisions = await this.listDecisionsInternal(submissionId);
     return {
       submission: updated,
@@ -2570,7 +2523,7 @@ export class SubmissionWorkflowService {
   async withdrawSubmission(
     actor: ActorIdentity,
     submissionId: string,
-    rawInput: WithdrawSubmissionRequest
+    rawInput: WithdrawSubmissionRequest,
   ): Promise<EnrichedSubmissionSummary> {
     this.assertActiveActor(actor);
     const input = WithdrawSubmissionRequestSchema.parse(rawInput);
@@ -2604,16 +2557,13 @@ export class SubmissionWorkflowService {
       }
       throw new InvalidWorkflowTransitionError(
         validation.errorMessage || 'Cannot withdraw submission from its current state.',
-        validation.errorCode
+        validation.errorCode,
       );
     }
 
-    if (
-      typeof input.expectedStateVersion === 'number' &&
-      input.expectedStateVersion !== current.stateVersion
-    ) {
+    if (typeof input.expectedStateVersion === 'number' && input.expectedStateVersion !== current.stateVersion) {
       throw new OptimisticConcurrencyError(
-        `Submission state changed concurrently (expected version ${input.expectedStateVersion}, current ${current.stateVersion}).`
+        `Submission state changed concurrently (expected version ${input.expectedStateVersion}, current ${current.stateVersion}).`,
       );
     }
 
@@ -2631,7 +2581,7 @@ export class SubmissionWorkflowService {
                retention_policy_state = 'retained_immutable',
                state_version = state_version + 1,
                updated_at = ?
-           WHERE submission_id = ? AND state_version = ?`
+           WHERE submission_id = ? AND state_version = ?`,
         )
         .bind(now, actor.userId, input.reason.trim(), now, submissionId, current.stateVersion),
       this.store.driver
@@ -2641,7 +2591,7 @@ export class SubmissionWorkflowService {
             reviewer_name, reviewer_role, decision, from_state, to_state,
             rationale, associated_feedback_ids_json, idempotency_key, created_at
           ) SELECT ?, ?, ?, ?, ?, ?, ?, 'withdrawn', ?, 'withdrawn', ?, '[]', NULL, ?
-            WHERE changes() = 1`
+            WHERE changes() = 1`,
         )
         .bind(
           decisionId,
@@ -2653,7 +2603,7 @@ export class SubmissionWorkflowService {
           actor.role,
           current.submissionState,
           input.reason.trim(),
-          now
+          now,
         ),
     ]);
 
@@ -2683,13 +2633,17 @@ export class SubmissionWorkflowService {
       idempotencyKey: `notif:withdrawn:${submissionId}:${decisionId}`,
     });
 
-    return (await this.getSummaryByIdInternal(submissionId))!;
+    const updated = await this.getSummaryByIdInternal(submissionId);
+    if (!updated) {
+      throw new NotFoundError(`Submission "${submissionId}" not found.`);
+    }
+    return updated;
   }
 
   async archiveSubmission(
     actor: ActorIdentity,
     submissionId: string,
-    options?: { note?: string; expectedStateVersion?: number }
+    options?: { note?: string; expectedStateVersion?: number },
   ): Promise<EnrichedSubmissionSummary> {
     this.assertActiveActor(actor);
     await this.ensureMetaRowExistsForLegacySubmission(submissionId);
@@ -2717,20 +2671,19 @@ export class SubmissionWorkflowService {
         metadata: { submissionId, currentState: current.submissionState },
       });
       if (validation.errorCode === 'FORBIDDEN_ACTOR') {
-        throw new AuthorizationError(validation.errorMessage || 'Only RUN APPAREL staff/admin may archive submissions.');
+        throw new AuthorizationError(
+          validation.errorMessage || 'Only RUN APPAREL staff/admin may archive submissions.',
+        );
       }
       throw new InvalidWorkflowTransitionError(
         validation.errorMessage || 'Cannot archive submission from its current state.',
-        validation.errorCode
+        validation.errorCode,
       );
     }
 
-    if (
-      typeof options?.expectedStateVersion === 'number' &&
-      options.expectedStateVersion !== current.stateVersion
-    ) {
+    if (typeof options?.expectedStateVersion === 'number' && options.expectedStateVersion !== current.stateVersion) {
       throw new OptimisticConcurrencyError(
-        `Submission state changed concurrently (expected version ${options.expectedStateVersion}, current ${current.stateVersion}).`
+        `Submission state changed concurrently (expected version ${options.expectedStateVersion}, current ${current.stateVersion}).`,
       );
     }
 
@@ -2745,7 +2698,7 @@ export class SubmissionWorkflowService {
                retention_policy_state = 'archived_retained',
                state_version = state_version + 1,
                updated_at = ?
-           WHERE submission_id = ? AND state_version = ?`
+           WHERE submission_id = ? AND state_version = ?`,
         )
         .bind(now, submissionId, current.stateVersion),
       this.store.driver
@@ -2755,7 +2708,7 @@ export class SubmissionWorkflowService {
             reviewer_name, reviewer_role, decision, from_state, to_state,
             rationale, associated_feedback_ids_json, idempotency_key, created_at
           ) SELECT ?, ?, ?, ?, ?, ?, ?, 'archived', ?, 'archived', ?, '[]', NULL, ?
-            WHERE changes() = 1`
+            WHERE changes() = 1`,
         )
         .bind(
           decisionId,
@@ -2767,7 +2720,7 @@ export class SubmissionWorkflowService {
           actor.role,
           current.submissionState,
           options?.note?.trim() || 'Archived from active review queue; immutable snapshot retained.',
-          now
+          now,
         ),
     ]);
 
@@ -2785,7 +2738,11 @@ export class SubmissionWorkflowService {
       metadata: { submissionId },
     });
 
-    return (await this.getSummaryByIdInternal(submissionId))!;
+    const updated = await this.getSummaryByIdInternal(submissionId);
+    if (!updated) {
+      throw new NotFoundError(`Submission "${submissionId}" not found.`);
+    }
+    return updated;
   }
 
   // ============================================================================
@@ -2795,7 +2752,7 @@ export class SubmissionWorkflowService {
   async createFeedbackItem(
     actor: ActorIdentity,
     submissionId: string,
-    rawInput: CreateFeedbackRequestInput
+    rawInput: CreateFeedbackRequestInput,
   ): Promise<StructuredFeedbackItem> {
     this.assertActiveActor(actor);
     if (!identityAccessService.canReviewSubmission(actor)) {
@@ -2808,35 +2765,35 @@ export class SubmissionWorkflowService {
         metadata: { submissionId },
       });
       throw new AuthorizationError(
-        'Only RUN APPAREL Staff or Administrators can author structured technical review feedback.'
+        'Only RUN APPAREL Staff or Administrators can author structured technical review feedback.',
       );
     }
 
     const input = CreateFeedbackRequestSchema.parse(rawInput);
-    const { summary, immutablePayloadJson } = await this.authorizeSubmissionRead(
-      actor,
-      submissionId
-    );
+    const { summary, immutablePayloadJson } = await this.authorizeSubmissionRead(actor, submissionId);
     const snapshotProject = migrateProjectSchema(JSON.parse(immutablePayloadJson));
 
     // Validate drawing reference exists in the frozen snapshot (NEVER mutates drawing geometry)
-    if (input.drawingRef) {
-      const targetDrawing = snapshotProject.drawings.find(
-        (d) => d.id === input.drawingRef!.drawingId
-      );
+    const drawingRef = input.drawingRef;
+    if (drawingRef) {
+      const targetDrawing = snapshotProject.drawings.find((d) => d.id === drawingRef.drawingId);
       if (!targetDrawing) {
         throw new Error(
-          `Referenced drawing "${input.drawingRef.drawingId}" was not found in Submission #${summary.submissionSequence}.`
+          `Referenced drawing "${drawingRef.drawingId}" was not found in Submission #${summary.submissionSequence}.`,
         );
       }
-      if (!input.drawingRef.drawingTitle) {
-        input.drawingRef.drawingTitle = targetDrawing.title;
+      if (!drawingRef.drawingTitle) {
+        drawingRef.drawingTitle = targetDrawing.title;
       }
     }
 
     const now = new Date().toISOString();
     const feedbackId = input.idempotencyKey
-      ? `fbk_${crypto.createHash('sha256').update(JSON.stringify([submissionId, actor.userId, input.idempotencyKey])).digest('hex').slice(0, 32)}`
+      ? `fbk_${crypto
+          .createHash('sha256')
+          .update(JSON.stringify([submissionId, actor.userId, input.idempotencyKey]))
+          .digest('hex')
+          .slice(0, 32)}`
       : `fbk_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
     const initialHistory: FeedbackResolutionHistoryEntry[] = [
       {
@@ -2867,7 +2824,7 @@ export class SubmissionWorkflowService {
           ?, ?, ?, 'open',
           'pending', 'unverified',
           '', ?, ?, ?
-        ) ON CONFLICT(id) DO NOTHING`
+        ) ON CONFLICT(id) DO NOTHING`,
       )
       .bind(
         feedbackId,
@@ -2890,7 +2847,7 @@ export class SubmissionWorkflowService {
         JSON.stringify(input.evidenceAssetIds),
         JSON.stringify(initialHistory),
         now,
-        now
+        now,
       )
       .run();
 
@@ -2933,14 +2890,18 @@ export class SubmissionWorkflowService {
     });
 
     const items = await this.listFeedbackInternal(submissionId);
-    return items.find((f) => f.id === feedbackId)!;
+    const created = items.find((f) => f.id === feedbackId);
+    if (!created) {
+      throw new NotFoundError(`Feedback item "${feedbackId}" not found on submission "${submissionId}".`);
+    }
+    return created;
   }
 
   async respondToFeedbackItem(
     actor: ActorIdentity,
     submissionId: string,
     feedbackId: string,
-    rawInput: CustomerRespondFeedbackRequest
+    rawInput: CustomerRespondFeedbackRequest,
   ): Promise<StructuredFeedbackItem> {
     this.assertActiveActor(actor);
     const input = CustomerRespondFeedbackRequestSchema.parse(rawInput);
@@ -2957,7 +2918,7 @@ export class SubmissionWorkflowService {
         metadata: { submissionId, feedbackId },
       });
       throw new AuthorizationError(
-        'Only the owning Customer organization can submit customer responses to technical feedback.'
+        'Only the owning Customer organization can submit customer responses to technical feedback.',
       );
     }
 
@@ -2970,13 +2931,17 @@ export class SubmissionWorkflowService {
     const responseEventId = input.idempotencyKey
       ? `fhe_${sha256Hex(JSON.stringify([submissionId, feedbackId, actor.userId, input.idempotencyKey])).slice(0, 32)}`
       : `fhe_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
-    if (target.resolutionHistory.some(entry => entry.id === responseEventId)) return target;
+    if (target.resolutionHistory.some((entry) => entry.id === responseEventId)) return target;
 
     const now = new Date().toISOString();
     const nextStatus: StructuredFeedbackItem['status'] =
-      target.reviewerVerificationStatus === 'verified_resolved' ? target.status :
-        input.customerResponseStatus === 'addressed_by_customer' ? 'customer_addressed' :
-          target.status === 'customer_addressed' ? 'open' : target.status;
+      target.reviewerVerificationStatus === 'verified_resolved'
+        ? target.status
+        : input.customerResponseStatus === 'addressed_by_customer'
+          ? 'customer_addressed'
+          : target.status === 'customer_addressed'
+            ? 'open'
+            : target.status;
     const nextHistory: FeedbackResolutionHistoryEntry[] = [
       ...target.resolutionHistory,
       {
@@ -3002,7 +2967,7 @@ export class SubmissionWorkflowService {
              customer_responded_at = ?,
              resolution_history_json = ?,
              updated_at = ?
-         WHERE id = ? AND submission_id = ? AND json_array_length(resolution_history_json) = ?`
+         WHERE id = ? AND submission_id = ? AND json_array_length(resolution_history_json) = ?`,
       )
       .bind(
         nextStatus,
@@ -3015,13 +2980,13 @@ export class SubmissionWorkflowService {
         now,
         feedbackId,
         submissionId,
-        target.resolutionHistory.length
+        target.resolutionHistory.length,
       )
       .run();
 
     if (Number(updated.changes) !== 1) {
-      const latest = (await this.listFeedbackInternal(submissionId)).find(item => item.id === feedbackId);
-      if (latest?.resolutionHistory.some(entry => entry.id === responseEventId)) return latest;
+      const latest = (await this.listFeedbackInternal(submissionId)).find((item) => item.id === feedbackId);
+      if (latest?.resolutionHistory.some((entry) => entry.id === responseEventId)) return latest;
       throw new OptimisticConcurrencyError('This feedback changed while you replied. Try saving your reply again.');
     }
 
@@ -3053,19 +3018,23 @@ export class SubmissionWorkflowService {
     });
 
     const refreshed = await this.listFeedbackInternal(submissionId);
-    return refreshed.find((f) => f.id === feedbackId)!;
+    const saved = refreshed.find((f) => f.id === feedbackId);
+    if (!saved) {
+      throw new NotFoundError(`Feedback item "${feedbackId}" not found on submission "${submissionId}".`);
+    }
+    return saved;
   }
 
   async verifyFeedbackItem(
     actor: ActorIdentity,
     submissionId: string,
     feedbackId: string,
-    rawInput: StaffVerifyFeedbackRequest
+    rawInput: StaffVerifyFeedbackRequest,
   ): Promise<StructuredFeedbackItem> {
     this.assertActiveActor(actor);
     if (!identityAccessService.canReviewSubmission(actor)) {
       throw new AuthorizationError(
-        'Only RUN APPAREL Staff or Administrators can verify or close technical feedback items.'
+        'Only RUN APPAREL Staff or Administrators can verify or close technical feedback items.',
       );
     }
 
@@ -3079,8 +3048,7 @@ export class SubmissionWorkflowService {
 
     const now = new Date().toISOString();
     const resolvedStatus: StructuredFeedbackItem['status'] =
-      input.status ??
-      (input.reviewerVerificationStatus === 'verified_resolved' ? 'reviewer_verified' : 'open');
+      input.status ?? (input.reviewerVerificationStatus === 'verified_resolved' ? 'reviewer_verified' : 'open');
 
     const isVerified = input.reviewerVerificationStatus === 'verified_resolved';
     const nextHistory: FeedbackResolutionHistoryEntry[] = [
@@ -3111,7 +3079,7 @@ export class SubmissionWorkflowService {
              resolved_at = ?,
              resolution_history_json = ?,
              updated_at = ?
-         WHERE id = ? AND submission_id = ? AND json_array_length(resolution_history_json) = ?`
+         WHERE id = ? AND submission_id = ? AND json_array_length(resolution_history_json) = ?`,
       )
       .bind(
         resolvedStatus,
@@ -3123,11 +3091,13 @@ export class SubmissionWorkflowService {
         now,
         feedbackId,
         submissionId,
-        target.resolutionHistory.length
+        target.resolutionHistory.length,
       )
       .run();
     if (Number(updated.changes) !== 1) {
-      throw new OptimisticConcurrencyError('This feedback changed while you checked it. Refresh the review and try again.');
+      throw new OptimisticConcurrencyError(
+        'This feedback changed while you checked it. Refresh the review and try again.',
+      );
     }
 
     await this.store.recordEvent({
@@ -3146,22 +3116,30 @@ export class SubmissionWorkflowService {
     });
 
     const refreshed = await this.listFeedbackInternal(submissionId);
-    return refreshed.find((f) => f.id === feedbackId)!;
+    const saved = refreshed.find((f) => f.id === feedbackId);
+    if (!saved) {
+      throw new NotFoundError(`Feedback item "${feedbackId}" not found on submission "${submissionId}".`);
+    }
+    return saved;
   }
 
   // ============================================================================
   // 7. IMMUTABLE SUBMITTED PDF, SEPARATE REVIEW SUMMARY PDF & FROZEN ASSETS
   // ============================================================================
 
-  async downloadSubmittedReadingCopy(actor: ActorIdentity, submissionId: string): Promise<{
+  async downloadSubmittedReadingCopy(
+    actor: ActorIdentity,
+    submissionId: string,
+  ): Promise<{
     fileName: string;
     html: string;
   }> {
     const { summary, immutablePayloadJson, pdfConfigJson } = await this.authorizeSubmissionRead(actor, submissionId);
     const fileName = `${sanitizeSegment(summary.styleCode || 'techpack', 40)}_Sub${summary.submissionSequence}_Rev${summary.submittedRevision}_Reading_copy.html`;
-    const saved = await this.store.driver.prepare(
-      'SELECT immutable_r2_key, sha256_hex FROM submission_reading_copies WHERE submission_id = ?'
-    ).bind(submissionId).first<{ immutable_r2_key: string; sha256_hex: string }>();
+    const saved = await this.store.driver
+      .prepare('SELECT immutable_r2_key, sha256_hex FROM submission_reading_copies WHERE submission_id = ?')
+      .bind(submissionId)
+      .first<{ immutable_r2_key: string; sha256_hex: string }>();
     if (saved) {
       const object = await this.r2Driver.get(saved.immutable_r2_key);
       if (!object || sha256Hex(object.body) !== saved.sha256_hex) {
@@ -3175,22 +3153,33 @@ export class SubmissionWorkflowService {
     }
     const savedConfig = JSON.parse(pdfConfigJson);
     // Older submissions saved no print settings and were made with the full pack, so they keep it.
-    const config = Object.keys(savedConfig).length === 0
-      ? createDefaultPdfConfigurationForPreset('comprehensive_factory_tech_pack')
-      : PdfDocumentConfigurationSchema.parse(savedConfig);
+    const config =
+      Object.keys(savedConfig).length === 0
+        ? createDefaultPdfConfigurationForPreset('comprehensive_factory_tech_pack')
+        : PdfDocumentConfigurationSchema.parse(savedConfig);
     const project = migrateProjectSchema(JSON.parse(immutablePayloadJson));
     config.showSupplierNames ??= await this.store.supplierNamesShownByDefault(project.organizationId);
     const captured = captureConsistentExportSource({
-      project, revisions: [], sourceType: 'submitted_snapshot', sourceReferenceId: submissionId,
+      project,
+      revisions: [],
+      sourceType: 'submitted_snapshot',
+      sourceReferenceId: submissionId,
       submissionSequence: summary.submissionSequence,
       explicitSubmissionState: 'submitted_awaiting_review',
       useProvidedProject: true,
-      submissions: [{
-        id: submissionId, projectId: summary.projectId, submittedRevision: summary.submittedRevision,
-        submittedByUserId: summary.submittedByUserId, submittedByName: summary.submittedByName,
-        submittedAt: summary.submittedAt, customerNotes: summary.customerNotes,
-        reviewStatus: 'pending_staff_review', feedbackEntries: [],
-      }],
+      submissions: [
+        {
+          id: submissionId,
+          projectId: summary.projectId,
+          submittedRevision: summary.submittedRevision,
+          submittedByUserId: summary.submittedByUserId,
+          submittedByName: summary.submittedByName,
+          submittedAt: summary.submittedAt,
+          customerNotes: summary.customerNotes,
+          reviewStatus: 'pending_staff_review',
+          feedbackEntries: [],
+        },
+      ],
     });
     captured.capturedAt = summary.submittedAt;
     const layout = buildTypedDocumentLayoutModel(captured, config, summary.submittedByName);
@@ -3199,7 +3188,7 @@ export class SubmissionWorkflowService {
 
   async downloadSubmittedPdf(
     actor: ActorIdentity,
-    submissionId: string
+    submissionId: string,
   ): Promise<{
     pdfBytes: Uint8Array;
     fileName: string;
@@ -3211,21 +3200,21 @@ export class SubmissionWorkflowService {
     const { summary, submittedPdfR2Key } = await this.authorizeSubmissionRead(actor, submissionId);
     if (!submittedPdfR2Key || !summary.submittedPdfSha256Hex) {
       throw new NotFoundError(
-        `Submission #${summary.submissionSequence} does not have an immutable submitted PDF stored.`
+        `Submission #${summary.submissionSequence} does not have an immutable submitted PDF stored.`,
       );
     }
 
     const obj = await this.r2Driver.get(submittedPdfR2Key);
     if (!obj) {
       throw new NotFoundError(
-        `Immutable submitted PDF binary for Submission #${summary.submissionSequence} could not be loaded from storage.`
+        `Immutable submitted PDF binary for Submission #${summary.submissionSequence} could not be loaded from storage.`,
       );
     }
 
     const actualSha = sha256Hex(obj.body);
     if (actualSha !== summary.submittedPdfSha256Hex) {
       throw new Error(
-        `Integrity mismatch on submitted PDF for ${submissionId}: expected SHA-256 ${summary.submittedPdfSha256Hex}, got ${actualSha}.`
+        `Integrity mismatch on submitted PDF for ${submissionId}: expected SHA-256 ${summary.submittedPdfSha256Hex}, got ${actualSha}.`,
       );
     }
 
@@ -3255,7 +3244,7 @@ export class SubmissionWorkflowService {
    */
   async generateReviewSummaryPdf(
     actor: ActorIdentity,
-    submissionId: string
+    submissionId: string,
   ): Promise<{
     pdfBytes: Uint8Array;
     fileName: string;
@@ -3267,14 +3256,16 @@ export class SubmissionWorkflowService {
     const { submission, decisions, feedbackItems, frozenAssets } = detail;
 
     const pdfDoc = await PDFDocument.create();
-    pdfDoc.setTitle(`Technical Review Summary | ${submission.styleCode} | Submission ${submission.submissionSequence}`, { showInWindowTitleBar: true });
+    pdfDoc.setTitle(
+      `Technical Review Summary | ${submission.styleCode} | Submission ${submission.submissionSequence}`,
+      { showInWindowTitleBar: true },
+    );
     pdfDoc.setAuthor('RUN APPAREL');
     const tags = beginPdfStructure(pdfDoc);
     const fontRegular = await embedPdfBodyFont(pdfDoc, 'Archivo-Regular');
     const fontBold = await embedPdfBodyFont(pdfDoc, 'Archivo-Bold');
     const fontMono = await embedPdfBodyFont(pdfDoc, 'IBMPlexMono-Regular');
     await installPdfLanguageFonts(pdfDoc, [fontRegular, fontBold, fontMono], { submission, decisions, feedbackItems });
-
 
     const pageWidth = 595.28;
     const pageHeight = 841.89;
@@ -3283,18 +3274,21 @@ export class SubmissionWorkflowService {
     let y = pageHeight - margin;
 
     const drawHeader = (pg: typeof page) => {
-      drawPdfText(pg, 
+      drawPdfText(
+        pg,
         preparePdfText(
-          `RUN APPAREL TECHNICAL REVIEW SUMMARY  |  ${submission.styleCode}  |  Submission #${submission.submissionSequence} (Rev ${submission.submittedRevision})`
+          `RUN APPAREL TECHNICAL REVIEW SUMMARY  |  ${submission.styleCode}  |  Submission #${submission.submissionSequence} (Rev ${submission.submittedRevision})`,
         ),
-        { role: 'Artifact', x: margin, y: pageHeight - 24, size: 8, font: fontBold, color: rgb(0.11, 0.1, 0.09) }
+        { role: 'Artifact', x: margin, y: pageHeight - 24, size: 8, font: fontBold, color: rgb(0.11, 0.1, 0.09) },
       );
-      markPdfDecoration(pg, () => pg.drawLine({
-        start: { x: margin, y: pageHeight - 30 },
-        end: { x: pageWidth - margin, y: pageHeight - 30 },
-        thickness: 0.75,
-        color: rgb(0.11, 0.1, 0.09),
-      }));
+      markPdfDecoration(pg, () =>
+        pg.drawLine({
+          start: { x: margin, y: pageHeight - 30 },
+          end: { x: pageWidth - margin, y: pageHeight - 30 },
+          thickness: 0.75,
+          color: rgb(0.11, 0.1, 0.09),
+        }),
+      );
     };
 
     drawHeader(page);
@@ -3310,7 +3304,14 @@ export class SubmissionWorkflowService {
 
     const drawLineText = (
       text: string,
-      opts?: { size?: number; bold?: boolean; mono?: boolean; color?: ReturnType<typeof rgb>; indent?: number; role?: 'H1' | 'H2' }
+      opts?: {
+        size?: number;
+        bold?: boolean;
+        mono?: boolean;
+        color?: ReturnType<typeof rgb>;
+        indent?: number;
+        role?: 'H1' | 'H2';
+      },
     ) => {
       const size = opts?.size ?? 9;
       const font = opts?.mono ? fontMono : opts?.bold ? fontBold : fontRegular;
@@ -3321,7 +3322,7 @@ export class SubmissionWorkflowService {
       const words = clean.split(/\s+/);
       let line = '';
       for (const w of words) {
-        if (measurePdfText(font, (line + ' ' + w).trim(), size) > maxWidth && line.length > 0) {
+        if (measurePdfText(font, `${line} ${w}`.trim(), size) > maxWidth && line.length > 0) {
           ensureSpace(size + 5);
           drawPdfText(page, line, { x: margin + indent, y, size, font, color, role: opts?.role });
           y -= size + 4;
@@ -3341,49 +3342,58 @@ export class SubmissionWorkflowService {
     drawLineText('TECHNICAL REVIEW STATUS & STRUCTURED FEEDBACK REPORT', { size: 13, bold: true, role: 'H1' });
     drawLineText(
       `Notice: This report is generated separately from the original immutable customer submission PDF (SHA-256: ${submission.submittedPdfSha256Hex?.slice(0, 16) || 'N/A'}...).`,
-      { size: 8, color: rgb(0.35, 0.33, 0.31) }
+      { size: 8, color: rgb(0.35, 0.33, 0.31) },
     );
     y -= 6;
 
     // Status disclosure box
     ensureSpace(88);
-    markPdfDecoration(page, () => page.drawRectangle({
-      x: margin,
-      y: y - 78,
-      width: pageWidth - margin * 2,
-      height: 78,
-      borderColor: rgb(0.11, 0.1, 0.09),
-      borderWidth: 1,
-      color: rgb(0.98, 0.976, 0.96),
-    }));
+    markPdfDecoration(page, () =>
+      page.drawRectangle({
+        x: margin,
+        y: y - 78,
+        width: pageWidth - margin * 2,
+        height: 78,
+        borderColor: rgb(0.11, 0.1, 0.09),
+        borderWidth: 1,
+        color: rgb(0.98, 0.976, 0.96),
+      }),
+    );
     const boxTop = y - 14;
-    drawPdfText(page, 
-      preparePdfText(`Product: ${submission.styleName} (${submission.styleCode})  |  Org: ${submission.organizationName}`),
-      { x: margin + 10, y: boxTop, size: 9, font: fontBold, color: rgb(0.11, 0.1, 0.09) }
-    );
-    drawPdfText(page, 
+    drawPdfText(
+      page,
       preparePdfText(
-        `Submission #${submission.submissionSequence}  |  Source Rev: Rev ${submission.submittedRevision}  |  Submitted: ${submission.submittedAt}`
+        `Product: ${submission.styleName} (${submission.styleCode})  |  Org: ${submission.organizationName}`,
       ),
-      { x: margin + 10, y: boxTop - 15, size: 8.5, font: fontMono, color: rgb(0.25, 0.24, 0.22) }
+      { x: margin + 10, y: boxTop, size: 9, font: fontBold, color: rgb(0.11, 0.1, 0.09) },
     );
-    drawPdfText(page, 
+    drawPdfText(
+      page,
       preparePdfText(
-        `Workflow State: ${SUBMISSION_STATE_LABELS[submission.submissionState].label}`
+        `Submission #${submission.submissionSequence}  |  Source Rev: Rev ${submission.submittedRevision}  |  Submitted: ${submission.submittedAt}`,
       ),
-      { x: margin + 10, y: boxTop - 31, size: 9, font: fontBold, color: rgb(0.11, 0.1, 0.09) }
+      { x: margin + 10, y: boxTop - 15, size: 8.5, font: fontMono, color: rgb(0.25, 0.24, 0.22) },
     );
-    drawPdfText(page, 
+    drawPdfText(page, preparePdfText(`Workflow State: ${SUBMISSION_STATE_LABELS[submission.submissionState].label}`), {
+      x: margin + 10,
+      y: boxTop - 31,
+      size: 9,
+      font: fontBold,
+      color: rgb(0.11, 0.1, 0.09),
+    });
+    drawPdfText(
+      page,
       preparePdfText(
-        `Factory / Sample Approval Status: ${submission.factoryApprovalStatus === 'factory_approved' ? 'FACTORY APPROVED' : 'NOT FACTORY APPROVED (Staff acceptance does not grant factory production approval)'}`
+        `Factory / Sample Approval Status: ${submission.factoryApprovalStatus === 'factory_approved' ? 'FACTORY APPROVED' : 'NOT FACTORY APPROVED (Staff acceptance does not grant factory production approval)'}`,
       ),
-      { x: margin + 10, y: boxTop - 47, size: 8.5, font: fontBold, color: rgb(0.65, 0.18, 0.12) }
+      { x: margin + 10, y: boxTop - 47, size: 8.5, font: fontBold, color: rgb(0.65, 0.18, 0.12) },
     );
-    drawPdfText(page, 
+    drawPdfText(
+      page,
       preparePdfText(
-        `Snapshot SHA-256: ${submission.snapshotSha256Hex.slice(0, 24)}...  |  Frozen Assets: ${frozenAssets.length}  |  Generated: ${new Date().toISOString()}`
+        `Snapshot SHA-256: ${submission.snapshotSha256Hex.slice(0, 24)}...  |  Frozen Assets: ${frozenAssets.length}  |  Generated: ${new Date().toISOString()}`,
       ),
-      { x: margin + 10, y: boxTop - 62, size: 7.5, font: fontMono, color: rgb(0.35, 0.33, 0.31) }
+      { x: margin + 10, y: boxTop - 62, size: 7.5, font: fontMono, color: rgb(0.35, 0.33, 0.31) },
     );
     y -= 92;
 
@@ -3403,7 +3413,7 @@ export class SubmissionWorkflowService {
       for (const d of decisions) {
         drawLineText(
           `[${d.createdAt}] ${d.decision.toUpperCase()} (${d.fromState} -> ${d.toState}) by ${d.reviewerName} (${d.reviewerRole})`,
-          { size: 8.5, bold: true }
+          { size: 8.5, bold: true },
         );
         if (d.rationale) {
           drawLineText(`Rationale: ${d.rationale}`, { size: 8.5, indent: 12 });
@@ -3429,7 +3439,7 @@ export class SubmissionWorkflowService {
         const fb = feedbackItems[i];
         drawLineText(
           `#${i + 1} [${fb.priority.toUpperCase()}] ${fb.category} — Section: ${fb.sectionId}${fb.entityCodeOrLabel ? ` | Target: ${fb.entityCodeOrLabel}` : ''} | Status: ${fb.status}`,
-          { size: 8.5, bold: true }
+          { size: 8.5, bold: true },
         );
         drawLineText(`Author: ${fb.authorName} (${fb.createdAt})`, {
           size: 8,
@@ -3446,18 +3456,18 @@ export class SubmissionWorkflowService {
         if (fb.drawingRef) {
           drawLineText(
             `Drawing Reference: ${fb.drawingRef.drawingTitle || fb.drawingRef.drawingId} (${fb.drawingRef.viewType})${fb.drawingRef.pointX !== undefined ? ` @ (${Math.round(fb.drawingRef.pointX)}, ${Math.round(fb.drawingRef.pointY ?? 0)})` : ''}`,
-            { size: 8, indent: 12, mono: true }
+            { size: 8, indent: 12, mono: true },
           );
         }
         if (fb.customerResponseText) {
-          drawLineText(
-            `Customer Response (${fb.customerResponseStatus}): ${fb.customerResponseText}`,
-            { size: 8.5, indent: 12 }
-          );
+          drawLineText(`Customer Response (${fb.customerResponseStatus}): ${fb.customerResponseText}`, {
+            size: 8.5,
+            indent: 12,
+          });
         }
         drawLineText(
           `Reviewer Verification: ${fb.reviewerVerificationStatus}${fb.resolvedByName ? ` by ${fb.resolvedByName} at ${fb.resolvedAt}` : ''}`,
-          { size: 8, indent: 12, color: rgb(0.3, 0.28, 0.25) }
+          { size: 8, indent: 12, color: rgb(0.3, 0.28, 0.25) },
         );
         y -= 4;
       }
@@ -3465,28 +3475,26 @@ export class SubmissionWorkflowService {
 
     const allPages = pdfDoc.getPages();
     const totalPages = allPages.length;
-    const approvalNotice = submission.factoryApprovalStatus === 'factory_approved'
-      ? 'FACTORY APPROVED (EVIDENCE RECORDED)'
-      : 'NOT FACTORY APPROVED — REVIEW RECORD ONLY';
+    const approvalNotice =
+      submission.factoryApprovalStatus === 'factory_approved'
+        ? 'FACTORY APPROVED (EVIDENCE RECORDED)'
+        : 'NOT FACTORY APPROVED — REVIEW RECORD ONLY';
     allPages.forEach((p, idx) => {
-      markPdfDecoration(p, () => p.drawLine({
-        start: { x: margin, y: 36 },
-        end: { x: pageWidth - margin, y: 36 },
-        thickness: 0.5,
-        color: rgb(0.75, 0.72, 0.68),
-      }));
-      drawPdfText(p, 
-        preparePdfText(
-          approvalNotice
-        ),
-        {
-          x: margin,
-          y: 22,
-          size: 7.5,
-          font: fontMono,
-          color: rgb(0.35, 0.33, 0.3),
-        }
+      markPdfDecoration(p, () =>
+        p.drawLine({
+          start: { x: margin, y: 36 },
+          end: { x: pageWidth - margin, y: 36 },
+          thickness: 0.5,
+          color: rgb(0.75, 0.72, 0.68),
+        }),
       );
+      drawPdfText(p, preparePdfText(approvalNotice), {
+        x: margin,
+        y: 22,
+        size: 7.5,
+        font: fontMono,
+        color: rgb(0.35, 0.33, 0.3),
+      });
       drawPdfText(p, `Page ${idx + 1} of ${totalPages}`, {
         x: pageWidth - margin - 65,
         y: 22,
@@ -3528,7 +3536,7 @@ export class SubmissionWorkflowService {
   async downloadFrozenAsset(
     actor: ActorIdentity,
     submissionId: string,
-    frozenAssetId: string
+    frozenAssetId: string,
   ): Promise<{
     asset: SubmissionFrozenAsset;
     bytes: Uint8Array;
@@ -3537,22 +3545,18 @@ export class SubmissionWorkflowService {
     const frozenAssets = await this.listFrozenAssetsInternal(submissionId);
     const target = frozenAssets.find((a) => a.id === frozenAssetId);
     if (!target) {
-      throw new NotFoundError(
-        `Frozen asset "${frozenAssetId}" not found on submission "${submissionId}".`
-      );
+      throw new NotFoundError(`Frozen asset "${frozenAssetId}" not found on submission "${submissionId}".`);
     }
 
     const obj = await this.r2Driver.get(target.immutableR2Key);
     if (!obj) {
-      throw new NotFoundError(
-        `Frozen asset binary "${target.fileName}" is missing from immutable storage.`
-      );
+      throw new NotFoundError(`Frozen asset binary "${target.fileName}" is missing from immutable storage.`);
     }
 
     const actualSha = sha256Hex(obj.body);
     if (actualSha !== target.sha256Hex) {
       throw new Error(
-        `Integrity mismatch on frozen asset "${target.fileName}": expected SHA-256 ${target.sha256Hex}, got ${actualSha}.`
+        `Integrity mismatch on frozen asset "${target.fileName}": expected SHA-256 ${target.sha256Hex}, got ${actualSha}.`,
       );
     }
 
@@ -3581,7 +3585,7 @@ export class SubmissionWorkflowService {
   async compareSubmissions(
     actor: ActorIdentity,
     baseSubmissionId: string,
-    targetSubmissionId: string
+    targetSubmissionId: string,
   ): Promise<SubmissionComparisonReport> {
     const [baseAuth, targetAuth] = await Promise.all([
       this.authorizeSubmissionRead(actor, baseSubmissionId),
@@ -3589,9 +3593,7 @@ export class SubmissionWorkflowService {
     ]);
 
     if (baseAuth.summary.projectId !== targetAuth.summary.projectId) {
-      throw new AuthorizationError(
-        'Cannot compare submissions belonging to different projects or organizations.'
-      );
+      throw new AuthorizationError('Cannot compare submissions belonging to different projects or organizations.');
     }
 
     const baseProject = migrateProjectSchema(JSON.parse(baseAuth.immutablePayloadJson));
@@ -3653,7 +3655,7 @@ export class SubmissionWorkflowService {
          LEFT JOIN workflow_notification_reads r
            ON r.notification_id = n.id AND r.reader_user_id = ?
          WHERE ${WORKFLOW_NOTIFICATION_AUDIENCE}
-           AND n.is_read = 0 AND r.read_at IS NULL`
+           AND n.is_read = 0 AND r.read_at IS NULL`,
       )
       .bind(actor.userId, ...this.notificationAudience(actor))
       .first<{ cnt: number }>();
@@ -3662,7 +3664,7 @@ export class SubmissionWorkflowService {
 
   async listNotifications(
     actor: ActorIdentity,
-    options?: { unreadOnly?: boolean; limit?: number; before?: string }
+    options?: { unreadOnly?: boolean; limit?: number; before?: string },
   ): Promise<{ notifications: WorkflowNotificationRecord[]; unreadCount: number; nextBefore: string | null }> {
     const audience = this.notificationAudience(actor);
     const requestedLimit = options?.limit ?? 40;
@@ -3684,7 +3686,7 @@ export class SubmissionWorkflowService {
            ${unreadFilter}
            ${before ? 'AND (n.created_at, n.id) < (?, ?)' : ''}
          ORDER BY n.created_at DESC, n.id DESC
-         LIMIT ?`
+         LIMIT ?`,
       )
       .bind(actor.userId, ...audience, ...(before ?? []), limit + 1)
       .all<{
@@ -3705,10 +3707,9 @@ export class SubmissionWorkflowService {
 
     const visible = rows.slice(0, limit);
     const oldest = visible.at(-1);
-    const nextBefore = oldest && rows.length > limit
-      ? encodeHistoryCursor(oldest.created_at, oldest.id) : null;
+    const nextBefore = oldest && rows.length > limit ? encodeHistoryCursor(oldest.created_at, oldest.id) : null;
     return {
-      notifications: visible.map(row => ({
+      notifications: visible.map((row) => ({
         id: row.id,
         recipientUserId: row.recipient_user_id,
         recipientRole: row.recipient_role,
@@ -3739,7 +3740,9 @@ export class SubmissionWorkflowService {
     if (!alert) throw new NotFoundError('This alert is unavailable.');
     if (alert.is_read === 0) {
       await this.store.driver
-        .prepare('INSERT OR IGNORE INTO workflow_notification_reads (notification_id, reader_user_id, read_at) VALUES (?, ?, ?)')
+        .prepare(
+          'INSERT OR IGNORE INTO workflow_notification_reads (notification_id, reader_user_id, read_at) VALUES (?, ?, ?)',
+        )
         .bind(alert.id, actor.userId, new Date().toISOString())
         .run();
     }
@@ -3755,7 +3758,7 @@ export class SubmissionWorkflowService {
          LEFT JOIN workflow_notification_reads r
            ON r.notification_id = n.id AND r.reader_user_id = ?
          WHERE ${WORKFLOW_NOTIFICATION_AUDIENCE}
-           AND n.is_read = 0 AND r.read_at IS NULL`
+           AND n.is_read = 0 AND r.read_at IS NULL`,
       )
       .bind(actor.userId, new Date().toISOString(), actor.userId, ...audience)
       .run();

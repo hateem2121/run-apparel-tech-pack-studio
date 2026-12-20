@@ -13,7 +13,7 @@ export type EditorView = 'simple' | 'expert';
 const listeners = new Set<() => void>();
 
 /** Today's screens still say "Guided" and "Professional". */
-export function editorViewFromMode(mode?: EditingMode): EditorView {
+function editorViewFromMode(mode?: EditingMode): EditorView {
   return mode === 'professional' ? 'expert' : 'simple';
 }
 
@@ -69,4 +69,3 @@ export function useMeasurementLayout(
   const setLayout = useCallback((next: MeasurementLayout) => writeMeasurementLayout(userId, next), [userId]);
   return [layout, setLayout];
 }
-

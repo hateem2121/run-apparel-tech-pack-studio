@@ -1,6 +1,6 @@
-import { expect, test, type Page } from '@playwright/test';
-import { createLargePack, devHeaders, goToStep, openPack, setView, signInAs } from './support/studio.ts';
+import { expect, type Page, test } from '@playwright/test';
 import type { TechPackProject } from '../src/domain/schemas.ts';
+import { createLargePack, devHeaders, goToStep, must, openPack, setView, signInAs } from './support/studio.ts';
 
 // WCAG 2.2 SC 2.4.11 Focus Not Obscured (Minimum) via CSS scroll-padding / scroll-margin tokens (Technique C43).
 
@@ -12,12 +12,16 @@ async function openStarter(page: Page) {
   await openPack(page);
 }
 
-test('root scroll-padding-top adapts at lg breakpoint and Shift+Tab keeps focused controls below editor-bar', async ({ page }, testInfo) => {
+test('root scroll-padding-top adapts at lg breakpoint and Shift+Tab keeps focused controls below editor-bar', async ({
+  page,
+}, testInfo) => {
   await openStarter(page);
 
   const isDesktop = testInfo.project.name === 'desktop';
   const expectedScrollPaddingTop = isDesktop ? 76 : 68; // (4rem or 3.5rem) + 0.75rem
-  const computedPadding = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop));
+  const computedPadding = await page.evaluate(() =>
+    parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop),
+  );
   expect(computedPadding).toBeCloseTo(expectedScrollPaddingTop, 0);
 
   // Scroll to the bottom of the Style step and focus the Next button, then Shift+Tab backward.
@@ -33,7 +37,7 @@ test('root scroll-padding-top adapts at lg breakpoint and Shift+Tab keeps focuse
         const active = document.activeElement as HTMLElement | null;
         const bar = document.querySelector(barSel);
         const panel = document.querySelector(panelSel);
-        if (!active || !bar || !panel || !panel.contains(active)) return null;
+        if (!active || !bar || !panel?.contains(active)) return null;
         const a = active.getBoundingClientRect();
         const b = bar.getBoundingClientRect();
         return {
@@ -48,9 +52,10 @@ test('root scroll-padding-top adapts at lg breakpoint and Shift+Tab keeps focuse
     );
     if (!state) break;
     checkedInsidePanel += 1;
-    expect(state.top, `Shift+Tab #${i + 1} (${state.tag} "${state.label}") obscured by editor-bar`).toBeGreaterThanOrEqual(
-      state.barBottom - 1,
-    );
+    expect(
+      state.top,
+      `Shift+Tab #${i + 1} (${state.tag} "${state.label}") obscured by editor-bar`,
+    ).toBeGreaterThanOrEqual(state.barBottom - 1);
   }
   expect(checkedInsidePanel).toBeGreaterThan(3);
 });
@@ -67,8 +72,11 @@ test('programmatic scrollIntoView on step heading and main work area lands below
   await expect(heading).toBeFocused();
   const headingCheck = await page.evaluate(
     ({ barSel, panelSel }) => {
-      const bar = document.querySelector(barSel)!.getBoundingClientRect();
-      const h2 = document.querySelector(`${panelSel} h2`)!.getBoundingClientRect();
+      const barEl = document.querySelector(barSel);
+      const h2El = document.querySelector(`${panelSel} h2`);
+      if (!barEl || !h2El) throw new Error('Expected editor bar and step heading.');
+      const bar = barEl.getBoundingClientRect();
+      const h2 = h2El.getBoundingClientRect();
       return { headingTop: h2.top, barBottom: bar.bottom };
     },
     { barSel: BAR, panelSel: PANEL },
@@ -79,10 +87,14 @@ test('programmatic scrollIntoView on step heading and main work area lands below
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   const sectionCheck = await page.evaluate(
     ({ barSel }) => {
-      const section = document.querySelector('[aria-label="Project work area"]') as HTMLElement;
+      const section = document.querySelector('[aria-label="Project work area"]');
+      const barEl = document.querySelector(barSel);
+      if (!(section instanceof HTMLElement) || !barEl) {
+        throw new Error('Expected project work area and editor bar.');
+      }
       section.focus({ preventScroll: true });
       section.scrollIntoView({ block: 'start' });
-      const bar = document.querySelector(barSel)!.getBoundingClientRect();
+      const bar = barEl.getBoundingClientRect();
       const rect = section.getBoundingClientRect();
       return { sectionTop: rect.top, barBottom: bar.bottom };
     },
@@ -91,7 +103,9 @@ test('programmatic scrollIntoView on step heading and main work area lands below
   expect(sectionCheck.sectionTop).toBeGreaterThanOrEqual(sectionCheck.barBottom - 1);
 });
 
-test('moving left across size cells in MeasurementTable keeps each focused cell clear of the sticky first column', async ({ page }, testInfo) => {
+test('moving left across size cells in MeasurementTable keeps each focused cell clear of the sticky first column', async ({
+  page,
+}, testInfo) => {
   const id = await createLargePack(page, 4);
   if (testInfo.project.name === 'desktop') {
     // Use a width where the 10-column table scrolls horizontally while remaining at desktop layout.
@@ -104,7 +118,7 @@ test('moving left across size cells in MeasurementTable keeps each focused cell 
   await page.getByTestId('measurement-table').waitFor();
 
   const region = page.getByTestId('measurement-table').locator('[data-scroll-region]');
-  const overflows = await region.evaluate(el => el.scrollWidth > el.clientWidth);
+  const overflows = await region.evaluate((el) => el.scrollWidth > el.clientWidth);
   expect(overflows, 'table should scroll horizontally').toBe(true);
 
   // Focus a cell, jump to the far right column with End, then walk left across every data cell.
@@ -115,13 +129,15 @@ test('moving left across size cells in MeasurementTable keeps each focused cell 
   for (let step = 0; step < 12; step += 1) {
     const info = await page.evaluate(() => {
       const active = document.activeElement as HTMLElement | null;
-      if (!active || active.tagName !== 'TD') return null;
+      if (active?.tagName !== 'TD') return null;
       const row = active.closest('tr');
-      const stickyCol = row?.querySelector('th[role="rowheader"]');
+      const stickyCol = row?.querySelector('th[scope="row"]');
       if (!stickyCol) return null;
       const cellRect = active.getBoundingClientRect();
       const stickyRect = stickyCol.getBoundingClientRect();
-      const regionRect = active.closest('[data-scroll-region]')!.getBoundingClientRect();
+      const regionEl = active.closest('[data-scroll-region]');
+      if (!regionEl) return null;
+      const regionRect = regionEl.getBoundingClientRect();
       return {
         cell: active.getAttribute('data-cell'),
         cellLeft: cellRect.left,
@@ -151,7 +167,9 @@ test('moving left across size cells in MeasurementTable keeps each focused cell 
   expect(checkedCells).toBeGreaterThanOrEqual(7);
 });
 
-test('tabbing downward in ImportFlow StepFlow keeps focused controls above the sticky bottom footer', async ({ page }, testInfo) => {
+test('tabbing downward in ImportFlow StepFlow keeps focused controls above the sticky bottom footer', async ({
+  page,
+}, testInfo) => {
   const isPhone = testInfo.project.name === 'phone';
   await page.setViewportSize({ width: isPhone ? 390 : 1280, height: 520 });
 
@@ -166,9 +184,12 @@ test('tabbing downward in ImportFlow StepFlow keeps focused controls above the s
   });
   expect(res.status(), await res.text()).toBe(201);
   const { project } = (await res.json()) as { project: TechPackProject };
-  const base = project.sizeSystem.sizes.find(s => s.isBaseSize)!;
+  const base = must(
+    project.sizeSystem.sizes.find((s) => s.isBaseSize),
+    'base size',
+  );
   const pom = project.pointsOfMeasure[0];
-  const csv = ['POM Code,Point of Measure,Unit,' + base.code, `${pom.pomCode},${pom.name},${pom.unit},68.5`].join('\n');
+  const csv = [`POM Code,Point of Measure,Unit,${base.code}`, `${pom.pomCode},${pom.name},${pom.unit},68.5`].join('\n');
 
   await openPack(page, project.id);
   await page.locator(BAR).getByRole('button', { name: 'More', exact: true }).click();
@@ -210,14 +231,17 @@ test('tabbing downward in ImportFlow StepFlow keeps focused controls above the s
     });
     if (!info) break;
     checkedControls += 1;
-    expect(info.bottom, `Tab #${i + 1} (${info.tag} "${info.label}") obscured by StepFlow sticky footer`).toBeLessThanOrEqual(
-      info.footerTop + 1,
-    );
+    expect(
+      info.bottom,
+      `Tab #${i + 1} (${info.tag} "${info.label}") obscured by StepFlow sticky footer`,
+    ).toBeLessThanOrEqual(info.footerTop + 1);
   }
   expect(checkedControls).toBeGreaterThan(3);
 });
 
-test('reduced-motion scroll-behavior remains auto while scroll-padding-top stays active', async ({ page }, testInfo) => {
+test('reduced-motion scroll-behavior remains auto while scroll-padding-top stays active', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'Once is enough.');
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await openStarter(page);

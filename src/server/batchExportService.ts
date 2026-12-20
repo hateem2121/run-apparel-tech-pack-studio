@@ -10,26 +10,23 @@ import {
   type LineSheetStyleItem,
   type LineSheetThumbnailAsset,
 } from '../domain/lineSheetPdfEngine';
-import {
-  createDefaultPdfConfigurationForPreset,
-  PdfPublishRequestSchema,
-} from '../domain/pdfPublishingSchemas';
+import { createDefaultPdfConfigurationForPreset, PdfPublishRequestSchema } from '../domain/pdfPublishingSchemas';
 import { identityAccessService } from '../services/authService';
 import type { ActorIdentity } from '../services/contracts';
 import type { ProjectAssetStorageService } from './assetStorageService';
 import type { IR2CompatibleObjectStorageDriver } from './cloudStorageAbstraction';
 import type { SqliteTechPackStore } from './sqliteRepository';
 
-export const MAX_BATCH_EXPORT_STYLES = 25;
+const MAX_BATCH_EXPORT_STYLES = 25;
 
-export class BatchExportValidationError extends Error {
+class BatchExportValidationError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'BatchExportValidationError';
   }
 }
 
-export function normalizeBatchProjectIds(raw: unknown): string[] {
+function normalizeBatchProjectIds(raw: unknown): string[] {
   if (!Array.isArray(raw)) {
     throw new BatchExportValidationError('Select at least one style to export.');
   }
@@ -87,7 +84,7 @@ async function loadPrimaryThumbnailForProject(
   // Factory accounts cannot download raw project assets directly
   if (actor.role === 'factory') return null;
 
-  let listed;
+  let listed: Awaited<ReturnType<ProjectAssetStorageService['listProjectAssets']>>;
   try {
     listed = await assetSvc.listProjectAssets(actor, project.id);
   } catch {
@@ -96,7 +93,7 @@ async function loadPrimaryThumbnailForProject(
   if (!listed.length) return null;
 
   const canReadLive = identityAccessService.canReadWorkingDraft(actor, project);
-  const imageAssets = listed.filter(asset => {
+  const imageAssets = listed.filter((asset) => {
     const mime = asset.mimeType.toLowerCase();
     if (!mime.includes('png') && !mime.includes('jpeg') && !mime.includes('jpg')) return false;
     return identityAccessService.canDownloadProjectAsset(actor, project, asset, !canReadLive);
@@ -104,14 +101,13 @@ async function loadPrimaryThumbnailForProject(
   if (!imageAssets.length) return null;
 
   // Prefer primary drawing backgroundAssetId, then reference_image, then technical_drawing
-  const primaryDrawing =
-    project.drawings.find(d => d.viewType === 'front') ?? project.drawings[0];
+  const primaryDrawing = project.drawings.find((d) => d.viewType === 'front') ?? project.drawings[0];
   const preferred =
     (primaryDrawing?.backgroundAssetId
-      ? imageAssets.find(a => a.id === primaryDrawing.backgroundAssetId)
+      ? imageAssets.find((a) => a.id === primaryDrawing.backgroundAssetId)
       : undefined) ??
-    imageAssets.find(a => a.assetCategory === 'reference_image') ??
-    imageAssets.find(a => a.assetCategory === 'technical_drawing') ??
+    imageAssets.find((a) => a.assetCategory === 'reference_image') ??
+    imageAssets.find((a) => a.assetCategory === 'technical_drawing') ??
     imageAssets[0];
 
   if (!preferred) return null;
@@ -137,12 +133,7 @@ export async function buildBatchLineSheetPdf(
 
   const styleItems: LineSheetStyleItem[] = [];
   for (const entry of entries) {
-    const thumbnail = await loadPrimaryThumbnailForProject(
-      actor,
-      entry.project,
-      assetSvc,
-      r2Driver,
-    );
+    const thumbnail = await loadPrimaryThumbnailForProject(actor, entry.project, assetSvc, r2Driver);
     styleItems.push({
       project: entry.project,
       factoryOverlay: entry.factoryOverlay,
@@ -252,7 +243,7 @@ export async function buildBatchExportZip(
         actor,
         project.id,
         publishReq,
-        async r2Key => {
+        async (r2Key) => {
           const obj = await r2Driver.get(r2Key);
           return obj ? obj.body : null;
         },
@@ -264,7 +255,7 @@ export async function buildBatchExportZip(
     }
   }
 
-  zipFiles['README.txt'] = strToU8(manifestLines.join('\r\n') + '\r\n');
+  zipFiles['README.txt'] = strToU8(`${manifestLines.join('\r\n')}\r\n`);
   const zipBytes = zipSync(zipFiles, { level: 6 });
 
   const safeTitle = sanitizeSegment(title, 'Batch_Export');

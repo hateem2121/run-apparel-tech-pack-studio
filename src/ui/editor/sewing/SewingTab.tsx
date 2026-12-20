@@ -337,7 +337,7 @@ export function SewingTab({
                 data-entity-id={spec.id}
                 tabIndex={-1}
                 data-validation-highlight={highlightedEntityId === spec.id ? 'true' : undefined}
-                onBlur={e => {
+                onBlur={(e) => {
                   if (highlightedEntityId === spec.id && !e.currentTarget.contains(e.relatedTarget as Node | null)) {
                     onClearHighlight?.();
                   }

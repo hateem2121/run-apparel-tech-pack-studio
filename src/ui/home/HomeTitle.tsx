@@ -39,11 +39,7 @@ export function HomeTitle({
       </div>
       {(onNewPack || onImportPack) && (
         <div className="flex flex-wrap items-center gap-3">
-          {onImportPack && (
-            <Button onPress={onImportPack}>
-              {HOME.importPack}
-            </Button>
-          )}
+          {onImportPack && <Button onPress={onImportPack}>{HOME.importPack}</Button>}
           {onNewPack && (
             <Button variant="primary" onPress={onNewPack}>
               {HOME.newPack}

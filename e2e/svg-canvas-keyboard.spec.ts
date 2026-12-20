@@ -1,7 +1,7 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 import type { TechPackProject } from '../src/domain/schemas.ts';
 import { axeViolations } from './support/metrics.ts';
-import { devHeaders, goToStep, openPack, setView, signInAs } from './support/studio.ts';
+import { devHeaders, goToStep, must, openPack, setView, signInAs } from './support/studio.ts';
 
 let counter = 0;
 async function makePack(page: Page) {
@@ -66,8 +66,8 @@ test('DrawingCanvas supports roving tabIndex, shape nudging/deletion, pin anchor
 
   // Pressing Tab exits the SVG cleanly (no focus trap)
   await page.keyboard.press('Tab');
-  const insideSvgAfterTab = await page.evaluate(
-    () => Boolean(document.activeElement?.closest('[data-testid="vector-cad-svg-canvas"]')),
+  const insideSvgAfterTab = await page.evaluate(() =>
+    Boolean(document.activeElement?.closest('[data-testid="vector-cad-svg-canvas"]')),
   );
   expect(insideSvgAfterTab).toBe(false);
 
@@ -177,6 +177,7 @@ test('MeasurementDiagramPanel supports keyboard callout selection and photo pinn
   // Re-enter pinning mode, move reticle with Arrow keys, commit with Enter
   await pinButton.click();
   await expect(reticle).toBeVisible();
+  await expect(reticle).toBeFocused();
   const rxBefore = Number(await reticle.getAttribute('data-reticle-x'));
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('ArrowDown');
@@ -287,9 +288,9 @@ test('MediaAttachmentStrip Remove buttons have unique aria-labels and 44px minim
   expect(name1).not.toBe(name2);
 
   for (let i = 0; i < 2; i += 1) {
-    const box = await removeButtons.nth(i).boundingBox();
-    expect(box).not.toBeNull();
-    expect(box!.height).toBeGreaterThanOrEqual(44);
+    const rawBox = await removeButtons.nth(i).boundingBox();
+    expect(rawBox).not.toBeNull();
+    expect(must(rawBox, `remove button ${i} boundingBox`).height).toBeGreaterThanOrEqual(44);
   }
 
   expect(await axeViolations(page, ['[data-testid="media-attachment-strip"]'])).toEqual([]);

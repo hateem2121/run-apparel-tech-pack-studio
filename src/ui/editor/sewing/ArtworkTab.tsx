@@ -50,11 +50,11 @@ function ArtworkSheet({
       title={`${artwork.code} · ${artwork.name || 'Artwork'}`}
       width="wide"
       isOpen
-      onOpenChange={open => {
+      onOpenChange={(open) => {
         if (!open) onClose();
       }}
     >
-      {close => (
+      {(close) => (
         <div className="flex flex-col gap-6">
           <div className="grid gap-4 sm:grid-cols-2">
             <TextField
@@ -62,14 +62,14 @@ function ArtworkSheet({
               value={artwork.code}
               maxLength={32}
               isReadOnly={isReadOnly}
-              onChange={code => onChange(updateArtwork(project, artwork.id, d => ({ ...d, code }), now()))}
+              onChange={(code) => onChange(updateArtwork(project, artwork.id, (d) => ({ ...d, code }), now()))}
             />
             <TextField
               label="Artwork name"
               value={artwork.name}
               maxLength={120}
               isReadOnly={isReadOnly}
-              onChange={name => onChange(updateArtwork(project, artwork.id, d => ({ ...d, name }), now()))}
+              onChange={(name) => onChange(updateArtwork(project, artwork.id, (d) => ({ ...d, name }), now()))}
             />
             <SelectWithCustom
               label="How it is made"
@@ -80,25 +80,11 @@ function ArtworkSheet({
               customFieldLabel="Describe your artwork technique"
               customPlaceholder="e.g. 3D Chenille Patch"
               isDisabled={isReadOnly}
-              onSelectChange={val =>
-                onChange(
-                  updateArtwork(
-                    project,
-                    artwork.id,
-                    d => ({ ...d, method: val as DecorationMethod }),
-                    now(),
-                  ),
-                )
+              onSelectChange={(val) =>
+                onChange(updateArtwork(project, artwork.id, (d) => ({ ...d, method: val as DecorationMethod }), now()))
               }
-              onCustomChange={customMethodLabel =>
-                onChange(
-                  updateArtwork(
-                    project,
-                    artwork.id,
-                    d => ({ ...d, customMethodLabel }),
-                    now(),
-                  ),
-                )
+              onCustomChange={(customMethodLabel) =>
+                onChange(updateArtwork(project, artwork.id, (d) => ({ ...d, customMethodLabel }), now()))
               }
             />
             <TextField
@@ -106,7 +92,7 @@ function ArtworkSheet({
               placeholder="e.g. 10 × 6 cm"
               value={artwork.dimensionsSpec.value ?? ''}
               isReadOnly={isReadOnly}
-              onChange={val => onChange(setArtworkDimensions(project, artwork.id, val, actorId, now()))}
+              onChange={(val) => onChange(setArtworkDimensions(project, artwork.id, val, actorId, now()))}
             />
           </div>
 
@@ -116,23 +102,16 @@ function ArtworkSheet({
             value={artwork.placement}
             maxLength={160}
             isReadOnly={isReadOnly}
-            onChange={placement =>
-              onChange(updateArtwork(project, artwork.id, d => ({ ...d, placement }), now()))
-            }
+            onChange={(placement) => onChange(updateArtwork(project, artwork.id, (d) => ({ ...d, placement }), now()))}
           />
 
           <CheckboxRow
             label="Position approved for production (not just a visual preview)"
             isSelected={Boolean(artwork.isPositionManufacturingApproved)}
             isDisabled={isReadOnly}
-            onChange={approved =>
+            onChange={(approved) =>
               onChange(
-                updateArtwork(
-                  project,
-                  artwork.id,
-                  d => ({ ...d, isPositionManufacturingApproved: approved }),
-                  now(),
-                ),
+                updateArtwork(project, artwork.id, (d) => ({ ...d, isPositionManufacturingApproved: approved }), now()),
               )
             }
           />
@@ -149,12 +128,12 @@ function ArtworkSheet({
             label="Artwork files & placement mockup"
             helpText="Upload PNG, SVG, PDF, AI, EPS, PSD, or embroidery files (DST / EMB / PES)."
             isReadOnly={isReadOnly}
-            onChange={ids =>
+            onChange={(ids) =>
               onChange(
                 updateArtwork(
                   project,
                   artwork.id,
-                  d => ({
+                  (d) => ({
                     ...d,
                     artworkAssetId: ids[0],
                     supportingAssetIds: ids,
@@ -171,8 +150,8 @@ function ArtworkSheet({
             value={artwork.productionNotes}
             maxLength={400}
             isReadOnly={isReadOnly}
-            onChange={productionNotes =>
-              onChange(updateArtwork(project, artwork.id, d => ({ ...d, productionNotes }), now()))
+            onChange={(productionNotes) =>
+              onChange(updateArtwork(project, artwork.id, (d) => ({ ...d, productionNotes }), now()))
             }
           />
 
@@ -210,7 +189,7 @@ export function ArtworkTab({
 }: ArtworkTabProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [status, setStatus] = useState('');
-  const editing = project.decorationSpecs.find(d => d.id === editingId) ?? null;
+  const editing = project.decorationSpecs.find((d) => d.id === editingId) ?? null;
 
   return (
     <section aria-labelledby="sewing-artwork-title" className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6">
@@ -241,13 +220,13 @@ export function ArtworkTab({
         <p className="text-label text-muted">{SEWING_STEP.noArtwork}</p>
       ) : (
         <ul className="grid gap-3 sm:grid-cols-2">
-          {project.decorationSpecs.map(dec => (
+          {project.decorationSpecs.map((dec) => (
             <li
               key={dec.id}
               data-entity-id={dec.id}
               tabIndex={-1}
               data-validation-highlight={highlightedEntityId === dec.id ? 'true' : undefined}
-              onBlur={e => {
+              onBlur={(e) => {
                 if (highlightedEntityId === dec.id && !e.currentTarget.contains(e.relatedTarget as Node | null)) {
                   onClearHighlight?.();
                 }

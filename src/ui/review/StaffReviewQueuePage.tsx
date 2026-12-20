@@ -1,9 +1,6 @@
 import { ArrowRight, RefreshCw, SlidersHorizontal, UserCheck } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import type {
-  EnrichedSubmissionSummary,
-  StaffQueueFilterInput,
-} from '../../domain/submissionWorkflowSchemas';
+import type { EnrichedSubmissionSummary, StaffQueueFilterInput } from '../../domain/submissionWorkflowSchemas';
 import { ApiRequestError, techPackApiClient } from '../../services/apiClient';
 import type { ActorIdentity } from '../../services/contracts';
 import { Button } from '../components/Button';
@@ -13,11 +10,7 @@ import { Sheet } from '../components/Sheet';
 import { SkeletonSubmissionList } from '../components/Skeleton';
 import { StatusChip } from '../components/StatusChip';
 import { STAFF_REVIEW } from '../copy/terms';
-import {
-  factoryApprovalLabel,
-  submissionStateShortLabel,
-  submissionStatusTone,
-} from '../editor/check/checkHelpers';
+import { factoryApprovalLabel, submissionStateShortLabel, submissionStatusTone } from '../editor/check/checkHelpers';
 import {
   countActiveExtraFilters,
   formatQueueFeedbackSummary,
@@ -70,28 +63,25 @@ export function StaffReviewQueuePage({
   const error = lastError?.key === requestKey ? lastError.message : null;
   const isLoading = !queue && error === null;
   const extraFilterCount = countActiveExtraFilters(filter);
-  const hasAnyFilter =
-    Boolean(filter.search?.trim()) || filter.state !== 'all' || extraFilterCount > 0;
+  const hasAnyFilter = Boolean(filter.search?.trim()) || filter.state !== 'all' || extraFilterCount > 0;
 
   useEffect(() => {
     let relevant = true;
     const timer = window.setTimeout(
       () => {
-        techPackApiClient
-          .listStaffReviewQueue({ ...filter, search: filter.search?.trim() })
-          .then(
-            data => {
-              if (relevant) setLastResult({ key: requestKey, actorKey, data });
-            },
-            err => {
-              if (relevant) {
-                setLastError({
-                  key: requestKey,
-                  message: err instanceof ApiRequestError ? err.message : '',
-                });
-              }
-            },
-          );
+        techPackApiClient.listStaffReviewQueue({ ...filter, search: filter.search?.trim() }).then(
+          (data) => {
+            if (relevant) setLastResult({ key: requestKey, actorKey, data });
+          },
+          (err) => {
+            if (relevant) {
+              setLastError({
+                key: requestKey,
+                message: err instanceof ApiRequestError ? err.message : '',
+              });
+            }
+          },
+        );
       },
       filter.search?.trim() ? 220 : 0,
     );
@@ -102,13 +92,13 @@ export function StaffReviewQueuePage({
   }, [actorKey, filter, requestKey]);
 
   const applyFilters = (changes: Partial<StaffQueueFilterInput>) => {
-    setFilter(previous => ({ ...previous, ...changes, page: 1 }));
-    setRefresh(previous => previous + 1);
+    setFilter((previous) => ({ ...previous, ...changes, page: 1 }));
+    setRefresh((previous) => previous + 1);
   };
 
   const changePage = (page: number) => {
-    setFilter(previous => ({ ...previous, page }));
-    setRefresh(previous => previous + 1);
+    setFilter((previous) => ({ ...previous, page }));
+    setRefresh((previous) => previous + 1);
     resultsHeading.current?.focus();
   };
 
@@ -126,11 +116,8 @@ export function StaffReviewQueuePage({
         styleName: submission.styleName,
         submissionSequence: submission.submissionSequence,
       });
-      setRefresh(previous => previous + 1);
-      onStatusMessage?.(
-        'success',
-        `Submission #${submission.submissionSequence} was assigned to you.`,
-      );
+      setRefresh((previous) => previous + 1);
+      onStatusMessage?.('success', `Submission #${submission.submissionSequence} was assigned to you.`);
     } catch (err) {
       onStatusMessage?.(
         'error',
@@ -151,16 +138,14 @@ export function StaffReviewQueuePage({
       {/* Header */}
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex min-w-0 flex-col gap-1">
-          <h1 className="text-display leading-tight font-bold text-text">
-            {STAFF_REVIEW.queueTitle}
-          </h1>
+          <h1 className="text-display leading-tight font-bold text-text">{STAFF_REVIEW.queueTitle}</h1>
           <p className="max-w-prose text-label text-muted">{STAFF_REVIEW.queueHelp}</p>
         </div>
         <Button
           size="small"
           variant="quiet"
           isDisabled={isLoading}
-          onPress={() => setRefresh(previous => previous + 1)}
+          onPress={() => setRefresh((previous) => previous + 1)}
         >
           <RefreshCw aria-hidden className="size-4" />
           {isLoading ? STAFF_REVIEW.refreshing : STAFF_REVIEW.refresh}
@@ -174,7 +159,7 @@ export function StaffReviewQueuePage({
             <SearchField
               label={STAFF_REVIEW.searchLabel}
               value={filter.search ?? ''}
-              onChange={search => applyFilters({ search })}
+              onChange={(search) => applyFilters({ search })}
               placeholder={STAFF_REVIEW.searchPlaceholder}
               inputTestId="input-queue-search"
             />
@@ -184,9 +169,7 @@ export function StaffReviewQueuePage({
             <Select
               label={STAFF_REVIEW.statusLabel}
               value={filter.state ?? 'all'}
-              onChange={key =>
-                key && applyFilters({ state: String(key) as StaffQueueFilterInput['state'] })
-              }
+              onChange={(key) => key && applyFilters({ state: String(key) as StaffQueueFilterInput['state'] })}
             >
               {QUEUE_STATUS_OPTIONS.map(([value, label]) => (
                 <SelectItem key={value} id={value}>
@@ -199,9 +182,7 @@ export function StaffReviewQueuePage({
           <div className="flex flex-wrap items-center gap-2">
             <Button onPress={() => setFiltersOpen(true)}>
               <SlidersHorizontal aria-hidden className="size-4" />
-              {extraFilterCount > 0
-                ? `${STAFF_REVIEW.moreFilters} (${extraFilterCount})`
-                : STAFF_REVIEW.moreFilters}
+              {extraFilterCount > 0 ? `${STAFF_REVIEW.moreFilters} (${extraFilterCount})` : STAFF_REVIEW.moreFilters}
             </Button>
             {hasAnyFilter && (
               <Button variant="quiet" onPress={() => applyFilters(INITIAL_QUEUE_FILTER)}>
@@ -225,8 +206,7 @@ export function StaffReviewQueuePage({
           </h2>
           <p role="status" className="font-mono text-meta text-muted tabular-nums">
             {isLoading && 'Loading submissions…'}
-            {queue &&
-              `${queue.totalCount} ${queue.totalCount === 1 ? 'submission' : 'submissions'}`}
+            {queue && `${queue.totalCount} ${queue.totalCount === 1 ? 'submission' : 'submissions'}`}
           </p>
         </div>
 
@@ -255,7 +235,7 @@ export function StaffReviewQueuePage({
               <p className="font-semibold">We could not load the review queue.</p>
               {error && <p>{error}</p>}
             </div>
-            <Button size="small" onPress={() => setRefresh(previous => previous + 1)}>
+            <Button size="small" onPress={() => setRefresh((previous) => previous + 1)}>
               Try again
             </Button>
           </div>
@@ -281,7 +261,7 @@ export function StaffReviewQueuePage({
 
         {!!queue?.items.length && (
           <ul aria-label="Review results" className="flex flex-col gap-3">
-            {queue.items.map(submission => (
+            {queue.items.map((submission) => (
               <li
                 key={submission.id}
                 data-testid={`queue-row-${submission.id}`}
@@ -293,9 +273,7 @@ export function StaffReviewQueuePage({
                     <StatusChip tone={submissionStatusTone(submission.submissionState)}>
                       {submissionStateShortLabel(submission.submissionState)}
                     </StatusChip>
-                    {submission.previousSubmissionId && (
-                      <StatusChip tone="todo">Resubmission</StatusChip>
-                    )}
+                    {submission.previousSubmissionId && <StatusChip tone="todo">Resubmission</StatusChip>}
                   </div>
 
                   <p className="font-mono text-meta text-muted tabular-nums">
@@ -305,18 +283,12 @@ export function StaffReviewQueuePage({
 
                   <p className="text-label text-muted">
                     {submission.organizationName} · {submission.submittedByName} ·{' '}
-                    <time dateTime={submission.submittedAt}>
-                      {new Date(submission.submittedAt).toLocaleString()}
-                    </time>
+                    <time dateTime={submission.submittedAt}>{new Date(submission.submittedAt).toLocaleString()}</time>
                   </p>
 
                   <p className="text-label text-muted">
                     {factoryApprovalLabel(submission.factoryApprovalStatus)} ·{' '}
-                    {formatQueueIssueSummary(
-                      submission.validationErrorsCount,
-                      submission.validationWarningsCount,
-                    )}{' '}
-                    ·{' '}
+                    {formatQueueIssueSummary(submission.validationErrorsCount, submission.validationWarningsCount)} ·{' '}
                     {formatQueueFeedbackSummary(
                       submission.openFeedbackCount,
                       submission.totalFeedbackCount,
@@ -346,9 +318,7 @@ export function StaffReviewQueuePage({
                       onPress={() => void assignToMe(submission)}
                     >
                       <UserCheck aria-hidden className="size-4" />
-                      {assigningId === submission.id
-                        ? STAFF_REVIEW.assigning
-                        : STAFF_REVIEW.assignToMe}
+                      {assigningId === submission.id ? STAFF_REVIEW.assigning : STAFF_REVIEW.assignToMe}
                     </Button>
                   )}
                 </div>
@@ -366,11 +336,7 @@ export function StaffReviewQueuePage({
               Page {queue.page} of {queue.totalPages}
             </p>
             <div className="flex flex-wrap gap-2">
-              <Button
-                size="small"
-                isDisabled={queue.page <= 1}
-                onPress={() => changePage(queue.page - 1)}
-              >
+              <Button size="small" isDisabled={queue.page <= 1} onPress={() => changePage(queue.page - 1)}>
                 Previous
               </Button>
               <Button
@@ -386,20 +352,15 @@ export function StaffReviewQueuePage({
       </section>
 
       {/* More Filters Drawer */}
-      <Sheet
-        title={STAFF_REVIEW.moreFilters}
-        width="narrow"
-        isOpen={filtersOpen}
-        onOpenChange={setFiltersOpen}
-      >
+      <Sheet title={STAFF_REVIEW.moreFilters} width="narrow" isOpen={filtersOpen} onOpenChange={setFiltersOpen}>
         <div className="flex flex-col gap-5">
           <Select
             label={STAFF_REVIEW.companyLabel}
             value={filter.organizationId ?? 'all'}
-            onChange={key => key && applyFilters({ organizationId: String(key) })}
+            onChange={(key) => key && applyFilters({ organizationId: String(key) })}
           >
             <SelectItem id="all">All companies</SelectItem>
-            {(previousData?.organizations ?? []).map(company => (
+            {(previousData?.organizations ?? []).map((company) => (
               <SelectItem key={company.organizationId} id={company.organizationId}>
                 {company.organizationName}
               </SelectItem>
@@ -409,10 +370,7 @@ export function StaffReviewQueuePage({
           <Select
             label={STAFF_REVIEW.reviewerLabel}
             value={filter.assignment ?? 'all'}
-            onChange={key =>
-              key &&
-              applyFilters({ assignment: String(key) as StaffQueueFilterInput['assignment'] })
-            }
+            onChange={(key) => key && applyFilters({ assignment: String(key) as StaffQueueFilterInput['assignment'] })}
           >
             {QUEUE_ASSIGNMENT_OPTIONS.map(([value, label]) => (
               <SelectItem key={value} id={value}>
@@ -424,9 +382,7 @@ export function StaffReviewQueuePage({
           <Select
             label={STAFF_REVIEW.sortLabel}
             value={filter.sortBy ?? 'priority_default'}
-            onChange={key =>
-              key && applyFilters({ sortBy: String(key) as StaffQueueFilterInput['sortBy'] })
-            }
+            onChange={(key) => key && applyFilters({ sortBy: String(key) as StaffQueueFilterInput['sortBy'] })}
           >
             {QUEUE_SORT_OPTIONS.map(([value, label]) => (
               <SelectItem key={value} id={value}>
@@ -445,11 +401,7 @@ export function StaffReviewQueuePage({
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-            <Button
-              variant="quiet"
-              isDisabled={!hasAnyFilter}
-              onPress={() => applyFilters(INITIAL_QUEUE_FILTER)}
-            >
+            <Button variant="quiet" isDisabled={!hasAnyFilter} onPress={() => applyFilters(INITIAL_QUEUE_FILTER)}>
               {STAFF_REVIEW.clearFilters}
             </Button>
             <Button variant="primary" onPress={() => setFiltersOpen(false)}>

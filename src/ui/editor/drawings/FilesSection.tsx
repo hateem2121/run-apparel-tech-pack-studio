@@ -52,7 +52,7 @@ export function FilesSection({
     setBanner(null);
     try {
       const res = await techPackApiClient.deleteProjectAsset(projectId, target.id);
-      onAssetsChange(assets.filter(a => a.id !== target.id));
+      onAssetsChange(assets.filter((a) => a.id !== target.id));
       if (res.project) {
         onProjectUpdated?.(res.project);
       }
@@ -138,7 +138,7 @@ export function FilesSection({
             <Select
               label="Kind of file"
               value={category}
-              onChange={v => v && setCategory(String(v) as ProjectAssetCategory)}
+              onChange={(v) => v && setCategory(String(v) as ProjectAssetCategory)}
             >
               {Object.entries(FILE_CATEGORY_NAMES).map(([id, label]) => (
                 <SelectItem key={id} id={id}>
@@ -174,15 +174,14 @@ export function FilesSection({
         )
       ) : (
         <ul className="grid gap-3 sm:grid-cols-2">
-          {assets.map(asset => {
+          {assets.map((asset) => {
             const isPreviewableImage =
-              asset.mimeType.startsWith('image/') && !asset.mimeType.includes('photoshop') && !asset.mimeType.includes('tiff');
+              asset.mimeType.startsWith('image/') &&
+              !asset.mimeType.includes('photoshop') &&
+              !asset.mimeType.includes('tiff');
             const downloadUrl = `/api/v1/assets/${encodeURIComponent(asset.id)}/download`;
             return (
-              <li
-                key={asset.id}
-                className="flex items-start justify-between gap-3 rounded-card bg-raised p-4"
-              >
+              <li key={asset.id} className="flex items-start justify-between gap-3 rounded-card bg-raised p-4">
                 <div className="flex min-w-0 items-start gap-3">
                   {isPreviewableImage ? (
                     <a
@@ -191,12 +190,7 @@ export function FilesSection({
                       rel="noreferrer"
                       className="block size-16 shrink-0 overflow-hidden rounded-button border border-line bg-surface"
                     >
-                      <img
-                        src={downloadUrl}
-                        alt={asset.fileName}
-                        loading="lazy"
-                        className="size-full object-cover"
-                      />
+                      <img src={downloadUrl} alt={asset.fileName} loading="lazy" className="size-full object-cover" />
                     </a>
                   ) : (
                     <div className="flex size-16 shrink-0 items-center justify-center rounded-button border border-line bg-wash text-muted">
@@ -216,7 +210,7 @@ export function FilesSection({
                     href={downloadUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex min-h-9 items-center rounded-button border border-line-control bg-surface px-3 text-compact font-semibold text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
+                    className="inline-flex min-h-11 items-center rounded-button border border-line-control bg-surface px-3 text-compact font-semibold text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
                   >
                     Download
                   </a>

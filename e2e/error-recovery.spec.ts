@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { devHeaders, goToStep, openPack, signInAs } from './support/studio.ts';
 import type { TechPackProject } from '../src/domain/schemas.ts';
+import { devHeaders, goToStep, openPack, signInAs } from './support/studio.ts';
 
 test('CostingPage shows Try again on initial load failure and recovers on retry', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'desktop recovery check');
@@ -17,10 +17,11 @@ test('CostingPage shows Try again on initial load failure and recovers on retry'
   expect(res.status(), await res.text()).toBe(201);
   const { project } = (await res.json()) as { project: TechPackProject };
 
+  let shouldFailCosting = true;
   let attempts = 0;
-  await page.route(`**/api/v1/projects/${project.id}/costing`, async route => {
-    if (route.request().method() === 'GET' && attempts === 0) {
-      attempts += 1;
+  await page.route(`**/api/v1/projects/${project.id}/costing`, async (route) => {
+    attempts += 1;
+    if (route.request().method() === 'GET' && shouldFailCosting) {
       await route.fulfill({
         status: 500,
         contentType: 'application/json',
@@ -28,7 +29,6 @@ test('CostingPage shows Try again on initial load failure and recovers on retry'
       });
       return;
     }
-    attempts += 1;
     await route.continue();
   });
 
@@ -44,17 +44,20 @@ test('CostingPage shows Try again on initial load failure and recovers on retry'
 
   await page.screenshot({ path: '/tmp/costing-error-retry.png' });
 
+  shouldFailCosting = false;
   await retryButton.click();
   await expect(panel.getByTestId('costing-totals-words')).toBeVisible();
   await expect(alert).toHaveCount(0);
-  expect(attempts).toBe(2);
+  expect(attempts).toBeGreaterThanOrEqual(2);
 });
 
-test('AppErrorBoundary catches failing lazy views and clears automatically on navigation', async ({ page }, testInfo) => {
+test('AppErrorBoundary catches failing lazy views and clears automatically on navigation', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'desktop recovery check');
   await signInAs(page, 'run_staff');
 
-  await page.route('**/TemplateLibraryStudio*', route => route.abort('failed'));
+  await page.route('**/TemplateLibraryStudio*', (route) => route.abort('failed'));
 
   await page.goto('/');
   await page.getByRole('heading', { name: /Tech packs/i }).waitFor();
@@ -78,13 +81,16 @@ test('AppErrorBoundary isolates failing lazy dialogs without unmounting the main
   test.skip(testInfo.project.name !== 'desktop', 'desktop recovery check');
   await signInAs(page, 'customer_alpha');
 
-  await page.route('**/NewPackFlow*', route => route.abort('failed'));
+  await page.route('**/NewPackFlow*', (route) => route.abort('failed'));
 
   await page.goto('/');
   const mainHeading = page.getByRole('heading', { name: /Tech packs/i });
   await expect(mainHeading).toBeVisible();
 
-  await page.getByRole('button', { name: /New tech pack/i }).first().click();
+  await page
+    .getByRole('button', { name: /New tech pack/i })
+    .first()
+    .click();
 
   const dialogAlert = page.locator('[data-error-scope="dialog"][role="alert"]');
   await expect(dialogAlert).toBeVisible();

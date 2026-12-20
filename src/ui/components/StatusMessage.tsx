@@ -1,7 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
+import type React from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from './Button.tsx';
 
-export type StatusMessageTone = 'info' | 'success' | 'error';
+type StatusMessageTone = 'info' | 'success' | 'error';
 
 export type StatusMessageProps = {
   /** Message text to announce. Null, undefined, or blank strings keep both live regions empty. */

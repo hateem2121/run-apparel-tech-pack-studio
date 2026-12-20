@@ -1,9 +1,9 @@
 import {
   Button as AriaButton,
-  ToggleButton as AriaToggleButton,
-  composeRenderProps,
   type ButtonProps as AriaButtonProps,
+  ToggleButton as AriaToggleButton,
   type ToggleButtonProps as AriaToggleButtonProps,
+  composeRenderProps,
 } from 'react-aria-components';
 
 type ButtonVariant = 'primary' | 'secondary' | 'quiet' | 'link' | 'danger';
@@ -53,8 +53,15 @@ export function Button({ variant = 'secondary', size = 'regular', isExpanded, cl
       aria-expanded={isExpanded}
       {...props}
       data-variant={variant}
-      className={composeRenderProps(className, extra =>
-        [BASE, variant === 'link' ? (size === 'small' ? 'text-label' : 'text-body') : SIZES[size], VARIANTS[variant], extra].filter(Boolean).join(' '),
+      className={composeRenderProps(className, (extra) =>
+        [
+          BASE,
+          variant === 'link' ? (size === 'small' ? 'text-label' : 'text-body') : SIZES[size],
+          VARIANTS[variant],
+          extra,
+        ]
+          .filter(Boolean)
+          .join(' '),
       )}
     />
   );
@@ -68,8 +75,15 @@ export function ToggleButton({ variant = 'secondary', size = 'regular', classNam
     <AriaToggleButton
       {...props}
       data-variant={variant}
-      className={composeRenderProps(className, extra =>
-        [BASE, variant === 'link' ? (size === 'small' ? 'text-label' : 'text-body') : SIZES[size], VARIANTS[variant], extra].filter(Boolean).join(' '),
+      className={composeRenderProps(className, (extra) =>
+        [
+          BASE,
+          variant === 'link' ? (size === 'small' ? 'text-label' : 'text-body') : SIZES[size],
+          VARIANTS[variant],
+          extra,
+        ]
+          .filter(Boolean)
+          .join(' '),
       )}
     />
   );

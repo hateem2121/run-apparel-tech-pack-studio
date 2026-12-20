@@ -140,33 +140,50 @@ async function pathExists(filePath: string): Promise<boolean> {
  * CLI flags that Node.js forbids in worker threads (`--test*`, `-e`/`--eval`, `-p`/`--print`).
  */
 function workerExecArgv(): string[] {
+  const valueFlags = new Set([
+    '--import',
+    '--loader',
+    '--experimental-loader',
+    '--require',
+    '-r',
+    '--conditions',
+    '-C',
+    '--experimental-specifier-resolution',
+  ]);
+  const booleanFlags = new Set(['--no-warnings', '--experimental-sqlite', '--no-experimental-sqlite']);
   const out: string[] = [];
+  const seen = new Set<string>();
   const argv = process.execArgv;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === '-e' || arg === '--eval' || arg === '-p' || arg === '--print') {
-      i++;
-      continue;
-    }
-    if (arg.startsWith('--eval=') || arg.startsWith('--print=')) continue;
-    if (arg === '--test' || arg.startsWith('--test-')) {
-      if (
-        (arg === '--test-reporter' ||
-          arg === '--test-reporter-destination' ||
-          arg === '--test-name-pattern' ||
-          arg === '--test-skip-pattern' ||
-          arg === '--test-shard' ||
-          arg === '--test-concurrency' ||
-          arg === '--test-timeout') &&
-        i + 1 < argv.length &&
-        !argv[i + 1].startsWith('-')
-      ) {
-        i++;
+    if (booleanFlags.has(arg)) {
+      if (!seen.has(arg)) {
+        seen.add(arg);
+        out.push(arg);
       }
       continue;
     }
-    if (arg === '-c' || arg === '--check') continue;
-    out.push(arg);
+    const eqIdx = arg.indexOf('=');
+    if (eqIdx > 0) {
+      const flag = arg.slice(0, eqIdx);
+      const val = arg.slice(eqIdx + 1);
+      if (valueFlags.has(flag) && val) {
+        const key = `${flag}=${val}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          out.push(key);
+        }
+      }
+      continue;
+    }
+    if (valueFlags.has(arg) && i + 1 < argv.length) {
+      const val = argv[++i];
+      const key = `${arg}=${val}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(arg, val);
+      }
+    }
   }
   return out;
 }

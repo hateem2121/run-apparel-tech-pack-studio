@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { WorkspaceTool } from '../components/ProjectWorkspace.tsx';
 import {
   AppErrorBoundary,
+  type AppErrorBoundaryProps,
   haveResetKeysChanged,
   isChunkLoadError,
-  type AppErrorBoundaryProps,
 } from '../ui/components/AppErrorBoundary.tsx';
-import { WorkspaceTool } from '../components/ProjectWorkspace.tsx';
 
 function createBoundary(props: AppErrorBoundaryProps): AppErrorBoundary {
   const boundary = new AppErrorBoundary(props);

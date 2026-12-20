@@ -154,7 +154,7 @@ export function nudgeDrawingEntity(
   const artH = drawing.artboard?.height || 620;
 
   if (entity.kind === 'object') {
-    const layer = drawing.layers.find(l => l.id === entity.object.layerId);
+    const layer = drawing.layers.find((l) => l.id === entity.object.layerId);
     if (entity.locked || layer?.locked || entity.object.locked) {
       return {
         next: null,
@@ -162,7 +162,7 @@ export function nudgeDrawingEntity(
       };
     }
     const next = vectorCadOperations.transformObjects(drawing, [entity.id], { dx, dy });
-    const updated = next.vectorObjects.find(o => o.id === entity.id);
+    const updated = next.vectorObjects.find((o) => o.id === entity.id);
     const nx = Math.round(updated?.x ?? entity.x + dx);
     const ny = Math.round(updated?.y ?? entity.y + dy);
     return {
@@ -212,11 +212,11 @@ export function deleteDrawingObjectByKeyboard(
   if (isReadOnly) {
     return { next: null, announcement: 'Drawing is read-only. Cannot delete shapes.' };
   }
-  const obj = drawing.vectorObjects.find(o => o.id === objectId);
+  const obj = drawing.vectorObjects.find((o) => o.id === objectId);
   if (!obj) {
     return { next: null, announcement: 'Shape not found.' };
   }
-  const layer = drawing.layers.find(l => l.id === obj.layerId);
+  const layer = drawing.layers.find((l) => l.id === obj.layerId);
   if (obj.locked || layer?.locked) {
     return {
       next: null,

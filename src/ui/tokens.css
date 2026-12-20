@@ -12,7 +12,7 @@
  */
 
 @custom-variant dark {
-  &:where([data-theme='dark'], [data-theme='dark'] *) {
+  &:where([data-theme="dark"], [data-theme="dark"] *) {
     @slot;
   }
   @media (prefers-color-scheme: dark) {
@@ -57,9 +57,9 @@
   --radius-card: 12px;
   --radius-panel: 18px;
 
-  --font-display: 'Archivo', -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-serif: 'Instrument Serif', Georgia, serif;
-  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+  --font-display: "Archivo", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-serif: "Instrument Serif", Georgia, serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
 
   --text-micro: 0.75rem;
   --text-meta: 0.8125rem;
@@ -163,12 +163,12 @@
 }
 
 :root,
-:root[data-theme='light'] {
+:root[data-theme="light"] {
   color-scheme: light;
 }
 
 /* The Night Shift: chosen, or the system's choice when nothing is chosen. */
-:root[data-theme='dark'] {
+:root[data-theme="dark"] {
   color-scheme: dark;
   --color-bg: #1c1f18;
   --color-surface: #23271f;
@@ -219,7 +219,7 @@
  * values and their measured ratios are in the website's tokens.css; the lines
  * rise to ink at 50% and 65% so they reach 3:1 (WCAG 1.4.11).
  */
-:root[data-theme='high-contrast'] {
+:root[data-theme="high-contrast"] {
   color-scheme: light;
   --color-muted: #47493f;
   --color-volt-deep: #3c4e00;
@@ -237,7 +237,7 @@
 
 @media (prefers-contrast: more) {
   :root:not([data-theme]),
-  :root[data-theme='light'] {
+  :root[data-theme="light"] {
     --color-muted: #47493f;
     --color-volt-deep: #3c4e00;
     --color-danger: #950000;
@@ -252,11 +252,11 @@
     --color-warning: #704000;
   }
 
-  :root[data-theme='dark'] {
+  :root[data-theme="dark"] {
     --color-muted: #cfd2c2;
     --color-volt-deep: #3c4e00;
     --color-line: rgb(236 235 228 / 0.55);
-    --color-scrim: rgb(0 0 0 / 0.80);
+    --color-scrim: rgb(0 0 0 / 0.8);
     --color-on-accent: #1d1f1a;
     --color-on-done: #1d1f1a;
   }
@@ -269,7 +269,7 @@
     --color-danger: #f2b8b5;
     --color-line: rgb(236 235 228 / 0.55);
     --color-line-control: rgb(236 235 228 / 0.55);
-    --color-scrim: rgb(0 0 0 / 0.80);
+    --color-scrim: rgb(0 0 0 / 0.8);
     --color-focus: #cdf345;
     --color-accent: #cdf345;
     --color-on-accent: #1d1f1a;
@@ -294,7 +294,7 @@
     --color-accent: Highlight;
   }
 
-  [role='dialog'] {
+  [role="dialog"] {
     border: 1px solid CanvasText;
   }
 }

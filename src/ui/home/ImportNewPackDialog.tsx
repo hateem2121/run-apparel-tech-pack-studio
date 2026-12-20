@@ -1,5 +1,5 @@
 import { FileSpreadsheet, Upload } from 'lucide-react';
-import { useRef, useState, type ChangeEvent } from 'react';
+import { type ChangeEvent, useRef, useState } from 'react';
 import type { Key } from 'react-aria-components';
 import { useMediaQuery } from '../../components/useMediaQuery';
 import { PRODUCT_CATEGORY_CATALOG } from '../../domain/categories';
@@ -48,7 +48,10 @@ function readFileAsBase64(file: File): Promise<string> {
 }
 
 function defaultStyleNameFromFilename(fileName: string): string {
-  const stem = fileName.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+  const stem = fileName
+    .replace(/\.[^.]+$/, '')
+    .replace(/[_-]+/g, ' ')
+    .trim();
   return stem || 'Imported tech pack';
 }
 
@@ -79,7 +82,7 @@ export function ImportNewPackDialog({
         await onCreateAndImport(input, payload);
         close();
       }}
-      onImportBackupFile={async rawJson => {
+      onImportBackupFile={async (rawJson) => {
         await onImportBackupFile(rawJson);
         close();
       }}
@@ -235,7 +238,7 @@ function ImportNewPackBody({
           type="file"
           accept={ACCEPT_EXTENSIONS}
           hidden
-          onChange={event => void handleFileChange(event)}
+          onChange={(event) => void handleFileChange(event)}
           aria-label="Choose a tech pack file to import"
           data-testid="onboarding-import-file-input"
         />
@@ -243,15 +246,13 @@ function ImportNewPackBody({
           <div className="flex items-center gap-3">
             <FileSpreadsheet aria-hidden className="size-5 text-muted" />
             <div>
-              <p className="m-0 font-semibold text-text">
-                {filePayload ? filePayload.fileName : 'No file chosen yet'}
-              </p>
+              <p className="m-0 font-semibold text-text">{filePayload ? filePayload.fileName : 'No file chosen yet'}</p>
               <p className="m-0 text-compact text-muted">
                 {isInspecting
                   ? 'Reading your file…'
                   : inspection
                     ? sheetCount > 1
-                      ? `${sheetCount} sheets found: ${inspection.sheets.map(s => s.sheetName).join(', ')}`
+                      ? `${sheetCount} sheets found: ${inspection.sheets.map((s) => s.sheetName).join(', ')}`
                       : sheetCount === 1
                         ? `1 table found (${inspection.sheets[0]?.sheetName ?? 'Sheet 1'})`
                         : `Ready to import (${inspection.detectedFormat.toUpperCase()})`
@@ -280,7 +281,7 @@ function ImportNewPackBody({
               }
             }}
           >
-            {(Object.keys(KIND_NAMES) as ProductCategoryId[]).map(id => (
+            {(Object.keys(KIND_NAMES) as ProductCategoryId[]).map((id) => (
               <SelectItem key={id} id={id}>
                 {KIND_NAMES[id]}
               </SelectItem>
@@ -323,11 +324,7 @@ function ImportNewPackBody({
           Cancel
         </Button>
         <Button variant="primary" isDisabled={!canSubmit} onPress={() => void handleSubmit()}>
-          {isCreating
-            ? NEW_PACK.creating
-            : sheetCount > 1
-              ? 'Create pack and map sheets'
-              : 'Create pack and import'}
+          {isCreating ? NEW_PACK.creating : sheetCount > 1 ? 'Create pack and map sheets' : 'Create pack and import'}
         </Button>
       </div>
     </div>

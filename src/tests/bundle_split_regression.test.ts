@@ -4,13 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { build } from 'vite';
+import * as draftRecovery from '../services/draftRecoveryService';
 import {
   clampPanelWidth,
   DEFAULT_WORKSPACE_PREFERENCES,
   loadWorkspacePreferences,
   saveWorkspacePreferences,
 } from '../services/workspacePreferences';
-import * as draftRecovery from '../services/draftRecoveryService';
 
 test('workspacePreferences stays free of zod/schema imports and matches draftRecoveryService re-exports', () => {
   const source = fs.readFileSync(path.resolve('src/services/workspacePreferences.ts'), 'utf8');
@@ -49,11 +49,11 @@ test('production entry chunk stays below 500 kB and excludes lazy-loaded domain 
       logLevel: 'silent',
       build: { outDir, emptyOutDir: true },
     });
-    const outputs = (Array.isArray(result) ? result : [result]).flatMap(bundle =>
+    const outputs = (Array.isArray(result) ? result : [result]).flatMap((bundle) =>
       'output' in bundle ? bundle.output : [],
     );
-    const chunks = outputs.filter(item => item.type === 'chunk');
-    const entry = chunks.find(chunk => chunk.isEntry);
+    const chunks = outputs.filter((item) => item.type === 'chunk');
+    const entry = chunks.find((chunk) => chunk.isEntry);
     assert.ok(entry, 'Expected a production entry chunk');
 
     const entryBytes = Buffer.byteLength(entry.code, 'utf8');
@@ -75,12 +75,12 @@ test('production entry chunk stays below 500 kB and excludes lazy-loaded domain 
 
     for (const moduleSubpath of expectedAsyncModules) {
       assert.equal(
-        entryModules.some(id => id.includes(moduleSubpath)),
+        entryModules.some((id) => id.includes(moduleSubpath)),
         false,
         `Expected ${moduleSubpath} to be excluded from entry chunk ${entry.fileName}`,
       );
       assert.equal(
-        chunks.some(chunk => !chunk.isEntry && Object.keys(chunk.modules).some(id => id.includes(moduleSubpath))),
+        chunks.some((chunk) => !chunk.isEntry && Object.keys(chunk.modules).some((id) => id.includes(moduleSubpath))),
         true,
         `Expected ${moduleSubpath} to live in an async chunk`,
       );

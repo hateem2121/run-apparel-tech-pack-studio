@@ -1,4 +1,10 @@
-import { createColumnHelper, createPaginatedRowModel, rowPaginationFeature, tableFeatures, useTable } from '@tanstack/react-table';
+import {
+  createColumnHelper,
+  createPaginatedRowModel,
+  rowPaginationFeature,
+  tableFeatures,
+  useTable,
+} from '@tanstack/react-table';
 import {
   ArrowDown,
   ArrowUp,
@@ -13,11 +19,20 @@ import {
   Shirt,
   SlidersHorizontal,
 } from 'lucide-react';
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
+import {
+  type ClipboardEvent,
+  type KeyboardEvent,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { MeasurementCodeDialog } from '../../../components/MeasurementCodeDialog';
 import { MeasurementRemovalDialog } from '../../../components/MeasurementRemovalDialog';
-import { filterMeasurements } from '../../../domain/measurementList';
 import { formatDimensionDisplay, isSizeMeasurementOverride } from '../../../domain/measurementEngine';
+import { filterMeasurements } from '../../../domain/measurementList';
 import { planMeasurementRemoval, removeMeasurementFromDraft } from '../../../domain/measurementRemoval';
 import type {
   GradingMethod,
@@ -33,24 +48,24 @@ import { DeferredMenu } from '../../components/DeferredMenu';
 import { SearchField } from '../../components/SearchField';
 import { TERMS } from '../../copy/terms';
 import {
-  resolveMeasurementTableAction,
-  VALIDATION_HIGHLIGHT_MS,
   type ConsumeFocusTarget,
   type MeasurementSettingsFocusField,
   type PendingFocusTarget,
+  resolveMeasurementTableAction,
+  VALIDATION_HIGHLIGHT_MS,
 } from '../focusTarget';
 import { applyPomUpdate } from './applyPomUpdate';
 import { BulkCheckSheet } from './BulkCheckSheet';
 import {
   applyCellEdits,
+  type CellEdit,
   cellValue,
   columnKey,
   lockedReason,
+  type MeasurementColumn,
   parseClipboardTable,
   planFillDown,
   planPaste,
-  type CellEdit,
-  type MeasurementColumn,
 } from './gridClipboard';
 import { MeasurementDiagramPanel } from './MeasurementDiagramPanel';
 import { MeasurementSettingsSheet } from './MeasurementSettingsSheet';
@@ -109,6 +124,11 @@ function ActiveCellEditor({
   const [error, setError] = useState<string | null>(null);
   const errorId = useId();
   const doneRef = useRef(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    inputRef.current?.focus();
+  }, []);
 
   const submit = (move: 0 | 1) => {
     if (doneRef.current) return;
@@ -123,18 +143,18 @@ function ActiveCellEditor({
   return (
     <div className="flex flex-col items-end gap-1">
       <input
+        ref={inputRef}
         data-own-undo
-        autoFocus
         inputMode="decimal"
         aria-label={ariaLabel}
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? errorId : undefined}
         value={text}
-        onChange={event => {
+        onChange={(event) => {
           setText(event.target.value);
           if (error) setError(null);
         }}
-        onKeyDown={event => {
+        onKeyDown={(event) => {
           if (event.key === 'Enter') {
             event.preventDefault();
             if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -211,17 +231,20 @@ export function MeasurementTable({
     [sortedRows, searchQuery],
   );
   const sizes = useMemo(
-    () => project.sizeSystem.sizes.filter(size => size.applicable !== false).toSorted((a, b) => a.sortOrder - b.sortOrder),
+    () =>
+      project.sizeSystem.sizes
+        .filter((size) => size.applicable !== false)
+        .toSorted((a, b) => a.sortOrder - b.sortOrder),
     [project.sizeSystem.sizes],
   );
-  const base = sizes.find(size => size.isBaseSize);
+  const base = sizes.find((size) => size.isBaseSize);
   const columns = useMemo<MeasurementColumn[]>(
     () => [
       'stepIncrement',
       'toleranceMinus',
       'tolerancePlus',
       'base',
-      ...sizes.filter(size => !size.isBaseSize).map(size => ({ size: size.code })),
+      ...sizes.filter((size) => !size.isBaseSize).map((size) => ({ size: size.code })),
     ],
     [sizes],
   );
@@ -231,17 +254,22 @@ export function MeasurementTable({
       { label: 'Tol −', ariaLabel: 'Smaller by (−)' },
       { label: 'Tol +', ariaLabel: 'Larger by (+)' },
       { label: `Base (${base?.code ?? '—'})`, ariaLabel: `${TERMS.startingSize.plain} (${base?.code ?? '—'})` },
-      ...sizes.filter(size => !size.isBaseSize).map(size => ({ label: size.code, ariaLabel: size.code })),
+      ...sizes.filter((size) => !size.isBaseSize).map((size) => ({ label: size.code, ariaLabel: size.code })),
     ],
     [sizes, base],
   );
 
   const tableColumns = useMemo(() => [helper.display({ id: 'measurement', header: 'Measurement' })], []);
   const table = useTable(
-    { features, columns: tableColumns, data: rows, initialState: { pagination: { pageIndex: 0, pageSize: PAGE_SIZE } } },
-    state => ({ pagination: state.pagination }),
+    {
+      features,
+      columns: tableColumns,
+      data: rows,
+      initialState: { pagination: { pageIndex: 0, pageSize: PAGE_SIZE } },
+    },
+    (state) => ({ pagination: state.pagination }),
   );
-  const pageRows = table.getRowModel().rows.map(row => row.original);
+  const pageRows = table.getRowModel().rows.map((row) => row.original);
   const pageStart = table.state.pagination.pageIndex * PAGE_SIZE;
   const pageCount = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
 
@@ -251,7 +279,7 @@ export function MeasurementTable({
   useEffect(() => {
     if (!focusedPomId) return;
     setSearchQuery('');
-    const idx = sortedRows.findIndex(r => r.id === focusedPomId);
+    const idx = sortedRows.findIndex((r) => r.id === focusedPomId);
     if (idx >= 0) {
       const targetPage = Math.floor(idx / PAGE_SIZE);
       table.setPageIndex(targetPage);
@@ -276,9 +304,12 @@ export function MeasurementTable({
 
   const activeRow = Math.min(active.row, Math.max(0, pageRows.length - 1));
   const activePom = pageRows[activeRow] ?? null;
-  const key = (row: number, column: number) => `${row}:${column}`;
+  const key = useCallback((row: number, column: number) => `${row}:${column}`, []);
 
+  const lastProjectIdRef = useRef(project.id);
   useEffect(() => {
+    if (lastProjectIdRef.current === project.id) return;
+    lastProjectIdRef.current = project.id;
     setSearchQuery('');
     setSettingsPomId(null);
     setSettingsFocusField(null);
@@ -294,10 +325,7 @@ export function MeasurementTable({
     return () => window.clearTimeout(timer);
   }, [highlightedCell]);
 
-  const nonBaseSizeCodes = useMemo(
-    () => sizes.filter(size => !size.isBaseSize).map(size => size.code),
-    [sizes],
-  );
+  const nonBaseSizeCodes = useMemo(() => sizes.filter((size) => !size.isBaseSize).map((size) => size.code), [sizes]);
 
   useEffect(() => {
     if (!focusTarget) return;
@@ -310,14 +338,14 @@ export function MeasurementTable({
       return;
     }
 
-    const sortedIdx = sortedRows.findIndex(r => r.id === focusTarget.entityId);
+    const sortedIdx = sortedRows.findIndex((r) => r.id === focusTarget.entityId);
     if (sortedIdx < 0) {
       lastConsumedNonceRef.current = focusTarget.nonce;
       onConsumeFocusTarget?.(focusTarget.nonce, true);
       return;
     }
 
-    const visibleIdx = rows.findIndex(r => r.id === focusTarget.entityId);
+    const visibleIdx = rows.findIndex((r) => r.id === focusTarget.entityId);
     if (visibleIdx < 0) {
       if (searchQuery.trim()) {
         setSearchQuery('');
@@ -371,6 +399,7 @@ export function MeasurementTable({
   }, [
     columns.length,
     focusTarget,
+    key,
     nonBaseSizeCodes,
     onConsumeFocusTarget,
     pageRows,
@@ -387,7 +416,7 @@ export function MeasurementTable({
       cell?.focus({ preventScroll: true });
       cell?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
-  }, [activeRow, active.column, editing]);
+  }, [activeRow, active.column, editing, key]);
 
   const updateScrollShadows = useCallback(() => {
     const el = scrollRegionRef.current;
@@ -399,12 +428,17 @@ export function MeasurementTable({
     const maxScroll = el.scrollWidth - visibleWidth;
     const nextLeft = el.scrollLeft > 2;
     const nextRight = maxScroll > 2 && Math.ceil(el.scrollLeft) < maxScroll - 2;
-    setScrollShadows(prev =>
+    setScrollShadows((prev) =>
       prev.left === nextLeft && prev.right === nextRight ? prev : { left: nextLeft, right: nextRight },
     );
   }, []);
 
+  const layoutKey = `${columns.length}:${pageRows.length}:${diagramOpen}`;
+  const lastLayoutKeyRef = useRef(layoutKey);
   useEffect(() => {
+    if (lastLayoutKeyRef.current !== layoutKey) {
+      lastLayoutKeyRef.current = layoutKey;
+    }
     const el = scrollRegionRef.current;
     if (!el) {
       setScrollShadows({ left: false, right: false });
@@ -425,7 +459,7 @@ export function MeasurementTable({
       observer?.disconnect();
       window.removeEventListener('resize', updateScrollShadows);
     };
-  }, [updateScrollShadows, columns.length, pageRows.length, diagramOpen]);
+  }, [updateScrollShadows, layoutKey]);
 
   const change = (next: TechPackProject, note: string) => {
     if (next === project) return;
@@ -554,7 +588,7 @@ export function MeasurementTable({
     const next = applyPomUpdate(
       project,
       pom.id,
-      cur => ({
+      (cur) => ({
         ...cur,
         manualSizeOverrides: { ...(cur.manualSizeOverrides ?? {}), [sizeCode]: true },
       }),
@@ -572,7 +606,7 @@ export function MeasurementTable({
     const next = applyPomUpdate(
       project,
       pom.id,
-      cur => {
+      (cur) => {
         const nextOverrides = { ...(cur.manualSizeOverrides ?? {}) };
         const cell = cur.gradedValues[sizeCode];
         if (cell?.origin === 'reference_derived' && cell.importProvenance) {
@@ -591,11 +625,11 @@ export function MeasurementTable({
 
   const isSearchFiltered = Boolean(searchQuery.trim());
   const activeGlobalIndex = useMemo(
-    () => (activePom ? sortedRows.findIndex(r => r.id === activePom.id) : -1),
+    () => (activePom ? sortedRows.findIndex((r) => r.id === activePom.id) : -1),
     [sortedRows, activePom],
   );
   const hasMixedUnits = useMemo(
-    () => project.pointsOfMeasure.some(p => p.unit !== project.baseMeasurementUnit),
+    () => project.pointsOfMeasure.some((p) => p.unit !== project.baseMeasurementUnit),
     [project.pointsOfMeasure, project.baseMeasurementUnit],
   );
 
@@ -606,24 +640,32 @@ export function MeasurementTable({
     const next = reorderMeasurementRow(project, activePom.id, direction, new Date().toISOString());
     if (next === project) return;
     table.setPageIndex(Math.floor(nextGlobalIndex / PAGE_SIZE));
-    setActive(prev => ({ ...prev, row: nextGlobalIndex % PAGE_SIZE }));
+    setActive((prev) => ({ ...prev, row: nextGlobalIndex % PAGE_SIZE }));
     change(next, `Moved ${activePom.pomCode} ${direction}.`);
   };
 
   const handleDuplicateRow = () => {
     if (isReadOnly || !activePom) return;
-    const { project: next, created } = duplicateMeasurementRow(project, activePom.id, actorId, new Date().toISOString());
+    const { project: next, created } = duplicateMeasurementRow(
+      project,
+      activePom.id,
+      actorId,
+      new Date().toISOString(),
+    );
     if (!created || next === project) return;
     setSearchQuery('');
     const nextGlobalIndex = Math.max(0, activeGlobalIndex + 1);
     table.setPageIndex(Math.floor(nextGlobalIndex / PAGE_SIZE));
-    setActive(prev => ({ ...prev, row: nextGlobalIndex % PAGE_SIZE }));
+    setActive((prev) => ({ ...prev, row: nextGlobalIndex % PAGE_SIZE }));
     change(next, `Duplicated ${activePom.pomCode} as ${created.pomCode}.`);
   };
 
   const handleRecalculateAll = () => {
     if (isReadOnly) return;
-    change(recalculateProjectMeasurements(project, actorId, new Date().toISOString()), 'Recalculated sizes from rules.');
+    change(
+      recalculateProjectMeasurements(project, actorId, new Date().toISOString()),
+      'Recalculated sizes from rules.',
+    );
   };
 
   const handleBulkTolerances = (
@@ -685,15 +727,16 @@ export function MeasurementTable({
     change(res.project, `Reset check status on ${res.updatedCount} rows.`);
   };
 
-  const settingsPom = settingsPomId ? project.pointsOfMeasure.find(p => p.id === settingsPomId) ?? null : null;
-  const codeSource = !isReadOnly && codePomId ? project.pointsOfMeasure.find(p => p.id === codePomId) ?? null : null;
+  const settingsPom = settingsPomId ? (project.pointsOfMeasure.find((p) => p.id === settingsPomId) ?? null) : null;
+  const codeSource =
+    !isReadOnly && codePomId ? (project.pointsOfMeasure.find((p) => p.id === codePomId) ?? null) : null;
   const removalPlan = !isReadOnly && removePomId ? planMeasurementRemoval(project, removePomId) : null;
   const settingsGradingIssue = settingsPom
     ? validationFindings.find(
-        f => f.entityId === settingsPom.id && ['VAL-GRD-002', 'VAL-GRD-004', 'VAL-GRD-005'].includes(f.ruleId),
+        (f) => f.entityId === settingsPom.id && ['VAL-GRD-002', 'VAL-GRD-004', 'VAL-GRD-005'].includes(f.ruleId),
       )?.detail
     : undefined;
-  const hasOutOfSyncGrading = validationFindings.some(f => f.ruleId === 'VAL-GRD-006');
+  const hasOutOfSyncGrading = validationFindings.some((f) => f.ruleId === 'VAL-GRD-006');
 
   const openRowSettings = () => {
     if (!activePom) return;
@@ -743,7 +786,7 @@ export function MeasurementTable({
     else if (actionKey === 'duplicate-row') handleDuplicateRow();
     else if (actionKey === 'bulk-check') openBulkCheck();
     else if (actionKey === 'recalculate') handleRecalculateAll();
-    else if (actionKey === 'toggle-diagram') setDiagramOpen(open => !open);
+    else if (actionKey === 'toggle-diagram') setDiagramOpen((open) => !open);
   };
 
   const tableContainer = (
@@ -755,6 +798,7 @@ export function MeasurementTable({
         data-scroll-region
       >
         <table
+          // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: WAI-ARIA 1.2 APG interactive grid table
           role="grid"
           aria-label="Measurements"
           aria-rowcount={rows.length + 1}
@@ -764,7 +808,7 @@ export function MeasurementTable({
           onPaste={onPaste}
         >
           <thead>
-            <tr role="row" aria-rowindex={1}>
+            <tr aria-rowindex={1}>
               <th
                 scope="col"
                 className={`sticky left-0 z-10 min-w-44 border-r border-line bg-wash px-4 py-3 text-label font-semibold ${
@@ -773,24 +817,32 @@ export function MeasurementTable({
               >
                 <table.FlexRender header={table.getHeaderGroups()[0].headers[0]} />
               </th>
-              {headings.map((heading, index) => (
-                <th
-                  key={`${index}:${heading.label}`}
-                  scope="col"
-                  aria-label={heading.ariaLabel !== heading.label ? heading.ariaLabel : undefined}
-                  title={heading.ariaLabel !== heading.label ? heading.ariaLabel : undefined}
-                  className={`whitespace-nowrap bg-wash px-2.5 py-3 text-right text-label font-semibold ${
-                    index === 3 ? 'min-w-[84px]' : 'min-w-[68px]'
-                  }`}
-                >
-                  {heading.label}
-                </th>
-              ))}
+              {(() => {
+                const seen = new Map<string, number>();
+                return headings.map((heading, index) => {
+                  const base = `${heading.label}:${heading.ariaLabel}`;
+                  const n = seen.get(base) ?? 0;
+                  seen.set(base, n + 1);
+                  return (
+                    <th
+                      key={n === 0 ? base : `${base}:${n}`}
+                      scope="col"
+                      aria-label={heading.ariaLabel !== heading.label ? heading.ariaLabel : undefined}
+                      title={heading.ariaLabel !== heading.label ? heading.ariaLabel : undefined}
+                      className={`whitespace-nowrap bg-wash px-2.5 py-3 text-right text-label font-semibold ${
+                        index === 3 ? 'min-w-[84px]' : 'min-w-[68px]'
+                      }`}
+                    >
+                      {heading.label}
+                    </th>
+                  );
+                });
+              })()}
             </tr>
           </thead>
           <tbody>
             {pageRows.map((pom, rowIndex) => (
-              <tr key={pom.id} role="row" aria-rowindex={pageStart + rowIndex + 2} className="border-t border-line">
+              <tr key={pom.id} aria-rowindex={pageStart + rowIndex + 2} className="border-t border-line">
                 {[null, ...columns].map((column, columnIndex) => {
                   const isActive = rowIndex === activeRow && columnIndex === active.column;
                   const isEditing = isActive && editing !== null;
@@ -800,7 +852,6 @@ export function MeasurementTable({
                       if (el) cellRefs.current.set(key(rowIndex, columnIndex), el);
                       else cellRefs.current.delete(key(rowIndex, columnIndex));
                     },
-                    tabIndex: isActive ? 0 : -1,
                     'aria-colindex': columnIndex + 1,
                     'aria-selected': isActive,
                     onClick: () => {
@@ -820,7 +871,7 @@ export function MeasurementTable({
                       <th
                         key="name"
                         scope="row"
-                        role="rowheader"
+                        tabIndex={isActive ? 0 : -1}
                         {...common}
                         className={`sticky left-0 z-10 min-w-44 max-w-72 border-r border-line bg-surface px-4 py-2 font-normal outline-hidden focus:outline-3 focus:outline-solid focus:-outline-offset-3 focus:outline-focus ${
                           scrollShadows.left ? 'shadow-[4px_0_8px_-4px_var(--color-line-control)]' : ''
@@ -852,7 +903,9 @@ export function MeasurementTable({
                   return (
                     <td
                       key={columnKey(column)}
+                      // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: WAI-ARIA 1.2 APG gridcell inside table[role="grid"]
                       role="gridcell"
+                      tabIndex={isActive ? 0 : -1}
                       {...common}
                       aria-readonly={isReadOnly || locked !== null || undefined}
                       data-cell={`${pom.pomCode}:${columnKey(column)}`}
@@ -883,6 +936,7 @@ export function MeasurementTable({
                           <span className="inline-flex items-center gap-1">
                             {isOverridden && (
                               <span
+                                role="img"
                                 aria-label="Overridden"
                                 className="inline-block size-2 rounded-full bg-accent"
                               />
@@ -893,7 +947,7 @@ export function MeasurementTable({
                             <button
                               type="button"
                               aria-label={`Unlock ${pom.name} ${column.size} override`}
-                              onClick={event => {
+                              onClick={(event) => {
                                 event.stopPropagation();
                                 handleUnlockSizeOverride(pom, column.size);
                               }}
@@ -907,7 +961,7 @@ export function MeasurementTable({
                             <button
                               type="button"
                               aria-label={`Revert ${pom.name} ${column.size} to grading rule`}
-                              onClick={event => {
+                              onClick={(event) => {
                                 event.stopPropagation();
                                 handleRevertSizeOverride(pom, column.size);
                               }}
@@ -951,17 +1005,20 @@ export function MeasurementTable({
   return (
     <div className="flex flex-col gap-3 sm:gap-4 font-display text-body text-text" data-testid="measurement-table">
       {/* Toolbar: search, add, row settings, bulk check, recalculate, diagram toggle */}
-      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2" data-testid="measurement-table-toolbar">
+      <div
+        className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2"
+        data-testid="measurement-table-toolbar"
+      >
         <div className="w-full sm:w-64 sm:shrink-0">
           <SearchField
             label="Search measurements"
             hideLabel
             placeholder="Search measurements"
             value={searchQuery}
-            onChange={value => {
+            onChange={(value) => {
               setSearchQuery(value);
               table.setPageIndex(0);
-              setActive(prev => ({ ...prev, row: 0 }));
+              setActive((prev) => ({ ...prev, row: 0 }));
             }}
           />
         </div>
@@ -983,7 +1040,7 @@ export function MeasurementTable({
             }
             items={mobileMenuItems}
             disabledKeys={mobileDisabledKeys}
-            onAction={actionKey => handleMobileAction(String(actionKey))}
+            onAction={(actionKey) => handleMobileAction(String(actionKey))}
           />
         </div>
         {/* Desktop & tablet inline actions (>= sm) */}
@@ -1011,10 +1068,7 @@ export function MeasurementTable({
                 size="small"
                 variant="quiet"
                 isDisabled={
-                  !activePom ||
-                  isSearchFiltered ||
-                  activeGlobalIndex < 0 ||
-                  activeGlobalIndex >= sortedRows.length - 1
+                  !activePom || isSearchFiltered || activeGlobalIndex < 0 || activeGlobalIndex >= sortedRows.length - 1
                 }
                 onPress={() => handleMoveRow('down')}
               >
@@ -1038,7 +1092,7 @@ export function MeasurementTable({
           <Button
             size="small"
             aria-pressed={diagramOpen}
-            onPress={() => setDiagramOpen(open => !open)}
+            onPress={() => setDiagramOpen((open) => !open)}
             className="sm:ml-auto"
           >
             <Shirt className="size-4" aria-hidden />
@@ -1058,13 +1112,12 @@ export function MeasurementTable({
           Arrows move · Enter or F2 to type · Esc to cancel · paste from a spreadsheet · Cmd/Ctrl+Z to undo
         </p>
         <div className="flex flex-wrap items-center gap-2 md:ml-auto">
-          <div
-            role="group"
+          <fieldset
             aria-label="Measurement unit"
             data-testid="measurement-table-unit"
-            className="flex items-center rounded-button bg-wash p-0.5"
+            className="m-0 flex min-w-0 items-center rounded-button border-0 bg-wash p-0.5"
           >
-            {(['cm', 'mm', 'in'] as const).map(unit => {
+            {(['cm', 'mm', 'in'] as const).map((unit) => {
               const isCurrent = project.baseMeasurementUnit === unit;
               return (
                 <Button
@@ -1080,10 +1133,8 @@ export function MeasurementTable({
                 </Button>
               );
             })}
-          </div>
-          {hasMixedUnits && (
-            <span className="font-mono text-meta text-muted">mixed rows</span>
-          )}
+          </fieldset>
+          {hasMixedUnits && <span className="font-mono text-meta text-muted">mixed rows</span>}
         </div>
       </div>
 
@@ -1100,9 +1151,9 @@ export function MeasurementTable({
               rows={rows}
               activePom={activePom ?? rows[0]}
               isReadOnly={isReadOnly}
-              onSelectPom={pomId => {
-                const idx = pageRows.findIndex(r => r.id === pomId);
-                if (idx >= 0) setActive(prev => ({ ...prev, row: idx }));
+              onSelectPom={(pomId) => {
+                const idx = pageRows.findIndex((r) => r.id === pomId);
+                if (idx >= 0) setActive((prev) => ({ ...prev, row: idx }));
               }}
               onChangeProjectDraft={onChangeProjectDraft}
             />
@@ -1135,7 +1186,7 @@ export function MeasurementTable({
       {settingsPom && (
         <MeasurementSettingsSheet
           isOpen
-          onOpenChange={open => {
+          onOpenChange={(open) => {
             if (!open) {
               setSettingsPomId(null);
               setFocusFormula(false);
@@ -1149,20 +1200,20 @@ export function MeasurementTable({
           focusFormula={focusFormula}
           focusField={settingsFocusField}
           onUpdatePom={handleUpdatePom}
-          onOpenCodeDialog={id => {
+          onOpenCodeDialog={(id) => {
             setSettingsPomId(null);
             setCodePomId(id);
           }}
-          onOpenRemoveDialog={id => {
+          onOpenRemoveDialog={(id) => {
             setSettingsPomId(null);
             setRemovePomId(id);
           }}
-          onOpenBulkCheck={id => {
+          onOpenBulkCheck={(id) => {
             setSettingsPomId(null);
             setBulkInitialIds([id]);
             setBulkOpen(true);
           }}
-          onResetCheck={id => handleBulkResetChecks([id])}
+          onResetCheck={(id) => handleBulkResetChecks([id])}
           onOpenDrawings={onOpenDrawings}
         />
       )}
@@ -1191,13 +1242,7 @@ export function MeasurementTable({
           source={codeSource}
           onApply={(nextCode, changedFormulas) => {
             change(
-              applyMeasurementCodeChange(
-                project,
-                codeSource.id,
-                nextCode,
-                changedFormulas,
-                new Date().toISOString(),
-              ),
+              applyMeasurementCodeChange(project, codeSource.id, nextCode, changedFormulas, new Date().toISOString()),
               `Changed code to ${nextCode}.`,
             );
             const id = codeSource.id;
@@ -1224,7 +1269,7 @@ export function MeasurementTable({
             setSettingsPomId(null);
             if (next) change(next, `Removed ${pomCode} from the draft.`);
           }}
-          onEditFormula={id => {
+          onEditFormula={(id) => {
             setRemovePomId(null);
             setFocusFormula(true);
             setSettingsPomId(id);

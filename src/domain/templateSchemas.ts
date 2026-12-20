@@ -65,10 +65,7 @@ export interface TemplateProductFamilyMeta {
   isApparelGarment: boolean;
 }
 
-export const TEMPLATE_PRODUCT_FAMILY_METADATA: Record<
-  TemplateProductFamilyId,
-  TemplateProductFamilyMeta
-> = {
+export const TEMPLATE_PRODUCT_FAMILY_METADATA: Record<TemplateProductFamilyId, TemplateProductFamilyMeta> = {
   tshirts_polos_knit_tops: {
     id: 'tshirts_polos_knit_tops',
     groupCode: 'A',
@@ -99,8 +96,7 @@ export const TEMPLATE_PRODUCT_FAMILY_METADATA: Record<
     code: 'C',
     label: 'C. Activewear & Compression Apparel',
     shortLabel: 'Activewear & Compression',
-    description:
-      'Running tops, sports bras, compression shorts/tights, studio leggings, cycling bibs, and rashguards.',
+    description: 'Running tops, sports bras, compression shorts/tights, studio leggings, cycling bibs, and rashguards.',
     defaultCanonicalCategoryId: 'activewear_compression',
     canonicalCategories: ['activewear_compression'],
     isApparelGarment: true,
@@ -207,10 +203,7 @@ const TemplatePublicationStatusSchema = z.enum([
 type TemplatePublicationStatus = z.infer<typeof TemplatePublicationStatusSchema>;
 export type TemplateLifecycleState = TemplatePublicationStatus;
 
-const TemplateOriginKindSchema = z.enum([
-  'builtin_system',
-  'staff_master',
-]);
+const TemplateOriginKindSchema = z.enum(['builtin_system', 'staff_master']);
 
 /**
  * Prompt 06 §19: Five distinct template quality & validation pillars.
@@ -225,11 +218,7 @@ const TemplateQualityStatusMatrixSchema = z.object({
     'staff_reviewed_guidance',
     'specialist_verified_guidance',
   ]),
-  factoryValidationStatus: z.enum([
-    'not_factory_validated',
-    'sample_stage_tested',
-    'factory_production_validated',
-  ]),
+  factoryValidationStatus: z.enum(['not_factory_validated', 'sample_stage_tested', 'factory_production_validated']),
 });
 export type TemplateQualityStatusMatrix = z.infer<typeof TemplateQualityStatusMatrixSchema>;
 
@@ -323,9 +312,7 @@ const LabelSlotTemplateSchema = z.object({
   type: LabelTypeSchema,
   placementGuidance: z.string().min(1).max(160),
   attachmentGuidance: z.string().max(160).default(''),
-  iso3758GuidanceNote: z
-    .string()
-    .default('Care symbols per ISO 3758:2023 must be confirmed after fabric testing.'),
+  iso3758GuidanceNote: z.string().default('Care symbols per ISO 3758:2023 must be confirmed after fabric testing.'),
   applicability: SectionApplicabilityLevelSchema.default('required'),
 });
 export type LabelSlotTemplate = z.infer<typeof LabelSlotTemplateSchema>;
@@ -434,19 +421,9 @@ const RawProductTemplateBlueprintSchema = z.object({
   tags: z.array(z.string().min(1).max(40)).default([]),
   recommendedBaseUnit: MeasurementUnitSchema.default('cm'),
   defaultTargetFit: z
-    .enum([
-      'unisex',
-      'mens',
-      'womens',
-      'youth',
-      'accessory_one_size',
-      'not_applicable',
-      'custom',
-    ])
+    .enum(['unisex', 'mens', 'womens', 'youth', 'accessory_one_size', 'not_applicable', 'custom'])
     .default('unisex'),
-  sizeScaleType: z
-    .enum(['alphabetic', 'numeric', 'one_size', 'custom', 'not_applicable'])
-    .default('alphabetic'),
+  sizeScaleType: z.enum(['alphabetic', 'numeric', 'one_size', 'custom', 'not_applicable']).default('alphabetic'),
   defaultBaseSizeCode: z.string().optional(),
   defaultSizeScale: z
     .array(
@@ -454,13 +431,10 @@ const RawProductTemplateBlueprintSchema = z.object({
         code: z.string().min(1),
         label: z.string().min(1),
         isBaseSize: z.boolean(),
-      })
+      }),
     )
     .min(1),
-  sectionApplicability: z.record(
-    SpecificationSectionKeySchema,
-    SectionApplicabilityLevelSchema
-  ),
+  sectionApplicability: z.record(SpecificationSectionKeySchema, SectionApplicabilityLevelSchema),
   defaultComponentBlockIds: z.array(z.string()).default([]),
   compatibleComponentBlockIds: z.array(z.string()).default([]),
   pomDefinitionIds: z.array(z.string()).default([]),
@@ -475,13 +449,11 @@ const RawProductTemplateBlueprintSchema = z.object({
   drawingPreset: z.object({
     hasEditableTechnicalDrawing: z.boolean().default(true),
     silhouetteVariant: z.string().default('standard'),
-    supportedViews: z
-      .array(z.enum(['front', 'back', 'side', 'detail', 'interior']))
-      .default(['front', 'back']),
+    supportedViews: z.array(z.enum(['front', 'back', 'side', 'detail', 'interior'])).default(['front', 'back']),
     licenseAndSourceAttribution: z
       .string()
       .default(
-        'Original RUN APPAREL Studio procedural 2D vector schematic (First-Party MIT/Proprietary-Clean — zero external unlicensed geometry).'
+        'Original RUN APPAREL Studio procedural 2D vector schematic (First-Party MIT/Proprietary-Clean — zero external unlicensed geometry).',
       ),
   }),
   drawingProvenance: z
@@ -499,7 +471,7 @@ const RawProductTemplateBlueprintSchema = z.object({
       z.object({
         term: z.string().min(1),
         definition: z.string().min(1),
-      })
+      }),
     )
     .default([]),
   whatMustStillBeSupplied: z.array(z.string()).min(1),
@@ -559,25 +531,35 @@ export const ProductTemplateBlueprintSchema = RawProductTemplateBlueprintSchema.
   };
 });
 export type ProductTemplateBlueprint = z.output<typeof ProductTemplateBlueprintSchema>;
-export type TemplateCatalogEntry = Pick<ProductTemplateBlueprint,
-  'id' | 'name' | 'slug' | 'familyId' | 'productType' | 'productSubtype' | 'description' |
-  'tags' | 'versionLabel' | 'lifecycleState' | 'sizeScaleType' | 'defaultBaseSizeCode'
+export type TemplateCatalogEntry = Pick<
+  ProductTemplateBlueprint,
+  | 'id'
+  | 'name'
+  | 'slug'
+  | 'familyId'
+  | 'productType'
+  | 'productSubtype'
+  | 'description'
+  | 'tags'
+  | 'versionLabel'
+  | 'lifecycleState'
+  | 'sizeScaleType'
+  | 'defaultBaseSizeCode'
 > & { measurementCount: number; materialCount: number; defaultComponentCount: number };
 
-export const TemplateVersionSnapshotSchema = z
-  .object({
-    id: z.string().min(1),
-    templateId: z.string().min(1),
-    versionNumber: z.number().int().min(1),
-    versionLabel: z.string().min(1),
-    lifecycleState: TemplatePublicationStatusSchema,
-    changeSummary: z.string(),
-    createdByUserId: z.string(),
-    publishedByUserId: z.string().optional(),
-    createdAt: z.string(),
-    publishedAt: z.string().optional(),
-    snapshotPayload: ProductTemplateBlueprintSchema,
-  });
+export const TemplateVersionSnapshotSchema = z.object({
+  id: z.string().min(1),
+  templateId: z.string().min(1),
+  versionNumber: z.number().int().min(1),
+  versionLabel: z.string().min(1),
+  lifecycleState: TemplatePublicationStatusSchema,
+  changeSummary: z.string(),
+  createdByUserId: z.string(),
+  publishedByUserId: z.string().optional(),
+  createdAt: z.string(),
+  publishedAt: z.string().optional(),
+  snapshotPayload: ProductTemplateBlueprintSchema,
+});
 export type TemplateVersionSnapshot = z.output<typeof TemplateVersionSnapshotSchema>;
 
 export interface TemplateValidationReport {

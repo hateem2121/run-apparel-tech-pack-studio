@@ -1,16 +1,10 @@
-import { PDFDocument, rgb, type PDFFont, type PDFImage, type PDFPage } from 'pdf-lib';
+import { PDFDocument, type PDFFont, type PDFImage, type PDFPage, rgb } from 'pdf-lib';
 import { PRODUCT_CATEGORY_CATALOG } from './categories';
 import { mergeFactoryOverlayIntoProject } from './factoryOverlayEngine';
 import type { FactoryEngineeringOverlay } from './factoryOverlaySchemas';
 import { summarizeOrderQuantities } from './orderQuantities';
-import {
-  drawPdfText,
-  embedPdfBodyFont,
-  installPdfLanguageFonts,
-  measurePdfText,
-  preparePdfText,
-} from './pdfText';
-import type { TechPackProject, TechnicalDrawingDoc } from './schemas';
+import { drawPdfText, embedPdfBodyFont, installPdfLanguageFonts, measurePdfText, preparePdfText } from './pdfText';
+import type { TechnicalDrawingDoc, TechPackProject } from './schemas';
 
 export type LineSheetLayout = 'grid' | 'list';
 
@@ -83,13 +77,7 @@ function truncateToWidth(text: string, font: PDFFont, size: number, maxWidth: nu
   return lo > 0 ? clean.slice(0, lo).trimEnd() + ellipsis : ellipsis;
 }
 
-function wrapTextLines(
-  text: string,
-  font: PDFFont,
-  size: number,
-  maxWidth: number,
-  maxLines: number,
-): string[] {
+function wrapTextLines(text: string, font: PDFFont, size: number, maxWidth: number, maxLines: number): string[] {
   const clean = preparePdfText(text);
   if (!clean) return [];
   const words = clean.split(/\s+/);
@@ -115,9 +103,8 @@ function wrapTextLines(
 
 function summarizeStyle(item: LineSheetStyleItem) {
   const project = mergeFactoryOverlayIntoProject(item.project, item.factoryOverlay);
-  const activeSizes = project.sizeSystem.sizes.filter(s => s.applicable !== false);
-  const baseSizeCode =
-    project.sizeSystem.sizes.find(s => s.isBaseSize)?.code ?? activeSizes[0]?.code ?? '';
+  const activeSizes = project.sizeSystem.sizes.filter((s) => s.applicable !== false);
+  const baseSizeCode = project.sizeSystem.sizes.find((s) => s.isBaseSize)?.code ?? activeSizes[0]?.code ?? '';
   const sizeRange =
     activeSizes.length === 0
       ? 'Not set'
@@ -128,12 +115,10 @@ function summarizeStyle(item: LineSheetStyleItem) {
   const categoryLabel =
     project.style.categoryId === 'custom_category' && project.style.customCategoryName
       ? project.style.customCategoryName
-      : PRODUCT_CATEGORY_CATALOG[project.style.categoryId]?.label ?? project.style.categoryId;
+      : (PRODUCT_CATEGORY_CATALOG[project.style.categoryId]?.label ?? project.style.categoryId);
 
-  const mainFabric = (project.materials ?? []).find(m => m.materialClass !== 'trim');
-  const fibreMix = (mainFabric?.compositionFibers ?? [])
-    .map(f => `${f.percentage}% ${f.fiberName}`)
-    .join(' / ');
+  const mainFabric = (project.materials ?? []).find((m) => m.materialClass !== 'trim');
+  const fibreMix = (mainFabric?.compositionFibers ?? []).map((f) => `${f.percentage}% ${f.fiberName}`).join(' / ');
   const fabricWeight =
     mainFabric?.weightSpec?.value !== null && mainFabric?.weightSpec?.value !== undefined
       ? `${mainFabric.weightSpec.value} ${mainFabric.weightUnit === 'oz_yd2' ? 'oz/yd2' : 'GSM'}`
@@ -148,11 +133,10 @@ function summarizeStyle(item: LineSheetStyleItem) {
     : [];
   const mainFabricText = mainFabricParts.length > 0 ? mainFabricParts.join(' · ') : 'Not specified';
 
-  const statusLabel =
-    LIFECYCLE_LABELS[project.lifecycleState] ?? project.lifecycleState.replace(/_/g, ' ');
+  const statusLabel = LIFECYCLE_LABELS[project.lifecycleState] ?? project.lifecycleState.replace(/_/g, ' ');
   const poSummary = summarizeOrderQuantities(project);
   const primaryDrawing: TechnicalDrawingDoc | undefined =
-    project.drawings.find(d => d.viewType === 'front') ?? project.drawings[0];
+    project.drawings.find((d) => d.viewType === 'front') ?? project.drawings[0];
 
   return {
     project,
@@ -193,7 +177,7 @@ function drawVectorThumbnail(
   boxW: number,
   boxH: number,
 ): boolean {
-  const objects = (drawing.vectorObjects ?? []).filter(o => o.visible !== false);
+  const objects = (drawing.vectorObjects ?? []).filter((o) => o.visible !== false);
   if (objects.length === 0) return false;
   const cw = Math.max(1, drawing.artboard?.width || 1000);
   const ch = Math.max(1, drawing.artboard?.height || 620);
@@ -422,17 +406,13 @@ function drawPageHeaderAndFooter(
     font: fonts.bold,
     color: COL_PAPER,
   });
-  drawPdfText(
-    page,
-    `RUN APPAREL LINE SHEET · ${layout === 'grid' ? 'COMPACT GRID' : 'DETAILED LIST'}`,
-    {
-      x: MARGIN_X + 14,
-      y: headerY + 9,
-      size: 7.5,
-      font: fonts.mono,
-      color: COL_LIME,
-    },
-  );
+  drawPdfText(page, `RUN APPAREL LINE SHEET · ${layout === 'grid' ? 'COMPACT GRID' : 'DETAILED LIST'}`, {
+    x: MARGIN_X + 14,
+    y: headerY + 9,
+    size: 7.5,
+    font: fonts.mono,
+    color: COL_LIME,
+  });
 
   const metaRight = `${styleCount} ${styleCount === 1 ? 'style' : 'styles'} · ${dateStr}`;
   const metaW = measurePdfText(fonts.mono, metaRight, 8);
@@ -494,7 +474,7 @@ export async function buildLineSheetPdf(
   const fontMono = await embedPdfBodyFont(pdfDoc, 'IBMPlexMono-Regular');
   const fonts = { regular: fontRegular, bold: fontBold, mono: fontMono };
 
-  const summaries = items.map(item => ({
+  const summaries = items.map((item) => ({
     item,
     summary: summarizeStyle(item),
   }));
@@ -504,13 +484,13 @@ export async function buildLineSheetPdf(
     [fontRegular, fontBold, fontMono],
     [
       title,
-      ...summaries.map(s => ({
+      ...summaries.map((s) => ({
         code: s.summary.project.style.styleCode,
         name: s.summary.project.style.styleName,
         cat: s.summary.categoryLabel,
         season: s.summary.season,
         fabric: s.summary.mainFabricText,
-        colors: s.summary.project.colorways.map(c => c.name || c.code),
+        colors: s.summary.project.colorways.map((c) => c.name || c.code),
         sizes: s.summary.sizeRange,
         status: s.summary.statusLabel,
         summary: s.summary.project.style.productSummary,
@@ -518,9 +498,7 @@ export async function buildLineSheetPdf(
     ],
   );
 
-  const embeddedThumbnails = await Promise.all(
-    summaries.map(s => embedThumbnailImage(pdfDoc, s.item.thumbnail)),
-  );
+  const embeddedThumbnails = await Promise.all(summaries.map((s) => embedThumbnailImage(pdfDoc, s.item.thumbnail)));
 
   const itemsPerPage = layout === 'grid' ? 6 : 4;
   const totalPages = Math.max(1, Math.ceil(summaries.length / itemsPerPage));
@@ -606,11 +584,13 @@ export async function buildLineSheetPdf(
         // Metadata block
         const innerW = cardW - pad * 2;
         let textY = thumbY - 13;
-        drawPdfText(
-          page,
-          truncateToWidth(entry.summary.project.style.styleCode, fonts.mono, 8, innerW * 0.55),
-          { x: x + pad, y: textY, size: 8, font: fonts.mono, color: COL_MUTED },
-        );
+        drawPdfText(page, truncateToWidth(entry.summary.project.style.styleCode, fonts.mono, 8, innerW * 0.55), {
+          x: x + pad,
+          y: textY,
+          size: 8,
+          font: fonts.mono,
+          color: COL_MUTED,
+        });
         const seasonStr = truncateToWidth(entry.summary.season, fonts.regular, 7.5, innerW * 0.42);
         const seasonW = measurePdfText(fonts.regular, seasonStr, 7.5);
         drawPdfText(page, seasonStr, {
@@ -622,35 +602,43 @@ export async function buildLineSheetPdf(
         });
 
         textY -= 13;
-        drawPdfText(
-          page,
-          truncateToWidth(entry.summary.project.style.styleName, fonts.bold, 10, innerW),
-          { x: x + pad, y: textY, size: 10, font: fonts.bold, color: COL_INK },
-        );
+        drawPdfText(page, truncateToWidth(entry.summary.project.style.styleName, fonts.bold, 10, innerW), {
+          x: x + pad,
+          y: textY,
+          size: 10,
+          font: fonts.bold,
+          color: COL_INK,
+        });
 
         textY -= 11;
-        drawPdfText(
-          page,
-          truncateToWidth(entry.summary.categoryLabel, fonts.regular, 8, innerW),
-          { x: x + pad, y: textY, size: 8, font: fonts.regular, color: COL_MUTED },
-        );
+        drawPdfText(page, truncateToWidth(entry.summary.categoryLabel, fonts.regular, 8, innerW), {
+          x: x + pad,
+          y: textY,
+          size: 8,
+          font: fonts.regular,
+          color: COL_MUTED,
+        });
 
         textY -= 13;
         drawColourwaySwatches(page, entry.summary.project.colorways, fonts.regular, x + pad, textY, innerW);
 
         textY -= 12;
-        drawPdfText(
-          page,
-          truncateToWidth(`Sizes: ${entry.summary.sizeRange}`, fonts.regular, 7.5, innerW),
-          { x: x + pad, y: textY, size: 7.5, font: fonts.regular, color: COL_INK },
-        );
+        drawPdfText(page, truncateToWidth(`Sizes: ${entry.summary.sizeRange}`, fonts.regular, 7.5, innerW), {
+          x: x + pad,
+          y: textY,
+          size: 7.5,
+          font: fonts.regular,
+          color: COL_INK,
+        });
 
         textY -= 11;
-        drawPdfText(
-          page,
-          truncateToWidth(`Fabric: ${entry.summary.mainFabricText}`, fonts.regular, 7.5, innerW),
-          { x: x + pad, y: textY, size: 7.5, font: fonts.regular, color: COL_MUTED },
-        );
+        drawPdfText(page, truncateToWidth(`Fabric: ${entry.summary.mainFabricText}`, fonts.regular, 7.5, innerW), {
+          x: x + pad,
+          y: textY,
+          size: 7.5,
+          font: fonts.regular,
+          color: COL_MUTED,
+        });
       });
     } else {
       // Detailed list layout: 4 horizontal rows per page
@@ -723,11 +711,13 @@ export async function buildLineSheetPdf(
         });
 
         textY -= 16;
-        drawPdfText(
-          page,
-          truncateToWidth(entry.summary.project.style.styleName, fonts.bold, 12, infoW),
-          { x: infoX, y: textY, size: 12, font: fonts.bold, color: COL_INK },
-        );
+        drawPdfText(page, truncateToWidth(entry.summary.project.style.styleName, fonts.bold, 12, infoW), {
+          x: infoX,
+          y: textY,
+          size: 12,
+          font: fonts.bold,
+          color: COL_INK,
+        });
 
         textY -= 13;
         drawPdfText(
@@ -745,28 +735,26 @@ export async function buildLineSheetPdf(
         drawColourwaySwatches(page, entry.summary.project.colorways, fonts.regular, infoX, textY, infoW);
 
         textY -= 14;
-        drawPdfText(
-          page,
-          truncateToWidth(`Size range: ${entry.summary.sizeRange}`, fonts.regular, 8, infoW),
-          { x: infoX, y: textY, size: 8, font: fonts.regular, color: COL_INK },
-        );
+        drawPdfText(page, truncateToWidth(`Size range: ${entry.summary.sizeRange}`, fonts.regular, 8, infoW), {
+          x: infoX,
+          y: textY,
+          size: 8,
+          font: fonts.regular,
+          color: COL_INK,
+        });
 
         textY -= 13;
-        drawPdfText(
-          page,
-          truncateToWidth(`Main fabric: ${entry.summary.mainFabricText}`, fonts.regular, 8, infoW),
-          { x: infoX, y: textY, size: 8, font: fonts.regular, color: COL_INK },
-        );
+        drawPdfText(page, truncateToWidth(`Main fabric: ${entry.summary.mainFabricText}`, fonts.regular, 8, infoW), {
+          x: infoX,
+          y: textY,
+          size: 8,
+          font: fonts.regular,
+          color: COL_INK,
+        });
 
         if (entry.summary.project.style.productSummary?.trim()) {
           textY -= 13;
-          const descLines = wrapTextLines(
-            entry.summary.project.style.productSummary,
-            fonts.regular,
-            7.5,
-            infoW,
-            2,
-          );
+          const descLines = wrapTextLines(entry.summary.project.style.productSummary, fonts.regular, 7.5, infoW, 2);
           for (const line of descLines) {
             if (textY < y + pad + 2) break;
             drawPdfText(page, line, { x: infoX, y: textY, size: 7.5, font: fonts.regular, color: COL_MUTED });

@@ -414,7 +414,9 @@ test('StepFlow: Next waits until the step is complete and says why', async ({ pa
   await expect(page.getByTestId('flow-result')).toHaveText('Trail hoodie, cm');
 });
 
-test('scrim token, color-scheme, dark high-contrast tokens, and forced-colors fallbacks', async ({ page }, testInfo) => {
+test('scrim token, color-scheme, dark high-contrast tokens, and forced-colors fallbacks', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'Token and media-query checks are width-independent.');
   await openKit(page);
 
@@ -426,7 +428,9 @@ test('scrim token, color-scheme, dark high-contrast tokens, and forced-colors fa
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe('light');
   await page.getByRole('button', { name: 'Open a dialog' }).click();
   await page.getByRole('dialog', { name: 'Remove this measurement?' }).waitFor();
-  expect(await page.locator('.bg-scrim').evaluate(el => getComputedStyle(el).backgroundColor)).toBe('rgba(29, 31, 26, 0.45)');
+  expect(await page.locator('.bg-scrim').evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(
+    'rgba(29, 31, 26, 0.45)',
+  );
   await page.keyboard.press('Escape');
 
   // Explicit dark theme: color-scheme is dark, Dialog backdrop uses dark scrim.
@@ -434,7 +438,9 @@ test('scrim token, color-scheme, dark high-contrast tokens, and forced-colors fa
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe('dark');
   await page.getByRole('button', { name: 'Open a dialog' }).click();
   await page.getByRole('dialog', { name: 'Remove this measurement?' }).waitFor();
-  expect(await page.locator('.bg-scrim').evaluate(el => getComputedStyle(el).backgroundColor)).toBe('rgba(10, 12, 8, 0.72)');
+  expect(await page.locator('.bg-scrim').evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(
+    'rgba(10, 12, 8, 0.72)',
+  );
   await page.keyboard.press('Escape');
 
   // High-contrast light theme: color-scheme is light, scrim is high-contrast light.
@@ -442,7 +448,9 @@ test('scrim token, color-scheme, dark high-contrast tokens, and forced-colors fa
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe('light');
   await page.getByRole('button', { name: 'Open a dialog' }).click();
   await page.getByRole('dialog', { name: 'Remove this measurement?' }).waitFor();
-  expect(await page.locator('.bg-scrim').evaluate(el => getComputedStyle(el).backgroundColor)).toBe('rgba(29, 31, 26, 0.65)');
+  expect(await page.locator('.bg-scrim').evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(
+    'rgba(29, 31, 26, 0.65)',
+  );
   await page.keyboard.press('Escape');
 
   // System dark mode (no data-theme) + Sheet backdrop + dark high-contrast status tokens.
@@ -453,19 +461,23 @@ test('scrim token, color-scheme, dark high-contrast tokens, and forced-colors fa
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe('dark');
   await page.getByRole('button', { name: 'Open alerts' }).click();
   await page.getByRole('dialog', { name: 'Alerts' }).waitFor();
-  expect(await page.locator('.bg-scrim').evaluate(el => getComputedStyle(el).backgroundColor)).toBe('rgba(10, 12, 8, 0.72)');
+  expect(await page.locator('.bg-scrim').evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(
+    'rgba(10, 12, 8, 0.72)',
+  );
 
   // Dark + prefers-contrast: more restores --color-done and --color-warning and dark HC scrim.
   await page.emulateMedia({ colorScheme: 'dark', contrast: 'more' });
   await waitForStillScreen(page);
   const darkHcTokens = await page.evaluate(() => {
     const cs = getComputedStyle(document.documentElement);
+    const scrimEl = document.querySelector('.bg-scrim');
+    if (!scrimEl) throw new Error('Expected .bg-scrim element');
     return {
       matches: window.matchMedia('(prefers-contrast: more) and (prefers-color-scheme: dark)').matches,
       done: cs.getPropertyValue('--color-done').trim().toLowerCase(),
       warning: cs.getPropertyValue('--color-warning').trim().toLowerCase(),
       scrimVar: cs.getPropertyValue('--color-scrim').trim(),
-      scrimBg: getComputedStyle(document.querySelector('.bg-scrim')!).backgroundColor,
+      scrimBg: getComputedStyle(scrimEl).backgroundColor,
     };
   });
   expect(darkHcTokens.matches).toBe(true);
@@ -476,11 +488,10 @@ test('scrim token, color-scheme, dark high-contrast tokens, and forced-colors fa
   // Forced colors mode: [role="dialog"] renders a visible 1px solid border.
   await page.emulateMedia({ forcedColors: 'active' });
   await waitForStillScreen(page);
-  const dialogBorder = await page.getByRole('dialog', { name: 'Alerts' }).evaluate(el => {
+  const dialogBorder = await page.getByRole('dialog', { name: 'Alerts' }).evaluate((el) => {
     const cs = getComputedStyle(el);
     return { width: cs.borderTopWidth, style: cs.borderTopStyle };
   });
   expect(dialogBorder.width).toBe('1px');
   expect(dialogBorder.style).toBe('solid');
 });
-

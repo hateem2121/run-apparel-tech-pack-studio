@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react';
 import { Check } from 'lucide-react';
+import type { ReactNode } from 'react';
 
 export type CheckboxGroupProps = {
   legend: string;
@@ -31,9 +31,7 @@ export function CheckboxGroup({
     <fieldset className="m-0 min-w-0 border-0 p-0">
       <legend
         className={
-          hideLegend
-            ? 'sr-only'
-            : `block w-full p-0 text-label font-semibold text-text ${legendClassName ?? 'mb-1'}`
+          hideLegend ? 'sr-only' : `block w-full p-0 text-label font-semibold text-text ${legendClassName ?? 'mb-1'}`
         }
       >
         {legend}

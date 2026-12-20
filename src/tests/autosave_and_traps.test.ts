@@ -1,6 +1,13 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import {
+  ApiRequestError,
+  apiRequest,
+  notifyUnauthorizedForTest,
+  registerUnauthorizedHandler,
+} from '../services/apiClient';
+import {
+  type AutosaveState,
   createDebouncedAutosaveScheduler,
   createOnlineAutosaveRecovery,
   executeLeaveSave,
@@ -8,14 +15,7 @@ import {
   handlePopstateWithUnsavedGuard,
   shouldBlockNavigationForUnsaved,
   shouldGuardAlertNavigation,
-  type AutosaveState,
 } from '../ui/editor/autosaveHelpers';
-import {
-  ApiRequestError,
-  apiRequest,
-  notifyUnauthorizedForTest,
-  registerUnauthorizedHandler,
-} from '../services/apiClient';
 import { DEFAULT_SUPPORT_URL, getSupportUrl, isExternalSupportUrl } from '../ui/shell/supportLink';
 
 test('debounced autosave coalesces rapid edits into a single save after delay and skips while in conflict', async () => {
@@ -32,21 +32,21 @@ test('debounced autosave coalesces rapid edits into a single save after delay an
   scheduler.schedule();
   scheduler.schedule();
   scheduler.schedule();
-  await new Promise(r => setTimeout(r, 60));
+  await new Promise((r) => setTimeout(r, 60));
   assert.equal(saves, 1, 'Three rapid edits should trigger one debounced save');
 
   inConflict = true;
   scheduler.schedule();
-  await new Promise(r => setTimeout(r, 60));
+  await new Promise((r) => setTimeout(r, 60));
   assert.equal(saves, 1, 'Autosave must pause while a merge conflict is active');
   scheduler.cancel();
 });
 
 test('flushPendingSubDraft commits valid pending text on Done and ignores blank drafts', () => {
   const committed: string[] = [];
-  flushPendingSubDraft('  Cotton  ', val => committed.push(val.trim()));
-  flushPendingSubDraft('   ', val => committed.push(val.trim()));
-  flushPendingSubDraft<string>(null, val => committed.push(val));
+  flushPendingSubDraft('  Cotton  ', (val) => committed.push(val.trim()));
+  flushPendingSubDraft('   ', (val) => committed.push(val.trim()));
+  flushPendingSubDraft<string>(null, (val) => committed.push(val));
   assert.deepEqual(committed, ['Cotton']);
 });
 
@@ -115,9 +115,9 @@ test('handlePopstateWithUnsavedGuard restores active URL when dirty and navigate
     autosaveStatus: 'unsaved_changes',
     costingDirty: false,
     isSavePending: false,
-    restoreHref: href => restoredHrefs.push(href),
+    restoreHref: (href) => restoredHrefs.push(href),
     applyRoute: (route, href) => applied.push({ ...route, href }),
-    requestLeaveConfirmation: confirm => {
+    requestLeaveConfirmation: (confirm) => {
       pendingConfirms.push(confirm);
     },
   });
@@ -129,9 +129,7 @@ test('handlePopstateWithUnsavedGuard restores active URL when dirty and navigate
 
   // Confirming applies the target route and URL
   pendingConfirms[0]();
-  assert.deepEqual(applied, [
-    { nav: 'workspace', projectId: null, href: 'http://127.0.0.1:3100/' },
-  ]);
+  assert.deepEqual(applied, [{ nav: 'workspace', projectId: null, href: 'http://127.0.0.1:3100/' }]);
 });
 
 test('handlePopstateWithUnsavedGuard blocks on error/costingDirty, allows same-pack/clean, and preserves in-flight save', () => {
@@ -150,7 +148,7 @@ test('handlePopstateWithUnsavedGuard blocks on error/costingDirty, allows same-p
       autosaveStatus: 'error',
       costingDirty: false,
       isSavePending: false,
-      restoreHref: href => restored.push(href),
+      restoreHref: (href) => restored.push(href),
       applyRoute: (_route, href) => applied.push(href),
       requestLeaveConfirmation: () => {
         confirmCalls += 1;
@@ -171,7 +169,7 @@ test('handlePopstateWithUnsavedGuard blocks on error/costingDirty, allows same-p
       autosaveStatus: 'saving',
       costingDirty: false,
       isSavePending: true,
-      restoreHref: href => restored.push(href),
+      restoreHref: (href) => restored.push(href),
       applyRoute: (_route, href) => applied.push(href),
       requestLeaveConfirmation: () => {
         confirmCalls += 1;
@@ -193,7 +191,7 @@ test('handlePopstateWithUnsavedGuard blocks on error/costingDirty, allows same-p
       autosaveStatus: 'unsaved_changes',
       costingDirty: true,
       isSavePending: false,
-      restoreHref: href => restored.push(href),
+      restoreHref: (href) => restored.push(href),
       applyRoute: (_route, href) => applied.push(href),
       requestLeaveConfirmation: () => {
         confirmCalls += 1;
@@ -214,7 +212,7 @@ test('handlePopstateWithUnsavedGuard blocks on error/costingDirty, allows same-p
       autosaveStatus: 'saved',
       costingDirty: false,
       isSavePending: false,
-      restoreHref: href => restored.push(href),
+      restoreHref: (href) => restored.push(href),
       applyRoute: (_route, href) => applied.push(href),
       requestLeaveConfirmation: () => {
         confirmCalls += 1;
@@ -278,10 +276,7 @@ test('registerUnauthorizedHandler notifies listener on 401 and unregisters clean
   assert.equal(calls, 1);
 });
 
-async function withMockFetch<T>(
-  mockFetch: typeof fetch,
-  run: () => Promise<T>,
-): Promise<T> {
+async function withMockFetch<T>(mockFetch: typeof fetch, run: () => Promise<T>): Promise<T> {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = mockFetch;
   try {

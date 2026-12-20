@@ -1,25 +1,27 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import http from 'node:http';
-import crypto from 'node:crypto';
 import { performance } from 'node:perf_hooks';
+import test from 'node:test';
 import { createTechPackExpressApp } from '../../server';
+import { updatePartSizeAmounts } from '../domain/bomUnits';
 import {
-  EphemeralFilesystemR2Driver,
-} from '../server/cloudStorageAbstraction';
+  buildTypedDocumentLayoutModel,
+  captureConsistentExportSource,
+  verifyGeneratedPdfBuffer,
+} from '../domain/pdfPublishingEngine';
+import { createDefaultPdfConfigurationForPreset } from '../domain/pdfPublishingSchemas';
+import { createUserTraceableNumber, createUserTraceableString } from '../domain/schemas';
+import { compareSubmissionSnapshots, evaluateFeedbackTargetFreshness } from '../domain/submissionComparisonEngine';
+import { computeExplicitQueuePriority } from '../domain/submissionStateMachine';
+import { StaffQueueFilterSchema } from '../domain/submissionWorkflowSchemas';
 import { ProjectAssetStorageService } from '../server/assetStorageService';
-import {
-  AccountSessionService,
-  SESSION_COOKIE_NAME,
-} from '../server/securityService';
-import {
-  NotFoundError,
-  OptimisticConcurrencyError,
-  SqliteTechPackStore,
-} from '../server/sqliteRepository';
+import { EphemeralFilesystemR2Driver } from '../server/cloudStorageAbstraction';
+import { AccountSessionService, SESSION_COOKIE_NAME } from '../server/securityService';
+import { NotFoundError, OptimisticConcurrencyError, SqliteTechPackStore } from '../server/sqliteRepository';
 import {
   buildStaffReviewQueueSql,
   InvalidWorkflowTransitionError,
@@ -27,24 +29,7 @@ import {
   REVIEW_QUEUE_STATE_FACETS_SQL,
   SubmissionWorkflowService,
 } from '../server/submissionWorkflowService';
-import { computeExplicitQueuePriority } from '../domain/submissionStateMachine';
-import { StaffQueueFilterSchema } from '../domain/submissionWorkflowSchemas';
-import {
-  AuthorizationError,
-  DEV_FIXTURE_IDENTITIES,
-} from '../services/authService';
-import {
-  createUserTraceableNumber,
-  createUserTraceableString,
-} from '../domain/schemas';
-import { compareSubmissionSnapshots, evaluateFeedbackTargetFreshness } from '../domain/submissionComparisonEngine';
-import {
-  buildTypedDocumentLayoutModel,
-  captureConsistentExportSource,
-  verifyGeneratedPdfBuffer,
-} from '../domain/pdfPublishingEngine';
-import { createDefaultPdfConfigurationForPreset } from '../domain/pdfPublishingSchemas';
-import { updatePartSizeAmounts } from '../domain/bomUnits';
+import { AuthorizationError, DEV_FIXTURE_IDENTITIES } from '../services/authService';
 
 function createTempHarness() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-m9-test-'));
@@ -139,20 +124,18 @@ test('Milestone 9 — 1. Submissions: authorized submit, immutability, frozen sh
     // Unauthorized actors cannot submit Customer A's project
     await assert.rejects(
       () => h.workflowService.createSubmission(custB, project.id, { confirmedByUser: true }),
-      AuthorizationError
+      AuthorizationError,
     );
     await assert.rejects(
       () => h.workflowService.createSubmission(staff, project.id, { confirmedByUser: true }),
-      AuthorizationError
+      AuthorizationError,
     );
     await assert.rejects(
       () =>
-        h.workflowService.createSubmission(
-          { ...custA, accountStatus: 'suspended' },
-          project.id,
-          { confirmedByUser: true }
-        ),
-      AuthorizationError
+        h.workflowService.createSubmission({ ...custA, accountStatus: 'suspended' }, project.id, {
+          confirmedByUser: true,
+        }),
+      AuthorizationError,
     );
 
     // Explicitly requesting a private asset in selectedAssetIds must be rejected
@@ -162,7 +145,7 @@ test('Milestone 9 — 1. Submissions: authorized submit, immutability, frozen sh
           confirmedByUser: true,
           selectedAssetIds: [privateAsset.id],
         }),
-      AuthorizationError
+      AuthorizationError,
     );
 
     // Optimistic concurrency mismatch rejected
@@ -172,7 +155,7 @@ test('Milestone 9 — 1. Submissions: authorized submit, immutability, frozen sh
           confirmedByUser: true,
           expectedRevision: 99,
         }),
-      OptimisticConcurrencyError
+      OptimisticConcurrencyError,
     );
 
     // Valid committed submission (with warnings disclosed, not blocked)
@@ -225,10 +208,7 @@ test('Milestone 9 — 1. Submissions: authorized submit, immutability, frozen sh
     };
     await h.store.updateProject(custA, { project: edited, saveRevisionSnapshot: true, revisionNotes: 'Draft edit' });
 
-    const subDetailAfterDraftEdit = await h.workflowService.getSubmissionDetail(
-      staff,
-      created.submission.id
-    );
+    const subDetailAfterDraftEdit = await h.workflowService.getSubmissionDetail(staff, created.submission.id);
     assert.equal(subDetailAfterDraftEdit.snapshotProject.style.styleName, 'Alpine Thermal Quarter-Zip');
     assert.equal(subDetailAfterDraftEdit.activeWorkingDraftRevision, null); // Staff NEVER sees working draft rev!
 
@@ -236,7 +216,7 @@ test('Milestone 9 — 1. Submissions: authorized submit, immutability, frozen sh
     const frozenDownload = await h.workflowService.downloadFrozenAsset(
       staff,
       created.submission.id,
-      created.frozenAssets[0].id
+      created.frozenAssets[0].id,
     );
     assert.equal(Buffer.from(frozenDownload.bytes).toString('utf8'), sharedBytes.toString('utf8'));
   } finally {
@@ -251,13 +231,18 @@ test('Submitted reading copies keep the original sections and text when the draf
     const otherCustomer = DEV_FIXTURE_IDENTITIES.customer_beta;
     const staff = DEV_FIXTURE_IDENTITIES.run_staff;
     const project = await h.store.createProject(customer, {
-      styleCode: 'FICTIONAL-READING', styleName: 'Submitted fit & pattern', categoryId: 'tshirts_polos',
+      styleCode: 'FICTIONAL-READING',
+      styleName: 'Submitted fit & pattern',
+      categoryId: 'tshirts_polos',
     });
     const config = createDefaultPdfConfigurationForPreset('measurement_grading_spec');
-    config.sections = config.sections.filter(section => section.sectionId === 'measurements');
+    config.sections = config.sections.filter((section) => section.sectionId === 'measurements');
     const { submission } = await h.workflowService.createSubmission(customer, project.id, {
-      includeSubmissionPdf: false, pdfConfiguration: config, expectedRevision: project.revisionNumber,
-      confirmedByUser: true, idempotencyKey: 'test-reading-copy',
+      includeSubmissionPdf: false,
+      pdfConfiguration: config,
+      expectedRevision: project.revisionNumber,
+      confirmedByUser: true,
+      idempotencyKey: 'test-reading-copy',
     });
     assert.equal(submission.submittedPdfAvailable, false);
     const original = await h.workflowService.downloadSubmittedReadingCopy(customer, submission.id);
@@ -266,12 +251,16 @@ test('Submitted reading copies keep the original sections and text when the draf
     assert.match(original.html, /Measurement Specification Schedule/);
     assert.doesNotMatch(original.html, /Bill of Materials \(BOM\) Schedule|was rebuilt/);
     assert.match(original.html, /NOT FACTORY APPROVED/);
-    await assert.rejects(h.workflowService.downloadSubmittedReadingCopy(otherCustomer, submission.id), AuthorizationError);
+    await assert.rejects(
+      h.workflowService.downloadSubmittedReadingCopy(otherCustomer, submission.id),
+      AuthorizationError,
+    );
 
     const draft = await h.store.getProjectById(customer, project.id);
     await h.store.updateProject(customer, {
       project: { ...draft, style: { ...draft.style, styleName: 'Unshared working draft' } },
-      expectedUpdatedAt: draft.updatedAt, saveRevisionSnapshot: true,
+      expectedUpdatedAt: draft.updatedAt,
+      saveRevisionSnapshot: true,
     });
     const newer = createDefaultPdfConfigurationForPreset('materials_bom_schedule');
     await h.store.saveProjectPdfConfiguration(customer, project.id, newer);
@@ -317,8 +306,14 @@ test('Milestone 9 — 2. Review workflow, structured entity/drawing feedback, in
 
     // Staff Review Queue lists submitted project ONLY, never privateDraft
     const queue = await h.workflowService.listStaffReviewQueue(staff, { state: 'all' });
-    assert.equal(queue.items.some((i) => i.projectId === project.id), true);
-    assert.equal(queue.items.some((i) => i.projectId === privateDraft.id), false);
+    assert.equal(
+      queue.items.some((i) => i.projectId === project.id),
+      true,
+    );
+    assert.equal(
+      queue.items.some((i) => i.projectId === privateDraft.id),
+      false,
+    );
 
     // Staff starts technical review
     const started = await h.workflowService.startTechnicalReview(staff, sub1.submission.id, {
@@ -333,14 +328,11 @@ test('Milestone 9 — 2. Review workflow, structured entity/drawing feedback, in
         h.workflowService.withdrawSubmission(custA, sub1.submission.id, {
           reason: 'Trying to withdraw after review started',
         }),
-      InvalidWorkflowTransitionError
+      InvalidWorkflowTransitionError,
     );
 
     // Staff adds structured feedback linked to POM + Drawing coordinates (without mutating frozen drawing geometry)
-    const drawingBeforeHash = crypto
-      .createHash('sha256')
-      .update(JSON.stringify(loaded.drawings))
-      .digest('hex');
+    const drawingBeforeHash = crypto.createHash('sha256').update(JSON.stringify(loaded.drawings)).digest('hex');
 
     const measurementNote = {
       idempotencyKey: crypto.randomUUID(),
@@ -378,10 +370,7 @@ test('Milestone 9 — 2. Review workflow, structured entity/drawing feedback, in
     });
 
     // Verify frozen drawing geometry was NOT mutated
-    const detailAfterFeedback = await h.workflowService.getSubmissionDetail(
-      staff,
-      sub1.submission.id
-    );
+    const detailAfterFeedback = await h.workflowService.getSubmissionDetail(staff, sub1.submission.id);
     const drawingAfterHash = crypto
       .createHash('sha256')
       .update(JSON.stringify(detailAfterFeedback.snapshotProject.drawings))
@@ -397,7 +386,7 @@ test('Milestone 9 — 2. Review workflow, structured entity/drawing feedback, in
           rationale: 'Customer trying to self-accept',
           associatedFeedbackIds: [],
         }),
-      AuthorizationError
+      AuthorizationError,
     );
     await assert.rejects(
       () =>
@@ -405,7 +394,7 @@ test('Milestone 9 — 2. Review workflow, structured entity/drawing feedback, in
           reviewerVerificationStatus: 'verified_resolved',
           note: 'Unauthorized customer attempt',
         }),
-      AuthorizationError
+      AuthorizationError,
     );
 
     // Staff records Revision Requested decision
@@ -428,7 +417,7 @@ test('Milestone 9 — 2. Review workflow, structured entity/drawing feedback, in
       h.workflowService.respondToFeedbackItem(custA, sub1.submission.id, fbPom.id, response),
       h.workflowService.respondToFeedbackItem(custA, sub1.submission.id, fbPom.id, response),
     ]);
-    assert.equal(responded.resolutionHistory.filter(entry => entry.action === 'customer_responded').length, 1);
+    assert.equal(responded.resolutionHistory.filter((entry) => entry.action === 'customer_responded').length, 1);
     assert.deepEqual(retriedResponse.resolutionHistory, responded.resolutionHistory);
     assert.equal(responded.customerResponseStatus, 'addressed_by_customer');
     assert.equal(responded.reviewerVerificationStatus, 'unverified');
@@ -441,13 +430,10 @@ test('Milestone 9 — 2. Review workflow, structured entity/drawing feedback, in
         ? {
             ...p,
             unit: 'in' as const,
-            baseSizeValue: createUserTraceableNumber(
-              (p.baseSizeValue.value ?? 50) + 2,
-              custA.userId
-            ),
+            baseSizeValue: createUserTraceableNumber((p.baseSizeValue.value ?? 50) + 2, custA.userId),
             gradingFormula: 'S=-1.0, M=0, L=+1.5',
           }
-        : p
+        : p,
     );
     const updatedLive = await h.store.updateProject(custA, {
       project: {
@@ -494,23 +480,19 @@ test('Milestone 9 — 2. Review workflow, structured entity/drawing feedback, in
 
     // Test stale feedback target detection if a BOM item was removed
     if (firstBom) {
-      const staleBomFeedback = await h.workflowService.createFeedbackItem(
-        staff,
-        sub1.submission.id,
-        {
-          category: 'bom_material_clarification',
-          priority: 'normal',
-          sectionId: 'bom',
-          entityType: 'bom',
-          entityId: firstBom.id,
-          entityCodeOrLabel: firstBom.partCode,
-          description: 'Confirm zipper finish on removed BOM row.',
-        }
-      );
+      const staleBomFeedback = await h.workflowService.createFeedbackItem(staff, sub1.submission.id, {
+        category: 'bom_material_clarification',
+        priority: 'normal',
+        sectionId: 'bom',
+        entityType: 'bom',
+        entityId: firstBom.id,
+        entityCodeOrLabel: firstBom.partCode,
+        description: 'Confirm zipper finish on removed BOM row.',
+      });
       const freshness = evaluateFeedbackTargetFreshness(
         staleBomFeedback,
         detailAfterFeedback.snapshotProject,
-        updatedLive
+        updatedLive,
       );
       assert.equal(freshness.status, 'stale_missing_in_draft');
     }
@@ -529,48 +511,41 @@ test('Milestone 9 — 2. Review workflow, structured entity/drawing feedback, in
     const sub1AfterSub2 = await h.workflowService.getSubmissionDetail(staff, sub1.submission.id);
     assert.equal(sub1AfterSub2.submission.submissionState, 'superseded');
     assert.equal(sub1AfterSub2.submission.supersededBySubmissionId, sub2.submission.id);
-    assert.equal(
-      sub1AfterSub2.submission.submittedPdfSha256Hex,
-      sub1.submission.submittedPdfSha256Hex
-    );
+    assert.equal(sub1AfterSub2.submission.submittedPdfSha256Hex, sub1.submission.submittedPdfSha256Hex);
 
     // Deterministic 14-domain comparison between Sub #1 and Sub #2
-    const diff = await h.workflowService.compareSubmissions(
-      staff,
-      sub1.submission.id,
-      sub2.submission.id
-    );
+    const diff = await h.workflowService.compareSubmissions(staff, sub1.submission.id, sub2.submission.id);
     assert.ok(diff.summaryCounts.totalChanges > 0);
     assert.equal(diff.isIdenticalTechnicalContent, false);
     assert.equal(
       diff.changes.some((e) => Boolean(e.unitMismatchWarning)),
       true,
-      'Expected explicit unit mismatch warning (cm -> in)'
+      'Expected explicit unit mismatch warning (cm -> in)',
     );
-    assert.equal(diff.changes.some((e) => e.section === 'pom_values'), true);
-    assert.equal(diff.changes.some((e) => e.section === 'size_grading'), true);
-    assert.equal(diff.changes.some((e) => e.section === 'materials'), true);
+    assert.equal(
+      diff.changes.some((e) => e.section === 'pom_values'),
+      true,
+    );
+    assert.equal(
+      diff.changes.some((e) => e.section === 'size_grading'),
+      true,
+    );
+    assert.equal(
+      diff.changes.some((e) => e.section === 'materials'),
+      true,
+    );
 
     // Unchanged resubmission warning check (compare sub2 against itself)
-    const sameDiff = await h.workflowService.compareSubmissions(
-      staff,
-      sub2.submission.id,
-      sub2.submission.id
-    );
+    const sameDiff = await h.workflowService.compareSubmissions(staff, sub2.submission.id, sub2.submission.id);
     assert.equal(sameDiff.isIdenticalTechnicalContent, true);
     assert.ok(sameDiff.unchangedWarning);
     assert.equal(sameDiff.summaryCounts.totalChanges, 0);
 
     // Staff verifies feedback item resolved & marks Sub #2 as Staff Accepted
-    const verifiedFb = await h.workflowService.verifyFeedbackItem(
-      staff,
-      sub1.submission.id,
-      fbPom.id,
-      {
-        reviewerVerificationStatus: 'verified_resolved',
-        note: 'Confirmed +2.0 cm adjustment in Rev 2.',
-      }
-    );
+    const verifiedFb = await h.workflowService.verifyFeedbackItem(staff, sub1.submission.id, fbPom.id, {
+      reviewerVerificationStatus: 'verified_resolved',
+      note: 'Confirmed +2.0 cm adjustment in Rev 2.',
+    });
     assert.equal(verifiedFb.reviewerVerificationStatus, 'verified_resolved');
     assert.equal(verifiedFb.status, 'reviewer_verified');
 
@@ -585,17 +560,11 @@ test('Milestone 9 — 2. Review workflow, structured entity/drawing feedback, in
     assert.equal(accepted.submission.factoryApprovalStatus, 'not_approved');
 
     // Original submitted PDF SHA-256 on Sub #2 is NEVER mutated by Staff Accepted decision
-    const sub2OriginalPdf = await h.workflowService.downloadSubmittedPdf(
-      staff,
-      sub2.submission.id
-    );
+    const sub2OriginalPdf = await h.workflowService.downloadSubmittedPdf(staff, sub2.submission.id);
     assert.equal(sub2OriginalPdf.sha256Hex, sub2.submission.submittedPdfSha256Hex);
 
     // Separate Review Summary PDF generates cleanly without mutating original PDF
-    const reviewSummaryPdf = await h.workflowService.generateReviewSummaryPdf(
-      staff,
-      sub2.submission.id
-    );
+    const reviewSummaryPdf = await h.workflowService.generateReviewSummaryPdf(staff, sub2.submission.id);
     assert.notEqual(reviewSummaryPdf.sha256Hex, sub2OriginalPdf.sha256Hex);
     const summaryPdfCheck = await verifyGeneratedPdfBuffer(reviewSummaryPdf.pdfBytes);
     assert.equal(summaryPdfCheck.isValidPdf, true);
@@ -652,12 +621,9 @@ test('Milestone 9 — 2. Review workflow, structured entity/drawing feedback, in
     const pdfLayout = buildTypedDocumentLayoutModel(
       capturedPdfSource,
       createDefaultPdfConfigurationForPreset('comprehensive_factory_tech_pack'),
-      staff.displayName
+      staff.displayName,
     );
-    assert.equal(
-      pdfLayout.effectiveWatermarkText,
-      'STAFF ACCEPTED — NOT FACTORY APPROVED'
-    );
+    assert.equal(pdfLayout.effectiveWatermarkText, 'STAFF ACCEPTED — NOT FACTORY APPROVED');
 
     // Invalid transition: cannot record revision_requested after staff_accepted
     await assert.rejects(
@@ -667,7 +633,7 @@ test('Milestone 9 — 2. Review workflow, structured entity/drawing feedback, in
           rationale: 'Cannot revert accepted submission directly',
           associatedFeedbackIds: [],
         }),
-      InvalidWorkflowTransitionError
+      InvalidWorkflowTransitionError,
     );
 
     // Staff can archive terminal staff_accepted submission (retains immutable records)
@@ -707,7 +673,7 @@ test('Milestone 9 — 3. Security, Multi-Tenant Isolation, Real Session Cookie +
       role: 'customer' | 'staff',
       orgId: string,
       orgName: string,
-      displayName: string
+      displayName: string,
     ) {
       const invRes = await fetch(`${srv.baseUrl}/api/v1/auth/invitations`, {
         method: 'POST',
@@ -753,21 +719,21 @@ test('Milestone 9 — 3. Security, Multi-Tenant Isolation, Real Session Cookie +
       'customer',
       'org_m9_alpha',
       'Alpha Athletics M9',
-      'Customer A'
+      'Customer A',
     );
     const custB = await provisionAccount(
       'cust-b@beta-m9.example',
       'customer',
       'org_m9_beta',
       'Beta Running M9',
-      'Customer B'
+      'Customer B',
     );
     const staff = await provisionAccount(
       'staff-m9@wear-run.example',
       'staff',
       'org_run_apparel_internal',
       'RUN APPAREL Technical Dev',
-      'Reviewer M9'
+      'Reviewer M9',
     );
 
     // Customer A creates project & submits via HTTP with CSRF token
@@ -788,52 +754,43 @@ test('Milestone 9 — 3. Security, Multi-Tenant Isolation, Real Session Cookie +
     const { project } = (await createPrjRes.json()) as { project: { id: string } };
 
     // Missing CSRF token on state-changing submission route -> 403 CSRF_INVALID
-    const missingCsrfRes = await fetch(
-      `${srv.baseUrl}/api/v1/projects/${project.id}/submissions`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Cookie: custA.cookie },
-        body: JSON.stringify({ confirmedByUser: true }),
-      }
-    );
+    const missingCsrfRes = await fetch(`${srv.baseUrl}/api/v1/projects/${project.id}/submissions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: custA.cookie },
+      body: JSON.stringify({ confirmedByUser: true }),
+    });
     assert.equal(missingCsrfRes.status, 403);
 
     // Valid submission with CSRF -> 201
-    const submitRes = await fetch(
-      `${srv.baseUrl}/api/v1/projects/${project.id}/submissions`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Cookie: custA.cookie,
-          'x-csrf-token': custA.csrfToken,
-        },
-        body: JSON.stringify({
-          customerNotes: 'Security isolation test submission',
-          confirmedByUser: true,
-        }),
-      }
-    );
+    const submitRes = await fetch(`${srv.baseUrl}/api/v1/projects/${project.id}/submissions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: custA.cookie,
+        'x-csrf-token': custA.csrfToken,
+      },
+      body: JSON.stringify({
+        customerNotes: 'Security isolation test submission',
+        confirmedByUser: true,
+      }),
+    });
     assert.equal(submitRes.status, 201);
     const { submission } = (await submitRes.json()) as { submission: { id: string } };
 
     // Customer B is strictly denied on Customer A's submissions, detail, PDF, review queue, and notifications
-    const custBListRes = await fetch(
-      `${srv.baseUrl}/api/v1/projects/${project.id}/submissions`,
-      { headers: { Cookie: custB.cookie } }
-    );
+    const custBListRes = await fetch(`${srv.baseUrl}/api/v1/projects/${project.id}/submissions`, {
+      headers: { Cookie: custB.cookie },
+    });
     assert.equal(custBListRes.status, 403);
 
-    const custBDetailRes = await fetch(
-      `${srv.baseUrl}/api/v1/submissions/${submission.id}`,
-      { headers: { Cookie: custB.cookie } }
-    );
+    const custBDetailRes = await fetch(`${srv.baseUrl}/api/v1/submissions/${submission.id}`, {
+      headers: { Cookie: custB.cookie },
+    });
     assert.equal(custBDetailRes.status, 403);
 
-    const custBPdfRes = await fetch(
-      `${srv.baseUrl}/api/v1/submissions/${submission.id}/pdf`,
-      { headers: { Cookie: custB.cookie } }
-    );
+    const custBPdfRes = await fetch(`${srv.baseUrl}/api/v1/submissions/${submission.id}/pdf`, {
+      headers: { Cookie: custB.cookie },
+    });
     assert.equal(custBPdfRes.status, 403);
 
     const custBQueueRes = await fetch(`${srv.baseUrl}/api/v1/review-queue`, {
@@ -850,7 +807,10 @@ test('Milestone 9 — 3. Security, Multi-Tenant Isolation, Real Session Cookie +
       notifications: Array<{ submissionId: string }>;
       unreadCount: number;
     };
-    assert.equal(staffNotifs.notifications.some((n) => n.submissionId === submission.id), true);
+    assert.equal(
+      staffNotifs.notifications.some((n) => n.submissionId === submission.id),
+      true,
+    );
 
     const custBNotifsRes = await fetch(`${srv.baseUrl}/api/v1/notifications`, {
       headers: { Cookie: custB.cookie },
@@ -861,18 +821,15 @@ test('Milestone 9 — 3. Security, Multi-Tenant Isolation, Real Session Cookie +
     assert.equal(custBNotifs.notifications.length, 0);
 
     // Authorized PDF download enforces private, no-store & nosniff headers
-    const staffPdfRes = await fetch(
-      `${srv.baseUrl}/api/v1/submissions/${submission.id}/pdf`,
-      { headers: { Cookie: staff.cookie } }
-    );
+    const staffPdfRes = await fetch(`${srv.baseUrl}/api/v1/submissions/${submission.id}/pdf`, {
+      headers: { Cookie: staff.cookie },
+    });
     assert.equal(staffPdfRes.status, 200);
     assert.equal(staffPdfRes.headers.get('cache-control'), 'private, no-store, max-age=0');
     assert.equal(staffPdfRes.headers.get('x-content-type-options'), 'nosniff');
 
     // Unauthenticated PDF download rejected with 401
-    const unauthPdfRes = await fetch(
-      `${srv.baseUrl}/api/v1/submissions/${submission.id}/pdf`
-    );
+    const unauthPdfRes = await fetch(`${srv.baseUrl}/api/v1/submissions/${submission.id}/pdf`);
     assert.equal(unauthPdfRes.status, 401);
 
     // Revoke Customer A session via logout -> immediately rejected with 401
@@ -881,10 +838,9 @@ test('Milestone 9 — 3. Security, Multi-Tenant Isolation, Real Session Cookie +
       headers: { Cookie: custA.cookie, 'x-csrf-token': custA.csrfToken },
     });
     assert.equal(logoutRes.status, 200);
-    const afterLogoutRes = await fetch(
-      `${srv.baseUrl}/api/v1/submissions/${submission.id}`,
-      { headers: { Cookie: custA.cookie } }
-    );
+    const afterLogoutRes = await fetch(`${srv.baseUrl}/api/v1/submissions/${submission.id}`, {
+      headers: { Cookie: custA.cookie },
+    });
     assert.equal(afterLogoutRes.status, 401);
   } finally {
     await srv.close();
@@ -900,30 +856,47 @@ test('Alert history pages reuse the same order and read flags belong to the read
   const service = h.workflowService;
   try {
     for (const [id, read, user] of [
-      ['alert-a', 1, null], ['alert-b', 0, null], ['alert-c', 0, null],
+      ['alert-a', 1, null],
+      ['alert-b', 0, null],
+      ['alert-c', 0, null],
       ['alert-d', 0, teammate.userId],
     ] as const) {
-      await h.store.driver.prepare(
-        `INSERT INTO workflow_notifications (id, recipient_organization_id, recipient_user_id,
+      await h.store.driver
+        .prepare(
+          `INSERT INTO workflow_notifications (id, recipient_organization_id, recipient_user_id,
          event_type, project_id, submission_id, title, message, action_url, is_read, created_at)
          VALUES (?, ?, ?, 'staff_feedback_added', 'fictional-pack', 'fictional-submission',
           'Fictional alert', 'Fictional message', '/', ?, '2026-07-18T12:00:00.000Z')`,
-      ).bind(id, reader.organizationId, user, read).run();
+        )
+        .bind(id, reader.organizationId, user, read)
+        .run();
     }
 
     const newer = await service.listNotifications(reader, { limit: 2 });
-    assert.deepEqual(newer.notifications.map(alert => alert.id), ['alert-c', 'alert-b']);
+    assert.deepEqual(
+      newer.notifications.map((alert) => alert.id),
+      ['alert-c', 'alert-b'],
+    );
     assert.ok(newer.nextBefore);
     const older = await service.listNotifications(reader, { limit: 2, before: newer.nextBefore });
-    assert.deepEqual(older.notifications.map(alert => [alert.id, alert.isRead]), [['alert-a', true]]);
+    assert.deepEqual(
+      older.notifications.map((alert) => [alert.id, alert.isRead]),
+      [['alert-a', true]],
+    );
     assert.equal(older.nextBefore, null);
-    assert.equal((await service.listNotifications(otherWorkspace, { before: newer.nextBefore })).notifications.length, 0);
+    assert.equal(
+      (await service.listNotifications(otherWorkspace, { before: newer.nextBefore })).notifications.length,
+      0,
+    );
     await assert.rejects(service.markNotificationRead(reader, 'alert-d'), NotFoundError);
     assert.equal(await service.markNotificationRead(reader, 'alert-c'), 1);
     assert.equal(await service.markNotificationRead(reader, 'alert-c'), 1);
     assert.deepEqual(await service.markAllNotificationsRead(reader), { updatedCount: 1, unreadCount: 0 });
     const teammateFeed = await service.listNotifications(teammate, { unreadOnly: true });
-    assert.deepEqual(teammateFeed.notifications.map(alert => alert.id), ['alert-d', 'alert-c', 'alert-b']);
+    assert.deepEqual(
+      teammateFeed.notifications.map((alert) => alert.id),
+      ['alert-d', 'alert-c', 'alert-b'],
+    );
   } finally {
     h.cleanup();
   }
@@ -940,19 +913,35 @@ test('Audit search pages preserve timestamp ties and workspace scope', async () 
       ['activity-3', customer.organizationId, 'Size check'],
       ['activity-4', other.organizationId, 'Color approval other workspace'],
     ]) {
-      await h.store.driver.prepare(
-        `INSERT INTO audit_events (id, timestamp, organization_id, actor_user_id, actor_role,
+      await h.store.driver
+        .prepare(
+          `INSERT INTO audit_events (id, timestamp, organization_id, actor_user_id, actor_role,
           action, summary) VALUES (?, '2026-06-01T12:00:00.000Z', ?, 'test-user', 'customer', 'project.updated', ?)`,
-      ).bind(id, organization, summary).run();
+        )
+        .bind(id, organization, summary)
+        .run();
     }
     const first = await h.store.listEventPage(customer, { search: 'Color approval', limit: 1 });
-    assert.deepEqual(first.events.map(event => event.id), ['activity-2']);
+    assert.deepEqual(
+      first.events.map((event) => event.id),
+      ['activity-2'],
+    );
     assert.ok(first.nextBefore);
-    const second = await h.store.listEventPage(customer, { search: 'Color approval', limit: 1, before: first.nextBefore });
-    assert.deepEqual(second.events.map(event => event.id), ['activity-1']);
+    const second = await h.store.listEventPage(customer, {
+      search: 'Color approval',
+      limit: 1,
+      before: first.nextBefore,
+    });
+    assert.deepEqual(
+      second.events.map((event) => event.id),
+      ['activity-1'],
+    );
     assert.equal(second.nextBefore, null);
     const admin = await h.store.listEventPage(DEV_FIXTURE_IDENTITIES.run_admin, { search: 'Color approval', limit: 5 });
-    assert.deepEqual(admin.events.map(event => event.id), ['activity-4', 'activity-2', 'activity-1']);
+    assert.deepEqual(
+      admin.events.map((event) => event.id),
+      ['activity-4', 'activity-2', 'activity-1'],
+    );
   } finally {
     h.cleanup();
   }
@@ -987,9 +976,9 @@ test('Milestone 9 — 4. Reliability: rollback on PDF failure, rollback on asset
           custA,
           project.id,
           { confirmedByUser: true, includeSubmissionPdf: true },
-          { failPdfGeneration: true }
+          { failPdfGeneration: true },
         ),
-      /Simulated submission PDF generation failure/
+      /Simulated submission PDF generation failure/,
     );
     const subsAfterPdfFail = await h.workflowService.listProjectSubmissions(custA, project.id);
     assert.equal(subsAfterPdfFail.length, 0);
@@ -997,13 +986,8 @@ test('Milestone 9 — 4. Reliability: rollback on PDF failure, rollback on asset
     // 2. Injected asset-stage failure -> zero partial DB rows
     await assert.rejects(
       () =>
-        h.workflowService.createSubmission(
-          custA,
-          project.id,
-          { confirmedByUser: true },
-          { failAfterAssetStage: true }
-        ),
-      /Simulated failure after frozen asset preservation/
+        h.workflowService.createSubmission(custA, project.id, { confirmedByUser: true }, { failAfterAssetStage: true }),
+      /Simulated failure after frozen asset preservation/,
     );
     const subsAfterAssetFail = await h.workflowService.listProjectSubmissions(custA, project.id);
     assert.equal(subsAfterAssetFail.length, 0);
@@ -1013,18 +997,16 @@ test('Milestone 9 — 4. Reliability: rollback on PDF failure, rollback on asset
       custA,
       project.id,
       { confirmedByUser: true },
-      { failNotificationDelivery: true }
+      { failNotificationDelivery: true },
     );
     assert.equal(committedWithNotifWarn.submission.submissionSequence, 1);
     assert.ok(committedWithNotifWarn.notificationWarning?.includes('Simulated notification'));
 
     // 4. Concurrent reviewer conflict on stale stateVersion -> 409 OptimisticConcurrencyError
     const initialVersion = committedWithNotifWarn.submission.stateVersion;
-    const r1 = await h.workflowService.startTechnicalReview(
-      staff1,
-      committedWithNotifWarn.submission.id,
-      { expectedStateVersion: initialVersion }
-    );
+    const r1 = await h.workflowService.startTechnicalReview(staff1, committedWithNotifWarn.submission.id, {
+      expectedStateVersion: initialVersion,
+    });
     assert.equal(r1.submission.stateVersion, initialVersion + 1);
 
     await assert.rejects(
@@ -1035,7 +1017,7 @@ test('Milestone 9 — 4. Reliability: rollback on PDF failure, rollback on asset
           associatedFeedbackIds: [],
           expectedStateVersion: initialVersion,
         }),
-      OptimisticConcurrencyError
+      OptimisticConcurrencyError,
     );
   } finally {
     h.cleanup();
@@ -1065,8 +1047,11 @@ test('Submission comparison shows changes to measurement rules even when the sav
       stepIncrement: null,
     };
     const snapshot = (sequence: number, pointsOfMeasure: typeof project.pointsOfMeasure) => ({
-      id: `sample-${sequence}`, submissionSequence: sequence, submittedRevision: sequence,
-      project: { ...project, pointsOfMeasure }, frozenAssets: [],
+      id: `sample-${sequence}`,
+      submissionSequence: sequence,
+      submittedRevision: sequence,
+      project: { ...project, pointsOfMeasure },
+      frozenAssets: [],
     });
     const baseSubmission = snapshot(1, [startingRow, missingRow]);
     const updated = {
@@ -1083,20 +1068,31 @@ test('Submission comparison shows changes to measurement rules even when the sav
       targetSubmission: snapshot(2, [updated, { ...missingRow, unit: 'mm' }]),
     });
     assert.equal(diff.isIdenticalTechnicalContent, false);
-    assert.deepEqual(diff.changes.map(item => [item.fieldPath, item.previousValue, item.currentValue]), [
-      ['notes', 'Measure before pressing.', 'Measure after pressing.'],
-      ['precisionDecimals', 2, 3],
-      ['allowNegativeValues', 'Not allowed', 'Allowed'],
-      ['gradingFormulaUnit', 'cm', 'mm'],
-      ['perSizeStepIncrements.L', 1, 2],
-      ['manualSizeOverrides.L', 'Follows grading rule', 'Fixed value'],
-      ['unit', 'cm', 'mm'],
-    ]);
-    assert.equal(diff.changes.find(entry => entry.fieldPath === 'perSizeStepIncrements.L')?.currentUnit, 'cm');
+    assert.deepEqual(
+      diff.changes.map((item) => [item.fieldPath, item.previousValue, item.currentValue]),
+      [
+        ['notes', 'Measure before pressing.', 'Measure after pressing.'],
+        ['precisionDecimals', 2, 3],
+        ['allowNegativeValues', 'Not allowed', 'Allowed'],
+        ['gradingFormulaUnit', 'cm', 'mm'],
+        ['perSizeStepIncrements.L', 1, 2],
+        ['manualSizeOverrides.L', 'Follows grading rule', 'Fixed value'],
+        ['unit', 'cm', 'mm'],
+      ],
+    );
+    assert.equal(diff.changes.find((entry) => entry.fieldPath === 'perSizeStepIncrements.L')?.currentUnit, 'cm');
     const explicitDefaults = compareSubmissionSnapshots({
       baseSubmission,
-      targetSubmission: snapshot(2, [{ ...startingRow, gradingFormulaUnit: 'cm', precisionDecimals: 2,
-        allowNegativeValues: false, manualSizeOverrides: { L: false } }, missingRow]),
+      targetSubmission: snapshot(2, [
+        {
+          ...startingRow,
+          gradingFormulaUnit: 'cm',
+          precisionDecimals: 2,
+          allowNegativeValues: false,
+          manualSizeOverrides: { L: false },
+        },
+        missingRow,
+      ]),
     });
     assert.equal(explicitDefaults.summaryCounts.totalChanges, 0);
   } finally {
@@ -1119,7 +1115,9 @@ test('Changing amounts by size preserves part details and appears in review comp
       },
     };
     const updated = updatePartSizeAmounts(part, [
-      { sizeCode: small.code, amount: 4.25 }, { sizeCode: medium.code, amount: 0 }, { sizeCode: large.code, amount: null },
+      { sizeCode: small.code, amount: 4.25 },
+      { sizeCode: medium.code, amount: 0 },
+      { sizeCode: large.code, amount: null },
     ]);
     assert.equal(updated.verificationStatus, 'unverified');
     assert.equal(updated.consumptionPerUnit, part.consumptionPerUnit);
@@ -1127,14 +1125,29 @@ test('Changing amounts by size preserves part details and appears in review comp
     assert.equal(updated.sizeVariants?.[large.code]?.dimensionOrLengthSpec, 'Separate length note');
     assert.equal(updatePartSizeAmounts(updated, [{ sizeCode: medium.code, amount: 0 }]), updated);
     const report = compareSubmissionSnapshots({
-      baseSubmission: { id: 'before', submissionSequence: 1, submittedRevision: 1, project: { ...project, bomEntries: [part] }, frozenAssets: [] },
-      targetSubmission: { id: 'after', submissionSequence: 2, submittedRevision: 2, project: { ...project, bomEntries: [updated] }, frozenAssets: [] },
+      baseSubmission: {
+        id: 'before',
+        submissionSequence: 1,
+        submittedRevision: 1,
+        project: { ...project, bomEntries: [part] },
+        frozenAssets: [],
+      },
+      targetSubmission: {
+        id: 'after',
+        submissionSequence: 2,
+        submittedRevision: 2,
+        project: { ...project, bomEntries: [updated] },
+        frozenAssets: [],
+      },
     });
-    assert.deepEqual(report.changes.map(change => [change.fieldPath, change.previousValue, change.currentValue]), [
-      [`quantityBySize.${small.code}`, 3, 4.25],
-      [`quantityBySize.${medium.code}`, null, 0],
-      [`quantityBySize.${large.code}`, 4, null],
-    ]);
+    assert.deepEqual(
+      report.changes.map((change) => [change.fieldPath, change.previousValue, change.currentValue]),
+      [
+        [`quantityBySize.${small.code}`, 3, 4.25],
+        [`quantityBySize.${medium.code}`, null, 0],
+        [`quantityBySize.${large.code}`, 4, null],
+      ],
+    );
   } finally {
     h.cleanup();
   }
@@ -1198,12 +1211,9 @@ test('Milestone 9 — 5. Performance Benchmark: 200+ submissions, multi-org queu
           idx < 15
             ? {
                 ...p,
-                baseSizeValue: createUserTraceableNumber(
-                  (p.baseSizeValue.value ?? 40) + 1.25,
-                  custA.userId
-                ),
+                baseSizeValue: createUserTraceableNumber((p.baseSizeValue.value ?? 40) + 1.25, custA.userId),
               }
-            : p
+            : p,
         ),
       },
       saveRevisionSnapshot: true,
@@ -1234,9 +1244,18 @@ test('Milestone 9 — 5. Performance Benchmark: 200+ submissions, multi-org queu
             `INSERT INTO submissions (
               id, project_id, organization_id, submitted_revision, submitted_by_user_id, submitted_by_name,
               submitted_at, customer_notes, review_status, immutable_payload_json, feedback_json
-            ) VALUES (?, ?, ?, 1, ?, ?, ?, ?, 'pending_staff_review', ?, '[]')`
+            ) VALUES (?, ?, ?, 1, ?, ?, ?, ?, 'pending_staff_review', ?, '[]')`,
           )
-          .bind(sid, custBProject.id, custB.organizationId, custB.userId, custB.displayName, ts, `Seed #${i}`, betaPayload)
+          .bind(
+            sid,
+            custBProject.id,
+            custB.organizationId,
+            custB.userId,
+            custB.displayName,
+            ts,
+            `Seed #${i}`,
+            betaPayload,
+          ),
       );
       seedStmts.push(
         h.store.driver
@@ -1245,9 +1264,9 @@ test('Milestone 9 — 5. Performance Benchmark: 200+ submissions, multi-org queu
               submission_id, project_id, organization_id, submission_sequence,
               submission_state, factory_approval_status, title, snapshot_sha256_hex,
               drawings_sha256_hex, state_version, commit_stage, retention_policy_state, updated_at
-            ) VALUES (?, ?, ?, ?, ?, 'not_approved', ?, ?, ?, 1, 'committed', 'retained_immutable', ?)`
+            ) VALUES (?, ?, ?, ?, ?, 'not_approved', ?, ?, ?, 1, 'committed', 'retained_immutable', ?)`,
           )
-          .bind(sid, custBProject.id, custB.organizationId, i, state, `Seed #${i}`, 'a'.repeat(64), 'b'.repeat(64), ts)
+          .bind(sid, custBProject.id, custB.organizationId, i, state, `Seed #${i}`, 'a'.repeat(64), 'b'.repeat(64), ts),
       );
     }
     await h.store.driver.batch(seedStmts);
@@ -1275,11 +1294,7 @@ test('Milestone 9 — 5. Performance Benchmark: 200+ submissions, multi-org queu
     assert.ok(pdfLoad.sizeBytes > 1000);
 
     const tCompareStart = performance.now();
-    const comp = await h.workflowService.compareSubmissions(
-      staff,
-      largeSub1.submission.id,
-      largeSub2.submission.id
-    );
+    const comp = await h.workflowService.compareSubmissions(staff, largeSub1.submission.id, largeSub2.submission.id);
     const compareMs = performance.now() - tCompareStart;
     assert.ok(comp.summaryCounts.totalChanges >= 15);
 
@@ -1316,7 +1331,7 @@ test('Milestone 9 — 5. Performance Benchmark: 200+ submissions, multi-org queu
         stateTransitionMs: Number(stateTransitionMs.toFixed(1)),
         rssMb: Number((mem.rss / 1024 / 1024).toFixed(1)),
         heapUsedMb: Number((mem.heapUsed / 1024 / 1024).toFixed(1)),
-      })
+      }),
     );
 
     // Sanity bounds so severe regressions are caught automatically
@@ -1581,9 +1596,9 @@ test('Milestone 9 — 6. SQLite review queue regression: filters, 5-tier priorit
             `INSERT INTO submissions (
               id, project_id, organization_id, submitted_revision, submitted_by_user_id, submitted_by_name,
               submitted_at, customer_notes, review_status, immutable_payload_json, feedback_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'seed', 'pending_staff_review', ?, '[]')`
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'seed', 'pending_staff_review', ?, '[]')`,
           )
-          .bind(r.id, r.projectId, r.orgId, idx + 2, r.submittedBy, r.submittedByName, r.submittedAt, r.payload)
+          .bind(r.id, r.projectId, r.orgId, idx + 2, r.submittedBy, r.submittedByName, r.submittedAt, r.payload),
       );
       stmts.push(
         h.store.driver
@@ -1594,7 +1609,7 @@ test('Milestone 9 — 6. SQLite review queue regression: filters, 5-tier priorit
               assigned_reviewer_user_id, assigned_reviewer_name,
               snapshot_sha256_hex, drawings_sha256_hex, state_version, commit_stage,
               retention_policy_state, updated_at, style_code, style_name, category_id
-            ) VALUES (?, ?, ?, ?, ?, 'not_approved', ?, ?, ?, ?, ?, ?, 1, 'committed', 'retained_immutable', ?, ?, ?, ?)`
+            ) VALUES (?, ?, ?, ?, ?, 'not_approved', ?, ?, ?, ?, ?, ?, 1, 'committed', 'retained_immutable', ?, ?, ?, ?)`,
           )
           .bind(
             r.id,
@@ -1611,13 +1626,17 @@ test('Milestone 9 — 6. SQLite review queue regression: filters, 5-tier priorit
             r.updatedAt,
             r.styleCode,
             r.styleName,
-            r.categoryId
-          )
+            r.categoryId,
+          ),
       );
     }
 
     // Seed 3 legacy submissions with NO submission_records_meta row (Requirement 6)
-    const legacyRows: Array<{ id: string; status: 'pending_staff_review' | 'accepted' | 'revision_requested'; at: string }> = [
+    const legacyRows: Array<{
+      id: string;
+      status: 'pending_staff_review' | 'accepted' | 'revision_requested';
+      at: string;
+    }> = [
       { id: 'sub_legacy_pending', status: 'pending_staff_review', at: iso(3) },
       { id: 'sub_legacy_accepted', status: 'accepted', at: iso(70) },
       { id: 'sub_legacy_revision', status: 'revision_requested', at: iso(45) },
@@ -1629,9 +1648,9 @@ test('Milestone 9 — 6. SQLite review queue regression: filters, 5-tier priorit
             `INSERT INTO submissions (
               id, project_id, organization_id, submitted_revision, submitted_by_user_id, submitted_by_name,
               submitted_at, customer_notes, review_status, immutable_payload_json, feedback_json
-            ) VALUES (?, ?, ?, 1, ?, 'Legacy Importer', ?, 'legacy', ?, ?, '[]')`
+            ) VALUES (?, ?, ?, 1, ?, 'Legacy Importer', ?, 'legacy', ?, ?, '[]')`,
           )
-          .bind(lr.id, projB.id, custB.organizationId, custB.userId, lr.at, lr.status, projBPayload)
+          .bind(lr.id, projB.id, custB.organizationId, custB.userId, lr.at, lr.status, projBPayload),
       );
     }
 
@@ -1644,7 +1663,7 @@ test('Milestone 9 — 6. SQLite review queue regression: filters, 5-tier priorit
             mime_type, size_bytes, sha256_hex, immutable_r2_key, preserved_at
           ) VALUES
             ('fa_1', 'sub_t1_old', ?, ?, 'src_1', 'spec.pdf', 'spec.pdf', 'application/pdf', 100, 'c1', 'r2/fa_1', ?),
-            ('fa_2', 'sub_t1_old', ?, ?, 'src_2', 'sketch.png', 'sketch.png', 'image/png', 200, 'c2', 'r2/fa_2', ?)`
+            ('fa_2', 'sub_t1_old', ?, ?, 'src_2', 'sketch.png', 'sketch.png', 'image/png', 200, 'c2', 'r2/fa_2', ?)`,
         )
         .bind(projB.id, custB.organizationId, iso(10), projB.id, custB.organizationId, iso(10)),
       h.store.driver
@@ -1655,12 +1674,27 @@ test('Milestone 9 — 6. SQLite review queue regression: filters, 5-tier priorit
           ) VALUES
             ('fb_1', 'sub_t1_old', ?, ?, 2, ?, ?, 'run_staff', 'measurement_clarification', 'normal', 'measurements', 'Open item', 'open', ?, ?),
             ('fb_2', 'sub_t1_old', ?, ?, 2, ?, ?, 'run_staff', 'measurement_clarification', 'normal', 'measurements', 'Addressed item', 'customer_addressed', ?, ?),
-            ('fb_3', 'sub_t1_old', ?, ?, 2, ?, ?, 'run_staff', 'measurement_clarification', 'normal', 'measurements', 'Resolved item', 'resolved', ?, ?)`
+            ('fb_3', 'sub_t1_old', ?, ?, 2, ?, ?, 'run_staff', 'measurement_clarification', 'normal', 'measurements', 'Resolved item', 'resolved', ?, ?)`,
         )
         .bind(
-          projB.id, custB.organizationId, staff.userId, staff.displayName, iso(11), iso(11),
-          projB.id, custB.organizationId, staff.userId, staff.displayName, iso(12), iso(12),
-          projB.id, custB.organizationId, staff.userId, staff.displayName, iso(13), iso(13)
+          projB.id,
+          custB.organizationId,
+          staff.userId,
+          staff.displayName,
+          iso(11),
+          iso(11),
+          projB.id,
+          custB.organizationId,
+          staff.userId,
+          staff.displayName,
+          iso(12),
+          iso(12),
+          projB.id,
+          custB.organizationId,
+          staff.userId,
+          staff.displayName,
+          iso(13),
+          iso(13),
         ),
       h.store.driver
         .prepare(
@@ -1669,12 +1703,18 @@ test('Milestone 9 — 6. SQLite review queue regression: filters, 5-tier priorit
             decision, from_state, to_state, rationale, created_at
           ) VALUES
             ('dec_old', 'sub_t1_old', ?, ?, ?, 'Earlier Reviewer', 'run_staff', 'start_review', 'submitted_awaiting_review', 'in_technical_review', 'Started', ?),
-            ('dec_new', 'sub_t1_old', ?, ?, ?, 'Latest Reviewer', 'run_staff', 'request_revision', 'in_technical_review', 'revision_requested', 'Fix seam', ?)`
+            ('dec_new', 'sub_t1_old', ?, ?, ?, 'Latest Reviewer', 'run_staff', 'request_revision', 'in_technical_review', 'revision_requested', 'Fix seam', ?)`,
         )
         .bind(
-          projB.id, custB.organizationId, staff.userId, iso(11),
-          projB.id, custB.organizationId, staff.userId, iso(15)
-        )
+          projB.id,
+          custB.organizationId,
+          staff.userId,
+          iso(11),
+          projB.id,
+          custB.organizationId,
+          staff.userId,
+          iso(15),
+        ),
     );
     await h.store.driver.batch(stmts);
 
@@ -1697,7 +1737,7 @@ test('Milestone 9 — 6. SQLite review queue regression: filters, 5-tier priorit
     assert.equal(fullPage.stateCounts.archived, 1);
     assert.deepEqual(
       fullPage.organizations.map((o) => o.organizationId),
-      [custA.organizationId, custB.organizationId]
+      [custA.organizationId, custB.organizationId],
     );
 
     // Verify snapshot immutability on subReal (style_code/style_name/category_id did NOT drift to DRAFT-RENAMED-99)
@@ -1726,7 +1766,10 @@ test('Milestone 9 — 6. SQLite review queue regression: filters, 5-tier priorit
         return pa.sortTimestamp - pb.sortTimestamp;
       })
       .map((i) => i.id);
-    assert.deepEqual(fullPage.items.map((i) => i.id), expectedPriorityIds);
+    assert.deepEqual(
+      fullPage.items.map((i) => i.id),
+      expectedPriorityIds,
+    );
 
     // Verify submitted_desc, submitted_asc, updated_desc match JS reference sorting
     for (const sortBy of ['submitted_desc', 'submitted_asc', 'updated_desc'] as const) {
@@ -1744,7 +1787,7 @@ test('Milestone 9 — 6. SQLite review queue regression: filters, 5-tier priorit
       assert.deepEqual(
         sorted.items.map((i) => i.id),
         expected.map((i) => i.id),
-        `Sort mismatch for ${sortBy}`
+        `Sort mismatch for ${sortBy}`,
       );
     }
 
@@ -1764,10 +1807,14 @@ test('Milestone 9 — 6. SQLite review queue regression: filters, 5-tier priorit
         .filter((i) =>
           state === 'active_queue'
             ? i.submissionState === 'submitted_awaiting_review' || i.submissionState === 'in_technical_review'
-            : i.submissionState === state
+            : i.submissionState === state,
         )
         .map((i) => i.id);
-      assert.deepEqual(res.items.map((i) => i.id), expectedIds, `State filter mismatch for ${state}`);
+      assert.deepEqual(
+        res.items.map((i) => i.id),
+        expectedIds,
+        `State filter mismatch for ${state}`,
+      );
       // Global facets remain unchanged while filtered
       assert.equal(res.stateCounts.all, 14);
     }
@@ -1783,7 +1830,7 @@ test('Milestone 9 — 6. SQLite review queue regression: filters, 5-tier priorit
       orgFiltered.items.map((i) => i.id),
       fullPage.items
         .filter((i) => i.organizationId === custA.organizationId && i.categoryId === 'jackets_outerwear')
-        .map((i) => i.id)
+        .map((i) => i.id),
     );
 
     const assignedToMe = await h.workflowService.listStaffReviewQueue(staff, {
@@ -1793,7 +1840,7 @@ test('Milestone 9 — 6. SQLite review queue regression: filters, 5-tier priorit
     });
     assert.deepEqual(
       assignedToMe.items.map((i) => i.id),
-      fullPage.items.filter((i) => i.assignedReviewerUserId === staff.userId).map((i) => i.id)
+      fullPage.items.filter((i) => i.assignedReviewerUserId === staff.userId).map((i) => i.id),
     );
 
     const unassigned = await h.workflowService.listStaffReviewQueue(staff, {
@@ -1803,7 +1850,7 @@ test('Milestone 9 — 6. SQLite review queue regression: filters, 5-tier priorit
     });
     assert.deepEqual(
       unassigned.items.map((i) => i.id),
-      fullPage.items.filter((i) => !i.assignedReviewerUserId).map((i) => i.id)
+      fullPage.items.filter((i) => !i.assignedReviewerUserId).map((i) => i.id),
     );
 
     // Verify search across all 6 fields + literal %/_ characters
@@ -1821,7 +1868,11 @@ test('Milestone 9 — 6. SQLite review queue regression: filters, 5-tier priorit
         page: 1,
         pageSize: 100,
       });
-      assert.deepEqual(res.items.map((i) => i.id), expectedIds, `Search mismatch for "${q}"`);
+      assert.deepEqual(
+        res.items.map((i) => i.id),
+        expectedIds,
+        `Search mismatch for "${q}"`,
+      );
     }
 
     // Verify page clamping & empty results
@@ -1835,7 +1886,7 @@ test('Milestone 9 — 6. SQLite review queue regression: filters, 5-tier priorit
     assert.equal(clamped.items.length, 4);
     assert.deepEqual(
       clamped.items.map((i) => i.id),
-      fullPage.items.slice(10, 14).map((i) => i.id)
+      fullPage.items.slice(10, 14).map((i) => i.id),
     );
 
     const emptyRes = await h.workflowService.listStaffReviewQueue(staff, {
@@ -1871,7 +1922,7 @@ test('Milestone 9 Backward Compatibility — Legacy SQLite submission rows witho
         `INSERT INTO submissions (
           id, project_id, organization_id, submitted_revision, submitted_by_user_id,
           submitted_by_name, submitted_at, customer_notes, review_status, immutable_payload_json, feedback_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_staff_review', ?, '[]')`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_staff_review', ?, '[]')`,
       )
       .bind(
         legacySubId,
@@ -1882,7 +1933,7 @@ test('Milestone 9 Backward Compatibility — Legacy SQLite submission rows witho
         cust.displayName,
         nowIso,
         'Created before Milestone 9 metadata table existed',
-        JSON.stringify({ ...project, lifecycleState: 'submitted' })
+        JSON.stringify({ ...project, lifecycleState: 'submitted' }),
       )
       .run();
 
@@ -1893,15 +1944,11 @@ test('Milestone 9 Backward Compatibility — Legacy SQLite submission rows witho
     assert.equal(detail.submission.reviewStatus, 'pending_staff_review');
 
     // Transition via recordReviewDecision
-    const { submission: reviewed } = await h.workflowService.recordReviewDecision(
-      staff,
-      legacySubId,
-      {
-        decision: 'revision_requested',
-        rationale: 'Confirm seam-tape width on legacy submission snapshot.',
-        associatedFeedbackIds: [],
-      }
-    );
+    const { submission: reviewed } = await h.workflowService.recordReviewDecision(staff, legacySubId, {
+      decision: 'revision_requested',
+      rationale: 'Confirm seam-tape width on legacy submission snapshot.',
+      associatedFeedbackIds: [],
+    });
     assert.equal(reviewed.submissionState, 'revision_requested');
     assert.equal(reviewed.reviewStatus, 'revision_requested');
   } finally {
@@ -1961,9 +2008,9 @@ test('Milestone 9 — 7. SQLite review queue EXPLAIN QUERY PLAN and before-and-a
             `INSERT INTO submissions (
               id, project_id, organization_id, submitted_revision, submitted_by_user_id, submitted_by_name,
               submitted_at, customer_notes, review_status, immutable_payload_json, feedback_json
-            ) VALUES (?, ?, ?, 1, ?, ?, ?, 'historical', 'pending_staff_review', ?, '[]')`
+            ) VALUES (?, ?, ?, 1, ?, ?, ?, 'historical', 'pending_staff_review', ?, '[]')`,
           )
-          .bind(sid, proj.id, cust.organizationId, cust.userId, cust.displayName, ts, isA ? payloadA : payloadB)
+          .bind(sid, proj.id, cust.organizationId, cust.userId, cust.displayName, ts, isA ? payloadA : payloadB),
       );
       seedStmts.push(
         h.store.driver
@@ -1973,7 +2020,7 @@ test('Milestone 9 — 7. SQLite review queue EXPLAIN QUERY PLAN and before-and-a
               submission_state, factory_approval_status, title, assigned_reviewer_user_id, assigned_reviewer_name,
               snapshot_sha256_hex, drawings_sha256_hex, state_version, commit_stage,
               retention_policy_state, updated_at, style_code, style_name, category_id
-            ) VALUES (?, ?, ?, ?, ?, 'not_approved', ?, ?, ?, ?, ?, 1, 'committed', 'retained_immutable', ?, ?, ?, ?)`
+            ) VALUES (?, ?, ?, ?, ?, 'not_approved', ?, ?, ?, ?, ?, 1, 'committed', 'retained_immutable', ?, ?, ?, ?)`,
           )
           .bind(
             sid,
@@ -1989,8 +2036,8 @@ test('Milestone 9 — 7. SQLite review queue EXPLAIN QUERY PLAN and before-and-a
             ts,
             isA ? 'HIST-A-01' : 'HIST-B-02',
             isA ? 'Historical Alpha Jacket' : 'Historical Beta Short',
-            isA ? 'jackets_outerwear' : 'shorts_trousers_leggings'
-          )
+            isA ? 'jackets_outerwear' : 'shorts_trousers_leggings',
+          ),
       );
       if (i % 4 === 0) {
         seedStmts.push(
@@ -1999,9 +2046,9 @@ test('Milestone 9 — 7. SQLite review queue EXPLAIN QUERY PLAN and before-and-a
               `INSERT INTO submission_feedback_items (
                 id, submission_id, project_id, organization_id, submitted_revision, author_user_id, author_name, author_role,
                 category, priority, section_id, description, status, created_at, updated_at
-              ) VALUES (?, ?, ?, ?, 1, ?, ?, 'run_staff', 'measurement_clarification', 'normal', 'measurements', 'Note', 'open', ?, ?)`
+              ) VALUES (?, ?, ?, ?, 1, ?, ?, 'run_staff', 'measurement_clarification', 'normal', 'measurements', 'Note', 'open', ?, ?)`,
             )
-            .bind(`fb_hist_${i}`, sid, proj.id, cust.organizationId, staff.userId, staff.displayName, ts, ts)
+            .bind(`fb_hist_${i}`, sid, proj.id, cust.organizationId, staff.userId, staff.displayName, ts, ts),
         );
       }
       if (i % 5 === 0) {
@@ -2011,9 +2058,9 @@ test('Milestone 9 — 7. SQLite review queue EXPLAIN QUERY PLAN and before-and-a
               `INSERT INTO submission_review_decisions (
                 id, submission_id, project_id, organization_id, reviewer_user_id, reviewer_name, reviewer_role,
                 decision, from_state, to_state, rationale, created_at
-              ) VALUES (?, ?, ?, ?, ?, ?, 'run_staff', 'start_review', 'submitted_awaiting_review', 'in_technical_review', 'Started', ?)`
+              ) VALUES (?, ?, ?, ?, ?, ?, 'run_staff', 'start_review', 'submitted_awaiting_review', 'in_technical_review', 'Started', ?)`,
             )
-            .bind(`dec_hist_${i}`, sid, proj.id, cust.organizationId, staff.userId, staff.displayName, ts)
+            .bind(`dec_hist_${i}`, sid, proj.id, cust.organizationId, staff.userId, staff.displayName, ts),
         );
       }
     }
@@ -2031,11 +2078,11 @@ test('Milestone 9 — 7. SQLite review queue EXPLAIN QUERY PLAN and before-and-a
     const stateFacetPlan = await explain(REVIEW_QUEUE_STATE_FACETS_SQL);
     assert.ok(
       stateFacetPlan.some((d) => d.includes('COVERING INDEX idx_submissions_submitted_at')),
-      `Expected covering index in state facet plan: ${stateFacetPlan.join(' | ')}`
+      `Expected covering index in state facet plan: ${stateFacetPlan.join(' | ')}`,
     );
     assert.ok(
       !stateFacetPlan.some((d) => d.includes('CORRELATED SCALAR SUBQUERY')),
-      `Unexpected correlated subquery in state facet plan: ${stateFacetPlan.join(' | ')}`
+      `Unexpected correlated subquery in state facet plan: ${stateFacetPlan.join(' | ')}`,
     );
 
     const priorityQ = buildStaffReviewQueueSql({
@@ -2048,17 +2095,17 @@ test('Milestone 9 — 7. SQLite review queue EXPLAIN QUERY PLAN and before-and-a
     const priorityPlan = await explain(priorityQ.pageSql, priorityQ.pageParams);
     assert.ok(
       priorityPlan.some((d) => d.includes('COVERING INDEX idx_submissions_submitted_at')),
-      `Expected covering index in priority_default page_ids plan: ${priorityPlan.join(' | ')}`
+      `Expected covering index in priority_default page_ids plan: ${priorityPlan.join(' | ')}`,
     );
     assert.ok(
       !priorityPlan.some((d) => d.includes('CORRELATED SCALAR SUBQUERY')),
-      `Unexpected correlated scalar subquery in priority_default plan: ${priorityPlan.join(' | ')}`
+      `Unexpected correlated scalar subquery in priority_default plan: ${priorityPlan.join(' | ')}`,
     );
 
     const orgFacetPlan = await explain(REVIEW_QUEUE_ORG_FACETS_SQL);
     assert.ok(
       orgFacetPlan.some((d) => d.includes('idx_projects_org') && !d.includes('SCAN s ')),
-      `Expected index usage in org facet plan: ${orgFacetPlan.join(' | ')}`
+      `Expected index usage in org facet plan: ${orgFacetPlan.join(' | ')}`,
     );
 
     const submittedDescQ = buildStaffReviewQueueSql({
@@ -2071,21 +2118,21 @@ test('Milestone 9 — 7. SQLite review queue EXPLAIN QUERY PLAN and before-and-a
     const submittedDescPlan = await explain(submittedDescQ.pageSql, submittedDescQ.pageParams);
     assert.ok(
       submittedDescPlan.some((d) => d.includes('idx_submissions_submitted_at')),
-      `Expected idx_submissions_submitted_at in submitted_desc plan: ${submittedDescPlan.join(' | ')}`
+      `Expected idx_submissions_submitted_at in submitted_desc plan: ${submittedDescPlan.join(' | ')}`,
     );
     assert.ok(
       !submittedDescPlan.some((d) => d.includes('CORRELATED SCALAR SUBQUERY')),
-      `Unexpected correlated scalar subquery in page plan: ${submittedDescPlan.join(' | ')}`
+      `Unexpected correlated scalar subquery in page plan: ${submittedDescPlan.join(' | ')}`,
     );
     assert.ok(
       !submittedDescPlan.some((d) => d === 'USE TEMP B-TREE FOR ORDER BY'),
-      `Unexpected full-table temp B-tree sort in submitted_desc plan: ${submittedDescPlan.join(' | ')}`
+      `Unexpected full-table temp B-tree sort in submitted_desc plan: ${submittedDescPlan.join(' | ')}`,
     );
     assert.ok(
       submittedDescPlan.some((d) => d.includes('idx_sub_frozen_assets_sub')) &&
         submittedDescPlan.some((d) => d.includes('idx_sub_feedback_sub_status')) &&
         submittedDescPlan.some((d) => d.includes('idx_sub_decisions_sub_created')),
-      `Expected page-scoped child index lookups: ${submittedDescPlan.join(' | ')}`
+      `Expected page-scoped child index lookups: ${submittedDescPlan.join(' | ')}`,
     );
 
     const assignedQ = buildStaffReviewQueueSql({
@@ -2098,7 +2145,7 @@ test('Milestone 9 — 7. SQLite review queue EXPLAIN QUERY PLAN and before-and-a
     const assignedPlan = await explain(assignedQ.pageSql, assignedQ.pageParams);
     assert.ok(
       assignedPlan.some((d) => d.includes('idx_sub_meta_assignee')),
-      `Expected idx_sub_meta_assignee in assigned_to_me plan: ${assignedPlan.join(' | ')}`
+      `Expected idx_sub_meta_assignee in assigned_to_me plan: ${assignedPlan.join(' | ')}`,
     );
 
     // 2. Before-and-after benchmark on 1,000 historical rows with 30KB payloads
@@ -2181,11 +2228,11 @@ test('Milestone 9 — 7. SQLite review queue EXPLAIN QUERY PLAN and before-and-a
     assert.equal(sqlPage.items.length, 25);
     assert.deepEqual(
       sqlPage.items.map((i) => i.id),
-      legacySliceIds
+      legacySliceIds,
     );
     assert.deepEqual(
       sqlDescPage.items.map((i) => i.id),
-      legacyRows.slice(0, 25).map((r) => r.id)
+      legacyRows.slice(0, 25).map((r) => r.id),
     );
 
     console.log(
@@ -2199,16 +2246,16 @@ test('Milestone 9 — 7. SQLite review queue EXPLAIN QUERY PLAN and before-and-a
         speedupSubmittedDescX: Number((legacyMs / Math.max(sqlSubmittedDescMs, 0.01)).toFixed(1)),
         legacyHeapDeltaKb,
         sqliteHeapDeltaKb: sqlHeapDeltaKb,
-      })
+      }),
     );
 
     assert.ok(
       sqlPriorityMs < legacyMs,
-      `Expected SQLite priority page (${sqlPriorityMs.toFixed(2)}ms) to beat legacy full-scan (${legacyMs.toFixed(2)}ms)`
+      `Expected SQLite priority page (${sqlPriorityMs.toFixed(2)}ms) to beat legacy full-scan (${legacyMs.toFixed(2)}ms)`,
     );
     assert.ok(
       sqlSubmittedDescMs < legacyMs,
-      `Expected SQLite submitted_desc page (${sqlSubmittedDescMs.toFixed(2)}ms) to beat legacy full-scan (${legacyMs.toFixed(2)}ms)`
+      `Expected SQLite submitted_desc page (${sqlSubmittedDescMs.toFixed(2)}ms) to beat legacy full-scan (${legacyMs.toFixed(2)}ms)`,
     );
   } finally {
     h.cleanup();

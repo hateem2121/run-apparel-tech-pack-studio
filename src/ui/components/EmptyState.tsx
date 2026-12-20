@@ -29,7 +29,10 @@ export function EmptyState({
   testId,
 }: EmptyStateProps) {
   return (
-    <section data-testid={testId} className="flex flex-col items-center gap-6 rounded-panel bg-surface px-6 py-12 text-center">
+    <section
+      data-testid={testId}
+      className="flex flex-col items-center gap-6 rounded-panel bg-surface px-6 py-12 text-center"
+    >
       <div role="img" aria-label={pictureLabel} className="flex size-28 items-center justify-center text-text">
         {picture}
       </div>
@@ -40,9 +43,7 @@ export function EmptyState({
           {actionLabel}
         </Button>
         {secondaryActionLabel && onSecondaryAction && (
-          <Button onPress={onSecondaryAction}>
-            {secondaryActionLabel}
-          </Button>
+          <Button onPress={onSecondaryAction}>{secondaryActionLabel}</Button>
         )}
       </div>
     </section>

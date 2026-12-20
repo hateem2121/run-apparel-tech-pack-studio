@@ -3,12 +3,12 @@ import type { TechPackProject } from '../../../domain/schemas';
 import { Tab, TabList, TabPanel, Tabs } from '../../components/Tabs';
 import { SEWING_STEP } from '../../copy/terms';
 import {
-  focusElementSafely,
-  resolveSewingFocusPlan,
-  VALIDATION_HIGHLIGHT_MS,
   type ConsumeFocusTarget,
+  focusElementSafely,
   type PendingFocusTarget,
+  resolveSewingFocusPlan,
   type SewingTabKey,
+  VALIDATION_HIGHLIGHT_MS,
 } from '../focusTarget';
 import { ArtworkTab } from './ArtworkTab';
 import { LabelsCareTab } from './LabelsCareTab';
@@ -75,11 +75,10 @@ export function SewingStep({
       return;
     }
 
-    setHighlightedEntityId(plan.highlightEntityId);
+    const entityId = plan.highlightEntityId;
+    setHighlightedEntityId(entityId);
     requestAnimationFrame(() => {
-      const el = containerRef.current?.querySelector<HTMLElement>(
-        `[data-entity-id="${CSS.escape(plan.highlightEntityId!)}"]`,
-      );
+      const el = containerRef.current?.querySelector<HTMLElement>(`[data-entity-id="${CSS.escape(entityId)}"]`);
       if (el) {
         focusElementSafely(el, { isReadOnly: true, fallbackEl: el });
       }
@@ -91,10 +90,7 @@ export function SewingStep({
 
   return (
     <div ref={containerRef} data-testid="sewing-step">
-      <Tabs
-        selectedKey={selectedTab}
-        onSelectionChange={key => setSelectedTab(String(key) as SewingTabKey)}
-      >
+      <Tabs selectedKey={selectedTab} onSelectionChange={(key) => setSelectedTab(String(key) as SewingTabKey)}>
         <TabList aria-label="Sewing, artwork, labels, packing and quality">
           <Tab id="sewing">{SEWING_STEP.tabSewing}</Tab>
           <Tab id="artwork">{SEWING_STEP.tabArtwork}</Tab>

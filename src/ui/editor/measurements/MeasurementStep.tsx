@@ -1,18 +1,18 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { removeMeasurementFromDraft } from '../../../domain/measurementRemoval';
-import { addMeasurementRow } from './measurementTableHelpers';
 import type { TechPackProject } from '../../../domain/schemas';
 import { Button } from '../../components/Button';
 import {
-  resolveMeasurementCardField,
   type ConsumeFocusTarget,
   type MeasurementCardFocusField,
   type PendingFocusTarget,
+  resolveMeasurementCardField,
 } from '../focusTarget';
 import { applyPomUpdate } from './applyPomUpdate';
 import { isMeasurementFilled, MeasurementCard } from './MeasurementCard';
 import { MeasurementDiagramPanel } from './MeasurementDiagramPanel';
+import { addMeasurementRow } from './measurementTableHelpers';
 
 export type MeasurementStepProps = {
   project: TechPackProject;
@@ -65,7 +65,7 @@ export function MeasurementStep({
 
   useEffect(() => {
     if (!focusedPomId) return;
-    const targetIdx = rows.findIndex(r => r.id === focusedPomId);
+    const targetIdx = rows.findIndex((r) => r.id === focusedPomId);
     if (targetIdx >= 0) {
       setIndex(targetIdx);
       setMoved(true);
@@ -73,7 +73,9 @@ export function MeasurementStep({
     onFocusedPomHandled?.();
   }, [focusedPomId, rows, onFocusedPomHandled]);
 
+  const lastFocusedIndexRef = useRef(index);
   useEffect(() => {
+    lastFocusedIndexRef.current = index;
     if (moved) headingRef.current?.focus();
   }, [index, moved]);
 
@@ -88,7 +90,7 @@ export function MeasurementStep({
       return;
     }
 
-    const targetIdx = rows.findIndex(r => r.id === focusTarget.entityId);
+    const targetIdx = rows.findIndex((r) => r.id === focusTarget.entityId);
     if (targetIdx < 0) {
       onConsumeFocusTarget?.(focusTarget.nonce, true);
       return;
@@ -117,7 +119,7 @@ export function MeasurementStep({
     const next = removeMeasurementFromDraft(project, current.id, new Date().toISOString());
     if (!next) return;
     onChangeProjectDraft(next);
-    setIndex(prev => Math.max(0, Math.min(prev, next.pointsOfMeasure.length - 1)));
+    setIndex((prev) => Math.max(0, Math.min(prev, next.pointsOfMeasure.length - 1)));
   };
 
   if (!current) {
@@ -140,7 +142,10 @@ export function MeasurementStep({
   };
 
   return (
-    <div className="flex flex-col gap-4 rounded-panel bg-surface p-4 font-display text-body text-text sm:gap-8 sm:p-8" data-testid="measurement-step">
+    <div
+      className="flex flex-col gap-4 rounded-panel bg-surface p-4 font-display text-body text-text sm:gap-8 sm:p-8"
+      data-testid="measurement-step"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="m-0 font-mono text-meta text-muted" aria-live="polite">
           Measurement {clampedIndex + 1} of {rows.length} · {ready} filled in
@@ -163,7 +168,7 @@ export function MeasurementStep({
           actorId={actorId}
           focusRequest={cardFocusRequest?.pomId === current.id ? cardFocusRequest : null}
           onDelete={rows.length > 1 ? handleDeleteCurrent : undefined}
-          onChange={next => {
+          onChange={(next) => {
             const updated = applyPomUpdate(project, current.id, () => next, actorId, new Date().toISOString());
             if (updated !== project) onChangeProjectDraft(updated);
           }}
@@ -173,8 +178,8 @@ export function MeasurementStep({
           rows={rows}
           activePom={current}
           isReadOnly={isReadOnly}
-          onSelectPom={pomId => {
-            const targetIdx = rows.findIndex(r => r.id === pomId);
+          onSelectPom={(pomId) => {
+            const targetIdx = rows.findIndex((r) => r.id === pomId);
             if (targetIdx >= 0) go(targetIdx);
           }}
           onChangeProjectDraft={onChangeProjectDraft}
@@ -182,11 +187,7 @@ export function MeasurementStep({
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        {clampedIndex > 0 ? (
-          <Button onPress={() => go(clampedIndex - 1)}>← Back</Button>
-        ) : (
-          <span />
-        )}
+        {clampedIndex > 0 ? <Button onPress={() => go(clampedIndex - 1)}>← Back</Button> : <span />}
         <div className="flex flex-wrap items-center gap-2">
           {!isReadOnly && (
             <Button size="small" className="sm:hidden" onPress={handleAddMeasurement}>
@@ -195,9 +196,7 @@ export function MeasurementStep({
             </Button>
           )}
           {clampedIndex < rows.length - 1 ? (
-            <Button onPress={() => go(clampedIndex + 1)}>
-              Next measurement →
-            </Button>
+            <Button onPress={() => go(clampedIndex + 1)}>Next measurement →</Button>
           ) : (
             <p className="m-0 text-label font-semibold text-accent" data-testid="measurements-last-done">
               {ready === rows.length ? 'All measurements filled in' : 'Last measurement'}
@@ -209,7 +208,9 @@ export function MeasurementStep({
       <details className="group rounded-card bg-wash">
         <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between rounded-card px-4 font-semibold outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus [&::-webkit-details-marker]:hidden">
           All measurements ({rows.length})
-          <span aria-hidden className="transition-transform duration-(--ui) ease-ui group-open:rotate-180">▾</span>
+          <span aria-hidden className="transition-transform duration-(--ui) ease-ui group-open:rotate-180">
+            ▾
+          </span>
         </summary>
         <ol className="flex flex-col gap-1 px-2 pb-2">
           {rows.map((row, rowIndex) => (
@@ -220,8 +221,12 @@ export function MeasurementStep({
                 onClick={() => go(rowIndex)}
                 className="flex min-h-11 w-full items-center justify-between gap-3 rounded-button px-3 text-left outline-hidden hover:bg-raised focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus aria-[current=step]:bg-raised aria-[current=step]:font-semibold"
               >
-                <span className="[overflow-wrap:anywhere]" dir="auto">{row.name}</span>
-                <span className="shrink-0 text-label text-muted">{isMeasurementFilled(row) ? 'Filled in' : 'To fill in'}</span>
+                <span className="[overflow-wrap:anywhere]" dir="auto">
+                  {row.name}
+                </span>
+                <span className="shrink-0 text-label text-muted">
+                  {isMeasurementFilled(row) ? 'Filled in' : 'To fill in'}
+                </span>
               </button>
             </li>
           ))}
@@ -231,7 +236,11 @@ export function MeasurementStep({
       {onOpenExpert && (
         <p className="text-label text-muted">
           Prefer a spreadsheet grid for grading formulas or bulk checks?{' '}
-          <button type="button" onClick={onOpenExpert} className="min-h-11 font-semibold text-text underline underline-offset-4 outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus">
+          <button
+            type="button"
+            onClick={onOpenExpert}
+            className="min-h-11 font-semibold text-text underline underline-offset-4 outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
+          >
             Switch to Table view
           </button>
           .

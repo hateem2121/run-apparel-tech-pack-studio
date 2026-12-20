@@ -20,6 +20,12 @@ async function makePack(page: Page, styleName?: string) {
 
 async function assertSheetLayout(dialog: Locator) {
   const modal = dialog.locator('..');
+  await expect
+    .poll(async () => {
+      const box = await modal.boundingBox();
+      return box ? Math.round(box.width) : 0;
+    })
+    .toBe(390);
   const box = must(await modal.boundingBox(), 'sheet modal bounding box');
   expect(box.height).toBeGreaterThanOrEqual(840);
   expect(box.width).toBeCloseTo(390, 0);
@@ -30,6 +36,9 @@ async function assertSheetLayout(dialog: Locator) {
 
 async function assertCenteredDialogLayout(dialog: Locator) {
   const modal = dialog.locator('..');
+  await expect
+    .poll(async () => parseFloat(await modal.evaluate((el) => getComputedStyle(el).borderRadius)))
+    .toBeGreaterThan(0);
   const box = must(await modal.boundingBox(), 'dialog modal bounding box');
   // max-w-3xl is 48rem = 768px; at 844px viewport width it should be <= 768px and centered.
   expect(box.width).toBeLessThanOrEqual(768.5);

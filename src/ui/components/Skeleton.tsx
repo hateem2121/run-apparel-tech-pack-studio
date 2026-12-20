@@ -29,6 +29,10 @@ function SkeletonText({ className = 'w-full', ...props }: HTMLAttributes<HTMLDiv
   return <Skeleton variant="text" className={className} {...props} />;
 }
 
+function skeletonKeys(prefix: string, count: number): string[] {
+  return Array.from({ length: count }, (_, offset) => `${prefix}-${offset + 1}`);
+}
+
 /**
  * Matches `PackCard` in `ProjectsHome`: 3-column responsive grid of 6 cards
  * with thumbnail, 3 stacked metadata lines, status pill, progress line, and
@@ -36,16 +40,9 @@ function SkeletonText({ className = 'w-full', ...props }: HTMLAttributes<HTMLDiv
  */
 export function SkeletonCardGrid({ count = 6 }: { count?: number }) {
   return (
-    <div
-      data-testid="skeleton-card-grid"
-      aria-hidden="true"
-      className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3"
-    >
-      {Array.from({ length: count }, (_, idx) => (
-        <div
-          key={idx}
-          className="flex min-w-0 flex-col gap-4 rounded-card bg-surface p-5"
-        >
+    <div data-testid="skeleton-card-grid" aria-hidden="true" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      {skeletonKeys('card', count).map((key) => (
+        <div key={key} className="flex min-w-0 flex-col gap-4 rounded-card bg-surface p-5">
           <div className="flex gap-4">
             <Skeleton className="size-16 rounded-button" />
             <div className="flex min-w-0 flex-1 flex-col gap-2.5 pt-0.5">
@@ -74,32 +71,54 @@ export function SkeletonCardGrid({ count = 6 }: { count?: number }) {
  */
 export function SkeletonTableRows({ count = 6 }: { count?: number }) {
   return (
-    <div
-      data-testid="skeleton-table-rows"
-      aria-hidden="true"
-      className="overflow-x-auto rounded-card bg-surface"
-    >
+    <div data-testid="skeleton-table-rows" aria-hidden="true" className="overflow-x-auto rounded-card bg-surface">
       <table className="w-full min-w-[56rem] border-collapse text-left">
         <thead>
           <tr className="text-label text-muted">
-            <th scope="col" className="px-4 py-3 font-semibold">Name</th>
-            <th scope="col" className="px-4 py-3 font-semibold">Code</th>
-            <th scope="col" className="px-4 py-3 font-semibold">Kind</th>
-            <th scope="col" className="px-4 py-3 font-semibold">Status</th>
-            <th scope="col" className="px-4 py-3 font-semibold">Progress</th>
-            <th scope="col" className="px-4 py-3 font-semibold">Changed</th>
-            <th scope="col" className="px-4 py-3"><span className="sr-only">Actions</span></th>
+            <th scope="col" className="px-4 py-3 font-semibold">
+              Name
+            </th>
+            <th scope="col" className="px-4 py-3 font-semibold">
+              Code
+            </th>
+            <th scope="col" className="px-4 py-3 font-semibold">
+              Kind
+            </th>
+            <th scope="col" className="px-4 py-3 font-semibold">
+              Status
+            </th>
+            <th scope="col" className="px-4 py-3 font-semibold">
+              Progress
+            </th>
+            <th scope="col" className="px-4 py-3 font-semibold">
+              Changed
+            </th>
+            <th scope="col" className="px-4 py-3">
+              <span className="sr-only">Actions</span>
+            </th>
           </tr>
         </thead>
         <tbody>
-          {Array.from({ length: count }, (_, idx) => (
-            <tr key={idx} className="border-t border-line align-middle">
-              <td className="px-4 py-3.5"><SkeletonText className="h-4 w-44" /></td>
-              <td className="px-4 py-3.5"><SkeletonText className="h-3.5 w-24" /></td>
-              <td className="px-4 py-3.5"><SkeletonText className="h-3.5 w-20" /></td>
-              <td className="px-4 py-3.5"><Skeleton className="h-7 w-24 rounded-full" /></td>
-              <td className="px-4 py-3.5"><SkeletonText className="h-3.5 w-32" /></td>
-              <td className="px-4 py-3.5"><SkeletonText className="h-3.5 w-24" /></td>
+          {skeletonKeys('row', count).map((key) => (
+            <tr key={key} className="border-t border-line align-middle">
+              <td className="px-4 py-3.5">
+                <SkeletonText className="h-4 w-44" />
+              </td>
+              <td className="px-4 py-3.5">
+                <SkeletonText className="h-3.5 w-24" />
+              </td>
+              <td className="px-4 py-3.5">
+                <SkeletonText className="h-3.5 w-20" />
+              </td>
+              <td className="px-4 py-3.5">
+                <Skeleton className="h-7 w-24 rounded-full" />
+              </td>
+              <td className="px-4 py-3.5">
+                <SkeletonText className="h-3.5 w-32" />
+              </td>
+              <td className="px-4 py-3.5">
+                <SkeletonText className="h-3.5 w-24" />
+              </td>
               <td className="px-4 py-3.5">
                 <div className="flex justify-end">
                   <Skeleton className="h-2.5 w-6 rounded-full" />
@@ -118,14 +137,10 @@ export function SkeletonTableRows({ count = 6 }: { count?: number }) {
  */
 export function SkeletonSubmissionList({ count = 4 }: { count?: number }) {
   return (
-    <ul
-      data-testid="skeleton-submission-list"
-      aria-hidden="true"
-      className="flex flex-col gap-3"
-    >
-      {Array.from({ length: count }, (_, idx) => (
+    <ul data-testid="skeleton-submission-list" aria-hidden="true" className="flex flex-col gap-3">
+      {skeletonKeys('submission', count).map((key) => (
         <li
-          key={idx}
+          key={key}
           className="flex flex-col gap-4 rounded-panel bg-surface p-5 lg:flex-row lg:items-start lg:justify-between"
         >
           <div className="flex min-w-0 flex-1 flex-col gap-2.5">
@@ -152,13 +167,9 @@ export function SkeletonSubmissionList({ count = 4 }: { count?: number }) {
  */
 export function SkeletonAlertList({ count = 3 }: { count?: number }) {
   return (
-    <ul
-      data-testid="skeleton-alert-list"
-      aria-hidden="true"
-      className="flex flex-col gap-3"
-    >
-      {Array.from({ length: count }, (_, idx) => (
-        <li key={idx} className="flex flex-col gap-2.5 rounded-card bg-surface p-4">
+    <ul data-testid="skeleton-alert-list" aria-hidden="true" className="flex flex-col gap-3">
+      {skeletonKeys('alert', count).map((key, idx) => (
+        <li key={key} className="flex flex-col gap-2.5 rounded-card bg-surface p-4">
           <div className="flex items-center justify-between gap-2">
             <SkeletonText className="h-3 w-28" />
             {idx === 0 && <Skeleton className="h-6 w-16 rounded-full" />}
@@ -182,15 +193,11 @@ export function SkeletonAlertList({ count = 3 }: { count?: number }) {
  */
 export function SkeletonShell({ label = 'Loading RUN APPAREL Tech Pack Studio…' }: { label?: string }) {
   return (
-    <div
-      data-testid="skeleton-shell"
-      aria-busy="true"
-      className="flex min-h-screen flex-col bg-bg text-text"
-    >
+    <div data-testid="skeleton-shell" aria-busy="true" className="flex min-h-screen flex-col bg-bg text-text">
       <span role="status" className="sr-only">
         {label}
       </span>
-      <header aria-hidden="true" className="bg-surface">
+      <div aria-hidden="true" className="bg-surface">
         <div className="flex min-h-14 items-center gap-4 px-4 py-1.5 lg:min-h-16 lg:px-4 lg:py-2.5 xl:px-6">
           <Skeleton className="h-5 w-36 rounded" />
           <div className="hidden items-center gap-3 lg:flex">
@@ -203,7 +210,7 @@ export function SkeletonShell({ label = 'Loading RUN APPAREL Tech Pack Studio…
             <Skeleton className="h-8 w-24 rounded-button" />
           </div>
         </div>
-      </header>
+      </div>
       <main aria-hidden="true" className="mx-auto w-full max-w-[1600px] flex-1 px-4 py-6 sm:px-6">
         <div className="mx-auto flex w-full max-w-6xl flex-col gap-8 rounded-panel bg-bg p-4 sm:p-8">
           <div className="flex flex-wrap items-end justify-between gap-4">

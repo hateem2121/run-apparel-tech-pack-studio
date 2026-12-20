@@ -25,7 +25,7 @@ export interface WorkspaceLayoutPreferences {
 function normalizeEditorViews(value: unknown): Record<string, 'simple' | 'expert'> | undefined {
   if (!value || typeof value !== 'object') return undefined;
   const kept = Object.entries(value as Record<string, unknown>).filter(
-    (entry): entry is [string, 'simple' | 'expert'] => entry[1] === 'simple' || entry[1] === 'expert'
+    (entry): entry is [string, 'simple' | 'expert'] => entry[1] === 'simple' || entry[1] === 'expert',
   );
   return kept.length ? Object.fromEntries(kept) : undefined;
 }
@@ -33,7 +33,7 @@ function normalizeEditorViews(value: unknown): Record<string, 'simple' | 'expert
 function normalizeMeasurementLayouts(value: unknown): Record<string, 'cards' | 'table'> | undefined {
   if (!value || typeof value !== 'object') return undefined;
   const kept = Object.entries(value as Record<string, unknown>).filter(
-    (entry): entry is [string, 'cards' | 'table'] => entry[1] === 'cards' || entry[1] === 'table'
+    (entry): entry is [string, 'cards' | 'table'] => entry[1] === 'cards' || entry[1] === 'table',
   );
   return kept.length ? Object.fromEntries(kept) : undefined;
 }
@@ -63,15 +63,11 @@ export function loadWorkspacePreferences(): WorkspaceLayoutPreferences {
     if (!raw) return DEFAULT_WORKSPACE_PREFERENCES;
     const parsed = JSON.parse(raw) as Partial<WorkspaceLayoutPreferences>;
     return {
-      leftNavWidthPx: clampPanelWidth(
-        parsed.leftNavWidthPx ?? DEFAULT_WORKSPACE_PREFERENCES.leftNavWidthPx,
-        180,
-        340
-      ),
+      leftNavWidthPx: clampPanelWidth(parsed.leftNavWidthPx ?? DEFAULT_WORKSPACE_PREFERENCES.leftNavWidthPx, 180, 340),
       rightInspectorWidthPx: clampPanelWidth(
         parsed.rightInspectorWidthPx ?? DEFAULT_WORKSPACE_PREFERENCES.rightInspectorWidthPx,
         260,
-        440
+        440,
       ),
       isLeftNavCollapsed: Boolean(parsed.isLeftNavCollapsed),
       isRightInspectorCollapsed: Boolean(parsed.isRightInspectorCollapsed),
@@ -86,7 +82,7 @@ export function loadWorkspacePreferences(): WorkspaceLayoutPreferences {
 }
 
 export function saveWorkspacePreferences(
-  patchOrPrefs: Partial<WorkspaceLayoutPreferences>
+  patchOrPrefs: Partial<WorkspaceLayoutPreferences>,
 ): WorkspaceLayoutPreferences {
   const current = loadWorkspacePreferences();
   const merged = { ...current, ...patchOrPrefs };

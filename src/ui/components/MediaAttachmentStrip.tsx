@@ -1,5 +1,5 @@
 import { FileText, ImagePlus, Trash2, ZoomIn } from 'lucide-react';
-import { useRef, useState, type DragEvent } from 'react';
+import { type DragEvent, useRef, useState } from 'react';
 import type { ProjectAssetCategory } from '../../domain/schemas';
 import { techPackApiClient } from '../../services/apiClient';
 import { blobToBase64, resolveUploadMimeType } from '../../services/browserUpload';
@@ -87,7 +87,7 @@ export function MediaAttachmentStrip({
     }
   };
 
-  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+  const handleDrop = (event: DragEvent<HTMLButtonElement>) => {
     event.preventDefault();
     setDragOver(false);
     if (!isReadOnly) {
@@ -110,16 +110,12 @@ export function MediaAttachmentStrip({
               accept={accept}
               multiple={maxFiles > 1}
               className="hidden"
-              onChange={event => {
+              onChange={(event) => {
                 void uploadFiles(event.target.files);
                 event.target.value = '';
               }}
             />
-            <Button
-              size="small"
-              isDisabled={uploading}
-              onPress={() => inputRef.current?.click()}
-            >
+            <Button size="small" isDisabled={uploading} onPress={() => inputRef.current?.click()}>
               <ImagePlus aria-hidden className="size-4" />
               {uploading ? 'Uploading…' : 'Upload image or file'}
             </Button>
@@ -128,21 +124,22 @@ export function MediaAttachmentStrip({
       </div>
 
       {!isReadOnly && assetIds.length === 0 && (
-        <div
-          onDragOver={e => {
+        <button
+          type="button"
+          onDragOver={(e) => {
             e.preventDefault();
             setDragOver(true);
           }}
           onDragLeave={() => setDragOver(false)}
           onDrop={handleDrop}
           onClick={() => inputRef.current?.click()}
-          className={`flex min-h-20 cursor-pointer flex-col items-center justify-center gap-1 rounded-card border border-dashed px-4 py-3 text-center text-label text-muted transition-colors duration-(--ui) ease-ui ${
+          className={`flex min-h-20 w-full cursor-pointer flex-col items-center justify-center gap-1 rounded-card border border-dashed px-4 py-3 text-center text-label text-muted outline-hidden transition-colors duration-(--ui) ease-ui focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
             dragOver ? 'border-accent bg-wash' : 'border-line-control bg-raised/50 hover:bg-wash/50'
           }`}
         >
           <span>Drag and drop images or files here, or click to browse</span>
           <span className="text-label">PNG, JPG, WebP, SVG, PDF, AI, EPS, DST, EMB, PSD (up to 5 MB)</span>
-        </div>
+        </button>
       )}
 
       {assetIds.length > 0 && (
@@ -151,10 +148,7 @@ export function MediaAttachmentStrip({
             const url = `/api/v1/assets/${encodeURIComponent(assetId)}/download`;
             const isNonImage = Boolean(nonImageIds[assetId]);
             return (
-              <li
-                key={assetId}
-                className="flex flex-col items-center gap-1.5 rounded-card bg-raised p-2"
-              >
+              <li key={assetId} className="flex flex-col items-center gap-1.5 rounded-card bg-raised p-2">
                 {isNonImage ? (
                   <a
                     href={url}
@@ -176,7 +170,7 @@ export function MediaAttachmentStrip({
                       src={url}
                       alt={`${label} ${idx + 1}`}
                       loading="lazy"
-                      onError={() => setNonImageIds(prev => ({ ...prev, [assetId]: true }))}
+                      onError={() => setNonImageIds((prev) => ({ ...prev, [assetId]: true }))}
                       className="size-full object-cover"
                     />
                     <span className="absolute right-1 bottom-1 rounded-full bg-text/80 p-1 text-bg opacity-0 transition-opacity duration-(--ui) ease-ui group-hover:opacity-100">
@@ -189,7 +183,7 @@ export function MediaAttachmentStrip({
                     type="button"
                     aria-label={`Remove ${label} ${idx + 1}`}
                     onClick={() => {
-                      onChange(assetIds.filter(id => id !== assetId));
+                      onChange(assetIds.filter((id) => id !== assetId));
                     }}
                     className="inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-button px-2 text-micro font-semibold text-danger hover:underline"
                   >
@@ -213,11 +207,11 @@ export function MediaAttachmentStrip({
         title={label}
         isOpen={lightboxAssetId !== null}
         isDismissable
-        onOpenChange={open => {
+        onOpenChange={(open) => {
           if (!open) setLightboxAssetId(null);
         }}
       >
-        {close => (
+        {(close) => (
           <div className="flex flex-col gap-4">
             {lightboxAssetId && (
               <img

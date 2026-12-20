@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
+import { recalculateAllProjectPoms } from '../src/domain/measurementEngine.ts';
 import {
   createMissingTraceableNumber,
   createMissingTraceableString,
@@ -8,7 +9,6 @@ import {
   type SizeEntry,
   type TechPackProject,
 } from '../src/domain/schemas.ts';
-import { recalculateAllProjectPoms } from '../src/domain/measurementEngine.ts';
 import { devHeaders, goToStep, openPack, setView, signInAs } from './support/studio.ts';
 
 async function createPackWithProjectMutation(
@@ -80,15 +80,17 @@ function buildPoms(count: number, actorId: string, nowIso: string): PointOfMeasu
   }));
 }
 
-test('Validation findings jump directly to offending measurement cards, table pages/cells/sheets, style fields, and materials/sewing sub-tabs', async ({ page }, testInfo) => {
+test('Validation findings jump directly to offending measurement cards, table pages/cells/sheets, style fields, and materials/sewing sub-tabs', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'Desktop E2E focus verification');
   test.setTimeout(120_000);
 
   const consoleErrors: string[] = [];
-  page.on('console', msg => {
+  page.on('console', (msg) => {
     if (msg.type() === 'error') consoleErrors.push(msg.text());
   });
-  page.on('pageerror', err => consoleErrors.push(err.message));
+  page.on('pageerror', (err) => consoleErrors.push(err.message));
 
   await signInAs(page, 'customer_alpha');
 
@@ -103,7 +105,13 @@ test('Validation findings jump directly to offending measurement cards, table pa
       // 10th POM (index 9): missing base size (VAL-POM-002) and missing method (VAL-POM-001)
       rawPoms[9].baseSizeValue = createMissingTraceableNumber(project.ownerUserId, nowIso);
       rawPoms[9].measurementMethod = '';
-      const gradedPoms = recalculateAllProjectPoms(rawPoms, sizes, project.ownerUserId, project.revisionNumber, nowIso).poms;
+      const gradedPoms = recalculateAllProjectPoms(
+        rawPoms,
+        sizes,
+        project.ownerUserId,
+        project.revisionNumber,
+        nowIso,
+      ).poms;
 
       const fabric = MaterialSpecSchema.parse({
         id: 'mat_focus_fab',
@@ -169,13 +177,21 @@ test('Validation findings jump directly to offending measurement cards, table pa
   // Jump to Style product summary (VAL-ID-001)
   await goToStep(page, 'Check and send');
   await expandAllFindings(page);
-  await page.getByTestId('check-finding-button').filter({ hasText: /Missing Product Technical Summary/i }).first().click();
+  await page
+    .getByTestId('check-finding-button')
+    .filter({ hasText: /Missing Product Technical Summary/i })
+    .first()
+    .click();
   await expect(page.locator('#style-product-summary')).toBeFocused({ timeout: 5000 });
 
   // Jump to 10th POM base size value in Cards view (VAL-POM-002)
   await goToStep(page, 'Check and send');
   await expandAllFindings(page);
-  await page.getByTestId('check-finding-button').filter({ hasText: /Missing Base-Size Measurement for POM_010/i }).first().click();
+  await page
+    .getByTestId('check-finding-button')
+    .filter({ hasText: /Missing Base-Size Measurement for POM_010/i })
+    .first()
+    .click();
   await expect(page.locator('#start-pom_focus_10')).toBeFocused({ timeout: 5000 });
   await expect(page.getByText('10 of 12')).toBeVisible();
   await page.screenshot({ path: '/tmp/validation-focus-cards.png' });
@@ -183,13 +199,21 @@ test('Validation findings jump directly to offending measurement cards, table pa
   // Jump to 10th POM measurement method in Cards view (VAL-POM-001) -> opens editingMeta
   await goToStep(page, 'Check and send');
   await expandAllFindings(page);
-  await page.getByTestId('check-finding-button').filter({ hasText: /Missing Measurement Method on POM_010/i }).first().click();
+  await page
+    .getByTestId('check-finding-button')
+    .filter({ hasText: /Missing Measurement Method on POM_010/i })
+    .first()
+    .click();
   await expect(page.locator('#method-pom_focus_10')).toBeFocused({ timeout: 5000 });
 
   // Jump to Trim material (VAL-MAT-001) -> activates Trims tab and highlights/focuses card
   await goToStep(page, 'Check and send');
   await expandAllFindings(page);
-  await page.getByTestId('check-finding-button').filter({ hasText: /TRM-99/i }).first().click();
+  await page
+    .getByTestId('check-finding-button')
+    .filter({ hasText: /TRM-99/i })
+    .first()
+    .click();
   const trimCard = page.locator('[data-entity-id="mat_focus_trim"]');
   await expect(trimCard).toBeVisible({ timeout: 5000 });
   await expect(trimCard).toBeFocused({ timeout: 5000 });
@@ -198,7 +222,11 @@ test('Validation findings jump directly to offending measurement cards, table pa
   // Jump to Artwork spec (VAL-ART-001) -> activates Artwork tab in SewingStep and highlights/focuses card
   await goToStep(page, 'Check and send');
   await expandAllFindings(page);
-  await page.getByTestId('check-finding-button').filter({ hasText: /ART-01/i }).first().click();
+  await page
+    .getByTestId('check-finding-button')
+    .filter({ hasText: /ART-01/i })
+    .first()
+    .click();
   const artCard = page.locator('[data-entity-id="art_focus_1"]');
   await expect(artCard).toBeVisible({ timeout: 5000 });
   await expect(artCard).toBeFocused({ timeout: 5000 });
@@ -217,7 +245,13 @@ test('Validation findings jump directly to offending measurement cards, table pa
       // Page 2 (index 53 -> POM_054): invalid grading formula
       rawPoms[53].gradingMethod = 'formula';
       rawPoms[53].gradingFormula = 'BASE + UNKNOWN_TOKEN';
-      const gradedPoms = recalculateAllProjectPoms(rawPoms, sizes, project.ownerUserId, project.revisionNumber, nowIso).poms;
+      const gradedPoms = recalculateAllProjectPoms(
+        rawPoms,
+        sizes,
+        project.ownerUserId,
+        project.revisionNumber,
+        nowIso,
+      ).poms;
       return {
         ...project,
         sizeSystem: { ...project.sizeSystem, sizes },
@@ -239,7 +273,11 @@ test('Validation findings jump directly to offending measurement cards, table pa
   // Jump to page-2 missing base size (POM_053 -> row 3 on page 2, column index 3 => aria-colindex=4)
   await goToStep(page, 'Check and send');
   await expandAllFindings(page);
-  await page.getByTestId('check-finding-button').filter({ hasText: /POM_053/i }).first().click();
+  await page
+    .getByTestId('check-finding-button')
+    .filter({ hasText: /POM_053/i })
+    .first()
+    .click();
   await expect(page.getByTestId('measurement-table')).toBeVisible({ timeout: 5000 });
   await expect(page.getByRole('searchbox', { name: /Search measurements/i })).toHaveValue('');
   await expect(page.getByText('Page 2 of 2')).toBeVisible();
@@ -251,7 +289,11 @@ test('Validation findings jump directly to offending measurement cards, table pa
   // Jump to page-2 invalid formula (POM_054) -> opens MeasurementSettingsSheet on formula input
   await goToStep(page, 'Check and send');
   await expandAllFindings(page);
-  await page.getByTestId('check-finding-button').filter({ hasText: /POM_054/i }).first().click();
+  await page
+    .getByTestId('check-finding-button')
+    .filter({ hasText: /POM_054/i })
+    .first()
+    .click();
   const sheet = page.getByRole('dialog');
   await expect(sheet).toBeVisible({ timeout: 5000 });
   await expect(sheet.getByRole('textbox', { name: /Formula/i })).toBeFocused({ timeout: 5000 });

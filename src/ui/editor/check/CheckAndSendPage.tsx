@@ -1,27 +1,8 @@
-import {
-  ArrowUpRight,
-  Download,
-  FileDiff,
-  FileText,
-  History,
-  MoreHorizontal,
-  RefreshCw,
-  Send,
-} from 'lucide-react';
+import { ArrowUpRight, Download, FileDiff, FileText, History, MoreHorizontal, RefreshCw, Send } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import type {
-  ProjectAssetRecord,
-  ProjectRevisionSummary,
-  TechPackProject,
-} from '../../../domain/schemas';
-import type {
-  EnrichedSubmissionSummary,
-  FeedbackSection,
-} from '../../../domain/submissionWorkflowSchemas';
-import type {
-  ValidationFinding,
-  ValidationReadinessReport,
-} from '../../../domain/validationEngine';
+import type { ProjectAssetRecord, ProjectRevisionSummary, TechPackProject } from '../../../domain/schemas';
+import type { EnrichedSubmissionSummary, FeedbackSection } from '../../../domain/submissionWorkflowSchemas';
+import type { ValidationFinding, ValidationReadinessReport } from '../../../domain/validationEngine';
 import { ApiRequestError, techPackApiClient } from '../../../services/apiClient';
 import { downloadBase64File, downloadBlob } from '../../../services/browserDownload';
 import type { ActorIdentity } from '../../../services/contracts';
@@ -31,6 +12,7 @@ import { Dialog } from '../../components/Dialog';
 import { StatusChip } from '../../components/StatusChip';
 import { TextField } from '../../components/TextField';
 import { CHECK_SEND } from '../../copy/terms';
+import { CompareVersionsPanel } from './CompareVersionsPanel';
 import {
   type CustomerReplyDraft,
   factoryApprovalLabel,
@@ -41,7 +23,6 @@ import {
   submissionStateShortLabel,
   submissionStatusTone,
 } from './checkHelpers';
-import { CompareVersionsPanel } from './CompareVersionsPanel';
 import { FactorySharingPanel } from './FactorySharingPanel';
 import { SendForReviewDialog } from './SendForReviewDialog';
 import { SubmissionDetailSheet } from './SubmissionDetailSheet';
@@ -137,10 +118,7 @@ export function CheckAndSendPage({
       downloadBlob(result.blob, result.fileName);
       onStatusMessage?.('success', `Downloaded ${result.fileName}.`);
     } catch (err) {
-      onStatusMessage?.(
-        'error',
-        err instanceof Error ? err.message : 'We could not prepare that download. Try again.',
-      );
+      onStatusMessage?.('error', err instanceof Error ? err.message : 'We could not prepare that download. Try again.');
     } finally {
       setDownloadingFormat(null);
     }
@@ -161,9 +139,7 @@ export function CheckAndSendPage({
       setSubmissions(subsRes.submissions);
       setProjectAssets(assetsRes.assets);
     } catch (err) {
-      setLoadError(
-        err instanceof Error ? err.message : 'We could not load the submission list. Try again.',
-      );
+      setLoadError(err instanceof Error ? err.message : 'We could not load the submission list. Try again.');
     } finally {
       setIsLoading(false);
     }
@@ -173,7 +149,9 @@ export function CheckAndSendPage({
     void loadHistoryAndAssets();
   }, [loadHistoryAndAssets]);
 
+  const lastReviewOpenRef = useRef<number | undefined>(undefined);
   useEffect(() => {
+    lastReviewOpenRef.current = reviewOpenRequest;
     if (initialSelectedSubmissionId) {
       setInspectedSubmissionId(initialSelectedSubmissionId);
     }
@@ -196,10 +174,7 @@ export function CheckAndSendPage({
   const visiblePriorityFindings = showAllFindings
     ? priorityFindings
     : priorityFindings.slice(0, INITIAL_PRIORITY_FINDINGS);
-  const groupedVisibleFindings = useMemo(
-    () => groupFindingsByStep(visiblePriorityFindings),
-    [visiblePriorityFindings],
-  );
+  const groupedVisibleFindings = useMemo(() => groupFindingsByStep(visiblePriorityFindings), [visiblePriorityFindings]);
 
   const visibleRevisions = showAllRevisions ? revisions : revisions.slice(0, INITIAL_REVISIONS);
   const openFeedbackTotal = submissions.reduce((sum, s) => sum + s.openFeedbackCount, 0);
@@ -233,10 +208,7 @@ export function CheckAndSendPage({
       downloadBase64File(res.pdfBase64, 'application/pdf', res.fileName);
       onStatusMessage?.('success', `Downloaded submitted PDF (${res.fileName}).`);
     } catch (err) {
-      onStatusMessage?.(
-        'error',
-        err instanceof Error ? err.message : 'We could not download the submitted PDF.',
-      );
+      onStatusMessage?.('error', err instanceof Error ? err.message : 'We could not download the submitted PDF.');
     }
   };
 
@@ -248,9 +220,7 @@ export function CheckAndSendPage({
     } catch (err) {
       onStatusMessage?.(
         'error',
-        err instanceof ApiRequestError
-          ? err.message
-          : 'We could not download the reading copy. Try again.',
+        err instanceof ApiRequestError ? err.message : 'We could not download the reading copy. Try again.',
       );
     }
   };
@@ -261,10 +231,7 @@ export function CheckAndSendPage({
       downloadBase64File(res.pdfBase64, 'application/pdf', res.fileName);
       onStatusMessage?.('success', `Downloaded review summary PDF (${res.fileName}).`);
     } catch (err) {
-      onStatusMessage?.(
-        'error',
-        err instanceof Error ? err.message : 'We could not create the review summary PDF.',
-      );
+      onStatusMessage?.('error', err instanceof Error ? err.message : 'We could not create the review summary PDF.');
     }
   };
 
@@ -285,15 +252,10 @@ export function CheckAndSendPage({
       setWithdrawTarget(null);
       setWithdrawReason('');
       await loadHistoryAndAssets();
-      onStatusMessage?.(
-        'success',
-        `Submission #${seq} was withdrawn. Its locked copy stays in your history.`,
-      );
+      onStatusMessage?.('success', `Submission #${seq} was withdrawn. Its locked copy stays in your history.`);
     } catch (err) {
       setWithdrawError(
-        err instanceof ApiRequestError
-          ? err.message
-          : 'We could not withdraw this round. Refresh to check its status.',
+        err instanceof ApiRequestError ? err.message : 'We could not withdraw this round. Refresh to check its status.',
       );
     } finally {
       setIsWithdrawing(false);
@@ -342,7 +304,7 @@ export function CheckAndSendPage({
                   {downloadingFormat ? 'Preparing…' : 'Excel, CSV & files'}
                 </Button>
               }
-              onAction={key => {
+              onAction={(key) => {
                 if (key === 'xlsx' || key === 'csv' || key === 'pom-csv' || key === 'zip') {
                   void handleDownloadStructuredExport(key);
                 }
@@ -377,7 +339,7 @@ export function CheckAndSendPage({
                   aria-expanded={showComparison}
                   aria-controls={showComparison ? 'customer-submission-comparison' : undefined}
                   onPress={() =>
-                    setShowComparison(open => {
+                    setShowComparison((open) => {
                       const next = !open;
                       if (next) {
                         requestAnimationFrame(() => {
@@ -430,7 +392,10 @@ export function CheckAndSendPage({
       )}
 
       {/* 2. What Is Still Missing */}
-      <section aria-label={CHECK_SEND.missingHeading} className="flex flex-col gap-4 rounded-panel bg-surface p-5 sm:p-6">
+      <section
+        aria-label={CHECK_SEND.missingHeading}
+        className="flex flex-col gap-4 rounded-panel bg-surface p-5 sm:p-6"
+      >
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h3 className="text-subhead font-bold text-text">{CHECK_SEND.missingHeading}</h3>
           <span className="font-mono text-meta text-muted tabular-nums">
@@ -443,11 +408,11 @@ export function CheckAndSendPage({
         ) : (
           <div className="flex flex-col gap-4">
             <div id={findingsListId} className="flex flex-col gap-4">
-              {groupedVisibleFindings.map(group => (
+              {groupedVisibleFindings.map((group) => (
                 <div key={group.stepKey} className="flex flex-col gap-2">
                   <h4 className="text-label font-semibold text-muted">{group.stepName}</h4>
                   <ul className="flex flex-col gap-2">
-                    {group.items.map(finding => (
+                    {group.items.map((finding) => (
                       <li key={finding.id}>
                         <button
                           type="button"
@@ -460,13 +425,9 @@ export function CheckAndSendPage({
                               <StatusChip tone={severityTone(finding.severity)}>
                                 {severityLabel(finding.severity)}
                               </StatusChip>
-                              <span className="text-label font-semibold text-text">
-                                {finding.title}
-                              </span>
+                              <span className="text-label font-semibold text-text">{finding.title}</span>
                             </div>
-                            <span className="text-label text-muted">
-                              {finding.remediationHint}
-                            </span>
+                            <span className="text-label text-muted">{finding.remediationHint}</span>
                           </div>
                           <ArrowUpRight aria-hidden className="mt-1 size-5 shrink-0 text-muted" />
                         </button>
@@ -484,11 +445,9 @@ export function CheckAndSendPage({
                   variant="quiet"
                   isExpanded={showAllFindings}
                   aria-controls={findingsListId}
-                  onPress={() => setShowAllFindings(open => !open)}
+                  onPress={() => setShowAllFindings((open) => !open)}
                 >
-                  {showAllFindings
-                    ? 'Show fewer items'
-                    : `Show all ${priorityFindings.length} items`}
+                  {showAllFindings ? 'Show fewer items' : `Show all ${priorityFindings.length} items`}
                 </Button>
               </div>
             )}
@@ -501,7 +460,7 @@ export function CheckAndSendPage({
               Optional notes ({infoFindings.length})
             </summary>
             <ul className="flex flex-col gap-2 pb-3">
-              {infoFindings.map(finding => (
+              {infoFindings.map((finding) => (
                 <li key={finding.id}>
                   <button
                     type="button"
@@ -511,9 +470,7 @@ export function CheckAndSendPage({
                   >
                     <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                       <span className="text-label font-semibold text-text">{finding.title}</span>
-                      <span className="text-label text-muted">
-                        {finding.remediationHint}
-                      </span>
+                      <span className="text-label text-muted">{finding.remediationHint}</span>
                     </div>
                     <ArrowUpRight aria-hidden className="mt-1 size-4 shrink-0 text-muted" />
                   </button>
@@ -525,7 +482,10 @@ export function CheckAndSendPage({
       </section>
 
       {/* 3. Sent for Review (Submission History + Compare) */}
-      <section aria-label={CHECK_SEND.historyHeading} className="flex flex-col gap-4 rounded-panel bg-surface p-5 sm:p-6">
+      <section
+        aria-label={CHECK_SEND.historyHeading}
+        className="flex flex-col gap-4 rounded-panel bg-surface p-5 sm:p-6"
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-col gap-1">
             <h3 className="text-subhead font-bold text-text">
@@ -533,12 +493,7 @@ export function CheckAndSendPage({
             </h3>
             <p className="text-label text-muted">{CHECK_SEND.historyHelp}</p>
           </div>
-          <Button
-            size="small"
-            variant="quiet"
-            isDisabled={isLoading}
-            onPress={() => void loadHistoryAndAssets()}
-          >
+          <Button size="small" variant="quiet" isDisabled={isLoading} onPress={() => void loadHistoryAndAssets()}>
             <RefreshCw aria-hidden className="size-4" />
             {isLoading ? CHECK_SEND.refreshing : CHECK_SEND.refresh}
           </Button>
@@ -562,18 +517,15 @@ export function CheckAndSendPage({
         )}
 
         {submissions.length === 0 ? (
-          <p className="rounded-card bg-wash p-4 text-label text-muted">
-            {CHECK_SEND.emptyHistory}
-          </p>
+          <p className="rounded-card bg-wash p-4 text-label text-muted">{CHECK_SEND.emptyHistory}</p>
         ) : (
           <ul className="flex flex-col gap-3">
-            {submissions.map(sub => {
+            {submissions.map((sub) => {
               const canWithdraw =
                 canCustomerSubmit &&
-                (sub.submissionState === 'submitted_awaiting_review' ||
-                  sub.submissionState === 'revision_requested');
+                (sub.submissionState === 'submitted_awaiting_review' || sub.submissionState === 'revision_requested');
               const nextRound = sub.supersededBySubmissionId
-                ? submissions.find(s => s.id === sub.supersededBySubmissionId)?.submissionSequence
+                ? submissions.find((s) => s.id === sub.supersededBySubmissionId)?.submissionSequence
                 : undefined;
 
               const moreItems = [
@@ -595,12 +547,8 @@ export function CheckAndSendPage({
                 >
                   <div className="flex min-w-0 flex-1 flex-col gap-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h4 className="text-body font-bold text-text">
-                        Submission #{sub.submissionSequence}
-                      </h4>
-                      <span className="font-mono text-meta text-muted tabular-nums">
-                        Rev {sub.submittedRevision}
-                      </span>
+                      <h4 className="text-body font-bold text-text">Submission #{sub.submissionSequence}</h4>
+                      <span className="font-mono text-meta text-muted tabular-nums">Rev {sub.submittedRevision}</span>
                       <StatusChip tone={submissionStatusTone(sub.submissionState)}>
                         {nextRound
                           ? `${submissionStateShortLabel(sub.submissionState)} by #${nextRound}`
@@ -609,9 +557,7 @@ export function CheckAndSendPage({
                     </div>
                     <p className="text-label text-muted">
                       {sub.submittedByName} ·{' '}
-                      <time dateTime={sub.submittedAt}>
-                        {new Date(sub.submittedAt).toLocaleString()}
-                      </time>
+                      <time dateTime={sub.submittedAt}>{new Date(sub.submittedAt).toLocaleString()}</time>
                     </p>
                     <p className="text-label text-muted">
                       {factoryApprovalLabel(sub.factoryApprovalStatus)} ·{' '}
@@ -643,7 +589,7 @@ export function CheckAndSendPage({
                         </Button>
                       }
                       items={moreItems}
-                      onAction={key => {
+                      onAction={(key) => {
                         const action = String(key);
                         if (action === 'pdf') void handleDownloadSubmittedPdf(sub.id);
                         else if (action === 'reading') void handleDownloadReadingCopy(sub.id);
@@ -664,7 +610,10 @@ export function CheckAndSendPage({
       </section>
 
       {/* 4. Saved Versions (Revision Snapshots) */}
-      <section aria-label={CHECK_SEND.versionsHeading} className="flex flex-col gap-4 rounded-panel bg-surface p-5 sm:p-6">
+      <section
+        aria-label={CHECK_SEND.versionsHeading}
+        className="flex flex-col gap-4 rounded-panel bg-surface p-5 sm:p-6"
+      >
         <div className="flex flex-col gap-1">
           <h3 className="flex items-center gap-2 text-subhead font-bold text-text">
             <History aria-hidden className="size-5 text-accent" />
@@ -683,10 +632,7 @@ export function CheckAndSendPage({
                 placeholder="e.g. Proto 1 fit adjustments"
               />
             </div>
-            <Button
-              isDisabled={savingSnapshot}
-              onPress={() => void handleSaveSnapshot()}
-            >
+            <Button isDisabled={savingSnapshot} onPress={() => void handleSaveSnapshot()}>
               {savingSnapshot ? 'Saving…' : CHECK_SEND.saveSnapshot}
             </Button>
           </div>
@@ -694,11 +640,8 @@ export function CheckAndSendPage({
 
         {revisions.length > 0 && (
           <ul id={revisionsListId} className="flex flex-col gap-2">
-            {visibleRevisions.map(rev => (
-              <li
-                key={rev.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash p-4"
-              >
+            {visibleRevisions.map((rev) => (
+              <li key={rev.id} className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash p-4">
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <span className="font-mono text-label font-semibold text-text tabular-nums">
                     {rev.revisionLabel} (Rev #{rev.revisionNumber})
@@ -706,10 +649,7 @@ export function CheckAndSendPage({
                   <span className="text-label text-muted">{rev.revisionNotes}</span>
                 </div>
                 {!isReadOnly && (
-                  <Button
-                    size="small"
-                    onPress={() => setRestoreTarget(rev)}
-                  >
+                  <Button size="small" onPress={() => setRestoreTarget(rev)}>
                     Restore
                   </Button>
                 )}
@@ -725,11 +665,9 @@ export function CheckAndSendPage({
               variant="quiet"
               isExpanded={showAllRevisions}
               aria-controls={revisionsListId}
-              onPress={() => setShowAllRevisions(open => !open)}
+              onPress={() => setShowAllRevisions((open) => !open)}
             >
-              {showAllRevisions
-                ? 'Show fewer versions'
-                : `Show all ${revisions.length} versions`}
+              {showAllRevisions ? 'Show fewer versions' : `Show all ${revisions.length} versions`}
             </Button>
           </div>
         )}
@@ -739,12 +677,12 @@ export function CheckAndSendPage({
       <Dialog
         title={CHECK_SEND.restoreTitle}
         isOpen={Boolean(restoreTarget)}
-        onOpenChange={open => {
+        onOpenChange={(open) => {
           if (!open && !isRestoring) setRestoreTarget(null);
         }}
         isDismissable={!isRestoring}
       >
-        {close => (
+        {(close) => (
           <div className="flex flex-col gap-4">
             <p className="text-label text-muted">{CHECK_SEND.restoreBody}</p>
             {restoreTarget && (
@@ -759,11 +697,7 @@ export function CheckAndSendPage({
               <Button variant="quiet" isDisabled={isRestoring} onPress={close}>
                 {CHECK_SEND.cancel}
               </Button>
-              <Button
-                variant="primary"
-                isDisabled={isRestoring}
-                onPress={() => void handleConfirmRestore()}
-              >
+              <Button variant="primary" isDisabled={isRestoring} onPress={() => void handleConfirmRestore()}>
                 {isRestoring ? 'Restoring…' : CHECK_SEND.restoreAction}
               </Button>
             </div>
@@ -774,12 +708,10 @@ export function CheckAndSendPage({
       {/* Withdraw Submission Confirmation Dialog */}
       <Dialog
         title={
-          withdrawTarget
-            ? `Take round #${withdrawTarget.submissionSequence} out of review?`
-            : CHECK_SEND.withdrawAction
+          withdrawTarget ? `Take round #${withdrawTarget.submissionSequence} out of review?` : CHECK_SEND.withdrawAction
         }
         isOpen={Boolean(withdrawTarget)}
-        onOpenChange={open => {
+        onOpenChange={(open) => {
           if (!open && !isWithdrawing) {
             setWithdrawTarget(null);
             setWithdrawError(null);
@@ -787,7 +719,7 @@ export function CheckAndSendPage({
         }}
         isDismissable={!isWithdrawing}
       >
-        {close => (
+        {(close) => (
           <div className="flex flex-col gap-4">
             <p className="text-label text-muted">{CHECK_SEND.withdrawHelp}</p>
             <TextField
@@ -803,11 +735,7 @@ export function CheckAndSendPage({
               <Button variant="quiet" isDisabled={isWithdrawing} onPress={close}>
                 {CHECK_SEND.cancel}
               </Button>
-              <Button
-                variant="primary"
-                isDisabled={isWithdrawing}
-                onPress={() => void handleConfirmWithdraw()}
-              >
+              <Button variant="primary" isDisabled={isWithdrawing} onPress={() => void handleConfirmWithdraw()}>
                 {isWithdrawing ? CHECK_SEND.withdrawing : CHECK_SEND.withdrawConfirm}
               </Button>
             </div>
@@ -831,7 +759,7 @@ export function CheckAndSendPage({
           setSubmissions(updatedSubmissions);
           await onSubmissionCommitted?.();
         }}
-        onInspectSubmission={id => setInspectedSubmissionId(id)}
+        onInspectSubmission={(id) => setInspectedSubmissionId(id)}
         onStatusMessage={onStatusMessage}
       />
 

@@ -1,10 +1,6 @@
 import { z } from 'zod';
-import {
-  ProductCategoryIdSchema,
-  ProjectAssetCategorySchema,
-  WorkspaceRoleSchema,
-} from './schemas';
 import { PdfDocumentConfigurationSchema } from './pdfPublishingSchemas';
+import { ProductCategoryIdSchema, ProjectAssetCategorySchema, WorkspaceRoleSchema } from './schemas';
 
 /**
  * Explicit Submission Lifecycle States (Prompt 09 §4).
@@ -28,10 +24,7 @@ export type SubmissionWorkflowState = z.infer<typeof SubmissionWorkflowStateSche
  * Factory / Manufacturing Approval Status (Prompt 09 §5).
  * NEVER inferred from `staff_accepted`.
  */
-const FactoryApprovalStatusSchema = z.enum([
-  'not_approved',
-  'factory_approved',
-]);
+const FactoryApprovalStatusSchema = z.enum(['not_approved', 'factory_approved']);
 export type FactoryApprovalStatus = z.infer<typeof FactoryApprovalStatusSchema>;
 
 const FactoryApprovalEvidenceSchema = z.object({
@@ -42,11 +35,7 @@ const FactoryApprovalEvidenceSchema = z.object({
   sampleOrEvidenceRef: z.string().min(3).max(200),
 });
 
-const ReviewDecisionActionSchema = z.enum([
-  'comment_only',
-  'revision_requested',
-  'staff_accepted',
-]);
+const ReviewDecisionActionSchema = z.enum(['comment_only', 'revision_requested', 'staff_accepted']);
 export type ReviewDecisionAction = z.infer<typeof ReviewDecisionActionSchema>;
 
 const ReviewDecisionLogTypeSchema = z.enum([
@@ -126,11 +115,7 @@ const CustomerFeedbackResponseStatusSchema = z.enum([
   'acknowledged',
 ]);
 
-const ReviewerVerificationStatusSchema = z.enum([
-  'unverified',
-  'verified_resolved',
-  'still_open',
-]);
+const ReviewerVerificationStatusSchema = z.enum(['unverified', 'verified_resolved', 'still_open']);
 
 const DrawingFeedbackReferenceSchema = z.object({
   drawingId: z.string().min(1),
@@ -154,19 +139,11 @@ const FeedbackResolutionHistoryEntrySchema = z.object({
   actorUserId: z.string().min(1),
   actorName: z.string().min(1),
   actorRole: WorkspaceRoleSchema,
-  action: z.enum([
-    'created',
-    'customer_responded',
-    'reviewer_verified',
-    'reviewer_reopened',
-    'status_updated',
-  ]),
+  action: z.enum(['created', 'customer_responded', 'reviewer_verified', 'reviewer_reopened', 'status_updated']),
   note: z.string().max(2000),
   resultingStatus: FeedbackStatusSchema,
 });
-export type FeedbackResolutionHistoryEntry = z.infer<
-  typeof FeedbackResolutionHistoryEntrySchema
->;
+export type FeedbackResolutionHistoryEntry = z.infer<typeof FeedbackResolutionHistoryEntrySchema>;
 
 const StructuredFeedbackItemSchema = z.object({
   id: z.string().min(1),
@@ -237,15 +214,9 @@ const SubmissionReviewDecisionRecordSchema = z.object({
   idempotencyKey: z.string().nullable().default(null),
   createdAt: z.string(),
 });
-export type SubmissionReviewDecisionRecord = z.infer<
-  typeof SubmissionReviewDecisionRecordSchema
->;
+export type SubmissionReviewDecisionRecord = z.infer<typeof SubmissionReviewDecisionRecordSchema>;
 
-const SubmissionRetentionPolicyStateSchema = z.enum([
-  'retained_immutable',
-  'workspace_hidden',
-  'archived_retained',
-]);
+const SubmissionRetentionPolicyStateSchema = z.enum(['retained_immutable', 'workspace_hidden', 'archived_retained']);
 
 const EnrichedSubmissionSummarySchema = z.object({
   id: z.string().min(1),
@@ -312,9 +283,7 @@ const WorkflowNotificationEventTypeSchema = z.enum([
   'submission_withdrawn',
   'submission_superseded',
 ]);
-export type WorkflowNotificationEventType = z.infer<
-  typeof WorkflowNotificationEventTypeSchema
->;
+export type WorkflowNotificationEventType = z.infer<typeof WorkflowNotificationEventTypeSchema>;
 
 const WorkflowNotificationRecordSchema = z.object({
   id: z.string().min(1),
@@ -385,9 +354,7 @@ export const CustomerRespondFeedbackRequestSchema = z.object({
     .max(2000),
   customerResponseStatus: CustomerFeedbackResponseStatusSchema.default('addressed_by_customer'),
 });
-export type CustomerRespondFeedbackRequest = z.infer<
-  typeof CustomerRespondFeedbackRequestSchema
->;
+export type CustomerRespondFeedbackRequest = z.infer<typeof CustomerRespondFeedbackRequestSchema>;
 
 export const StaffVerifyFeedbackRequestSchema = z.object({
   reviewerVerificationStatus: ReviewerVerificationStatusSchema,
@@ -416,9 +383,7 @@ export const StaffQueueFilterSchema = z.object({
   organizationId: z.string().optional(),
   categoryId: z.union([ProductCategoryIdSchema, z.literal('all')]).default('all'),
   assignment: z.enum(['all', 'unassigned', 'assigned_to_me']).default('all'),
-  sortBy: z
-    .enum(['priority_default', 'submitted_desc', 'submitted_asc', 'updated_desc'])
-    .default('priority_default'),
+  sortBy: z.enum(['priority_default', 'submitted_desc', 'submitted_asc', 'updated_desc']).default('priority_default'),
   page: z.number().int().min(1).default(1),
   pageSize: z.number().int().min(1).max(100).default(25),
 });

@@ -261,7 +261,10 @@ test('stepIncrement column supports inline paste, negative steps, fill-down, and
 
   const seeded = { ...project, pointsOfMeasure: rows };
   const updated = applyCellEdits(seeded, [{ pomId: incA.id, column: 'stepIncrement', value: 2.5 }], ACTOR, NOW);
-  const savedA = updated.pointsOfMeasure.find(p => p.id === incA.id)!;
+  const savedA = must(
+    updated.pointsOfMeasure.find((p) => p.id === incA.id),
+    'updated incremental POM A',
+  );
   assert.equal(savedA.stepIncrement, 2.5);
   assert.equal(savedA.gradedValues.S?.value, 47.5);
   assert.equal(savedA.gradedValues.L?.value, 52.5);
@@ -274,7 +277,7 @@ test('applyPomUpdate recalculates graded size when manualSizeOverrides entry is 
   const withStep = applyPomUpdate(
     project,
     row.id,
-    pom => ({ ...pom, stepIncrement: 2, baseSizeValue: createUserTraceableNumber(50, ACTOR, NOW) }),
+    (pom) => ({ ...pom, stepIncrement: 2, baseSizeValue: createUserTraceableNumber(50, ACTOR, NOW) }),
     ACTOR,
     NOW,
   );
@@ -282,7 +285,7 @@ test('applyPomUpdate recalculates graded size when manualSizeOverrides entry is 
   const overridden = applyPomUpdate(
     withStep,
     row.id,
-    pom => ({
+    (pom) => ({
       ...pom,
       manualSizeOverrides: { ...(pom.manualSizeOverrides ?? {}), XL: true },
       gradedValues: { ...pom.gradedValues, XL: createUserTraceableNumber(60, ACTOR, NOW) },
@@ -290,13 +293,19 @@ test('applyPomUpdate recalculates graded size when manualSizeOverrides entry is 
     ACTOR,
     NOW,
   );
-  assert.equal(overridden.pointsOfMeasure.find(p => p.id === row.id)!.gradedValues.XL?.value, 60);
+  assert.equal(
+    must(
+      overridden.pointsOfMeasure.find((p) => p.id === row.id),
+      'overridden row',
+    ).gradedValues.XL?.value,
+    60,
+  );
 
   // Revert XL override -> must recalculate back to 54
   const reverted = applyPomUpdate(
     overridden,
     row.id,
-    pom => {
+    (pom) => {
       const nextOverrides = { ...(pom.manualSizeOverrides ?? {}) };
       delete nextOverrides.XL;
       return { ...pom, manualSizeOverrides: nextOverrides };
@@ -304,7 +313,10 @@ test('applyPomUpdate recalculates graded size when manualSizeOverrides entry is 
     ACTOR,
     NOW,
   );
-  const revertedRow = reverted.pointsOfMeasure.find(p => p.id === row.id)!;
+  const revertedRow = must(
+    reverted.pointsOfMeasure.find((p) => p.id === row.id),
+    'reverted row',
+  );
   assert.equal(revertedRow.manualSizeOverrides?.XL, undefined);
   assert.equal(revertedRow.gradedValues.XL?.value, 54);
 });
@@ -316,14 +328,16 @@ test('applyBulkMeasurementUpdate applies tolerances and grading rule/step with s
   const seeded: TechPackProject = {
     ...project,
     pointsOfMeasure: project.pointsOfMeasure.map((pom, idx) =>
-      idx < 2 ? { ...pom, gradingMethod: 'manual', baseSizeValue: createUserTraceableNumber(40 + idx * 10, ACTOR, NOW) } : pom,
+      idx < 2
+        ? { ...pom, gradingMethod: 'manual', baseSizeValue: createUserTraceableNumber(40 + idx * 10, ACTOR, NOW) }
+        : pom,
     ),
   };
 
   const actor = { userId: ACTOR, displayName: 'Designer', role: 'customer' as const };
   const tolRes = applyBulkMeasurementUpdate(
     seeded,
-    targets.map(p => p.id),
+    targets.map((p) => p.id),
     actor,
     { toleranceMinus: 0.75, tolerancePlus: 1.25 },
     NOW,
@@ -336,7 +350,7 @@ test('applyBulkMeasurementUpdate applies tolerances and grading rule/step with s
 
   const gradRes = applyBulkMeasurementUpdate(
     tolRes.project,
-    targets.map(p => p.id),
+    targets.map((p) => p.id),
     actor,
     { gradingMethod: 'incremental', stepIncrement: 2 },
     NOW,
@@ -361,7 +375,7 @@ test('reorderMeasurementRow swaps adjacent rows and normalizes sortOrder', async
   assert.equal(movedDown.pointsOfMeasure[0].id, initial[1].id);
   assert.equal(movedDown.pointsOfMeasure[1].id, initial[0].id);
   assert.deepEqual(
-    movedDown.pointsOfMeasure.map(p => p.sortOrder),
+    movedDown.pointsOfMeasure.map((p) => p.sortOrder),
     movedDown.pointsOfMeasure.map((_, idx) => idx),
   );
 
@@ -376,7 +390,9 @@ test('duplicateMeasurementRow creates unique pomCode, clears pins, and inserts a
   const project: TechPackProject = {
     ...base,
     pointsOfMeasure: sorted.map((pom, idx) =>
-      idx === 0 ? { ...pom, sortOrder: idx, linkedDrawingAnnotationIds: ['ann_1', 'ann_2'] } : { ...pom, sortOrder: idx },
+      idx === 0
+        ? { ...pom, sortOrder: idx, linkedDrawingAnnotationIds: ['ann_1', 'ann_2'] }
+        : { ...pom, sortOrder: idx },
     ),
   };
 
@@ -387,7 +403,7 @@ test('duplicateMeasurementRow creates unique pomCode, clears pins, and inserts a
   assert.notEqual(created.pomCode, sorted[0].pomCode);
   assert.deepEqual(created.linkedDrawingAnnotationIds, []);
   assert.deepEqual(
-    next.pointsOfMeasure.map(p => p.sortOrder),
+    next.pointsOfMeasure.map((p) => p.sortOrder),
     next.pointsOfMeasure.map((_, idx) => idx),
   );
 });

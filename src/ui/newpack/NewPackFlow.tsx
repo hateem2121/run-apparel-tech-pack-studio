@@ -8,10 +8,10 @@ import type { ProductTemplateBlueprint } from '../../domain/templateSchemas';
 import type { CreateProjectInput, InstantiateProjectFromTemplateInput } from '../../services/contracts';
 import { GarmentPicture } from '../art/garments';
 import { Button } from '../components/Button';
-import { ChoiceCards, type Choice } from '../components/ChoiceCards';
+import { type Choice, ChoiceCards } from '../components/ChoiceCards';
 import { ResponsiveDialog } from '../components/ResponsiveDialog';
 import { Select, SelectItem } from '../components/Select';
-import { StepFlow, type FlowStep } from '../components/StepFlow';
+import { type FlowStep, StepFlow } from '../components/StepFlow';
 import { TextField } from '../components/TextField';
 import { KIND_HELP, KIND_NAMES, NEW_PACK } from '../copy/terms';
 
@@ -33,7 +33,7 @@ export type NewPackFlowProps = {
   onImportPack?: () => void;
 };
 
-const KIND_CHOICES: Choice[] = (Object.keys(KIND_NAMES) as ProductCategoryId[]).map(id => ({
+const KIND_CHOICES: Choice[] = (Object.keys(KIND_NAMES) as ProductCategoryId[]).map((id) => ({
   id,
   name: KIND_NAMES[id],
   help: KIND_HELP[id],
@@ -66,13 +66,13 @@ export function NewPackFlow({
       key={flowKey}
       templateSelection={templateSelection ?? null}
       onCancel={close}
-      onCreate={async input => {
+      onCreate={async (input) => {
         await onCreate(input);
         close();
       }}
       onInstantiateFromTemplate={
         onInstantiateFromTemplate
-          ? async input => {
+          ? async (input) => {
               await onInstantiateFromTemplate(input);
               close();
             }
@@ -122,7 +122,7 @@ function NewPackSteps({
   const selectedTemplate = templateSelection?.template ?? null;
   const activePartIds = templateSelection?.activeComponentIds ?? [];
   const selectedPartNames = activePartIds
-    .map(id => REUSABLE_COMPONENT_BLOCK_LIBRARY[id]?.name)
+    .map((id) => REUSABLE_COMPONENT_BLOCK_LIBRARY[id]?.name)
     .filter((partName): partName is string => Boolean(partName));
 
   const [kind, setKind] = useState<ProductCategoryId | null>(selectedTemplate?.canonicalCategoryId ?? null);
@@ -142,8 +142,13 @@ function NewPackSteps({
   const kindComplete = kind !== null && (kind !== 'custom_category' || customName.trim() !== '');
   const nameComplete = name.trim() !== '' && code.trim() !== '';
   const whyNameIncomplete =
-    name.trim() === '' && code.trim() === '' ? NEW_PACK.needNameAndCode : name.trim() === '' ? NEW_PACK.needName : NEW_PACK.needCode;
-  const kindLabel = kind === 'custom_category' ? customName.trim() || KIND_NAMES.custom_category : kind ? KIND_NAMES[kind] : '';
+    name.trim() === '' && code.trim() === ''
+      ? NEW_PACK.needNameAndCode
+      : name.trim() === ''
+        ? NEW_PACK.needName
+        : NEW_PACK.needCode;
+  const kindLabel =
+    kind === 'custom_category' ? customName.trim() || KIND_NAMES.custom_category : kind ? KIND_NAMES[kind] : '';
 
   const chooseKind = (next: string) => {
     const id = next as ProductCategoryId;
@@ -203,9 +208,20 @@ function NewPackSteps({
       whyNotComplete: kind === 'custom_category' ? NEW_PACK.needCustomName : NEW_PACK.needKind,
       content: (
         <div className="flex flex-col gap-6 short:gap-3">
-          <ChoiceCards label={NEW_PACK.steps.kind} hideLabel choices={KIND_CHOICES} value={kind} onChange={chooseKind} />
+          <ChoiceCards
+            label={NEW_PACK.steps.kind}
+            hideLabel
+            choices={KIND_CHOICES}
+            value={kind}
+            onChange={chooseKind}
+          />
           {kind === 'custom_category' && (
-            <TextField label={NEW_PACK.customName} value={customName} onChange={setCustomName} description="For example, Dog harness." />
+            <TextField
+              label={NEW_PACK.customName}
+              value={customName}
+              onChange={setCustomName}
+              description="For example, Dog harness."
+            />
           )}
           {(onOpenTemplateLibrary || onImportPack) && (
             <div className="flex flex-wrap items-center gap-4">
@@ -244,7 +260,12 @@ function NewPackSteps({
               </p>
             </div>
           )}
-          <TextField label={NEW_PACK.productName} description={NEW_PACK.productNameHelp} value={name} onChange={setName} />
+          <TextField
+            label={NEW_PACK.productName}
+            description={NEW_PACK.productNameHelp}
+            value={name}
+            onChange={setName}
+          />
           <TextField label={NEW_PACK.styleCode} description={NEW_PACK.styleCodeHelp} value={code} onChange={setCode} />
         </div>
       ),
@@ -274,22 +295,48 @@ function NewPackSteps({
                 slot="trigger"
                 className="group flex min-h-11 cursor-pointer items-center gap-2 rounded-button text-body font-semibold text-text outline-hidden data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-focus"
               >
-                <ChevronDown aria-hidden className="size-5 transition-transform duration-(--ui) ease-ui group-aria-expanded:rotate-180" />
+                <ChevronDown
+                  aria-hidden
+                  className="size-5 transition-transform duration-(--ui) ease-ui group-aria-expanded:rotate-180"
+                />
                 {NEW_PACK.moreDetails}
               </AriaButton>
             </Heading>
             <DisclosurePanel>
               <div className="grid gap-6 sm:grid-cols-2">
-                <TextField label={NEW_PACK.season} description="For example, Winter 2026." value={season} onChange={setSeason} />
-                <TextField label={NEW_PACK.folder} description={NEW_PACK.folderHelp} value={folder} onChange={setFolder} />
-                <TextField label={NEW_PACK.customerReference} description="An order number or your own code." value={reference} onChange={setReference} />
+                <TextField
+                  label={NEW_PACK.season}
+                  description="For example, Winter 2026."
+                  value={season}
+                  onChange={setSeason}
+                />
+                <TextField
+                  label={NEW_PACK.folder}
+                  description={NEW_PACK.folderHelp}
+                  value={folder}
+                  onChange={setFolder}
+                />
+                <TextField
+                  label={NEW_PACK.customerReference}
+                  description="An order number or your own code."
+                  value={reference}
+                  onChange={setReference}
+                />
                 {!selectedTemplate && (
-                  <TextField label={NEW_PACK.summary} description="What it is for, in a few words." value={summary} onChange={setSummary} />
+                  <TextField
+                    label={NEW_PACK.summary}
+                    description="What it is for, in a few words."
+                    value={summary}
+                    onChange={setSummary}
+                  />
                 )}
               </div>
             </DisclosurePanel>
           </Disclosure>
-          <dl data-testid="new-pack-summary" className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 rounded-card bg-surface p-5">
+          <dl
+            data-testid="new-pack-summary"
+            className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 rounded-card bg-surface p-5"
+          >
             {selectedTemplate ? (
               <>
                 <dt className="text-muted">{NEW_PACK.fromTemplate}</dt>
@@ -313,7 +360,8 @@ function NewPackSteps({
             <dd>{unit === 'in' ? 'Inches (in)' : unit === 'mm' ? 'Millimetres (mm)' : 'Centimetres (cm)'}</dd>
           </dl>
           <p className="m-0 text-label text-muted">
-            Your new pack opens in 6 clear steps. Samples and fit tracking appear automatically after you send your pack to RUN APPAREL.
+            Your new pack opens in 6 clear steps. Samples and fit tracking appear automatically after you send your pack
+            to RUN APPAREL.
           </p>
         </div>
       ),

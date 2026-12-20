@@ -105,14 +105,14 @@ test('2. Fixed-point arithmetic, unit conversions, and safe grading formula engi
   );
 
   // Sizes are XS (-2), S (-1), M (0, Base=54), L (+1), XL (+2)
-  assert.equal(updatedPom.gradedValues['XS'].value, 49);
-  assert.equal(updatedPom.gradedValues['XS'].origin, 'calculated');
-  assert.equal(updatedPom.gradedValues['S'].value, 51.5);
-  assert.equal(updatedPom.gradedValues['M'].value, 54);
-  assert.equal(updatedPom.gradedValues['M'].origin, 'user_supplied');
-  assert.equal(updatedPom.gradedValues['L'].value, 56.5);
-  assert.equal(updatedPom.gradedValues['XL'].value, 59);
-  assert.equal(updatedPom.gradedValues['XL'].calculationMeta?.sourceRevision, 2);
+  assert.equal(updatedPom.gradedValues.XS.value, 49);
+  assert.equal(updatedPom.gradedValues.XS.origin, 'calculated');
+  assert.equal(updatedPom.gradedValues.S.value, 51.5);
+  assert.equal(updatedPom.gradedValues.M.value, 54);
+  assert.equal(updatedPom.gradedValues.M.origin, 'user_supplied');
+  assert.equal(updatedPom.gradedValues.L.value, 56.5);
+  assert.equal(updatedPom.gradedValues.XL.value, 59);
+  assert.equal(updatedPom.gradedValues.XL.calculationMeta?.sourceRevision, 2);
 });
 
 test('3. Schema validation rejects invalid inputs and migrates older schemas', () => {
@@ -504,7 +504,7 @@ test('8. Milestone 2 Phase B: Draft recovery buffer evaluation, panel width clam
   assert.equal(savedPro.revisionNumber, 2);
   assert.equal(savedPro.pointsOfMeasure[0].baseSizeValue.value, 36.5);
   assert.equal(savedPro.pointsOfMeasure[0].gradingMethod, 'formula');
-  assert.equal(savedPro.pointsOfMeasure[0].gradedValues['L']?.value, 38.5);
+  assert.equal(savedPro.pointsOfMeasure[0].gradedValues.L?.value, 38.5);
 
   // Evaluate stale Rev 1 buffer against newer Rev 2 server project -> stale_conflict_newer_on_server
   const evalStale = evaluateBufferedDraftStatus(envelope, savedPro);

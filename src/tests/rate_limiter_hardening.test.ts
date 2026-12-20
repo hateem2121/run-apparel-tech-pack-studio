@@ -1,9 +1,9 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import test from 'node:test';
 import { createTechPackExpressApp } from '../../server';
 import { EphemeralFilesystemR2Driver } from '../server/cloudStorageAbstraction';
 import { AccountSessionService, AuthRateLimiter } from '../server/securityService';
@@ -112,7 +112,7 @@ test('AuthRateLimiter hashes oversized keys so multi-kilobyte payloads are never
   }
   assert.throws(
     () => limiter.checkAndRecordAttempt(rawKey, 10_010),
-    (err: unknown) => err instanceof RateLimitError && err.retryAfterSeconds >= 1
+    (err: unknown) => err instanceof RateLimitError && err.retryAfterSeconds >= 1,
   );
 
   const internalBuckets = (limiter as unknown as { buckets: Map<string, number[]> }).buckets;
@@ -222,7 +222,7 @@ test('Successful login resets only the per-email-plus-IP bucket, not the per-IP 
         password: ADMIN_PASSWORD,
         ipAddress: '10.0.0.5',
       },
-      { NODE_ENV: 'test', ADMIN_BOOTSTRAP_TOKEN: BOOTSTRAP_SECRET }
+      { NODE_ENV: 'test', ADMIN_BOOTSTRAP_TOKEN: BOOTSTRAP_SECRET },
     );
 
     // 4 failed attempts + 1 successful login from 10.0.0.5 = 5 total IP attempts
@@ -234,7 +234,7 @@ test('Successful login resets only the per-email-plus-IP bucket, not the per-IP 
             password: 'wrong-password',
             ipAddress: '10.0.0.5',
           }),
-        /Invalid email address or password/
+        /Invalid email address or password/,
       );
     }
 
@@ -254,12 +254,12 @@ test('Successful login resets only the per-email-plus-IP bucket, not the per-IP 
           password: 'any-password',
           ipAddress: '10.0.0.5',
         }),
-      (err: unknown) => err instanceof RateLimitError
+      (err: unknown) => err instanceof RateLimitError,
     );
     assert.equal(
       prepareCalls,
       callsBeforeBlocked,
-      'Per-IP throttled login must reject before querying the database or running scrypt'
+      'Per-IP throttled login must reject before querying the database or running scrypt',
     );
 
     // Oversized email payloads on a different IP must not store raw multi-kilobyte keys
@@ -280,12 +280,10 @@ test('SqliteTechPackStore.checkExportRateLimit evicts expired buckets and bounds
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-export-rl-'));
   const store = new SqliteTechPackStore(path.join(tmpDir, 'studio.sqlite'));
   try {
-    const checkExport = (
-      store as unknown as {
-        checkExportRateLimit(actorUserId: string, maxExportsPerMinute?: number, nowMs?: number): void;
-        exportWindowBuckets: { size: number };
-      }
-    );
+    const checkExport = store as unknown as {
+      checkExportRateLimit(actorUserId: string, maxExportsPerMinute?: number, nowMs?: number): void;
+      exportWindowBuckets: { size: number };
+    };
 
     const t0 = 1_700_000_000_000;
     for (let i = 0; i < 600; i++) {
@@ -305,7 +303,7 @@ test('SqliteTechPackStore.checkExportRateLimit evicts expired buckets and bounds
     assert.throws(
       () => checkExport.checkExportRateLimit('usr_burst', 20, t0 + 25),
       (err: unknown) =>
-        err instanceof RateLimitError && /PDF export rate limit exceeded \(20 exports\/min\)/.test(err.message)
+        err instanceof RateLimitError && /PDF export rate limit exceeded \(20 exports\/min\)/.test(err.message),
     );
 
     // Inserting >10_000 active actors must stay capped at 10_000

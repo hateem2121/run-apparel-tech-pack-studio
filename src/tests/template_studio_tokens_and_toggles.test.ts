@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { must } from './testHelpers';
+import { must } from './testHelpers.ts';
 
 function parseHexRgb(hex: string): [number, number, number] {
   const clean = hex.trim().replace(/^#/, '');
@@ -40,9 +40,13 @@ test('tokens.css defines --color-on-accent and --color-on-done with WCAG AA (>= 
   const css = fs.readFileSync(path.resolve('src/ui/tokens.css'), 'utf8');
 
   const themeStaticStart = css.indexOf('@theme static {');
-  const darkThemeStart = css.indexOf('\n:root[data-theme="dark"] {', themeStaticStart);
+  const darkThemeMatch = css.match(/\n:root\[data-theme=['"]dark['"]\] \{/);
+  assert.ok(darkThemeMatch?.index !== undefined, 'Expected dark theme block');
+  const darkThemeStart = darkThemeMatch.index;
   const mediaDarkStart = css.indexOf('\n@media (prefers-color-scheme: dark) {', darkThemeStart);
-  const highContrastStart = css.indexOf('\n:root[data-theme="high-contrast"] {', mediaDarkStart);
+  const highContrastMatch = css.slice(mediaDarkStart).match(/\n:root\[data-theme=['"]high-contrast['"]\] \{/);
+  assert.ok(highContrastMatch?.index !== undefined, 'Expected high-contrast theme block');
+  const highContrastStart = mediaDarkStart + highContrastMatch.index;
   const mediaContrastStart = css.indexOf('\n@media (prefers-contrast: more) {', highContrastStart);
   const mediaContrastDarkStart = css.indexOf(
     '\n@media (prefers-contrast: more) and (prefers-color-scheme: dark) {',
@@ -81,8 +85,11 @@ test('tokens.css defines --color-on-accent and --color-on-done with WCAG AA (>= 
     assert.equal(done, expectedBg, `${name}: expected --color-done to be ${expectedBg}`);
     assert.equal(onDone, expectedFg, `${name}: expected --color-on-done to be ${expectedFg}`);
 
-    const accentRatio = contrastRatio(must(accent, 'accent'), must(onAccent, 'onAccent'));
-    const doneRatio = contrastRatio(must(done, 'done'), must(onDone, 'onDone'));
+    const accentRatio = contrastRatio(
+      must(accent, `${name} --color-accent`),
+      must(onAccent, `${name} --color-on-accent`),
+    );
+    const doneRatio = contrastRatio(must(done, `${name} --color-done`), must(onDone, `${name} --color-on-done`));
     assert.ok(
       accentRatio >= 4.5,
       `${name}: --color-accent / --color-on-accent contrast ${accentRatio.toFixed(2)}:1 < 4.5:1`,
@@ -91,16 +98,19 @@ test('tokens.css defines --color-on-accent and --color-on-done with WCAG AA (>= 
   }
 });
 
-test('TemplateLibraryStudio uses accessible ToggleButton for drawing views and shared Button for governance actions', () => {
+test('TemplateLibraryStudio uses accessible Tabs for drawing views and shared Button for governance actions', () => {
   const source = fs.readFileSync(path.resolve('src/components/TemplateLibraryStudio.tsx'), 'utf8');
 
-  assert.match(source, /import\s+\{\s*ToggleButton\s*\}\s+from\s+['"]react-aria-components['"]/);
-  assert.match(source, /import\s+\{\s*Button\s*\}\s+from\s+['"]\.\.\/ui\/components\/Button['"]/);
-
-  // Drawing view toggle group uses ToggleButton with 44px target size, accent/on-accent colors, and focus ring.
   assert.match(
     source,
-    /<ToggleButton[\s\S]*?isSelected=\{activeDrawingView === v\}[\s\S]*?min-h-11 min-w-11[\s\S]*?data-selected:bg-accent data-selected:text-on-accent[\s\S]*?data-focus-visible:outline-focus/,
+    /import\s+\{\s*Tab,\s*TabList,\s*TabPanel,\s*Tabs\s*\}\s+from\s+['"]\.\.\/ui\/components\/Tabs['"]/,
+  );
+  assert.match(source, /import\s+\{\s*Button\s*\}\s+from\s+['"]\.\.\/ui\/components\/Button['"]/);
+
+  // Drawing view switcher uses shared Paper & Ink Tabs with accessible labels and panels.
+  assert.match(
+    source,
+    /<Tabs[\s\S]*?selectedKey=\{activeDrawingView\}[\s\S]*?<TabList aria-label=\{TEMPLATE_LIBRARY\.drawingViewLabel\}>[\s\S]*?<Tab id="front">[\s\S]*?<Tab id="back">/,
   );
 
   // Governance and admin publish buttons use shared Button and no longer use bg-done + text-white.
@@ -108,5 +118,5 @@ test('TemplateLibraryStudio uses accessible ToggleButton for drawing views and s
   assert.match(source, /<Button[\s\S]*?variant="secondary"[\s\S]*?data-testid="btn-branch-new-draft-version"/);
   assert.match(source, /<Button[\s\S]*?variant="secondary"[\s\S]*?data-testid="btn-save-template-draft"/);
   assert.match(source, /<Button[\s\S]*?variant="secondary"[\s\S]*?data-testid="btn-submit-template-review"/);
-  assert.match(source, /<Button[\s\S]*?variant="primary"[\s\S]*?data-testid="btn-admin-publish-template"/);
+  assert.match(source, /<Button[\s\S]*?variant="secondary"[\s\S]*?data-testid="btn-admin-publish-template"/);
 });

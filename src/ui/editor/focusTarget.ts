@@ -55,9 +55,7 @@ const RULE_TO_FIELD: Record<string, string> = {
   'VAL-QA-001': 'actualResult',
 };
 
-export function resolveValidationField(
-  target: Pick<PendingFocusTarget, 'field' | 'ruleId'>,
-): string | undefined {
+export function resolveValidationField(target: Pick<PendingFocusTarget, 'field' | 'ruleId'>): string | undefined {
   if (target.field) return target.field;
   if (target.ruleId && target.ruleId in RULE_TO_FIELD) return RULE_TO_FIELD[target.ruleId];
   return undefined;
@@ -79,11 +77,7 @@ export function resolveStyleFocusField(
   return null;
 }
 
-export type MeasurementCardFocusField =
-  | 'measurementMethod'
-  | 'tolerance'
-  | 'stepIncrement'
-  | 'baseSizeValue';
+export type MeasurementCardFocusField = 'measurementMethod' | 'tolerance' | 'stepIncrement' | 'baseSizeValue';
 
 export function resolveMeasurementCardField(
   target: Pick<PendingFocusTarget, 'field' | 'ruleId'>,
@@ -98,8 +92,7 @@ export function resolveMeasurementCardField(
 export type MeasurementSettingsFocusField = 'gradingFormula' | 'stepIncrement' | 'measurementMethod';
 
 export type MeasurementTableFocusAction =
-  | { type: 'settings'; focusField: MeasurementSettingsFocusField }
-  | { type: 'cell'; columnIndex: number };
+  { type: 'settings'; focusField: MeasurementSettingsFocusField } | { type: 'cell'; columnIndex: number };
 
 /**
  * Resolves whether a table-view finding should open MeasurementSettingsSheet
@@ -140,7 +133,7 @@ export function resolveMeasurementTableAction(
   return { type: 'cell', columnIndex: 0 };
 }
 
-export type MaterialsTabKey = 'fabrics' | 'trims' | 'colours';
+type MaterialsTabKey = 'fabrics' | 'trims' | 'colours';
 
 export interface MaterialsFocusPlan {
   tab: MaterialsTabKey;
@@ -162,7 +155,7 @@ export function resolveMaterialsFocusPlan(
     if (!target.entityId) {
       return { tab: 'colours', scrollToSectionId: 'materials-colours-title', found: true };
     }
-    const colour = project.colorways.find(c => c.id === target.entityId);
+    const colour = project.colorways.find((c) => c.id === target.entityId);
     if (!colour) return { tab: 'colours', found: false };
     return { tab: 'colours', highlightEntityId: colour.id, found: true };
   }
@@ -171,7 +164,7 @@ export function resolveMaterialsFocusPlan(
     if (!target.entityId) {
       return { tab: 'fabrics', scrollToSectionId: 'fabrics-layers-title', found: true };
     }
-    const mat = allMaterials.find(m => m.id === target.entityId);
+    const mat = allMaterials.find((m) => m.id === target.entityId);
     if (!mat) return { tab: 'fabrics', found: false };
     const tab: MaterialsTabKey = inferMaterialClass(mat) === 'trim' ? 'trims' : 'fabrics';
     return { tab, highlightEntityId: mat.id, found: true };
@@ -181,22 +174,21 @@ export function resolveMaterialsFocusPlan(
     if (!target.entityId) {
       return { tab: 'fabrics', found: false };
     }
-    const part = project.bomEntries.find(p => p.id === target.entityId);
+    const part = project.bomEntries.find((p) => p.id === target.entityId);
     if (!part) return { tab: 'fabrics', found: false };
 
     if (field === 'colorwayMappings') {
       return { tab: 'colours', scrollToSectionId: 'materials-colours-title', found: true };
     }
 
-    const linkedMat = part.materialId ? allMaterials.find(m => m.id === part.materialId) : undefined;
+    const linkedMat = part.materialId ? allMaterials.find((m) => m.id === part.materialId) : undefined;
     const bomOnlyFields = new Set(['partCode', 'consumptionPerUnit', 'wasteAllowancePct', 'sizeVariants']);
     if (linkedMat && (!field || !bomOnlyFields.has(field))) {
       const tab: MaterialsTabKey = inferMaterialClass(linkedMat) === 'trim' ? 'trims' : 'fabrics';
       return { tab, highlightEntityId: linkedMat.id, found: true };
     }
 
-    const tab: MaterialsTabKey =
-      linkedMat && inferMaterialClass(linkedMat) === 'trim' ? 'trims' : 'fabrics';
+    const tab: MaterialsTabKey = linkedMat && inferMaterialClass(linkedMat) === 'trim' ? 'trims' : 'fabrics';
     return {
       tab,
       highlightEntityId: linkedMat?.id,
@@ -226,33 +218,29 @@ export function resolveSewingFocusPlan(
 ): SewingFocusPlan | null {
   if (target.section === 'construction') {
     if (!target.entityId) return { tab: 'sewing', found: true };
-    const match = project.constructionSpecs.find(s => s.id === target.entityId);
+    const match = project.constructionSpecs.find((s) => s.id === target.entityId);
     return match ? { tab: 'sewing', highlightEntityId: match.id, found: true } : { tab: 'sewing', found: false };
   }
   if (target.section === 'artwork') {
     if (!target.entityId) return { tab: 'artwork', found: true };
-    const match = project.decorationSpecs.find(d => d.id === target.entityId);
+    const match = project.decorationSpecs.find((d) => d.id === target.entityId);
     return match ? { tab: 'artwork', highlightEntityId: match.id, found: true } : { tab: 'artwork', found: false };
   }
   if (target.section === 'labels_packaging') {
     if (!target.entityId) return { tab: 'labels', found: true };
-    const match = project.labelPackagingSpecs.find(l => l.id === target.entityId);
+    const match = project.labelPackagingSpecs.find((l) => l.id === target.entityId);
     return match ? { tab: 'labels', highlightEntityId: match.id, found: true } : { tab: 'labels', found: false };
   }
   if (target.section === 'quality') {
     if (!target.entityId) return { tab: 'quality', found: true };
-    const match = (project.qualityRequirements ?? []).find(q => q.id === target.entityId);
+    const match = (project.qualityRequirements ?? []).find((q) => q.id === target.entityId);
     return match ? { tab: 'quality', highlightEntityId: match.id, found: true } : { tab: 'quality', found: false };
   }
   return null;
 }
 
 function isEditableInput(el: Element | null): el is HTMLInputElement | HTMLTextAreaElement {
-  return (
-    (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) &&
-    !el.disabled &&
-    !el.readOnly
-  );
+  return (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && !el.disabled && !el.readOnly;
 }
 
 /**
@@ -291,7 +279,9 @@ export function focusElementSafely(
     return true;
   }
 
-  const innerInput = element.querySelector('input:not(:disabled):not([readonly]), textarea:not(:disabled):not([readonly])');
+  const innerInput = element.querySelector(
+    'input:not(:disabled):not([readonly]), textarea:not(:disabled):not([readonly])',
+  );
   if (isEditableInput(innerInput)) {
     innerInput.focus({ preventScroll: true });
     return true;

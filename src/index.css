@@ -3,30 +3,30 @@
 
 @font-face {
   font-family: Archivo;
-  src: url('./assets/fonts/archivo-latin-wdth-100-125.woff2') format('woff2');
+  src: url("./assets/fonts/archivo-latin-wdth-100-125.woff2") format("woff2");
   font-weight: 100 900;
   font-display: swap;
 }
 @font-face {
-  font-family: 'Instrument Serif';
-  src: url('./assets/fonts/instrument-serif-latin-400-normal.woff2') format('woff2');
+  font-family: "Instrument Serif";
+  src: url("./assets/fonts/instrument-serif-latin-400-normal.woff2") format("woff2");
   font-display: swap;
 }
 @font-face {
-  font-family: 'Instrument Serif';
-  src: url('./assets/fonts/instrument-serif-latin-400-italic.woff2') format('woff2');
+  font-family: "Instrument Serif";
+  src: url("./assets/fonts/instrument-serif-latin-400-italic.woff2") format("woff2");
   font-style: italic;
   font-display: swap;
 }
 @font-face {
-  font-family: 'IBM Plex Mono';
-  src: url('./assets/fonts/ibm-plex-mono-latin-400-normal.woff2') format('woff2');
+  font-family: "IBM Plex Mono";
+  src: url("./assets/fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2");
   font-weight: 400;
   font-display: swap;
 }
 @font-face {
-  font-family: 'IBM Plex Mono';
-  src: url('./assets/fonts/ibm-plex-mono-latin-500-normal.woff2') format('woff2');
+  font-family: "IBM Plex Mono";
+  src: url("./assets/fonts/ibm-plex-mono-latin-500-normal.woff2") format("woff2");
   font-weight: 500;
   font-display: swap;
 }
@@ -50,12 +50,19 @@
     -webkit-font-smoothing: antialiased;
   }
 
-  h1, h2, h3, h4, .font-display {
+  h1,
+  h2,
+  h3,
+  h4,
+  .font-display {
     font-family: var(--font-display);
     letter-spacing: -0.015em;
   }
 
-  .font-mono, code, pre, .tabular-nums {
+  .font-mono,
+  code,
+  pre,
+  .tabular-nums {
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
   }
@@ -72,15 +79,15 @@
   *,
   *::before,
   *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+    transition-duration: 0.01ms;
+    scroll-behavior: auto;
   }
 
   .skeleton-shimmer {
-    animation: none !important;
-    background-image: none !important;
+    animation: none;
+    background-image: none;
     background-color: var(--color-wash);
   }
 }
@@ -168,14 +175,14 @@
  * stay 44px tall and form text stays 16px (smaller text makes phones zoom in).
  */
 @media (max-width: 767px), (pointer: coarse) {
-  main :is(button, summary, input:not([type=checkbox]):not([type=radio]):not([type=file]), select),
-  [role=dialog] :is(button, summary, input:not([type=checkbox]):not([type=radio]):not([type=file]), select) {
+  main :is(button, summary, input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select),
+  [role="dialog"] :is(button, summary, input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select) {
     min-height: var(--control-height);
   }
 
   /* Rebuilt boxes (data-ui) set 17px themselves, which phones do not zoom either. */
-  main :is(input:not([type=checkbox]):not([type=radio]):not([data-ui]), select, textarea),
-  [role=dialog] :is(input:not([type=checkbox]):not([type=radio]):not([data-ui]), select, textarea) {
+  main :is(input:not([type="checkbox"]):not([type="radio"]):not([data-ui]), select, textarea),
+  [role="dialog"] :is(input:not([type="checkbox"]):not([type="radio"]):not([data-ui]), select, textarea) {
     font-size: 1rem;
   }
 }

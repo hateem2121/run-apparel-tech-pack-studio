@@ -1,5 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
-import { goToStep, openPack, setView, signInAs, STARTER_PACK_ID } from './support/studio.ts';
+import { expect, type Page, test } from '@playwright/test';
+import { goToStep, openPack, STARTER_PACK_ID, setView, signInAs } from './support/studio.ts';
 
 async function assertBackgroundHiddenFromAT(page: Page) {
   const state = await page.evaluate(() => {
@@ -28,7 +28,9 @@ async function assertBackgroundHiddenFromAT(page: Page) {
   expect(state.mainHidden, '<main> should be hidden from assistive technology').toBe(true);
 }
 
-test('AppHeader theme menu supports keyboard navigation, menuitemradio state, and Escape focus restoration', async ({ page }) => {
+test('AppHeader theme menu supports keyboard navigation, menuitemradio state, and Escape focus restoration', async ({
+  page,
+}) => {
   await signInAs(page, 'customer_alpha');
   await page.goto('/');
 
@@ -51,14 +53,14 @@ test('AppHeader theme menu supports keyboard navigation, menuitemradio state, an
   await expect(items).toHaveCount(4);
 
   // Active option (Match device / system by default) has aria-checked="true", others "false"
-  const checkedStates = await items.evaluateAll(nodes =>
-    nodes.map(node => ({
+  const checkedStates = await items.evaluateAll((nodes) =>
+    nodes.map((node) => ({
       text: node.textContent?.trim(),
       checked: node.getAttribute('aria-checked'),
     })),
   );
-  expect(checkedStates.filter(item => item.checked === 'true')).toHaveLength(1);
-  expect(checkedStates.filter(item => item.checked === 'false')).toHaveLength(3);
+  expect(checkedStates.filter((item) => item.checked === 'true')).toHaveLength(1);
+  expect(checkedStates.filter((item) => item.checked === 'false')).toHaveLength(3);
 
   // Verify focus moved inside the menu
   const focusedInsideMenu = await page.evaluate(() => Boolean(document.activeElement?.closest('[role="menu"]')));
@@ -89,8 +91,7 @@ test('AppHeader theme menu supports keyboard navigation, menuitemradio state, an
   // Escape closes popover and restores document.activeElement to btn-theme-menu
   await page.keyboard.press('Escape');
   await expect(menu).toBeHidden();
-  const activeTestId = await page.evaluate(() => document.activeElement?.getAttribute('data-testid'));
-  expect(activeTestId).toBe('btn-theme-menu');
+  await expect(page.getByTestId('btn-theme-menu').first()).toBeFocused();
 
   // Open with Space, select Dark, and verify aria-checked updates when reopened
   await page.keyboard.press('Space');
@@ -109,7 +110,9 @@ test('AppHeader theme menu supports keyboard navigation, menuitemradio state, an
   await page.keyboard.press('Escape');
 });
 
-test('AuthWorkspaceModal hides background landmarks and restores focus on Escape and Close', async ({ page }, testInfo) => {
+test('AuthWorkspaceModal hides background landmarks and restores focus on Escape and Close', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'Admin modal verification runs on desktop');
   await signInAs(page, 'run_admin');
   await page.goto('/');
@@ -129,19 +132,19 @@ test('AuthWorkspaceModal hides background landmarks and restores focus on Escape
   // Pressing Escape closes dialog and restores focus to Manage access button
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
-  const activeAfterEscape = await page.evaluate(() => document.activeElement?.textContent?.trim());
-  expect(activeAfterEscape).toBe('Manage access');
+  await expect(manageAccessBtn).toBeFocused();
 
   // Reopen and close via Close account button -> also restores focus
   await manageAccessBtn.click();
   await expect(dialog).toBeVisible();
   await dialog.getByRole('button', { name: 'Close account' }).click();
   await expect(dialog).toBeHidden();
-  const activeAfterClose = await page.evaluate(() => document.activeElement?.textContent?.trim());
-  expect(activeAfterClose).toBe('Manage access');
+  await expect(manageAccessBtn).toBeFocused();
 });
 
-test('MeasurementCodeDialog and MeasurementRemovalDialog hide background landmarks and restore focus', async ({ page }, testInfo) => {
+test('MeasurementCodeDialog and MeasurementRemovalDialog hide background landmarks and restore focus', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'Measurement dialogs run on desktop');
   await signInAs(page, 'customer_alpha');
   await openPack(page, STARTER_PACK_ID);
@@ -184,7 +187,9 @@ test('MeasurementCodeDialog and MeasurementRemovalDialog hide background landmar
   await expect(removeDialog).toBeHidden();
 });
 
-test('TemplateLibraryStudio modals hide background landmarks and restore focus on Escape', async ({ page }, testInfo) => {
+test('TemplateLibraryStudio modals hide background landmarks and restore focus on Escape', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'Template studio modals run on desktop');
   await signInAs(page, 'run_admin');
   await page.goto('/');
@@ -201,6 +206,5 @@ test('TemplateLibraryStudio modals hide background landmarks and restore focus o
 
   await page.keyboard.press('Escape');
   await expect(draftDialog).toBeHidden();
-  const activeDraftTrigger = await page.evaluate(() => document.activeElement?.getAttribute('data-testid'));
-  expect(activeDraftTrigger).toBe('btn-open-create-template-draft');
+  await expect(createDraftBtn).toBeFocused();
 });
