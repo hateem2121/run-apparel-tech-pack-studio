@@ -1721,9 +1721,9 @@ function ImportSteps({
   ];
 
   return (
-    <div className="flex flex-col gap-4" data-testid="document-import-studio">
+    <div className="flex min-h-0 flex-1 flex-col gap-4 short:gap-2" data-testid="document-import-studio">
       {hasUnsavedChanges && !readOnly && (
-        <p role="status" className="rounded-card bg-wash p-3 text-label text-text">
+        <p role="status" className="shrink-0 rounded-card bg-wash p-3 text-label text-text">
           This import checks your file against the last saved version. Your unsaved edits stay in the editor.
         </p>
       )}
@@ -1741,8 +1741,8 @@ function ImportSteps({
         icon={!errorMessage ? <Check className="size-4 shrink-0 text-accent" aria-hidden /> : undefined}
         className={
           errorMessage
-            ? 'rounded-card bg-wash p-4 text-label text-danger'
-            : 'rounded-card bg-surface p-3 text-label text-text'
+            ? 'shrink-0 rounded-card bg-wash p-4 text-label text-danger'
+            : 'shrink-0 rounded-card bg-surface p-3 text-label text-text'
         }
       />
 
