@@ -283,3 +283,64 @@ test('multi-size size_set matrix supports TSV clipboard paste and SVG photo mark
   await expect(page.getByLabel('Callout 1 note')).toHaveValue('Collar gaping 0.8 cm');
   await expect(page.getByLabel('Callout 2 note')).toHaveValue('Rotate sleeve pitch forward');
 });
+
+test('at 390x844 sample matrix clamps sticky Measurement column to <=136px and exposes adjacent Tol. and Size inputs', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'phone', 'Phone 390x844 sample matrix sticky column check.');
+  await signInAs(page, 'customer_alpha');
+  const pack = await makePack(page);
+
+  await openPack(page, pack.id);
+  await setView(page, 'simple');
+  await goToStep(page, 'Samples and fit');
+
+  await page.getByRole('button', { name: 'Sample type' }).click();
+  await page.getByRole('option', { name: 'Size set' }).click();
+  await expect(page.getByTestId('size-set-selector')).toBeVisible();
+  await page.getByRole('button', { name: /Start round/ }).click();
+
+  const matrix = page.getByTestId('sample-matrix-table');
+  await expect(matrix).toBeVisible();
+  await matrix.scrollIntoViewIfNeeded();
+
+  const metrics = await matrix.evaluate((tableEl) => {
+    const scroller = tableEl.parentElement;
+    const header = tableEl.querySelector('thead th:first-child') as HTMLElement | null;
+    const tolHeader = tableEl.querySelector('thead th:nth-child(2)') as HTMLElement | null;
+    const bodySticky = tableEl.querySelector('tbody tr:first-child th[scope="row"]') as HTMLElement | null;
+    const firstInput = tableEl.querySelector('tbody tr:first-child input') as HTMLElement | null;
+    if (!scroller || !header || !tolHeader || !bodySticky || !firstInput) {
+      throw new Error('Expected sample matrix sticky header, Tol. header, body header, and input');
+    }
+    const scrollerRect = scroller.getBoundingClientRect();
+    const headerRect = header.getBoundingClientRect();
+    const tolRect = tolHeader.getBoundingClientRect();
+    const bodyRect = bodySticky.getBoundingClientRect();
+    const inputRect = firstInput.getBoundingClientRect();
+    return {
+      scrollerWidth: scrollerRect.width,
+      headerWidth: headerRect.width,
+      bodyWidth: bodyRect.width,
+      tolLeft: tolRect.left,
+      tolRight: tolRect.right,
+      stickyRight: bodyRect.right,
+      scrollerRight: scrollerRect.right,
+      inputLeft: inputRect.left,
+      titleAttr: bodySticky.getAttribute('title'),
+      scrollPaddingStart: parseFloat(getComputedStyle(scroller).scrollPaddingInlineStart),
+    };
+  });
+
+  expect(metrics.headerWidth).toBeLessThanOrEqual(136.5);
+  expect(metrics.bodyWidth).toBeLessThanOrEqual(136.5);
+  expect(metrics.tolLeft).toBeGreaterThanOrEqual(metrics.stickyRight - 1);
+  expect(metrics.tolRight).toBeLessThanOrEqual(metrics.scrollerRight + 1);
+  expect(metrics.inputLeft).toBeGreaterThanOrEqual(metrics.stickyRight - 1);
+  expect(metrics.titleAttr).toBeTruthy();
+  expect(metrics.scrollPaddingStart).toBeCloseTo(136, 0);
+
+  if (process.env.CAPTURE_SCREENSHOTS === '1') {
+    await page.screenshot({ path: '/tmp/sample-matrix-mobile-390.png', fullPage: false });
+  }
+});

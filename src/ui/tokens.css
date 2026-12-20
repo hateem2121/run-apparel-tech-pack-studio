@@ -78,7 +78,7 @@
 
   /* Sticky chrome offsets for CSS scroll-padding / scroll-margin (WCAG 2.2 SC 2.4.11, Technique C43). */
   --sticky-top-bar: 3.5rem;
-  --sticky-table-col: 14rem;
+  --sticky-table-col: 8.5rem;
   --sticky-wizard-footer: 8rem;
   --scroll-offset-gap: 0.75rem;
 
@@ -153,6 +153,12 @@
       opacity: 0;
       transform: translateY(6px);
     }
+  }
+}
+
+@media (min-width: 40rem) {
+  :root {
+    --sticky-table-col: 14rem;
   }
 }
 

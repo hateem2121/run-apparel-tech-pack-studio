@@ -362,13 +362,13 @@ export function SampleRoundCard({
           once.
         </p>
       )}
-      <div className="overflow-x-auto rounded-card border border-line-control bg-surface">
+      <div className="overflow-x-auto rounded-card border border-line-control bg-surface scroll-ps-[var(--sticky-table-col)]">
         <table className="w-full border-collapse text-left text-meta" data-testid="sample-matrix-table">
           <thead>
             <tr className="border-b border-line-control bg-wash text-text">
               <th
                 rowSpan={2}
-                className="sticky left-0 z-10 min-w-[180px] border-r border-line-control bg-wash px-3 py-2 font-bold"
+                className="sticky left-0 z-10 w-[min(40vw,8.5rem)] min-w-[7.5rem] max-w-[8.5rem] border-r border-line-control bg-wash px-2.5 py-2 font-bold sm:w-auto sm:min-w-[180px] sm:max-w-none sm:px-3"
               >
                 Measurement
               </th>
@@ -410,11 +410,14 @@ export function SampleRoundCard({
                 <tr key={m.pomId} className="hover:bg-wash/30">
                   <th
                     scope="row"
-                    className="sticky left-0 z-10 border-r border-line-control bg-surface px-3 py-2 font-normal"
+                    title={m.pomName}
+                    className="sticky left-0 z-10 w-[min(40vw,8.5rem)] min-w-[7.5rem] max-w-[8.5rem] border-r border-line-control bg-surface px-2.5 py-2 font-normal sm:w-auto sm:min-w-[180px] sm:max-w-none sm:px-3"
                   >
-                    <div className="flex flex-col">
+                    <div className="flex min-w-0 flex-col">
                       <span className="font-mono text-micro font-bold text-text">{m.pomCode}</span>
-                      <span className="text-meta text-text">{m.pomName}</span>
+                      <span className="line-clamp-2 text-meta text-text [overflow-wrap:anywhere] sm:line-clamp-none">
+                        {m.pomName}
+                      </span>
                       <span className="text-micro text-muted">{m.unit}</span>
                     </div>
                   </th>
