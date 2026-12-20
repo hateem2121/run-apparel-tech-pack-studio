@@ -940,6 +940,8 @@ export function createTechPackExpressApp(options?: {
         categoryId: ((req.query.category as string) || 'all') as ProjectListFilter['categoryId'],
         lifecycleState: ((req.query.state as string) || 'all_active') as ProjectListFilter['lifecycleState'],
         folder: (req.query.folder as string) || 'all',
+        season: (req.query.season as string) || 'all',
+        tag: (req.query.tag as string) || 'all',
         onlyFavorites: req.query.favorites === 'true',
         sortBy: ((req.query.sort as string) || 'updated_desc') as ProjectListFilter['sortBy'],
       };
@@ -2547,6 +2549,48 @@ export function createTechPackExpressApp(options?: {
       handleApiError(res, err);
     }
   });
+
+  // Managed Organization Folders (List, Create, Rename)
+  app.get(
+    '/api/v1/folders',
+    authedRoute(async (_req, res, actor) => {
+      const folders = await activeStore.listFolders(actor);
+      res.json({ folders });
+    }),
+  );
+
+  app.post(
+    '/api/v1/folders',
+    authedRoute(async (req, res, actor) => {
+      const folder = await activeStore.createFolder(actor, req.body?.name);
+      res.status(201).json({ folder });
+    }),
+  );
+
+  app.post(
+    '/api/v1/folders/rename',
+    authedRoute(async (req, res, actor) => {
+      const result = await activeStore.renameFolder(actor, req.body?.fromName, req.body?.toName);
+      res.json(result);
+    }),
+  );
+
+  // Transactional Batch Style Mutation (Move folder, Stage update, Season/Tags, Archive/Restore)
+  app.post(
+    '/api/v1/projects/batch/update',
+    authedRoute(async (req, res, actor) => {
+      const rawBody = req.body ?? {};
+      const projectIds = Array.isArray(rawBody.projectIds)
+        ? rawBody.projectIds.filter((id: unknown): id is string => typeof id === 'string')
+        : [];
+      const latestSubmissions =
+        rawBody.lifecycleState !== undefined && projectIds.length > 0
+          ? await activeWorkflowSvc.getLatestSubmissionSummariesByProjectIds(actor, projectIds)
+          : undefined;
+      const result = await activeStore.batchUpdateProjects(actor, rawBody, latestSubmissions);
+      res.json(result);
+    }),
+  );
 
   // Batch Visual Line Sheet PDF (.pdf)
   app.post('/api/v1/projects/batch/line-sheet.pdf', async (req, res) => {

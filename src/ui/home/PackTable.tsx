@@ -3,7 +3,7 @@ import { useEffect, useRef } from 'react';
 import type { ProjectListEntry } from '../../services/contracts';
 import { ScrollableRegion } from '../components/ScrollableRegion';
 import { StatusChip } from '../components/StatusChip';
-import { FavouriteMark, kindName, type PackActions, PackMenu } from './PackCard';
+import { FavouriteMark, kindName, type PackActions, PackMenu, PackMetadata } from './PackCard';
 import { packStatus, progressText } from './packStatus';
 
 const changedOn = (iso: string) =>
@@ -39,7 +39,7 @@ export function PackTable({
 
   return (
     <ScrollableRegion aria-label="Tech packs as a table" className="rounded-card bg-surface">
-      <table className="w-full min-w-[56rem] border-collapse text-left">
+      <table className="w-full min-w-[64rem] border-collapse text-left">
         <caption className="sr-only">Your tech packs</caption>
         <thead>
           <tr className="text-label text-muted">
@@ -82,6 +82,9 @@ export function PackTable({
             </th>
             <th scope="col" className="px-4 py-3 font-semibold">
               Kind
+            </th>
+            <th scope="col" className="px-4 py-3 font-semibold">
+              Collection
             </th>
             <th scope="col" className="px-4 py-3 font-semibold">
               Status
@@ -143,6 +146,9 @@ export function PackTable({
                 </td>
                 <td className="px-4 py-2 font-mono text-meta whitespace-nowrap text-muted">{entry.style.styleCode}</td>
                 <td className="px-4 py-2 text-label text-muted">{kindName(entry)}</td>
+                <td className="max-w-56 px-4 py-2">
+                  <PackMetadata entry={entry} />
+                </td>
                 <td className="px-4 py-2 whitespace-nowrap">
                   <StatusChip tone={status.tone}>{status.label}</StatusChip>
                 </td>

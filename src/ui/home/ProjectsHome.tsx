@@ -1,11 +1,31 @@
-import { Archive, FileSpreadsheet, FileText, LayoutGrid, Rows3, SlidersHorizontal, X } from 'lucide-react';
-import { type ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Archive,
+  Columns3,
+  FileSpreadsheet,
+  FileText,
+  FolderOpen,
+  LayoutGrid,
+  Rows3,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
+import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Disclosure, type Key, ToggleButton, ToggleButtonGroup } from 'react-aria-components';
 import { useMediaQuery } from '../../components/useMediaQuery';
 import { techPackApiClient } from '../../services/apiClient';
 import { downloadBlob } from '../../services/browserDownload';
-import type { ActorIdentity, ProjectListEntry, ProjectListFilter } from '../../services/contracts';
-import { loadWorkspacePreferences, saveWorkspacePreferences } from '../../services/workspacePreferences';
+import type {
+  ActorIdentity,
+  BatchUpdateProjectsInput,
+  ManagedFolderSummary,
+  ProjectListEntry,
+  ProjectListFilter,
+} from '../../services/contracts';
+import {
+  type DashboardViewMode,
+  loadWorkspacePreferences,
+  saveWorkspacePreferences,
+} from '../../services/workspacePreferences';
 import { GarmentPicture } from '../art/garments';
 import { Button } from '../components/Button';
 import { CheckboxRow } from '../components/CheckboxRow';
@@ -17,8 +37,11 @@ import { Select, SelectItem } from '../components/Select';
 import { SkeletonCardGrid, SkeletonTableRows } from '../components/Skeleton';
 import { TextField } from '../components/TextField';
 import { HOME } from '../copy/terms';
+import { BulkArchiveDialog, BulkSeasonTagsDialog, BulkStageDialog, MoveToFolderDialog } from './BulkActionDialogs';
 import { HomeFilters, type StatusChoice } from './HomeFilters';
 import { filterIsSet, isFirstVisit as firstVisit } from './HomeTitle';
+import { ManageFoldersDialog } from './ManageFoldersDialog';
+import { PackBoard } from './PackBoard';
 import { type PackActions, PackCard } from './PackCard';
 import { PackTable } from './PackTable';
 
@@ -47,6 +70,7 @@ export type ProjectsHomeProps = {
   activeFixtureKey: string;
   onSwitchFixture(key: string): void;
   onRetryLoad(): void;
+  onProjectsChanged?: () => void | Promise<void>;
 };
 
 const CLEARED: ProjectListFilter = {
@@ -54,6 +78,8 @@ const CLEARED: ProjectListFilter = {
   categoryId: 'all',
   lifecycleState: 'all_active',
   folder: 'all',
+  season: 'all',
+  tag: 'all',
   onlyFavorites: false,
   sortBy: 'updated_desc',
 };
@@ -84,10 +110,63 @@ export function ProjectsHome(props: ProjectsHomeProps) {
   const [batchZipIncludePdfs, setBatchZipIncludePdfs] = useState(true);
   const [batchZipTitle, setBatchZipTitle] = useState('');
   const [batchExporting, setBatchExporting] = useState<'line-sheet' | 'summary-xlsx' | 'batch-zip' | null>(null);
+  const [batchMutating, setBatchMutating] = useState(false);
+  const [movingProjectId, setMovingProjectId] = useState<string | null>(null);
   const [batchFeedback, setBatchFeedback] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
+  const [managedFolders, setManagedFolders] = useState<ManagedFolderSummary[]>([]);
+  const [manageFoldersOpen, setManageFoldersOpen] = useState(false);
+  const [singleMoveTarget, setSingleMoveTarget] = useState<ProjectListEntry | null>(null);
+  const [bulkMoveDialogOpen, setBulkMoveDialogOpen] = useState(false);
+  const [bulkStageDialogOpen, setBulkStageDialogOpen] = useState(false);
+  const [bulkSeasonTagsDialogOpen, setBulkSeasonTagsDialogOpen] = useState(false);
+  const [bulkArchiveDialogOpen, setBulkArchiveDialogOpen] = useState(false);
+  const [knownSeasons, setKnownSeasons] = useState<string[]>([]);
+  const [knownTags, setKnownTags] = useState<string[]>([]);
   const [page, setPage] = useState(1);
   const fileInput = useRef<HTMLInputElement>(null);
   const countLine = useRef<HTMLParagraphElement>(null);
+
+  const canManageFolders = activeActor.role !== 'factory' && activeActor.brandRole !== 'viewer';
+
+  const refreshFolders = useCallback(async () => {
+    try {
+      const res = await techPackApiClient.listFolders();
+      if (Array.isArray(res?.folders)) {
+        setManagedFolders(res.folders);
+      }
+    } catch {
+      // Keep derived folders as fallback if folder endpoint is unavailable.
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!activeActor.organizationId) return;
+    setKnownSeasons([]);
+    setKnownTags([]);
+    void refreshFolders();
+  }, [activeActor.organizationId, refreshFolders]);
+
+  useEffect(() => {
+    if (projects.length === 0) return;
+    setKnownSeasons((prev) => {
+      const next = new Set(prev);
+      for (const entry of projects) {
+        const s = entry.style.seasonOrCollection.trim();
+        if (s) next.add(s);
+      }
+      return Array.from(next).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+    });
+    setKnownTags((prev) => {
+      const next = new Set(prev);
+      for (const entry of projects) {
+        for (const tag of entry.organization.tags) {
+          const t = tag.trim();
+          if (t) next.add(t);
+        }
+      }
+      return Array.from(next).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+    });
+  }, [projects]);
 
   // Prune any selected IDs that are no longer in the loaded projects list
   useEffect(() => {
@@ -133,12 +212,86 @@ export function ProjectsHome(props: ProjectsHomeProps) {
     setBatchFeedback(null);
   };
 
-  const orderedSelectedIds = useMemo(
-    () => projects.filter((p) => selectedIds.has(p.id)).map((p) => p.id),
-    [projects, selectedIds],
-  );
+  const orderedSelectedEntries = useMemo(() => projects.filter((p) => selectedIds.has(p.id)), [projects, selectedIds]);
+  const orderedSelectedIds = useMemo(() => orderedSelectedEntries.map((p) => p.id), [orderedSelectedEntries]);
   const overBatchLimit = orderedSelectedIds.length > MAX_BATCH_STYLES;
+  const allSelectedArchived =
+    orderedSelectedEntries.length > 0 && orderedSelectedEntries.every((p) => p.lifecycleState === 'archived');
+  const canMutateAnySelected = orderedSelectedEntries.some((p) => p.organizationId === activeActor.organizationId);
   const defaultCollectionTitle = filter.folder && filter.folder !== 'all' ? filter.folder : 'Seasonal Collection';
+
+  const runBatchMutation = async (
+    input: BatchUpdateProjectsInput,
+    options?: { clearOnComplete?: boolean; actionLabel?: string },
+  ) => {
+    if (batchMutating) return;
+    setBatchMutating(true);
+    setBatchFeedback(null);
+    try {
+      const response = await techPackApiClient.batchUpdateProjects(input);
+      await Promise.all([props.onProjectsChanged?.(), refreshFolders()]);
+      if (response.failedCount === 0) {
+        const countWord = response.updatedCount === 1 ? '1 style' : `${response.updatedCount} styles`;
+        setBatchFeedback({
+          tone: 'ok',
+          text: options?.actionLabel ? `${options.actionLabel} (${countWord}).` : `Updated ${countWord}.`,
+        });
+        if (options?.clearOnComplete) {
+          setSelectedIds(new Set());
+        }
+      } else {
+        const firstError = response.results.find((r) => !r.ok)?.error ?? 'Some styles could not be updated.';
+        if (response.updatedCount > 0) {
+          setBatchFeedback({
+            tone: 'err',
+            text: `Updated ${response.updatedCount} ${response.updatedCount === 1 ? 'style' : 'styles'}. ${response.failedCount} skipped: ${firstError}`,
+          });
+        } else {
+          setBatchFeedback({ tone: 'err', text: firstError });
+        }
+      }
+    } catch (err) {
+      setBatchFeedback({
+        tone: 'err',
+        text: err instanceof Error ? err.message : 'Could not update the selected styles.',
+      });
+    } finally {
+      setBatchMutating(false);
+    }
+  };
+
+  const handleSingleStageMove = async (entry: ProjectListEntry, targetStage: 'draft' | 'in_progress') => {
+    if (movingProjectId || batchMutating) return;
+    setMovingProjectId(entry.id);
+    try {
+      await runBatchMutation(
+        { projectIds: [entry.id], lifecycleState: targetStage },
+        {
+          actionLabel: `Moved ${entry.style.styleName} to ${targetStage === 'draft' ? 'Draft' : 'In progress'}`,
+        },
+      );
+    } finally {
+      setMovingProjectId(null);
+    }
+  };
+
+  const handleCreateFolder = async (name: string) => {
+    await techPackApiClient.createFolder(name);
+    await refreshFolders();
+    setBatchFeedback({ tone: 'ok', text: `Created folder "${name}".` });
+  };
+
+  const handleRenameFolder = async (fromName: string, toName: string) => {
+    const res = await techPackApiClient.renameFolder(fromName, toName);
+    if (filter.folder === fromName) {
+      changeFilter({ ...filter, folder: toName });
+    }
+    await Promise.all([props.onProjectsChanged?.(), refreshFolders()]);
+    setBatchFeedback({
+      tone: 'ok',
+      text: `Renamed folder "${fromName}" to "${toName}" across ${res.updatedCount} ${res.updatedCount === 1 ? 'style' : 'styles'}.`,
+    });
+  };
 
   const handleDownloadLineSheetPdf = async () => {
     if (batchExporting || orderedSelectedIds.length === 0 || overBatchLimit) return;
@@ -231,13 +384,40 @@ export function ProjectsHome(props: ProjectsHomeProps) {
 
   const hasActiveFilters = filterIsSet(filter) || status !== 'all_active';
   const isFirstVisit = firstVisit(projects, isLoading, error, filter) && status === 'all_active';
-  const folders = Array.from(
-    new Set([
+  const folders = useMemo(() => {
+    const set = new Set<string>([
       'General Development',
+      ...managedFolders.map((f) => f.name),
       ...projects.map((entry) => entry.organization.folder),
       ...(filter.folder && filter.folder !== 'all' ? [filter.folder] : []),
-    ]),
-  );
+    ]);
+    return Array.from(set).sort((a, b) => {
+      if (a === 'General Development') return -1;
+      if (b === 'General Development') return 1;
+      return a.localeCompare(b, undefined, { sensitivity: 'base' });
+    });
+  }, [managedFolders, projects, filter.folder]);
+
+  const folderSummariesForDialog = useMemo<ManagedFolderSummary[]>(() => {
+    if (managedFolders.length > 0) return managedFolders;
+    return folders.map((name) => ({
+      name,
+      projectCount: projects.filter((p) => p.organization.folder === name).length,
+      isDefault: name === 'General Development',
+    }));
+  }, [managedFolders, folders, projects]);
+
+  const seasons = useMemo(() => {
+    const set = new Set(knownSeasons);
+    if (filter.season && filter.season !== 'all') set.add(filter.season);
+    return Array.from(set).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  }, [knownSeasons, filter.season]);
+
+  const tags = useMemo(() => {
+    const set = new Set(knownTags);
+    if (filter.tag && filter.tag !== 'all') set.add(filter.tag);
+    return Array.from(set).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  }, [knownTags, filter.tag]);
 
   const changeFilter = (next: ProjectListFilter) => {
     setPage(1);
@@ -252,7 +432,8 @@ export function ProjectsHome(props: ProjectsHomeProps) {
     changeFilter(CLEARED);
   };
   const chooseView = (keys: Set<Key>) => {
-    const next = [...keys][0] === 'table' ? 'table' : 'cards';
+    const first = [...keys][0];
+    const next: DashboardViewMode = first === 'table' ? 'table' : first === 'board' ? 'board' : 'cards';
     setSavedView(next);
     saveWorkspacePreferences({ ...loadWorkspacePreferences(), dashboardViewMode: next });
   };
@@ -278,6 +459,8 @@ export function ProjectsHome(props: ProjectsHomeProps) {
     onRestore: (entry) => void props.onRestoreProject(entry.id),
     onDelete: props.onDeleteDraftProject ? (entry) => setPendingDelete(entry) : undefined,
     onToggleFavourite: (entry) => void props.onToggleFavorite(entry),
+    onMoveToFolder: (entry) => setSingleMoveTarget(entry),
+    onMoveStage: (entry, targetStage) => void handleSingleStageMove(entry, targetStage),
   };
 
   const countText = `${shown.length} ${shown.length === 1 ? 'tech pack' : 'tech packs'}`;
@@ -341,7 +524,7 @@ export function ProjectsHome(props: ProjectsHomeProps) {
                 onSelectionChange={chooseView}
                 className="flex gap-1 rounded-button bg-wash p-1"
               >
-                {(['cards', 'table'] as const).map((id) => (
+                {(['cards', 'table', 'board'] as const).map((id) => (
                   <ToggleButton
                     key={id}
                     id={id}
@@ -349,22 +532,32 @@ export function ProjectsHome(props: ProjectsHomeProps) {
                   >
                     {id === 'cards' ? (
                       <LayoutGrid aria-hidden className="size-4" />
-                    ) : (
+                    ) : id === 'table' ? (
                       <Rows3 aria-hidden className="size-4" />
+                    ) : (
+                      <Columns3 aria-hidden className="size-4" />
                     )}
-                    {id === 'cards' ? 'Cards' : 'Table'}
+                    {id === 'cards' ? 'Cards' : id === 'table' ? 'Table' : 'Board'}
                   </ToggleButton>
                 ))}
               </ToggleButtonGroup>
             )}
+            {tableFits && canManageFolders && (
+              <Button data-testid="btn-manage-folders" onPress={() => setManageFoldersOpen(true)}>
+                <FolderOpen aria-hidden className="size-4" />
+                Manage folders
+              </Button>
+            )}
             <Menu
               label="More for your tech packs"
               onAction={(key) => {
+                if (key === 'manage-folders') setManageFoldersOpen(true);
                 if (key === 'import-pack') onImportPack?.();
                 if (key === 'restore-backup') fileInput.current?.click();
               }}
               trigger={<Button variant="quiet">More</Button>}
             >
+              {!tableFits && canManageFolders && <MenuItem id="manage-folders">Manage folders</MenuItem>}
               {onImportPack && <MenuItem id="import-pack">{HOME.importPack}</MenuItem>}
               <MenuItem id="restore-backup">Restore a backup</MenuItem>
             </Menu>
@@ -381,6 +574,8 @@ export function ProjectsHome(props: ProjectsHomeProps) {
             filter={filter}
             status={status}
             folders={folders}
+            seasons={seasons}
+            tags={tags}
             onStatusChange={changeStatus}
             onFilterChange={changeFilter}
             onClear={clearAll}
@@ -401,9 +596,9 @@ export function ProjectsHome(props: ProjectsHomeProps) {
 
           {orderedSelectedIds.length > 0 && (
             <section
-              aria-label="Bulk export actions"
+              aria-label="Bulk style actions"
               data-testid="bulk-export-bar"
-              className="sticky top-2 z-20 flex flex-wrap items-center justify-between gap-3 rounded-card border border-line-control bg-raised px-4 py-3 shadow-sm"
+              className="sticky top-2 z-20 flex flex-wrap items-center justify-between gap-3 rounded-card bg-raised px-4 py-3 shadow-md ring-1 ring-line"
             >
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-label font-semibold text-text" data-testid="bulk-selected-count">
@@ -411,7 +606,7 @@ export function ProjectsHome(props: ProjectsHomeProps) {
                 </span>
                 {overBatchLimit && (
                   <span role="alert" className="text-compact font-semibold text-danger">
-                    Select up to {MAX_BATCH_STYLES} styles per batch export.
+                    Select up to {MAX_BATCH_STYLES} styles per batch action.
                   </span>
                 )}
                 <Button size="small" variant="quiet" onPress={clearSelection} data-testid="btn-clear-selection">
@@ -420,9 +615,46 @@ export function ProjectsHome(props: ProjectsHomeProps) {
                 </Button>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                {canMutateAnySelected && (
+                  <>
+                    <Button
+                      size="small"
+                      isDisabled={batchMutating || batchExporting !== null || overBatchLimit}
+                      data-testid="btn-bulk-move-folder"
+                      onPress={() => setBulkMoveDialogOpen(true)}
+                    >
+                      Move to folder
+                    </Button>
+                    <Button
+                      size="small"
+                      isDisabled={batchMutating || batchExporting !== null || overBatchLimit}
+                      data-testid="btn-bulk-set-stage"
+                      onPress={() => setBulkStageDialogOpen(true)}
+                    >
+                      Set stage
+                    </Button>
+                    <Button
+                      size="small"
+                      isDisabled={batchMutating || batchExporting !== null || overBatchLimit}
+                      data-testid="btn-bulk-season-tags"
+                      onPress={() => setBulkSeasonTagsDialogOpen(true)}
+                    >
+                      Edit season &amp; tags
+                    </Button>
+                    <Button
+                      size="small"
+                      isDisabled={batchMutating || batchExporting !== null || overBatchLimit}
+                      data-testid="btn-bulk-archive"
+                      onPress={() => setBulkArchiveDialogOpen(true)}
+                    >
+                      {allSelectedArchived ? 'Restore' : 'Archive'}
+                    </Button>
+                    <span aria-hidden className="hidden h-5 w-px bg-line sm:inline-block" />
+                  </>
+                )}
                 <Button
                   size="small"
-                  isDisabled={batchExporting !== null || overBatchLimit}
+                  isDisabled={batchMutating || batchExporting !== null || overBatchLimit}
                   data-testid="btn-open-line-sheet"
                   onPress={() => {
                     setLineSheetTitle((prev) => prev || defaultCollectionTitle);
@@ -434,7 +666,7 @@ export function ProjectsHome(props: ProjectsHomeProps) {
                 </Button>
                 <Button
                   size="small"
-                  isDisabled={batchExporting !== null || overBatchLimit}
+                  isDisabled={batchMutating || batchExporting !== null || overBatchLimit}
                   data-testid="btn-export-collection-excel"
                   onPress={() => void handleDownloadCollectionExcel()}
                 >
@@ -444,7 +676,7 @@ export function ProjectsHome(props: ProjectsHomeProps) {
                 <Button
                   size="small"
                   variant="primary"
-                  isDisabled={batchExporting !== null || overBatchLimit}
+                  isDisabled={batchMutating || batchExporting !== null || overBatchLimit}
                   data-testid="btn-open-batch-zip"
                   onPress={() => {
                     setBatchZipTitle((prev) => prev || defaultCollectionTitle);
@@ -491,6 +723,15 @@ export function ProjectsHome(props: ProjectsHomeProps) {
                 selectedIds={selectedIds}
                 onToggleSelect={toggleSelectEntry}
                 onToggleSelectAllVisible={toggleSelectAllVisible}
+              />
+            ) : view === 'board' ? (
+              <PackBoard
+                entries={visible}
+                canChange={canChange}
+                actions={actions}
+                selectedIds={selectedIds}
+                onToggleSelect={toggleSelectEntry}
+                movingProjectId={movingProjectId}
               />
             ) : (
               <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -539,6 +780,95 @@ export function ProjectsHome(props: ProjectsHomeProps) {
           </div>
         </section>
       )}
+
+      <ManageFoldersDialog
+        isOpen={manageFoldersOpen}
+        onOpenChange={setManageFoldersOpen}
+        folders={folderSummariesForDialog}
+        onCreateFolder={handleCreateFolder}
+        onRenameFolder={handleRenameFolder}
+      />
+
+      <MoveToFolderDialog
+        isOpen={singleMoveTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setSingleMoveTarget(null);
+        }}
+        targetLabel={singleMoveTarget?.style.styleName ?? 'style'}
+        folders={folders}
+        initialFolder={singleMoveTarget?.organization.folder}
+        busy={batchMutating}
+        onConfirm={async (folderName) => {
+          if (!singleMoveTarget) return;
+          await runBatchMutation(
+            { projectIds: [singleMoveTarget.id], folder: folderName },
+            { actionLabel: `Moved ${singleMoveTarget.style.styleName} to "${folderName}"` },
+          );
+          setSingleMoveTarget(null);
+        }}
+      />
+
+      <MoveToFolderDialog
+        isOpen={bulkMoveDialogOpen}
+        onOpenChange={setBulkMoveDialogOpen}
+        targetLabel={`${orderedSelectedIds.length} ${orderedSelectedIds.length === 1 ? 'style' : 'styles'}`}
+        folders={folders}
+        busy={batchMutating}
+        onConfirm={async (folderName) => {
+          await runBatchMutation(
+            { projectIds: orderedSelectedIds, folder: folderName },
+            { actionLabel: `Moved to "${folderName}"` },
+          );
+          setBulkMoveDialogOpen(false);
+        }}
+      />
+
+      <BulkStageDialog
+        isOpen={bulkStageDialogOpen}
+        onOpenChange={setBulkStageDialogOpen}
+        count={orderedSelectedIds.length}
+        busy={batchMutating}
+        onConfirm={async (stage) => {
+          await runBatchMutation(
+            { projectIds: orderedSelectedIds, lifecycleState: stage },
+            { actionLabel: `Moved to ${stage === 'draft' ? 'Draft' : 'In progress'}` },
+          );
+          setBulkStageDialogOpen(false);
+        }}
+      />
+
+      <BulkSeasonTagsDialog
+        isOpen={bulkSeasonTagsDialogOpen}
+        onOpenChange={setBulkSeasonTagsDialogOpen}
+        count={orderedSelectedIds.length}
+        busy={batchMutating}
+        onConfirm={async (patch) => {
+          await runBatchMutation(
+            { projectIds: orderedSelectedIds, ...patch },
+            { actionLabel: 'Updated season and tags' },
+          );
+          setBulkSeasonTagsDialogOpen(false);
+        }}
+      />
+
+      <BulkArchiveDialog
+        isOpen={bulkArchiveDialogOpen}
+        onOpenChange={setBulkArchiveDialogOpen}
+        count={orderedSelectedIds.length}
+        mode={allSelectedArchived ? 'restore' : 'archive'}
+        busy={batchMutating}
+        onConfirm={async () => {
+          const action = allSelectedArchived ? 'restore' : 'archive';
+          await runBatchMutation(
+            { projectIds: orderedSelectedIds, archiveAction: action },
+            {
+              clearOnComplete: true,
+              actionLabel: action === 'restore' ? 'Restored' : 'Archived',
+            },
+          );
+          setBulkArchiveDialogOpen(false);
+        }}
+      />
 
       <Dialog
         title="Download visual line sheet PDF"

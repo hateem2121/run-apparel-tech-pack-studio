@@ -39,6 +39,54 @@ export function packStatus(
   }
 }
 
+export type BoardColumnId = 'draft' | 'in_progress' | 'submitted' | 'changes_requested' | 'reviewed' | 'archived';
+
+export type BoardColumnDefinition = {
+  id: BoardColumnId;
+  label: string;
+  editable: boolean;
+};
+
+export const BOARD_COLUMNS: readonly BoardColumnDefinition[] = [
+  { id: 'draft', label: 'Draft', editable: true },
+  { id: 'in_progress', label: 'In progress', editable: true },
+  { id: 'submitted', label: 'Sent to RUN APPAREL', editable: false },
+  { id: 'changes_requested', label: 'Changes requested', editable: false },
+  { id: 'reviewed', label: 'Reviewed by RUN APPAREL', editable: false },
+] as const;
+
+export const ARCHIVED_BOARD_COLUMN: BoardColumnDefinition = {
+  id: 'archived',
+  label: 'Archived',
+  editable: false,
+};
+
+/** Maps a pack to its Kanban board column using the same submission-first precedence as packStatus. */
+export function boardColumnId(entry: Pick<ProjectListEntry, 'lifecycleState' | 'latestSubmission'>): BoardColumnId {
+  if (entry.lifecycleState === 'archived') return 'archived';
+  switch (entry.latestSubmission?.state) {
+    case 'revision_requested':
+      return 'changes_requested';
+    case 'staff_accepted':
+      return 'reviewed';
+    case 'submitted_awaiting_review':
+    case 'in_technical_review':
+      return 'submitted';
+    default:
+      return entry.lifecycleState;
+  }
+}
+
+/** Only Draft and In progress styles without an active submission review state can move stages directly. */
+export function canEditStage(
+  entry: Pick<ProjectListEntry, 'lifecycleState' | 'latestSubmission'>,
+  canChange: boolean,
+): boolean {
+  if (!canChange) return false;
+  const col = boardColumnId(entry);
+  return col === 'draft' || col === 'in_progress';
+}
+
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 /** "2 of 3 measurements checked · 3 things needed" */

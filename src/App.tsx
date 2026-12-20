@@ -1697,6 +1697,7 @@ export default function App() {
                       activeFixtureKey={activeFixtureKey}
                       onSwitchFixture={handleSwitchFixture}
                       onRetryLoad={() => (currentActorRef.current ? loadProjects() : refreshAccount())}
+                      onProjectsChanged={() => (currentActorRef.current ? loadProjects() : undefined)}
                     />
                   )}
                 </HomeFrame>

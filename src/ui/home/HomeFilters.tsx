@@ -24,12 +24,16 @@ const SORTS: { id: NonNullable<ProjectListFilter['sortBy']>; label: string }[] =
   { id: 'updated_asc', label: 'Oldest first' },
   { id: 'name_asc', label: 'Name, A to Z' },
   { id: 'code_asc', label: 'Code, A to Z' },
+  { id: 'season_asc', label: 'Season, A to Z' },
+  { id: 'status_asc', label: 'Status' },
 ];
 
 export type HomeFiltersProps = {
   filter: ProjectListFilter;
   status: StatusChoice;
   folders: string[];
+  seasons: string[];
+  tags: string[];
   onStatusChange(status: StatusChoice): void;
   onFilterChange(filter: ProjectListFilter): void;
   onClear(): void;
@@ -41,6 +45,8 @@ export function HomeFilters({
   filter,
   status,
   folders,
+  seasons,
+  tags,
   onStatusChange,
   onFilterChange,
   onClear,
@@ -48,7 +54,7 @@ export function HomeFilters({
 }: HomeFiltersProps) {
   return (
     <DisclosurePanel className="rounded-card bg-surface">
-      <div className="grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-3">
         <Select label="Status" value={status} onChange={(key) => onStatusChange((key ?? 'all_active') as StatusChoice)}>
           {STATUS_CHOICES.map((choice) => (
             <SelectItem key={choice.id} id={choice.id}>
@@ -88,6 +94,40 @@ export function HomeFilters({
             folders.map((folder) => (
               <SelectItem key={folder} id={folder}>
                 {folder}
+              </SelectItem>
+            )),
+          )}
+        </Select>
+        <Select
+          label="Season"
+          value={filter.season ?? 'all'}
+          onChange={(key) => onFilterChange({ ...filter, season: String(key ?? 'all') })}
+        >
+          {[
+            <SelectItem key="all" id="all">
+              All seasons
+            </SelectItem>,
+          ].concat(
+            seasons.map((season) => (
+              <SelectItem key={season} id={season}>
+                {season}
+              </SelectItem>
+            )),
+          )}
+        </Select>
+        <Select
+          label="Tag"
+          value={filter.tag ?? 'all'}
+          onChange={(key) => onFilterChange({ ...filter, tag: String(key ?? 'all') })}
+        >
+          {[
+            <SelectItem key="all" id="all">
+              All tags
+            </SelectItem>,
+          ].concat(
+            tags.map((tag) => (
+              <SelectItem key={tag} id={tag}>
+                {tag}
               </SelectItem>
             )),
           )}

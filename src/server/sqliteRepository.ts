@@ -117,6 +117,7 @@ import {
   type TraceableNumber,
   updateTraceableNumberWithInvalidation,
 } from '../domain/schemas';
+import type { SubmissionWorkflowState } from '../domain/submissionWorkflowSchemas';
 import { BUILTIN_PRODUCT_TEMPLATE_CATALOG } from '../domain/templateCatalog';
 import {
   applyNonDestructiveTemplateMigration,
@@ -137,6 +138,9 @@ import { stampThreeDImportsOnSave } from '../domain/threeDEngine';
 import { AuthorizationError, DEV_FIXTURE_IDENTITIES, identityAccessService } from '../services/authService';
 import type {
   ActorIdentity,
+  BatchUpdateProjectItemResult,
+  BatchUpdateProjectsInput,
+  BatchUpdateProjectsResponse,
   CreateProjectInput,
   CreateTemplateDraftInput,
   IAuditLogService,
@@ -145,6 +149,7 @@ import type {
   IPdfPublishingRepository,
   IProjectRepository,
   ITemplateLibraryRepository,
+  ManagedFolderSummary,
   ProjectListFilter,
   TemplateListFilter,
   UpdateProjectInput,
@@ -823,6 +828,20 @@ export class SqliteTechPackStore
           continue;
         }
 
+        if (filter.season && filter.season !== 'all') {
+          const wantedSeason = filter.season.trim().toLowerCase();
+          if (project.style.seasonOrCollection.trim().toLowerCase() !== wantedSeason) {
+            continue;
+          }
+        }
+
+        if (filter.tag && filter.tag !== 'all') {
+          const wantedTag = filter.tag.trim().toLowerCase();
+          if (!project.organization.tags.some((t) => t.trim().toLowerCase() === wantedTag)) {
+            continue;
+          }
+        }
+
         if (filter.onlyFavorites && !project.organization.isFavorite) {
           continue;
         }
@@ -849,10 +868,31 @@ export class SqliteTechPackStore
     }
 
     const sortBy = filter?.sortBy ?? 'updated_desc';
+    const stageRank: Record<TechPackProject['lifecycleState'], number> = {
+      draft: 0,
+      in_progress: 1,
+      submitted: 2,
+      reviewed: 3,
+      archived: 4,
+    };
     accessibleProjects.sort((a, b) => {
       if (sortBy === 'updated_asc') return a.updatedAt.localeCompare(b.updatedAt);
       if (sortBy === 'name_asc') return a.style.styleName.localeCompare(b.style.styleName);
       if (sortBy === 'code_asc') return a.style.styleCode.localeCompare(b.style.styleCode);
+      if (sortBy === 'season_asc') {
+        const sa = a.style.seasonOrCollection.trim();
+        const sb = b.style.seasonOrCollection.trim();
+        if (sa && !sb) return -1;
+        if (!sa && sb) return 1;
+        const cmp = sa.localeCompare(sb, undefined, { sensitivity: 'base' });
+        if (cmp !== 0) return cmp;
+        return a.style.styleName.localeCompare(b.style.styleName);
+      }
+      if (sortBy === 'status_asc') {
+        const diff = stageRank[a.lifecycleState] - stageRank[b.lifecycleState];
+        if (diff !== 0) return diff;
+        return b.updatedAt.localeCompare(a.updatedAt);
+      }
       return b.updatedAt.localeCompare(a.updatedAt);
     });
 
@@ -1844,6 +1884,450 @@ export class SqliteTechPackStore
     });
 
     return restored;
+  }
+
+  async listFolders(actor: ActorIdentity): Promise<ManagedFolderSummary[]> {
+    const DEFAULT_FOLDER = 'General Development';
+    if (!actor?.userId || !actor.organizationId || (actor.accountStatus && actor.accountStatus !== 'active')) {
+      return [];
+    }
+    if (actor.role === 'factory') {
+      return [{ name: DEFAULT_FOLDER, projectCount: 0, isDefault: true }];
+    }
+
+    const managedRows = await this.driver
+      .prepare('SELECT name FROM project_folders WHERE organization_id = ? ORDER BY name ASC')
+      .bind(actor.organizationId)
+      .all<{ name: string }>();
+
+    const projectCountRows = await this.driver
+      .prepare('SELECT folder, COUNT(*) AS cnt FROM projects WHERE organization_id = ? GROUP BY folder')
+      .bind(actor.organizationId)
+      .all<{ folder: string; cnt: number }>();
+
+    const countsByName = new Map<string, number>();
+    for (const row of projectCountRows) {
+      const folderName = row.folder?.trim() || DEFAULT_FOLDER;
+      countsByName.set(folderName, (countsByName.get(folderName) ?? 0) + Number(row.cnt ?? 0));
+    }
+
+    const names = new Set<string>([DEFAULT_FOLDER]);
+    for (const row of managedRows) {
+      if (row.name?.trim()) names.add(row.name.trim());
+    }
+    for (const name of countsByName.keys()) {
+      names.add(name);
+    }
+
+    const sortedNames = Array.from(names).sort((a, b) => {
+      if (a === DEFAULT_FOLDER) return -1;
+      if (b === DEFAULT_FOLDER) return 1;
+      return a.localeCompare(b, undefined, { sensitivity: 'base' });
+    });
+
+    return sortedNames.map((name) => ({
+      name,
+      projectCount: countsByName.get(name) ?? 0,
+      isDefault: name === DEFAULT_FOLDER,
+    }));
+  }
+
+  async createFolder(actor: ActorIdentity, rawName: string): Promise<ManagedFolderSummary> {
+    if (!actor?.userId || !actor.organizationId || (actor.accountStatus && actor.accountStatus !== 'active')) {
+      throw new AuthorizationError('You must be signed in to manage folders.');
+    }
+    if (actor.role === 'factory' || actor.brandRole === 'viewer') {
+      throw new AuthorizationError('You do not have permission to create folders.');
+    }
+    const name = String(rawName ?? '').trim();
+    if (!name || name.length > 64) {
+      throw new Error('Folder name must be between 1 and 64 characters.');
+    }
+
+    const existing = await this.listFolders(actor);
+    if (existing.some((f) => f.name.toLowerCase() === name.toLowerCase())) {
+      throw new Error(`A folder named "${name}" already exists.`);
+    }
+
+    const nowIso = new Date().toISOString();
+    const id = `fld_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    await this.driver
+      .prepare(
+        `INSERT INTO project_folders (id, organization_id, name, created_by_user_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(id, actor.organizationId, name, actor.userId, nowIso, nowIso)
+      .run();
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'project.updated',
+      summary: `Created folder "${name}"`,
+      metadata: { folderName: name },
+    });
+
+    return { name, projectCount: 0, isDefault: false };
+  }
+
+  async renameFolder(
+    actor: ActorIdentity,
+    rawFromName: string,
+    rawToName: string,
+  ): Promise<{ fromName: string; toName: string; updatedCount: number }> {
+    const DEFAULT_FOLDER = 'General Development';
+    if (!actor?.userId || !actor.organizationId || (actor.accountStatus && actor.accountStatus !== 'active')) {
+      throw new AuthorizationError('You must be signed in to rename folders.');
+    }
+    if (actor.role === 'factory' || actor.brandRole === 'viewer') {
+      throw new AuthorizationError('You do not have permission to rename folders.');
+    }
+    const fromName = String(rawFromName ?? '').trim();
+    const toName = String(rawToName ?? '').trim();
+    if (!fromName || !toName || toName.length > 64) {
+      throw new Error('Enter a folder name between 1 and 64 characters.');
+    }
+    if (fromName === DEFAULT_FOLDER) {
+      throw new Error(`"${DEFAULT_FOLDER}" is the default folder and cannot be renamed.`);
+    }
+    if (fromName === toName) {
+      return { fromName, toName, updatedCount: 0 };
+    }
+
+    const existing = await this.listFolders(actor);
+    if (!existing.some((f) => f.name === fromName)) {
+      throw new Error(`Folder "${fromName}" was not found.`);
+    }
+    if (existing.some((f) => f.name !== fromName && f.name.toLowerCase() === toName.toLowerCase())) {
+      throw new Error(`A folder named "${toName}" already exists.`);
+    }
+
+    const projectRows = await this.driver
+      .prepare('SELECT id, payload_json FROM projects WHERE organization_id = ? AND folder = ?')
+      .bind(actor.organizationId, fromName)
+      .all<{ id: string; payload_json: string }>();
+
+    const nowIso = new Date().toISOString();
+    const statements: ID1PreparedStatement[] = [];
+
+    const existingManaged = await this.driver
+      .prepare('SELECT id FROM project_folders WHERE organization_id = ? AND name = ?')
+      .bind(actor.organizationId, fromName)
+      .first<{ id: string }>();
+
+    if (existingManaged) {
+      statements.push(
+        this.driver
+          .prepare('UPDATE project_folders SET name = ?, updated_at = ? WHERE id = ? AND organization_id = ?')
+          .bind(toName, nowIso, existingManaged.id, actor.organizationId),
+      );
+    } else {
+      const id = `fld_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      statements.push(
+        this.driver
+          .prepare(
+            `INSERT OR IGNORE INTO project_folders (id, organization_id, name, created_by_user_id, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?)`,
+          )
+          .bind(id, actor.organizationId, toName, actor.userId, nowIso, nowIso),
+      );
+    }
+
+    let updatedCount = 0;
+    for (const row of projectRows) {
+      const parsed = migrateProjectSchema(JSON.parse(row.payload_json));
+      const updated = TechPackProjectSchema.parse({
+        ...parsed,
+        organization: {
+          ...parsed.organization,
+          folder: toName,
+        },
+        updatedAt: this.nextProjectSaveTime(parsed),
+        lastSavedByUserId: actor.userId,
+      });
+      statements.push(this.buildSaveProjectStatement(updated, row.payload_json));
+      updatedCount += 1;
+    }
+
+    if (statements.length > 0) {
+      await this.driver.batch(statements);
+    }
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'project.updated',
+      summary: `Renamed folder "${fromName}" to "${toName}" across ${updatedCount} ${updatedCount === 1 ? 'style' : 'styles'}`,
+      metadata: { fromName, toName, updatedCount },
+    });
+
+    return { fromName, toName, updatedCount };
+  }
+
+  async batchUpdateProjects(
+    actor: ActorIdentity,
+    input: BatchUpdateProjectsInput,
+    latestSubmissions?: Map<string, { state: SubmissionWorkflowState; submittedAt: string }>,
+  ): Promise<BatchUpdateProjectsResponse> {
+    const MAX_BATCH_STYLES = 25;
+    if (!actor?.userId || !actor.organizationId || (actor.accountStatus && actor.accountStatus !== 'active')) {
+      throw new AuthorizationError('You must be signed in to update styles.');
+    }
+
+    const rawIds = Array.isArray(input?.projectIds) ? input.projectIds : [];
+    const uniqueIds = Array.from(
+      new Set(
+        rawIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0).map((id) => id.trim()),
+      ),
+    );
+    if (uniqueIds.length === 0) {
+      throw new Error('Select at least one style to update.');
+    }
+    if (uniqueIds.length > MAX_BATCH_STYLES) {
+      throw new Error(`Select up to ${MAX_BATCH_STYLES} styles per bulk update.`);
+    }
+
+    const nextFolder = typeof input.folder === 'string' ? input.folder.trim() : undefined;
+    if (input.folder !== undefined && (!nextFolder || nextFolder.length > 64)) {
+      throw new Error('Folder name must be between 1 and 64 characters.');
+    }
+
+    const nextStage = input.lifecycleState;
+    if (nextStage !== undefined && nextStage !== 'draft' && nextStage !== 'in_progress') {
+      throw new Error('Bulk stage updates can only move styles between Draft and In progress.');
+    }
+
+    const nextSeason = typeof input.seasonOrCollection === 'string' ? input.seasonOrCollection.trim() : undefined;
+    if (nextSeason !== undefined && nextSeason.length > 64) {
+      throw new Error('Season or collection must be 64 characters or fewer.');
+    }
+
+    const addTags = Array.isArray(input.addTags)
+      ? Array.from(
+          new Set(
+            input.addTags
+              .filter((t): t is string => typeof t === 'string')
+              .map((t) => t.trim())
+              .filter((t) => t.length > 0 && t.length <= 32),
+          ),
+        )
+      : [];
+    const removeTags = Array.isArray(input.removeTags)
+      ? new Set(
+          input.removeTags
+            .filter((t): t is string => typeof t === 'string')
+            .map((t) => t.trim().toLowerCase())
+            .filter((t) => t.length > 0),
+        )
+      : new Set<string>();
+
+    const archiveAction = input.archiveAction;
+    if (archiveAction !== undefined && archiveAction !== 'archive' && archiveAction !== 'restore') {
+      throw new Error('Invalid archive action.');
+    }
+
+    const hasMutation =
+      nextFolder !== undefined ||
+      nextStage !== undefined ||
+      nextSeason !== undefined ||
+      addTags.length > 0 ||
+      removeTags.size > 0 ||
+      archiveAction !== undefined;
+    if (!hasMutation) {
+      throw new Error('Choose at least one change to apply.');
+    }
+
+    const SUBMISSION_GOVERNED_STATES = new Set<SubmissionWorkflowState>([
+      'submitted_awaiting_review',
+      'in_technical_review',
+      'revision_requested',
+      'staff_accepted',
+    ]);
+
+    const placeholders = uniqueIds.map(() => '?').join(', ');
+    const rows = await this.driver
+      .prepare(`SELECT id, payload_json FROM projects WHERE id IN (${placeholders})`)
+      .bind(...uniqueIds)
+      .all<{ id: string; payload_json: string }>();
+    const rowById = new Map(rows.map((r) => [r.id, r]));
+
+    // Also look up latest submissions directly if caller did not supply them
+    let submissionStateByProjectId = latestSubmissions;
+    if (!submissionStateByProjectId && nextStage !== undefined) {
+      const subRows = await this.driver
+        .prepare(
+          `SELECT project_id, review_status FROM submissions
+           WHERE project_id IN (${placeholders})
+           ORDER BY submitted_at DESC`,
+        )
+        .bind(...uniqueIds)
+        .all<{ project_id: string; review_status: string }>();
+      submissionStateByProjectId = new Map();
+      for (const sr of subRows) {
+        if (!submissionStateByProjectId.has(sr.project_id)) {
+          const mapped: SubmissionWorkflowState =
+            sr.review_status === 'accepted'
+              ? 'staff_accepted'
+              : sr.review_status === 'revision_requested'
+                ? 'revision_requested'
+                : 'submitted_awaiting_review';
+          submissionStateByProjectId.set(sr.project_id, { state: mapped, submittedAt: '' });
+        }
+      }
+    }
+
+    const statements: ID1PreparedStatement[] = [];
+    const results: BatchUpdateProjectItemResult[] = [];
+    const updatedSummaries: Array<{
+      projectId: string;
+      styleCode: string;
+      action: 'project.updated' | 'project.archived' | 'project.restored';
+    }> = [];
+
+    if (nextFolder && nextFolder !== 'General Development') {
+      const nowIso = new Date().toISOString();
+      const fldId = `fld_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      statements.push(
+        this.driver
+          .prepare(
+            `INSERT OR IGNORE INTO project_folders (id, organization_id, name, created_by_user_id, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?)`,
+          )
+          .bind(fldId, actor.organizationId, nextFolder, actor.userId, nowIso, nowIso),
+      );
+    }
+
+    for (const projectId of uniqueIds) {
+      const row = rowById.get(projectId);
+      if (!row) {
+        results.push({ projectId, ok: false, error: 'Style not found.' });
+        continue;
+      }
+
+      const existing = migrateProjectSchema(JSON.parse(row.payload_json));
+      if (!identityAccessService.canMutateProject(actor, existing)) {
+        results.push({
+          projectId,
+          ok: false,
+          error: 'You do not have permission to edit this style.',
+        });
+        continue;
+      }
+
+      if (nextStage !== undefined) {
+        const latestSub = submissionStateByProjectId?.get(projectId);
+        const isSubmissionGoverned =
+          existing.lifecycleState === 'submitted' ||
+          existing.lifecycleState === 'reviewed' ||
+          existing.lifecycleState === 'archived' ||
+          (latestSub !== undefined && SUBMISSION_GOVERNED_STATES.has(latestSub.state));
+        if (isSubmissionGoverned) {
+          results.push({
+            projectId,
+            ok: false,
+            error: 'Cannot change stage while this style is sent for review, reviewed, or archived.',
+          });
+          continue;
+        }
+      }
+
+      let lifecycleState = existing.lifecycleState;
+      let previousLifecycleState = existing.previousLifecycleState;
+      let auditAction: 'project.updated' | 'project.archived' | 'project.restored' = 'project.updated';
+
+      if (archiveAction === 'archive') {
+        if (existing.lifecycleState !== 'archived') {
+          previousLifecycleState = existing.lifecycleState;
+          lifecycleState = 'archived';
+          auditAction = 'project.archived';
+        }
+      } else if (archiveAction === 'restore') {
+        if (existing.lifecycleState === 'archived') {
+          lifecycleState =
+            existing.previousLifecycleState && existing.previousLifecycleState !== 'archived'
+              ? existing.previousLifecycleState
+              : 'draft';
+          previousLifecycleState = undefined;
+          auditAction = 'project.restored';
+        }
+      } else if (nextStage !== undefined) {
+        lifecycleState = nextStage;
+      }
+
+      // Compute updated tags (case-insensitive deduplication, max 15)
+      let tags = [...existing.organization.tags];
+      if (removeTags.size > 0) {
+        tags = tags.filter((t) => !removeTags.has(t.trim().toLowerCase()));
+      }
+      if (addTags.length > 0) {
+        const lowerSet = new Set(tags.map((t) => t.trim().toLowerCase()));
+        for (const tag of addTags) {
+          if (!lowerSet.has(tag.toLowerCase()) && tags.length < 15) {
+            tags.push(tag);
+            lowerSet.add(tag.toLowerCase());
+          }
+        }
+      }
+
+      const updated = TechPackProjectSchema.parse({
+        ...existing,
+        lifecycleState,
+        previousLifecycleState,
+        style: {
+          ...existing.style,
+          seasonOrCollection: nextSeason !== undefined ? nextSeason : existing.style.seasonOrCollection,
+        },
+        organization: {
+          ...existing.organization,
+          folder: nextFolder !== undefined ? nextFolder : existing.organization.folder,
+          tags,
+        },
+        updatedAt: this.nextProjectSaveTime(existing),
+        lastSavedByUserId: actor.userId,
+      });
+
+      statements.push(this.buildSaveProjectStatement(updated, row.payload_json));
+      updatedSummaries.push({ projectId: updated.id, styleCode: updated.style.styleCode, action: auditAction });
+      results.push({
+        projectId: updated.id,
+        ok: true,
+        project: {
+          id: updated.id,
+          lifecycleState: updated.lifecycleState,
+          folder: updated.organization.folder,
+          seasonOrCollection: updated.style.seasonOrCollection,
+          tags: updated.organization.tags,
+        },
+      });
+    }
+
+    if (statements.length > 0 && updatedSummaries.length > 0) {
+      await this.driver.batch(statements);
+      for (const item of updatedSummaries) {
+        await this.recordEvent({
+          actorUserId: actor.userId,
+          actorRole: actor.role,
+          organizationId: actor.organizationId,
+          action: item.action,
+          targetProjectId: item.projectId,
+          summary: `Bulk updated style ${item.styleCode}`,
+          metadata: {
+            folder: nextFolder,
+            lifecycleState: nextStage,
+            seasonOrCollection: nextSeason,
+            addTags,
+            removeTags: Array.from(removeTags),
+            archiveAction,
+          },
+        });
+      }
+    }
+
+    const updatedCount = results.filter((r) => r.ok).length;
+    const failedCount = results.length - updatedCount;
+    return { updatedCount, failedCount, results };
   }
 
   async listRevisions(actor: ActorIdentity, projectId: string): Promise<ProjectRevisionRecord[]> {
