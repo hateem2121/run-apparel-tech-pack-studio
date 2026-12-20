@@ -1000,6 +1000,66 @@ export class SqliteTechPackStore
     return unique;
   }
 
+  private validateFactoryCommentStatus(actor: ActorIdentity, status: FactoryComment['status']): void {
+    if (status !== 'open' && status !== 'answered' && status !== 'resolved') {
+      throw new Error('Invalid comment status.');
+    }
+    if (actor.role === 'factory' && status === 'answered') {
+      throw new AuthorizationError('Factory accounts cannot mark a comment as answered.');
+    }
+  }
+
+  private findFactoryCommentForActor(
+    actor: ActorIdentity,
+    comments: FactoryComment[],
+    commentId: string,
+    crossTenantErrorMessage: string,
+  ): FactoryComment {
+    const target = comments.find((c) => c.id === commentId);
+    if (!target) {
+      throw new NotFoundError(`Factory comment "${commentId}" was not found.`);
+    }
+    if (actor.role === 'factory' && target.factoryOrganizationId !== actor.organizationId) {
+      throw new AuthorizationError(crossTenantErrorMessage);
+    }
+    return target;
+  }
+
+  private async updateProjectPayloadWithRetry<T>(
+    actor: ActorIdentity,
+    projectId: string,
+    concurrencyErrorMessage: string,
+    buildUpdate: (working: TechPackProject) => {
+      nextProject: TechPackProject;
+      result: T;
+      auditSummary: string;
+      auditMetadata: Record<string, unknown>;
+    },
+  ): Promise<T> {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { project: working, rawPayload } = await this.loadStoredProject(projectId);
+      const { nextProject, result: returnValue, auditSummary, auditMetadata } = buildUpdate(working);
+      const next = TechPackProjectSchema.parse(nextProject);
+      const updateResult = await this.driver
+        .prepare('UPDATE projects SET payload_json = ? WHERE id = ? AND payload_json = ?')
+        .bind(JSON.stringify(next), projectId, rawPayload)
+        .run();
+      if (Number(updateResult.changes) === 1) {
+        await this.recordEvent({
+          actorUserId: actor.userId,
+          actorRole: actor.role,
+          organizationId: actor.organizationId,
+          action: 'project.updated',
+          targetProjectId: projectId,
+          summary: auditSummary,
+          metadata: auditMetadata,
+        });
+        return returnValue;
+      }
+    }
+    throw new OptimisticConcurrencyError(concurrencyErrorMessage);
+  }
+
   /** A factory account (or staff) adds a comment to a pack it can read. The server writes every stamp. */
   async addFactoryAccountComment(
     actor: ActorIdentity,
@@ -1016,48 +1076,41 @@ export class SqliteTechPackStore
     const mentions = FactoryCommentMentionSchema.array()
       .max(20)
       .parse(input.mentions ?? []);
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const { project: working, rawPayload } = await this.loadStoredProject(projectId);
-      const pomId = pomForTopic(working, about);
-      const comment: FactoryComment = {
-        id: `fcm_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-        source: 'factory_account',
-        author: actor.displayName.slice(0, 120),
-        factory: actor.organizationName.slice(0, 140),
-        ...(actor.role === 'factory' ? { factoryOrganizationId: actor.organizationId } : {}),
-        about,
-        ...(pomId ? { pomId } : {}),
-        text,
-        ...(mentions.length > 0 ? { mentions } : {}),
-        revisionLabel: visible.revisionLabel,
-        receivedAt: new Date().toISOString(),
-        receivedByUserId: actor.userId,
-        status: 'open',
-        response: '',
-        replies: [],
-      };
-      const next = TechPackProjectSchema.parse({
-        ...working,
-        factoryComments: [...(working.factoryComments ?? []), comment],
-      });
-      const result = await this.driver
-        .prepare('UPDATE projects SET payload_json = ? WHERE id = ? AND payload_json = ?')
-        .bind(JSON.stringify(next), projectId, rawPayload)
-        .run();
-      if (Number(result.changes) === 1) {
-        await this.recordEvent({
-          actorUserId: actor.userId,
-          actorRole: actor.role,
-          organizationId: actor.organizationId,
-          action: 'project.updated',
-          targetProjectId: projectId,
-          summary: `Factory comment from ${comment.factory || comment.author} on ${about}`,
-          metadata: { commentId: comment.id },
-        });
-        return comment;
-      }
-    }
-    throw new OptimisticConcurrencyError('The pack changed while the comment was saved. Try again.');
+
+    return this.updateProjectPayloadWithRetry(
+      actor,
+      projectId,
+      'The pack changed while the comment was saved. Try again.',
+      (working) => {
+        const pomId = pomForTopic(working, about);
+        const comment: FactoryComment = {
+          id: `fcm_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+          source: 'factory_account',
+          author: actor.displayName.slice(0, 120),
+          factory: actor.organizationName.slice(0, 140),
+          ...(actor.role === 'factory' ? { factoryOrganizationId: actor.organizationId } : {}),
+          about,
+          ...(pomId ? { pomId } : {}),
+          text,
+          ...(mentions.length > 0 ? { mentions } : {}),
+          revisionLabel: visible.revisionLabel,
+          receivedAt: new Date().toISOString(),
+          receivedByUserId: actor.userId,
+          status: 'open',
+          response: '',
+          replies: [],
+        };
+        return {
+          nextProject: {
+            ...working,
+            factoryComments: [...(working.factoryComments ?? []), comment],
+          },
+          result: comment,
+          auditSummary: `Factory comment from ${comment.factory || comment.author} on ${about}`,
+          auditMetadata: { commentId: comment.id },
+        };
+      },
+    );
   }
 
   /** Appends a server-stamped threaded reply to an existing factory comment with role & org isolation. */
@@ -1075,73 +1128,54 @@ export class SqliteTechPackStore
       .parse(input.mentions ?? []);
     const requestedStatus = input.status;
     if (requestedStatus !== undefined) {
-      if (requestedStatus !== 'open' && requestedStatus !== 'answered' && requestedStatus !== 'resolved') {
-        throw new Error('Invalid comment status.');
-      }
-      if (actor.role === 'factory' && requestedStatus === 'answered') {
-        throw new AuthorizationError('Factory accounts cannot mark a comment as answered.');
-      }
+      this.validateFactoryCommentStatus(actor, requestedStatus);
     }
 
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const row = await this.driver
-        .prepare('SELECT payload_json FROM projects WHERE id = ?')
-        .bind(projectId)
-        .first<{ payload_json: string }>();
-      if (!row) throw new NotFoundError(`Project "${projectId}" was not found.`);
-      const working = migrateProjectSchema(JSON.parse(row.payload_json));
-      const existingComments = working.factoryComments ?? [];
-      const target = existingComments.find((c) => c.id === commentId);
-      if (!target) {
-        throw new NotFoundError(`Factory comment "${commentId}" was not found.`);
-      }
-      if (actor.role === 'factory' && target.factoryOrganizationId !== actor.organizationId) {
-        throw new AuthorizationError('Factory accounts can only reply to comments from their own workspace.');
-      }
+    return this.updateProjectPayloadWithRetry(
+      actor,
+      projectId,
+      'The pack changed while the reply was saved. Try again.',
+      (working) => {
+        const existingComments = working.factoryComments ?? [];
+        const target = this.findFactoryCommentForActor(
+          actor,
+          existingComments,
+          commentId,
+          'Factory accounts can only reply to comments from their own workspace.',
+        );
 
-      const reply: FactoryCommentReply = {
-        id: `fcr_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-        authorUserId: actor.userId,
-        authorName: actor.displayName.slice(0, 120),
-        authorRole: actor.role,
-        organizationName: actor.organizationName.slice(0, 140),
-        text,
-        mentions,
-        createdAt: new Date().toISOString(),
-      };
+        const reply: FactoryCommentReply = {
+          id: `fcr_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+          authorUserId: actor.userId,
+          authorName: actor.displayName.slice(0, 120),
+          authorRole: actor.role,
+          organizationName: actor.organizationName.slice(0, 140),
+          text,
+          mentions,
+          createdAt: new Date().toISOString(),
+        };
 
-      const nextStatus: FactoryComment['status'] =
-        requestedStatus ??
-        ((actor.role === 'staff' || actor.role === 'admin' || actor.role === 'customer') && target.status === 'open'
-          ? 'answered'
-          : target.status);
+        const nextStatus: FactoryComment['status'] =
+          requestedStatus ??
+          ((actor.role === 'staff' || actor.role === 'admin' || actor.role === 'customer') && target.status === 'open'
+            ? 'answered'
+            : target.status);
 
-      const updatedComment: FactoryComment = {
-        ...target,
-        status: nextStatus,
-        replies: [...(target.replies ?? []), reply],
-      };
+        const updatedComment: FactoryComment = {
+          ...target,
+          status: nextStatus,
+          replies: [...(target.replies ?? []), reply],
+        };
 
-      const nextComments = existingComments.map((c) => (c.id === commentId ? updatedComment : c));
-      const next = TechPackProjectSchema.parse({ ...working, factoryComments: nextComments });
-      const result = await this.driver
-        .prepare('UPDATE projects SET payload_json = ? WHERE id = ? AND payload_json = ?')
-        .bind(JSON.stringify(next), projectId, row.payload_json)
-        .run();
-      if (Number(result.changes) === 1) {
-        await this.recordEvent({
-          actorUserId: actor.userId,
-          actorRole: actor.role,
-          organizationId: actor.organizationId,
-          action: 'project.updated',
-          targetProjectId: projectId,
-          summary: `Reply posted by ${actor.displayName} on ${target.about}`,
-          metadata: { commentId, replyId: reply.id, status: nextStatus },
-        });
-        return updatedComment;
-      }
-    }
-    throw new OptimisticConcurrencyError('The pack changed while the reply was saved. Try again.');
+        const nextComments = existingComments.map((c) => (c.id === commentId ? updatedComment : c));
+        return {
+          nextProject: { ...working, factoryComments: nextComments },
+          result: updatedComment,
+          auditSummary: `Reply posted by ${actor.displayName} on ${target.about}`,
+          auditMetadata: { commentId, replyId: reply.id, status: nextStatus },
+        };
+      },
+    );
   }
 
   /** Updates a factory comment thread status with role rules and optimistic concurrency. */
@@ -1152,53 +1186,34 @@ export class SqliteTechPackStore
     status: FactoryComment['status'],
   ): Promise<FactoryComment> {
     await this.getProjectById(actor, projectId);
-    if (status !== 'open' && status !== 'answered' && status !== 'resolved') {
-      throw new Error('Invalid comment status.');
-    }
-    if (actor.role === 'factory' && status === 'answered') {
-      throw new AuthorizationError('Factory accounts cannot mark a comment as answered.');
-    }
+    this.validateFactoryCommentStatus(actor, status);
 
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const row = await this.driver
-        .prepare('SELECT payload_json FROM projects WHERE id = ?')
-        .bind(projectId)
-        .first<{ payload_json: string }>();
-      if (!row) throw new NotFoundError(`Project "${projectId}" was not found.`);
-      const working = migrateProjectSchema(JSON.parse(row.payload_json));
-      const existingComments = working.factoryComments ?? [];
-      const target = existingComments.find((c) => c.id === commentId);
-      if (!target) {
-        throw new NotFoundError(`Factory comment "${commentId}" was not found.`);
-      }
-      if (actor.role === 'factory' && target.factoryOrganizationId !== actor.organizationId) {
-        throw new AuthorizationError('Factory accounts can only update comments from their own workspace.');
-      }
+    return this.updateProjectPayloadWithRetry(
+      actor,
+      projectId,
+      'The pack changed while updating comment status. Try again.',
+      (working) => {
+        const existingComments = working.factoryComments ?? [];
+        const target = this.findFactoryCommentForActor(
+          actor,
+          existingComments,
+          commentId,
+          'Factory accounts can only update comments from their own workspace.',
+        );
 
-      const updatedComment: FactoryComment = {
-        ...target,
-        status,
-      };
-      const nextComments = existingComments.map((c) => (c.id === commentId ? updatedComment : c));
-      const next = TechPackProjectSchema.parse({ ...working, factoryComments: nextComments });
-      const result = await this.driver
-        .prepare('UPDATE projects SET payload_json = ? WHERE id = ? AND payload_json = ?')
-        .bind(JSON.stringify(next), projectId, row.payload_json)
-        .run();
-      if (Number(result.changes) === 1) {
-        await this.recordEvent({
-          actorUserId: actor.userId,
-          actorRole: actor.role,
-          organizationId: actor.organizationId,
-          action: 'project.updated',
-          targetProjectId: projectId,
-          summary: `Comment status changed to ${status} by ${actor.displayName}`,
-          metadata: { commentId, status },
-        });
-        return updatedComment;
-      }
-    }
-    throw new OptimisticConcurrencyError('The pack changed while updating comment status. Try again.');
+        const updatedComment: FactoryComment = {
+          ...target,
+          status,
+        };
+        const nextComments = existingComments.map((c) => (c.id === commentId ? updatedComment : c));
+        return {
+          nextProject: { ...working, factoryComments: nextComments },
+          result: updatedComment,
+          auditSummary: `Comment status changed to ${status} by ${actor.displayName}`,
+          auditMetadata: { commentId, status },
+        };
+      },
+    );
   }
 
   /** Lists active workspace members who can be @mentioned on a project without leaking cross-tenant accounts. */
