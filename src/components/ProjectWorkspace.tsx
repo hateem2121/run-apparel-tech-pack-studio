@@ -342,7 +342,11 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
     project.organizationId !== activeActor.organizationId &&
     (activeActor.role === 'staff' || activeActor.role === 'admin');
   const isReadOnly =
-    project.lifecycleState === 'archived' || isExternalStaffSnapshotReader || activeActor.role === 'factory';
+    project.lifecycleState === 'archived' ||
+    isExternalStaffSnapshotReader ||
+    activeActor.role === 'factory' ||
+    Boolean(activeActor.billingReadOnly) ||
+    (activeActor.role === 'customer' && activeActor.brandRole === 'viewer');
   const canPostLiveFactoryComments =
     project.lifecycleState !== 'archived' &&
     (activeActor.role === 'factory' || activeActor.role === 'staff' || activeActor.role === 'admin');

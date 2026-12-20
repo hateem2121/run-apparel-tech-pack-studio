@@ -24,6 +24,38 @@ import type {
 } from '../domain/templateSchemas';
 import type { ValidationReadinessReport } from '../domain/validationEngine';
 
+export type PlanTier = 'trial' | 'starter' | 'pro' | 'legacy';
+export type SubscriptionStatus = 'trialing' | 'active' | 'past_due' | 'canceled' | 'expired';
+export type BillingCycle = 'monthly' | 'annual';
+
+export interface BillingPlanOption {
+  tier: 'starter' | 'pro';
+  name: string;
+  seatLimit: number;
+  monthlyPriceUsd: number;
+  annualPriceUsd: number;
+  features: string[];
+}
+
+export interface BillingSummary {
+  organizationId: string;
+  organizationName: string;
+  planTier: PlanTier;
+  subscriptionStatus: SubscriptionStatus;
+  billingCycle: BillingCycle;
+  trialEndsAt: string | null;
+  trialDaysRemaining: number | null;
+  isReadOnly: boolean;
+  seatLimit: number;
+  activeSeatCount: number;
+  pendingInvitationCount: number;
+  usedSeatCount: number;
+  hasStripeCustomer: boolean;
+  providerMode: 'stripe' | 'local_test';
+  canManageBilling: boolean;
+  plans: BillingPlanOption[];
+}
+
 export interface ActorIdentity {
   userId: string;
   displayName: string;
@@ -36,6 +68,9 @@ export interface ActorIdentity {
   isOrgOwner?: boolean;
   sessionId?: string;
   accountStatus?: 'active' | 'suspended' | 'pending_activation';
+  billingReadOnly?: boolean;
+  planTier?: PlanTier;
+  subscriptionStatus?: SubscriptionStatus;
 }
 
 export interface AccountProfileRecord {

@@ -9,12 +9,13 @@ import { ACCOUNT } from '../copy/terms';
 import { getSupportUrl, isExternalSupportUrl } from '../shell/supportLink';
 
 export type EmailDeliveryMode = 'email' | 'development_outbox' | 'unavailable';
-type Mode = 'sign_in' | 'reset' | 'invite' | 'first_admin';
+type Mode = 'sign_in' | 'sign_up' | 'reset' | 'invite' | 'first_admin';
 type Message = { tone: 'error' | 'info'; text: string } | null;
 
 export type SignInPageProps = {
   emailDeliveryMode: EmailDeliveryMode;
   bootstrapStatus: { isBootstrapped: boolean; bootstrapTokenConfigured: boolean };
+  selfServeSignupEnabled?: boolean;
   /** Called after any change of who is signed in; the app asks the server again. */
   onAuthChanged(): Promise<void>;
   /** A message from elsewhere, such as "Your password was changed." */
@@ -40,7 +41,13 @@ function readInviteTokenFromLocation(): string | null {
 }
 
 /** The page for someone who is not signed in (Plan 2, Task 8): one short form at a time, reached by links. */
-export function SignInPage({ emailDeliveryMode, bootstrapStatus, onAuthChanged, notice }: SignInPageProps) {
+export function SignInPage({
+  emailDeliveryMode,
+  bootstrapStatus,
+  selfServeSignupEnabled = true,
+  onAuthChanged,
+  notice,
+}: SignInPageProps) {
   const [initialInviteToken] = useState<string | null>(() => readInviteTokenFromLocation());
   const [mode, setMode] = useState<Mode>(() => (initialInviteToken ? 'invite' : 'sign_in'));
   const [message, setMessage] = useState<Message>(notice ? { tone: 'info', text: notice } : null);
@@ -79,6 +86,7 @@ export function SignInPage({ emailDeliveryMode, bootstrapStatus, onAuthChanged, 
   const canSetUp = !bootstrapStatus.isBootstrapped && bootstrapStatus.bootstrapTokenConfigured;
   const title = {
     sign_in: ACCOUNT.signInTitle,
+    sign_up: ACCOUNT.signUpTitle,
     reset: ACCOUNT.resetTitle,
     invite: ACCOUNT.inviteTitle,
     first_admin: ACCOUNT.firstAdminTitle,
@@ -91,6 +99,7 @@ export function SignInPage({ emailDeliveryMode, bootstrapStatus, onAuthChanged, 
           {title}
         </h1>
         {mode === 'sign_in' && <p className="text-muted">{ACCOUNT.signInIntro}</p>}
+        {mode === 'sign_up' && <p className="text-muted">{ACCOUNT.signUpIntro}</p>}
       </div>
       <StatusMessage
         message={message?.text ?? null}
@@ -105,6 +114,9 @@ export function SignInPage({ emailDeliveryMode, bootstrapStatus, onAuthChanged, 
           onError={(text) => setMessage({ tone: 'error', text })}
           onSignedIn={onAuthChanged}
         />
+      )}
+      {mode === 'sign_up' && (
+        <SignUpForm email={email} onEmail={setEmail} onMessage={setMessage} onSignedUp={onAuthChanged} />
       )}
       {mode === 'reset' && (
         <ResetForm
@@ -125,6 +137,7 @@ export function SignInPage({ emailDeliveryMode, bootstrapStatus, onAuthChanged, 
       <nav aria-label="Other ways in" className="flex flex-col items-start gap-1">
         {mode === 'sign_in' ? (
           <>
+            {selfServeSignupEnabled && <LinkButton onPress={() => go('sign_up')}>{ACCOUNT.startFreeTrial}</LinkButton>}
             <LinkButton onPress={() => go('reset')}>{ACCOUNT.forgot}</LinkButton>
             <LinkButton onPress={() => go('invite')}>{ACCOUNT.haveInvite}</LinkButton>
             {canSetUp && <LinkButton onPress={() => go('first_admin')}>{ACCOUNT.setUpAdmin}</LinkButton>}
@@ -186,6 +199,83 @@ function SignInForm({
       />
       <Button type="submit" variant="primary" isDisabled={busy} className="self-start">
         {busy ? ACCOUNT.signingIn : 'Sign in'}
+      </Button>
+    </Form>
+  );
+}
+
+function SignUpForm({
+  email,
+  onEmail,
+  onMessage,
+  onSignedUp,
+}: {
+  email: string;
+  onEmail(value: string): void;
+  onMessage(message: Message): void;
+  onSignedUp(): Promise<void>;
+}) {
+  const [brandName, setBrandName] = useState('');
+  const [fullName, setFullName] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    onMessage(null);
+    try {
+      await techPackApiClient.signupSelfServeTrial({
+        organizationName: brandName.trim(),
+        displayName: fullName.trim(),
+        email: email.trim(),
+        password,
+      });
+      setPassword('');
+      await onSignedUp();
+    } catch (failure) {
+      onMessage({
+        tone: 'error',
+        text: failure instanceof ApiRequestError && failure.status < 500 ? failure.message : ACCOUNT.signUpFailed,
+      });
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Form onSubmit={submit} className="flex flex-col gap-5">
+      <TextField
+        label="Brand name"
+        autoComplete="organization"
+        isRequired
+        minLength={2}
+        maxLength={80}
+        value={brandName}
+        onChange={setBrandName}
+      />
+      <TextField
+        label="Full name"
+        autoComplete="name"
+        isRequired
+        minLength={2}
+        maxLength={80}
+        value={fullName}
+        onChange={setFullName}
+      />
+      <TextField label="Email" type="email" autoComplete="username" isRequired value={email} onChange={onEmail} />
+      <TextField
+        label="Choose a password"
+        type="password"
+        autoComplete="new-password"
+        isRequired
+        minLength={10}
+        maxLength={128}
+        description={ACCOUNT.passwordRule}
+        value={password}
+        onChange={setPassword}
+      />
+      <Button type="submit" variant="primary" isDisabled={busy} className="self-start">
+        {busy ? ACCOUNT.creatingWorkspace : ACCOUNT.startFreeTrial}
       </Button>
     </Form>
   );

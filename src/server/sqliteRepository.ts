@@ -1275,6 +1275,11 @@ export class SqliteTechPackStore
     if (actor.role === 'customer' && actor.brandRole === 'viewer') {
       throw new AuthorizationError(`Viewer accounts cannot ${action}.`);
     }
+    if (actor.role === 'customer' && actor.billingReadOnly) {
+      throw new AuthorizationError(
+        `Your trial has ended or your subscription is inactive. Upgrade your plan in Account to ${action}.`,
+      );
+    }
   }
 
   async createProject(actor: ActorIdentity, input: CreateProjectInput): Promise<TechPackProject> {

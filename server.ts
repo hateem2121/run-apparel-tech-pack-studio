@@ -40,6 +40,7 @@ import {
   buildBatchExportZip,
   buildBatchLineSheetPdf,
 } from './src/server/batchExportService';
+import { BillingService } from './src/server/billingService';
 import {
   EphemeralFilesystemR2Driver,
   type IR2CompatibleObjectStorageDriver,
@@ -64,8 +65,10 @@ import {
   DEV_FIXTURE_IDENTITIES,
   identityAccessService,
   isDevAuthFixturesAllowed,
+  isSelfServeSignupAllowed,
   RateLimitError,
   resolveDevelopmentActor,
+  SeatLimitExceededError,
 } from './src/services/authService';
 import { backupRestoreService } from './src/services/backupService';
 import type {
@@ -267,6 +270,17 @@ export function handleApiError(res: Response, err: unknown): void {
     res.status(409).json({ error: err.message, code: 'CONFLICT' });
     return;
   }
+  if (err instanceof SeatLimitExceededError) {
+    res.status(409).json({
+      error: err.message,
+      code: err.code,
+      usedSeats: err.usedSeats,
+      seatLimit: err.seatLimit,
+      activeMembers: err.activeMembers,
+      pendingInvitations: err.pendingInvitations,
+    });
+    return;
+  }
   if (isUnexpectedInternalError(err)) {
     console.error('[RUN Studio API 500]', err);
     res.status(500).json({
@@ -317,6 +331,7 @@ export function createTechPackExpressApp(options?: {
   projectStore?: SqliteTechPackStore;
   r2Driver?: IR2CompatibleObjectStorageDriver;
   accountService?: AccountSessionService;
+  billingService?: BillingService;
   assetService?: ProjectAssetStorageService;
   workflowService?: SubmissionWorkflowService;
   autoBackup?: AutoBackupService | null;
@@ -327,6 +342,7 @@ export function createTechPackExpressApp(options?: {
   const activeR2 = options?.r2Driver ?? r2PreviewStore;
   const env = options?.env ?? process.env;
   const activeAccountSvc = options?.accountService ?? new AccountSessionService(activeStore.driver, { env });
+  const activeBillingSvc = options?.billingService ?? new BillingService(activeStore.driver, { env });
   const emailDeliveryMode = activeAccountSvc.emailAdapter.isProductionProviderVerified
     ? 'email'
     : env.NODE_ENV === 'production'
@@ -340,7 +356,14 @@ export function createTechPackExpressApp(options?: {
   const app = express();
   app.disable('x-powered-by');
   app.use(compression({ threshold: 1024 }));
-  app.use(express.json({ limit: '8mb' }));
+  app.use(
+    express.json({
+      limit: '8mb',
+      verify: (req, _res, buf) => {
+        (req as Request & { rawBody?: Buffer }).rawBody = buf;
+      },
+    }),
+  );
   // Express 5 leaves req.body undefined when a request has no JSON payload; normalize to {} for route compatibility.
   app.use((req, _res, next) => {
     if (req.body === undefined) req.body = {};
@@ -454,6 +477,7 @@ export function createTechPackExpressApp(options?: {
       const baseResponse = {
         product: 'RUN APPAREL Tech Pack Studio',
         emailDeliveryMode,
+        selfServeSignupEnabled: isSelfServeSignupAllowed(env),
         authenticated: authMode === 'session_cookie',
         authMode,
         csrfToken,
@@ -521,6 +545,7 @@ export function createTechPackExpressApp(options?: {
     apiRoute(async (req, res) => {
       const bootstrapStatus = await activeAccountSvc.getBootstrapStatus(env);
       const devFixturesEnabled = isDevAuthFixturesAllowed(env);
+      const selfServeSignupEnabled = isSelfServeSignupAllowed(env);
       const cookies = parseCookiesHeader(req.header('cookie'));
       const rawSessionToken = cookies[SESSION_COOKIE_NAME];
 
@@ -531,6 +556,7 @@ export function createTechPackExpressApp(options?: {
           res.status(401).json({
             authenticated: false,
             authMode: 'unauthenticated',
+            selfServeSignupEnabled,
             devAuthFixturesEnabled: devFixturesEnabled,
             bootstrapStatus: formatBootstrapStatus(bootstrapStatus, false),
             error: 'Session expired, revoked, or account suspended.',
@@ -541,6 +567,7 @@ export function createTechPackExpressApp(options?: {
         res.json({
           authenticated: true,
           authMode: 'session_cookie',
+          selfServeSignupEnabled,
           actor: validated.actor,
           csrfToken: validated.csrfToken,
           activeSessions,
@@ -556,6 +583,7 @@ export function createTechPackExpressApp(options?: {
         res.json({
           authenticated: false,
           authMode: 'development_fixture_preview',
+          selfServeSignupEnabled,
           actor,
           devAuthFixturesEnabled: true,
           bootstrapStatus: formatBootstrapStatus(bootstrapStatus, actor.role === 'admin'),
@@ -566,9 +594,35 @@ export function createTechPackExpressApp(options?: {
       res.status(401).json({
         authenticated: false,
         authMode: 'unauthenticated',
+        selfServeSignupEnabled,
         devAuthFixturesEnabled: false,
         bootstrapStatus: formatBootstrapStatus(bootstrapStatus, false),
       });
+    }),
+  );
+
+  // Self-Serve 14-Day Free Trial Signup (gated by ALLOW_SELF_SERVE_SIGNUP + per-IP rate limiting)
+  app.post(
+    '/api/v1/auth/signup',
+    apiRoute(async (req, res) => {
+      const { organizationName, brandName, displayName, email, password } = req.body ?? {};
+      const cookies = parseCookiesHeader(req.header('cookie'));
+      const result = await activeAccountSvc.signupSelfServeTrial(
+        {
+          organizationName: String(organizationName ?? brandName ?? ''),
+          displayName: String(displayName ?? ''),
+          email: String(email ?? ''),
+          password: String(password ?? ''),
+          ipAddress: req.ip || '127.0.0.1',
+          userAgent: req.header('user-agent') || 'unknown',
+        },
+        env,
+      );
+      if (cookies[SESSION_COOKIE_NAME]) {
+        await activeAccountSvc.revokeSessionByRawToken(cookies[SESSION_COOKIE_NAME]);
+      }
+
+      sendSessionAuthResponse(req, res, result, 201);
     }),
   );
 
@@ -830,6 +884,56 @@ export function createTechPackExpressApp(options?: {
     authedRoute(async (req, res, actor) => {
       const invitation = await activeAccountSvc.revokeBrandTeamInvitation(actor, req.params.id);
       res.json({ invitation });
+    }),
+  );
+
+  // Workspace Plan & Stripe-Ready Billing Routes
+  app.get(
+    '/api/v1/billing/summary',
+    authedRoute(async (_req, res, actor) => {
+      const summary = await activeBillingSvc.getBillingSummary(actor);
+      res.json({ billing: summary });
+    }),
+  );
+
+  app.post(
+    '/api/v1/billing/checkout',
+    authedRoute(async (req, res, actor) => {
+      const { planTier, billingCycle } = req.body ?? {};
+      const requestBaseUrl =
+        env.PUBLIC_APP_URL ||
+        env.APP_BASE_URL ||
+        (req.header('host') ? `${isRequestHttps(req, env) ? 'https' : 'http'}://${req.header('host')}` : undefined);
+      const result = await activeBillingSvc.createCheckoutSession(actor, {
+        planTier: String(planTier ?? ''),
+        billingCycle: billingCycle !== undefined ? String(billingCycle) : undefined,
+        returnBaseUrl: requestBaseUrl,
+      });
+      res.json(result);
+    }),
+  );
+
+  app.post(
+    '/api/v1/billing/portal',
+    authedRoute(async (req, res, actor) => {
+      const requestBaseUrl =
+        env.PUBLIC_APP_URL ||
+        env.APP_BASE_URL ||
+        (req.header('host') ? `${isRequestHttps(req, env) ? 'https' : 'http'}://${req.header('host')}` : undefined);
+      const result = await activeBillingSvc.createPortalSession(actor, {
+        returnBaseUrl: requestBaseUrl,
+      });
+      res.json(result);
+    }),
+  );
+
+  app.post(
+    '/api/v1/billing/webhook',
+    apiRoute(async (req, res) => {
+      const rawBody =
+        (req as Request & { rawBody?: Buffer }).rawBody ?? Buffer.from(JSON.stringify(req.body ?? {}), 'utf8');
+      const result = await activeBillingSvc.processWebhook(rawBody, req.header('stripe-signature'));
+      res.status(200).json(result);
     }),
   );
 

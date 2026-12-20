@@ -77,6 +77,8 @@ import type {
   AccountProfileRecord,
   ActiveSessionSummary,
   ActorIdentity,
+  BillingCycle,
+  BillingSummary,
   CreateProjectInput,
   CreateTemplateDraftInput,
   DevOutboxEmailRecord,
@@ -117,7 +119,11 @@ export function setActiveFixtureKey(key: string): void {
 const unauthorizedListeners = new Set<() => void>();
 
 function shouldNotifyUnauthorized(path: string): boolean {
-  return !path.startsWith('/api/v1/auth/session') && !path.startsWith('/api/v1/auth/login');
+  return (
+    !path.startsWith('/api/v1/auth/session') &&
+    !path.startsWith('/api/v1/auth/login') &&
+    !path.startsWith('/api/v1/auth/signup')
+  );
 }
 
 export function registerUnauthorizedHandler(listener: () => void): () => void {
@@ -397,6 +403,7 @@ export const techPackApiClient = {
       };
       tablesInitialized?: string[];
       appliedMigrations?: string[];
+      selfServeSignupEnabled?: boolean;
       authenticated: boolean;
       authMode: 'session_cookie' | 'development_fixture_preview' | 'unauthenticated';
       csrfToken?: string;
@@ -419,6 +426,7 @@ export const techPackApiClient = {
     return apiRequest<{
       authenticated: boolean;
       authMode: 'session_cookie' | 'development_fixture_preview' | 'unauthenticated';
+      selfServeSignupEnabled?: boolean;
       actor: ActorIdentity;
       csrfToken?: string;
       activeSessions?: ActiveSessionSummary[];
@@ -450,6 +458,56 @@ export const techPackApiClient = {
     }>('/api/v1/auth/login', {
       method: 'POST',
       body: JSON.stringify(input),
+    });
+  },
+
+  signupSelfServeTrial(input: { organizationName: string; displayName: string; email: string; password: string }) {
+    return apiRequest<{
+      user: AccountProfileRecord;
+      csrfToken: string;
+      sessionId: string;
+    }>('/api/v1/auth/signup', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
+  getBillingSummary() {
+    return apiRequest<{ billing: BillingSummary }>('/api/v1/billing/summary');
+  },
+
+  createBillingCheckout(input: { planTier: 'starter' | 'pro'; billingCycle: BillingCycle }) {
+    return apiRequest<{
+      checkoutUrl: string;
+      sessionId: string;
+      mode: 'stripe' | 'local_test';
+      planTier: 'starter' | 'pro';
+      billingCycle: BillingCycle;
+    }>('/api/v1/billing/checkout', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
+  createBillingPortalSession() {
+    return apiRequest<{
+      portalUrl: string;
+      mode: 'stripe' | 'local_test';
+    }>('/api/v1/billing/portal', {
+      method: 'POST',
+    });
+  },
+
+  sendBillingWebhookEvent(payload: Record<string, unknown>) {
+    return apiRequest<{
+      received: true;
+      duplicate: boolean;
+      eventId: string;
+      eventType: string;
+      organizationId: string | null;
+    }>('/api/v1/billing/webhook', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     });
   },
 

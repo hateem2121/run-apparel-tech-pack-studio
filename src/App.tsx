@@ -304,6 +304,7 @@ export default function App() {
     'unauthenticated',
   );
   const [devAuthFixturesEnabled, setDevAuthFixturesEnabled] = useState<boolean>(false);
+  const [selfServeSignupEnabled, setSelfServeSignupEnabled] = useState<boolean>(true);
   const [emailDeliveryMode, setEmailDeliveryMode] = useState<'email' | 'development_outbox' | 'unavailable'>(
     'unavailable',
   );
@@ -618,6 +619,7 @@ export default function App() {
       setAccountKnown(true);
       setAuthMode(status.authMode || (status.activeActor ? 'session_cookie' : 'unauthenticated'));
       setDevAuthFixturesEnabled(Boolean(status.devAuthFixturesEnabled));
+      setSelfServeSignupEnabled(status.selfServeSignupEnabled !== false);
       setEmailDeliveryMode(status.emailDeliveryMode ?? 'unavailable');
       if (status.bootstrapStatus) setBootstrapStatus(status.bootstrapStatus);
       setAvailableFixtures(status.availableDevFixtures || []);
@@ -1367,8 +1369,12 @@ export default function App() {
     }
   };
 
-  // Everyone the server lets start a pack: not factory accounts (createProject, 30 Nov decision).
-  const canCreatePacks = Boolean(activeActor) && activeActor?.role !== 'factory';
+  // Everyone the server lets start a pack: not factory accounts, viewers, or expired/cancelled trials.
+  const canCreatePacks =
+    Boolean(activeActor) &&
+    activeActor?.role !== 'factory' &&
+    !activeActor?.billingReadOnly &&
+    !(activeActor?.role === 'customer' && activeActor?.brandRole === 'viewer');
 
   const handleSaveProjectRef = useRef(handleSaveProject);
   handleSaveProjectRef.current = handleSaveProject;
@@ -1381,6 +1387,8 @@ export default function App() {
       !sessionExpiredOpen &&
       projectDraftRef.current?.lifecycleState !== 'archived' &&
       currentActorRef.current?.role !== 'factory' &&
+      !currentActorRef.current?.billingReadOnly &&
+      !(currentActorRef.current?.role === 'customer' && currentActorRef.current?.brandRole === 'viewer') &&
       !(
         (currentActorRef.current?.role === 'staff' || currentActorRef.current?.role === 'admin') &&
         projectDraftRef.current?.organizationId !== currentActorRef.current?.organizationId
@@ -1575,6 +1583,7 @@ export default function App() {
                   <SignInPage
                     emailDeliveryMode={emailDeliveryMode}
                     bootstrapStatus={bootstrapStatus}
+                    selfServeSignupEnabled={selfServeSignupEnabled}
                     notice={signInNotice}
                     onAuthChanged={async () => {
                       setSignInNotice(null);
@@ -1601,6 +1610,20 @@ export default function App() {
 
             {activeNav === 'workspace' && activeActor && (
               <div className="space-y-6">
+                {activeActor.billingReadOnly && (
+                  <section
+                    role="status"
+                    data-testid="billing-readonly-banner"
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-surface p-4 text-text sm:p-5"
+                  >
+                    <p className="text-label">
+                      Your trial has ended. You can still view and export tech packs, but editing needs a paid plan.
+                    </p>
+                    <Button variant="secondary" size="small" onPress={() => setActiveNav('account')}>
+                      Upgrade plan
+                    </Button>
+                  </section>
+                )}
                 {activeActor.role === 'admin' && (
                   <section
                     aria-label="Administration"

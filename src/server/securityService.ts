@@ -8,7 +8,14 @@ import {
   type WorkspaceRole,
   WorkspaceRoleSchema,
 } from '../domain/schemas';
-import { AuthenticationError, AuthorizationError, CsrfValidationError, RateLimitError } from '../services/authService';
+import {
+  AuthenticationError,
+  AuthorizationError,
+  CsrfValidationError,
+  isSelfServeSignupAllowed,
+  RateLimitError,
+  SeatLimitExceededError,
+} from '../services/authService';
 import type {
   AccountProfileRecord,
   ActiveSessionSummary,
@@ -17,6 +24,13 @@ import type {
   InvitationRecord,
   TeamMemberSummary,
 } from '../services/contracts';
+import {
+  computeBillingReadOnly,
+  normalizePlanTier,
+  normalizeSubscriptionStatus,
+  TRIAL_DURATION_DAYS,
+  TRIAL_SEAT_LIMIT,
+} from './billingService';
 import type { ID1CompatibleSqlDriver } from './cloudStorageAbstraction';
 
 export const SESSION_COOKIE_NAME = 'run_tp_session';
@@ -535,6 +549,7 @@ export class AccountSessionService {
   public readonly emailAdapter: IEmailDeliveryAdapter;
   public readonly rateLimiter: AuthRateLimiter;
   public readonly ipRateLimiter: AuthRateLimiter;
+  public readonly signupIpRateLimiter: AuthRateLimiter;
   private readonly env: NodeJS.ProcessEnv;
 
   constructor(
@@ -543,6 +558,7 @@ export class AccountSessionService {
       emailAdapter?: IEmailDeliveryAdapter;
       rateLimiter?: AuthRateLimiter;
       ipRateLimiter?: AuthRateLimiter;
+      signupIpRateLimiter?: AuthRateLimiter;
       env?: NodeJS.ProcessEnv;
     },
   ) {
@@ -550,6 +566,7 @@ export class AccountSessionService {
     this.emailAdapter = options?.emailAdapter ?? new SqliteDevEmailCaptureAdapter(driver, this.env);
     this.rateLimiter = options?.rateLimiter ?? new AuthRateLimiter(6, 60_000, 10_000);
     this.ipRateLimiter = options?.ipRateLimiter ?? new AuthRateLimiter(20, 60_000, 10_000);
+    this.signupIpRateLimiter = options?.signupIpRateLimiter ?? new AuthRateLimiter(5, 60_000, 10_000);
   }
 
   private async recordAudit(event: {
@@ -1099,6 +1116,142 @@ export class AccountSessionService {
   }
 
   /**
+   * Provisions a new self-serve customer brand workspace on a 14-day free trial
+   * with a default 3-seat cap and an active Brand owner user.
+   */
+  async signupSelfServeTrial(
+    input: {
+      organizationName: string;
+      displayName: string;
+      email: string;
+      password: string;
+      ipAddress?: string;
+      userAgent?: string;
+    },
+    env: NodeJS.ProcessEnv = this.env,
+  ): Promise<{
+    user: AccountProfileRecord;
+    rawSessionToken: string;
+    csrfToken: string;
+    sessionId: string;
+    trialEndsAt: string;
+    seatLimit: number;
+  }> {
+    if (!isSelfServeSignupAllowed(env)) {
+      throw new AuthorizationError('Self-serve workspace signup is currently disabled.');
+    }
+
+    const ip = (input.ipAddress || 'local').trim() || 'local';
+    this.signupIpRateLimiter.checkAndRecordAttempt(`signup-ip:${ip}`);
+
+    const organizationName = (input.organizationName ?? '').trim();
+    if (organizationName.length < 2 || organizationName.length > 80) {
+      throw new Error('Brand name must be between 2 and 80 characters.');
+    }
+
+    const displayName = (input.displayName ?? '').trim();
+    if (displayName.length < 2 || displayName.length > 80) {
+      throw new Error('Full name must be between 2 and 80 characters.');
+    }
+
+    const email = (input.email ?? '').trim().toLowerCase();
+    if (!email.includes('@') || /\s/.test(email) || email.split('@')[1]?.indexOf('.') === -1) {
+      throw new Error('Enter a valid email address.');
+    }
+
+    validatePasswordStrength(input.password);
+
+    const existingUser = await this.driver
+      .prepare('SELECT id FROM users WHERE email = ?')
+      .bind(email)
+      .first<{ id: string }>();
+    if (existingUser) {
+      throw new Error('An account with that email address already exists. Sign in or reset your password instead.');
+    }
+
+    const { passwordHashHex, saltHex } = await hashPasswordScrypt(input.password);
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const trialEndsAt = new Date(now.getTime() + TRIAL_DURATION_DAYS * 24 * 3600 * 1000).toISOString();
+    const organizationId = `org_trial_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const slugBase = organizationName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 40);
+    const slug = `${slugBase || 'brand'}-${crypto.randomBytes(4).toString('hex')}`;
+    const userId = `usr_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+
+    await this.driver.batch([
+      this.driver
+        .prepare(
+          `INSERT INTO organizations (
+            id, name, slug, organization_type, status,
+            plan_tier, subscription_status, trial_ends_at, seat_limit, billing_cycle,
+            created_at, updated_at
+          ) VALUES (?, ?, ?, 'customer', 'active', 'trial', 'trialing', ?, ?, 'monthly', ?, ?)`,
+        )
+        .bind(organizationId, organizationName, slug, trialEndsAt, TRIAL_SEAT_LIMIT, nowIso, nowIso),
+      this.driver
+        .prepare(
+          `INSERT INTO users (
+            id, email, display_name, password_hash, password_salt, role, brand_role,
+            organization_id, organization_name, status, is_org_owner, created_at, updated_at, last_login_at
+          ) VALUES (?, ?, ?, ?, ?, 'customer', 'owner', ?, ?, 'active', 1, ?, ?, ?)`,
+        )
+        .bind(
+          userId,
+          email,
+          displayName,
+          passwordHashHex,
+          saltHex,
+          organizationId,
+          organizationName,
+          nowIso,
+          nowIso,
+          nowIso,
+        ),
+    ]);
+
+    await this.recordAudit({
+      actorUserId: userId,
+      actorRole: 'customer',
+      organizationId,
+      action: 'auth.self_serve_signup',
+      summary: `Self-serve 14-day trial workspace created for ${organizationName} (${email})`,
+      metadata: { planTier: 'trial', seatLimit: TRIAL_SEAT_LIMIT, trialEndsAt },
+    });
+
+    const session = await this.createSessionInternal({
+      userId,
+      role: 'customer',
+      organizationId,
+      ipAddress: input.ipAddress,
+      userAgent: input.userAgent,
+    });
+
+    return {
+      user: {
+        id: userId,
+        email,
+        displayName,
+        role: 'customer',
+        brandRole: 'owner',
+        organizationId,
+        organizationName,
+        isOrgOwner: true,
+        status: 'active',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        lastLoginAt: nowIso,
+      },
+      ...session,
+      trialEndsAt,
+      seatLimit: TRIAL_SEAT_LIMIT,
+    };
+  }
+
+  /**
    * Cancels a pending invitation (Admin only).
    */
   async cancelInvitation(actor: ActorIdentity, invitationId: string): Promise<InvitationRecord> {
@@ -1343,9 +1496,14 @@ export class AccountSessionService {
           u.organization_id,
           u.organization_name,
           u.is_org_owner,
-          u.status as user_status
+          u.status as user_status,
+          o.organization_type as org_type,
+          o.plan_tier as org_plan_tier,
+          o.subscription_status as org_subscription_status,
+          o.trial_ends_at as org_trial_ends_at
          FROM sessions s
          INNER JOIN users u ON u.id = s.user_id
+         LEFT JOIN organizations o ON o.id = u.organization_id
          WHERE s.token_hash = ?`,
       )
       .bind(tokenHash)
@@ -1363,6 +1521,10 @@ export class AccountSessionService {
         organization_name: string;
         is_org_owner?: number;
         user_status: 'active' | 'suspended' | 'pending_activation';
+        org_type?: string | null;
+        org_plan_tier?: string | null;
+        org_subscription_status?: string | null;
+        org_trial_ends_at?: string | null;
       }>();
 
     if (!row) {
@@ -1388,6 +1550,14 @@ export class AccountSessionService {
     const nowIso = new Date().toISOString();
     await this.driver.prepare('UPDATE sessions SET last_active_at = ? WHERE id = ?').bind(nowIso, row.session_id).run();
 
+    const billingReadOnly =
+      row.role === 'customer' &&
+      computeBillingReadOnly({
+        organizationType: row.org_type ?? 'customer',
+        subscriptionStatus: row.org_subscription_status,
+        trialEndsAt: row.org_trial_ends_at,
+      });
+
     return {
       actor: {
         userId: row.user_id,
@@ -1401,6 +1571,10 @@ export class AccountSessionService {
         isOrgOwner: Boolean(row.is_org_owner),
         sessionId: row.session_id,
         accountStatus: row.user_status,
+        billingReadOnly,
+        planTier: row.role === 'customer' ? normalizePlanTier(row.org_plan_tier) : undefined,
+        subscriptionStatus:
+          row.role === 'customer' ? normalizeSubscriptionStatus(row.org_subscription_status) : undefined,
       },
       csrfToken: row.csrf_token,
       sessionId: row.session_id,
@@ -1995,6 +2169,68 @@ export class AccountSessionService {
       .first<{ id: string }>();
     if (existingUser) {
       throw new Error('An account with that email address already exists.');
+    }
+
+    const orgRow = await this.driver
+      .prepare(
+        `SELECT organization_type, subscription_status, trial_ends_at, seat_limit
+         FROM organizations
+         WHERE id = ?`,
+      )
+      .bind(actor.organizationId)
+      .first<{
+        organization_type: string;
+        subscription_status: string | null;
+        trial_ends_at: string | null;
+        seat_limit: number | null;
+      }>();
+
+    if (
+      orgRow &&
+      computeBillingReadOnly({
+        organizationType: orgRow.organization_type,
+        subscriptionStatus: orgRow.subscription_status,
+        trialEndsAt: orgRow.trial_ends_at,
+      })
+    ) {
+      throw new AuthorizationError('Your trial has ended. Upgrade your plan before inviting more teammates.');
+    }
+
+    const seatLimit = Math.max(1, Number(orgRow?.seat_limit ?? 25));
+    const seatCheckNowIso = new Date().toISOString();
+    const activeMembersRow = await this.driver
+      .prepare("SELECT COUNT(*) as cnt FROM users WHERE organization_id = ? AND status = 'active'")
+      .bind(actor.organizationId)
+      .first<{ cnt: number }>();
+    const pendingInvitesRow = await this.driver
+      .prepare(
+        `SELECT COUNT(*) as cnt
+         FROM invitations
+         WHERE organization_id = ? AND role = 'customer' AND status = 'pending' AND expires_at > ?`,
+      )
+      .bind(actor.organizationId, seatCheckNowIso)
+      .first<{ cnt: number }>();
+
+    const activeMembers = Number(activeMembersRow?.cnt ?? 0);
+    const pendingInvitations = Number(pendingInvitesRow?.cnt ?? 0);
+    const usedSeats = activeMembers + pendingInvitations;
+
+    if (usedSeats >= seatLimit) {
+      await this.recordAudit({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'billing.seat_limit_rejected',
+        summary: `Rejected teammate invite for ${email}: ${usedSeats} of ${seatLimit} seats used`,
+        metadata: { usedSeats, seatLimit, activeMembers, pendingInvitations },
+      });
+      throw new SeatLimitExceededError({
+        message: `Your workspace is using ${usedSeats} of ${seatLimit} seats. Upgrade your plan or revoke a pending invite before inviting another teammate.`,
+        usedSeats,
+        seatLimit,
+        activeMembers,
+        pendingInvitations,
+      });
     }
 
     if (input.expiresInHours !== undefined && !Number.isFinite(input.expiresInHours)) {

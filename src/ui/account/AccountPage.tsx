@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Check } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { BrandRole } from '../../domain/schemas';
-import { techPackApiClient } from '../../services/apiClient';
+import { ApiRequestError, techPackApiClient } from '../../services/apiClient';
 import type {
   ActiveSessionSummary,
   ActorIdentity,
+  BillingCycle,
+  BillingSummary,
   InvitationRecord,
   TeamMemberSummary,
 } from '../../services/contracts';
@@ -67,6 +70,17 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
   const [teamMembers, setTeamMembers] = useState<TeamMemberSummary[]>([]);
   const [teamInvitations, setTeamInvitations] = useState<InvitationRecord[]>([]);
   const [teamFailed, setTeamFailed] = useState(false);
+  const [billing, setBilling] = useState<BillingSummary | null>(null);
+  const [billingFailed, setBillingFailed] = useState(false);
+  const [billingBusy, setBillingBusy] = useState(false);
+  const [selectedCycle, setSelectedCycle] = useState<BillingCycle>('monthly');
+  const [pendingLocalCheckout, setPendingLocalCheckout] = useState<{
+    sessionId: string;
+    planTier: 'starter' | 'pro';
+    billingCycle: BillingCycle;
+  } | null>(null);
+  const [seatLimitPrompt, setSeatLimitPrompt] = useState<string | null>(null);
+  const billingSectionRef = useRef<HTMLElement>(null);
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteBrandRole, setInviteBrandRole] = useState<'editor' | 'viewer'>('editor');
   const [inviteBusy, setInviteBusy] = useState(false);
@@ -78,6 +92,18 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
   const [confirmTransferMember, setConfirmTransferMember] = useState<TeamMemberSummary | null>(null);
 
   const activeSeatCount = teamMembers.filter((member) => member.status === 'active').length;
+
+  const loadBilling = useCallback(async () => {
+    if (!isCustomerTeamView) return;
+    setBillingFailed(false);
+    try {
+      const res = await techPackApiClient.getBillingSummary();
+      setBilling(res.billing);
+      setSelectedCycle(res.billing.billingCycle);
+    } catch {
+      setBillingFailed(true);
+    }
+  }, [isCustomerTeamView]);
 
   const loadTeam = useCallback(async () => {
     if (!isCustomerTeamView) return;
@@ -98,7 +124,105 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
 
   useEffect(() => {
     void loadTeam();
-  }, [loadTeam]);
+    void loadBilling();
+  }, [loadTeam, loadBilling]);
+
+  const handleStartCheckout = async (planTier: 'starter' | 'pro') => {
+    setBillingBusy(true);
+    setMessage(null);
+    setPendingLocalCheckout(null);
+    try {
+      const res = await techPackApiClient.createBillingCheckout({ planTier, billingCycle: selectedCycle });
+      if (res.mode === 'stripe') {
+        window.location.assign(res.checkoutUrl);
+        return;
+      }
+      setPendingLocalCheckout({
+        sessionId: res.sessionId,
+        planTier: res.planTier,
+        billingCycle: res.billingCycle,
+      });
+      setMessage({
+        tone: 'info',
+        text: `Test checkout session ready for ${planTier === 'pro' ? 'Pro' : 'Starter'} (${selectedCycle}). Complete the test upgrade below to apply it.`,
+      });
+    } catch (err) {
+      setMessage({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'We could not start checkout right now. Please try again.',
+      });
+    } finally {
+      setBillingBusy(false);
+    }
+  };
+
+  const handleCompleteLocalCheckout = async () => {
+    if (!pendingLocalCheckout || !billing) return;
+    setBillingBusy(true);
+    setMessage(null);
+    try {
+      await techPackApiClient.sendBillingWebhookEvent({
+        id: `evt_local_${pendingLocalCheckout.sessionId}`,
+        type: 'checkout.session.completed',
+        data: {
+          object: {
+            id: pendingLocalCheckout.sessionId,
+            client_reference_id: billing.organizationId,
+            customer: `cus_local_${billing.organizationId}`,
+            subscription: `sub_local_${pendingLocalCheckout.sessionId}`,
+            metadata: {
+              organizationId: billing.organizationId,
+              planTier: pendingLocalCheckout.planTier,
+              billingCycle: pendingLocalCheckout.billingCycle,
+            },
+          },
+        },
+      });
+      const planLabel = pendingLocalCheckout.planTier === 'pro' ? 'Pro' : 'Starter';
+      setPendingLocalCheckout(null);
+      setSeatLimitPrompt(null);
+      await loadBilling();
+      if (onActorChanged) await onActorChanged();
+      setMessage({
+        tone: 'info',
+        text: `Your workspace is now on the ${planLabel} plan.`,
+      });
+    } catch (err) {
+      setMessage({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'We could not finish the test upgrade. Please try again.',
+      });
+    } finally {
+      setBillingBusy(false);
+    }
+  };
+
+  const handleOpenPortal = async () => {
+    setBillingBusy(true);
+    setMessage(null);
+    try {
+      const res = await techPackApiClient.createBillingPortalSession();
+      if (res.mode === 'stripe') {
+        window.location.assign(res.portalUrl);
+        return;
+      }
+      setMessage({
+        tone: 'info',
+        text: 'Stripe billing portal is available once Stripe keys are configured for this workspace.',
+      });
+    } catch (err) {
+      setMessage({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'We could not open the billing portal right now.',
+      });
+    } finally {
+      setBillingBusy(false);
+    }
+  };
+
+  const scrollToBilling = () => {
+    billingSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   const handleInviteTeammate = async () => {
     const email = inviteEmail.trim();
@@ -108,6 +232,7 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
     }
     setInviteBusy(true);
     setMessage(null);
+    setSeatLimitPrompt(null);
     setLatestInviteToken(null);
     setLatestInviteUrl(null);
     setCopiedInviteLink(false);
@@ -125,8 +250,11 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
         tone: 'info',
         text: `Invitation created for ${res.invitation.email} (${BRAND_ROLE_LABELS[inviteBrandRole]}).`,
       });
-      await loadTeam();
+      await Promise.all([loadTeam(), loadBilling()]);
     } catch (err) {
+      if (err instanceof ApiRequestError && err.status === 409 && err.code === 'SEAT_LIMIT_EXCEEDED') {
+        setSeatLimitPrompt(err.message);
+      }
       setMessage({
         tone: 'error',
         text: err instanceof Error ? err.message : 'We could not send that invitation.',
@@ -152,8 +280,9 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
     setMessage(null);
     try {
       await techPackApiClient.revokeTeamInvitation(invitationId);
+      setSeatLimitPrompt(null);
       setMessage({ tone: 'info', text: 'Invitation revoked.' });
-      await loadTeam();
+      await Promise.all([loadTeam(), loadBilling()]);
     } catch (err) {
       setMessage({
         tone: 'error',
@@ -193,11 +322,12 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
     try {
       await techPackApiClient.removeTeamMember(target.id);
       setConfirmRemoveMember(null);
+      setSeatLimitPrompt(null);
       setMessage({
         tone: 'info',
         text: `${target.displayName} was removed and signed out of all active sessions.`,
       });
-      await loadTeam();
+      await Promise.all([loadTeam(), loadBilling()]);
     } catch (err) {
       setMessage({
         tone: 'error',
@@ -378,6 +508,192 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
 
           {isCustomerTeamView && (
             <section
+              ref={billingSectionRef}
+              aria-labelledby="account-billing"
+              data-testid="plan-billing-section"
+              className="flex flex-col gap-5 rounded-card bg-surface p-5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 id="account-billing" className="text-title font-bold">
+                  {ACCOUNT.billingTitle}
+                </h2>
+                {billing && (
+                  <span data-testid="billing-status-chip">
+                    <StatusChip
+                      tone={billing.isReadOnly || billing.subscriptionStatus === 'past_due' ? 'warning' : 'done'}
+                    >
+                      {billing.subscriptionStatus === 'trialing'
+                        ? `14-day free trial · ${billing.trialDaysRemaining ?? 0} ${(billing.trialDaysRemaining ?? 0) === 1 ? 'day' : 'days'} left`
+                        : billing.subscriptionStatus === 'expired'
+                          ? 'Trial ended · Read-only'
+                          : billing.subscriptionStatus === 'canceled'
+                            ? 'Cancelled · Read-only'
+                            : billing.subscriptionStatus === 'past_due'
+                              ? 'Payment past due'
+                              : billing.planTier === 'starter'
+                                ? `Starter · ${billing.billingCycle === 'annual' ? 'Annual' : 'Monthly'}`
+                                : billing.planTier === 'pro'
+                                  ? `Pro · ${billing.billingCycle === 'annual' ? 'Annual' : 'Monthly'}`
+                                  : 'Active plan'}
+                    </StatusChip>
+                  </span>
+                )}
+              </div>
+
+              {billingFailed ? (
+                <div className="flex flex-col items-start gap-3" data-testid="billing-load-error">
+                  <p role="alert">{ACCOUNT.billingFailed}</p>
+                  <Button onPress={() => void loadBilling()}>Try again</Button>
+                </div>
+              ) : billing ? (
+                <>
+                  <div className="flex flex-col gap-2">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <span className="font-semibold tabular-nums" data-testid="billing-seat-usage">
+                        {`${billing.usedSeatCount} of ${billing.seatLimit} seats used`}
+                      </span>
+                      <span className="text-label text-muted">
+                        {billing.isReadOnly
+                          ? 'Upgrade to resume editing tech packs.'
+                          : billing.usedSeatCount >= billing.seatLimit
+                            ? 'Seat cap reached. Upgrade before inviting more teammates.'
+                            : billing.planTier === 'trial'
+                              ? 'Upgrade before inviting more teammates.'
+                              : `${billing.activeSeatCount} active${billing.pendingInvitationCount > 0 ? `, ${billing.pendingInvitationCount} pending` : ''}`}
+                      </span>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-wash" aria-hidden="true">
+                      <div
+                        className="h-full rounded-full bg-accent"
+                        style={{
+                          width: `${Math.min(100, Math.round((billing.usedSeatCount / Math.max(1, billing.seatLimit)) * 100))}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  {billing.canManageBilling ? (
+                    <>
+                      <fieldset className="inline-flex self-start gap-1 rounded-button bg-wash p-1">
+                        <legend className="sr-only">Billing cycle</legend>
+                        <button
+                          type="button"
+                          aria-pressed={selectedCycle === 'monthly'}
+                          data-testid="billing-cycle-monthly"
+                          onClick={() => setSelectedCycle('monthly')}
+                          className={`min-h-11 rounded-chip px-4 text-label font-semibold transition-colors ${
+                            selectedCycle === 'monthly' ? 'bg-raised text-text' : 'text-muted hover:text-text'
+                          }`}
+                        >
+                          Monthly
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={selectedCycle === 'annual'}
+                          data-testid="billing-cycle-annual"
+                          onClick={() => setSelectedCycle('annual')}
+                          className={`min-h-11 rounded-chip px-4 text-label font-semibold transition-colors ${
+                            selectedCycle === 'annual' ? 'bg-raised text-text' : 'text-muted hover:text-text'
+                          }`}
+                        >
+                          Annual (save 15%)
+                        </button>
+                      </fieldset>
+
+                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                        {billing.plans.map((plan) => {
+                          const isPro = plan.tier === 'pro';
+                          const isCurrent =
+                            billing.planTier === plan.tier &&
+                            billing.subscriptionStatus === 'active' &&
+                            billing.billingCycle === selectedCycle;
+                          const price = selectedCycle === 'annual' ? plan.annualPriceUsd : plan.monthlyPriceUsd;
+                          return (
+                            <div
+                              key={plan.tier}
+                              data-testid={`plan-card-${plan.tier}`}
+                              className={`flex flex-col justify-between gap-5 rounded-card bg-raised p-5 ${
+                                isPro ? 'ring-2 ring-accent' : 'ring-1 ring-line'
+                              }`}
+                            >
+                              <div className="flex flex-col gap-3">
+                                <div className="flex flex-col gap-1">
+                                  <h3 className="text-body font-semibold">{plan.name}</h3>
+                                  <p className="flex items-baseline gap-1.5">
+                                    <span className="text-title font-bold tabular-nums">{`$${price}`}</span>
+                                    <span className="text-label text-muted">/ seat / month</span>
+                                  </p>
+                                </div>
+                                <ul className="flex flex-col gap-2 border-t border-line pt-3 text-label">
+                                  {plan.features.map((feature) => (
+                                    <li key={feature} className="flex items-center gap-2">
+                                      <Check aria-hidden className="size-4 shrink-0 text-accent" strokeWidth={2.5} />
+                                      <span>{feature}</span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+                              <Button
+                                variant={isPro ? 'primary' : 'secondary'}
+                                isDisabled={billingBusy || isCurrent}
+                                data-testid={`btn-select-plan-${plan.tier}`}
+                                onPress={() => void handleStartCheckout(plan.tier)}
+                                className="w-full"
+                              >
+                                {isCurrent ? 'Current plan' : isPro ? 'Upgrade to Pro' : 'Choose Starter'}
+                              </Button>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {pendingLocalCheckout && (
+                        <div
+                          data-testid="local-checkout-confirm"
+                          className="flex flex-wrap items-center justify-between gap-3 rounded-button bg-wash p-4 text-label"
+                        >
+                          <span>
+                            Test checkout ready for{' '}
+                            <span className="font-semibold">
+                              {pendingLocalCheckout.planTier === 'pro' ? 'Pro' : 'Starter'} (
+                              {pendingLocalCheckout.billingCycle})
+                            </span>
+                            .
+                          </span>
+                          <Button
+                            size="small"
+                            variant="secondary"
+                            isDisabled={billingBusy}
+                            data-testid="btn-complete-local-checkout"
+                            onPress={() => void handleCompleteLocalCheckout()}
+                          >
+                            Complete test upgrade
+                          </Button>
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
+                        <Button
+                          variant="link"
+                          isDisabled={billingBusy}
+                          data-testid="btn-manage-billing"
+                          onPress={() => void handleOpenPortal()}
+                        >
+                          {ACCOUNT.manageBilling}
+                        </Button>
+                        <span className="text-label text-muted">{ACCOUNT.poweredByStripe}</span>
+                      </div>
+                    </>
+                  ) : (
+                    <p className="text-label text-muted">{ACCOUNT.billingOwnerOnly}</p>
+                  )}
+                </>
+              ) : null}
+            </section>
+          )}
+
+          {isCustomerTeamView && (
+            <section
               aria-labelledby="account-team"
               data-testid="brand-team-section"
               className="flex flex-col gap-4 rounded-card bg-surface p-5"
@@ -391,10 +707,12 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
                     Everyone in your brand workspace shares access to your team’s tech packs according to their role.
                   </p>
                 </div>
-                {!teamFailed && teamMembers.length > 0 && (
+                {!teamFailed && (billing || teamMembers.length > 0) && (
                   <span data-testid="active-seat-count">
                     <StatusChip tone="todo">
-                      {`${activeSeatCount} ${activeSeatCount === 1 ? 'active seat' : 'active seats'}`}
+                      {billing
+                        ? `${activeSeatCount} ${activeSeatCount === 1 ? 'active seat' : 'active seats'} (${billing.usedSeatCount} of ${billing.seatLimit} used)`
+                        : `${activeSeatCount} ${activeSeatCount === 1 ? 'active seat' : 'active seats'}`}
                     </StatusChip>
                   </span>
                 )}
@@ -516,6 +834,24 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
                           {inviteBusy ? 'Sending…' : 'Send invite'}
                         </Button>
                       </div>
+
+                      {seatLimitPrompt && (
+                        <div
+                          role="alert"
+                          data-testid="seat-limit-upgrade-prompt"
+                          className="flex flex-wrap items-center justify-between gap-3 rounded-button bg-wash p-4 text-label text-text"
+                        >
+                          <span>{seatLimitPrompt}</span>
+                          <Button
+                            size="small"
+                            variant="secondary"
+                            data-testid="btn-seat-limit-upgrade"
+                            onPress={scrollToBilling}
+                          >
+                            Upgrade plan
+                          </Button>
+                        </div>
+                      )}
 
                       {(latestInviteUrl || latestInviteToken) && (
                         <div className="flex flex-col gap-3 rounded-button bg-wash p-4 text-label text-text">
