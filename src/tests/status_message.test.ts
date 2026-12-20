@@ -179,3 +179,13 @@ test('All 19 migrated surfaces use StatusMessage and FilesSection has no polite 
   const costingPage = fs.readFileSync(path.resolve('src/ui/editor/costing/CostingPage.tsx'), 'utf8');
   assert.match(costingPage, /<div\s+role="status"\s+aria-live="polite">/);
 });
+
+test('ImportNewPackDialog uses ResponsiveDialog and persistent StatusMessage without conditional role="alert"', () => {
+  const source = fs.readFileSync(path.resolve('src/ui/home/ImportNewPackDialog.tsx'), 'utf8');
+  assert.match(source, /import\s+\{\s*ResponsiveDialog\s*\}\s+from/);
+  assert.match(source, /import\s+\{\s*StatusMessage\s*\}\s+from/);
+  assert.match(source, /<ResponsiveDialog\b/);
+  assert.match(source, /<StatusMessage\b/);
+  assert.doesNotMatch(source, /useMediaQuery/);
+  assert.doesNotMatch(source, /role="alert"/);
+});

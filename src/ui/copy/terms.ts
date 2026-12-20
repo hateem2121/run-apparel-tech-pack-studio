@@ -439,6 +439,7 @@ export const IMPORT_FLOW = {
   stepMatch: 'Match the columns',
   stepChanges: 'Check the changes',
   stepApply: 'Bring them in',
+  stepReceipt: 'Receipt',
   chooseHelp: 'Add an Excel, CSV, PDF, SVG, image or pack backup file. Up to 5 MB.',
   readHelp: 'Check that we read the right sheet, rows or scan text from your file.',
   matchHelp: 'Pick where the rows go, check the unit, and match each column.',

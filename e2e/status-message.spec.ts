@@ -166,4 +166,62 @@ test.describe('StatusMessage persistent live regions', () => {
     await expect(page.locator('[role="alert"][aria-live="polite"]')).toHaveCount(0);
     await page.screenshot({ path: '/tmp/status-message-pdf-studio.png' });
   });
+
+  test('ImportNewPackDialog keeps persistent StatusMessage nodes mounted across idle -> status -> error transitions', async ({
+    page,
+  }) => {
+    await signInAs(page, 'customer_alpha');
+    await page.goto('/');
+    await page.getByTestId('projects-home').waitFor();
+
+    await page.getByTestId('projects-home').getByRole('button', { name: 'Import tech pack' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Import tech pack' });
+    await dialog.waitFor();
+
+    const statusNode = dialog.locator('[data-testid="import-new-pack-dialog"] > [role="status"][aria-atomic="true"]');
+    const alertNode = dialog.locator('[data-testid="import-new-pack-dialog"] > [role="alert"][aria-atomic="true"]');
+    await expect(statusNode).toHaveCount(1);
+    await expect(alertNode).toHaveCount(1);
+
+    const idleStatus = await expectZeroHeightIdle(statusNode);
+    expect(idleStatus.ariaLive).toBe('polite');
+    const idleAlert = await expectZeroHeightIdle(alertNode);
+    expect(idleAlert.ariaLive).toBe('assertive');
+
+    await statusNode.evaluate((el) => {
+      (el as unknown as Record<string, string>).__statusMarker = 'persistent-onboarding-status';
+    });
+    await alertNode.evaluate((el) => {
+      (el as unknown as Record<string, string>).__alertMarker = 'persistent-onboarding-alert';
+    });
+
+    // Valid file populates the persistent polite status container
+    await dialog.getByTestId('onboarding-import-file-input').setInputFiles({
+      name: 'sizes.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from('POM Code,Point of Measure,Unit,M\nA,Chest,cm,52\n'),
+    });
+
+    await expect(statusNode).toBeVisible({ timeout: 10_000 });
+    await expect(statusNode).toContainText(/1 table found/i);
+    expect(await statusNode.evaluate((el) => (el as unknown as Record<string, string>).__statusMarker)).toBe(
+      'persistent-onboarding-status',
+    );
+    await expectZeroHeightIdle(alertNode);
+
+    // Oversized file populates the persistent assertive alert container without remounting
+    await dialog.getByTestId('onboarding-import-file-input').setInputFiles({
+      name: 'too-big.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.alloc(6 * 1024 * 1024, 'a'),
+    });
+
+    await expect(alertNode).toBeVisible();
+    await expect(alertNode).toContainText(/Could not continue/i);
+    await expect(alertNode).toContainText(/too large/i);
+    expect(await alertNode.evaluate((el) => (el as unknown as Record<string, string>).__alertMarker)).toBe(
+      'persistent-onboarding-alert',
+    );
+    await expectZeroHeightIdle(statusNode);
+  });
 });

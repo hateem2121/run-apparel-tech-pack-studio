@@ -15,6 +15,7 @@ export const IMPORT_STEP_TITLES = [
   IMPORT_FLOW.stepMatch,
   IMPORT_FLOW.stepChanges,
   IMPORT_FLOW.stepApply,
+  IMPORT_FLOW.stepReceipt,
 ] as const;
 
 export function validateImportFileSize(bytes: number): string | null {

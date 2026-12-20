@@ -1,16 +1,15 @@
 import { FileSpreadsheet, Upload } from 'lucide-react';
 import { type ChangeEvent, useRef, useState } from 'react';
 import type { Key } from 'react-aria-components';
-import { useMediaQuery } from '../../components/useMediaQuery';
 import { PRODUCT_CATEGORY_CATALOG } from '../../domain/categories';
 import { MAX_IMPORT_FILE_BYTES, type OnboardingImportInspection } from '../../domain/importSchemas';
 import type { MeasurementUnit, ProductCategoryId } from '../../domain/schemas';
 import { techPackApiClient } from '../../services/apiClient';
 import type { CreateProjectInput } from '../../services/contracts';
 import { Button } from '../components/Button';
-import { Dialog } from '../components/Dialog';
+import { ResponsiveDialog } from '../components/ResponsiveDialog';
 import { Select, SelectItem } from '../components/Select';
-import { Sheet } from '../components/Sheet';
+import { StatusMessage } from '../components/StatusMessage';
 import { TextField } from '../components/TextField';
 import { HOME, KIND_NAMES, NEW_PACK } from '../copy/terms';
 
@@ -71,32 +70,26 @@ export function ImportNewPackDialog({
   onCreateAndImport,
   onImportBackupFile,
 }: ImportNewPackDialogProps) {
-  const phone = useMediaQuery('(max-width: 639px)');
   const onOpenChange = (open: boolean) => {
     if (!open) onClose();
   };
-  const body = (close: () => void) => (
-    <ImportNewPackBody
-      onCancel={close}
-      onCreateAndImport={async (input, payload) => {
-        await onCreateAndImport(input, payload);
-        close();
-      }}
-      onImportBackupFile={async (rawJson) => {
-        await onImportBackupFile(rawJson);
-        close();
-      }}
-    />
-  );
 
-  return phone ? (
-    <Sheet title={HOME.importPack} width="wide" isOpen={isOpen} onOpenChange={onOpenChange}>
-      {body}
-    </Sheet>
-  ) : (
-    <Dialog title={HOME.importPack} size="wide" isOpen={isOpen} onOpenChange={onOpenChange} isDismissable>
-      {body}
-    </Dialog>
+  return (
+    <ResponsiveDialog title={HOME.importPack} size="wide" isOpen={isOpen} onOpenChange={onOpenChange} isDismissable>
+      {(close) => (
+        <ImportNewPackBody
+          onCancel={close}
+          onCreateAndImport={async (input, payload) => {
+            await onCreateAndImport(input, payload);
+            close();
+          }}
+          onImportBackupFile={async (rawJson) => {
+            await onImportBackupFile(rawJson);
+            close();
+          }}
+        />
+      )}
+    </ResponsiveDialog>
   );
 }
 
@@ -225,6 +218,15 @@ function ImportNewPackBody({
   };
 
   const sheetCount = inspection?.sheetCount ?? 0;
+  const inspectionStatus = isInspecting
+    ? 'Reading your file…'
+    : inspection
+      ? sheetCount > 1
+        ? `${sheetCount} sheets found: ${inspection.sheets.map((s) => s.sheetName).join(', ')}`
+        : sheetCount === 1
+          ? `1 table found (${inspection.sheets[0]?.sheetName ?? 'Sheet 1'})`
+          : `Ready to import (${inspection.detectedFormat.toUpperCase()})`
+      : null;
 
   return (
     <div className="flex flex-col gap-6" data-testid="import-new-pack-dialog">
@@ -247,17 +249,11 @@ function ImportNewPackBody({
             <FileSpreadsheet aria-hidden className="size-5 text-muted" />
             <div>
               <p className="m-0 font-semibold text-text">{filePayload ? filePayload.fileName : 'No file chosen yet'}</p>
-              <p className="m-0 text-compact text-muted">
-                {isInspecting
-                  ? 'Reading your file…'
-                  : inspection
-                    ? sheetCount > 1
-                      ? `${sheetCount} sheets found: ${inspection.sheets.map((s) => s.sheetName).join(', ')}`
-                      : sheetCount === 1
-                        ? `1 table found (${inspection.sheets[0]?.sheetName ?? 'Sheet 1'})`
-                        : `Ready to import (${inspection.detectedFormat.toUpperCase()})`
-                    : 'Excel (.xlsx), CSV, TSV, PDF, SVG, or .runpack.json backup (up to 5 MB).'}
-              </p>
+              {!isInspecting && !inspection && (
+                <p className="m-0 text-compact text-muted">
+                  Excel (.xlsx), CSV, TSV, PDF, SVG, or .runpack.json backup (up to 5 MB).
+                </p>
+              )}
             </div>
           </div>
           <Button isDisabled={isInspecting || isCreating} onPress={() => fileInputRef.current?.click()}>
@@ -266,6 +262,17 @@ function ImportNewPackBody({
           </Button>
         </div>
       </div>
+
+      <StatusMessage
+        message={error ?? inspectionStatus}
+        tone={error ? 'error' : inspection ? 'success' : 'info'}
+        title={error ? 'Could not continue.' : undefined}
+        className={
+          error
+            ? 'rounded-card bg-wash px-5 py-4 text-label text-danger'
+            : 'rounded-card bg-surface px-4 py-3 text-label text-text'
+        }
+      />
 
       {filePayload && (
         <div className="grid gap-5 sm:grid-cols-2">
@@ -311,12 +318,6 @@ function ImportNewPackBody({
           <TextField label={NEW_PACK.productName} value={styleName} onChange={setStyleName} />
           <TextField label={NEW_PACK.styleCode} value={styleCode} onChange={setStyleCode} />
         </div>
-      )}
-
-      {error && (
-        <p role="alert" className="m-0 rounded-card bg-wash px-5 py-4 text-text">
-          <span className="font-semibold text-danger">Could not continue.</span> {error}
-        </p>
       )}
 
       <div className="flex flex-wrap items-center justify-end gap-3">

@@ -262,4 +262,70 @@ test.describe('ResponsiveDialog across 640px breakpoint', () => {
     await expect(dialog.getByRole('heading', { name: 'Choose a file' })).toBeVisible();
     await expect(dialog.getByText('resize-check.csv')).toBeHidden();
   });
+
+  test('ImportNewPackDialog preserves filePayload, inspection, inputs, and focus across 640px and 320px resize', async ({
+    page,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== 'desktop', 'resizes viewport explicitly across 640px');
+    await signInAs(page, 'customer_alpha');
+    await page.setViewportSize({ width: 844, height: 844 });
+    await page.goto('/');
+    await page.getByTestId('projects-home').waitFor();
+
+    await page.getByTestId('projects-home').getByRole('button', { name: 'Import tech pack' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Import tech pack' });
+    await expect(dialog).toBeVisible();
+    await assertCenteredDialogLayout(dialog);
+
+    const body = dialog.getByTestId('import-new-pack-dialog');
+    await body.evaluate((el) => {
+      (el as unknown as Record<string, string>).__mountMarker = 'same-tree';
+    });
+
+    await dialog.getByTestId('onboarding-import-file-input').setInputFiles({
+      name: 'Reflow_Hoodie.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from('POM Code,Point of Measure,Unit,M\nA1,Chest Width,cm,54\n'),
+    });
+
+    const productNameInput = dialog.getByRole('textbox', { name: 'Product name' });
+    const styleCodeInput = dialog.getByRole('textbox', { name: 'Style code' });
+    await expect(productNameInput).toBeVisible({ timeout: 10_000 });
+    await expect(dialog.getByText(/1 table found/i)).toBeVisible();
+
+    await productNameInput.fill('Reflow Preserved Hoodie');
+    await styleCodeInput.fill('RFLW-640');
+    await styleCodeInput.focus();
+    await expect(styleCodeInput).toBeFocused();
+
+    // Cross 640px downward to narrow phone sheet (390px)
+    await page.setViewportSize({ width: 390, height: 844 });
+    await assertSheetLayout(dialog);
+    await expect(productNameInput).toHaveValue('Reflow Preserved Hoodie');
+    await expect(styleCodeInput).toHaveValue('RFLW-640');
+    await expect(styleCodeInput).toBeFocused();
+    await expect(dialog.getByText('Reflow_Hoodie.csv')).toBeVisible();
+    await expect(dialog.getByText(/1 table found/i)).toBeVisible();
+    expect(await body.evaluate((el) => (el as unknown as Record<string, string>).__mountMarker)).toBe('same-tree');
+
+    // Reflow to 320px (400% zoom equivalent)
+    await page.setViewportSize({ width: 320, height: 844 });
+    await expect(productNameInput).toHaveValue('Reflow Preserved Hoodie');
+    await expect(styleCodeInput).toHaveValue('RFLW-640');
+    await expect(styleCodeInput).toBeFocused();
+    if (process.env.CAPTURE_SCREENSHOTS === '1') {
+      await page.screenshot({ path: '/tmp/import-new-pack-320px.png', fullPage: false });
+    }
+
+    // Cross 640px back upward to centered dialog (844px)
+    await page.setViewportSize({ width: 844, height: 844 });
+    await assertCenteredDialogLayout(dialog);
+    await expect(productNameInput).toHaveValue('Reflow Preserved Hoodie');
+    await expect(styleCodeInput).toHaveValue('RFLW-640');
+    await expect(styleCodeInput).toBeFocused();
+    expect(await body.evaluate((el) => (el as unknown as Record<string, string>).__mountMarker)).toBe('same-tree');
+    if (process.env.CAPTURE_SCREENSHOTS === '1') {
+      await page.screenshot({ path: '/tmp/import-new-pack-844px.png', fullPage: false });
+    }
+  });
 });

@@ -1,5 +1,5 @@
 import { Check, Download, FileSpreadsheet, Image as ImageIcon, Upload } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { Key } from 'react-aria-components';
 import {
   type BatchImportPreviewPlan,
@@ -35,6 +35,7 @@ import { Select, SelectItem } from '../../components/Select';
 import { StatusChip } from '../../components/StatusChip';
 import { StatusMessage } from '../../components/StatusMessage';
 import { type FlowStep, StepFlow } from '../../components/StepFlow';
+import { Tab, TabList, TabPanel, Tabs } from '../../components/Tabs';
 import { TextField } from '../../components/TextField';
 import { IMPORT_FLOW } from '../../copy/terms';
 import type { StepKey } from '../steps';
@@ -155,6 +156,9 @@ function ImportSteps({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const previewRequest = useRef(0);
   const consumedInitialFileRef = useRef<string | null>(null);
+  const committedRef = useRef(false);
+  const sheetTabsLabelId = useId();
+  const locked = committedJob !== null;
 
   const isMultiSheetWorkbook = Boolean(
     parsedDoc && isSpreadsheet(parsedDoc.detectedFormat) && parsedDoc.sheets.length > 1 && batchSheets.length > 1,
@@ -635,10 +639,10 @@ function ImportSteps({
     ? (batchPreviewPlan?.blockingErrors ?? [])
     : (previewPlan?.blockingErrors ?? []);
 
-  const commitImport = async () => {
-    if (!parsedDoc || loading || !hasRowsToApply) return;
+  const commitImport = async (): Promise<boolean> => {
+    if (!parsedDoc || loading || !hasRowsToApply) return false;
     if (isMultiSheetWorkbook) {
-      if (!batchPreviewPlan) return;
+      if (!batchPreviewPlan) return false;
       setLoading(true);
       setErrorMessage(null);
       setStatusMessage('Bringing all approved sheets into your pack…');
@@ -655,9 +659,14 @@ function ImportSteps({
           readyRows.every(({ action }) => action === 'create_custom_field') &&
             readyRows.some(({ record }) => canApplyImportRow(record, 'create_custom_field')),
         );
+        committedRef.current = true;
         setCommittedJob(res.importJob);
         onProjectUpdated(res.project, res.revisions, res.validationReport);
-        setStatusMessage(null);
+        const rowWord = res.importJob.acceptedRecordsCount === 1 ? 'row' : 'rows';
+        setStatusMessage(
+          `Imported ${res.importJob.acceptedRecordsCount} ${rowWord}. Saved as version ${res.importJob.createdRevisionNumber}.`,
+        );
+        return true;
       } catch (err) {
         setStatusMessage(null);
         if (err instanceof ApiRequestError && err.code === 'CONFLICT') {
@@ -667,13 +676,13 @@ function ImportSteps({
         } else {
           setErrorMessage(err instanceof Error ? err.message : String(err));
         }
+        return false;
       } finally {
         setLoading(false);
       }
-      return;
     }
 
-    if (!previewPlan) return;
+    if (!previewPlan) return false;
     setLoading(true);
     setErrorMessage(null);
     setStatusMessage('Bringing rows into your pack…');
@@ -690,9 +699,14 @@ function ImportSteps({
         readyRows.every(({ action }) => action === 'create_custom_field') &&
           readyRows.some(({ record }) => canApplyImportRow(record, 'create_custom_field')),
       );
+      committedRef.current = true;
       setCommittedJob(res.importJob);
       onProjectUpdated(res.project, res.revisions, res.validationReport);
-      setStatusMessage(null);
+      const rowWord = res.importJob.acceptedRecordsCount === 1 ? 'row' : 'rows';
+      setStatusMessage(
+        `Imported ${res.importJob.acceptedRecordsCount} ${rowWord}. Saved as version ${res.importJob.createdRevisionNumber}.`,
+      );
+      return true;
     } catch (err) {
       setStatusMessage(null);
       if (err instanceof ApiRequestError && err.code === 'CONFLICT') {
@@ -702,52 +716,253 @@ function ImportSteps({
       } else {
         setErrorMessage(err instanceof Error ? err.message : String(err));
       }
+      return false;
     } finally {
       setLoading(false);
     }
   };
 
-  // Done confirmation after commit
-  if (committedJob) {
-    const targetStep = committedExtrasOnly ? 'drawings' : stepForImportDomain(committedJob.targetDomain);
-    return (
-      <div className="flex flex-col gap-5" data-testid="import-done-panel">
-        <div className="flex flex-col gap-2 rounded-card bg-surface p-5">
-          <div className="flex items-center gap-2">
-            <StatusChip tone="done">Imported</StatusChip>
-            <span className="font-mono text-meta text-muted">Version {committedJob.createdRevisionNumber}</span>
-          </div>
-          <p className="text-body font-bold text-text">
-            Brought in {committedJob.acceptedRecordsCount} {committedJob.acceptedRecordsCount === 1 ? 'row' : 'rows'}{' '}
-            from {committedJob.fileName}.
-          </p>
-          <p className="text-label text-muted">
-            Your pack was saved as version {committedJob.createdRevisionNumber}. You can undo this import from More →
-            Past imports.
-          </p>
-        </div>
-        <div className="flex flex-wrap justify-end gap-3">
-          <Button
-            variant="quiet"
-            onPress={() => {
-              onDone();
-              onNavigateToStep(targetStep, committedExtrasOnly);
+  const mappingControls =
+    mappingConfig && parsedDoc ? (
+      <>
+        <div className="grid grid-cols-1 gap-4 rounded-card bg-surface p-5 sm:grid-cols-2">
+          <Select
+            label="Where should these rows go?"
+            value={mappingConfig.targetDomain}
+            isDisabled={loading}
+            onChange={(key) => {
+              if (key === null) return;
+              const nextDomain = String(key) as ImportTargetDomain;
+              if (activeSheet) void suggestMappingFor(activeSheet.sheetId, nextDomain);
+              else updateMapping({ ...mappingConfig, targetDomain: nextDomain });
             }}
           >
-            Open updated step
-          </Button>
-          <Button variant="primary" onPress={onDone}>
-            {IMPORT_FLOW.done}
-          </Button>
+            {Object.entries(TARGET_DOMAIN_LABELS)
+              .filter(([val]) => (val === 'drawing_svg_or_reference') === (parsedDoc.detectedFormat === 'svg'))
+              .map(([val, label]) => (
+                <SelectItem key={val} id={val}>
+                  {label}
+                </SelectItem>
+              ))}
+          </Select>
+
+          {!isMultiSheetWorkbook && parsedDoc.sheets.length > 0 && (
+            <Select
+              label="Which sheet or table?"
+              value={mappingConfig.sheetId}
+              isDisabled={loading}
+              onChange={(key) => {
+                if (key !== null) void suggestMappingFor(String(key));
+              }}
+            >
+              {parsedDoc.sheets.map((s) => (
+                <SelectItem key={s.sheetId} id={s.sheetId}>
+                  {`${s.sheetName}${s.isHiddenSheet ? ' (hidden)' : ''}`}
+                </SelectItem>
+              ))}
+            </Select>
+          )}
+
+          {(mappingConfig.targetDomain === 'measurements_pom' ||
+            mappingConfig.targetDomain === 'materials' ||
+            mappingConfig.targetDomain === 'construction') && (
+            <Select
+              label="Unit for numbers without one"
+              value={mappingConfig.sourceMeasurementUnit ?? '__blank'}
+              isDisabled={loading}
+              onChange={(key) => {
+                if (key === null) return;
+                updateMapping({
+                  ...mappingConfig,
+                  sourceMeasurementUnit: key === '__blank' ? null : (String(key) as MeasurementUnit),
+                });
+              }}
+            >
+              <SelectItem id="__blank">Use the unit in the file</SelectItem>
+              <SelectItem id="cm">Centimetres (cm)</SelectItem>
+              <SelectItem id="mm">Millimetres (mm)</SelectItem>
+              <SelectItem id="in">Inches (in)</SelectItem>
+            </Select>
+          )}
+
+          {(() => {
+            const numberFormatLabel = NUMBER_FORMAT_LABELS[mappingConfig.targetDomain];
+            if (!numberFormatLabel) return null;
+            return (
+              <Select
+                label={numberFormatLabel}
+                value={mappingConfig.numberStyle ?? 'auto'}
+                isDisabled={loading}
+                onChange={(key) => {
+                  if (key !== null) {
+                    updateMapping({ ...mappingConfig, numberStyle: String(key) as ImportNumberStyle });
+                  }
+                }}
+              >
+                <SelectItem id="auto">Read clear numbers and flag unclear ones</SelectItem>
+                <SelectItem id="decimal_point">Decimal point (12.5)</SelectItem>
+                <SelectItem id="decimal_comma">Decimal comma (12,5)</SelectItem>
+              </Select>
+            );
+          })()}
         </div>
-      </div>
-    );
-  }
+
+        {mappingConfig.targetDomain === 'measurements_pom' && (
+          <div className="rounded-card bg-surface p-3">
+            <CheckboxRow
+              label={`Convert new measurements to this pack’s unit (${project.baseMeasurementUnit})`}
+              isSelected={mappingConfig.convertToProjectBaseUnit}
+              isDisabled={loading}
+              onChange={(convertToProjectBaseUnit) => updateMapping({ ...mappingConfig, convertToProjectBaseUnit })}
+            />
+          </div>
+        )}
+
+        {activeSheet && isSpreadsheet(parsedDoc.detectedFormat) && activeSheet.headers.length > 0 && (
+          <details className="rounded-card bg-surface p-4">
+            <summary className="min-h-11 cursor-pointer py-2 text-label font-semibold text-text">
+              Column names row (currently row {activeSheet.detectedHeaderRowIndex + 1})
+            </summary>
+            <div className="mt-3 flex flex-wrap items-end gap-3">
+              <TextField
+                label="Row number with column names"
+                inputMode="numeric"
+                value={headerRowDraft}
+                isReadOnly={loading || readOnly}
+                onChange={setHeaderRowDraft}
+              />
+              <Button isDisabled={loading || readOnly} onPress={() => void handleChangeHeaderRow()}>
+                Use this row
+              </Button>
+            </div>
+          </details>
+        )}
+
+        {activeSheet && mappingConfig.columnRules.length > 0 && (
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <h4 className="text-body font-bold text-text">Column matches</h4>
+              {savedProfiles.length > 0 && (
+                <div className="min-w-[220px]">
+                  <Select
+                    label="Load saved column matches"
+                    value="__none"
+                    onChange={(key) => {
+                      const prof = savedProfiles.find((p) => p.id === key);
+                      if (!prof) return;
+                      const byHeader = new Map(prof.config.columnRules.map((r) => [r.sourceHeader, r]));
+                      updateMapping({
+                        ...mappingConfig,
+                        sourceMeasurementUnit: null,
+                        selectedRowIndices: undefined,
+                        columnRules: mappingConfig.columnRules.map((rule) => {
+                          const saved = byHeader.get(rule.sourceHeader);
+                          return saved ? { ...saved, sourceColIndex: rule.sourceColIndex } : rule;
+                        }),
+                      });
+                      setStatusMessage(`Loaded saved column matches "${prof.name}".`);
+                    }}
+                  >
+                    <SelectItem id="__none">Choose saved matches…</SelectItem>
+                    {savedProfiles.map((p) => (
+                      <SelectItem key={p.id} id={p.id}>
+                        {p.name}
+                      </SelectItem>
+                    ))}
+                  </Select>
+                </div>
+              )}
+            </div>
+
+            <ul className="flex flex-col gap-3">
+              {mappingConfig.columnRules.map((rule) => {
+                const sample = activeSheet.rows[0]?.cells.find((c) => c.colIndex === rule.sourceColIndex)?.rawValue;
+                const options = TARGET_FIELD_OPTIONS_BY_DOMAIN[mappingConfig.targetDomain] ?? [];
+                return (
+                  <li key={rule.sourceColIndex} className="flex flex-col gap-3 rounded-card bg-surface p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-meta text-muted">
+                          Column {rule.sourceColIndex + 1} · {COLUMN_MATCH_LABELS[rule.matchedByRule]}
+                        </p>
+                        <p className="text-body font-bold text-text [overflow-wrap:anywhere]">{rule.sourceHeader}</p>
+                        {sample && <p className="text-label text-muted [overflow-wrap:anywhere]">Example: {sample}</p>}
+                      </div>
+                      {rule.targetField === 'needs_review_hold' && <StatusChip tone="warning">Needs review</StatusChip>}
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <Select
+                        label={`Pack field for ${rule.sourceHeader}`}
+                        value={rule.targetField}
+                        isDisabled={loading}
+                        onChange={(key) => {
+                          if (key !== null) {
+                            updateColumnRule(rule.sourceColIndex, {
+                              targetField: String(key) as ColumnMappingTargetField,
+                            });
+                          }
+                        }}
+                      >
+                        {options.map((opt) => (
+                          <SelectItem key={opt.value} id={opt.value}>
+                            {opt.label}
+                          </SelectItem>
+                        ))}
+                      </Select>
+
+                      {rule.targetField === 'pom_size_column' && (
+                        <TextField
+                          label="Size in your pack"
+                          placeholder="e.g. M"
+                          value={rule.targetSizeCode ?? ''}
+                          onChange={(val) =>
+                            updateColumnRule(rule.sourceColIndex, { targetSizeCode: val.toUpperCase() })
+                          }
+                        />
+                      )}
+
+                      {rule.targetField === 'custom_field' && (
+                        <TextField
+                          label="Extra field name"
+                          value={rule.customFieldLabel ?? rule.sourceHeader}
+                          onChange={(val) => updateColumnRule(rule.sourceColIndex, { customFieldLabel: val })}
+                        />
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+
+            {!readOnly && (
+              <details className="rounded-card bg-surface p-4">
+                <summary className="min-h-11 cursor-pointer py-2 text-label font-semibold text-text">
+                  Save these column matches for next time
+                </summary>
+                <div className="mt-3 flex flex-wrap items-end gap-3">
+                  <TextField
+                    label="Name for these column matches"
+                    placeholder="e.g. Main hoodie factory sheet"
+                    value={newProfileName}
+                    onChange={setNewProfileName}
+                  />
+                  <Button isDisabled={!newProfileName.trim() || loading} onPress={() => void handleSaveProfile()}>
+                    Save matches
+                  </Button>
+                </div>
+              </details>
+            )}
+          </div>
+        )}
+      </>
+    ) : null;
 
   const steps: FlowStep[] = [
     {
       id: 'choose',
       title: IMPORT_FLOW.stepChoose,
+      isDisabled: locked,
       isComplete: Boolean(!loading && (parsedDoc || pendingBackup || restoredPackName)),
       whyNotComplete: IMPORT_FLOW.needFile,
       content: (
@@ -796,6 +1011,7 @@ function ImportSteps({
     {
       id: 'read',
       title: IMPORT_FLOW.stepRead,
+      isDisabled: locked,
       isComplete: isMultiSheetWorkbook
         ? Boolean(!loading && includedBatchSheets.length > 0)
         : Boolean(!loading && canMapSource && mappingConfig),
@@ -1078,6 +1294,7 @@ function ImportSteps({
     {
       id: 'match',
       title: IMPORT_FLOW.stepMatch,
+      isDisabled: locked,
       isComplete: Boolean(!loading && mappingConfig),
       whyNotComplete: 'Pick how the columns match to go on.',
       content:
@@ -1085,264 +1302,32 @@ function ImportSteps({
           <div className="flex flex-col gap-5" data-testid="import-mapping-stage">
             <p className="text-label text-muted">{IMPORT_FLOW.matchHelp}</p>
 
-            {isMultiSheetWorkbook && (
-              <div className="flex flex-col gap-3 rounded-card bg-surface p-4" data-testid="multisheet-match-tabs">
-                <p className="text-label font-bold text-text">
-                  Review column matches for each included sheet ({includedBatchSheets.length})
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  {includedBatchSheets.map((sheet) => {
-                    const isSelected = sheet.sheetId === mappingConfig.sheetId;
-                    return (
-                      <Button
-                        key={sheet.sheetId}
-                        variant={isSelected ? 'secondary' : 'quiet'}
-                        onPress={() => setActiveBatchSheetId(sheet.sheetId)}
-                      >
-                        <FileSpreadsheet className="size-4" aria-hidden />
-                        {sheet.sheetName} ({TARGET_DOMAIN_LABELS[sheet.mapping.targetDomain]})
-                      </Button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 gap-4 rounded-card bg-surface p-5 sm:grid-cols-2">
-              <Select
-                label="Where should these rows go?"
-                value={mappingConfig.targetDomain}
-                isDisabled={loading}
-                onChange={(key) => {
-                  if (key === null) return;
-                  const nextDomain = String(key) as ImportTargetDomain;
-                  if (activeSheet) void suggestMappingFor(activeSheet.sheetId, nextDomain);
-                  else updateMapping({ ...mappingConfig, targetDomain: nextDomain });
-                }}
-              >
-                {Object.entries(TARGET_DOMAIN_LABELS)
-                  .filter(([val]) => (val === 'drawing_svg_or_reference') === (parsedDoc.detectedFormat === 'svg'))
-                  .map(([val, label]) => (
-                    <SelectItem key={val} id={val}>
-                      {label}
-                    </SelectItem>
-                  ))}
-              </Select>
-
-              {!isMultiSheetWorkbook && parsedDoc.sheets.length > 0 && (
-                <Select
-                  label="Which sheet or table?"
-                  value={mappingConfig.sheetId}
-                  isDisabled={loading}
-                  onChange={(key) => {
-                    if (key !== null) void suggestMappingFor(String(key));
-                  }}
-                >
-                  {parsedDoc.sheets.map((s) => (
-                    <SelectItem key={s.sheetId} id={s.sheetId}>
-                      {`${s.sheetName}${s.isHiddenSheet ? ' (hidden)' : ''}`}
-                    </SelectItem>
-                  ))}
-                </Select>
-              )}
-
-              {(mappingConfig.targetDomain === 'measurements_pom' ||
-                mappingConfig.targetDomain === 'materials' ||
-                mappingConfig.targetDomain === 'construction') && (
-                <Select
-                  label="Unit for numbers without one"
-                  value={mappingConfig.sourceMeasurementUnit ?? '__blank'}
-                  isDisabled={loading}
-                  onChange={(key) => {
-                    if (key === null) return;
-                    updateMapping({
-                      ...mappingConfig,
-                      sourceMeasurementUnit: key === '__blank' ? null : (String(key) as MeasurementUnit),
-                    });
-                  }}
-                >
-                  <SelectItem id="__blank">Use the unit in the file</SelectItem>
-                  <SelectItem id="cm">Centimetres (cm)</SelectItem>
-                  <SelectItem id="mm">Millimetres (mm)</SelectItem>
-                  <SelectItem id="in">Inches (in)</SelectItem>
-                </Select>
-              )}
-
-              {(() => {
-                const numberFormatLabel = NUMBER_FORMAT_LABELS[mappingConfig.targetDomain];
-                if (!numberFormatLabel) return null;
-                return (
-                  <Select
-                    label={numberFormatLabel}
-                    value={mappingConfig.numberStyle ?? 'auto'}
-                    isDisabled={loading}
-                    onChange={(key) => {
-                      if (key !== null) {
-                        updateMapping({ ...mappingConfig, numberStyle: String(key) as ImportNumberStyle });
-                      }
-                    }}
-                  >
-                    <SelectItem id="auto">Read clear numbers and flag unclear ones</SelectItem>
-                    <SelectItem id="decimal_point">Decimal point (12.5)</SelectItem>
-                    <SelectItem id="decimal_comma">Decimal comma (12,5)</SelectItem>
-                  </Select>
-                );
-              })()}
-            </div>
-
-            {mappingConfig.targetDomain === 'measurements_pom' && (
-              <div className="rounded-card bg-surface p-3">
-                <CheckboxRow
-                  label={`Convert new measurements to this pack’s unit (${project.baseMeasurementUnit})`}
-                  isSelected={mappingConfig.convertToProjectBaseUnit}
-                  isDisabled={loading}
-                  onChange={(convertToProjectBaseUnit) => updateMapping({ ...mappingConfig, convertToProjectBaseUnit })}
-                />
-              </div>
-            )}
-
-            {activeSheet && isSpreadsheet(parsedDoc.detectedFormat) && activeSheet.headers.length > 0 && (
-              <details className="rounded-card bg-surface p-4">
-                <summary className="min-h-11 cursor-pointer py-2 text-label font-semibold text-text">
-                  Column names row (currently row {activeSheet.detectedHeaderRowIndex + 1})
-                </summary>
-                <div className="mt-3 flex flex-wrap items-end gap-3">
-                  <TextField
-                    label="Row number with column names"
-                    inputMode="numeric"
-                    value={headerRowDraft}
-                    isReadOnly={loading || readOnly}
-                    onChange={setHeaderRowDraft}
-                  />
-                  <Button isDisabled={loading || readOnly} onPress={() => void handleChangeHeaderRow()}>
-                    Use this row
-                  </Button>
-                </div>
-              </details>
-            )}
-
-            {activeSheet && mappingConfig.columnRules.length > 0 && (
-              <div className="flex flex-col gap-3">
-                <div className="flex flex-wrap items-end justify-between gap-3">
-                  <h4 className="text-body font-bold text-text">Column matches</h4>
-                  {savedProfiles.length > 0 && (
-                    <div className="min-w-[220px]">
-                      <Select
-                        label="Load saved column matches"
-                        value="__none"
-                        onChange={(key) => {
-                          const prof = savedProfiles.find((p) => p.id === key);
-                          if (!prof) return;
-                          const byHeader = new Map(prof.config.columnRules.map((r) => [r.sourceHeader, r]));
-                          updateMapping({
-                            ...mappingConfig,
-                            sourceMeasurementUnit: null,
-                            selectedRowIndices: undefined,
-                            columnRules: mappingConfig.columnRules.map((rule) => {
-                              const saved = byHeader.get(rule.sourceHeader);
-                              return saved ? { ...saved, sourceColIndex: rule.sourceColIndex } : rule;
-                            }),
-                          });
-                          setStatusMessage(`Loaded saved column matches "${prof.name}".`);
-                        }}
-                      >
-                        <SelectItem id="__none">Choose saved matches…</SelectItem>
-                        {savedProfiles.map((p) => (
-                          <SelectItem key={p.id} id={p.id}>
-                            {p.name}
-                          </SelectItem>
-                        ))}
-                      </Select>
-                    </div>
-                  )}
+            {isMultiSheetWorkbook ? (
+              <Tabs selectedKey={mappingConfig.sheetId} onSelectionChange={(key) => setActiveBatchSheetId(String(key))}>
+                <div className="flex flex-col gap-3 rounded-card bg-surface p-4" data-testid="multisheet-match-tabs">
+                  <p id={sheetTabsLabelId} className="text-label font-bold text-text">
+                    Review column matches for each included sheet ({includedBatchSheets.length})
+                  </p>
+                  <TabList aria-labelledby={sheetTabsLabelId}>
+                    {includedBatchSheets.map((sheet) => (
+                      <Tab key={sheet.sheetId} id={sheet.sheetId} className="gap-2">
+                        <FileSpreadsheet className="size-4 shrink-0" aria-hidden />
+                        <span>
+                          {sheet.sheetName} ({TARGET_DOMAIN_LABELS[sheet.mapping.targetDomain]})
+                        </span>
+                      </Tab>
+                    ))}
+                  </TabList>
                 </div>
 
-                <ul className="flex flex-col gap-3">
-                  {mappingConfig.columnRules.map((rule) => {
-                    const sample = activeSheet.rows[0]?.cells.find((c) => c.colIndex === rule.sourceColIndex)?.rawValue;
-                    const options = TARGET_FIELD_OPTIONS_BY_DOMAIN[mappingConfig.targetDomain] ?? [];
-                    return (
-                      <li key={rule.sourceColIndex} className="flex flex-col gap-3 rounded-card bg-surface p-4">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            <p className="text-meta text-muted">
-                              Column {rule.sourceColIndex + 1} · {COLUMN_MATCH_LABELS[rule.matchedByRule]}
-                            </p>
-                            <p className="text-body font-bold text-text [overflow-wrap:anywhere]">
-                              {rule.sourceHeader}
-                            </p>
-                            {sample && (
-                              <p className="text-label text-muted [overflow-wrap:anywhere]">Example: {sample}</p>
-                            )}
-                          </div>
-                          {rule.targetField === 'needs_review_hold' && (
-                            <StatusChip tone="warning">Needs review</StatusChip>
-                          )}
-                        </div>
-
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                          <Select
-                            label={`Pack field for ${rule.sourceHeader}`}
-                            value={rule.targetField}
-                            isDisabled={loading}
-                            onChange={(key) => {
-                              if (key !== null) {
-                                updateColumnRule(rule.sourceColIndex, {
-                                  targetField: String(key) as ColumnMappingTargetField,
-                                });
-                              }
-                            }}
-                          >
-                            {options.map((opt) => (
-                              <SelectItem key={opt.value} id={opt.value}>
-                                {opt.label}
-                              </SelectItem>
-                            ))}
-                          </Select>
-
-                          {rule.targetField === 'pom_size_column' && (
-                            <TextField
-                              label="Size in your pack"
-                              placeholder="e.g. M"
-                              value={rule.targetSizeCode ?? ''}
-                              onChange={(val) =>
-                                updateColumnRule(rule.sourceColIndex, { targetSizeCode: val.toUpperCase() })
-                              }
-                            />
-                          )}
-
-                          {rule.targetField === 'custom_field' && (
-                            <TextField
-                              label="Extra field name"
-                              value={rule.customFieldLabel ?? rule.sourceHeader}
-                              onChange={(val) => updateColumnRule(rule.sourceColIndex, { customFieldLabel: val })}
-                            />
-                          )}
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-
-                {!readOnly && (
-                  <details className="rounded-card bg-surface p-4">
-                    <summary className="min-h-11 cursor-pointer py-2 text-label font-semibold text-text">
-                      Save these column matches for next time
-                    </summary>
-                    <div className="mt-3 flex flex-wrap items-end gap-3">
-                      <TextField
-                        label="Name for these column matches"
-                        placeholder="e.g. Main hoodie factory sheet"
-                        value={newProfileName}
-                        onChange={setNewProfileName}
-                      />
-                      <Button isDisabled={!newProfileName.trim() || loading} onPress={() => void handleSaveProfile()}>
-                        Save matches
-                      </Button>
-                    </div>
-                  </details>
-                )}
-              </div>
+                {includedBatchSheets.map((sheet) => (
+                  <TabPanel key={sheet.sheetId} id={sheet.sheetId} className="flex flex-col gap-5">
+                    {sheet.sheetId === mappingConfig.sheetId ? mappingControls : null}
+                  </TabPanel>
+                ))}
+              </Tabs>
+            ) : (
+              mappingControls
             )}
           </div>
         ) : null,
@@ -1350,6 +1335,7 @@ function ImportSteps({
     {
       id: 'changes',
       title: IMPORT_FLOW.stepChanges,
+      isDisabled: locked,
       isComplete: Boolean(
         !loading &&
           (isMultiSheetWorkbook ? batchPreviewPlan : previewPlan) &&
@@ -1672,6 +1658,8 @@ function ImportSteps({
     {
       id: 'apply',
       title: IMPORT_FLOW.stepApply,
+      nextLabel: loading ? 'Bringing them in…' : IMPORT_FLOW.stepApply,
+      isDisabled: locked,
       isComplete: Boolean(
         !loading &&
           !readOnly &&
@@ -1718,11 +1706,38 @@ function ImportSteps({
         </div>
       ),
     },
+    {
+      id: 'receipt',
+      title: IMPORT_FLOW.stepReceipt,
+      hideBack: true,
+      isDisabled: !locked,
+      isComplete: committedJob !== null,
+      content: committedJob ? (
+        <div className="flex flex-col gap-5" data-testid="import-done-panel">
+          <div className="flex flex-col gap-2 rounded-card bg-surface p-5">
+            <div className="flex items-center gap-2">
+              <StatusChip tone="done">Imported</StatusChip>
+              <span className="font-mono text-meta text-muted">Version {committedJob.createdRevisionNumber}</span>
+            </div>
+            <p className="text-body font-bold text-text">
+              Brought in {committedJob.acceptedRecordsCount} {committedJob.acceptedRecordsCount === 1 ? 'row' : 'rows'}{' '}
+              from {committedJob.fileName}.
+            </p>
+            <p className="text-label text-muted">
+              Your pack was saved as version {committedJob.createdRevisionNumber}. You can undo this import from More →
+              Past imports.
+            </p>
+          </div>
+        </div>
+      ) : (
+        <p className="text-label text-muted">Complete the earlier steps to see the import receipt.</p>
+      ),
+    },
   ];
 
   return (
     <div className="flex flex-col gap-4" data-testid="document-import-studio">
-      {hasUnsavedChanges && !readOnly && (
+      {hasUnsavedChanges && !readOnly && !locked && (
         <p role="status" className="rounded-card bg-wash p-3 text-label text-text">
           This import checks your file against the last saved version. Your unsaved edits stay in the editor.
         </p>
@@ -1750,19 +1765,37 @@ function ImportSteps({
         label={IMPORT_FLOW.title}
         steps={steps}
         selectedKey={stepKey}
-        onSelectionChange={setStepKey}
+        onSelectionChange={(next) => {
+          const nextId = String(next);
+          if (committedRef.current && nextId !== 'receipt') return;
+          if (nextId === 'receipt' && !committedRef.current) return;
+          setStepKey(next);
+        }}
         onBeforeNext={async (fromId) => {
           if (fromId === 'match') return generatePreview();
+          if (fromId === 'apply') return commitImport();
           return true;
         }}
         isAdvancing={loading}
-        finishLabel={IMPORT_FLOW.stepApply}
-        onFinish={() => void commitImport()}
-        isFinishing={loading}
+        finishLabel={IMPORT_FLOW.done}
+        onFinish={onDone}
         extraAction={
-          <Button variant="quiet" onPress={onDone}>
-            {IMPORT_FLOW.cancel}
-          </Button>
+          locked && committedJob ? (
+            <Button
+              variant="quiet"
+              onPress={() => {
+                const targetStep = committedExtrasOnly ? 'drawings' : stepForImportDomain(committedJob.targetDomain);
+                onDone();
+                onNavigateToStep(targetStep, committedExtrasOnly);
+              }}
+            >
+              Open updated step
+            </Button>
+          ) : (
+            <Button variant="quiet" isDisabled={loading} onPress={onDone}>
+              {IMPORT_FLOW.cancel}
+            </Button>
+          )
         }
       />
     </div>
