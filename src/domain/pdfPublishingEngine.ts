@@ -79,6 +79,7 @@ import {
 } from './sampleEngine';
 import {
   FIT_COMMENT_CATEGORY_LABELS,
+  type PhotoAnnotation,
   SAMPLE_DECISION_LABELS,
   SAMPLE_STAGE_LABELS,
   SIGN_OFF_AREA_LABELS,
@@ -687,6 +688,74 @@ interface ResolvedDrawingCalloutLegendEntry {
   brokenLinkDetail?: string;
 }
 
+type CalloutLegendResolution = Pick<
+  ResolvedDrawingCalloutLegendEntry,
+  'resolvedTargetType' | 'resolvedCode' | 'resolvedSummary' | 'isBrokenLink' | 'brokenLinkDetail'
+>;
+
+function buildCalloutLegendEntry(
+  ann: DrawingAnnotation,
+  badgeNumber: number,
+  resolution: CalloutLegendResolution,
+): ResolvedDrawingCalloutLegendEntry {
+  return {
+    annotationId: ann.id,
+    badgeNumber,
+    annotationKind: ann.annotationKind,
+    label: preparePdfText(ann.label),
+    leaderStyle: ann.leaderStyle,
+    anchorX: ann.anchorX,
+    anchorY: ann.anchorY,
+    targetX: ann.targetX,
+    targetY: ann.targetY,
+    ...resolution,
+  };
+}
+
+function buildBrokenCalloutLegendEntry(
+  ann: DrawingAnnotation,
+  badgeNumber: number,
+  resolvedCode: string,
+  resolvedSummary: string,
+  brokenLinkDetail: string,
+): ResolvedDrawingCalloutLegendEntry {
+  return buildCalloutLegendEntry(ann, badgeNumber, {
+    resolvedTargetType: 'broken_reference',
+    resolvedCode,
+    resolvedSummary,
+    isBrokenLink: true,
+    brokenLinkDetail,
+  });
+}
+
+type PhotoCalloutTableRow = {
+  photo: string;
+  num: string;
+  kind: string;
+  position: string;
+  note: string;
+};
+
+function buildPhotoCalloutRows(
+  annotations: readonly PhotoAnnotation[] | undefined,
+  photoLabel: string,
+): PhotoCalloutTableRow[] {
+  const list = annotations ?? [];
+  const sanitizedPhotoLabel = preparePdfText(photoLabel);
+  return [...list]
+    .sort((a, b) => a.number - b.number)
+    .map((ann) => ({
+      photo: sanitizedPhotoLabel,
+      num: `#${ann.number}`,
+      kind: ann.kind === 'arrow' ? 'Arrow' : 'Pin',
+      position:
+        ann.kind === 'arrow' && ann.x2 !== undefined && ann.y2 !== undefined
+          ? `${Math.round(ann.x)}%,${Math.round(ann.y)}% -> ${Math.round(ann.x2)}%,${Math.round(ann.y2)}%`
+          : `${Math.round(ann.x)}%,${Math.round(ann.y)}%`,
+      note: preparePdfText(ann.note || '-'),
+    }));
+}
+
 interface PdfVectorPrimitive {
   kind: 'rect' | 'ellipse' | 'line' | 'polygon' | 'svg_path' | 'text';
   x: number;
@@ -1130,6 +1199,13 @@ export function resolveDrawingForPdf(
   const calloutLegends: ResolvedDrawingCalloutLegendEntry[] = [];
   let brokenCalloutLinksCount = 0;
 
+  const pushLegend = (entry: ResolvedDrawingCalloutLegendEntry): void => {
+    if (entry.isBrokenLink) {
+      brokenCalloutLinksCount++;
+    }
+    calloutLegends.push(entry);
+  };
+
   drawing.annotations.forEach((ann, index) => {
     const badgeNumber = ann.badgeNumber ?? index + 1;
     const noteText = preparePdfText(ann.notes);
@@ -1155,39 +1231,24 @@ export function resolveDrawingForPdf(
           upper === null
             ? 'Upper tolerance missing'
             : `Upper tolerance +${formatDimensionDisplay(Math.abs(upper), precision)} ${unit}`;
-        calloutLegends.push({
-          annotationId: ann.id,
-          badgeNumber,
-          annotationKind: ann.annotationKind,
-          label: preparePdfText(ann.label),
-          leaderStyle: ann.leaderStyle,
-          anchorX: ann.anchorX,
-          anchorY: ann.anchorY,
-          targetX: ann.targetX,
-          targetY: ann.targetY,
-          resolvedTargetType: 'pom',
-          resolvedCode: targetPom.pomCode,
-          resolvedSummary: `${targetPom.name} · ${baseText} · ${lowerText} · ${upperText}${noteSuffix}`,
-          isBrokenLink: false,
-        });
+        pushLegend(
+          buildCalloutLegendEntry(ann, badgeNumber, {
+            resolvedTargetType: 'pom',
+            resolvedCode: targetPom.pomCode,
+            resolvedSummary: `${targetPom.name} · ${baseText} · ${lowerText} · ${upperText}${noteSuffix}`,
+            isBrokenLink: false,
+          }),
+        );
       } else {
-        brokenCalloutLinksCount++;
-        calloutLegends.push({
-          annotationId: ann.id,
-          badgeNumber,
-          annotationKind: ann.annotationKind,
-          label: preparePdfText(ann.label),
-          leaderStyle: ann.leaderStyle,
-          anchorX: ann.anchorX,
-          anchorY: ann.anchorY,
-          targetX: ann.targetX,
-          targetY: ann.targetY,
-          resolvedTargetType: 'broken_reference',
-          resolvedCode: 'UNRESOLVED-POM',
-          resolvedSummary: `Linked measurement is missing from revision ${project.revisionNumber}.${noteSuffix}`,
-          isBrokenLink: true,
-          brokenLinkDetail: `Annotation #${badgeNumber} ("${ann.label}") references missing POM "${ann.linkedPomId}".`,
-        });
+        pushLegend(
+          buildBrokenCalloutLegendEntry(
+            ann,
+            badgeNumber,
+            'UNRESOLVED-POM',
+            `Linked measurement is missing from revision ${project.revisionNumber}.${noteSuffix}`,
+            `Annotation #${badgeNumber} ("${ann.label}") references missing POM "${ann.linkedPomId}".`,
+          ),
+        );
       }
       return;
     }
@@ -1195,39 +1256,24 @@ export function resolveDrawingForPdf(
     if (ann.linkedBomId) {
       const targetBom = bomMap.get(ann.linkedBomId);
       if (targetBom) {
-        calloutLegends.push({
-          annotationId: ann.id,
-          badgeNumber,
-          annotationKind: ann.annotationKind,
-          label: preparePdfText(ann.label),
-          leaderStyle: ann.leaderStyle,
-          anchorX: ann.anchorX,
-          anchorY: ann.anchorY,
-          targetX: ann.targetX,
-          targetY: ann.targetY,
-          resolvedTargetType: 'bom',
-          resolvedCode: targetBom.partCode,
-          resolvedSummary: `${targetBom.componentName} · Placement · ${targetBom.placement}${noteSuffix}`,
-          isBrokenLink: false,
-        });
+        pushLegend(
+          buildCalloutLegendEntry(ann, badgeNumber, {
+            resolvedTargetType: 'bom',
+            resolvedCode: targetBom.partCode,
+            resolvedSummary: `${targetBom.componentName} · Placement · ${targetBom.placement}${noteSuffix}`,
+            isBrokenLink: false,
+          }),
+        );
       } else {
-        brokenCalloutLinksCount++;
-        calloutLegends.push({
-          annotationId: ann.id,
-          badgeNumber,
-          annotationKind: ann.annotationKind,
-          label: preparePdfText(ann.label),
-          leaderStyle: ann.leaderStyle,
-          anchorX: ann.anchorX,
-          anchorY: ann.anchorY,
-          targetX: ann.targetX,
-          targetY: ann.targetY,
-          resolvedTargetType: 'broken_reference',
-          resolvedCode: 'UNRESOLVED-BOM',
-          resolvedSummary: `Linked material is missing from revision ${project.revisionNumber}.${noteSuffix}`,
-          isBrokenLink: true,
-          brokenLinkDetail: `Annotation #${badgeNumber} ("${ann.label}") references missing BOM entry "${ann.linkedBomId}".`,
-        });
+        pushLegend(
+          buildBrokenCalloutLegendEntry(
+            ann,
+            badgeNumber,
+            'UNRESOLVED-BOM',
+            `Linked material is missing from revision ${project.revisionNumber}.${noteSuffix}`,
+            `Annotation #${badgeNumber} ("${ann.label}") references missing BOM entry "${ann.linkedBomId}".`,
+          ),
+        );
       }
       return;
     }
@@ -1235,59 +1281,37 @@ export function resolveDrawingForPdf(
     if (ann.linkedConstructionId) {
       const targetCon = conMap.get(ann.linkedConstructionId);
       if (targetCon) {
-        calloutLegends.push({
-          annotationId: ann.id,
-          badgeNumber,
-          annotationKind: ann.annotationKind,
-          label: preparePdfText(ann.label),
-          leaderStyle: ann.leaderStyle,
-          anchorX: ann.anchorX,
-          anchorY: ann.anchorY,
-          targetX: ann.targetX,
-          targetY: ann.targetY,
-          resolvedTargetType: 'construction',
-          resolvedCode: targetCon.operationCode,
-          resolvedSummary: `${targetCon.areaOrSeam} (${targetCon.stitchTypeIsoCode || 'Stitch TBD'} / ${targetCon.seamType || 'Seam TBD'})${noteSuffix}`,
-          isBrokenLink: false,
-        });
+        pushLegend(
+          buildCalloutLegendEntry(ann, badgeNumber, {
+            resolvedTargetType: 'construction',
+            resolvedCode: targetCon.operationCode,
+            resolvedSummary: `${targetCon.areaOrSeam} (${targetCon.stitchTypeIsoCode || 'Stitch TBD'} / ${targetCon.seamType || 'Seam TBD'})${noteSuffix}`,
+            isBrokenLink: false,
+          }),
+        );
       } else {
-        brokenCalloutLinksCount++;
-        calloutLegends.push({
-          annotationId: ann.id,
-          badgeNumber,
-          annotationKind: ann.annotationKind,
-          label: preparePdfText(ann.label),
-          leaderStyle: ann.leaderStyle,
-          anchorX: ann.anchorX,
-          anchorY: ann.anchorY,
-          targetX: ann.targetX,
-          targetY: ann.targetY,
-          resolvedTargetType: 'broken_reference',
-          resolvedCode: 'UNRESOLVED-OP',
-          resolvedSummary: `Linked construction step is missing from revision ${project.revisionNumber}.${noteSuffix}`,
-          isBrokenLink: true,
-          brokenLinkDetail: `Annotation #${badgeNumber} ("${ann.label}") references missing Construction Op "${ann.linkedConstructionId}".`,
-        });
+        pushLegend(
+          buildBrokenCalloutLegendEntry(
+            ann,
+            badgeNumber,
+            'UNRESOLVED-OP',
+            `Linked construction step is missing from revision ${project.revisionNumber}.${noteSuffix}`,
+            `Annotation #${badgeNumber} ("${ann.label}") references missing Construction Op "${ann.linkedConstructionId}".`,
+          ),
+        );
       }
       return;
     }
 
     // Visual note or unlinked dimension marker
-    calloutLegends.push({
-      annotationId: ann.id,
-      badgeNumber,
-      annotationKind: ann.annotationKind,
-      label: preparePdfText(ann.label),
-      leaderStyle: ann.leaderStyle,
-      anchorX: ann.anchorX,
-      anchorY: ann.anchorY,
-      targetX: ann.targetX,
-      targetY: ann.targetY,
-      resolvedTargetType: 'visual_note',
-      resolvedCode: `NOTE-${badgeNumber}`,
-      resolvedSummary: noteText || 'Drawing note with no linked specification.',
-      isBrokenLink: false,
-    });
+    pushLegend(
+      buildCalloutLegendEntry(ann, badgeNumber, {
+        resolvedTargetType: 'visual_note',
+        resolvedCode: `NOTE-${badgeNumber}`,
+        resolvedSummary: noteText || 'Drawing note with no linked specification.',
+        isBrokenLink: false,
+      }),
+    );
   });
 
   return {
@@ -3444,37 +3468,23 @@ export function buildTypedDocumentLayoutModel(
           });
         }
 
-        const calloutRows: Array<{ photo: string; num: string; kind: string; position: string; note: string }> = [];
+        const calloutRows: PhotoCalloutTableRow[] = [];
         latest.photoAssetIds.forEach((assetId, idx) => {
-          const list = latest.photoAnnotations?.[assetId] ?? [];
-          for (const ann of [...list].sort((a, b) => a.number - b.number)) {
-            calloutRows.push({
-              photo: preparePdfText(`Round ${latest.roundNumber} photo ${idx + 1}`),
-              num: `#${ann.number}`,
-              kind: ann.kind === 'arrow' ? 'Arrow' : 'Pin',
-              position:
-                ann.kind === 'arrow' && ann.x2 !== undefined && ann.y2 !== undefined
-                  ? `${Math.round(ann.x)}%,${Math.round(ann.y)}% -> ${Math.round(ann.x2)}%,${Math.round(ann.y2)}%`
-                  : `${Math.round(ann.x)}%,${Math.round(ann.y)}%`,
-              note: preparePdfText(ann.note || '-'),
-            });
-          }
+          calloutRows.push(
+            ...buildPhotoCalloutRows(
+              latest.photoAnnotations?.[assetId],
+              `Round ${latest.roundNumber} photo ${idx + 1}`,
+            ),
+          );
         });
         latest.comments.forEach((comment) => {
           comment.photoAssetIds.forEach((assetId, idx) => {
-            const list = comment.photoAnnotations?.[assetId] ?? [];
-            for (const ann of [...list].sort((a, b) => a.number - b.number)) {
-              calloutRows.push({
-                photo: preparePdfText(`Comment (${comment.section || 'General'}) photo ${idx + 1}`),
-                num: `#${ann.number}`,
-                kind: ann.kind === 'arrow' ? 'Arrow' : 'Pin',
-                position:
-                  ann.kind === 'arrow' && ann.x2 !== undefined && ann.y2 !== undefined
-                    ? `${Math.round(ann.x)}%,${Math.round(ann.y)}% -> ${Math.round(ann.x2)}%,${Math.round(ann.y2)}%`
-                    : `${Math.round(ann.x)}%,${Math.round(ann.y)}%`,
-                note: preparePdfText(ann.note || '-'),
-              });
-            }
+            calloutRows.push(
+              ...buildPhotoCalloutRows(
+                comment.photoAnnotations?.[assetId],
+                `Comment (${comment.section || 'General'}) photo ${idx + 1}`,
+              ),
+            );
           });
         });
         if (calloutRows.length > 0) {
