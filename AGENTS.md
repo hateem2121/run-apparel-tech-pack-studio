@@ -4,7 +4,7 @@ This repository is the RUN APPAREL Tech Pack Studio (React 19, TypeScript 7, Vit
 
 ## Runtime & Dependencies
 
-- **Node.js**: `>=24` (`engines.node: ">=24"` in `package.json`; CI uses Node `24`, required for built-in `node:sqlite` imports in server modules)
+- **Node.js**: `>=24` (`engines.node: ">=24"` in `package.json`; `.node-version` pins `26` LTS; CI runs tests across Node `24` and `26` LTS)
 - **Package manager**: `bun@1.4.5` (`packageManager: "bun@1.4.5"` in `package.json`)
 - Install dependencies cleanly with the committed lockfile:
   ```bash
@@ -75,15 +75,16 @@ Playwright E2E runs across `desktop` (1440×900) and `phone` (390×844) Chromium
 
 ## Matching the Core CI Workflow (`.github/workflows/ci.yml`)
 
-- `.github/workflows/ci.yml` runs `typecheck` (`bun run typecheck`), `lint` (`bun run check`), `test` (`bun run test`), and `build` (`bun run build`) as parallel jobs on every `pull_request` and `push` to `main`.
-- Each job uses `.github/actions/setup-runtime` to install Node.js 24 and Bun 1.4.5, cache `~/.bun/install/cache`, and run `bun install --frozen-lockfile`.
+- `.github/workflows/ci.yml` runs `typecheck` (`bun run typecheck`), `lint` (`bun run check`), `test` (Node `24` and `26` matrix, `bun run test`), and `build` (`bun run build`) as parallel jobs on every `pull_request` and `push` to `main`.
+- Each job uses `.github/actions/setup-runtime` to install Node.js (from `.node-version`, or matrix override) and Bun (from `package.json`), cache `~/.bun/install/cache`, and run `bun install --frozen-lockfile`.
 - Browser E2E tests require Playwright browser binaries and are handled separately by `.github/workflows/e2e.yml`.
+- Security and hygiene automation run in `.github/workflows/security.yml` (`actionlint`, `zizmor`, and PR `dependency-review`), `.github/workflows/codeql.yml` (CodeQL for `javascript-typescript` and `actions`), `.github/dependabot.yml` (weekly `github-actions` and `bun` updates with cooldowns), and `bunfig.toml` (`minimumReleaseAge = 259200`).
 
 ## Matching the CI E2E Workflow (`.github/workflows/e2e.yml`)
 
-GitHub Actions splits the 41 E2E specs into two jobs that run on every `pull_request` and `push` to `main`:
+GitHub Actions splits the 56 E2E specs into two jobs that run on every `pull_request` and `push` to `main`:
 
-- **Parallel sharded matrix (`e2e-parallel`)**: Runs the 38 parallel-safe specs across `project` (`desktop`, `phone`) and `shard` (`1/2`, `2/2`):
+- **Parallel sharded matrix (`e2e-parallel`)**: Runs the 53 parallel-safe specs across `project` (`desktop`, `phone`) and `shard` (`1/2`, `2/2`):
   ```bash
   STUDIO_E2E_WORKERS=2 npx playwright test --project=desktop --shard=1/2 <parallel-specs>
   ```
@@ -126,11 +127,11 @@ RELEASE_TAG=v0.1.0-rc.1 npm run release:package
 
 ## GitHub Release Pipeline (`.github/workflows/release.yml`)
 
-- **Tag push (`v*.*.*`)**: Runs `verify-and-package` on Node 24 (`npm run lint`, `npm test`, `npm run build`, `npm run release:package`), uploads a version-and-run-scoped artifact, generates SLSA build provenance via `actions/attest-build-provenance`, and publishes the GitHub Release with the archive and `SHA256SUMS.txt`.
+- **Tag push (`v*.*.*`)**: Runs `verify-and-package` on Node `26` LTS with caching disabled (`bun run check`, `bun run check:unused`, `bun run typecheck`, `bun run test`, `bun run build`, `bun run release:package`, `bun run release:verify`), uploads a version-and-run-scoped artifact, generates SLSA build provenance via `actions/attest`, and publishes the GitHub Release with the archive and `SHA256SUMS.txt`.
 - **Manual dry run (`workflow_dispatch`)**: Runs `verify-and-package` with the supplied `release_label` input and uploads the release bundle artifact without publishing a GitHub Release.
 - Top-level workflow permissions are read-only (`contents: read`); write permissions (`contents: write`, `id-token: write`, `attestations: write`) are scoped exclusively to the `publish-release` job.
 
 ## Database Migrations
 
-- All schema migrations live in `migrations/` (`0001_initial_foundation.sql` through `0013_shared_material_library.sql`). Never edit an already-applied migration; add a new sequentially numbered file instead.
+- All schema migrations live in `migrations/` (`0001_initial_foundation.sql` through `0015_import_batch_sheets.sql`, 17 files including three `0013_*.sql` files). Never edit an already-applied migration; add a new sequentially numbered file instead.
 - `src/server/migrations.ts` dynamically loads `migrations/*.sql` in lexical order and exports `runSynchronousMigrations` for local Node.js SQLite. See `docs/DEPLOYMENT_PREPARATION.md` for manual Cloudflare D1 deployment steps.

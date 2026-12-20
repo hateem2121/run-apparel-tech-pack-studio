@@ -4,7 +4,7 @@
 To maintain complete engineering honesty:
 - **Implemented & Verified Locally**:
   - Async `ID1CompatibleSqlDriver` interface and `NodeSqliteD1Driver` (`src/server/cloudStorageAbstraction.ts`).
-  - Versioned SQL migrations (`migrations/0001_initial_foundation.sql` through `migrations/0013_shared_material_library.sql`), dynamically discovered and applied by `runSynchronousMigrations` in `src/server/migrations.ts`.
+  - Versioned SQL migrations (`migrations/0001_initial_foundation.sql` through `migrations/0015_import_batch_sheets.sql`, 17 files), dynamically discovered and applied by `runSynchronousMigrations` in `src/server/migrations.ts`.
   - `IR2CompatibleObjectStorageDriver` interface, `ProjectAssetStorageService` upload validation/SVG sanitization, and `EphemeralFilesystemR2Driver`.
   - `EmailDeliveryAdapter` interface and `SqliteDevEmailCaptureAdapter` (`dev_email_outbox` table).
 - **Requires Cloud Provisioning Outside AI Studio Preview**:
@@ -23,7 +23,7 @@ When deploying to production:
 ---
 
 ## 3. Applying Migrations to SQLite and Cloudflare D1
-All 15 versioned SQL migrations in `migrations/` must be applied in lexical order (`0001` through `0013`):
+All 17 versioned SQL migrations in `migrations/` must be applied in lexical order (`0001` through `0015`):
 
 1. `migrations/0001_initial_foundation.sql`
 2. `migrations/0002_auth_sessions_rbac_assets.sql`
@@ -40,6 +40,8 @@ All 15 versioned SQL migrations in `migrations/` must be applied in lexical orde
 13. `migrations/0013_brand_rbac_roles.sql`
 14. `migrations/0013_projects_list_indexes.sql`
 15. `migrations/0013_shared_material_library.sql`
+16. `migrations/0014_review_queue_indexes_and_meta_summary.sql`
+17. `migrations/0015_import_batch_sheets.sql`
 
 When applying manually to Cloudflare D1 with `wrangler`, run all files in order:
 ```bash

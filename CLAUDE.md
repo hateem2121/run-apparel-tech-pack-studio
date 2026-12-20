@@ -5,7 +5,7 @@ Written 17 Dec 2026 from a folder listing (Hateem's choice: "a short map, under 
 
 The studio builds garment tech packs (measurements, materials, drawings, costing) and their factory PDFs.
 It runs on this Mac at `http://127.0.0.1:3100` (`npm run dev`; local demo with fictional projects:
-`ALLOW_DEV_AUTH_FIXTURES=true npm run dev`). Node.js 24+, Bun 1.4.5.
+`ALLOW_DEV_AUTH_FIXTURES=true npm run dev`). Node.js 24+ (`.node-version`: `26` LTS), Bun 1.4.5.
 
 | Folder or file | What it holds |
 |---|---|
@@ -13,9 +13,9 @@ It runs on this Mac at `http://127.0.0.1:3100` (`npm run dev`; local demo with f
 | `docs/INDEX.md` | The map of the ~130 docs. Current work: the Paper & Ink redesign (`REDESIGN_*`); status in `IMPLEMENTATION_STATUS.md`; decisions in `DECISIONS.md` |
 | `src/` | The app: `ui/`, `components/` (screens), `domain/` (tech-pack rules), `server/`, `services/`, `tests/` |
 | `server.ts` | The local server |
-| `migrations/` | Database setup, `0001`-`0010`, the only source for it. Never edit an applied one; add the next number |
+| `migrations/` | Database setup, `0001`-`0015` (17 files), the only source for it. Never edit an applied one; add the next number |
 | `scripts/` | Test runners, PDF checks, phone speed check, `restore-backup.mts`, drawing-editor setup |
-| `e2e/`, `playwright.config.ts` | Browser tests (`npm run test:e2e`, `test:e2e:fast`); CI runs all 41 specs in `.github/workflows/e2e.yml` |
+| `e2e/`, `playwright.config.ts` | Browser tests (`npm run test:e2e`, `test:e2e:fast`); CI runs all 56 specs in `.github/workflows/e2e.yml` |
 | `assets/pdf-fonts/` | Fonts for the PDFs, with their licences |
 | `biome.json`, `AGENTS.md` | Unified Biome linter/formatter config and local verification/E2E guide matching CI |
 | `.data/` | The working database and attachments. Real projects: private; never commit, upload or delete |

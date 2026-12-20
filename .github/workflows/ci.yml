@@ -20,10 +20,12 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup runtime and install dependencies
-        uses: ./.github/actions/setup-runtime
+        uses: ./.github/actions/setup-runtime # zizmor: ignore[self-repository] actionlint 1.7.12 does not yet support $/ syntax
 
       - name: Run typecheck
         run: bun run typecheck
@@ -34,24 +36,34 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup runtime and install dependencies
-        uses: ./.github/actions/setup-runtime
+        uses: ./.github/actions/setup-runtime # zizmor: ignore[self-repository] actionlint 1.7.12 does not yet support $/ syntax
 
       - name: Run Biome check
         run: bun run check
 
   test:
-    name: test
+    name: test (Node ${{ matrix.node }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['24', '26']
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup runtime and install dependencies
-        uses: ./.github/actions/setup-runtime
+        uses: ./.github/actions/setup-runtime # zizmor: ignore[self-repository] actionlint 1.7.12 does not yet support $/ syntax
+        with:
+          node-version: ${{ matrix.node }}
 
       - name: Run tests
         run: bun run test
@@ -62,10 +74,12 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup runtime and install dependencies
-        uses: ./.github/actions/setup-runtime
+        uses: ./.github/actions/setup-runtime # zizmor: ignore[self-repository] actionlint 1.7.12 does not yet support $/ syntax
 
       - name: Run production build
         run: bun run build

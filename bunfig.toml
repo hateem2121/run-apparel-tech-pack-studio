@@ -1,0 +1,3 @@
+[install]
+# Delay resolution of newly published packages by 3 days to mitigate zero-hour supply-chain attacks.
+minimumReleaseAge = 259200
