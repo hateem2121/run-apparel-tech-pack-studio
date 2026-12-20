@@ -1,6 +1,6 @@
-import { type ReactNode, useLayoutEffect } from 'react';
+import type { ReactNode } from 'react';
 import { Dialog as AriaDialog, Heading, Modal, ModalOverlay, type ModalOverlayProps } from 'react-aria-components';
-import { consumeSkeletonFocusRestoreTarget } from './Skeleton';
+import { SkeletonFocusRestorer } from './Skeleton';
 
 export type DialogProps = Omit<ModalOverlayProps, 'children'> & {
   /** Every dialog says what it is about; screen readers read this first. */
@@ -36,21 +36,6 @@ export function Dialog({
   'data-testid': dataTestId,
   ...overlayProps
 }: DialogProps) {
-  const isOpen = overlayProps.isOpen !== false;
-
-  useLayoutEffect(() => {
-    if (!isOpen) return;
-    const target = consumeSkeletonFocusRestoreTarget();
-    if (!target) return;
-    return () => {
-      window.requestAnimationFrame(() => {
-        if (target.isConnected && (!document.activeElement || document.activeElement === document.body)) {
-          target.focus({ preventScroll: true });
-        }
-      });
-    };
-  }, [isOpen]);
-
   return (
     <ModalOverlay
       {...overlayProps}
@@ -71,6 +56,7 @@ export function Dialog({
             const content = typeof children === 'function' ? children(close) : children;
             return (
               <>
+                <SkeletonFocusRestorer />
                 {header !== undefined ? (
                   typeof header === 'function' ? (
                     header(close)

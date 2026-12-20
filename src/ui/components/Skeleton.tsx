@@ -4,19 +4,32 @@ import { createPortal } from 'react-dom';
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 const activeOverlayStack: HTMLDivElement[] = [];
-let savedRootInert = false;
-let savedRootAriaHidden: string | null = null;
 let pendingFocusRestoreTarget: HTMLElement | null = null;
 
-/**
- * Returns and clears the trigger element saved when a `SkeletonOverlayFrame`
- * unmounted during the current commit, allowing a newly mounted React Aria
- * `Dialog` or `Sheet` to restore focus to it on close.
- */
-export function consumeSkeletonFocusRestoreTarget(): HTMLElement | null {
+function consumeSkeletonFocusRestoreTarget(): HTMLElement | null {
   const target = pendingFocusRestoreTarget;
   pendingFocusRestoreTarget = null;
   return target;
+}
+
+/**
+ * Mounted inside a React Aria `AriaDialog` so it stays alive during CSS exit
+ * animations (`animate-dialog-out` / `animate-sheet-out`) and restores focus to
+ * the original trigger element once the dialog actually unmounts.
+ */
+export function SkeletonFocusRestorer() {
+  useIsomorphicLayoutEffect(() => {
+    const target = consumeSkeletonFocusRestoreTarget();
+    if (!target) return;
+    return () => {
+      window.requestAnimationFrame(() => {
+        if (target.isConnected && (!document.activeElement || document.activeElement === document.body)) {
+          target.focus({ preventScroll: true });
+        }
+      });
+    };
+  }, []);
+  return null;
 }
 
 type SkeletonProps = HTMLAttributes<HTMLDivElement> & {
@@ -308,8 +321,6 @@ function SkeletonOverlayFrame({
     const root = document.getElementById('root');
 
     if (activeOverlayStack.length === 0 && root) {
-      savedRootInert = root.inert;
-      savedRootAriaHidden = root.getAttribute('aria-hidden');
       root.inert = true;
       root.setAttribute('aria-hidden', 'true');
     }
@@ -333,12 +344,8 @@ function SkeletonOverlayFrame({
         activeOverlayStack.splice(index, 1);
       }
       if (activeOverlayStack.length === 0 && root) {
-        root.inert = savedRootInert;
-        if (savedRootAriaHidden === null) {
-          root.removeAttribute('aria-hidden');
-        } else {
-          root.setAttribute('aria-hidden', savedRootAriaHidden);
-        }
+        root.inert = false;
+        root.removeAttribute('aria-hidden');
       }
       if (previousFocus?.isConnected) {
         pendingFocusRestoreTarget = previousFocus;

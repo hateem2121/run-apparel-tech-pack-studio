@@ -125,16 +125,19 @@ export function DeferredMenu({
       onSelectionChange={onSelectionChange}
       disallowEmptySelection={disallowEmptySelection}
       defaultOpen={openWhenReady}
-      onOpenChange={(isOpen) => {
-        if (!isOpen && restoreFocusRef.current) {
-          restoreFocusRef.current = false;
-          // The placeholder trigger unmounted when the real Menu loaded, so restore focus if lost to body.
-          window.requestAnimationFrame(() => {
-            if (!document.activeElement || document.activeElement === document.body) {
-              triggerRef.current?.focus();
-            }
-          });
-        }
+      onCloseComplete={() => {
+        if (!restoreFocusRef.current) return;
+        restoreFocusRef.current = false;
+        openWhenReadyRef.current = false;
+        // The placeholder trigger unmounted when the real Menu loaded, so restore focus after Popover unmounts.
+        window.requestAnimationFrame(() => {
+          if (
+            triggerRef.current?.isConnected &&
+            (!document.activeElement || document.activeElement === document.body)
+          ) {
+            triggerRef.current.focus({ preventScroll: true });
+          }
+        });
       }}
     >
       {items.map((item) => (

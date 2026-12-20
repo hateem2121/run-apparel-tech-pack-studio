@@ -402,3 +402,35 @@ test('DeferredMenu exposes menu ARIA before hydration and preserves passive keyb
   await expect(menu).toBeHidden();
   await expect(trigger).toBeFocused();
 });
+
+test('DeferredMenu restores focus to trigger when activated before hydration and dismissed with Escape', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'DeferredMenu pre-hydration activation check runs on desktop');
+
+  let releaseMenuChunk: (() => void) | undefined;
+  const menuChunkGate = new Promise<void>((resolve) => {
+    releaseMenuChunk = resolve;
+  });
+  await page.route(/\/Menu(\.tsx|-[^/]+\.js)(\?|$)/, async (route) => {
+    await menuChunkGate;
+    await route.continue();
+  });
+
+  await signInAs(page, 'customer_alpha');
+  await page.goto('/');
+
+  const trigger = page.getByTestId('btn-theme-menu');
+  await expect(trigger).toBeVisible();
+  await trigger.focus();
+  await page.keyboard.press('Enter');
+
+  releaseMenuChunk?.();
+
+  const menu = page.getByRole('menu', { name: 'Theme' });
+  await expect(menu).toBeVisible();
+
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  await expect(trigger).toBeFocused();
+});

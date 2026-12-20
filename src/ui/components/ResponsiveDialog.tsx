@@ -2,6 +2,7 @@ import { X } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Dialog as AriaDialog, Heading, Modal, ModalOverlay, type ModalOverlayProps } from 'react-aria-components';
 import { Button } from './Button';
+import { SkeletonFocusRestorer } from './Skeleton';
 
 export type ResponsiveDialogProps = Omit<ModalOverlayProps, 'children'> & {
   /** Every dialog says what it is about; screen readers read this first. */
@@ -38,6 +39,7 @@ export function ResponsiveDialog({
         <AriaDialog className="flex min-h-0 max-sm:flex-1 flex-col outline-hidden">
           {({ close }) => (
             <>
+              <SkeletonFocusRestorer />
               <div className="flex shrink-0 items-center justify-between gap-4 px-safe-6 pt-safe-4 pb-2 sm:px-8 sm:pt-8 sm:pb-2 short:px-safe-5 short:pt-safe-3 short:pb-1">
                 <Heading slot="title" className="font-display text-title font-bold short:text-subhead">
                   {title}
