@@ -972,7 +972,7 @@ export const CustomFieldSchema = z.looseObject({
   referencedEntityId: z.string().optional(),
 });
 export type CustomField = z.infer<typeof CustomFieldSchema>;
-export const IMPORTED_EXTRA_FIELDS_SECTION_ID = 'csec_imported_specs';
+export { IMPORTED_EXTRA_FIELDS_SECTION_ID } from './projectHelpers';
 
 export const CustomSectionSchema = z.looseObject({
   id: z.string().min(1),
