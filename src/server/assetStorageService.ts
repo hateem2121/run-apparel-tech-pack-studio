@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { scrubDeletedAssetReferences } from '../domain/assetReferences';
+import { type LibraryAssetRecord, LibraryAssetRecordSchema } from '../domain/materialLibrarySchemas';
 import {
   type AuditAction,
   AuditEventSchema,
@@ -634,5 +635,211 @@ export class ProjectAssetStorageService {
     });
 
     return { scrubbedProject, projectUpdatedAt };
+  }
+
+  /**
+   * Uploads a brand-scoped How-to-Measure (HTM) sketch into `library_assets` (owned by `actor.organizationId`).
+   * Deleting any single project never removes or breaks brand library HTM images.
+   */
+  async uploadLibraryAsset(
+    actor: ActorIdentity,
+    input: {
+      fileName: string;
+      mimeType: string;
+      contentBase64OrUtf8: string;
+      encoding?: 'base64' | 'utf8';
+      assetKind?: 'htm_sketch';
+    },
+  ): Promise<LibraryAssetRecord> {
+    const allowedImageMimes = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml']);
+    const { originalName, sanitizedName, extension } = validateAndSanitizeFileName(input.fileName);
+    const mimeType = (input.mimeType ?? '').trim().toLowerCase();
+
+    if (!allowedImageMimes.has(mimeType)) {
+      throw new Error(
+        `Unsupported HTM sketch image type "${mimeType}". Allowed types: ${Array.from(allowedImageMimes).join(', ')}`,
+      );
+    }
+
+    const encoding = input.encoding ?? 'base64';
+    let buffer: Buffer =
+      encoding === 'utf8'
+        ? Buffer.from(input.contentBase64OrUtf8 ?? '', 'utf8')
+        : Buffer.from(input.contentBase64OrUtf8 ?? '', 'base64');
+
+    if (buffer.byteLength === 0) {
+      throw new Error('Cannot upload an empty (0-byte) HTM sketch.');
+    }
+    if (buffer.byteLength > MAX_ASSET_SIZE_BYTES) {
+      throw new Error(
+        `HTM sketch file size (${buffer.byteLength} bytes) exceeds maximum limit of ${MAX_ASSET_SIZE_BYTES} bytes (5 MB).`,
+      );
+    }
+
+    let sanitizedSvgApplied = false;
+    if (mimeType === 'image/svg+xml' || extension === '.svg') {
+      const textContent = buffer.toString('utf8');
+      if (!textContent.includes('<svg')) {
+        throw new Error('Invalid SVG file: missing <svg> root element.');
+      }
+      const { sanitizedSvg, modified } = sanitizeSvgContent(textContent);
+      buffer = Buffer.from(sanitizedSvg, 'utf8');
+      sanitizedSvgApplied = modified;
+    }
+
+    const sha256Hex = crypto.createHash('sha256').update(buffer).digest('hex');
+    const assetId = `libast_${Date.now()}_${crypto.randomBytes(5).toString('hex')}`;
+    const safeOrgSegment = actor.organizationId.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const r2ObjectKey = validateSafeStorageObjectKey(
+      `orgs/${safeOrgSegment}/library/assets/${assetId}_${sanitizedName}`,
+    );
+    const assetKind = input.assetKind ?? 'htm_sketch';
+    const nowIso = new Date().toISOString();
+
+    await this.r2Driver.put(r2ObjectKey, new Uint8Array(buffer), {
+      contentType: mimeType,
+      customMetadata: {
+        assetId,
+        organizationId: actor.organizationId,
+        assetKind,
+        sha256Hex,
+      },
+    });
+
+    try {
+      await this.driver
+        .prepare(
+          `INSERT INTO library_assets (
+            id, organization_id, uploaded_by_user_id, uploaded_by_name,
+            file_name, sanitized_name, mime_type, size_bytes, sha256_hex,
+            r2_object_key, asset_kind, sanitized_svg_applied, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(
+          assetId,
+          actor.organizationId,
+          actor.userId,
+          actor.displayName,
+          originalName,
+          sanitizedName,
+          mimeType,
+          buffer.byteLength,
+          sha256Hex,
+          r2ObjectKey,
+          assetKind,
+          sanitizedSvgApplied ? 1 : 0,
+          nowIso,
+        )
+        .run();
+    } catch (dbErr) {
+      await this.r2Driver.delete(r2ObjectKey).catch(() => false);
+      throw dbErr;
+    }
+
+    const record = LibraryAssetRecordSchema.parse({
+      id: assetId,
+      organizationId: actor.organizationId,
+      uploadedByUserId: actor.userId,
+      uploadedByName: actor.displayName,
+      fileName: originalName,
+      sanitizedName,
+      mimeType,
+      sizeBytes: buffer.byteLength,
+      sha256Hex,
+      r2ObjectKey,
+      assetKind,
+      sanitizedSvgApplied,
+      createdAt: nowIso,
+    });
+
+    await this.recordAssetAudit({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'library.asset_uploaded',
+      summary: `Uploaded brand library HTM sketch "${originalName}" (${buffer.byteLength} bytes)`,
+      metadata: {
+        assetId,
+        mimeType,
+        sizeBytes: buffer.byteLength,
+        sha256Hex,
+        sanitizedSvgApplied,
+      },
+    });
+
+    return record;
+  }
+
+  /**
+   * Downloads a brand-scoped HTM sketch asset, strictly enforcing organization isolation.
+   */
+  async downloadLibraryAsset(
+    actor: ActorIdentity,
+    assetId: string,
+  ): Promise<{ asset: LibraryAssetRecord; body: Uint8Array; safeHeaders: Record<string, string> }> {
+    const row = await this.driver
+      .prepare(
+        `SELECT id, organization_id, uploaded_by_user_id, uploaded_by_name,
+                file_name, sanitized_name, mime_type, size_bytes, sha256_hex,
+                r2_object_key, asset_kind, sanitized_svg_applied, created_at
+         FROM library_assets
+         WHERE id = ? AND organization_id = ? AND deleted_at IS NULL`,
+      )
+      .bind(assetId, actor.organizationId)
+      .first<{
+        id: string;
+        organization_id: string;
+        uploaded_by_user_id: string;
+        uploaded_by_name: string;
+        file_name: string;
+        sanitized_name: string;
+        mime_type: string;
+        size_bytes: number;
+        sha256_hex: string;
+        r2_object_key: string;
+        asset_kind: 'htm_sketch';
+        sanitized_svg_applied: number;
+        created_at: string;
+      }>();
+
+    if (!row) {
+      throw new NotFoundError(`Library asset "${assetId}" was not found.`);
+    }
+
+    const asset = LibraryAssetRecordSchema.parse({
+      id: row.id,
+      organizationId: row.organization_id,
+      uploadedByUserId: row.uploaded_by_user_id,
+      uploadedByName: row.uploaded_by_name,
+      fileName: row.file_name,
+      sanitizedName: row.sanitized_name,
+      mimeType: row.mime_type,
+      sizeBytes: row.size_bytes,
+      sha256Hex: row.sha256_hex,
+      r2ObjectKey: row.r2_object_key,
+      assetKind: row.asset_kind,
+      sanitizedSvgApplied: row.sanitized_svg_applied === 1,
+      createdAt: row.created_at,
+    });
+
+    const r2Object = await this.r2Driver.get(asset.r2ObjectKey);
+    if (!r2Object) {
+      throw new NotFoundError(`Storage object for library asset "${asset.id}" is missing from storage.`);
+    }
+
+    const safeHeaders: Record<string, string> = {
+      'Content-Type': asset.mimeType,
+      'Content-Length': String(r2Object.body.byteLength),
+      'Content-Disposition': `inline; filename="${asset.sanitizedName}"`,
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+      'Cache-Control': 'private, max-age=300',
+    };
+
+    return {
+      asset,
+      body: r2Object.body,
+      safeHeaders,
+    };
   }
 }

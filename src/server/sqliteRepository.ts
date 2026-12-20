@@ -59,11 +59,17 @@ import {
   CreateLibraryColorwayInputSchema,
   type CreateLibraryMaterialInput,
   CreateLibraryMaterialInputSchema,
+  type CreateLibraryPomInput,
+  CreateLibraryPomInputSchema,
+  type LibraryAssetRecord,
+  LibraryAssetRecordSchema,
   type LibraryColorwayRecord,
   LibraryColorwayRecordSchema,
   type LibraryItemType,
   type LibraryMaterialRecord,
   LibraryMaterialRecordSchema,
+  type LibraryPomRecord,
+  LibraryPomRecordSchema,
   type LibraryWhereUsedEntry,
   type PropagateLibraryItemInput,
   PropagateLibraryItemInputSchema,
@@ -72,14 +78,17 @@ import {
   UpdateLibraryColorwayInputSchema,
   type UpdateLibraryMaterialInput,
   UpdateLibraryMaterialInputSchema,
+  type UpdateLibraryPomInput,
+  UpdateLibraryPomInputSchema,
 } from '../domain/materialLibrarySchemas';
 import {
   applyLibraryColorwayToLinkedItem,
   applyLibraryMaterialToLinkedItem,
+  applyLibraryPomToLinkedItem,
   isProjectEligibleForPropagation,
 } from '../domain/materialLibrarySync';
 import { requireValidProjectDimensions } from '../domain/measurementBounds';
-import { convertTraceableDimension } from '../domain/measurementEngine';
+import { convertTraceableDimension, recalculateAllProjectPoms } from '../domain/measurementEngine';
 import {
   captureConsistentExportSource,
   type ExportRevisionMetadata,
@@ -5475,6 +5484,23 @@ export class SqliteTechPackStore
       );
     }
 
+    for (const pom of project.pointsOfMeasure ?? []) {
+      if (!pom.libraryItemId) continue;
+      const syncMode = pom.syncMode ?? 'linked';
+      const linkedVersion = pom.libraryVersion ?? 1;
+      const linkId = `plink_pom_${project.id}_${pom.id}`;
+      statements.push(
+        this.driver
+          .prepare(
+            `INSERT INTO project_library_links (
+              id, organization_id, project_id, item_type, library_item_id,
+              project_item_id, linked_version, sync_mode, updated_at
+            ) VALUES (?, ?, ?, 'pom', ?, ?, ?, ?, ?)`,
+          )
+          .bind(linkId, project.organizationId, project.id, pom.libraryItemId, pom.id, linkedVersion, syncMode, nowIso),
+      );
+    }
+
     await this.driver.batch(statements);
   }
 
@@ -5577,9 +5603,12 @@ export class SqliteTechPackStore
         if (r.item_type === 'material') {
           const found = (parsed.materials ?? []).find((m) => m.id === r.project_item_id);
           projectItemCode = found?.materialCode ?? '';
-        } else {
+        } else if (r.item_type === 'colorway') {
           const found = (parsed.colorways ?? []).find((c) => c.id === r.project_item_id);
           projectItemCode = found?.code ?? '';
+        } else {
+          const found = (parsed.pointsOfMeasure ?? []).find((p) => p.id === r.project_item_id);
+          projectItemCode = found?.pomCode ?? '';
         }
       } catch {
         projectItemCode = '';
@@ -6122,11 +6151,354 @@ export class SqliteTechPackStore
     return this.getLibraryColorwayById(actor, id);
   }
 
+  private async getLibraryAssetMetadata(
+    organizationId: string,
+    assetId: string | null | undefined,
+  ): Promise<LibraryAssetRecord | null> {
+    if (!assetId) return null;
+    const row = await this.driver
+      .prepare(
+        `SELECT id, organization_id, uploaded_by_user_id, uploaded_by_name,
+                file_name, sanitized_name, mime_type, size_bytes, sha256_hex,
+                r2_object_key, asset_kind, sanitized_svg_applied, created_at
+         FROM library_assets
+         WHERE id = ? AND organization_id = ? AND deleted_at IS NULL`,
+      )
+      .bind(assetId, organizationId)
+      .first<{
+        id: string;
+        organization_id: string;
+        uploaded_by_user_id: string;
+        uploaded_by_name: string;
+        file_name: string;
+        sanitized_name: string;
+        mime_type: string;
+        size_bytes: number;
+        sha256_hex: string;
+        r2_object_key: string;
+        asset_kind: 'htm_sketch';
+        sanitized_svg_applied: number;
+        created_at: string;
+      }>();
+
+    if (!row) return null;
+
+    return LibraryAssetRecordSchema.parse({
+      id: row.id,
+      organizationId: row.organization_id,
+      uploadedByUserId: row.uploaded_by_user_id,
+      uploadedByName: row.uploaded_by_name,
+      fileName: row.file_name,
+      sanitizedName: row.sanitized_name,
+      mimeType: row.mime_type,
+      sizeBytes: row.size_bytes,
+      sha256Hex: row.sha256_hex,
+      r2ObjectKey: row.r2_object_key,
+      assetKind: row.asset_kind,
+      sanitizedSvgApplied: row.sanitized_svg_applied === 1,
+      createdAt: row.created_at,
+    });
+  }
+
+  private async assertLibraryAssetBelongsToOrg(organizationId: string, assetId: string | undefined): Promise<void> {
+    if (!assetId) return;
+    const asset = await this.getLibraryAssetMetadata(organizationId, assetId);
+    if (!asset) {
+      throw new NotFoundError(`Library HTM asset "${assetId}" was not found in your organization.`);
+    }
+  }
+
+  async listLibraryPoms(
+    actor: ActorIdentity,
+    filter?: { search?: string; includeArchived?: boolean },
+  ): Promise<LibraryPomRecord[]> {
+    const clauses = ['organization_id = ?'];
+    const params: Array<string | number> = [actor.organizationId];
+
+    if (!filter?.includeArchived) {
+      clauses.push('is_archived = 0');
+    }
+
+    const rows = await this.driver
+      .prepare(
+        `SELECT id, organization_id, pom_code, name, dimension_type, unit, htm_library_asset_id,
+                version, is_archived, spec_json, created_by_user_id, updated_by_user_id,
+                created_at, updated_at
+         FROM library_poms
+         WHERE ${clauses.join(' AND ')}
+         ORDER BY updated_at DESC`,
+      )
+      .bind(...params)
+      .all<{
+        id: string;
+        organization_id: string;
+        pom_code: string;
+        name: string;
+        dimension_type: string;
+        unit: string;
+        htm_library_asset_id: string | null;
+        version: number;
+        is_archived: number;
+        spec_json: string;
+        created_by_user_id: string;
+        updated_by_user_id: string;
+        created_at: string;
+        updated_at: string;
+      }>();
+
+    const counts = await this.computeLibraryUsageCounts(actor.organizationId, 'pom');
+    const q = filter?.search?.trim().toLowerCase() ?? '';
+    const out: LibraryPomRecord[] = [];
+
+    for (const r of rows) {
+      const spec = JSON.parse(r.spec_json);
+      const usage = counts.get(r.id) ?? { whereUsedCount: 0, linkedDraftCount: 0 };
+      const htmAsset = await this.getLibraryAssetMetadata(actor.organizationId, r.htm_library_asset_id);
+      const record = LibraryPomRecordSchema.parse({
+        id: r.id,
+        organizationId: r.organization_id,
+        pomCode: r.pom_code,
+        name: r.name,
+        dimensionType: r.dimension_type,
+        unit: r.unit,
+        htmLibraryAssetId: r.htm_library_asset_id,
+        htmAsset,
+        version: Number(r.version),
+        isArchived: Boolean(r.is_archived),
+        spec,
+        createdByUserId: r.created_by_user_id,
+        updatedByUserId: r.updated_by_user_id,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+        whereUsedCount: usage.whereUsedCount,
+        linkedDraftCount: usage.linkedDraftCount,
+      });
+
+      if (q) {
+        const haystack = [
+          record.pomCode,
+          record.name,
+          record.spec.measurementMethod,
+          record.spec.definition ?? '',
+          record.spec.measurementLocation ?? '',
+          record.spec.notes,
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(q)) continue;
+      }
+      out.push(record);
+    }
+
+    return out;
+  }
+
+  async getLibraryPomById(actor: ActorIdentity, id: string): Promise<LibraryPomRecord> {
+    const row = await this.driver
+      .prepare(
+        `SELECT id, organization_id, pom_code, name, dimension_type, unit, htm_library_asset_id,
+                version, is_archived, spec_json, created_by_user_id, updated_by_user_id,
+                created_at, updated_at
+         FROM library_poms
+         WHERE id = ? AND organization_id = ?`,
+      )
+      .bind(id, actor.organizationId)
+      .first<{
+        id: string;
+        organization_id: string;
+        pom_code: string;
+        name: string;
+        dimension_type: string;
+        unit: string;
+        htm_library_asset_id: string | null;
+        version: number;
+        is_archived: number;
+        spec_json: string;
+        created_by_user_id: string;
+        updated_by_user_id: string;
+        created_at: string;
+        updated_at: string;
+      }>();
+
+    if (!row) {
+      throw new NotFoundError(`Library POM "${id}" was not found.`);
+    }
+
+    const whereUsed = await this.getLibraryItemWhereUsed(actor, id, 'pom');
+    const linked = whereUsed.filter((w) => w.syncMode === 'linked');
+    const uniqueProjects = new Set(linked.map((w) => w.projectId));
+    const uniqueDrafts = new Set(linked.filter((w) => w.isDraftEligible).map((w) => w.projectId));
+    const htmAsset = await this.getLibraryAssetMetadata(actor.organizationId, row.htm_library_asset_id);
+
+    return LibraryPomRecordSchema.parse({
+      id: row.id,
+      organizationId: row.organization_id,
+      pomCode: row.pom_code,
+      name: row.name,
+      dimensionType: row.dimension_type,
+      unit: row.unit,
+      htmLibraryAssetId: row.htm_library_asset_id,
+      htmAsset,
+      version: Number(row.version),
+      isArchived: Boolean(row.is_archived),
+      spec: JSON.parse(row.spec_json),
+      createdByUserId: row.created_by_user_id,
+      updatedByUserId: row.updated_by_user_id,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      whereUsedCount: uniqueProjects.size,
+      linkedDraftCount: uniqueDrafts.size,
+      whereUsed,
+    });
+  }
+
+  async createLibraryPom(actor: ActorIdentity, input: CreateLibraryPomInput): Promise<LibraryPomRecord> {
+    const parsed = CreateLibraryPomInputSchema.parse(input);
+    const htmLibraryAssetId = parsed.spec.htmLibraryAssetId?.trim() || undefined;
+    await this.assertLibraryAssetBelongsToOrg(actor.organizationId, htmLibraryAssetId);
+
+    const normalizedSpec = {
+      ...parsed.spec,
+      pomCode: parsed.spec.pomCode.trim(),
+      name: parsed.spec.name.trim(),
+      htmLibraryAssetId,
+    };
+    const nowIso = new Date().toISOString();
+    const id = `libpom_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+    await this.driver
+      .prepare(
+        `INSERT INTO library_poms (
+          id, organization_id, pom_code, name, dimension_type, unit, htm_library_asset_id,
+          version, is_archived, spec_json, created_by_user_id, updated_by_user_id,
+          created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        id,
+        actor.organizationId,
+        normalizedSpec.pomCode,
+        normalizedSpec.name,
+        normalizedSpec.dimensionType,
+        normalizedSpec.unit,
+        htmLibraryAssetId ?? null,
+        JSON.stringify(normalizedSpec),
+        actor.userId,
+        actor.userId,
+        nowIso,
+        nowIso,
+      )
+      .run();
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'library.pom_created',
+      summary: `Saved POM ${normalizedSpec.pomCode} (${normalizedSpec.name}) to brand library`,
+      metadata: {
+        libraryItemId: id,
+        pomCode: normalizedSpec.pomCode,
+        htmLibraryAssetId: htmLibraryAssetId ?? null,
+        version: 1,
+      },
+    });
+
+    return this.getLibraryPomById(actor, id);
+  }
+
+  async updateLibraryPom(actor: ActorIdentity, id: string, input: UpdateLibraryPomInput): Promise<LibraryPomRecord> {
+    const existing = await this.getLibraryPomById(actor, id);
+    const parsed = UpdateLibraryPomInputSchema.parse(input);
+    const htmLibraryAssetId = parsed.spec.htmLibraryAssetId?.trim() || undefined;
+    await this.assertLibraryAssetBelongsToOrg(actor.organizationId, htmLibraryAssetId);
+
+    const normalizedSpec = {
+      ...parsed.spec,
+      pomCode: parsed.spec.pomCode.trim(),
+      name: parsed.spec.name.trim(),
+      htmLibraryAssetId,
+    };
+    const nextVersion = existing.version + 1;
+    const nowIso = new Date().toISOString();
+
+    await this.driver
+      .prepare(
+        `UPDATE library_poms
+         SET pom_code = ?,
+             name = ?,
+             dimension_type = ?,
+             unit = ?,
+             htm_library_asset_id = ?,
+             version = ?,
+             spec_json = ?,
+             updated_by_user_id = ?,
+             updated_at = ?
+         WHERE id = ? AND organization_id = ?`,
+      )
+      .bind(
+        normalizedSpec.pomCode,
+        normalizedSpec.name,
+        normalizedSpec.dimensionType,
+        normalizedSpec.unit,
+        htmLibraryAssetId ?? null,
+        nextVersion,
+        JSON.stringify(normalizedSpec),
+        actor.userId,
+        nowIso,
+        id,
+        actor.organizationId,
+      )
+      .run();
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'library.pom_updated',
+      summary: `Updated library POM ${normalizedSpec.pomCode} to v${nextVersion}`,
+      metadata: {
+        libraryItemId: id,
+        pomCode: normalizedSpec.pomCode,
+        htmLibraryAssetId: htmLibraryAssetId ?? null,
+        version: nextVersion,
+      },
+    });
+
+    return this.getLibraryPomById(actor, id);
+  }
+
+  async archiveLibraryPom(actor: ActorIdentity, id: string, archived = true): Promise<LibraryPomRecord> {
+    const existing = await this.getLibraryPomById(actor, id);
+    const nowIso = new Date().toISOString();
+
+    await this.driver
+      .prepare(
+        `UPDATE library_poms
+         SET is_archived = ?, updated_by_user_id = ?, updated_at = ?
+         WHERE id = ? AND organization_id = ?`,
+      )
+      .bind(archived ? 1 : 0, actor.userId, nowIso, id, actor.organizationId)
+      .run();
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'library.pom_archived',
+      summary: `${archived ? 'Archived' : 'Restored'} library POM ${existing.pomCode}`,
+      metadata: { libraryItemId: id, archived },
+    });
+
+    return this.getLibraryPomById(actor, id);
+  }
+
   /**
-   * Propagates a brand library material or colorway to all linked draft (`draft` / `in_progress`)
+   * Propagates a brand library material, colorway, or POM to all linked draft (`draft` / `in_progress`)
    * tech packs in `actor.organizationId`. Respects optimistic concurrency via `updateProject`,
-   * refreshes synced BOM entries for materials, skips detached copies and submitted/reviewed/archived
-   * projects, and NEVER modifies `submissions.immutable_payload_json` or `project_revisions.snapshot_json`.
+   * refreshes synced BOM entries for materials, recalculates non-overridden graded sizes for POMs,
+   * skips detached copies and submitted/reviewed/archived projects, and NEVER modifies
+   * `submissions.immutable_payload_json` or `project_revisions.snapshot_json`.
    */
   async propagateLibraryItem(
     actor: ActorIdentity,
@@ -6138,6 +6510,7 @@ export class SqliteTechPackStore
     let itemType: LibraryItemType | null = parsedOptions.itemType ?? null;
     let materialRecord: LibraryMaterialRecord | null = null;
     let colorwayRecord: LibraryColorwayRecord | null = null;
+    let pomRecord: LibraryPomRecord | null = null;
 
     if (!itemType || itemType === 'material') {
       try {
@@ -6149,11 +6522,20 @@ export class SqliteTechPackStore
     }
 
     if (!materialRecord && (!itemType || itemType === 'colorway')) {
-      colorwayRecord = await this.getLibraryColorwayById(actor, libraryItemId);
-      itemType = 'colorway';
+      try {
+        colorwayRecord = await this.getLibraryColorwayById(actor, libraryItemId);
+        itemType = 'colorway';
+      } catch (err) {
+        if (!(err instanceof NotFoundError) || itemType === 'colorway') throw err;
+      }
     }
 
-    const libraryVersion = materialRecord?.version ?? colorwayRecord?.version;
+    if (!materialRecord && !colorwayRecord && (!itemType || itemType === 'pom')) {
+      pomRecord = await this.getLibraryPomById(actor, libraryItemId);
+      itemType = 'pom';
+    }
+
+    const libraryVersion = materialRecord?.version ?? colorwayRecord?.version ?? pomRecord?.version;
     if (!itemType || libraryVersion === undefined) {
       throw new NotFoundError(`Library item "${libraryItemId}" was not found.`);
     }
@@ -6256,6 +6638,42 @@ export class SqliteTechPackStore
         nextProject = {
           ...existing,
           colorways: nextColorways,
+          updatedAt: nowIso,
+        };
+      } else if (itemType === 'pom' && pomRecord) {
+        const targetPom = pomRecord;
+        let matchedLinked = 0;
+        const updatedPoms = (existing.pointsOfMeasure ?? []).map((pom) => {
+          if (pom.libraryItemId === libraryItemId && pom.syncMode !== 'detached') {
+            matchedLinked += 1;
+            return applyLibraryPomToLinkedItem(pom, targetPom);
+          }
+          return pom;
+        });
+
+        if (matchedLinked === 0) {
+          skippedProjects.push({
+            projectId,
+            styleCode: existing.style.styleCode,
+            reason: 'detached',
+          });
+          continue;
+        }
+
+        // Recalculate non-overridden graded sizes when grading defaults change,
+        // strictly preserving project-local baseSizeValue and manualSizeOverrides.
+        const { poms: recalculatedPoms } = recalculateAllProjectPoms(
+          updatedPoms,
+          existing.sizeSystem.sizes,
+          actor.userId,
+          existing.revisionNumber,
+          nowIso,
+          false,
+        );
+
+        nextProject = {
+          ...existing,
+          pointsOfMeasure: recalculatedPoms,
           updatedAt: nowIso,
         };
       }

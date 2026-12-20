@@ -8,6 +8,7 @@ import {
 import {
   ArrowDown,
   ArrowUp,
+  BookMarked,
   Calculator,
   CheckSquare,
   Copy,
@@ -31,6 +32,7 @@ import {
 } from 'react';
 import { MeasurementCodeDialog } from '../../../components/MeasurementCodeDialog';
 import { MeasurementRemovalDialog } from '../../../components/MeasurementRemovalDialog';
+import { extractLibraryPomSpec } from '../../../domain/materialLibrarySync';
 import { formatDimensionDisplay, isSizeMeasurementOverride } from '../../../domain/measurementEngine';
 import { filterMeasurements } from '../../../domain/measurementList';
 import { planMeasurementRemoval, removeMeasurementFromDraft } from '../../../domain/measurementRemoval';
@@ -43,6 +45,7 @@ import type {
   WorkspaceRole,
 } from '../../../domain/schemas';
 import type { ValidationFinding } from '../../../domain/validationEngine';
+import { techPackApiClient } from '../../../services/apiClient';
 import { Button } from '../../components/Button';
 import { DeferredMenu } from '../../components/DeferredMenu';
 import { SearchField } from '../../components/SearchField';
@@ -78,6 +81,7 @@ import {
   recalculateProjectMeasurements,
   reorderMeasurementRow,
 } from './measurementTableHelpers';
+import { PomLibraryDrawer } from './PomLibraryDrawer';
 
 export type MeasurementTableProps = {
   project: TechPackProject;
@@ -88,6 +92,7 @@ export type MeasurementTableProps = {
   focusedPomId?: string | null;
   onFocusedPomHandled?: () => void;
   onChangeProjectDraft(next: TechPackProject): void;
+  onReloadProject?: () => void;
   onConvertProjectUnit?: (unit: MeasurementUnit) => void;
   onOpenDrawings?: () => void;
   focusTarget?: PendingFocusTarget | null;
@@ -199,6 +204,7 @@ export function MeasurementTable({
   focusedPomId,
   onFocusedPomHandled,
   onChangeProjectDraft,
+  onReloadProject,
   onConvertProjectUnit,
   onOpenDrawings,
   focusTarget,
@@ -213,6 +219,8 @@ export function MeasurementTable({
   const [bulkInitialIds, setBulkInitialIds] = useState<string[] | undefined>(undefined);
   const [codePomId, setCodePomId] = useState<string | null>(null);
   const [removePomId, setRemovePomId] = useState<string | null>(null);
+  const [libraryDrawerOpen, setLibraryDrawerOpen] = useState(false);
+  const [savingToLibrary, setSavingToLibrary] = useState(false);
   const [diagramOpen, setDiagramOpen] = useState(
     () => typeof window !== 'undefined' && window.matchMedia('(min-width: 1536px)').matches,
   );
@@ -582,6 +590,48 @@ export function MeasurementTable({
     if (next !== project) onChangeProjectDraft(next);
   };
 
+  const handleSavePomToLibrary = async (pomId: string) => {
+    if (isReadOnly) return;
+    const target = project.pointsOfMeasure.find((p) => p.id === pomId);
+    if (!target) return;
+    setSavingToLibrary(true);
+    try {
+      const { pom: created } = await techPackApiClient.createLibraryPom(extractLibraryPomSpec(target));
+      const next = applyPomUpdate(
+        project,
+        pomId,
+        (cur) => ({
+          ...cur,
+          libraryItemId: created.id,
+          libraryVersion: created.version,
+          syncMode: 'linked',
+          htmLibraryAssetId: created.htmLibraryAssetId ?? cur.htmLibraryAssetId,
+        }),
+        actorId,
+        new Date().toISOString(),
+      );
+      change(next, `Saved ${created.pomCode} (${created.name}) to Brand POM Library and linked this row.`);
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : 'Could not save measurement to Brand POM Library.');
+    } finally {
+      setSavingToLibrary(false);
+    }
+  };
+
+  const handleDetachPomFromLibrary = (pomId: string) => {
+    if (isReadOnly) return;
+    const target = project.pointsOfMeasure.find((p) => p.id === pomId);
+    if (!target?.libraryItemId) return;
+    const next = applyPomUpdate(
+      project,
+      pomId,
+      (cur) => ({ ...cur, syncMode: 'detached' }),
+      actorId,
+      new Date().toISOString(),
+    );
+    change(next, `Detached ${target.pomCode} from Brand POM Library.`);
+  };
+
   const handleUnlockSizeOverride = (pom: PointOfMeasure, sizeCode: string) => {
     if (isReadOnly) return;
     const nowIso = new Date().toISOString();
@@ -757,6 +807,7 @@ export function MeasurementTable({
     },
     ...(!isReadOnly
       ? [
+          { id: 'pom-library', textValue: 'Insert from POM library', content: 'Insert from POM library' },
           { id: 'move-up', textValue: 'Move up', content: 'Move up' },
           { id: 'move-down', textValue: 'Move down', content: 'Move down' },
           { id: 'duplicate-row', textValue: 'Duplicate row', content: 'Duplicate row' },
@@ -781,6 +832,7 @@ export function MeasurementTable({
 
   const handleMobileAction = (actionKey: string) => {
     if (actionKey === 'row-settings') openRowSettings();
+    else if (actionKey === 'pom-library') setLibraryDrawerOpen(true);
     else if (actionKey === 'move-up') handleMoveRow('up');
     else if (actionKey === 'move-down') handleMoveRow('down');
     else if (actionKey === 'duplicate-row') handleDuplicateRow();
@@ -1051,6 +1103,10 @@ export function MeasurementTable({
           </Button>
           {!isReadOnly && (
             <>
+              <Button size="small" data-testid="btn-open-pom-library-table" onPress={() => setLibraryDrawerOpen(true)}>
+                <BookMarked className="size-4" aria-hidden />
+                Insert from POM library
+              </Button>
               <Button size="small" onPress={handleAddRow}>
                 <Plus className="size-4" aria-hidden />
                 Add measurement
@@ -1215,6 +1271,9 @@ export function MeasurementTable({
           }}
           onResetCheck={(id) => handleBulkResetChecks([id])}
           onOpenDrawings={onOpenDrawings}
+          onSaveToLibrary={(id) => void handleSavePomToLibrary(id)}
+          onDetachFromLibrary={handleDetachPomFromLibrary}
+          savingToLibrary={savingToLibrary}
         />
       )}
 
@@ -1276,6 +1335,29 @@ export function MeasurementTable({
           }}
         />
       )}
+
+      {/* Brand POM Library drawer */}
+      <PomLibraryDrawer
+        isOpen={libraryDrawerOpen}
+        project={project}
+        isReadOnly={isReadOnly}
+        actorId={actorId}
+        onChange={(next, insertedPomId) => {
+          setSearchQuery('');
+          if (insertedPomId) {
+            const sortedNext = next.pointsOfMeasure.toSorted((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+            const nextIndex = sortedNext.findIndex((p) => p.id === insertedPomId);
+            if (nextIndex >= 0) {
+              table.setPageIndex(Math.floor(nextIndex / PAGE_SIZE));
+              setActive({ row: nextIndex % PAGE_SIZE, column: 0 });
+            }
+          }
+          onChangeProjectDraft(next);
+        }}
+        onReloadProject={onReloadProject}
+        onAnnouncement={setMessage}
+        onClose={() => setLibraryDrawerOpen(false)}
+      />
     </div>
   );
 }
