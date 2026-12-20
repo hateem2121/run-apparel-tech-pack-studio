@@ -16,6 +16,7 @@ import {
   type ImportTargetDomain,
   importRowChangesCheckedValues,
   type ParsedImportDocument,
+  type ReconciledImportRecord,
   type SavedMappingProfile,
 } from '../../../domain/importSchemas';
 import type {
@@ -41,6 +42,7 @@ import type { StepKey } from '../steps';
 import {
   COLUMN_MATCH_LABELS,
   canMatchImportDocument,
+  filterVisibleImportFields,
   importValueLabel,
   isSpreadsheet,
   NUMBER_FORMAT_LABELS,
@@ -48,6 +50,7 @@ import {
   TARGET_DOMAIN_LABELS,
   TARGET_FIELD_OPTIONS_BY_DOMAIN,
   validateImportFileSize,
+  withUniqueKeys,
 } from './importHelpers';
 
 export type ImportFlowProps = {
@@ -81,6 +84,111 @@ type BatchSheetState = {
   recognized: boolean;
   mapping: ImportMappingConfiguration;
 };
+
+type PreviewRecordCardProps = {
+  record: ReconciledImportRecord;
+  testId: string;
+  baseSizeCode?: string;
+  effectiveAction: ImportRowActionDecision;
+  loading: boolean;
+  showValidationWarnings: boolean;
+  onActionChange(action: ImportRowActionDecision): void;
+};
+
+function PreviewMessageList({ messages, className }: { messages: readonly string[]; className: string }) {
+  if (messages.length === 0) return null;
+  return (
+    <ul className={className}>
+      {withUniqueKeys(messages, (message) => message).map(({ key, item }) => (
+        <li key={key}>{item}</li>
+      ))}
+    </ul>
+  );
+}
+
+function PreviewRecordCard({
+  record,
+  testId,
+  baseSizeCode,
+  effectiveAction,
+  loading,
+  showValidationWarnings,
+  onActionChange,
+}: PreviewRecordCardProps) {
+  const visibleFields = filterVisibleImportFields(record.fieldDiffs, effectiveAction, baseSizeCode);
+  return (
+    <li data-testid={testId} className="flex flex-col gap-3 rounded-card bg-surface p-4">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="text-body font-bold text-text [overflow-wrap:anywhere]">
+            <span className="font-mono">{record.entityKeyCode}</span> {record.entityDisplayName}
+          </p>
+          <p className="font-mono text-meta text-muted">{record.sourceLocationLabel}</p>
+        </div>
+        <StatusChip tone={record.validationErrors.length > 0 ? 'error' : record.existingEntityId ? 'warning' : 'done'}>
+          {record.validationErrors.length > 0
+            ? 'Needs fixing'
+            : record.existingEntityId
+              ? 'Updates existing'
+              : 'New row'}
+        </StatusChip>
+      </div>
+
+      <Select
+        label={`What should happen for ${record.entityKeyCode}?`}
+        value={effectiveAction}
+        isDisabled={loading || record.validationErrors.length > 0}
+        onChange={(key) => {
+          if (key === null) return;
+          onActionChange(String(key) as ImportRowActionDecision);
+        }}
+      >
+        {!record.extraFieldsOnly && !record.existingEntityId && <SelectItem id="add_new">Add as a new row</SelectItem>}
+        {!record.extraFieldsOnly && record.existingEntityId && (
+          <SelectItem id="update_existing">Update this row</SelectItem>
+        )}
+        <SelectItem id="keep_existing_skip">Skip this row</SelectItem>
+        {canApplyImportRow(record, 'create_custom_field') && (
+          <SelectItem id="create_custom_field">Only save extra fields</SelectItem>
+        )}
+        <SelectItem id="reject_invalid">Leave out</SelectItem>
+      </Select>
+
+      <PreviewMessageList
+        messages={record.validationErrors}
+        className="list-disc space-y-1 pl-5 text-label text-danger"
+      />
+
+      {showValidationWarnings && (
+        <PreviewMessageList
+          messages={record.validationWarnings}
+          className="list-disc space-y-1 pl-5 text-label text-muted"
+        />
+      )}
+
+      {visibleFields.length > 0 && (
+        <dl className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {withUniqueKeys(visibleFields, (fd) => `${fd.fieldKey}-${fd.provenance.sourceCellOrRange}`).map(
+            ({ key, item: fd }) => (
+              <div key={key} className="rounded-button bg-raised p-3 text-label">
+                <dt className="font-semibold text-text [overflow-wrap:anywhere]">{fd.fieldLabel}</dt>
+                <dd className="text-muted [overflow-wrap:anywhere]">
+                  {String(importValueLabel(fd.fieldKey, fd.existingValue))} →{' '}
+                  <strong className="text-text">
+                    {String(importValueLabel(fd.fieldKey, fd.incomingNormalizedValue))}
+                  </strong>
+                  {fd.invalidatesPriorVerification && (
+                    <span className="block text-meta text-danger">Needs a new check</span>
+                  )}
+                </dd>
+              </div>
+            ),
+          )}
+        </dl>
+      )}
+    </li>
+  );
+}
 
 /**
  * Bring in a file (Plan 3, Task 10): five calm steps on StepFlow inside a
@@ -637,55 +745,38 @@ function ImportSteps({
 
   const commitImport = async () => {
     if (!parsedDoc || loading || !hasRowsToApply) return;
-    if (isMultiSheetWorkbook) {
-      if (!batchPreviewPlan) return;
-      setLoading(true);
-      setErrorMessage(null);
-      setStatusMessage('Bringing all approved sheets into your pack…');
-      try {
-        const res = await techPackApiClient.commitBatchImportPlan(project.id, parsedDoc.importSessionId, {
-          batchPreviewPlanId: batchPreviewPlan.batchPreviewPlanId,
-          expectedProjectRevision: batchPreviewPlan.basedOnProjectRevision,
-          idempotencyKey: `idem_${batchPreviewPlan.batchPreviewPlanId}`,
-          userConfirmedCommit,
-          userConfirmedVerificationInvalidation,
-          rowActionOverridesBySheet: batchRowOverrides,
-        });
-        setCommittedExtrasOnly(
-          readyRows.every(({ action }) => action === 'create_custom_field') &&
-            readyRows.some(({ record }) => canApplyImportRow(record, 'create_custom_field')),
-        );
-        setCommittedJob(res.importJob);
-        onProjectUpdated(res.project, res.revisions, res.validationReport);
-        setStatusMessage(null);
-      } catch (err) {
-        setStatusMessage(null);
-        if (err instanceof ApiRequestError && err.code === 'CONFLICT') {
-          clearPreview();
-          setStepKey('match');
-          setErrorMessage('The pack changed while you were checking. Click Next to check the latest changes.');
-        } else {
-          setErrorMessage(err instanceof Error ? err.message : String(err));
+    const commitTarget = isMultiSheetWorkbook
+      ? batchPreviewPlan && {
+          statusMessage: 'Bringing all approved sheets into your pack…',
+          run: () =>
+            techPackApiClient.commitBatchImportPlan(project.id, parsedDoc.importSessionId, {
+              batchPreviewPlanId: batchPreviewPlan.batchPreviewPlanId,
+              expectedProjectRevision: batchPreviewPlan.basedOnProjectRevision,
+              idempotencyKey: `idem_${batchPreviewPlan.batchPreviewPlanId}`,
+              userConfirmedCommit,
+              userConfirmedVerificationInvalidation,
+              rowActionOverridesBySheet: batchRowOverrides,
+            }),
         }
-      } finally {
-        setLoading(false);
-      }
-      return;
-    }
+      : previewPlan && {
+          statusMessage: 'Bringing rows into your pack…',
+          run: () =>
+            techPackApiClient.commitImportPlan(project.id, parsedDoc.importSessionId, {
+              previewPlanId: previewPlan.previewPlanId,
+              expectedProjectRevision: previewPlan.basedOnProjectRevision,
+              idempotencyKey: `idem_${previewPlan.previewPlanId}`,
+              userConfirmedCommit,
+              userConfirmedVerificationInvalidation,
+              rowActionOverrides: rowOverrides,
+            }),
+        };
+    if (!commitTarget) return;
 
-    if (!previewPlan) return;
     setLoading(true);
     setErrorMessage(null);
-    setStatusMessage('Bringing rows into your pack…');
+    setStatusMessage(commitTarget.statusMessage);
     try {
-      const res = await techPackApiClient.commitImportPlan(project.id, parsedDoc.importSessionId, {
-        previewPlanId: previewPlan.previewPlanId,
-        expectedProjectRevision: previewPlan.basedOnProjectRevision,
-        idempotencyKey: `idem_${previewPlan.previewPlanId}`,
-        userConfirmedCommit,
-        userConfirmedVerificationInvalidation,
-        rowActionOverrides: rowOverrides,
-      });
+      const res = await commitTarget.run();
       setCommittedExtrasOnly(
         readyRows.every(({ action }) => action === 'create_custom_field') &&
           readyRows.some(({ record }) => canApplyImportRow(record, 'create_custom_field')),
@@ -1388,16 +1479,7 @@ function ImportSteps({
           {activeBlockingErrors.length > 0 && (
             <div role="alert" className="flex flex-col gap-2 rounded-card bg-wash p-4 text-danger">
               <p className="text-label font-bold">Fix these before bringing rows in</p>
-              <ul className="list-disc space-y-1 pl-5 text-label">
-                {(() => {
-                  const seen = new Map<string, number>();
-                  return activeBlockingErrors.map((err) => {
-                    const n = seen.get(err) ?? 0;
-                    seen.set(err, n + 1);
-                    return <li key={n === 0 ? err : `${err}-${n}`}>{err}</li>;
-                  });
-                })()}
-              </ul>
+              <PreviewMessageList messages={activeBlockingErrors} className="list-disc space-y-1 pl-5 text-label" />
             </div>
           )}
 
@@ -1420,250 +1502,55 @@ function ImportSteps({
                     </StatusChip>
                   </div>
                   <ul className="flex flex-col gap-4">
-                    {sheetPlan.previewPlan.records.map((rec) => {
-                      const baseDiff = rec.fieldDiffs.find((f) => f.fieldKey === 'baseSizeValue');
-                      const baseSize = project.sizeSystem.sizes.find((s) => s.isBaseSize);
-                      const effectiveAction =
-                        batchRowOverrides[sheetPlan.sheetId]?.[String(rec.recordIndex)] ?? rec.userSelectedAction;
-                      const visibleFields = rec.fieldDiffs.filter(
-                        (field) =>
-                          (effectiveAction !== 'create_custom_field' || field.customField) &&
-                          (field.fieldKey !== `size:${baseSize?.code}` ||
-                            !baseDiff ||
-                            field.provenance.sourceCellOrRange !== baseDiff.provenance.sourceCellOrRange ||
-                            field.incomingNormalizedValue !== baseDiff.incomingNormalizedValue),
-                      );
-                      return (
-                        <li
-                          key={`${sheetPlan.sheetId}-${rec.recordIndex}`}
-                          data-testid={`reconciled-record-${sheetPlan.sheetId}-${rec.recordIndex}`}
-                          className="flex flex-col gap-3 rounded-card bg-surface p-4"
-                        >
-                          <div className="flex flex-wrap items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <p className="text-body font-bold text-text [overflow-wrap:anywhere]">
-                                <span className="font-mono">{rec.entityKeyCode}</span> {rec.entityDisplayName}
-                              </p>
-                              <p className="font-mono text-meta text-muted">{rec.sourceLocationLabel}</p>
-                            </div>
-                            <StatusChip
-                              tone={
-                                rec.validationErrors.length > 0 ? 'error' : rec.existingEntityId ? 'warning' : 'done'
-                              }
-                            >
-                              {rec.validationErrors.length > 0
-                                ? 'Needs fixing'
-                                : rec.existingEntityId
-                                  ? 'Updates existing'
-                                  : 'New row'}
-                            </StatusChip>
-                          </div>
-
-                          <Select
-                            label={`What should happen for ${rec.entityKeyCode}?`}
-                            value={effectiveAction}
-                            isDisabled={loading || rec.validationErrors.length > 0}
-                            onChange={(key) => {
-                              if (key === null) return;
-                              setUserConfirmedCommit(false);
-                              setUserConfirmedVerificationInvalidation(false);
-                              setBatchRowOverrides((prev) => ({
-                                ...prev,
-                                [sheetPlan.sheetId]: {
-                                  ...(prev[sheetPlan.sheetId] ?? {}),
-                                  [String(rec.recordIndex)]: String(key) as ImportRowActionDecision,
-                                },
-                              }));
-                            }}
-                          >
-                            {!rec.extraFieldsOnly && !rec.existingEntityId && (
-                              <SelectItem id="add_new">Add as a new row</SelectItem>
-                            )}
-                            {!rec.extraFieldsOnly && rec.existingEntityId && (
-                              <SelectItem id="update_existing">Update this row</SelectItem>
-                            )}
-                            <SelectItem id="keep_existing_skip">Skip this row</SelectItem>
-                            {canApplyImportRow(rec, 'create_custom_field') && (
-                              <SelectItem id="create_custom_field">Only save extra fields</SelectItem>
-                            )}
-                            <SelectItem id="reject_invalid">Leave out</SelectItem>
-                          </Select>
-
-                          {rec.validationErrors.length > 0 && (
-                            <ul className="list-disc space-y-1 pl-5 text-label text-danger">
-                              {(() => {
-                                const seen = new Map<string, number>();
-                                return rec.validationErrors.map((msg) => {
-                                  const n = seen.get(msg) ?? 0;
-                                  seen.set(msg, n + 1);
-                                  return <li key={n === 0 ? msg : `${msg}-${n}`}>{msg}</li>;
-                                });
-                              })()}
-                            </ul>
-                          )}
-
-                          {visibleFields.length > 0 && (
-                            <dl className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                              {(() => {
-                                const seen = new Map<string, number>();
-                                return visibleFields.map((fd) => {
-                                  const base = `${fd.fieldKey}-${fd.provenance.sourceCellOrRange}`;
-                                  const n = seen.get(base) ?? 0;
-                                  seen.set(base, n + 1);
-                                  return (
-                                    <div
-                                      key={n === 0 ? base : `${base}-${n}`}
-                                      className="rounded-button bg-raised p-3 text-label"
-                                    >
-                                      <dt className="font-semibold text-text [overflow-wrap:anywhere]">
-                                        {fd.fieldLabel}
-                                      </dt>
-                                      <dd className="text-muted [overflow-wrap:anywhere]">
-                                        {String(importValueLabel(fd.fieldKey, fd.existingValue))} →{' '}
-                                        <strong className="text-text">
-                                          {String(importValueLabel(fd.fieldKey, fd.incomingNormalizedValue))}
-                                        </strong>
-                                        {fd.invalidatesPriorVerification && (
-                                          <span className="block text-meta text-danger">Needs a new check</span>
-                                        )}
-                                      </dd>
-                                    </div>
-                                  );
-                                });
-                              })()}
-                            </dl>
-                          )}
-                        </li>
-                      );
-                    })}
+                    {sheetPlan.previewPlan.records.map((rec) => (
+                      <PreviewRecordCard
+                        key={`${sheetPlan.sheetId}-${rec.recordIndex}`}
+                        record={rec}
+                        testId={`reconciled-record-${sheetPlan.sheetId}-${rec.recordIndex}`}
+                        baseSizeCode={project.sizeSystem.sizes.find((s) => s.isBaseSize)?.code}
+                        effectiveAction={
+                          batchRowOverrides[sheetPlan.sheetId]?.[String(rec.recordIndex)] ?? rec.userSelectedAction
+                        }
+                        loading={loading}
+                        showValidationWarnings={false}
+                        onActionChange={(action) => {
+                          setUserConfirmedCommit(false);
+                          setUserConfirmedVerificationInvalidation(false);
+                          setBatchRowOverrides((prev) => ({
+                            ...prev,
+                            [sheetPlan.sheetId]: {
+                              ...(prev[sheetPlan.sheetId] ?? {}),
+                              [String(rec.recordIndex)]: action,
+                            },
+                          }));
+                        }}
+                      />
+                    ))}
                   </ul>
                 </section>
               ))}
             </div>
           ) : previewPlan ? (
             <ul className="flex flex-col gap-4">
-              {previewPlan.records.map((rec) => {
-                const baseDiff = rec.fieldDiffs.find((f) => f.fieldKey === 'baseSizeValue');
-                const baseSize = project.sizeSystem.sizes.find((s) => s.isBaseSize);
-                const effectiveAction = rowOverrides[String(rec.recordIndex)] ?? rec.userSelectedAction;
-                const visibleFields = rec.fieldDiffs.filter(
-                  (field) =>
-                    (effectiveAction !== 'create_custom_field' || field.customField) &&
-                    (field.fieldKey !== `size:${baseSize?.code}` ||
-                      !baseDiff ||
-                      field.provenance.sourceCellOrRange !== baseDiff.provenance.sourceCellOrRange ||
-                      field.incomingNormalizedValue !== baseDiff.incomingNormalizedValue),
-                );
-
-                return (
-                  <li
-                    key={rec.recordIndex}
-                    data-testid={`reconciled-record-${rec.recordIndex}`}
-                    className="flex flex-col gap-3 rounded-card bg-surface p-4"
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="text-body font-bold text-text [overflow-wrap:anywhere]">
-                          <span className="font-mono">{rec.entityKeyCode}</span> {rec.entityDisplayName}
-                        </p>
-                        <p className="font-mono text-meta text-muted">{rec.sourceLocationLabel}</p>
-                      </div>
-                      <StatusChip
-                        tone={rec.validationErrors.length > 0 ? 'error' : rec.existingEntityId ? 'warning' : 'done'}
-                      >
-                        {rec.validationErrors.length > 0
-                          ? 'Needs fixing'
-                          : rec.existingEntityId
-                            ? 'Updates existing'
-                            : 'New row'}
-                      </StatusChip>
-                    </div>
-
-                    <Select
-                      label={`What should happen for ${rec.entityKeyCode}?`}
-                      value={effectiveAction}
-                      isDisabled={loading || rec.validationErrors.length > 0}
-                      onChange={(key) => {
-                        if (key === null) return;
-                        setUserConfirmedCommit(false);
-                        setUserConfirmedVerificationInvalidation(false);
-                        setRowOverrides((prev) => ({
-                          ...prev,
-                          [String(rec.recordIndex)]: String(key) as ImportRowActionDecision,
-                        }));
-                      }}
-                    >
-                      {!rec.extraFieldsOnly && !rec.existingEntityId && (
-                        <SelectItem id="add_new">Add as a new row</SelectItem>
-                      )}
-                      {!rec.extraFieldsOnly && rec.existingEntityId && (
-                        <SelectItem id="update_existing">Update this row</SelectItem>
-                      )}
-                      <SelectItem id="keep_existing_skip">Skip this row</SelectItem>
-                      {canApplyImportRow(rec, 'create_custom_field') && (
-                        <SelectItem id="create_custom_field">Only save extra fields</SelectItem>
-                      )}
-                      <SelectItem id="reject_invalid">Leave out</SelectItem>
-                    </Select>
-
-                    {rec.validationErrors.length > 0 && (
-                      <ul className="list-disc space-y-1 pl-5 text-label text-danger">
-                        {(() => {
-                          const seen = new Map<string, number>();
-                          return rec.validationErrors.map((msg) => {
-                            const n = seen.get(msg) ?? 0;
-                            seen.set(msg, n + 1);
-                            return <li key={n === 0 ? msg : `${msg}-${n}`}>{msg}</li>;
-                          });
-                        })()}
-                      </ul>
-                    )}
-
-                    {rec.validationWarnings.length > 0 && (
-                      <ul className="list-disc space-y-1 pl-5 text-label text-muted">
-                        {(() => {
-                          const seen = new Map<string, number>();
-                          return rec.validationWarnings.map((msg) => {
-                            const n = seen.get(msg) ?? 0;
-                            seen.set(msg, n + 1);
-                            return <li key={n === 0 ? msg : `${msg}-${n}`}>{msg}</li>;
-                          });
-                        })()}
-                      </ul>
-                    )}
-
-                    {visibleFields.length > 0 && (
-                      <dl className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                        {(() => {
-                          const seen = new Map<string, number>();
-                          return visibleFields.map((fd) => {
-                            const base = `${fd.fieldKey}-${fd.provenance.sourceCellOrRange}`;
-                            const n = seen.get(base) ?? 0;
-                            seen.set(base, n + 1);
-                            return (
-                              <div
-                                key={n === 0 ? base : `${base}-${n}`}
-                                className="rounded-button bg-raised p-3 text-label"
-                              >
-                                <dt className="font-semibold text-text [overflow-wrap:anywhere]">{fd.fieldLabel}</dt>
-                                <dd className="text-muted [overflow-wrap:anywhere]">
-                                  {String(importValueLabel(fd.fieldKey, fd.existingValue))} →{' '}
-                                  <strong className="text-text">
-                                    {String(importValueLabel(fd.fieldKey, fd.incomingNormalizedValue))}
-                                  </strong>
-                                  {fd.invalidatesPriorVerification && (
-                                    <span className="block text-meta text-danger">Needs a new check</span>
-                                  )}
-                                </dd>
-                              </div>
-                            );
-                          });
-                        })()}
-                      </dl>
-                    )}
-                  </li>
-                );
-              })}
+              {previewPlan.records.map((rec) => (
+                <PreviewRecordCard
+                  key={rec.recordIndex}
+                  record={rec}
+                  testId={`reconciled-record-${rec.recordIndex}`}
+                  baseSizeCode={project.sizeSystem.sizes.find((s) => s.isBaseSize)?.code}
+                  effectiveAction={rowOverrides[String(rec.recordIndex)] ?? rec.userSelectedAction}
+                  loading={loading}
+                  showValidationWarnings
+                  onActionChange={(action) => {
+                    setUserConfirmedCommit(false);
+                    setUserConfirmedVerificationInvalidation(false);
+                    setRowOverrides((prev) => ({
+                      ...prev,
+                      [String(rec.recordIndex)]: action,
+                    }));
+                  }}
+                />
+              ))}
             </ul>
           ) : null}
         </div>
