@@ -61,7 +61,7 @@ bun run build
 
 Playwright E2E runs across `desktop` (1440×900) and `phone` (390×844) Chromium projects:
 
-- **Fast local E2E run** (parallel-safe specs with multiple workers, followed by 3 serial specs with 1 worker):
+- **Fast local E2E run** (parallel-safe specs with multiple workers, followed by 7 serial/timing specs with 1 worker):
   ```bash
   npm run test:e2e:fast
   ```
@@ -90,13 +90,13 @@ Playwright E2E runs across `desktop` (1440×900) and `phone` (390×844) Chromium
 
 GitHub Actions splits the 56 E2E specs into two jobs that run on every `pull_request` and `push` to `main`:
 
-- **Parallel sharded matrix (`e2e-parallel`)**: Runs the 53 parallel-safe specs across `project` (`desktop`, `phone`) and `shard` (`1/2`, `2/2`):
+- **Parallel sharded matrix (`e2e-parallel`)**: Runs the 49 parallel-safe specs across `project` (`desktop`, `phone`) and `shard` (`1/2`, `2/2`):
   ```bash
   STUDIO_E2E_WORKERS=2 npx playwright test --project=desktop --shard=1/2 <parallel-specs>
   ```
-- **Serial job (`e2e-serial`)**: Runs the 3 timing/shared-state specs with `STUDIO_E2E_WORKERS=1` across both `desktop` and `phone`:
+- **Serial job (`e2e-serial`)**: Runs the 7 timing/shared-state specs with `STUDIO_E2E_WORKERS=1` across both `desktop` and `phone`:
   ```bash
-  STUDIO_E2E_WORKERS=1 npx playwright test e2e/baseline.spec.ts e2e/new-pack.spec.ts e2e/speed.spec.ts
+  STUDIO_E2E_WORKERS=1 npx playwright test e2e/baseline.spec.ts e2e/editor-style.spec.ts e2e/gate-3.spec.ts e2e/measurements-expert.spec.ts e2e/measurements-simple.spec.ts e2e/new-pack.spec.ts e2e/speed.spec.ts
   ```
 
 ### Running a Single Spec or Debugging Traces

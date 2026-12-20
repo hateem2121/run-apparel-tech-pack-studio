@@ -70,6 +70,10 @@ jobs:
             import path from 'node:path';
             const serial = new Set([
               'e2e/baseline.spec.ts',
+              'e2e/editor-style.spec.ts',
+              'e2e/gate-3.spec.ts',
+              'e2e/measurements-expert.spec.ts',
+              'e2e/measurements-simple.spec.ts',
               'e2e/new-pack.spec.ts',
               'e2e/speed.spec.ts',
             ]);
@@ -148,7 +152,15 @@ jobs:
       - name: Run serial Playwright E2E specs
         env:
           STUDIO_E2E_WORKERS: '1'
-        run: npx playwright test e2e/baseline.spec.ts e2e/new-pack.spec.ts e2e/speed.spec.ts
+        run: >-
+          npx playwright test
+          e2e/baseline.spec.ts
+          e2e/editor-style.spec.ts
+          e2e/gate-3.spec.ts
+          e2e/measurements-expert.spec.ts
+          e2e/measurements-simple.spec.ts
+          e2e/new-pack.spec.ts
+          e2e/speed.spec.ts
 
       - name: Upload Playwright HTML report
         if: failure()

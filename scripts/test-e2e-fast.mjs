@@ -7,13 +7,22 @@ import path from 'node:path';
  * Fast parallel Playwright runner (`npm run test:e2e:fast`):
  * - Uses up to 6 parallel workers on multi-core Macs (configurable via STUDIO_E2E_WORKERS).
  * - Turns off trace recording on clean passes (STUDIO_E2E_FAST=1) to cut ~35% per-test overhead.
- * - Isolates the 3 serial/timing-sensitive specs (`baseline`, `new-pack`, `speed`) into a quick
- *   1-worker tail pass so keystroke latency (<100ms) and shared list assertions stay rock-solid.
+ * - Isolates the 7 serial/timing-sensitive specs (`baseline`, `editor-style`, `gate-3`,
+ *   `measurements-expert`, `measurements-simple`, `new-pack`, `speed`) into a quick
+ *   1-worker tail pass so keystroke/paint latency (<100ms) and shared list assertions stay rock-solid.
  * - Passing explicit spec files or flags (`npm run test:e2e:fast -- e2e/final-gate.spec.ts`)
  *   forwards them directly to Playwright in fast parallel mode.
  */
 
-const SERIAL_SPECS = new Set(['e2e/baseline.spec.ts', 'e2e/new-pack.spec.ts', 'e2e/speed.spec.ts']);
+const SERIAL_SPECS = new Set([
+  'e2e/baseline.spec.ts',
+  'e2e/editor-style.spec.ts',
+  'e2e/gate-3.spec.ts',
+  'e2e/measurements-expert.spec.ts',
+  'e2e/measurements-simple.spec.ts',
+  'e2e/new-pack.spec.ts',
+  'e2e/speed.spec.ts',
+]);
 
 const requestedWorkers = Number.parseInt(process.env.STUDIO_E2E_WORKERS ?? '', 10);
 const parallelWorkers =
