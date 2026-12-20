@@ -61,6 +61,19 @@ const LandedCostInputsSchema = z.object({
 });
 export type LandedCostInputs = z.infer<typeof LandedCostInputsSchema>;
 
+export const PurchaseOrderDraftSchema = z.object({
+  poNumber: z.string().max(80).default(''),
+  vendorName: z.string().max(140).default(''),
+  vendorAddress: z.string().max(400).default(''),
+  paymentTerms: z.string().max(140).default(''),
+  incoterm: z.string().max(80).default(''),
+  exFactoryDate: IsoDateSchema.optional(),
+  destinationPort: z.string().max(120).default(''),
+  selectedQuoteId: z.string().max(80).optional(),
+  unitPrice: money,
+});
+export type PurchaseOrderDraft = z.infer<typeof PurchaseOrderDraftSchema>;
+
 export const CostingSheetSchema = z.object({
   costCurrency: CurrencyCodeSchema.default('PKR'),
   quoteCurrency: CurrencyCodeSchema.default('USD'),
@@ -85,6 +98,7 @@ export const CostingSheetSchema = z.object({
     insurancePerUnit: null,
   })),
   quotes: z.array(FactoryQuoteSchema).default([]),
+  purchaseOrderDraft: PurchaseOrderDraftSchema.optional(),
   notes: z.string().max(1000).default(''),
 });
 export type CostingSheet = z.infer<typeof CostingSheetSchema>;

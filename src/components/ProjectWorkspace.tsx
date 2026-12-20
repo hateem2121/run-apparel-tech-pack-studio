@@ -517,6 +517,10 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   const isStaffCosting = activeActor.role === 'staff' || activeActor.role === 'admin';
   const canSeeCosting = isStaffCosting || activeActor.role === 'customer';
   const costingMode = isStaffCosting ? 'staff' : 'brand';
+  const costingFlushRef = useRef<(() => Promise<boolean>) | null>(null);
+  const handleRegisterCostingFlush = useCallback((flush: (() => Promise<boolean>) | null) => {
+    costingFlushRef.current = flush;
+  }, []);
   const status = useMemo(() => stepStatus(project, validationReport), [project, validationReport]);
 
   const applyHistory = (redo: boolean) => {
@@ -638,6 +642,9 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
       visibleStepKeys={visibleStepKeys}
       place={place}
       onPlaceChange={(next) => {
+        if (place === 'costing' && next !== 'costing') {
+          void costingFlushRef.current?.();
+        }
         setActiveTool(null);
         setPendingFocusTarget(null);
         setPlace(next);
@@ -1000,7 +1007,12 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
             {/* COSTING (FULL FOR STAFF/ADMIN, TARGET COSTING FOR CUSTOMERS) */}
             {canSeeCosting && place === 'costing' && (
               <WorkspaceTool projectId={project.id} label="costing">
-                <LazyCostingPage project={project} mode={costingMode} onDirtyChange={onCostingDirtyChange} />
+                <LazyCostingPage
+                  project={project}
+                  mode={costingMode}
+                  onDirtyChange={onCostingDirtyChange}
+                  onRegisterFlush={handleRegisterCostingFlush}
+                />
               </WorkspaceTool>
             )}
           </>

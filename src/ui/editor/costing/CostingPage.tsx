@@ -1,4 +1,4 @@
-import { Download, Plus, Trash2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Download, FileText, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMediaQuery } from '../../../components/useMediaQuery';
 import { computeCosting, fillCostLinesFromBom } from '../../../domain/costingEngine';
@@ -14,14 +14,17 @@ import {
   type LandedCostInputs,
   type MoqTier,
   MoqTierSchema,
+  type PurchaseOrderDraft,
+  PurchaseOrderDraftSchema,
 } from '../../../domain/costingSchemas';
 import type { TechPackProject } from '../../../domain/schemas';
-import { techPackApiClient } from '../../../services/apiClient';
+import { ApiRequestError, techPackApiClient } from '../../../services/apiClient';
 import { downloadBlob } from '../../../services/browserDownload';
 import { Button } from '../../components/Button';
 import { SelectWithCustom } from '../../components/SelectWithCustom';
 import { TextField } from '../../components/TextField';
 import { COSTING_PAGE } from '../../copy/terms';
+import { CommercialDocumentsDrawer, type CommercialDocumentTab } from './CommercialDocumentsDrawer';
 import {
   buildCostingCsv,
   describeCostingTotals,
@@ -34,7 +37,18 @@ export type CostingPageProps = {
   project: TechPackProject;
   mode?: CostingAudience;
   onDirtyChange?: (dirty: boolean) => void;
+  onRegisterFlush?: (flush: (() => Promise<boolean>) | null) => void;
 };
+
+type CostingSaveStatus = 'saved' | 'dirty' | 'saving' | 'error' | 'conflict';
+
+const COSTING_AUTOSAVE_DEBOUNCE_MS = 900;
+
+function addDaysIso(days: number): string {
+  const date = new Date();
+  date.setUTCDate(date.getUTCDate() + Math.max(0, days));
+  return date.toISOString().slice(0, 10);
+}
 
 const BRAND_OTHER_COSTS = [
   ['washingFinishing', 'Washing and finishing'],
@@ -65,12 +79,15 @@ const inputStyle =
  * Stacks into clean cards on phones/tablets so the page never scrolls sideways at 320px,
  * and shows totals in both plain words and numbers.
  */
-export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingPageProps) {
+export function CostingPage({ project, mode = 'staff', onDirtyChange, onRegisterFlush }: CostingPageProps) {
   const desktop = useMediaQuery('(min-width: 1024px)');
   const [sheet, setSheet] = useState<CostingSheetLike | null>(null);
   const [audience, setAudience] = useState<CostingAudience>(mode);
   const [stateVersion, setStateVersion] = useState(0);
   const [dirty, setDirty] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<CostingSaveStatus>('saved');
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerTab, setDrawerTab] = useState<CommercialDocumentTab>('cost-sheet');
 
   const effectiveMode: CostingAudience = mode === 'brand' || audience === 'brand' ? 'brand' : 'staff';
   const isStaff = effectiveMode === 'staff';
@@ -88,8 +105,29 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const loadRequestIdRef = useRef(0);
+  const sheetRef = useRef<CostingSheetLike | null>(sheet);
+  const stateVersionRef = useRef(stateVersion);
+  const dirtyRef = useRef(dirty);
+  const isStaffRef = useRef(isStaff);
+  const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inFlightSaveRef = useRef<Promise<boolean> | null>(null);
+  const queuedSaveRef = useRef(false);
+  const editGenerationRef = useRef(0);
+
+  sheetRef.current = sheet;
+  stateVersionRef.current = stateVersion;
+  dirtyRef.current = dirty;
+  isStaffRef.current = isStaff;
+
+  const clearAutosaveTimer = useCallback(() => {
+    if (autosaveTimerRef.current !== null) {
+      clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
+  }, []);
 
   const loadCosting = useCallback(async () => {
+    clearAutosaveTimer();
     const requestId = ++loadRequestIdRef.current;
     setMessage(null);
     try {
@@ -99,6 +137,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
       if (costing.audience) setAudience(costing.audience);
       setStateVersion(costing.stateVersion);
       setDirty(false);
+      setSaveStatus('saved');
       setDrafts({});
       setMessage(null);
     } catch (error) {
@@ -108,23 +147,70 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
         text: error instanceof Error ? error.message : 'The costing could not be loaded.',
       });
     }
-  }, [project.id]);
+  }, [project.id, clearAutosaveTimer]);
 
   useEffect(() => {
     void loadCosting();
     return () => {
       loadRequestIdRef.current += 1;
+      clearAutosaveTimer();
     };
-  }, [loadCosting]);
+  }, [loadCosting, clearAutosaveTimer]);
 
   const result = useMemo(() => (sheet ? computeCosting(sheet) : null), [sheet]);
 
-  const update = (patch: Partial<CostingSheet>) => {
-    if (!sheet) return;
-    setSheet({ ...sheet, ...patch } as CostingSheetLike);
+  const update = useCallback((patch: Partial<CostingSheet>) => {
+    const current = sheetRef.current;
+    if (!current) return;
+    editGenerationRef.current += 1;
+    const nextSheet = { ...current, ...patch } as CostingSheetLike;
+    sheetRef.current = nextSheet;
+    setSheet(nextSheet);
     setDirty(true);
+    dirtyRef.current = true;
+    setSaveStatus((prev) => (prev === 'conflict' ? 'conflict' : 'dirty'));
     setMessage(null);
-  };
+  }, []);
+
+  const updatePoDraft = useCallback(
+    (patch: Partial<PurchaseOrderDraft>) => {
+      const current = sheetRef.current;
+      if (!current) return;
+      const nextDraft = PurchaseOrderDraftSchema.parse({
+        ...(current.purchaseOrderDraft ?? {}),
+        ...patch,
+      });
+      update({ purchaseOrderDraft: nextDraft });
+    },
+    [update],
+  );
+
+  const openPoFromQuote = useCallback(
+    (quote: FactoryQuote) => {
+      const current = sheetRef.current;
+      if (!current) return;
+      const existing = current.purchaseOrderDraft;
+      const resolvedIncoterm =
+        quote.incoterm === 'other' && quote.customIncotermLabel ? quote.customIncotermLabel : quote.incoterm;
+      const defaultPoNumber =
+        existing?.poNumber?.trim() ||
+        `PO-${project.style.styleCode || 'DRAFT'}-${new Date().toISOString().slice(0, 4)}`;
+      const nextExFactory =
+        existing?.exFactoryDate || (quote.leadTimeDays !== null ? addDaysIso(quote.leadTimeDays) : undefined);
+
+      updatePoDraft({
+        poNumber: defaultPoNumber,
+        vendorName: quote.party || existing?.vendorName || '',
+        incoterm: resolvedIncoterm || existing?.incoterm || 'FOB',
+        exFactoryDate: nextExFactory,
+        unitPrice: quote.price ?? existing?.unitPrice ?? null,
+        selectedQuoteId: quote.id,
+      });
+      setDrawerTab('purchase-order');
+      setDrawerOpen(true);
+    },
+    [project.style.styleCode, updatePoDraft],
+  );
 
   const setLine = (id: string, patch: Partial<CostLine>) => {
     if (!sheet) return;
@@ -180,38 +266,111 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
     });
   };
 
-  const save = useCallback(async () => {
-    if (!sheet) return;
-    setSaving(true);
-    try {
-      const payload = isStaff ? CostingSheetSchema.parse(sheet) : BrandCostingSheetSchema.parse(sheet);
-      const { costing } = await techPackApiClient.saveProjectCosting(project.id, payload, stateVersion);
-      setSheet(costing.sheet);
-      if (costing.audience) setAudience(costing.audience);
-      setStateVersion(costing.stateVersion);
-      setDirty(false);
-      setDrafts({});
-      setMessage({ tone: 'ok', text: 'Costing saved.' });
-    } catch (error) {
-      setMessage({
-        tone: 'error',
-        text: error instanceof Error ? error.message : 'The costing could not be saved.',
-      });
-    } finally {
-      setSaving(false);
+  const save = useCallback(async (): Promise<boolean> => {
+    clearAutosaveTimer();
+    if (!sheetRef.current) return true;
+    if (inFlightSaveRef.current) {
+      queuedSaveRef.current = true;
+      return inFlightSaveRef.current;
     }
-  }, [sheet, isStaff, project.id, stateVersion]);
+
+    const runSave = async (): Promise<boolean> => {
+      const snapshot = sheetRef.current;
+      if (!snapshot) return true;
+      const startGeneration = editGenerationRef.current;
+      setSaving(true);
+      setSaveStatus('saving');
+      try {
+        const payload = isStaffRef.current
+          ? CostingSheetSchema.parse(snapshot)
+          : BrandCostingSheetSchema.parse(snapshot);
+        const { costing } = await techPackApiClient.saveProjectCosting(project.id, payload, stateVersionRef.current);
+        stateVersionRef.current = costing.stateVersion;
+        setStateVersion(costing.stateVersion);
+        if (costing.audience) setAudience(costing.audience);
+
+        if (editGenerationRef.current === startGeneration) {
+          sheetRef.current = costing.sheet;
+          setSheet(costing.sheet);
+          dirtyRef.current = false;
+          setDirty(false);
+          setSaveStatus('saved');
+          setMessage({ tone: 'ok', text: 'Costing saved.' });
+        } else {
+          queuedSaveRef.current = true;
+        }
+        return true;
+      } catch (error) {
+        const isConflict = error instanceof ApiRequestError && error.status === 409;
+        setSaveStatus(isConflict ? 'conflict' : 'error');
+        setMessage({
+          tone: 'error',
+          text: isConflict
+            ? 'Someone else updated this costing sheet. Reload the latest version before saving again.'
+            : error instanceof Error
+              ? error.message
+              : 'The costing could not be saved.',
+        });
+        return false;
+      } finally {
+        setSaving(false);
+        inFlightSaveRef.current = null;
+        if (queuedSaveRef.current && dirtyRef.current) {
+          queuedSaveRef.current = false;
+          void save();
+        }
+      }
+    };
+
+    const promise = runSave();
+    inFlightSaveRef.current = promise;
+    return promise;
+  }, [clearAutosaveTimer, project.id]);
+
+  const flushPendingSave = useCallback(async (): Promise<boolean> => {
+    clearAutosaveTimer();
+    if (inFlightSaveRef.current) {
+      const firstOk = await inFlightSaveRef.current;
+      if (!firstOk) return false;
+    }
+    if (dirtyRef.current && sheetRef.current) {
+      return save();
+    }
+    return saveStatus !== 'conflict' && saveStatus !== 'error';
+  }, [clearAutosaveTimer, save, saveStatus]);
+
+  useEffect(() => {
+    onRegisterFlush?.(flushPendingSave);
+    return () => {
+      onRegisterFlush?.(null);
+    };
+  }, [onRegisterFlush, flushPendingSave]);
+
+  // Debounced autosave after idle input
+  useEffect(() => {
+    if (!sheet || !dirty || saveStatus === 'conflict') return;
+    clearAutosaveTimer();
+    autosaveTimerRef.current = setTimeout(() => {
+      autosaveTimerRef.current = null;
+      if (dirtyRef.current && sheetRef.current) {
+        void save();
+      }
+    }, COSTING_AUTOSAVE_DEBOUNCE_MS);
+    return clearAutosaveTimer;
+  }, [sheet, dirty, saveStatus, clearAutosaveTimer, save]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
         event.preventDefault();
-        if (sheet && dirty && !saving) void save();
+        if (sheetRef.current && (dirtyRef.current || saveStatus === 'error') && !saving) {
+          void save();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [sheet, dirty, saving, save]);
+  }, [saving, save, saveStatus]);
 
   const downloadCsv = () => {
     if (!sheet || !result) return;
@@ -229,15 +388,77 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
         <div className="flex flex-wrap items-start justify-between gap-3">
           <p className="max-w-prose text-label text-muted">{isStaff ? COSTING_PAGE.help : COSTING_PAGE.brandHelp}</p>
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="quiet" isDisabled={!sheet} onPress={downloadCsv}>
+            {/* Live autosave indicator */}
+            {sheet && (
+              <div
+                className="mr-1 flex items-center gap-1.5 text-label"
+                data-testid="costing-autosave-status"
+                data-save-status={saveStatus}
+              >
+                {saveStatus === 'saving' ? (
+                  <>
+                    <RefreshCw className="size-4 animate-spin text-muted" aria-hidden />
+                    <span className="text-muted">{COSTING_PAGE.saving}</span>
+                  </>
+                ) : saveStatus === 'error' ? (
+                  <>
+                    <AlertTriangle className="size-4 text-danger" aria-hidden />
+                    <span className="text-danger">Save error</span>
+                    <Button size="small" variant="quiet" onPress={() => void save()} data-testid="btn-costing-retry">
+                      {COSTING_PAGE.retrySave}
+                    </Button>
+                  </>
+                ) : saveStatus === 'conflict' ? (
+                  <>
+                    <AlertTriangle className="size-4 text-danger" aria-hidden />
+                    <span className="text-danger">Save conflict</span>
+                  </>
+                ) : saveStatus === 'dirty' ? (
+                  <>
+                    <span className="text-muted">Saving changes…</span>
+                    <Button size="small" variant="quiet" onPress={() => void save()} data-testid="btn-costing-save-now">
+                      {COSTING_PAGE.saveCosting}
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="size-4 text-ok" aria-hidden />
+                    <span className="text-muted">{COSTING_PAGE.savedAutomatically}</span>
+                  </>
+                )}
+              </div>
+            )}
+            <Button variant="secondary" isDisabled={!sheet} onPress={downloadCsv} data-testid="btn-costing-csv">
               <Download className="size-4" aria-hidden />
               {COSTING_PAGE.downloadCsv}
             </Button>
-            <Button isDisabled={!sheet || !dirty || saving} onPress={() => void save()}>
-              {saving ? COSTING_PAGE.saving : dirty ? COSTING_PAGE.saveCosting : COSTING_PAGE.saved}
+            <Button
+              variant="primary"
+              isDisabled={!sheet}
+              data-testid="btn-commercial-documents"
+              onPress={() => setDrawerOpen(true)}
+            >
+              <FileText className="size-4" aria-hidden />
+              {COSTING_PAGE.commercialDocuments}
             </Button>
           </div>
         </div>
+
+        {saveStatus === 'conflict' && (
+          <div
+            role="alert"
+            data-testid="costing-conflict-banner"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-danger bg-wash p-3 text-label text-danger"
+          >
+            <p className="m-0">
+              {message?.text ||
+                'This costing sheet was updated in another session. Reload the latest version to avoid overwriting changes.'}
+            </p>
+            <Button size="small" onPress={() => void loadCosting()} data-testid="btn-costing-reload">
+              {COSTING_PAGE.reloadLatest}
+            </Button>
+          </div>
+        )}
 
         {!sheet && message?.tone === 'error' ? (
           <div
@@ -257,7 +478,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
           </div>
         ) : (
           <div role="status" aria-live="polite">
-            {message && (
+            {message && saveStatus !== 'conflict' && (
               <p
                 className={`rounded-card bg-wash p-3 text-label ${message.tone === 'ok' ? 'text-text' : 'text-danger'}`}
               >
@@ -1093,13 +1314,23 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                             ? ` · ${comparison.differencePct > 0 ? '+' : ''}${comparison.differencePct.toFixed(1)}% vs target`
                             : ''}
                         </span>
-                        <Button
-                          variant="quiet"
-                          aria-label={`Remove quote ${index + 1}`}
-                          onPress={() => update({ quotes: sheet.quotes.filter((entry) => entry.id !== quote.id) })}
-                        >
-                          <Trash2 className="size-4 text-danger" aria-hidden />
-                        </Button>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            size="small"
+                            variant="secondary"
+                            data-testid={`btn-generate-po-quote-${index}`}
+                            onPress={() => openPoFromQuote(quote)}
+                          >
+                            {COSTING_PAGE.generatePo}
+                          </Button>
+                          <Button
+                            variant="quiet"
+                            aria-label={`Remove quote ${index + 1}`}
+                            onPress={() => update({ quotes: sheet.quotes.filter((entry) => entry.id !== quote.id) })}
+                          >
+                            <Trash2 className="size-4 text-danger" aria-hidden />
+                          </Button>
+                        </div>
                       </div>
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
                         <TextField
@@ -1191,6 +1422,19 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
               />
             </section>
           )}
+
+          <CommercialDocumentsDrawer
+            isOpen={drawerOpen}
+            onOpenChange={setDrawerOpen}
+            activeTab={drawerTab}
+            onTabChange={setDrawerTab}
+            project={project}
+            sheet={sheet}
+            result={result}
+            effectiveMode={effectiveMode}
+            onUpdatePoDraft={updatePoDraft}
+            onFlushSave={flushPendingSave}
+          />
         </>
       )}
     </div>

@@ -1,6 +1,8 @@
 import ExcelJS from 'exceljs';
 import { PRODUCT_CATEGORY_CATALOG } from './categories';
 import { TARGET_MARKET_LABELS } from './complianceSchemas';
+import { computeCosting, roundMoney } from './costingEngine';
+import { type CostingAudience, type CostingSheet, type CostingSheetLike, toBrandCostingSheet } from './costingSchemas';
 import { mergeFactoryOverlayIntoProject } from './factoryOverlayEngine';
 import type { FactoryEngineeringOverlay } from './factoryOverlaySchemas';
 import { convertFabricWeight, formatImperialFraction, recalculateAllProjectPoms } from './measurementEngine';
@@ -1018,6 +1020,514 @@ export async function buildCollectionSummaryWorkbook(
   }
   poWs.views = [{ state: 'frozen', ySplit: 2 }];
   autoFitColumns(poWs, 12, 38);
+
+  const arrayBuffer = await wb.xlsx.writeBuffer();
+  return new Uint8Array(arrayBuffer as ArrayBuffer);
+}
+
+export interface RfqExportOptions {
+  quoteDeadline?: string;
+  targetIncoterm?: string;
+  notes?: string;
+}
+
+/**
+ * Generates a formatted Cost Sheet Excel workbook (.xlsx) with live SUM and PRODUCT
+ * formulas mirroring `computeCosting`. Brand-mode exports strictly enforce
+ * `BrandCostingSheetSchema` stripping so internal labour, overhead, margin, and staff
+ * notes are never written to the workbook.
+ */
+export async function buildCostSheetExcelWorkbook(
+  project: TechPackProject,
+  rawSheet: CostingSheetLike,
+  audience: CostingAudience = 'brand',
+): Promise<Uint8Array> {
+  const isStaff = audience === 'staff';
+  const sheet: CostingSheetLike = isStaff ? rawSheet : toBrandCostingSheet(rawSheet);
+  const staffSheet = isStaff ? (sheet as CostingSheet) : null;
+  const result = computeCosting(sheet);
+
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'RUN APPAREL Tech Pack Studio';
+  wb.created = new Date();
+  wb.title = `${project.style.styleCode} Cost Sheet`;
+
+  const ws = wb.addWorksheet('Cost Sheet', {
+    properties: { tabColor: { argb: 'FF1D1F1A' } },
+  });
+
+  // Header & Metadata
+  styleSectionBanner(
+    ws,
+    `${isStaff ? 'Cost Sheet (Internal)' : 'Target Cost Sheet'} — ${project.style.styleCode} ${project.style.styleName}`.trim(),
+    7,
+  );
+  ws.addRow(['Style code', safeText(project.style.styleCode), '', 'Cost currency', safeText(sheet.costCurrency)]);
+  ws.addRow(['Style name', safeText(project.style.styleName), '', 'Quote currency', safeText(sheet.quoteCurrency)]);
+  const fxRow = ws.addRow([
+    'Season',
+    safeText(project.style.seasonOrCollection),
+    '',
+    `Exchange rate (${sheet.costCurrency} / 1 ${sheet.quoteCurrency})`,
+    sheet.exchangeRate ?? '',
+  ]);
+  ws.addRow([
+    'Order quantity',
+    sheet.orderQuantity ?? summarizeOrderQuantities(project).grandTotal,
+    '',
+    'Rate date',
+    safeText(sheet.exchangeRateDate ?? ''),
+  ]);
+  ws.addRow([]);
+
+  // Material Lines Table
+  styleSectionBanner(ws, `Materials & Trims (${sheet.costCurrency})`, 7);
+  const matHeader = ws.addRow([
+    'Description',
+    'Consumption',
+    'Unit',
+    'Waste %',
+    `Unit price (${sheet.costCurrency})`,
+    `Line cost (${sheet.costCurrency})`,
+    'Supplier quote ref',
+  ]);
+  styleHeaderRow(matHeader);
+  const matFirstRow = matHeader.number + 1;
+
+  for (const [idx, line] of sheet.materialLines.entries()) {
+    const rowNum = ws.rowCount + 1;
+    const computedCost = result.lines[idx]?.cost;
+    const lineCostCell: ExcelJS.CellValue =
+      line.consumption !== null && line.unitPrice !== null && computedCost !== null && computedCost !== undefined
+        ? {
+            formula: `PRODUCT(B${rowNum},1+D${rowNum}/100,E${rowNum})`,
+            result: roundMoney(computedCost),
+          }
+        : '';
+    ws.addRow([
+      safeText(line.description),
+      line.consumption ?? '',
+      safeText(line.unit),
+      line.wastePct,
+      line.unitPrice ?? '',
+      lineCostCell,
+      safeText(line.supplierQuoteRef),
+    ]);
+  }
+  const matLastRow = ws.rowCount;
+  const hasMatRows = sheet.materialLines.length > 0 && matLastRow >= matFirstRow;
+  const matTotalRow = ws.addRow([
+    'Materials Total',
+    '',
+    '',
+    '',
+    '',
+    hasMatRows
+      ? {
+          formula: `SUM(F${matFirstRow}:F${matLastRow})`,
+          result: roundMoney(result.materials),
+        }
+      : roundMoney(result.materials),
+    '',
+  ]);
+  matTotalRow.font = { bold: true };
+  ws.addRow([]);
+
+  // Direct Costs & Summary
+  styleSectionBanner(ws, `Costing Summary (${sheet.costCurrency})`, 7);
+  const summaryHeader = ws.addRow(['Cost Component', 'Amount', 'Currency / Unit']);
+  styleHeaderRow(summaryHeader);
+
+  const directStartRow = ws.rowCount + 1;
+  ws.addRow([
+    'Materials total',
+    { formula: `F${matTotalRow.number}`, result: roundMoney(result.materials) },
+    safeText(sheet.costCurrency),
+  ]);
+  if (staffSheet) {
+    ws.addRow(['Cut, make and trim (labour)', staffSheet.labourCmt ?? 0, safeText(sheet.costCurrency)]);
+  }
+  ws.addRow(['Washing and finishing', sheet.washingFinishing ?? 0, safeText(sheet.costCurrency)]);
+  ws.addRow(['Print and embroidery', sheet.embellishment ?? 0, safeText(sheet.costCurrency)]);
+  ws.addRow(['Packaging', sheet.packaging ?? 0, safeText(sheet.costCurrency)]);
+  ws.addRow(['Testing', sheet.testing ?? 0, safeText(sheet.costCurrency)]);
+  ws.addRow(['Other direct costs', sheet.otherDirect ?? 0, safeText(sheet.costCurrency)]);
+  const directEndRow = ws.rowCount;
+
+  const directTotalRow = ws.addRow([
+    'Direct Cost Total',
+    {
+      formula: `SUM(B${directStartRow}:B${directEndRow})`,
+      result: roundMoney(result.direct),
+    },
+    safeText(sheet.costCurrency),
+  ]);
+  directTotalRow.font = { bold: true };
+
+  if (staffSheet) {
+    const overheadPctRow = ws.addRow(['Overhead %', staffSheet.overheadPct, '%']);
+    const overheadAmtRow = ws.addRow([
+      'Overhead amount',
+      {
+        formula: `PRODUCT(B${directTotalRow.number},B${overheadPctRow.number}/100)`,
+        result: roundMoney(result.overhead),
+      },
+      safeText(sheet.costCurrency),
+    ]);
+    const costPerGarmentRow = ws.addRow([
+      'Cost per garment',
+      {
+        formula: `SUM(B${directTotalRow.number},B${overheadAmtRow.number})`,
+        result: roundMoney(result.cost),
+      },
+      safeText(sheet.costCurrency),
+    ]);
+    costPerGarmentRow.font = { bold: true };
+
+    const marginPctRow = ws.addRow(['Margin on price %', staffSheet.marginPct, '%']);
+    const priceFormula =
+      staffSheet.marginPct > 0
+        ? `B${costPerGarmentRow.number}/(1-B${marginPctRow.number}/100)`
+        : `B${costPerGarmentRow.number}`;
+    const targetPriceRow = ws.addRow([
+      `Target selling price (${sheet.costCurrency})`,
+      { formula: priceFormula, result: roundMoney(result.price) },
+      safeText(sheet.costCurrency),
+    ]);
+    targetPriceRow.font = { bold: true };
+
+    if (sheet.exchangeRate && result.quotePrice !== null) {
+      const quotePriceRow = ws.addRow([
+        `Target selling price (${sheet.quoteCurrency})`,
+        {
+          formula: `B${targetPriceRow.number}/E${fxRow.number}`,
+          result: roundMoney(result.quotePrice),
+        },
+        safeText(sheet.quoteCurrency),
+      ]);
+      quotePriceRow.font = { bold: true };
+    }
+  } else {
+    const baseFobCell: ExcelJS.CellValue =
+      sheet.exchangeRate && sheet.costCurrency !== sheet.quoteCurrency
+        ? {
+            formula: `B${directTotalRow.number}/E${fxRow.number}`,
+            result: roundMoney(result.baseUnitFob),
+          }
+        : {
+            formula: `B${directTotalRow.number}`,
+            result: roundMoney(result.baseUnitFob),
+          };
+    const baseFobRow = ws.addRow([
+      `Base unit FOB (${result.landedCurrency})`,
+      baseFobCell,
+      safeText(result.landedCurrency),
+    ]);
+    const freightRow = ws.addRow([
+      'Freight per unit',
+      sheet.landedCosts?.freightPerUnit ?? 0,
+      safeText(result.landedCurrency),
+    ]);
+    const dutyPctRow = ws.addRow(['Import duty %', sheet.landedCosts?.dutyPct ?? 0, '%']);
+    const dutyAmtRow = ws.addRow([
+      'Duty per unit',
+      {
+        formula: `PRODUCT(B${baseFobRow.number},B${dutyPctRow.number}/100)`,
+        result: roundMoney(result.baseDutyAmount),
+      },
+      safeText(result.landedCurrency),
+    ]);
+    const insuranceRow = ws.addRow([
+      'Insurance per unit',
+      sheet.landedCosts?.insurancePerUnit ?? 0,
+      safeText(result.landedCurrency),
+    ]);
+    const landedRow = ws.addRow([
+      `Base landed cost (${result.landedCurrency})`,
+      {
+        formula: `SUM(B${baseFobRow.number},B${freightRow.number},B${dutyAmtRow.number},B${insuranceRow.number})`,
+        result: roundMoney(result.baseLandedCost),
+      },
+      safeText(result.landedCurrency),
+    ]);
+    landedRow.font = { bold: true };
+  }
+
+  // MOQ Tiers
+  if (result.moqTiers.length > 0) {
+    ws.addRow([]);
+    styleSectionBanner(ws, `MOQ Volume Tiers (${result.landedCurrency})`, 7);
+    styleHeaderRow(
+      ws.addRow([
+        'Tier',
+        'Min Qty (pcs)',
+        `Unit FOB (${result.landedCurrency})`,
+        `Duty (${result.landedCurrency})`,
+        `Landed Cost (${result.landedCurrency})`,
+        `Order FOB Total (${result.landedCurrency})`,
+        `Order Landed Total (${result.landedCurrency})`,
+      ]),
+    );
+    for (const tier of result.moqTiers) {
+      const rowNum = ws.rowCount + 1;
+      ws.addRow([
+        safeText(tier.label || `${tier.minQuantity} pcs`),
+        tier.minQuantity,
+        roundMoney(tier.unitFob),
+        roundMoney(tier.dutyAmount),
+        roundMoney(tier.landedCost),
+        {
+          formula: `PRODUCT(B${rowNum},C${rowNum})`,
+          result: roundMoney(tier.totalOrderFob),
+        },
+        {
+          formula: `PRODUCT(B${rowNum},E${rowNum})`,
+          result: roundMoney(tier.totalOrderLanded),
+        },
+      ]);
+    }
+  }
+
+  // Factory Quotes
+  if (sheet.quotes.length > 0) {
+    ws.addRow([]);
+    styleSectionBanner(ws, `Factory Quotes (${sheet.quoteCurrency})`, 7);
+    styleHeaderRow(
+      ws.addRow([
+        'Vendor / Factory',
+        `Quoted Price (${sheet.quoteCurrency})`,
+        'Incoterm',
+        'MOQ (pcs)',
+        'Lead Time (days)',
+        'Valid Until',
+        'Notes',
+      ]),
+    );
+    for (const q of sheet.quotes) {
+      const incoterm = q.incoterm === 'other' && q.customIncotermLabel ? q.customIncotermLabel : q.incoterm;
+      ws.addRow([
+        safeText(q.party),
+        q.price ?? '',
+        safeText(incoterm),
+        q.moq ?? '',
+        q.leadTimeDays ?? '',
+        safeText(q.validUntil ?? ''),
+        safeText(q.notes),
+      ]);
+    }
+  }
+
+  // Staff-only notes (strictly excluded in brand mode)
+  if (staffSheet?.notes.trim()) {
+    ws.addRow([]);
+    styleSectionBanner(ws, 'Internal Costing Notes', 7);
+    ws.addRow([safeText(staffSheet.notes)]);
+  }
+
+  ws.views = [{ state: 'frozen', ySplit: 1 }];
+  autoFitColumns(ws, 12, 42);
+
+  const arrayBuffer = await wb.xlsx.writeBuffer();
+  return new Uint8Array(arrayBuffer as ArrayBuffer);
+}
+
+/**
+ * Generates a formatted RFQ Packet Excel workbook (.xlsx) for external factory quoting.
+ * Always strips internal staff fields (`labourCmt`, `overheadPct`, `marginPct`, staff `notes`).
+ * Includes active colourway-by-size order quantities with live SUM formulas, BOM material
+ * lines with effective consumption PRODUCT formulas, MOQ tiers, delivery notes, and a blank
+ * supplier quote response block.
+ */
+export async function buildRfqPacketExcelWorkbook(
+  project: TechPackProject,
+  rawSheet: CostingSheetLike,
+  options: RfqExportOptions = {},
+): Promise<Uint8Array> {
+  const brandSheet = toBrandCostingSheet(rawSheet);
+  const result = computeCosting(brandSheet);
+  const activeSizes = project.sizeSystem.sizes.filter((s) => s.applicable !== false);
+  const poSummary = summarizeOrderQuantities(project);
+
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'RUN APPAREL Tech Pack Studio';
+  wb.created = new Date();
+  wb.title = `${project.style.styleCode} RFQ Packet`;
+
+  const ws = wb.addWorksheet('RFQ Packet', {
+    properties: { tabColor: { argb: 'FFCDF345' } },
+  });
+
+  const maxSpan = Math.max(6, 2 + activeSizes.length + 1);
+  styleSectionBanner(
+    ws,
+    `Request for Quotation (RFQ) — ${project.style.styleCode} ${project.style.styleName}`.trim(),
+    maxSpan,
+  );
+  ws.addRow([
+    'Style code',
+    safeText(project.style.styleCode),
+    '',
+    'Quote currency',
+    safeText(brandSheet.quoteCurrency),
+  ]);
+  ws.addRow([
+    'Style name',
+    safeText(project.style.styleName),
+    '',
+    'Target Incoterm',
+    safeText(options.targetIncoterm || 'FOB'),
+  ]);
+  ws.addRow([
+    'Season',
+    safeText(project.style.seasonOrCollection),
+    '',
+    'Quote deadline',
+    safeText(options.quoteDeadline || 'TBD'),
+  ]);
+  ws.addRow([
+    'Revision',
+    safeText(`${project.revisionLabel} (Rev #${project.revisionNumber})`),
+    '',
+    'Total units (size-run)',
+    poSummary.grandTotal,
+  ]);
+  if (project.orderQuantities?.notes?.trim()) {
+    ws.addRow(['Delivery notes', safeText(project.orderQuantities.notes)]);
+  }
+  if (options.notes?.trim()) {
+    ws.addRow(['RFQ instructions', safeText(options.notes)]);
+  }
+  ws.addRow([]);
+
+  // Colourway x Size Matrix
+  const poColsCount = 2 + activeSizes.length + 1;
+  styleSectionBanner(ws, 'Order Quantities by Colourway & Size', poColsCount);
+  const poHeaderRow = ws.addRow([
+    'Colour code',
+    'Colourway',
+    ...activeSizes.map((s) => safeText(s.code)),
+    'Total units',
+  ]);
+  styleHeaderRow(poHeaderRow);
+
+  const poFirstSizeCol = colIndexToLetter(3);
+  const poLastSizeCol = colIndexToLetter(2 + activeSizes.length);
+  const poTotalCol = colIndexToLetter(3 + activeSizes.length);
+  const poFirstDataRow = poHeaderRow.number + 1;
+
+  for (const cw of project.colorways) {
+    const rowMap = project.orderQuantities?.byColorwaySize[cw.id] ?? {};
+    const rowNum = ws.rowCount + 1;
+    const rowTotal = poSummary.byColorway[cw.id] ?? 0;
+    const rowTotalCell: ExcelJS.CellValue =
+      activeSizes.length > 0
+        ? {
+            formula: `SUM(${poFirstSizeCol}${rowNum}:${poLastSizeCol}${rowNum})`,
+            result: rowTotal,
+          }
+        : rowTotal;
+    ws.addRow([safeText(cw.code), safeText(cw.name), ...activeSizes.map((s) => rowMap[s.code] ?? 0), rowTotalCell]);
+  }
+  const poLastDataRow = ws.rowCount;
+  const hasPoRows = project.colorways.length > 0 && poLastDataRow >= poFirstDataRow;
+  const poTotalRow = ws.addRow([
+    'TOTAL',
+    `${project.colorways.length} colourway(s)`,
+    ...activeSizes.map((s, idx) => {
+      const sizeColLetter = colIndexToLetter(3 + idx);
+      const sizeSum = poSummary.bySize[s.code] ?? 0;
+      return hasPoRows
+        ? {
+            formula: `SUM(${sizeColLetter}${poFirstDataRow}:${sizeColLetter}${poLastDataRow})`,
+            result: sizeSum,
+          }
+        : sizeSum;
+    }),
+    hasPoRows
+      ? {
+          formula: `SUM(${poTotalCol}${poFirstDataRow}:${poTotalCol}${poLastDataRow})`,
+          result: poSummary.grandTotal,
+        }
+      : poSummary.grandTotal,
+  ]);
+  poTotalRow.font = { bold: true };
+  ws.addRow([]);
+
+  // BOM Material Lines (consumption & waste)
+  styleSectionBanner(ws, 'Bill of Materials (BOM) — Consumption & Waste', 5);
+  styleHeaderRow(ws.addRow(['Material / Component', 'Consumption', 'Unit', 'Waste %', 'Effective Consumption']));
+  if (brandSheet.materialLines.length > 0) {
+    for (const line of brandSheet.materialLines) {
+      const rowNum = ws.rowCount + 1;
+      const effectiveCell: ExcelJS.CellValue =
+        line.consumption !== null
+          ? {
+              formula: `PRODUCT(B${rowNum},1+D${rowNum}/100)`,
+              result: roundMoney(line.consumption * (1 + line.wastePct / 100)),
+            }
+          : '';
+      ws.addRow([
+        safeText(line.description),
+        line.consumption ?? '',
+        safeText(line.unit),
+        line.wastePct,
+        effectiveCell,
+      ]);
+    }
+  } else {
+    for (const bom of project.bomEntries) {
+      const rowNum = ws.rowCount + 1;
+      const cons = bom.consumptionPerUnit.value ?? bom.quantityPerUnit?.value ?? null;
+      const waste = bom.wasteAllowancePct?.value ?? 0;
+      const effectiveCell: ExcelJS.CellValue =
+        cons !== null
+          ? {
+              formula: `PRODUCT(B${rowNum},1+D${rowNum}/100)`,
+              result: roundMoney(cons * (1 + waste / 100)),
+            }
+          : '';
+      ws.addRow([
+        safeText(`${bom.partCode} ${bom.componentName}`.trim()),
+        cons ?? '',
+        safeText(bom.consumptionUnit),
+        waste,
+        effectiveCell,
+      ]);
+    }
+  }
+
+  // MOQ Tiers
+  if (result.moqTiers.length > 0) {
+    ws.addRow([]);
+    styleSectionBanner(ws, 'Requested MOQ Volume Tiers', 4);
+    styleHeaderRow(
+      ws.addRow(['Tier', 'Min Quantity (pcs)', `Target FOB (${result.landedCurrency})`, 'Supplier Quoted Price']),
+    );
+    for (const tier of result.moqTiers) {
+      ws.addRow([safeText(tier.label || `${tier.minQuantity} pcs`), tier.minQuantity, roundMoney(tier.unitFob), '']);
+    }
+  }
+
+  // Blank Supplier Quote Response Block
+  ws.addRow([]);
+  styleSectionBanner(ws, 'Supplier Quote Response (To Be Completed by Vendor)', 4);
+  styleHeaderRow(ws.addRow(['Field', 'Supplier Response', 'Notes / Conditions', '']));
+  const responseFields = [
+    ['Supplier / Factory Name', '', ''],
+    [`Quoted Unit Price (${brandSheet.quoteCurrency})`, '', ''],
+    ['Quoted Incoterm', '', 'e.g. FOB / CIF / DDP'],
+    ['Minimum Order Quantity (MOQ)', '', 'pieces per style / colourway'],
+    ['Production Lead Time (days)', '', 'days from fabric/trim approval'],
+    ['Quote Valid Until (YYYY-MM-DD)', '', ''],
+    ['Payment Terms', '', 'e.g. 30% deposit / 70% before shipment'],
+    ['Authorized Name & Signature', '', ''],
+  ];
+  for (const row of responseFields) {
+    ws.addRow(row);
+  }
+
+  ws.views = [{ state: 'frozen', ySplit: 1 }];
+  autoFitColumns(ws, 12, 42);
 
   const arrayBuffer = await wb.xlsx.writeBuffer();
   return new Uint8Array(arrayBuffer as ArrayBuffer);
