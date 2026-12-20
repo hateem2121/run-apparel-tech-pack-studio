@@ -697,6 +697,108 @@ export async function buildTechPackExcelWorkbook(
     }
   }
 
+  const photoCalloutRows: Array<{
+    roundNumber: number;
+    stage: string;
+    source: string;
+    photoNumber: number;
+    calloutNumber: number;
+    type: string;
+    note: string;
+  }> = [];
+  for (const round of sampleRounds) {
+    const stageLabel = SAMPLE_STAGE_LABELS[round.stage] ?? round.stage;
+    const seenRoundAssets = new Set<string>();
+    (round.photoAssetIds ?? []).forEach((assetId, idx) => {
+      seenRoundAssets.add(assetId);
+      const list = round.photoAnnotations?.[assetId] ?? [];
+      for (const ann of [...list].sort((a, b) => a.number - b.number)) {
+        photoCalloutRows.push({
+          roundNumber: round.roundNumber,
+          stage: stageLabel,
+          source: 'Sample photo',
+          photoNumber: idx + 1,
+          calloutNumber: ann.number,
+          type: ann.kind === 'arrow' ? 'Arrow' : 'Pin',
+          note: ann.note,
+        });
+      }
+    });
+    if (round.photoAnnotations) {
+      let extraIdx = (round.photoAssetIds ?? []).length;
+      for (const [assetId, list] of Object.entries(round.photoAnnotations)) {
+        if (seenRoundAssets.has(assetId)) continue;
+        extraIdx += 1;
+        for (const ann of [...list].sort((a, b) => a.number - b.number)) {
+          photoCalloutRows.push({
+            roundNumber: round.roundNumber,
+            stage: stageLabel,
+            source: 'Sample photo',
+            photoNumber: extraIdx,
+            calloutNumber: ann.number,
+            type: ann.kind === 'arrow' ? 'Arrow' : 'Pin',
+            note: ann.note,
+          });
+        }
+      }
+    }
+    for (const c of round.comments ?? []) {
+      const sourceLabel = `Fit comment (${c.section || 'General'})`;
+      const seenCommentAssets = new Set<string>();
+      (c.photoAssetIds ?? []).forEach((assetId, idx) => {
+        seenCommentAssets.add(assetId);
+        const list = c.photoAnnotations?.[assetId] ?? [];
+        for (const ann of [...list].sort((a, b) => a.number - b.number)) {
+          photoCalloutRows.push({
+            roundNumber: round.roundNumber,
+            stage: stageLabel,
+            source: sourceLabel,
+            photoNumber: idx + 1,
+            calloutNumber: ann.number,
+            type: ann.kind === 'arrow' ? 'Arrow' : 'Pin',
+            note: ann.note,
+          });
+        }
+      });
+      if (c.photoAnnotations) {
+        let extraIdx = (c.photoAssetIds ?? []).length;
+        for (const [assetId, list] of Object.entries(c.photoAnnotations)) {
+          if (seenCommentAssets.has(assetId)) continue;
+          extraIdx += 1;
+          for (const ann of [...list].sort((a, b) => a.number - b.number)) {
+            photoCalloutRows.push({
+              roundNumber: round.roundNumber,
+              stage: stageLabel,
+              source: sourceLabel,
+              photoNumber: extraIdx,
+              calloutNumber: ann.number,
+              type: ann.kind === 'arrow' ? 'Arrow' : 'Pin',
+              note: ann.note,
+            });
+          }
+        }
+      }
+    }
+  }
+  if (photoCalloutRows.length > 0) {
+    sampleWs.addRow([]);
+    const pcHeaders = ['Round #', 'Stage', 'Source', 'Photo #', 'Callout #', 'Type', 'Note'];
+    styleSectionBanner(sampleWs, 'Photo Callouts', pcHeaders.length);
+    styleHeaderRow(sampleWs.addRow(pcHeaders));
+
+    for (const row of photoCalloutRows) {
+      sampleWs.addRow([
+        row.roundNumber,
+        safeText(row.stage),
+        safeText(row.source),
+        row.photoNumber,
+        row.calloutNumber,
+        safeText(row.type),
+        safeText(row.note),
+      ]);
+    }
+  }
+
   sampleWs.views = [{ state: 'frozen', ySplit: 2 }];
   autoFitColumns(sampleWs, 10, 42);
 

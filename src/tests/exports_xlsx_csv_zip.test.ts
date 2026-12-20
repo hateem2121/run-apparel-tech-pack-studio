@@ -193,6 +193,87 @@ test('buildTechPackExcelWorkbook outputs 7 valid sheets with imperial units, Sta
     formulaCells.some((f) => f.result === 200),
     'Expected a SUM formula cell with cached result 200',
   );
+
+  // Sample Rounds sheet omits Photo Callouts when no annotations exist
+  const sampleText = must(wb.getWorksheet('Sample Rounds'), 'Sample Rounds worksheet')
+    .getSheetValues()
+    .flat(3)
+    .filter(Boolean)
+    .join(' ');
+  assert.doesNotMatch(
+    sampleText,
+    /Photo Callouts/,
+    'Photo Callouts section should be omitted when no annotations exist',
+  );
+});
+
+test('buildTechPackExcelWorkbook appends sanitized Photo Callouts rows on Sample Rounds sheet when annotations exist', async () => {
+  const baseProject = buildSampleJacketProject();
+  const project = TechPackProjectSchema.parse({
+    ...baseProject,
+    sampleRounds: [
+      {
+        id: 'sr_1',
+        roundNumber: 1,
+        stage: 'fit',
+        label: '1st Fit',
+        sizeCode: 'M',
+        cutFromRevisionNumber: 3,
+        cutFromRevisionLabel: 'Rev 3.0',
+        factoryName: 'Line 4',
+        measurements: [],
+        photoAssetIds: ['ast_r1_1'],
+        photoAnnotations: {
+          ast_r1_1: [
+            { id: 'ann_2', kind: 'arrow', number: 2, x: 45, y: 50, x2: 70, y2: 60, note: '=CMD|evil_note' },
+            { id: 'ann_1', kind: 'pin', number: 1, x: 20, y: 30, note: 'Collar stand sits high' },
+          ],
+        },
+        comments: [
+          {
+            id: 'fc_1',
+            section: 'Sleeve',
+            issue: 'Twist at cuff',
+            requestedChange: 'Re-align seam',
+            priority: 'high',
+            category: 'construction',
+            status: 'open',
+            photoAssetIds: ['ast_c1_1'],
+            photoAnnotations: {
+              ast_c1_1: [{ id: 'ann_c1', kind: 'pin', number: 1, x: 60, y: 80, note: '+1+1 cuff formula' }],
+            },
+          },
+        ],
+        decision: 'approved_with_changes',
+        decisionNote: '',
+        decisionHistory: [],
+        signOffHistory: [],
+        createdAt: NOW,
+        createdByUserId: 'usr_1',
+      },
+    ],
+  });
+
+  const xlsxBytes = await buildTechPackExcelWorkbook(project);
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(Buffer.from(xlsxBytes) as never);
+
+  const sampleWs = must(wb.getWorksheet('Sample Rounds'), 'Sample Rounds worksheet');
+  const rows: Array<Array<string | number>> = [];
+  sampleWs.eachRow((row) => {
+    const vals = (row.values as unknown[])
+      .slice(1)
+      .map((v) => (v === null || v === undefined ? '' : (v as string | number)));
+    rows.push(vals);
+  });
+
+  const bannerIdx = rows.findIndex((r) => r[0] === 'Photo Callouts');
+  assert.ok(bannerIdx >= 0, 'Expected Photo Callouts section banner on Sample Rounds sheet');
+  assert.deepEqual(rows[bannerIdx + 1], ['Round #', 'Stage', 'Source', 'Photo #', 'Callout #', 'Type', 'Note']);
+  // Sorted by callout number within each photo, with formula-leading notes neutralized
+  assert.deepEqual(rows[bannerIdx + 2], [1, 'Fit sample', 'Sample photo', 1, 1, 'Pin', 'Collar stand sits high']);
+  assert.deepEqual(rows[bannerIdx + 3], [1, 'Fit sample', 'Sample photo', 1, 2, 'Arrow', "'=CMD|evil_note"]);
+  assert.deepEqual(rows[bannerIdx + 4], [1, 'Fit sample', 'Fit comment (Sleeve)', 1, 1, 'Pin', "'+1+1 cuff formula"]);
 });
 
 test('buildBomCsv neutralizes CSV formula injection and respects supplier privacy', () => {
