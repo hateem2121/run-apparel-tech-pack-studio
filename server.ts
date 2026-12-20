@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import compression from 'compression';
 import express, { type Express, type Request, type Response } from 'express';
+import { rateLimit } from 'express-rate-limit';
 import { createServer as createViteServer } from 'vite';
 import { BrandCostingSheetSchema, CostingSheetSchema, PurchaseOrderDraftSchema } from './src/domain/costingSchemas';
 import {
@@ -2204,8 +2205,20 @@ export function createTechPackExpressApp(options?: {
   );
 
   // Commercial document exports from costing workspace (Cost Sheet, RFQ Packet, Purchase Order)
+  const commercialExportRateLimiter = rateLimit({
+    windowMs: 60_000,
+    limit: 20,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: {
+      error: 'Commercial export rate limit exceeded (20 exports/min). Please wait a moment and try again.',
+      code: 'RATE_LIMITED',
+    },
+  });
+
   app.post(
     '/api/v1/projects/:id/costing/export/cost-sheet.pdf',
+    commercialExportRateLimiter,
     authedRoute(async (req, res, actor) => {
       const [project, costing] = await Promise.all([
         activeStore.getProjectById(actor, req.params.id),
@@ -2227,6 +2240,7 @@ export function createTechPackExpressApp(options?: {
 
   app.post(
     '/api/v1/projects/:id/costing/export/cost-sheet.xlsx',
+    commercialExportRateLimiter,
     authedRoute(async (req, res, actor) => {
       const [project, costing] = await Promise.all([
         activeStore.getProjectById(actor, req.params.id),
@@ -2248,6 +2262,7 @@ export function createTechPackExpressApp(options?: {
 
   app.post(
     '/api/v1/projects/:id/costing/export/rfq-packet.pdf',
+    commercialExportRateLimiter,
     authedRoute(async (req, res, actor) => {
       const [project, costing] = await Promise.all([
         activeStore.getProjectById(actor, req.params.id),
@@ -2274,6 +2289,7 @@ export function createTechPackExpressApp(options?: {
 
   app.post(
     '/api/v1/projects/:id/costing/export/rfq-packet.xlsx',
+    commercialExportRateLimiter,
     authedRoute(async (req, res, actor) => {
       const [project, costing] = await Promise.all([
         activeStore.getProjectById(actor, req.params.id),
@@ -2298,6 +2314,7 @@ export function createTechPackExpressApp(options?: {
 
   app.post(
     '/api/v1/projects/:id/costing/export/purchase-order.pdf',
+    commercialExportRateLimiter,
     authedRoute(async (req, res, actor) => {
       const [project, costing] = await Promise.all([
         activeStore.getProjectById(actor, req.params.id),

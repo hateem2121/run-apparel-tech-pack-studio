@@ -16,12 +16,14 @@ import {
 import { buildCostSheetExcelWorkbook, buildRfqPacketExcelWorkbook } from '../domain/excelExportEngine';
 import { createFictionalDemoProjectFixture } from '../domain/manufacturingEngine';
 import { setOrderQuantityCell, summarizeOrderQuantities } from '../domain/orderQuantities';
+import { pdfLanguageParts } from '../domain/pdfEastAsianText';
 import {
   renderCostSheetPdf,
   renderPurchaseOrderPdf,
   renderRfqPacketPdf,
   verifyGeneratedPdfBuffer,
 } from '../domain/pdfPublishingEngine';
+import { preparePdfText } from '../domain/pdfText';
 import { EphemeralFilesystemR2Driver } from '../server/cloudStorageAbstraction';
 import { SqliteTechPackStore } from '../server/sqliteRepository';
 import { DEV_FIXTURE_IDENTITIES } from '../services/authService';
@@ -380,4 +382,74 @@ test('commercial export HTTP routes serve PDF/XLSX and enforce brand stripping f
     store.driver.close?.();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('commercial export HTTP routes enforce rate limiting and return 429 RATE_LIMITED after 20 requests/min', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-commercial-ratelimit-'));
+  const store = new SqliteTechPackStore(path.join(tmpDir, 'studio.sqlite'));
+  store.seedDevelopmentStarterIfEmpty();
+  const customer = DEV_FIXTURE_IDENTITIES.customer_alpha;
+
+  try {
+    const project = await store.createProject(customer, {
+      styleCode: 'RATE-01',
+      styleName: 'Rate Limit Hoodie',
+      categoryId: 'hoodies_sweatshirts',
+    });
+
+    const app = createTechPackExpressApp({
+      projectStore: store,
+      r2Driver: new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2')),
+      env: { NODE_ENV: 'development', ALLOW_DEV_AUTH_FIXTURES: 'true' },
+    });
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+
+    try {
+      for (let i = 0; i < 20; i++) {
+        const res = await fetch(`${base}/api/v1/projects/${project.id}/costing/export/cost-sheet.xlsx`, {
+          method: 'POST',
+          headers: {
+            connection: 'close',
+            'content-type': 'application/json',
+            'x-dev-actor-fixture': 'customer_alpha',
+          },
+          body: '{}',
+        });
+        assert.equal(res.status, 200, `Request ${i + 1} should succeed within 20/min window`);
+        await res.arrayBuffer();
+      }
+
+      const blocked = await fetch(`${base}/api/v1/projects/${project.id}/costing/export/cost-sheet.xlsx`, {
+        method: 'POST',
+        headers: {
+          connection: 'close',
+          'content-type': 'application/json',
+          'x-dev-actor-fixture': 'customer_alpha',
+        },
+        body: '{}',
+      });
+      assert.equal(blocked.status, 429);
+      const payload = (await blocked.json()) as { code?: string };
+      assert.equal(payload.code, 'RATE_LIMITED');
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  } finally {
+    store.driver.close?.();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('pdfLanguageParts trims trailing spaces/open-parens in linear time without ReDoS and preparePdfText strips control chars', () => {
+  const repeated = `テスト${' '.repeat(50_000)}( (${' '.repeat(1_000)}abc`;
+  const started = performance.now();
+  const parts = pdfLanguageParts(repeated, 'ja');
+  const elapsedMs = performance.now() - started;
+  assert.ok(elapsedMs < 250, `Expected linear-time execution (<250ms), got ${elapsedMs.toFixed(2)}ms`);
+  assert.deepEqual(parts[0], { text: 'テスト', language: 'ja' });
+
+  const withControls = 'Alpha\u0000\u0007\u001F Beta\u007F\u0085\u009F\nGamma\tDelta';
+  assert.equal(preparePdfText(withControls), 'Alpha Beta Gamma Delta');
 });

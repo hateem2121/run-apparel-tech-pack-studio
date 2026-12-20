@@ -117,13 +117,7 @@ export function preparePdfText(input: string | number | null | undefined): strin
     .replace(/\u2265/g, '>=')
     .replace(/\u2260/g, '!=')
     .replace(/[\r\n\t]+/g, ' ');
-  let out = '';
-  for (let i = 0; i < cleaned.length; i++) {
-    const code = cleaned.charCodeAt(i);
-    if ((code >= 0x00 && code <= 0x1f) || (code >= 0x7f && code <= 0x9f)) continue;
-    out += cleaned[i];
-  }
-  return out.trim();
+  return cleaned.replace(/\p{Cc}/gu, '').trim();
 }
 
 function fontRuns(base: PDFFont, text: string, shared?: EastAsianFont): FontRun[] {
