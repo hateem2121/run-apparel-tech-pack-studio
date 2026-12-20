@@ -1,24 +1,25 @@
 import { Archive, ArchiveRestore, ArrowLeft, Plus } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Key } from 'react-aria-components';
+import { useMediaQuery } from '../../components/useMediaQuery';
 import type {
   LibraryColorwayRecord,
   LibraryMaterialRecord,
   LibraryWhereUsedEntry,
-} from '../domain/materialLibrarySchemas';
-import { GARMENT_LAYER_LABELS, TRIM_SUBTYPE_LABELS } from '../domain/schemas';
-import { techPackApiClient } from '../services/apiClient';
-import type { ActorIdentity } from '../services/contracts';
-import { Button } from '../ui/components/Button';
-import { SearchField } from '../ui/components/SearchField';
-import { Tab, TabList, TabPanel, Tabs } from '../ui/components/Tabs';
+} from '../../domain/materialLibrarySchemas';
+import { GARMENT_LAYER_LABELS, TRIM_SUBTYPE_LABELS } from '../../domain/schemas';
+import { techPackApiClient } from '../../services/apiClient';
+import type { ActorIdentity } from '../../services/contracts';
+import { Button } from '../components/Button';
+import { SearchField } from '../components/SearchField';
+import { Tab, TabList, TabPanel, Tabs } from '../components/Tabs';
 import {
   type ArchiveTarget,
   LibraryArchiveConfirmDialog,
   LibraryColorwayForm,
   LibraryMaterialForm,
   LibraryWhereUsedPanel,
-} from '../ui/editor/materials/LibraryAuthoringForm';
+} from '../editor/materials/LibraryAuthoringForm';
 import {
   buildColorwaySpecFromDraft,
   buildMaterialSpecFromDraft,
@@ -28,8 +29,7 @@ import {
   emptyColorwayDraft,
   emptyMaterialDraft,
   type MaterialFormDraft,
-} from '../ui/editor/materials/libraryAuthoring';
-import { useMediaQuery } from './useMediaQuery';
+} from '../editor/materials/libraryAuthoring';
 
 export type BrandMaterialsLibraryPageProps = {
   activeActor: ActorIdentity;

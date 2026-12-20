@@ -141,7 +141,7 @@ const TemplateLibraryStudio = React.lazy(() =>
   import('./components/TemplateLibraryStudio').then((module) => ({ default: module.TemplateLibraryStudio })),
 );
 const BrandMaterialsLibraryPage = React.lazy(() =>
-  import('./components/BrandMaterialsLibraryPage').then((module) => ({ default: module.BrandMaterialsLibraryPage })),
+  import('./ui/materials/BrandMaterialsLibraryPage').then((module) => ({ default: module.BrandMaterialsLibraryPage })),
 );
 const StaffReviewQueuePage = React.lazy(() =>
   import('./ui/review/StaffReviewQueuePage').then((module) => ({ default: module.StaffReviewQueuePage })),
