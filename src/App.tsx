@@ -383,6 +383,7 @@ export default function App() {
   const listRequestRef = useRef(0);
   const accountRequestRef = useRef(0);
   const currentActorRef = useRef<ActorIdentity | null>(null);
+  const projectsLoadedActorIdRef = useRef<string | null>(null);
 
   const setFilter = (nextFilter: ProjectListFilter) => {
     listRequestRef.current++;
@@ -569,10 +570,12 @@ export default function App() {
   };
 
   const loadProjects = useCallback(async () => {
-    if (!currentActorRef.current) return;
+    const actor = currentActorRef.current;
+    if (!actor) return;
     const request = ++listRequestRef.current;
     const requestedFilter = filterRef.current;
     lastRequestedFilter.current = requestedFilter;
+    projectsLoadedActorIdRef.current = actor.userId;
     setIsLoadingProjects(true);
     setDashboardError(null);
     try {
@@ -580,6 +583,9 @@ export default function App() {
       if (request === listRequestRef.current) setProjects(response.projects);
     } catch (err) {
       if (request === listRequestRef.current) {
+        if (projectsLoadedActorIdRef.current === actor.userId) {
+          projectsLoadedActorIdRef.current = null;
+        }
         setDashboardError(err instanceof Error ? err.message : 'Could not load projects.');
       }
     } finally {
@@ -598,7 +604,8 @@ export default function App() {
     const request = ++accountRequestRef.current;
     listRequestRef.current++;
     currentActorRef.current = null;
-    setIsLoadingProjects(true);
+    projectsLoadedActorIdRef.current = null;
+    setIsLoadingProjects(activeNavRef.current === 'workspace');
     setDashboardError(null);
     setProjects([]);
     setNotifications([]);
@@ -623,7 +630,11 @@ export default function App() {
       setAvailableFixtures(status.availableDevFixtures || []);
       if (status.activeActor) {
         void loadNotifications();
-        await loadProjects();
+        if (activeNavRef.current === 'workspace') {
+          await loadProjects();
+        } else {
+          setIsLoadingProjects(false);
+        }
       } else {
         savedProjectRef.current = null;
         projectDraftRef.current = null;
@@ -654,6 +665,12 @@ export default function App() {
   }, [activeFixtureKey, refreshAccount]);
 
   useEffect(() => {
+    if (activeNav !== 'workspace' || !activeActor) return;
+    if (projectsLoadedActorIdRef.current === activeActor.userId) return;
+    void loadProjects();
+  }, [activeNav, activeActor, loadProjects]);
+
+  useEffect(() => {
     if (lastRequestedFilter.current === filter) return;
     if (!isTypingSearchOnly(lastRequestedFilter.current, filter)) {
       void loadProjects();
@@ -669,6 +686,7 @@ export default function App() {
     listRequestRef.current++;
     accountRequestRef.current++;
     currentActorRef.current = null;
+    projectsLoadedActorIdRef.current = null;
     setActiveActor(null);
     setActiveFixtureKey(nextKey);
     setActiveFixtureKeyState(nextKey);

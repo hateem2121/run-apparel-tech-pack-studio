@@ -145,6 +145,7 @@ import type {
   IPdfPublishingRepository,
   IProjectRepository,
   ITemplateLibraryRepository,
+  ProjectDetailRecord,
   ProjectListFilter,
   TemplateListFilter,
   UpdateProjectInput,
@@ -949,6 +950,108 @@ export class SqliteTechPackStore
     }
 
     return workingProject;
+  }
+
+  async getProjectDetail(actor: ActorIdentity, projectId: string): Promise<ProjectDetailRecord> {
+    const { project: workingProject } = await this.loadStoredProject(projectId);
+
+    if (actor.role === 'factory') {
+      const latestSub = await this.getLatestSubmissionRowAsync(projectId);
+      const hasSubmission = latestSub !== null;
+
+      if (!identityAccessService.canReadProject(actor, workingProject, hasSubmission)) {
+        await this.recordEvent({
+          actorUserId: actor.userId,
+          actorRole: actor.role,
+          organizationId: actor.organizationId,
+          action: 'auth.unauthorized_rejected',
+          targetProjectId: projectId,
+          summary: `Rejected unauthorized read attempt by ${actor.userId} (${actor.role}) on project ${projectId}`,
+          metadata: { projectOrganizationId: workingProject.organizationId },
+        });
+        throw new AuthorizationError(
+          `Access denied: role "${actor.role}" in organization "${actor.organizationId}" cannot access private project "${projectId}".`,
+        );
+      }
+
+      if (!latestSub) {
+        throw new AuthorizationError('Access denied: no submitted snapshot is available for staff inspection.');
+      }
+
+      const submittedSnapshot = migrateProjectSchema(JSON.parse(latestSub.immutable_payload_json));
+      const project: TechPackProject = {
+        ...submittedSnapshot,
+        lifecycleState: latestSub.review_status === 'pending_staff_review' ? 'submitted' : 'reviewed',
+        factoryComments: (workingProject.factoryComments ?? []).filter(
+          (comment) => comment.factoryOrganizationId === actor.organizationId,
+        ),
+        sharedWithFactoryOrganizationIds: undefined,
+      };
+      return { project, revisions: [], submissions: [] };
+    }
+
+    const canReadDraft = identityAccessService.canReadWorkingDraft(actor, workingProject);
+    const submissionRows = canReadDraft
+      ? await this.driver
+          .prepare(
+            `SELECT ${submissionSummaryColumns}
+             FROM submissions
+             WHERE project_id = ?
+             ORDER BY submitted_at DESC`,
+          )
+          .bind(projectId)
+          .all<SubmissionSummaryRow>()
+      : await this.driver
+          .prepare(
+            `SELECT ${submissionColumns}
+             FROM submissions
+             WHERE project_id = ?
+             ORDER BY submitted_at DESC`,
+          )
+          .bind(projectId)
+          .all<SubmissionRow>();
+
+    const latestSub = submissionRows[0] ?? null;
+    const hasSubmission = latestSub !== null;
+
+    if (!identityAccessService.canReadProject(actor, workingProject, hasSubmission)) {
+      await this.recordEvent({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'auth.unauthorized_rejected',
+        targetProjectId: projectId,
+        summary: `Rejected unauthorized read attempt by ${actor.userId} (${actor.role}) on project ${projectId}`,
+        metadata: { projectOrganizationId: workingProject.organizationId },
+      });
+      throw new AuthorizationError(
+        `Access denied: role "${actor.role}" in organization "${actor.organizationId}" cannot access private project "${projectId}".`,
+      );
+    }
+
+    let project: TechPackProject;
+    if (!canReadDraft) {
+      if (
+        !latestSub ||
+        !('immutable_payload_json' in latestSub) ||
+        typeof latestSub.immutable_payload_json !== 'string'
+      ) {
+        throw new AuthorizationError('Access denied: no submitted snapshot is available for staff inspection.');
+      }
+      const submittedSnapshot = migrateProjectSchema(JSON.parse(latestSub.immutable_payload_json));
+      project = {
+        ...submittedSnapshot,
+        lifecycleState: latestSub.review_status === 'pending_staff_review' ? 'submitted' : 'reviewed',
+        sharedWithFactoryOrganizationIds: workingProject.sharedWithFactoryOrganizationIds,
+        factoryComments: workingProject.factoryComments,
+      };
+    } else {
+      project = workingProject;
+    }
+
+    const submissions = submissionRows.map(parseSubmissionSummaryRow);
+    const revisions = await this.listRevisionSummariesForAuthorizedProject(actor, project);
+    return { project, revisions, submissions };
   }
 
   /**
@@ -1893,8 +1996,10 @@ export class SqliteTechPackStore
     }));
   }
 
-  async listRevisionSummaries(actor: ActorIdentity, projectId: string): Promise<ProjectRevisionSummary[]> {
-    const project = await this.getProjectById(actor, projectId);
+  async listRevisionSummariesForAuthorizedProject(
+    actor: ActorIdentity,
+    project: TechPackProject,
+  ): Promise<ProjectRevisionSummary[]> {
     // Revision snapshots carry every factory's comments and the sharing list; factories read the submitted copy only.
     if (actor.role === 'factory') return [];
     const isWorkingDraftOwner = identityAccessService.canReadWorkingDraft(actor, project);
@@ -1914,7 +2019,7 @@ export class SqliteTechPackStore
                AND revision_number IN (SELECT submitted_revision FROM submissions WHERE project_id = ?)
              ORDER BY revision_number DESC, created_at DESC`,
       )
-      .bind(...(isWorkingDraftOwner ? [projectId] : [projectId, projectId]))
+      .bind(...(isWorkingDraftOwner ? [project.id] : [project.id, project.id]))
       .all<{
         id: string;
         project_id: string;
@@ -1936,6 +2041,11 @@ export class SqliteTechPackStore
       createdByUserId: r.created_by_user_id,
       createdAt: r.created_at,
     }));
+  }
+
+  async listRevisionSummaries(actor: ActorIdentity, projectId: string): Promise<ProjectRevisionSummary[]> {
+    const project = await this.getProjectById(actor, projectId);
+    return this.listRevisionSummariesForAuthorizedProject(actor, project);
   }
 
   async listRevisionMetadata(actor: ActorIdentity, projectId: string): Promise<ExportRevisionMetadata[]> {

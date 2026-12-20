@@ -254,6 +254,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   const [projectAssetsError, setProjectAssetsError] = useState<string | null>(null);
   const [assetsReloadTick, setAssetsReloadTick] = useState(0);
   const assetsKeyRef = useRef<string>('');
+  const loadedAssetsCacheKeyRef = useRef<string | null>(null);
   const [migrationDiffPreview, setMigrationDiffPreview] = useState<TemplateMigrationDiffReport | null>(null);
   const [migrationStatusBanner, setMigrationStatusBanner] = useState<string | null>(null);
   const [portalLanguage, setPortalLanguage] = useState<PortalLanguageCode>('en');
@@ -276,12 +277,19 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   useEffect(() => {
     let cancelled = false;
     const key = `${project.id}:${activeActor.userId}`;
-    const loadAttempt = assetsReloadTick;
-    if (assetsKeyRef.current !== key || loadAttempt === 0) {
-      if (assetsKeyRef.current !== key) {
-        assetsKeyRef.current = key;
-        setProjectAssets([]);
-      }
+    if (assetsKeyRef.current !== key) {
+      assetsKeyRef.current = key;
+      loadedAssetsCacheKeyRef.current = null;
+      setProjectAssets([]);
+      setProjectAssetsError(null);
+    }
+    if (place !== 'drawings') {
+      setProjectAssetsLoading(false);
+      return;
+    }
+    const cacheKey = `${key}:${assetsReloadTick}`;
+    if (loadedAssetsCacheKeyRef.current === cacheKey) {
+      return;
     }
     setProjectAssetsLoading(true);
     setProjectAssetsError(null);
@@ -289,11 +297,13 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
       .listProjectAssets(project.id)
       .then((res) => {
         if (cancelled) return;
+        loadedAssetsCacheKeyRef.current = cacheKey;
         setProjectAssets(res.assets);
         setProjectAssetsError(null);
       })
       .catch((err) => {
         if (cancelled) return;
+        loadedAssetsCacheKeyRef.current = null;
         setProjectAssetsError(err instanceof Error ? err.message : 'Could not load project files. Try again.');
       })
       .finally(() => {
@@ -302,7 +312,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [project.id, activeActor.userId, assetsReloadTick]);
+  }, [project.id, activeActor.userId, place, assetsReloadTick]);
 
   const focusSection = useCallback((fieldId?: string) => {
     requestAnimationFrame(() => {

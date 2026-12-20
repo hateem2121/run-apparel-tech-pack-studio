@@ -981,9 +981,7 @@ export function createTechPackExpressApp(options?: {
   app.get(
     '/api/v1/projects/:id',
     authedRoute(async (req, res, actor) => {
-      const project = await activeStore.getProjectById(actor, req.params.id);
-      const revisions = await activeStore.listRevisionSummaries(actor, req.params.id);
-      const submissions = await activeStore.listSubmissionSummariesForProject(actor, req.params.id);
+      const { project, revisions, submissions } = await activeStore.getProjectDetail(actor, req.params.id);
       const validationReport = validateTechPackProject(project);
       res.json({ project, revisions, submissions, validationReport });
     }),
@@ -1011,7 +1009,7 @@ export function createTechPackExpressApp(options?: {
         saveRevisionSnapshot,
         revisionNotes,
       });
-      const revisions = await activeStore.listRevisionSummaries(actor, req.params.id);
+      const revisions = await activeStore.listRevisionSummariesForAuthorizedProject(actor, updated);
       const validationReport = validateTechPackProject(updated);
       res.json({ project: updated, revisions, validationReport });
     }),
