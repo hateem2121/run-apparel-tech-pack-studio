@@ -670,7 +670,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                 className="min-h-9 rounded-button border border-line-control bg-raised px-2 py-1 text-meta text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
               >
                 {PORTAL_LANGUAGES.map((lang) => (
-                  <option key={lang.code} value={lang.code}>
+                  <option key={lang.code} value={lang.code} lang={lang.code} dir={lang.dir}>
                     {lang.nativeLabel}
                   </option>
                 ))}

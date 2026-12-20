@@ -10,6 +10,7 @@ import type { FactoryComment, FactoryCommentFile, FactoryCommentMention } from '
 import {
   PORTAL_LANGUAGES,
   type PortalLanguageCode,
+  portalLangProps,
   translateFactoryStatus,
   translateFactoryText,
   translateFactoryUiLabel,
@@ -18,6 +19,7 @@ import {
 import type { TechPackProject, WorkspaceRole } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
 import { Button } from '../../components/Button';
+import { type MentionOption, MentionTextField } from '../../components/MentionTextField';
 import { Select, SelectItem } from '../../components/Select';
 import { StatusChip } from '../../components/StatusChip';
 import { TextField } from '../../components/TextField';
@@ -58,13 +60,6 @@ function toHandle(displayName: string): string {
   return clean || 'member';
 }
 
-function activeMentionQuery(text: string): { query: string; startIndex: number } | null {
-  const match = /(^|\s)@([a-zA-Z0-9._-]{0,40})$/.exec(text);
-  if (!match) return null;
-  const startIndex = match.index + match[1].length;
-  return { query: match[2].toLowerCase(), startIndex };
-}
-
 function collectMentionsInText(text: string, candidates: MentionCandidate[]): FactoryCommentMention[] {
   const seen = new Set<string>();
   const matched: FactoryCommentMention[] = [];
@@ -90,12 +85,13 @@ function renderTextWithMentions(text: string) {
     seen.set(part, n + 1);
     const key = n === 0 ? part : `${part}:${n}`;
     return part.startsWith('@') && part.length > 1 ? (
-      <span
+      <bdi
         key={key}
+        dir="ltr"
         className="inline-block rounded-chip bg-wash px-1.5 py-0.5 font-mono text-meta font-semibold text-accent"
       >
         {part}
-      </span>
+      </bdi>
     ) : (
       <span key={key}>{part}</span>
     );
@@ -126,6 +122,8 @@ export function FactoryCommentsSection({
   const liveComposerId = `${baseId}-live-composer`;
   const composerId = `${baseId}-manual-composer`;
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const liveTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const replyTextareaRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
   const [pending, setPending] = useState<{ file: FactoryCommentFile; fileName: string } | null>(null);
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
 
@@ -244,15 +242,23 @@ export function FactoryCommentsSection({
     [comments],
   );
 
-  const applyMentionToText = (currentText: string, candidate: MentionCandidate, setter: (next: string) => void) => {
-    const active = activeMentionQuery(currentText);
-    if (active) {
-      const before = currentText.slice(0, active.startIndex);
-      setter(`${before}@${candidate.handle} `);
-    } else {
-      const separator = currentText.length === 0 || /\s$/.test(currentText) ? '' : ' ';
-      setter(`${currentText}${separator}@${candidate.handle} `);
-    }
+  const mentionOptions = useMemo<MentionOption[]>(
+    () =>
+      mentionCandidates.map((candidate) => ({
+        handle: candidate.handle,
+        displayName: candidate.displayName,
+        secondaryLabel: `${candidate.displayName} · ${ROLE_BADGE_LABELS[candidate.role]}`,
+      })),
+    [mentionCandidates],
+  );
+
+  const focusTextareaAtEnd = (el: HTMLTextAreaElement | null) => {
+    window.requestAnimationFrame(() => {
+      if (!el) return;
+      el.focus();
+      const end = el.value.length;
+      el.setSelectionRange(end, end);
+    });
   };
 
   const handleSubmitLiveComment = async () => {
@@ -400,15 +406,9 @@ export function FactoryCommentsSection({
   const availableStatuses: FactoryComment['status'][] =
     actorRole === 'factory' ? ['open', 'resolved'] : ['open', 'answered', 'resolved'];
 
-  const liveMentionActive = activeMentionQuery(liveText);
-  const liveMentionSuggestions = useMemo(() => {
-    if (!liveMentionActive) return [];
-    const q = liveMentionActive.query;
-    return mentionCandidates.filter((c) => c.handle.includes(q) || c.displayName.toLowerCase().includes(q)).slice(0, 6);
-  }, [liveMentionActive, mentionCandidates]);
-
   const sectionTitle = translateFactoryUiLabel('factoryTitle', SAMPLES_STEP.factoryTitle, activeLanguage);
   const sectionHelp = translateFactoryUiLabel('factoryHelp', SAMPLES_STEP.factoryHelp, activeLanguage);
+  const activeLangAttrs = portalLangProps(activeLanguage);
 
   return (
     <section
@@ -418,11 +418,11 @@ export function FactoryCommentsSection({
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex flex-col gap-1">
-          <h3 id="samples-factory-title" className="text-body font-bold">
+          <h3 id="samples-factory-title" className="text-body font-bold" {...activeLangAttrs}>
             {sectionTitle} ({comments.length})
           </h3>
           {activeLanguage !== 'en' && (
-            <p className="text-meta text-muted" data-testid="factory-translation-active-notice">
+            <p className="text-meta text-muted" data-testid="factory-translation-active-notice" {...activeLangAttrs}>
               {translateFactoryUiLabel(
                 'translatedNotice',
                 'Showing translation (original English preserved)',
@@ -430,7 +430,9 @@ export function FactoryCommentsSection({
               )}
             </p>
           )}
-          <p className="text-label text-muted">{sectionHelp}</p>
+          <p className="text-label text-muted" {...activeLangAttrs}>
+            {sectionHelp}
+          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -447,7 +449,7 @@ export function FactoryCommentsSection({
               className="min-h-11 rounded-button border border-line-control bg-raised px-2.5 py-1 text-compact text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
             >
               {PORTAL_LANGUAGES.map((lang) => (
-                <option key={lang.code} value={lang.code}>
+                <option key={lang.code} value={lang.code} lang={lang.code} dir={lang.dir}>
                   {lang.code === 'en' ? lang.label : `${lang.nativeLabel} — ${lang.label}`}
                 </option>
               ))}
@@ -467,9 +469,13 @@ export function FactoryCommentsSection({
               }}
             >
               <MessageSquarePlus className="size-4" aria-hidden />
-              {liveComposerOpen
-                ? 'Hide comment box'
-                : translateFactoryUiLabel('writeComment', 'Post live comment', activeLanguage)}
+              {liveComposerOpen ? (
+                'Hide comment box'
+              ) : (
+                <span {...activeLangAttrs}>
+                  {translateFactoryUiLabel('writeComment', 'Post live comment', activeLanguage)}
+                </span>
+              )}
             </Button>
           )}
 
@@ -521,7 +527,7 @@ export function FactoryCommentsSection({
           className="flex flex-col gap-3 rounded-card border border-line bg-raised p-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-label font-semibold text-text">
+            <p className="text-label font-semibold text-text" {...activeLangAttrs}>
               {translateFactoryUiLabel('writeComment', 'Post a live factory comment', activeLanguage)}
             </p>
             <span className="font-mono text-meta text-muted">
@@ -543,39 +549,18 @@ export function FactoryCommentsSection({
             ))}
           </Select>
 
-          <div className="flex flex-col gap-1.5">
-            <TextField
-              label="Comment or question"
-              value={liveText}
-              onChange={setLiveText}
-              multiline
-              isDisabled={submittingLive}
-              placeholder="Ask about a measurement, fabric, or sewing detail. Type @ to mention a teammate…"
-            />
-            {liveMentionSuggestions.length > 0 && (
-              <ul
-                aria-label="Mention suggestions"
-                data-testid="live-comment-mention-menu"
-                className="flex flex-col gap-1 rounded-card border border-line bg-surface p-1.5 shadow-sm"
-              >
-                {liveMentionSuggestions.map((candidate) => (
-                  <li key={candidate.handle}>
-                    <button
-                      type="button"
-                      data-testid={`mention-option-${candidate.handle}`}
-                      onClick={() => applyMentionToText(liveText, candidate, setLiveText)}
-                      className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-button px-2.5 py-1.5 text-left text-compact hover:bg-wash"
-                    >
-                      <span className="font-semibold text-text">@{candidate.handle}</span>
-                      <span className="text-meta text-muted">
-                        {candidate.displayName} · {ROLE_BADGE_LABELS[candidate.role]}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
+          <MentionTextField
+            label="Comment or question"
+            value={liveText}
+            onChange={setLiveText}
+            candidates={mentionOptions}
+            isDisabled={submittingLive}
+            placeholder="Ask about a measurement, fabric, or sewing detail. Type @ to mention a teammate…"
+            inputRef={liveTextareaRef}
+            menuTestId="live-comment-mention-menu"
+            menuLabel="Mention suggestions"
+            optionTestIdPrefix="mention-option"
+          />
 
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -592,9 +577,12 @@ export function FactoryCommentsSection({
               <Button
                 size="small"
                 variant="quiet"
-                onPress={() =>
-                  setLiveText((prev) => (prev.endsWith('@') ? prev : `${prev}${prev && !/\s$/.test(prev) ? ' ' : ''}@`))
-                }
+                onPress={() => {
+                  setLiveText((prev) =>
+                    prev.endsWith('@') ? prev : `${prev}${prev && !/\s$/.test(prev) ? ' ' : ''}@`,
+                  );
+                  focusTextareaAtEnd(liveTextareaRef.current);
+                }}
               >
                 <AtSign className="size-4" aria-hidden />
                 Mention
@@ -715,20 +703,11 @@ export function FactoryCommentsSection({
             const pomInfo = comment.pomId ? pomById.get(comment.pomId) : undefined;
             const showOriginal = Boolean(showOriginalByComment[comment.id]);
             const effectiveLang: PortalLanguageCode = showOriginal ? 'en' : activeLanguage;
+            const effectiveLangAttrs = portalLangProps(effectiveLang);
             const displayedAbout = translateTopicLabel(comment.about, effectiveLang);
             const displayedText = translateFactoryText(comment.text, effectiveLang);
             const replies = comment.replies ?? [];
             const replyDraft = replyDrafts[comment.id] ?? '';
-            const replyMentionActive = activeMentionQuery(replyDraft);
-            const replyMentionSuggestions = replyMentionActive
-              ? mentionCandidates
-                  .filter(
-                    (c) =>
-                      c.handle.includes(replyMentionActive.query) ||
-                      c.displayName.toLowerCase().includes(replyMentionActive.query),
-                  )
-                  .slice(0, 6)
-              : [];
 
             return (
               <li
@@ -738,7 +717,7 @@ export function FactoryCommentsSection({
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
-                    <StatusChip tone={comment.status === 'open' ? 'warning' : 'done'}>
+                    <StatusChip tone={comment.status === 'open' ? 'warning' : 'done'} {...effectiveLangAttrs}>
                       {translateFactoryStatus(comment.status, effectiveLang)}
                     </StatusChip>
                     {pomInfo &&
@@ -775,15 +754,20 @@ export function FactoryCommentsSection({
                       data-testid={`btn-toggle-original-${comment.id}`}
                       onPress={() => setShowOriginalByComment((prev) => ({ ...prev, [comment.id]: !prev[comment.id] }))}
                     >
-                      {showOriginal
-                        ? translateFactoryUiLabel('showTranslated', 'Show translation', activeLanguage)
-                        : translateFactoryUiLabel('showOriginal', 'Show original English', activeLanguage)}
+                      <span {...activeLangAttrs}>
+                        {showOriginal
+                          ? translateFactoryUiLabel('showTranslated', 'Show translation', activeLanguage)
+                          : translateFactoryUiLabel('showOriginal', 'Show original English', activeLanguage)}
+                      </span>
                     </Button>
                   )}
                 </div>
 
                 <p className="text-label text-muted">
-                  <strong className="text-text">{displayedAbout}</strong> · {comment.author}
+                  <strong className="text-text" {...effectiveLangAttrs}>
+                    {displayedAbout}
+                  </strong>{' '}
+                  · {comment.author}
                   {comment.factory ? `, ${comment.factory}` : ''} · read {comment.revisionLabel || 'unknown version'} ·
                   received {comment.receivedAt.slice(0, 10)}
                 </p>
@@ -791,6 +775,7 @@ export function FactoryCommentsSection({
                 <p
                   className="whitespace-pre-wrap text-body text-text"
                   data-testid={`factory-comment-body-${comment.id}`}
+                  {...effectiveLangAttrs}
                 >
                   {renderTextWithMentions(displayedText)}
                 </p>
@@ -805,7 +790,7 @@ export function FactoryCommentsSection({
                       {comment.respondedByName ? `${comment.respondedByName}` : 'Previous reply'}
                       {comment.respondedAt ? ` · ${comment.respondedAt.slice(0, 10)}` : ''}
                     </p>
-                    <p className="whitespace-pre-wrap text-label text-text">
+                    <p className="whitespace-pre-wrap text-label text-text" {...effectiveLangAttrs}>
                       {renderTextWithMentions(translateFactoryText(comment.response, effectiveLang))}
                     </p>
                   </div>
@@ -831,7 +816,7 @@ export function FactoryCommentsSection({
                           {reply.organizationName && <span>{reply.organizationName}</span>}
                           <span>· {reply.createdAt.slice(0, 10)}</span>
                         </div>
-                        <p className="whitespace-pre-wrap text-label text-text">
+                        <p className="whitespace-pre-wrap text-label text-text" {...effectiveLangAttrs}>
                           {renderTextWithMentions(translateFactoryText(reply.text, effectiveLang))}
                         </p>
                       </li>
@@ -860,7 +845,7 @@ export function FactoryCommentsSection({
                       ? (['open', 'answered', 'resolved'] as const)
                       : availableStatuses
                     ).map((val) => (
-                      <SelectItem key={val} id={val}>
+                      <SelectItem key={val} id={val} {...effectiveLangAttrs}>
                         {translateFactoryStatus(val, effectiveLang)}
                       </SelectItem>
                     ))}
@@ -869,45 +854,26 @@ export function FactoryCommentsSection({
                   <div className="flex flex-col gap-2 sm:col-span-2">
                     {canReplyFactoryComments ? (
                       <>
-                        <TextField
+                        <MentionTextField
                           label="Add a reply"
-                          multiline
                           value={replyDraft}
+                          onChange={(val) => setReplyDrafts((prev) => ({ ...prev, [comment.id]: val }))}
+                          candidates={mentionOptions}
                           isDisabled={replySubmittingId === comment.id}
                           placeholder={translateFactoryUiLabel(
                             'replyPlaceholder',
                             'Write a reply. Type @ to mention a teammate…',
                             effectiveLang,
                           )}
-                          onChange={(val) => setReplyDrafts((prev) => ({ ...prev, [comment.id]: val }))}
+                          inputLang={effectiveLangAttrs.lang}
+                          inputDir={effectiveLangAttrs.dir}
+                          inputRef={(el) => {
+                            replyTextareaRefs.current[comment.id] = el;
+                          }}
+                          menuTestId={`reply-mention-menu-${comment.id}`}
+                          menuLabel="Reply mention suggestions"
+                          optionTestIdPrefix="reply-mention-option"
                         />
-                        {replyMentionSuggestions.length > 0 && (
-                          <ul
-                            aria-label="Reply mention suggestions"
-                            data-testid={`reply-mention-menu-${comment.id}`}
-                            className="flex flex-col gap-1 rounded-card border border-line bg-surface p-1.5 shadow-sm"
-                          >
-                            {replyMentionSuggestions.map((candidate) => (
-                              <li key={candidate.handle}>
-                                <button
-                                  type="button"
-                                  data-testid={`reply-mention-option-${candidate.handle}`}
-                                  onClick={() =>
-                                    applyMentionToText(replyDraft, candidate, (next) =>
-                                      setReplyDrafts((prev) => ({ ...prev, [comment.id]: next })),
-                                    )
-                                  }
-                                  className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-button px-2.5 py-1.5 text-left text-compact hover:bg-wash"
-                                >
-                                  <span className="font-semibold text-text">@{candidate.handle}</span>
-                                  <span className="text-meta text-muted">
-                                    {candidate.displayName} · {ROLE_BADGE_LABELS[candidate.role]}
-                                  </span>
-                                </button>
-                              </li>
-                            ))}
-                          </ul>
-                        )}
                         <div className="flex flex-wrap items-center gap-2">
                           <Button
                             size="small"
@@ -916,15 +882,19 @@ export function FactoryCommentsSection({
                             onPress={() => void handlePostReply(comment)}
                           >
                             <Send className="size-4" aria-hidden />
-                            {replySubmittingId === comment.id
-                              ? 'Sending…'
-                              : translateFactoryUiLabel('postReply', 'Post reply', effectiveLang)}
+                            {replySubmittingId === comment.id ? (
+                              'Sending…'
+                            ) : (
+                              <span {...effectiveLangAttrs}>
+                                {translateFactoryUiLabel('postReply', 'Post reply', effectiveLang)}
+                              </span>
+                            )}
                           </Button>
                           {mentionCandidates.length > 0 && (
                             <Button
                               size="small"
                               variant="quiet"
-                              onPress={() =>
+                              onPress={() => {
                                 setReplyDrafts((prev) => {
                                   const cur = prev[comment.id] ?? '';
                                   return {
@@ -933,8 +903,9 @@ export function FactoryCommentsSection({
                                       ? cur
                                       : `${cur}${cur && !/\s$/.test(cur) ? ' ' : ''}@`,
                                   };
-                                })
-                              }
+                                });
+                                focusTextareaAtEnd(replyTextareaRefs.current[comment.id] ?? null);
+                              }}
                             >
                               <AtSign className="size-4" aria-hidden />
                               Mention
