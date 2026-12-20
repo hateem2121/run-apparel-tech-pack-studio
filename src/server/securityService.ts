@@ -8,7 +8,13 @@ import {
   type WorkspaceRole,
   WorkspaceRoleSchema,
 } from '../domain/schemas';
-import { AuthenticationError, AuthorizationError, CsrfValidationError, RateLimitError } from '../services/authService';
+import {
+  AuthenticationError,
+  AuthorizationError,
+  CsrfValidationError,
+  isDevAuthFixturesAllowed,
+  RateLimitError,
+} from '../services/authService';
 import type {
   AccountProfileRecord,
   ActiveSessionSummary,
@@ -111,7 +117,7 @@ function mapInvitationRow(
 /**
  * Generates a cryptographically secure random base64url token (default 32 bytes = 256 bits).
  */
-function generateSecureOpaqueToken(byteLength = 32): string {
+export function generateSecureOpaqueToken(byteLength = 32): string {
   return crypto.randomBytes(byteLength).toString('base64url');
 }
 
@@ -119,7 +125,7 @@ function generateSecureOpaqueToken(byteLength = 32): string {
  * Computes SHA-256 hex digest of an opaque token so raw session/invitation/recovery
  * tokens are never persisted in SQLite or Cloudflare D1.
  */
-function hashOpaqueToken(rawToken: string): string {
+export function hashOpaqueToken(rawToken: string): string {
   return crypto.createHash('sha256').update(rawToken, 'utf8').digest('hex');
 }
 
@@ -155,7 +161,7 @@ function validatePasswordStrength(password: string): void {
 /**
  * Hashes a password with a per-user 16-byte cryptographic salt using `crypto.scrypt`.
  */
-async function hashPasswordScrypt(
+export async function hashPasswordScrypt(
   password: string,
   existingSaltHex?: string,
 ): Promise<{ passwordHashHex: string; saltHex: string }> {
@@ -175,7 +181,11 @@ async function hashPasswordScrypt(
 /**
  * Verifies a password against a stored `scrypt` hex hash and salt in constant time.
  */
-async function verifyPasswordScrypt(password: string, storedHashHex: string, storedSaltHex: string): Promise<boolean> {
+export async function verifyPasswordScrypt(
+  password: string,
+  storedHashHex: string,
+  storedSaltHex: string,
+): Promise<boolean> {
   const { passwordHashHex } = await hashPasswordScrypt(password, storedSaltHex);
   return timingSafeStringEqual(passwordHashHex, storedHashHex);
 }
@@ -1056,6 +1066,17 @@ export class AccountSessionService {
            WHERE id = ? AND status = 'pending'`,
         )
         .bind(nowIso, userId, inspected.id),
+      ...(inspected.role === 'factory'
+        ? [
+            this.driver
+              .prepare(
+                `UPDATE brand_factory_links
+                 SET status = 'active', updated_at = ?
+                 WHERE factory_organization_id = ? AND status = 'invited'`,
+              )
+              .bind(nowIso, inspected.organizationId),
+          ]
+        : []),
     ]);
 
     await this.recordAudit({
@@ -2067,6 +2088,240 @@ export class AccountSessionService {
       rawToken,
       inviteUrl,
     };
+  }
+
+  /**
+   * Lists factory workspaces visible to the caller:
+   * - `staff` and `admin`: full directory of active factory organizations.
+   * - `customer` (owner, editor, viewer): only active factory organizations linked to the caller's own brand org.
+   * - `factory` / suspended: rejected with AuthorizationError.
+   */
+  async listFactoryWorkspacesForActor(
+    actor: ActorIdentity,
+  ): Promise<Array<{ id: string; name: string; linkStatus?: 'active' | 'invited' }>> {
+    if (actor.accountStatus === 'suspended') {
+      throw new AuthorizationError('Suspended accounts cannot browse factory workspaces.');
+    }
+    if (actor.role === 'staff' || actor.role === 'admin') {
+      const records = await this.driver
+        .prepare(
+          "SELECT id, name FROM organizations WHERE organization_type = 'factory' AND status = 'active' ORDER BY name, id",
+        )
+        .all<{ id: string; name: string }>();
+      return records;
+    }
+    if (actor.role === 'customer') {
+      const records = await this.driver
+        .prepare(
+          `SELECT o.id, o.name, bfl.status AS link_status
+           FROM brand_factory_links bfl
+           INNER JOIN organizations o ON o.id = bfl.factory_organization_id
+           WHERE bfl.brand_organization_id = ?
+             AND bfl.status IN ('active', 'invited')
+             AND o.organization_type = 'factory'
+             AND o.status = 'active'
+           ORDER BY o.name, o.id`,
+        )
+        .bind(actor.organizationId)
+        .all<{ id: string; name: string; link_status: 'active' | 'invited' }>();
+      return records.map((row) => ({
+        id: row.id,
+        name: row.name,
+        linkStatus: row.link_status,
+      }));
+    }
+    throw new AuthorizationError('Factory accounts cannot browse factory workspaces.');
+  }
+
+  /**
+   * Brand-owner factory partner invitation:
+   * - Strictly restricted to active brand owners (`role = 'customer'`, `is_org_owner = 1`).
+   * - Strictly restricted to `role = 'factory'` (never escalates to `staff`, `admin`, or `customer`).
+   * - Provisions a new factory workspace (or targets an already-linked factory workspace) and records
+   *   a `brand_factory_links` row mapping the brand to the factory workspace.
+   */
+  async createBrandFactoryInvitation(
+    actor: ActorIdentity,
+    input: {
+      email: string;
+      factoryName?: string;
+      factoryOrganizationId?: string;
+      role?: string;
+      expiresInHours?: number;
+      inviteBaseUrl?: string;
+    },
+  ): Promise<{
+    invitation: InvitationRecord;
+    factoryWorkspace: { id: string; name: string; linkStatus: 'active' | 'invited' };
+    rawToken: string;
+    inviteUrl: string;
+  }> {
+    const isAllowedDevFixtureOwner =
+      actor.isDevelopmentFixture === true &&
+      actor.role === 'customer' &&
+      actor.isOrgOwner === true &&
+      actor.accountStatus !== 'suspended' &&
+      isDevAuthFixturesAllowed(this.env);
+    if (!isAllowedDevFixtureOwner) {
+      await this.verifyActiveBrandOwner(actor);
+    }
+
+    if (input.role !== undefined && input.role !== 'factory') {
+      await this.recordAudit({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'auth.unauthorized_rejected',
+        summary: `Rejected role escalation attempt (${input.role}) in brand factory invite by ${actor.userId}`,
+        metadata: { requestedRole: input.role },
+      });
+      throw new AuthorizationError('Brand factory invitations are restricted to factory partner accounts only.');
+    }
+
+    const email = input.email.trim().toLowerCase();
+    if (!email.includes('@') || email.length > 254) {
+      throw new Error('Enter a valid factory contact email address.');
+    }
+
+    const existingUser = await this.driver
+      .prepare('SELECT id FROM users WHERE email = ?')
+      .bind(email)
+      .first<{ id: string }>();
+    if (existingUser) {
+      throw new Error('An account with that email address already exists.');
+    }
+
+    if (input.expiresInHours !== undefined && !Number.isFinite(input.expiresInHours)) {
+      throw new Error('Invitation expiry must be a valid number of hours between 1 and 168.');
+    }
+    const expiresInHours = Math.max(1, Math.min(168, input.expiresInHours ?? DEFAULT_INVITATION_TTL_HOURS));
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const expiresAtIso = new Date(now.getTime() + expiresInHours * 3600 * 1000).toISOString();
+
+    let targetOrgId = input.factoryOrganizationId?.trim() || '';
+    let targetOrgName = '';
+    let linkStatus: 'active' | 'invited' = 'invited';
+
+    if (targetOrgId) {
+      const linked = await this.driver
+        .prepare(
+          `SELECT o.id, o.name, bfl.status AS link_status
+           FROM brand_factory_links bfl
+           INNER JOIN organizations o ON o.id = bfl.factory_organization_id
+           WHERE bfl.brand_organization_id = ?
+             AND bfl.factory_organization_id = ?
+             AND bfl.status IN ('active', 'invited')
+             AND o.organization_type = 'factory'
+             AND o.status = 'active'`,
+        )
+        .bind(actor.organizationId, targetOrgId)
+        .first<{ id: string; name: string; link_status: 'active' | 'invited' }>();
+      if (!linked) {
+        await this.recordAudit({
+          actorUserId: actor.userId,
+          actorRole: actor.role,
+          organizationId: actor.organizationId,
+          action: 'auth.unauthorized_rejected',
+          summary: `Rejected invite to unlinked factory workspace (${targetOrgId}) by ${actor.userId}`,
+          metadata: { requestedFactoryOrganizationId: targetOrgId },
+        });
+        throw new AuthorizationError('You can only invite contacts into factory workspaces linked to your brand.');
+      }
+      targetOrgName = linked.name;
+      linkStatus = linked.link_status;
+    } else {
+      const factoryName = (input.factoryName ?? '').trim();
+      if (factoryName.length < 2 || factoryName.length > 120) {
+        throw new Error('Enter a factory name (2–120 characters).');
+      }
+      targetOrgId = `org_fac_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+      targetOrgName = factoryName;
+      linkStatus = 'invited';
+    }
+
+    const rawToken = `inv_${generateSecureOpaqueToken(32)}`;
+    const tokenHash = hashOpaqueToken(rawToken);
+    const invitationId = `invrec_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const slug = targetOrgId.replace(/[^a-z0-9-]/gi, '-').toLowerCase();
+    const inviteUrl = buildInviteUrl(rawToken, input.inviteBaseUrl || this.env.PUBLIC_APP_URL || this.env.APP_BASE_URL);
+
+    await this.driver.batch([
+      this.driver
+        .prepare(
+          `INSERT INTO organizations (id, name, slug, organization_type, status, created_at, updated_at)
+           VALUES (?, ?, ?, 'factory', 'active', ?, ?)
+           ON CONFLICT(id) DO NOTHING`,
+        )
+        .bind(targetOrgId, targetOrgName, slug, nowIso, nowIso),
+      this.driver
+        .prepare(
+          `INSERT INTO brand_factory_links (
+             brand_organization_id, factory_organization_id, status, created_by_user_id, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(brand_organization_id, factory_organization_id)
+           DO UPDATE SET updated_at = excluded.updated_at`,
+        )
+        .bind(actor.organizationId, targetOrgId, linkStatus, actor.userId, nowIso, nowIso),
+      this.driver
+        .prepare(
+          `INSERT INTO invitations (
+             id, token_hash, email, role, brand_role, organization_id, organization_name,
+             invited_by_user_id, status, expires_at, created_at
+           ) VALUES (?, ?, ?, 'factory', NULL, ?, ?, ?, 'pending', ?, ?)`,
+        )
+        .bind(invitationId, tokenHash, email, targetOrgId, targetOrgName, actor.userId, expiresAtIso, nowIso),
+    ]);
+
+    await this.emailAdapter.sendInvitationEmail({
+      recipientEmail: email,
+      organizationName: targetOrgName,
+      role: 'factory',
+      rawToken,
+      inviteUrl,
+      expiresAt: expiresAtIso,
+    });
+
+    await this.recordAudit({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'factory.invitation_created',
+      summary: `Brand owner invited factory contact ${email} for ${targetOrgName}`,
+      metadata: {
+        invitationId,
+        factoryOrganizationId: targetOrgId,
+        factoryOrganizationName: targetOrgName,
+        expiresAt: expiresAtIso,
+      },
+    });
+
+    return {
+      invitation: {
+        id: invitationId,
+        email,
+        role: 'factory',
+        organizationId: targetOrgId,
+        organizationName: targetOrgName,
+        invitedByUserId: actor.userId,
+        status: 'pending',
+        expiresAt: expiresAtIso,
+        acceptedAt: null,
+        acceptedByUserId: null,
+        createdAt: nowIso,
+      },
+      factoryWorkspace: {
+        id: targetOrgId,
+        name: targetOrgName,
+        linkStatus,
+      },
+      rawToken,
+      inviteUrl,
+    };
+  }
+
+  checkGuestLinkRateLimit(key: string): void {
+    this.rateLimiter.checkAndRecordAttempt(`guest-link:${key}`);
   }
 
   async revokeBrandTeamInvitation(actor: ActorIdentity, invitationId: string): Promise<InvitationRecord> {

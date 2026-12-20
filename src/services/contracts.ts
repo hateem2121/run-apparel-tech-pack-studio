@@ -473,3 +473,57 @@ export interface IPdfPublishingRepository {
   }>;
   listPdfExportHistoryForProject(actor: ActorIdentity, projectId: string): Promise<PdfExportAuditRecord[]>;
 }
+
+export interface FactoryWorkspaceSummary {
+  id: string;
+  name: string;
+  linkStatus?: 'active' | 'invited';
+}
+
+export interface GuestShareLinkSummary {
+  id: string;
+  projectId: string;
+  label: string;
+  hasPasscode: boolean;
+  allowComments: boolean;
+  createdByName: string;
+  expiresAt: string;
+  revokedAt: string | null;
+  isExpired: boolean;
+  isRevoked: boolean;
+  isActive: boolean;
+  lastAccessedAt: string | null;
+  createdAt: string;
+}
+
+export interface GuestShareInspectResult {
+  requiresPasscode: boolean;
+  hasSubmittedSnapshot: boolean;
+  link: {
+    id: string;
+    label: string;
+    hasPasscode: boolean;
+    allowComments: boolean;
+    expiresAt: string;
+  };
+  project: TechPackProject | null;
+  comments: Array<{
+    id: string;
+    author: string;
+    factory: string;
+    about: string;
+    text: string;
+    revisionLabel: string;
+    receivedAt: string;
+    status: 'open' | 'answered' | 'resolved';
+    response: string;
+    replies?: Array<{
+      id: string;
+      authorName: string;
+      authorRole: 'customer' | 'staff' | 'admin' | 'factory';
+      organizationName: string;
+      text: string;
+      createdAt: string;
+    }>;
+  }>;
+}

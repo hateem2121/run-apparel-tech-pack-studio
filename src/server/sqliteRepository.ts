@@ -139,6 +139,8 @@ import type {
   ActorIdentity,
   CreateProjectInput,
   CreateTemplateDraftInput,
+  GuestShareInspectResult,
+  GuestShareLinkSummary,
   IAuditLogService,
   IDocumentImportRepository,
   InstantiateProjectFromTemplateInput,
@@ -153,7 +155,13 @@ import type {
 import { type ID1CompatibleSqlDriver, type ID1PreparedStatement, NodeSqliteD1Driver } from './cloudStorageAbstraction';
 import { decodeHistoryCursor, encodeHistoryCursor } from './historyCursor';
 import { runSynchronousMigrations } from './migrations';
-import { AuthRateLimiter } from './securityService';
+import {
+  AuthRateLimiter,
+  generateSecureOpaqueToken,
+  hashOpaqueToken,
+  hashPasswordScrypt,
+  verifyPasswordScrypt,
+} from './securityService';
 
 type SubmissionSummaryRow = {
   id: string;
@@ -964,23 +972,63 @@ export class SqliteTechPackStore
     return org.organization_type !== 'internal';
   }
 
-  /** Staff choose which factory workspaces may read the submitted pack once hosting exists. */
+  /**
+   * Staff, admin, or brand owners/editors choose which factory workspaces may read the submitted pack.
+   * Brand customers can only update sharing on their own brand projects and only for factory workspaces
+   * linked to their brand in `brand_factory_links`.
+   */
   async setFactorySharing(actor: ActorIdentity, projectId: string, organizationIds: string[]): Promise<string[]> {
-    if (actor.role !== 'staff' && actor.role !== 'admin') {
-      throw new AuthorizationError('Only RUN APPAREL staff and admin can share packs with factories.');
+    if (actor.accountStatus === 'suspended') {
+      throw new AuthorizationError('Suspended accounts cannot update factory sharing.');
+    }
+    if (actor.role === 'factory') {
+      throw new AuthorizationError('Factory accounts cannot change factory sharing.');
+    }
+    if (actor.role === 'customer' && actor.brandRole === 'viewer') {
+      throw new AuthorizationError('Brand viewers have read-only access and cannot change factory sharing.');
+    }
+    if (actor.role !== 'staff' && actor.role !== 'admin' && actor.role !== 'customer') {
+      throw new AuthorizationError('You do not have permission to share packs with factories.');
     }
     await this.getProjectById(actor, projectId);
+    const { project: working, rawPayload } = await this.loadStoredProject(projectId);
+    if (actor.role === 'customer' && working.organizationId !== actor.organizationId) {
+      throw new AuthorizationError('You can only update factory sharing on projects owned by your brand.');
+    }
+
     const unique = [...new Set(organizationIds.map((id) => id.trim()).filter(Boolean))];
     for (const id of unique) {
       const org = await this.driver
         .prepare('SELECT organization_type, status FROM organizations WHERE id = ?')
         .bind(id)
         .first<{ organization_type: string; status: string }>();
-      if (org?.organization_type !== 'factory' || org.status !== 'active') {
+      if (actor.role === 'customer') {
+        const link = await this.driver
+          .prepare(
+            `SELECT status FROM brand_factory_links
+             WHERE brand_organization_id = ?
+               AND factory_organization_id = ?
+               AND status IN ('active', 'invited')`,
+          )
+          .bind(actor.organizationId, id)
+          .first<{ status: string }>();
+        if (org?.organization_type !== 'factory' || org.status !== 'active' || !link) {
+          await this.recordEvent({
+            actorUserId: actor.userId,
+            actorRole: actor.role,
+            organizationId: actor.organizationId,
+            action: 'auth.unauthorized_rejected',
+            targetProjectId: projectId,
+            summary: `Rejected brand attempt to share ${working.style.styleCode} with unlinked factory ${id}`,
+            metadata: { requestedFactoryOrganizationId: id },
+          });
+          throw new AuthorizationError('You can only share packs with factory workspaces linked to your brand.');
+        }
+      } else if (org?.organization_type !== 'factory' || org.status !== 'active') {
         throw new NotFoundError(`"${id}" is not an active factory workspace.`);
       }
     }
-    const { project: working, rawPayload } = await this.loadStoredProject(projectId);
+
     const next = TechPackProjectSchema.parse({ ...working, sharedWithFactoryOrganizationIds: unique });
     const result = await this.driver
       .prepare('UPDATE projects SET payload_json = ? WHERE id = ? AND payload_json = ?')
@@ -992,12 +1040,447 @@ export class SqliteTechPackStore
       actorUserId: actor.userId,
       actorRole: actor.role,
       organizationId: actor.organizationId,
-      action: 'project.updated',
+      action: 'factory.sharing_updated',
       targetProjectId: projectId,
       summary: `Shared ${working.style.styleCode} with ${unique.length} factory workspace${unique.length === 1 ? '' : 's'}`,
       metadata: { sharedWithFactoryOrganizationIds: unique },
     });
     return unique;
+  }
+
+  private mapGuestLinkRow(row: {
+    id: string;
+    project_id: string;
+    label: string;
+    passcode_hash: string | null;
+    allow_comments: number;
+    created_by_name: string;
+    expires_at: string;
+    revoked_at: string | null;
+    last_accessed_at: string | null;
+    created_at: string;
+  }): GuestShareLinkSummary {
+    const isRevoked = Boolean(row.revoked_at);
+    const isExpired = Date.parse(row.expires_at) <= Date.now();
+    return {
+      id: row.id,
+      projectId: row.project_id,
+      label: row.label,
+      hasPasscode: Boolean(row.passcode_hash),
+      allowComments: Number(row.allow_comments) === 1,
+      createdByName: row.created_by_name,
+      expiresAt: row.expires_at,
+      revokedAt: row.revoked_at,
+      isExpired,
+      isRevoked,
+      isActive: !isRevoked && !isExpired,
+      lastAccessedAt: row.last_accessed_at,
+      createdAt: row.created_at,
+    };
+  }
+
+  private async assertCanManageGuestLinks(
+    actor: ActorIdentity,
+    projectId: string,
+    write: boolean,
+  ): Promise<TechPackProject> {
+    if (actor.accountStatus === 'suspended' || actor.role === 'factory') {
+      throw new AuthorizationError('You do not have permission to access guest share links.');
+    }
+    if (write && actor.role === 'customer' && actor.brandRole === 'viewer') {
+      throw new AuthorizationError('Brand viewers have read-only access and cannot manage guest share links.');
+    }
+    await this.getProjectById(actor, projectId);
+    const { project: working } = await this.loadStoredProject(projectId);
+    if (actor.role === 'customer' && working.organizationId !== actor.organizationId) {
+      throw new AuthorizationError('You can only manage guest share links for projects owned by your brand.');
+    }
+    return working;
+  }
+
+  async listProjectGuestLinks(actor: ActorIdentity, projectId: string): Promise<GuestShareLinkSummary[]> {
+    await this.assertCanManageGuestLinks(actor, projectId, false);
+    const rows = await this.driver
+      .prepare(
+        `SELECT id, project_id, label, passcode_hash, allow_comments, created_by_name,
+                expires_at, revoked_at, last_accessed_at, created_at
+         FROM project_guest_links
+         WHERE project_id = ?
+         ORDER BY created_at DESC`,
+      )
+      .bind(projectId)
+      .all<{
+        id: string;
+        project_id: string;
+        label: string;
+        passcode_hash: string | null;
+        allow_comments: number;
+        created_by_name: string;
+        expires_at: string;
+        revoked_at: string | null;
+        last_accessed_at: string | null;
+        created_at: string;
+      }>();
+    return rows.map((row) => this.mapGuestLinkRow(row));
+  }
+
+  async createProjectGuestLink(
+    actor: ActorIdentity,
+    projectId: string,
+    input: {
+      label: string;
+      expiresInDays?: number;
+      passcode?: string;
+      allowComments?: boolean;
+      baseUrl?: string;
+    },
+  ): Promise<{ link: GuestShareLinkSummary; rawToken: string; shareUrl: string }> {
+    const working = await this.assertCanManageGuestLinks(actor, projectId, true);
+    const label = (input.label ?? '').trim().slice(0, 120);
+    if (label.length < 2) {
+      throw new Error('Enter a short label for this guest link (at least 2 characters).');
+    }
+    if (input.expiresInDays !== undefined && !Number.isFinite(input.expiresInDays)) {
+      throw new Error('Expiry must be a valid number of days between 1 and 90.');
+    }
+    const expiresInDays = Math.max(1, Math.min(90, Math.round(input.expiresInDays ?? 14)));
+    const rawPasscode = (input.passcode ?? '').trim();
+    if (rawPasscode.length > 0 && (rawPasscode.length < 4 || rawPasscode.length > 64)) {
+      throw new Error('Passcode must be between 4 and 64 characters when enabled.');
+    }
+    let passcodeHash: string | null = null;
+    let passcodeSalt: string | null = null;
+    if (rawPasscode.length > 0) {
+      const hashed = await hashPasswordScrypt(rawPasscode);
+      passcodeHash = hashed.passwordHashHex;
+      passcodeSalt = hashed.saltHex;
+    }
+
+    const allowComments = input.allowComments !== false;
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const expiresAtIso = new Date(now.getTime() + expiresInDays * 24 * 3600 * 1000).toISOString();
+    const id = `gsl_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const rawToken = `gst_${generateSecureOpaqueToken(32)}`;
+    const tokenHash = hashOpaqueToken(rawToken);
+
+    await this.driver
+      .prepare(
+        `INSERT INTO project_guest_links (
+           id, project_id, organization_id, token_hash, label, passcode_hash, passcode_salt,
+           allow_comments, created_by_user_id, created_by_name, expires_at, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        id,
+        projectId,
+        working.organizationId,
+        tokenHash,
+        label,
+        passcodeHash,
+        passcodeSalt,
+        allowComments ? 1 : 0,
+        actor.userId,
+        actor.displayName.slice(0, 120),
+        expiresAtIso,
+        nowIso,
+      )
+      .run();
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'guest_link.created',
+      targetProjectId: projectId,
+      summary: `Created guest share link "${label}" for ${working.style.styleCode} (expires ${expiresAtIso.slice(0, 10)})`,
+      metadata: {
+        linkId: id,
+        label,
+        hasPasscode: Boolean(passcodeHash),
+        allowComments,
+        expiresAt: expiresAtIso,
+      },
+    });
+
+    const normalizedBase = (input.baseUrl ?? '').trim().replace(/\/+$/, '');
+    const shareUrl = normalizedBase
+      ? `${normalizedBase}/?view=guest-share&token=${encodeURIComponent(rawToken)}`
+      : `/?view=guest-share&token=${encodeURIComponent(rawToken)}`;
+
+    return {
+      link: this.mapGuestLinkRow({
+        id,
+        project_id: projectId,
+        label,
+        passcode_hash: passcodeHash,
+        allow_comments: allowComments ? 1 : 0,
+        created_by_name: actor.displayName.slice(0, 120),
+        expires_at: expiresAtIso,
+        revoked_at: null,
+        last_accessed_at: null,
+        created_at: nowIso,
+      }),
+      rawToken,
+      shareUrl,
+    };
+  }
+
+  async revokeProjectGuestLink(
+    actor: ActorIdentity,
+    projectId: string,
+    linkId: string,
+  ): Promise<GuestShareLinkSummary> {
+    const working = await this.assertCanManageGuestLinks(actor, projectId, true);
+    const existing = await this.driver
+      .prepare(
+        `SELECT id, project_id, label, passcode_hash, allow_comments, created_by_name,
+                expires_at, revoked_at, last_accessed_at, created_at
+         FROM project_guest_links
+         WHERE id = ? AND project_id = ?`,
+      )
+      .bind(linkId, projectId)
+      .first<{
+        id: string;
+        project_id: string;
+        label: string;
+        passcode_hash: string | null;
+        allow_comments: number;
+        created_by_name: string;
+        expires_at: string;
+        revoked_at: string | null;
+        last_accessed_at: string | null;
+        created_at: string;
+      }>();
+    if (!existing) {
+      throw new NotFoundError('Guest share link not found.');
+    }
+    const nowIso = new Date().toISOString();
+    const revokedAt = existing.revoked_at ?? nowIso;
+    if (!existing.revoked_at) {
+      await this.driver
+        .prepare(
+          'UPDATE project_guest_links SET revoked_at = ?, revoked_by_user_id = ? WHERE id = ? AND project_id = ?',
+        )
+        .bind(revokedAt, actor.userId, linkId, projectId)
+        .run();
+      await this.recordEvent({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'guest_link.revoked',
+        targetProjectId: projectId,
+        summary: `Revoked guest share link "${existing.label}" for ${working.style.styleCode}`,
+        metadata: { linkId, label: existing.label },
+      });
+    }
+    return this.mapGuestLinkRow({ ...existing, revoked_at: revokedAt });
+  }
+
+  private async resolveActiveGuestLink(
+    rawToken: string,
+    passcode?: string,
+    requirePasscodeMatch = true,
+  ): Promise<{
+    row: {
+      id: string;
+      project_id: string;
+      organization_id: string;
+      label: string;
+      passcode_hash: string | null;
+      passcode_salt: string | null;
+      allow_comments: number;
+      expires_at: string;
+      revoked_at: string | null;
+    };
+    passcodeNeeded: boolean;
+  }> {
+    const trimmed = rawToken.trim();
+    if (trimmed.length < 10) {
+      throw new NotFoundError('Guest share link is invalid.');
+    }
+    const tokenHash = hashOpaqueToken(trimmed);
+    const row = await this.driver
+      .prepare(
+        `SELECT id, project_id, organization_id, label, passcode_hash, passcode_salt,
+                allow_comments, expires_at, revoked_at
+         FROM project_guest_links
+         WHERE token_hash = ?`,
+      )
+      .bind(tokenHash)
+      .first<{
+        id: string;
+        project_id: string;
+        organization_id: string;
+        label: string;
+        passcode_hash: string | null;
+        passcode_salt: string | null;
+        allow_comments: number;
+        expires_at: string;
+        revoked_at: string | null;
+      }>();
+    if (!row) {
+      throw new NotFoundError('Guest share link is invalid or does not exist.');
+    }
+    if (row.revoked_at) {
+      throw new AuthorizationError('This guest share link has been revoked.', 'GUEST_LINK_REVOKED');
+    }
+    if (Date.parse(row.expires_at) <= Date.now()) {
+      throw new AuthorizationError('This guest share link has expired.', 'GUEST_LINK_EXPIRED');
+    }
+    if (row.passcode_hash && row.passcode_salt) {
+      const provided = (passcode ?? '').trim();
+      if (!provided) {
+        if (requirePasscodeMatch) {
+          throw new AuthorizationError('Enter the link passcode to continue.', 'PASSCODE_REQUIRED');
+        }
+        return { row, passcodeNeeded: true };
+      }
+      const valid = await verifyPasswordScrypt(provided, row.passcode_hash, row.passcode_salt);
+      if (!valid) {
+        throw new AuthorizationError('Incorrect passcode.', 'INVALID_PASSCODE');
+      }
+    }
+    return { row, passcodeNeeded: false };
+  }
+
+  async inspectGuestShareLink(rawToken: string, passcode?: string): Promise<GuestShareInspectResult> {
+    const { row, passcodeNeeded } = await this.resolveActiveGuestLink(rawToken, passcode, false);
+    const linkInfo = {
+      id: row.id,
+      label: row.label,
+      hasPasscode: Boolean(row.passcode_hash),
+      allowComments: Number(row.allow_comments) === 1,
+      expiresAt: row.expires_at,
+    };
+    if (passcodeNeeded) {
+      return {
+        requiresPasscode: true,
+        hasSubmittedSnapshot: false,
+        link: linkInfo,
+        project: null,
+        comments: [],
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+    await this.driver
+      .prepare('UPDATE project_guest_links SET last_accessed_at = ? WHERE id = ?')
+      .bind(nowIso, row.id)
+      .run();
+
+    const latestSub = await this.getLatestSubmissionRowAsync(row.project_id);
+    if (!latestSub) {
+      return {
+        requiresPasscode: false,
+        hasSubmittedSnapshot: false,
+        link: linkInfo,
+        project: null,
+        comments: [],
+      };
+    }
+
+    const { project: working } = await this.loadStoredProject(row.project_id);
+    const submittedSnapshot = migrateProjectSchema(JSON.parse(latestSub.immutable_payload_json));
+    const linkComments = (working.factoryComments ?? []).filter(
+      (comment) => comment.source === 'guest_link' && comment.guestLinkId === row.id,
+    );
+    const sanitizedSnapshot: TechPackProject = {
+      ...submittedSnapshot,
+      lifecycleState: latestSub.review_status === 'pending_staff_review' ? 'submitted' : 'reviewed',
+      sharedWithFactoryOrganizationIds: undefined,
+      factoryComments: linkComments,
+    };
+
+    return {
+      requiresPasscode: false,
+      hasSubmittedSnapshot: true,
+      link: linkInfo,
+      project: sanitizedSnapshot,
+      comments: linkComments.map((comment) => ({
+        id: comment.id,
+        author: comment.author,
+        factory: comment.factory,
+        about: comment.about,
+        text: comment.text,
+        revisionLabel: comment.revisionLabel,
+        receivedAt: comment.receivedAt,
+        status: comment.status,
+        response: comment.response,
+        replies: comment.replies?.map((reply) => ({
+          id: reply.id,
+          authorName: reply.authorName,
+          authorRole: reply.authorRole,
+          organizationName: reply.organizationName,
+          text: reply.text,
+          createdAt: reply.createdAt,
+        })),
+      })),
+    };
+  }
+
+  async addGuestLinkComment(
+    rawToken: string,
+    input: {
+      passcode?: string;
+      authorName: string;
+      companyName?: string;
+      about?: string;
+      text: string;
+    },
+  ): Promise<FactoryComment> {
+    const { row } = await this.resolveActiveGuestLink(rawToken, input.passcode, true);
+    if (Number(row.allow_comments) !== 1) {
+      throw new AuthorizationError('Comments are disabled for this guest share link.');
+    }
+    const latestSub = await this.getLatestSubmissionRowAsync(row.project_id);
+    if (!latestSub) {
+      throw new AuthorizationError('Comments can only be posted once a submitted snapshot is available.');
+    }
+    const submittedSnapshot = migrateProjectSchema(JSON.parse(latestSub.immutable_payload_json));
+    const authorName = (input.authorName ?? '').trim().slice(0, 120);
+    if (authorName.length < 1) {
+      throw new Error('Enter your name before posting a comment.');
+    }
+    const text = (input.text ?? '').trim().slice(0, 2000);
+    if (!text) {
+      throw new Error('Write a comment first.');
+    }
+    const about = ((input.about ?? '').trim() || 'General').slice(0, 160);
+    const factory = ((input.companyName ?? '').trim() || row.label).slice(0, 140);
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { project: working, rawPayload } = await this.loadStoredProject(row.project_id);
+      const pomId = pomForTopic(working, about);
+      const comment: FactoryComment = {
+        id: `fcm_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        source: 'guest_link',
+        author: authorName,
+        factory,
+        guestLinkId: row.id,
+        about,
+        ...(pomId ? { pomId } : {}),
+        text,
+        revisionLabel: submittedSnapshot.revisionLabel,
+        receivedAt: new Date().toISOString(),
+        receivedByUserId: `guest:${row.id}`,
+        status: 'open',
+        response: '',
+        replies: [],
+      };
+      const next = TechPackProjectSchema.parse({
+        ...working,
+        factoryComments: [...(working.factoryComments ?? []), comment],
+      });
+      const result = await this.driver
+        .prepare('UPDATE projects SET payload_json = ? WHERE id = ? AND payload_json = ?')
+        .bind(JSON.stringify(next), row.project_id, rawPayload)
+        .run();
+      if (Number(result.changes) === 1) {
+        return comment;
+      }
+    }
+    throw new OptimisticConcurrencyError('The pack changed while saving your comment. Try again.');
   }
 
   /** A factory account (or staff) adds a comment to a pack it can read. The server writes every stamp. */

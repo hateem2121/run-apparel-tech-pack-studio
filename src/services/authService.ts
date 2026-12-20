@@ -11,9 +11,11 @@ export class AuthenticationError extends Error {
 
 export class AuthorizationError extends Error {
   public readonly statusCode = 403;
-  constructor(message: string) {
+  public readonly code?: string;
+  constructor(message: string, code?: string) {
     super(message);
     this.name = 'AuthorizationError';
+    this.code = code;
   }
 }
 

@@ -165,6 +165,23 @@ const RenameDialog = React.lazy(() =>
 const AlertsSheet = React.lazy(() =>
   import('./ui/shell/AlertsSheet').then((module) => ({ default: module.AlertsSheet })),
 );
+const GuestSharePage = React.lazy(() =>
+  import('./ui/guest/GuestSharePage').then((module) => ({ default: module.GuestSharePage })),
+);
+
+function resolveGuestShareTokenFromUrl(): string | null {
+  if (typeof window === 'undefined') return null;
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('view') === 'guest-share') {
+    const token = params.get('token')?.trim();
+    if (token) return token;
+  }
+  const sharePath = window.location.pathname.match(/^\/share\/([^/]+)\/?$/);
+  if (sharePath?.[1]) {
+    return decodeURIComponent(sharePath[1]).trim() || null;
+  }
+  return null;
+}
 
 import type { OnboardingImportFilePayload, PendingOnboardingImportFile } from './ui/home/ImportNewPackDialog';
 
@@ -229,6 +246,20 @@ function isTypingSearchOnly(prev: ProjectListFilter | null, next: ProjectListFil
 }
 
 export default function App() {
+  const guestShareToken = resolveGuestShareTokenFromUrl();
+  if (guestShareToken) {
+    return (
+      <AppErrorBoundary scope="view" label="the shared tech pack" resetKeys={[guestShareToken]}>
+        <React.Suspense fallback={<SkeletonViewport label="Opening shared tech pack…" />}>
+          <GuestSharePage token={guestShareToken} />
+        </React.Suspense>
+      </AppErrorBoundary>
+    );
+  }
+  return <StudioApp />;
+}
+
+function StudioApp() {
   const initialRoute = resolveInitialNavFromUrl();
   const [activeNav, setNavigationState] = useState<TopNavView>(initialRoute.nav);
   const [routeProjectId, setRouteProjectId] = useState(initialRoute.projectId);

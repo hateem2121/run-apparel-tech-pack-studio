@@ -1238,6 +1238,10 @@ const AuditActionSchema = z.enum([
   'library.colorway_updated',
   'library.colorway_archived',
   'library.item_propagated',
+  'factory.sharing_updated',
+  'factory.invitation_created',
+  'guest_link.created',
+  'guest_link.revoked',
 ]);
 export type AuditAction = z.infer<typeof AuditActionSchema>;
 
