@@ -1,29 +1,29 @@
 import { ArrowDown, ArrowUp, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import type { PdfDocumentLayoutModel } from '../../../domain/pdfPublishingEngine';
-import {
-  type BuiltInPdfPresetDefinition,
-  type PdfBrandingMode,
-  type PdfDocumentConfiguration,
-  type PdfDrawingViewFilter,
-  type PdfEastAsianLocale,
-  type PdfExportAuditRecord,
-  type PdfExportSourceType,
-  type PdfPageOrientation,
-  type PdfPageOrientationMode,
-  type PdfPaperSize,
-  type PdfSectionId,
-  type PdfTableDensity,
-  type SavedPdfLayoutPresetRecord,
+import type {
+  BuiltInPdfPresetDefinition,
+  PdfBrandingMode,
+  PdfDocumentConfiguration,
+  PdfDrawingViewFilter,
+  PdfEastAsianLocale,
+  PdfExportAuditRecord,
+  PdfExportSourceType,
+  PdfPageOrientation,
+  PdfPageOrientationMode,
+  PdfPaperSize,
+  PdfSectionId,
+  PdfTableDensity,
+  SavedPdfLayoutPresetRecord,
 } from '../../../domain/pdfPublishingSchemas';
 import type {
   ProjectAssetRecord,
-  ProjectRevisionRecord,
-  SubmissionSnapshotRecord,
+  ProjectRevisionSummary,
+  SubmissionSnapshotSummary,
   TechPackProject,
 } from '../../../domain/schemas';
 import { Button } from '../../components/Button';
-import { CheckboxRow } from '../../components/CheckboxRow';
+import { CheckboxGroup, CheckboxRow } from '../../components/CheckboxRow';
 import { Select, SelectItem } from '../../components/Select';
 import { StatusChip } from '../../components/StatusChip';
 import { Tab, TabList, TabPanel, Tabs } from '../../components/Tabs';
@@ -48,8 +48,8 @@ import {
 
 export interface PdfSettingsPanelProps {
   project: TechPackProject;
-  revisions: ProjectRevisionRecord[];
-  submissions: SubmissionSnapshotRecord[];
+  revisions: ProjectRevisionSummary[];
+  submissions: SubmissionSnapshotSummary[];
   isRunApparelPack: boolean;
   isExternalStaffSnapshotReader: boolean;
   config: PdfDocumentConfiguration;
@@ -91,12 +91,13 @@ export function PdfSettingsPanel({
   onSaveNewPreset,
   onDeleteCustomPreset,
 }: PdfSettingsPanelProps) {
+  const savePresetId = useId();
   const [showSavePreset, setShowSavePreset] = useState(false);
   const [presetName, setPresetName] = useState('');
   const [presetDesc, setPresetDesc] = useState('');
   const [savingPreset, setSavingPreset] = useState(false);
 
-  const isCustomSavedPreset = savedPresets.some(p => p.id === selectedPresetKey);
+  const isCustomSavedPreset = savedPresets.some((p) => p.id === selectedPresetKey);
   const orderedSections = config.sections.toSorted((a, b) => a.order - b.order);
   const sectionById = new Map(orderedSections.map((item, idx) => [item.sectionId, { item, idx }]));
 
@@ -114,29 +115,37 @@ export function PdfSettingsPanel({
   };
 
   return (
-    <Tabs defaultSelectedKey="page">
-      <TabList aria-label={PDF_STUDIO.printSettings}>
-        <Tab id="page">{PDF_STUDIO.pageTab}</Tab>
-        <Tab id="sections">{PDF_STUDIO.sectionsTab}</Tab>
-        <Tab id="brand">{PDF_STUDIO.brandTab}</Tab>
-        <Tab id="history">{PDF_STUDIO.historyTab}</Tab>
+    <Tabs compact defaultSelectedKey="page">
+      <TabList compact aria-label={PDF_STUDIO.printSettings}>
+        <Tab compact id="page">
+          {PDF_STUDIO.pageTab}
+        </Tab>
+        <Tab compact id="sections">
+          {PDF_STUDIO.sectionsTab}
+        </Tab>
+        <Tab compact id="brand">
+          {PDF_STUDIO.brandTab}
+        </Tab>
+        <Tab compact id="history">
+          {PDF_STUDIO.historyTab}
+        </Tab>
       </TabList>
 
       {/* TAB 1: PAGE, PRESETS & SOURCE */}
       <TabPanel id="page">
-        <div className="flex flex-col gap-5 pt-4">
+        <div className="flex flex-col gap-4 pt-1">
           <div className="flex flex-col gap-3 rounded-card bg-surface p-4">
             <Select
               label="Print layout"
               value={selectedPresetKey}
-              onChange={key => key && onApplyPreset(String(key))}
+              onChange={(key) => key && onApplyPreset(String(key))}
             >
-              {builtInPresets.map(preset => (
+              {builtInPresets.map((preset) => (
                 <SelectItem key={preset.presetId} id={preset.presetId}>
                   {preset.name}
                 </SelectItem>
               ))}
-              {savedPresets.map(preset => (
+              {savedPresets.map((preset) => (
                 <SelectItem key={preset.id} id={preset.id}>
                   {`Saved: ${preset.name}`}
                 </SelectItem>
@@ -147,7 +156,9 @@ export function PdfSettingsPanel({
               <Button
                 size="small"
                 variant="quiet"
-                onPress={() => setShowSavePreset(open => !open)}
+                isExpanded={showSavePreset}
+                aria-controls={savePresetId}
+                onPress={() => setShowSavePreset((open) => !open)}
               >
                 {showSavePreset ? 'Cancel' : PDF_STUDIO.savePreset}
               </Button>
@@ -165,7 +176,7 @@ export function PdfSettingsPanel({
             </div>
 
             {showSavePreset && (
-              <div className="flex flex-col gap-3 rounded-card bg-wash p-4">
+              <div id={savePresetId} className="flex flex-col gap-3 rounded-card bg-wash p-4">
                 <TextField
                   label={PDF_STUDIO.presetName}
                   value={presetName}
@@ -193,7 +204,7 @@ export function PdfSettingsPanel({
             <Select
               label="Pack copy to print"
               value={sourceType}
-              onChange={key => {
+              onChange={(key) => {
                 if (!key) return;
                 const nextType = String(key) as PdfExportSourceType;
                 const nextRef =
@@ -220,9 +231,9 @@ export function PdfSettingsPanel({
               <Select
                 label="Choose saved version"
                 value={sourceReferenceId || revisions[0]?.id || null}
-                onChange={key => key && onChangeSource('revision_snapshot', String(key))}
+                onChange={(key) => key && onChangeSource('revision_snapshot', String(key))}
               >
-                {revisions.map(rev => (
+                {revisions.map((rev) => (
                   <SelectItem key={rev.id} id={rev.id}>
                     {`${rev.revisionLabel} (#${rev.revisionNumber})`}
                   </SelectItem>
@@ -234,7 +245,7 @@ export function PdfSettingsPanel({
               <Select
                 label="Choose submitted round"
                 value={sourceReferenceId || submissions[0]?.id || null}
-                onChange={key => key && onChangeSource('submitted_snapshot', String(key))}
+                onChange={(key) => key && onChangeSource('submitted_snapshot', String(key))}
               >
                 {submissions.map((sub, idx) => (
                   <SelectItem key={sub.id} id={sub.id}>
@@ -249,11 +260,9 @@ export function PdfSettingsPanel({
             <Select
               label="Paper size"
               value={config.paperSize}
-              onChange={key =>
-                key && onChangeConfig({ ...config, paperSize: String(key) as PdfPaperSize }, true)
-              }
+              onChange={(key) => key && onChangeConfig({ ...config, paperSize: String(key) as PdfPaperSize }, true)}
             >
-              {(['A4', 'LETTER'] as const).map(size => (
+              {(['A4', 'LETTER'] as const).map((size) => (
                 <SelectItem key={size} id={size}>
                   {PDF_PAPER_LABELS[size]}
                 </SelectItem>
@@ -263,17 +272,11 @@ export function PdfSettingsPanel({
             <Select
               label="Page layout"
               value={config.orientationMode}
-              onChange={key =>
-                key &&
-                onChangeConfig(
-                  { ...config, orientationMode: String(key) as PdfPageOrientationMode },
-                  true,
-                )
+              onChange={(key) =>
+                key && onChangeConfig({ ...config, orientationMode: String(key) as PdfPageOrientationMode }, true)
               }
             >
-              {(
-                ['mixed_auto_landscape_matrices', 'portrait', 'landscape'] as const
-              ).map(mode => (
+              {(['mixed_auto_landscape_matrices', 'portrait', 'landscape'] as const).map((mode) => (
                 <SelectItem key={mode} id={mode}>
                   {PDF_ORIENTATION_MODE_LABELS[mode]}
                 </SelectItem>
@@ -283,12 +286,11 @@ export function PdfSettingsPanel({
             <Select
               label="Table spacing"
               value={config.tableDensity}
-              onChange={key =>
-                key &&
-                onChangeConfig({ ...config, tableDensity: String(key) as PdfTableDensity }, true)
+              onChange={(key) =>
+                key && onChangeConfig({ ...config, tableDensity: String(key) as PdfTableDensity }, true)
               }
             >
-              {(['compact', 'standard', 'comfortable'] as const).map(density => (
+              {(['compact', 'standard', 'comfortable'] as const).map((density) => (
                 <SelectItem key={density} id={density}>
                   {PDF_DENSITY_LABELS[density]}
                 </SelectItem>
@@ -298,24 +300,19 @@ export function PdfSettingsPanel({
             <Select
               label="East Asian text"
               value={config.eastAsianLocale}
-              onChange={key =>
-                key &&
-                onChangeConfig(
-                  { ...config, eastAsianLocale: String(key) as PdfEastAsianLocale },
-                  true,
-                )
+              onChange={(key) =>
+                key && onChangeConfig({ ...config, eastAsianLocale: String(key) as PdfEastAsianLocale }, true)
               }
             >
-              {(['auto', 'ja', 'ko', 'zh-Hans'] as const).map(locale => (
+              {(['auto', 'ja', 'ko', 'zh-Hans'] as const).map((locale) => (
                 <SelectItem key={locale} id={locale}>
                   {PDF_EAST_ASIAN_LABELS[locale]}
                 </SelectItem>
               ))}
             </Select>
 
-            <div className="flex flex-col gap-1">
-              <p className="text-[15px] font-semibold text-text">Drawing views to print</p>
-              {DRAWING_VIEWS.map(view => (
+            <CheckboxGroup legend="Drawing views to print">
+              {DRAWING_VIEWS.map((view) => (
                 <CheckboxRow
                   key={view}
                   label={PDF_DRAWING_VIEW_LABELS[view]}
@@ -323,28 +320,24 @@ export function PdfSettingsPanel({
                   onChange={() => onChangeConfig(toggleDrawingView(config, view), true)}
                 />
               ))}
-            </div>
+            </CheckboxGroup>
           </div>
         </div>
       </TabPanel>
 
       {/* TAB 2: SECTIONS GROUPED BY THE SEVEN SHARED STEPS */}
       <TabPanel id="sections">
-        <div className="flex flex-col gap-4 pt-4">
-          {PDF_SECTION_GROUPS.map(group => (
+        <div className="flex flex-col gap-4 pt-1">
+          {PDF_SECTION_GROUPS.map((group) => (
             <div key={group.name} className="flex flex-col gap-2 rounded-card bg-surface p-4">
-              <h4 className="text-[15px] font-bold text-text">{group.name}</h4>
+              <h4 className="text-label font-bold text-text">{group.name}</h4>
               <div className="flex flex-col gap-2">
                 {group.items.map(({ value: sectionId, label }) => {
                   const found = sectionById.get(sectionId);
                   if (!found) return null;
                   const { item, idx } = found;
                   const evalInfo = evaluatedSectionMap.get(sectionId);
-                  const chipTone = !item.included
-                    ? 'todo'
-                    : evalInfo?.isEmptySection
-                      ? 'warning'
-                      : 'done';
+                  const chipTone = !item.included ? 'todo' : evalInfo?.isEmptySection ? 'warning' : 'done';
                   const chipLabel = !item.included
                     ? 'Off'
                     : evalInfo?.includedInOutput === false
@@ -352,10 +345,7 @@ export function PdfSettingsPanel({
                       : 'Included';
 
                   return (
-                    <div
-                      key={sectionId}
-                      className="flex flex-col gap-2 rounded-card bg-raised p-3"
-                    >
+                    <div key={sectionId} className="flex flex-col gap-2 rounded-card bg-raised p-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="min-w-0 flex-1">
                           <CheckboxRow
@@ -373,7 +363,7 @@ export function PdfSettingsPanel({
                             <Select
                               label={`Layout for ${label}`}
                               value={item.pageOrientationOverride ?? 'auto'}
-                              onChange={key =>
+                              onChange={(key) =>
                                 key &&
                                 onChangeConfig(
                                   setPdfSectionOrientation(
@@ -417,9 +407,7 @@ export function PdfSettingsPanel({
                           <CheckboxRow
                             label="Print even if empty"
                             isSelected={item.forceIncludeIfEmpty}
-                            onChange={() =>
-                              onChangeConfig(togglePdfSectionEmpty(config, sectionId))
-                            }
+                            onChange={() => onChangeConfig(togglePdfSectionEmpty(config, sectionId))}
                           />
                         </div>
                       )}
@@ -434,17 +422,16 @@ export function PdfSettingsPanel({
 
       {/* TAB 3: BRAND, COVER & RUNNING HEADERS */}
       <TabPanel id="brand">
-        <div className="flex flex-col gap-4 pt-4">
+        <div className="flex flex-col gap-4 pt-1">
           <div className="flex flex-col gap-4 rounded-card bg-surface p-4">
             <Select
               label="Header brand"
               value={config.brandingMode}
-              onChange={key =>
-                key &&
-                onChangeConfig({ ...config, brandingMode: String(key) as PdfBrandingMode }, true)
+              onChange={(key) =>
+                key && onChangeConfig({ ...config, brandingMode: String(key) as PdfBrandingMode }, true)
               }
             >
-              {(['run_apparel', 'customer_brand', 'neutral_factory'] as const).map(mode => (
+              {(['run_apparel', 'customer_brand', 'neutral_factory'] as const).map((mode) => (
                 <SelectItem key={mode} id={mode}>
                   {PDF_BRANDING_LABELS[mode]}
                 </SelectItem>
@@ -456,21 +443,18 @@ export function PdfSettingsPanel({
                 <TextField
                   label="Brand name on cover"
                   value={config.customBrandName}
-                  onChange={value => onChangeConfig({ ...config, customBrandName: value })}
+                  onChange={(value) => onChangeConfig({ ...config, customBrandName: value })}
                   placeholder={project.style.customerReference || 'Brand name'}
                 />
                 <Select
                   label="Brand logo file"
                   value={config.customerLogoAssetId ?? ''}
-                  onChange={key =>
-                    onChangeConfig(
-                      { ...config, customerLogoAssetId: key ? String(key) : undefined },
-                      true,
-                    )
+                  onChange={(key) =>
+                    onChangeConfig({ ...config, customerLogoAssetId: key ? String(key) : undefined }, true)
                   }
                 >
                   <SelectItem id="">No logo (text only)</SelectItem>
-                  {projectLogoAssets.map(asset => (
+                  {projectLogoAssets.map((asset) => (
                     <SelectItem key={asset.id} id={asset.id}>
                       {`${asset.fileName} (${Math.round(asset.sizeBytes / 1024)} KB)`}
                     </SelectItem>
@@ -482,12 +466,12 @@ export function PdfSettingsPanel({
             <TextField
               label="Privacy line at bottom"
               value={config.confidentialityLabel}
-              onChange={value => onChangeConfig({ ...config, confidentialityLabel: value })}
+              onChange={(value) => onChangeConfig({ ...config, confidentialityLabel: value })}
             />
             <TextField
               label="Custom bottom note (optional)"
               value={config.headerFooterConfig.customFooterNote}
-              onChange={value =>
+              onChange={(value) =>
                 onChangeConfig({
                   ...config,
                   headerFooterConfig: { ...config.headerFooterConfig, customFooterNote: value },
@@ -498,7 +482,7 @@ export function PdfSettingsPanel({
               label="Cover note (optional)"
               multiline
               value={config.optionalDocumentNotes}
-              onChange={value => onChangeConfig({ ...config, optionalDocumentNotes: value })}
+              onChange={(value) => onChangeConfig({ ...config, optionalDocumentNotes: value })}
             />
           </div>
 
@@ -506,30 +490,22 @@ export function PdfSettingsPanel({
             <CheckboxRow
               label="Table of contents on cover"
               isSelected={config.includeTableOfContents}
-              onChange={checked =>
-                onChangeConfig({ ...config, includeTableOfContents: checked }, true)
-              }
+              onChange={(checked) => onChangeConfig({ ...config, includeTableOfContents: checked }, true)}
             />
             <CheckboxRow
               label="Watermark when not factory approved"
               isSelected={config.includeDraftWatermark}
-              onChange={checked =>
-                onChangeConfig({ ...config, includeDraftWatermark: checked }, true)
-              }
+              onChange={(checked) => onChangeConfig({ ...config, includeDraftWatermark: checked }, true)}
             />
             <CheckboxRow
               label="Show checked / imported badges"
               isSelected={config.includeProvenanceIndicators}
-              onChange={checked =>
-                onChangeConfig({ ...config, includeProvenanceIndicators: checked }, true)
-              }
+              onChange={(checked) => onChangeConfig({ ...config, includeProvenanceIndicators: checked }, true)}
             />
             <CheckboxRow
               label="Show missing-items list on cover"
               isSelected={config.includeMissingDataWarningSummary}
-              onChange={checked =>
-                onChangeConfig({ ...config, includeMissingDataWarningSummary: checked }, true)
-              }
+              onChange={(checked) => onChangeConfig({ ...config, includeMissingDataWarningSummary: checked }, true)}
             />
             <CheckboxRow
               label="Show supplier, factory and holder names"
@@ -539,53 +515,52 @@ export function PdfSettingsPanel({
                   : 'On by default for customer packs.'
               }
               isSelected={config.showSupplierNames ?? !isRunApparelPack}
-              onChange={checked => onChangeConfig({ ...config, showSupplierNames: checked }, true)}
+              onChange={(checked) => onChangeConfig({ ...config, showSupplierNames: checked }, true)}
             />
           </div>
 
-          <div className="flex flex-col gap-1 rounded-card bg-surface p-4">
-            <p className="px-3 text-[15px] font-semibold text-text">Top and bottom bars</p>
-            {PDF_HEADER_FOOTER_FIELDS.map(field => (
-              <CheckboxRow
-                key={field.key}
-                label={field.label}
-                isSelected={config.headerFooterConfig[field.key]}
-                onChange={checked =>
-                  onChangeConfig(
-                    {
-                      ...config,
-                      headerFooterConfig: {
-                        ...config.headerFooterConfig,
-                        [field.key]: checked,
+          <div className="rounded-card bg-surface p-4">
+            <CheckboxGroup legend="Top and bottom bars" legendClassName="mb-1 px-3">
+              {PDF_HEADER_FOOTER_FIELDS.map((field) => (
+                <CheckboxRow
+                  key={field.key}
+                  label={field.label}
+                  isSelected={config.headerFooterConfig[field.key]}
+                  onChange={(checked) =>
+                    onChangeConfig(
+                      {
+                        ...config,
+                        headerFooterConfig: {
+                          ...config.headerFooterConfig,
+                          [field.key]: checked,
+                        },
                       },
-                    },
-                    true,
-                  )
-                }
-              />
-            ))}
+                      true,
+                    )
+                  }
+                />
+              ))}
+            </CheckboxGroup>
           </div>
         </div>
       </TabPanel>
 
       {/* TAB 4: EXPORT HISTORY */}
       <TabPanel id="history">
-        <div className="flex flex-col gap-3 pt-4">
+        <div className="flex flex-col gap-3 pt-1">
           {exportHistory.length === 0 ? (
-            <p className="rounded-card bg-surface p-4 text-[15px] text-muted">
-              {PDF_STUDIO.noHistory}
-            </p>
+            <p className="rounded-card bg-surface p-4 text-label text-muted">{PDF_STUDIO.noHistory}</p>
           ) : (
             <ul className="flex flex-col gap-2">
-              {exportHistory.slice(0, 20).map(item => (
+              {exportHistory.slice(0, 20).map((item) => (
                 <li key={item.id} className="flex flex-col gap-1 rounded-card bg-surface p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-mono text-[15px] font-semibold text-text">
+                    <span className="font-mono text-label font-semibold text-text">
                       Rev #{item.projectRevision} · {item.pageCount} pages
                     </span>
                     <StatusChip tone="done">{item.documentStatusLabel}</StatusChip>
                   </div>
-                  <p className="text-[15px] text-muted">
+                  <p className="text-label text-muted">
                     {item.actorDisplayName} · {new Date(item.exportedAt).toLocaleString()}
                   </p>
                 </li>

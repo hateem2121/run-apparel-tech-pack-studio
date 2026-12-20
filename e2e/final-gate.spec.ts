@@ -1,7 +1,7 @@
-import { expect, test, type Page } from '@playwright/test';
-import { axeViolations, measureScreen, waitForStillScreen, type ScreenMetrics } from './support/metrics.ts';
-import { devHeaders, goToStep, openPack, signInAs, STARTER_PACK_ID } from './support/studio.ts';
+import { expect, type Page, test } from '@playwright/test';
 import type { TechPackProject } from '../src/domain/schemas.ts';
+import { axeViolations, measureScreen, type ScreenMetrics, waitForStillScreen } from './support/metrics.ts';
+import { devHeaders, goToStep, openPack, STARTER_PACK_ID, signInAs } from './support/studio.ts';
 
 // Phase 5 — Final Gate: themes unlocked everywhere (Light / Dark / High
 // Contrast + Match device), synced header & Account switchers, persistence
@@ -22,7 +22,7 @@ async function pickThemeFromHeader(page: Page, itemLabel: string): Promise<void>
     if (expanded !== 'true') await menuButton.click();
   }
   await page.getByTestId('btn-theme-menu').click();
-  await page.getByRole('menuitem', { name: itemLabel }).click();
+  await page.getByRole('menuitemradio', { name: itemLabel }).click();
   await waitForStillScreen(page);
 }
 
@@ -46,7 +46,11 @@ async function seedSubmission(page: Page): Promise<string> {
   const code = `FG-${Date.now().toString(36).toUpperCase()}-${submissionSeedCounter}`;
   const created = await page.request.post('/api/v1/projects', {
     headers: devHeaders('customer_alpha'),
-    data: { styleCode: code, styleName: `Final Gate Hoodie ${submissionSeedCounter}`, categoryId: 'hoodies_sweatshirts' },
+    data: {
+      styleCode: code,
+      styleName: `Final Gate Hoodie ${submissionSeedCounter}`,
+      categoryId: 'hoodies_sweatshirts',
+    },
   });
   expect(created.status(), await created.text()).toBe(201);
   const pack = ((await created.json()) as { project: TechPackProject }).project;
@@ -65,7 +69,9 @@ async function seedSubmission(page: Page): Promise<string> {
   return ((await sub.json()) as { submission: { id: string } }).submission.id;
 }
 
-test('header Theme menu switches Light, Dark, High contrast and Match device and persists across reload', async ({ page }) => {
+test('header Theme menu switches Light, Dark, High contrast and Match device and persists across reload', async ({
+  page,
+}) => {
   await signInAs(page, 'customer_alpha');
   await page.goto('/');
   await page.getByRole('heading', { name: 'Your tech packs', level: 1 }).waitFor();
@@ -74,7 +80,7 @@ test('header Theme menu switches Light, Dark, High contrast and Match device and
   await pickThemeFromHeader(page, 'Dark (Night Shift)');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   expect(await computedBg(page)).toBe('rgb(28, 31, 24)');
-  expect(await page.locator('[data-brand]').evaluate(el => getComputedStyle(el).color)).toBe('rgb(236, 235, 228)');
+  expect(await page.locator('[data-brand]').evaluate((el) => getComputedStyle(el).color)).toBe('rgb(236, 235, 228)');
 
   await page.reload();
   await page.getByRole('heading', { name: 'Your tech packs', level: 1 }).waitFor();
@@ -85,7 +91,7 @@ test('header Theme menu switches Light, Dark, High contrast and Match device and
   await pickThemeFromHeader(page, 'High contrast');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'high-contrast');
   expect(await computedBg(page)).toBe('rgb(241, 239, 234)');
-  expect(await page.locator('[data-brand]').evaluate(el => getComputedStyle(el).color)).toBe('rgb(29, 31, 26)');
+  expect(await page.locator('[data-brand]').evaluate((el) => getComputedStyle(el).color)).toBe('rgb(29, 31, 26)');
 
   await page.reload();
   await page.getByRole('heading', { name: 'Your tech packs', level: 1 }).waitFor();
@@ -103,7 +109,9 @@ test('header Theme menu switches Light, Dark, High contrast and Match device and
   expect(await computedBg(page)).toBe('rgb(28, 31, 24)');
 });
 
-test('Account page Appearance cards stay synced with the header Theme menu across reload', async ({ page }, testInfo) => {
+test('Account page Appearance cards stay synced with the header Theme menu across reload', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'Sync behaviour is width-independent.');
   await signInAs(page, 'customer_alpha');
   await page.goto('/?view=account');
@@ -118,11 +126,15 @@ test('Account page Appearance cards stay synced with the header Theme menu acros
 
   await page.reload();
   await page.getByRole('heading', { name: 'Your account', level: 1 }).waitFor();
-  await expect(page.getByRole('radiogroup', { name: 'Appearance' }).getByRole('radio', { name: 'Dark (Night Shift)' })).toBeChecked();
+  await expect(
+    page.getByRole('radiogroup', { name: 'Appearance' }).getByRole('radio', { name: 'Dark (Night Shift)' }),
+  ).toBeChecked();
 
   // Changing from header menu immediately updates the Account page radio selection.
   await pickThemeFromHeader(page, 'High contrast');
-  await expect(page.getByRole('radiogroup', { name: 'Appearance' }).getByRole('radio', { name: 'High contrast' })).toBeChecked();
+  await expect(
+    page.getByRole('radiogroup', { name: 'Appearance' }).getByRole('radio', { name: 'High contrast' }),
+  ).toBeChecked();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'high-contrast');
 });
 
@@ -144,17 +156,14 @@ test('Templates and System views follow Dark mode cleanly with zero light-theme 
 });
 
 test.describe('full rebuilt studio: 3 themes × whole-page WCAG 2.2 AA', () => {
-  test.beforeEach(({}, testInfo) => {
+  test.beforeEach(({ baseURL: _baseURL }, testInfo) => {
     test.skip(testInfo.project.name !== 'desktop', 'Runs once across every theme and rebuilt screen.');
   });
 
   for (const theme of THEMES) {
     test(`zero axe violations across all rebuilt screens in ${theme}`, async ({ page }) => {
       const submissionId = await seedSubmission(page);
-      await page.addInitScript(
-        value => window.localStorage.setItem('run_techpack_theme', value),
-        theme,
-      );
+      await page.addInitScript((value) => window.localStorage.setItem('run_techpack_theme', value), theme);
 
       // 1. Projects home
       await signInAs(page, 'customer_alpha');
@@ -197,7 +206,7 @@ test.describe('full rebuilt studio: 3 themes × whole-page WCAG 2.2 AA', () => {
 });
 
 test.describe('full rebuilt studio: 6 widths in Dark mode', () => {
-  test.beforeEach(({}, testInfo) => {
+  test.beforeEach(({ baseURL: _baseURL }, testInfo) => {
     test.skip(testInfo.project.name !== 'desktop', 'Widths are set inside the test.');
   });
 
@@ -231,7 +240,9 @@ test.describe('full rebuilt studio: 6 widths in Dark mode', () => {
   }
 });
 
-test('standalone factory reading copy keeps 390px phone width while wide tables scroll inside .table-scroll', async ({ page }, testInfo) => {
+test('standalone factory reading copy keeps 390px phone width while wide tables scroll inside .table-scroll', async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== 'phone', 'Phone width check.');
   const submissionId = await seedSubmission(page);
   const res = await page.request.get(`/api/v1/submissions/${encodeURIComponent(submissionId)}/reading-copy`, {
@@ -248,8 +259,8 @@ test('standalone factory reading copy keeps 390px phone width while wide tables 
       docScrollWidth: document.documentElement.scrollWidth,
       innerWidth: window.innerWidth,
       bodyWidth: document.body.getBoundingClientRect().width,
-      hasScrollingTable: regions.some(el => el.scrollWidth > el.clientWidth + 1),
-      allRegionsFit: regions.every(el => el.getBoundingClientRect().width <= window.innerWidth + 1),
+      hasScrollingTable: regions.some((el) => el.scrollWidth > el.clientWidth + 1),
+      allRegionsFit: regions.every((el) => el.getBoundingClientRect().width <= window.innerWidth + 1),
     };
   });
   expect(layout.docScrollWidth, 'page must not scroll sideways at 390px').toBeLessThanOrEqual(layout.innerWidth + 1);

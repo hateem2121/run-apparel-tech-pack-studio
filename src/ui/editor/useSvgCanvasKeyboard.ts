@@ -1,9 +1,6 @@
-import { useCallback, useState, type KeyboardEvent } from 'react';
+import type { KeyboardEvent } from 'react';
 
-export type CanvasKeyAction =
-  | { type: 'activate' }
-  | { type: 'nudge'; dx: number; dy: number }
-  | { type: 'delete' };
+export type CanvasKeyAction = { type: 'activate' } | { type: 'nudge'; dx: number; dy: number } | { type: 'delete' };
 
 export type ResolveCanvasKeyOptions = {
   step: number;
@@ -42,67 +39,5 @@ export function clampArtboardPoint(x: number, y: number, width: number, height: 
   return {
     x: Math.max(0, Math.min(width, Math.round(x))),
     y: Math.max(0, Math.min(height, Math.round(y))),
-  };
-}
-
-export type InteractiveSvgItemConfig = {
-  label: string;
-  pressed?: boolean;
-  step?: number;
-  fineStep?: number;
-  onActivate?: () => void;
-  onNudge?: (dx: number, dy: number) => void;
-  onDelete?: () => void;
-};
-
-/**
- * Shared keyboard & focus helper for interactive SVG groups in DrawingCanvas
- * and MeasurementDiagramPanel. Tracks the currently focused item key so each
- * component can render a consistent high-contrast SVG focus ring via
- * `var(--color-focus)`.
- */
-export function useSvgCanvasKeyboard() {
-  const [focusedKey, setFocusedKey] = useState<string | null>(null);
-
-  const clearFocusedKey = useCallback((key: string) => {
-    setFocusedKey(prev => (prev === key ? null : prev));
-  }, []);
-
-  const getInteractiveProps = useCallback(
-    (key: string, config: InteractiveSvgItemConfig) => ({
-      role: 'button' as const,
-      tabIndex: 0,
-      'aria-label': config.label,
-      ...(config.pressed !== undefined ? { 'aria-pressed': config.pressed } : {}),
-      onFocus: () => setFocusedKey(key),
-      onBlur: () => clearFocusedKey(key),
-      onKeyDown: (event: KeyboardEvent<SVGGElement>) => {
-        const action = resolveCanvasKeyAction(event, {
-          step: config.step ?? 20,
-          fineStep: config.fineStep ?? 2,
-          allowNudge: Boolean(config.onNudge),
-          allowDelete: Boolean(config.onDelete),
-        });
-        if (!action) return;
-        event.preventDefault();
-        event.stopPropagation();
-        if (action.type === 'activate') {
-          config.onActivate?.();
-        } else if (action.type === 'nudge') {
-          config.onNudge?.(action.dx, action.dy);
-        } else if (action.type === 'delete') {
-          config.onDelete?.();
-        }
-      },
-    }),
-    [clearFocusedKey],
-  );
-
-  return {
-    focusedKey,
-    setFocusedKey,
-    clearFocusedKey,
-    isFocused: (key: string) => focusedKey === key,
-    getInteractiveProps,
   };
 }

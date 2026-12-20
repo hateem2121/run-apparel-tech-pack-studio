@@ -1,59 +1,141 @@
-import { requireValidProjectDimensions } from '../domain/measurementBounds';
-import { convertTraceableDimension } from '../domain/measurementEngine';
-import { guardSampleRoundsOnSave } from '../domain/sampleEngine';
+import { collectReferencedAssetIds } from '../domain/assetReferences';
+import { inferMaterialClass, syncBomEntriesFromMaterials } from '../domain/bomSyncEngine';
+import { buildInitialCategoryStructures } from '../domain/categories';
 import { guardLabDipsOnSave } from '../domain/colourApprovalEngine';
-import { guardFactoryCommentsOnSave, pomForTopic } from '../domain/factoryCommentEngine';
-import { stampThreeDImportsOnSave } from '../domain/threeDEngine';
 import { stampArabicReviewOnSave } from '../domain/complianceSchemas';
 import {
-  FactoryCommentMentionSchema,
+  BrandCostingSheetSchema,
+  type CostingSheet,
+  type CostingSheetLike,
+  CostingSheetSchema,
+  type StoredCosting,
+  toBrandCostingSheet,
+} from '../domain/costingSchemas';
+import { guardFactoryCommentsOnSave, pomForTopic } from '../domain/factoryCommentEngine';
+import {
   type FactoryComment,
   type FactoryCommentMention,
+  FactoryCommentMentionSchema,
   type FactoryCommentReply,
 } from '../domain/factoryCommentSchemas';
-import { collectReferencedAssetIds } from '../domain/assetReferences';
-import { CostingSheetSchema, type CostingSheet, type StoredCosting } from '../domain/costingSchemas';
 import {
-  FactoryEngineeringOverlaySchema,
   type FactoryEngineeringOverlay,
+  FactoryEngineeringOverlaySchema,
   type StoredFactoryOverlayRecord,
 } from '../domain/factoryOverlaySchemas';
-import { buildInitialCategoryStructures } from '../domain/categories';
 import {
-  AuditEvent,
+  applyBatchImportPlanToProject,
+  applyImportPlanToProject,
+  buildBatchImportPreviewPlan,
+  buildImportPreviewPlan,
+  IMPORT_BATCH_PREVIEW_ID_PREFIX,
+  IMPORT_PREVIEW_ID_PREFIX,
+  preparePortableArchiveClone,
+  proposeColumnMappings,
+  proposeWorkbookSheetMappings,
+} from '../domain/importEngine';
+import {
+  type BatchImportCommitRequest,
+  BatchImportCommitRequestSchema,
+  type BatchImportPreviewPlan,
+  BatchImportPreviewPlanSchema,
+  type ImportCommitRequest,
+  ImportCommitRequestSchema,
+  type ImportHistoryJobRecord,
+  ImportHistoryJobRecordSchema,
+  type ImportMappingConfiguration,
+  ImportMappingConfigurationSchema,
+  type ImportPreviewPlan,
+  ImportPreviewPlanSchema,
+  type ImportTargetDomain,
+  type ParsedImportDocument,
+  ParsedImportDocumentSchema,
+  type SavedMappingProfile,
+  SavedMappingProfileSchema,
+  type SuggestedWorkbookSheetMapping,
+} from '../domain/importSchemas';
+import {
+  type CreateLibraryColorwayInput,
+  CreateLibraryColorwayInputSchema,
+  type CreateLibraryMaterialInput,
+  CreateLibraryMaterialInputSchema,
+  type LibraryColorwayRecord,
+  LibraryColorwayRecordSchema,
+  type LibraryItemType,
+  type LibraryMaterialRecord,
+  LibraryMaterialRecordSchema,
+  type LibraryWhereUsedEntry,
+  type PropagateLibraryItemInput,
+  PropagateLibraryItemInputSchema,
+  type PropagateLibraryItemResult,
+  type UpdateLibraryColorwayInput,
+  UpdateLibraryColorwayInputSchema,
+  type UpdateLibraryMaterialInput,
+  UpdateLibraryMaterialInputSchema,
+} from '../domain/materialLibrarySchemas';
+import {
+  applyLibraryColorwayToLinkedItem,
+  applyLibraryMaterialToLinkedItem,
+  isProjectEligibleForPropagation,
+} from '../domain/materialLibrarySync';
+import { requireValidProjectDimensions } from '../domain/measurementBounds';
+import { convertTraceableDimension } from '../domain/measurementEngine';
+import {
+  captureConsistentExportSource,
+  type ExportRevisionMetadata,
+  type ExportSubmissionMetadata,
+  type PdfResolvedBinaryAssets,
+  type RenderedPdfDocumentResult,
+  renderTechPackPdfDocument,
+} from '../domain/pdfPublishingEngine';
+import {
+  CURRENT_PDF_CONFIG_SCHEMA_VERSION,
+  completePdfSectionConfiguration,
+  createDefaultPdfConfigurationForPreset,
+  PDF_PUBLISHING_ENGINE_VERSION,
+  type PdfDocumentConfiguration,
+  PdfDocumentConfigurationSchema,
+  type PdfExportAuditRecord,
+  PdfExportAuditRecordSchema,
+  type PdfPublishRequestInput,
+  PdfPublishRequestSchema,
+  type SavedPdfLayoutPresetRecord,
+  SavedPdfLayoutPresetRecordSchema,
+} from '../domain/pdfPublishingSchemas';
+import { guardSampleRoundsOnSave } from '../domain/sampleEngine';
+import {
+  type AuditEvent,
   AuditEventSchema,
   CURRENT_SCHEMA_VERSION,
   migrateProjectSchema,
-  ProjectRevisionRecord,
-  SubmissionSnapshotRecord,
-  TechPackProject,
+  type ProjectRevisionRecord,
+  type ProjectRevisionSummary,
+  type SubmissionSnapshotRecord,
+  type SubmissionSnapshotSummary,
+  type TechPackProject,
   TechPackProjectSchema,
-  TraceableNumber,
+  type TraceableNumber,
   updateTraceableNumberWithInvalidation,
 } from '../domain/schemas';
-import {
-  ProductTemplateBlueprint,
-  ProductTemplateBlueprintSchema,
-  TemplateValidationReport,
-  TemplateVersionSnapshot,
-  TemplateVersionSnapshotSchema,
-} from '../domain/templateSchemas';
 import { BUILTIN_PRODUCT_TEMPLATE_CATALOG } from '../domain/templateCatalog';
 import {
   applyNonDestructiveTemplateMigration,
   compareProjectWithTemplateVersion,
   composeTemplateBlueprint,
   instantiateProjectFromTemplate as instantiateProjectFromTemplateEngine,
-  TemplateMigrationDiffReport,
+  type TemplateMigrationDiffReport,
   validateTemplateBlueprint,
 } from '../domain/templateEngine';
 import {
-  AuthorizationError,
-  DEV_FIXTURE_IDENTITIES,
-  identityAccessService,
-  RateLimitError,
-} from '../services/authService';
-import {
+  type ProductTemplateBlueprint,
+  ProductTemplateBlueprintSchema,
+  type TemplateValidationReport,
+  type TemplateVersionSnapshot,
+  TemplateVersionSnapshotSchema,
+} from '../domain/templateSchemas';
+import { stampThreeDImportsOnSave } from '../domain/threeDEngine';
+import { AuthorizationError, DEV_FIXTURE_IDENTITIES, identityAccessService } from '../services/authService';
+import type {
   ActorIdentity,
   CreateProjectInput,
   CreateTemplateDraftInput,
@@ -68,61 +150,12 @@ import {
   UpdateProjectInput,
   UpdateTemplateDraftInput,
 } from '../services/contracts';
-import {
-  BatchImportCommitRequest,
-  BatchImportCommitRequestSchema,
-  BatchImportPreviewPlan,
-  BatchImportPreviewPlanSchema,
-  ImportCommitRequest,
-  ImportCommitRequestSchema,
-  ImportHistoryJobRecord,
-  ImportHistoryJobRecordSchema,
-  ImportMappingConfiguration,
-  ImportMappingConfigurationSchema,
-  ImportPreviewPlan,
-  ImportPreviewPlanSchema,
-  ImportTargetDomain,
-  ParsedImportDocument,
-  ParsedImportDocumentSchema,
-  SavedMappingProfile,
-  SavedMappingProfileSchema,
-  SuggestedWorkbookSheetMapping,
-} from '../domain/importSchemas';
-import {
-  IMPORT_BATCH_PREVIEW_ID_PREFIX,
-  IMPORT_PREVIEW_ID_PREFIX,
-  applyBatchImportPlanToProject,
-  applyImportPlanToProject,
-  buildBatchImportPreviewPlan,
-  buildImportPreviewPlan,
-  preparePortableArchiveClone,
-  proposeColumnMappings,
-  proposeWorkbookSheetMappings,
-} from '../domain/importEngine';
-import {
-  createDefaultPdfConfigurationForPreset,
-  CURRENT_PDF_CONFIG_SCHEMA_VERSION,
-  PDF_PUBLISHING_ENGINE_VERSION,
-  PdfDocumentConfiguration,
-  PdfDocumentConfigurationSchema,
-  PdfExportAuditRecord,
-  PdfExportAuditRecordSchema,
-  PdfPublishRequestInput,
-  PdfPublishRequestSchema,
-  SavedPdfLayoutPresetRecord,
-  SavedPdfLayoutPresetRecordSchema,
-} from '../domain/pdfPublishingSchemas';
-import {
-  captureConsistentExportSource,
-  PdfResolvedBinaryAssets,
-  RenderedPdfDocumentResult,
-  renderTechPackPdfDocument,
-} from '../domain/pdfPublishingEngine';
-import { ID1CompatibleSqlDriver, ID1PreparedStatement, NodeSqliteD1Driver } from './cloudStorageAbstraction';
-import { runSynchronousMigrations } from './migrations';
+import { type ID1CompatibleSqlDriver, type ID1PreparedStatement, NodeSqliteD1Driver } from './cloudStorageAbstraction';
 import { decodeHistoryCursor, encodeHistoryCursor } from './historyCursor';
+import { runSynchronousMigrations } from './migrations';
+import { AuthRateLimiter } from './securityService';
 
-type SubmissionRow = {
+type SubmissionSummaryRow = {
   id: string;
   project_id: string;
   submitted_revision: number;
@@ -131,15 +164,22 @@ type SubmissionRow = {
   submitted_at: string;
   customer_notes: string;
   review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
-  immutable_payload_json: string;
   feedback_json: string;
 };
+
+type SubmissionRow = SubmissionSummaryRow & {
+  immutable_payload_json: string;
+};
+
+const submissionSummaryColumns = `
+  id, project_id, submitted_revision, submitted_by_user_id, submitted_by_name,
+  submitted_at, customer_notes, review_status, feedback_json`;
 
 const submissionColumns = `
   id, project_id, submitted_revision, submitted_by_user_id, submitted_by_name,
   submitted_at, customer_notes, review_status, immutable_payload_json, feedback_json`;
 
-function parseSubmissionRow(row: SubmissionRow): SubmissionSnapshotRecord {
+function parseSubmissionSummaryRow(row: SubmissionSummaryRow): SubmissionSnapshotSummary {
   return {
     id: row.id,
     projectId: row.project_id,
@@ -149,8 +189,14 @@ function parseSubmissionRow(row: SubmissionRow): SubmissionSnapshotRecord {
     submittedAt: row.submitted_at,
     customerNotes: row.customer_notes,
     reviewStatus: row.review_status,
-    immutablePayloadJson: row.immutable_payload_json,
     feedbackEntries: JSON.parse(row.feedback_json),
+  };
+}
+
+function parseSubmissionRow(row: SubmissionRow): SubmissionSnapshotRecord {
+  return {
+    ...parseSubmissionSummaryRow(row),
+    immutablePayloadJson: row.immutable_payload_json,
   };
 }
 
@@ -262,7 +308,13 @@ export class SqliteTechPackStore
   public readonly driver: ID1CompatibleSqlDriver;
   public readonly dbPath: string;
   public readonly appliedMigrations: string[];
-  private readonly exportWindowBuckets = new Map<string, number[]>();
+  private readonly exportWindowBuckets = new AuthRateLimiter(
+    20,
+    60_000,
+    10_000,
+    (retryAfter, maxExportsPerMinute) =>
+      `PDF export rate limit exceeded (${maxExportsPerMinute} exports/min). Please wait ${retryAfter}s before generating another PDF.`,
+  );
 
   constructor(driverOrFilePath: string | ID1CompatibleSqlDriver = ':memory:') {
     if (typeof driverOrFilePath === 'string') {
@@ -288,9 +340,7 @@ export class SqliteTechPackStore
     const tableRows = this.driver
       .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name ASC")
       .allSync<{ name: string }>();
-    const countRow = this.driver
-      .prepare('SELECT COUNT(*) as cnt FROM projects')
-      .firstSync<{ cnt: number }>();
+    const countRow = this.driver.prepare('SELECT COUNT(*) as cnt FROM projects').firstSync<{ cnt: number }>();
 
     return {
       driverName: this.driver.driverName,
@@ -305,9 +355,7 @@ export class SqliteTechPackStore
   }
 
   public seedDevelopmentStarterIfEmpty(): void {
-    const countRow = this.driver
-      .prepare('SELECT COUNT(*) as cnt FROM projects')
-      .firstSync<{ cnt: number }>();
+    const countRow = this.driver.prepare('SELECT COUNT(*) as cnt FROM projects').firstSync<{ cnt: number }>();
     if ((countRow?.cnt ?? 0) > 0) {
       return;
     }
@@ -412,6 +460,73 @@ export class SqliteTechPackStore
     return Number(row?.cnt ?? 0) > 0;
   }
 
+  private async getLatestSubmissionRowsByProjectIdsAsync(projectIds: string[]): Promise<
+    Map<
+      string,
+      {
+        id: string;
+        submitted_revision: number;
+        review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
+        immutable_payload_json: string;
+      }
+    >
+  > {
+    const result = new Map<
+      string,
+      {
+        id: string;
+        submitted_revision: number;
+        review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
+        immutable_payload_json: string;
+      }
+    >();
+    const uniqueProjectIds = Array.from(new Set(projectIds));
+    if (uniqueProjectIds.length === 0) {
+      return result;
+    }
+
+    const CHUNK_SIZE = 500;
+    for (let i = 0; i < uniqueProjectIds.length; i += CHUNK_SIZE) {
+      const chunk = uniqueProjectIds.slice(i, i + CHUNK_SIZE);
+      const placeholders = chunk.map(() => '?').join(', ');
+      const rows = await this.driver
+        .prepare(
+          `SELECT project_id, id, submitted_revision, review_status, immutable_payload_json
+           FROM (
+             SELECT
+               project_id,
+               id,
+               submitted_revision,
+               review_status,
+               immutable_payload_json,
+               ROW_NUMBER() OVER (PARTITION BY project_id ORDER BY submitted_at DESC) AS rn
+             FROM submissions
+             WHERE project_id IN (${placeholders})
+           )
+           WHERE rn = 1`,
+        )
+        .bind(...chunk)
+        .all<{
+          project_id: string;
+          id: string;
+          submitted_revision: number;
+          review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
+          immutable_payload_json: string;
+        }>();
+
+      for (const row of rows) {
+        result.set(row.project_id, {
+          id: row.id,
+          submitted_revision: row.submitted_revision,
+          review_status: row.review_status,
+          immutable_payload_json: row.immutable_payload_json,
+        });
+      }
+    }
+
+    return result;
+  }
+
   private async getLatestSubmissionRowAsync(projectId: string): Promise<{
     id: string;
     submitted_revision: number;
@@ -424,7 +539,7 @@ export class SqliteTechPackStore
          FROM submissions
          WHERE project_id = ?
          ORDER BY submitted_at DESC
-         LIMIT 1`
+         LIMIT 1`,
       )
       .bind(projectId)
       .first<{
@@ -443,7 +558,7 @@ export class SqliteTechPackStore
         `INSERT INTO projects (
           id, organization_id, owner_user_id, style_code, style_name, category_id,
           lifecycle_state, folder, is_favorite, revision_number, updated_at, created_at, payload_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         validated.id,
@@ -458,7 +573,7 @@ export class SqliteTechPackStore
         validated.revisionNumber,
         validated.updatedAt,
         validated.createdAt,
-        JSON.stringify(validated)
+        JSON.stringify(validated),
       );
   }
 
@@ -468,7 +583,11 @@ export class SqliteTechPackStore
     return new Date(priorTime >= currentTime ? priorTime + 1 : currentTime).toISOString();
   }
 
-  private buildSaveProjectStatement(project: TechPackProject, priorPayload?: string, importJobId?: string): ID1PreparedStatement {
+  private buildSaveProjectStatement(
+    project: TechPackProject,
+    priorPayload?: string,
+    importJobId?: string,
+  ): ID1PreparedStatement {
     const validated = TechPackProjectSchema.parse(project);
     return this.driver
       .prepare(
@@ -483,7 +602,7 @@ export class SqliteTechPackStore
           updated_at = ?,
           payload_json = ?
         WHERE id = ?${priorPayload === undefined ? '' : ' AND payload_json = ?'}
-          ${importJobId === undefined ? '' : 'AND EXISTS (SELECT 1 FROM import_jobs WHERE id = ?)'}`
+          ${importJobId === undefined ? '' : 'AND EXISTS (SELECT 1 FROM import_jobs WHERE id = ?)'}`,
       )
       .bind(
         validated.style.styleCode,
@@ -497,7 +616,7 @@ export class SqliteTechPackStore
         JSON.stringify(validated),
         validated.id,
         ...(priorPayload === undefined ? [] : [priorPayload]),
-        ...(importJobId === undefined ? [] : [importJobId])
+        ...(importJobId === undefined ? [] : [importJobId]),
       );
   }
 
@@ -505,7 +624,7 @@ export class SqliteTechPackStore
     project: TechPackProject,
     actorUserId: string,
     priorPayload?: string,
-    importJobId?: string
+    importJobId?: string,
   ): { revRecord: ProjectRevisionRecord; stmt: ID1PreparedStatement } {
     const revRecord: ProjectRevisionRecord = {
       id: `rev_${project.id}_r${project.revisionNumber}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -524,11 +643,13 @@ export class SqliteTechPackStore
         `INSERT INTO project_revisions (
           id, project_id, organization_id, revision_number, revision_label,
           revision_notes, created_by_user_id, created_at, snapshot_json
-        ) ${priorPayload === undefined && importJobId === undefined
-          ? 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-          : `SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE 1 = 1
+        ) ${
+          priorPayload === undefined && importJobId === undefined
+            ? 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            : `SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE 1 = 1
               ${priorPayload === undefined ? '' : 'AND EXISTS (SELECT 1 FROM projects WHERE id = ? AND payload_json = ?)'}
-              ${importJobId === undefined ? '' : 'AND EXISTS (SELECT 1 FROM import_jobs WHERE id = ?)'}`}`
+              ${importJobId === undefined ? '' : 'AND EXISTS (SELECT 1 FROM import_jobs WHERE id = ?)'}`
+        }`,
       )
       .bind(
         revRecord.id,
@@ -541,24 +662,118 @@ export class SqliteTechPackStore
         revRecord.createdAt,
         revRecord.snapshotJson,
         ...(priorPayload === undefined ? [] : [project.id, priorPayload]),
-        ...(importJobId === undefined ? [] : [importJobId])
+        ...(importJobId === undefined ? [] : [importJobId]),
       );
 
     return { revRecord, stmt };
   }
 
   async listProjects(actor: ActorIdentity, filter?: ProjectListFilter): Promise<TechPackProject[]> {
-    const rows = await this.driver
-      .prepare('SELECT id, payload_json FROM projects ORDER BY updated_at DESC')
-      .all<{ id: string; payload_json: string }>();
+    if (!actor?.userId || !actor.organizationId) {
+      return [];
+    }
+    if (actor.accountStatus && actor.accountStatus !== 'active') {
+      return [];
+    }
+    if (actor.role !== 'customer' && actor.role !== 'staff' && actor.role !== 'admin' && actor.role !== 'factory') {
+      return [];
+    }
+
+    const draftFilterClauses: string[] = [];
+    const draftFilterBindings: Array<string | number> = [];
+    if (filter) {
+      if (filter.lifecycleState === 'all_active') {
+        draftFilterClauses.push("p.lifecycle_state != 'archived'");
+      } else if (filter.lifecycleState && filter.lifecycleState !== 'all') {
+        draftFilterClauses.push('p.lifecycle_state = ?');
+        draftFilterBindings.push(filter.lifecycleState);
+      }
+
+      if (filter.categoryId && filter.categoryId !== 'all') {
+        draftFilterClauses.push('p.category_id = ?');
+        draftFilterBindings.push(filter.categoryId);
+      }
+
+      if (filter.folder && filter.folder !== 'all') {
+        draftFilterClauses.push('p.folder = ?');
+        draftFilterBindings.push(filter.folder);
+      }
+
+      if (filter.onlyFavorites) {
+        draftFilterClauses.push('p.is_favorite = 1');
+      }
+    }
+
+    let rows: Array<{ id: string; organization_id: string; payload_json: string }>;
+    if (actor.role === 'customer') {
+      const whereSql = ['p.organization_id = ?', ...draftFilterClauses].join(' AND ');
+      rows = await this.driver
+        .prepare(
+          `SELECT p.id, p.organization_id, p.payload_json
+           FROM projects p
+           WHERE ${whereSql}
+           ORDER BY p.updated_at DESC`,
+        )
+        .bind(actor.organizationId, ...draftFilterBindings)
+        .all<{ id: string; organization_id: string; payload_json: string }>();
+    } else if (actor.role === 'staff' || actor.role === 'admin') {
+      const internalBranch = ['p.organization_id = ?', ...draftFilterClauses].join(' AND ');
+      rows = await this.driver
+        .prepare(
+          `SELECT p.id, p.organization_id, p.payload_json
+           FROM projects p
+           WHERE (${internalBranch})
+              OR (p.organization_id != ? AND EXISTS (SELECT 1 FROM submissions s WHERE s.project_id = p.id))
+           ORDER BY p.updated_at DESC`,
+        )
+        .bind(actor.organizationId, ...draftFilterBindings, actor.organizationId)
+        .all<{ id: string; organization_id: string; payload_json: string }>();
+    } else {
+      rows = await this.driver
+        .prepare(
+          `SELECT p.id, p.organization_id, p.payload_json
+           FROM projects p
+           WHERE EXISTS (SELECT 1 FROM submissions s WHERE s.project_id = p.id)
+           ORDER BY p.updated_at DESC`,
+        )
+        .all<{ id: string; organization_id: string; payload_json: string }>();
+    }
+
+    const parsedCandidates: Array<{
+      workingProject: TechPackProject;
+      canReadDraft: boolean;
+    }> = [];
+    const externalProjectIds: string[] = [];
+
+    for (const row of rows) {
+      const workingProject = migrateProjectSchema(JSON.parse(row.payload_json));
+      const canReadDraft = identityAccessService.canReadWorkingDraft(actor, workingProject);
+      if (!canReadDraft) {
+        if (!identityAccessService.canReadProject(actor, workingProject, true)) {
+          continue;
+        }
+        externalProjectIds.push(workingProject.id);
+      }
+      parsedCandidates.push({ workingProject, canReadDraft });
+    }
+
+    const latestSubmissionsByProjectId =
+      externalProjectIds.length > 0
+        ? await this.getLatestSubmissionRowsByProjectIdsAsync(externalProjectIds)
+        : new Map<
+            string,
+            {
+              id: string;
+              submitted_revision: number;
+              review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
+              immutable_payload_json: string;
+            }
+          >();
 
     const accessibleProjects: TechPackProject[] = [];
-    for (const row of rows) {
-      let project = migrateProjectSchema(JSON.parse(row.payload_json));
-      const canReadDraft = identityAccessService.canReadWorkingDraft(actor, project);
-      const latestSub = !canReadDraft && identityAccessService.canReadProject(actor, project, true)
-        ? await this.getLatestSubmissionRowAsync(project.id)
-        : null;
+    for (const { workingProject, canReadDraft } of parsedCandidates) {
+      let project = workingProject;
+      const latestSub = !canReadDraft ? (latestSubmissionsByProjectId.get(project.id) ?? null) : null;
 
       if (!identityAccessService.canReadProject(actor, project, latestSub !== null)) {
         continue;
@@ -575,13 +790,14 @@ export class SqliteTechPackStore
         const workingComments = project.factoryComments ?? [];
         project = {
           ...submittedSnapshot,
-          lifecycleState:
-            latestSub.review_status === 'pending_staff_review' ? 'submitted' : 'reviewed',
+          lifecycleState: latestSub.review_status === 'pending_staff_review' ? 'submitted' : 'reviewed',
         };
         if (actor.role === 'factory') {
           project = {
             ...project,
-            factoryComments: workingComments.filter((comment) => comment.factoryOrganizationId === actor.organizationId),
+            factoryComments: workingComments.filter(
+              (comment) => comment.factoryOrganizationId === actor.organizationId,
+            ),
             sharedWithFactoryOrganizationIds: undefined,
           };
         }
@@ -643,7 +859,7 @@ export class SqliteTechPackStore
     return accessibleProjects;
   }
 
-  async getProjectById(actor: ActorIdentity, projectId: string): Promise<TechPackProject> {
+  private async loadStoredProject(projectId: string): Promise<{ project: TechPackProject; rawPayload: string }> {
     const row = await this.driver
       .prepare('SELECT payload_json FROM projects WHERE id = ?')
       .bind(projectId)
@@ -653,7 +869,38 @@ export class SqliteTechPackStore
       throw new NotFoundError(`Project "${projectId}" was not found.`);
     }
 
-    const workingProject = migrateProjectSchema(JSON.parse(row.payload_json));
+    return {
+      project: migrateProjectSchema(JSON.parse(row.payload_json)),
+      rawPayload: row.payload_json,
+    };
+  }
+
+  private async requireMutableProject(
+    actor: ActorIdentity,
+    projectId: string,
+    denialMessage: string,
+    auditActionLabel?: string,
+  ): Promise<{ project: TechPackProject; rawPayload: string }> {
+    const loaded = await this.loadStoredProject(projectId);
+    if (!identityAccessService.canMutateProject(actor, loaded.project)) {
+      if (auditActionLabel) {
+        await this.recordEvent({
+          actorUserId: actor.userId,
+          actorRole: actor.role,
+          organizationId: actor.organizationId,
+          action: 'auth.unauthorized_rejected',
+          targetProjectId: projectId,
+          summary: `Rejected unauthorized ${auditActionLabel} attempt by ${actor.userId} on project ${projectId}`,
+          metadata: {},
+        });
+      }
+      throw new AuthorizationError(denialMessage);
+    }
+    return loaded;
+  }
+
+  async getProjectById(actor: ActorIdentity, projectId: string): Promise<TechPackProject> {
+    const { project: workingProject } = await this.loadStoredProject(projectId);
     const latestSub = await this.getLatestSubmissionRowAsync(projectId);
     const hasSubmission = latestSub !== null;
 
@@ -668,7 +915,7 @@ export class SqliteTechPackStore
         metadata: { projectOrganizationId: workingProject.organizationId },
       });
       throw new AuthorizationError(
-        `Access denied: role "${actor.role}" in organization "${actor.organizationId}" cannot access private project "${projectId}".`
+        `Access denied: role "${actor.role}" in organization "${actor.organizationId}" cannot access private project "${projectId}".`,
       );
     }
 
@@ -681,14 +928,15 @@ export class SqliteTechPackStore
       const submittedSnapshot = migrateProjectSchema(JSON.parse(latestSub.immutable_payload_json));
       const snapshot: TechPackProject = {
         ...submittedSnapshot,
-        lifecycleState:
-          latestSub.review_status === 'pending_staff_review' ? 'submitted' : 'reviewed',
+        lifecycleState: latestSub.review_status === 'pending_staff_review' ? 'submitted' : 'reviewed',
       };
       // A factory sees its own comments only, and not who else the pack is shared with.
       if (actor.role === 'factory') {
         return {
           ...snapshot,
-          factoryComments: (workingProject.factoryComments ?? []).filter((comment) => comment.factoryOrganizationId === actor.organizationId),
+          factoryComments: (workingProject.factoryComments ?? []).filter(
+            (comment) => comment.factoryOrganizationId === actor.organizationId,
+          ),
           sharedWithFactoryOrganizationIds: undefined,
         };
       }
@@ -712,7 +960,8 @@ export class SqliteTechPackStore
       .prepare('SELECT organization_type FROM organizations WHERE id = ?')
       .bind(organizationId)
       .first<{ organization_type: string }>();
-    return Boolean(org) && org!.organization_type !== 'internal';
+    if (!org) return false;
+    return org.organization_type !== 'internal';
   }
 
   /** Staff choose which factory workspaces may read the submitted pack once hosting exists. */
@@ -727,19 +976,18 @@ export class SqliteTechPackStore
         .prepare('SELECT organization_type, status FROM organizations WHERE id = ?')
         .bind(id)
         .first<{ organization_type: string; status: string }>();
-      if (!org || org.organization_type !== 'factory' || org.status !== 'active') {
+      if (org?.organization_type !== 'factory' || org.status !== 'active') {
         throw new NotFoundError(`"${id}" is not an active factory workspace.`);
       }
     }
-    const row = await this.driver.prepare('SELECT payload_json FROM projects WHERE id = ?').bind(projectId).first<{ payload_json: string }>();
-    if (!row) throw new NotFoundError(`Project "${projectId}" was not found.`);
-    const working = migrateProjectSchema(JSON.parse(row.payload_json));
+    const { project: working, rawPayload } = await this.loadStoredProject(projectId);
     const next = TechPackProjectSchema.parse({ ...working, sharedWithFactoryOrganizationIds: unique });
     const result = await this.driver
       .prepare('UPDATE projects SET payload_json = ? WHERE id = ? AND payload_json = ?')
-      .bind(JSON.stringify(next), projectId, row.payload_json)
+      .bind(JSON.stringify(next), projectId, rawPayload)
       .run();
-    if (Number(result.changes) !== 1) throw new OptimisticConcurrencyError('The pack changed while sharing was saved. Try again.');
+    if (Number(result.changes) !== 1)
+      throw new OptimisticConcurrencyError('The pack changed while sharing was saved. Try again.');
     await this.recordEvent({
       actorUserId: actor.userId,
       actorRole: actor.role,
@@ -756,7 +1004,7 @@ export class SqliteTechPackStore
   async addFactoryAccountComment(
     actor: ActorIdentity,
     projectId: string,
-    input: { about: string; text: string; mentions?: FactoryCommentMention[] }
+    input: { about: string; text: string; mentions?: FactoryCommentMention[] },
   ): Promise<FactoryComment> {
     if (actor.role !== 'factory' && actor.role !== 'staff' && actor.role !== 'admin') {
       throw new AuthorizationError('Only factory accounts and RUN APPAREL staff can add factory comments.');
@@ -765,11 +1013,11 @@ export class SqliteTechPackStore
     const text = input.text.trim().slice(0, 2000);
     if (!text) throw new Error('Write a comment first.');
     const about = (input.about.trim() || 'General').slice(0, 160);
-    const mentions = FactoryCommentMentionSchema.array().max(20).parse(input.mentions ?? []);
+    const mentions = FactoryCommentMentionSchema.array()
+      .max(20)
+      .parse(input.mentions ?? []);
     for (let attempt = 0; attempt < 2; attempt++) {
-      const row = await this.driver.prepare('SELECT payload_json FROM projects WHERE id = ?').bind(projectId).first<{ payload_json: string }>();
-      if (!row) throw new NotFoundError(`Project "${projectId}" was not found.`);
-      const working = migrateProjectSchema(JSON.parse(row.payload_json));
+      const { project: working, rawPayload } = await this.loadStoredProject(projectId);
       const pomId = pomForTopic(working, about);
       const comment: FactoryComment = {
         id: `fcm_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
@@ -788,10 +1036,13 @@ export class SqliteTechPackStore
         response: '',
         replies: [],
       };
-      const next = TechPackProjectSchema.parse({ ...working, factoryComments: [...(working.factoryComments ?? []), comment] });
+      const next = TechPackProjectSchema.parse({
+        ...working,
+        factoryComments: [...(working.factoryComments ?? []), comment],
+      });
       const result = await this.driver
         .prepare('UPDATE projects SET payload_json = ? WHERE id = ? AND payload_json = ?')
-        .bind(JSON.stringify(next), projectId, row.payload_json)
+        .bind(JSON.stringify(next), projectId, rawPayload)
         .run();
       if (Number(result.changes) === 1) {
         await this.recordEvent({
@@ -814,12 +1065,14 @@ export class SqliteTechPackStore
     actor: ActorIdentity,
     projectId: string,
     commentId: string,
-    input: { text: string; mentions?: FactoryCommentMention[]; status?: FactoryComment['status'] }
+    input: { text: string; mentions?: FactoryCommentMention[]; status?: FactoryComment['status'] },
   ): Promise<FactoryComment> {
     await this.getProjectById(actor, projectId);
     const text = input.text.trim().slice(0, 2000);
     if (!text) throw new Error('Write a reply first.');
-    const mentions = FactoryCommentMentionSchema.array().max(20).parse(input.mentions ?? []);
+    const mentions = FactoryCommentMentionSchema.array()
+      .max(20)
+      .parse(input.mentions ?? []);
     const requestedStatus = input.status;
     if (requestedStatus !== undefined) {
       if (requestedStatus !== 'open' && requestedStatus !== 'answered' && requestedStatus !== 'resolved') {
@@ -831,7 +1084,10 @@ export class SqliteTechPackStore
     }
 
     for (let attempt = 0; attempt < 2; attempt++) {
-      const row = await this.driver.prepare('SELECT payload_json FROM projects WHERE id = ?').bind(projectId).first<{ payload_json: string }>();
+      const row = await this.driver
+        .prepare('SELECT payload_json FROM projects WHERE id = ?')
+        .bind(projectId)
+        .first<{ payload_json: string }>();
       if (!row) throw new NotFoundError(`Project "${projectId}" was not found.`);
       const working = migrateProjectSchema(JSON.parse(row.payload_json));
       const existingComments = working.factoryComments ?? [];
@@ -893,7 +1149,7 @@ export class SqliteTechPackStore
     actor: ActorIdentity,
     projectId: string,
     commentId: string,
-    status: FactoryComment['status']
+    status: FactoryComment['status'],
   ): Promise<FactoryComment> {
     await this.getProjectById(actor, projectId);
     if (status !== 'open' && status !== 'answered' && status !== 'resolved') {
@@ -904,7 +1160,10 @@ export class SqliteTechPackStore
     }
 
     for (let attempt = 0; attempt < 2; attempt++) {
-      const row = await this.driver.prepare('SELECT payload_json FROM projects WHERE id = ?').bind(projectId).first<{ payload_json: string }>();
+      const row = await this.driver
+        .prepare('SELECT payload_json FROM projects WHERE id = ?')
+        .bind(projectId)
+        .first<{ payload_json: string }>();
       if (!row) throw new NotFoundError(`Project "${projectId}" was not found.`);
       const working = migrateProjectSchema(JSON.parse(row.payload_json));
       const existingComments = working.factoryComments ?? [];
@@ -945,10 +1204,20 @@ export class SqliteTechPackStore
   /** Lists active workspace members who can be @mentioned on a project without leaking cross-tenant accounts. */
   async listMentionableMembersForProject(
     actor: ActorIdentity,
-    projectId: string
-  ): Promise<Array<{ userId: string; displayName: string; role: 'customer' | 'staff' | 'admin' | 'factory'; organizationName: string }>> {
+    projectId: string,
+  ): Promise<
+    Array<{
+      userId: string;
+      displayName: string;
+      role: 'customer' | 'staff' | 'admin' | 'factory';
+      organizationName: string;
+    }>
+  > {
     await this.getProjectById(actor, projectId);
-    const row = await this.driver.prepare('SELECT payload_json FROM projects WHERE id = ?').bind(projectId).first<{ payload_json: string }>();
+    const row = await this.driver
+      .prepare('SELECT payload_json FROM projects WHERE id = ?')
+      .bind(projectId)
+      .first<{ payload_json: string }>();
     if (!row) throw new NotFoundError(`Project "${projectId}" was not found.`);
     const working = migrateProjectSchema(JSON.parse(row.payload_json));
 
@@ -970,12 +1239,25 @@ export class SqliteTechPackStore
         `SELECT id, display_name, role, organization_name
          FROM users
          WHERE status = 'active' AND organization_id IN (${placeholders})
-         ORDER BY display_name, id`
+         ORDER BY display_name, id`,
       )
       .bind(...orgList)
-      .all<{ id: string; display_name: string; role: 'customer' | 'staff' | 'admin' | 'factory'; organization_name: string }>();
+      .all<{
+        id: string;
+        display_name: string;
+        role: 'customer' | 'staff' | 'admin' | 'factory';
+        organization_name: string;
+      }>();
 
-    const byId = new Map<string, { userId: string; displayName: string; role: 'customer' | 'staff' | 'admin' | 'factory'; organizationName: string }>();
+    const byId = new Map<
+      string,
+      {
+        userId: string;
+        displayName: string;
+        role: 'customer' | 'staff' | 'admin' | 'factory';
+        organizationName: string;
+      }
+    >();
     for (const user of rows) {
       byId.set(user.id, {
         userId: user.id,
@@ -990,6 +1272,9 @@ export class SqliteTechPackStore
   /** Factory accounts read and comment; they never create or import packs. */
   private assertNotFactory(actor: ActorIdentity, action: string): void {
     if (actor.role === 'factory') throw new AuthorizationError(`Factory accounts cannot ${action}.`);
+    if (actor.role === 'customer' && actor.brandRole === 'viewer') {
+      throw new AuthorizationError(`Viewer accounts cannot ${action}.`);
+    }
   }
 
   async createProject(actor: ActorIdentity, input: CreateProjectInput): Promise<TechPackProject> {
@@ -1052,6 +1337,7 @@ export class SqliteTechPackStore
     const insertPrjStmt = this.buildInsertProjectStatement(newProject);
     const { stmt: insertRevStmt } = this.buildInsertRevisionStatement(newProject, actor.userId);
     await this.driver.batch([insertPrjStmt, insertRevStmt]);
+    await this.syncProjectLibraryLinks(newProject);
 
     await this.recordEvent({
       actorUserId: actor.userId,
@@ -1067,43 +1353,22 @@ export class SqliteTechPackStore
   }
 
   async updateProject(actor: ActorIdentity, input: UpdateProjectInput): Promise<TechPackProject> {
-    const row = await this.driver
-      .prepare('SELECT payload_json FROM projects WHERE id = ?')
-      .bind(input.project.id)
-      .first<{ payload_json: string }>();
-
-    if (!row) {
-      throw new NotFoundError(`Project "${input.project.id}" was not found.`);
-    }
-
-    const existing = migrateProjectSchema(JSON.parse(row.payload_json));
-
-    if (!identityAccessService.canMutateProject(actor, existing)) {
-      await this.recordEvent({
-        actorUserId: actor.userId,
-        actorRole: actor.role,
-        organizationId: actor.organizationId,
-        action: 'auth.unauthorized_rejected',
-        targetProjectId: existing.id,
-        summary: `Rejected unauthorized update attempt by ${actor.userId} on project ${existing.id}`,
-        metadata: {},
-      });
-      throw new AuthorizationError('You do not have permission to modify this project.');
-    }
+    const { project: existing, rawPayload } = await this.requireMutableProject(
+      actor,
+      input.project.id,
+      'You do not have permission to modify this project.',
+      'update',
+    );
 
     if (
       (input.expectedRevision !== undefined && input.expectedRevision !== existing.revisionNumber) ||
       (input.expectedUpdatedAt !== undefined && input.expectedUpdatedAt !== existing.updatedAt)
     ) {
-      throw new OptimisticConcurrencyError(
-        'This pack was saved elsewhere. Review the latest changes before saving.' 
-      );
+      throw new OptimisticConcurrencyError('This pack was saved elsewhere. Review the latest changes before saving.');
     }
 
     const nowIso = this.nextProjectSaveTime(existing);
-    const nextRevisionNumber = input.saveRevisionSnapshot
-      ? existing.revisionNumber + 1
-      : existing.revisionNumber;
+    const nextRevisionNumber = input.saveRevisionSnapshot ? existing.revisionNumber + 1 : existing.revisionNumber;
 
     let nextLifecycle = input.project.lifecycleState;
     if (existing.lifecycleState === 'submitted' || existing.lifecycleState === 'reviewed') {
@@ -1114,8 +1379,8 @@ export class SqliteTechPackStore
 
     // Server-side enforcement of measurement verification permissions, basis requirements, and edit invalidation (Prompt 03 §11)
     const existingPomMap = new Map(existing.pointsOfMeasure.map((p) => [p.id, p]));
-    const previousBaseCode = existing.sizeSystem.sizes.find(size => size.isBaseSize)?.code;
-    const nextBaseCode = input.project.sizeSystem.sizes.find(size => size.isBaseSize)?.code;
+    const previousBaseCode = existing.sizeSystem.sizes.find((size) => size.isBaseSize)?.code;
+    const nextBaseCode = input.project.sizeSystem.sizes.find((size) => size.isBaseSize)?.code;
     const newlyVerifiedPoms: Array<{
       pomCode: string;
       status: string;
@@ -1143,13 +1408,19 @@ export class SqliteTechPackStore
       const previousBaseForSize = storedSize(nextBaseCode);
       const comparableBase = convertFromStored(previousBaseForSize);
       let nextBase = pom.baseSizeValue;
-      const freshCheckOnCurrentValue = nextBase.verifiedAt &&
+      const freshCheckOnCurrentValue =
+        nextBase.verifiedAt &&
         nextBase.verifiedAt !== previousBaseForSize?.verifiedAt &&
         nextBase.verifiedBy === actor.userId &&
         nextBase.verificationMeta?.verifiedValueSnapshot === nextBase.value;
 
       // Compare the same physical size in the new unit. The saved record supplies the proof.
-      if (comparableBase && nextBase.value === comparableBase.value && (unitChanged || nextBaseCode !== previousBaseCode) && !freshCheckOnCurrentValue) {
+      if (
+        comparableBase &&
+        nextBase.value === comparableBase.value &&
+        (unitChanged || nextBaseCode !== previousBaseCode) &&
+        !freshCheckOnCurrentValue
+      ) {
         nextBase = comparableBase;
       } else if (comparableBase && nextBase.value !== comparableBase.value) {
         if (comparableBase.verificationStatus !== 'unverified') {
@@ -1160,13 +1431,11 @@ export class SqliteTechPackStore
             newValue: pom.baseSizeValue.value,
           });
         }
-        nextBase = updateTraceableNumberWithInvalidation(
-          comparableBase,
-          pom.baseSizeValue.value,
-          actor.userId,
-          nowIso
-        );
-        if (pom.baseSizeValue.origin === 'calculated' && pom.baseSizeValue.calculationMeta?.method !== 'unit_conversion') {
+        nextBase = updateTraceableNumberWithInvalidation(comparableBase, pom.baseSizeValue.value, actor.userId, nowIso);
+        if (
+          pom.baseSizeValue.origin === 'calculated' &&
+          pom.baseSizeValue.calculationMeta?.method !== 'unit_conversion'
+        ) {
           nextBase = { ...nextBase, origin: 'calculated', calculationMeta: pom.baseSizeValue.calculationMeta };
         }
       } else if (nextBase.verificationStatus !== 'unverified') {
@@ -1178,15 +1447,13 @@ export class SqliteTechPackStore
 
         if (isVerificationChanged) {
           if (nextBase.value === null) {
-            throw new AuthorizationError(
-              `Cannot verify missing (null) measurement on ${pom.pomCode}.`
-            );
+            throw new AuthorizationError(`Cannot verify missing (null) measurement on ${pom.pomCode}.`);
           }
           const basis = nextBase.verificationMeta?.verificationBasis?.trim() ?? '';
           const method = nextBase.verificationMeta?.verificationMethod;
           if (!method || basis.length < 3) {
             throw new AuthorizationError(
-              `A declared verification basis (minimum 3 characters) and method are required to record verification on ${pom.pomCode}.`
+              `A declared verification basis (minimum 3 characters) and method are required to record verification on ${pom.pomCode}.`,
             );
           }
 
@@ -1199,7 +1466,7 @@ export class SqliteTechPackStore
               method === 'factory_pp_sample'
             ) {
               throw new AuthorizationError(
-                `Role "customer" cannot convert measurement ${pom.pomCode} into manufacturer/staff-verified status ("${nextBase.verificationStatus}"). Customers may only record "customer_checked" provenance with an appropriate verification basis.`
+                `Role "customer" cannot convert measurement ${pom.pomCode} into manufacturer/staff-verified status ("${nextBase.verificationStatus}"). Customers may only record "customer_checked" provenance with an appropriate verification basis.`,
               );
             }
           }
@@ -1225,14 +1492,13 @@ export class SqliteTechPackStore
           if (prevCell && prevCell.value === cell.value && (unitChanged || sizeCode === previousBaseCode)) {
             nextGraded[sizeCode] = prevCell;
           } else if (prevCell && prevCell.value !== cell.value && prevCell.verificationStatus !== 'unverified') {
-            nextGraded[sizeCode] = updateTraceableNumberWithInvalidation(
-              prevCell,
-              cell.value,
-              actor.userId,
-              nowIso
-            );
+            nextGraded[sizeCode] = updateTraceableNumberWithInvalidation(prevCell, cell.value, actor.userId, nowIso);
             if (cell.origin === 'calculated' && cell.calculationMeta?.method !== 'unit_conversion') {
-              nextGraded[sizeCode] = { ...nextGraded[sizeCode], origin: 'calculated', calculationMeta: cell.calculationMeta };
+              nextGraded[sizeCode] = {
+                ...nextGraded[sizeCode],
+                origin: 'calculated',
+                calculationMeta: cell.calculationMeta,
+              };
             }
           }
         }
@@ -1250,7 +1516,12 @@ export class SqliteTechPackStore
       pointsOfMeasure: sanitizedPoms,
       sampleRounds: guardSampleRoundsOnSave(existing.sampleRounds, input.project.sampleRounds, actor, nowIso),
       colorways: guardLabDipsOnSave(existing.colorways, input.project.colorways ?? [], actor, nowIso),
-      factoryComments: guardFactoryCommentsOnSave(existing.factoryComments, input.project.factoryComments, actor, nowIso),
+      factoryComments: guardFactoryCommentsOnSave(
+        existing.factoryComments,
+        input.project.factoryComments,
+        actor,
+        nowIso,
+      ),
       materials: stampThreeDImportsOnSave(existing.materials, input.project.materials ?? [], actor.userId, nowIso),
       compliance: stampArabicReviewOnSave(existing.compliance, input.project.compliance, actor.userId, nowIso),
       // Factory sharing is set by staff through its own endpoint, never by a pack save.
@@ -1259,9 +1530,7 @@ export class SqliteTechPackStore
       ownerUserId: existing.ownerUserId,
       lifecycleState: nextLifecycle,
       revisionNumber: nextRevisionNumber,
-      revisionLabel: input.saveRevisionSnapshot
-        ? `Rev ${nextRevisionNumber}.0`
-        : input.project.revisionLabel,
+      revisionLabel: input.saveRevisionSnapshot ? `Rev ${nextRevisionNumber}.0` : input.project.revisionLabel,
       revisionNotes: input.revisionNotes?.trim() || input.project.revisionNotes,
       createdAt: existing.createdAt,
       updatedAt: nowIso,
@@ -1270,7 +1539,7 @@ export class SqliteTechPackStore
 
     requireValidProjectDimensions(updatedProject);
 
-    const savePrjStmt = this.buildSaveProjectStatement(updatedProject, row.payload_json);
+    const savePrjStmt = this.buildSaveProjectStatement(updatedProject, rawPayload);
     const ensureSaved = (changes: number | bigint) => {
       if (Number(changes) !== 1) {
         throw new OptimisticConcurrencyError('This pack was saved elsewhere. Review the latest changes before saving.');
@@ -1278,9 +1547,7 @@ export class SqliteTechPackStore
     };
 
     if (input.saveRevisionSnapshot) {
-      const { stmt: insertRevStmt } = this.buildInsertRevisionStatement(
-        updatedProject, actor.userId, row.payload_json
-      );
+      const { stmt: insertRevStmt } = this.buildInsertRevisionStatement(updatedProject, actor.userId, rawPayload);
       const [, update] = await this.driver.batch([insertRevStmt, savePrjStmt]);
       ensureSaved(update.changes);
       await this.recordEvent({
@@ -1329,20 +1596,17 @@ export class SqliteTechPackStore
       });
     }
 
+    await this.syncProjectLibraryLinks(updatedProject);
+
     return updatedProject;
   }
 
   async setProjectFavorite(actor: ActorIdentity, projectId: string, isFavorite: boolean): Promise<void> {
-    const row = await this.driver
-      .prepare('SELECT payload_json FROM projects WHERE id = ?')
-      .bind(projectId)
-      .first<{ payload_json: string }>();
-    if (!row) throw new NotFoundError(`Project "${projectId}" was not found.`);
-
-    const project = migrateProjectSchema(JSON.parse(row.payload_json));
-    if (!identityAccessService.canMutateProject(actor, project)) {
-      throw new AuthorizationError('You do not have permission to change this favorite.');
-    }
+    const { project, rawPayload } = await this.requireMutableProject(
+      actor,
+      projectId,
+      'You do not have permission to change this favorite.',
+    );
     if (project.organization.isFavorite === isFavorite) return;
 
     const updated = {
@@ -1351,7 +1615,7 @@ export class SqliteTechPackStore
       updatedAt: this.nextProjectSaveTime(project),
       lastSavedByUserId: actor.userId,
     };
-    const result = await this.buildSaveProjectStatement(updated, row.payload_json).run();
+    const result = await this.buildSaveProjectStatement(updated, rawPayload).run();
     if (Number(result.changes) !== 1) {
       throw new OptimisticConcurrencyError('This pack changed. Refresh the project list and try again.');
     }
@@ -1370,30 +1634,14 @@ export class SqliteTechPackStore
     actor: ActorIdentity,
     projectId: string,
     newStyleCode: string,
-    newStyleName: string
+    newStyleName: string,
   ): Promise<TechPackProject> {
-    const row = await this.driver
-      .prepare('SELECT payload_json FROM projects WHERE id = ?')
-      .bind(projectId)
-      .first<{ payload_json: string }>();
-
-    if (!row) {
-      throw new NotFoundError(`Project "${projectId}" was not found.`);
-    }
-
-    const existing = migrateProjectSchema(JSON.parse(row.payload_json));
-    if (!identityAccessService.canMutateProject(actor, existing)) {
-      await this.recordEvent({
-        actorUserId: actor.userId,
-        actorRole: actor.role,
-        organizationId: actor.organizationId,
-        action: 'auth.unauthorized_rejected',
-        targetProjectId: projectId,
-        summary: `Rejected unauthorized rename attempt by ${actor.userId} on project ${projectId}`,
-        metadata: {},
-      });
-      throw new AuthorizationError('You do not have permission to rename this project.');
-    }
+    const { project: existing, rawPayload } = await this.requireMutableProject(
+      actor,
+      projectId,
+      'You do not have permission to rename this project.',
+      'rename',
+    );
 
     const trimmedCode = newStyleCode.trim();
     const trimmedName = newStyleName.trim();
@@ -1413,7 +1661,7 @@ export class SqliteTechPackStore
       lastSavedByUserId: actor.userId,
     });
 
-    const result = await this.buildSaveProjectStatement(renamed, row.payload_json).run();
+    const result = await this.buildSaveProjectStatement(renamed, rawPayload).run();
     if (Number(result.changes) !== 1) {
       throw new OptimisticConcurrencyError('This pack changed. Open the latest version and try again.');
     }
@@ -1433,11 +1681,7 @@ export class SqliteTechPackStore
     return renamed;
   }
 
-  async duplicateProject(
-    actor: ActorIdentity,
-    projectId: string,
-    overrideName?: string
-  ): Promise<TechPackProject> {
+  async duplicateProject(actor: ActorIdentity, projectId: string, overrideName?: string): Promise<TechPackProject> {
     const source = await this.getProjectById(actor, projectId);
     if (!identityAccessService.canMutateProject(actor, source)) {
       throw new AuthorizationError('You do not have permission to duplicate this project.');
@@ -1474,6 +1718,7 @@ export class SqliteTechPackStore
     const insertPrjStmt = this.buildInsertProjectStatement(duplicated);
     const { stmt: insertRevStmt } = this.buildInsertRevisionStatement(duplicated, actor.userId);
     await this.driver.batch([insertPrjStmt, insertRevStmt]);
+    await this.syncProjectLibraryLinks(duplicated);
 
     await this.recordEvent({
       actorUserId: actor.userId,
@@ -1489,17 +1734,11 @@ export class SqliteTechPackStore
   }
 
   async archiveProject(actor: ActorIdentity, projectId: string): Promise<TechPackProject> {
-    const row = await this.driver
-      .prepare('SELECT payload_json FROM projects WHERE id = ?')
-      .bind(projectId)
-      .first<{ payload_json: string }>();
-    if (!row) {
-      throw new NotFoundError(`Project "${projectId}" was not found.`);
-    }
-    const existing = migrateProjectSchema(JSON.parse(row.payload_json));
-    if (!identityAccessService.canMutateProject(actor, existing)) {
-      throw new AuthorizationError('You do not have permission to archive this project.');
-    }
+    const { project: existing, rawPayload } = await this.requireMutableProject(
+      actor,
+      projectId,
+      'You do not have permission to archive this project.',
+    );
     if (existing.lifecycleState === 'archived') {
       return existing;
     }
@@ -1513,7 +1752,7 @@ export class SqliteTechPackStore
       lastSavedByUserId: actor.userId,
     });
 
-    const result = await this.buildSaveProjectStatement(archived, row.payload_json).run();
+    const result = await this.buildSaveProjectStatement(archived, rawPayload).run();
     if (Number(result.changes) !== 1) {
       throw new OptimisticConcurrencyError('This pack changed. Open the latest version and try again.');
     }
@@ -1532,17 +1771,11 @@ export class SqliteTechPackStore
 
   /** Permanently deletes an unsubmitted draft pack owned by the actor's organisation. */
   async deleteDraftProject(actor: ActorIdentity, projectId: string): Promise<{ deletedProjectId: string }> {
-    const row = await this.driver
-      .prepare('SELECT payload_json FROM projects WHERE id = ?')
-      .bind(projectId)
-      .first<{ payload_json: string }>();
-    if (!row) {
-      throw new NotFoundError(`Project "${projectId}" was not found.`);
-    }
-    const existing = migrateProjectSchema(JSON.parse(row.payload_json));
-    if (!identityAccessService.canMutateProject(actor, existing)) {
-      throw new AuthorizationError('You do not have permission to delete this project.');
-    }
+    const { project: existing } = await this.requireMutableProject(
+      actor,
+      projectId,
+      'You do not have permission to delete this project.',
+    );
     const subCount = await this.driver
       .prepare('SELECT COUNT(*) AS cnt FROM submissions WHERE project_id = ?')
       .bind(projectId)
@@ -1557,6 +1790,7 @@ export class SqliteTechPackStore
       this.driver.prepare('DELETE FROM project_assets WHERE project_id = ?').bind(projectId),
       this.driver.prepare('DELETE FROM project_costings WHERE project_id = ?').bind(projectId),
       this.driver.prepare('DELETE FROM project_factory_overlays WHERE project_id = ?').bind(projectId),
+      this.driver.prepare('DELETE FROM project_library_links WHERE project_id = ?').bind(projectId),
       this.driver.prepare('DELETE FROM projects WHERE id = ?').bind(projectId),
     ]);
     await this.recordEvent({
@@ -1572,17 +1806,11 @@ export class SqliteTechPackStore
   }
 
   async restoreProject(actor: ActorIdentity, projectId: string): Promise<TechPackProject> {
-    const row = await this.driver
-      .prepare('SELECT payload_json FROM projects WHERE id = ?')
-      .bind(projectId)
-      .first<{ payload_json: string }>();
-    if (!row) {
-      throw new NotFoundError(`Project "${projectId}" was not found.`);
-    }
-    const existing = migrateProjectSchema(JSON.parse(row.payload_json));
-    if (!identityAccessService.canMutateProject(actor, existing)) {
-      throw new AuthorizationError('You do not have permission to restore this project.');
-    }
+    const { project: existing, rawPayload } = await this.requireMutableProject(
+      actor,
+      projectId,
+      'You do not have permission to restore this project.',
+    );
     if (existing.lifecycleState !== 'archived') {
       return existing;
     }
@@ -1601,7 +1829,7 @@ export class SqliteTechPackStore
       lastSavedByUserId: actor.userId,
     });
 
-    const result = await this.buildSaveProjectStatement(restored, row.payload_json).run();
+    const result = await this.buildSaveProjectStatement(restored, rawPayload).run();
     if (Number(result.changes) !== 1) {
       throw new OptimisticConcurrencyError('This pack changed. Open the latest version and try again.');
     }
@@ -1637,7 +1865,7 @@ export class SqliteTechPackStore
              FROM project_revisions
              WHERE project_id = ?
                AND revision_number IN (SELECT submitted_revision FROM submissions WHERE project_id = ?)
-             ORDER BY revision_number DESC, created_at DESC`
+             ORDER BY revision_number DESC, created_at DESC`,
       )
       .bind(...(isWorkingDraftOwner ? [projectId] : [projectId, projectId]))
       .all<{
@@ -1665,11 +1893,134 @@ export class SqliteTechPackStore
     }));
   }
 
-  async restoreRevision(
-    actor: ActorIdentity,
-    projectId: string,
-    revisionId: string
-  ): Promise<TechPackProject> {
+  async listRevisionSummaries(actor: ActorIdentity, projectId: string): Promise<ProjectRevisionSummary[]> {
+    const project = await this.getProjectById(actor, projectId);
+    // Revision snapshots carry every factory's comments and the sharing list; factories read the submitted copy only.
+    if (actor.role === 'factory') return [];
+    const isWorkingDraftOwner = identityAccessService.canReadWorkingDraft(actor, project);
+
+    const rows = await this.driver
+      .prepare(
+        isWorkingDraftOwner
+          ? `SELECT id, project_id, organization_id, revision_number, revision_label,
+                    revision_notes, created_by_user_id, created_at
+             FROM project_revisions
+             WHERE project_id = ?
+             ORDER BY revision_number DESC, created_at DESC`
+          : `SELECT id, project_id, organization_id, revision_number, revision_label,
+                    revision_notes, created_by_user_id, created_at
+             FROM project_revisions
+             WHERE project_id = ?
+               AND revision_number IN (SELECT submitted_revision FROM submissions WHERE project_id = ?)
+             ORDER BY revision_number DESC, created_at DESC`,
+      )
+      .bind(...(isWorkingDraftOwner ? [projectId] : [projectId, projectId]))
+      .all<{
+        id: string;
+        project_id: string;
+        organization_id: string;
+        revision_number: number;
+        revision_label: string;
+        revision_notes: string;
+        created_by_user_id: string;
+        created_at: string;
+      }>();
+
+    return rows.map((r) => ({
+      id: r.id,
+      projectId: r.project_id,
+      organizationId: r.organization_id,
+      revisionNumber: r.revision_number,
+      revisionLabel: r.revision_label,
+      revisionNotes: r.revision_notes,
+      createdByUserId: r.created_by_user_id,
+      createdAt: r.created_at,
+    }));
+  }
+
+  async listRevisionMetadata(actor: ActorIdentity, projectId: string): Promise<ExportRevisionMetadata[]> {
+    return this.listRevisionSummaries(actor, projectId);
+  }
+
+  async getRevisionById(actor: ActorIdentity, projectId: string, revisionId: string): Promise<ProjectRevisionRecord> {
+    const project = await this.getProjectById(actor, projectId);
+    if (actor.role === 'factory') {
+      await this.recordEvent({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'auth.unauthorized_rejected',
+        targetProjectId: projectId,
+        summary: `Rejected unauthorized revision snapshot read attempt by factory user ${actor.userId} on ${revisionId}`,
+        metadata: { revisionId },
+      });
+      throw new AuthorizationError('Access denied: factory accounts cannot view project revision snapshots.');
+    }
+
+    const row = await this.driver
+      .prepare(
+        `SELECT id, project_id, organization_id, revision_number, revision_label,
+                revision_notes, created_by_user_id, created_at, snapshot_json
+         FROM project_revisions
+         WHERE id = ? AND project_id = ?`,
+      )
+      .bind(revisionId, projectId)
+      .first<{
+        id: string;
+        project_id: string;
+        organization_id: string;
+        revision_number: number;
+        revision_label: string;
+        revision_notes: string;
+        created_by_user_id: string;
+        created_at: string;
+        snapshot_json: string;
+      }>();
+
+    if (!row) {
+      throw new NotFoundError(`Revision "${revisionId}" not found for project "${projectId}".`);
+    }
+
+    const isWorkingDraftOwner = identityAccessService.canReadWorkingDraft(actor, project);
+    if (!isWorkingDraftOwner) {
+      const submittedRow = await this.driver
+        .prepare(
+          `SELECT 1 AS matched
+           FROM submissions
+           WHERE project_id = ? AND submitted_revision = ?
+           LIMIT 1`,
+        )
+        .bind(projectId, row.revision_number)
+        .first<{ matched: number }>();
+
+      if (!submittedRow) {
+        await this.recordEvent({
+          actorUserId: actor.userId,
+          actorRole: actor.role,
+          organizationId: actor.organizationId,
+          action: 'auth.unauthorized_rejected',
+          targetProjectId: projectId,
+          summary: `Rejected unauthorized unsubmitted revision read attempt by ${actor.userId} on ${revisionId}`,
+          metadata: { revisionId, revisionNumber: row.revision_number },
+        });
+        throw new AuthorizationError('Access denied: you cannot view unsubmitted draft revisions for this project.');
+      }
+    }
+
+    return {
+      id: row.id,
+      projectId: row.project_id,
+      organizationId: row.organization_id,
+      revisionNumber: row.revision_number,
+      revisionLabel: row.revision_label,
+      revisionNotes: row.revision_notes,
+      createdByUserId: row.created_by_user_id,
+      createdAt: row.created_at,
+      snapshotJson: row.snapshot_json,
+    };
+  }
+
+  async restoreRevision(actor: ActorIdentity, projectId: string, revisionId: string): Promise<TechPackProject> {
     const current = await this.getProjectById(actor, projectId);
     if (!identityAccessService.canMutateProject(actor, current)) {
       throw new AuthorizationError('You do not have permission to restore a revision for this project.');
@@ -1709,7 +2060,7 @@ export class SqliteTechPackStore
           return now?.labDips ? { ...colorway, labDips: now.labDips } : colorway;
         }),
         actor,
-        nowIso
+        nowIso,
       ),
       updatedAt: nowIso,
       lastSavedByUserId: actor.userId,
@@ -1732,10 +2083,7 @@ export class SqliteTechPackStore
     return restoredProject;
   }
 
-  async listSubmissionsForProject(
-    actor: ActorIdentity,
-    projectId: string
-  ): Promise<SubmissionSnapshotRecord[]> {
+  async listSubmissionsForProject(actor: ActorIdentity, projectId: string): Promise<SubmissionSnapshotRecord[]> {
     await this.getProjectById(actor, projectId);
     // Submission records carry staff review notes; factory accounts do not receive them.
     if (actor.role === 'factory') return [];
@@ -1744,7 +2092,7 @@ export class SqliteTechPackStore
         `SELECT ${submissionColumns}
          FROM submissions
          WHERE project_id = ?
-         ORDER BY submitted_at DESC`
+         ORDER BY submitted_at DESC`,
       )
       .bind(projectId)
       .all<SubmissionRow>();
@@ -1752,17 +2100,34 @@ export class SqliteTechPackStore
     return rows.map(parseSubmissionRow);
   }
 
+  async listSubmissionSummariesForProject(
+    actor: ActorIdentity,
+    projectId: string,
+  ): Promise<SubmissionSnapshotSummary[]> {
+    await this.getProjectById(actor, projectId);
+    // Submission records carry staff review notes; factory accounts do not receive them.
+    if (actor.role === 'factory') return [];
+    const rows = await this.driver
+      .prepare(
+        `SELECT ${submissionSummaryColumns}
+         FROM submissions
+         WHERE project_id = ?
+         ORDER BY submitted_at DESC`,
+      )
+      .bind(projectId)
+      .all<SubmissionSummaryRow>();
+
+    return rows.map(parseSubmissionSummaryRow);
+  }
+
   /**
    * Retrieves a single immutable submission snapshot by ID for either the owning customer organization or RUN APPAREL Staff.
    */
-  async getSubmissionById(
-    actor: ActorIdentity,
-    submissionId: string
-  ): Promise<SubmissionSnapshotRecord> {
+  async getSubmissionById(actor: ActorIdentity, submissionId: string): Promise<SubmissionSnapshotRecord> {
     const subRow = await this.driver
       .prepare(
         `SELECT organization_id, ${submissionColumns}
-         FROM submissions WHERE id = ?`
+         FROM submissions WHERE id = ?`,
       )
       .bind(submissionId)
       .first<SubmissionRow & { organization_id: string }>();
@@ -1790,10 +2155,7 @@ export class SqliteTechPackStore
     return parseSubmissionRow(subRow);
   }
 
-  async importPortableProject(
-    actor: ActorIdentity,
-    archivedProject: TechPackProject
-  ): Promise<TechPackProject> {
+  async importPortableProject(actor: ActorIdentity, archivedProject: TechPackProject): Promise<TechPackProject> {
     this.assertNotFactory(actor, 'import packs');
     if (actor.accountStatus && actor.accountStatus !== 'active') {
       throw new AuthorizationError('Suspended or inactive accounts cannot import project archives.');
@@ -1815,7 +2177,9 @@ export class SqliteTechPackStore
       sampleRounds: guardSampleRoundsOnSave(undefined, archivedProject.sampleRounds, actor, nowIso, {
         historyNote: 'Imported from a backup file',
       }),
-      colorways: guardLabDipsOnSave([], archivedProject.colorways, actor, nowIso, { historyNote: 'Imported from a backup file' }),
+      colorways: guardLabDipsOnSave([], archivedProject.colorways, actor, nowIso, {
+        historyNote: 'Imported from a backup file',
+      }),
       factoryComments: guardFactoryCommentsOnSave(undefined, archivedProject.factoryComments, actor, nowIso),
       materials: stampThreeDImportsOnSave(undefined, archivedProject.materials ?? [], actor.userId, nowIso),
       compliance: stampArabicReviewOnSave(undefined, archivedProject.compliance, actor.userId, nowIso),
@@ -1854,7 +2218,7 @@ export class SqliteTechPackStore
         `INSERT INTO audit_events (
           id, timestamp, actor_user_id, actor_role, organization_id,
           action, target_project_id, summary, metadata_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         fullEvent.id,
@@ -1865,7 +2229,7 @@ export class SqliteTechPackStore
         fullEvent.action,
         fullEvent.targetProjectId ?? null,
         fullEvent.summary,
-        JSON.stringify(fullEvent.metadata ?? {})
+        JSON.stringify(fullEvent.metadata ?? {}),
       )
       .runSync();
 
@@ -1884,7 +2248,7 @@ export class SqliteTechPackStore
         `INSERT INTO audit_events (
           id, timestamp, actor_user_id, actor_role, organization_id,
           action, target_project_id, summary, metadata_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         fullEvent.id,
@@ -1895,7 +2259,7 @@ export class SqliteTechPackStore
         fullEvent.action,
         fullEvent.targetProjectId ?? null,
         fullEvent.summary,
-        JSON.stringify(fullEvent.metadata ?? {})
+        JSON.stringify(fullEvent.metadata ?? {}),
       )
       .run();
 
@@ -1908,7 +2272,12 @@ export class SqliteTechPackStore
 
   async listEventPage(
     actor: ActorIdentity,
-    { projectId, limit = 50, search, before }: { projectId?: string; limit?: number; search?: string; before?: string } = {},
+    {
+      projectId,
+      limit = 50,
+      search,
+      before,
+    }: { projectId?: string; limit?: number; search?: string; before?: string } = {},
   ): Promise<{ events: AuditEvent[]; nextBefore: string | null }> {
     const scope: string[] = [];
     const parameters: Array<string | number> = [];
@@ -1937,7 +2306,7 @@ export class SqliteTechPackStore
       .prepare(`SELECT id, timestamp, actor_user_id, actor_role, organization_id, action,
                       target_project_id, summary, metadata_json
                 FROM audit_events
-                ${scope.length ? 'WHERE ' + scope.join(' AND ') : ''}
+                ${scope.length ? `WHERE ${scope.join(' AND ')}` : ''}
                 ORDER BY timestamp DESC, id DESC LIMIT ?`)
       .bind(...parameters, limit + 1)
       .all<{
@@ -1955,7 +2324,7 @@ export class SqliteTechPackStore
     const page = rows.slice(0, limit);
     const last = page.at(-1);
     return {
-      events: page.map(row => ({
+      events: page.map((row) => ({
         id: row.id,
         timestamp: row.timestamp,
         actorUserId: row.actor_user_id,
@@ -1975,9 +2344,7 @@ export class SqliteTechPackStore
   // ============================================================================
 
   public seedBuiltinTemplatesIfEmpty(): void {
-    const countRow = this.driver
-      .prepare('SELECT COUNT(*) as cnt FROM product_templates')
-      .firstSync<{ cnt: number }>();
+    const countRow = this.driver.prepare('SELECT COUNT(*) as cnt FROM product_templates').firstSync<{ cnt: number }>();
     if ((countRow?.cnt ?? 0) >= BUILTIN_PRODUCT_TEMPLATE_CATALOG.length) {
       return;
     }
@@ -1988,14 +2355,14 @@ export class SqliteTechPackStore
         lifecycle_state, version_number, version_label, is_builtin,
         created_by_user_id, updated_by_user_id, published_by_user_id, published_at,
         created_at, updated_at, payload_json
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
 
     const insertVerStmt = this.driver.prepare(
       `INSERT OR IGNORE INTO template_versions (
         id, template_id, version_number, version_label, lifecycle_state, change_summary,
         created_by_user_id, published_by_user_id, created_at, published_at, snapshot_json
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
 
     for (const rawTpl of BUILTIN_PRODUCT_TEMPLATE_CATALOG) {
@@ -2019,7 +2386,7 @@ export class SqliteTechPackStore
           tpl.publishedAt ?? null,
           tpl.createdAt,
           tpl.updatedAt,
-          JSON.stringify(tpl)
+          JSON.stringify(tpl),
         )
         .runSync();
 
@@ -2036,7 +2403,7 @@ export class SqliteTechPackStore
           tpl.publishedByUserId ?? null,
           tpl.createdAt,
           tpl.publishedAt ?? null,
-          JSON.stringify(tpl)
+          JSON.stringify(tpl),
         )
         .runSync();
     }
@@ -2049,7 +2416,9 @@ export class SqliteTechPackStore
     byFamily: Record<string, number>;
   } {
     const rows = this.driver
-      .prepare('SELECT family_id, lifecycle_state, COUNT(*) as cnt FROM product_templates GROUP BY family_id, lifecycle_state')
+      .prepare(
+        'SELECT family_id, lifecycle_state, COUNT(*) as cnt FROM product_templates GROUP BY family_id, lifecycle_state',
+      )
       .allSync<{ family_id: string; lifecycle_state: string; cnt: number }>();
 
     let totalTemplates = 0;
@@ -2075,10 +2444,7 @@ export class SqliteTechPackStore
     };
   }
 
-  async listTemplates(
-    actor: ActorIdentity,
-    filter?: TemplateListFilter
-  ): Promise<ProductTemplateBlueprint[]> {
+  async listTemplates(actor: ActorIdentity, filter?: TemplateListFilter): Promise<ProductTemplateBlueprint[]> {
     const isStaffOrAdmin = actor.role === 'staff' || actor.role === 'admin';
     const rows = await this.driver
       .prepare('SELECT payload_json, lifecycle_state FROM product_templates ORDER BY family_id ASC, id ASC')
@@ -2099,19 +2465,17 @@ export class SqliteTechPackStore
     if (filter?.categoryId && filter.categoryId !== 'all') {
       templates = templates.filter((t) => t.canonicalCategoryId === filter.categoryId);
     }
-    if (filter?.productType && filter.productType.trim()) {
+    if (filter?.productType?.trim()) {
       const pt = filter.productType.trim().toLowerCase();
       templates = templates.filter(
-        (t) =>
-          t.productType.toLowerCase().includes(pt) ||
-          t.productSubtype.toLowerCase().includes(pt)
+        (t) => t.productType.toLowerCase().includes(pt) || t.productSubtype.toLowerCase().includes(pt),
       );
     }
-    if (filter?.tag && filter.tag.trim()) {
+    if (filter?.tag?.trim()) {
       const tg = filter.tag.trim().toLowerCase();
       templates = templates.filter((t) => t.tags.some((tag) => tag.toLowerCase() === tg));
     }
-    if (filter?.search && filter.search.trim()) {
+    if (filter?.search?.trim()) {
       const q = filter.search.trim().toLowerCase();
       templates = templates.filter(
         (t) =>
@@ -2120,7 +2484,7 @@ export class SqliteTechPackStore
           t.productType.toLowerCase().includes(q) ||
           t.productSubtype.toLowerCase().includes(q) ||
           t.description.toLowerCase().includes(q) ||
-          t.tags.some((tag) => tag.toLowerCase().includes(q))
+          t.tags.some((tag) => tag.toLowerCase().includes(q)),
       );
     }
 
@@ -2129,7 +2493,7 @@ export class SqliteTechPackStore
 
   async getTemplateById(
     actor: ActorIdentity,
-    templateId: string
+    templateId: string,
   ): Promise<{
     template: ProductTemplateBlueprint;
     versions: TemplateVersionSnapshot[];
@@ -2157,7 +2521,7 @@ export class SqliteTechPackStore
         metadata: { templateId: template.id, lifecycleState: template.lifecycleState },
       });
       throw new AuthorizationError(
-        'Customers can only access published product templates. Private staff drafts and unpublished templates are restricted.'
+        'Customers can only access published product templates. Private staff drafts and unpublished templates are restricted.',
       );
     }
 
@@ -2167,7 +2531,7 @@ export class SqliteTechPackStore
                 change_summary, created_by_user_id, published_by_user_id, created_at, published_at, snapshot_json
          FROM template_versions
          WHERE template_id = ?
-         ORDER BY version_number DESC`
+         ORDER BY version_number DESC`,
       )
       .bind(template.id)
       .all<{
@@ -2199,7 +2563,7 @@ export class SqliteTechPackStore
           createdAt: v.created_at,
           publishedAt: v.published_at ?? undefined,
           snapshotPayload: JSON.parse(v.snapshot_json),
-        })
+        }),
       );
 
     const validation = validateTemplateBlueprint(template);
@@ -2230,7 +2594,7 @@ export class SqliteTechPackStore
           published_by_user_id = excluded.published_by_user_id,
           published_at = excluded.published_at,
           updated_at = excluded.updated_at,
-          payload_json = excluded.payload_json`
+          payload_json = excluded.payload_json`,
       )
       .bind(
         validated.id,
@@ -2250,15 +2614,12 @@ export class SqliteTechPackStore
         validated.publishedAt ?? null,
         validated.createdAt,
         validated.updatedAt,
-        JSON.stringify(validated)
+        JSON.stringify(validated),
       )
       .run();
   }
 
-  async createTemplateDraft(
-    actor: ActorIdentity,
-    input: CreateTemplateDraftInput
-  ): Promise<ProductTemplateBlueprint> {
+  async createTemplateDraft(actor: ActorIdentity, input: CreateTemplateDraftInput): Promise<ProductTemplateBlueprint> {
     if (actor.role !== 'staff' && actor.role !== 'admin') {
       await this.recordEvent({
         actorUserId: actor.userId,
@@ -2297,8 +2658,7 @@ export class SqliteTechPackStore
       description: input.description.trim(),
       intendedUse: input.intendedUse?.trim() || baseTemplate.intendedUse,
       tags: input.tags && input.tags.length > 0 ? input.tags : baseTemplate.tags,
-      defaultComponentBlockIds:
-        input.activeComponentBlockIds ?? baseTemplate.defaultComponentBlockIds,
+      defaultComponentBlockIds: input.activeComponentBlockIds ?? baseTemplate.defaultComponentBlockIds,
       versionNumber: 1,
       versionLabel: '1.0.0-draft',
       lifecycleState: 'draft',
@@ -2331,7 +2691,7 @@ export class SqliteTechPackStore
   async updateTemplateDraft(
     actor: ActorIdentity,
     templateId: string,
-    input: UpdateTemplateDraftInput
+    input: UpdateTemplateDraftInput,
   ): Promise<ProductTemplateBlueprint> {
     if (actor.role !== 'staff' && actor.role !== 'admin') {
       await this.recordEvent({
@@ -2351,24 +2711,20 @@ export class SqliteTechPackStore
     // Attempting to overwrite a published template in place without branching a new draft version is rejected.
     if (current.lifecycleState === 'published' && !input.branchNewDraftVersion) {
       throw new OptimisticConcurrencyError(
-        `Template "${current.id}" v${current.versionLabel} is currently published and immutable. Pass branchNewDraftVersion=true to branch a new draft version (v${current.versionNumber + 1}.0.0-draft) before editing.`
+        `Template "${current.id}" v${current.versionLabel} is currently published and immutable. Pass branchNewDraftVersion=true to branch a new draft version (v${current.versionNumber + 1}.0.0-draft) before editing.`,
       );
     }
 
     const nowIso = new Date().toISOString();
-    const isBranchingNewVersion =
-      current.lifecycleState === 'published' && Boolean(input.branchNewDraftVersion);
-    const nextVersionNumber = isBranchingNewVersion
-      ? current.versionNumber + 1
-      : current.versionNumber;
+    const isBranchingNewVersion = current.lifecycleState === 'published' && Boolean(input.branchNewDraftVersion);
+    const nextVersionNumber = isBranchingNewVersion ? current.versionNumber + 1 : current.versionNumber;
     const nextVersionLabel = isBranchingNewVersion
       ? `${nextVersionNumber}.0.0-draft`
       : current.versionLabel.endsWith('-draft')
         ? current.versionLabel
         : `${nextVersionNumber}.0.0-draft`;
 
-    const nextDefaultComponents =
-      input.defaultComponentBlockIds ?? current.defaultComponentBlockIds;
+    const nextDefaultComponents = input.defaultComponentBlockIds ?? current.defaultComponentBlockIds;
     const nextCompatibleComponents =
       input.compatibleComponentBlockIds ??
       Array.from(new Set([...current.compatibleComponentBlockIds, ...nextDefaultComponents]));
@@ -2377,14 +2733,10 @@ export class SqliteTechPackStore
     const candidate: ProductTemplateBlueprint = ProductTemplateBlueprintSchema.parse({
       ...current,
       name: input.name !== undefined ? input.name.trim() : current.name,
-      description:
-        input.description !== undefined ? input.description.trim() : current.description,
-      intendedUse:
-        input.intendedUse !== undefined ? input.intendedUse.trim() : current.intendedUse,
-      productType:
-        input.productType !== undefined ? input.productType.trim() : current.productType,
-      productSubtype:
-        input.productSubtype !== undefined ? input.productSubtype.trim() : current.productSubtype,
+      description: input.description !== undefined ? input.description.trim() : current.description,
+      intendedUse: input.intendedUse !== undefined ? input.intendedUse.trim() : current.intendedUse,
+      productType: input.productType !== undefined ? input.productType.trim() : current.productType,
+      productSubtype: input.productSubtype !== undefined ? input.productSubtype.trim() : current.productSubtype,
       tags: input.tags ?? current.tags,
       defaultComponentBlockIds: nextDefaultComponents,
       compatibleComponentBlockIds: nextCompatibleComponents,
@@ -2432,7 +2784,7 @@ export class SqliteTechPackStore
   async submitTemplateForReview(
     actor: ActorIdentity,
     templateId: string,
-    reviewNotes?: string
+    reviewNotes?: string,
   ): Promise<ProductTemplateBlueprint> {
     if (actor.role !== 'staff' && actor.role !== 'admin') {
       await this.recordEvent({
@@ -2443,14 +2795,16 @@ export class SqliteTechPackStore
         summary: `Rejected unauthorized template review submission by ${actor.userId} on ${templateId}`,
         metadata: { templateId },
       });
-      throw new AuthorizationError('Only RUN APPAREL Staff or Administrators can submit templates for publication review.');
+      throw new AuthorizationError(
+        'Only RUN APPAREL Staff or Administrators can submit templates for publication review.',
+      );
     }
 
     const { template: current } = await this.getTemplateById(actor, templateId);
     const validation = validateTemplateBlueprint(current);
     if (!validation.isValidForPublish) {
       throw new Error(
-        `Template "${current.id}" has validation errors and cannot be submitted for publication: ${validation.errors.join('; ')}`
+        `Template "${current.id}" has validation errors and cannot be submitted for publication: ${validation.errors.join('; ')}`,
       );
     }
 
@@ -2480,7 +2834,7 @@ export class SqliteTechPackStore
   async publishTemplate(
     actor: ActorIdentity,
     templateId: string,
-    changeSummary?: string
+    changeSummary?: string,
   ): Promise<{ template: ProductTemplateBlueprint; versionSnapshot: TemplateVersionSnapshot }> {
     // Prompt 06 §15.3 & §22: Strictly Administrator-only publication control!
     if (actor.role !== 'admin') {
@@ -2498,16 +2852,11 @@ export class SqliteTechPackStore
     const { template: current, versions } = await this.getTemplateById(actor, templateId);
     const validation = validateTemplateBlueprint(current);
     if (!validation.isValidForPublish) {
-      throw new Error(
-        `Cannot publish template "${current.id}": ${validation.errors.join('; ')}`
-      );
+      throw new Error(`Cannot publish template "${current.id}": ${validation.errors.join('; ')}`);
     }
 
     const nowIso = new Date().toISOString();
-    const highestPublishedVer = versions.reduce(
-      (max, v) => Math.max(max, v.versionNumber),
-      0
-    );
+    const highestPublishedVer = versions.reduce((max, v) => Math.max(max, v.versionNumber), 0);
     const nextVersionNumber =
       current.lifecycleState === 'published'
         ? current.versionNumber + 1
@@ -2522,10 +2871,7 @@ export class SqliteTechPackStore
       updatedByUserId: actor.userId,
       publishedByUserId: actor.userId,
       publishedAt: nowIso,
-      changeSummary:
-        changeSummary?.trim() ||
-        current.changeSummary ||
-        `Published version ${cleanVersionLabel}`,
+      changeSummary: changeSummary?.trim() || current.changeSummary || `Published version ${cleanVersionLabel}`,
       updatedAt: nowIso,
       qualityPillars: {
         ...current.qualityPillars,
@@ -2556,7 +2902,7 @@ export class SqliteTechPackStore
         `INSERT INTO template_versions (
           id, template_id, version_number, version_label, lifecycle_state, change_summary,
           created_by_user_id, published_by_user_id, created_at, published_at, snapshot_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         verSnapshot.id,
@@ -2569,7 +2915,7 @@ export class SqliteTechPackStore
         verSnapshot.publishedByUserId ?? null,
         verSnapshot.createdAt,
         verSnapshot.publishedAt ?? null,
-        JSON.stringify(verSnapshot.snapshotPayload)
+        JSON.stringify(verSnapshot.snapshotPayload),
       )
       .run();
 
@@ -2592,7 +2938,7 @@ export class SqliteTechPackStore
   async unpublishTemplate(
     actor: ActorIdentity,
     templateId: string,
-    reason?: string
+    reason?: string,
   ): Promise<ProductTemplateBlueprint> {
     if (actor.role !== 'admin') {
       await this.recordEvent({
@@ -2628,11 +2974,7 @@ export class SqliteTechPackStore
     return updated;
   }
 
-  async archiveTemplate(
-    actor: ActorIdentity,
-    templateId: string,
-    reason?: string
-  ): Promise<ProductTemplateBlueprint> {
+  async archiveTemplate(actor: ActorIdentity, templateId: string, reason?: string): Promise<ProductTemplateBlueprint> {
     if (actor.role !== 'admin') {
       await this.recordEvent({
         actorUserId: actor.userId,
@@ -2670,7 +3012,7 @@ export class SqliteTechPackStore
   async deprecateTemplate(
     actor: ActorIdentity,
     templateId: string,
-    reason?: string
+    reason?: string,
   ): Promise<ProductTemplateBlueprint> {
     if (actor.role !== 'admin') {
       await this.recordEvent({
@@ -2708,7 +3050,7 @@ export class SqliteTechPackStore
 
   async instantiateProjectFromTemplate(
     actor: ActorIdentity,
-    input: InstantiateProjectFromTemplateInput
+    input: InstantiateProjectFromTemplateInput,
   ): Promise<TechPackProject> {
     this.assertNotFactory(actor, 'create packs from templates');
     if (actor.accountStatus && actor.accountStatus !== 'active') {
@@ -2761,7 +3103,7 @@ export class SqliteTechPackStore
   async previewProjectTemplateMigration(
     actor: ActorIdentity,
     projectId: string,
-    targetTemplateId?: string
+    targetTemplateId?: string,
   ): Promise<TemplateMigrationDiffReport> {
     const project = await this.getProjectById(actor, projectId);
     const tplId = targetTemplateId || project.sourceTemplate?.templateId;
@@ -2776,10 +3118,12 @@ export class SqliteTechPackStore
     actor: ActorIdentity,
     projectId: string,
     targetTemplateId: string,
-    userConfirmedMigration: boolean
+    userConfirmedMigration: boolean,
   ): Promise<{ project: TechPackProject; diff: TemplateMigrationDiffReport }> {
     if (!userConfirmedMigration) {
-      throw new Error('Explicit user confirmation (userConfirmedMigration=true) is required to apply a template version migration.');
+      throw new Error(
+        'Explicit user confirmation (userConfirmedMigration=true) is required to apply a template version migration.',
+      );
     }
 
     const existing = await this.getProjectById(actor, projectId);
@@ -2836,13 +3180,13 @@ export class SqliteTechPackStore
 
   private async listPreviouslyImportedSheetsForFile(
     projectId: string,
-    fileSha256Hex: string
+    fileSha256Hex: string,
   ): Promise<{ totalCommittedCount: number; sheetNames: string[] }> {
     const rows = await this.driver
       .prepare(
         `SELECT sheet_names_json
          FROM import_jobs
-         WHERE project_id = ? AND file_sha256_hex = ? AND status = 'committed'`
+         WHERE project_id = ? AND file_sha256_hex = ? AND status = 'committed'`,
       )
       .bind(projectId, fileSha256Hex)
       .all<{ sheet_names_json?: string | null }>();
@@ -2871,7 +3215,7 @@ export class SqliteTechPackStore
   async saveImportSession(
     actor: ActorIdentity,
     projectId: string,
-    parsedDoc: ParsedImportDocument
+    parsedDoc: ParsedImportDocument,
   ): Promise<{
     parsedDoc: ParsedImportDocument;
     suggestedMapping: ImportMappingConfiguration;
@@ -2897,7 +3241,7 @@ export class SqliteTechPackStore
           id, project_id, organization_id, actor_user_id, source_asset_id,
           file_name, file_sha256_hex, detected_format, parsed_doc_json,
           latest_preview_plan_json, status, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'parsed', ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'parsed', ?, ?)`,
       )
       .bind(
         validatedDoc.importSessionId,
@@ -2910,22 +3254,22 @@ export class SqliteTechPackStore
         validatedDoc.detectedFormat,
         JSON.stringify(validatedDoc),
         nowIso,
-        nowIso
+        nowIso,
       )
       .run();
 
-    const firstSheet = validatedDoc.sheets.find(sheet => !sheet.isHiddenSheet && sheet.totalRowCount > 0 &&
-      sheet.candidateTableType !== 'generic_unclassified')
-      ?? validatedDoc.sheets.find(sheet => !sheet.isHiddenSheet && sheet.totalRowCount > 0)
-      ?? validatedDoc.sheets.find(sheet => !sheet.isHiddenSheet)
-      ?? validatedDoc.sheets[0];
+    const firstSheet =
+      validatedDoc.sheets.find(
+        (sheet) =>
+          !sheet.isHiddenSheet && sheet.totalRowCount > 0 && sheet.candidateTableType !== 'generic_unclassified',
+      ) ??
+      validatedDoc.sheets.find((sheet) => !sheet.isHiddenSheet && sheet.totalRowCount > 0) ??
+      validatedDoc.sheets.find((sheet) => !sheet.isHiddenSheet) ??
+      validatedDoc.sheets[0];
     const suggestedMapping: ImportMappingConfiguration = firstSheet
       ? proposeColumnMappings({ sheet: firstSheet, project })
       : {
-          targetDomain:
-            validatedDoc.detectedFormat === 'svg'
-              ? 'drawing_svg_or_reference'
-              : 'measurements_pom',
+          targetDomain: validatedDoc.detectedFormat === 'svg' ? 'drawing_svg_or_reference' : 'measurements_pom',
           sheetId: 'sheet_0',
           headerRowIndex: 0,
           sourceMeasurementUnit: null,
@@ -2968,7 +3312,7 @@ export class SqliteTechPackStore
   async getImportSession(
     actor: ActorIdentity,
     projectId: string,
-    importSessionId: string
+    importSessionId: string,
   ): Promise<{
     parsedDoc: ParsedImportDocument;
     latestPreviewPlan: ImportPreviewPlan | null;
@@ -2986,7 +3330,7 @@ export class SqliteTechPackStore
       .prepare(
         `SELECT parsed_doc_json, latest_preview_plan_json, status
          FROM import_sessions
-         WHERE id = ? AND project_id = ?`
+         WHERE id = ? AND project_id = ?`,
       )
       .bind(importSessionId, projectId)
       .first<{
@@ -3003,7 +3347,10 @@ export class SqliteTechPackStore
     let latestBatchPreviewPlan: BatchImportPreviewPlan | null = null;
     if (row.latest_preview_plan_json) {
       const parsedPlan = JSON.parse(row.latest_preview_plan_json) as { batchPreviewPlanId?: string };
-      if (typeof parsedPlan?.batchPreviewPlanId === 'string' && parsedPlan.batchPreviewPlanId.startsWith(IMPORT_BATCH_PREVIEW_ID_PREFIX)) {
+      if (
+        typeof parsedPlan?.batchPreviewPlanId === 'string' &&
+        parsedPlan.batchPreviewPlanId.startsWith(IMPORT_BATCH_PREVIEW_ID_PREFIX)
+      ) {
         latestBatchPreviewPlan = BatchImportPreviewPlanSchema.parse(parsedPlan);
       } else {
         latestPreviewPlan = ImportPreviewPlanSchema.parse(parsedPlan);
@@ -3025,7 +3372,7 @@ export class SqliteTechPackStore
     projectId: string,
     importSessionId: string,
     updatedParsedDoc: ParsedImportDocument,
-    expectedParsedDocumentJson: string
+    expectedParsedDocumentJson: string,
   ): Promise<ParsedImportDocument> {
     const project = await this.getProjectById(actor, projectId);
     if (!identityAccessService.canMutateProject(actor, project)) {
@@ -3039,7 +3386,7 @@ export class SqliteTechPackStore
       .prepare(
         `UPDATE import_sessions
          SET parsed_doc_json = ?, latest_preview_plan_json = NULL, status = 'parsed', updated_at = ?
-         WHERE id = ? AND project_id = ? AND parsed_doc_json = ?`
+         WHERE id = ? AND project_id = ? AND parsed_doc_json = ?`,
       )
       .bind(JSON.stringify(validated), nowIso, importSessionId, projectId, expectedParsedDocumentJson)
       .run();
@@ -3054,7 +3401,7 @@ export class SqliteTechPackStore
     actor: ActorIdentity,
     projectId: string,
     importSessionId: string,
-    mappingConfig: ImportMappingConfiguration
+    mappingConfig: ImportMappingConfiguration,
   ): Promise<ImportPreviewPlan> {
     const project = await this.getProjectById(actor, projectId);
     if (!identityAccessService.canMutateProject(actor, project)) {
@@ -3065,7 +3412,7 @@ export class SqliteTechPackStore
     const validatedConfig = ImportMappingConfigurationSchema.parse(mappingConfig);
 
     const previousFileImports = await this.listPreviouslyImportedSheetsForFile(projectId, session.parsedDoc.sha256Hex);
-    const targetSheet = session.parsedDoc.sheets.find(s => s.sheetId === validatedConfig.sheetId);
+    const targetSheet = session.parsedDoc.sheets.find((s) => s.sheetId === validatedConfig.sheetId);
     const sameSheetImportedBefore =
       targetSheet && previousFileImports.sheetNames.length > 0
         ? previousFileImports.sheetNames.includes(targetSheet.sheetName)
@@ -3086,7 +3433,7 @@ export class SqliteTechPackStore
       .prepare(
         `UPDATE import_sessions
          SET latest_preview_plan_json = ?, status = 'preview_ready', updated_at = ?
-         WHERE id = ? AND project_id = ? AND parsed_doc_json = ?`
+         WHERE id = ? AND project_id = ? AND parsed_doc_json = ?`,
       )
       .bind(JSON.stringify(previewPlan), nowIso, importSessionId, projectId, session.parsedDocumentJson)
       .run();
@@ -3116,7 +3463,7 @@ export class SqliteTechPackStore
     actor: ActorIdentity,
     projectId: string,
     importSessionId: string,
-    commitRequest: ImportCommitRequest
+    commitRequest: ImportCommitRequest,
   ): Promise<{
     project: TechPackProject;
     importJob: ImportHistoryJobRecord;
@@ -3134,7 +3481,7 @@ export class SqliteTechPackStore
       .prepare(
         `SELECT ${importJobColumns}
          FROM import_jobs
-         WHERE project_id = ? AND idempotency_key = ?`
+         WHERE project_id = ? AND idempotency_key = ?`,
       )
       .bind(projectId, validatedReq.idempotencyKey)
       .first<ImportJobRow>();
@@ -3150,7 +3497,7 @@ export class SqliteTechPackStore
     // 2. Enforce Optimistic Concurrency Check (Prompt 07 §16)
     if (validatedReq.expectedProjectRevision !== existingProject.revisionNumber) {
       throw new OptimisticConcurrencyError(
-        `Project was modified by another operation since the import preview was generated (expected Revision ${validatedReq.expectedProjectRevision}, current is Revision ${existingProject.revisionNumber}). Regenerate the import preview before committing.`
+        `Project was modified by another operation since the import preview was generated (expected Revision ${validatedReq.expectedProjectRevision}, current is Revision ${existingProject.revisionNumber}). Regenerate the import preview before committing.`,
       );
     }
 
@@ -3159,18 +3506,26 @@ export class SqliteTechPackStore
       throw new OptimisticConcurrencyError('This import needs a new preview before applying any rows.');
     }
     if (session.latestPreviewPlan.previewPlanId !== validatedReq.previewPlanId) {
-      throw new OptimisticConcurrencyError('A newer preview replaced this import preview. Review the new one before applying any rows.');
+      throw new OptimisticConcurrencyError(
+        'A newer preview replaced this import preview. Review the new one before applying any rows.',
+      );
     }
     if (!validatedReq.previewPlanId.startsWith(IMPORT_PREVIEW_ID_PREFIX)) {
-      throw new OptimisticConcurrencyError('This preview uses older import rules. Review a new preview before applying rows.');
+      throw new OptimisticConcurrencyError(
+        'This preview uses older import rules. Review a new preview before applying rows.',
+      );
     }
 
     const sourceVersion = session.latestPreviewPlan.basedOnProjectUpdatedAt;
     if (!sourceVersion || sourceVersion !== existingProject.updatedAt) {
-      throw new OptimisticConcurrencyError('This pack changed since the import preview. Review a new preview before applying it.');
+      throw new OptimisticConcurrencyError(
+        'This pack changed since the import preview. Review a new preview before applying it.',
+      );
     }
-    const stored = await this.driver.prepare('SELECT payload_json FROM projects WHERE id = ? AND updated_at = ?')
-      .bind(projectId, sourceVersion).first<{ payload_json: string }>();
+    const stored = await this.driver
+      .prepare('SELECT payload_json FROM projects WHERE id = ? AND updated_at = ?')
+      .bind(projectId, sourceVersion)
+      .first<{ payload_json: string }>();
     if (!stored) throw new OptimisticConcurrencyError('This pack changed. Review a new import preview.');
 
     const applied = applyImportPlanToProject({
@@ -3190,9 +3545,7 @@ export class SqliteTechPackStore
     // If project was in 'submitted' state, editing/importing transitions the working draft to 'in_progress'
     // while keeping the historical submission snapshot in `submissions` 100% immutable!
     const nextLifecycleState =
-      existingProject.lifecycleState === 'submitted'
-        ? 'in_progress'
-        : existingProject.lifecycleState;
+      existingProject.lifecycleState === 'submitted' ? 'in_progress' : existingProject.lifecycleState;
 
     const updatedProject: TechPackProject = TechPackProjectSchema.parse({
       ...applied.updatedProject,
@@ -3208,8 +3561,8 @@ export class SqliteTechPackStore
 
     const jobId = `imp_job_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const recordSheetName = session.latestPreviewPlan.records
-      .flatMap(r => r.fieldDiffs)
-      .find(d => d.provenance?.sourceWorksheet)?.provenance?.sourceWorksheet;
+      .flatMap((r) => r.fieldDiffs)
+      .find((d) => d.provenance?.sourceWorksheet)?.provenance?.sourceWorksheet;
     const importedSheetNames = recordSheetName
       ? [recordSheetName]
       : session.parsedDoc.sheets[0]?.sheetName
@@ -3243,7 +3596,12 @@ export class SqliteTechPackStore
     });
 
     const savePrjStmt = this.buildSaveProjectStatement(updatedProject, stored.payload_json, importJob.id);
-    const { stmt: insertRevStmt } = this.buildInsertRevisionStatement(updatedProject, actor.userId, stored.payload_json, importJob.id);
+    const { stmt: insertRevStmt } = this.buildInsertRevisionStatement(
+      updatedProject,
+      actor.userId,
+      stored.payload_json,
+      importJob.id,
+    );
     const insertJobStmt = this.driver
       .prepare(
         `INSERT INTO import_jobs (
@@ -3255,7 +3613,7 @@ export class SqliteTechPackStore
           applied_changes_json, warnings_json, sheet_names_json, created_at, committed_at
         ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
           WHERE EXISTS (SELECT 1 FROM projects WHERE id = ? AND payload_json = ?)
-            AND EXISTS (SELECT 1 FROM import_sessions WHERE id = ? AND latest_preview_plan_json = ?)`
+            AND EXISTS (SELECT 1 FROM import_sessions WHERE id = ? AND latest_preview_plan_json = ?)`,
       )
       .bind(
         importJob.id,
@@ -3285,7 +3643,7 @@ export class SqliteTechPackStore
         projectId,
         stored.payload_json,
         importSessionId,
-        session.previewPlanJson
+        session.previewPlanJson,
       );
 
     const updateSessionStmt = this.driver
@@ -3293,7 +3651,7 @@ export class SqliteTechPackStore
         `UPDATE import_sessions
          SET status = 'committed', updated_at = ?
          WHERE id = ? AND project_id = ?
-           AND EXISTS (SELECT 1 FROM import_jobs WHERE id = ?)`
+           AND EXISTS (SELECT 1 FROM import_jobs WHERE id = ?)`,
       )
       .bind(nowIso, importSessionId, projectId, importJob.id);
 
@@ -3334,7 +3692,7 @@ export class SqliteTechPackStore
     actor: ActorIdentity,
     projectId: string,
     importSessionId: string,
-    sheetMappings: ImportMappingConfiguration[]
+    sheetMappings: ImportMappingConfiguration[],
   ): Promise<BatchImportPreviewPlan> {
     const project = await this.getProjectById(actor, projectId);
     if (!identityAccessService.canMutateProject(actor, project)) {
@@ -3342,7 +3700,7 @@ export class SqliteTechPackStore
     }
 
     const session = await this.getImportSession(actor, projectId, importSessionId);
-    const validatedMappings = sheetMappings.map(m => ImportMappingConfigurationSchema.parse(m));
+    const validatedMappings = sheetMappings.map((m) => ImportMappingConfigurationSchema.parse(m));
     const previousFileImports = await this.listPreviouslyImportedSheetsForFile(projectId, session.parsedDoc.sha256Hex);
 
     const batchPreviewPlan = buildBatchImportPreviewPlan({
@@ -3358,7 +3716,7 @@ export class SqliteTechPackStore
       .prepare(
         `UPDATE import_sessions
          SET latest_preview_plan_json = ?, status = 'preview_ready', updated_at = ?
-         WHERE id = ? AND project_id = ? AND parsed_doc_json = ?`
+         WHERE id = ? AND project_id = ? AND parsed_doc_json = ?`,
       )
       .bind(JSON.stringify(batchPreviewPlan), nowIso, importSessionId, projectId, session.parsedDocumentJson)
       .run();
@@ -3388,7 +3746,7 @@ export class SqliteTechPackStore
     actor: ActorIdentity,
     projectId: string,
     importSessionId: string,
-    commitRequest: BatchImportCommitRequest
+    commitRequest: BatchImportCommitRequest,
   ): Promise<{
     project: TechPackProject;
     importJob: ImportHistoryJobRecord;
@@ -3405,7 +3763,7 @@ export class SqliteTechPackStore
       .prepare(
         `SELECT ${importJobColumns}
          FROM import_jobs
-         WHERE project_id = ? AND idempotency_key = ?`
+         WHERE project_id = ? AND idempotency_key = ?`,
       )
       .bind(projectId, validatedReq.idempotencyKey)
       .first<ImportJobRow>();
@@ -3420,7 +3778,7 @@ export class SqliteTechPackStore
 
     if (validatedReq.expectedProjectRevision !== existingProject.revisionNumber) {
       throw new OptimisticConcurrencyError(
-        `Project was modified by another operation since the import preview was generated (expected Revision ${validatedReq.expectedProjectRevision}, current is Revision ${existingProject.revisionNumber}). Regenerate the import preview before committing.`
+        `Project was modified by another operation since the import preview was generated (expected Revision ${validatedReq.expectedProjectRevision}, current is Revision ${existingProject.revisionNumber}). Regenerate the import preview before committing.`,
       );
     }
 
@@ -3429,18 +3787,26 @@ export class SqliteTechPackStore
       throw new OptimisticConcurrencyError('This workbook import needs a new preview before applying any rows.');
     }
     if (session.latestBatchPreviewPlan.batchPreviewPlanId !== validatedReq.batchPreviewPlanId) {
-      throw new OptimisticConcurrencyError('A newer preview replaced this import preview. Review the new one before applying any rows.');
+      throw new OptimisticConcurrencyError(
+        'A newer preview replaced this import preview. Review the new one before applying any rows.',
+      );
     }
     if (!validatedReq.batchPreviewPlanId.startsWith(IMPORT_BATCH_PREVIEW_ID_PREFIX)) {
-      throw new OptimisticConcurrencyError('This preview uses older import rules. Review a new preview before applying rows.');
+      throw new OptimisticConcurrencyError(
+        'This preview uses older import rules. Review a new preview before applying rows.',
+      );
     }
 
     const sourceVersion = session.latestBatchPreviewPlan.basedOnProjectUpdatedAt;
     if (!sourceVersion || sourceVersion !== existingProject.updatedAt) {
-      throw new OptimisticConcurrencyError('This pack changed since the import preview. Review a new preview before applying it.');
+      throw new OptimisticConcurrencyError(
+        'This pack changed since the import preview. Review a new preview before applying it.',
+      );
     }
-    const stored = await this.driver.prepare('SELECT payload_json FROM projects WHERE id = ? AND updated_at = ?')
-      .bind(projectId, sourceVersion).first<{ payload_json: string }>();
+    const stored = await this.driver
+      .prepare('SELECT payload_json FROM projects WHERE id = ? AND updated_at = ?')
+      .bind(projectId, sourceVersion)
+      .first<{ payload_json: string }>();
     if (!stored) throw new OptimisticConcurrencyError('This pack changed. Review a new import preview.');
 
     const applied = applyBatchImportPlanToProject({
@@ -3457,9 +3823,7 @@ export class SqliteTechPackStore
     const nowIso = this.nextProjectSaveTime(existingProject);
     const nextRevNumber = existingProject.revisionNumber + 1;
     const nextLifecycleState =
-      existingProject.lifecycleState === 'submitted'
-        ? 'in_progress'
-        : existingProject.lifecycleState;
+      existingProject.lifecycleState === 'submitted' ? 'in_progress' : existingProject.lifecycleState;
 
     const sheetListLabel = applied.committedSheetNames.join(', ');
     const updatedProject: TechPackProject = TechPackProjectSchema.parse({
@@ -3504,7 +3868,12 @@ export class SqliteTechPackStore
     });
 
     const savePrjStmt = this.buildSaveProjectStatement(updatedProject, stored.payload_json, importJob.id);
-    const { stmt: insertRevStmt } = this.buildInsertRevisionStatement(updatedProject, actor.userId, stored.payload_json, importJob.id);
+    const { stmt: insertRevStmt } = this.buildInsertRevisionStatement(
+      updatedProject,
+      actor.userId,
+      stored.payload_json,
+      importJob.id,
+    );
     const insertJobStmt = this.driver
       .prepare(
         `INSERT INTO import_jobs (
@@ -3516,7 +3885,7 @@ export class SqliteTechPackStore
           applied_changes_json, warnings_json, sheet_names_json, created_at, committed_at
         ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
           WHERE EXISTS (SELECT 1 FROM projects WHERE id = ? AND payload_json = ?)
-            AND EXISTS (SELECT 1 FROM import_sessions WHERE id = ? AND latest_preview_plan_json = ?)`
+            AND EXISTS (SELECT 1 FROM import_sessions WHERE id = ? AND latest_preview_plan_json = ?)`,
       )
       .bind(
         importJob.id,
@@ -3546,7 +3915,7 @@ export class SqliteTechPackStore
         projectId,
         stored.payload_json,
         importSessionId,
-        session.previewPlanJson
+        session.previewPlanJson,
       );
 
     const updateSessionStmt = this.driver
@@ -3554,7 +3923,7 @@ export class SqliteTechPackStore
         `UPDATE import_sessions
          SET status = 'committed', updated_at = ?
          WHERE id = ? AND project_id = ?
-           AND EXISTS (SELECT 1 FROM import_jobs WHERE id = ?)`
+           AND EXISTS (SELECT 1 FROM import_jobs WHERE id = ?)`,
       )
       .bind(nowIso, importSessionId, projectId, importJob.id);
 
@@ -3591,10 +3960,7 @@ export class SqliteTechPackStore
     };
   }
 
-  async listImportHistoryForProject(
-    actor: ActorIdentity,
-    projectId: string
-  ): Promise<ImportHistoryJobRecord[]> {
+  async listImportHistoryForProject(actor: ActorIdentity, projectId: string): Promise<ImportHistoryJobRecord[]> {
     const project = await this.getProjectById(actor, projectId);
     if (!identityAccessService.canReadWorkingDraft(actor, project)) {
       throw new AuthorizationError('You do not have permission to view import history for this project.');
@@ -3605,7 +3971,7 @@ export class SqliteTechPackStore
         `SELECT ${importJobColumns}
          FROM import_jobs
          WHERE project_id = ?
-         ORDER BY created_at DESC`
+         ORDER BY created_at DESC`,
       )
       .bind(projectId)
       .all<ImportJobRow>();
@@ -3615,7 +3981,7 @@ export class SqliteTechPackStore
 
   async listSavedMappingProfiles(
     actor: ActorIdentity,
-    targetDomain?: ImportTargetDomain
+    targetDomain?: ImportTargetDomain,
   ): Promise<SavedMappingProfile[]> {
     const rows = await this.driver
       .prepare(
@@ -3629,7 +3995,7 @@ export class SqliteTechPackStore
                     target_domain, version, config_json, created_at, updated_at
              FROM import_mapping_profiles
              WHERE organization_id = ?
-             ORDER BY updated_at DESC`
+             ORDER BY updated_at DESC`,
       )
       .bind(...(targetDomain ? [actor.organizationId, targetDomain] : [actor.organizationId]))
       .all<{
@@ -3657,7 +4023,7 @@ export class SqliteTechPackStore
         config: JSON.parse(r.config_json),
         createdAt: r.created_at,
         updatedAt: r.updated_at,
-      })
+      }),
     );
   }
 
@@ -3669,20 +4035,18 @@ export class SqliteTechPackStore
       description?: string;
       targetDomain: ImportTargetDomain;
       config: ImportMappingConfiguration;
-    }
+    },
   ): Promise<SavedMappingProfile> {
+    this.assertNotFactory(actor, 'save import mapping profiles');
     const nowIso = new Date().toISOString();
     const validatedConfig = ImportMappingConfigurationSchema.parse(input.config);
     let version = 1;
     let createdAt = nowIso;
-    const profileId =
-      input.id?.trim() || `mprof_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const profileId = input.id?.trim() || `mprof_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
     if (input.id) {
       const existing = await this.driver
-        .prepare(
-          'SELECT organization_id, version, created_at FROM import_mapping_profiles WHERE id = ?'
-        )
+        .prepare('SELECT organization_id, version, created_at FROM import_mapping_profiles WHERE id = ?')
         .bind(input.id)
         .first<{ organization_id: string; version: number; created_at: string }>();
 
@@ -3713,7 +4077,7 @@ export class SqliteTechPackStore
         `INSERT OR REPLACE INTO import_mapping_profiles (
           id, organization_id, created_by_user_id, name, description,
           target_domain, version, config_json, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         profile.id,
@@ -3725,7 +4089,7 @@ export class SqliteTechPackStore
         profile.version,
         JSON.stringify(profile.config),
         profile.createdAt,
-        profile.updatedAt
+        profile.updatedAt,
       )
       .run();
 
@@ -3746,6 +4110,7 @@ export class SqliteTechPackStore
   }
 
   async deleteMappingProfile(actor: ActorIdentity, profileId: string): Promise<void> {
+    this.assertNotFactory(actor, 'delete import mapping profiles');
     const existing = await this.driver
       .prepare('SELECT id, organization_id, name FROM import_mapping_profiles WHERE id = ?')
       .bind(profileId)
@@ -3779,7 +4144,7 @@ export class SqliteTechPackStore
       rawArchiveJson: string;
       customStyleCode?: string;
       customStyleName?: string;
-    }
+    },
   ): Promise<{
     project: TechPackProject;
     remappedEntitiesSummary: {
@@ -3810,8 +4175,18 @@ export class SqliteTechPackStore
     delete clonedProject.sharedWithFactoryOrganizationIds;
     clonedProject.colorways = clonedProject.colorways.map(({ labDips: _labDips, ...colorway }) => colorway);
     // A 3D fabric link in the file is re-stamped as linked by the person importing it.
-    clonedProject.materials = stampThreeDImportsOnSave(undefined, clonedProject.materials ?? [], actor.userId, new Date().toISOString());
-    clonedProject.compliance = stampArabicReviewOnSave(undefined, clonedProject.compliance, actor.userId, new Date().toISOString());
+    clonedProject.materials = stampThreeDImportsOnSave(
+      undefined,
+      clonedProject.materials ?? [],
+      actor.userId,
+      new Date().toISOString(),
+    );
+    clonedProject.compliance = stampArabicReviewOnSave(
+      undefined,
+      clonedProject.compliance,
+      actor.userId,
+      new Date().toISOString(),
+    );
     const insertPrjStmt = this.buildInsertProjectStatement(clonedProject);
     const { stmt: insertRevStmt } = this.buildInsertRevisionStatement(clonedProject, actor.userId);
     await this.driver.batch([insertPrjStmt, insertRevStmt]);
@@ -3836,33 +4211,25 @@ export class SqliteTechPackStore
   // MILESTONE 8: FACTORY-GRADE PDF TECH-PACK PUBLISHING & AUDIT REPOSITORY
   // ============================================================================
 
-  private checkExportRateLimit(actorUserId: string, maxExportsPerMinute = 20): void {
-    const now = Date.now();
-    const cutoff = now - 60_000;
-    const prev = this.exportWindowBuckets.get(actorUserId) ?? [];
-    const active = prev.filter((ts) => ts > cutoff);
-    if (active.length >= maxExportsPerMinute) {
-      const retryAfter = Math.max(1, Math.ceil((active[0] + 60_000 - now) / 1000));
-      throw new RateLimitError(
-        `PDF export rate limit exceeded (${maxExportsPerMinute} exports/min). Please wait ${retryAfter}s before generating another PDF.`,
-        retryAfter
-      );
-    }
-    active.push(now);
-    this.exportWindowBuckets.set(actorUserId, active);
+  private checkExportRateLimit(actorUserId: string, maxExportsPerMinute = 20, nowMs = Date.now()): void {
+    this.exportWindowBuckets.checkAndRecordAttempt(actorUserId, nowMs, maxExportsPerMinute);
   }
 
   public resetPdfExportRateLimit(actorUserId?: string): void {
     if (actorUserId) {
-      this.exportWindowBuckets.delete(actorUserId);
+      this.exportWindowBuckets.resetBucket(actorUserId);
     } else {
       this.exportWindowBuckets.clear();
     }
   }
 
-  /** Costing is for RUN APPAREL staff and admin only (Hateem, 29 Nov 2026). */
+  private isStaffCostingRole(actor: ActorIdentity): boolean {
+    return actor.role === 'staff' || actor.role === 'admin';
+  }
+
+  /** Staff and admin have full costing access; customers have brand target-costing access on owned org projects only. */
   private async requireCostingAccess(actor: ActorIdentity, projectId: string): Promise<TechPackProject> {
-    if (actor.role !== 'staff' && actor.role !== 'admin') {
+    if (!this.isStaffCostingRole(actor) && actor.role !== 'customer') {
       await this.recordEvent({
         actorUserId: actor.userId,
         actorRole: actor.role,
@@ -3872,54 +4239,78 @@ export class SqliteTechPackStore
         summary: `Rejected costing access by ${actor.userId} (${actor.role}) on project ${projectId}`,
         metadata: {},
       });
-      throw new AuthorizationError('Costing is available to RUN APPAREL staff and admin only.');
+      throw new AuthorizationError('Costing access is not authorised for this role.');
     }
     return this.getProjectById(actor, projectId);
   }
 
-  async getProjectCosting(actor: ActorIdentity, projectId: string): Promise<StoredCosting> {
+  async getProjectCosting(actor: ActorIdentity, projectId: string): Promise<StoredCosting<CostingSheetLike>> {
     await this.requireCostingAccess(actor, projectId);
+    const isStaff = this.isStaffCostingRole(actor);
     const row = await this.driver
-      .prepare('SELECT costing_json, state_version, updated_at, updated_by_user_id FROM project_costings WHERE project_id = ?')
+      .prepare(
+        'SELECT costing_json, state_version, updated_at, updated_by_user_id FROM project_costings WHERE project_id = ?',
+      )
       .bind(projectId)
       .first<{ costing_json: string; state_version: number; updated_at: string; updated_by_user_id: string }>();
-    if (!row) {
-      return { projectId, sheet: CostingSheetSchema.parse({}), stateVersion: 0, updatedAt: null, updatedByUserId: null };
-    }
+    const fullSheet = row ? CostingSheetSchema.parse(JSON.parse(row.costing_json)) : CostingSheetSchema.parse({});
     return {
       projectId,
-      sheet: CostingSheetSchema.parse(JSON.parse(row.costing_json)),
-      stateVersion: Number(row.state_version),
-      updatedAt: row.updated_at,
-      updatedByUserId: row.updated_by_user_id,
+      sheet: isStaff ? fullSheet : toBrandCostingSheet(fullSheet),
+      audience: isStaff ? 'staff' : 'brand',
+      stateVersion: row ? Number(row.state_version) : 0,
+      updatedAt: row ? row.updated_at : null,
+      updatedByUserId: row ? row.updated_by_user_id : null,
     };
   }
 
-  async saveProjectCosting(
+  async saveProjectCosting<TSheet extends CostingSheetLike = CostingSheet>(
     actor: ActorIdentity,
     projectId: string,
-    sheet: CostingSheet,
-    expectedStateVersion: number
-  ): Promise<StoredCosting> {
+    sheet: TSheet,
+    expectedStateVersion: number,
+  ): Promise<StoredCosting<TSheet>> {
     const project = await this.requireCostingAccess(actor, projectId);
-    const validated = CostingSheetSchema.parse(sheet);
+    const isStaff = this.isStaffCostingRole(actor);
+    let validated: CostingSheet;
+    if (isStaff) {
+      validated = CostingSheetSchema.parse(sheet);
+    } else {
+      const brandValidated = BrandCostingSheetSchema.parse(sheet);
+      const existingRow = await this.driver
+        .prepare('SELECT costing_json FROM project_costings WHERE project_id = ?')
+        .bind(projectId)
+        .first<{ costing_json: string }>();
+      const existingFull = existingRow
+        ? CostingSheetSchema.parse(JSON.parse(existingRow.costing_json))
+        : CostingSheetSchema.parse({});
+      validated = CostingSheetSchema.parse({
+        ...existingFull,
+        ...brandValidated,
+        labourCmt: existingFull.labourCmt,
+        overheadPct: existingFull.overheadPct,
+        marginPct: existingFull.marginPct,
+        notes: existingFull.notes,
+      });
+    }
     const nowIso = new Date().toISOString();
     const json = JSON.stringify(validated);
-    const result = expectedStateVersion === 0
-      ? await this.driver
-          .prepare(
-            `INSERT INTO project_costings (project_id, organization_id, costing_json, state_version, updated_by_user_id, updated_at)
-             SELECT ?, ?, ?, 1, ?, ? WHERE NOT EXISTS (SELECT 1 FROM project_costings WHERE project_id = ?)`
-          )
-          .bind(projectId, project.organizationId, json, actor.userId, nowIso, projectId)
-          .run()
-      : await this.driver
-          .prepare(
-            `UPDATE project_costings SET costing_json = ?, state_version = state_version + 1, updated_by_user_id = ?, updated_at = ?
-             WHERE project_id = ? AND state_version = ?`
-          )
-          .bind(json, actor.userId, nowIso, projectId, expectedStateVersion)
-          .run();
+    const result =
+      expectedStateVersion === 0
+        ? await this.driver
+            .prepare(
+              `INSERT INTO project_costings (project_id, organization_id, costing_json, state_version, updated_by_user_id, updated_at)
+             SELECT ?, ?, ?, 1, ?, ? WHERE NOT EXISTS (SELECT 1 FROM project_costings WHERE project_id = ?)`,
+            )
+            .bind(projectId, project.organizationId, json, actor.userId, nowIso, projectId)
+            .run()
+        : await this.driver
+            .prepare(
+              `UPDATE project_costings SET costing_json = ?, state_version = state_version + 1, updated_by_user_id = ?, updated_at = ?
+             WHERE project_id = ? AND state_version = ?`,
+            )
+            .bind(json, actor.userId, nowIso, projectId, expectedStateVersion)
+            .run();
     if (Number(result.changes) !== 1) {
       throw new OptimisticConcurrencyError('This costing was saved elsewhere. Reload it before saving again.');
     }
@@ -3929,10 +4320,12 @@ export class SqliteTechPackStore
       organizationId: actor.organizationId,
       action: 'costing.saved',
       targetProjectId: projectId,
-      summary: `Saved the costing for ${project.style.styleCode}`,
-      metadata: { stateVersion: expectedStateVersion + 1 },
+      summary: isStaff
+        ? `Saved the costing for ${project.style.styleCode}`
+        : `Saved brand target costing for ${project.style.styleCode}`,
+      metadata: { stateVersion: expectedStateVersion + 1, scope: isStaff ? 'full' : 'brand_target' },
     });
-    return this.getProjectCosting(actor, projectId);
+    return (await this.getProjectCosting(actor, projectId)) as StoredCosting<TSheet>;
   }
 
   /** Staff Factory-Engineering Overlay is editable by RUN APPAREL staff and admin only. */
@@ -3952,10 +4345,7 @@ export class SqliteTechPackStore
     return this.getProjectById(actor, projectId);
   }
 
-  async getProjectFactoryOverlay(
-    actor: ActorIdentity,
-    projectId: string,
-  ): Promise<StoredFactoryOverlayRecord> {
+  async getProjectFactoryOverlay(actor: ActorIdentity, projectId: string): Promise<StoredFactoryOverlayRecord> {
     const project = await this.requireFactoryOverlayAccess(actor, projectId);
     const row = await this.driver
       .prepare(
@@ -4041,10 +4431,7 @@ export class SqliteTechPackStore
     return this.getProjectFactoryOverlay(actor, projectId);
   }
 
-  async getProjectPdfConfiguration(
-    actor: ActorIdentity,
-    projectId: string
-  ): Promise<PdfDocumentConfiguration> {
+  async getProjectPdfConfiguration(actor: ActorIdentity, projectId: string): Promise<PdfDocumentConfiguration> {
     // Verify read authorization on the project (or submitted snapshot)
     await this.getProjectById(actor, projectId);
 
@@ -4067,7 +4454,7 @@ export class SqliteTechPackStore
   async saveProjectPdfConfiguration(
     actor: ActorIdentity,
     projectId: string,
-    configuration: PdfDocumentConfiguration
+    configuration: PdfDocumentConfiguration,
   ): Promise<PdfDocumentConfiguration> {
     const project = await this.getProjectById(actor, projectId);
 
@@ -4082,19 +4469,17 @@ export class SqliteTechPackStore
     // If a customerLogoAssetId is referenced, verify asset belongs to the project's organization
     if (validatedConfig.customerLogoAssetId) {
       const assetRow = await this.driver
-        .prepare(
-          'SELECT id, organization_id, deleted_at FROM project_assets WHERE id = ?'
-        )
+        .prepare('SELECT id, organization_id, deleted_at FROM project_assets WHERE id = ?')
         .bind(validatedConfig.customerLogoAssetId)
         .first<{ id: string; organization_id: string; deleted_at: string | null }>();
       if (!assetRow || assetRow.deleted_at) {
         throw new NotFoundError(
-          `Referenced branding logo asset "${validatedConfig.customerLogoAssetId}" was not found.`
+          `Referenced branding logo asset "${validatedConfig.customerLogoAssetId}" was not found.`,
         );
       }
       if (assetRow.organization_id !== project.organizationId) {
         throw new AuthorizationError(
-          'Cross-tenant branding asset reference rejected: logo asset belongs to another organization.'
+          'Cross-tenant branding asset reference rejected: logo asset belongs to another organization.',
         );
       }
     }
@@ -4104,7 +4489,7 @@ export class SqliteTechPackStore
       .prepare(
         `INSERT OR REPLACE INTO project_pdf_configs (
           project_id, organization_id, updated_by_user_id, schema_version, config_json, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         projectId,
@@ -4112,7 +4497,7 @@ export class SqliteTechPackStore
         actor.userId,
         CURRENT_PDF_CONFIG_SCHEMA_VERSION,
         JSON.stringify(validatedConfig),
-        nowIso
+        nowIso,
       )
       .run();
 
@@ -4138,7 +4523,7 @@ export class SqliteTechPackStore
       .prepare(
         `SELECT * FROM pdf_layout_presets
          WHERE organization_id = ? OR scope = 'system_shared'
-         ORDER BY updated_at DESC`
+         ORDER BY updated_at DESC`,
       )
       .bind(actor.organizationId)
       .all<{
@@ -4169,7 +4554,7 @@ export class SqliteTechPackStore
             configuration: JSON.parse(r.config_json),
             createdAt: r.created_at,
             updatedAt: r.updated_at,
-          })
+          }),
         );
       } catch {
         // Skip malformed preset
@@ -4186,13 +4571,13 @@ export class SqliteTechPackStore
       description?: string;
       scope?: 'workspace' | 'system_shared';
       configuration: PdfDocumentConfiguration;
-    }
+    },
   ): Promise<SavedPdfLayoutPresetRecord> {
     this.assertNotFactory(actor, 'save PDF presets');
     const requestedScope = input.scope ?? 'workspace';
     if (requestedScope === 'system_shared' && actor.role !== 'staff' && actor.role !== 'admin') {
       throw new AuthorizationError(
-        'Only RUN APPAREL Staff or Administrators may create or update system_shared master layout presets.'
+        'Only RUN APPAREL Staff or Administrators may create or update system_shared master layout presets.',
       );
     }
 
@@ -4203,16 +4588,13 @@ export class SqliteTechPackStore
     let createdAt = nowIso;
 
     if (input.id) {
-      const existing = await this.driver
-        .prepare('SELECT * FROM pdf_layout_presets WHERE id = ?')
-        .bind(input.id)
-        .first<{
-          id: string;
-          organization_id: string;
-          scope: 'workspace' | 'system_shared';
-          version: number;
-          created_at: string;
-        }>();
+      const existing = await this.driver.prepare('SELECT * FROM pdf_layout_presets WHERE id = ?').bind(input.id).first<{
+        id: string;
+        organization_id: string;
+        scope: 'workspace' | 'system_shared';
+        version: number;
+        created_at: string;
+      }>();
       if (existing) {
         if (existing.organization_id !== actor.organizationId && actor.role !== 'admin') {
           throw new AuthorizationError('Cannot modify a layout preset belonging to another workspace.');
@@ -4241,7 +4623,7 @@ export class SqliteTechPackStore
         `INSERT OR REPLACE INTO pdf_layout_presets (
           id, organization_id, created_by_user_id, name, description,
           scope, version, config_json, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         record.id,
@@ -4253,7 +4635,7 @@ export class SqliteTechPackStore
         record.version,
         JSON.stringify(record.configuration),
         record.createdAt,
-        record.updatedAt
+        record.updatedAt,
       )
       .run();
 
@@ -4270,6 +4652,7 @@ export class SqliteTechPackStore
   }
 
   async deletePdfLayoutPreset(actor: ActorIdentity, presetId: string): Promise<void> {
+    this.assertNotFactory(actor, 'delete PDF presets');
     const existing = await this.driver
       .prepare('SELECT id, organization_id, name, scope FROM pdf_layout_presets WHERE id = ?')
       .bind(presetId)
@@ -4282,10 +4665,7 @@ export class SqliteTechPackStore
       throw new AuthorizationError('You do not have permission to delete this PDF layout preset.');
     }
 
-    await this.driver
-      .prepare('DELETE FROM pdf_layout_presets WHERE id = ?')
-      .bind(presetId)
-      .run();
+    await this.driver.prepare('DELETE FROM pdf_layout_presets WHERE id = ?').bind(presetId).run();
 
     await this.recordEvent({
       actorUserId: actor.userId,
@@ -4304,20 +4684,23 @@ export class SqliteTechPackStore
    */
   async resolveAuthorizedStructuredExport(
     actor: ActorIdentity,
-    projectId: string
+    projectId: string,
+    options: { skipRateLimit?: boolean } = {},
   ): Promise<{
     project: TechPackProject;
     factoryOverlay: FactoryEngineeringOverlay | null;
     showSupplierNames: boolean;
   }> {
-    if (!actor || !actor.userId) {
+    if (!actor?.userId) {
       throw new AuthorizationError('Authentication required to export tech pack files.');
     }
     if (actor.accountStatus && actor.accountStatus !== 'active') {
       throw new AuthorizationError('Suspended or inactive accounts cannot export tech pack files.');
     }
 
-    this.checkExportRateLimit(actor.userId);
+    if (!options.skipRateLimit) {
+      this.checkExportRateLimit(actor.userId);
+    }
 
     const project = await this.getProjectById(actor, projectId);
     const showSupplierNames = await this.supplierNamesShownByDefault(project.organizationId);
@@ -4341,7 +4724,7 @@ export class SqliteTechPackStore
    */
   async resolveAuthorizedAssetsZipScope(
     actor: ActorIdentity,
-    projectId: string
+    projectId: string,
   ): Promise<{
     project: TechPackProject;
     canReadLiveWorkingDraft: boolean;
@@ -4358,7 +4741,7 @@ export class SqliteTechPackStore
       assetCategory: import('../domain/schemas').ProjectAssetCategory;
     }>;
   }> {
-    if (!actor || !actor.userId) {
+    if (!actor?.userId) {
       throw new AuthorizationError('Authentication required to export project asset archives.');
     }
     if (actor.accountStatus && actor.accountStatus !== 'active') {
@@ -4389,7 +4772,7 @@ export class SqliteTechPackStore
         `SELECT id FROM submissions
          WHERE project_id = ?
          ORDER BY submitted_at DESC
-         LIMIT 1`
+         LIMIT 1`,
       )
       .bind(projectId)
       .first<{ id: string }>();
@@ -4404,7 +4787,7 @@ export class SqliteTechPackStore
                 sha256_hex, immutable_r2_key, asset_category
          FROM submission_frozen_assets
          WHERE submission_id = ? AND project_id = ? AND sharing_scope = 'submission_shared'
-         ORDER BY preserved_at ASC, file_name ASC`
+         ORDER BY preserved_at ASC, file_name ASC`,
       )
       .bind(latestSub.id, projectId)
       .all<{
@@ -4441,12 +4824,13 @@ export class SqliteTechPackStore
     actor: ActorIdentity,
     projectId: string,
     rawRequest: PdfPublishRequestInput,
-    loadAuthorizedAssetBytes?: (r2ObjectKey: string) => Promise<Uint8Array | null>
+    loadAuthorizedAssetBytes?: (r2ObjectKey: string) => Promise<Uint8Array | null>,
+    options: { skipRateLimit?: boolean } = {},
   ): Promise<{
     rendered: RenderedPdfDocumentResult;
     auditRecord: PdfExportAuditRecord;
   }> {
-    if (!actor || !actor.userId) {
+    if (!actor?.userId) {
       throw new AuthorizationError('Authentication required to export PDF documents.');
     }
     if (actor.accountStatus && actor.accountStatus !== 'active') {
@@ -4454,7 +4838,9 @@ export class SqliteTechPackStore
     }
 
     // 1. Rate limit protection against repeated export resource exhaustion (Prompt 08 §25 & §29)
-    this.checkExportRateLimit(actor.userId);
+    if (!options.skipRateLimit) {
+      this.checkExportRateLimit(actor.userId);
+    }
 
     // 2. Validate request contract
     const parsedReq = PdfPublishRequestSchema.parse(rawRequest);
@@ -4471,12 +4857,34 @@ export class SqliteTechPackStore
     }
 
     const rawLiveProject = migrateProjectSchema(JSON.parse(rawRow.payload_json));
-    config.showSupplierNames ??= await this.supplierNamesShownByDefault(rawRow.organization_id);
+    if (actor.role === 'factory') {
+      const savedConfigRow = await this.driver
+        .prepare('SELECT config_json FROM project_pdf_configs WHERE project_id = ?')
+        .bind(projectId)
+        .first<{ config_json: string }>();
+      let persistedShowSupplierNames: boolean | undefined;
+      if (savedConfigRow) {
+        try {
+          persistedShowSupplierNames = PdfDocumentConfigurationSchema.parse(
+            JSON.parse(savedConfigRow.config_json),
+          ).showSupplierNames;
+        } catch {
+          persistedShowSupplierNames = undefined;
+        }
+      }
+      config.showSupplierNames =
+        persistedShowSupplierNames ?? (await this.supplierNamesShownByDefault(rawRow.organization_id));
+      config.sections = completePdfSectionConfiguration(config).sections.map((section) =>
+        section.sectionId === 'revisions' ? { ...section, included: false, forceIncludeIfEmpty: false } : section,
+      );
+    } else {
+      config.showSupplierNames ??= await this.supplierNamesShownByDefault(rawRow.organization_id);
+    }
     const allSubRows = await this.driver
       .prepare(
         `SELECT id, project_id, submitted_revision, submitted_by_user_id, submitted_by_name,
-                submitted_at, customer_notes, review_status, immutable_payload_json, feedback_json
-         FROM submissions WHERE project_id = ? ORDER BY submitted_at DESC`
+                submitted_at, customer_notes, review_status, feedback_json
+         FROM submissions WHERE project_id = ? ORDER BY submitted_at DESC`,
       )
       .bind(projectId)
       .all<{
@@ -4488,11 +4896,10 @@ export class SqliteTechPackStore
         submitted_at: string;
         customer_notes: string;
         review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
-        immutable_payload_json: string;
         feedback_json: string;
       }>();
 
-    const submissions: SubmissionSnapshotRecord[] = allSubRows.map((s) => ({
+    const submissions: ExportSubmissionMetadata[] = allSubRows.map((s) => ({
       id: s.id,
       projectId: s.project_id,
       submittedRevision: s.submitted_revision,
@@ -4501,7 +4908,6 @@ export class SqliteTechPackStore
       submittedAt: s.submitted_at,
       customerNotes: s.customer_notes,
       reviewStatus: s.review_status,
-      immutablePayloadJson: s.immutable_payload_json,
       feedbackEntries: JSON.parse(s.feedback_json || '[]'),
     }));
 
@@ -4516,9 +4922,7 @@ export class SqliteTechPackStore
         summary: `Rejected unauthorized PDF export attempt on project ${projectId} by ${actor.userId} (${actor.role})`,
         metadata: { requestedSourceType: parsedReq.sourceType },
       });
-      throw new AuthorizationError(
-        'Access denied: you are not authorized to export a PDF for this project.'
-      );
+      throw new AuthorizationError('Access denied: you are not authorized to export a PDF for this project.');
     }
 
     // 4. Enforce Snapshot-Only Staff Access Boundary on external customer projects (Prompt 08 §§18–19)
@@ -4528,13 +4932,11 @@ export class SqliteTechPackStore
 
     if (!canReadLiveWorkingDraft) {
       if (!hasSubmittedSnapshot) {
-        throw new AuthorizationError(
-          'RUN APPAREL Staff cannot export unsubmitted private customer drafts.'
-        );
+        throw new AuthorizationError('RUN APPAREL Staff cannot export unsubmitted private customer drafts.');
       }
       if (parsedReq.sourceType === 'revision_snapshot') {
         throw new AuthorizationError(
-          'RUN APPAREL Staff may only export authorized submitted customer snapshots, not private working revision snapshots.'
+          'RUN APPAREL Staff may only export authorized submitted customer snapshots, not private working revision snapshots.',
         );
       }
       effectiveSourceType = 'submitted_snapshot';
@@ -4549,7 +4951,7 @@ export class SqliteTechPackStore
       const assetRow = await this.driver
         .prepare(
           `SELECT id, organization_id, file_name, mime_type, r2_object_key, is_submission_shared, deleted_at
-           FROM project_assets WHERE id = ?`
+           FROM project_assets WHERE id = ?`,
         )
         .bind(config.customerLogoAssetId)
         .first<{
@@ -4562,9 +4964,7 @@ export class SqliteTechPackStore
           deleted_at: string | null;
         }>();
       if (!assetRow || assetRow.deleted_at) {
-        throw new NotFoundError(
-          `Referenced branding logo asset "${config.customerLogoAssetId}" was not found.`
-        );
+        throw new NotFoundError(`Referenced branding logo asset "${config.customerLogoAssetId}" was not found.`);
       }
       if (assetRow.organization_id !== rawLiveProject.organizationId) {
         await this.recordEvent({
@@ -4577,7 +4977,7 @@ export class SqliteTechPackStore
           metadata: { assetId: config.customerLogoAssetId },
         });
         throw new AuthorizationError(
-          'Cross-tenant asset access rejected: cannot embed another customer organization logo in PDF.'
+          'Cross-tenant asset access rejected: cannot embed another customer organization logo in PDF.',
         );
       }
       if (!canReadLiveWorkingDraft && assetRow.is_submission_shared !== 1) {
@@ -4591,7 +4991,7 @@ export class SqliteTechPackStore
           metadata: { assetId: config.customerLogoAssetId },
         });
         throw new AuthorizationError(
-          'Access denied: referenced branding asset is private and not shared with submitted snapshots.'
+          'Access denied: referenced branding asset is private and not shared with submitted snapshots.',
         );
       }
       if (loadAuthorizedAssetBytes) {
@@ -4609,12 +5009,12 @@ export class SqliteTechPackStore
       }
     }
 
-    // 6. Load revision records (filtered to submitted revision if staff viewing external customer project)
+    // 6. Load revision metadata records (filtered to submitted revision if staff viewing external customer project)
     const revRows = await this.driver
       .prepare(
         `SELECT id, project_id, organization_id, revision_number, revision_label,
-                revision_notes, created_by_user_id, created_at, snapshot_json
-         FROM project_revisions WHERE project_id = ? ORDER BY revision_number DESC`
+                revision_notes, created_by_user_id, created_at
+         FROM project_revisions WHERE project_id = ? ORDER BY revision_number DESC`,
       )
       .bind(projectId)
       .all<{
@@ -4626,10 +5026,9 @@ export class SqliteTechPackStore
         revision_notes: string;
         created_by_user_id: string;
         created_at: string;
-        snapshot_json: string;
       }>();
 
-    const allRevisions: ProjectRevisionRecord[] = revRows.map((r) => ({
+    const allRevisions: ExportRevisionMetadata[] = revRows.map((r) => ({
       id: r.id,
       projectId: r.project_id,
       organizationId: r.organization_id,
@@ -4638,13 +5037,15 @@ export class SqliteTechPackStore
       revisionNotes: r.revision_notes,
       createdByUserId: r.created_by_user_id,
       createdAt: r.created_at,
-      snapshotJson: r.snapshot_json,
     }));
 
-    const maxAllowedRev = canReadLiveWorkingDraft
-      ? Infinity
-      : Math.max(...submissions.map((s) => s.submittedRevision), 0);
-    const visibleRevisions = allRevisions.filter((r) => r.revisionNumber <= maxAllowedRev);
+    const submittedRevisionSet = new Set(submissions.map((s) => s.submittedRevision));
+    const visibleRevisions =
+      actor.role === 'factory'
+        ? []
+        : canReadLiveWorkingDraft
+          ? allRevisions
+          : allRevisions.filter((r) => submittedRevisionSet.has(r.revisionNumber));
 
     const exportId = `pdfexp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const nowIso = new Date().toISOString();
@@ -4663,17 +5064,25 @@ export class SqliteTechPackStore
       let explicitFactoryApprovalStatus: 'not_approved' | 'factory_approved' | undefined;
       let resolvedSubmissionSequence: number | null = null;
 
-      const targetSubId =
-        effectiveSourceType === 'submitted_snapshot'
-          ? effectiveSourceReferenceId || submissions[0]?.id
-          : undefined;
-      if (targetSubId) {
+      let targetProject: TechPackProject;
+      let useProvidedProject = false;
+
+      if (effectiveSourceType === 'submitted_snapshot') {
+        const targetSub = effectiveSourceReferenceId
+          ? submissions.find((s) => s.id === effectiveSourceReferenceId)
+          : submissions[0];
+        if (!targetSub) {
+          throw new NotFoundError(
+            `Requested submitted project snapshot "${effectiveSourceReferenceId ?? 'latest'}" was not found.`,
+          );
+        }
+
         const metaRow = await this.driver
           .prepare(
             `SELECT submission_state, factory_approval_status, submission_sequence
-             FROM submission_records_meta WHERE submission_id = ?`
+             FROM submission_records_meta WHERE submission_id = ?`,
           )
-          .bind(targetSubId)
+          .bind(targetSub.id)
           .first<{
             submission_state: string;
             factory_approval_status: string;
@@ -4682,29 +5091,79 @@ export class SqliteTechPackStore
         if (metaRow) {
           explicitSubmissionState = metaRow.submission_state as typeof explicitSubmissionState;
           explicitFactoryApprovalStatus =
-            metaRow.factory_approval_status === 'factory_approved'
-              ? 'factory_approved'
-              : 'not_approved';
+            metaRow.factory_approval_status === 'factory_approved' ? 'factory_approved' : 'not_approved';
           resolvedSubmissionSequence = metaRow.submission_sequence ?? null;
         }
+
+        if (!explicitSubmissionState && actor.role === 'factory') {
+          explicitSubmissionState =
+            targetSub.reviewStatus === 'accepted'
+              ? 'staff_accepted'
+              : targetSub.reviewStatus === 'revision_requested'
+                ? 'revision_requested'
+                : 'submitted_awaiting_review';
+        }
+
+        const subPayloadRow = await this.driver
+          .prepare(`SELECT immutable_payload_json FROM submissions WHERE id = ? AND project_id = ?`)
+          .bind(targetSub.id, projectId)
+          .first<{ immutable_payload_json: string }>();
+        if (!subPayloadRow?.immutable_payload_json) {
+          throw new NotFoundError(`Requested submitted project snapshot "${targetSub.id}" was not found.`);
+        }
+        const parsedSubmissionProject = migrateProjectSchema(JSON.parse(subPayloadRow.immutable_payload_json));
+        targetProject =
+          actor.role === 'factory'
+            ? {
+                ...parsedSubmissionProject,
+                factoryComments: (rawLiveProject.factoryComments ?? []).filter(
+                  (comment) => comment.factoryOrganizationId === actor.organizationId,
+                ),
+                sharedWithFactoryOrganizationIds: undefined,
+              }
+            : parsedSubmissionProject;
+        useProvidedProject = true;
+      } else if (effectiveSourceType === 'revision_snapshot') {
+        const targetRev = effectiveSourceReferenceId
+          ? visibleRevisions.find((r) => r.id === effectiveSourceReferenceId)
+          : visibleRevisions[0];
+        if (!targetRev) {
+          throw new NotFoundError(
+            `Requested project revision snapshot "${effectiveSourceReferenceId ?? 'latest'}" was not found.`,
+          );
+        }
+
+        const revPayloadRow = await this.driver
+          .prepare(`SELECT snapshot_json FROM project_revisions WHERE id = ? AND project_id = ?`)
+          .bind(targetRev.id, projectId)
+          .first<{ snapshot_json: string }>();
+        if (!revPayloadRow?.snapshot_json) {
+          throw new NotFoundError(`Requested project revision snapshot "${targetRev.id}" was not found.`);
+        }
+        targetProject = migrateProjectSchema(JSON.parse(revPayloadRow.snapshot_json));
+        useProvidedProject = true;
+      } else {
+        targetProject = rawLiveProject;
       }
 
       const capturedSnapshot = captureConsistentExportSource({
-        project: canReadLiveWorkingDraft
-          ? rawLiveProject
-          : migrateProjectSchema(JSON.parse(submissions[0].immutablePayloadJson)),
+        project: targetProject,
         revisions: visibleRevisions,
-        submissions,
+        submissions: actor.role === 'factory' ? [] : submissions,
         sourceType: effectiveSourceType,
         sourceReferenceId: effectiveSourceReferenceId,
         submissionSequence: resolvedSubmissionSequence,
         explicitSubmissionState,
         explicitFactoryApprovalStatus,
+        useProvidedProject,
+        useProvidedProjectSnapshot: actor.role === 'factory',
+        omitRevisionHistory: actor.role === 'factory',
       });
 
       // Resolve all authorized section media assets (style photos, swatches, artwork, drawings, samples)
       // plus active RUN Staff Factory-Engineering Overlay and Factory-Floor QR verification URL.
-      const embeddedAssets: Record<string, { assetId: string; fileName: string; mimeType: string; bytes: Uint8Array }> = {};
+      const embeddedAssets: Record<string, { assetId: string; fileName: string; mimeType: string; bytes: Uint8Array }> =
+        {};
       if (loadAuthorizedAssetBytes) {
         const referencedIds = collectReferencedAssetIds(capturedSnapshot.project);
         for (const assetId of referencedIds) {
@@ -4762,7 +5221,7 @@ export class SqliteTechPackStore
         capturedSnapshot,
         config,
         `${actor.displayName} (${actor.role})`,
-        mergedResolvedAssets
+        mergedResolvedAssets,
       );
 
       // 9. Persist export audit record ONLY after PDF generation succeeds (Prompt 08 §24)
@@ -4798,7 +5257,7 @@ export class SqliteTechPackStore
               actor_user_id, actor_display_name, actor_role, exported_at, config_schema_version,
               publishing_engine_version, preset_id, document_status_label, result_status,
               file_sha256_hex, file_size_bytes, page_count, warnings_count, failure_reason, config_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .bind(
             auditRecord.id,
@@ -4821,7 +5280,7 @@ export class SqliteTechPackStore
             auditRecord.pageCount,
             auditRecord.warningsCount,
             auditRecord.failureReason,
-            JSON.stringify(auditRecord.configurationSnapshot)
+            JSON.stringify(auditRecord.configurationSnapshot),
           )
           .run();
 
@@ -4855,7 +5314,7 @@ export class SqliteTechPackStore
             actor_user_id, actor_display_name, actor_role, exported_at, config_schema_version,
             publishing_engine_version, preset_id, document_status_label, result_status,
             file_sha256_hex, file_size_bytes, page_count, warnings_count, failure_reason, config_json
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'failed', NULL, NULL, NULL, 0, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'failed', NULL, NULL, NULL, 0, ?, ?)`,
         )
         .bind(
           exportId,
@@ -4873,7 +5332,7 @@ export class SqliteTechPackStore
           config.presetId,
           'Draft',
           failureReason,
-          JSON.stringify(config)
+          JSON.stringify(config),
         )
         .run();
 
@@ -4891,21 +5350,30 @@ export class SqliteTechPackStore
     }
   }
 
-  async listPdfExportHistoryForProject(
-    actor: ActorIdentity,
-    projectId: string
-  ): Promise<PdfExportAuditRecord[]> {
+  async listPdfExportHistoryForProject(actor: ActorIdentity, projectId: string): Promise<PdfExportAuditRecord[]> {
     // Verify actor can read project (or submitted snapshot)
-    await this.getProjectById(actor, projectId);
+    const project = await this.getProjectById(actor, projectId);
+    if (actor.role === 'factory') {
+      return [];
+    }
+    const isWorkingDraftOwner = identityAccessService.canReadWorkingDraft(actor, project);
 
     const rows = await this.driver
       .prepare(
-        `SELECT * FROM pdf_export_audits
-         WHERE project_id = ?
-         ORDER BY exported_at DESC
-         LIMIT 50`
+        isWorkingDraftOwner
+          ? `SELECT * FROM pdf_export_audits
+             WHERE project_id = ?
+             ORDER BY exported_at DESC
+             LIMIT 50`
+          : `SELECT * FROM pdf_export_audits
+             WHERE project_id = ?
+               AND source_type = 'submitted_snapshot'
+               AND project_revision IN (SELECT submitted_revision FROM submissions WHERE project_id = ?)
+               AND (source_reference_id IS NULL OR source_reference_id IN (SELECT id FROM submissions WHERE project_id = ?))
+             ORDER BY exported_at DESC
+             LIMIT 50`,
       )
-      .bind(projectId)
+      .bind(...(isWorkingDraftOwner ? [projectId] : [projectId, projectId, projectId]))
       .all<{
         id: string;
         project_id: string;
@@ -4915,7 +5383,7 @@ export class SqliteTechPackStore
         source_reference_id: string | null;
         actor_user_id: string;
         actor_display_name: string;
-        actor_role: 'customer' | 'staff' | 'admin';
+        actor_role: 'customer' | 'staff' | 'admin' | 'factory';
         exported_at: string;
         config_schema_version: string;
         publishing_engine_version: string;
@@ -4956,12 +5424,886 @@ export class SqliteTechPackStore
             warningsCount: r.warnings_count,
             failureReason: r.failure_reason,
             configurationSnapshot: JSON.parse(r.config_json),
-          })
+          }),
         );
       } catch {
         // Ignore malformed legacy row
       }
     }
     return out;
+  }
+
+  // ==========================================================================
+  // BRAND-SCOPED SHARED MATERIAL & COLORWAY LIBRARY (Migration 0013)
+  // ==========================================================================
+
+  private async syncProjectLibraryLinks(project: TechPackProject): Promise<void> {
+    const nowIso = new Date().toISOString();
+    const statements = [this.driver.prepare('DELETE FROM project_library_links WHERE project_id = ?').bind(project.id)];
+
+    for (const mat of project.materials ?? []) {
+      if (!mat.libraryItemId) continue;
+      const syncMode = mat.syncMode ?? 'linked';
+      const linkedVersion = mat.libraryVersion ?? 1;
+      const linkId = `plink_mat_${project.id}_${mat.id}`;
+      statements.push(
+        this.driver
+          .prepare(
+            `INSERT INTO project_library_links (
+              id, organization_id, project_id, item_type, library_item_id,
+              project_item_id, linked_version, sync_mode, updated_at
+            ) VALUES (?, ?, ?, 'material', ?, ?, ?, ?, ?)`,
+          )
+          .bind(linkId, project.organizationId, project.id, mat.libraryItemId, mat.id, linkedVersion, syncMode, nowIso),
+      );
+    }
+
+    for (const cw of project.colorways ?? []) {
+      if (!cw.libraryItemId) continue;
+      const syncMode = cw.syncMode ?? 'linked';
+      const linkedVersion = cw.libraryVersion ?? 1;
+      const linkId = `plink_cw_${project.id}_${cw.id}`;
+      statements.push(
+        this.driver
+          .prepare(
+            `INSERT INTO project_library_links (
+              id, organization_id, project_id, item_type, library_item_id,
+              project_item_id, linked_version, sync_mode, updated_at
+            ) VALUES (?, ?, ?, 'colorway', ?, ?, ?, ?, ?)`,
+          )
+          .bind(linkId, project.organizationId, project.id, cw.libraryItemId, cw.id, linkedVersion, syncMode, nowIso),
+      );
+    }
+
+    await this.driver.batch(statements);
+  }
+
+  private async computeLibraryUsageCounts(
+    organizationId: string,
+    itemType: LibraryItemType,
+  ): Promise<Map<string, { whereUsedCount: number; linkedDraftCount: number }>> {
+    const rows = await this.driver
+      .prepare(
+        `SELECT l.library_item_id, l.project_id, p.lifecycle_state
+         FROM project_library_links l
+         INNER JOIN projects p ON p.id = l.project_id
+         WHERE l.organization_id = ?
+           AND p.organization_id = ?
+           AND l.item_type = ?
+           AND l.sync_mode = 'linked'`,
+      )
+      .bind(organizationId, organizationId, itemType)
+      .all<{
+        library_item_id: string;
+        project_id: string;
+        lifecycle_state: string;
+      }>();
+
+    const perItem = new Map<string, { allProjects: Set<string>; draftProjects: Set<string> }>();
+    for (const r of rows) {
+      let bucket = perItem.get(r.library_item_id);
+      if (!bucket) {
+        bucket = { allProjects: new Set(), draftProjects: new Set() };
+        perItem.set(r.library_item_id, bucket);
+      }
+      bucket.allProjects.add(r.project_id);
+      if (r.lifecycle_state === 'draft' || r.lifecycle_state === 'in_progress') {
+        bucket.draftProjects.add(r.project_id);
+      }
+    }
+
+    const result = new Map<string, { whereUsedCount: number; linkedDraftCount: number }>();
+    for (const [id, bucket] of perItem.entries()) {
+      result.set(id, {
+        whereUsedCount: bucket.allProjects.size,
+        linkedDraftCount: bucket.draftProjects.size,
+      });
+    }
+    return result;
+  }
+
+  async getLibraryItemWhereUsed(
+    actor: ActorIdentity,
+    libraryItemId: string,
+    itemType?: LibraryItemType,
+  ): Promise<LibraryWhereUsedEntry[]> {
+    const typeClause = itemType ? 'AND l.item_type = ?' : '';
+    const params = itemType
+      ? [actor.organizationId, actor.organizationId, libraryItemId, itemType]
+      : [actor.organizationId, actor.organizationId, libraryItemId];
+
+    const rows = await this.driver
+      .prepare(
+        `SELECT
+           l.project_id,
+           l.item_type,
+           l.project_item_id,
+           l.linked_version,
+           l.sync_mode,
+           l.updated_at,
+           p.style_code,
+           p.style_name,
+           p.lifecycle_state,
+           p.payload_json,
+           (SELECT COUNT(*) FROM submissions s WHERE s.project_id = p.id) AS submission_count
+         FROM project_library_links l
+         INNER JOIN projects p ON p.id = l.project_id
+         WHERE l.organization_id = ?
+           AND p.organization_id = ?
+           AND l.library_item_id = ?
+           ${typeClause}
+         ORDER BY p.updated_at DESC`,
+      )
+      .bind(...params)
+      .all<{
+        project_id: string;
+        item_type: LibraryItemType;
+        project_item_id: string;
+        linked_version: number;
+        sync_mode: 'linked' | 'detached';
+        updated_at: string;
+        style_code: string;
+        style_name: string;
+        lifecycle_state: TechPackProject['lifecycleState'];
+        payload_json: string;
+        submission_count: number;
+      }>();
+
+    const entries: LibraryWhereUsedEntry[] = [];
+    for (const r of rows) {
+      let projectItemCode = '';
+      try {
+        const parsed = JSON.parse(r.payload_json) as Partial<TechPackProject>;
+        if (r.item_type === 'material') {
+          const found = (parsed.materials ?? []).find((m) => m.id === r.project_item_id);
+          projectItemCode = found?.materialCode ?? '';
+        } else {
+          const found = (parsed.colorways ?? []).find((c) => c.id === r.project_item_id);
+          projectItemCode = found?.code ?? '';
+        }
+      } catch {
+        projectItemCode = '';
+      }
+
+      const isDraftEligible =
+        r.sync_mode === 'linked' && (r.lifecycle_state === 'draft' || r.lifecycle_state === 'in_progress');
+
+      entries.push({
+        projectId: r.project_id,
+        styleCode: r.style_code,
+        styleName: r.style_name,
+        lifecycleState: r.lifecycle_state,
+        isDraftEligible,
+        hasSubmittedSnapshot: Number(r.submission_count ?? 0) > 0,
+        projectItemId: r.project_item_id,
+        projectItemCode,
+        linkedVersion: Number(r.linked_version),
+        syncMode: r.sync_mode,
+        updatedAt: r.updated_at,
+      });
+    }
+    return entries;
+  }
+
+  async listLibraryMaterials(
+    actor: ActorIdentity,
+    filter?: { materialClass?: 'fabric' | 'trim'; search?: string; includeArchived?: boolean },
+  ): Promise<LibraryMaterialRecord[]> {
+    const clauses = ['organization_id = ?'];
+    const params: Array<string | number> = [actor.organizationId];
+
+    if (!filter?.includeArchived) {
+      clauses.push('is_archived = 0');
+    }
+    if (filter?.materialClass) {
+      clauses.push('material_class = ?');
+      params.push(filter.materialClass);
+    }
+
+    const rows = await this.driver
+      .prepare(
+        `SELECT id, organization_id, material_class, material_code, material_name,
+                version, is_archived, spec_json, created_by_user_id, updated_by_user_id,
+                created_at, updated_at
+         FROM library_materials
+         WHERE ${clauses.join(' AND ')}
+         ORDER BY updated_at DESC`,
+      )
+      .bind(...params)
+      .all<{
+        id: string;
+        organization_id: string;
+        material_class: 'fabric' | 'trim';
+        material_code: string;
+        material_name: string;
+        version: number;
+        is_archived: number;
+        spec_json: string;
+        created_by_user_id: string;
+        updated_by_user_id: string;
+        created_at: string;
+        updated_at: string;
+      }>();
+
+    const counts = await this.computeLibraryUsageCounts(actor.organizationId, 'material');
+    const q = filter?.search?.trim().toLowerCase() ?? '';
+    const out: LibraryMaterialRecord[] = [];
+
+    for (const r of rows) {
+      const spec = JSON.parse(r.spec_json);
+      const usage = counts.get(r.id) ?? { whereUsedCount: 0, linkedDraftCount: 0 };
+      const record = LibraryMaterialRecordSchema.parse({
+        id: r.id,
+        organizationId: r.organization_id,
+        materialClass: r.material_class,
+        materialCode: r.material_code,
+        materialName: r.material_name,
+        version: Number(r.version),
+        isArchived: Boolean(r.is_archived),
+        spec,
+        createdByUserId: r.created_by_user_id,
+        updatedByUserId: r.updated_by_user_id,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+        whereUsedCount: usage.whereUsedCount,
+        linkedDraftCount: usage.linkedDraftCount,
+      });
+
+      if (q) {
+        const haystack = [
+          record.materialCode,
+          record.materialName,
+          record.spec.supplierRef,
+          record.spec.supplierMaterialCode,
+          record.spec.compositionSummary.value ?? '',
+          record.spec.finishTreatment,
+          record.spec.notes,
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(q)) continue;
+      }
+      out.push(record);
+    }
+
+    return out;
+  }
+
+  async getLibraryMaterialById(actor: ActorIdentity, id: string): Promise<LibraryMaterialRecord> {
+    const row = await this.driver
+      .prepare(
+        `SELECT id, organization_id, material_class, material_code, material_name,
+                version, is_archived, spec_json, created_by_user_id, updated_by_user_id,
+                created_at, updated_at
+         FROM library_materials
+         WHERE id = ? AND organization_id = ?`,
+      )
+      .bind(id, actor.organizationId)
+      .first<{
+        id: string;
+        organization_id: string;
+        material_class: 'fabric' | 'trim';
+        material_code: string;
+        material_name: string;
+        version: number;
+        is_archived: number;
+        spec_json: string;
+        created_by_user_id: string;
+        updated_by_user_id: string;
+        created_at: string;
+        updated_at: string;
+      }>();
+
+    if (!row) {
+      throw new NotFoundError(`Library material "${id}" was not found.`);
+    }
+
+    const whereUsed = await this.getLibraryItemWhereUsed(actor, id, 'material');
+    const linked = whereUsed.filter((w) => w.syncMode === 'linked');
+    const uniqueProjects = new Set(linked.map((w) => w.projectId));
+    const uniqueDrafts = new Set(linked.filter((w) => w.isDraftEligible).map((w) => w.projectId));
+
+    return LibraryMaterialRecordSchema.parse({
+      id: row.id,
+      organizationId: row.organization_id,
+      materialClass: row.material_class,
+      materialCode: row.material_code,
+      materialName: row.material_name,
+      version: Number(row.version),
+      isArchived: Boolean(row.is_archived),
+      spec: JSON.parse(row.spec_json),
+      createdByUserId: row.created_by_user_id,
+      updatedByUserId: row.updated_by_user_id,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      whereUsedCount: uniqueProjects.size,
+      linkedDraftCount: uniqueDrafts.size,
+      whereUsed,
+    });
+  }
+
+  async createLibraryMaterial(actor: ActorIdentity, input: CreateLibraryMaterialInput): Promise<LibraryMaterialRecord> {
+    const parsed = CreateLibraryMaterialInputSchema.parse(input);
+    const materialClass = inferMaterialClass(parsed.spec);
+    const normalizedSpec = {
+      ...parsed.spec,
+      materialClass,
+      supportingAssetIds: [],
+    };
+    const nowIso = new Date().toISOString();
+    const id = `libmat_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+    await this.driver
+      .prepare(
+        `INSERT INTO library_materials (
+          id, organization_id, material_class, material_code, material_name,
+          version, is_archived, spec_json, created_by_user_id, updated_by_user_id,
+          created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        id,
+        actor.organizationId,
+        materialClass,
+        normalizedSpec.materialCode.trim(),
+        normalizedSpec.materialName.trim(),
+        JSON.stringify(normalizedSpec),
+        actor.userId,
+        actor.userId,
+        nowIso,
+        nowIso,
+      )
+      .run();
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'library.material_created',
+      summary: `Saved ${materialClass} ${normalizedSpec.materialCode} (${normalizedSpec.materialName}) to brand library`,
+      metadata: { libraryItemId: id, materialClass, materialCode: normalizedSpec.materialCode, version: 1 },
+    });
+
+    return this.getLibraryMaterialById(actor, id);
+  }
+
+  async updateLibraryMaterial(
+    actor: ActorIdentity,
+    id: string,
+    input: UpdateLibraryMaterialInput,
+  ): Promise<LibraryMaterialRecord> {
+    const existing = await this.getLibraryMaterialById(actor, id);
+    const parsed = UpdateLibraryMaterialInputSchema.parse(input);
+    const materialClass = inferMaterialClass(parsed.spec);
+    const normalizedSpec = {
+      ...parsed.spec,
+      materialClass,
+      supportingAssetIds: [],
+    };
+    const nextVersion = existing.version + 1;
+    const nowIso = new Date().toISOString();
+
+    await this.driver
+      .prepare(
+        `UPDATE library_materials
+         SET material_class = ?,
+             material_code = ?,
+             material_name = ?,
+             version = ?,
+             spec_json = ?,
+             updated_by_user_id = ?,
+             updated_at = ?
+         WHERE id = ? AND organization_id = ?`,
+      )
+      .bind(
+        materialClass,
+        normalizedSpec.materialCode.trim(),
+        normalizedSpec.materialName.trim(),
+        nextVersion,
+        JSON.stringify(normalizedSpec),
+        actor.userId,
+        nowIso,
+        id,
+        actor.organizationId,
+      )
+      .run();
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'library.material_updated',
+      summary: `Updated library ${materialClass} ${normalizedSpec.materialCode} to v${nextVersion}`,
+      metadata: { libraryItemId: id, materialClass, version: nextVersion },
+    });
+
+    return this.getLibraryMaterialById(actor, id);
+  }
+
+  async archiveLibraryMaterial(actor: ActorIdentity, id: string, archived = true): Promise<LibraryMaterialRecord> {
+    const existing = await this.getLibraryMaterialById(actor, id);
+    const nowIso = new Date().toISOString();
+
+    await this.driver
+      .prepare(
+        `UPDATE library_materials
+         SET is_archived = ?, updated_by_user_id = ?, updated_at = ?
+         WHERE id = ? AND organization_id = ?`,
+      )
+      .bind(archived ? 1 : 0, actor.userId, nowIso, id, actor.organizationId)
+      .run();
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'library.material_archived',
+      summary: `${archived ? 'Archived' : 'Restored'} library material ${existing.materialCode}`,
+      metadata: { libraryItemId: id, archived },
+    });
+
+    return this.getLibraryMaterialById(actor, id);
+  }
+
+  async listLibraryColorways(
+    actor: ActorIdentity,
+    filter?: { search?: string; includeArchived?: boolean },
+  ): Promise<LibraryColorwayRecord[]> {
+    const clauses = ['organization_id = ?'];
+    const params: Array<string | number> = [actor.organizationId];
+
+    if (!filter?.includeArchived) {
+      clauses.push('is_archived = 0');
+    }
+
+    const rows = await this.driver
+      .prepare(
+        `SELECT id, organization_id, code, name, pantone_or_color_ref, hex_preview,
+                version, is_archived, spec_json, created_by_user_id, updated_by_user_id,
+                created_at, updated_at
+         FROM library_colorways
+         WHERE ${clauses.join(' AND ')}
+         ORDER BY updated_at DESC`,
+      )
+      .bind(...params)
+      .all<{
+        id: string;
+        organization_id: string;
+        code: string;
+        name: string;
+        pantone_or_color_ref: string;
+        hex_preview: string | null;
+        version: number;
+        is_archived: number;
+        spec_json: string;
+        created_by_user_id: string;
+        updated_by_user_id: string;
+        created_at: string;
+        updated_at: string;
+      }>();
+
+    const counts = await this.computeLibraryUsageCounts(actor.organizationId, 'colorway');
+    const q = filter?.search?.trim().toLowerCase() ?? '';
+    const out: LibraryColorwayRecord[] = [];
+
+    for (const r of rows) {
+      const spec = JSON.parse(r.spec_json);
+      const usage = counts.get(r.id) ?? { whereUsedCount: 0, linkedDraftCount: 0 };
+      const record = LibraryColorwayRecordSchema.parse({
+        id: r.id,
+        organizationId: r.organization_id,
+        code: r.code,
+        name: r.name,
+        pantoneOrColorRef: r.pantone_or_color_ref,
+        hexPreview: r.hex_preview,
+        version: Number(r.version),
+        isArchived: Boolean(r.is_archived),
+        spec,
+        createdByUserId: r.created_by_user_id,
+        updatedByUserId: r.updated_by_user_id,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+        whereUsedCount: usage.whereUsedCount,
+        linkedDraftCount: usage.linkedDraftCount,
+      });
+
+      if (q) {
+        const haystack = [record.code, record.name, record.pantoneOrColorRef, record.spec.notes]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(q)) continue;
+      }
+      out.push(record);
+    }
+
+    return out;
+  }
+
+  async getLibraryColorwayById(actor: ActorIdentity, id: string): Promise<LibraryColorwayRecord> {
+    const row = await this.driver
+      .prepare(
+        `SELECT id, organization_id, code, name, pantone_or_color_ref, hex_preview,
+                version, is_archived, spec_json, created_by_user_id, updated_by_user_id,
+                created_at, updated_at
+         FROM library_colorways
+         WHERE id = ? AND organization_id = ?`,
+      )
+      .bind(id, actor.organizationId)
+      .first<{
+        id: string;
+        organization_id: string;
+        code: string;
+        name: string;
+        pantone_or_color_ref: string;
+        hex_preview: string | null;
+        version: number;
+        is_archived: number;
+        spec_json: string;
+        created_by_user_id: string;
+        updated_by_user_id: string;
+        created_at: string;
+        updated_at: string;
+      }>();
+
+    if (!row) {
+      throw new NotFoundError(`Library colorway "${id}" was not found.`);
+    }
+
+    const whereUsed = await this.getLibraryItemWhereUsed(actor, id, 'colorway');
+    const linked = whereUsed.filter((w) => w.syncMode === 'linked');
+    const uniqueProjects = new Set(linked.map((w) => w.projectId));
+    const uniqueDrafts = new Set(linked.filter((w) => w.isDraftEligible).map((w) => w.projectId));
+
+    return LibraryColorwayRecordSchema.parse({
+      id: row.id,
+      organizationId: row.organization_id,
+      code: row.code,
+      name: row.name,
+      pantoneOrColorRef: row.pantone_or_color_ref,
+      hexPreview: row.hex_preview,
+      version: Number(row.version),
+      isArchived: Boolean(row.is_archived),
+      spec: JSON.parse(row.spec_json),
+      createdByUserId: row.created_by_user_id,
+      updatedByUserId: row.updated_by_user_id,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      whereUsedCount: uniqueProjects.size,
+      linkedDraftCount: uniqueDrafts.size,
+      whereUsed,
+    });
+  }
+
+  async createLibraryColorway(actor: ActorIdentity, input: CreateLibraryColorwayInput): Promise<LibraryColorwayRecord> {
+    const parsed = CreateLibraryColorwayInputSchema.parse(input);
+    const normalizedSpec = {
+      ...parsed.spec,
+      materialColorMappings: undefined,
+      trimColorMappings: undefined,
+      labDips: undefined,
+      supportingAssetIds: undefined,
+    };
+    const nowIso = new Date().toISOString();
+    const id = `libcw_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+    await this.driver
+      .prepare(
+        `INSERT INTO library_colorways (
+          id, organization_id, code, name, pantone_or_color_ref, hex_preview,
+          version, is_archived, spec_json, created_by_user_id, updated_by_user_id,
+          created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        id,
+        actor.organizationId,
+        normalizedSpec.code.trim(),
+        normalizedSpec.name.trim(),
+        normalizedSpec.pantoneOrColorRef.value ?? '',
+        normalizedSpec.hexPreview ?? null,
+        JSON.stringify(normalizedSpec),
+        actor.userId,
+        actor.userId,
+        nowIso,
+        nowIso,
+      )
+      .run();
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'library.colorway_created',
+      summary: `Saved colorway ${normalizedSpec.code} (${normalizedSpec.name}) to brand library`,
+      metadata: { libraryItemId: id, code: normalizedSpec.code, version: 1 },
+    });
+
+    return this.getLibraryColorwayById(actor, id);
+  }
+
+  async updateLibraryColorway(
+    actor: ActorIdentity,
+    id: string,
+    input: UpdateLibraryColorwayInput,
+  ): Promise<LibraryColorwayRecord> {
+    const existing = await this.getLibraryColorwayById(actor, id);
+    const parsed = UpdateLibraryColorwayInputSchema.parse(input);
+    const normalizedSpec = {
+      ...parsed.spec,
+      materialColorMappings: undefined,
+      trimColorMappings: undefined,
+      labDips: undefined,
+      supportingAssetIds: undefined,
+    };
+    const nextVersion = existing.version + 1;
+    const nowIso = new Date().toISOString();
+
+    await this.driver
+      .prepare(
+        `UPDATE library_colorways
+         SET code = ?,
+             name = ?,
+             pantone_or_color_ref = ?,
+             hex_preview = ?,
+             version = ?,
+             spec_json = ?,
+             updated_by_user_id = ?,
+             updated_at = ?
+         WHERE id = ? AND organization_id = ?`,
+      )
+      .bind(
+        normalizedSpec.code.trim(),
+        normalizedSpec.name.trim(),
+        normalizedSpec.pantoneOrColorRef.value ?? '',
+        normalizedSpec.hexPreview ?? null,
+        nextVersion,
+        JSON.stringify(normalizedSpec),
+        actor.userId,
+        nowIso,
+        id,
+        actor.organizationId,
+      )
+      .run();
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'library.colorway_updated',
+      summary: `Updated library colorway ${normalizedSpec.code} to v${nextVersion}`,
+      metadata: { libraryItemId: id, version: nextVersion },
+    });
+
+    return this.getLibraryColorwayById(actor, id);
+  }
+
+  async archiveLibraryColorway(actor: ActorIdentity, id: string, archived = true): Promise<LibraryColorwayRecord> {
+    const existing = await this.getLibraryColorwayById(actor, id);
+    const nowIso = new Date().toISOString();
+
+    await this.driver
+      .prepare(
+        `UPDATE library_colorways
+         SET is_archived = ?, updated_by_user_id = ?, updated_at = ?
+         WHERE id = ? AND organization_id = ?`,
+      )
+      .bind(archived ? 1 : 0, actor.userId, nowIso, id, actor.organizationId)
+      .run();
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'library.colorway_archived',
+      summary: `${archived ? 'Archived' : 'Restored'} library colorway ${existing.code}`,
+      metadata: { libraryItemId: id, archived },
+    });
+
+    return this.getLibraryColorwayById(actor, id);
+  }
+
+  /**
+   * Propagates a brand library material or colorway to all linked draft (`draft` / `in_progress`)
+   * tech packs in `actor.organizationId`. Respects optimistic concurrency via `updateProject`,
+   * refreshes synced BOM entries for materials, skips detached copies and submitted/reviewed/archived
+   * projects, and NEVER modifies `submissions.immutable_payload_json` or `project_revisions.snapshot_json`.
+   */
+  async propagateLibraryItem(
+    actor: ActorIdentity,
+    libraryItemId: string,
+    options?: PropagateLibraryItemInput,
+  ): Promise<PropagateLibraryItemResult> {
+    const parsedOptions = PropagateLibraryItemInputSchema.parse(options ?? {});
+
+    let itemType: LibraryItemType | null = parsedOptions.itemType ?? null;
+    let materialRecord: LibraryMaterialRecord | null = null;
+    let colorwayRecord: LibraryColorwayRecord | null = null;
+
+    if (!itemType || itemType === 'material') {
+      try {
+        materialRecord = await this.getLibraryMaterialById(actor, libraryItemId);
+        itemType = 'material';
+      } catch (err) {
+        if (!(err instanceof NotFoundError) || itemType === 'material') throw err;
+      }
+    }
+
+    if (!materialRecord && (!itemType || itemType === 'colorway')) {
+      colorwayRecord = await this.getLibraryColorwayById(actor, libraryItemId);
+      itemType = 'colorway';
+    }
+
+    const libraryVersion = materialRecord?.version ?? colorwayRecord?.version;
+    if (!itemType || libraryVersion === undefined) {
+      throw new NotFoundError(`Library item "${libraryItemId}" was not found.`);
+    }
+    const whereUsed = await this.getLibraryItemWhereUsed(actor, libraryItemId, itemType);
+    const targetProjectFilter = parsedOptions.projectIds ? new Set(parsedOptions.projectIds) : null;
+
+    // Deduplicate by projectId while tracking whether any linked entry exists
+    const projectIds = Array.from(
+      new Set(whereUsed.map((w) => w.projectId).filter((pid) => !targetProjectFilter || targetProjectFilter.has(pid))),
+    );
+
+    const updatedProjectIds: string[] = [];
+    const skippedProjects: PropagateLibraryItemResult['skippedProjects'] = [];
+
+    for (const projectId of projectIds) {
+      const row = await this.driver
+        .prepare('SELECT payload_json FROM projects WHERE id = ? AND organization_id = ?')
+        .bind(projectId, actor.organizationId)
+        .first<{ payload_json: string }>();
+
+      if (!row) {
+        skippedProjects.push({ projectId, styleCode: '', reason: 'not_found' });
+        continue;
+      }
+
+      const existing = migrateProjectSchema(JSON.parse(row.payload_json));
+      if (
+        existing.organizationId !== actor.organizationId ||
+        !identityAccessService.canMutateProject(actor, existing)
+      ) {
+        skippedProjects.push({
+          projectId,
+          styleCode: existing.style.styleCode,
+          reason: 'unauthorized',
+        });
+        continue;
+      }
+
+      if (!isProjectEligibleForPropagation(existing)) {
+        skippedProjects.push({
+          projectId,
+          styleCode: existing.style.styleCode,
+          reason: 'not_draft',
+        });
+        continue;
+      }
+
+      const nowIso = new Date().toISOString();
+      let nextProject: TechPackProject | null = null;
+
+      if (itemType === 'material' && materialRecord) {
+        const targetMaterial = materialRecord;
+        let matchedLinked = 0;
+        const nextMaterials = (existing.materials ?? []).map((mat) => {
+          if (mat.libraryItemId === libraryItemId && mat.syncMode !== 'detached') {
+            matchedLinked += 1;
+            return applyLibraryMaterialToLinkedItem(mat, targetMaterial);
+          }
+          return mat;
+        });
+
+        if (matchedLinked === 0) {
+          skippedProjects.push({
+            projectId,
+            styleCode: existing.style.styleCode,
+            reason: 'detached',
+          });
+          continue;
+        }
+
+        nextProject = syncBomEntriesFromMaterials(
+          {
+            ...existing,
+            materials: nextMaterials,
+            updatedAt: nowIso,
+          },
+          actor.userId,
+          nowIso,
+        );
+      } else if (itemType === 'colorway' && colorwayRecord) {
+        const targetColorway = colorwayRecord;
+        let matchedLinked = 0;
+        const nextColorways = (existing.colorways ?? []).map((cw) => {
+          if (cw.libraryItemId === libraryItemId && cw.syncMode !== 'detached') {
+            matchedLinked += 1;
+            return applyLibraryColorwayToLinkedItem(cw, targetColorway);
+          }
+          return cw;
+        });
+
+        if (matchedLinked === 0) {
+          skippedProjects.push({
+            projectId,
+            styleCode: existing.style.styleCode,
+            reason: 'detached',
+          });
+          continue;
+        }
+
+        nextProject = {
+          ...existing,
+          colorways: nextColorways,
+          updatedAt: nowIso,
+        };
+      }
+
+      if (!nextProject) continue;
+
+      try {
+        await this.updateProject(actor, {
+          project: nextProject,
+          expectedRevision: existing.revisionNumber,
+          expectedUpdatedAt: existing.updatedAt,
+          saveRevisionSnapshot: false,
+        });
+        updatedProjectIds.push(projectId);
+      } catch (err) {
+        if (err instanceof OptimisticConcurrencyError) {
+          skippedProjects.push({
+            projectId,
+            styleCode: existing.style.styleCode,
+            reason: 'concurrency_conflict',
+          });
+        } else {
+          throw err;
+        }
+      }
+    }
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'library.item_propagated',
+      summary: `Propagated library ${itemType} ${libraryItemId} (v${libraryVersion}) to ${updatedProjectIds.length} draft style(s)`,
+      metadata: {
+        libraryItemId,
+        itemType,
+        libraryVersion,
+        updatedProjectIds,
+        skippedProjects,
+      },
+    });
+
+    return {
+      libraryItemId,
+      itemType,
+      libraryVersion,
+      updatedProjectIds,
+      skippedProjects,
+    };
   }
 }

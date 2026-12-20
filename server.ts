@@ -1,67 +1,23 @@
-import { resolveAutoBackupTarget, resolveStudioStorage, studioLockPath } from './src/server/storagePaths';
 import { AutoBackupService } from './src/server/autoBackupService';
 import { getScanRecognitionAvailability } from './src/server/scanRecognition';
+import { resolveAutoBackupTarget, resolveStudioStorage, studioLockPath } from './src/server/storagePaths';
 import 'dotenv/config';
-import compression from 'compression';
 import crypto from 'node:crypto';
-import express, { Express, Request, Response } from 'express';
-import path from 'node:path';
-import { createServer as createViteServer } from 'vite';
-import { migrateProjectSchema } from './src/domain/schemas';
-import { CostingSheetSchema } from './src/domain/costingSchemas';
-import { buildBomCsv, buildTechPackExcelWorkbook } from './src/domain/excelExportEngine';
-import { FactoryEngineeringOverlaySchema } from './src/domain/factoryOverlaySchemas';
-import { validateTechPackProject } from './src/domain/validationEngine';
-import { buildProjectAssetsZip } from './src/server/artworkBundleService';
-import { ProjectAssetStorageService } from './src/server/assetStorageService';
-import {
-  EphemeralFilesystemR2Driver,
-  IR2CompatibleObjectStorageDriver,
-} from './src/server/cloudStorageAbstraction';
-import {
-  AccountSessionService,
-  parseCookiesHeader,
-  serializeClearSessionCookie,
-  serializeSessionCookie,
-  SESSION_COOKIE_NAME,
-  verifyCsrfAndOrigin,
-} from './src/server/securityService';
-import {
-  NotFoundError,
-  OptimisticConcurrencyError,
-  SqliteTechPackStore,
-} from './src/server/sqliteRepository';
-import {
-  InvalidWorkflowTransitionError,
-  SubmissionWorkflowService,
-} from './src/server/submissionWorkflowService';
-import {
-  AuthenticationError,
-  AuthorizationError,
-  CsrfValidationError,
-  DEV_FIXTURE_IDENTITIES,
-  identityAccessService,
-  isDevAuthFixturesAllowed,
-  RateLimitError,
-  resolveDevelopmentActor,
-} from './src/services/authService';
 import fs from 'node:fs';
-import { backupRestoreService } from './src/services/backupService';
+import path from 'node:path';
+import compression from 'compression';
+import express, { type Express, type Request, type Response } from 'express';
+import { createServer as createViteServer } from 'vite';
+import { BrandCostingSheetSchema, CostingSheetSchema } from './src/domain/costingSchemas';
+import { buildBomCsv, buildPomCsv, buildTechPackExcelWorkbook } from './src/domain/excelExportEngine';
+import { FactoryEngineeringOverlaySchema } from './src/domain/factoryOverlaySchemas';
 import {
-  ActorIdentity,
-  CreateTemplateDraftInput,
-  InstantiateProjectFromTemplateInput,
-  ProjectListEntry,
-  ProjectListFilter,
-  TemplateListFilter,
-  UpdateTemplateDraftInput,
-} from './src/services/contracts';
-import { drawingDocumentService } from './src/services/drawingAdapter';
-import { devBackupRecoveryService } from './src/server/devBackupService';
-import {
-  DEFAULT_INVITATION_TTL_HOURS,
-  DEFAULT_SESSION_TTL_HOURS,
-} from './src/server/securityService';
+  decodeSpreadsheetText,
+  executeNonAiOcr,
+  inspectOnboardingImportDocument,
+  parseUploadedDocumentBuffer,
+  proposeColumnMappings,
+} from './src/domain/importEngine';
 import {
   BatchImportCommitRequestSchema,
   BatchImportPreviewRequestSchema,
@@ -72,18 +28,56 @@ import {
   MAX_IMPORT_FILE_BYTES,
 } from './src/domain/importSchemas';
 import {
-  decodeSpreadsheetText,
-  executeNonAiOcr,
-  inspectOnboardingImportDocument,
-  parseUploadedDocumentBuffer,
-  proposeColumnMappings,
-} from './src/domain/importEngine';
-import {
   BUILT_IN_PDF_PRESETS,
-  createDefaultPdfConfigurationForPreset,
   PdfDocumentConfigurationSchema,
   PdfPublishRequestSchema,
 } from './src/domain/pdfPublishingSchemas';
+import { validateTechPackProject } from './src/domain/validationEngine';
+import { buildProjectAssetsZip } from './src/server/artworkBundleService';
+import { ProjectAssetStorageService } from './src/server/assetStorageService';
+import {
+  buildBatchCollectionSummaryExcel,
+  buildBatchExportZip,
+  buildBatchLineSheetPdf,
+} from './src/server/batchExportService';
+import {
+  EphemeralFilesystemR2Driver,
+  type IR2CompatibleObjectStorageDriver,
+} from './src/server/cloudStorageAbstraction';
+import { devBackupRecoveryService } from './src/server/devBackupService';
+import {
+  AccountSessionService,
+  DEFAULT_INVITATION_TTL_HOURS,
+  DEFAULT_SESSION_TTL_HOURS,
+  parseCookiesHeader,
+  SESSION_COOKIE_NAME,
+  serializeClearSessionCookie,
+  serializeSessionCookie,
+  verifyCsrfAndOrigin,
+} from './src/server/securityService';
+import { NotFoundError, OptimisticConcurrencyError, SqliteTechPackStore } from './src/server/sqliteRepository';
+import { InvalidWorkflowTransitionError, SubmissionWorkflowService } from './src/server/submissionWorkflowService';
+import {
+  AuthenticationError,
+  AuthorizationError,
+  CsrfValidationError,
+  DEV_FIXTURE_IDENTITIES,
+  identityAccessService,
+  isDevAuthFixturesAllowed,
+  RateLimitError,
+  resolveDevelopmentActor,
+} from './src/services/authService';
+import { backupRestoreService } from './src/services/backupService';
+import type {
+  ActorIdentity,
+  CreateTemplateDraftInput,
+  InstantiateProjectFromTemplateInput,
+  ProjectListEntry,
+  ProjectListFilter,
+  TemplateListFilter,
+  UpdateTemplateDraftInput,
+} from './src/services/contracts';
+import { drawingDocumentService } from './src/services/drawingAdapter';
 
 const VECTORCRAFT_VERSION = '0.25.3';
 const VECTORCRAFT_CHECKSUM = '5b51e4b63f54f1e624beba2a65ed7570eac5d14998849bddfdf9d2ca398e4e24';
@@ -94,9 +88,11 @@ function vectorCraftDirectory(env: NodeJS.ProcessEnv) {
 
 function vectorCraftInstalled(directory: string): boolean {
   try {
-    return fs.readFileSync(path.join(directory, '.run-verified-release'), 'utf8').trim() === VECTORCRAFT_CHECKSUM &&
+    return (
+      fs.readFileSync(path.join(directory, '.run-verified-release'), 'utf8').trim() === VECTORCRAFT_CHECKSUM &&
       fs.statSync(path.join(directory, 'index.html')).isFile() &&
-      fs.readdirSync(directory).some(file => file.endsWith('.wasm'));
+      fs.readdirSync(directory).some((file) => file.endsWith('.wasm'))
+    );
   } catch {
     return false;
   }
@@ -117,16 +113,8 @@ export const autoBackupService = AUTO_BACKUP_TARGET.enabled
   ? new AutoBackupService({ databasePath: DB_PATH, attachmentsDir: R2_DIR, directory: AUTO_BACKUP_TARGET.directory })
   : null;
 export const authAccountService = new AccountSessionService(store.driver);
-export const assetStorageService = new ProjectAssetStorageService(
-  store.driver,
-  r2PreviewStore,
-  store
-);
-export const submissionWorkflowService = new SubmissionWorkflowService(
-  store,
-  r2PreviewStore,
-  authAccountService
-);
+export const assetStorageService = new ProjectAssetStorageService(store.driver, r2PreviewStore, store);
+export const submissionWorkflowService = new SubmissionWorkflowService(store, r2PreviewStore, authAccountService);
 if (isDevAuthFixturesAllowed()) store.seedDevelopmentStarterIfEmpty();
 
 export interface ResolvedRequestAuthContext {
@@ -154,7 +142,7 @@ export interface ResolvedRequestAuthContext {
 export async function resolveRequestAuthContext(
   req: Request,
   accountSvc: AccountSessionService = authAccountService,
-  env: NodeJS.ProcessEnv = process.env
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<ResolvedRequestAuthContext> {
   const cookies = parseCookiesHeader(req.header('cookie'));
   const rawSessionToken = cookies[SESSION_COOKIE_NAME];
@@ -163,7 +151,7 @@ export async function resolveRequestAuthContext(
     const validated = await accountSvc.validateSessionToken(rawSessionToken);
     if (!validated) {
       throw new AuthenticationError(
-        'Your session has expired, been revoked, or your account has been suspended. Please sign in again.'
+        'Your session has expired, been revoked, or your account has been suspended. Please sign in again.',
       );
     }
 
@@ -185,12 +173,11 @@ export async function resolveRequestAuthContext(
 
   if (!isDevAuthFixturesAllowed(env)) {
     throw new AuthenticationError(
-      'Authentication required: please sign in with an active RUN APPAREL Tech Pack Studio account.'
+      'Authentication required: please sign in with an active RUN APPAREL Tech Pack Studio account.',
     );
   }
 
-  const fixtureHeader =
-    req.header('x-dev-actor-fixture') || (req.query.actor as string | undefined);
+  const fixtureHeader = req.header('x-dev-actor-fixture') || (req.query.actor as string | undefined);
   const devActor = resolveDevelopmentActor(fixtureHeader, env);
   return {
     actor: devActor,
@@ -223,7 +210,8 @@ function mayShowTestResetCode(req: Request, env: NodeJS.ProcessEnv): boolean {
 }
 
 const INTERNAL_ERROR_CODE_RE = /^(ERR_SQLITE|SQLITE_|ENOENT|EACCES|EPERM|EISDIR|EMFILE|ENOSPC|ECONNREFUSED|ETIMEDOUT)/i;
-const INTERNAL_LEAK_MESSAGE_RE = /(SQLITE_[A-Z_]+|no such table|no such column|FOREIGN KEY constraint|database is locked|node:sqlite|\/Users\/|\/var\/|\/etc\/|C:\\\\)/i;
+const INTERNAL_LEAK_MESSAGE_RE =
+  /(SQLITE_[A-Z_]+|no such table|no such column|FOREIGN KEY constraint|database is locked|node:sqlite|\/Users\/|\/var\/|\/etc\/|C:\\\\)/i;
 
 function isUnexpectedInternalError(err: unknown): boolean {
   if (!(err instanceof Error)) return true;
@@ -291,14 +279,18 @@ export function handleApiError(res: Response, err: unknown): void {
   res.status(400).json({ error: message, code: 'BAD_REQUEST' });
 }
 
-function sendSubmissionPdf(req: Request, res: Response, pdf: {
-  fileName: string;
-  sha256Hex: string;
-  sizeBytes: number;
-  pageCount: number | null;
-  statusLabel?: string | null;
-  pdfBytes: Uint8Array;
-}) {
+function sendSubmissionPdf(
+  req: Request,
+  res: Response,
+  pdf: {
+    fileName: string;
+    sha256Hex: string;
+    sizeBytes: number;
+    pageCount: number | null;
+    statusLabel?: string | null;
+    pdfBytes: Uint8Array;
+  },
+) {
   res.setHeader('Cache-Control', 'private, no-store, max-age=0');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
@@ -330,20 +322,20 @@ export function createTechPackExpressApp(options?: {
   autoBackup?: AutoBackupService | null;
   env?: NodeJS.ProcessEnv;
 }): Express {
-  const activeAutoBackup = options && 'autoBackup' in options ? options.autoBackup ?? null : autoBackupService;
+  const activeAutoBackup = options && 'autoBackup' in options ? (options.autoBackup ?? null) : autoBackupService;
   const activeStore = options?.projectStore ?? store;
   const activeR2 = options?.r2Driver ?? r2PreviewStore;
   const env = options?.env ?? process.env;
-  const activeAccountSvc =
-    options?.accountService ?? new AccountSessionService(activeStore.driver, { env });
+  const activeAccountSvc = options?.accountService ?? new AccountSessionService(activeStore.driver, { env });
   const emailDeliveryMode = activeAccountSvc.emailAdapter.isProductionProviderVerified
-    ? 'email' : env.NODE_ENV === 'production' ? 'unavailable' : 'development_outbox';
+    ? 'email'
+    : env.NODE_ENV === 'production'
+      ? 'unavailable'
+      : 'development_outbox';
   const activeAssetSvc =
-    options?.assetService ??
-    new ProjectAssetStorageService(activeStore.driver, activeR2, activeStore);
+    options?.assetService ?? new ProjectAssetStorageService(activeStore.driver, activeR2, activeStore);
   const activeWorkflowSvc =
-    options?.workflowService ??
-    new SubmissionWorkflowService(activeStore, activeR2, activeAccountSvc);
+    options?.workflowService ?? new SubmissionWorkflowService(activeStore, activeR2, activeAccountSvc);
 
   const app = express();
   app.disable('x-powered-by');
@@ -364,15 +356,79 @@ export function createTechPackExpressApp(options?: {
     next();
   });
 
-  // 1. System, Database Abstraction & Authentication Status
-  app.get('/api/v1/system/status', async (req, res) => {
+  const apiRoute =
+    (handler: (req: Request<Record<string, string>>, res: Response) => Promise<void> | void) =>
+    async (req: Request<Record<string, string>>, res: Response): Promise<void> => {
+      try {
+        await handler(req, res);
+      } catch (err) {
+        handleApiError(res, err);
+      }
+    };
+
+  const authedRoute = (
+    handler: (req: Request<Record<string, string>>, res: Response, actor: ActorIdentity) => Promise<void> | void,
+  ) =>
+    apiRoute(async (req, res) => {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      await handler(req, res, actor);
+    });
+
+  const sendSessionAuthResponse = (
+    req: Request,
+    res: Response,
+    result: {
+      rawSessionToken: string;
+      user: unknown;
+      csrfToken: string;
+      sessionId: string;
+    },
+    statusCode = 200,
+  ): void => {
+    res.setHeader(
+      'Set-Cookie',
+      serializeSessionCookie(result.rawSessionToken, {
+        isSecureContext: isRequestHttps(req, env),
+      }),
+    );
+    res.status(statusCode).json({
+      user: result.user,
+      csrfToken: result.csrfToken,
+      sessionId: result.sessionId,
+    });
+  };
+
+  const resolveTemplateViewerActor = async (req: Request): Promise<ActorIdentity> => {
     try {
-      const diag = activeStore.getDiagnostics();
+      const ctx = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      return ctx.actor;
+    } catch (authErr) {
+      if (authErr instanceof AuthenticationError && isDevAuthFixturesAllowed(env)) {
+        return DEV_FIXTURE_IDENTITIES.customer_alpha;
+      }
+      throw authErr;
+    }
+  };
+
+  const formatBootstrapStatus = (
+    status: Awaited<ReturnType<typeof activeAccountSvc.getBootstrapStatus>>,
+    includeAdminDetails: boolean,
+  ) =>
+    includeAdminDetails
+      ? status
+      : {
+          isBootstrapped: status.isBootstrapped,
+          bootstrapTokenConfigured: status.bootstrapTokenConfigured,
+        };
+
+  // 1. System, Database Abstraction & Authentication Status
+  app.get(
+    '/api/v1/system/status',
+    apiRoute(async (req, res) => {
       const bootstrapStatus = await activeAccountSvc.getBootstrapStatus(env);
       const devFixturesEnabled = isDevAuthFixturesAllowed(env);
 
-      let authMode: 'session_cookie' | 'development_fixture_preview' | 'unauthenticated' =
-        'unauthenticated';
+      let authMode: 'session_cookie' | 'development_fixture_preview' | 'unauthenticated' = 'unauthenticated';
       let activeActor: ActorIdentity | null = null;
       let csrfToken: string | undefined;
 
@@ -389,26 +445,48 @@ export function createTechPackExpressApp(options?: {
           res.setHeader('Set-Cookie', serializeClearSessionCookie(isRequestHttps(req, env)));
         }
       } else if (devFixturesEnabled) {
-        const fixtureHeader =
-          req.header('x-dev-actor-fixture') || (req.query.actor as string | undefined);
+        const fixtureHeader = req.header('x-dev-actor-fixture') || (req.query.actor as string | undefined);
         activeActor = resolveDevelopmentActor(fixtureHeader, env);
         authMode = 'development_fixture_preview';
       }
 
+      const isAdmin = activeActor?.role === 'admin';
+      const baseResponse = {
+        product: 'RUN APPAREL Tech Pack Studio',
+        emailDeliveryMode,
+        authenticated: authMode === 'session_cookie',
+        authMode,
+        csrfToken,
+        devAuthFixturesEnabled: devFixturesEnabled,
+        bootstrapStatus: formatBootstrapStatus(bootstrapStatus, isAdmin),
+        activeActor,
+        availableDevFixtures: devFixturesEnabled
+          ? Object.entries(DEV_FIXTURE_IDENTITIES).map(([key, val]) => ({
+              key,
+              ...val,
+            }))
+          : [],
+      };
+
+      if (!isAdmin) {
+        res.json(baseResponse);
+        return;
+      }
+
+      const diag = activeStore.getDiagnostics();
       const configuredInvitationTtlHours = Math.max(
         1,
         Number.parseInt(env.INVITATION_TTL_HOURS || String(DEFAULT_INVITATION_TTL_HOURS), 10) ||
-          DEFAULT_INVITATION_TTL_HOURS
+          DEFAULT_INVITATION_TTL_HOURS,
       );
       const configuredSessionTtlHours = Math.max(
         1,
-        Number.parseInt(env.SESSION_TTL_HOURS || String(DEFAULT_SESSION_TTL_HOURS), 10) ||
-          DEFAULT_SESSION_TTL_HOURS
+        Number.parseInt(env.SESSION_TTL_HOURS || String(DEFAULT_SESSION_TTL_HOURS), 10) || DEFAULT_SESSION_TTL_HOURS,
       );
       const vectorCraftWasmReady = vectorCraftInstalled(vectorCraftDirectory(env));
 
       res.json({
-        product: 'RUN APPAREL Tech Pack Studio',
+        ...baseResponse,
         milestone:
           'Milestone 9 — Secure Customer Submissions, Technical Review, Structured Feedback & Immutable Snapshots',
         templateLibrarySummary: activeStore.getTemplateCatalogSummarySync(),
@@ -420,7 +498,6 @@ export function createTechPackExpressApp(options?: {
         dataLossDisclaimer: diag.dataLossDisclaimer,
         r2AssetAdapter: activeR2.driverName,
         emailDeliveryAdapter: activeAccountSvc.emailAdapter.adapterName,
-        emailDeliveryMode,
         invitationTtlHours: configuredInvitationTtlHours,
         sessionTtlHours: configuredSessionTtlHours,
         drawingEngine: {
@@ -430,31 +507,18 @@ export function createTechPackExpressApp(options?: {
         },
         tablesInitialized: diag.tablesInitialized,
         appliedMigrations: diag.appliedMigrations,
-        authenticated: authMode === 'session_cookie',
-        authMode,
-        csrfToken,
-        devAuthFixturesEnabled: devFixturesEnabled,
-        bootstrapStatus,
-        activeActor,
-        availableDevFixtures: devFixturesEnabled
-          ? Object.entries(DEV_FIXTURE_IDENTITIES).map(([key, val]) => ({
-              key,
-              ...val,
-            }))
-          : [],
       });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // ============================================================================
   // AUTHENTICATION, INVITATIONS, SESSIONS, BOOTSTRAP & ACCOUNT RECOVERY ROUTES
   // ============================================================================
 
   // Inspect current session state
-  app.get('/api/v1/auth/session', async (req, res) => {
-    try {
+  app.get(
+    '/api/v1/auth/session',
+    apiRoute(async (req, res) => {
       const bootstrapStatus = await activeAccountSvc.getBootstrapStatus(env);
       const devFixturesEnabled = isDevAuthFixturesAllowed(env);
       const cookies = parseCookiesHeader(req.header('cookie'));
@@ -468,7 +532,7 @@ export function createTechPackExpressApp(options?: {
             authenticated: false,
             authMode: 'unauthenticated',
             devAuthFixturesEnabled: devFixturesEnabled,
-            bootstrapStatus,
+            bootstrapStatus: formatBootstrapStatus(bootstrapStatus, false),
             error: 'Session expired, revoked, or account suspended.',
           });
           return;
@@ -481,21 +545,20 @@ export function createTechPackExpressApp(options?: {
           csrfToken: validated.csrfToken,
           activeSessions,
           devAuthFixturesEnabled: devFixturesEnabled,
-          bootstrapStatus,
+          bootstrapStatus: formatBootstrapStatus(bootstrapStatus, validated.actor.role === 'admin'),
         });
         return;
       }
 
       if (devFixturesEnabled) {
-        const fixtureHeader =
-          req.header('x-dev-actor-fixture') || (req.query.actor as string | undefined);
+        const fixtureHeader = req.header('x-dev-actor-fixture') || (req.query.actor as string | undefined);
         const actor = resolveDevelopmentActor(fixtureHeader, env);
         res.json({
           authenticated: false,
           authMode: 'development_fixture_preview',
           actor,
           devAuthFixturesEnabled: true,
-          bootstrapStatus,
+          bootstrapStatus: formatBootstrapStatus(bootstrapStatus, actor.role === 'admin'),
         });
         return;
       }
@@ -504,16 +567,15 @@ export function createTechPackExpressApp(options?: {
         authenticated: false,
         authMode: 'unauthenticated',
         devAuthFixturesEnabled: false,
-        bootstrapStatus,
+        bootstrapStatus: formatBootstrapStatus(bootstrapStatus, false),
       });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // One-Time First-Admin Bootstrap
-  app.post('/api/v1/auth/bootstrap-admin', async (req, res) => {
-    try {
+  app.post(
+    '/api/v1/auth/bootstrap-admin',
+    apiRoute(async (req, res) => {
       const { bootstrapSecret, email, displayName, password } = req.body ?? {};
       const result = await activeAccountSvc.bootstrapFirstAdmin(
         {
@@ -524,29 +586,17 @@ export function createTechPackExpressApp(options?: {
           ipAddress: req.ip || '127.0.0.1',
           userAgent: req.header('user-agent') || 'unknown',
         },
-        env
+        env,
       );
 
-      res.setHeader(
-        'Set-Cookie',
-        serializeSessionCookie(result.rawSessionToken, {
-          isSecureContext: isRequestHttps(req, env),
-        })
-      );
-
-      res.status(201).json({
-        user: result.user,
-        csrfToken: result.csrfToken,
-        sessionId: result.sessionId,
-      });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+      sendSessionAuthResponse(req, res, result, 201);
+    }),
+  );
 
   // Password Login (with Session Fixation Rotation)
-  app.post('/api/v1/auth/login', async (req, res) => {
-    try {
+  app.post(
+    '/api/v1/auth/login',
+    apiRoute(async (req, res) => {
       const { email, password } = req.body ?? {};
       const cookies = parseCookiesHeader(req.header('cookie'));
       const existingToken = cookies[SESSION_COOKIE_NAME];
@@ -559,26 +609,14 @@ export function createTechPackExpressApp(options?: {
         userAgent: req.header('user-agent') || 'unknown',
       });
 
-      res.setHeader(
-        'Set-Cookie',
-        serializeSessionCookie(result.rawSessionToken, {
-          isSecureContext: isRequestHttps(req, env),
-        })
-      );
-
-      res.json({
-        user: result.user,
-        csrfToken: result.csrfToken,
-        sessionId: result.sessionId,
-      });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+      sendSessionAuthResponse(req, res, result, 200);
+    }),
+  );
 
   // Logout & Server Session Invalidation
-  app.post('/api/v1/auth/logout', async (req, res) => {
-    try {
+  app.post(
+    '/api/v1/auth/logout',
+    apiRoute(async (req, res) => {
       const cookies = parseCookiesHeader(req.header('cookie'));
       const rawSessionToken = cookies[SESSION_COOKIE_NAME];
       if (rawSessionToken) {
@@ -596,25 +634,23 @@ export function createTechPackExpressApp(options?: {
       }
       res.setHeader('Set-Cookie', serializeClearSessionCookie(isRequestHttps(req, env)));
       res.json({ loggedOut: true });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Inspect Invitation Token (Public read-only metadata check before acceptance)
-  app.get('/api/v1/auth/invitations/inspect', async (req, res) => {
-    try {
+  app.get(
+    '/api/v1/auth/invitations/inspect',
+    apiRoute(async (req, res) => {
       const rawToken = String(req.query.token ?? '');
       const invitation = await activeAccountSvc.inspectInvitationByToken(rawToken);
       res.json({ invitation });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Accept Single-Use Invitation & Activate Account
-  app.post('/api/v1/auth/invitations/accept', async (req, res) => {
-    try {
+  app.post(
+    '/api/v1/auth/invitations/accept',
+    apiRoute(async (req, res) => {
       const { token, displayName, password } = req.body ?? {};
       const cookies = parseCookiesHeader(req.header('cookie'));
 
@@ -629,124 +665,138 @@ export function createTechPackExpressApp(options?: {
         await activeAccountSvc.revokeSessionByRawToken(cookies[SESSION_COOKIE_NAME]);
       }
 
-      res.setHeader(
-        'Set-Cookie',
-        serializeSessionCookie(result.rawSessionToken, {
-          isSecureContext: isRequestHttps(req, env),
-        })
-      );
-
-      res.status(201).json({
-        user: result.user,
-        csrfToken: result.csrfToken,
-        sessionId: result.sessionId,
-      });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+      sendSessionAuthResponse(req, res, result, 201);
+    }),
+  );
 
   // Create Invitation (Admin Only)
-  app.post('/api/v1/auth/invitations', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/auth/invitations',
+    authedRoute(async (req, res, actor) => {
       if (actor.role === 'admin' && emailDeliveryMode === 'unavailable') {
-        res.status(503).json({ error: 'Invitation email is unavailable. Set up email delivery before inviting someone.', code: 'EMAIL_UNAVAILABLE' });
+        res.status(503).json({
+          error: 'Invitation email is unavailable. Set up email delivery before inviting someone.',
+          code: 'EMAIL_UNAVAILABLE',
+        });
         return;
       }
-      const { email, role, organizationId, organizationName, expiresInHours } = req.body ?? {};
+      const { email, role, brandRole, organizationId, organizationName, expiresInHours } = req.body ?? {};
+      const requestBaseUrl =
+        env.PUBLIC_APP_URL ||
+        env.APP_BASE_URL ||
+        (req.header('host') ? `${isRequestHttps(req, env) ? 'https' : 'http'}://${req.header('host')}` : undefined);
       const result = await activeAccountSvc.createInvitation(actor, {
         email: String(email ?? ''),
         role,
+        brandRole,
         organizationId,
         organizationName,
         expiresInHours: expiresInHours !== undefined ? Number(expiresInHours) : undefined,
+        inviteBaseUrl: requestBaseUrl,
       });
 
       res.status(201).json({
         invitation: result.invitation,
+        inviteUrl: result.inviteUrl,
         // Only expose rawToken in response when not in production so local testing & preview works seamlessly
         previewInvitationToken: env.NODE_ENV !== 'production' ? result.rawToken : undefined,
       });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
-  app.get('/api/v1/auth/customer-workspaces', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.get(
+    '/api/v1/auth/customer-workspaces',
+    authedRoute(async (_req, res, actor) => {
       if (actor.role !== 'admin') throw new AuthorizationError('Only administrators can browse customer workspaces.');
       const records = await activeStore.driver
-        .prepare("SELECT id, name FROM organizations WHERE organization_type = 'customer' AND status = 'active' ORDER BY name, id")
+        .prepare(
+          "SELECT id, name FROM organizations WHERE organization_type = 'customer' AND status = 'active' ORDER BY name, id",
+        )
         .all<{ id: string; name: string }>();
       res.json({ workspaces: records });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
-  app.get('/api/v1/auth/factory-workspaces', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.get(
+    '/api/v1/auth/factory-workspaces',
+    authedRoute(async (_req, res, actor) => {
       if (actor.role !== 'staff' && actor.role !== 'admin') {
         throw new AuthorizationError('Only RUN APPAREL staff and administrators can browse factory workspaces.');
       }
       const records = await activeStore.driver
-        .prepare("SELECT id, name FROM organizations WHERE organization_type = 'factory' AND status = 'active' ORDER BY name, id")
+        .prepare(
+          "SELECT id, name FROM organizations WHERE organization_type = 'factory' AND status = 'active' ORDER BY name, id",
+        )
         .all<{ id: string; name: string }>();
       res.json({ workspaces: records });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // List Invitations (Admin Only)
-  app.get('/api/v1/auth/invitations', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.get(
+    '/api/v1/auth/invitations',
+    authedRoute(async (_req, res, actor) => {
       const invitations = await activeAccountSvc.listInvitations(actor);
       res.json({ invitations });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Cancel Pending Invitation (Admin Only)
-  app.post('/api/v1/auth/invitations/:id/cancel', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/auth/invitations/:id/cancel',
+    authedRoute(async (req, res, actor) => {
       const invitation = await activeAccountSvc.cancelInvitation(actor, req.params.id);
       res.json({ invitation });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Task 17: Brand-Owner Self-Service Team Management (Strictly Scoped to Own Brand Org & customer role)
-  app.get('/api/v1/team/members', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.get(
+    '/api/v1/team/members',
+    authedRoute(async (_req, res, actor) => {
       const members = await activeAccountSvc.listOrganizationMembers(actor);
-      res.json({ members });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+      const activeSeatCount = members.filter((m) => m.status === 'active').length;
+      res.json({ members, activeSeatCount });
+    }),
+  );
 
-  app.get('/api/v1/team/invitations', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.patch(
+    '/api/v1/team/members/:id/role',
+    authedRoute(async (req, res, actor) => {
+      const { brandRole } = req.body ?? {};
+      const member = await activeAccountSvc.updateBrandMemberRole(actor, req.params.id, String(brandRole ?? ''));
+      res.json({ member });
+    }),
+  );
+
+  app.post(
+    '/api/v1/team/members/:id/remove',
+    authedRoute(async (req, res, actor) => {
+      const member = await activeAccountSvc.removeBrandMember(actor, req.params.id);
+      res.json({ member });
+    }),
+  );
+
+  app.post(
+    '/api/v1/team/transfer-ownership',
+    authedRoute(async (req, res, actor) => {
+      const { targetUserId } = req.body ?? {};
+      const result = await activeAccountSvc.transferBrandOwnership(actor, String(targetUserId ?? ''));
+      res.json(result);
+    }),
+  );
+
+  app.get(
+    '/api/v1/team/invitations',
+    authedRoute(async (_req, res, actor) => {
       const invitations = await activeAccountSvc.listOrganizationInvitations(actor);
       res.json({ invitations });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
-  app.post('/api/v1/team/invitations', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/team/invitations',
+    authedRoute(async (req, res, actor) => {
       if (emailDeliveryMode === 'unavailable') {
         res.status(503).json({
           error: 'Invitation email is unavailable. Contact RUN APPAREL support to invite a teammate.',
@@ -754,59 +804,63 @@ export function createTechPackExpressApp(options?: {
         });
         return;
       }
-      const { email, role, organizationId, expiresInHours } = req.body ?? {};
+      const { email, role, brandRole, organizationId, expiresInHours } = req.body ?? {};
+      const requestBaseUrl =
+        env.PUBLIC_APP_URL ||
+        env.APP_BASE_URL ||
+        (req.header('host') ? `${isRequestHttps(req, env) ? 'https' : 'http'}://${req.header('host')}` : undefined);
       const result = await activeAccountSvc.createBrandTeamInvitation(actor, {
         email: String(email ?? ''),
         role: role !== undefined ? String(role) : undefined,
+        brandRole: brandRole !== undefined ? String(brandRole) : undefined,
         organizationId: organizationId !== undefined ? String(organizationId) : undefined,
         expiresInHours: expiresInHours !== undefined ? Number(expiresInHours) : undefined,
+        inviteBaseUrl: requestBaseUrl,
       });
       res.status(201).json({
         invitation: result.invitation,
+        inviteUrl: result.inviteUrl,
         previewInvitationToken: env.NODE_ENV !== 'production' ? result.rawToken : undefined,
       });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
-  app.post('/api/v1/team/invitations/:id/revoke', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/team/invitations/:id/revoke',
+    authedRoute(async (req, res, actor) => {
       const invitation = await activeAccountSvc.revokeBrandTeamInvitation(actor, req.params.id);
       res.json({ invitation });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Request Single-Use Password Recovery Token
-  app.post('/api/v1/auth/recovery/request', async (req, res) => {
-    try {
+  app.post(
+    '/api/v1/auth/recovery/request',
+    apiRoute(async (req, res) => {
       if (emailDeliveryMode === 'unavailable') {
-        res.status(503).json({ error: 'Password reset email is unavailable. Contact your workspace administrator for help.', code: 'EMAIL_UNAVAILABLE' });
+        res.status(503).json({
+          error: 'Password reset email is unavailable. Contact your workspace administrator for help.',
+          code: 'EMAIL_UNAVAILABLE',
+        });
         return;
       }
       const { email } = req.body ?? {};
-      const result = await activeAccountSvc.requestPasswordRecovery(
-        String(email ?? ''),
-        req.ip || '127.0.0.1'
-      );
+      const result = await activeAccountSvc.requestPasswordRecovery(String(email ?? ''), req.ip || '127.0.0.1');
       res.json({
         accepted: result.accepted,
-        message: emailDeliveryMode === 'development_outbox'
-          ? 'If this account exists, the reset code will appear in the local test inbox.'
-          : 'If this account exists, check its inbox for a password reset code.',
+        message:
+          emailDeliveryMode === 'development_outbox'
+            ? 'If this account exists, the reset code will appear in the local test inbox.'
+            : 'If this account exists, check its inbox for a password reset code.',
         previewRecoveryToken: mayShowTestResetCode(req, env) ? result.devTokenForTestingOnly : undefined,
       });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Reset Password with Single-Use Recovery Token
-  app.post('/api/v1/auth/recovery/reset', async (req, res) => {
-    try {
+  app.post(
+    '/api/v1/auth/recovery/reset',
+    apiRoute(async (req, res) => {
       const { token, newPassword } = req.body ?? {};
       await activeAccountSvc.resetPasswordWithToken({
         rawToken: String(token ?? ''),
@@ -815,90 +869,72 @@ export function createTechPackExpressApp(options?: {
       });
       res.setHeader('Set-Cookie', serializeClearSessionCookie(isRequestHttps(req, env)));
       res.json({ resetCompleted: true });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // List Active Sessions for Current User
-  app.get('/api/v1/auth/sessions', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.get(
+    '/api/v1/auth/sessions',
+    authedRoute(async (_req, res, actor) => {
       const sessions = await activeAccountSvc.listActiveSessionsForUser(actor);
       res.json({ sessions });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Revoke a Specific Session by ID
-  app.post('/api/v1/auth/sessions/:id/revoke', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/auth/sessions/:id/revoke',
+    authedRoute(async (req, res, actor) => {
       await activeAccountSvc.revokeSessionById(actor, req.params.id);
       res.json({ revoked: true, sessionId: req.params.id });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // List User Accounts (Admin Only)
-  app.get('/api/v1/auth/users', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.get(
+    '/api/v1/auth/users',
+    authedRoute(async (_req, res, actor) => {
       const users = await activeAccountSvc.listUsers(actor);
       res.json({ users });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Suspend User Account & Immediately Revoke Active Sessions (Admin Only)
-  app.post('/api/v1/auth/users/:id/suspend', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/auth/users/:id/suspend',
+    authedRoute(async (req, res, actor) => {
       const { reason } = req.body ?? {};
-      const user = await activeAccountSvc.suspendUserAccount(
-        actor,
-        req.params.id,
-        reason ? String(reason) : undefined
-      );
+      const user = await activeAccountSvc.suspendUserAccount(actor, req.params.id, reason ? String(reason) : undefined);
       res.json({ user });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Reactivate Suspended User Account (Admin Only)
-  app.post('/api/v1/auth/users/:id/activate', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/auth/users/:id/activate',
+    authedRoute(async (req, res, actor) => {
       const user = await activeAccountSvc.reactivateUserAccount(actor, req.params.id);
       res.json({ user });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Inspect Development Email Capture Outbox (Admin + Non-Production Only)
-  app.get('/api/v1/auth/dev-outbox', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.get(
+    '/api/v1/auth/dev-outbox',
+    authedRoute(async (_req, res, actor) => {
       const messages = await activeAccountSvc.listDevEmailOutbox(actor, env);
       res.json({ messages });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // ============================================================================
   // PROJECT WORKSPACE, SUBMISSIONS, ASSETS & BACKUP ROUTES
   // ============================================================================
 
   // 2. List Projects (with server-side RBAC, search, filter, sort)
-  app.get('/api/v1/projects', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.get(
+    '/api/v1/projects',
+    authedRoute(async (req, res, actor) => {
       const filter: ProjectListFilter = {
         searchQuery: (req.query.q as string) || undefined,
         categoryId: ((req.query.category as string) || 'all') as ProjectListFilter['categoryId'],
@@ -909,62 +945,64 @@ export function createTechPackExpressApp(options?: {
       };
       const projects = await activeStore.listProjects(actor, filter);
       if (req.query.view === 'summary') {
-        const entries: ProjectListEntry[] = [];
-        for (const project of projects) {
+        // Batch-fetch the newest submission summary for all returned projects in one query
+        // (newest first; empty map with zero queries for factory accounts or empty lists).
+        const latestSubmissions = await activeWorkflowSvc.getLatestSubmissionSummariesByProjectIds(
+          actor,
+          projects.map((project) => project.id),
+        );
+        const entries: ProjectListEntry[] = projects.map((project) => {
           const { id, organizationId, lifecycleState, revisionLabel, updatedAt } = project;
-          const { styleCode, styleName, categoryId, customCategoryName, seasonOrCollection, productSummary } = project.style;
+          const { styleCode, styleName, categoryId, customCategoryName, seasonOrCollection, productSummary } =
+            project.style;
           const { folder, tags, isFavorite } = project.organization;
           const { errors, verifiedMeasurements, totalMeasurements } = validateTechPackProject(project).counts;
-          // The newest submission, through the same reader and access check as
-          // GET /projects/:id/submissions (newest first; nothing for factory accounts).
-          const [latest] = await activeWorkflowSvc.listProjectSubmissions(actor, id);
-          entries.push({
-            id, organizationId, lifecycleState, revisionLabel, updatedAt,
+          const latest = latestSubmissions.get(id);
+          return {
+            id,
+            organizationId,
+            lifecycleState,
+            revisionLabel,
+            updatedAt,
             style: { styleCode, styleName, categoryId, customCategoryName, seasonOrCollection, productSummary },
             organization: { folder, tags, isFavorite },
             counts: { errors, verifiedMeasurements, totalMeasurements },
-            ...(latest ? { latestSubmission: { state: latest.submissionState, submittedAt: latest.submittedAt } } : {}),
-          });
-        }
+            ...(latest ? { latestSubmission: latest } : {}),
+          };
+        });
         res.json({ projects: entries, actor });
         return;
       }
       res.json({ projects, actor });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
-  // 3. Get Single Project + Revisions + Submissions + Validation Report
-  app.get('/api/v1/projects/:id', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  // 3. Get Single Project + Revision Summaries + Submission Summaries + Validation Report
+  app.get(
+    '/api/v1/projects/:id',
+    authedRoute(async (req, res, actor) => {
       const project = await activeStore.getProjectById(actor, req.params.id);
-      const revisions = await activeStore.listRevisions(actor, req.params.id);
-      const submissions = await activeStore.listSubmissionsForProject(actor, req.params.id);
+      const revisions = await activeStore.listRevisionSummaries(actor, req.params.id);
+      const submissions = await activeStore.listSubmissionSummariesForProject(actor, req.params.id);
       const validationReport = validateTechPackProject(project);
       res.json({ project, revisions, submissions, validationReport });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // 4. Create Project
-  app.post('/api/v1/projects', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/projects',
+    authedRoute(async (req, res, actor) => {
       const project = await activeStore.createProject(actor, req.body);
       const validationReport = validateTechPackProject(project);
       res.status(201).json({ project, validationReport });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // 5. Update Project (Autosave or Explicit Revision Snapshot)
-  app.put('/api/v1/projects/:id', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.put(
+    '/api/v1/projects/:id',
+    authedRoute(async (req, res, actor) => {
       const { project, expectedRevision, expectedUpdatedAt, saveRevisionSnapshot, revisionNotes } = req.body;
       const updated = await activeStore.updateProject(actor, {
         project: { ...project, id: req.params.id },
@@ -973,17 +1011,15 @@ export function createTechPackExpressApp(options?: {
         saveRevisionSnapshot,
         revisionNotes,
       });
-      const revisions = await activeStore.listRevisions(actor, req.params.id);
+      const revisions = await activeStore.listRevisionSummaries(actor, req.params.id);
       const validationReport = validateTechPackProject(updated);
       res.json({ project: updated, revisions, validationReport });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
-  app.put('/api/v1/projects/:id/favorite', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.put(
+    '/api/v1/projects/:id/favorite',
+    authedRoute(async (req, res, actor) => {
       const { isFavorite } = req.body ?? {};
       if (typeof isFavorite !== 'boolean') {
         res.status(400).json({ error: 'Choose whether to mark this project as a favorite.' });
@@ -991,141 +1027,122 @@ export function createTechPackExpressApp(options?: {
       }
       await activeStore.setProjectFavorite(actor, req.params.id, isFavorite);
       res.json({ isFavorite });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // 6. Rename Project
-  app.post('/api/v1/projects/:id/rename', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/projects/:id/rename',
+    authedRoute(async (req, res, actor) => {
       const { styleCode, styleName } = req.body;
       const updated = await activeStore.renameProject(actor, req.params.id, styleCode, styleName);
       res.json({ project: updated });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // 7. Duplicate Project
-  app.post('/api/v1/projects/:id/duplicate', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/projects/:id/duplicate',
+    authedRoute(async (req, res, actor) => {
       const { overrideName } = req.body ?? {};
       const duplicated = await activeStore.duplicateProject(actor, req.params.id, overrideName);
       res.status(201).json({ project: duplicated });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // 8. Archive Project
-  app.post('/api/v1/projects/:id/archive', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/projects/:id/archive',
+    authedRoute(async (req, res, actor) => {
       const archived = await activeStore.archiveProject(actor, req.params.id);
       res.json({ project: archived });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // 9. Restore Archived Project
-  app.post('/api/v1/projects/:id/restore', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/projects/:id/restore',
+    authedRoute(async (req, res, actor) => {
       const restored = await activeStore.restoreProject(actor, req.params.id);
       res.json({ project: restored });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // 9b. Permanently Delete Unsubmitted Draft Project
-  app.delete('/api/v1/projects/:id', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.delete(
+    '/api/v1/projects/:id',
+    authedRoute(async (req, res, actor) => {
       const result = await activeStore.deleteDraftProject(actor, req.params.id);
       res.json(result);
+    }),
+  );
+
+  // 10a. Get Single Full Historical Revision Snapshot On Demand
+  app.get('/api/v1/projects/:id/revisions/:revisionId', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const revision = await activeStore.getRevisionById(actor, req.params.id, req.params.revisionId);
+      res.json({ revision });
     } catch (err) {
       handleApiError(res, err);
     }
   });
 
   // 10. Restore Historical Revision
-  app.post('/api/v1/projects/:id/revisions/:revisionId/restore', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/projects/:id/revisions/:revisionId/restore',
+    authedRoute(async (req, res, actor) => {
       const restored = await activeStore.restoreRevision(actor, req.params.id, req.params.revisionId);
-      const revisions = await activeStore.listRevisions(actor, req.params.id);
+      const revisions = await activeStore.listRevisionSummaries(actor, req.params.id);
       const validationReport = validateTechPackProject(restored);
       res.json({ project: restored, revisions, validationReport });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // 11b. Milestone 9 — Create Reliable, Atomic, Idempotent Immutable Submission Snapshot
-  app.post('/api/v1/projects/:id/submissions', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
-      const created = await activeWorkflowSvc.createSubmission(
-        actor,
-        req.params.id,
-        req.body ?? {}
-      );
+  app.post(
+    '/api/v1/projects/:id/submissions',
+    authedRoute(async (req, res, actor) => {
+      const created = await activeWorkflowSvc.createSubmission(actor, req.params.id, req.body ?? {});
       const submissions = await activeWorkflowSvc.listProjectSubmissions(actor, req.params.id);
       res.status(created.idempotentReplay ? 200 : 201).json({
         ...created,
         submissions,
       });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // 11c. Milestone 9 — List Enriched Submission History for Project
-  app.get('/api/v1/projects/:id/submissions', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.get(
+    '/api/v1/projects/:id/submissions',
+    authedRoute(async (req, res, actor) => {
       const submissions = await activeWorkflowSvc.listProjectSubmissions(actor, req.params.id);
       res.json({ submissions });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // 12a-m9. Milestone 9 — Paginated, Filterable Staff Technical Review Queue
-  app.get('/api/v1/review-queue', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.get(
+    '/api/v1/review-queue',
+    authedRoute(async (req, res, actor) => {
       const queuePage = await activeWorkflowSvc.listStaffReviewQueue(actor, {
         search: typeof req.query.search === 'string' ? req.query.search : undefined,
         state: typeof req.query.state === 'string' ? (req.query.state as never) : 'all',
-        organizationId:
-          typeof req.query.organizationId === 'string' ? req.query.organizationId : undefined,
-        categoryId:
-          typeof req.query.categoryId === 'string' ? (req.query.categoryId as never) : 'all',
-        assignment:
-          typeof req.query.assignment === 'string' ? (req.query.assignment as never) : 'all',
-        sortBy:
-          typeof req.query.sortBy === 'string'
-            ? (req.query.sortBy as never)
-            : 'priority_default',
+        organizationId: typeof req.query.organizationId === 'string' ? req.query.organizationId : undefined,
+        categoryId: typeof req.query.categoryId === 'string' ? (req.query.categoryId as never) : 'all',
+        assignment: typeof req.query.assignment === 'string' ? (req.query.assignment as never) : 'all',
+        sortBy: typeof req.query.sortBy === 'string' ? (req.query.sortBy as never) : 'priority_default',
         page: req.query.page ? Number(req.query.page) : 1,
         pageSize: req.query.pageSize ? Number(req.query.pageSize) : 25,
       });
       res.json(queuePage);
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // 12b-compare. Milestone 9 — Deterministic Submission Snapshot Comparison (Registered BEFORE :submissionId!)
-  app.get('/api/v1/submissions/compare', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.get(
+    '/api/v1/submissions/compare',
+    authedRoute(async (req, res, actor) => {
       const baseId = typeof req.query.baseId === 'string' ? req.query.baseId : '';
       const targetId = typeof req.query.targetId === 'string' ? req.query.targetId : '';
       if (!baseId || !targetId) {
@@ -1137,192 +1154,136 @@ export function createTechPackExpressApp(options?: {
       }
       const comparison = await activeWorkflowSvc.compareSubmissions(actor, baseId, targetId);
       res.json({ comparison });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // 12b. Inspect Single Immutable Submission Snapshot (Enhanced with Milestone 9 Detail)
-  app.get('/api/v1/submissions/:submissionId', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.get(
+    '/api/v1/submissions/:submissionId',
+    authedRoute(async (req, res, actor) => {
       const detail = await activeWorkflowSvc.getSubmissionDetail(actor, req.params.submissionId);
       res.json(detail);
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // 12d. Milestone 9 — Start Technical Review
-  app.post('/api/v1/submissions/:submissionId/start-review', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
-      const result = await activeWorkflowSvc.startTechnicalReview(
-        actor,
-        req.params.submissionId,
-        req.body ?? {}
-      );
+  app.post(
+    '/api/v1/submissions/:submissionId/start-review',
+    authedRoute(async (req, res, actor) => {
+      const result = await activeWorkflowSvc.startTechnicalReview(actor, req.params.submissionId, req.body ?? {});
       res.json(result);
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // 12e. Milestone 9 — Assign or Reassign Technical Reviewer
-  app.post('/api/v1/submissions/:submissionId/assign', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
-      const submission = await activeWorkflowSvc.assignReviewer(
-        actor,
-        req.params.submissionId,
-        req.body ?? {}
-      );
+  app.post(
+    '/api/v1/submissions/:submissionId/assign',
+    authedRoute(async (req, res, actor) => {
+      const submission = await activeWorkflowSvc.assignReviewer(actor, req.params.submissionId, req.body ?? {});
       res.json({ submission });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // 12f. Milestone 9 — Record Append-Only Technical Review Decision
-  app.post('/api/v1/submissions/:submissionId/decisions', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
-      const result = await activeWorkflowSvc.recordReviewDecision(
-        actor,
-        req.params.submissionId,
-        req.body ?? {}
-      );
+  app.post(
+    '/api/v1/submissions/:submissionId/decisions',
+    authedRoute(async (req, res, actor) => {
+      const result = await activeWorkflowSvc.recordReviewDecision(actor, req.params.submissionId, req.body ?? {});
       res.status(result.idempotentReplay ? 200 : 201).json(result);
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // 12g. Milestone 9 — Customer Withdraw Submission (Retains Immutable Audit Trail)
-  app.post('/api/v1/submissions/:submissionId/withdraw', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
-      const submission = await activeWorkflowSvc.withdrawSubmission(
-        actor,
-        req.params.submissionId,
-        req.body ?? {}
-      );
+  app.post(
+    '/api/v1/submissions/:submissionId/withdraw',
+    authedRoute(async (req, res, actor) => {
+      const submission = await activeWorkflowSvc.withdrawSubmission(actor, req.params.submissionId, req.body ?? {});
       res.json({ submission });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // 12h. Milestone 9 — Staff/Admin Archive Terminal Submission
-  app.post('/api/v1/submissions/:submissionId/archive', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
-      const submission = await activeWorkflowSvc.archiveSubmission(
-        actor,
-        req.params.submissionId,
-        req.body ?? {}
-      );
+  app.post(
+    '/api/v1/submissions/:submissionId/archive',
+    authedRoute(async (req, res, actor) => {
+      const submission = await activeWorkflowSvc.archiveSubmission(actor, req.params.submissionId, req.body ?? {});
       res.json({ submission });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // 12i. Milestone 9 — Create Structured Technical Feedback (Linked to Entity / Drawing)
-  app.post('/api/v1/submissions/:submissionId/feedback', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
-      const feedbackItem = await activeWorkflowSvc.createFeedbackItem(
-        actor,
-        req.params.submissionId,
-        req.body ?? {}
-      );
+  app.post(
+    '/api/v1/submissions/:submissionId/feedback',
+    authedRoute(async (req, res, actor) => {
+      const feedbackItem = await activeWorkflowSvc.createFeedbackItem(actor, req.params.submissionId, req.body ?? {});
       res.status(201).json({ feedbackItem });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // 12j. Milestone 9 — Customer Respond to Feedback (Cannot Self-Verify)
-  app.post('/api/v1/submissions/:submissionId/feedback/:feedbackId/respond', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/submissions/:submissionId/feedback/:feedbackId/respond',
+    authedRoute(async (req, res, actor) => {
       const feedbackItem = await activeWorkflowSvc.respondToFeedbackItem(
         actor,
         req.params.submissionId,
         req.params.feedbackId,
-        req.body ?? {}
+        req.body ?? {},
       );
       res.json({ feedbackItem });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // 12k. Milestone 9 — Staff Verify / Reopen Feedback Item
-  app.post('/api/v1/submissions/:submissionId/feedback/:feedbackId/verify', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/submissions/:submissionId/feedback/:feedbackId/verify',
+    authedRoute(async (req, res, actor) => {
       const feedbackItem = await activeWorkflowSvc.verifyFeedbackItem(
         actor,
         req.params.submissionId,
         req.params.feedbackId,
-        req.body ?? {}
+        req.body ?? {},
       );
       res.json({ feedbackItem });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // 12l. Milestone 9 — Download Immutable Original Submitted PDF (Private No-Store)
-  app.get('/api/v1/submissions/:submissionId/pdf', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
-      const result = await activeWorkflowSvc.downloadSubmittedPdf(
-        actor,
-        req.params.submissionId
-      );
+  app.get(
+    '/api/v1/submissions/:submissionId/pdf',
+    authedRoute(async (req, res, actor) => {
+      const result = await activeWorkflowSvc.downloadSubmittedPdf(actor, req.params.submissionId);
       sendSubmissionPdf(req, res, result);
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
-  app.get('/api/v1/submissions/:submissionId/reading-copy', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.get(
+    '/api/v1/submissions/:submissionId/reading-copy',
+    authedRoute(async (req, res, actor) => {
       const result = await activeWorkflowSvc.downloadSubmittedReadingCopy(actor, req.params.submissionId);
       res.setHeader('Cache-Control', 'private, no-store, max-age=0');
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.json(result);
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // 12m. Milestone 9 — Generate Separate Technical Review Summary PDF (Never Mutates Original)
-  app.get('/api/v1/submissions/:submissionId/review-summary-pdf', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
-      const result = await activeWorkflowSvc.generateReviewSummaryPdf(
-        actor,
-        req.params.submissionId
-      );
+  app.get(
+    '/api/v1/submissions/:submissionId/review-summary-pdf',
+    authedRoute(async (req, res, actor) => {
+      const result = await activeWorkflowSvc.generateReviewSummaryPdf(actor, req.params.submissionId);
       sendSubmissionPdf(req, res, result);
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // 12n. Milestone 9 — Download Immutable Frozen Submission Asset (Private No-Store)
-  app.get('/api/v1/submissions/:submissionId/assets/:frozenAssetId/download', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.get(
+    '/api/v1/submissions/:submissionId/assets/:frozenAssetId/download',
+    authedRoute(async (req, res, actor) => {
       const { asset, bytes } = await activeWorkflowSvc.downloadFrozenAsset(
         actor,
         req.params.submissionId,
-        req.params.frozenAssetId
+        req.params.frozenAssetId,
       );
       res.setHeader('Cache-Control', 'private, no-store, max-age=0');
       res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -1337,21 +1298,16 @@ export function createTechPackExpressApp(options?: {
       }
 
       res.setHeader('Content-Type', asset.mimeType || 'application/octet-stream');
-      res.setHeader(
-        'Content-Disposition',
-        `attachment; filename="${asset.sanitizedName || 'attachment'}"`
-      );
+      res.setHeader('Content-Disposition', `attachment; filename="${asset.sanitizedName || 'attachment'}"`);
       res.setHeader('X-Content-SHA256', asset.sha256Hex);
       res.send(Buffer.from(bytes));
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // 12o. Milestone 9 — Tenant-Isolated In-App Workflow Notifications
-  app.get('/api/v1/notifications', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.get(
+    '/api/v1/notifications',
+    authedRoute(async (req, res, actor) => {
       const unreadOnly = req.query.unreadOnly === 'true';
       const limit = req.query.limit ? Number(req.query.limit) : 40;
       if (req.query.before !== undefined && typeof req.query.before !== 'string') {
@@ -1359,57 +1315,42 @@ export function createTechPackExpressApp(options?: {
       }
       const result = await activeWorkflowSvc.listNotifications(actor, { unreadOnly, limit, before: req.query.before });
       res.json(result);
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
-  app.post('/api/v1/notifications/read-all', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/notifications/read-all',
+    authedRoute(async (_req, res, actor) => {
       res.json(await activeWorkflowSvc.markAllNotificationsRead(actor));
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
-  app.post('/api/v1/notifications/:notificationId/read', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/notifications/:notificationId/read',
+    authedRoute(async (req, res, actor) => {
       const unreadCount = await activeWorkflowSvc.markNotificationRead(actor, req.params.notificationId);
       res.json({ ok: true, unreadCount });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // ============================================================================
   // R2-COMPATIBLE TECHNICAL ASSET STORAGE ROUTES
   // ============================================================================
 
   // List Project Assets
-  app.get('/api/v1/projects/:id/assets', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.get(
+    '/api/v1/projects/:id/assets',
+    authedRoute(async (req, res, actor) => {
       const assets = await activeAssetSvc.listProjectAssets(actor, req.params.id);
       res.json({ assets });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Upload Project Asset
-  app.post('/api/v1/projects/:id/assets', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
-      const {
-        fileName,
-        mimeType,
-        contentBase64OrUtf8,
-        encoding,
-        assetCategory,
-        isSubmissionShared,
-      } = req.body ?? {};
+  app.post(
+    '/api/v1/projects/:id/assets',
+    authedRoute(async (req, res, actor) => {
+      const { fileName, mimeType, contentBase64OrUtf8, encoding, assetCategory, isSubmissionShared } = req.body ?? {};
 
       const asset = await activeAssetSvc.uploadProjectAsset(actor, {
         projectId: req.params.id,
@@ -1422,19 +1363,14 @@ export function createTechPackExpressApp(options?: {
       });
 
       res.status(201).json({ asset });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Download Authorized Asset
-  app.get('/api/v1/assets/:assetId/download', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
-      const { asset, body, safeHeaders } = await activeAssetSvc.downloadProjectAsset(
-        actor,
-        req.params.assetId
-      );
+  app.get(
+    '/api/v1/assets/:assetId/download',
+    authedRoute(async (req, res, actor) => {
+      const { asset, body, safeHeaders } = await activeAssetSvc.downloadProjectAsset(actor, req.params.assetId);
       for (const [headerName, headerVal] of Object.entries(safeHeaders)) {
         res.setHeader(headerName, headerVal);
       }
@@ -1448,7 +1384,11 @@ export function createTechPackExpressApp(options?: {
           } catch {
             // Older attachments may have an unlabelled encoding. The original bytes are still downloadable.
           }
-        } else if (asset.mimeType.startsWith('text/') || asset.mimeType === 'image/svg+xml' || asset.mimeType === 'application/json') {
+        } else if (
+          asset.mimeType.startsWith('text/') ||
+          asset.mimeType === 'image/svg+xml' ||
+          asset.mimeType === 'application/json'
+        ) {
           contentUtf8 = bytes.toString('utf8');
         }
         res.json({
@@ -1459,15 +1399,13 @@ export function createTechPackExpressApp(options?: {
         return;
       }
       res.send(Buffer.from(body));
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Delete Project Asset
-  app.delete('/api/v1/projects/:id/assets/:assetId', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.delete(
+    '/api/v1/projects/:id/assets/:assetId',
+    authedRoute(async (req, res, actor) => {
       const deleted = await activeAssetSvc.deleteProjectAsset(actor, req.params.id, req.params.assetId);
       res.json({
         deleted: true,
@@ -1476,15 +1414,13 @@ export function createTechPackExpressApp(options?: {
           ? { project: deleted.scrubbedProject, projectUpdatedAt: deleted.projectUpdatedAt }
           : {}),
       });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // 13. Export Portable Project Archive (.runpack.json)
-  app.get('/api/v1/projects/:id/backup', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.get(
+    '/api/v1/projects/:id/backup',
+    authedRoute(async (req, res, actor) => {
       const project = await activeStore.getProjectById(actor, req.params.id);
       const revisions = await activeStore.listRevisions(actor, req.params.id);
       const archive = backupRestoreService.createPortableArchive(actor, project, revisions);
@@ -1498,56 +1434,50 @@ export function createTechPackExpressApp(options?: {
         metadata: { checksum: archive.checksumSha256Hex },
       });
       res.json({ archive });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // 14. Import Portable Project Archive (.runpack.json)
-  app.post('/api/v1/projects/import-backup', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/projects/import-backup',
+    authedRoute(async (req, res, actor) => {
       const { rawArchiveJson } = req.body;
       const verifiedArchive = backupRestoreService.parseAndVerifyArchive(
-        typeof rawArchiveJson === 'string' ? rawArchiveJson : JSON.stringify(rawArchiveJson)
+        typeof rawArchiveJson === 'string' ? rawArchiveJson : JSON.stringify(rawArchiveJson),
       );
       const importedProject = await activeStore.importPortableProject(actor, verifiedArchive.project);
       res.status(201).json({ project: importedProject });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // 15. List Audit Events
-  app.get('/api/v1/audit-events', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.get(
+    '/api/v1/audit-events',
+    authedRoute(async (req, res, actor) => {
       const { projectId, search, before } = req.query;
-      if ((projectId !== undefined && typeof projectId !== 'string') ||
-          (before !== undefined && typeof before !== 'string') ||
-          (search !== undefined && (typeof search !== 'string' || search.length > 160))) {
+      if (
+        (projectId !== undefined && typeof projectId !== 'string') ||
+        (before !== undefined && typeof before !== 'string') ||
+        (search !== undefined && (typeof search !== 'string' || search.length > 160))
+      ) {
         throw new Error('Check your search and try again.');
       }
       const requestedLimit = Number(req.query.limit ?? 100);
       const limit = Number.isSafeInteger(requestedLimit) ? Math.max(1, Math.min(100, requestedLimit)) : 100;
       res.json(await activeStore.listEventPage(actor, { projectId: projectId || undefined, search, before, limit }));
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // 16. Development SQLite Snapshot & Isolated Recovery Verification (Admin Only)
-  app.post('/api/v1/system/dev-backup', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/system/dev-backup',
+    authedRoute(async (req, res, actor) => {
       if (actor.role !== 'admin') {
         throw new AuthorizationError('Only administrators may trigger system development backups.');
       }
       const label = String(req.body?.label ?? 'admin-checkpoint');
       const backupResult = devBackupRecoveryService.createConsistentDevelopmentBackup(label);
-      const restoreReport = devBackupRecoveryService.verifyIsolatedRestore(
-        backupResult.sqliteSnapshotPath
-      );
+      const restoreReport = devBackupRecoveryService.verifyIsolatedRestore(backupResult.sqliteSnapshotPath);
       await activeStore.recordEvent({
         actorUserId: actor.userId,
         actorRole: actor.role,
@@ -1564,15 +1494,13 @@ export function createTechPackExpressApp(options?: {
         manifest: backupResult.manifest,
         isolatedRestoreVerification: restoreReport,
       });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Automatic backups (gap list item 11): staff and admins see them; admins can start one.
-  app.get('/api/v1/system/backups', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.get(
+    '/api/v1/system/backups',
+    authedRoute(async (_req, res, actor) => {
       if (actor.role !== 'admin' && actor.role !== 'staff') {
         throw new AuthorizationError('Only RUN APPAREL staff can see the studio backups.');
       }
@@ -1580,15 +1508,19 @@ export function createTechPackExpressApp(options?: {
         res.json({ enabled: false, backups: [] });
         return;
       }
-      res.json({ enabled: true, directory: activeAutoBackup.directory, due: activeAutoBackup.isDue(), backups: activeAutoBackup.list() });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+      const backups = await activeAutoBackup.listAsync();
+      res.json({
+        enabled: true,
+        directory: activeAutoBackup.directory,
+        due: activeAutoBackup.isDueFromSummaries(backups),
+        backups,
+      });
+    }),
+  );
 
-  app.post('/api/v1/system/backups', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/system/backups',
+    authedRoute(async (_req, res, actor) => {
       if (actor.role !== 'admin') {
         throw new AuthorizationError('Only administrators can start a backup.');
       }
@@ -1603,32 +1535,29 @@ export function createTechPackExpressApp(options?: {
         organizationId: actor.organizationId,
         action: 'system.dev_backup_created',
         summary: `Backup ${manifest.folderName}: restore test ${manifest.restoreCheck.passed ? 'passed' : 'failed'}`,
-        metadata: { folder: manifest.folderName, passed: manifest.restoreCheck.passed, projectsCount: manifest.restoreCheck.counts.projects },
+        metadata: {
+          folder: manifest.folderName,
+          passed: manifest.restoreCheck.passed,
+          projectsCount: manifest.restoreCheck.counts.projects,
+        },
       });
-      res.status(201).json({ folderName: manifest.folderName, passed: manifest.restoreCheck.passed, problems: manifest.restoreCheck.problems });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+      res.status(201).json({
+        folderName: manifest.folderName,
+        passed: manifest.restoreCheck.passed,
+        problems: manifest.restoreCheck.problems,
+      });
+    }),
+  );
 
   // ============================================================================
   // MILESTONE 6: PRODUCT TEMPLATE LIBRARY, INSTANTIATION & GOVERNANCE ROUTES
   // ============================================================================
 
   // List Product Templates (Customer / public catalog viewer sees only published; Staff/Admin can filter all states)
-  app.get('/api/v1/templates', async (req, res) => {
-    try {
-      let actor: ActorIdentity;
-      try {
-        const ctx = await resolveRequestAuthContext(req, activeAccountSvc, env);
-        actor = ctx.actor;
-      } catch (authErr) {
-        if (authErr instanceof AuthenticationError && isDevAuthFixturesAllowed(env)) {
-          actor = DEV_FIXTURE_IDENTITIES.customer_alpha;
-        } else {
-          throw authErr;
-        }
-      }
+  app.get(
+    '/api/v1/templates',
+    apiRoute(async (req, res) => {
+      const actor = await resolveTemplateViewerActor(req);
       const filter: TemplateListFilter = {
         search: (req.query.q as string) || undefined,
         familyId: ((req.query.family as string) || 'all') as TemplateListFilter['familyId'],
@@ -1638,149 +1567,122 @@ export function createTechPackExpressApp(options?: {
         lifecycleState: ((req.query.state as string) || 'all') as TemplateListFilter['lifecycleState'],
       };
       const templates = await activeStore.listTemplates(actor, filter);
-      const catalog = req.query.format === 'summary' ? templates.map(template => ({
-        id: template.id, name: template.name, slug: template.slug, familyId: template.familyId,
-        productType: template.productType, productSubtype: template.productSubtype,
-        description: template.description, tags: template.tags, versionLabel: template.versionLabel,
-        lifecycleState: template.lifecycleState, sizeScaleType: template.sizeScaleType,
-        defaultBaseSizeCode: template.defaultBaseSizeCode, measurementCount: template.pomDefinitionIds.length,
-        materialCount: template.bomSlots.length, defaultComponentCount: template.defaultComponentBlockIds.length,
-      })) : templates;
+      const catalog =
+        req.query.format === 'summary'
+          ? templates.map((template) => ({
+              id: template.id,
+              name: template.name,
+              slug: template.slug,
+              familyId: template.familyId,
+              productType: template.productType,
+              productSubtype: template.productSubtype,
+              description: template.description,
+              tags: template.tags,
+              versionLabel: template.versionLabel,
+              lifecycleState: template.lifecycleState,
+              sizeScaleType: template.sizeScaleType,
+              defaultBaseSizeCode: template.defaultBaseSizeCode,
+              measurementCount: template.pomDefinitionIds.length,
+              materialCount: template.bomSlots.length,
+              defaultComponentCount: template.defaultComponentBlockIds.length,
+            }))
+          : templates;
       res.json({ templates: catalog, summary: activeStore.getTemplateCatalogSummarySync() });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Get Single Template Blueprint + Version History + 5-Pillar Validation Report
-  app.get('/api/v1/templates/:id', async (req, res) => {
-    try {
-      let actor: ActorIdentity;
-      try {
-        const ctx = await resolveRequestAuthContext(req, activeAccountSvc, env);
-        actor = ctx.actor;
-      } catch (authErr) {
-        if (authErr instanceof AuthenticationError && isDevAuthFixturesAllowed(env)) {
-          actor = DEV_FIXTURE_IDENTITIES.customer_alpha;
-        } else {
-          throw authErr;
-        }
-      }
+  app.get(
+    '/api/v1/templates/:id',
+    apiRoute(async (req, res) => {
+      const actor = await resolveTemplateViewerActor(req);
       const result = await activeStore.getTemplateById(actor, req.params.id);
       res.json(result);
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Create Master Template Draft or Duplicate Existing Template (Staff / Admin Only)
-  app.post('/api/v1/templates', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/templates',
+    authedRoute(async (req, res, actor) => {
       const input: CreateTemplateDraftInput = req.body ?? {};
       const template = await activeStore.createTemplateDraft(actor, input);
       res.status(201).json({ template });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Update Master Template Draft or Branch New Draft Version (Staff / Admin Only)
-  app.put('/api/v1/templates/:id', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.put(
+    '/api/v1/templates/:id',
+    authedRoute(async (req, res, actor) => {
       const input: UpdateTemplateDraftInput = req.body ?? {};
       const template = await activeStore.updateTemplateDraft(actor, req.params.id, input);
       res.json({ template });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Submit Master Template Draft for Publication Review (Staff / Admin Only)
-  app.post('/api/v1/templates/:id/submit-review', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/templates/:id/submit-review',
+    authedRoute(async (req, res, actor) => {
       const { reviewNotes } = req.body ?? {};
       const template = await activeStore.submitTemplateForReview(
         actor,
         req.params.id,
-        reviewNotes ? String(reviewNotes) : undefined
+        reviewNotes ? String(reviewNotes) : undefined,
       );
       res.json({ template });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Publish Master Template Version (Admin Only)
-  app.post('/api/v1/templates/:id/publish', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/templates/:id/publish',
+    authedRoute(async (req, res, actor) => {
       const { changeSummary } = req.body ?? {};
       const result = await activeStore.publishTemplate(
         actor,
         req.params.id,
-        changeSummary ? String(changeSummary) : undefined
+        changeSummary ? String(changeSummary) : undefined,
       );
       res.json(result);
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Unpublish Master Template (Admin Only)
-  app.post('/api/v1/templates/:id/unpublish', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/templates/:id/unpublish',
+    authedRoute(async (req, res, actor) => {
       const { reason } = req.body ?? {};
-      const template = await activeStore.unpublishTemplate(
-        actor,
-        req.params.id,
-        reason ? String(reason) : undefined
-      );
+      const template = await activeStore.unpublishTemplate(actor, req.params.id, reason ? String(reason) : undefined);
       res.json({ template });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Archive Master Template (Admin Only)
-  app.post('/api/v1/templates/:id/archive', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/templates/:id/archive',
+    authedRoute(async (req, res, actor) => {
       const { reason } = req.body ?? {};
-      const template = await activeStore.archiveTemplate(
-        actor,
-        req.params.id,
-        reason ? String(reason) : undefined
-      );
+      const template = await activeStore.archiveTemplate(actor, req.params.id, reason ? String(reason) : undefined);
       res.json({ template });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Deprecate Master Template (Admin Only)
-  app.post('/api/v1/templates/:id/deprecate', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/templates/:id/deprecate',
+    authedRoute(async (req, res, actor) => {
       const { reason } = req.body ?? {};
-      const template = await activeStore.deprecateTemplate(
-        actor,
-        req.params.id,
-        reason ? String(reason) : undefined
-      );
+      const template = await activeStore.deprecateTemplate(actor, req.params.id, reason ? String(reason) : undefined);
       res.json({ template });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Instantiate Project from Template Blueprint
-  app.post('/api/v1/templates/:id/instantiate', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/templates/:id/instantiate',
+    authedRoute(async (req, res, actor) => {
       const body: Omit<InstantiateProjectFromTemplateInput, 'templateId'> = req.body ?? {};
       const project = await activeStore.instantiateProjectFromTemplate(actor, {
         ...body,
@@ -1788,45 +1690,35 @@ export function createTechPackExpressApp(options?: {
       });
       const validationReport = validateTechPackProject(project);
       res.status(201).json({ project, validationReport });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Preview Non-Destructive Project Template Version Migration Diff
-  app.get('/api/v1/projects/:id/template-migration-preview', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.get(
+    '/api/v1/projects/:id/template-migration-preview',
+    authedRoute(async (req, res, actor) => {
       const targetTemplateId = (req.query.targetTemplateId as string) || undefined;
-      const diff = await activeStore.previewProjectTemplateMigration(
-        actor,
-        req.params.id,
-        targetTemplateId
-      );
+      const diff = await activeStore.previewProjectTemplateMigration(actor, req.params.id, targetTemplateId);
       res.json({ diff });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Apply Non-Destructive Project Template Version Migration (Requires User Confirmation)
-  app.post('/api/v1/projects/:id/template-migration', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/projects/:id/template-migration',
+    authedRoute(async (req, res, actor) => {
       const { targetTemplateId, userConfirmedMigration } = req.body ?? {};
       const { project, diff } = await activeStore.migrateProjectToTemplateVersion(
         actor,
         req.params.id,
         String(targetTemplateId ?? ''),
-        Boolean(userConfirmedMigration)
+        Boolean(userConfirmedMigration),
       );
-      const revisions = await activeStore.listRevisions(actor, req.params.id);
+      const revisions = await activeStore.listRevisionSummaries(actor, req.params.id);
       const validationReport = validateTechPackProject(project);
       res.json({ project, diff, revisions, validationReport });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // ============================================================================
   // MILESTONE 7: DOCUMENT IMPORT STUDIO, TEXT RECOGNITION, MAPPING & RECONCILIATION
@@ -1841,22 +1733,20 @@ export function createTechPackExpressApp(options?: {
   });
 
   // List Saved Organization Mapping Profiles
-  app.get('/api/v1/imports/mapping-profiles', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.get(
+    '/api/v1/imports/mapping-profiles',
+    authedRoute(async (req, res, actor) => {
       const domainRaw = (req.query.targetDomain as string) || undefined;
       const targetDomain = domainRaw ? ImportTargetDomainSchema.parse(domainRaw) : undefined;
       const profiles = await activeStore.listSavedMappingProfiles(actor, targetDomain);
       res.json({ profiles });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Save or Update Organization Mapping Profile
-  app.post('/api/v1/imports/mapping-profiles', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/imports/mapping-profiles',
+    authedRoute(async (req, res, actor) => {
       const { id, name, description, targetDomain, config } = req.body ?? {};
       const profile = await activeStore.saveMappingProfile(actor, {
         id: id ? String(id) : undefined,
@@ -1866,21 +1756,17 @@ export function createTechPackExpressApp(options?: {
         config: ImportMappingConfigurationSchema.parse(config),
       });
       res.status(201).json({ profile });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Delete Organization Mapping Profile
-  app.delete('/api/v1/imports/mapping-profiles/:profileId', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.delete(
+    '/api/v1/imports/mapping-profiles/:profileId',
+    authedRoute(async (req, res, actor) => {
       await activeStore.deleteMappingProfile(actor, req.params.profileId);
       res.json({ deleted: true, profileId: req.params.profileId });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Inspect an uploaded spreadsheet/document during onboarding to prefill draft pack identity
   app.post('/api/v1/imports/inspect-onboarding', async (req, res) => {
@@ -1914,22 +1800,15 @@ export function createTechPackExpressApp(options?: {
   });
 
   // Upload & Parse Source Document for Import Session
-  app.post('/api/v1/projects/:id/imports/upload-and-parse', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/projects/:id/imports/upload-and-parse',
+    authedRoute(async (req, res, actor) => {
       const projectId = req.params.id;
       const project = await activeStore.getProjectById(actor, projectId);
       if (!identityAccessService.canUploadProjectAsset(actor, project)) {
         throw new AuthorizationError('You do not have permission to import documents into this project.');
       }
-      const {
-        fileName,
-        mimeType,
-        contentBase64OrUtf8,
-        encoding,
-        headerRowIndex,
-        assetCategory,
-      } = req.body ?? {};
+      const { fileName, mimeType, contentBase64OrUtf8, encoding, headerRowIndex, assetCategory } = req.body ?? {};
 
       const enc = encoding === 'utf8' ? 'utf8' : 'base64';
       const rawBuffer =
@@ -1947,9 +1826,7 @@ export function createTechPackExpressApp(options?: {
         mimeType: String(mimeType ?? ''),
         buffer: rawBuffer,
         headerRowIndex:
-          typeof headerRowIndex === 'number' && Number.isFinite(headerRowIndex)
-            ? headerRowIndex
-            : undefined,
+          typeof headerRowIndex === 'number' && Number.isFinite(headerRowIndex) ? headerRowIndex : undefined,
       });
 
       const asset = await activeAssetSvc.uploadProjectAsset(actor, {
@@ -1979,58 +1856,48 @@ export function createTechPackExpressApp(options?: {
         previouslyImportedSameFileCount: saved.previouslyImportedSameFileCount,
         previouslyImportedSheetNames: saved.previouslyImportedSheetNames,
       });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // List Project Import Job History
-  app.get('/api/v1/projects/:id/imports/history', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.get(
+    '/api/v1/projects/:id/imports/history',
+    authedRoute(async (req, res, actor) => {
       const history = await activeStore.listImportHistoryForProject(actor, req.params.id);
       res.json({ history });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Get Single Import Session
-  app.get('/api/v1/projects/:id/imports/:sessionId', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.get(
+    '/api/v1/projects/:id/imports/:sessionId',
+    authedRoute(async (req, res, actor) => {
       const { parsedDoc, latestPreviewPlan, latestBatchPreviewPlan, status } = await activeStore.getImportSession(
         actor,
         req.params.id,
-        req.params.sessionId
+        req.params.sessionId,
       );
       res.json({ parsedDoc, latestPreviewPlan, latestBatchPreviewPlan, status });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
-  app.get('/api/v1/projects/:id/imports/:sessionId/mapping-suggestion', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.get(
+    '/api/v1/projects/:id/imports/:sessionId/mapping-suggestion',
+    authedRoute(async (req, res, actor) => {
       const [session, project] = await Promise.all([
         activeStore.getImportSession(actor, req.params.id, req.params.sessionId),
         activeStore.getProjectById(actor, req.params.id),
       ]);
-      const sheet = session.parsedDoc.sheets.find(sheet => sheet.sheetId === req.query.sheetId);
+      const sheet = session.parsedDoc.sheets.find((sheet) => sheet.sheetId === req.query.sheetId);
       if (!sheet) throw new NotFoundError('Choose a sheet from the current file.');
-      const targetDomain = req.query.targetDomain
-        ? ImportTargetDomainSchema.parse(req.query.targetDomain)
-        : undefined;
+      const targetDomain = req.query.targetDomain ? ImportTargetDomainSchema.parse(req.query.targetDomain) : undefined;
       res.json({ suggestedMapping: proposeColumnMappings({ sheet, project, targetDomain }) });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
-  app.post('/api/v1/projects/:id/imports/:sessionId/header-row', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/projects/:id/imports/:sessionId/header-row',
+    authedRoute(async (req, res, actor) => {
       const { id: projectId, sessionId } = req.params;
       const [session, project] = await Promise.all([
         activeStore.getImportSession(actor, projectId, sessionId),
@@ -2044,15 +1911,18 @@ export function createTechPackExpressApp(options?: {
       if (original.detectedFormat !== 'csv' && original.detectedFormat !== 'xlsx') {
         throw new Error('Choose an Excel or CSV sheet to change the row with column names.');
       }
-      const previous = original.sheets.find(sheet => sheet.sheetId === sheetId);
+      const previous = original.sheets.find((sheet) => sheet.sheetId === sheetId);
       if (!previous) throw new NotFoundError('Choose a sheet from the current file.');
-      if (!Number.isSafeInteger(rowNumber) || rowNumber < 1 ||
-          (previous.sourceRowCount !== undefined && rowNumber > previous.sourceRowCount)) {
+      if (
+        !Number.isSafeInteger(rowNumber) ||
+        rowNumber < 1 ||
+        (previous.sourceRowCount !== undefined && rowNumber > previous.sourceRowCount)
+      ) {
         throw new Error('Enter the number of a row in this sheet.');
       }
       const domain = targetDomain ? ImportTargetDomainSchema.parse(targetDomain) : undefined;
       const { body } = await activeAssetSvc.downloadProjectAsset(actor, original.sourceAssetId);
-      const headerRowsBySheet = new Map(original.sheets.map(sheet => [sheet.sheetId, sheet.detectedHeaderRowIndex]));
+      const headerRowsBySheet = new Map(original.sheets.map((sheet) => [sheet.sheetId, sheet.detectedHeaderRowIndex]));
       headerRowsBySheet.set(previous.sheetId, rowNumber - 1);
       const reparsed = await parseUploadedDocumentBuffer({
         importSessionId: sessionId,
@@ -2063,7 +1933,7 @@ export function createTechPackExpressApp(options?: {
         buffer: Buffer.from(body),
         headerRowsBySheet,
       });
-      const sheet = reparsed.sheets.find(candidate => candidate.sheetId === sheetId);
+      const sheet = reparsed.sheets.find((candidate) => candidate.sheetId === sheetId);
       if (reparsed.sha256Hex !== original.sha256Hex) {
         throw new OptimisticConcurrencyError('The attached file changed. Choose the correct file and try again.');
       }
@@ -2071,33 +1941,27 @@ export function createTechPackExpressApp(options?: {
         throw new Error('Enter the number of a row in this sheet.');
       }
       const parsedDoc = await activeStore.updateImportSessionParsedDoc(
-        actor, projectId, sessionId, reparsed, session.parsedDocumentJson
+        actor,
+        projectId,
+        sessionId,
+        reparsed,
+        session.parsedDocumentJson,
       );
       res.json({ parsedDoc, suggestedMapping: proposeColumnMappings({ sheet, project, targetDomain: domain }) });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Run text recognition or apply a user correction on an import session
-  app.post('/api/v1/projects/:id/imports/:sessionId/ocr', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/projects/:id/imports/:sessionId/ocr',
+    authedRoute(async (req, res, actor) => {
       const { sourcePageOrRegion, manualOverrideText, pageNumber = 1 } = req.body ?? {};
-      const session = await activeStore.getImportSession(
-        actor,
-        req.params.id,
-        req.params.sessionId
-      );
+      const session = await activeStore.getImportSession(actor, req.params.id, req.params.sessionId);
       const project = await activeStore.getProjectById(actor, req.params.id);
 
-      const { body } = await activeAssetSvc.downloadProjectAsset(
-        actor,
-        session.parsedDoc.sourceAssetId
-      );
-      const pageLimit = session.parsedDoc.mimeType === 'application/pdf'
-        ? Math.max(1, session.parsedDoc.pdfPages.length)
-        : 1;
+      const { body } = await activeAssetSvc.downloadProjectAsset(actor, session.parsedDoc.sourceAssetId);
+      const pageLimit =
+        session.parsedDoc.mimeType === 'application/pdf' ? Math.max(1, session.parsedDoc.pdfPages.length) : 1;
       if (!Number.isSafeInteger(pageNumber) || pageNumber < 1 || pageNumber > pageLimit) {
         throw new Error('Choose a page within the uploaded document.');
       }
@@ -2110,14 +1974,15 @@ export function createTechPackExpressApp(options?: {
         mimeType: session.parsedDoc.mimeType,
         pageNumber,
         sourcePageOrRegion: sourcePageOrRegion ? String(sourcePageOrRegion).slice(0, 120) : undefined,
-        manualOverrideText:
-          typeof manualOverrideText === 'string' ? manualOverrideText : undefined,
+        manualOverrideText: typeof manualOverrideText === 'string' ? manualOverrideText : undefined,
       });
 
       const scanSheetId = isPdf ? `ocr_extracted_page_${pageNumber}` : 'ocr_extracted_sheet_1';
       const previousScanPage = session.parsedDoc.ocrResult?.sourcePageOrRegion;
-      const updatedSheets = session.parsedDoc.sheets.filter(sheet =>
-        sheet.sheetId !== scanSheetId && !(isPdf && sheet.sheetId === 'ocr_extracted_sheet_1' && previousScanPage === `Page ${pageNumber}`),
+      const updatedSheets = session.parsedDoc.sheets.filter(
+        (sheet) =>
+          sheet.sheetId !== scanSheetId &&
+          !(isPdf && sheet.sheetId === 'ocr_extracted_sheet_1' && previousScanPage === `Page ${pageNumber}`),
       );
       if (extractedSheet) {
         updatedSheets.unshift(extractedSheet);
@@ -2132,7 +1997,7 @@ export function createTechPackExpressApp(options?: {
           ocrResult,
           sheets: updatedSheets,
         },
-        session.parsedDocumentJson
+        session.parsedDocumentJson,
       );
 
       await activeStore.recordEvent({
@@ -2150,55 +2015,47 @@ export function createTechPackExpressApp(options?: {
         },
       });
 
-      const suggestedMapping = extractedSheet
-        ? proposeColumnMappings({ sheet: extractedSheet, project })
-        : undefined;
+      const suggestedMapping = extractedSheet ? proposeColumnMappings({ sheet: extractedSheet, project }) : undefined;
 
       res.json({ parsedDoc: updatedDoc, ocrResult, suggestedMapping });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Generate Dry-Run Import Reconciliation Preview Plan
-  app.post('/api/v1/projects/:id/imports/:sessionId/preview', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/projects/:id/imports/:sessionId/preview',
+    authedRoute(async (req, res, actor) => {
       const mappingConfig = ImportMappingConfigurationSchema.parse(req.body?.mappingConfig ?? req.body);
       const previewPlan = await activeStore.generateAndSaveImportPreview(
         actor,
         req.params.id,
         req.params.sessionId,
-        mappingConfig
+        mappingConfig,
       );
       res.json({ previewPlan });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Commit Approved Import Plan Transactionally
-  app.post('/api/v1/projects/:id/imports/:sessionId/commit', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/projects/:id/imports/:sessionId/commit',
+    authedRoute(async (req, res, actor) => {
       const commitReq = ImportCommitRequestSchema.parse(req.body ?? {});
       const result = await activeStore.commitImportPlanTransactionally(
         actor,
         req.params.id,
         req.params.sessionId,
-        commitReq
+        commitReq,
       );
-      const revisions = await activeStore.listRevisions(actor, req.params.id);
+      const revisions = await activeStore.listRevisionSummaries(actor, req.params.id);
       const validationReport = validateTechPackProject(result.project);
       res.json({
         ...result,
         revisions,
         validationReport,
       });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Generate Dry-Run Multi-Sheet Batch Import Preview Plan
   app.post('/api/v1/projects/:id/imports/:sessionId/batch-preview', async (req, res) => {
@@ -2209,7 +2066,7 @@ export function createTechPackExpressApp(options?: {
         actor,
         req.params.id,
         req.params.sessionId,
-        sheetMappings
+        sheetMappings,
       );
       res.json({ batchPreviewPlan });
     } catch (err) {
@@ -2226,7 +2083,7 @@ export function createTechPackExpressApp(options?: {
         actor,
         req.params.id,
         req.params.sessionId,
-        commitReq
+        commitReq,
       );
       const revisions = await activeStore.listRevisions(actor, req.params.id);
       const validationReport = validateTechPackProject(result.project);
@@ -2241,22 +2098,19 @@ export function createTechPackExpressApp(options?: {
   });
 
   // Non-Overwriting Portable Project Archive Clone Import (.runpack.json)
-  app.post('/api/v1/projects/import-backup-clone', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/projects/import-backup-clone',
+    authedRoute(async (req, res, actor) => {
       const { rawArchiveJson, customStyleCode, customStyleName } = req.body ?? {};
       const result = await activeStore.importPortableArchiveAsNewProject(actor, {
-        rawArchiveJson:
-          typeof rawArchiveJson === 'string' ? rawArchiveJson : JSON.stringify(rawArchiveJson),
+        rawArchiveJson: typeof rawArchiveJson === 'string' ? rawArchiveJson : JSON.stringify(rawArchiveJson),
         customStyleCode: customStyleCode ? String(customStyleCode) : undefined,
         customStyleName: customStyleName ? String(customStyleName) : undefined,
       });
       const validationReport = validateTechPackProject(result.project);
       res.status(201).json({ ...result, validationReport });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // ============================================================================
   // MILESTONE 8: FACTORY-GRADE PDF TECH-PACK PUBLISHING ENGINE ROUTES
@@ -2264,107 +2118,95 @@ export function createTechPackExpressApp(options?: {
 
   // Get Project PDF Configuration
   // Factory accounts (gap list item 9): staff share a submitted pack; factories add comments.
-  app.put('/api/v1/projects/:id/factory-sharing', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.put(
+    '/api/v1/projects/:id/factory-sharing',
+    authedRoute(async (req, res, actor) => {
       const ids = Array.isArray(req.body?.organizationIds) ? req.body.organizationIds.map(String).slice(0, 50) : [];
       res.json({ sharedWithFactoryOrganizationIds: await activeStore.setFactorySharing(actor, req.params.id, ids) });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
-  app.post('/api/v1/projects/:id/factory-comments', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/projects/:id/factory-comments',
+    authedRoute(async (req, res, actor) => {
       const comment = await activeStore.addFactoryAccountComment(actor, req.params.id, {
         about: String(req.body?.about ?? ''),
         text: String(req.body?.text ?? ''),
         mentions: Array.isArray(req.body?.mentions) ? req.body.mentions : undefined,
       });
       res.status(201).json({ comment });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
-  app.post('/api/v1/projects/:id/factory-comments/:commentId/replies', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/projects/:id/factory-comments/:commentId/replies',
+    authedRoute(async (req, res, actor) => {
       const comment = await activeStore.addFactoryCommentReply(actor, req.params.id, req.params.commentId, {
         text: String(req.body?.text ?? ''),
         mentions: Array.isArray(req.body?.mentions) ? req.body.mentions : undefined,
-        status: req.body?.status !== undefined ? String(req.body.status) as 'open' | 'answered' | 'resolved' : undefined,
+        status:
+          req.body?.status !== undefined ? (String(req.body.status) as 'open' | 'answered' | 'resolved') : undefined,
       });
       res.status(201).json({ comment });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
-  app.patch('/api/v1/projects/:id/factory-comments/:commentId/status', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.patch(
+    '/api/v1/projects/:id/factory-comments/:commentId/status',
+    authedRoute(async (req, res, actor) => {
       const comment = await activeStore.updateFactoryCommentStatus(
         actor,
         req.params.id,
         req.params.commentId,
-        String(req.body?.status ?? '') as 'open' | 'answered' | 'resolved'
+        String(req.body?.status ?? '') as 'open' | 'answered' | 'resolved',
       );
       res.json({ comment });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
-  app.get('/api/v1/projects/:id/factory-comments/mentionables', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.get(
+    '/api/v1/projects/:id/factory-comments/mentionables',
+    authedRoute(async (req, res, actor) => {
       const members = await activeStore.listMentionableMembersForProject(actor, req.params.id);
       res.json({ members });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
-  // Costing (staff and admin only; kept out of the project payload)
-  app.get('/api/v1/projects/:id/costing', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  // Costing (full internal sheet for staff/admin; brand-filtered target costing for customers on owned projects)
+  app.get(
+    '/api/v1/projects/:id/costing',
+    authedRoute(async (req, res, actor) => {
       res.json({ costing: await activeStore.getProjectCosting(actor, req.params.id) });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
-  app.put('/api/v1/projects/:id/costing', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.put(
+    '/api/v1/projects/:id/costing',
+    authedRoute(async (req, res, actor) => {
       const expected = Number(req.body?.expectedStateVersion);
       if (!Number.isInteger(expected) || expected < 0) {
         res.status(400).json({ error: 'expectedStateVersion must be a whole number.' });
         return;
       }
-      const sheet = CostingSheetSchema.parse(req.body?.sheet ?? {});
+      const isStaff = actor.role === 'staff' || actor.role === 'admin';
+      const sheet = isStaff
+        ? CostingSheetSchema.parse(req.body?.sheet ?? {})
+        : BrandCostingSheetSchema.parse(req.body?.sheet ?? {});
       res.json({ costing: await activeStore.saveProjectCosting(actor, req.params.id, sheet, expected) });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // RUN APPAREL Factory Engineering Overlay (staff & admin only; never mutates customer snapshots)
-  app.get('/api/v1/projects/:id/factory-overlay', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.get(
+    '/api/v1/projects/:id/factory-overlay',
+    authedRoute(async (req, res, actor) => {
       res.json({ factoryOverlay: await activeStore.getProjectFactoryOverlay(actor, req.params.id) });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
-  app.put('/api/v1/projects/:id/factory-overlay', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.put(
+    '/api/v1/projects/:id/factory-overlay',
+    authedRoute(async (req, res, actor) => {
       const expected = Number(req.body?.expectedStateVersion);
       if (!Number.isInteger(expected) || expected < 0) {
         res.status(400).json({ error: 'expectedStateVersion must be a whole number.' });
@@ -2374,55 +2216,165 @@ export function createTechPackExpressApp(options?: {
       res.json({
         factoryOverlay: await activeStore.saveProjectFactoryOverlay(actor, req.params.id, overlay, expected),
       });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
-  app.get('/api/v1/projects/:id/pdf-config', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  // Brand-Scoped Shared Material & Colorway Library (Migration 0013)
+  app.get(
+    '/api/v1/library/materials',
+    authedRoute(async (req, res, actor) => {
+      const rawClass = typeof req.query.materialClass === 'string' ? req.query.materialClass : undefined;
+      const materialClass = rawClass === 'fabric' || rawClass === 'trim' ? rawClass : undefined;
+      const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+      const includeArchived = req.query.includeArchived === 'true';
+      const materials = await activeStore.listLibraryMaterials(actor, {
+        materialClass,
+        search,
+        includeArchived,
+      });
+      res.json({ materials });
+    }),
+  );
+
+  app.post(
+    '/api/v1/library/materials',
+    authedRoute(async (req, res, actor) => {
+      const material = await activeStore.createLibraryMaterial(actor, {
+        spec: req.body?.spec ?? req.body,
+      });
+      res.status(201).json({ material });
+    }),
+  );
+
+  app.get(
+    '/api/v1/library/materials/:id',
+    authedRoute(async (req, res, actor) => {
+      const material = await activeStore.getLibraryMaterialById(actor, req.params.id);
+      res.json({ material });
+    }),
+  );
+
+  app.put(
+    '/api/v1/library/materials/:id',
+    authedRoute(async (req, res, actor) => {
+      const material = await activeStore.updateLibraryMaterial(actor, req.params.id, {
+        spec: req.body?.spec ?? req.body,
+      });
+      res.json({ material });
+    }),
+  );
+
+  app.post(
+    '/api/v1/library/materials/:id/archive',
+    authedRoute(async (req, res, actor) => {
+      const archived = req.body?.archived !== false;
+      const material = await activeStore.archiveLibraryMaterial(actor, req.params.id, archived);
+      res.json({ material });
+    }),
+  );
+
+  app.get(
+    '/api/v1/library/colorways',
+    authedRoute(async (req, res, actor) => {
+      const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+      const includeArchived = req.query.includeArchived === 'true';
+      const colorways = await activeStore.listLibraryColorways(actor, {
+        search,
+        includeArchived,
+      });
+      res.json({ colorways });
+    }),
+  );
+
+  app.post(
+    '/api/v1/library/colorways',
+    authedRoute(async (req, res, actor) => {
+      const colorway = await activeStore.createLibraryColorway(actor, {
+        spec: req.body?.spec ?? req.body,
+      });
+      res.status(201).json({ colorway });
+    }),
+  );
+
+  app.get(
+    '/api/v1/library/colorways/:id',
+    authedRoute(async (req, res, actor) => {
+      const colorway = await activeStore.getLibraryColorwayById(actor, req.params.id);
+      res.json({ colorway });
+    }),
+  );
+
+  app.put(
+    '/api/v1/library/colorways/:id',
+    authedRoute(async (req, res, actor) => {
+      const colorway = await activeStore.updateLibraryColorway(actor, req.params.id, {
+        spec: req.body?.spec ?? req.body,
+      });
+      res.json({ colorway });
+    }),
+  );
+
+  app.post(
+    '/api/v1/library/colorways/:id/archive',
+    authedRoute(async (req, res, actor) => {
+      const archived = req.body?.archived !== false;
+      const colorway = await activeStore.archiveLibraryColorway(actor, req.params.id, archived);
+      res.json({ colorway });
+    }),
+  );
+
+  app.get(
+    '/api/v1/library/items/:id/where-used',
+    authedRoute(async (req, res, actor) => {
+      const rawType = typeof req.query.itemType === 'string' ? req.query.itemType : undefined;
+      const itemType = rawType === 'material' || rawType === 'colorway' ? rawType : undefined;
+      const whereUsed = await activeStore.getLibraryItemWhereUsed(actor, req.params.id, itemType);
+      res.json({ whereUsed });
+    }),
+  );
+
+  app.post(
+    '/api/v1/library/items/:id/propagate',
+    authedRoute(async (req, res, actor) => {
+      const result = await activeStore.propagateLibraryItem(actor, req.params.id, req.body ?? {});
+      res.json({ result });
+    }),
+  );
+
+  app.get(
+    '/api/v1/projects/:id/pdf-config',
+    authedRoute(async (req, res, actor) => {
       const config = await activeStore.getProjectPdfConfiguration(actor, req.params.id);
       res.json({ config });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Save Project PDF Configuration
-  app.put('/api/v1/projects/:id/pdf-config', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.put(
+    '/api/v1/projects/:id/pdf-config',
+    authedRoute(async (req, res, actor) => {
       const parsedConfig = PdfDocumentConfigurationSchema.parse(req.body?.config ?? req.body);
-      const config = await activeStore.saveProjectPdfConfiguration(
-        actor,
-        req.params.id,
-        parsedConfig
-      );
+      const config = await activeStore.saveProjectPdfConfiguration(actor, req.params.id, parsedConfig);
       res.json({ config });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // List PDF Layout Presets (7 Built-In + Saved Workspace/Shared Presets)
-  app.get('/api/v1/pdf-presets', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.get(
+    '/api/v1/pdf-presets',
+    authedRoute(async (_req, res, actor) => {
       const savedPresets = await activeStore.listPdfLayoutPresets(actor);
       res.json({
         builtInPresets: BUILT_IN_PDF_PRESETS,
         savedPresets,
       });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Save Custom PDF Layout Preset
-  app.post('/api/v1/pdf-presets', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/pdf-presets',
+    authedRoute(async (req, res, actor) => {
       const { id, name, description, scope, configuration } = req.body ?? {};
       const preset = await activeStore.savePdfLayoutPreset(actor, {
         id: id ? String(id) : undefined,
@@ -2432,34 +2384,45 @@ export function createTechPackExpressApp(options?: {
         configuration: PdfDocumentConfigurationSchema.parse(configuration ?? req.body?.config),
       });
       res.status(201).json({ preset });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Delete Custom PDF Layout Preset
-  app.delete('/api/v1/pdf-presets/:presetId', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.delete(
+    '/api/v1/pdf-presets/:presetId',
+    authedRoute(async (req, res, actor) => {
       await activeStore.deletePdfLayoutPreset(actor, req.params.presetId);
       res.json({ deleted: true, presetId: req.params.presetId });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Generate / Publish Project Tech Pack PDF (Preview JSON or Direct Binary Attachment)
-  app.post('/api/v1/projects/:id/pdf-publish', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/projects/:id/pdf-publish',
+    authedRoute(async (req, res, actor) => {
       const savedConfig = await activeStore.getProjectPdfConfiguration(actor, req.params.id);
       const rawBody = req.body ?? {};
+      const requestedConfig = rawBody.configuration ?? savedConfig;
+      const effectiveConfig =
+        actor.role === 'factory'
+          ? {
+              ...(typeof requestedConfig === 'object' && requestedConfig !== null ? requestedConfig : savedConfig),
+              showSupplierNames: savedConfig.showSupplierNames,
+              sections: (Array.isArray(requestedConfig?.sections)
+                ? requestedConfig.sections
+                : savedConfig.sections
+              ).map((section: { sectionId?: string; [key: string]: unknown }) =>
+                section?.sectionId === 'revisions'
+                  ? { ...section, included: false, forceIncludeIfEmpty: false }
+                  : section,
+              ),
+            }
+          : requestedConfig;
       const publishReq = PdfPublishRequestSchema.parse({
         sourceType: rawBody.sourceType ?? 'live_draft',
         sourceReferenceId: rawBody.sourceReferenceId || undefined,
-        configuration: rawBody.configuration ?? savedConfig,
-        recordAuditEvent:
-          rawBody.recordAuditEvent !== undefined ? Boolean(rawBody.recordAuditEvent) : true,
+        configuration: effectiveConfig,
+        recordAuditEvent: rawBody.recordAuditEvent !== undefined ? Boolean(rawBody.recordAuditEvent) : true,
       });
 
       const { rendered, auditRecord } = await activeStore.publishProjectTechPackPdf(
@@ -2469,7 +2432,7 @@ export function createTechPackExpressApp(options?: {
         async (r2Key) => {
           const obj = await activeR2.get(r2Key);
           return obj ? obj.body : null;
-        }
+        },
       );
 
       const safeStyle = rendered.layoutModel.styleCode.replace(/[^A-Za-z0-9_-]/g, '_');
@@ -2499,28 +2462,26 @@ export function createTechPackExpressApp(options?: {
         tableHeaderLabels: rendered.tableHeaderLabels,
         renderDurationMs: rendered.renderDurationMs,
       });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // List Project PDF Export Audit History
-  app.get('/api/v1/projects/:id/pdf-exports', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.get(
+    '/api/v1/projects/:id/pdf-exports',
+    authedRoute(async (req, res, actor) => {
       const exports = await activeStore.listPdfExportHistoryForProject(actor, req.params.id);
       res.json({ exports });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Task 15: Export 6-sheet Excel Spec Workbook (.xlsx)
-  app.get('/api/v1/projects/:id/export/xlsx', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
-      const { project, factoryOverlay, showSupplierNames } =
-        await activeStore.resolveAuthorizedStructuredExport(actor, req.params.id);
+  app.get(
+    '/api/v1/projects/:id/export/xlsx',
+    authedRoute(async (req, res, actor) => {
+      const { project, factoryOverlay, showSupplierNames } = await activeStore.resolveAuthorizedStructuredExport(
+        actor,
+        req.params.id,
+      );
       const xlsxBytes = await buildTechPackExcelWorkbook(project, {
         factoryOverlay,
         showSupplierNames,
@@ -2531,23 +2492,20 @@ export function createTechPackExpressApp(options?: {
 
       res.setHeader('Cache-Control', 'private, no-store, max-age=0');
       res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader(
-        'Content-Type',
-        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      );
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
       res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
       res.send(Buffer.from(xlsxBytes));
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Task 15: Export RFC-4180 BOM CSV (.csv)
-  app.get('/api/v1/projects/:id/export/bom.csv', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
-      const { project, factoryOverlay, showSupplierNames } =
-        await activeStore.resolveAuthorizedStructuredExport(actor, req.params.id);
+  app.get(
+    '/api/v1/projects/:id/export/bom.csv',
+    authedRoute(async (req, res, actor) => {
+      const { project, factoryOverlay, showSupplierNames } = await activeStore.resolveAuthorizedStructuredExport(
+        actor,
+        req.params.id,
+      );
       const csvText = buildBomCsv(project, {
         factoryOverlay,
         showSupplierNames,
@@ -2561,31 +2519,113 @@ export function createTechPackExpressApp(options?: {
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
       res.send(Buffer.from(csvText, 'utf8'));
+    }),
+  );
+
+  // Export RFC-4180 POM CSV (.csv)
+  app.get('/api/v1/projects/:id/export/pom.csv', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const { project, factoryOverlay, showSupplierNames } = await activeStore.resolveAuthorizedStructuredExport(
+        actor,
+        req.params.id,
+      );
+      const csvText = buildPomCsv(project, {
+        factoryOverlay,
+        showSupplierNames,
+      });
+      const safeStyle = project.style.styleCode.replace(/[^A-Za-z0-9_-]/g, '_') || 'TechPack';
+      const datePart = new Date().toISOString().slice(0, 10);
+      const fileName = `${safeStyle}_POM_Rev${project.revisionNumber}_${datePart}.csv`;
+
+      res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+      res.send(Buffer.from(csvText, 'utf8'));
     } catch (err) {
       handleApiError(res, err);
     }
   });
 
-  // Task 15: Export Project Artwork & Uploaded Files ZIP Archive (.zip)
-  app.get('/api/v1/projects/:id/export/assets.zip', async (req, res) => {
+  // Batch Visual Line Sheet PDF (.pdf)
+  app.post('/api/v1/projects/batch/line-sheet.pdf', async (req, res) => {
     try {
       const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
-      const bundle = await buildProjectAssetsZip(
+      const rawBody = req.body ?? {};
+      const layout = rawBody.layout === 'list' ? 'list' : 'grid';
+      const title = typeof rawBody.title === 'string' ? rawBody.title : undefined;
+      const result = await buildBatchLineSheetPdf(
         actor,
-        req.params.id,
+        rawBody.projectIds,
+        { layout, title },
         activeStore,
         activeAssetSvc,
         activeR2,
       );
       res.setHeader('Cache-Control', 'private, no-store, max-age=0');
       res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader('Content-Type', 'application/zip');
-      res.setHeader('Content-Disposition', `attachment; filename="${bundle.fileName}"`);
-      res.send(Buffer.from(bundle.zipBytes));
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${result.fileName}"`);
+      res.send(Buffer.from(result.pdfBytes));
     } catch (err) {
       handleApiError(res, err);
     }
   });
+
+  // Batch Collection Overview Excel (.xlsx)
+  app.post('/api/v1/projects/batch/summary.xlsx', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const rawBody = req.body ?? {};
+      const title = typeof rawBody.title === 'string' ? rawBody.title : undefined;
+      const result = await buildBatchCollectionSummaryExcel(actor, rawBody.projectIds, { title }, activeStore);
+      res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', `attachment; filename="${result.fileName}"`);
+      res.send(Buffer.from(result.xlsxBytes));
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  // Batch Collection Export ZIP (.zip)
+  app.post('/api/v1/projects/batch/export.zip', async (req, res) => {
+    try {
+      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+      const rawBody = req.body ?? {};
+      const includeFactoryPdfs = Boolean(rawBody.includeFactoryPdfs);
+      const title = typeof rawBody.title === 'string' ? rawBody.title : undefined;
+      const result = await buildBatchExportZip(
+        actor,
+        rawBody.projectIds,
+        { includeFactoryPdfs, title },
+        activeStore,
+        activeR2,
+      );
+      res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', `attachment; filename="${result.fileName}"`);
+      res.send(Buffer.from(result.zipBytes));
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  // Task 15: Export Project Artwork & Uploaded Files ZIP Archive (.zip)
+  app.get(
+    '/api/v1/projects/:id/export/assets.zip',
+    authedRoute(async (req, res, actor) => {
+      const bundle = await buildProjectAssetsZip(actor, req.params.id, activeStore, activeAssetSvc, activeR2);
+      res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', `attachment; filename="${bundle.fileName}"`);
+      res.send(Buffer.from(bundle.zipBytes));
+    }),
+  );
 
   // 17. Mount Verified VectorCraft WebAssembly Runtime (version above) at /vendor/vectorcraft
   const vcRoot = vectorCraftDirectory(env);
@@ -2652,9 +2692,14 @@ export function attachProductionStaticRoutes(app: Express, distPath: string): vo
   const html = fs.existsSync(indexHtmlPath) ? fs.readFileSync(indexHtmlPath, 'utf8') : '';
   const htmlCsp = buildStudioHtmlCsp(computeInlineScriptCspHashes(html));
 
-  app.use('/assets', express.static(path.join(distPath, 'assets'), {
-    immutable: true, maxAge: '1y', fallthrough: false,
-  }));
+  app.use(
+    '/assets',
+    express.static(path.join(distPath, 'assets'), {
+      immutable: true,
+      maxAge: '1y',
+      fallthrough: false,
+    }),
+  );
   // index: false ensures '/' always flows through the CSP-protected index.html route below.
   app.use(express.static(distPath, { maxAge: 0, index: false }));
   app.get('/{*splat}', (_req, res) => {
@@ -2682,12 +2727,14 @@ async function startServer() {
   }
 
   app.listen(PORT, host, () => {
-    console.log(
-      `RUN APPAREL Tech Pack Studio listening on http://${host}:${PORT} · storage ${store.dbPath}`
-    );
+    console.log(`RUN APPAREL Tech Pack Studio listening on http://${host}:${PORT} · storage ${store.dbPath}`);
     const lockPath = studioLockPath(DB_PATH);
     if (lockPath) {
-      fs.writeFileSync(lockPath, `${JSON.stringify({ pid: process.pid, host, port: PORT, startedAt: new Date().toISOString() })}\n`, { mode: 0o600 });
+      fs.writeFileSync(
+        lockPath,
+        `${JSON.stringify({ pid: process.pid, host, port: PORT, startedAt: new Date().toISOString() })}\n`,
+        { mode: 0o600 },
+      );
       process.on('exit', () => {
         try {
           if (JSON.parse(fs.readFileSync(lockPath, 'utf8')).pid === process.pid) fs.unlinkSync(lockPath);
@@ -2697,7 +2744,9 @@ async function startServer() {
       });
     }
     if (autoBackupService) {
-      console.log(`Automatic backups: at start, every 6 hours and at shutdown, 14 kept · ${autoBackupService.directory}`);
+      console.log(
+        `Automatic backups: at start, every 6 hours and at shutdown, 14 kept · ${autoBackupService.directory}`,
+      );
       autoBackupService.start();
     } else if (!AUTO_BACKUP_TARGET.enabled) {
       console.log(`Automatic backups are off: ${AUTO_BACKUP_TARGET.reason}.`);
@@ -2707,10 +2756,15 @@ async function startServer() {
   // At shutdown (Ctrl+C, a stop signal or a closed Terminal window) make the last backup first; a second signal stops at once.
   let stopping = false;
   const stop = (signal: NodeJS.Signals) => {
-    if (stopping || !autoBackupService) process.exit(signal === 'SIGINT' ? 130 : signal === 'SIGHUP' ? 129 : 143);
+    if (stopping || !autoBackupService) {
+      if (autoBackupService) void autoBackupService.terminate();
+      process.exit(signal === 'SIGINT' ? 130 : signal === 'SIGHUP' ? 129 : 143);
+    }
     stopping = true;
     console.log('Making the shutdown backup before the studio stops (press Ctrl+C again to skip it)…');
-    const deadline = setTimeout(() => process.exit(1), 120_000);
+    const deadline = setTimeout(() => {
+      void autoBackupService.terminate().finally(() => process.exit(1));
+    }, 120_000);
     deadline.unref();
     void autoBackupService.shutdown().finally(() => process.exit(0));
   };
@@ -2722,8 +2776,7 @@ async function startServer() {
 
 // Start the server only when executed directly (not when imported by automated tests)
 const isMainModule =
-  process.argv[1] &&
-  (process.argv[1].endsWith('server.ts') || process.argv[1].endsWith('server.js'));
+  process.argv[1] && (process.argv[1].endsWith('server.ts') || process.argv[1].endsWith('server.js'));
 
 if (isMainModule) {
   startServer();

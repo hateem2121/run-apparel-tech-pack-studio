@@ -5,14 +5,14 @@ import {
   isPartSizeAmount,
   type PartSizeAmount,
 } from '../../../domain/bomUnits';
-import { MAX_DIMENSION_MAGNITUDE } from '../../../domain/measurementEngine';
 import { getBomMaterialLabel } from '../../../domain/materialReferences';
+import { MAX_DIMENSION_MAGNITUDE } from '../../../domain/measurementEngine';
 import {
   BOM_COMPONENT_CATEGORY_LABELS,
-  createUserTraceableString,
   type BomComponentCategory,
   type BomConsumptionUnit,
   type BomEntry,
+  createUserTraceableString,
   type SizeEntry,
   type TechPackProject,
 } from '../../../domain/schemas';
@@ -29,9 +29,7 @@ import {
   needsPartUnitConfirm,
   partRemovalDetails,
   partUnitDetails,
-  removePart,
   setPartAmount,
-  setPartSizeAmounts,
   setPartWaste,
   UNIT_SELECT_LABELS,
   updatePart,
@@ -57,20 +55,27 @@ export function ConfirmRemovePartDialog({
       title={details.title}
       isOpen
       isDismissable
-      onOpenChange={open => {
+      onOpenChange={(open) => {
         if (!open) onClose();
       }}
     >
-      {close => (
+      {(close) => (
         <div className="flex flex-col gap-4">
           <p>{details.summary}</p>
           {details.references.length > 0 && (
-            <ul className="flex max-h-48 flex-col gap-1 overflow-y-auto pl-5 text-[15px]">
-              {details.references.slice(0, 5).map((ref, idx) => (
-                <li key={`${ref}-${idx}`} className="list-disc">
-                  {ref}
-                </li>
-              ))}
+            <ul className="flex max-h-48 flex-col gap-1 overflow-y-auto pl-5 text-label">
+              {(() => {
+                const seen = new Map<string, number>();
+                return details.references.slice(0, 5).map((ref) => {
+                  const n = seen.get(ref) ?? 0;
+                  seen.set(ref, n + 1);
+                  return (
+                    <li key={n === 0 ? ref : `${ref}-${n}`} className="list-disc">
+                      {ref}
+                    </li>
+                  );
+                });
+              })()}
               {details.references.length > 5 && (
                 <li className="list-disc">Plus {details.references.length - 5} more</li>
               )}
@@ -112,11 +117,11 @@ export function ConfirmUnitDialog({
       title={details.title}
       isOpen
       isDismissable
-      onOpenChange={open => {
+      onOpenChange={(open) => {
         if (!open) onClose();
       }}
     >
-      {close => (
+      {(close) => (
         <div className="flex flex-col gap-4">
           <p>{details.body}</p>
           <div className="flex flex-wrap justify-end gap-3">
@@ -170,7 +175,7 @@ export function PartSizeAmountsDialog({
       title={`Amounts by size · ${part.partCode}`}
       isOpen
       isDismissable
-      onOpenChange={open => {
+      onOpenChange={(open) => {
         if (!open) {
           setDrafts({});
           setError(null);
@@ -178,10 +183,10 @@ export function PartSizeAmountsDialog({
         }
       }}
     >
-      {close => (
+      {(close) => (
         <form
           className="flex flex-col gap-4"
-          onSubmit={event => {
+          onSubmit={(event) => {
             event.preventDefault();
             const out: PartSizeAmount[] = [];
             for (const size of applicableSizes) {
@@ -192,7 +197,9 @@ export function PartSizeAmountsDialog({
               }
               const parsed = parseMeasureInput(raw, false);
               if ('error' in parsed || parsed.value === null || !isPartSizeAmount(parsed.value)) {
-                setError(`Size ${size.code} needs an amount from 0 to ${MAX_DIMENSION_MAGNITUDE.toLocaleString('en')}.`);
+                setError(
+                  `Size ${size.code} needs an amount from 0 to ${MAX_DIMENSION_MAGNITUDE.toLocaleString('en')}.`,
+                );
                 return;
               }
               out.push({ sizeCode: size.code, amount: parsed.value });
@@ -203,22 +210,22 @@ export function PartSizeAmountsDialog({
             close();
           }}
         >
-          <p className="text-[15px] text-muted">
+          <p className="text-label text-muted">
             {hasUsual
               ? `Usual amount per garment is ${usual} ${unit}. Leave a size blank to use the usual amount, or type 0 for none.`
               : 'Leave a size blank if its amount is not set yet, or type 0 for none.'}
           </p>
           {error && (
-            <p role="alert" className="text-[15px] text-danger">
+            <p role="alert" className="text-label text-danger">
               {error}
             </p>
           )}
           <div className="flex max-h-72 flex-col gap-3 overflow-y-auto pr-1">
-            {applicableSizes.map(size => (
+            {applicableSizes.map((size) => (
               <div key={size.id} className="grid grid-cols-[5rem_minmax(0,1fr)] items-center gap-3">
                 <span className="font-mono text-body font-semibold">{size.code}</span>
                 {isReadOnly ? (
-                  <span className="font-mono text-[15px] text-muted">
+                  <span className="font-mono text-label text-muted">
                     {part.sizeVariants?.[size.code]?.quantityOverride == null
                       ? hasUsual
                         ? `Uses usual (${usual} ${unit})`
@@ -231,8 +238,8 @@ export function PartSizeAmountsDialog({
                     inputMode="decimal"
                     placeholder={hasUsual ? String(usual) : 'Amount'}
                     value={readValue(size.code)}
-                    onChange={value => {
-                      setDrafts(prev => ({ ...prev, [size.code]: value }));
+                    onChange={(value) => {
+                      setDrafts((prev) => ({ ...prev, [size.code]: value }));
                       if (error) setError(null);
                     }}
                   />
@@ -283,20 +290,18 @@ export function PartSheet({
   if (!part) return null;
 
   const materials = project.materials ?? [];
-  const linked = materials.find(m => m.id === part.materialId);
+  const linked = materials.find((m) => m.id === part.materialId);
   const currentMaterialLabel = getBomMaterialLabel(part, linked);
   const amountValue = part.consumptionPerUnit.value ?? part.quantityPerUnit?.value ?? null;
   const applicableSizes = getApplicablePartSizes(part, project.sizeSystem.sizes);
-  const sizeOverrideCount = Object.values(part.sizeVariants ?? {}).filter(
-    s => s.quantityOverride != null,
-  ).length;
+  const sizeOverrideCount = Object.values(part.sizeVariants ?? {}).filter((s) => s.quantityOverride != null).length;
 
   return (
     <Sheet
       title={`${part.partCode} · ${part.componentName || 'Part'}`}
       width="wide"
       isOpen
-      onOpenChange={open => {
+      onOpenChange={(open) => {
         if (!open) {
           setAmountDraft(null);
           setWasteDraft(null);
@@ -304,14 +309,14 @@ export function PartSheet({
         }
       }}
     >
-      {close => (
+      {(close) => (
         <div className="flex flex-col gap-6">
           <div className="grid gap-4 sm:grid-cols-2">
             <TextField
               label="Part code"
               value={part.partCode}
               isReadOnly={isReadOnly}
-              onChange={value => onChange(updatePart(project, part.id, p => ({ ...p, partCode: value }), now()))}
+              onChange={(value) => onChange(updatePart(project, part.id, (p) => ({ ...p, partCode: value }), now()))}
             />
             <SelectWithCustom
               label="Part type"
@@ -322,12 +327,12 @@ export function PartSheet({
               customFieldLabel="Describe your part type"
               customPlaceholder="e.g. Reflective piping"
               isDisabled={isReadOnly}
-              onSelectChange={val =>
+              onSelectChange={(val) =>
                 onChange(
                   updatePart(
                     project,
                     part.id,
-                    p => ({
+                    (p) => ({
                       ...p,
                       componentCategory: val as BomComponentCategory,
                       verificationStatus: 'unverified',
@@ -336,25 +341,23 @@ export function PartSheet({
                   ),
                 )
               }
-              onCustomChange={customPartCategoryLabel =>
-                onChange(updatePart(project, part.id, p => ({ ...p, customPartCategoryLabel }), now()))
+              onCustomChange={(customPartCategoryLabel) =>
+                onChange(updatePart(project, part.id, (p) => ({ ...p, customPartCategoryLabel }), now()))
               }
             />
             <TextField
               label="Part name"
               value={part.componentName}
               isReadOnly={isReadOnly}
-              onChange={value =>
-                onChange(updatePart(project, part.id, p => ({ ...p, componentName: value }), now()))
+              onChange={(value) =>
+                onChange(updatePart(project, part.id, (p) => ({ ...p, componentName: value }), now()))
               }
             />
             <TextField
               label="Where it goes"
               value={part.placement}
               isReadOnly={isReadOnly}
-              onChange={value =>
-                onChange(updatePart(project, part.id, p => ({ ...p, placement: value }), now()))
-              }
+              onChange={(value) => onChange(updatePart(project, part.id, (p) => ({ ...p, placement: value }), now()))}
             />
           </div>
 
@@ -362,19 +365,15 @@ export function PartSheet({
             label="Linked material"
             value={linked ? `material:${linked.id}` : 'none'}
             isDisabled={isReadOnly}
-            description={
-              !linked && currentMaterialLabel
-                ? `Saved link: ${currentMaterialLabel}`
-                : undefined
-            }
-            onChange={value => {
+            description={!linked && currentMaterialLabel ? `Saved link: ${currentMaterialLabel}` : undefined}
+            onChange={(value) => {
               const chosen = String(value ?? 'none');
-              const nextMat = materials.find(m => `material:${m.id}` === chosen);
+              const nextMat = materials.find((m) => `material:${m.id}` === chosen);
               onChange(
                 updatePart(
                   project,
                   part.id,
-                  p => ({
+                  (p) => ({
                     ...p,
                     materialId: nextMat?.id,
                     materialCode: nextMat?.materialCode ?? '',
@@ -386,7 +385,7 @@ export function PartSheet({
             }}
           >
             <SelectItem id="none">No linked material</SelectItem>
-            {materials.map(m => (
+            {materials.map((m) => (
               <SelectItem key={m.id} id={`material:${m.id}`}>
                 {`${m.materialCode} · ${m.materialName}`}
               </SelectItem>
@@ -400,12 +399,12 @@ export function PartSheet({
               value={part.composition.value ?? ''}
               isReadOnly={isReadOnly}
               errorMessage={part.composition.value ? null : 'Write what this part is made of.'}
-              onChange={value =>
+              onChange={(value) =>
                 onChange(
                   updatePart(
                     project,
                     part.id,
-                    p => ({ ...p, composition: createUserTraceableString(value, actorId, now()) }),
+                    (p) => ({ ...p, composition: createUserTraceableString(value, actorId, now()) }),
                     now(),
                   ),
                 )
@@ -416,12 +415,12 @@ export function PartSheet({
               placeholder="e.g. 320 gsm"
               value={part.weightSpec.value ?? ''}
               isReadOnly={isReadOnly}
-              onChange={value =>
+              onChange={(value) =>
                 onChange(
                   updatePart(
                     project,
                     part.id,
-                    p => ({ ...p, weightSpec: createUserTraceableString(value, actorId, now()) }),
+                    (p) => ({ ...p, weightSpec: createUserTraceableString(value, actorId, now()) }),
                     now(),
                   ),
                 )
@@ -439,7 +438,7 @@ export function PartSheet({
                 inputMode="decimal"
                 value={amountDraft ?? (amountValue === null ? '' : String(amountValue))}
                 isReadOnly={isReadOnly}
-                onChange={raw => {
+                onChange={(raw) => {
                   setAmountDraft(raw);
                   const parsed = parseMeasureInput(raw, false);
                   if (!('error' in parsed)) {
@@ -452,7 +451,7 @@ export function PartSheet({
                 label="Unit"
                 value={part.consumptionUnit}
                 isDisabled={isReadOnly}
-                onChange={value => {
+                onChange={(value) => {
                   if (!value) return;
                   const nextUnit = String(value) as BomConsumptionUnit;
                   if (needsPartUnitConfirm(part, nextUnit)) {
@@ -471,9 +470,11 @@ export function PartSheet({
               <TextField
                 label="Waste (%)"
                 inputMode="decimal"
-                value={wasteDraft ?? (part.wasteAllowancePct?.value == null ? '' : String(part.wasteAllowancePct.value))}
+                value={
+                  wasteDraft ?? (part.wasteAllowancePct?.value == null ? '' : String(part.wasteAllowancePct.value))
+                }
                 isReadOnly={isReadOnly}
-                onChange={raw => {
+                onChange={(raw) => {
                   setWasteDraft(raw);
                   const parsed = parseMeasureInput(raw, false);
                   if (!('error' in parsed) && (parsed.value === null || parsed.value <= 100)) {
@@ -486,7 +487,7 @@ export function PartSheet({
 
             {applicableSizes.length > 0 && (
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <p className="text-[15px] text-muted">
+                <p className="text-label text-muted">
                   {sizeOverrideCount > 0
                     ? `${sizeOverrideCount} ${sizeOverrideCount === 1 ? 'size has' : 'sizes have'} a custom amount.`
                     : 'Every size uses the usual amount.'}

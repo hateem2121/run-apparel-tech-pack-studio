@@ -1,7 +1,8 @@
-import { Trash2 } from 'lucide-react';
+import { BookMarked, Link2, Trash2, Unlink } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { convertFabricWeight } from '../../../domain/measurementEngine';
+import { extractLibraryMaterialSpec } from '../../../domain/materialLibrarySync';
 import { getDuplicateMaterialCodes, normalizeMaterialCode } from '../../../domain/materialReferences';
+import { convertFabricWeight } from '../../../domain/measurementEngine';
 import {
   createUserTraceableNumber,
   createUserTraceableString,
@@ -11,6 +12,7 @@ import {
   type MaterialType,
   type TechPackProject,
 } from '../../../domain/schemas';
+import { techPackApiClient } from '../../../services/apiClient';
 import { Button } from '../../components/Button';
 import { MediaAttachmentStrip } from '../../components/MediaAttachmentStrip';
 import { parseMeasureInput } from '../../components/measureInput';
@@ -21,12 +23,7 @@ import { TechnicalDetailsDisclosure } from '../../components/TechnicalDetailsDis
 import { TextField } from '../../components/TextField';
 import { MATERIALS_STEP } from '../../copy/terms';
 import { FibreMixEditor } from './FibreMixEditor';
-import {
-  deleteMaterial,
-  MATERIAL_TYPE_NAMES,
-  updateMaterial,
-  updateMaterialCode,
-} from './materialChanges';
+import { deleteMaterial, MATERIAL_TYPE_NAMES, updateMaterial, updateMaterialCode } from './materialChanges';
 
 export type MaterialSheetProps = {
   project: TechPackProject;
@@ -39,21 +36,18 @@ export type MaterialSheetProps = {
 
 const now = () => new Date().toISOString();
 
-export function MaterialSheet({
-  project,
-  material,
-  isReadOnly,
-  actorId,
-  onChange,
-  onClose,
-}: MaterialSheetProps) {
+export function MaterialSheet({ project, material, isReadOnly, actorId, onChange, onClose }: MaterialSheetProps) {
   const [weightDraft, setWeightDraft] = useState<string | null>(null);
   const [widthDraft, setWidthDraft] = useState<string | null>(null);
+  const [librarySaving, setLibrarySaving] = useState(false);
+  const [libraryNotice, setLibraryNotice] = useState<string | null>(null);
 
   const materialId = material?.id ?? null;
   useEffect(() => {
+    void materialId;
     setWeightDraft(null);
     setWidthDraft(null);
+    setLibraryNotice(null);
   }, [materialId]);
 
   if (!material) return null;
@@ -73,7 +67,7 @@ export function MaterialSheet({
   const commitNumber = (field: 'weightSpec' | 'usableWidth', raw: string) => {
     const parsed = parseMeasureInput(raw, false);
     if ('error' in parsed) return;
-    patchMaterial(m => ({ ...m, [field]: createUserTraceableNumber(parsed.value, actorId, now()) }));
+    patchMaterial((m) => ({ ...m, [field]: createUserTraceableNumber(parsed.value, actorId, now()) }));
   };
 
   return (
@@ -81,7 +75,7 @@ export function MaterialSheet({
       title={`${material.materialCode} · ${material.materialName || 'Material'}`}
       width="wide"
       isOpen
-      onOpenChange={open => {
+      onOpenChange={(open) => {
         if (!open) {
           setWeightDraft(null);
           setWidthDraft(null);
@@ -89,8 +83,90 @@ export function MaterialSheet({
         }
       }}
     >
-      {close => (
+      {(close) => (
         <div className="flex flex-col gap-6">
+          <div
+            className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-line bg-surface px-4 py-3"
+            data-testid="material-library-banner"
+          >
+            <div className="flex items-center gap-2 text-compact">
+              {material.libraryItemId && material.syncMode !== 'detached' ? (
+                <>
+                  <Link2 aria-hidden className="size-4 text-accent" />
+                  <span>
+                    <strong>Linked to brand library</strong> (v{material.libraryVersion ?? 1})
+                  </span>
+                </>
+              ) : material.syncMode === 'detached' ? (
+                <>
+                  <Unlink aria-hidden className="size-4 text-muted" />
+                  <span className="text-muted">
+                    <strong>Local copy</strong> — detached from brand library updates
+                  </span>
+                </>
+              ) : (
+                <>
+                  <BookMarked aria-hidden className="size-4 text-muted" />
+                  <span className="text-muted">Project-local fabric</span>
+                </>
+              )}
+            </div>
+            {!isReadOnly && (
+              <div className="flex flex-wrap items-center gap-2">
+                {material.libraryItemId && material.syncMode !== 'detached' ? (
+                  <Button
+                    size="small"
+                    variant="quiet"
+                    data-testid="btn-detach-library-material"
+                    onPress={() => {
+                      patchMaterial((m) => ({ ...m, syncMode: 'detached' }));
+                      setLibraryNotice('Detached from library. Future library updates will skip this style.');
+                    }}
+                  >
+                    <Unlink aria-hidden className="size-4" />
+                    Detach from library
+                  </Button>
+                ) : (
+                  <Button
+                    size="small"
+                    isDisabled={librarySaving}
+                    data-testid="btn-save-library-material"
+                    onPress={async () => {
+                      setLibrarySaving(true);
+                      setLibraryNotice(null);
+                      try {
+                        const { material: saved } = await techPackApiClient.createLibraryMaterial(
+                          extractLibraryMaterialSpec(material),
+                        );
+                        patchMaterial((m) => ({
+                          ...m,
+                          libraryItemId: saved.id,
+                          libraryVersion: saved.version,
+                          syncMode: 'linked',
+                        }));
+                        setLibraryNotice(`Saved to brand library (v${saved.version}) and linked.`);
+                      } catch (err) {
+                        setLibraryNotice(
+                          err instanceof Error ? err.message : 'Could not save fabric to brand library.',
+                        );
+                      } finally {
+                        setLibrarySaving(false);
+                      }
+                    }}
+                  >
+                    <BookMarked aria-hidden className="size-4" />
+                    {librarySaving ? 'Saving…' : 'Save to library'}
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
+          {libraryNotice && (
+            <p role="status" className="text-compact text-muted">
+              {libraryNotice}
+            </p>
+          )}
+
           <div className="grid gap-4 sm:grid-cols-2">
             <TextField
               label="Material code"
@@ -98,13 +174,13 @@ export function MaterialSheet({
               maxLength={48}
               isReadOnly={isReadOnly}
               errorMessage={codeError}
-              onChange={value => onChange(updateMaterialCode(project, material.id, value, now()))}
+              onChange={(value) => onChange(updateMaterialCode(project, material.id, value, now()))}
             />
             <TextField
               label="Material name"
               value={material.materialName}
               isReadOnly={isReadOnly}
-              onChange={value => patchMaterial(m => ({ ...m, materialName: value }))}
+              onChange={(value) => patchMaterial((m) => ({ ...m, materialName: value }))}
             />
             <SelectWithCustom
               label="Garment layer"
@@ -115,12 +191,10 @@ export function MaterialSheet({
               customFieldLabel="Describe this garment layer"
               customPlaceholder="e.g. Hood fleece lining, Underarm gusset"
               isDisabled={isReadOnly}
-              onSelectChange={nextKey =>
-                patchMaterial(m => ({ ...m, materialClass: 'fabric', garmentLayer: nextKey as GarmentLayer }))
+              onSelectChange={(nextKey) =>
+                patchMaterial((m) => ({ ...m, materialClass: 'fabric', garmentLayer: nextKey as GarmentLayer }))
               }
-              onCustomChange={customLayerLabel =>
-                patchMaterial(m => ({ ...m, customLayerLabel }))
-              }
+              onCustomChange={(customLayerLabel) => patchMaterial((m) => ({ ...m, customLayerLabel }))}
             />
             <SelectWithCustom
               label="Kind of material"
@@ -131,12 +205,8 @@ export function MaterialSheet({
               customFieldLabel="Describe your material type"
               customPlaceholder="e.g. 3-Layer Bonded Softshell"
               isDisabled={isReadOnly}
-              onSelectChange={nextKey =>
-                patchMaterial(m => ({ ...m, materialType: nextKey as MaterialType }))
-              }
-              onCustomChange={customMaterialTypeLabel =>
-                patchMaterial(m => ({ ...m, customMaterialTypeLabel }))
-              }
+              onSelectChange={(nextKey) => patchMaterial((m) => ({ ...m, materialType: nextKey as MaterialType }))}
+              onCustomChange={(customMaterialTypeLabel) => patchMaterial((m) => ({ ...m, customMaterialTypeLabel }))}
             />
             <div className="flex flex-col gap-2">
               <div className="grid grid-cols-[minmax(0,1fr)_8.5rem] gap-2 items-end">
@@ -145,7 +215,7 @@ export function MaterialSheet({
                   value={weightDraft ?? (material.weightSpec.value === null ? '' : String(material.weightSpec.value))}
                   isReadOnly={isReadOnly}
                   inputMode="decimal"
-                  onChange={raw => {
+                  onChange={(raw) => {
                     setWeightDraft(raw);
                     commitNumber('weightSpec', raw);
                   }}
@@ -155,7 +225,7 @@ export function MaterialSheet({
                   label="Weight unit"
                   value={material.weightUnit}
                   isDisabled={isReadOnly}
-                  onChange={v => {
+                  onChange={(v) => {
                     if (!v) return;
                     const nextUnit = String(v) as MaterialSpec['weightUnit'];
                     const cur = material.weightSpec.value;
@@ -168,7 +238,7 @@ export function MaterialSheet({
                       converted = convertFabricWeight(cur, material.weightUnit, nextUnit);
                     }
                     setWeightDraft(null);
-                    patchMaterial(m => ({
+                    patchMaterial((m) => ({
                       ...m,
                       weightUnit: nextUnit,
                       weightSpec: createUserTraceableNumber(converted, actorId, now()),
@@ -183,7 +253,7 @@ export function MaterialSheet({
               </div>
               {material.weightSpec.value !== null &&
                 (material.weightUnit === 'gsm' || material.weightUnit === 'oz_yd2') && (
-                  <p className="font-mono text-[13px] text-muted" data-testid="fabric-weight-conversion">
+                  <p className="font-mono text-meta text-muted" data-testid="fabric-weight-conversion">
                     {material.weightUnit === 'oz_yd2'
                       ? `${material.weightSpec.value} oz/yd² ≈ ${convertFabricWeight(material.weightSpec.value, 'oz_yd2', 'gsm')} GSM`
                       : `${material.weightSpec.value} GSM ≈ ${convertFabricWeight(material.weightSpec.value, 'gsm', 'oz_yd2')} oz/yd²`}
@@ -194,7 +264,7 @@ export function MaterialSheet({
               label="Finish or treatment"
               value={material.finishTreatment}
               isReadOnly={isReadOnly}
-              onChange={value => patchMaterial(m => ({ ...m, finishTreatment: value }))}
+              onChange={(value) => patchMaterial((m) => ({ ...m, finishTreatment: value }))}
             />
           </div>
 
@@ -209,7 +279,7 @@ export function MaterialSheet({
                   value={widthDraft ?? (material.usableWidth.value === null ? '' : String(material.usableWidth.value))}
                   isReadOnly={isReadOnly}
                   inputMode="decimal"
-                  onChange={raw => {
+                  onChange={(raw) => {
                     setWidthDraft(raw);
                     commitNumber('usableWidth', raw);
                   }}
@@ -219,9 +289,9 @@ export function MaterialSheet({
                   label="Unit"
                   value={material.widthUnit}
                   isDisabled={isReadOnly}
-                  onChange={v => {
+                  onChange={(v) => {
                     if (!v) return;
-                    patchMaterial(m => ({ ...m, widthUnit: String(v) as MaterialSpec['widthUnit'] }));
+                    patchMaterial((m) => ({ ...m, widthUnit: String(v) as MaterialSpec['widthUnit'] }));
                   }}
                 >
                   <SelectItem id="cm">cm</SelectItem>
@@ -235,8 +305,8 @@ export function MaterialSheet({
                 placeholder="e.g. ±3% length / ±3% width"
                 value={material.shrinkageRequirement.value ?? ''}
                 isReadOnly={isReadOnly}
-                onChange={value =>
-                  patchMaterial(m => ({
+                onChange={(value) =>
+                  patchMaterial((m) => ({
                     ...m,
                     shrinkageRequirement: createUserTraceableString(value, actorId, now()),
                   }))
@@ -247,14 +317,14 @@ export function MaterialSheet({
                 value={material.supplierRef}
                 maxLength={140}
                 isReadOnly={isReadOnly}
-                onChange={supplierRef => patchMaterial(m => ({ ...m, supplierRef }))}
+                onChange={(supplierRef) => patchMaterial((m) => ({ ...m, supplierRef }))}
               />
               <TextField
                 label="Mill article / fabric code"
                 value={material.supplierMaterialCode}
                 maxLength={80}
                 isReadOnly={isReadOnly}
-                onChange={supplierMaterialCode => patchMaterial(m => ({ ...m, supplierMaterialCode }))}
+                onChange={(supplierMaterialCode) => patchMaterial((m) => ({ ...m, supplierMaterialCode }))}
               />
             </div>
           </TechnicalDetailsDisclosure>
@@ -274,16 +344,8 @@ export function MaterialSheet({
             label="Fabric texture / swatch photos (optional)"
             helpText="Upload a close-up photo of the fabric texture, weave, knit grain, or mill swatch card."
             isReadOnly={isReadOnly}
-            onChange={supportingAssetIds =>
-              onChange(
-                updateMaterial(
-                  project,
-                  material.id,
-                  m => ({ ...m, supportingAssetIds }),
-                  now(),
-                  actorId,
-                ),
-              )
+            onChange={(supportingAssetIds) =>
+              onChange(updateMaterial(project, material.id, (m) => ({ ...m, supportingAssetIds }), now(), actorId))
             }
           />
 

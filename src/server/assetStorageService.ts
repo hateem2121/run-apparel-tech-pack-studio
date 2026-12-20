@@ -2,26 +2,27 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { scrubDeletedAssetReferences } from '../domain/assetReferences';
 import {
-  AuditAction,
+  type AuditAction,
   AuditEventSchema,
-  ProjectAssetCategory,
+  type ProjectAssetCategory,
   ProjectAssetCategorySchema,
-  ProjectAssetRecord,
+  type ProjectAssetRecord,
   ProjectAssetRecordSchema,
-  WorkspaceRole,
+  type WorkspaceRole,
 } from '../domain/schemas';
 import { AuthorizationError, identityAccessService } from '../services/authService';
-import { ActorIdentity } from '../services/contracts';
+import type { ActorIdentity } from '../services/contracts';
 import {
-  ID1CompatibleSqlDriver,
-  IR2CompatibleObjectStorageDriver,
+  type ID1CompatibleSqlDriver,
+  type IR2CompatibleObjectStorageDriver,
   validateSafeStorageObjectKey,
 } from './cloudStorageAbstraction';
-import { NotFoundError, SqliteTechPackStore } from './sqliteRepository';
+import { NotFoundError, type SqliteTechPackStore } from './sqliteRepository';
+import { sanitizeSvgWithXmlAllowlist } from './svgSanitizer';
 
-export const MAX_ASSET_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
+const MAX_ASSET_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 
-export const ALLOWED_ASSET_MIME_TYPES = new Set<string>([
+const ALLOWED_ASSET_MIME_TYPES = new Set<string>([
   'image/svg+xml',
   'image/png',
   'image/jpeg',
@@ -41,7 +42,7 @@ export const ALLOWED_ASSET_MIME_TYPES = new Set<string>([
 ]);
 
 /** Apparel vector, embroidery, and layered artwork extensions allowed with safe binary download. */
-export const ALLOWED_APPAREL_DESIGN_EXTENSIONS = new Set<string>([
+const ALLOWED_APPAREL_DESIGN_EXTENSIONS = new Set<string>([
   '.ai',
   '.eps',
   '.dst',
@@ -53,7 +54,7 @@ export const ALLOWED_APPAREL_DESIGN_EXTENSIONS = new Set<string>([
   '.dxf',
 ]);
 
-export const BLOCKED_DANGEROUS_EXTENSIONS = new Set<string>([
+const BLOCKED_DANGEROUS_EXTENSIONS = new Set<string>([
   '.exe',
   '.sh',
   '.bat',
@@ -89,8 +90,8 @@ export const BLOCKED_DANGEROUS_EXTENSIONS = new Set<string>([
   '.pptm',
 ]);
 
-export const MAX_SVG_NODE_COUNT = 5000;
-export const MAX_SVG_PATH_LENGTH = 65536;
+const MAX_SVG_NODE_COUNT = 5000;
+const MAX_SVG_PATH_LENGTH = 65536;
 
 export interface SvgSecurityAuditResult {
   sanitizedSvg: string;
@@ -102,121 +103,34 @@ export interface SvgSecurityAuditResult {
 /**
  * Deep SVG Security Validator & Sanitizer (Prompt 04 §13).
  *
+ * Parses SVG input with a strict XML 1.0 parser and re-serializes only
+ * allowlisted static SVG elements, attributes, and internal fragment URIs.
+ *
  * Rejects outright:
- * - XML Entity declarations (`<!ENTITY`, `<!DOCTYPE ... [` internal subset / SYSTEM / PUBLIC XXE)
+ * - XML DOCTYPE / ENTITY declarations (XXE / Billion Laughs)
+ * - Malformed or truncated XML (including nested tag reconstruction and slash-delimited attributes)
  * - Excessive XML/SVG element counts (> 5,000 nodes)
  * - Oversized payloads (> 5 MB)
- * - Malformed or excessively long `<path d="...">` data (> 65,536 chars or illegal control chars)
+ * - Malformed or excessively long `<path d="...">` data (> 65,536 chars or illegal syntax)
  *
  * Strips and records threats for:
- * - `<script>`, `<foreignObject>`, `<iframe>`, `<object>`, `<embed>`, `<applet>`, `<meta>`, `<link>`, `<base>`
+ * - `<script>`, `<foreignObject>`, `<iframe>`, `<object>`, `<embed>`, `<applet>`, `<meta>`, `<link>`, `<base>`, `<animate*>`, `<set>`, `<handler>`
  * - Inline `on*` event handler attributes (`onload`, `onerror`, `onclick`, `onbegin`, etc.)
- * - Unsafe URI schemes (`javascript:`, `vbscript:`, `data:text/html`, `data:application/javascript`, `file:`)
- * - External network resource leaks (`http://`, `https://`, `//`) in `href`, `xlink:href`, `src`, `@import`, and `url(...)`
+ * - Unsafe URI schemes (`javascript:`, `vbscript:`, `data:`, `file:`, `blob:`) including XML entity-encoded variants
+ * - External network resource leaks (`http://`, `https://`, `//`) in `href`, `xlink:href`, `@import`, and CSS `url(...)`
  */
 export function sanitizeSvgContent(
   rawSvg: string,
-  options: { maxNodes?: number; maxBytes?: number } = {}
+  options: { maxNodes?: number; maxBytes?: number } = {},
 ): SvgSecurityAuditResult {
   const maxBytes = options.maxBytes ?? MAX_ASSET_SIZE_BYTES;
   const maxNodes = options.maxNodes ?? MAX_SVG_NODE_COUNT;
 
-  if (typeof rawSvg !== 'string' || !rawSvg.trim()) {
-    throw new Error('SVG security rejection: empty SVG payload.');
-  }
-  const byteLen = Buffer.byteLength(rawSvg, 'utf8');
-  if (byteLen > maxBytes) {
-    throw new Error(
-      `SVG security rejection: payload size (${byteLen} bytes) exceeds limit of ${maxBytes} bytes.`
-    );
-  }
-
-  // 1. Reject XML External Entities (XXE) and DTD entity expansions outright
-  if (
-    /<!ENTITY\b/i.test(rawSvg) ||
-    /<!DOCTYPE\b[^>]*(?:\[|\bSYSTEM\b|\bPUBLIC\b)/i.test(rawSvg)
-  ) {
-    throw new Error(
-      'SVG security rejection: XML DOCTYPE/ENTITY declarations (XXE / Billion Laughs) are prohibited.'
-    );
-  }
-
-  // 2. Enforce maximum element node count
-  const openingTags = rawSvg.match(/<[a-zA-Z][a-zA-Z0-9:-]*\b/g) ?? [];
-  const nodeCount = openingTags.length;
-  if (nodeCount > maxNodes) {
-    throw new Error(
-      `SVG security rejection: element node count (${nodeCount}) exceeds maximum allowed (${maxNodes}).`
-    );
-  }
-
-  // 3. Validate <path d="..."> attributes for excessive length or illegal characters
-  const pathDMatches = rawSvg.matchAll(/\bd\s*=\s*(?:"([^"]*)"|'([^']*)')/gi);
-  for (const m of pathDMatches) {
-    const dVal = (m[1] ?? m[2] ?? '').trim();
-    if (dVal.length > MAX_SVG_PATH_LENGTH) {
-      throw new Error(
-        `SVG security rejection: <path d="..."> length (${dVal.length}) exceeds maximum (${MAX_SVG_PATH_LENGTH}).`
-      );
-    }
-    if (dVal.length > 0 && !/^[MmLlHhVvCcSsQqTtAaZz0-9.,+\-\sEe]+$/.test(dVal)) {
-      throw new Error(
-        'SVG security rejection: malformed <path d="..."> geometry contains illegal non-SVG path syntax.'
-      );
-    }
-  }
-
-  let cleaned = rawSvg;
-  const original = rawSvg;
-  const strippedThreats: string[] = [];
-
-  // 4. Strip <script> blocks
-  const beforeScript = cleaned;
-  cleaned = cleaned.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '');
-  cleaned = cleaned.replace(/<script\b[^>]*\/?>/gi, '');
-  if (cleaned !== beforeScript) strippedThreats.push('script_element');
-
-  // 5. Strip <foreignObject>, <iframe>, <object>, <embed>, <applet>, <meta>, <link>, <base>
-  const beforeForeign = cleaned;
-  cleaned = cleaned.replace(
-    /<(foreignObject|iframe|object|embed|applet|meta|link|base)\b[^<]*(?:(?!<\/\1>)<[^<]*)*<\/\1>/gi,
-    ''
-  );
-  cleaned = cleaned.replace(
-    /<(foreignObject|iframe|object|embed|applet|meta|link|base)\b[^>]*\/?>/gi,
-    ''
-  );
-  if (cleaned !== beforeForeign) strippedThreats.push('forbidden_embedded_element');
-
-  // 6. Strip inline event handlers (onload, onerror, onclick, onbegin, etc.)
-  const beforeEvents = cleaned;
-  cleaned = cleaned.replace(/\s+on[a-z0-9_]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
-  if (cleaned !== beforeEvents) strippedThreats.push('inline_event_handler');
-
-  // 7. Strip unsafe URI schemes (javascript:, vbscript:, data:text/html, data:application/javascript, file:)
-  const beforeUnsafeUri = cleaned;
-  cleaned = cleaned.replace(
-    /\s+(?:xlink:)?(?:href|src|from|to|values)\s*=\s*(?:"\s*(?:javascript:|vbscript:|file:|data:\s*(?:text\/html|application\/javascript|text\/javascript))[^"]*"|'\s*(?:javascript:|vbscript:|file:|data:\s*(?:text\/html|application\/javascript|text\/javascript))[^']*')/gi,
-    ''
-  );
-  if (cleaned !== beforeUnsafeUri) strippedThreats.push('unsafe_uri_scheme');
-
-  // 8. Strip external network references (http://, https://, //) in href, xlink:href, src, @import, and CSS url(...)
-  const beforeExternal = cleaned;
-  cleaned = cleaned.replace(
-    /\s+(?:xlink:)?(?:href|src)\s*=\s*(?:"\s*(?:https?:|\/\/)[^"]*"|'\s*(?:https?:|\/\/)[^']*')/gi,
-    ''
-  );
-  cleaned = cleaned.replace(/@import\s+(?:url\([^)]*\)|"[^"]*"|'[^']*')\s*;?/gi, '');
-  cleaned = cleaned.replace(/url\(\s*['"]?\s*(?:https?:|\/\/|javascript:|data:text\/html)[^)]*\)/gi, 'none');
-  if (cleaned !== beforeExternal) strippedThreats.push('external_resource_reference');
-
-  return {
-    sanitizedSvg: cleaned,
-    modified: cleaned !== original,
-    nodeCount,
-    strippedThreats,
-  };
+  return sanitizeSvgWithXmlAllowlist(rawSvg, {
+    maxBytes,
+    maxNodes,
+    maxPathLength: MAX_SVG_PATH_LENGTH,
+  });
 }
 
 /**
@@ -232,12 +146,7 @@ export function validateAndSanitizeFileName(rawFileName: string): {
   if (!trimmed || trimmed.length > 180) {
     throw new Error('File name must be between 1 and 180 characters.');
   }
-  if (
-    trimmed.includes('\0') ||
-    trimmed.includes('..') ||
-    trimmed.includes('/') ||
-    trimmed.includes('\\')
-  ) {
+  if (trimmed.includes('\0') || trimmed.includes('..') || trimmed.includes('/') || trimmed.includes('\\')) {
     throw new Error(`Unsafe file name "${trimmed}": path separators and traversal sequences are prohibited.`);
   }
 
@@ -269,7 +178,7 @@ export class ProjectAssetStorageService {
   constructor(
     private readonly driver: ID1CompatibleSqlDriver,
     private readonly r2Driver: IR2CompatibleObjectStorageDriver,
-    private readonly projectStore: SqliteTechPackStore
+    private readonly projectStore: SqliteTechPackStore,
   ) {}
 
   private async recordAssetAudit(params: {
@@ -298,7 +207,7 @@ export class ProjectAssetStorageService {
         `INSERT INTO audit_events (
           id, timestamp, actor_user_id, actor_role, organization_id,
           action, target_project_id, summary, metadata_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         ev.id,
@@ -309,7 +218,7 @@ export class ProjectAssetStorageService {
         ev.action,
         ev.targetProjectId ?? null,
         ev.summary,
-        JSON.stringify(ev.metadata)
+        JSON.stringify(ev.metadata),
       )
       .run();
   }
@@ -328,7 +237,7 @@ export class ProjectAssetStorageService {
       encoding?: 'base64' | 'utf8';
       assetCategory?: ProjectAssetCategory;
       isSubmissionShared?: boolean;
-    }
+    },
   ): Promise<ProjectAssetRecord> {
     const project = await this.projectStore.getProjectById(actor, input.projectId);
     if (!identityAccessService.canUploadProjectAsset(actor, project)) {
@@ -346,10 +255,7 @@ export class ProjectAssetStorageService {
     const { originalName, sanitizedName, extension } = validateAndSanitizeFileName(input.fileName);
     let mimeType = (input.mimeType ?? '').trim().toLowerCase();
 
-    if (
-      (!mimeType || mimeType === 'application/octet-stream') &&
-      ALLOWED_APPAREL_DESIGN_EXTENSIONS.has(extension)
-    ) {
+    if ((!mimeType || mimeType === 'application/octet-stream') && ALLOWED_APPAREL_DESIGN_EXTENSIONS.has(extension)) {
       mimeType =
         extension === '.ai' || extension === '.eps'
           ? 'application/postscript'
@@ -365,7 +271,7 @@ export class ProjectAssetStorageService {
 
     if (!ALLOWED_ASSET_MIME_TYPES.has(mimeType) && !isAllowedDesignBinary) {
       throw new Error(
-        `Unsupported MIME type "${mimeType}". Allowed types: ${Array.from(ALLOWED_ASSET_MIME_TYPES).join(', ')}`
+        `Unsupported MIME type "${mimeType}". Allowed types: ${Array.from(ALLOWED_ASSET_MIME_TYPES).join(', ')}`,
       );
     }
 
@@ -380,7 +286,7 @@ export class ProjectAssetStorageService {
     }
     if (buffer.byteLength > MAX_ASSET_SIZE_BYTES) {
       throw new Error(
-        `Asset file size (${buffer.byteLength} bytes) exceeds maximum limit of ${MAX_ASSET_SIZE_BYTES} bytes (5 MB).`
+        `Asset file size (${buffer.byteLength} bytes) exceeds maximum limit of ${MAX_ASSET_SIZE_BYTES} bytes (5 MB).`,
       );
     }
 
@@ -400,7 +306,7 @@ export class ProjectAssetStorageService {
     const safeOrgSegment = project.organizationId.replace(/[^a-zA-Z0-9_-]/g, '_');
     const safePrjSegment = project.id.replace(/[^a-zA-Z0-9_-]/g, '_');
     const r2ObjectKey = validateSafeStorageObjectKey(
-      `orgs/${safeOrgSegment}/projects/${safePrjSegment}/assets/${assetId}_${sanitizedName}`
+      `orgs/${safeOrgSegment}/projects/${safePrjSegment}/assets/${assetId}_${sanitizedName}`,
     );
 
     const category = ProjectAssetCategorySchema.parse(input.assetCategory ?? 'other_attachment');
@@ -424,7 +330,7 @@ export class ProjectAssetStorageService {
             id, project_id, organization_id, uploaded_by_user_id, uploaded_by_name,
             file_name, sanitized_name, mime_type, size_bytes, sha256_hex,
             r2_object_key, asset_category, is_submission_shared, sanitized_svg_applied, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .bind(
           assetId,
@@ -441,7 +347,7 @@ export class ProjectAssetStorageService {
           category,
           isSubmissionShared ? 1 : 0,
           sanitizedSvgApplied ? 1 : 0,
-          nowIso
+          nowIso,
         )
         .run();
     } catch (dbErr) {
@@ -501,7 +407,7 @@ export class ProjectAssetStorageService {
                 r2_object_key, asset_category, is_submission_shared, sanitized_svg_applied, created_at
          FROM project_assets
          WHERE project_id = ? AND deleted_at IS NULL
-         ORDER BY created_at DESC`
+         ORDER BY created_at DESC`,
       )
       .bind(projectId)
       .all<{
@@ -541,7 +447,7 @@ export class ProjectAssetStorageService {
           isSubmissionShared: r.is_submission_shared === 1,
           sanitizedSvgApplied: r.sanitized_svg_applied === 1,
           createdAt: r.created_at,
-        })
+        }),
       );
   }
 
@@ -550,7 +456,7 @@ export class ProjectAssetStorageService {
    */
   async downloadProjectAsset(
     actor: ActorIdentity,
-    assetId: string
+    assetId: string,
   ): Promise<{ asset: ProjectAssetRecord; body: Uint8Array; safeHeaders: Record<string, string> }> {
     const row = await this.driver
       .prepare(
@@ -558,7 +464,7 @@ export class ProjectAssetStorageService {
                 file_name, sanitized_name, mime_type, size_bytes, sha256_hex,
                 r2_object_key, asset_category, is_submission_shared, sanitized_svg_applied, created_at
          FROM project_assets
-         WHERE id = ? AND deleted_at IS NULL`
+         WHERE id = ? AND deleted_at IS NULL`,
       )
       .bind(assetId)
       .first<{
@@ -602,7 +508,7 @@ export class ProjectAssetStorageService {
     });
 
     // Verify project and asset access
-    let project;
+    let project: Awaited<ReturnType<typeof this.projectStore.getProjectById>>;
     try {
       project = await this.projectStore.getProjectById(actor, asset.projectId);
     } catch (err) {
@@ -686,7 +592,7 @@ export class ProjectAssetStorageService {
 
     const row = await this.driver
       .prepare(
-        'SELECT id, file_name, r2_object_key FROM project_assets WHERE id = ? AND project_id = ? AND deleted_at IS NULL'
+        'SELECT id, file_name, r2_object_key FROM project_assets WHERE id = ? AND project_id = ? AND deleted_at IS NULL',
       )
       .bind(assetId, projectId)
       .first<{ id: string; file_name: string; r2_object_key: string }>();
@@ -696,10 +602,7 @@ export class ProjectAssetStorageService {
     }
 
     const nowIso = new Date().toISOString();
-    await this.driver
-      .prepare('UPDATE project_assets SET deleted_at = ? WHERE id = ?')
-      .bind(nowIso, assetId)
-      .run();
+    await this.driver.prepare('UPDATE project_assets SET deleted_at = ? WHERE id = ?').bind(nowIso, assetId).run();
 
     await this.r2Driver.delete(row.r2_object_key);
 

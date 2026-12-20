@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { type FormEvent, useEffect, useState } from 'react';
 import { techPackApiClient } from '../../services/apiClient';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
@@ -15,12 +15,7 @@ export type SessionReauthDialogProps = {
  * Shown if the user's 24-hour session expires mid-edit: signs them back in
  * in place so their open tech pack draft stays intact and immediately saves.
  */
-export function SessionReauthDialog({
-  isOpen,
-  defaultEmail = '',
-  onDismiss,
-  onSignedIn,
-}: SessionReauthDialogProps) {
+export function SessionReauthDialog({ isOpen, defaultEmail = '', onDismiss, onSignedIn }: SessionReauthDialogProps) {
   const [email, setEmail] = useState(defaultEmail);
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -28,7 +23,7 @@ export function SessionReauthDialog({
 
   useEffect(() => {
     if (isOpen) {
-      setEmail(prev => prev || defaultEmail);
+      setEmail((prev) => prev || defaultEmail);
       setError(null);
     }
   }, [isOpen, defaultEmail]);
@@ -58,22 +53,16 @@ export function SessionReauthDialog({
       title="Your session expired — sign in to save your work"
       isOpen={isOpen}
       isDismissable
-      onOpenChange={open => {
+      onOpenChange={(open) => {
         if (!open) onDismiss();
       }}
     >
-      {close => (
-        <form onSubmit={e => void submit(e)} className="flex flex-col gap-5">
-          <p className="text-[15px] text-muted">
+      {(close) => (
+        <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-5">
+          <p className="text-label text-muted">
             Your unsaved edits are still safely held on this page. Sign in again to resume saving.
           </p>
-          <TextField
-            label="Email"
-            type="email"
-            autoComplete="username"
-            value={email}
-            onChange={setEmail}
-          />
+          <TextField label="Email" type="email" autoComplete="username" value={email} onChange={setEmail} />
           <TextField
             label="Password"
             type="password"
@@ -82,7 +71,7 @@ export function SessionReauthDialog({
             onChange={setPassword}
           />
           {error && (
-            <p role="alert" className="text-[15px] text-danger">
+            <p role="alert" className="text-label text-danger">
               {error}
             </p>
           )}

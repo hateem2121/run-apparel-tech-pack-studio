@@ -1,4 +1,4 @@
-import { expect, request as playwrightRequest, test, type Page } from '@playwright/test';
+import { expect, type Page, request as playwrightRequest, test } from '@playwright/test';
 import { axeViolations, measureScreen } from './support/metrics.ts';
 import { setTheme, signInAs } from './support/studio.ts';
 
@@ -12,12 +12,20 @@ import { setTheme, signInAs } from './support/studio.ts';
 const AUTH = 'http://127.0.0.1:3997';
 const SETUP_CODE = 'e2e-one-time-setup-code-2026';
 const ADMIN = { email: 'first-admin@example.test', name: 'Ada Admin', password: 'Admin-pass-2026' };
-const CUSTOMER = { email: 'maker@example.test', name: 'Mina Maker', password: 'Maker-pass-2026', newPassword: 'Maker-new-pass-2026' };
+const CUSTOMER = {
+  email: 'maker@example.test',
+  name: 'Mina Maker',
+  password: 'Maker-pass-2026',
+  newPassword: 'Maker-new-pass-2026',
+};
 const SIGN_IN = { name: 'Sign in to Tech Pack Studio', level: 1 } as const;
 
 test.describe.configure({ mode: 'serial' });
-test.beforeEach(({}, testInfo) => {
-  test.skip(testInfo.project.name !== 'desktop', 'One studio, set up once: the steps run once, at the widths they set.');
+test.beforeEach(({ baseURL: _baseURL }, testInfo) => {
+  test.skip(
+    testInfo.project.name !== 'desktop',
+    'One studio, set up once: the steps run once, at the widths they set.',
+  );
 });
 
 async function signedOut(page: Page, width = 1280) {
@@ -94,12 +102,16 @@ test('the first administrator is set up once, and the link then goes away', asyn
   await expect(page.getByRole('button', { name: 'Set up the first administrator' })).toHaveCount(0);
 });
 
-test('sign in with a real account; a wrong password says what to do and not whether the email exists', async ({ page }) => {
+test('sign in with a real account; a wrong password says what to do and not whether the email exists', async ({
+  page,
+}) => {
   await signedOut(page);
   await signIn(page, ADMIN.email, 'Not-the-password-1');
-  const wrongPassword = await page.getByRole('alert').innerText();
+  const signInAlert = page.locator('#main-content').getByRole('alert');
+  await expect(signInAlert).toBeVisible();
+  const wrongPassword = await signInAlert.innerText();
   await signIn(page, 'nobody-here@example.test', 'Not-the-password-1');
-  await expect(page.getByRole('alert')).toHaveText(wrongPassword);
+  await expect(signInAlert).toHaveText(wrongPassword);
   expect(wrongPassword).toMatch(/try again|reset/i);
   expect(wrongPassword).not.toMatch(/not found|no account|unknown|exist/i);
 
@@ -145,7 +157,7 @@ test('reset a password with a code', async ({ page }) => {
   await page.getByRole('heading', SIGN_IN).waitFor();
 
   await signIn(page, CUSTOMER.email, CUSTOMER.password);
-  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(page.locator('#main-content').getByRole('alert')).toBeVisible();
   await signIn(page, CUSTOMER.email, CUSTOMER.newPassword);
   await page.getByRole('heading', { name: 'Your tech packs', level: 1 }).waitFor();
 });
@@ -156,7 +168,9 @@ test('"Your account" is a page: who you are, where you are signed in, and signin
   await page.getByRole('heading', { name: 'Your tech packs', level: 1 }).waitFor();
   // A second device: its own session.
   const otherDevice = await playwrightRequest.newContext({ baseURL: AUTH });
-  const login = await otherDevice.post('/api/v1/auth/login', { data: { email: CUSTOMER.email, password: CUSTOMER.newPassword } });
+  const login = await otherDevice.post('/api/v1/auth/login', {
+    data: { email: CUSTOMER.email, password: CUSTOMER.newPassword },
+  });
   expect(login.ok(), await login.text()).toBe(true);
 
   await page.getByTestId('app-header').getByRole('button', { name: 'Account' }).click();
@@ -197,6 +211,99 @@ test('change your password from "Your account"', async ({ page }) => {
   await expect(page.getByText('Your password was changed')).toBeVisible();
   await signIn(page, CUSTOMER.email, CUSTOMER.password);
   await page.getByRole('heading', { name: 'Your tech packs', level: 1 }).waitFor();
+});
+
+test('brand owner invites a viewer with a magic link, manages roles/removal/ownership transfer, and recovers from team load failures', async ({
+  page,
+}) => {
+  await signedOut(page);
+  await signIn(page, CUSTOMER.email, CUSTOMER.password);
+  await page.getByRole('heading', { name: 'Your tech packs', level: 1 }).waitFor();
+
+  // 1. Simulated failure on /api/v1/team/members renders alert + working Try again button
+  let shouldFailTeamLoad = true;
+  await page.route('**/api/v1/team/members', async (route) => {
+    if (shouldFailTeamLoad) {
+      await route.fulfill({
+        status: 503,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'Temporary outage' }),
+      });
+      return;
+    }
+    await route.continue();
+  });
+
+  await page.goto(`${AUTH}/?view=account`);
+  const teamSection = page.getByTestId('brand-team-section');
+  await expect(teamSection.getByTestId('team-load-error')).toBeVisible();
+  await expect(teamSection.getByRole('alert')).toContainText(/could not load your team/i);
+  shouldFailTeamLoad = false;
+  await page.getByTestId('btn-retry-team-load').click();
+  await expect(teamSection.getByTestId('active-seat-count')).toContainText('1 active seat');
+
+  // 2. Invite a Viewer teammate and verify Copy invite link button + magic URL
+  await page.getByTestId('brand-invite-email-input').fill('viewer@maker-studio.test');
+  await teamSection.getByRole('button', { name: /Role/ }).click();
+  await page.getByRole('option', { name: 'Viewer' }).click();
+  await page.getByTestId('btn-send-brand-team-invite').click();
+
+  await expect(page.getByTestId('btn-copy-invite-link')).toBeVisible();
+  const viewerInviteUrl = (await page.getByTestId('latest-invite-url').innerText()).trim();
+  expect(viewerInviteUrl).toContain('?invite=');
+
+  // Also invite an Editor teammate for ownership transfer
+  await page.getByTestId('brand-invite-email-input').fill('lead@maker-studio.test');
+  await teamSection.getByRole('button', { name: /Role/ }).click();
+  await page.getByRole('option', { name: 'Editor' }).click();
+  await page.getByTestId('btn-send-brand-team-invite').click();
+  const leadInviteUrl = (await page.getByTestId('latest-invite-url').innerText()).trim();
+  expect(leadInviteUrl).toContain('?invite=');
+
+  // Sign out and open magic link for Viewer
+  await signOutFromHeader(page);
+  await page.goto(viewerInviteUrl);
+  await expect(page.getByText(/Join Maker Studio as a viewer, with viewer@maker-studio\.test/i)).toBeVisible();
+  // Verify ?invite= query parameter was stripped from the browser URL
+  expect(page.url()).not.toContain('invite=');
+
+  await page.getByRole('textbox', { name: 'Full name' }).fill('Vera Viewer');
+  await page.getByLabel('Choose a password').fill('Viewer-pass-2026');
+  await page.getByRole('button', { name: 'Join' }).click();
+  await page.getByRole('heading', { name: 'Your tech packs', level: 1 }).waitFor();
+  await signOutFromHeader(page);
+
+  // Open magic link for Lead Editor
+  await page.goto(leadInviteUrl);
+  await expect(page.getByText(/Join Maker Studio as an editor, with lead@maker-studio\.test/i)).toBeVisible();
+  expect(page.url()).not.toContain('invite=');
+  await page.getByRole('textbox', { name: 'Full name' }).fill('Leo Lead');
+  await page.getByLabel('Choose a password').fill('Leader-pass-2026');
+  await page.getByRole('button', { name: 'Join' }).click();
+  await page.getByRole('heading', { name: 'Your tech packs', level: 1 }).waitFor();
+  await signOutFromHeader(page);
+
+  // 3. Brand owner signs back in, sees 3 active seats, removes Vera Viewer, and transfers ownership to Leo Lead
+  await signIn(page, CUSTOMER.email, CUSTOMER.password);
+  await page.getByRole('heading', { name: 'Your tech packs', level: 1 }).waitFor();
+  await page.goto(`${AUTH}/?view=account`);
+  await expect(teamSection.getByTestId('active-seat-count')).toContainText('3 active seats');
+
+  // Remove Vera Viewer via confirmation dialog
+  const veraRow = teamSection.locator('li', { hasText: 'viewer@maker-studio.test' });
+  await veraRow.getByRole('button', { name: 'Remove' }).click();
+  await page.getByTestId('btn-confirm-remove-member').click();
+  await expect(teamSection.getByTestId('active-seat-count')).toContainText('2 active seats');
+  await expect(veraRow.getByText('Suspended')).toBeVisible();
+
+  // Transfer ownership to Leo Lead via confirmation dialog
+  const leoRow = teamSection.locator('li', { hasText: 'lead@maker-studio.test' });
+  await leoRow.getByRole('button', { name: 'Transfer ownership' }).click();
+  await page.getByTestId('btn-confirm-transfer-ownership').click();
+  await expect(page.getByRole('status').filter({ hasText: /Ownership transferred to Leo Lead/i })).toBeVisible();
+  await expect(leoRow.getByText('Brand owner')).toBeVisible();
+  // Former owner no longer sees invite form
+  await expect(page.getByTestId('brand-invite-email-input')).toHaveCount(0);
 });
 
 // Check-up finding 15, on the development studio with sample accounts on.

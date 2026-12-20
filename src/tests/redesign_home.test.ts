@@ -27,28 +27,57 @@ const entry = (over: Partial<Entry> = {}): Entry =>
   ({ lifecycleState: 'in_progress', latestSubmission: undefined, ...over }) as Entry;
 
 test('the home says each pack’s status in plain words, with one next action', () => {
-  assert.deepEqual(packStatus(entry({ lifecycleState: 'draft' }), true), { label: 'Draft', tone: 'todo', nextAction: 'Continue' });
+  assert.deepEqual(packStatus(entry({ lifecycleState: 'draft' }), true), {
+    label: 'Draft',
+    tone: 'todo',
+    nextAction: 'Continue',
+  });
   assert.deepEqual(packStatus(entry(), true), { label: 'In progress', tone: 'todo', nextAction: 'Continue' });
   const sentBack = entry({ latestSubmission: { state: 'revision_requested', submittedAt: '2026-12-04T09:00:00Z' } });
-  assert.deepEqual(packStatus(sentBack, true), { label: 'Changes requested', tone: 'warning', nextAction: 'See what to change' });
+  assert.deepEqual(packStatus(sentBack, true), {
+    label: 'Changes requested',
+    tone: 'warning',
+    nextAction: 'See what to change',
+  });
   assert.equal(packStatus(sentBack, false).nextAction, 'Open', 'someone who can only read opens it');
   for (const state of ['submitted_awaiting_review', 'in_technical_review'] as const) {
-    assert.equal(packStatus(entry({ lifecycleState: 'submitted', latestSubmission: { state, submittedAt: '' } }), true).label, 'Sent to RUN APPAREL');
+    assert.equal(
+      packStatus(entry({ lifecycleState: 'submitted', latestSubmission: { state, submittedAt: '' } }), true).label,
+      'Sent to RUN APPAREL',
+    );
   }
-  const accepted = packStatus(entry({ lifecycleState: 'reviewed', latestSubmission: { state: 'staff_accepted', submittedAt: '' } }), true);
+  const accepted = packStatus(
+    entry({ lifecycleState: 'reviewed', latestSubmission: { state: 'staff_accepted', submittedAt: '' } }),
+    true,
+  );
   assert.deepEqual(accepted, { label: 'Accepted by RUN APPAREL', tone: 'done', nextAction: 'Continue' });
   // A withdrawn or replaced submission no longer speaks for the pack.
-  assert.equal(packStatus(entry({ latestSubmission: { state: 'withdrawn', submittedAt: '' } }), true).label, 'In progress');
+  assert.equal(
+    packStatus(entry({ latestSubmission: { state: 'withdrawn', submittedAt: '' } }), true).label,
+    'In progress',
+  );
   assert.deepEqual(
-    packStatus(entry({ lifecycleState: 'archived', latestSubmission: { state: 'revision_requested', submittedAt: '' } }), true),
+    packStatus(
+      entry({ lifecycleState: 'archived', latestSubmission: { state: 'revision_requested', submittedAt: '' } }),
+      true,
+    ),
     { label: 'Archived', tone: 'todo', nextAction: 'Open' },
   );
 });
 
 test('how far a pack has got, in plain words', () => {
-  assert.equal(progressText({ verifiedMeasurements: 2, totalMeasurements: 3, errors: 3 }), '2 of 3 measurements checked · 3 things needed');
-  assert.equal(progressText({ verifiedMeasurements: 1, totalMeasurements: 1, errors: 1 }), '1 of 1 measurement checked · 1 thing needed');
-  assert.equal(progressText({ verifiedMeasurements: 0, totalMeasurements: 0, errors: 0 }), 'No measurements yet · nothing missing');
+  assert.equal(
+    progressText({ verifiedMeasurements: 2, totalMeasurements: 3, errors: 3 }),
+    '2 of 3 measurements checked · 3 things needed',
+  );
+  assert.equal(
+    progressText({ verifiedMeasurements: 1, totalMeasurements: 1, errors: 1 }),
+    '1 of 1 measurement checked · 1 thing needed',
+  );
+  assert.equal(
+    progressText({ verifiedMeasurements: 0, totalMeasurements: 0, errors: 0 }),
+    'No measurements yet · nothing missing',
+  );
 });
 
 test('the new-pack flow and the home read at grade 6 or lower', async () => {
@@ -56,7 +85,9 @@ test('the new-pack flow and the home read at grade 6 or lower', async () => {
   const { fleschKincaidGrade } = await import('../ui/copy/readingLevel.ts');
   const sentences = [
     ...Object.values(KIND_HELP),
-    ...(Object.values(NEW_PACK) as unknown[]).filter((text): text is string => typeof text === 'string' && text.split(/\s+/).length >= 5),
+    ...(Object.values(NEW_PACK) as unknown[]).filter(
+      (text): text is string => typeof text === 'string' && text.split(/\s+/).length >= 5,
+    ),
     ...HOME.emptySteps,
     HOME.emptyMessage,
     HOME.nothingShared,
@@ -87,7 +118,7 @@ test('the project summary gives each pack its latest submission, and only your o
 
   const app = createTechPackExpressApp({ projectStore: store, r2Driver, env });
   const server = http.createServer(app);
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const baseUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   const summaryFor = async (fixture: 'customer_alpha' | 'customer_beta') => {
     const res = await fetch(`${baseUrl}/api/v1/projects?view=summary`, {
@@ -100,36 +131,59 @@ test('the project summary gives each pack its latest submission, and only your o
 
   try {
     // Alpha: one pack sent back with changes requested, one never sent.
-    const sentBack = await store.createProject(alpha, { styleCode: 'FICTIONAL-HOME-1', styleName: 'Sent back hoodie', categoryId: 'hoodies_sweatshirts' });
-    const neverSent = await store.createProject(alpha, { styleCode: 'FICTIONAL-HOME-2', styleName: 'Draft tee', categoryId: 'tshirts_polos' });
+    const sentBack = await store.createProject(alpha, {
+      styleCode: 'FICTIONAL-HOME-1',
+      styleName: 'Sent back hoodie',
+      categoryId: 'hoodies_sweatshirts',
+    });
+    const neverSent = await store.createProject(alpha, {
+      styleCode: 'FICTIONAL-HOME-2',
+      styleName: 'Draft tee',
+      categoryId: 'tshirts_polos',
+    });
     const { submission: alphaSubmission } = await workflow.createSubmission(alpha, sentBack.id, {
-      includeSubmissionPdf: false, expectedRevision: sentBack.revisionNumber, confirmedByUser: true, idempotencyKey: 'home-latest-alpha-1',
+      includeSubmissionPdf: false,
+      expectedRevision: sentBack.revisionNumber,
+      confirmedByUser: true,
+      idempotencyKey: 'home-latest-alpha-1',
     });
     await workflow.startTechnicalReview(staff, alphaSubmission.id);
     await workflow.recordReviewDecision(staff, alphaSubmission.id, {
-      decision: 'revision_requested', rationale: 'Fictional: please check the chest width.', associatedFeedbackIds: [],
+      decision: 'revision_requested',
+      rationale: 'Fictional: please check the chest width.',
+      associatedFeedbackIds: [],
     });
 
     // Beta, another organisation: one pack waiting for review.
-    const betaPack = await store.createProject(beta, { styleCode: 'FICTIONAL-HOME-B', styleName: 'Beta singlet', categoryId: 'training_apparel' });
+    const betaPack = await store.createProject(beta, {
+      styleCode: 'FICTIONAL-HOME-B',
+      styleName: 'Beta singlet',
+      categoryId: 'training_apparel',
+    });
     const { submission: betaSubmission } = await workflow.createSubmission(beta, betaPack.id, {
-      includeSubmissionPdf: false, expectedRevision: betaPack.revisionNumber, confirmedByUser: true, idempotencyKey: 'home-latest-beta-1',
+      includeSubmissionPdf: false,
+      expectedRevision: betaPack.revisionNumber,
+      confirmedByUser: true,
+      idempotencyKey: 'home-latest-beta-1',
     });
 
     const alphaList = await summaryFor('customer_alpha');
-    const sentBackEntry = alphaList.projects.find(entry => entry.id === sentBack.id);
-    const neverSentEntry = alphaList.projects.find(entry => entry.id === neverSent.id);
+    const sentBackEntry = alphaList.projects.find((entry) => entry.id === sentBack.id);
+    const neverSentEntry = alphaList.projects.find((entry) => entry.id === neverSent.id);
     assert.ok(sentBackEntry && neverSentEntry, 'both of Alpha’s packs are listed');
     assert.equal(sentBackEntry.latestSubmission?.state, 'revision_requested');
     assert.ok(!Number.isNaN(Date.parse(sentBackEntry.latestSubmission?.submittedAt ?? '')), 'when it was sent');
     assert.equal(neverSentEntry.latestSubmission, undefined, 'a pack never sent reports no submission');
 
     // Another organisation's packs and submissions never appear.
-    assert.ok(alphaList.projects.every(entry => entry.organizationId === alpha.organizationId));
+    assert.ok(alphaList.projects.every((entry) => entry.organizationId === alpha.organizationId));
     assert.ok(!alphaList.rawText.includes(betaPack.id) && !alphaList.rawText.includes(betaSubmission.id));
 
     const betaList = await summaryFor('customer_beta');
-    assert.deepEqual(betaList.projects.map(entry => entry.id), [betaPack.id]);
+    assert.deepEqual(
+      betaList.projects.map((entry) => entry.id),
+      [betaPack.id],
+    );
     assert.equal(betaList.projects[0].latestSubmission?.state, 'submitted_awaiting_review');
     assert.ok(!betaList.rawText.includes(alphaSubmission.id) && !betaList.rawText.includes('revision_requested'));
 
@@ -140,12 +194,18 @@ test('the project summary gives each pack its latest submission, and only your o
       expectedRevision: current.revisionNumber,
     });
     await workflow.createSubmission(alpha, sentBack.id, {
-      includeSubmissionPdf: false, expectedRevision: edited.revisionNumber, confirmedByUser: true, idempotencyKey: 'home-latest-alpha-2',
+      includeSubmissionPdf: false,
+      expectedRevision: edited.revisionNumber,
+      confirmedByUser: true,
+      idempotencyKey: 'home-latest-alpha-2',
     });
     const afterResend = await summaryFor('customer_alpha');
-    assert.equal(afterResend.projects.find(entry => entry.id === sentBack.id)?.latestSubmission?.state, 'submitted_awaiting_review');
+    assert.equal(
+      afterResend.projects.find((entry) => entry.id === sentBack.id)?.latestSubmission?.state,
+      'submitted_awaiting_review',
+    );
   } finally {
-    await new Promise<void>(resolve => server.close(() => resolve()));
+    await new Promise<void>((resolve) => server.close(() => resolve()));
     store.driver.close?.();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

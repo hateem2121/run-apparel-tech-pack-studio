@@ -1,7 +1,8 @@
 import { FileText, ImagePlus, Trash2, ZoomIn } from 'lucide-react';
-import { useRef, useState, type DragEvent } from 'react';
+import { type DragEvent, useRef, useState } from 'react';
 import type { ProjectAssetCategory } from '../../domain/schemas';
 import { techPackApiClient } from '../../services/apiClient';
+import { blobToBase64, resolveUploadMimeType } from '../../services/browserUpload';
 import { Button } from './Button';
 import { Dialog } from './Dialog';
 
@@ -19,29 +20,6 @@ export type MediaAttachmentStripProps = {
 
 const DEFAULT_ACCEPT =
   'image/png,image/jpeg,image/webp,image/svg+xml,application/pdf,.ai,.eps,.dst,.emb,.pes,.psd,.tiff,.tif';
-
-async function fileToBase64(file: File): Promise<string> {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  }
-  return btoa(binary);
-}
-
-function guessMimeType(file: File): string {
-  if (file.type) return file.type;
-  const lower = file.name.toLowerCase();
-  if (lower.endsWith('.png')) return 'image/png';
-  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
-  if (lower.endsWith('.webp')) return 'image/webp';
-  if (lower.endsWith('.svg')) return 'image/svg+xml';
-  if (lower.endsWith('.pdf')) return 'application/pdf';
-  if (lower.endsWith('.ai') || lower.endsWith('.eps')) return 'application/postscript';
-  if (lower.endsWith('.psd')) return 'image/vnd.adobe.photoshop';
-  if (lower.endsWith('.tif') || lower.endsWith('.tiff')) return 'image/tiff';
-  return 'application/octet-stream';
-}
 
 /**
  * Reusable inline media strip (drag-drop / click upload, live thumbnails, lightbox zoom, safe remove).
@@ -73,36 +51,43 @@ export function MediaAttachmentStrip({
     setUploading(true);
     setError(null);
     const added: string[] = [];
+    const failures: string[] = [];
     try {
       for (const file of list) {
         if (file.size > 5 * 1024 * 1024) {
-          setError(`"${file.name}" exceeds the 5 MB limit.`);
+          failures.push(`"${file.name}" exceeds the 5 MB limit.`);
           continue;
         }
-        const mimeType = guessMimeType(file);
-        const isSvg = mimeType === 'image/svg+xml' || file.name.toLowerCase().endsWith('.svg');
-        const content = isSvg ? await file.text() : await fileToBase64(file);
-        const { asset } = await techPackApiClient.uploadProjectAsset(projectId, {
-          fileName: file.name,
-          mimeType,
-          contentBase64OrUtf8: content,
-          encoding: isSvg ? 'utf8' : 'base64',
-          assetCategory: category,
-          isSubmissionShared: true,
-        });
-        added.push(asset.id);
+        try {
+          const mimeType = resolveUploadMimeType(file);
+          const isSvg = mimeType === 'image/svg+xml' || file.name.toLowerCase().endsWith('.svg');
+          const content = isSvg ? await file.text() : await blobToBase64(file);
+          const { asset } = await techPackApiClient.uploadProjectAsset(projectId, {
+            fileName: file.name,
+            mimeType,
+            contentBase64OrUtf8: content,
+            encoding: isSvg ? 'utf8' : 'base64',
+            assetCategory: category,
+            isSubmissionShared: true,
+          });
+          added.push(asset.id);
+        } catch (err) {
+          const reason = err instanceof Error ? err.message : 'Upload failed. Please try another file.';
+          failures.push(`"${file.name}": ${reason}`);
+        }
       }
+    } finally {
       if (added.length > 0) {
         onChange([...assetIds, ...added]);
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Upload failed. Please try another file.');
-    } finally {
+      if (failures.length > 0) {
+        setError(failures.join(' '));
+      }
       setUploading(false);
     }
   };
 
-  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+  const handleDrop = (event: DragEvent<HTMLButtonElement>) => {
     event.preventDefault();
     setDragOver(false);
     if (!isReadOnly) {
@@ -114,8 +99,8 @@ export function MediaAttachmentStrip({
     <div className="flex flex-col gap-3 rounded-card bg-wash p-4" data-testid="media-attachment-strip">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-col gap-0.5">
-          <p className="m-0 text-[15px] font-semibold text-text">{label}</p>
-          {helpText && <p className="m-0 text-[15px] text-muted">{helpText}</p>}
+          <p className="m-0 text-label font-semibold text-text">{label}</p>
+          {helpText && <p className="m-0 text-label text-muted">{helpText}</p>}
         </div>
         {!isReadOnly && assetIds.length < maxFiles && (
           <>
@@ -125,16 +110,12 @@ export function MediaAttachmentStrip({
               accept={accept}
               multiple={maxFiles > 1}
               className="hidden"
-              onChange={event => {
+              onChange={(event) => {
                 void uploadFiles(event.target.files);
                 event.target.value = '';
               }}
             />
-            <Button
-              size="small"
-              isDisabled={uploading}
-              onPress={() => inputRef.current?.click()}
-            >
+            <Button size="small" isDisabled={uploading} onPress={() => inputRef.current?.click()}>
               <ImagePlus aria-hidden className="size-4" />
               {uploading ? 'Uploading…' : 'Upload image or file'}
             </Button>
@@ -143,21 +124,22 @@ export function MediaAttachmentStrip({
       </div>
 
       {!isReadOnly && assetIds.length === 0 && (
-        <div
-          onDragOver={e => {
+        <button
+          type="button"
+          onDragOver={(e) => {
             e.preventDefault();
             setDragOver(true);
           }}
           onDragLeave={() => setDragOver(false)}
           onDrop={handleDrop}
           onClick={() => inputRef.current?.click()}
-          className={`flex min-h-20 cursor-pointer flex-col items-center justify-center gap-1 rounded-card border border-dashed px-4 py-3 text-center text-[15px] text-muted transition-colors ${
+          className={`flex min-h-20 w-full cursor-pointer flex-col items-center justify-center gap-1 rounded-card border border-dashed px-4 py-3 text-center text-label text-muted outline-hidden transition-colors duration-(--ui) ease-ui focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
             dragOver ? 'border-accent bg-wash' : 'border-line-control bg-raised/50 hover:bg-wash/50'
           }`}
         >
           <span>Drag and drop images or files here, or click to browse</span>
-          <span className="text-[15px]">PNG, JPG, WebP, SVG, PDF, AI, EPS, DST, EMB, PSD (up to 5 MB)</span>
-        </div>
+          <span className="text-label">PNG, JPG, WebP, SVG, PDF, AI, EPS, DST, EMB, PSD (up to 5 MB)</span>
+        </button>
       )}
 
       {assetIds.length > 0 && (
@@ -166,16 +148,13 @@ export function MediaAttachmentStrip({
             const url = `/api/v1/assets/${encodeURIComponent(assetId)}/download`;
             const isNonImage = Boolean(nonImageIds[assetId]);
             return (
-              <li
-                key={assetId}
-                className="flex flex-col items-center gap-1.5 rounded-card bg-raised p-2"
-              >
+              <li key={assetId} className="flex flex-col items-center gap-1.5 rounded-card bg-raised p-2">
                 {isNonImage ? (
                   <a
                     href={url}
                     target="_blank"
                     rel="noreferrer"
-                    className="flex size-24 flex-col items-center justify-center gap-1 rounded-button bg-wash p-2 text-center text-[12px] font-semibold text-text underline"
+                    className="flex size-24 flex-col items-center justify-center gap-1 rounded-button bg-wash p-2 text-center text-micro font-semibold text-text underline"
                   >
                     <FileText aria-hidden className="size-6 text-muted" />
                     <span>File {idx + 1}</span>
@@ -191,10 +170,10 @@ export function MediaAttachmentStrip({
                       src={url}
                       alt={`${label} ${idx + 1}`}
                       loading="lazy"
-                      onError={() => setNonImageIds(prev => ({ ...prev, [assetId]: true }))}
+                      onError={() => setNonImageIds((prev) => ({ ...prev, [assetId]: true }))}
                       className="size-full object-cover"
                     />
-                    <span className="absolute right-1 bottom-1 rounded-full bg-text/80 p-1 text-bg opacity-0 transition-opacity group-hover:opacity-100">
+                    <span className="absolute right-1 bottom-1 rounded-full bg-text/80 p-1 text-bg opacity-0 transition-opacity duration-(--ui) ease-ui group-hover:opacity-100">
                       <ZoomIn aria-hidden className="size-3.5" />
                     </span>
                   </button>
@@ -202,10 +181,11 @@ export function MediaAttachmentStrip({
                 {!isReadOnly && (
                   <button
                     type="button"
+                    aria-label={`Remove ${label} ${idx + 1}`}
                     onClick={() => {
-                      onChange(assetIds.filter(id => id !== assetId));
+                      onChange(assetIds.filter((id) => id !== assetId));
                     }}
-                    className="inline-flex cursor-pointer items-center gap-1 text-[12px] font-semibold text-danger hover:underline"
+                    className="inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-button px-2 text-micro font-semibold text-danger hover:underline"
                   >
                     <Trash2 aria-hidden className="size-3.5" />
                     Remove
@@ -218,7 +198,7 @@ export function MediaAttachmentStrip({
       )}
 
       {error && (
-        <p role="alert" className="m-0 text-[14px] text-danger">
+        <p role="alert" className="m-0 text-compact text-danger">
           {error}
         </p>
       )}
@@ -227,11 +207,11 @@ export function MediaAttachmentStrip({
         title={label}
         isOpen={lightboxAssetId !== null}
         isDismissable
-        onOpenChange={open => {
+        onOpenChange={(open) => {
           if (!open) setLightboxAssetId(null);
         }}
       >
-        {close => (
+        {(close) => (
           <div className="flex flex-col gap-4">
             {lightboxAssetId && (
               <img
@@ -246,7 +226,7 @@ export function MediaAttachmentStrip({
                   href={`/api/v1/assets/${encodeURIComponent(lightboxAssetId)}/download`}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex min-h-11 items-center rounded-button border border-line-control bg-raised px-4 text-[15px] font-semibold text-text"
+                  className="inline-flex min-h-11 items-center rounded-button border border-line-control bg-raised px-4 text-label font-semibold text-text"
                 >
                   Download original
                 </a>

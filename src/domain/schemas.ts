@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { ColourToleranceSchema, LabDipRoundSchema, SampleRoundSchema } from './sampleSchemas';
 import { ComplianceProfileSchema, MaterialComplianceSchema } from './complianceSchemas';
 import { FactoryCommentSchema } from './factoryCommentSchemas';
+import { ColourToleranceSchema, LabDipRoundSchema, SampleRoundSchema } from './sampleSchemas';
 import { ThreeDLinkSchema, ThreeDMaterialSchema } from './threeDSchemas';
 
 export const CURRENT_SCHEMA_VERSION = '1.0.0' as const;
@@ -10,16 +10,13 @@ export const CURRENT_SCHEMA_VERSION = '1.0.0' as const;
 export const WorkspaceRoleSchema = z.enum(['customer', 'staff', 'admin', 'factory']);
 export type WorkspaceRole = z.infer<typeof WorkspaceRoleSchema>;
 
-export const DataOriginSchema = z.enum([
-  'missing',
-  'user_supplied',
-  'calculated',
-  'reference_derived',
-  'verified',
-]);
-export type DataOrigin = z.infer<typeof DataOriginSchema>;
+/** Brand-level sub-roles for `customer` workspace accounts. */
+export const BrandRoleSchema = z.enum(['owner', 'editor', 'viewer']);
+export type BrandRole = z.infer<typeof BrandRoleSchema>;
 
-export const VerificationStatusSchema = z.enum([
+const DataOriginSchema = z.enum(['missing', 'user_supplied', 'calculated', 'reference_derived', 'verified']);
+
+const VerificationStatusSchema = z.enum([
   'unverified',
   'customer_checked',
   'pending_review',
@@ -30,7 +27,7 @@ export const VerificationStatusSchema = z.enum([
 ]);
 export type VerificationStatus = z.infer<typeof VerificationStatusSchema>;
 
-export const VerificationMethodSchema = z.enum([
+const VerificationMethodSchema = z.enum([
   'customer_self_check',
   'sample_garment_measure',
   'pattern_cad_check',
@@ -41,7 +38,7 @@ export const VerificationMethodSchema = z.enum([
 ]);
 export type VerificationMethod = z.infer<typeof VerificationMethodSchema>;
 
-export const VerificationProvenanceMetaSchema = z.object({
+const VerificationProvenanceMetaSchema = z.object({
   verifiedBy: z.string(),
   verifiedByName: z.string().optional(),
   verifiedByRole: WorkspaceRoleSchema,
@@ -56,23 +53,15 @@ export const VerificationProvenanceMetaSchema = z.object({
   invalidatedBy: z.string().optional(),
   invalidationReason: z.string().optional(),
 });
-export type VerificationProvenanceMeta = z.infer<typeof VerificationProvenanceMetaSchema>;
 
-export const CalculationMetadataSchema = z.object({
-  method: z.enum([
-    'manual',
-    'incremental_step',
-    'asymmetric_per_size',
-    'formula',
-    'unit_conversion',
-  ]),
+const CalculationMetadataSchema = z.object({
+  method: z.enum(['manual', 'incremental_step', 'asymmetric_per_size', 'formula', 'unit_conversion']),
   ruleVersion: z.string().default('1.0.0'),
   formulaExpression: z.string().optional(),
   inputs: z.record(z.string(), z.union([z.number(), z.string()])).default({}),
   sourceRevision: z.number().int().min(1),
   calculatedAt: z.string(),
 });
-export type CalculationMetadata = z.infer<typeof CalculationMetadataSchema>;
 
 export const ImportFieldProvenanceSchema = z.object({
   sourceAssetId: z.string().min(1),
@@ -98,7 +87,7 @@ export const ImportFieldProvenanceSchema = z.object({
 });
 export type ImportFieldProvenance = z.infer<typeof ImportFieldProvenanceSchema>;
 
-export function createTraceableValueSchema<T extends z.ZodTypeAny>(valueSchema: T) {
+function createTraceableValueSchema<T extends z.ZodTypeAny>(valueSchema: T) {
   return z.object({
     value: valueSchema.nullable(),
     origin: DataOriginSchema,
@@ -114,10 +103,10 @@ export function createTraceableValueSchema<T extends z.ZodTypeAny>(valueSchema: 
   });
 }
 
-export const TraceableNumberSchema = createTraceableValueSchema(z.number());
+const TraceableNumberSchema = createTraceableValueSchema(z.number());
 export type TraceableNumber = z.infer<typeof TraceableNumberSchema>;
 
-export const TraceableStringSchema = createTraceableValueSchema(z.string());
+const TraceableStringSchema = createTraceableValueSchema(z.string());
 export type TraceableString = z.infer<typeof TraceableStringSchema>;
 
 export const ProductCategoryIdSchema = z.enum([
@@ -135,16 +124,10 @@ export const ProductCategoryIdSchema = z.enum([
 ]);
 export type ProductCategoryId = z.infer<typeof ProductCategoryIdSchema>;
 
-export const ProjectLifecycleStateSchema = z.enum([
-  'draft',
-  'in_progress',
-  'submitted',
-  'reviewed',
-  'archived',
-]);
+export const ProjectLifecycleStateSchema = z.enum(['draft', 'in_progress', 'submitted', 'reviewed', 'archived']);
 export type ProjectLifecycleState = z.infer<typeof ProjectLifecycleStateSchema>;
 
-export const EditingModeSchema = z.enum(['guided', 'professional']);
+const EditingModeSchema = z.enum(['guided', 'professional']);
 export type EditingMode = z.infer<typeof EditingModeSchema>;
 
 export const MeasurementUnitSchema = z.enum(['cm', 'mm', 'in']);
@@ -170,16 +153,10 @@ export type DimensionType = z.infer<typeof DimensionTypeSchema>;
 /**
  * Prompt 05 §6: Complete Size Grading Engine methods.
  */
-export const GradingMethodSchema = z.enum([
-  'manual',
-  'incremental',
-  'asymmetric_per_size',
-  'formula',
-  'not_applicable',
-]);
+const GradingMethodSchema = z.enum(['manual', 'incremental', 'asymmetric_per_size', 'formula', 'not_applicable']);
 export type GradingMethod = z.infer<typeof GradingMethodSchema>;
 
-export const SizeEntrySchema = z.object({
+const SizeEntrySchema = z.object({
   id: z.string().min(1),
   code: z.string().min(1).max(24),
   label: z.string().min(1).max(64),
@@ -195,18 +172,14 @@ export const SizeEntrySchema = z.object({
 });
 export type SizeEntry = z.infer<typeof SizeEntrySchema>;
 
-export const SizeSystemSchema = z.object({
+const SizeSystemSchema = z.object({
   systemName: z.string().min(1).max(100),
-  sizeType: z
-    .enum(['alphabetic', 'numeric', 'dimensional', 'one_size', 'custom'])
-    .optional(),
+  sizeType: z.enum(['alphabetic', 'numeric', 'dimensional', 'one_size', 'custom']).optional(),
   version: z.string().max(32).optional(),
   regionReference: z.string().max(64).default('Universal Custom'),
   authoritativeDisclaimer: z
     .string()
-    .default(
-      'Display size labels only; never assume automatic regional conversion is factory-validated.'
-    ),
+    .default('Display size labels only; never assume automatic regional conversion is factory-validated.'),
   sizes: z.array(SizeEntrySchema).min(1),
 });
 export type SizeSystem = z.infer<typeof SizeSystemSchema>;
@@ -214,7 +187,7 @@ export type SizeSystem = z.infer<typeof SizeSystemSchema>;
 export const MEASUREMENT_CODE_LIMIT = 32;
 export const MEASUREMENT_FORMULA_LIMIT = 240;
 
-export const PointOfMeasureSchema = z.object({
+const PointOfMeasureSchema = z.object({
   id: z.string().min(1),
   pomCode: z.string().min(1).max(MEASUREMENT_CODE_LIMIT),
   name: z.string().min(1).max(140),
@@ -282,7 +255,7 @@ export type MaterialType = z.infer<typeof MaterialTypeSchema>;
 export const MaterialClassSchema = z.enum(['fabric', 'trim']);
 export type MaterialClass = z.infer<typeof MaterialClassSchema>;
 
-export const GarmentLayerSchema = z.enum([
+const GarmentLayerSchema = z.enum([
   'outer_shell',
   'lining',
   'insulation_fill',
@@ -309,7 +282,7 @@ export const GARMENT_LAYER_LABELS: Record<GarmentLayer, string> = {
   other_layer: 'Other garment layer',
 };
 
-export const TrimSubtypeSchema = z.enum([
+const TrimSubtypeSchema = z.enum([
   'zipper',
   'button',
   'snap_stud',
@@ -340,7 +313,7 @@ export const TRIM_SUBTYPE_LABELS: Record<TrimSubtype, string> = {
   hardware_other: 'Other trim or hardware',
 };
 
-export const TrimSpecsSchema = z.object({
+const TrimSpecsSchema = z.object({
   subtype: TrimSubtypeSchema.default('hardware_other'),
   customSubtypeLabel: z.string().max(120).optional(),
   sizeOrGauge: z.string().max(80).optional(),
@@ -348,7 +321,9 @@ export const TrimSpecsSchema = z.object({
   finishNote: z.string().max(140).optional(),
   attachmentNote: z.string().max(200).optional(),
 });
-export type TrimSpecs = z.infer<typeof TrimSpecsSchema>;
+
+export const LibrarySyncModeSchema = z.enum(['linked', 'detached']);
+export type LibrarySyncMode = z.infer<typeof LibrarySyncModeSchema>;
 
 export const MaterialSpecSchema = z.object({
   id: z.string().min(1),
@@ -388,6 +363,10 @@ export const MaterialSpecSchema = z.object({
   compliance: MaterialComplianceSchema.optional(),
   /** The fabric's U3M 3D material file, when one was imported (gap list item 18). */
   threeDMaterial: ThreeDMaterialSchema.optional(),
+  /** Optional brand material library linkage fields (additive for legacy compatibility). */
+  libraryItemId: z.string().min(1).optional(),
+  libraryVersion: z.number().int().min(1).optional(),
+  syncMode: LibrarySyncModeSchema.optional(),
 });
 export type MaterialSpec = z.infer<typeof MaterialSpecSchema>;
 
@@ -418,7 +397,11 @@ export const ColorwayVariantSchema = z.object({
    * Prompt 05 §10: Digital RGB/HEX values are strictly screen previews and never
    * automatically signify an approved physical fabric lab-dip or colour standard.
    */
-  hexPreview: z.string().regex(/^#[0-9A-Fa-f]{6}$/).nullable().default(null),
+  hexPreview: z
+    .string()
+    .regex(/^#[0-9A-Fa-f]{6}$/)
+    .nullable()
+    .default(null),
   physicalSwatchApproved: z.boolean().optional(),
   status: ColorwayStatusSchema.default('active'),
   materialColorMappings: z.record(z.string(), z.string()).optional(),
@@ -432,15 +415,23 @@ export const ColorwayVariantSchema = z.object({
   /** Buyer colour tolerance and lab-dip rounds (gap list item 8). */
   colourTolerance: ColourToleranceSchema.optional(),
   labDips: z.array(LabDipRoundSchema).optional(),
+  /** Optional brand colorway library linkage fields (additive for legacy compatibility). */
+  libraryItemId: z.string().min(1).optional(),
+  libraryVersion: z.number().int().min(1).optional(),
+  syncMode: LibrarySyncModeSchema.optional(),
 });
 export type ColorwayVariant = z.infer<typeof ColorwayVariantSchema>;
 
 export function updateColorwayReference(colorway: ColorwayVariant, reference: TraceableString): ColorwayVariant {
   if (colorway.pantoneOrColorRef.value === reference.value) return colorway;
   const value = reference.value ?? '';
-  const colorStandardSystem = /\bTCX\b/i.test(value) ? 'pantone_tcx'
-    : /\bTPX\b/i.test(value) ? 'pantone_tpx'
-      : /^RAL\s+\d/i.test(value) ? 'ral' : undefined;
+  const colorStandardSystem = /\bTCX\b/i.test(value)
+    ? 'pantone_tcx'
+    : /\bTPX\b/i.test(value)
+      ? 'pantone_tpx'
+      : /^RAL\s+\d/i.test(value)
+        ? 'ral'
+        : undefined;
   return {
     ...colorway,
     pantoneOrColorRef: reference,
@@ -511,13 +502,12 @@ export const BomConsumptionUnitSchema = z.enum([
 ]);
 export type BomConsumptionUnit = z.infer<typeof BomConsumptionUnitSchema>;
 
-export const BomSizeVariantSpecSchema = z.object({
+const BomSizeVariantSpecSchema = z.object({
   sizeCode: z.string().min(1),
   quantityOverride: z.number().nullable().optional(),
   dimensionOrLengthSpec: z.string().max(100).optional(),
   partCodeOverride: z.string().max(48).optional(),
 });
-export type BomSizeVariantSpec = z.infer<typeof BomSizeVariantSpecSchema>;
 
 export const BomEntrySchema = z.object({
   id: z.string().min(1),
@@ -686,14 +676,7 @@ export type LabelPackagingSpec = z.infer<typeof LabelPackagingSpecSchema>;
 
 export const PackagingConfigurationSchema = z.object({
   applicabilityMode: z
-    .enum([
-      'apparel_folded',
-      'apparel_hanging',
-      'headwear_structured',
-      'bag_accessory',
-      'custom',
-      'not_applicable',
-    ])
+    .enum(['apparel_folded', 'apparel_hanging', 'headwear_structured', 'bag_accessory', 'custom', 'not_applicable'])
     .default('apparel_folded'),
   customPackingStyleLabel: z.string().max(120).optional(),
   foldingInstructions: TraceableStringSchema,
@@ -736,7 +719,7 @@ export const QualityRequirementCategorySchema = z.enum([
 ]);
 export type QualityRequirementCategory = z.infer<typeof QualityRequirementCategorySchema>;
 
-export const QualityReviewDecisionSchema = z.enum([
+const QualityReviewDecisionSchema = z.enum([
   'pending',
   'accepted_verified',
   'conditional_waiver',
@@ -773,16 +756,7 @@ export const QualityTestRequirementSchema = z.object({
   supportingEvidenceAssetIds: z.array(z.string()).default([]),
   reviewDecision: QualityReviewDecisionSchema.default('pending'),
   linkedEntitySection: z
-    .enum([
-      'measurements',
-      'materials',
-      'bom',
-      'construction',
-      'colorways',
-      'artwork',
-      'labels_packaging',
-      'none',
-    ])
+    .enum(['measurements', 'materials', 'bom', 'construction', 'colorways', 'artwork', 'labels_packaging', 'none'])
     .default('none'),
   linkedEntityId: z.string().optional(),
   notes: z.string().max(400).default(''),
@@ -793,7 +767,7 @@ export type QualityTestRequirement = z.infer<typeof QualityTestRequirementSchema
 // 2D TECHNICAL DRAWING & VECTOR CAD SCHEMAS (Milestone 4 — Preserved)
 // ============================================================================
 
-export const VectorAnchorPointSchema = z.object({
+const VectorAnchorPointSchema = z.object({
   id: z.string().min(1),
   x: z.number(),
   y: z.number(),
@@ -805,7 +779,7 @@ export const VectorAnchorPointSchema = z.object({
 });
 export type VectorAnchorPoint = z.infer<typeof VectorAnchorPointSchema>;
 
-export const SeamStitchStyleSchema = z.enum([
+const SeamStitchStyleSchema = z.enum([
   'solid_contour',
   'single_needle_topstitch',
   'double_needle_coverstitch',
@@ -819,7 +793,7 @@ export const SeamStitchStyleSchema = z.enum([
 ]);
 export type SeamStitchStyle = z.infer<typeof SeamStitchStyleSchema>;
 
-export const VectorObjectKindSchema = z.enum([
+const VectorObjectKindSchema = z.enum([
   'rect',
   'ellipse',
   'line',
@@ -832,7 +806,7 @@ export const VectorObjectKindSchema = z.enum([
 ]);
 export type VectorObjectKind = z.infer<typeof VectorObjectKindSchema>;
 
-export const DrawingVectorObjectSchema = z.object({
+const DrawingVectorObjectSchema = z.object({
   id: z.string().min(1),
   layerId: z.string().min(1).default('lyr_silhouette'),
   name: z.string().min(1).max(140),
@@ -871,17 +845,11 @@ export const DrawingVectorObjectSchema = z.object({
 });
 export type DrawingVectorObject = z.infer<typeof DrawingVectorObjectSchema>;
 
-export const DrawingLayerSchema = z.object({
+const DrawingLayerSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1).max(100),
   role: z
-    .enum([
-      'silhouette_contour',
-      'seams_stitching',
-      'trims_hardware',
-      'callouts_dimensions',
-      'custom',
-    ])
+    .enum(['silhouette_contour', 'seams_stitching', 'trims_hardware', 'callouts_dimensions', 'custom'])
     .default('custom'),
   visible: z.boolean().default(true),
   locked: z.boolean().default(false),
@@ -890,7 +858,7 @@ export const DrawingLayerSchema = z.object({
 });
 export type DrawingLayer = z.infer<typeof DrawingLayerSchema>;
 
-export const DrawingArtboardConfigSchema = z.object({
+const DrawingArtboardConfigSchema = z.object({
   width: z.number().int().min(200).max(4000).default(1000),
   height: z.number().int().min(200).max(4000).default(620),
   units: z.enum(['px', 'mm', 'cm', 'in']).default('px'),
@@ -900,13 +868,10 @@ export const DrawingArtboardConfigSchema = z.object({
   showCenterGuide: z.boolean().default(true),
   illustrativeDisclaimer: z
     .string()
-    .default(
-      'Illustrative 2D Technical Flat — Visual canvas coordinates are not graded production patterns.'
-    ),
+    .default('Illustrative 2D Technical Flat — Visual canvas coordinates are not graded production patterns.'),
 });
-export type DrawingArtboardConfig = z.infer<typeof DrawingArtboardConfigSchema>;
 
-export const DrawingAnnotationKindSchema = z.enum([
+const DrawingAnnotationKindSchema = z.enum([
   'callout_pom',
   'callout_bom',
   'callout_construction',
@@ -916,12 +881,7 @@ export const DrawingAnnotationKindSchema = z.enum([
 ]);
 export type DrawingAnnotationKind = z.infer<typeof DrawingAnnotationKindSchema>;
 
-export const DrawingLeaderStyleSchema = z.enum([
-  'elbow_arrow',
-  'straight_arrow',
-  'double_dimension_arrow',
-  'pin_badge',
-]);
+const DrawingLeaderStyleSchema = z.enum(['elbow_arrow', 'straight_arrow', 'double_dimension_arrow', 'pin_badge']);
 export type DrawingLeaderStyle = z.infer<typeof DrawingLeaderStyleSchema>;
 
 export const DrawingAnnotationSchema = z.object({
@@ -980,7 +940,7 @@ export type TechnicalDrawingDoc = z.infer<typeof TechnicalDrawingDocSchema>;
 // ADVANCED CUSTOM SECTIONS & FIELDS (Prompt 05 §15)
 // ============================================================================
 
-export const CustomFieldTypeSchema = z.enum([
+const CustomFieldTypeSchema = z.enum([
   'text',
   'number',
   'unit_measure',
@@ -992,40 +952,35 @@ export const CustomFieldTypeSchema = z.enum([
   'notes',
   'entity_ref',
 ]);
-export type CustomFieldType = z.infer<typeof CustomFieldTypeSchema>;
 
-export const CustomFieldSchema = z
-  .object({
-    id: z.string().min(1),
-    key: z.string().min(1).max(64),
-    label: z.string().min(1).max(100),
-    groupName: z.string().max(80).optional(),
-    fieldType: CustomFieldTypeSchema,
-    value: TraceableStringSchema,
-    unit: z.string().max(24).optional(),
-    required: z.boolean().default(false),
-    sortOrder: z.number().int().min(0).optional(),
-    selectOptions: z.array(z.string().max(80)).optional(),
-    tableColumns: z.array(z.string().max(80)).optional(),
-    tableRows: z.array(z.record(z.string(), z.string())).optional(),
-    referencedEntityType: z
-      .enum(['pom', 'material', 'bom', 'construction', 'colorway', 'decoration', 'asset'])
-      .optional(),
-    referencedEntityId: z.string().optional(),
-  })
-  .passthrough();
+export const CustomFieldSchema = z.looseObject({
+  id: z.string().min(1),
+  key: z.string().min(1).max(64),
+  label: z.string().min(1).max(100),
+  groupName: z.string().max(80).optional(),
+  fieldType: CustomFieldTypeSchema,
+  value: TraceableStringSchema,
+  unit: z.string().max(24).optional(),
+  required: z.boolean().default(false),
+  sortOrder: z.number().int().min(0).optional(),
+  selectOptions: z.array(z.string().max(80)).optional(),
+  tableColumns: z.array(z.string().max(80)).optional(),
+  tableRows: z.array(z.record(z.string(), z.string())).optional(),
+  referencedEntityType: z
+    .enum(['pom', 'material', 'bom', 'construction', 'colorway', 'decoration', 'asset'])
+    .optional(),
+  referencedEntityId: z.string().optional(),
+});
 export type CustomField = z.infer<typeof CustomFieldSchema>;
 export const IMPORTED_EXTRA_FIELDS_SECTION_ID = 'csec_imported_specs';
 
-export const CustomSectionSchema = z
-  .object({
-    id: z.string().min(1),
-    title: z.string().min(1).max(100),
-    description: z.string().max(300).optional(),
-    sortOrder: z.number().int().min(0).optional(),
-    fields: z.array(CustomFieldSchema).default([]),
-  })
-  .passthrough();
+export const CustomSectionSchema = z.looseObject({
+  id: z.string().min(1),
+  title: z.string().min(1).max(100),
+  description: z.string().max(300).optional(),
+  sortOrder: z.number().int().min(0).optional(),
+  fields: z.array(CustomFieldSchema).default([]),
+});
 export type CustomSection = z.infer<typeof CustomSectionSchema>;
 
 // ============================================================================
@@ -1046,15 +1001,7 @@ export const StyleIdentificationSchema = z.object({
   silhouetteDescription: z.string().max(400).optional(),
   productVersion: z.string().max(32).optional(),
   targetGenderOrFit: z
-    .enum([
-      'unisex',
-      'mens',
-      'womens',
-      'youth',
-      'accessory_one_size',
-      'not_applicable',
-      'custom',
-    ])
+    .enum(['unisex', 'mens', 'womens', 'youth', 'accessory_one_size', 'not_applicable', 'custom'])
     .default('unisex'),
   customFitLabel: z.string().max(120).optional(),
   countryOfOriginTarget: z.string().max(64).default(''),
@@ -1063,17 +1010,15 @@ export const StyleIdentificationSchema = z.object({
   externalReferenceUrls: z.array(z.string().max(300)).optional(),
   customMetadata: z.record(z.string(), z.string()).optional(),
 });
-export type StyleIdentification = z.infer<typeof StyleIdentificationSchema>;
 
-export const ProjectOrganizationMetaSchema = z.object({
+const ProjectOrganizationMetaSchema = z.object({
   folder: z.string().min(1).max(64).default('General Development'),
   collectionName: z.string().max(64).default(''),
   tags: z.array(z.string().min(1).max(32)).max(15).default([]),
   isFavorite: z.boolean().default(false),
 });
-export type ProjectOrganizationMeta = z.infer<typeof ProjectOrganizationMetaSchema>;
 
-export const StaffReviewFeedbackSchema = z.object({
+const StaffReviewFeedbackSchema = z.object({
   id: z.string().min(1),
   submissionId: z.string().min(1),
   projectRevision: z.number().int().min(1),
@@ -1083,9 +1028,8 @@ export const StaffReviewFeedbackSchema = z.object({
   summaryNotes: z.string().min(1).max(2000),
   createdAt: z.string(),
 });
-export type StaffReviewFeedback = z.infer<typeof StaffReviewFeedbackSchema>;
 
-export const SubmissionSnapshotRecordSchema = z.object({
+const SubmissionSnapshotRecordSchema = z.object({
   id: z.string().min(1),
   projectId: z.string().min(1),
   submittedRevision: z.number().int().min(1),
@@ -1093,13 +1037,16 @@ export const SubmissionSnapshotRecordSchema = z.object({
   submittedByName: z.string().min(1),
   submittedAt: z.string(),
   customerNotes: z.string().max(1000).default(''),
-  reviewStatus: z
-    .enum(['pending_staff_review', 'accepted', 'revision_requested'])
-    .default('pending_staff_review'),
+  reviewStatus: z.enum(['pending_staff_review', 'accepted', 'revision_requested']).default('pending_staff_review'),
   immutablePayloadJson: z.string().min(2),
   feedbackEntries: z.array(StaffReviewFeedbackSchema).default([]),
 });
 export type SubmissionSnapshotRecord = z.infer<typeof SubmissionSnapshotRecordSchema>;
+
+export const SubmissionSnapshotSummarySchema = SubmissionSnapshotRecordSchema.omit({
+  immutablePayloadJson: true,
+});
+export type SubmissionSnapshotSummary = z.infer<typeof SubmissionSnapshotSummarySchema>;
 
 export const SectionApplicabilityLevelSchema = z.enum([
   'required',
@@ -1109,7 +1056,7 @@ export const SectionApplicabilityLevelSchema = z.enum([
 ]);
 export type SectionApplicabilityLevel = z.infer<typeof SectionApplicabilityLevelSchema>;
 
-export const ProjectTemplateProvenanceSchema = z.object({
+const ProjectTemplateProvenanceSchema = z.object({
   templateId: z.string().min(1),
   templateName: z.string().min(1),
   templateVersion: z.number().int().min(1),
@@ -1121,15 +1068,10 @@ export const ProjectTemplateProvenanceSchema = z.object({
   excludedSectionIds: z.array(z.string()).default([]),
   instantiatedAt: z.string(),
   instantiatedByUserId: z.string(),
-  templateOriginType: z.enum([
-    'builtin_system_template',
-    'staff_master_template',
-    'custom_product_blank',
-  ]),
+  templateOriginType: z.enum(['builtin_system_template', 'staff_master_template', 'custom_product_blank']),
 });
-export type ProjectTemplateProvenance = z.infer<typeof ProjectTemplateProvenanceSchema>;
 
-export const OrderQuantitiesSchema = z.object({
+const OrderQuantitiesSchema = z.object({
   byColorwaySize: z.record(z.string(), z.record(z.string(), z.number().int().min(0))).default({}),
   targetTotalUnits: z.number().int().min(0).optional(),
   notes: z.string().max(400).optional(),
@@ -1196,7 +1138,12 @@ export const ProjectRevisionRecordSchema = z.object({
 });
 export type ProjectRevisionRecord = z.infer<typeof ProjectRevisionRecordSchema>;
 
-export const AuditActionSchema = z.enum([
+export const ProjectRevisionSummarySchema = ProjectRevisionRecordSchema.omit({
+  snapshotJson: true,
+});
+export type ProjectRevisionSummary = z.infer<typeof ProjectRevisionSummarySchema>;
+
+const AuditActionSchema = z.enum([
   'project.created',
   'project.updated',
   'project.renamed',
@@ -1225,6 +1172,8 @@ export const AuditActionSchema = z.enum([
   'auth.account_suspended',
   'auth.account_activated',
   'auth.role_changed',
+  'auth.member_removed',
+  'auth.ownership_transferred',
   'auth.csrf_rejected',
   'auth.rate_limited',
   'asset.uploaded',
@@ -1282,6 +1231,13 @@ export const AuditActionSchema = z.enum([
   'submission.invalid_transition_rejected',
   'costing.saved',
   'factory_overlay.saved',
+  'library.material_created',
+  'library.material_updated',
+  'library.material_archived',
+  'library.colorway_created',
+  'library.colorway_updated',
+  'library.colorway_archived',
+  'library.item_propagated',
 ]);
 export type AuditAction = z.infer<typeof AuditActionSchema>;
 
@@ -1343,18 +1299,15 @@ export const PortableProjectArchiveSchema = z.object({
         portabilityDisclosure: z
           .string()
           .default(
-            'JSON archive references binary R2/filesystem object keys; binary payloads must be exported separately unless embedded.'
+            'JSON archive references binary R2/filesystem object keys; binary payloads must be exported separately unless embedded.',
           ),
-      })
+      }),
     )
     .optional(),
 });
 export type PortableProjectArchive = z.infer<typeof PortableProjectArchiveSchema>;
 
-export function createMissingTraceableNumber(
-  actorId: string,
-  nowIso = new Date().toISOString()
-): TraceableNumber {
+export function createMissingTraceableNumber(actorId: string, nowIso = new Date().toISOString()): TraceableNumber {
   return {
     value: null,
     origin: 'missing',
@@ -1367,7 +1320,7 @@ export function createMissingTraceableNumber(
 export function createUserTraceableNumber(
   value: number | null,
   actorId: string,
-  nowIso = new Date().toISOString()
+  nowIso = new Date().toISOString(),
 ): TraceableNumber {
   return {
     value,
@@ -1386,11 +1339,10 @@ export function updateTraceableNumberWithInvalidation(
   existing: TraceableNumber,
   newValue: number | null,
   actorId: string,
-  nowIso = new Date().toISOString()
+  nowIso = new Date().toISOString(),
 ): TraceableNumber {
   const valueChanged = existing.value !== newValue;
-  const hadPriorVerification =
-    existing.verificationStatus !== 'unverified' || Boolean(existing.verificationMeta);
+  const hadPriorVerification = existing.verificationStatus !== 'unverified' || Boolean(existing.verificationMeta);
 
   if (!valueChanged) {
     return existing;
@@ -1434,9 +1386,7 @@ type VerificationOptions = {
 function buildVerification(value: number | string, actor: VerificationActor, options: VerificationOptions) {
   const basis = options.basis.trim();
   if (basis.length < 3) {
-    throw new Error(
-      'A declared verification basis or reference source (minimum 3 characters) is required.'
-    );
+    throw new Error('A declared verification basis or reference source (minimum 3 characters) is required.');
   }
 
   const isCustomer = actor.role === 'customer';
@@ -1444,7 +1394,7 @@ function buildVerification(value: number | string, actor: VerificationActor, opt
   const isStaffReview = options.method === 'staff_technical_review';
   if (isCustomer && (isFactorySample || isStaffReview)) {
     throw new Error(
-      `Role "customer" cannot record "${options.method}". Only authorized RUN APPAREL staff may record staff or factory sample approvals.`
+      `Role "customer" cannot record "${options.method}". Only authorized RUN APPAREL staff may record staff or factory sample approvals.`,
     );
   }
 
@@ -1459,11 +1409,7 @@ function buildVerification(value: number | string, actor: VerificationActor, opt
   const sourceNote = isCustomer
     ? `Customer Check (${options.method}): ${basis} [Not Manufacturer Verified]`
     : `${
-        isFactorySample
-          ? 'Factory Sample Approved'
-          : isStaffReview
-            ? 'RUN Staff Reviewed'
-            : 'RUN Staff Verified'
+        isFactorySample ? 'Factory Sample Approved' : isStaffReview ? 'RUN Staff Reviewed' : 'RUN Staff Verified'
       } (${options.method}): ${basis}`;
 
   return {
@@ -1495,7 +1441,7 @@ function buildVerification(value: number | string, actor: VerificationActor, opt
 export function applyTraceableNumberVerification(
   existing: TraceableNumber,
   actor: VerificationActor,
-  options: VerificationOptions
+  options: VerificationOptions,
 ): TraceableNumber {
   if (existing.value === null) {
     throw new Error('Cannot verify or check a missing (null) measurement value.');
@@ -1512,11 +1458,8 @@ export function applyTraceableNumberVerification(
     return {
       ...existing,
       ...fields,
-      origin: existing.origin === 'calculated'
-        ? 'calculated'
-        : isSourceReferenced
-          ? 'reference_derived'
-          : 'user_supplied',
+      origin:
+        existing.origin === 'calculated' ? 'calculated' : isSourceReferenced ? 'reference_derived' : 'user_supplied',
       sourceNote: isSourceReferenced
         ? `Customer Source Check (${options.method}): ${basis} [Not Manufacturer Verified]`
         : `Customer Self-Check: ${basis} [Not Manufacturer Verified]`,
@@ -1526,16 +1469,11 @@ export function applyTraceableNumberVerification(
   return {
     ...existing,
     ...fields,
-    origin: existing.origin === 'calculated' && !fields.verificationMeta.isFactoryApproved
-      ? 'calculated'
-      : 'verified',
+    origin: existing.origin === 'calculated' && !fields.verificationMeta.isFactoryApproved ? 'calculated' : 'verified',
   };
 }
 
-export function createMissingTraceableString(
-  actorId: string,
-  nowIso = new Date().toISOString()
-): TraceableString {
+export function createMissingTraceableString(actorId: string, nowIso = new Date().toISOString()): TraceableString {
   return {
     value: null,
     origin: 'missing',
@@ -1548,7 +1486,7 @@ export function createMissingTraceableString(
 export function createUserTraceableString(
   value: string | null,
   actorId: string,
-  nowIso = new Date().toISOString()
+  nowIso = new Date().toISOString(),
 ): TraceableString {
   const trimmed = value?.trim() ?? '';
   return {
@@ -1568,12 +1506,11 @@ export function updateTraceableStringWithInvalidation(
   existing: TraceableString,
   newValue: string | null,
   actorId: string,
-  nowIso = new Date().toISOString()
+  nowIso = new Date().toISOString(),
 ): TraceableString {
   const normalizedNew = newValue?.trim() ? newValue.trim() : null;
   const valueChanged = existing.value !== normalizedNew;
-  const hadPriorVerification =
-    existing.verificationStatus !== 'unverified' || Boolean(existing.verificationMeta);
+  const hadPriorVerification = existing.verificationStatus !== 'unverified' || Boolean(existing.verificationMeta);
 
   if (!valueChanged) {
     return existing;
@@ -1608,7 +1545,7 @@ export function updateTraceableStringWithInvalidation(
 export function applyTraceableStringVerification(
   existing: TraceableString,
   actor: VerificationActor,
-  options: VerificationOptions
+  options: VerificationOptions,
 ): TraceableString {
   if (!existing.value || existing.value.trim().length === 0) {
     throw new Error('Cannot verify or check a missing (empty) specification value.');
@@ -1617,9 +1554,12 @@ export function applyTraceableStringVerification(
   return {
     ...existing,
     ...fields,
-    origin: actor.role === 'customer'
-      ? options.method === 'supplier_datasheet' ? 'reference_derived' : 'user_supplied'
-      : 'verified',
+    origin:
+      actor.role === 'customer'
+        ? options.method === 'supplier_datasheet'
+          ? 'reference_derived'
+          : 'user_supplied'
+        : 'verified',
   };
 }
 

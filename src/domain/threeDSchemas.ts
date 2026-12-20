@@ -35,5 +35,8 @@ export const ThreeDLinkSchema = z.object({
 export type ThreeDLink = z.infer<typeof ThreeDLinkSchema>;
 
 export const THREE_D_SOFTWARE_LABELS: Record<ThreeDLink['software'], string> = {
-  clo: 'CLO 3D', browzwear: 'Browzwear VStitcher', style3d: 'Style3D', other: 'Other',
+  clo: 'CLO 3D',
+  browzwear: 'Browzwear VStitcher',
+  style3d: 'Style3D',
+  other: 'Other',
 };

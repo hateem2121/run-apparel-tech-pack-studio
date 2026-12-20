@@ -1,13 +1,16 @@
-import { Trash2 } from 'lucide-react';
+import { BookMarked, Link2, Trash2, Unlink } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { extractLibraryMaterialSpec } from '../../../domain/materialLibrarySync';
 import { getDuplicateMaterialCodes, normalizeMaterialCode } from '../../../domain/materialReferences';
 import {
-  createUserTraceableString,
-  TRIM_SUBTYPE_LABELS,
   type BomConsumptionUnit,
+  createUserTraceableString,
   type MaterialSpec,
   type TechPackProject,
+  TRIM_SUBTYPE_LABELS,
   type TrimSubtype,
 } from '../../../domain/schemas';
+import { techPackApiClient } from '../../../services/apiClient';
 import { Button } from '../../components/Button';
 import { DecimalField } from '../../components/DecimalField';
 import { MediaAttachmentStrip } from '../../components/MediaAttachmentStrip';
@@ -43,14 +46,15 @@ const now = () => new Date().toISOString();
  * Hides irrelevant fabric properties (GSM, cuttable width, fibre percentages) and syncs directly
  * to the underlying Factory BOM row.
  */
-export function TrimSheet({
-  project,
-  trim,
-  isReadOnly,
-  actorId,
-  onChange,
-  onClose,
-}: TrimSheetProps) {
+export function TrimSheet({ project, trim, isReadOnly, actorId, onChange, onClose }: TrimSheetProps) {
+  const [librarySaving, setLibrarySaving] = useState(false);
+  const [libraryNotice, setLibraryNotice] = useState<string | null>(null);
+  const trimId = trim?.id ?? null;
+  useEffect(() => {
+    void trimId;
+    setLibraryNotice(null);
+  }, [trimId]);
+
   if (!trim) return null;
 
   const duplicateCodes = getDuplicateMaterialCodes(project.materials ?? []);
@@ -63,7 +67,7 @@ export function TrimSheet({
 
   const specs = trim.trimSpecs ?? { subtype: 'hardware_other' as TrimSubtype };
   const syncedBom = project.bomEntries.find(
-    b => b.materialId === trim.id || normalizeMaterialCode(b.partCode) === normalizedCode,
+    (b) => b.materialId === trim.id || normalizeMaterialCode(b.partCode) === normalizedCode,
   );
 
   const patchTrim = (updater: (m: MaterialSpec) => MaterialSpec) => {
@@ -75,12 +79,92 @@ export function TrimSheet({
       title={`${trim.materialCode} · ${trim.materialName || 'Trim & Hardware'}`}
       width="wide"
       isOpen
-      onOpenChange={open => {
+      onOpenChange={(open) => {
         if (!open) onClose();
       }}
     >
-      {close => (
+      {(close) => (
         <div className="flex flex-col gap-6">
+          <div
+            className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-line bg-surface px-4 py-3"
+            data-testid="trim-library-banner"
+          >
+            <div className="flex items-center gap-2 text-compact">
+              {trim.libraryItemId && trim.syncMode !== 'detached' ? (
+                <>
+                  <Link2 aria-hidden className="size-4 text-accent" />
+                  <span>
+                    <strong>Linked to brand library</strong> (v{trim.libraryVersion ?? 1})
+                  </span>
+                </>
+              ) : trim.syncMode === 'detached' ? (
+                <>
+                  <Unlink aria-hidden className="size-4 text-muted" />
+                  <span className="text-muted">
+                    <strong>Local copy</strong> — detached from brand library updates
+                  </span>
+                </>
+              ) : (
+                <>
+                  <BookMarked aria-hidden className="size-4 text-muted" />
+                  <span className="text-muted">Project-local trim</span>
+                </>
+              )}
+            </div>
+            {!isReadOnly && (
+              <div className="flex flex-wrap items-center gap-2">
+                {trim.libraryItemId && trim.syncMode !== 'detached' ? (
+                  <Button
+                    size="small"
+                    variant="quiet"
+                    data-testid="btn-detach-library-trim"
+                    onPress={() => {
+                      patchTrim((m) => ({ ...m, syncMode: 'detached' }));
+                      setLibraryNotice('Detached from library. Future library updates will skip this style.');
+                    }}
+                  >
+                    <Unlink aria-hidden className="size-4" />
+                    Detach from library
+                  </Button>
+                ) : (
+                  <Button
+                    size="small"
+                    isDisabled={librarySaving}
+                    data-testid="btn-save-library-trim"
+                    onPress={async () => {
+                      setLibrarySaving(true);
+                      setLibraryNotice(null);
+                      try {
+                        const { material: saved } = await techPackApiClient.createLibraryMaterial(
+                          extractLibraryMaterialSpec(trim),
+                        );
+                        patchTrim((m) => ({
+                          ...m,
+                          libraryItemId: saved.id,
+                          libraryVersion: saved.version,
+                          syncMode: 'linked',
+                        }));
+                        setLibraryNotice(`Saved to brand library (v${saved.version}) and linked.`);
+                      } catch (err) {
+                        setLibraryNotice(err instanceof Error ? err.message : 'Could not save trim to brand library.');
+                      } finally {
+                        setLibrarySaving(false);
+                      }
+                    }}
+                  >
+                    <BookMarked aria-hidden className="size-4" />
+                    {librarySaving ? 'Saving…' : 'Save to library'}
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
+          {libraryNotice && (
+            <p role="status" className="text-compact text-muted">
+              {libraryNotice}
+            </p>
+          )}
+
           <div className="grid gap-4 sm:grid-cols-2">
             <TextField
               label="Trim code"
@@ -88,7 +172,7 @@ export function TrimSheet({
               maxLength={48}
               isReadOnly={isReadOnly}
               errorMessage={codeError}
-              onChange={value => onChange(updateMaterialCode(project, trim.id, value, now()))}
+              onChange={(value) => onChange(updateMaterialCode(project, trim.id, value, now()))}
             />
             <TextField
               label="Trim or hardware name"
@@ -96,7 +180,7 @@ export function TrimSheet({
               value={trim.materialName}
               maxLength={140}
               isReadOnly={isReadOnly}
-              onChange={materialName => patchTrim(m => ({ ...m, materialName }))}
+              onChange={(materialName) => patchTrim((m) => ({ ...m, materialName }))}
             />
             <SelectWithCustom
               label="Kind of trim"
@@ -107,15 +191,15 @@ export function TrimSheet({
               customFieldLabel="Describe your trim or hardware"
               customPlaceholder="e.g. Magnetic fidlock buckle"
               isDisabled={isReadOnly}
-              onSelectChange={nextKey =>
-                patchTrim(m => ({
+              onSelectChange={(nextKey) =>
+                patchTrim((m) => ({
                   ...m,
                   materialClass: 'trim',
                   trimSpecs: { ...specs, subtype: nextKey as TrimSubtype },
                 }))
               }
-              onCustomChange={customSubtypeLabel =>
-                patchTrim(m => ({
+              onCustomChange={(customSubtypeLabel) =>
+                patchTrim((m) => ({
                   ...m,
                   materialClass: 'trim',
                   trimSpecs: { ...specs, customSubtypeLabel },
@@ -128,7 +212,7 @@ export function TrimSheet({
               value={trim.placementUsage}
               maxLength={200}
               isReadOnly={isReadOnly}
-              onChange={placementUsage => patchTrim(m => ({ ...m, placementUsage }))}
+              onChange={(placementUsage) => patchTrim((m) => ({ ...m, placementUsage }))}
             />
             <TextField
               label="Size or gauge"
@@ -136,9 +220,7 @@ export function TrimSheet({
               value={specs.sizeOrGauge ?? ''}
               maxLength={80}
               isReadOnly={isReadOnly}
-              onChange={sizeOrGauge =>
-                patchTrim(m => ({ ...m, trimSpecs: { ...specs, sizeOrGauge } }))
-              }
+              onChange={(sizeOrGauge) => patchTrim((m) => ({ ...m, trimSpecs: { ...specs, sizeOrGauge } }))}
             />
             <TextField
               label="Length or dimensions"
@@ -146,9 +228,7 @@ export function TrimSheet({
               value={specs.lengthSpec ?? ''}
               maxLength={80}
               isReadOnly={isReadOnly}
-              onChange={lengthSpec =>
-                patchTrim(m => ({ ...m, trimSpecs: { ...specs, lengthSpec } }))
-              }
+              onChange={(lengthSpec) => patchTrim((m) => ({ ...m, trimSpecs: { ...specs, lengthSpec } }))}
             />
             <TextField
               label="Material & finish"
@@ -156,8 +236,8 @@ export function TrimSheet({
               value={trim.compositionSummary.value ?? ''}
               maxLength={200}
               isReadOnly={isReadOnly}
-              onChange={val =>
-                patchTrim(m => ({
+              onChange={(val) =>
+                patchTrim((m) => ({
                   ...m,
                   compositionSummary: createUserTraceableString(val, actorId, now()),
                 }))
@@ -169,8 +249,8 @@ export function TrimSheet({
               value={specs.finishNote ?? trim.finishTreatment}
               maxLength={140}
               isReadOnly={isReadOnly}
-              onChange={finishNote =>
-                patchTrim(m => ({
+              onChange={(finishNote) =>
+                patchTrim((m) => ({
                   ...m,
                   finishTreatment: finishNote,
                   trimSpecs: { ...specs, finishNote },
@@ -186,7 +266,7 @@ export function TrimSheet({
             value={trim.notes}
             maxLength={500}
             isReadOnly={isReadOnly}
-            onChange={notes => patchTrim(m => ({ ...m, notes }))}
+            onChange={(notes) => patchTrim((m) => ({ ...m, notes }))}
           />
 
           <MediaAttachmentStrip
@@ -196,7 +276,7 @@ export function TrimSheet({
             label="Trim / hardware reference photo (optional)"
             helpText="Upload a photo or drawing of the zipper puller, button, snap, cord lock, or buckle."
             isReadOnly={isReadOnly}
-            onChange={supportingAssetIds => patchTrim(m => ({ ...m, supportingAssetIds }))}
+            onChange={(supportingAssetIds) => patchTrim((m) => ({ ...m, supportingAssetIds }))}
           />
 
           <TechnicalDetailsDisclosure
@@ -210,14 +290,14 @@ export function TrimSheet({
                 value={trim.supplierRef}
                 maxLength={140}
                 isReadOnly={isReadOnly}
-                onChange={supplierRef => patchTrim(m => ({ ...m, supplierRef }))}
+                onChange={(supplierRef) => patchTrim((m) => ({ ...m, supplierRef }))}
               />
               <TextField
                 label="Supplier article / SKU"
                 value={trim.supplierMaterialCode}
                 maxLength={80}
                 isReadOnly={isReadOnly}
-                onChange={supplierMaterialCode => patchTrim(m => ({ ...m, supplierMaterialCode }))}
+                onChange={(supplierMaterialCode) => patchTrim((m) => ({ ...m, supplierMaterialCode }))}
               />
               {syncedBom && (
                 <>
@@ -225,23 +305,15 @@ export function TrimSheet({
                     label="Quantity per garment"
                     value={syncedBom.consumptionPerUnit.value}
                     isReadOnly={isReadOnly}
-                    onCommit={val => onChange(setPartAmount(project, syncedBom.id, val, actorId, now()))}
+                    onCommit={(val) => onChange(setPartAmount(project, syncedBom.id, val, actorId, now()))}
                   />
                   <Select
                     label="Quantity unit"
                     value={syncedBom.consumptionUnit}
                     isDisabled={isReadOnly}
-                    onChange={v => {
+                    onChange={(v) => {
                       if (!v) return;
-                      onChange(
-                        applyPartUnit(
-                          project,
-                          syncedBom.id,
-                          String(v) as BomConsumptionUnit,
-                          actorId,
-                          now(),
-                        ),
-                      );
+                      onChange(applyPartUnit(project, syncedBom.id, String(v) as BomConsumptionUnit, actorId, now()));
                     }}
                   >
                     {Object.entries(UNIT_SELECT_LABELS).map(([id, label]) => (
@@ -255,7 +327,7 @@ export function TrimSheet({
                     value={syncedBom.wasteAllowancePct?.value ?? null}
                     max={100}
                     isReadOnly={isReadOnly}
-                    onCommit={val => onChange(setPartWaste(project, syncedBom.id, val, actorId, now()))}
+                    onCommit={(val) => onChange(setPartWaste(project, syncedBom.id, val, actorId, now()))}
                   />
                 </>
               )}

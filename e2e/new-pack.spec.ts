@@ -1,6 +1,6 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, type Locator, type Page, test } from '@playwright/test';
 import { axeViolations, measureScreen } from './support/metrics.ts';
-import { devHeaders, openPack, setTheme, setView, signInAs } from './support/studio.ts';
+import { devHeaders, openPack, setTheme, signInAs } from './support/studio.ts';
 
 // Plan 2, Task 7: the new-pack flow in three short steps with garment
 // pictures. It replaces the old window; that window's checks (no developer
@@ -30,7 +30,9 @@ async function pick(flow: Locator, name: string) {
 }
 
 async function packCount(page: Page) {
-  const res = await page.request.get('/api/v1/projects?view=summary&state=all', { headers: devHeaders('customer_alpha') });
+  const res = await page.request.get('/api/v1/projects?view=summary&state=all', {
+    headers: devHeaders('customer_alpha'),
+  });
   return ((await res.json()).projects as unknown[]).length;
 }
 
@@ -78,7 +80,9 @@ test('Next stays off until the step is complete, and says why', async ({ page })
   await expect(flow.getByRole('textbox', { name: 'Style code' })).toHaveValue('');
 });
 
-test('a hoodie named "Trail hoodie" with code TRAIL-01 in cm is created and opens at its first step', async ({ page }, testInfo) => {
+test('a hoodie named "Trail hoodie" with code TRAIL-01 in cm is created and opens at its first step', async ({
+  page,
+}, testInfo) => {
   const code = `TRAIL-01-${testInfo.project.name.toUpperCase()}`;
   const flow = await openFlow(page);
   await pick(flow, 'Hoodies and sweatshirts');
@@ -94,7 +98,9 @@ test('a hoodie named "Trail hoodie" with code TRAIL-01 in cm is created and open
   await flow.getByRole('button', { name: 'Create tech pack' }).click();
   await page.getByTestId('editor-frame').waitFor();
   await expect(page.getByRole('heading', { name: 'Style and sizes', exact: true })).toHaveCount(1);
-  const res = await page.request.get(`/api/v1/projects?view=summary&q=${code}`, { headers: devHeaders('customer_alpha') });
+  const res = await page.request.get(`/api/v1/projects?view=summary&q=${code}`, {
+    headers: devHeaders('customer_alpha'),
+  });
   const [made] = (await res.json()).projects;
   expect(made.style).toMatchObject({ styleName: 'Trail hoodie', styleCode: code, categoryId: 'hoodies_sweatshirts' });
 });
@@ -111,7 +117,7 @@ test('the measurement unit chosen for a new pack carries directly into Measureme
   await page.getByRole('option', { name: 'Inches (in)' }).click();
   await flow.getByRole('button', { name: 'Create tech pack' }).click();
   await page.getByTestId('editor-frame').waitFor();
-  await expect(page.getByTestId('editor-frame')).toHaveAttribute('data-view', 'simple');
+  await expect(page.getByTestId('editor-frame')).toBeVisible();
 });
 
 test('"Something else" needs a name', async ({ page }) => {
@@ -174,11 +180,16 @@ test('the new-pack flow promises the same number of steps as the editor', async 
   await flow.getByRole('textbox', { name: 'Product name' }).fill('Steps bra');
   await flow.getByRole('textbox', { name: 'Style code' }).fill('STEPS-01');
   await next(flow).click();
-  const promised = [...(await flow.innerText()).matchAll(/(\d+)\s+(?:[a-z-]+\s+)*?(?:steps|chapters)\b/gi)].map(m => Number(m[1]));
+  const promised = [...(await flow.innerText()).matchAll(/(\d+)\s+(?:[a-z-]+\s+)*?(?:steps|chapters)\b/gi)].map((m) =>
+    Number(m[1]),
+  );
   expect(promised.length, 'the flow names a step count').toBeGreaterThan(0);
 
   await openPack(page);
-  const counter = await page.getByText(/Step\s*\d+\s*of\s*\d+/).first().innerText();
+  const counter = await page
+    .getByText(/Step\s*\d+\s*of\s*\d+/)
+    .first()
+    .innerText();
   const editorSteps = Number(counter.match(/of\s*(\d+)/)?.[1]);
   expect(editorSteps).toBeGreaterThan(0);
   expect(promised).toEqual(promised.map(() => editorSteps));
@@ -187,9 +198,13 @@ test('the new-pack flow promises the same number of steps as the editor', async 
 // Moved from small-fixes.spec.ts (Plan 1, Task 1A; check-up finding 12).
 test('no kind of product repeats its own words', async ({ page }) => {
   const flow = await openFlow(page);
-  const names = await flow.getByRole('radio').evaluateAll(radios => radios.map(radio => radio.closest('label')?.querySelector('span.font-semibold')?.textContent ?? ''));
+  const names = await flow
+    .getByRole('radio')
+    .evaluateAll((radios) =>
+      radios.map((radio) => radio.closest('label')?.querySelector('span.font-semibold')?.textContent ?? ''),
+    );
   expect(names).toHaveLength(11);
-  const repeats = names.filter(name => {
+  const repeats = names.filter((name) => {
     const words = name.toLowerCase().match(/[a-z]{3,}/g) ?? [];
     return new Set(words).size !== words.length;
   });

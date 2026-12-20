@@ -3,6 +3,7 @@ import test from 'node:test';
 import { PDF_SECTION_CATALOG, PdfSectionIdSchema } from '../domain/pdfPublishingSchemas.ts';
 import { pdfSectionStepName } from '../domain/stepNames.ts';
 import { FeedbackSectionSchema } from '../domain/submissionWorkflowSchemas.ts';
+import { must } from './testHelpers.ts';
 
 // Plan 3: the editor's other steps. One list of seven names that every screen
 // reads (programme rule "one name per place"), and each step's own words held
@@ -14,7 +15,7 @@ const steps = await import('../ui/editor/steps.ts');
 const { FEEDBACK_SECTION_GROUPS } = await import('../ui/review/reviewHelpers.ts');
 const { COMPARISON_SECTION_GROUPS } = await import('../ui/editor/check/compareHelpers.ts');
 
-const NAMES = STEPS.map(step => step.name);
+const NAMES = STEPS.map((step) => step.name);
 
 test('the seven steps have the names Hateem chose, in the engine order', () => {
   assert.deepEqual(NAMES, [
@@ -26,7 +27,10 @@ test('the seven steps have the names Hateem chose, in the engine order', () => {
     'Markets and rules',
     'Samples and fit',
   ]);
-  assert.deepEqual(STEPS.map(step => step.key), steps.STEP_ORDER);
+  assert.deepEqual(
+    STEPS.map((step) => step.key),
+    steps.STEP_ORDER,
+  );
 });
 
 test('the line under each step name reads at grade 6 or lower', () => {
@@ -40,7 +44,12 @@ test('every PDF section and review section belongs to one step or to the whole p
   assert.deepEqual(Object.keys(steps.STEP_OF_PDF_SECTION).sort(), [...PdfSectionIdSchema.options].sort());
   assert.deepEqual(Object.keys(steps.STEP_OF_FEEDBACK_SECTION).sort(), [...FeedbackSectionSchema.options].sort());
   const allowed = new Set<string>([...steps.STEP_ORDER, 'whole_pack']);
-  for (const map of [steps.STEP_OF_PDF_SECTION, steps.STEP_OF_FEEDBACK_SECTION, steps.STEP_OF_VALIDATION_SECTION, steps.STEP_OF_CHANGE_SECTION]) {
+  for (const map of [
+    steps.STEP_OF_PDF_SECTION,
+    steps.STEP_OF_FEEDBACK_SECTION,
+    steps.STEP_OF_VALIDATION_SECTION,
+    steps.STEP_OF_CHANGE_SECTION,
+  ]) {
     for (const [section, step] of Object.entries(map)) assert.ok(allowed.has(step), `${section} → ${step}`);
   }
   // A check, a change between versions and a feedback note always sit in a step a person can open.
@@ -54,7 +63,7 @@ for (const [screen, groups] of [
   [
     'the PDF contents',
     steps.groupByStep(
-      Object.fromEntries(PDF_SECTION_CATALOG.map(meta => [meta.id, meta.title])) as Record<
+      Object.fromEntries(PDF_SECTION_CATALOG.map((meta) => [meta.id, meta.title])) as Record<
         (typeof PDF_SECTION_CATALOG)[number]['id'],
         string
       >,
@@ -63,12 +72,16 @@ for (const [screen, groups] of [
   ],
 ] as const) {
   test(`${screen} groups its sections under the seven names, in order`, () => {
-    const names = groups.map(group => group.name);
+    const names = groups.map((group) => group.name);
     const order = [...NAMES, WHOLE_PACK];
     for (const name of names) assert.ok(order.includes(name), `"${name}" is not a step name`);
-    assert.deepEqual(names, [...names].sort((a, b) => order.indexOf(a) - order.indexOf(b)), 'groups out of step order');
+    assert.deepEqual(
+      names,
+      [...names].sort((a, b) => order.indexOf(a) - order.indexOf(b)),
+      'groups out of step order',
+    );
     assert.equal(new Set(names).size, names.length, 'a step appears twice');
-    const values = groups.flatMap(group => group.items.map(item => item.value));
+    const values = groups.flatMap((group) => group.items.map((item) => item.value));
     assert.equal(new Set(values).size, values.length, 'a section appears twice');
     for (const group of groups) assert.ok(group.items.length > 0, `${group.name} is empty`);
   });
@@ -79,7 +92,7 @@ test('every PDF section in PDF_SECTION_CATALOG resolves to a shared STEPS name o
   for (const meta of PDF_SECTION_CATALOG) {
     assert.ok(allowed.has(pdfSectionStepName(meta.id)), `${meta.id} → ${pdfSectionStepName(meta.id)}`);
   }
-  const covered = new Set(PDF_SECTION_CATALOG.map(meta => pdfSectionStepName(meta.id)));
+  const covered = new Set(PDF_SECTION_CATALOG.map((meta) => pdfSectionStepName(meta.id)));
   for (const name of NAMES) {
     assert.ok(covered.has(name), `PDF catalog does not cover step "${name}"`);
   }
@@ -92,7 +105,13 @@ const { createFictionalDemoProjectFixture } = await import('../domain/manufactur
 const { validateTechPackProject } = await import('../domain/validationEngine.ts');
 const { stepStatus, completedSteps } = await import('../ui/editor/stepStatus.ts');
 
-const demo = () => createFictionalDemoProjectFixture('basic_knit_tshirt', 'usr_cust_alpha_01', 'org_customer_alpha', '2026-12-04T10:00:00.000Z');
+const demo = () =>
+  createFictionalDemoProjectFixture(
+    'basic_knit_tshirt',
+    'usr_cust_alpha_01',
+    'org_customer_alpha',
+    '2026-12-04T10:00:00.000Z',
+  );
 
 test('every step has a status in plain words', () => {
   const project = demo();
@@ -101,7 +120,10 @@ test('every step has a status in plain words', () => {
   for (const [key, entry] of Object.entries(status)) {
     assert.equal(typeof entry.done, 'boolean', key);
     assert.ok(entry.summary.trim().length > 0, `${key}: no summary`);
-    assert.ok(!/POMs?\b|\bCW\b|BOM\b|critical/i.test(entry.summary), `${key}: trade short form or shouting in "${entry.summary}"`);
+    assert.ok(
+      !/POMs?\b|\bCW\b|BOM\b|critical/i.test(entry.summary),
+      `${key}: trade short form or shouting in "${entry.summary}"`,
+    );
   }
 });
 
@@ -109,11 +131,21 @@ test('the measurements step is done only when every measurement has its starting
   const project = demo();
   const full = stepStatus(project, validateTechPackProject(project)).measurements;
   const blank = structuredClone(project);
-  blank.pointsOfMeasure[0].baseSizeValue = { ...blank.pointsOfMeasure[0].baseSizeValue, value: null, origin: 'missing' };
+  blank.pointsOfMeasure[0].baseSizeValue = {
+    ...blank.pointsOfMeasure[0].baseSizeValue,
+    value: null,
+    origin: 'missing',
+  };
   const partial = stepStatus(blank, validateTechPackProject(blank)).measurements;
   assert.equal(partial.done, false);
-  assert.match(partial.summary, new RegExp(`^${project.pointsOfMeasure.length - 1} of ${project.pointsOfMeasure.length} filled in$`));
-  assert.equal(full.done, project.pointsOfMeasure.every(p => p.baseSizeValue.value !== null && p.baseSizeValue.origin !== 'missing'));
+  assert.match(
+    partial.summary,
+    new RegExp(`^${project.pointsOfMeasure.length - 1} of ${project.pointsOfMeasure.length} filled in$`),
+  );
+  assert.equal(
+    full.done,
+    project.pointsOfMeasure.every((p) => p.baseSizeValue.value !== null && p.baseSizeValue.origin !== 'missing'),
+  );
 });
 
 test('markets are done once a market is chosen and nothing there is blocking', () => {
@@ -128,38 +160,120 @@ test('completed steps follow the engine order and include only finished steps', 
   const project = demo();
   const status = stepStatus(project, validateTechPackProject(project));
   const done = completedSteps(status);
-  assert.deepEqual(done, steps.STEP_ORDER.filter(key => status[key].done));
+  assert.deepEqual(
+    done,
+    steps.STEP_ORDER.filter((key) => status[key].done),
+  );
 });
 
-test('the editor frame\'s help and lines read at grade 6 or lower', async () => {
+test("the editor frame's help and lines read at grade 6 or lower", async () => {
   const { STEP_HELP, EDITOR } = await import('../ui/copy/terms.ts');
-  for (const text of [...Object.values(STEP_HELP), EDITOR.checkLine, EDITOR.costingLine, EDITOR.readOnly, EDITOR.saveFailed, EDITOR.conflict]) {
+  for (const text of [
+    ...Object.values(STEP_HELP),
+    EDITOR.checkLine,
+    EDITOR.costingLine,
+    EDITOR.readOnly,
+    EDITOR.saveFailed,
+    EDITOR.conflict,
+  ]) {
     const grade = fleschKincaidGrade(text);
     assert.ok(grade <= 6, `grade ${grade.toFixed(1)} — "${text}"`);
   }
 });
 
-test('Simple and Expert show the same seven names as everything else (the frame, rendered)', async () => {
+test('EditorFrame shows the same seven names as everything else (the frame, rendered)', async () => {
   const { createElement } = await import('react');
   const { renderToStaticMarkup } = await import('react-dom/server');
   const { EditorFrame } = await import('../ui/editor/EditorFrame.tsx');
   const project = demo();
   const status = stepStatus(project, validateTechPackProject(project));
-  for (const view of ['simple', 'expert'] as const) {
-    const markup = renderToStaticMarkup(createElement(EditorFrame, {
-      packName: 'Names check', styleCode: 'NAMES-01', saveState: 'saved', hasConflict: false, isReadOnly: false,
-      onSave() {}, onBack() {}, view, onViewChange() {}, place: 'style', onPlaceChange() {}, status,
-      checkSummary: 'Ready to send', showCosting: false, moreActions: [], onMoreAction() {}, children: null,
-    }));
-    const names = [...markup.matchAll(/data-step-name="[^"]*"[^>]*>([^<]+)</g)].map(match => match[1]);
-    assert.deepEqual(names, NAMES, `${view} view`);
-  }
+  const markup = renderToStaticMarkup(
+    createElement(EditorFrame, {
+      packName: 'Names check',
+      styleCode: 'NAMES-01',
+      saveState: 'saved',
+      hasConflict: false,
+      isReadOnly: false,
+      onSave() {},
+      onBack() {},
+      place: 'style',
+      onPlaceChange() {},
+      status,
+      checkSummary: 'Ready to send',
+      showCosting: false,
+      moreActions: [],
+      onMoreAction() {},
+      children: null,
+    }),
+  );
+  const names = [...markup.matchAll(/data-step-name="[^"]*"[^>]*>([^<]+)</g)].map((match) => match[1]);
+  assert.deepEqual(names, NAMES);
+});
+
+test('DrawingsStep exposes Seam line and Rectangle in editable mode and hides toolbar actions when read-only', async () => {
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { DrawingsStep } = await import('../ui/editor/drawings/DrawingsStep.tsx');
+  const project = demo();
+  const editableMarkup = renderToStaticMarkup(
+    createElement(DrawingsStep, {
+      project,
+      assets: [],
+      isReadOnly: false,
+      actorId: 'usr_cust_alpha_01',
+      selectedDrawingId: project.drawings[0]?.id ?? null,
+      onSelectDrawingId() {},
+      onChange() {},
+      onAssetsChange() {},
+    }),
+  );
+  assert.match(editableMarkup, /role="toolbar"/);
+  assert.match(editableMarkup, /Seam line/);
+  assert.match(editableMarkup, /Rectangle/);
+  assert.doesNotMatch(editableMarkup, /Delete shape/);
+
+  const readOnlyMarkup = renderToStaticMarkup(
+    createElement(DrawingsStep, {
+      project,
+      assets: [],
+      isReadOnly: true,
+      actorId: 'usr_cust_alpha_01',
+      selectedDrawingId: project.drawings[0]?.id ?? null,
+      onSelectDrawingId() {},
+      onChange() {},
+      onAssetsChange() {},
+    }),
+  );
+  assert.doesNotMatch(readOnlyMarkup, /role="toolbar"/);
+  assert.doesNotMatch(readOnlyMarkup, /Seam line/);
+  assert.doesNotMatch(readOnlyMarkup, /Rectangle/);
+  assert.doesNotMatch(readOnlyMarkup, /Delete shape/);
+});
+
+test('StyleStep renders More about it as a local collapsible disclosure', async () => {
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { StyleStep } = await import('../ui/editor/style/StyleStep.tsx');
+  const project = demo();
+  const markup = renderToStaticMarkup(
+    createElement(StyleStep, {
+      project,
+      isReadOnly: false,
+      actorId: 'usr_cust_alpha_01',
+      onChange() {},
+    }),
+  );
+  assert.match(markup, /More about it ▾/);
+  assert.match(markup, /aria-expanded="false"/);
 });
 
 // Plan 3, Task 3: one undo list for the whole pack (Hateem, 4 Dec 2026), 100 changes.
 const { createEditorHistory, BURST_MS } = await import('../ui/editor/editorHistory.ts');
 
-const withName = (base: ReturnType<typeof demo>, name: string) => ({ ...base, style: { ...base.style, styleName: name } });
+const withName = (base: ReturnType<typeof demo>, name: string) => ({
+  ...base,
+  style: { ...base.style, styleName: name },
+});
 
 test('typing in one box is one change until you pause or leave the box', () => {
   const p0 = demo();
@@ -199,7 +313,7 @@ test('the 101st change drops the oldest; a new change clears redo', () => {
 
   const fresh = createEditorHistory();
   fresh.record(states[0], { place: 'style', target: {}, at: 0 });
-  const back = fresh.undo(states[1])!;
+  const back = must(fresh.undo(states[1]), 'fresh undo entry');
   assert.ok(fresh.canRedo());
   fresh.record(back.project, { place: 'style', target: {}, at: 20_000 });
   assert.equal(fresh.canRedo(), false);
@@ -210,9 +324,9 @@ test('undo goes back to the step where the change was made, and redo comes forwa
   const history = createEditorHistory();
   history.record(p0, { place: 'materials', target: {}, at: 0 });
   const changed = withName(p0, 'Changed');
-  const back = history.undo(changed)!;
+  const back = must(history.undo(changed), 'undo entry');
   assert.equal(back.place, 'materials');
-  const forward = history.redo(back.project)!;
+  const forward = must(history.redo(back.project), 'redo entry');
   assert.equal(forward.place, 'materials');
   assert.equal(forward.project.style.styleName, 'Changed');
 });
@@ -222,7 +336,7 @@ test('an undone pack keeps the version the studio saved last, so a save cannot c
   const history = createEditorHistory();
   history.record(p0, { place: 'style', target: {}, at: 0 });
   const saved = { ...withName(p0, 'Saved name'), revisionNumber: p0.revisionNumber + 1, revisionLabel: 'Rev 2' };
-  const back = history.undo(saved)!;
+  const back = must(history.undo(saved), 'undo entry after save');
   assert.equal(back.project.style.styleName, p0.style.styleName);
   assert.equal(back.project.revisionNumber, saved.revisionNumber);
   assert.equal(back.project.revisionLabel, 'Rev 2');
@@ -239,7 +353,11 @@ test('step 1 sets a field and leaves everything else alone', () => {
   assert.equal(named.style.styleCode, project.style.styleCode);
   assert.equal(named.updatedAt, NOW);
   assert.equal(style.setStyleField(project, 'folder', 'Winter', NOW).organization.folder, 'Winter');
-  assert.equal(style.setStyleField(project, 'styleName', project.style.styleName, NOW), project, 'no change, same pack');
+  assert.equal(
+    style.setStyleField(project, 'styleName', project.style.styleName, NOW),
+    project,
+    'no change, same pack',
+  );
 });
 
 test('adding a size takes a new code, in capitals, and works out every measurement for it', () => {
@@ -250,7 +368,8 @@ test('adding a size takes a new code, in capitals, and works out every measureme
   assert.equal(sizes.at(-1)?.code, '3XL');
   assert.equal(sizes.at(-1)?.label, '3XL');
   for (const pom of added.project.pointsOfMeasure) {
-    if (pom.gradingMethod === 'incremental' && pom.baseSizeValue.value !== null) assert.ok('3XL' in pom.gradedValues, `${pom.pomCode} has no 3XL value`);
+    if (pom.gradingMethod === 'incremental' && pom.baseSizeValue.value !== null)
+      assert.ok('3XL' in pom.gradedValues, `${pom.pomCode} has no 3XL value`);
   }
   const twice = style.addSize(added.project, '3xl', '', 'usr_cust_alpha_01', NOW);
   assert.ok('error' in twice && /already/.test(twice.error));
@@ -260,23 +379,42 @@ test('adding a size takes a new code, in capitals, and works out every measureme
 
 test('the starting size and the last size cannot be removed', () => {
   const project = demo();
-  const base = project.sizeSystem.sizes.find(size => size.isBaseSize)!;
-  const other = project.sizeSystem.sizes.find(size => !size.isBaseSize)!;
+  const base = must(
+    project.sizeSystem.sizes.find((size) => size.isBaseSize),
+    'starting size',
+  );
+  const other = must(
+    project.sizeSystem.sizes.find((size) => !size.isBaseSize),
+    'non-base size',
+  );
   assert.ok('error' in style.removeSize(project, base.id, 'usr_cust_alpha_01', NOW));
   const removed = style.removeSize(project, other.id, 'usr_cust_alpha_01', NOW);
   assert.ok('project' in removed);
-  assert.equal(removed.project.sizeSystem.sizes.some(size => size.id === other.id), false);
-  assert.deepEqual(removed.project.sizeSystem.sizes.map(size => size.sortOrder), removed.project.sizeSystem.sizes.map((_, i) => i));
+  assert.equal(
+    removed.project.sizeSystem.sizes.some((size) => size.id === other.id),
+    false,
+  );
+  assert.deepEqual(
+    removed.project.sizeSystem.sizes.map((size) => size.sortOrder),
+    removed.project.sizeSystem.sizes.map((_, i) => i),
+  );
 });
 
 test('the size choices for fit are plain words', () => {
   for (const label of Object.values(style.FIT_NAMES)) assert.ok(!/Block|\//.test(label), label);
 });
 
-test('step 1\'s help reads at grade 6 or lower', async () => {
+test("step 1's help reads at grade 6 or lower", async () => {
   const { STYLE_STEP } = await import('../ui/copy/terms.ts');
-  for (const text of [STYLE_STEP.summaryHelp, STYLE_STEP.startingSizeHelp, STYLE_STEP.newSizeHelp, STYLE_STEP.cannotRemoveStart,
-    STYLE_STEP.baseKeeps('L', 'M'), STYLE_STEP.baseBlank(3, 'L'), STYLE_STEP.baseNoChanges]) {
+  for (const text of [
+    STYLE_STEP.summaryHelp,
+    STYLE_STEP.startingSizeHelp,
+    STYLE_STEP.newSizeHelp,
+    STYLE_STEP.cannotRemoveStart,
+    STYLE_STEP.baseKeeps('L', 'M'),
+    STYLE_STEP.baseBlank(3, 'L'),
+    STYLE_STEP.baseNoChanges,
+  ]) {
     assert.ok(fleschKincaidGrade(text) <= 6, `grade ${fleschKincaidGrade(text).toFixed(1)} — "${text}"`);
   }
 });
@@ -297,20 +435,28 @@ test('step 3 adds, renames, and protects linked materials while keeping fibre ch
   assert.ok('project' in f1);
   const f2 = materials.addMaterialFiber(f1.project, mat.id, 'Polyester', 20, 'usr_cust_alpha_01', NOW);
   assert.ok('project' in f2);
-  const savedMat = f2.project.materials!.find(m => m.id === mat.id)!;
+  const savedMat = must(
+    f2.project.materials?.find((m) => m.id === mat.id),
+    'saved material',
+  );
   assert.equal(validateMaterialFiberComposition(savedMat).status, 'valid_complete_100');
 
   // Linking a part blocks deleting the material and syncs its code on rename.
   const partAdded = materials.addPart(f2.project, 'usr_cust_alpha_01', NOW);
   BomEntrySchema.parse(partAdded.created);
-  const linked = materials.updatePart(partAdded.project, partAdded.created.id, part => ({
-    ...part,
-    materialId: mat.id,
-    materialCode: mat.materialCode,
-  }), NOW);
+  const linked = materials.updatePart(
+    partAdded.project,
+    partAdded.created.id,
+    (part) => ({
+      ...part,
+      materialId: mat.id,
+      materialCode: mat.materialCode,
+    }),
+    NOW,
+  );
   assert.ok('error' in materials.deleteMaterial(linked, mat.id, NOW), 'cannot delete a linked material');
   const renamed = materials.updateMaterialCode(linked, mat.id, 'FLEECE-01', NOW);
-  assert.equal(renamed.bomEntries.find(e => e.id === partAdded.created.id)?.materialCode, 'FLEECE-01');
+  assert.equal(renamed.bomEntries.find((e) => e.id === partAdded.created.id)?.materialCode, 'FLEECE-01');
 });
 
 test('step 3 asks before changing a part unit or removing a part, with no window.confirm in ProjectWorkspace', async () => {
@@ -319,17 +465,28 @@ test('step 3 asks before changing a part unit or removing a part, with no window
   const p0 = demo();
   const added = materials.addPart(p0, 'usr_cust_alpha_01', NOW);
   assert.equal(materials.needsPartUnitConfirm(added.created, 'cm'), false, 'blank unverified part needs no confirm');
-  const withQty = materials.updatePart(added.project, added.created.id, part => ({
-    ...part,
-    consumptionPerUnit: { ...part.consumptionPerUnit, value: 1.2 },
-  }), NOW);
-  const partWithQty = withQty.bomEntries.find(e => e.id === added.created.id)!;
+  const withQty = materials.updatePart(
+    added.project,
+    added.created.id,
+    (part) => ({
+      ...part,
+      consumptionPerUnit: { ...part.consumptionPerUnit, value: 1.2 },
+    }),
+    NOW,
+  );
+  const partWithQty = must(
+    withQty.bomEntries.find((e) => e.id === added.created.id),
+    'part with saved amount',
+  );
   assert.equal(materials.needsPartUnitConfirm(partWithQty, 'cm'), true, 'part with saved amount asks first');
   const changed = materials.applyPartUnit(withQty, partWithQty.id, 'cm', 'usr_cust_alpha_01', NOW);
-  assert.equal(changed.bomEntries.find(e => e.id === partWithQty.id)?.consumptionUnit, 'cm');
+  assert.equal(changed.bomEntries.find((e) => e.id === partWithQty.id)?.consumptionUnit, 'cm');
 
   const removed = materials.removePart(changed, partWithQty.id, NOW);
-  assert.equal(removed.bomEntries.some(e => e.id === partWithQty.id), false);
+  assert.equal(
+    removed.bomEntries.some((e) => e.id === partWithQty.id),
+    false,
+  );
 
   const workspace = fs.readFileSync(path.resolve('src/components/ProjectWorkspace.tsx'), 'utf8');
   assert.ok(!workspace.includes('window.confirm'), 'ProjectWorkspace.tsx has no window.confirm left');
@@ -337,7 +494,14 @@ test('step 3 asks before changing a part unit or removing a part, with no window
 
 test('step 3 Expert tables paste tab-separated cells from Excel into parts and materials', () => {
   const p0 = demo();
-  const pastedParts = materials.pastePartsFromGrid(p0, 0, 'componentName', 'Heavy Fleece\tMain body\t80% cotton, 20% polyester\t380 gsm', 'usr_cust_alpha_01', NOW);
+  const pastedParts = materials.pastePartsFromGrid(
+    p0,
+    0,
+    'componentName',
+    'Heavy Fleece\tMain body\t80% cotton, 20% polyester\t380 gsm',
+    'usr_cust_alpha_01',
+    NOW,
+  );
   assert.ok(pastedParts.changed > 0);
   assert.equal(pastedParts.project.bomEntries[0].componentName, 'Heavy Fleece');
   assert.equal(pastedParts.project.bomEntries[0].placement, 'Main body');
@@ -346,11 +510,19 @@ test('step 3 Expert tables paste tab-separated cells from Excel into parts and m
 
   const withMat = materials.addMaterial(p0, 'usr_cust_alpha_01', NOW).project;
   const idx = (withMat.materials?.length ?? 1) - 1;
-  const pastedMats = materials.pasteMaterialsFromGrid(withMat, idx, 'materialName', 'Brushed French Terry\t360\t165', 'usr_cust_alpha_01', NOW);
+  const pastedMats = materials.pasteMaterialsFromGrid(
+    withMat,
+    idx,
+    'materialName',
+    'Brushed French Terry\t360\t165',
+    'usr_cust_alpha_01',
+    NOW,
+  );
   assert.ok(pastedMats.changed > 0);
-  assert.equal(pastedMats.project.materials![idx].materialName, 'Brushed French Terry');
-  assert.equal(pastedMats.project.materials![idx].weightSpec.value, 360);
-  assert.equal(pastedMats.project.materials![idx].usableWidth.value, 165);
+  const pastedMat = must(pastedMats.project.materials?.[idx], 'pasted material');
+  assert.equal(pastedMat.materialName, 'Brushed French Terry');
+  assert.equal(pastedMat.weightSpec.value, 360);
+  assert.equal(pastedMat.usableWidth.value, 165);
 });
 
 test('step 3 adds colours, references and lab-dip rounds cleanly', async () => {
@@ -358,9 +530,18 @@ test('step 3 adds colours, references and lab-dip rounds cleanly', async () => {
   const p0 = demo();
   const added = materials.addColour(p0, 'usr_cust_alpha_01', NOW);
   ColorwayVariantSchema.parse(added.created);
-  const withRef = materials.setColourReference(added.project, added.created.id, '19-4006 TCX', 'usr_cust_alpha_01', NOW);
+  const withRef = materials.setColourReference(
+    added.project,
+    added.created.id,
+    '19-4006 TCX',
+    'usr_cust_alpha_01',
+    NOW,
+  );
   const withDip = materials.addLabDip(withRef, added.created.id, 'usr_cust_alpha_01', NOW);
-  const colour = withDip.colorways.find(c => c.id === added.created.id)!;
+  const colour = must(
+    withDip.colorways.find((c) => c.id === added.created.id),
+    'added colour',
+  );
   assert.equal(colour.pantoneOrColorRef.value, '19-4006 TCX');
   assert.equal(colour.labDips?.length, 1);
 });
@@ -395,29 +576,39 @@ test('step 4 names stitch types in plain words first with ISO code after, and ad
   const added = sewing.addSewingStep(p0, 'usr_cust_alpha_01', NOW);
   const spec = ConstructionSpecSchema.parse(added.created);
   const updated = sewing.updateSewingStep(added.project, spec.id, { stitchTypeIsoCode: '514' }, NOW);
-  const saved = updated.constructionSpecs.find(s => s.id === spec.id)!;
+  const saved = must(
+    updated.constructionSpecs.find((s) => s.id === spec.id),
+    'updated sewing step',
+  );
   assert.equal(saved.stitchTypeIsoCode, '514');
   assert.equal(saved.iso4915Verified, false);
   const removed = sewing.removeSewingStep(updated, spec.id, NOW);
-  assert.equal(removed.constructionSpecs.some(s => s.id === spec.id), false);
+  assert.equal(
+    removed.constructionSpecs.some((s) => s.id === spec.id),
+    false,
+  );
 });
 
 test('step 4 adds schema-valid artwork, labels, packing config and quality checks', async () => {
-  const {
-    DecorationSpecSchema,
-    LabelPackagingSpecSchema,
-    PackagingConfigurationSchema,
-    QualityTestRequirementSchema,
-  } = await import('../domain/schemas.ts');
+  const { DecorationSpecSchema, LabelPackagingSpecSchema, PackagingConfigurationSchema, QualityTestRequirementSchema } =
+    await import('../domain/schemas.ts');
   const p0 = demo();
 
   const art = sewing.addArtwork(p0, 'usr_cust_alpha_01', NOW);
   DecorationSpecSchema.parse(art.created);
   const lbl = sewing.addLabelSpec(art.project, 'usr_cust_alpha_01', NOW);
   LabelPackagingSpecSchema.parse(lbl.created);
-  const pkg = sewing.updatePackagingConfig(lbl.project, 'usr_cust_alpha_01', {
-    unitsPerCarton: { ...sewing.ensurePackagingConfig(lbl.project, 'usr_cust_alpha_01', NOW).unitsPerCarton, value: 24 },
-  }, NOW);
+  const pkg = sewing.updatePackagingConfig(
+    lbl.project,
+    'usr_cust_alpha_01',
+    {
+      unitsPerCarton: {
+        ...sewing.ensurePackagingConfig(lbl.project, 'usr_cust_alpha_01', NOW).unitsPerCarton,
+        value: 24,
+      },
+    },
+    NOW,
+  );
   PackagingConfigurationSchema.parse(pkg.packagingConfig);
   assert.equal(pkg.packagingConfig?.unitsPerCarton.value, 24);
   const qa = sewing.addQualityCheck(pkg, 'usr_cust_alpha_01', NOW);
@@ -428,11 +619,18 @@ test('step 4 label sheets keep legal languages for EU and Saudi Arabia', async (
   const { buildLabelSheets } = await import('../domain/labelSheetEngine.ts');
   const p0 = demo();
   const withMat = materials.addMaterial(p0, 'usr_cust_alpha_01', NOW);
-  const withCotton = materials.addMaterialFiber(withMat.project, withMat.created.id, 'Cotton', 100, 'usr_cust_alpha_01', NOW);
+  const withCotton = materials.addMaterialFiber(
+    withMat.project,
+    withMat.created.id,
+    'Cotton',
+    100,
+    'usr_cust_alpha_01',
+    NOW,
+  );
   assert.ok('project' in withCotton);
   const withProfile = sewing.updateComplianceProfile(
     withCotton.project,
-    profile => ({
+    (profile) => ({
       ...profile,
       targetMarkets: ['EU', 'SA'],
       euMemberStates: ['DE', 'FR'],
@@ -440,12 +638,26 @@ test('step 4 label sheets keep legal languages for EU and Saudi Arabia', async (
     NOW,
   );
   const sheets = buildLabelSheets(withProfile);
-  const eu = sheets.find(s => s.market === 'EU')!;
-  const sa = sheets.find(s => s.market === 'SA')!;
-  const euLangs = new Set(eu.sections.flatMap(s => s.lines).map(l => l.lang).filter(Boolean));
+  const eu = must(
+    sheets.find((s) => s.market === 'EU'),
+    'EU label sheet',
+  );
+  const sa = must(
+    sheets.find((s) => s.market === 'SA'),
+    'Saudi label sheet',
+  );
+  const euLangs = new Set(
+    eu.sections
+      .flatMap((s) => s.lines)
+      .map((l) => l.lang)
+      .filter(Boolean),
+  );
   assert.ok(euLangs.has('de') && euLangs.has('fr'), 'EU sheet keeps German and French legal fibre names');
-  const saLines = sa.sections.flatMap(s => s.lines);
-  assert.ok(saLines.some(l => l.lang === 'ar' && l.dir === 'rtl'), 'Saudi sheet keeps RTL Arabic legal text');
+  const saLines = sa.sections.flatMap((s) => s.lines);
+  assert.ok(
+    saLines.some((l) => l.lang === 'ar' && l.dir === 'rtl'),
+    'Saudi sheet keeps RTL Arabic legal text',
+  );
 });
 
 test('step 4 help strings read at grade 6 or lower and use British spelling', async () => {
@@ -485,10 +697,13 @@ test('step 5 adds, edits, links, and removes pins and drawing views cleanly', as
   assert.match(drawings.describePinLink(added.project, added.created), new RegExp(pom.pomCode));
 
   const updated = drawings.updatePin(added.project, drawing.id, added.created.id, { label: 'Chest across' }, NOW);
-  assert.equal(updated.drawings[0].annotations.find(a => a.id === added.created.id)?.label, 'Chest across');
+  assert.equal(updated.drawings[0].annotations.find((a) => a.id === added.created.id)?.label, 'Chest across');
 
   const removed = drawings.removePin(updated, drawing.id, added.created.id, NOW);
-  assert.equal(removed.drawings[0].annotations.some(a => a.id === added.created.id), false);
+  assert.equal(
+    removed.drawings[0].annotations.some((a) => a.id === added.created.id),
+    false,
+  );
 
   const withBack = drawings.addDrawingView(removed, 'back', NOW);
   assert.equal(withBack.project.drawings.length, removed.drawings.length + 1);
@@ -526,11 +741,18 @@ test('step 6 shows only the records the chosen markets ask for, matching the eng
 
   // Add a cotton material and choose EU: needs weights, batches, PFAS, supply chain, EU passport — NOT US cotton origin.
   const matAdded = materials.addMaterial(p0, 'usr_cust_alpha_01', NOW);
-  const withCotton = materials.addMaterialFiber(matAdded.project, matAdded.created.id, 'Cotton', 100, 'usr_cust_alpha_01', NOW);
+  const withCotton = materials.addMaterialFiber(
+    matAdded.project,
+    matAdded.created.id,
+    'Cotton',
+    100,
+    'usr_cust_alpha_01',
+    NOW,
+  );
   assert.ok('project' in withCotton);
   const euPack = markets.toggleMarket(withCotton.project, 'EU', true, NOW);
   const euReq = markets.requiredMarketRecords(euPack);
-  const euRules = new Set(complianceFindings(euPack).map(f => f.ruleId));
+  const euRules = new Set(complianceFindings(euPack).map((f) => f.ruleId));
   assert.equal(euReq.needsWeights, true);
   assert.ok(euRules.has('CMP-015'), 'engine asks for garment weights for EU');
   assert.equal(euReq.needsPfas, true);
@@ -542,7 +764,7 @@ test('step 6 shows only the records the chosen markets ask for, matching the eng
   // Choose US instead: asks for US cotton origin (CMP-013), weights, PFAS, NOT EU passport or EU/SA batches.
   const usPack = markets.toggleMarket(withCotton.project, 'US', true, NOW);
   const usReq = markets.requiredMarketRecords(usPack);
-  const usRules = new Set(complianceFindings(usPack).map(f => f.ruleId));
+  const usRules = new Set(complianceFindings(usPack).map((f) => f.ruleId));
   assert.equal(usReq.needsCottonOrigin, true);
   assert.ok(usRules.has('CMP-013'), 'engine asks for US cotton origin');
   assert.equal(usReq.needsEuPassport, false);
@@ -579,7 +801,10 @@ test('step 7 starts a round, flags out-of-range measurements in words, previews 
   const { SampleRoundSchema } = await import('../domain/sampleSchemas.ts');
   const { ThreeDLinkSchema } = await import('../domain/threeDSchemas.ts');
   const p0 = demo();
-  const base = p0.sizeSystem.sizes.find(s => s.isBaseSize)!;
+  const base = must(
+    p0.sizeSystem.sizes.find((s) => s.isBaseSize),
+    'base size',
+  );
   const pom = p0.pointsOfMeasure[0];
   // Give the first measurement a clear spec and tolerance so we can test out-of-range status words.
   const pWithSpec = {
@@ -612,8 +837,11 @@ test('step 7 starts a round, flags out-of-range measurements in words, previews 
     { measuredValue: 53, requestedSpecValue: 51.5 },
     NOW,
   );
-  const round = measured.sampleRounds![0];
-  const row = round.measurements.find(m => m.pomId === pom.id)!;
+  const round = must(measured.sampleRounds?.[0], 'started sample round');
+  const row = must(
+    round.measurements.find((m) => m.pomId === pom.id),
+    'sample measurement row',
+  );
   const check = samples.describeSampleMeasurement(row);
   assert.equal(check.status, 'over');
   assert.match(check.label, /over allowed difference/i);
@@ -705,7 +933,15 @@ test('costing summary describes totals in plain words and numbers', async () => 
     overheadPct: 10,
     marginPct: 20,
     materialLines: [
-      { id: 'c1', description: 'Fleece', consumption: 1.5, unit: 'm', wastePct: 5, unitPrice: 400, supplierQuoteRef: '' },
+      {
+        id: 'c1',
+        description: 'Fleece',
+        consumption: 1.5,
+        unit: 'm',
+        wastePct: 5,
+        unitPrice: 400,
+        supplierQuoteRef: '',
+      },
     ],
   });
   const result = computeCosting(sheet);
@@ -738,7 +974,7 @@ test('Expert measurement helpers add rows, apply code changes with formulas, app
   // Give the new row a base value so bulk verification accepts it.
   const withVal = {
     ...added.project,
-    pointsOfMeasure: added.project.pointsOfMeasure.map(p =>
+    pointsOfMeasure: added.project.pointsOfMeasure.map((p) =>
       p.id === added.created.id
         ? { ...p, baseSizeValue: { ...p.baseSizeValue, value: 42, origin: 'user_supplied' as const } }
         : p,
@@ -751,7 +987,10 @@ test('Expert measurement helpers add rows, apply code changes with formulas, app
     { applyVerification: { method: 'customer_self_check', basis: 'Measured flat sample' } },
     NOW,
   );
-  const row = checked.project.pointsOfMeasure.find(p => p.id === added.created.id)!;
+  const row = must(
+    checked.project.pointsOfMeasure.find((p) => p.id === added.created.id),
+    'checked measurement row',
+  );
   assert.equal(row.baseSizeValue.verificationStatus, 'customer_checked');
 
   const renamed = expertMeasure.applyMeasurementCodeChange(
@@ -761,7 +1000,7 @@ test('Expert measurement helpers add rows, apply code changes with formulas, app
     new Map(),
     NOW,
   );
-  assert.equal(renamed.pointsOfMeasure.find(p => p.id === added.created.id)?.pomCode, 'POM-Z99');
+  assert.equal(renamed.pointsOfMeasure.find((p) => p.id === added.created.id)?.pomCode, 'POM-Z99');
 
   const { readFileSync } = await import('node:fs');
   const workspaceSource = readFileSync(new URL('../components/ProjectWorkspace.tsx', import.meta.url), 'utf8');
@@ -797,7 +1036,7 @@ test('Plan 4 Task 4: PDF studio helpers group sections under the seven STEPS nam
   const pdf = await import('../ui/editor/check/pdfHelpers.ts');
   const { createDefaultPdfConfigurationForPreset } = await import('../domain/pdfPublishingSchemas.ts');
 
-  const groupNames = pdf.PDF_SECTION_GROUPS.map(g => g.name);
+  const groupNames = pdf.PDF_SECTION_GROUPS.map((g) => g.name);
   for (const stepName of NAMES) {
     assert.ok(groupNames.includes(stepName), `PDF_SECTION_GROUPS missing step "${stepName}"`);
   }
@@ -805,8 +1044,8 @@ test('Plan 4 Task 4: PDF studio helpers group sections under the seven STEPS nam
   const toggled = pdf.togglePdfSection(cfg, 'measurements');
   assert.equal(toggled.presetId, 'custom_configuration');
   assert.notEqual(
-    toggled.sections.find(s => s.sectionId === 'measurements')?.included,
-    cfg.sections.find(s => s.sectionId === 'measurements')?.included,
+    toggled.sections.find((s) => s.sectionId === 'measurements')?.included,
+    cfg.sections.find((s) => s.sectionId === 'measurements')?.included,
   );
   const moved = pdf.movePdfSection(cfg, 1, -1);
   assert.equal(moved.presetId, 'custom_configuration');
@@ -824,35 +1063,90 @@ test('Plan 4 Task 4: PDF studio helpers group sections under the seven STEPS nam
   }
 });
 
-// Plan 4, Task 5: Check and send helpers, plain engine hint translation & reading level
-test('Plan 4 Task 5: check helpers translate engine hints to the seven STEPS names, group findings, and keep copy at grade 6', async () => {
+// Plan 4, Task 5: Check and send helpers, canonical domain step names & reading level
+test('Plan 4 Task 5: domain engines emit the seven STEPS names directly, helpers group findings, and copy stays at grade 6', async () => {
   const { CHECK_SEND } = await import('../ui/copy/terms.ts');
   const check = await import('../ui/editor/check/checkHelpers.ts');
+  const { factoryCommentFindings } = await import('../domain/factoryCommentEngine.ts');
+  const { FactoryCommentSchema } = await import('../domain/factoryCommentSchemas.ts');
+  const { recalculateAllProjectPoms } = await import('../domain/measurementEngine.ts');
+  const { createUserTraceableNumber } = await import('../domain/schemas.ts');
 
+  const p0 = demo();
+  const applicableSizes = p0.sizeSystem.sizes.filter((s) => s.applicable !== false);
+  const nonBaseSize = must(
+    applicableSizes.find((s) => !s.isBaseSize),
+    'non-base applicable size',
+  ).code;
+  const { poms: recalculated } = recalculateAllProjectPoms(
+    p0.pointsOfMeasure.map((pom, idx) =>
+      idx === 0 ? { ...pom, baseSizeValue: createUserTraceableNumber(50, 'usr_1', NOW) } : pom,
+    ),
+    applicableSizes,
+    'usr_1',
+    1,
+    NOW,
+  );
+  const customStyleReport = validateTechPackProject(
+    {
+      ...p0,
+      style: { ...p0.style, categoryId: 'custom_category', customCategoryName: '' },
+      pointsOfMeasure: recalculated.map((pom, idx) =>
+        idx === 0
+          ? {
+              ...pom,
+              gradedValues: {
+                ...pom.gradedValues,
+                [nonBaseSize]: {
+                  ...pom.gradedValues[nonBaseSize],
+                  value: (pom.gradedValues[nonBaseSize]?.value ?? 50) + 5,
+                  origin: 'calculated' as const,
+                },
+              },
+            }
+          : pom,
+      ),
+    },
+    NOW,
+  );
   assert.equal(
-    check.translateRemediationHint('Open Measurements and grading, choose Recalculate sizes, review the numbers, then save the pack.'),
+    customStyleReport.findings.find((f) => f.ruleId === 'VAL-GRD-006')?.remediationHint,
     'Open Measurements (POM), choose Recalculate sizes, review the numbers, then save the pack.',
   );
   assert.equal(
-    check.translateRemediationHint('Open Samples and approvals, then Factory comments.'),
-    'Open Samples and fit, then Factory comments.',
+    customStyleReport.findings.find((f) => f.ruleId === 'VAL-ID-002')?.remediationHint,
+    'Specify a descriptive custom product category name in Style and sizes.',
   );
   assert.equal(
-    check.translateRemediationHint('Specify a descriptive custom product category name in Style Identification.'),
-    'Specify a descriptive custom product category name in Style and sizes.',
+    factoryCommentFindings({
+      factoryComments: [
+        FactoryCommentSchema.parse({
+          id: 'fc_plan4',
+          source: 'reading_copy_file',
+          author: 'Factory',
+          about: 'Fit',
+          text: 'Confirm sleeve length.',
+          receivedAt: NOW,
+          receivedByUserId: 'usr_1',
+        }),
+      ],
+    })[0]?.remediationHint,
+    'Open Samples and fit, then Factory comments.',
   );
 
   assert.equal(check.feedbackStepName('measurements'), 'Measurements (POM)');
   assert.equal(check.feedbackStepName('bom'), 'Materials (BOM) and colours');
   assert.equal(check.feedbackStepName('general'), 'Whole pack');
 
-  const p0 = demo();
   const report = validateTechPackProject(p0, NOW);
   const summary = check.readinessSummary(report);
   assert.equal(summary.ready, report.counts.errors === 0);
   const grouped = check.groupFindingsByStep(report.findings);
   for (const group of grouped) {
-    assert.ok((NAMES as readonly string[]).includes(group.stepName), `finding group "${group.stepName}" must be one of STEPS`);
+    assert.ok(
+      (NAMES as readonly string[]).includes(group.stepName),
+      `finding group "${group.stepName}" must be one of STEPS`,
+    );
   }
 
   for (const text of [
@@ -877,7 +1171,7 @@ test('Plan 5 Task 2: review helpers group feedback sections under the seven STEP
   const review = await import('../ui/review/reviewHelpers.ts');
 
   const allowed = [...NAMES, WHOLE_PACK];
-  const groupNames = review.FEEDBACK_SECTION_GROUPS.map(g => g.name);
+  const groupNames = review.FEEDBACK_SECTION_GROUPS.map((g) => g.name);
   assert.ok(groupNames.length >= 5);
   for (const name of groupNames) {
     assert.ok((allowed as readonly string[]).includes(name), `unexpected group "${name}"`);
@@ -982,7 +1276,7 @@ test('Plan 6: zero browser confirm/alert/prompt calls, zero prototype references
 
   const remaining = fs
     .readdirSync(path.resolve('src/components'))
-    .filter(name => /\.(ts|tsx)$/.test(name))
+    .filter((name) => /\.(ts|tsx)$/.test(name))
     .sort();
   assert.deepEqual(remaining, [
     'AuthWorkspaceModal.tsx',
@@ -992,6 +1286,5 @@ test('Plan 6: zero browser confirm/alert/prompt calls, zero prototype references
     'SystemGovernanceView.tsx',
     'TemplateLibraryStudio.tsx',
     'useMediaQuery.ts',
-    'useModalFocus.ts',
   ]);
 });

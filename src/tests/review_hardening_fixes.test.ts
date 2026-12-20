@@ -1,9 +1,9 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import type { AddressInfo } from 'node:net';
+import test from 'node:test';
 import ExcelJS from 'exceljs';
 import { unzipSync } from 'fflate';
 import { createTechPackExpressApp } from '../../server';
@@ -11,13 +11,14 @@ import { collectReferencedAssetIds, scrubDeletedAssetReferences } from '../domai
 import { syncBomEntriesFromMaterials } from '../domain/bomSyncEngine';
 import { buildInitialCategoryStructures } from '../domain/categories';
 import { buildBomCsv, buildTechPackExcelWorkbook, escapeCsvFormulaCell } from '../domain/excelExportEngine';
+import { ImportMappingConfigurationSchema } from '../domain/importSchemas';
 import { captureConsistentExportSource, renderTechPackPdfDocument } from '../domain/pdfPublishingEngine';
 import { createDefaultPdfConfigurationForPreset } from '../domain/pdfPublishingSchemas';
 import {
   CURRENT_SCHEMA_VERSION,
-  TechPackProjectSchema,
   createMissingTraceableNumber,
   createUserTraceableString,
+  TechPackProjectSchema,
 } from '../domain/schemas';
 import { buildProjectAssetsZip } from '../server/artworkBundleService';
 import { ProjectAssetStorageService } from '../server/assetStorageService';
@@ -28,15 +29,14 @@ import { SubmissionWorkflowService } from '../server/submissionWorkflowService';
 import { AuthorizationError, DEV_FIXTURE_IDENTITIES } from '../services/authService';
 import { parseMeasureInput } from '../ui/components/measureInput';
 import { updateMaterial, updateMaterialCode } from '../ui/editor/materials/materialChanges';
+import { must } from './testHelpers.ts';
 
 const NOW = '2026-12-18T10:00:00.000Z';
 const TINY_PNG_B64 = Buffer.from([
-  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
-  0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
-  0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xde, 0x00, 0x00, 0x00,
-  0x0c, 0x49, 0x44, 0x41, 0x54, 0x08, 0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0x00,
-  0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d, 0xb0, 0x00, 0x00, 0x00,
-  0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00,
+  0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xde, 0x00, 0x00, 0x00, 0x0c, 0x49,
+  0x44, 0x41, 0x54, 0x08, 0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d, 0xb0,
+  0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
 ]).toString('base64');
 
 function buildBaseProject() {
@@ -74,9 +74,7 @@ function buildBaseProject() {
     constructionSpecs: s.constructionSpecs,
     decorationSpecs: [],
     labelPackagingSpecs: [],
-    drawings: s.drawings.map((d, idx) =>
-      idx === 0 ? { ...d, title: '¼-Zip Front View — 8.5 oz/yd²' } : d,
-    ),
+    drawings: s.drawings.map((d, idx) => (idx === 0 ? { ...d, title: '¼-Zip Front View — 8.5 oz/yd²' } : d)),
     customSections: [
       {
         id: 'cs_frac',
@@ -197,11 +195,11 @@ test('Finding #1: assets.zip blocks factory accounts and never leaks post-submis
     const staffBundle = await buildProjectAssetsZip(staff, updated.id, store, assetSvc, r2);
     const staffEntries = Object.keys(unzipSync(staffBundle.zipBytes));
     assert.ok(
-      staffEntries.some(p => p.endsWith('submitted-swatch.png')),
+      staffEntries.some((p) => p.endsWith('submitted-swatch.png')),
       `Staff ZIP should include submitted asset, got: ${staffEntries.join(', ')}`,
     );
     assert.ok(
-      !staffEntries.some(p => p.includes('secret-unsubmitted-draft.png')),
+      !staffEntries.some((p) => p.includes('secret-unsubmitted-draft.png')),
       `Staff ZIP must NOT leak unsubmitted post-submission draft asset, got: ${staffEntries.join(', ')}`,
     );
   } finally {
@@ -371,11 +369,11 @@ test('Finding #4: parseMeasureInput accepts standard 1/8-inch decimals (20.125, 
 
 test('Finding #5 & #6: material edits & code renames stay synced with BOM, clearing fields clears BOM, and deleting last material prunes BOM', () => {
   const base = buildBaseProject();
-  const firstMat = base.materials![0];
+  const firstMat = must(base.materials)[0];
 
   // Rename materialCode -> both materialCode & partCode on linked BOM must update
   const renamed = updateMaterialCode(base, firstMat.id, 'SHELL-99', NOW);
-  const renamedBom = renamed.bomEntries.find(b => b.materialId === firstMat.id)!;
+  const renamedBom = must(renamed.bomEntries.find((b) => b.materialId === firstMat.id));
   assert.equal(renamedBom.materialCode, 'SHELL-99');
   assert.equal(renamedBom.partCode, 'SHELL-99');
 
@@ -383,16 +381,16 @@ test('Finding #5 & #6: material edits & code renames stay synced with BOM, clear
   const withSupplier = updateMaterial(
     renamed,
     firstMat.id,
-    m => ({ ...m, supplierRef: 'Mill One', finishTreatment: 'DWR' }),
+    (m) => ({ ...m, supplierRef: 'Mill One', finishTreatment: 'DWR' }),
     NOW,
     'usr_1',
   );
-  assert.equal(withSupplier.bomEntries.find(b => b.materialId === firstMat.id)!.supplierRef, 'Mill One');
+  assert.equal(must(withSupplier.bomEntries.find((b) => b.materialId === firstMat.id)).supplierRef, 'Mill One');
 
   const cleared = updateMaterial(
     withSupplier,
     firstMat.id,
-    m => ({
+    (m) => ({
       ...m,
       supplierRef: '',
       finishTreatment: '',
@@ -401,7 +399,7 @@ test('Finding #5 & #6: material edits & code renames stay synced with BOM, clear
     NOW,
     'usr_1',
   );
-  const clearedBom = cleared.bomEntries.find(b => b.materialId === firstMat.id)!;
+  const clearedBom = must(cleared.bomEntries.find((b) => b.materialId === firstMat.id));
   assert.equal(clearedBom.supplierRef, '', 'Clearing material supplier must clear synced BOM supplier');
   assert.equal(clearedBom.finishAndPerformance, '', 'Clearing finishTreatment must clear synced BOM finish');
   assert.equal(clearedBom.weightSpec.value, null, 'Clearing weightSpec must clear synced BOM weight');
@@ -409,7 +407,7 @@ test('Finding #5 & #6: material edits & code renames stay synced with BOM, clear
   // Deleting ALL materials + running syncBomEntriesFromMaterials must prune linked BOM rows
   const allRemoved = syncBomEntriesFromMaterials({ ...cleared, materials: [] }, 'usr_1', NOW);
   assert.equal(
-    allRemoved.bomEntries.filter(b => Boolean(b.materialId)).length,
+    allRemoved.bomEntries.filter((b) => Boolean(b.materialId)).length,
     0,
     'Deleting the last material must prune all linked BOM entries',
   );
@@ -429,13 +427,9 @@ test('Finding #10: Excel banner, custom size codes, and untrimmed CSV formula st
     },
     sizeSystem: {
       ...base.sizeSystem,
-      sizes: base.sizeSystem.sizes.map((s, idx) =>
-        idx === 0 ? { ...s, code: '+M', label: '+M' } : s,
-      ),
+      sizes: base.sizeSystem.sizes.map((s, idx) => (idx === 0 ? { ...s, code: '+M', label: '+M' } : s)),
     },
-    materials: (base.materials ?? []).map((m, idx) =>
-      idx === 0 ? { ...m, materialName: ' =1+1' } : m,
-    ),
+    materials: (base.materials ?? []).map((m, idx) => (idx === 0 ? { ...m, materialName: ' =1+1' } : m)),
   });
 
   const csv = buildBomCsv(injected);
@@ -444,11 +438,8 @@ test('Finding #10: Excel banner, custom size codes, and untrimmed CSV formula st
   const xlsxBytes = await buildTechPackExcelWorkbook(injected);
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(Buffer.from(xlsxBytes) as never);
-  const bannerVal = String(wb.getWorksheet('Overview')!.getCell('A1').value ?? '');
-  assert.ok(
-    bannerVal.startsWith("'="),
-    `Overview!A1 banner must neutralize leading formula char, got: ${bannerVal}`,
-  );
+  const bannerVal = String(must(wb.getWorksheet('Overview')).getCell('A1').value ?? '');
+  assert.ok(bannerVal.startsWith("'="), `Overview!A1 banner must neutralize leading formula char, got: ${bannerVal}`);
 });
 
 test('Finding #11: POST /api/v1/team/invitations rejects NaN expiresInHours with HTTP 400 (never 500)', async () => {
@@ -465,7 +456,7 @@ test('Finding #11: POST /api/v1/team/invitations rejects NaN expiresInHours with
     autoBackup: null,
     env: { ...process.env, NODE_ENV: 'test', ALLOW_DEV_AUTH_FIXTURES: 'true' },
   });
-  const server = await new Promise<ReturnType<typeof app.listen>>(resolve => {
+  const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
   });
 
@@ -507,7 +498,227 @@ test('Finding #11: POST /api/v1/team/invitations rejects NaN expiresInHours with
     });
     assert.equal(res.status, 400, `Expected 400 BAD_REQUEST for NaN expiresInHours, got ${res.status}`);
   } finally {
-    await new Promise<void>(resolve => server.close(() => resolve()));
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    driver.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Factory accounts are blocked from saving/deleting mapping profiles and deleting PDF presets (repository & HTTP 403)', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-factory-authz-'));
+  const driver = new NodeSqliteD1Driver(path.join(tmpDir, 'test.sqlite'));
+  const store = new SqliteTechPackStore(driver);
+  const r2 = new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2'));
+  const assetSvc = new ProjectAssetStorageService(driver, r2, store);
+
+  const factoryInCustomerOrg = {
+    userId: 'usr_factory_same_org',
+    email: 'factory-same-org@partner.example',
+    displayName: 'Factory Same Org',
+    role: 'factory' as const,
+    organizationId: DEV_FIXTURE_IDENTITIES.customer_alpha.organizationId,
+    organizationName: DEV_FIXTURE_IDENTITIES.customer_alpha.organizationName,
+    accountStatus: 'active' as const,
+    isDevelopmentFixture: false,
+  };
+
+  const sampleMappingConfig = ImportMappingConfigurationSchema.parse({
+    targetDomain: 'bom',
+    headerRowIndex: 0,
+    columnRules: [],
+  });
+  const samplePdfConfig = createDefaultPdfConfigurationForPreset('comprehensive_factory_tech_pack');
+
+  try {
+    // 1. Repository-level checks: customer, staff, and admin retain existing save/delete behavior
+    for (const actor of [
+      DEV_FIXTURE_IDENTITIES.customer_alpha,
+      DEV_FIXTURE_IDENTITIES.run_staff,
+      DEV_FIXTURE_IDENTITIES.run_admin,
+    ]) {
+      const savedProfile = await store.saveMappingProfile(actor, {
+        name: `Profile by ${actor.role}`,
+        targetDomain: 'bom',
+        config: sampleMappingConfig,
+      });
+      assert.equal(savedProfile.organizationId, actor.organizationId);
+
+      // Even if a factory actor shares the same organizationId, it cannot overwrite or delete the profile
+      if (actor.role === 'customer') {
+        await assert.rejects(
+          () =>
+            store.saveMappingProfile(factoryInCustomerOrg, {
+              id: savedProfile.id,
+              name: 'Factory Overwrite Attempt',
+              targetDomain: 'bom',
+              config: sampleMappingConfig,
+            }),
+          AuthorizationError,
+        );
+        await assert.rejects(
+          () => store.deleteMappingProfile(factoryInCustomerOrg, savedProfile.id),
+          AuthorizationError,
+        );
+      }
+
+      await store.deleteMappingProfile(actor, savedProfile.id);
+
+      const savedPreset = await store.savePdfLayoutPreset(actor, {
+        name: `Preset by ${actor.role}`,
+        scope: 'workspace',
+        configuration: samplePdfConfig,
+      });
+      assert.equal(savedPreset.organizationId, actor.organizationId);
+
+      if (actor.role === 'customer') {
+        await assert.rejects(
+          () => store.deletePdfLayoutPreset(factoryInCustomerOrg, savedPreset.id),
+          AuthorizationError,
+        );
+      }
+
+      await store.deletePdfLayoutPreset(actor, savedPreset.id);
+    }
+
+    // Factory actor must receive AuthorizationError even for nonexistent IDs (no 404 oracle)
+    await assert.rejects(
+      () =>
+        store.saveMappingProfile(factoryInCustomerOrg, {
+          name: 'CANARY_FACTORY_PROFILE',
+          targetDomain: 'bom',
+          config: sampleMappingConfig,
+        }),
+      AuthorizationError,
+    );
+    await assert.rejects(
+      () => store.deleteMappingProfile(factoryInCustomerOrg, 'nonexistent-canary-profile'),
+      AuthorizationError,
+    );
+    await assert.rejects(
+      () => store.deletePdfLayoutPreset(factoryInCustomerOrg, 'nonexistent-canary-preset'),
+      AuthorizationError,
+    );
+
+    // 2. HTTP-level verification with a real authenticated factory session (cookie + CSRF)
+    const testEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      NODE_ENV: 'test',
+      ALLOW_DEV_AUTH_FIXTURES: 'false',
+      ADMIN_BOOTSTRAP_TOKEN: 'bootstrap-secret-factory-test-1234',
+    };
+    const app = createTechPackExpressApp({
+      projectStore: store,
+      r2Driver: r2,
+      assetService: assetSvc,
+      autoBackup: null,
+      env: testEnv,
+    });
+    const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+
+    try {
+      const port = (server.address() as AddressInfo).port;
+      const base = `http://127.0.0.1:${port}`;
+      const extractCookie = (res: Response): string => {
+        const raw = res.headers.get('set-cookie') ?? '';
+        const match = raw.match(/run_tp_session=[^;]+/);
+        return match ? match[0] : '';
+      };
+
+      const req = async (
+        method: string,
+        urlPath: string,
+        opts?: { cookie?: string; csrfToken?: string; body?: unknown },
+      ) => {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          Origin: base,
+        };
+        if (opts?.cookie) headers.Cookie = opts.cookie;
+        if (opts?.csrfToken) headers['x-csrf-token'] = opts.csrfToken;
+        return fetch(`${base}${urlPath}`, {
+          method,
+          headers,
+          body: opts?.body !== undefined ? JSON.stringify(opts.body) : undefined,
+        });
+      };
+
+      // Bootstrap admin, invite a factory account, and accept to obtain a real factory session
+      const bootRes = await req('POST', '/api/v1/auth/bootstrap-admin', {
+        body: {
+          bootstrapSecret: 'bootstrap-secret-factory-test-1234',
+          email: 'admin@factory-test.example',
+          displayName: 'RUN Admin',
+          password: 'AdminPassword123',
+        },
+      });
+      assert.equal(bootRes.status, 201);
+      const adminCookie = extractCookie(bootRes);
+      const adminData = (await bootRes.json()) as { csrfToken: string };
+
+      const inviteRes = await req('POST', '/api/v1/auth/invitations', {
+        cookie: adminCookie,
+        csrfToken: adminData.csrfToken,
+        body: {
+          email: 'qa@factory-partner.example',
+          role: 'factory',
+          organizationName: 'Partner Stitch Factory',
+        },
+      });
+      assert.equal(inviteRes.status, 201);
+      const inviteData = (await inviteRes.json()) as { previewInvitationToken: string };
+
+      const acceptRes = await req('POST', '/api/v1/auth/invitations/accept', {
+        body: {
+          token: inviteData.previewInvitationToken,
+          displayName: 'Factory QA',
+          password: 'FactoryPassword123',
+        },
+      });
+      assert.equal(acceptRes.status, 201);
+      const cookie = extractCookie(acceptRes);
+      const factorySession = (await acceptRes.json()) as { csrfToken: string; user: { role: string } };
+      assert.equal(factorySession.user.role, 'factory');
+      const csrfToken = factorySession.csrfToken;
+
+      // All three mutation endpoints must return HTTP 403 for an authenticated factory session
+      const saveProfileRes = await req('POST', '/api/v1/imports/mapping-profiles', {
+        cookie,
+        csrfToken,
+        body: {
+          name: 'CANARY_FACTORY_PROFILE',
+          targetDomain: 'bom',
+          config: { targetDomain: 'bom', headerRowIndex: 0, columnRules: [] },
+        },
+      });
+      assert.equal(saveProfileRes.status, 403, `Expected 403 on POST mapping-profiles, got ${saveProfileRes.status}`);
+
+      const deleteProfileRes = await req('DELETE', '/api/v1/imports/mapping-profiles/nonexistent-canary-profile', {
+        cookie,
+        csrfToken,
+      });
+      assert.equal(
+        deleteProfileRes.status,
+        403,
+        `Expected 403 on DELETE mapping-profiles, got ${deleteProfileRes.status}`,
+      );
+
+      const deletePresetRes = await req('DELETE', '/api/v1/pdf-presets/nonexistent-canary-preset', {
+        cookie,
+        csrfToken,
+      });
+      assert.equal(deletePresetRes.status, 403, `Expected 403 on DELETE pdf-presets, got ${deletePresetRes.status}`);
+
+      // Read endpoints remain unaffected
+      const listProfilesRes = await req('GET', '/api/v1/imports/mapping-profiles', { cookie });
+      assert.equal(listProfilesRes.status, 200);
+      const listPresetsRes = await req('GET', '/api/v1/pdf-presets', { cookie });
+      assert.equal(listPresetsRes.status, 200);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  } finally {
     driver.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

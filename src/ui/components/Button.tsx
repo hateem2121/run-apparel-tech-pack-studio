@@ -1,17 +1,19 @@
 import {
   Button as AriaButton,
-  ToggleButton as AriaToggleButton,
-  composeRenderProps,
   type ButtonProps as AriaButtonProps,
+  ToggleButton as AriaToggleButton,
   type ToggleButtonProps as AriaToggleButtonProps,
+  composeRenderProps,
 } from 'react-aria-components';
 
-type ButtonVariant = 'primary' | 'secondary' | 'quiet' | 'link';
+type ButtonVariant = 'primary' | 'secondary' | 'quiet' | 'link' | 'danger';
 
 export type ButtonProps = AriaButtonProps & {
   variant?: ButtonVariant;
   /** "small" sets 15px text for bars like the header; both sizes stay 44px tall. */
   size?: 'regular' | 'small';
+  /** Sets `aria-expanded` for disclosure buttons toggling an adjacent region. */
+  isExpanded?: boolean;
 };
 
 export type ToggleButtonProps = AriaToggleButtonProps & {
@@ -22,13 +24,13 @@ export type ToggleButtonProps = AriaToggleButtonProps & {
 
 const BASE =
   'inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center gap-2 rounded-button font-semibold ' +
-  'outline-hidden transition-[background-color,transform] duration-(--ui) ease-ui ' +
+  'outline-hidden transition-[background-color,opacity,transform] duration-(--ui) ease-ui ' +
   'data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-offset-2 data-focus-visible:outline-focus ' +
   'data-disabled:cursor-not-allowed data-disabled:opacity-50 motion-safe:data-pressed:scale-[0.96]';
 
 const SIZES = {
   regular: 'px-5 text-body',
-  small: 'px-3 text-[15px]',
+  small: 'px-3 text-label',
 };
 
 const VARIANTS: Record<ButtonVariant, string> = {
@@ -37,6 +39,7 @@ const VARIANTS: Record<ButtonVariant, string> = {
   quiet: 'bg-transparent text-text data-hovered:bg-wash',
   /** Reads as a link: underlined, no side padding, still 44px tall. */
   link: 'bg-transparent text-text underline underline-offset-4 decoration-line-control data-hovered:decoration-text',
+  danger: 'border border-danger bg-raised text-danger data-hovered:bg-wash',
 };
 
 /**
@@ -44,13 +47,21 @@ const VARIANTS: Record<ButtonVariant, string> = {
  * screen. Extra classes should not set display or text size; wrap the button
  * to hide it, and use `size` for text.
  */
-export function Button({ variant = 'secondary', size = 'regular', className, ...props }: ButtonProps) {
+export function Button({ variant = 'secondary', size = 'regular', isExpanded, className, ...props }: ButtonProps) {
   return (
     <AriaButton
+      aria-expanded={isExpanded}
       {...props}
       data-variant={variant}
-      className={composeRenderProps(className, extra =>
-        [BASE, variant === 'link' ? (size === 'small' ? 'text-[15px]' : 'text-body') : SIZES[size], VARIANTS[variant], extra].filter(Boolean).join(' '),
+      className={composeRenderProps(className, (extra) =>
+        [
+          BASE,
+          variant === 'link' ? (size === 'small' ? 'text-label' : 'text-body') : SIZES[size],
+          VARIANTS[variant],
+          extra,
+        ]
+          .filter(Boolean)
+          .join(' '),
       )}
     />
   );
@@ -64,8 +75,15 @@ export function ToggleButton({ variant = 'secondary', size = 'regular', classNam
     <AriaToggleButton
       {...props}
       data-variant={variant}
-      className={composeRenderProps(className, extra =>
-        [BASE, variant === 'link' ? (size === 'small' ? 'text-[15px]' : 'text-body') : SIZES[size], VARIANTS[variant], extra].filter(Boolean).join(' '),
+      className={composeRenderProps(className, (extra) =>
+        [
+          BASE,
+          variant === 'link' ? (size === 'small' ? 'text-label' : 'text-body') : SIZES[size],
+          VARIANTS[variant],
+          extra,
+        ]
+          .filter(Boolean)
+          .join(' '),
       )}
     />
   );

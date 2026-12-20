@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import type { BrandRole } from '../../domain/schemas';
 import { techPackApiClient } from '../../services/apiClient';
 import type {
   ActiveSessionSummary,
@@ -8,11 +9,14 @@ import type {
 } from '../../services/contracts';
 import { Button } from '../components/Button';
 import { ChoiceCards } from '../components/ChoiceCards';
+import { Dialog } from '../components/Dialog';
+import { Select, SelectItem } from '../components/Select';
 import { StatusChip } from '../components/StatusChip';
+import { StatusMessage } from '../components/StatusMessage';
 import { TextField } from '../components/TextField';
 import { ACCOUNT, THEME } from '../copy/terms';
 import { parseThemeChoice, THEME_OPTIONS, useThemeChoice } from '../theme/themePreference';
-import { ResetForm, type EmailDeliveryMode } from './SignInPage';
+import { type EmailDeliveryMode, ResetForm } from './SignInPage';
 
 export type AccountPageProps = {
   actor: ActorIdentity;
@@ -20,11 +24,29 @@ export type AccountPageProps = {
   emailDeliveryMode: EmailDeliveryMode;
   /** After signing out or changing the password; `notice` is shown on the sign-in page. */
   onSignedOut(notice?: string): Promise<void>;
+  /** Called when the current actor's role/ownership changes (e.g. after transferring brand ownership). */
+  onActorChanged?(): Promise<void>;
 };
 
-const ROLE_NAMES = { customer: 'Customer', staff: 'RUN APPAREL staff', admin: 'Administrator', factory: 'Factory' } as const;
+const ROLE_NAMES = {
+  customer: 'Customer',
+  staff: 'RUN APPAREL staff',
+  admin: 'Administrator',
+  factory: 'Factory',
+} as const;
+const BRAND_ROLE_LABELS: Record<BrandRole, string> = {
+  owner: 'Brand owner',
+  editor: 'Editor',
+  viewer: 'Viewer',
+};
 const when = (iso: string) =>
-  new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  new Date(iso).toLocaleString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 
 /**
  * "Your account" as a page (Plan 2, Task 8): who you are, where you are signed
@@ -32,7 +54,7 @@ const when = (iso: string) =>
  * everywhere" signs out each other device and then this one; "Change password"
  * uses the reset code, which signs you out on every device.
  */
-export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut }: AccountPageProps) {
+export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, onActorChanged }: AccountPageProps) {
   const signedIn = authMode === 'session_cookie';
   const [themeChoice, setThemeChoice] = useThemeChoice();
   const [sessions, setSessions] = useState<ActiveSessionSummary[] | null>(null);
@@ -44,21 +66,33 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut }:
   const isCustomerTeamView = signedIn && actor.role === 'customer';
   const [teamMembers, setTeamMembers] = useState<TeamMemberSummary[]>([]);
   const [teamInvitations, setTeamInvitations] = useState<InvitationRecord[]>([]);
+  const [teamFailed, setTeamFailed] = useState(false);
   const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteBrandRole, setInviteBrandRole] = useState<'editor' | 'viewer'>('editor');
   const [inviteBusy, setInviteBusy] = useState(false);
+  const [memberActionBusyId, setMemberActionBusyId] = useState<string | null>(null);
   const [latestInviteToken, setLatestInviteToken] = useState<string | null>(null);
+  const [latestInviteUrl, setLatestInviteUrl] = useState<string | null>(null);
+  const [copiedInviteLink, setCopiedInviteLink] = useState(false);
+  const [confirmRemoveMember, setConfirmRemoveMember] = useState<TeamMemberSummary | null>(null);
+  const [confirmTransferMember, setConfirmTransferMember] = useState<TeamMemberSummary | null>(null);
+
+  const activeSeatCount = teamMembers.filter((member) => member.status === 'active').length;
 
   const loadTeam = useCallback(async () => {
     if (!isCustomerTeamView) return;
+    setTeamFailed(false);
     try {
       const mRes = await techPackApiClient.listTeamMembers();
       setTeamMembers(mRes.members);
       if (actor.isOrgOwner) {
         const iRes = await techPackApiClient.listTeamInvitations();
         setTeamInvitations(iRes.invitations);
+      } else {
+        setTeamInvitations([]);
       }
     } catch {
-      // Non-fatal; team section stays quiet if unavailable
+      setTeamFailed(true);
     }
   }, [isCustomerTeamView, actor.isOrgOwner]);
 
@@ -68,18 +102,29 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut }:
 
   const handleInviteTeammate = async () => {
     const email = inviteEmail.trim();
-    if (!email || !email.includes('@')) {
+    if (!email.includes('@')) {
       setMessage({ tone: 'error', text: 'Enter a valid teammate email address.' });
       return;
     }
     setInviteBusy(true);
     setMessage(null);
     setLatestInviteToken(null);
+    setLatestInviteUrl(null);
+    setCopiedInviteLink(false);
     try {
-      const res = await techPackApiClient.createTeamInvitation(email);
+      const res = await techPackApiClient.createTeamInvitation(email, inviteBrandRole);
       setInviteEmail('');
       setLatestInviteToken(res.previewInvitationToken ?? null);
-      setMessage({ tone: 'info', text: `Invitation created for ${res.invitation.email}.` });
+      setLatestInviteUrl(
+        res.inviteUrl ??
+          (res.previewInvitationToken && typeof window !== 'undefined'
+            ? `${window.location.origin}/?invite=${encodeURIComponent(res.previewInvitationToken)}`
+            : null),
+      );
+      setMessage({
+        tone: 'info',
+        text: `Invitation created for ${res.invitation.email} (${BRAND_ROLE_LABELS[inviteBrandRole]}).`,
+      });
       await loadTeam();
     } catch (err) {
       setMessage({
@@ -88,6 +133,17 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut }:
       });
     } finally {
       setInviteBusy(false);
+    }
+  };
+
+  const handleCopyInviteLink = async () => {
+    if (!latestInviteUrl) return;
+    try {
+      await navigator.clipboard.writeText(latestInviteUrl);
+      setCopiedInviteLink(true);
+      setMessage({ tone: 'info', text: 'Invite link copied to clipboard.' });
+    } catch {
+      setMessage({ tone: 'error', text: 'Could not copy the invite link automatically. Copy it below.' });
     }
   };
 
@@ -105,6 +161,77 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut }:
       });
     } finally {
       setInviteBusy(false);
+    }
+  };
+
+  const handleChangeMemberRole = async (member: TeamMemberSummary, nextRole: 'editor' | 'viewer') => {
+    if (member.brandRole === nextRole) return;
+    setMemberActionBusyId(member.id);
+    setMessage(null);
+    try {
+      await techPackApiClient.updateTeamMemberRole(member.id, nextRole);
+      setMessage({
+        tone: 'info',
+        text: `${member.displayName} is now ${nextRole === 'viewer' ? 'a Viewer' : 'an Editor'}.`,
+      });
+      await loadTeam();
+    } catch (err) {
+      setMessage({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'We could not update that teammate’s role.',
+      });
+    } finally {
+      setMemberActionBusyId(null);
+    }
+  };
+
+  const handleConfirmRemoveMember = async () => {
+    if (!confirmRemoveMember) return;
+    const target = confirmRemoveMember;
+    setMemberActionBusyId(target.id);
+    setMessage(null);
+    try {
+      await techPackApiClient.removeTeamMember(target.id);
+      setConfirmRemoveMember(null);
+      setMessage({
+        tone: 'info',
+        text: `${target.displayName} was removed and signed out of all active sessions.`,
+      });
+      await loadTeam();
+    } catch (err) {
+      setMessage({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'We could not remove that teammate.',
+      });
+    } finally {
+      setMemberActionBusyId(null);
+    }
+  };
+
+  const handleConfirmTransferOwnership = async () => {
+    if (!confirmTransferMember) return;
+    const target = confirmTransferMember;
+    setMemberActionBusyId(target.id);
+    setMessage(null);
+    try {
+      await techPackApiClient.transferBrandOwnership(target.id);
+      setConfirmTransferMember(null);
+      setMessage({
+        tone: 'info',
+        text: `Ownership transferred to ${target.displayName}. Your role is now Editor.`,
+      });
+      if (onActorChanged) {
+        await onActorChanged();
+      } else {
+        await loadTeam();
+      }
+    } catch (err) {
+      setMessage({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'We could not transfer brand ownership.',
+      });
+    } finally {
+      setMemberActionBusyId(null);
     }
   };
 
@@ -145,7 +272,8 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut }:
     setBusy(true);
     try {
       const current = await techPackApiClient.listActiveSessions();
-      for (const session of current.sessions.filter(each => !each.isCurrent)) await techPackApiClient.revokeSession(session.id);
+      for (const session of current.sessions.filter((each) => !each.isCurrent))
+        await techPackApiClient.revokeSession(session.id);
       await techPackApiClient.logout();
       await onSignedOut();
     } catch {
@@ -157,18 +285,23 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut }:
 
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-col gap-8 rounded-panel bg-bg p-4 font-display text-body text-text sm:p-8">
-      <h1 className="text-[28px] font-bold">{ACCOUNT.accountTitle}</h1>
-      {message && (
-        <p role={message.tone === 'error' ? 'alert' : 'status'} className="rounded-card bg-wash px-4 py-3">
-          {message.text}
-        </p>
-      )}
+      <h1 className="text-display font-bold">{ACCOUNT.accountTitle}</h1>
+      <StatusMessage
+        message={message?.text ?? null}
+        tone={message?.tone ?? 'info'}
+        className="rounded-card bg-wash px-4 py-3"
+      />
 
       <section aria-labelledby="account-who" className="flex flex-col gap-1 rounded-card bg-surface p-5">
-        <h2 id="account-who" className="text-[22px] font-bold break-words">{actor.displayName}</h2>
+        <h2 id="account-who" className="text-title font-bold break-words">
+          {actor.displayName}
+        </h2>
         {actor.email && <p className="break-all">{actor.email}</p>}
         <p className="text-muted">
-          {actor.organizationName} · {ROLE_NAMES[actor.role] ?? actor.role}
+          {actor.organizationName} ·{' '}
+          {actor.role === 'customer' && actor.brandRole
+            ? BRAND_ROLE_LABELS[actor.brandRole]
+            : (ROLE_NAMES[actor.role] ?? actor.role)}
         </p>
       </section>
 
@@ -180,7 +313,9 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut }:
       ) : (
         <>
           <section aria-labelledby="account-where" className="flex flex-col gap-4 rounded-card bg-surface p-5">
-            <h2 id="account-where" className="text-body font-semibold">{ACCOUNT.whereSignedIn}</h2>
+            <h2 id="account-where" className="text-body font-semibold">
+              {ACCOUNT.whereSignedIn}
+            </h2>
             {sessionsFailed ? (
               <div className="flex flex-col items-start gap-3">
                 <p role="alert">{ACCOUNT.sessionsFailed}</p>
@@ -188,16 +323,24 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut }:
               </div>
             ) : (
               <ul aria-label={ACCOUNT.whereSignedIn} className="flex flex-col gap-4">
-                {(sessions ?? []).map(session => (
+                {(sessions ?? []).map((session) => (
                   <li key={session.id} className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex flex-col">
-                      <span className="font-semibold">{session.isCurrent ? ACCOUNT.thisDevice : ACCOUNT.anotherDevice}</span>
-                      <span className="text-[15px] text-muted">Signed in {when(session.createdAt)}</span>
+                      <span className="font-semibold">
+                        {session.isCurrent ? ACCOUNT.thisDevice : ACCOUNT.anotherDevice}
+                      </span>
+                      <span className="text-label text-muted">Signed in {when(session.createdAt)}</span>
                     </div>
                     {session.isCurrent ? (
-                      <Button isDisabled={busy} onPress={() => void signOutHere()}>{ACCOUNT.signOutHere}</Button>
+                      <Button isDisabled={busy} onPress={() => void signOutHere()}>
+                        {ACCOUNT.signOutHere}
+                      </Button>
                     ) : (
-                      <Button isDisabled={busy} onPress={() => void signOutOther(session)} aria-label={`${ACCOUNT.signOutThere}, another device signed in ${when(session.createdAt)}`}>
+                      <Button
+                        isDisabled={busy}
+                        onPress={() => void signOutOther(session)}
+                        aria-label={`${ACCOUNT.signOutThere}, another device signed in ${when(session.createdAt)}`}
+                      >
                         {ACCOUNT.signOutThere}
                       </Button>
                     )}
@@ -209,12 +352,14 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut }:
               <Button variant="link" isDisabled={busy} onPress={() => void signOutEverywhere()}>
                 {ACCOUNT.signOutEverywhere}
               </Button>
-              <p className="text-[15px] text-muted">{ACCOUNT.signOutEverywhereHelp}</p>
+              <p className="text-label text-muted">{ACCOUNT.signOutEverywhereHelp}</p>
             </div>
           </section>
 
           <section aria-labelledby="account-password" className="flex flex-col gap-4 rounded-card bg-surface p-5">
-            <h2 id="account-password" className="text-body font-semibold">{ACCOUNT.password}</h2>
+            <h2 id="account-password" className="text-body font-semibold">
+              {ACCOUNT.password}
+            </h2>
             {!changing ? (
               <div className="flex flex-col items-start gap-3">
                 <p className="text-muted">{ACCOUNT.changePasswordHelp}</p>
@@ -237,105 +382,282 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut }:
               data-testid="brand-team-section"
               className="flex flex-col gap-4 rounded-card bg-surface p-5"
             >
-              <div className="flex flex-col gap-1">
-                <h2 id="account-team" className="text-body font-semibold">
-                  Your team ({actor.organizationName})
-                </h2>
-                <p className="text-[15px] text-muted">
-                  Everyone in your brand workspace shares access to your team’s tech packs.
-                </p>
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="flex flex-col gap-1">
+                  <h2 id="account-team" className="text-body font-semibold">
+                    Your team ({actor.organizationName})
+                  </h2>
+                  <p className="text-label text-muted">
+                    Everyone in your brand workspace shares access to your team’s tech packs according to their role.
+                  </p>
+                </div>
+                {!teamFailed && teamMembers.length > 0 && (
+                  <span data-testid="active-seat-count">
+                    <StatusChip tone="todo">
+                      {`${activeSeatCount} ${activeSeatCount === 1 ? 'active seat' : 'active seats'}`}
+                    </StatusChip>
+                  </span>
+                )}
               </div>
 
-              {teamMembers.length > 0 && (
-                <ul className="flex flex-col gap-2">
-                  {teamMembers.map(member => (
-                    <li
-                      key={member.id}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-button bg-raised px-3 py-2"
-                    >
-                      <div className="flex flex-col">
-                        <span className="font-semibold text-text">{member.displayName}</span>
-                        <span className="text-[15px] text-muted break-all">{member.email}</span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {member.isOrgOwner && <StatusChip tone="done">Brand owner</StatusChip>}
-                        {member.id === actor.userId && <StatusChip tone="todo">You</StatusChip>}
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
+              {teamFailed ? (
+                <div className="flex flex-col items-start gap-3" data-testid="team-load-error">
+                  <p role="alert">{ACCOUNT.teamFailed}</p>
+                  <Button data-testid="btn-retry-team-load" onPress={() => void loadTeam()}>
+                    Try again
+                  </Button>
+                </div>
+              ) : (
+                <>
+                  {teamMembers.length > 0 && (
+                    <ul aria-label="Team members" className="flex flex-col gap-3">
+                      {teamMembers.map((member) => {
+                        const isSelf = member.id === actor.userId;
+                        const isRowBusy = memberActionBusyId === member.id;
+                        const canManageMember =
+                          Boolean(actor.isOrgOwner) && !isSelf && !member.isOrgOwner && member.status === 'active';
 
-              {actor.isOrgOwner && (
-                <div className="flex flex-col gap-3 border-t border-hair pt-4">
-                  <div className="flex flex-wrap items-end gap-2">
-                    <div className="min-w-56 flex-1">
-                      <TextField
-                        label="Invite a teammate by email"
-                        type="email"
-                        value={inviteEmail}
-                        onChange={setInviteEmail}
-                        placeholder="colleague@yourbrand.com"
-                        inputTestId="brand-invite-email-input"
-                      />
-                    </div>
-                    <Button
-                      isDisabled={inviteBusy}
-                      data-testid="btn-send-brand-team-invite"
-                      onPress={() => void handleInviteTeammate()}
-                    >
-                      {inviteBusy ? 'Sending…' : 'Send invite'}
-                    </Button>
-                  </div>
+                        return (
+                          <li
+                            key={member.id}
+                            data-testid={`team-member-row-${member.id}`}
+                            className="flex flex-col gap-3 rounded-button bg-raised px-4 py-3"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex min-w-0 flex-col">
+                                <span className="font-semibold text-text break-words">{member.displayName}</span>
+                                <span className="text-label text-muted break-all">{member.email}</span>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <StatusChip tone={member.isOrgOwner ? 'done' : 'todo'}>
+                                  {BRAND_ROLE_LABELS[member.brandRole] ?? 'Editor'}
+                                </StatusChip>
+                                {member.status === 'suspended' && <StatusChip tone="warning">Suspended</StatusChip>}
+                                {isSelf && <StatusChip tone="todo">You</StatusChip>}
+                              </div>
+                            </div>
 
-                  {latestInviteToken && (
-                    <div className="rounded-button bg-wash p-3 text-[15px] text-text">
-                      <p className="font-semibold">One-time invite code (local preview):</p>
-                      <code className="mt-1 block break-all font-mono text-[15px]">{latestInviteToken}</code>
-                    </div>
-                  )}
-
-                  {teamInvitations.length > 0 && (
-                    <ul className="flex flex-col gap-2">
-                      {teamInvitations.map(inv => (
-                        <li
-                          key={inv.id}
-                          className="flex flex-wrap items-center justify-between gap-2 rounded-button bg-raised px-3 py-2 text-[15px]"
-                        >
-                          <div className="flex flex-col">
-                            <span className="font-medium text-text break-all">{inv.email}</span>
-                            <span className="text-muted capitalize">{inv.status}</span>
-                          </div>
-                          {inv.status === 'pending' && (
-                            <Button
-                              size="small"
-                              variant="quiet"
-                              isDisabled={inviteBusy}
-                              onPress={() => void handleRevokeInvite(inv.id)}
-                            >
-                              Revoke
-                            </Button>
-                          )}
-                        </li>
-                      ))}
+                            {canManageMember && (
+                              <div className="flex flex-wrap items-end gap-2">
+                                <div className="min-w-36">
+                                  <Select
+                                    label={`Role for ${member.displayName}`}
+                                    value={member.brandRole === 'viewer' ? 'viewer' : 'editor'}
+                                    isDisabled={isRowBusy}
+                                    onChange={(next) => {
+                                      if (next === 'editor' || next === 'viewer') {
+                                        void handleChangeMemberRole(member, next);
+                                      }
+                                    }}
+                                  >
+                                    <SelectItem id="editor">Editor</SelectItem>
+                                    <SelectItem id="viewer">Viewer</SelectItem>
+                                  </Select>
+                                </div>
+                                <Button
+                                  size="small"
+                                  variant="secondary"
+                                  isDisabled={isRowBusy}
+                                  data-testid={`btn-transfer-ownership-${member.id}`}
+                                  onPress={() => setConfirmTransferMember(member)}
+                                >
+                                  Transfer ownership
+                                </Button>
+                                <Button
+                                  size="small"
+                                  variant="quiet"
+                                  isDisabled={isRowBusy}
+                                  data-testid={`btn-remove-member-${member.id}`}
+                                  onPress={() => setConfirmRemoveMember(member)}
+                                >
+                                  Remove
+                                </Button>
+                              </div>
+                            )}
+                          </li>
+                        );
+                      })}
                     </ul>
                   )}
-                </div>
+
+                  {actor.isOrgOwner && (
+                    <div className="flex flex-col gap-4 border-t border-line pt-4">
+                      <div className="flex flex-wrap items-end gap-3">
+                        <div className="min-w-52 flex-1">
+                          <TextField
+                            label="Invite a teammate by email"
+                            type="email"
+                            value={inviteEmail}
+                            onChange={setInviteEmail}
+                            placeholder="colleague@yourbrand.com"
+                            inputTestId="brand-invite-email-input"
+                          />
+                        </div>
+                        <div className="min-w-36">
+                          <Select
+                            label="Role"
+                            value={inviteBrandRole}
+                            isDisabled={inviteBusy}
+                            onChange={(next) => {
+                              if (next === 'editor' || next === 'viewer') {
+                                setInviteBrandRole(next);
+                              }
+                            }}
+                          >
+                            <SelectItem id="editor">Editor</SelectItem>
+                            <SelectItem id="viewer">Viewer</SelectItem>
+                          </Select>
+                        </div>
+                        <Button
+                          isDisabled={inviteBusy}
+                          data-testid="btn-send-brand-team-invite"
+                          onPress={() => void handleInviteTeammate()}
+                        >
+                          {inviteBusy ? 'Sending…' : 'Send invite'}
+                        </Button>
+                      </div>
+
+                      {(latestInviteUrl || latestInviteToken) && (
+                        <div className="flex flex-col gap-3 rounded-button bg-wash p-4 text-label text-text">
+                          {latestInviteUrl && (
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <p className="font-semibold">Shareable invite link ready</p>
+                              <Button
+                                size="small"
+                                variant="secondary"
+                                data-testid="btn-copy-invite-link"
+                                onPress={() => void handleCopyInviteLink()}
+                              >
+                                {copiedInviteLink ? 'Copied invite link' : 'Copy invite link'}
+                              </Button>
+                            </div>
+                          )}
+                          {latestInviteUrl && (
+                            <code data-testid="latest-invite-url" className="block break-all font-mono text-label">
+                              {latestInviteUrl}
+                            </code>
+                          )}
+                          {latestInviteToken && (
+                            <div>
+                              <p className="font-semibold">One-time invite code (local preview):</p>
+                              <code className="mt-1 block break-all font-mono text-label">{latestInviteToken}</code>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {teamInvitations.length > 0 && (
+                        <ul aria-label="Team invitations" className="flex flex-col gap-2">
+                          {teamInvitations.map((inv) => (
+                            <li
+                              key={inv.id}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-button bg-raised px-3 py-2 text-label"
+                            >
+                              <div className="flex min-w-0 flex-col">
+                                <span className="font-medium text-text break-all">{inv.email}</span>
+                                <span className="text-muted capitalize">
+                                  {inv.status}
+                                  {inv.brandRole ? ` · ${BRAND_ROLE_LABELS[inv.brandRole]}` : ''}
+                                </span>
+                              </div>
+                              {inv.status === 'pending' && (
+                                <Button
+                                  size="small"
+                                  variant="quiet"
+                                  isDisabled={inviteBusy}
+                                  onPress={() => void handleRevokeInvite(inv.id)}
+                                >
+                                  Revoke
+                                </Button>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+                </>
               )}
+
+              <Dialog
+                title="Remove teammate?"
+                isOpen={confirmRemoveMember !== null}
+                onOpenChange={(open) => {
+                  if (!open) setConfirmRemoveMember(null);
+                }}
+                isDismissable
+              >
+                {(close) => (
+                  <div className="flex flex-col gap-4">
+                    <p>
+                      Remove <span className="font-semibold">{confirmRemoveMember?.displayName}</span> (
+                      {confirmRemoveMember?.email}) from {actor.organizationName}? Their account will be suspended and
+                      all active sessions will be signed out immediately.
+                    </p>
+                    <div className="flex flex-wrap justify-end gap-2">
+                      <Button variant="quiet" onPress={close}>
+                        Cancel
+                      </Button>
+                      <Button
+                        variant="primary"
+                        isDisabled={memberActionBusyId !== null}
+                        data-testid="btn-confirm-remove-member"
+                        onPress={() => void handleConfirmRemoveMember()}
+                      >
+                        Remove teammate
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </Dialog>
+
+              <Dialog
+                title="Transfer brand ownership?"
+                isOpen={confirmTransferMember !== null}
+                onOpenChange={(open) => {
+                  if (!open) setConfirmTransferMember(null);
+                }}
+                isDismissable
+              >
+                {(close) => (
+                  <div className="flex flex-col gap-4">
+                    <p>
+                      Make <span className="font-semibold">{confirmTransferMember?.displayName}</span> (
+                      {confirmTransferMember?.email}) the new brand owner of {actor.organizationName}? Your role will
+                      change to Editor, and only the new owner will be able to invite or manage teammates.
+                    </p>
+                    <div className="flex flex-wrap justify-end gap-2">
+                      <Button variant="quiet" onPress={close}>
+                        Cancel
+                      </Button>
+                      <Button
+                        variant="primary"
+                        isDisabled={memberActionBusyId !== null}
+                        data-testid="btn-confirm-transfer-ownership"
+                        onPress={() => void handleConfirmTransferOwnership()}
+                      >
+                        Transfer ownership
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </Dialog>
             </section>
           )}
         </>
       )}
 
       <section aria-labelledby="account-appearance" className="flex flex-col gap-3 rounded-card bg-surface p-5">
-        <h2 id="account-appearance" className="text-body font-semibold">{THEME.heading}</h2>
-        <p className="text-[15px] text-muted">{THEME.help}</p>
+        <h2 id="account-appearance" className="text-body font-semibold">
+          {THEME.heading}
+        </h2>
+        <p className="text-label text-muted">{THEME.help}</p>
         <ChoiceCards
           label={THEME.heading}
           hideLabel
           value={themeChoice}
-          onChange={next => setThemeChoice(parseThemeChoice(next))}
-          choices={THEME_OPTIONS.map(option => ({ id: option.id, name: option.label }))}
+          onChange={(next) => setThemeChoice(parseThemeChoice(next))}
+          choices={THEME_OPTIONS.map((option) => ({ id: option.id, name: option.label }))}
         />
       </section>
     </div>

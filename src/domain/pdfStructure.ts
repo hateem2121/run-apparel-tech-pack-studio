@@ -1,7 +1,15 @@
 import {
-  PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber,
-  PDFOperator, PDFOperatorNames, PDFPage, PDFRef,
   endMarkedContent,
+  type PDFArray,
+  type PDFDict,
+  type PDFDocument,
+  PDFHexString,
+  PDFName,
+  PDFNumber,
+  PDFOperator,
+  PDFOperatorNames,
+  type PDFPage,
+  type PDFRef,
 } from 'pdf-lib';
 
 type GroupRole = 'Sect' | 'Table' | 'TR' | 'TH' | 'TD' | 'Figure' | 'Caption' | 'P' | 'L' | 'LI' | 'Lbl' | 'LBody';
@@ -33,9 +41,11 @@ export function beginPdfStructure(document: PDFDocument) {
 }
 
 function startContent(page: PDFPage, role: string, props?: PDFDict) {
-  page.pushOperators(props
-    ? PDFOperator.of(PDFOperatorNames.BeginMarkedContentSequence, [PDFName.of(role), props.toString()])
-    : PDFOperator.of(PDFOperatorNames.BeginMarkedContent, [PDFName.of(role)]));
+  page.pushOperators(
+    props
+      ? PDFOperator.of(PDFOperatorNames.BeginMarkedContentSequence, [PDFName.of(role), props.toString()])
+      : PDFOperator.of(PDFOperatorNames.BeginMarkedContent, [PDFName.of(role)]),
+  );
 }
 
 export function markPdfDecoration(page: PDFPage, write: () => void, kind?: PdfArtifactKind) {
@@ -62,7 +72,11 @@ export function markPdfText(
       continue;
     }
     startContent(page, 'Span', page.doc.context.obj({ ActualText: PDFHexString.fromText(actualText) }));
-    try { write(); } finally { page.pushOperators(endMarkedContent()); }
+    try {
+      write();
+    } finally {
+      page.pushOperators(endMarkedContent());
+    }
   }
 }
 
@@ -85,20 +99,24 @@ class PdfStructure {
   }
 
   private createElement(
-    role: ElementRole, parent: PDFRef,
-    extra?: TagAttributes & { language?: string }
+    role: ElementRole,
+    parent: PDFRef,
+    extra?: TagAttributes & { language?: string },
   ): PdfStructureElement {
     const items = this.context.obj([]);
     const dict = this.context.obj({ Type: 'StructElem', S: role, P: parent, K: items });
     if (extra?.Alt) dict.set(PDFName.of('Alt'), PDFHexString.fromText(extra.Alt));
     if (extra?.language) dict.set(PDFName.of('Lang'), PDFHexString.fromText(extra.language));
     if (extra?.scope || extra?.summary || extra?.headers?.length) {
-      dict.set(PDFName.of('A'), this.context.obj({
-        O: 'Table',
-        ...(extra.scope ? { Scope: extra.scope } : {}),
-        ...(extra.summary ? { Summary: PDFHexString.fromText(extra.summary) } : {}),
-        ...(extra.headers?.length ? { Headers: extra.headers.map(id => PDFHexString.fromText(id)) } : {}),
-      }));
+      dict.set(
+        PDFName.of('A'),
+        this.context.obj({
+          O: 'Table',
+          ...(extra.scope ? { Scope: extra.scope } : {}),
+          ...(extra.summary ? { Summary: PDFHexString.fromText(extra.summary) } : {}),
+          ...(extra.headers?.length ? { Headers: extra.headers.map((id) => PDFHexString.fromText(id)) } : {}),
+        }),
+      );
     }
     const ref = this.context.register(dict);
     if (extra?.id) {
@@ -143,37 +161,67 @@ class PdfStructure {
     const id = parent.references.size();
     parent.references.push(element.ref);
     element.items.push(this.context.obj({ Type: 'MCR', Pg: page.ref, MCID: id }));
-    startContent(page, element.role, this.context.obj({
-      MCID: id,
-      ...(actualText ? { ActualText: PDFHexString.fromText(actualText) } : {}),
-    }));
+    startContent(
+      page,
+      element.role,
+      this.context.obj({
+        MCID: id,
+        ...(actualText ? { ActualText: PDFHexString.fromText(actualText) } : {}),
+      }),
+    );
   }
 
   text(
-    page: PDFPage, role: TextRole | undefined, specifiedParent: PdfStructureElement | undefined,
+    page: PDFPage,
+    role: TextRole | undefined,
+    specifiedParent: PdfStructureElement | undefined,
     parts: TextPart[],
     artifactKind?: PdfArtifactKind,
   ) {
     if (this.insideFigure) {
-      parts.forEach(part => part.write());
+      for (const part of parts) {
+        part.write();
+      }
       return;
     }
     if (role === 'Artifact') {
-      const subtype = artifactKind === 'header' ? 'Header' : artifactKind === 'footer' ? 'Footer' : artifactKind === 'watermark' ? 'Watermark' : undefined;
+      const subtype =
+        artifactKind === 'header'
+          ? 'Header'
+          : artifactKind === 'footer'
+            ? 'Footer'
+            : artifactKind === 'watermark'
+              ? 'Watermark'
+              : undefined;
       startContent(page, 'Artifact', subtype ? this.context.obj({ Type: 'Pagination', Subtype: subtype }) : undefined);
-      try { parts.forEach(part => part.write()); } finally { page.pushOperators(endMarkedContent()); }
+      try {
+        for (const part of parts) {
+          part.write();
+        }
+      } finally {
+        page.pushOperators(endMarkedContent());
+      }
       return;
     }
     const parent = specifiedParent ?? this.groups.at(-1) ?? this.documentTag;
-    const useParent = parent.role === 'TD' || parent.role === 'TH' || parent.role === 'Caption' || parent.role === 'P'
-      || parent.role === 'Lbl' || parent.role === 'LBody';
+    const useParent =
+      parent.role === 'TD' ||
+      parent.role === 'TH' ||
+      parent.role === 'Caption' ||
+      parent.role === 'P' ||
+      parent.role === 'Lbl' ||
+      parent.role === 'LBody';
     const element = useParent ? parent : this.createElement(role ?? 'P', parent.ref);
     if (!useParent) parent.items.push(element.ref);
     for (const { language, actualText, write } of parts) {
       const target = language ? this.createElement('Span', element.ref, { language }) : element;
       if (target !== element) element.items.push(target.ref);
       this.mark(page, target, actualText);
-      try { write(); } finally { page.pushOperators(endMarkedContent()); }
+      try {
+        write();
+      } finally {
+        page.pushOperators(endMarkedContent());
+      }
     }
   }
 
@@ -188,8 +236,10 @@ class PdfStructure {
   }
 
   private addMetadata() {
-    const title = (this.document.getTitle() || 'RUN APPAREL Tech Pack Studio').replace(/[&<>]/g,
-      value => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[value] ?? value));
+    const title = (this.document.getTitle() || 'RUN APPAREL Tech Pack Studio').replace(
+      /[&<>]/g,
+      (value) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[value] ?? value,
+    );
     const xml = `<?xpacket begin="﻿" id="W5M0MpCehiHzreSzNTczkc9d"?>
 <x:xmpmeta xmlns:x="adobe:ns:meta/">
  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
@@ -214,7 +264,7 @@ class PdfStructure {
     this.root.set(PDFName.of('ParentTreeNextKey'), PDFNumber.of(this.parents.size));
     if (this.ids.size) {
       const names = this.context.obj([]);
-      for (const [id, ref] of [...this.ids].sort(([left], [right]) => left < right ? -1 : Number(left > right))) {
+      for (const [id, ref] of [...this.ids].sort(([left], [right]) => (left < right ? -1 : Number(left > right)))) {
         names.push(PDFHexString.fromText(id));
         names.push(ref);
       }

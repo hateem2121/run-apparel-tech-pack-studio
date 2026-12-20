@@ -15,9 +15,13 @@ It runs on this Mac at `http://127.0.0.1:3100` (`npm run dev`; local demo with f
 | `server.ts` | The local server |
 | `migrations/` | Database setup, `0001`-`0010`, the only source for it. Never edit an applied one; add the next number |
 | `scripts/` | Test runners, PDF checks, phone speed check, `restore-backup.mts`, drawing-editor setup |
-| `e2e/`, `playwright.config.ts` | Browser tests (`npm run test:e2e`, `test:e2e:fast`) |
+| `e2e/`, `playwright.config.ts` | Browser tests (`npm run test:e2e`, `test:e2e:fast`); CI runs all 41 specs in `.github/workflows/e2e.yml` |
 | `assets/pdf-fonts/` | Fonts for the PDFs, with their licences |
+| `biome.json`, `AGENTS.md` | Unified Biome linter/formatter config and local verification/E2E guide matching CI |
 | `.data/` | The working database and attachments. Real projects: private; never commit, upload or delete |
 
-Checks: `npm run lint`, `npm test` (it makes its own temporary database: always run tests through it, never
-one test file alone), `npm run build`. A change counts as done only when these pass, with their output shown.
+Checks: `bun run check:unused` (or `npm run check:unused`), `bun run check` (runs Biome lint, format, and import checks; standalone scripts: `bun run lint`,
+`bun run format:check`, `bun run format`), `bun run typecheck` (`tsc --noEmit && node scripts/check-typography-tokens.mjs`), `npm test` (it makes its own
+temporary database: always run tests through it, never one test file alone), `npm run build`, and Playwright E2E
+(`npm run test:e2e:fast`, or `STUDIO_E2E_TRACE=retain-on-failure npm run test:e2e` for failure traces; see
+`AGENTS.md`). A change counts as done only when these pass, with their output shown.

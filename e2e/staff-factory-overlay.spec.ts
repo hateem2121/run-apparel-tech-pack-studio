@@ -64,10 +64,9 @@ test.describe('RUN Staff Factory Engineering Overlay E2E', () => {
     await expect(panel).toContainText(/Saved/i);
 
     // 4. Customer's immutable submitted snapshot remains completely untouched
-    const verifySub = await page.request.get(
-      `/api/v1/submissions/${encodeURIComponent(subJson.submission.id)}`,
-      { headers: staffHeaders },
-    );
+    const verifySub = await page.request.get(`/api/v1/submissions/${encodeURIComponent(subJson.submission.id)}`, {
+      headers: staffHeaders,
+    });
     expect(verifySub.status()).toBe(200);
     const subDetail = await verifySub.json();
     expect(JSON.stringify(subDetail)).not.toContain('RUN JKT BLOCK V9');

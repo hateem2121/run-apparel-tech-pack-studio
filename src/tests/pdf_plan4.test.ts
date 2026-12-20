@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import test from 'node:test';
 import { ComplianceProfileSchema } from '../domain/complianceSchemas.ts';
-import { createSampleRound } from '../domain/sampleEngine.ts';
 import { createFictionalDemoProjectFixture } from '../domain/manufacturingEngine.ts';
 import {
   buildTypedDocumentLayoutModel,
@@ -12,13 +11,15 @@ import {
   renderTechPackPdfDocument,
 } from '../domain/pdfPublishingEngine.ts';
 import { createDefaultPdfConfigurationForPreset } from '../domain/pdfPublishingSchemas.ts';
-import { buildPdfReadingCopy } from '../services/pdfReadingCopy.ts';
-import { STEPS } from '../ui/copy/terms.ts';
-import { SqliteTechPackStore } from '../server/sqliteRepository.ts';
-import { SubmissionWorkflowService } from '../server/submissionWorkflowService.ts';
+import { createSampleRound } from '../domain/sampleEngine.ts';
+import { validateTechPackProject } from '../domain/validationEngine.ts';
 import { EphemeralFilesystemR2Driver } from '../server/cloudStorageAbstraction.ts';
 import { AccountSessionService } from '../server/securityService.ts';
+import { SqliteTechPackStore } from '../server/sqliteRepository.ts';
+import { SubmissionWorkflowService } from '../server/submissionWorkflowService.ts';
 import { DEV_FIXTURE_IDENTITIES } from '../services/authService.ts';
+import { buildPdfReadingCopy } from '../services/pdfReadingCopy.ts';
+import { STEPS } from '../ui/copy/terms.ts';
 
 async function extractPdfPageTexts(pdfBytes: Uint8Array): Promise<string[]> {
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
@@ -28,7 +29,7 @@ async function extractPdfPageTexts(pdfBytes: Uint8Array): Promise<string[]> {
     const page = await doc.getPage(p);
     const tc = await page.getTextContent();
     const text = tc.items
-      .map(item => ('str' in item ? item.str : ''))
+      .map((item) => ('str' in item ? item.str : ''))
       .join(' ')
       .replace(/\s+/g, ' ');
     pages.push(text);
@@ -114,12 +115,7 @@ test('Plan 4: PDF Table of Contents visibly prints all seven shared STEPS names'
   // Enable compliance & samples so every single one of the 7 steps appears in the full PDF TOC
   project.compliance = ComplianceProfileSchema.parse({ targetMarkets: ['EU'] });
   project.sampleRounds = [
-    createSampleRound(
-      project,
-      { stage: 'proto', sizeCode: 'M' },
-      'usr_cust_alpha_01',
-      '2026-12-11T10:00:00.000Z',
-    ),
+    createSampleRound(project, { stage: 'proto', sizeCode: 'M' }, 'usr_cust_alpha_01', '2026-12-11T10:00:00.000Z'),
   ];
   const captured = captureConsistentExportSource({
     project,
@@ -132,18 +128,15 @@ test('Plan 4: PDF Table of Contents visibly prints all seven shared STEPS names'
   const layout = buildTypedDocumentLayoutModel(captured, config, 'Elena Vance');
   const rendered = await renderTechPackPdfDocument(captured, config, 'Elena Vance');
   const pageTexts = await extractPdfPageTexts(rendered.pdfBytes);
-  const tocPagesCount = rendered.pageSummaries.filter(ps => ps.sectionIds.includes('cover')).length;
+  const tocPagesCount = rendered.pageSummaries.filter((ps) => ps.sectionIds.includes('cover')).length;
   const tocText = pageTexts.slice(0, Math.max(1, tocPagesCount)).join(' ');
 
   for (const step of STEPS) {
     assert.ok(
-      layout.sections.some(sec => sec.stepName === step.name),
+      layout.sections.some((sec) => sec.stepName === step.name),
       `layoutModel missing stepName "${step.name}"`,
     );
-    assert.ok(
-      tocText.includes(step.name),
-      `PDF Table of Contents missing shared step name "${step.name}"`,
-    );
+    assert.ok(tocText.includes(step.name), `PDF Table of Contents missing shared step name "${step.name}"`);
   }
 });
 
@@ -203,5 +196,42 @@ test('Plan 4: submitted PDF from SubmissionWorkflowService and publishProjectPdf
   } finally {
     (store.driver as { close?: () => void }).close?.();
     fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('Plan 4: layoutModel categorizes warnings and reconciles warningSummary with validateTechPackProject', () => {
+  const project = createFictionalDemoProjectFixture(
+    'basic_knit_tshirt',
+    'usr_cust_alpha_01',
+    'org_customer_alpha',
+    '2026-12-11T10:00:00.000Z',
+  );
+  const validationReport = validateTechPackProject(project);
+  const captured = captureConsistentExportSource({
+    project,
+    revisions: [],
+    submissions: [],
+    sourceType: 'live_draft',
+  });
+  const config = createDefaultPdfConfigurationForPreset('compact_sample_room');
+  const layout = buildTypedDocumentLayoutModel(captured, config, 'Elena Vance');
+
+  assert.equal(layout.warningSummary.validationErrors, validationReport.counts.errors);
+  assert.equal(layout.warningSummary.validationWarnings, validationReport.counts.warnings);
+  assert.equal(
+    layout.warningSummary.pdfGaps,
+    layout.warningSummary.missingSections + layout.warningSummary.brokenLinks,
+  );
+  assert.equal(
+    layout.warningSummary.total,
+    layout.warningSummary.validationErrors + layout.warningSummary.validationWarnings + layout.warningSummary.pdfGaps,
+  );
+  assert.equal(layout.warningSummary.total, layout.warnings.length);
+
+  for (const warning of layout.warnings) {
+    assert.ok(
+      ['validation_error', 'validation_warning', 'missing_section', 'broken_link'].includes(warning.category),
+      `unexpected warning category: ${warning.category}`,
+    );
   }
 });

@@ -13,9 +13,9 @@ import { StatusChip } from '../../components/StatusChip';
 import { COMPARE_VIEW } from '../../copy/terms';
 import {
   CHANGE_KIND_LABELS,
-  changeKindTone,
   COMPARISON_SECTION_GROUPS,
   COMPARISON_SECTION_LABELS,
+  changeKindTone,
   formatCompareFieldLabel,
   formatCompareValue,
 } from './compareHelpers';
@@ -38,7 +38,7 @@ function DrawingPreviewCard({
   const [failed, setFailed] = useState(false);
   return (
     <figure className="flex min-w-0 flex-col gap-2 rounded-card bg-raised p-4">
-      <figcaption className="text-[15px] font-semibold text-text">{label}</figcaption>
+      <figcaption className="text-label font-semibold text-text">{label}</figcaption>
       {drawing?.svgPayload && !failed && (
         <img
           src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(drawing.svgPayload)}`}
@@ -52,16 +52,16 @@ function DrawingPreviewCard({
       {drawing ? (
         <>
           {(!drawing.svgPayload || failed) && (
-            <p className="text-[15px] text-muted">{COMPARE_VIEW.drawingUnavailable}</p>
+            <p className="text-label text-muted">{COMPARE_VIEW.drawingUnavailable}</p>
           )}
-          <p className="text-[15px] text-muted">
+          <p className="text-label text-muted">
             {drawing.vectorObjectsCount} {drawing.vectorObjectsCount === 1 ? 'object' : 'objects'}
             {' · '}
             {drawing.annotationsCount} {drawing.annotationsCount === 1 ? 'pin' : 'pins'}
           </p>
         </>
       ) : (
-        <p className="text-[15px] text-muted">{COMPARE_VIEW.noDrawing}</p>
+        <p className="text-label text-muted">{COMPARE_VIEW.noDrawing}</p>
       )}
     </figure>
   );
@@ -81,10 +81,8 @@ export function CompareVersionsPanel({
 }: CompareVersionsPanelProps) {
   const sorted = submissions.toSorted((a, b) => a.submissionSequence - b.submissionSequence);
   const [targetId, setTargetId] = useState(initialTargetId || sorted.at(-1)?.id || '');
-  const targetIndex = sorted.findIndex(s => s.id === targetId);
-  const [baseId, setBaseId] = useState(
-    initialBaseId ?? (sorted[targetIndex - 1] ?? sorted[targetIndex + 1])?.id ?? '',
-  );
+  const targetIndex = sorted.findIndex((s) => s.id === targetId);
+  const [baseId, setBaseId] = useState(initialBaseId ?? (sorted[targetIndex - 1] ?? sorted[targetIndex + 1])?.id ?? '');
   const [activeSection, setActiveSection] = useState<FieldChangeEntry['section'] | 'all'>('all');
   const [result, setResult] = useState<{
     requestKey: string;
@@ -121,13 +119,10 @@ export function CompareVersionsPanel({
   const report = currentResult?.report;
   const isLoading = canCompare && !currentResult;
   const filteredEntries =
-    report?.changes.filter(entry => activeSection === 'all' || entry.section === activeSection) ??
-    [];
+    report?.changes.filter((entry) => activeSection === 'all' || entry.section === activeSection) ?? [];
   const drawings =
     report?.drawingComparisons.filter(
-      drawing =>
-        activeSection === 'drawings' ||
-        (activeSection === 'all' && drawing.changeKind !== 'unchanged'),
+      (drawing) => activeSection === 'drawings' || (activeSection === 'all' && drawing.changeKind !== 'unchanged'),
     ) ?? [];
 
   const fromLabel = report ? `Submission #${report.baseSubmissionSequence}` : '';
@@ -136,7 +131,7 @@ export function CompareVersionsPanel({
   const changePair = (nextBase: string, nextTarget: string) => {
     setBaseId(nextBase);
     setTargetId(nextTarget);
-    setAttempt(n => n + 1);
+    setAttempt((n) => n + 1);
   };
 
   return (
@@ -151,11 +146,11 @@ export function CompareVersionsPanel({
           <h3
             ref={headingRef}
             tabIndex={panelId ? -1 : undefined}
-            className="scroll-mt-24 text-[20px] font-bold text-text outline-hidden"
+            className="scroll-mt-24 text-heading font-bold text-text outline-hidden"
           >
             {COMPARE_VIEW.title}
           </h3>
-          <p className="text-[15px] text-muted">{COMPARE_VIEW.help}</p>
+          <p className="text-label text-muted">{COMPARE_VIEW.help}</p>
         </div>
         {onClose && (
           <Button size="small" onPress={onClose}>
@@ -170,9 +165,9 @@ export function CompareVersionsPanel({
           <Select
             label={COMPARE_VIEW.compareFrom}
             value={baseId || null}
-            onChange={key => key && changePair(String(key), targetId)}
+            onChange={(key) => key && changePair(String(key), targetId)}
           >
-            {sorted.map(sub => (
+            {sorted.map((sub) => (
               <SelectItem key={sub.id} id={sub.id}>
                 {`Submission #${sub.submissionSequence} · Rev ${sub.submittedRevision}`}
               </SelectItem>
@@ -180,11 +175,7 @@ export function CompareVersionsPanel({
           </Select>
         </div>
         <div className="flex @[46rem]:justify-center">
-          <Button
-            size="small"
-            isDisabled={!canCompare}
-            onPress={() => changePair(targetId, baseId)}
-          >
+          <Button size="small" isDisabled={!canCompare} onPress={() => changePair(targetId, baseId)}>
             <ArrowLeftRight aria-hidden className="size-4" />
             {COMPARE_VIEW.swap}
           </Button>
@@ -193,9 +184,9 @@ export function CompareVersionsPanel({
           <Select
             label={COMPARE_VIEW.compareTo}
             value={targetId || null}
-            onChange={key => key && changePair(baseId, String(key))}
+            onChange={(key) => key && changePair(baseId, String(key))}
           >
-            {sorted.map(sub => (
+            {sorted.map((sub) => (
               <SelectItem key={sub.id} id={sub.id}>
                 {`Submission #${sub.submissionSequence} · Rev ${sub.submittedRevision}`}
               </SelectItem>
@@ -204,25 +195,23 @@ export function CompareVersionsPanel({
         </div>
       </div>
 
-      <p className="text-[15px] text-muted" role="status" aria-live="polite">
+      <p className="text-label text-muted" role="status" aria-live="polite">
         {sameSubmission && COMPARE_VIEW.chooseTwo}
         {isLoading && COMPARE_VIEW.loading}
         {report && (
           <>
-            {report.summaryCounts.totalChanges === 1
-              ? '1 change'
-              : `${report.summaryCounts.totalChanges} changes`}
+            {report.summaryCounts.totalChanges === 1 ? '1 change' : `${report.summaryCounts.totalChanges} changes`}
             {' · '}
-            {report.summaryCounts.added} added, {report.summaryCounts.modified} changed,{' '}
-            {report.summaryCounts.removed} removed
+            {report.summaryCounts.added} added, {report.summaryCounts.modified} changed, {report.summaryCounts.removed}{' '}
+            removed
           </>
         )}
       </p>
 
       {currentResult && !report && (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash p-4">
-          <p className="text-[15px] text-danger">{COMPARE_VIEW.loadFailed}</p>
-          <Button size="small" onPress={() => setAttempt(n => n + 1)}>
+          <p className="text-label text-danger">{COMPARE_VIEW.loadFailed}</p>
+          <Button size="small" onPress={() => setAttempt((n) => n + 1)}>
             {COMPARE_VIEW.tryAgain}
           </Button>
         </div>
@@ -231,19 +220,13 @@ export function CompareVersionsPanel({
       {report && (
         <div className="flex min-w-0 flex-col gap-5">
           {report.isIdenticalTechnicalContent && (
-            <p
-              data-testid="unchanged-resubmission-warning"
-              className="rounded-card bg-wash p-4 text-[15px] text-text"
-            >
+            <p data-testid="unchanged-resubmission-warning" className="rounded-card bg-wash p-4 text-label text-text">
               {COMPARE_VIEW.noChanges}
             </p>
           )}
 
-          {report.changes.some(entry => entry.unitMismatchWarning) && (
-            <p
-              data-testid="unit-mismatch-warning"
-              className="rounded-card bg-wash p-4 text-[15px] text-text"
-            >
+          {report.changes.some((entry) => entry.unitMismatchWarning) && (
+            <p data-testid="unit-mismatch-warning" className="rounded-card bg-wash p-4 text-label text-text">
               {COMPARE_VIEW.unitMismatch}
             </p>
           )}
@@ -252,12 +235,10 @@ export function CompareVersionsPanel({
             <Select
               label={COMPARE_VIEW.showChangesIn}
               value={activeSection}
-              onChange={key => key && setActiveSection(String(key) as FieldChangeEntry['section'] | 'all')}
+              onChange={(key) => key && setActiveSection(String(key) as FieldChangeEntry['section'] | 'all')}
             >
-              <SelectItem id="all">
-                {`${COMPARE_VIEW.allSections} (${report.summaryCounts.totalChanges})`}
-              </SelectItem>
-              {COMPARISON_SECTION_GROUPS.flatMap(group =>
+              <SelectItem id="all">{`${COMPARE_VIEW.allSections} (${report.summaryCounts.totalChanges})`}</SelectItem>
+              {COMPARISON_SECTION_GROUPS.flatMap((group) =>
                 group.items.map(({ value: section, label }) => (
                   <SelectItem key={section} id={section}>
                     {`${group.name} — ${label} (${report.summaryCounts.bySection[section] ?? 0})`}
@@ -269,59 +250,62 @@ export function CompareVersionsPanel({
 
           {filteredEntries.length > 0 ? (
             <ul aria-label="Changed details" className="flex flex-col gap-3">
-              {filteredEntries.map((entry, index) => (
-                <li
-                  key={`${entry.section}-${entry.entityId}-${entry.fieldPath}-${index}`}
-                  className="grid min-w-0 grid-cols-1 gap-4 rounded-card bg-raised p-4 [overflow-wrap:anywhere] lg:grid-cols-3 lg:items-start"
-                >
-                  <div className="flex min-w-0 flex-col gap-1.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <StatusChip tone={changeKindTone(entry.changeKind)}>
-                        {CHANGE_KIND_LABELS[entry.changeKind]}
-                      </StatusChip>
-                      {entry.unitMismatchWarning && (
-                        <StatusChip tone="warning">{COMPARE_VIEW.unitChanged}</StatusChip>
-                      )}
-                    </div>
-                    <p className="text-[15px] text-muted">
-                      {COMPARISON_SECTION_LABELS[entry.section]}
-                    </p>
-                    <p className="font-semibold text-text">
-                      {entry.entityCode ? `${entry.entityCode} · ` : ''}
-                      {entry.entityLabel}
-                    </p>
-                    <p className="text-[15px] text-text">
-                      {formatCompareFieldLabel(entry.fieldPath)}
-                    </p>
-                  </div>
+              {(() => {
+                const seenCounts = new Map<string, number>();
+                return filteredEntries.map((entry) => {
+                  const baseKey = `${entry.section}-${entry.entityId}-${entry.fieldPath}`;
+                  const occurrence = seenCounts.get(baseKey) ?? 0;
+                  seenCounts.set(baseKey, occurrence + 1);
+                  const entryKey = occurrence === 0 ? baseKey : `${baseKey}-${occurrence}`;
+                  return (
+                    <li
+                      key={entryKey}
+                      className="grid min-w-0 grid-cols-1 gap-4 rounded-card bg-raised p-4 [overflow-wrap:anywhere] lg:grid-cols-3 lg:items-start"
+                    >
+                      <div className="flex min-w-0 flex-col gap-1.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <StatusChip tone={changeKindTone(entry.changeKind)}>
+                            {CHANGE_KIND_LABELS[entry.changeKind]}
+                          </StatusChip>
+                          {entry.unitMismatchWarning && (
+                            <StatusChip tone="warning">{COMPARE_VIEW.unitChanged}</StatusChip>
+                          )}
+                        </div>
+                        <p className="text-label text-muted">{COMPARISON_SECTION_LABELS[entry.section]}</p>
+                        <p className="font-semibold text-text">
+                          {entry.entityCode ? `${entry.entityCode} · ` : ''}
+                          {entry.entityLabel}
+                        </p>
+                        <p className="text-label text-text">{formatCompareFieldLabel(entry.fieldPath)}</p>
+                      </div>
 
-                  <dl className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:col-span-2">
-                    <div className="min-w-0 rounded-card bg-surface p-3">
-                      <dt className="text-[13px] text-muted">{fromLabel}</dt>
-                      <dd className="mt-1 whitespace-pre-line font-mono text-[15px] text-text tabular-nums">
-                        {formatCompareValue(entry.fieldPath, entry.previousValue, entry.previousUnit)}
-                      </dd>
-                    </div>
-                    <div className="min-w-0 rounded-card bg-wash p-3">
-                      <dt className="text-[13px] text-muted">{toLabel}</dt>
-                      <dd className="mt-1 whitespace-pre-line font-mono text-[15px] font-semibold text-text tabular-nums">
-                        {formatCompareValue(entry.fieldPath, entry.currentValue, entry.currentUnit)}
-                      </dd>
-                    </div>
-                  </dl>
-                </li>
-              ))}
+                      <dl className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:col-span-2">
+                        <div className="min-w-0 rounded-card bg-surface p-3">
+                          <dt className="text-meta text-muted">{fromLabel}</dt>
+                          <dd className="mt-1 whitespace-pre-line font-mono text-label text-text tabular-nums">
+                            {formatCompareValue(entry.fieldPath, entry.previousValue, entry.previousUnit)}
+                          </dd>
+                        </div>
+                        <div className="min-w-0 rounded-card bg-wash p-3">
+                          <dt className="text-meta text-muted">{toLabel}</dt>
+                          <dd className="mt-1 whitespace-pre-line font-mono text-label font-semibold text-text tabular-nums">
+                            {formatCompareValue(entry.fieldPath, entry.currentValue, entry.currentUnit)}
+                          </dd>
+                        </div>
+                      </dl>
+                    </li>
+                  );
+                });
+              })()}
             </ul>
           ) : (
-            activeSection !== 'all' && (
-              <p className="text-[15px] text-muted">{COMPARE_VIEW.noSectionChanges}</p>
-            )
+            activeSection !== 'all' && <p className="text-label text-muted">{COMPARE_VIEW.noSectionChanges}</p>
           )}
 
           {drawings.length > 0 && (
             <div className="flex flex-col gap-4">
-              <h4 className="text-[18px] font-bold text-text">{COMPARE_VIEW.drawingsHeading}</h4>
-              {drawings.map(drawing => (
+              <h4 className="text-subhead font-bold text-text">{COMPARE_VIEW.drawingsHeading}</h4>
+              {drawings.map((drawing) => (
                 <div
                   key={`${requestKey}-${drawing.drawingId}`}
                   className="flex min-w-0 flex-col gap-3 rounded-card bg-wash p-4 [overflow-wrap:anywhere]"

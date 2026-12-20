@@ -23,7 +23,7 @@ export type FibreMixEditorProps = {
 };
 
 const now = () => new Date().toISOString();
-const KNOWN_FIBRE_LABELS = new Set(STUDIO_FIBRE_OPTIONS.map(o => o.label));
+const KNOWN_FIBRE_LABELS = new Set(STUDIO_FIBRE_OPTIONS.map((o) => o.label));
 
 /**
  * Smart 100%-locking Fibre Mix Editor:
@@ -32,13 +32,7 @@ const KNOWN_FIBRE_LABELS = new Set(STUDIO_FIBRE_OPTIONS.map(o => o.label));
  * - Picking a fibre from the dropdown immediately commits it (zero forgotten "Add" button clicks!)
  * - Hides the Add row automatically once total reaches 100% and marks the mix complete.
  */
-export function FibreMixEditor({
-  project,
-  material,
-  isReadOnly,
-  actorId,
-  onChange,
-}: FibreMixEditorProps) {
+export function FibreMixEditor({ project, material, isReadOnly, actorId, onChange }: FibreMixEditorProps) {
   const remaining = remainingFiberPercentage(material);
   const [newPctText, setNewPctText] = useState(remaining > 0 ? String(remaining) : '');
   const [newSelectedKey, setNewSelectedKey] = useState('');
@@ -49,6 +43,7 @@ export function FibreMixEditor({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    void material.id;
     setNewPctText(remaining > 0 ? String(remaining) : '');
     setNewSelectedKey('');
     setNewCustomText('');
@@ -57,6 +52,7 @@ export function FibreMixEditor({
   }, [material.id, remaining]);
 
   useEffect(() => {
+    void material.id;
     setCustomRows({});
     setCustomDrafts({});
   }, [material.id]);
@@ -77,10 +73,8 @@ export function FibreMixEditor({
         ? '100% — Complete'
         : `${fiberCheck.totalPercentage}% total · ${remaining}% remaining`;
 
-  const usedLower = new Set(material.compositionFibers.map(f => f.fiberName.trim().toLowerCase()));
-  const availableOptions = STUDIO_FIBRE_OPTIONS.filter(
-    opt => !usedLower.has(opt.label.toLowerCase()),
-  );
+  const usedLower = new Set(material.compositionFibers.map((f) => f.fiberName.trim().toLowerCase()));
+  const availableOptions = STUDIO_FIBRE_OPTIONS.filter((opt) => !usedLower.has(opt.label.toLowerCase()));
 
   const commitNewFibre = (fibreName: string, pctRaw: string) => {
     const trimmed = fibreName.trim();
@@ -112,7 +106,7 @@ export function FibreMixEditor({
           <StatusChip tone={fiberTone}>{fiberStatusText}</StatusChip>
         </div>
       </div>
-      <p className="text-[15px] text-muted">
+      <p className="text-label text-muted">
         Pick each fibre in this fabric. Percentages lock automatically once they add up to 100%.
       </p>
 
@@ -123,22 +117,15 @@ export function FibreMixEditor({
             const isKnown = KNOWN_FIBRE_LABELS.has(fiber.fiberName);
             const isCustomMode = Boolean(customRows[index]) || !isKnown;
             const rowOptions = STUDIO_FIBRE_OPTIONS.filter(
-              opt =>
-                opt.label.toLowerCase() === fiber.fiberName.toLowerCase() ||
-                !usedLower.has(opt.label.toLowerCase()),
+              (opt) =>
+                opt.label.toLowerCase() === fiber.fiberName.toLowerCase() || !usedLower.has(opt.label.toLowerCase()),
             );
-            const pctValue =
-              index in pctDrafts ? pctDrafts[index] : String(fiber.percentage);
-            const customDisplayValue =
-              index in customDrafts
-                ? customDrafts[index]
-                : isKnown
-                  ? ''
-                  : fiber.fiberName;
+            const pctValue = index in pctDrafts ? pctDrafts[index] : String(fiber.percentage);
+            const customDisplayValue = index in customDrafts ? customDrafts[index] : isKnown ? '' : fiber.fiberName;
 
             return (
               <li
-                key={index}
+                key={fiber.fiberName}
                 className="grid gap-3 rounded-card bg-raised p-3 sm:grid-cols-[minmax(0,1fr)_6.5rem_auto] sm:items-end"
               >
                 <SelectWithCustom
@@ -150,19 +137,19 @@ export function FibreMixEditor({
                   customFieldLabel="Type fibre name"
                   customPlaceholder="e.g. Modal-Silk blend"
                   isDisabled={isReadOnly}
-                  onSelectChange={nextKey => {
+                  onSelectChange={(nextKey) => {
                     if (nextKey === '__custom__') {
-                      setCustomRows(prev => ({ ...prev, [index]: true }));
-                      setCustomDrafts(prev => ({ ...prev, [index]: isKnown ? '' : fiber.fiberName }));
+                      setCustomRows((prev) => ({ ...prev, [index]: true }));
+                      setCustomDrafts((prev) => ({ ...prev, [index]: isKnown ? '' : fiber.fiberName }));
                       setError(null);
                       return;
                     }
-                    setCustomRows(prev => {
+                    setCustomRows((prev) => {
                       const next = { ...prev };
                       delete next[index];
                       return next;
                     });
-                    setCustomDrafts(prev => {
+                    setCustomDrafts((prev) => {
                       const next = { ...prev };
                       delete next[index];
                       return next;
@@ -181,8 +168,8 @@ export function FibreMixEditor({
                       onChange(res.project);
                     }
                   }}
-                  onCustomChange={customName => {
-                    setCustomDrafts(prev => ({ ...prev, [index]: customName }));
+                  onCustomChange={(customName) => {
+                    setCustomDrafts((prev) => ({ ...prev, [index]: customName }));
                     if (!customName.trim()) return;
                     const res = updateMaterialFiber(
                       project,
@@ -199,7 +186,7 @@ export function FibreMixEditor({
                     }
                   }}
                 />
-                <label className="flex flex-col gap-1 text-[14px] font-semibold text-text">
+                <label className="flex flex-col gap-1 text-compact font-semibold text-text">
                   <span>%</span>
                   <input
                     type="text"
@@ -207,9 +194,9 @@ export function FibreMixEditor({
                     disabled={isReadOnly}
                     aria-label={`Percentage for ${fiber.fiberName}`}
                     value={pctValue}
-                    onChange={event => {
+                    onChange={(event) => {
                       const raw = event.target.value;
-                      setPctDrafts(prev => ({ ...prev, [index]: raw }));
+                      setPctDrafts((prev) => ({ ...prev, [index]: raw }));
                       const parsed = parseMeasureInput(raw, { allowZero: false });
                       if (!('error' in parsed) && parsed.value !== null) {
                         const res = updateMaterialFiber(
@@ -228,13 +215,13 @@ export function FibreMixEditor({
                       }
                     }}
                     onBlur={() =>
-                      setPctDrafts(prev => {
+                      setPctDrafts((prev) => {
                         const next = { ...prev };
                         delete next[index];
                         return next;
                       })
                     }
-                    className="h-11 w-full rounded-button border border-line-control bg-surface px-3 font-mono text-[15px] text-text tabular-nums outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
+                    className="h-11 w-full rounded-button border border-line-control bg-surface px-3 font-mono text-label text-text tabular-nums outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
                   />
                 </label>
                 {!isReadOnly && (
@@ -267,9 +254,7 @@ export function FibreMixEditor({
         >
           <SelectWithCustom
             label={
-              material.compositionFibers.length === 0
-                ? 'Choose main fibre'
-                : `Add remaining fibre (${remaining}% left)`
+              material.compositionFibers.length === 0 ? 'Choose main fibre' : `Add remaining fibre (${remaining}% left)`
             }
             options={[{ id: '', label: 'Select a fibre…' }, ...availableOptions]}
             customOptionId="__custom__"
@@ -277,36 +262,36 @@ export function FibreMixEditor({
             customValue={newCustomText}
             customFieldLabel="Type your custom fibre"
             customPlaceholder="e.g. Merino-Cashmere, Bamboo lyocell"
-            onSelectChange={nextKey => {
+            onSelectChange={(nextKey) => {
               setNewSelectedKey(nextKey);
               setError(null);
               if (nextKey && nextKey !== '__custom__') {
                 commitNewFibre(nextKey, newPctText);
               }
             }}
-            onCustomChange={val => {
+            onCustomChange={(val) => {
               setNewCustomText(val);
               setError(null);
             }}
           />
-          <label className="flex flex-col gap-1 text-[14px] font-semibold text-text">
+          <label className="flex flex-col gap-1 text-compact font-semibold text-text">
             <span>%</span>
             <input
               type="text"
               inputMode="decimal"
               aria-label="New fibre percentage"
               value={newPctText}
-              onChange={event => {
+              onChange={(event) => {
                 setNewPctText(event.target.value);
                 setError(null);
               }}
-              onKeyDown={event => {
+              onKeyDown={(event) => {
                 if (event.key === 'Enter' && newSelectedKey === '__custom__' && newCustomText.trim()) {
                   event.preventDefault();
                   commitNewFibre(newCustomText, newPctText);
                 }
               }}
-              className="h-11 w-full rounded-button border border-line-control bg-raised px-3 font-mono text-[15px] text-text tabular-nums outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
+              className="h-11 w-full rounded-button border border-line-control bg-raised px-3 font-mono text-label text-text tabular-nums outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
             />
           </label>
           {newSelectedKey === '__custom__' && (
@@ -322,7 +307,7 @@ export function FibreMixEditor({
       )}
 
       {error && (
-        <p role="alert" className="text-[15px] text-danger">
+        <p role="alert" className="text-label text-danger">
           {error}
         </p>
       )}
