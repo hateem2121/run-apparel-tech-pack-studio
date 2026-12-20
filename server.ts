@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import compression from 'compression';
 import express, { type Express, type Request, type Response } from 'express';
+import { rateLimit } from 'express-rate-limit';
 import { createServer as createViteServer } from 'vite';
 import { BrandCostingSheetSchema, CostingSheetSchema } from './src/domain/costingSchemas';
 import { buildBomCsv, buildPomCsv, buildTechPackExcelWorkbook } from './src/domain/excelExportEngine';
@@ -397,6 +398,28 @@ export function createTechPackExpressApp(options?: {
       await handler(req, res, actor);
     });
 
+  const selfServeSignupRateLimiter = rateLimit({
+    windowMs: 60_000,
+    limit: 30,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: {
+      error: 'Too many signup requests. Please wait a moment and try again.',
+      code: 'RATE_LIMITED',
+    },
+  });
+
+  const billingRouteRateLimiter = rateLimit({
+    windowMs: 60_000,
+    limit: 60,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: {
+      error: 'Too many billing requests. Please wait a moment and try again.',
+      code: 'RATE_LIMITED',
+    },
+  });
+
   const sendSessionAuthResponse = (
     req: Request,
     res: Response,
@@ -604,6 +627,7 @@ export function createTechPackExpressApp(options?: {
   // Self-Serve 14-Day Free Trial Signup (gated by ALLOW_SELF_SERVE_SIGNUP + per-IP rate limiting)
   app.post(
     '/api/v1/auth/signup',
+    selfServeSignupRateLimiter,
     apiRoute(async (req, res) => {
       const { organizationName, brandName, displayName, email, password } = req.body ?? {};
       const cookies = parseCookiesHeader(req.header('cookie'));
@@ -890,6 +914,7 @@ export function createTechPackExpressApp(options?: {
   // Workspace Plan & Stripe-Ready Billing Routes
   app.get(
     '/api/v1/billing/summary',
+    billingRouteRateLimiter,
     authedRoute(async (_req, res, actor) => {
       const summary = await activeBillingSvc.getBillingSummary(actor);
       res.json({ billing: summary });
@@ -898,6 +923,7 @@ export function createTechPackExpressApp(options?: {
 
   app.post(
     '/api/v1/billing/checkout',
+    billingRouteRateLimiter,
     authedRoute(async (req, res, actor) => {
       const { planTier, billingCycle } = req.body ?? {};
       const requestBaseUrl =
@@ -915,6 +941,7 @@ export function createTechPackExpressApp(options?: {
 
   app.post(
     '/api/v1/billing/portal',
+    billingRouteRateLimiter,
     authedRoute(async (req, res, actor) => {
       const requestBaseUrl =
         env.PUBLIC_APP_URL ||

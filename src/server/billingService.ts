@@ -58,6 +58,14 @@ function normalizeBillingCycle(raw?: string | null): BillingCycle {
   return raw === 'annual' ? 'annual' : 'monthly';
 }
 
+function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
 /**
  * Single source of truth for whether a workspace is locked to read-only access
  * due to an expired trial or canceled subscription.
@@ -637,13 +645,13 @@ export class BillingService {
       throw new Error('Brand workspace not found.');
     }
 
-    const baseUrl = (
+    const baseUrl = trimTrailingSlashes(
       input.returnBaseUrl ||
-      this.env.PUBLIC_APP_URL ||
-      this.env.APP_BASE_URL ||
-      this.env.APP_URL ||
-      'http://127.0.0.1:3100'
-    ).replace(/\/+$/, '');
+        this.env.PUBLIC_APP_URL ||
+        this.env.APP_BASE_URL ||
+        this.env.APP_URL ||
+        'http://127.0.0.1:3100',
+    );
 
     const result = await this.provider.createCheckoutSession({
       organizationId: org.id,
@@ -683,13 +691,13 @@ export class BillingService {
       throw new Error('Brand workspace not found.');
     }
 
-    const baseUrl = (
+    const baseUrl = trimTrailingSlashes(
       input?.returnBaseUrl ||
-      this.env.PUBLIC_APP_URL ||
-      this.env.APP_BASE_URL ||
-      this.env.APP_URL ||
-      'http://127.0.0.1:3100'
-    ).replace(/\/+$/, '');
+        this.env.PUBLIC_APP_URL ||
+        this.env.APP_BASE_URL ||
+        this.env.APP_URL ||
+        'http://127.0.0.1:3100',
+    );
 
     const result = await this.provider.createPortalSession({
       organizationId: org.id,
