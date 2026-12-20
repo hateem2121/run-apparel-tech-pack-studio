@@ -47,6 +47,7 @@ Git pre-commit hooks are managed by [Lefthook](https://github.com/evilmartians/l
 | `bun run test` | `node --import tsx scripts/test-local.mjs` | Run the full unit/server test suite against an isolated temporary database |
 | `bun run build` | `vite build` | Build the production bundle |
 | `npm run test:e2e:fast` | `node scripts/test-e2e-fast.mjs` | Run fast local Playwright E2E tests (parallel-safe + serial specs) |
+| `npm run check:speed -- --home-min 95 --editor-min 88` | `node --import tsx scripts/check-phone-speed.mts` | Run pinned mobile Lighthouse 13.7.0 phone speed (Home ≥ 95, Editor ≥ 88) and 100/100 accessibility gate against an isolated production build |
 
 Standard pre-completion sequence:
 
@@ -84,6 +85,7 @@ Playwright E2E runs across `desktop` (1440×900) and `phone` (390×844) Chromium
   - `.github/workflows/codeql.yml` — CodeQL analysis for `javascript-typescript` and `actions` (also runs on a weekly Monday schedule).
   - `.github/workflows/e2e.yml` — sharded Playwright E2E suite (below).
 - Each Node/Bun job runs `step-security/harden-runner` (`egress-policy: audit`) and uses `.github/actions/setup-runtime` to install Node.js (from `.node-version`, or matrix override) and Bun (from `package.json`), cache `~/.bun/install/cache` (disabled for releases), and run `bun install --frozen-lockfile`.
+- `.github/workflows/phone-speed.yml` — dedicated phone performance and accessibility gate triggered on `pull_request`, `push` to `main`, and `workflow_dispatch`. Uses `.github/actions/setup-runtime`, caches Playwright Chromium, runs `npm run check:speed -- --home-min 95 --editor-min 88 --report-dir lighthouse-reports`, and uploads `lighthouse-reports/` (`phone-speed-lighthouse-reports`) on failure.
 - Dependency updates run via `.github/dependabot.yml` (weekly `github-actions` and `bun` with cooldowns) alongside `bunfig.toml` (`minimumReleaseAge = 259200`).
 
 ## Matching the CI E2E Workflow (`.github/workflows/e2e.yml`)

@@ -5,32 +5,51 @@
  *
  *   npm run check:speed                      # print the medians
  *   npm run check:speed -- --editor-min 90 --home-min 95   # also fail below these
+ *   npm run check:speed -- --report-dir lighthouse-reports # save JSON + HTML reports
  *   npm run check:speed -- --keep            # leave the scratch folder for a look
  *
  * Steps: build → start a production copy on a free port with a one-time setup
  * secret → create a first administrator and one hoodie pack through the API →
  * Lighthouse 13.7.0 (mobile, simulated throttling) three times on the Projects
- * home and on the editor → print the median of each → stop and clean up.
- * Lighthouse runs through npx and is not a project dependency.
+ * home and on the editor using Playwright Chromium (or CHROME_PATH) → print
+ * the median of each → stop and clean up.
  */
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { chromium } from '@playwright/test';
 
+const require = createRequire(import.meta.url);
+const lighthouseCli = require.resolve('lighthouse/cli/index.js');
 const LIGHTHOUSE = 'lighthouse@13.7.0';
 const RUNS = 3;
 const root = process.cwd();
 const args = process.argv.slice(2);
-const flag = (name: string) => {
+const stringFlag = (name: string) => {
   const index = args.indexOf(name);
-  return index >= 0 ? Number(args[index + 1]) : undefined;
+  if (index < 0) return undefined;
+  const value = args[index + 1];
+  if (!value || value.startsWith('--')) {
+    throw new Error(`Flag ${name} requires a value.`);
+  }
+  return value;
+};
+const flag = (name: string) => {
+  const value = stringFlag(name);
+  return value !== undefined ? Number(value) : undefined;
 };
 const keep = args.includes('--keep');
 const editorMin = flag('--editor-min');
 const homeMin = flag('--home-min');
+const reportDirArg = stringFlag('--report-dir');
+const reportDir = reportDirArg ? path.resolve(root, reportDirArg) : undefined;
+const chromePath = process.env.CHROME_PATH || chromium.executablePath();
+const chromeFlags =
+  process.platform === 'linux' ? '--headless=new --no-sandbox --disable-dev-shm-usage' : '--headless=new';
 
 type Run = { performance: number; accessibility: number; lcpMs: number; lcpElement: string };
 
@@ -58,24 +77,32 @@ async function waitFor(url: string, ms: number) {
   throw new Error(`The studio did not answer at ${url} within ${ms / 1000} s.`);
 }
 
-function lighthouse(url: string, cookie: string, out: string): Run {
+function lighthouse(url: string, cookie: string, outBase: string, saveHtml: boolean): Run {
+  const outputArgs = saveHtml ? ['--output=json', '--output=html'] : ['--output=json'];
+  const outputPath = saveHtml ? outBase : `${outBase}.json`;
+  const jsonPath = saveHtml ? `${outBase}.report.json` : outputPath;
   const result = spawnSync(
-    'npx',
+    process.execPath,
     [
-      '-y',
-      LIGHTHOUSE,
+      lighthouseCli,
       url,
       '--quiet',
       '--only-categories=performance,accessibility',
       `--extra-headers=${JSON.stringify({ Cookie: cookie })}`,
-      '--chrome-flags=--headless=new',
-      '--output=json',
-      `--output-path=${out}`,
+      `--chrome-flags=${chromeFlags}`,
+      ...outputArgs,
+      `--output-path=${outputPath}`,
     ],
-    { stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8' },
+    {
+      env: { ...process.env, CHROME_PATH: chromePath },
+      stdio: ['ignore', 'ignore', 'pipe'],
+      encoding: 'utf8',
+    },
   );
-  if (result.status !== 0 || !fs.existsSync(out)) throw new Error(`Lighthouse failed: ${result.stderr?.slice(-400)}`);
-  const report = JSON.parse(fs.readFileSync(out, 'utf8'));
+  if (result.status !== 0 || !fs.existsSync(jsonPath)) {
+    throw new Error(`Lighthouse failed: ${result.stderr?.slice(-400)}`);
+  }
+  const report = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
   const breakdown = JSON.stringify(report.audits['lcp-breakdown-insight']?.details ?? {});
   return {
     performance: Math.round(report.categories.performance.score * 100),
@@ -90,6 +117,13 @@ const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floo
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'techpack-speed-'));
 let server: ChildProcess | undefined;
 try {
+  if (!chromePath || !fs.existsSync(chromePath)) {
+    throw new Error(
+      `Chrome/Chromium executable not found at "${chromePath}". Run "npx playwright install chromium" or set CHROME_PATH.`,
+    );
+  }
+  if (reportDir) fs.mkdirSync(reportDir, { recursive: true });
+
   console.log(`Building into ${work} …`);
   const build = spawnSync('npx', ['vite', 'build', '--outDir', path.join(work, 'dist'), '--emptyOutDir'], {
     env: { ...process.env, NODE_ENV: 'production' },
@@ -147,11 +181,14 @@ try {
     home: `${base}/`,
     editor: `${base}/?view=specification&project=${encodeURIComponent(project.id)}`,
   };
+  const outputRoot = reportDir ?? work;
   const results: Record<string, Run[]> = {};
   for (const [name, url] of Object.entries(pages)) {
     results[name] = [];
     for (let run = 1; run <= RUNS; run++) {
-      results[name].push(lighthouse(url, session, path.join(work, `lighthouse-${name}-${run}.json`)));
+      results[name].push(
+        lighthouse(url, session, path.join(outputRoot, `lighthouse-${name}-${run}`), Boolean(reportDir)),
+      );
     }
   }
 

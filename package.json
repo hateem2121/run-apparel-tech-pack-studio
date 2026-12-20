@@ -58,6 +58,7 @@
     "esbuild": "^0.28.2",
     "knip": "^6.51.1",
     "lefthook": "^2.3.3",
+    "lighthouse": "13.7.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.23.16",
     "typescript": "^7.0.2"
