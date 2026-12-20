@@ -283,3 +283,215 @@ test('multi-size size_set matrix supports TSV clipboard paste and SVG photo mark
   await expect(page.getByLabel('Callout 1 note')).toHaveValue('Collar gaping 0.8 cm');
   await expect(page.getByLabel('Callout 2 note')).toHaveValue('Rotate sleeve pitch forward');
 });
+
+test('dark-mode size toggles, themed callout badges, dvh media heights, and touch zoom cue', async ({
+  browser,
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'theme, dvh, and touch media regression check');
+  test.setTimeout(90_000);
+  await signInAs(page, 'customer_alpha');
+  const pack = await makePack(page);
+
+  await openPack(page, pack.id);
+  await setView(page, 'simple');
+  await setTheme(page, 'dark');
+  await goToStep(page, 'Samples and fit');
+
+  // Switch Sample type to Size set so S, M, L, XL size pills render selected.
+  await page.getByRole('button', { name: 'Sample type' }).click();
+  await page.getByRole('option', { name: 'Size set' }).click();
+  await expect(page.getByTestId('size-set-selector')).toBeVisible();
+
+  for (const code of ['S', 'M', 'L', 'XL']) {
+    const toggle = page.getByTestId(`size-toggle-${code}`);
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    const styles = await toggle.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { color: cs.color, backgroundColor: cs.backgroundColor };
+    });
+    expect(styles.backgroundColor, `dark mode size-toggle-${code} background`).toBe('rgb(205, 243, 69)');
+    expect(styles.color, `dark mode size-toggle-${code} text`).toBe('rgb(29, 31, 26)');
+  }
+
+  if (process.env.CAPTURE_SCREENSHOTS === '1') {
+    await page.screenshot({ path: '/tmp/samples-dark-size-pills.png', fullPage: false });
+  }
+
+  // Start round, add a fit comment with a photo, and annotate it in PhotoMarkupDialog.
+  await page.getByRole('button', { name: /Start round/ }).click();
+  await page.getByRole('button', { name: 'Add fit comment' }).click();
+  await page.getByLabel('Garment area').fill('Shoulder');
+  await page.getByLabel('What you see').fill('Seam pulls forward');
+  await page.getByLabel('Change to make').fill('Shift seam 0.5 cm back');
+  await page.getByRole('button', { name: 'Add comment' }).click();
+
+  const pngBase64 = await page.evaluate(() => {
+    const c = document.createElement('canvas');
+    c.width = 480;
+    c.height = 360;
+    const ctx = c.getContext('2d');
+    if (!ctx) throw new Error('2d canvas context unavailable');
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(0, 0, 480, 360);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(140, 60, 200, 240);
+    return c.toDataURL('image/png').split(',')[1];
+  });
+  const fileInput = page.locator('input[type="file"][accept="image/*"]').first();
+  await fileInput.setInputFiles({
+    name: 'shoulder.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(pngBase64, 'base64'),
+  });
+
+  const thumbBtn = page.locator('button[aria-label*="Markup comment photo"]').first();
+  await expect(thumbBtn).toBeVisible({ timeout: 10_000 });
+  await thumbBtn.click();
+
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  const svg = page.getByTestId('photo-markup-svg');
+  await expect(svg).toBeVisible();
+
+  // Verify PhotoMarkupDialog uses dvh constraints rather than static vh.
+  const markupHeights = await dialog.evaluate((el) => {
+    const img = el.querySelector('img');
+    const stage = img?.parentElement ?? null;
+    return {
+      stageClass: stage?.className ?? '',
+      imgClass: img?.className ?? '',
+    };
+  });
+  expect(markupHeights.stageClass).toContain('max-h-[55dvh]');
+  expect(markupHeights.stageClass).not.toContain('max-h-[55vh]');
+  expect(markupHeights.imgClass).toContain('max-h-[55dvh]');
+  expect(markupHeights.imgClass).not.toContain('max-h-[55vh]');
+
+  // Place Pin #1 and Pin #2 so one is selected and one is unselected.
+  const box = must(await svg.boundingBox(), 'photo markup svg box');
+  await page.mouse.click(box.x + box.width * 0.3, box.y + box.height * 0.3);
+  await page.mouse.click(box.x + box.width * 0.6, box.y + box.height * 0.6);
+
+  const listClass = await dialog.locator('ol').evaluate((el) => el.className);
+  expect(listClass).toContain('max-h-[45dvh]');
+  expect(listClass).not.toContain('max-h-[45vh]');
+
+  // Verify SVG markup pins and callout legend badges resolve to dark-mode semantic tokens.
+  const pinStyles = await page.getByTestId('markup-pin-1').evaluate((g) => {
+    const circle = g.querySelector('circle');
+    const text = g.querySelector('text');
+    return {
+      circleFillAttr: circle?.getAttribute('fill'),
+      circleStrokeAttr: circle?.getAttribute('stroke'),
+      textFillAttr: text?.getAttribute('fill'),
+      computedFill: circle ? getComputedStyle(circle).fill : '',
+      computedStroke: circle ? getComputedStyle(circle).stroke : '',
+      computedTextFill: text ? getComputedStyle(text).fill : '',
+    };
+  });
+  expect(pinStyles.circleFillAttr).toBe('var(--color-markup-pin)');
+  expect(pinStyles.circleStrokeAttr).toBe('var(--color-markup-halo)');
+  expect(pinStyles.textFillAttr).toBe('var(--color-on-markup)');
+  expect(pinStyles.computedFill).toBe('rgb(220, 38, 38)');
+  expect(pinStyles.computedStroke).toBe('rgb(236, 235, 228)');
+  expect(pinStyles.computedTextFill).toBe('rgb(255, 255, 255)');
+
+  const selectedPinFill = await page.getByTestId('markup-pin-2').evaluate((g) => {
+    const circle = g.querySelector('circle');
+    return {
+      attr: circle?.getAttribute('fill'),
+      computed: circle ? getComputedStyle(circle).fill : '',
+    };
+  });
+  expect(selectedPinFill.attr).toBe('var(--color-markup-selected)');
+  expect(selectedPinFill.computed).toBe('rgb(37, 99, 235)');
+
+  if (process.env.CAPTURE_SCREENSHOTS === '1') {
+    await page.screenshot({ path: '/tmp/samples-dark-markup-dialog.png', fullPage: false });
+  }
+
+  await page.getByRole('button', { name: 'Save markup' }).click();
+  const commentBadge = page.locator('[data-testid^="comment-photo-badge-"]').first();
+  await expect(commentBadge).toHaveText('2');
+
+  const darkBadgeStyles = await commentBadge.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { backgroundColor: cs.backgroundColor, color: cs.color };
+  });
+  expect(darkBadgeStyles.backgroundColor).toBe('rgb(220, 38, 38)');
+  expect(darkBadgeStyles.color).toBe('rgb(255, 255, 255)');
+
+  await setTheme(page, 'high-contrast');
+  const hcBadgeBg = await commentBadge.evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(hcBadgeBg).toBe('rgb(149, 0, 0)');
+
+  await setTheme(page, 'dark');
+
+  // Verify MediaAttachmentStrip lightbox dvh height and zoom badge visibility on desktop vs touch (hover: none).
+  await goToStep(page, 'Style');
+  const strip = page.getByTestId('media-attachment-strip').first();
+  await expect(strip).toBeVisible();
+  await strip.locator('input[type="file"]').setInputFiles({
+    name: 'garment-ref.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(pngBase64, 'base64'),
+  });
+
+  const previewBtn = strip.getByRole('button', { name: 'Preview attachment 1' });
+  await expect(previewBtn).toBeVisible({ timeout: 10_000 });
+  const zoomBadge = previewBtn.locator('span').first();
+
+  // On desktop hover pointer at rest, zoom badge is hidden until hover/focus.
+  const desktopRestOpacity = await zoomBadge.evaluate((el) => Number.parseFloat(getComputedStyle(el).opacity));
+  expect(desktopRestOpacity).toBe(0);
+
+  // Open lightbox and verify max-h-[70dvh] class.
+  await previewBtn.click();
+  const lightboxDialog = page.getByRole('dialog');
+  await expect(lightboxDialog).toBeVisible();
+  const lightboxImgClass = await lightboxDialog.locator('img').evaluate((el) => el.className);
+  expect(lightboxImgClass).toContain('max-h-[70dvh]');
+  expect(lightboxImgClass).not.toContain('max-h-[70vh]');
+  await lightboxDialog.getByRole('button', { name: 'Close' }).click();
+
+  // Save pack so the uploaded attachment is visible in a touch-emulated browser context (hover: none).
+  await page.keyboard.press('ControlOrMeta+s');
+  await expect
+    .poll(async () => (await readPack(page, pack.id)).style.referenceImageAssetIds?.length ?? 0)
+    .toBeGreaterThan(0);
+
+  const touchContext = await browser.newContext({
+    hasTouch: true,
+    isMobile: true,
+    viewport: { width: 390, height: 844 },
+  });
+  try {
+    const touchPage = await touchContext.newPage();
+    await signInAs(touchPage, 'customer_alpha');
+    await openPack(touchPage, pack.id);
+    await setTheme(touchPage, 'dark');
+    await goToStep(touchPage, 'Style');
+
+    const matchesHoverNone = await touchPage.evaluate(() => window.matchMedia('(hover: none)').matches);
+    expect(matchesHoverNone).toBe(true);
+
+    const touchPreviewBtn = touchPage
+      .getByTestId('media-attachment-strip')
+      .first()
+      .getByRole('button', { name: 'Preview attachment 1' });
+    await expect(touchPreviewBtn).toBeVisible({ timeout: 10_000 });
+    const touchZoomOpacity = await touchPreviewBtn
+      .locator('span')
+      .first()
+      .evaluate((el) => Number.parseFloat(getComputedStyle(el).opacity));
+    expect(touchZoomOpacity).toBe(1);
+
+    if (process.env.CAPTURE_SCREENSHOTS === '1') {
+      await touchPreviewBtn.scrollIntoViewIfNeeded();
+      await touchPage.screenshot({ path: '/tmp/media-strip-touch-zoom.png', fullPage: false });
+    }
+  } finally {
+    await touchContext.close();
+  }
+});

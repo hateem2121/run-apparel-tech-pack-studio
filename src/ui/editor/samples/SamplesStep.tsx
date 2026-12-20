@@ -318,7 +318,7 @@ export function SamplesStep({
                         data-testid={`size-toggle-${size.code}`}
                         onClick={() => toggleSizeSelection(size.code)}
                         className={`min-h-8 cursor-pointer rounded-button px-2.5 font-mono text-compact font-semibold outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
-                          checked ? 'bg-accent text-white' : 'bg-wash text-muted hover:text-text'
+                          checked ? 'bg-accent text-on-accent' : 'bg-wash text-muted hover:text-text'
                         }`}
                       >
                         {size.code}

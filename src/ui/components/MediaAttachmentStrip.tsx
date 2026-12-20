@@ -173,7 +173,7 @@ export function MediaAttachmentStrip({
                       onError={() => setNonImageIds((prev) => ({ ...prev, [assetId]: true }))}
                       className="size-full object-cover"
                     />
-                    <span className="absolute right-1 bottom-1 rounded-full bg-text/80 p-1 text-bg opacity-0 transition-opacity duration-(--ui) ease-ui group-hover:opacity-100">
+                    <span className="absolute right-1 bottom-1 rounded-full bg-text/80 p-1 text-bg opacity-0 transition-opacity duration-(--ui) ease-ui group-hover:opacity-100 group-focus-visible:opacity-100 [@media(hover:none)]:opacity-100">
                       <ZoomIn aria-hidden className="size-3.5" />
                     </span>
                   </button>
@@ -217,7 +217,7 @@ export function MediaAttachmentStrip({
               <img
                 src={`/api/v1/assets/${encodeURIComponent(lightboxAssetId)}/download`}
                 alt={label}
-                className="max-h-[70vh] w-full rounded-card bg-wash object-contain"
+                className="max-h-[70dvh] w-full rounded-card bg-wash object-contain"
               />
             )}
             <div className="flex justify-between gap-2">

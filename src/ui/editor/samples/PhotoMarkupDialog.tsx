@@ -229,12 +229,12 @@ export function PhotoMarkupDialog({
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(240px,1fr)]">
           {/* Photo + SVG overlay */}
           <div className="flex items-center justify-center overflow-hidden rounded-card border border-line-control bg-surface p-2">
-            <div ref={stageRef} className="relative inline-block max-h-[55vh] max-w-full select-none">
+            <div ref={stageRef} className="relative inline-block max-h-[55dvh] max-w-full select-none">
               <img
                 src={photoUrl}
                 alt={title}
                 draggable={false}
-                className="block max-h-[55vh] max-w-full rounded-button object-contain"
+                className="block max-h-[55dvh] max-w-full rounded-button object-contain"
               />
               <svg
                 data-testid="photo-markup-svg"
@@ -257,7 +257,7 @@ export function PhotoMarkupDialog({
                     markerHeight="6"
                     orient="auto-start-reverse"
                   >
-                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#b91c1c" />
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--color-markup-pin)" />
                   </marker>
                   <marker
                     id={arrowSelectedMarkerId}
@@ -268,13 +268,13 @@ export function PhotoMarkupDialog({
                     markerHeight="6"
                     orient="auto-start-reverse"
                   >
-                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#1d4ed8" />
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--color-markup-selected)" />
                   </marker>
                 </defs>
 
                 {draft.map((item) => {
                   const isSelected = item.id === selectedId;
-                  const fill = isSelected ? '#1d4ed8' : '#b91c1c';
+                  const fill = isSelected ? 'var(--color-markup-selected)' : 'var(--color-markup-pin)';
                   if (item.kind === 'arrow') {
                     const x2 = item.x2 ?? item.x;
                     const y2 = item.y2 ?? item.y;
@@ -285,7 +285,7 @@ export function PhotoMarkupDialog({
                           y1={`${item.y}%`}
                           x2={`${x2}%`}
                           y2={`${y2}%`}
-                          stroke="#ffffff"
+                          stroke="var(--color-markup-halo)"
                           strokeWidth="5"
                           strokeLinecap="round"
                         />
@@ -318,7 +318,7 @@ export function PhotoMarkupDialog({
                             cy={`${item.y}%`}
                             r="12"
                             fill={fill}
-                            stroke="#ffffff"
+                            stroke="var(--color-markup-halo)"
                             strokeWidth="2"
                           />
                           <text
@@ -326,7 +326,7 @@ export function PhotoMarkupDialog({
                             y={`${item.y}%`}
                             textAnchor="middle"
                             dominantBaseline="central"
-                            fill="#ffffff"
+                            fill="var(--color-on-markup)"
                             fontSize="11"
                             fontWeight="700"
                             style={{ pointerEvents: 'none' }}
@@ -340,7 +340,7 @@ export function PhotoMarkupDialog({
                             cx={`${x2}%`}
                             cy={`${y2}%`}
                             r="7"
-                            fill="#ffffff"
+                            fill="var(--color-markup-halo)"
                             fillOpacity="0.85"
                             stroke={fill}
                             strokeWidth="2"
@@ -378,7 +378,7 @@ export function PhotoMarkupDialog({
                         cy={`${item.y}%`}
                         r="13"
                         fill={fill}
-                        stroke="#ffffff"
+                        stroke="var(--color-markup-halo)"
                         strokeWidth="2.5"
                       />
                       <text
@@ -386,7 +386,7 @@ export function PhotoMarkupDialog({
                         y={`${item.y}%`}
                         textAnchor="middle"
                         dominantBaseline="central"
-                        fill="#ffffff"
+                        fill="var(--color-on-markup)"
                         fontSize="12"
                         fontWeight="700"
                         style={{ pointerEvents: 'none' }}
@@ -410,7 +410,7 @@ export function PhotoMarkupDialog({
                   : 'Click the photo to add numbered pins or drag to draw arrows.'}
               </p>
             ) : (
-              <ol className="flex max-h-[45vh] flex-col gap-2 overflow-y-auto pr-1">
+              <ol className="flex max-h-[45dvh] flex-col gap-2 overflow-y-auto pr-1">
                 {draft.map((item) => {
                   const isSelected = item.id === selectedId;
                   return (
@@ -427,8 +427,8 @@ export function PhotoMarkupDialog({
                           className="flex cursor-pointer items-center gap-2 rounded-button text-left outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
                         >
                           <span
-                            className={`inline-flex size-6 items-center justify-center rounded-full font-mono text-micro font-bold text-white ${
-                              isSelected ? 'bg-[#1d4ed8]' : 'bg-[#b91c1c]'
+                            className={`inline-flex size-6 items-center justify-center rounded-full font-mono text-micro font-bold text-on-markup ${
+                              isSelected ? 'bg-markup-selected' : 'bg-markup-pin'
                             }`}
                           >
                             {item.number}

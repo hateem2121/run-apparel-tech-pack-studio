@@ -1060,7 +1060,7 @@ function FitCommentItem({
                   {count > 0 && (
                     <span
                       data-testid={`comment-photo-badge-${assetId}`}
-                      className="absolute right-1 top-1 inline-flex items-center gap-0.5 rounded-full bg-[#b91c1c] px-1.5 py-0.5 font-mono text-micro font-bold text-white shadow"
+                      className="absolute right-1 top-1 inline-flex items-center gap-0.5 rounded-full bg-markup-pin px-1.5 py-0.5 font-mono text-micro font-bold text-on-markup shadow"
                     >
                       <MapPin className="size-3" aria-hidden />
                       {count}
