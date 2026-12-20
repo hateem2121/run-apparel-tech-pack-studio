@@ -2,7 +2,7 @@ import type { TechPackProject } from './schemas';
 
 function withoutId(list: string[] | undefined, deletedAssetId: string): string[] | undefined {
   if (!list) return list;
-  const filtered = list.filter(id => id !== deletedAssetId);
+  const filtered = list.filter((id) => id !== deletedAssetId);
   return filtered.length === list.length ? list : filtered;
 }
 
@@ -17,15 +17,16 @@ export function scrubDeletedAssetReferences(
 ): TechPackProject {
   let anyChanged = false;
 
-  const nextStyle = project.style.referenceImageAssetIds?.includes(deletedAssetId)
-    ? ((anyChanged = true),
-      {
-        ...project.style,
-        referenceImageAssetIds: withoutId(project.style.referenceImageAssetIds, deletedAssetId),
-      })
-    : project.style;
+  let nextStyle = project.style;
+  if (project.style.referenceImageAssetIds?.includes(deletedAssetId)) {
+    anyChanged = true;
+    nextStyle = {
+      ...project.style,
+      referenceImageAssetIds: withoutId(project.style.referenceImageAssetIds, deletedAssetId),
+    };
+  }
 
-  const nextPoms = project.pointsOfMeasure.map(pom => {
+  const nextPoms = project.pointsOfMeasure.map((pom) => {
     const refChanged = pom.referenceAssetId === deletedAssetId;
     const listChanged = pom.supportingAssetIds?.includes(deletedAssetId) ?? false;
     if (!refChanged && !listChanged) return pom;
@@ -37,29 +38,28 @@ export function scrubDeletedAssetReferences(
     };
   });
 
-  const nextMaterials = project.materials?.map(mat => {
+  const nextMaterials = project.materials?.map((mat) => {
     const listChanged = mat.supportingAssetIds.includes(deletedAssetId);
-    const certChanged = mat.compliance?.certificates.some(c => c.assetId === deletedAssetId) ?? false;
-    const testChanged = mat.compliance?.testReports.some(t => t.assetId === deletedAssetId) ?? false;
-    const supplyChanged =
-      mat.compliance?.supplyChain.some(s => s.evidenceAssetIds.includes(deletedAssetId)) ?? false;
+    const certChanged = mat.compliance?.certificates.some((c) => c.assetId === deletedAssetId) ?? false;
+    const testChanged = mat.compliance?.testReports.some((t) => t.assetId === deletedAssetId) ?? false;
+    const supplyChanged = mat.compliance?.supplyChain.some((s) => s.evidenceAssetIds.includes(deletedAssetId)) ?? false;
     if (!listChanged && !certChanged && !testChanged && !supplyChanged) return mat;
     anyChanged = true;
     return {
       ...mat,
-      supportingAssetIds: mat.supportingAssetIds.filter(id => id !== deletedAssetId),
+      supportingAssetIds: mat.supportingAssetIds.filter((id) => id !== deletedAssetId),
       compliance: mat.compliance
         ? {
             ...mat.compliance,
-            certificates: mat.compliance.certificates.map(c =>
+            certificates: mat.compliance.certificates.map((c) =>
               c.assetId === deletedAssetId ? { ...c, assetId: undefined } : c,
             ),
-            testReports: mat.compliance.testReports.map(t =>
+            testReports: mat.compliance.testReports.map((t) =>
               t.assetId === deletedAssetId ? { ...t, assetId: undefined } : t,
             ),
-            supplyChain: mat.compliance.supplyChain.map(s =>
+            supplyChain: mat.compliance.supplyChain.map((s) =>
               s.evidenceAssetIds.includes(deletedAssetId)
-                ? { ...s, evidenceAssetIds: s.evidenceAssetIds.filter(id => id !== deletedAssetId) }
+                ? { ...s, evidenceAssetIds: s.evidenceAssetIds.filter((id) => id !== deletedAssetId) }
                 : s,
             ),
           }
@@ -67,34 +67,34 @@ export function scrubDeletedAssetReferences(
     };
   });
 
-  const nextBom = project.bomEntries.map(bom => {
+  const nextBom = project.bomEntries.map((bom) => {
     if (!bom.supportingAssetIds?.includes(deletedAssetId)) return bom;
     anyChanged = true;
     return { ...bom, supportingAssetIds: withoutId(bom.supportingAssetIds, deletedAssetId) };
   });
 
-  const nextColorways = project.colorways.map(cw => {
+  const nextColorways = project.colorways.map((cw) => {
     const listChanged = cw.supportingAssetIds?.includes(deletedAssetId) ?? false;
-    const dipsChanged = cw.labDips?.some(d => d.spectralAssetIds.includes(deletedAssetId)) ?? false;
+    const dipsChanged = cw.labDips?.some((d) => d.spectralAssetIds.includes(deletedAssetId)) ?? false;
     if (!listChanged && !dipsChanged) return cw;
     anyChanged = true;
     return {
       ...cw,
       supportingAssetIds: withoutId(cw.supportingAssetIds, deletedAssetId),
-      labDips: cw.labDips?.map(d => ({
+      labDips: cw.labDips?.map((d) => ({
         ...d,
-        spectralAssetIds: d.spectralAssetIds.filter(id => id !== deletedAssetId),
+        spectralAssetIds: d.spectralAssetIds.filter((id) => id !== deletedAssetId),
       })),
     };
   });
 
-  const nextConstruction = project.constructionSpecs.map(c => {
+  const nextConstruction = project.constructionSpecs.map((c) => {
     if (!c.supportingAssetIds?.includes(deletedAssetId)) return c;
     anyChanged = true;
     return { ...c, supportingAssetIds: withoutId(c.supportingAssetIds, deletedAssetId) };
   });
 
-  const nextDecorations = project.decorationSpecs.map(d => {
+  const nextDecorations = project.decorationSpecs.map((d) => {
     const artChanged = d.artworkAssetId === deletedAssetId;
     const listChanged = d.supportingAssetIds?.includes(deletedAssetId) ?? false;
     if (!artChanged && !listChanged) return d;
@@ -106,7 +106,7 @@ export function scrubDeletedAssetReferences(
     };
   });
 
-  const nextLabels = project.labelPackagingSpecs.map(l => {
+  const nextLabels = project.labelPackagingSpecs.map((l) => {
     const artChanged = l.artworkAssetId === deletedAssetId;
     const listChanged = l.supportingAssetIds?.includes(deletedAssetId) ?? false;
     if (!artChanged && !listChanged) return l;
@@ -118,24 +118,25 @@ export function scrubDeletedAssetReferences(
     };
   });
 
-  const nextPackaging = project.packagingConfig?.supportingAssetIds.includes(deletedAssetId)
-    ? ((anyChanged = true),
-      {
-        ...project.packagingConfig,
-        supportingAssetIds: project.packagingConfig.supportingAssetIds.filter(id => id !== deletedAssetId),
-      })
-    : project.packagingConfig;
+  let nextPackaging = project.packagingConfig;
+  if (project.packagingConfig?.supportingAssetIds.includes(deletedAssetId)) {
+    anyChanged = true;
+    nextPackaging = {
+      ...project.packagingConfig,
+      supportingAssetIds: project.packagingConfig.supportingAssetIds.filter((id) => id !== deletedAssetId),
+    };
+  }
 
-  const nextQuality = project.qualityRequirements?.map(q => {
+  const nextQuality = project.qualityRequirements?.map((q) => {
     if (!q.supportingEvidenceAssetIds.includes(deletedAssetId)) return q;
     anyChanged = true;
     return {
       ...q,
-      supportingEvidenceAssetIds: q.supportingEvidenceAssetIds.filter(id => id !== deletedAssetId),
+      supportingEvidenceAssetIds: q.supportingEvidenceAssetIds.filter((id) => id !== deletedAssetId),
     };
   });
 
-  const nextDrawings = project.drawings.map(d => {
+  const nextDrawings = project.drawings.map((d) => {
     if (d.backgroundAssetId !== deletedAssetId) return d;
     anyChanged = true;
     return { ...d, backgroundAssetId: undefined };
@@ -148,38 +149,38 @@ export function scrubDeletedAssetReferences(
     return Object.keys(next).length > 0 ? next : undefined;
   };
 
-  const nextSamples = project.sampleRounds?.map(round => {
+  const nextSamples = project.sampleRounds?.map((round) => {
     const hasRoundPhoto = round.photoAssetIds?.includes(deletedAssetId) ?? false;
     const hasRoundAnnotation = Boolean(round.photoAnnotations && Object.hasOwn(round.photoAnnotations, deletedAssetId));
-    const hasMeasPhoto = round.measurements.some(m => m.photoAssetIds.includes(deletedAssetId));
+    const hasMeasPhoto = round.measurements.some((m) => m.photoAssetIds.includes(deletedAssetId));
     const hasCommentPhoto = round.comments.some(
-      c => c.photoAssetIds.includes(deletedAssetId) || Boolean(c.photoAnnotations && Object.hasOwn(c.photoAnnotations, deletedAssetId)),
+      (c) =>
+        c.photoAssetIds.includes(deletedAssetId) ||
+        Boolean(c.photoAnnotations && Object.hasOwn(c.photoAnnotations, deletedAssetId)),
     );
     if (!hasRoundPhoto && !hasRoundAnnotation && !hasMeasPhoto && !hasCommentPhoto) return round;
     anyChanged = true;
     return {
       ...round,
-      photoAssetIds: hasRoundPhoto
-        ? round.photoAssetIds.filter(id => id !== deletedAssetId)
-        : round.photoAssetIds,
+      photoAssetIds: hasRoundPhoto ? round.photoAssetIds.filter((id) => id !== deletedAssetId) : round.photoAssetIds,
       ...(hasRoundAnnotation
         ? { photoAnnotations: omitAssetAnnotation(round.photoAnnotations) as typeof round.photoAnnotations }
         : {}),
       measurements: hasMeasPhoto
-        ? round.measurements.map(m =>
+        ? round.measurements.map((m) =>
             m.photoAssetIds.includes(deletedAssetId)
-              ? { ...m, photoAssetIds: m.photoAssetIds.filter(id => id !== deletedAssetId) }
+              ? { ...m, photoAssetIds: m.photoAssetIds.filter((id) => id !== deletedAssetId) }
               : m,
           )
         : round.measurements,
       comments: hasCommentPhoto
-        ? round.comments.map(c => {
+        ? round.comments.map((c) => {
             const cHasPhoto = c.photoAssetIds.includes(deletedAssetId);
             const cHasAnn = Boolean(c.photoAnnotations && Object.hasOwn(c.photoAnnotations, deletedAssetId));
             if (!cHasPhoto && !cHasAnn) return c;
             return {
               ...c,
-              photoAssetIds: cHasPhoto ? c.photoAssetIds.filter(id => id !== deletedAssetId) : c.photoAssetIds,
+              photoAssetIds: cHasPhoto ? c.photoAssetIds.filter((id) => id !== deletedAssetId) : c.photoAssetIds,
               ...(cHasAnn
                 ? { photoAnnotations: omitAssetAnnotation(c.photoAnnotations) as typeof c.photoAnnotations }
                 : {}),
@@ -193,19 +194,14 @@ export function scrubDeletedAssetReferences(
     const comp = project.compliance;
     if (!comp) return comp;
     const cpcChanged = comp.childSafety?.cpcAssetId === deletedAssetId;
-    const prodCertChanged = comp.productCertificates?.some(c => c.assetId === deletedAssetId) ?? false;
+    const prodCertChanged = comp.productCertificates?.some((c) => c.assetId === deletedAssetId) ?? false;
     if (!cpcChanged && !prodCertChanged) return comp;
     anyChanged = true;
     return {
       ...comp,
-      childSafety:
-        cpcChanged && comp.childSafety
-          ? { ...comp.childSafety, cpcAssetId: undefined }
-          : comp.childSafety,
+      childSafety: cpcChanged && comp.childSafety ? { ...comp.childSafety, cpcAssetId: undefined } : comp.childSafety,
       productCertificates: prodCertChanged
-        ? comp.productCertificates.map(c =>
-            c.assetId === deletedAssetId ? { ...c, assetId: undefined } : c,
-          )
+        ? comp.productCertificates.map((c) => (c.assetId === deletedAssetId ? { ...c, assetId: undefined } : c))
         : comp.productCertificates,
     };
   })();

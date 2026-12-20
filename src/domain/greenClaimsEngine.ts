@@ -14,7 +14,7 @@ import type { TechPackProject } from './schemas';
  * A specific claim stated on the same medium ("60% recycled polyester") is not generic.
  */
 
-export interface ClaimText {
+interface ClaimText {
   field: string;
   text: string;
   entityId?: string;
@@ -37,7 +37,11 @@ const GENERIC_ENVIRONMENTAL_CLAIMS: Array<{ term: string; pattern: RegExp }> = [
   { term: 'environmentally friendly', pattern: /\benvironment(al(ly)?)?[\s-]*friendly\b/i },
   { term: 'eco-friendly', pattern: /\beco[\s-]*friendly\b/i },
   { term: 'eco', pattern: /\beco\b(?![\s-]*(passport|tex|friendly))/i },
-  { term: 'green', pattern: /\b(go|be|truly|100\s*%|more|choose)\s+green\b|\bgreen\s+(product|choice|fashion|clothing|garment|alternative|packaging|materials?|collection|future)\b/i },
+  {
+    term: 'green',
+    pattern:
+      /\b(go|be|truly|100\s*%|more|choose)\s+green\b|\bgreen\s+(product|choice|fashion|clothing|garment|alternative|packaging|materials?|collection|future)\b/i,
+  },
   { term: "nature's friend", pattern: /\bnature'?s\s+friend\b/i },
   { term: 'ecological', pattern: /\becological(ly)?\b/i },
   { term: 'environmentally correct', pattern: /\benvironmentally\s+correct\b/i },
@@ -81,10 +85,10 @@ const SCHEME_MENTIONS: Array<{ schemes: CertificateScheme[]; pattern: RegExp }> 
 ];
 
 /** The texts that end up on labels, hang tags, packaging, prints or product copy. */
-export function collectClaimTexts(project: TechPackProject): ClaimText[] {
+function collectClaimTexts(project: TechPackProject): ClaimText[] {
   const texts: ClaimText[] = [];
   const add = (field: string, text: string | undefined | null, entityId?: string) => {
-    if (text && text.trim()) texts.push({ field, text, entityId });
+    if (text?.trim()) texts.push({ field, text, entityId });
   };
   add('Product summary', project.style.productSummary);
   add('Intended use', project.style.intendedUse);
@@ -120,7 +124,8 @@ function snippet(text: string, index: number, length: number): string {
 function heldSchemes(project: TechPackProject): Set<CertificateScheme> {
   const schemes = new Set<CertificateScheme>();
   for (const certificate of project.compliance?.productCertificates ?? []) schemes.add(certificate.scheme);
-  for (const material of project.materials ?? []) for (const certificate of material.compliance?.certificates ?? []) schemes.add(certificate.scheme);
+  for (const material of project.materials ?? [])
+    for (const certificate of material.compliance?.certificates ?? []) schemes.add(certificate.scheme);
   return schemes;
 }
 
@@ -132,13 +137,14 @@ export function greenClaimFindings(project: TechPackProject): GreenClaimFinding[
   const schemes = heldSchemes(project);
   const hasEcolabel = schemes.has('eu_ecolabel');
   const findings: GreenClaimFinding[] = [];
-  const marketNote = sellsInEu && sellsInUk
-    ? 'Banned in the EU since 27 Sep 2026 and enforced in the UK under the UK CMA Green Claims Code (DMCCA)'
-    : sellsInUk
-      ? 'Restricted in the UK under the UK CMA Green Claims Code (DMCCA), and banned in the EU since 27 Sep 2026 if sold there'
-      : sellsInEu
-        ? 'Banned in the EU since 27 Sep 2026'
-        : 'Banned in the EU since 27 Sep 2026, if this style is sold there';
+  const marketNote =
+    sellsInEu && sellsInUk
+      ? 'Banned in the EU since 27 Sep 2026 and enforced in the UK under the UK CMA Green Claims Code (DMCCA)'
+      : sellsInUk
+        ? 'Restricted in the UK under the UK CMA Green Claims Code (DMCCA), and banned in the EU since 27 Sep 2026 if sold there'
+        : sellsInEu
+          ? 'Banned in the EU since 27 Sep 2026'
+          : 'Banned in the EU since 27 Sep 2026, if this style is sold there';
 
   for (const item of collectClaimTexts(project)) {
     for (const claim of GENERIC_ENVIRONMENTAL_CLAIMS) {
@@ -153,7 +159,8 @@ export function greenClaimFindings(project: TechPackProject): GreenClaimFinding[
         entityId: item.entityId,
         title: `Generic environmental claim "${claim.term}" in ${item.field}`,
         detail: `"${snippet(item.text, match.index, match[0].length)}". ${marketNote} unless recognised excellent environmental performance (EU Ecolabel or an EN ISO 14024 type I ecolabel) backs it.`,
-        remediationHint: 'Replace it with a specific, provable statement, such as "60% recycled polyester (GRS certified)".',
+        remediationHint:
+          'Replace it with a specific, provable statement, such as "60% recycled polyester (GRS certified)".',
       });
     }
     for (const claim of BROAD_CLAIMS) {

@@ -103,7 +103,7 @@ test('updatePin updates both anchorX/anchorY and targetX/targetY badge coordinat
     { anchorX: 320, anchorY: 240, targetX: 780, targetY: 140 },
     NOW,
   );
-  const nextPin = updated.drawings[0].annotations.find(a => a.id === pin.id);
+  const nextPin = updated.drawings[0].annotations.find((a) => a.id === pin.id);
   assert.equal(nextPin?.anchorX, 320);
   assert.equal(nextPin?.anchorY, 240);
   assert.equal(nextPin?.targetX, 780);

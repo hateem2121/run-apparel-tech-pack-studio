@@ -1,4 +1,12 @@
-import { FieldError, Input, Label, Text, TextArea, TextField as AriaTextField, type TextFieldProps as AriaTextFieldProps } from 'react-aria-components';
+import {
+  TextField as AriaTextField,
+  type TextFieldProps as AriaTextFieldProps,
+  FieldError,
+  Input,
+  Label,
+  Text,
+  TextArea,
+} from 'react-aria-components';
 
 export type TextFieldProps = Omit<AriaTextFieldProps, 'children' | 'className'> & {
   label: string;
@@ -11,7 +19,15 @@ export type TextFieldProps = Omit<AriaTextFieldProps, 'children' | 'className'> 
 };
 
 /** One line of text: a 48px box with 17px text, plain help below, and a message when something is wrong. */
-export function TextField({ label, description, errorMessage, placeholder, multiline, inputTestId, ...props }: TextFieldProps) {
+export function TextField({
+  label,
+  description,
+  errorMessage,
+  placeholder,
+  multiline,
+  inputTestId,
+  ...props
+}: TextFieldProps) {
   return (
     <AriaTextField
       validationBehavior="aria"
@@ -36,8 +52,12 @@ export function TextField({ label, description, errorMessage, placeholder, multi
           className="h-12 w-full rounded-button border border-line-control bg-raised px-4 text-body text-text outline-hidden placeholder:text-muted data-focused:outline-3 data-focused:outline-solid data-focused:outline-offset-2 data-focused:outline-focus data-invalid:border-danger"
         />
       )}
-      {description && <Text slot="description" className="text-[15px] text-muted">{description}</Text>}
-      <FieldError className="text-[15px] text-danger">{errorMessage}</FieldError>
+      {description && (
+        <Text slot="description" className="text-label text-muted">
+          {description}
+        </Text>
+      )}
+      <FieldError className="text-label text-danger">{errorMessage}</FieldError>
     </AriaTextField>
   );
 }

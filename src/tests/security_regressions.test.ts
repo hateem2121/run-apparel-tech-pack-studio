@@ -1,16 +1,16 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import test from 'node:test';
 import { createTechPackExpressApp } from '../../server';
+import { createDefaultPdfConfigurationForPreset } from '../domain/pdfPublishingSchemas';
 import { EphemeralFilesystemR2Driver } from '../server/cloudStorageAbstraction';
 import { AccountSessionService } from '../server/securityService';
 import { NotFoundError, OptimisticConcurrencyError, SqliteTechPackStore } from '../server/sqliteRepository';
 import { SubmissionWorkflowService } from '../server/submissionWorkflowService';
 import { AuthorizationError, DEV_FIXTURE_IDENTITIES } from '../services/authService';
-import { createDefaultPdfConfigurationForPreset } from '../domain/pdfPublishingSchemas';
 
 const BOOTSTRAP_SECRET = 'regression-bootstrap-secret-2026';
 const ADMIN_EMAIL = 'admin@runapparel.dev';
@@ -66,7 +66,7 @@ test('password reset codes appear on screen only when the studio runs on this Ma
     const forwarded = await local.post(
       '/api/v1/auth/recovery/request',
       { email: ADMIN_EMAIL },
-      { 'x-forwarded-for': '203.0.113.7' }
+      { 'x-forwarded-for': '203.0.113.7' },
     );
     assert.equal(forwarded.status, 200);
     assert.equal(forwarded.body.accepted, true);
@@ -80,7 +80,11 @@ test('password reset codes appear on screen only when the studio runs on this Ma
     const res = await onNetwork.post('/api/v1/auth/recovery/request', { email: ADMIN_EMAIL });
     assert.equal(res.status, 200);
     assert.equal(res.body.accepted, true);
-    assert.equal(res.body.previewRecoveryToken, undefined, 'a studio reachable from the network never returns the code');
+    assert.equal(
+      res.body.previewRecoveryToken,
+      undefined,
+      'a studio reachable from the network never returns the code',
+    );
   } finally {
     await onNetwork.close();
   }
@@ -108,33 +112,55 @@ test('reviewer assignment takes the reviewer from the account list and refuses s
     addUser('usr_reg_staff', 'Priya Raman (RUN QA)', 'staff', 'org_run_apparel_internal', 'active');
 
     const project = await store.createProject(customer, {
-      styleCode: 'FICTIONAL-ASSIGN', styleName: 'Reviewer assignment check', categoryId: 'tshirts_polos',
+      styleCode: 'FICTIONAL-ASSIGN',
+      styleName: 'Reviewer assignment check',
+      categoryId: 'tshirts_polos',
     });
     const { submission } = await workflow.createSubmission(customer, project.id, {
-      includeSubmissionPdf: false, expectedRevision: project.revisionNumber,
-      confirmedByUser: true, idempotencyKey: 'regression-reviewer-assignment',
+      includeSubmissionPdf: false,
+      expectedRevision: project.revisionNumber,
+      confirmedByUser: true,
+      idempotencyKey: 'regression-reviewer-assignment',
     });
-    const reassignedRows = async () => (await store.driver
-      .prepare("SELECT rationale FROM submission_review_decisions WHERE submission_id = ? AND decision = 'reassigned'")
-      .bind(submission.id).all<{ rationale: string }>());
+    const reassignedRows = async () =>
+      await store.driver
+        .prepare(
+          "SELECT rationale FROM submission_review_decisions WHERE submission_id = ? AND decision = 'reassigned'",
+        )
+        .bind(submission.id)
+        .all<{ rationale: string }>();
 
     await assert.rejects(
-      workflow.assignReviewer(staff, submission.id, { reviewerUserId: 'usr_reg_customer', reviewerName: 'Head of QA', note: '' }),
+      workflow.assignReviewer(staff, submission.id, {
+        reviewerUserId: 'usr_reg_customer',
+        reviewerName: 'Head of QA',
+        note: '',
+      }),
       AuthorizationError,
-      'a customer account cannot be recorded as reviewer, whatever name the request carries'
+      'a customer account cannot be recorded as reviewer, whatever name the request carries',
     );
     await assert.rejects(
-      workflow.assignReviewer(staff, submission.id, { reviewerUserId: 'usr_not_a_real_account', reviewerName: 'Head of QA', note: '' }),
-      NotFoundError
+      workflow.assignReviewer(staff, submission.id, {
+        reviewerUserId: 'usr_not_a_real_account',
+        reviewerName: 'Head of QA',
+        note: '',
+      }),
+      NotFoundError,
     );
     await assert.rejects(
-      workflow.assignReviewer(staff, submission.id, { reviewerUserId: 'usr_reg_suspended', reviewerName: 'Head of QA', note: '' }),
-      AuthorizationError
+      workflow.assignReviewer(staff, submission.id, {
+        reviewerUserId: 'usr_reg_suspended',
+        reviewerName: 'Head of QA',
+        note: '',
+      }),
+      AuthorizationError,
     );
     assert.equal((await reassignedRows()).length, 0, 'refused assignments leave no history entry');
 
     const assigned = await workflow.assignReviewer(staff, submission.id, {
-      reviewerUserId: 'usr_reg_staff', reviewerName: 'Head of QA', note: '',
+      reviewerUserId: 'usr_reg_staff',
+      reviewerName: 'Head of QA',
+      note: '',
     });
     assert.equal(assigned.assignedReviewerName, 'Priya Raman (RUN QA)', 'the name comes from the account list');
     const afterAssign = await reassignedRows();
@@ -143,7 +169,9 @@ test('reviewer assignment takes the reviewer from the account list and refuses s
     assert.doesNotMatch(afterAssign[0].rationale, /Head of QA/);
 
     const self = await workflow.assignReviewer(staff, submission.id, {
-      reviewerUserId: staff.userId, reviewerName: 'Someone Else', note: '',
+      reviewerUserId: staff.userId,
+      reviewerName: 'Someone Else',
+      note: '',
     });
     assert.equal(self.assignedReviewerName, staff.displayName, 'assigning yourself uses your signed-in name');
     assert.equal((await reassignedRows()).length, 2);
@@ -151,13 +179,15 @@ test('reviewer assignment takes the reviewer from the account list and refuses s
     // Simulate a colleague saving between this request's read and its save.
     const originalBatch = store.driver.batch.bind(store.driver);
     store.driver.batch = async (statements) => {
-      store.driver.exec(`UPDATE submission_records_meta SET state_version = state_version + 1 WHERE submission_id = '${submission.id}'`);
+      store.driver.exec(
+        `UPDATE submission_records_meta SET state_version = state_version + 1 WHERE submission_id = '${submission.id}'`,
+      );
       store.driver.batch = originalBatch;
       return originalBatch(statements);
     };
     await assert.rejects(
       workflow.assignReviewer(staff, submission.id, { reviewerUserId: 'usr_reg_staff', note: '' }),
-      OptimisticConcurrencyError
+      OptimisticConcurrencyError,
     );
     assert.equal((await reassignedRows()).length, 2, 'a lost race leaves no stray history entry');
   } finally {
@@ -176,23 +206,37 @@ test('review steps write nothing when a colleague saved first', async () => {
   const staff = DEV_FIXTURE_IDENTITIES.run_staff;
   try {
     const project = await store.createProject(customer, {
-      styleCode: 'FICTIONAL-RACE', styleName: 'Review race check', categoryId: 'tshirts_polos',
+      styleCode: 'FICTIONAL-RACE',
+      styleName: 'Review race check',
+      categoryId: 'tshirts_polos',
     });
     const { submission } = await workflow.createSubmission(customer, project.id, {
-      includeSubmissionPdf: false, expectedRevision: project.revisionNumber,
-      confirmedByUser: true, idempotencyKey: 'regression-review-race',
+      includeSubmissionPdf: false,
+      expectedRevision: project.revisionNumber,
+      confirmedByUser: true,
+      idempotencyKey: 'regression-review-race',
     });
-    const decisions = async (decision: string) => (await store.driver
-      .prepare('SELECT COUNT(*) AS n FROM submission_review_decisions WHERE submission_id = ? AND decision = ?')
-      .bind(submission.id, decision).first<{ n: number }>())?.n ?? -1;
-    const legacyStatus = async () => (await store.driver
-      .prepare('SELECT review_status FROM submissions WHERE id = ?')
-      .bind(submission.id).first<{ review_status: string }>())?.review_status;
+    const decisions = async (decision: string) =>
+      (
+        await store.driver
+          .prepare('SELECT COUNT(*) AS n FROM submission_review_decisions WHERE submission_id = ? AND decision = ?')
+          .bind(submission.id, decision)
+          .first<{ n: number }>()
+      )?.n ?? -1;
+    const legacyStatus = async () =>
+      (
+        await store.driver
+          .prepare('SELECT review_status FROM submissions WHERE id = ?')
+          .bind(submission.id)
+          .first<{ review_status: string }>()
+      )?.review_status;
     // Simulate a colleague saving between this request's read and its save.
     const colleagueSavesFirst = () => {
       const originalBatch = store.driver.batch.bind(store.driver);
       store.driver.batch = async (statements) => {
-        store.driver.exec(`UPDATE submission_records_meta SET state_version = state_version + 1 WHERE submission_id = '${submission.id}'`);
+        store.driver.exec(
+          `UPDATE submission_records_meta SET state_version = state_version + 1 WHERE submission_id = '${submission.id}'`,
+        );
         store.driver.batch = originalBatch;
         return originalBatch(statements);
       };
@@ -207,22 +251,29 @@ test('review steps write nothing when a colleague saved first', async () => {
     colleagueSavesFirst();
     await assert.rejects(
       workflow.recordReviewDecision(staff, submission.id, {
-        decision: 'staff_accepted', rationale: 'Fictional check', associatedFeedbackIds: [],
+        decision: 'staff_accepted',
+        rationale: 'Fictional check',
+        associatedFeedbackIds: [],
       }),
-      OptimisticConcurrencyError
+      OptimisticConcurrencyError,
     );
     assert.equal(await decisions('staff_accepted'), 0, 'decision: no stray history entry');
     assert.equal(await legacyStatus(), statusBefore, 'decision: submission status unchanged');
 
     // A real decision still updates both the history and the submission's own status.
     await workflow.recordReviewDecision(staff, submission.id, {
-      decision: 'revision_requested', rationale: 'Fictional correction', associatedFeedbackIds: [],
+      decision: 'revision_requested',
+      rationale: 'Fictional correction',
+      associatedFeedbackIds: [],
     });
     assert.equal(await decisions('revision_requested'), 1);
     assert.notEqual(await legacyStatus(), statusBefore, 'a successful decision still updates the submission status');
 
     colleagueSavesFirst();
-    await assert.rejects(workflow.withdrawSubmission(customer, submission.id, { reason: 'Fictional reason' }), OptimisticConcurrencyError);
+    await assert.rejects(
+      workflow.withdrawSubmission(customer, submission.id, { reason: 'Fictional reason' }),
+      OptimisticConcurrencyError,
+    );
     assert.equal(await decisions('withdrawn'), 0, 'withdraw: no stray history entry');
     await workflow.withdrawSubmission(customer, submission.id, { reason: 'Fictional reason' });
 
@@ -323,11 +374,15 @@ test('GET /api/v1/projects/:id/pdf-exports scopes export history by role and sou
     assert.equal(created.status, 201);
     const projectId: string = created.body.project.id;
 
-    const submitted = await api(`/api/v1/projects/${projectId}/submit`, {
+    const submitted = await api(`/api/v1/projects/${projectId}/submissions`, {
       method: 'POST',
       cookie: customer.cookie,
       csrf: customer.csrf,
-      body: { customerNotes: 'Submitting Rev 1' },
+      body: {
+        customerNotes: 'Submitting Rev 1',
+        confirmedByUser: true,
+        includeSubmissionPdf: false,
+      },
     });
     assert.equal(submitted.status, 201, JSON.stringify(submitted.body));
 
@@ -339,10 +394,10 @@ test('GET /api/v1/projects/:id/pdf-exports scopes export history by role and sou
       body: { organizationIds: [factory1.user.organizationId, factory2.user.organizationId] },
     });
     assert.equal(shared.status, 200, JSON.stringify(shared.body));
-    assert.deepEqual(
-      shared.body.sharedWithFactoryOrganizationIds,
-      [factory1.user.organizationId, factory2.user.organizationId],
-    );
+    assert.deepEqual(shared.body.sharedWithFactoryOrganizationIds, [
+      factory1.user.organizationId,
+      factory2.user.organizationId,
+    ]);
 
     // 3. Customer advances to unsubmitted Rev 2 and exports private live_draft & revision_snapshot PDFs with canary fields
     const currentRes = await api(`/api/v1/projects/${projectId}`, { cookie: customer.cookie });
@@ -408,7 +463,7 @@ test('GET /api/v1/projects/:id/pdf-exports scopes export history by role and sou
           actor_user_id, actor_display_name, actor_role, exported_at, config_schema_version,
           publishing_engine_version, preset_id, document_status_label, result_status,
           file_sha256_hex, file_size_bytes, page_count, warnings_count, failure_reason, config_json
-        ) VALUES (?, ?, ?, 2, 'live_draft', NULL, ?, 'Alpha Customer', 'customer', ?, '1.0.0', 'test', 'compact_sample_room', 'Draft', 'failed', NULL, NULL, NULL, 0, 'Simulated failure', ?)`
+        ) VALUES (?, ?, ?, 2, 'live_draft', NULL, ?, 'Alpha Customer', 'customer', ?, '1.0.0', 'test', 'compact_sample_room', 'Draft', 'failed', NULL, NULL, NULL, 0, 'Simulated failure', ?)`,
       )
       .bind(
         'pdfexp_failed_live_draft_canary',

@@ -1,8 +1,8 @@
 import {
   changeAnnotationSpecificationLink,
   computeDrawingContentDigest,
-  drawingSpecificationLinkFields,
   type DrawingSpecificationLink,
+  drawingSpecificationLinkFields,
 } from '../services/drawingAdapter';
 import type { CustomField, QualityTestRequirement, TechPackProject } from './schemas';
 
@@ -26,7 +26,11 @@ export function describeSpecificationReference(reference: SpecificationReference
   return `${reference.kind} “${reference.label}”${reference.location ? ` in ${reference.location}` : ''}`;
 }
 
-export function listSpecificationReferences(project: TechPackProject, type: DrawingSpecificationLink, id: string): SpecificationReference[] {
+export function listSpecificationReferences(
+  project: TechPackProject,
+  type: DrawingSpecificationLink,
+  id: string,
+): SpecificationReference[] {
   const references: SpecificationReference[] = [];
   const { field } = drawingSpecificationLinkFields[type];
   for (const drawing of project.drawings) {
@@ -42,43 +46,66 @@ export function listSpecificationReferences(project: TechPackProject, type: Draw
   }
   for (const section of project.customSections) {
     for (const field of section.fields) {
-      if (customFieldLinksTo(field, type, id)) references.push({ kind: 'Extra field', label: field.label, location: section.title });
+      if (customFieldLinksTo(field, type, id))
+        references.push({ kind: 'Extra field', label: field.label, location: section.title });
     }
   }
   return references;
 }
 
 export function clearSpecificationReferences(
-  project: TechPackProject, type: DrawingSpecificationLink, id: string, now: string,
+  project: TechPackProject,
+  type: DrawingSpecificationLink,
+  id: string,
+  now: string,
 ): Pick<TechPackProject, 'drawings' | 'qualityRequirements' | 'customSections'> {
   const { field } = drawingSpecificationLinkFields[type];
   return {
-    drawings: project.drawings.map(drawing => {
-      if (!drawing.annotations.some(note => note[field] === id) &&
-          !drawing.vectorObjects.some(shape => shape[field] === id)) return drawing;
-      const annotations = drawing.annotations.map(note =>
-        note[field] === id ? changeAnnotationSpecificationLink(note, type) : note);
-      const vectorObjects = drawing.vectorObjects.map(shape =>
-        shape[field] === id ? { ...shape, [field]: undefined } : shape);
+    drawings: project.drawings.map((drawing) => {
+      if (
+        !drawing.annotations.some((note) => note[field] === id) &&
+        !drawing.vectorObjects.some((shape) => shape[field] === id)
+      )
+        return drawing;
+      const annotations = drawing.annotations.map((note) =>
+        note[field] === id ? changeAnnotationSpecificationLink(note, type) : note,
+      );
+      const vectorObjects = drawing.vectorObjects.map((shape) =>
+        shape[field] === id ? { ...shape, [field]: undefined } : shape,
+      );
       return {
         ...drawing,
         annotations,
         vectorObjects,
         // The artwork is unchanged. Rebuilding the SVG here would replace older imported drawings.
-        contentSha256: computeDrawingContentDigest(JSON.stringify({ layers: drawing.layers, vectorObjects, annotations })),
+        contentSha256: computeDrawingContentDigest(
+          JSON.stringify({ layers: drawing.layers, vectorObjects, annotations }),
+        ),
         updatedAt: now,
       };
     }),
-    qualityRequirements: project.qualityRequirements?.map(check => qualityLinksTo(check, type, id) ? {
-      ...check, linkedEntitySection: 'none', linkedEntityId: undefined, reviewDecision: 'pending',
-    } : check),
-    customSections: project.customSections.map(section => {
-      if (!section.fields.some(field => customFieldLinksTo(field, type, id))) return section;
+    qualityRequirements: project.qualityRequirements?.map((check) =>
+      qualityLinksTo(check, type, id)
+        ? {
+            ...check,
+            linkedEntitySection: 'none',
+            linkedEntityId: undefined,
+            reviewDecision: 'pending',
+          }
+        : check,
+    ),
+    customSections: project.customSections.map((section) => {
+      if (!section.fields.some((field) => customFieldLinksTo(field, type, id))) return section;
       return {
         ...section,
-        fields: section.fields.map(field => customFieldLinksTo(field, type, id) ? {
-          ...field, referencedEntityId: undefined,
-        } : field),
+        fields: section.fields.map((field) =>
+          customFieldLinksTo(field, type, id)
+            ? {
+                ...field,
+                referencedEntityId: undefined,
+              }
+            : field,
+        ),
       };
     }),
   };

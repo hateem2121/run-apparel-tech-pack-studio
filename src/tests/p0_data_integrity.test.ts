@@ -1,13 +1,14 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import { buildInitialCategoryStructures } from '../domain/categories';
-import { TechPackProjectSchema, createUserTraceableNumber } from '../domain/schemas';
 import { IsoDateSchema } from '../domain/sampleSchemas';
+import { createUserTraceableNumber, TechPackProjectSchema } from '../domain/schemas';
 import { validateTechPackProject } from '../domain/validationEngine';
-import { parseMeasureInput, normalizeOptionalIsoDate } from '../ui/components/measureInput';
-import { addSize, removeSize, sortSizeRangeCanonical } from '../ui/editor/style/styleChanges';
-import { formatStitchLabel } from '../ui/editor/sewing/sewingChanges';
+import { normalizeOptionalIsoDate, parseMeasureInput } from '../ui/components/measureInput';
 import { pastePartsFromGrid } from '../ui/editor/materials/materialChanges';
+import { formatStitchLabel } from '../ui/editor/sewing/sewingChanges';
+import { addSize, removeSize, sortSizeRangeCanonical } from '../ui/editor/style/styleChanges';
+import { must } from './testHelpers.ts';
 
 function makeProject() {
   const now = '2026-12-17T00:00:00.000Z';
@@ -52,7 +53,7 @@ test('VAL-POM-POSITIVE emits exactly 1 error per invalid measurement instead of 
     ),
   };
   const report = validateTechPackProject(project);
-  const posErrors = report.findings.filter(f => f.ruleId === 'VAL-POM-POSITIVE');
+  const posErrors = report.findings.filter((f) => f.ruleId === 'VAL-POM-POSITIVE');
   assert.equal(posErrors.length, 1, `Expected 1 VAL-POM-POSITIVE finding, got ${posErrors.length}`);
 });
 
@@ -64,7 +65,7 @@ test('adding XS to S/M/L/XL sorts it canonically before S and grades smaller tha
     ...base,
     sizeSystem: {
       ...base.sizeSystem,
-      sizes: base.sizeSystem.sizes.filter(s => ['S', 'M', 'L', 'XL'].includes(s.code)),
+      sizes: base.sizeSystem.sizes.filter((s) => ['S', 'M', 'L', 'XL'].includes(s.code)),
     },
     pointsOfMeasure: base.pointsOfMeasure.map((pom, idx) =>
       idx === 0
@@ -83,17 +84,21 @@ test('adding XS to S/M/L/XL sorts it canonically before S and grades smaller tha
   const added = addSize(seeded, 'XS', 'Extra Small', 'usr_1', now);
   assert.ok('project' in added);
   assert.deepEqual(
-    added.project.sizeSystem.sizes.map(s => s.code),
+    added.project.sizeSystem.sizes.map((s) => s.code),
     ['XS', 'S', 'M', 'L', 'XL'],
   );
   const chest = added.project.pointsOfMeasure[0];
   assert.equal(chest.gradedValues.XS?.value, 50, 'XS should grade smaller than S (52) and M (54)');
   assert.equal(chest.gradedValues.XL?.value, 58);
 
-  const xlId = added.project.sizeSystem.sizes.find(s => s.code === 'XL')!.id;
+  const xlId = must(added.project.sizeSystem.sizes.find((s) => s.code === 'XL')).id;
   const removed = removeSize(added.project, xlId, 'usr_1', now);
   assert.ok('project' in removed);
-  assert.equal('XL' in removed.project.pointsOfMeasure[0].gradedValues, false, 'Removed size key must be pruned from gradedValues');
+  assert.equal(
+    'XL' in removed.project.pointsOfMeasure[0].gradedValues,
+    false,
+    'Removed size key must be pruned from gradedValues',
+  );
 });
 
 test('parseMeasureInput rejects 0 when allowZero is false and normalizeOptionalIsoDate returns undefined for empty string', () => {
@@ -120,14 +125,7 @@ test('formatStitchLabel preserves composite instructions like Heat-Sealed Seam T
 test('pastePartsFromGrid maps pasted cells to rendered column order without swapping componentName and placement', () => {
   const now = '2026-12-17T00:00:00.000Z';
   const base = makeProject();
-  const res = pastePartsFromGrid(
-    base,
-    0,
-    'partCode',
-    'PRT-01\tMain Jersey\tBody\t100% Cotton',
-    'usr_1',
-    now,
-  );
+  const res = pastePartsFromGrid(base, 0, 'partCode', 'PRT-01\tMain Jersey\tBody\t100% Cotton', 'usr_1', now);
   const first = res.project.bomEntries[0];
   assert.equal(first.partCode, 'PRT-01');
   assert.equal(first.componentName, 'Main Jersey');

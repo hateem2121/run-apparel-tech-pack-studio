@@ -1,12 +1,10 @@
-import { AuditAction, WorkspaceRole } from './schemas';
-import {
+import type { AuditAction, WorkspaceRole } from './schemas';
+import type {
   EnrichedSubmissionSummary,
   ReviewDecisionAction,
   SubmissionWorkflowState,
   WorkflowNotificationEventType,
 } from './submissionWorkflowSchemas';
-
-export const SUBMISSION_STATE_MACHINE_VERSION = '1.0.0' as const;
 
 export type SubmissionTransitionTrigger =
   | 'start_technical_review'
@@ -17,7 +15,7 @@ export type SubmissionTransitionTrigger =
   | 'supersede_by_new_submission'
   | 'archive_submission';
 
-export interface SubmissionTransitionRule {
+interface SubmissionTransitionRule {
   id: string;
   trigger: SubmissionTransitionTrigger;
   fromStates: SubmissionWorkflowState[];
@@ -41,7 +39,7 @@ export interface SubmissionTransitionRule {
  *   the submitted technical specification for the defined technical review stage.
  * - It NEVER transitions `factoryApprovalStatus` to `factory_approved`.
  */
-export const SUBMISSION_STATE_TRANSITIONS: SubmissionTransitionRule[] = [
+const SUBMISSION_STATE_TRANSITIONS: SubmissionTransitionRule[] = [
   {
     id: 'tr_start_review',
     trigger: 'start_technical_review',
@@ -256,9 +254,7 @@ export const SUBMISSION_STATE_LABELS: Record<
   },
 };
 
-export function mapDecisionActionToTrigger(
-  decision: ReviewDecisionAction
-): SubmissionTransitionTrigger {
+export function mapDecisionActionToTrigger(decision: ReviewDecisionAction): SubmissionTransitionTrigger {
   switch (decision) {
     case 'comment_only':
       return 'record_comment_only';
@@ -270,7 +266,7 @@ export function mapDecisionActionToTrigger(
 }
 
 export function mapWorkflowStateToLegacyReviewStatus(
-  state: SubmissionWorkflowState
+  state: SubmissionWorkflowState,
 ): 'pending_staff_review' | 'accepted' | 'revision_requested' {
   switch (state) {
     case 'staff_accepted':
@@ -303,9 +299,7 @@ export interface TransitionValidationResult {
  * Deterministic server-side state transition validator (Prompt 09 §4).
  * Rejects invalid transitions, unauthorized roles, cross-tenant actors, and missing rationales.
  */
-export function validateSubmissionStateTransition(
-  input: TransitionValidationInput
-): TransitionValidationResult {
+export function validateSubmissionStateTransition(input: TransitionValidationInput): TransitionValidationResult {
   const rule = SUBMISSION_STATE_TRANSITIONS.find((r) => r.trigger === input.trigger) ?? null;
   if (!rule) {
     return {
@@ -327,10 +321,7 @@ export function validateSubmissionStateTransition(
     };
   }
 
-  if (
-    rule.requiresOwningOrganization &&
-    input.actorOrganizationId !== input.submissionOrganizationId
-  ) {
+  if (rule.requiresOwningOrganization && input.actorOrganizationId !== input.submissionOrganizationId) {
     return {
       allowed: false,
       nextState: input.currentState,
@@ -361,8 +352,7 @@ export function validateSubmissionStateTransition(
     };
   }
 
-  const nextState: SubmissionWorkflowState =
-    rule.toState === 'preserve_current' ? input.currentState : rule.toState;
+  const nextState: SubmissionWorkflowState = rule.toState === 'preserve_current' ? input.currentState : rule.toState;
 
   return {
     allowed: true,
@@ -381,10 +371,7 @@ export function getAllowedTriggersForActor(params: {
   for (const rule of SUBMISSION_STATE_TRANSITIONS) {
     if (rule.trigger === 'supersede_by_new_submission') continue;
     if (!rule.permittedRoles.includes(params.actorRole)) continue;
-    if (
-      rule.requiresOwningOrganization &&
-      params.actorOrganizationId !== params.submissionOrganizationId
-    ) {
+    if (rule.requiresOwningOrganization && params.actorOrganizationId !== params.submissionOrganizationId) {
       continue;
     }
     if (!rule.fromStates.includes(params.currentState)) continue;
@@ -403,10 +390,9 @@ export function getAllowedTriggersForActor(params: {
  * Tier 4: Revision requested (waiting on customer) — newest updated first
  * Tier 5: Terminal states (staff_accepted, superseded, withdrawn, archived) — newest first
  */
-export function computeExplicitQueuePriority(sub: Pick<
-  EnrichedSubmissionSummary,
-  'submissionState' | 'previousSubmissionId' | 'submittedAt' | 'updatedAt'
->): { tier: number; sortTimestamp: number; ruleReason: string } {
+export function computeExplicitQueuePriority(
+  sub: Pick<EnrichedSubmissionSummary, 'submissionState' | 'previousSubmissionId' | 'submittedAt' | 'updatedAt'>,
+): { tier: number; sortTimestamp: number; ruleReason: string } {
   const submittedMs = Date.parse(sub.submittedAt) || 0;
   const updatedMs = Date.parse(sub.updatedAt) || submittedMs;
 
@@ -444,61 +430,3 @@ export function computeExplicitQueuePriority(sub: Pick<
     ruleReason: 'Tier 5: Completed / historical submission',
   };
 }
-
-/**
- * Guided Mode plain-language definitions for beginners (Prompt 09 §25).
- */
-export const SUBMISSION_WORKFLOW_GLOSSARY: Array<{
-  term: string;
-  key: string;
-  plainLanguage: string;
-}> = [
-  {
-    key: 'submission',
-    term: 'Submission (Immutable Snapshot)',
-    plainLanguage:
-      'A locked, timestamped copy of your current project revision, drawings, attachments, and PDF shared with RUN APPAREL. Your working draft stays editable, and future edits will never alter a submitted snapshot.',
-  },
-  {
-    key: 'technical_review',
-    term: 'Technical Review',
-    plainLanguage:
-      'An inspection by a RUN APPAREL technical developer checking measurements, grading, materials, Bill of Materials, seam construction, drawings, and tolerances for clarity and manufacturability.',
-  },
-  {
-    key: 'revision_request',
-    term: 'Revision Request',
-    plainLanguage:
-      'A formal response listing specific fields or drawings that need clarification or updates before RUN APPAREL can accept the specification.',
-  },
-  {
-    key: 'staff_acceptance',
-    term: 'Staff Accepted',
-    plainLanguage:
-      'Confirmation that a RUN APPAREL technical reviewer finds the submitted technical package clear for sampling, costing, or next-stage development. It does NOT mean a physical factory sample has been approved.',
-  },
-  {
-    key: 'factory_approval',
-    term: 'Factory / Sample Approval',
-    plainLanguage:
-      'A separate manufacturing sign-off backed by physical sample measurement, lab testing, or documented factory authorization. Never assumed automatically from Staff Accepted.',
-  },
-  {
-    key: 'unverified_specifications',
-    term: 'Unverified Specifications',
-    plainLanguage:
-      'Values entered or imported into your draft that have not yet been verified against a sample garment, supplier datasheet, or lab test. You can still submit drafts with warnings so RUN APPAREL can help review them.',
-  },
-  {
-    key: 'technical_feedback',
-    term: 'Structured Technical Feedback',
-    plainLanguage:
-      'Review items pinned directly to a specific POM row, BOM component, seam operation, or drawing callout so you can jump straight to the exact field in your working draft.',
-  },
-  {
-    key: 'resubmission',
-    term: 'Resubmission',
-    plainLanguage:
-      'Submitting a newly saved project revision after addressing feedback. It creates a new submission sequence number linked to the prior round so staff can compare every change.',
-  },
-];

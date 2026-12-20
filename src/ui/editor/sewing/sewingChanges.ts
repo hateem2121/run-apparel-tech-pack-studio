@@ -1,23 +1,22 @@
 import {
-  ChildSafetySchema,
-  ComplianceProfileSchema,
-  EndOfLifeSchema,
-  PackagingComponentSchema,
-  SizeLabelSchema,
   type ChildSafety,
+  ChildSafetySchema,
   type ComplianceProfile,
+  ComplianceProfileSchema,
   type Drawstring,
   type EndOfLife,
+  EndOfLifeSchema,
   type PackagingComponent,
+  PackagingComponentSchema,
   type SizeLabel,
+  SizeLabelSchema,
 } from '../../../domain/complianceSchemas';
 import {
+  type ConstructionSpec,
   createMissingTraceableNumber,
   createMissingTraceableString,
   createUserTraceableNumber,
   createUserTraceableString,
-  updateTraceableStringWithInvalidation,
-  type ConstructionSpec,
   type DecorationMethod,
   type DecorationSpec,
   type LabelPackagingSpec,
@@ -26,6 +25,7 @@ import {
   type QualityReviewDecision,
   type QualityTestRequirement,
   type TechPackProject,
+  updateTraceableStringWithInvalidation,
 } from '../../../domain/schemas';
 
 export const STITCH_PRESETS: ReadonlyArray<{ code: string; label: string }> = [
@@ -42,7 +42,7 @@ export const STITCH_PRESETS: ReadonlyArray<{ code: string; label: string }> = [
   { code: '607', label: 'Flatlock, 6 threads (ISO 607)' },
 ];
 
-const STITCH_BY_CODE = new Map(STITCH_PRESETS.map(item => [item.code, item.label]));
+const STITCH_BY_CODE = new Map(STITCH_PRESETS.map((item) => [item.code, item.label]));
 
 /** Extracts a 3-digit ISO 4915 stitch code from inputs like "514", "ISO 514" or "ISO 4915-607". */
 export function extractStitchCode(raw: string): string | null {
@@ -170,7 +170,7 @@ export function addSewingStep(
   actorId: string,
   now = new Date().toISOString(),
 ): { project: TechPackProject; created: ConstructionSpec } {
-  const used = new Set(project.constructionSpecs.map(s => s.operationCode.trim().toUpperCase()));
+  const used = new Set(project.constructionSpecs.map((s) => s.operationCode.trim().toUpperCase()));
   let seq = project.constructionSpecs.length + 1;
   while (used.has(`OP-${String(seq).padStart(2, '0')}`)) seq += 1;
   const created: ConstructionSpec = {
@@ -202,7 +202,7 @@ export function updateSewingStep(
   changes: Partial<ConstructionSpec>,
   now = new Date().toISOString(),
 ): TechPackProject {
-  const current = project.constructionSpecs.find(s => s.id === specId);
+  const current = project.constructionSpecs.find((s) => s.id === specId);
   if (!current) return project;
   const next: ConstructionSpec = {
     ...current,
@@ -213,7 +213,7 @@ export function updateSewingStep(
   if (next.seamType !== current.seamType) next.iso4916Verified = false;
   return {
     ...project,
-    constructionSpecs: project.constructionSpecs.map(s => (s.id === specId ? next : s)),
+    constructionSpecs: project.constructionSpecs.map((s) => (s.id === specId ? next : s)),
     updatedAt: now,
   };
 }
@@ -226,7 +226,7 @@ export function setSewingMeasure(
   actorId: string,
   now = new Date().toISOString(),
 ): TechPackProject {
-  const current = project.constructionSpecs.find(s => s.id === specId);
+  const current = project.constructionSpecs.find((s) => s.id === specId);
   if (!current) return project;
   const nextField = updateTraceableStringWithInvalidation(current[field], value, actorId, now);
   if (nextField === current[field]) return project;
@@ -240,7 +240,7 @@ export function removeSewingStep(
 ): TechPackProject {
   return {
     ...project,
-    constructionSpecs: project.constructionSpecs.filter(s => s.id !== specId),
+    constructionSpecs: project.constructionSpecs.filter((s) => s.id !== specId),
     updatedAt: now,
   };
 }
@@ -254,7 +254,7 @@ export function addArtwork(
   actorId: string,
   now = new Date().toISOString(),
 ): { project: TechPackProject; created: DecorationSpec } {
-  const used = new Set(project.decorationSpecs.map(d => d.code.trim().toUpperCase()));
+  const used = new Set(project.decorationSpecs.map((d) => d.code.trim().toUpperCase()));
   let seq = project.decorationSpecs.length + 1;
   while (used.has(`ART-${String(seq).padStart(2, '0')}`)) seq += 1;
   const created: DecorationSpec = {
@@ -293,7 +293,7 @@ export function updateArtwork(
 ): TechPackProject {
   return {
     ...project,
-    decorationSpecs: project.decorationSpecs.map(d => (d.id === artworkId ? updater(d) : d)),
+    decorationSpecs: project.decorationSpecs.map((d) => (d.id === artworkId ? updater(d) : d)),
     updatedAt: now,
   };
 }
@@ -308,7 +308,7 @@ export function setArtworkDimensions(
   return updateArtwork(
     project,
     artworkId,
-    d => ({
+    (d) => ({
       ...d,
       dimensionsSpec: updateTraceableStringWithInvalidation(d.dimensionsSpec, value, actorId, now),
     }),
@@ -323,7 +323,7 @@ export function removeArtwork(
 ): TechPackProject {
   return {
     ...project,
-    decorationSpecs: project.decorationSpecs.filter(d => d.id !== artworkId),
+    decorationSpecs: project.decorationSpecs.filter((d) => d.id !== artworkId),
     updatedAt: now,
   };
 }
@@ -369,7 +369,7 @@ export function updateLabelSpec(
 ): TechPackProject {
   return {
     ...project,
-    labelPackagingSpecs: project.labelPackagingSpecs.map(l => (l.id === labelId ? updater(l) : l)),
+    labelPackagingSpecs: project.labelPackagingSpecs.map((l) => (l.id === labelId ? updater(l) : l)),
     updatedAt: now,
   };
 }
@@ -384,7 +384,7 @@ export function setLabelDimensions(
   return updateLabelSpec(
     project,
     labelId,
-    l => ({
+    (l) => ({
       ...l,
       dimensionsSpec: createUserTraceableString(value, actorId, now),
     }),
@@ -399,7 +399,7 @@ export function removeLabelSpec(
 ): TechPackProject {
   return {
     ...project,
-    labelPackagingSpecs: project.labelPackagingSpecs.filter(l => l.id !== labelId),
+    labelPackagingSpecs: project.labelPackagingSpecs.filter((l) => l.id !== labelId),
     updatedAt: now,
   };
 }
@@ -478,7 +478,7 @@ export function addQualityCheck(
   now = new Date().toISOString(),
 ): { project: TechPackProject; created: QualityTestRequirement } {
   const list = project.qualityRequirements ?? [];
-  const used = new Set(list.map(q => q.code.trim().toUpperCase()));
+  const used = new Set(list.map((q) => q.code.trim().toUpperCase()));
   let seq = list.length + 1;
   while (used.has(`QA-${String(seq).padStart(2, '0')}`)) seq += 1;
   const created: QualityTestRequirement = {
@@ -516,7 +516,7 @@ export function updateQualityCheck(
   const list = project.qualityRequirements ?? [];
   return {
     ...project,
-    qualityRequirements: list.map(q => (q.id === qaId ? updater(q) : q)),
+    qualityRequirements: list.map((q) => (q.id === qaId ? updater(q) : q)),
     updatedAt: now,
   };
 }
@@ -529,7 +529,7 @@ export function removeQualityCheck(
   const list = project.qualityRequirements ?? [];
   return {
     ...project,
-    qualityRequirements: list.filter(q => q.id !== qaId),
+    qualityRequirements: list.filter((q) => q.id !== qaId),
     updatedAt: now,
   };
 }
@@ -565,7 +565,7 @@ export function addPackagingPart(
     created,
     project: updateComplianceProfile(
       project,
-      profile => ({ ...profile, packagingComponents: [...profile.packagingComponents, created] }),
+      (profile) => ({ ...profile, packagingComponents: [...profile.packagingComponents, created] }),
       now,
     ),
   };
@@ -579,9 +579,9 @@ export function updatePackagingPart(
 ): TechPackProject {
   return updateComplianceProfile(
     project,
-    profile => ({
+    (profile) => ({
       ...profile,
-      packagingComponents: profile.packagingComponents.map(p => (p.id === partId ? { ...p, ...patch } : p)),
+      packagingComponents: profile.packagingComponents.map((p) => (p.id === partId ? { ...p, ...patch } : p)),
     }),
     now,
   );
@@ -594,9 +594,9 @@ export function removePackagingPart(
 ): TechPackProject {
   return updateComplianceProfile(
     project,
-    profile => ({
+    (profile) => ({
       ...profile,
-      packagingComponents: profile.packagingComponents.filter(p => p.id !== partId),
+      packagingComponents: profile.packagingComponents.filter((p) => p.id !== partId),
     }),
     now,
   );
@@ -609,7 +609,7 @@ export function updateSizeLabel(
 ): TechPackProject {
   return updateComplianceProfile(
     project,
-    profile => ({
+    (profile) => ({
       ...profile,
       sizeLabel: updater(profile.sizeLabel ?? SizeLabelSchema.parse({})),
     }),
@@ -624,7 +624,7 @@ export function updateEndOfLife(
 ): TechPackProject {
   return updateComplianceProfile(
     project,
-    profile => ({
+    (profile) => ({
       ...profile,
       endOfLife: { ...(profile.endOfLife ?? EndOfLifeSchema.parse({})), ...patch },
     }),
@@ -639,7 +639,7 @@ export function updateChildSafety(
 ): TechPackProject {
   return updateComplianceProfile(
     project,
-    profile => ({
+    (profile) => ({
       ...profile,
       childSafety: { ...(profile.childSafety ?? ChildSafetySchema.parse({})), ...patch },
     }),
@@ -647,10 +647,7 @@ export function updateChildSafety(
   );
 }
 
-export function addDrawstring(
-  project: TechPackProject,
-  now = new Date().toISOString(),
-): TechPackProject {
+export function addDrawstring(project: TechPackProject, now = new Date().toISOString()): TechPackProject {
   const created: Drawstring = {
     id: newId('drw'),
     location: 'waist',
@@ -662,7 +659,7 @@ export function addDrawstring(
   };
   return updateComplianceProfile(
     project,
-    profile => {
+    (profile) => {
       const child = profile.childSafety ?? ChildSafetySchema.parse({});
       return {
         ...profile,

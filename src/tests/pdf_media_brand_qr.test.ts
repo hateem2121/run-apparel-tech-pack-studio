@@ -1,5 +1,5 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import { PDFDocument, PDFName } from 'pdf-lib';
 import QRCode from 'qrcode';
 import { buildInitialCategoryStructures } from '../domain/categories';
@@ -10,11 +10,8 @@ import {
   verifyGeneratedPdfBuffer,
 } from '../domain/pdfPublishingEngine';
 import { createDefaultPdfConfigurationForPreset } from '../domain/pdfPublishingSchemas';
-import {
-  CURRENT_SCHEMA_VERSION,
-  TechPackProjectSchema,
-  createUserTraceableString,
-} from '../domain/schemas';
+import { CURRENT_SCHEMA_VERSION, createUserTraceableString, TechPackProjectSchema } from '../domain/schemas';
+import { must } from './testHelpers.ts';
 
 const NOW = '2026-12-17T00:00:00.000Z';
 
@@ -126,7 +123,7 @@ test('Factory PDF embeds section raster images, Paper & Ink fonts, Staff Overlay
 
   const overlay = FactoryEngineeringOverlaySchema.parse({
     materialOverrides: {
-      [project.materials![0].id]: { usableWidth: 152, widthUnit: 'cm' },
+      [must(project.materials)[0].id]: { usableWidth: 152, widthUnit: 'cm' },
     },
     constructionOverrides: {
       [project.constructionSpecs[0].id]: { stitchTypeIsoCode: '514', seamAllowance: '1.0 cm' },
@@ -136,10 +133,25 @@ test('Factory PDF embeds section raster images, Paper & Ink fonts, Staff Overlay
 
   const rendered = await renderTechPackPdfDocument(snapshot, config, 'Sora Takahashi (staff)', {
     embeddedAssets: {
-      ast_style_photo: { assetId: 'ast_style_photo', fileName: 'front-ref.png', mimeType: 'image/png', bytes: pngStyle },
-      ast_fabric_photo: { assetId: 'ast_fabric_photo', fileName: 'ripstop-swatch.png', mimeType: 'image/png', bytes: pngFabric },
+      ast_style_photo: {
+        assetId: 'ast_style_photo',
+        fileName: 'front-ref.png',
+        mimeType: 'image/png',
+        bytes: pngStyle,
+      },
+      ast_fabric_photo: {
+        assetId: 'ast_fabric_photo',
+        fileName: 'ripstop-swatch.png',
+        mimeType: 'image/png',
+        bytes: pngFabric,
+      },
       ast_art_png: { assetId: 'ast_art_png', fileName: 'chest-mark.png', mimeType: 'image/png', bytes: pngArtwork },
-      ast_art_ai: { assetId: 'ast_art_ai', fileName: 'back-crest.ai', mimeType: 'application/postscript', bytes: new Uint8Array(Buffer.from('%!PS-Adobe-3.0')) },
+      ast_art_ai: {
+        assetId: 'ast_art_ai',
+        fileName: 'back-crest.ai',
+        mimeType: 'application/postscript',
+        bytes: new Uint8Array(Buffer.from('%!PS-Adobe-3.0')),
+      },
     },
     factoryOverlay: overlay,
     verificationQrUrl: 'https://studio.wear-run.com/verify/prj_pdf_t14/rev/2',
@@ -172,15 +184,15 @@ test('Factory PDF embeds section raster images, Paper & Ink fonts, Staff Overlay
     }
   }
   assert.ok(
-    embeddedFontNames.some(n => /Archivo/i.test(n)),
+    embeddedFontNames.some((n) => /Archivo/i.test(n)),
     `PDF must embed Paper & Ink Archivo font; found: ${embeddedFontNames.join(', ')}`,
   );
   assert.ok(
-    embeddedFontNames.some(n => /IBMPlexMono/i.test(n)),
+    embeddedFontNames.some((n) => /IBMPlexMono/i.test(n)),
     `PDF must embed Paper & Ink IBM Plex Mono font; found: ${embeddedFontNames.join(', ')}`,
   );
   assert.ok(
-    embeddedFontNames.some(n => /InstrumentSerif/i.test(n)),
+    embeddedFontNames.some((n) => /InstrumentSerif/i.test(n)),
     `PDF must embed Paper & Ink Instrument Serif font; found: ${embeddedFontNames.join(', ')}`,
   );
   assert.ok(
@@ -195,7 +207,7 @@ test('Factory PDF embeds section raster images, Paper & Ink fonts, Staff Overlay
   for (let p = 1; p <= pdfJsDoc.numPages; p += 1) {
     const page = await pdfJsDoc.getPage(p);
     const tc = await page.getTextContent();
-    allText += tc.items.map(i => ('str' in i ? i.str : '')).join(' ') + '\n';
+    allText += `${tc.items.map((i) => ('str' in i ? i.str : '')).join(' ')}\n`;
   }
   assert.match(allText, /152/, 'Merged Staff Overlay cuttable width (152) must appear in Factory PDF');
   assert.match(allText, /RUN JKT BLOCK V2/, 'Merged Staff Overlay engineering note must appear in Factory PDF');

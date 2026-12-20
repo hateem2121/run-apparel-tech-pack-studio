@@ -1,6 +1,6 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 import { axeViolations } from './support/metrics.ts';
-import { openPack, signInAs, type DevFixture } from './support/studio.ts';
+import { type DevFixture, must, openPack, signInAs } from './support/studio.ts';
 
 // Plan 1, Task 6: a one-row header that always shows where you are.
 // Staff accounts see the most links, so they are the hardest case.
@@ -8,7 +8,7 @@ import { openPack, signInAs, type DevFixture } from './support/studio.ts';
 const header = (page: Page) => page.getByRole('banner');
 
 async function headerHeight(page: Page): Promise<number> {
-  return (await header(page).boundingBox())!.height;
+  return must(await header(page).boundingBox(), 'header boundingBox').height;
 }
 
 async function open(page: Page, fixture: DevFixture, path: string) {

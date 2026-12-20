@@ -184,10 +184,11 @@ export type GarmentPictureProps = {
 /** The drawing for a kind of product. It takes the text colour, so it works in every theme. */
 export function GarmentPicture({ categoryId, className, decorative }: GarmentPictureProps) {
   const art = GARMENT_ART[categoryId] ?? GARMENT_ART.custom_category;
-  const a11y = decorative ? { 'aria-hidden': true } : { role: 'img', 'aria-label': art.name };
   return (
     <svg
-      {...a11y}
+      aria-hidden={decorative || undefined}
+      role={decorative ? undefined : 'img'}
+      aria-label={decorative ? undefined : art.name}
       viewBox="0 0 96 96"
       fill="none"
       stroke="currentColor"
@@ -196,6 +197,7 @@ export function GarmentPicture({ categoryId, className, decorative }: GarmentPic
       strokeLinejoin="round"
       className={className}
     >
+      {!decorative && <title>{art.name}</title>}
       {art.lines}
     </svg>
   );

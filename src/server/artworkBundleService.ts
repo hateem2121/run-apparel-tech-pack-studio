@@ -64,13 +64,13 @@ export async function buildProjectAssetsZip(
     const referencedInSnapshot = new Set(collectReferencedAssetIds(project));
     const listed = await assetSvc.listProjectAssets(actor, projectId);
     assets = listed.filter(
-      asset =>
+      (asset) =>
         referencedInSnapshot.has(asset.id) &&
         identityAccessService.canDownloadProjectAsset(actor, project, asset, hasSubmittedSnapshot),
     );
   } else {
     const listed = await assetSvc.listProjectAssets(actor, projectId);
-    assets = listed.filter(asset =>
+    assets = listed.filter((asset) =>
       identityAccessService.canDownloadProjectAsset(actor, project, asset, hasSubmittedSnapshot),
     );
   }
@@ -115,7 +115,7 @@ export async function buildProjectAssetsZip(
     manifestLines.push('(No uploaded files are currently attached to this tech pack.)');
   }
 
-  zipFiles['README.txt'] = strToU8(manifestLines.join('\r\n') + '\r\n');
+  zipFiles['README.txt'] = strToU8(`${manifestLines.join('\r\n')}\r\n`);
   const zipBytes = zipSync(zipFiles, { level: 6 });
 
   const safeStyle = project.style.styleCode.replace(/[^A-Za-z0-9_-]/g, '_') || 'TechPack';

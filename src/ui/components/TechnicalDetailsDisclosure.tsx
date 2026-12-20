@@ -20,19 +20,15 @@ export function TechnicalDetailsDisclosure({
   children,
 }: TechnicalDetailsDisclosureProps) {
   return (
-    <details
-      open={defaultOpen}
-      className="group rounded-card bg-wash p-4"
-      data-testid="technical-details-disclosure"
-    >
-      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-button text-[15px] font-semibold text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus [&::-webkit-details-marker]:hidden">
+    <details open={defaultOpen} className="group rounded-card bg-wash p-4" data-testid="technical-details-disclosure">
+      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-button text-label font-semibold text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus [&::-webkit-details-marker]:hidden">
         <ChevronRight
           aria-hidden
-          className="size-4 shrink-0 text-muted transition-transform duration-200 group-open:rotate-90 motion-reduce:transition-none"
+          className="size-4 shrink-0 text-muted transition-transform duration-(--ui) ease-ui group-open:rotate-90 motion-reduce:transition-none"
         />
         <span>{title}</span>
       </summary>
-      {hint && <p className="mt-2 text-[15px] text-muted">{hint}</p>}
+      {hint && <p className="mt-2 text-label text-muted">{hint}</p>}
       <div className="mt-4 flex flex-col gap-4">{children}</div>
     </details>
   );

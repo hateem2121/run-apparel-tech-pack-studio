@@ -1,12 +1,12 @@
 import { MoreHorizontal } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { type ReactNode, useState } from 'react';
 import { DialogTrigger, type Key } from 'react-aria-components';
 import { PRODUCT_CATEGORY_CATALOG } from '../../domain/categories';
 import type { ProductCategoryId } from '../../domain/schemas';
 import { GARMENT_ART, GarmentPicture } from '../art/garments';
 import { Button } from '../components/Button';
 import { CheckboxRow } from '../components/CheckboxRow';
-import { ChoiceCards, type Choice } from '../components/ChoiceCards';
+import { type Choice, ChoiceCards } from '../components/ChoiceCards';
 import { Dialog } from '../components/Dialog';
 import { EmptyState } from '../components/EmptyState';
 import { MeasureField } from '../components/MeasureField';
@@ -22,7 +22,7 @@ import { TextField } from '../components/TextField';
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-6 rounded-panel bg-surface p-8">
-      <h2 className="font-display text-[22px] font-bold">{title}</h2>
+      <h2 className="font-display text-title font-bold">{title}</h2>
       {children}
     </section>
   );
@@ -49,8 +49,8 @@ function UiKitPartOne() {
     <main className="min-h-screen bg-bg font-display text-body text-text">
       <div className="mx-auto flex max-w-3xl flex-col gap-16 px-6 py-16">
         <header className="flex flex-col gap-3">
-          <p className="font-mono text-[13px] text-muted">[ Development only ]</p>
-          <h1 className="font-display text-[28px] font-bold">Building blocks</h1>
+          <p className="font-mono text-meta text-muted">[ Development only ]</p>
+          <h1 className="font-display text-display font-bold">Building blocks</h1>
           <p className="text-muted">One of each piece the new screens are built from.</p>
         </header>
 
@@ -85,7 +85,12 @@ function UiKitPartOne() {
 
         <Section title="Tick boxes">
           <div className="flex flex-col gap-1">
-            <CheckboxRow label="Sold in the EU" description="Adds the EU label rules." isSelected={soldInEu} onChange={setSoldInEu} />
+            <CheckboxRow
+              label="Sold in the EU"
+              description="Adds the EU label rules."
+              isSelected={soldInEu}
+              onChange={setSoldInEu}
+            />
             <CheckboxRow label="Made for children" isSelected={forChildren} onChange={setForChildren} />
           </div>
         </Section>
@@ -114,7 +119,7 @@ function UiKitPartOne() {
           <DialogTrigger>
             <Button>Open a dialog</Button>
             <Dialog title="Remove this measurement?">
-              {close => (
+              {(close) => (
                 <>
                   <p>Chest width will be taken out of every size. You can undo this.</p>
                   <div className="flex flex-wrap justify-end gap-3">
@@ -134,9 +139,24 @@ function UiKitPartOne() {
 }
 
 const SAMPLE_CHOICES: Choice[] = [
-  { id: 'tee', name: 'T-shirt', help: 'Short sleeves, round neck.', picture: <GarmentPicture categoryId="tshirts_polos" decorative className="size-24" /> },
-  { id: 'hoodie', name: 'Hoodie', help: 'Pullover with a hood.', picture: <GarmentPicture categoryId="hoodies_sweatshirts" decorative className="size-24" /> },
-  { id: 'bag', name: 'Bag', help: 'Backpacks and sewn bags.', picture: <GarmentPicture categoryId="bags_packs" decorative className="size-24" /> },
+  {
+    id: 'tee',
+    name: 'T-shirt',
+    help: 'Short sleeves, round neck.',
+    picture: <GarmentPicture categoryId="tshirts_polos" decorative className="size-24" />,
+  },
+  {
+    id: 'hoodie',
+    name: 'Hoodie',
+    help: 'Pullover with a hood.',
+    picture: <GarmentPicture categoryId="hoodies_sweatshirts" decorative className="size-24" />,
+  },
+  {
+    id: 'bag',
+    name: 'Bag',
+    help: 'Backpacks and sewn bags.',
+    picture: <GarmentPicture categoryId="bags_packs" decorative className="size-24" />,
+  },
 ];
 
 function UiKitPartTwo() {
@@ -153,8 +173,8 @@ function UiKitPartTwo() {
     <main className="min-h-screen bg-bg font-display text-body text-text">
       <div className="mx-auto flex max-w-3xl flex-col gap-16 px-6 py-16">
         <header className="flex flex-col gap-3">
-          <p className="font-mono text-[13px] text-muted">[ Development only ]</p>
-          <h1 className="font-display text-[28px] font-bold">More building blocks</h1>
+          <p className="font-mono text-meta text-muted">[ Development only ]</p>
+          <h1 className="font-display text-display font-bold">More building blocks</h1>
           <p className="text-muted">The pieces the Projects home and the new-pack flow are built from.</p>
         </header>
 
@@ -163,7 +183,7 @@ function UiKitPartTwo() {
             <span>Trail hoodie</span>
             <Menu
               label="More for Trail hoodie"
-              onAction={key => setMenuChoice(String(key))}
+              onAction={(key) => setMenuChoice(String(key))}
               trigger={
                 <Button variant="quiet" aria-label="More for Trail hoodie">
                   <MoreHorizontal aria-hidden className="size-6" />
@@ -182,7 +202,12 @@ function UiKitPartTwo() {
         </Section>
 
         <Section title="Search">
-          <SearchField label="Search your tech packs" value={search} onChange={setSearch} placeholder="Name or style code" />
+          <SearchField
+            label="Search your tech packs"
+            value={search}
+            onChange={setSearch}
+            placeholder="Name or style code"
+          />
           <p className="text-muted">
             Searching for: <span data-testid="search-text">{search || 'nothing'}</span>
           </p>
@@ -205,10 +230,10 @@ function UiKitPartTwo() {
 
         <Section title="Garment drawings">
           <ul data-testid="garment-gallery" className="grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-3">
-            {(Object.keys(GARMENT_ART) as ProductCategoryId[]).map(id => (
+            {(Object.keys(GARMENT_ART) as ProductCategoryId[]).map((id) => (
               <li key={id} className="flex flex-col items-center gap-2 text-center">
                 <GarmentPicture categoryId={id} className="size-24 text-text" />
-                <span className="font-mono text-[13px] text-muted">{PRODUCT_CATEGORY_CATALOG[id].label}</span>
+                <span className="font-mono text-meta text-muted">{PRODUCT_CATEGORY_CATALOG[id].label}</span>
               </li>
             ))}
           </ul>
@@ -241,7 +266,7 @@ function UiKitPartTwo() {
             Made: <span data-testid="flow-result">{flowResult}</span>
           </p>
           <Sheet title="New sample pack" width="wide" isOpen={flowOpen} onOpenChange={setFlowOpen}>
-            {close => (
+            {(close) => (
               <StepFlow
                 label="New sample pack"
                 finishLabel="Create sample pack"
@@ -256,7 +281,12 @@ function UiKitPartTwo() {
                     isComplete: productName.trim() !== '',
                     whyNotComplete: 'Type a product name to go on.',
                     content: (
-                      <TextField label="Product name" description="For example, Trail hoodie." value={productName} onChange={setProductName} />
+                      <TextField
+                        label="Product name"
+                        description="For example, Trail hoodie."
+                        value={productName}
+                        onChange={setProductName}
+                      />
                     ),
                   },
                   {

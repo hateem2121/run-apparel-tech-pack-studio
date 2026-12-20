@@ -1,14 +1,14 @@
 import { isTextileMaterial, normalizeFiberKey } from '../../../domain/complianceEngine';
 import {
-  ComplianceProfileSchema,
-  MaterialComplianceSchema,
-  TargetMarketSchema,
   type CertificateRecord,
   type ComplianceProfile,
+  ComplianceProfileSchema,
   type MaterialCompliance,
+  MaterialComplianceSchema,
   type ProductionOrder,
   type SupplyChainEntry,
   type TargetMarket,
+  TargetMarketSchema,
   type TestReport,
 } from '../../../domain/complianceSchemas';
 import type { TechPackProject } from '../../../domain/schemas';
@@ -44,7 +44,7 @@ export function requiredMarketRecords(project: TechPackProject): MarketRequireme
   const sellsInEuOrUs = markets.has('EU') || markets.has('US');
   const materials = project.materials ?? [];
   const hasTextile = materials.length === 0 || materials.some(isTextileMaterial);
-  const hasCotton = materials.some(m => m.compositionFibers.some(f => /cotton/i.test(f.fiberName)));
+  const hasCotton = materials.some((m) => m.compositionFibers.some((f) => /cotton/i.test(f.fiberName)));
 
   return {
     markets,
@@ -80,13 +80,11 @@ export function toggleMarket(
 ): TechPackProject {
   return patchProfile(
     project,
-    profile => {
-      const next = selected
-        ? [...profile.targetMarkets, market]
-        : profile.targetMarkets.filter(m => m !== market);
+    (profile) => {
+      const next = selected ? [...profile.targetMarkets, market] : profile.targetMarkets.filter((m) => m !== market);
       return {
         ...profile,
-        targetMarkets: TargetMarketSchema.options.filter(option => next.includes(option)),
+        targetMarkets: TargetMarketSchema.options.filter((option) => next.includes(option)),
       };
     },
     now,
@@ -104,7 +102,7 @@ export function setGarmentWeight(
   const parsed = Number(trimmed.replace(',', '.'));
   return patchProfile(
     project,
-    profile => {
+    (profile) => {
       const garmentWeightsGrams = { ...profile.garmentWeightsGrams };
       if (!trimmed || !Number.isFinite(parsed) || parsed <= 0) {
         delete garmentWeightsGrams[sizeCode];
@@ -117,10 +115,7 @@ export function setGarmentWeight(
   );
 }
 
-export function addProductionOrder(
-  project: TechPackProject,
-  now = new Date().toISOString(),
-): TechPackProject {
+export function addProductionOrder(project: TechPackProject, now = new Date().toISOString()): TechPackProject {
   const order: ProductionOrder = {
     id: newId('po'),
     orderReference: '',
@@ -132,7 +127,7 @@ export function addProductionOrder(
   };
   return patchProfile(
     project,
-    profile => ({ ...profile, productionOrders: [...profile.productionOrders, order] }),
+    (profile) => ({ ...profile, productionOrders: [...profile.productionOrders, order] }),
     now,
   );
 }
@@ -145,9 +140,9 @@ export function updateProductionOrder(
 ): TechPackProject {
   return patchProfile(
     project,
-    profile => ({
+    (profile) => ({
       ...profile,
-      productionOrders: profile.productionOrders.map(o => (o.id === orderId ? { ...o, ...patch } : o)),
+      productionOrders: profile.productionOrders.map((o) => (o.id === orderId ? { ...o, ...patch } : o)),
     }),
     now,
   );
@@ -160,9 +155,9 @@ export function removeProductionOrder(
 ): TechPackProject {
   return patchProfile(
     project,
-    profile => ({
+    (profile) => ({
       ...profile,
-      productionOrders: profile.productionOrders.filter(o => o.id !== orderId),
+      productionOrders: profile.productionOrders.filter((o) => o.id !== orderId),
     }),
     now,
   );
@@ -177,7 +172,7 @@ export function updateMaterialCompliance(
   const materials = project.materials ?? [];
   return {
     ...project,
-    materials: materials.map(m => {
+    materials: materials.map((m) => {
       if (m.id !== materialId) return m;
       const current = m.compliance ?? MaterialComplianceSchema.parse({});
       return { ...m, compliance: updater(current) };
@@ -196,9 +191,9 @@ export function setMaterialFiberSourcing(
   return updateMaterialCompliance(
     project,
     materialId,
-    record => {
+    (record) => {
       const existing = record.fiberSourcing.find(
-        e => normalizeFiberKey(e.fiberName) === normalizeFiberKey(fiberName),
+        (e) => normalizeFiberKey(e.fiberName) === normalizeFiberKey(fiberName),
       );
       const next = {
         fiberName,
@@ -211,7 +206,7 @@ export function setMaterialFiberSourcing(
       return {
         ...record,
         fiberSourcing: existing
-          ? record.fiberSourcing.map(e => (e === existing ? next : e))
+          ? record.fiberSourcing.map((e) => (e === existing ? next : e))
           : [...record.fiberSourcing, next],
       };
     },
@@ -235,7 +230,7 @@ export function addMaterialCertificate(
   return updateMaterialCompliance(
     project,
     materialId,
-    record => ({ ...record, certificates: [...record.certificates, cert] }),
+    (record) => ({ ...record, certificates: [...record.certificates, cert] }),
     now,
   );
 }
@@ -259,7 +254,7 @@ export function addMaterialTestReport(
   return updateMaterialCompliance(
     project,
     materialId,
-    record => ({ ...record, testReports: [...record.testReports, report] }),
+    (record) => ({ ...record, testReports: [...record.testReports, report] }),
     now,
   );
 }
@@ -282,7 +277,7 @@ export function addMaterialSupplier(
   return updateMaterialCompliance(
     project,
     materialId,
-    record => ({ ...record, supplyChain: [...record.supplyChain, entry] }),
+    (record) => ({ ...record, supplyChain: [...record.supplyChain, entry] }),
     now,
   );
 }

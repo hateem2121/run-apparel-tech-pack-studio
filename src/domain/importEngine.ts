@@ -1,67 +1,62 @@
-import { readPrintedText } from '../server/scanRecognition';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
-import type { TextItem } from 'pdfjs-dist/types/src/display/api';
 import ExcelJS from 'exceljs';
+import type { TextItem } from 'pdfjs-dist/types/src/display/api';
+import { sanitizeSvgContent, validateAndSanitizeFileName } from '../server/assetStorageService';
+import { readPrintedText } from '../server/scanRecognition';
+import { backupRestoreService } from '../services/backupService';
+import type { ActorIdentity } from '../services/contracts';
 import {
-  BOM_COMPONENT_CATEGORY_LABELS,
-  CONSTRUCTION_OPERATION_CODE_LIMIT,
-  CONSTRUCTION_TEXT_LIMITS,
-  BomEntry,
-  BomComponentCategorySchema,
-  BomConsumptionUnitSchema,
-  ColorwayVariant,
-  ColorwayStatusSchema,
-  ConstructionSpec,
-  DrawingAnnotation,
-  DrawingVectorObject,
-  FiberComponent,
-  IMPORTED_EXTRA_FIELDS_SECTION_ID,
-  ImportFieldProvenance,
-  MaterialSpec,
-  MaterialTypeSchema,
-  MeasurementUnit,
-  PointOfMeasure,
-  PortableProjectArchive,
-  TechPackProject,
-  TechnicalDrawingDoc,
-  TraceableNumber,
-  TraceableString,
-  createMissingTraceableNumber,
-  createMissingTraceableString,
-  createUserTraceableString,
-  updateTraceableNumberWithInvalidation,
-  updateTraceableStringWithInvalidation,
-  updateColorwayReference,
-} from './schemas';
+  normalizeDecimalDigits,
+  normalizeMeasurementNumberText,
+  readMeasurementNumber,
+  removeDirectionMarks,
+} from './importMeasurementNumber';
 import {
-  ColumnMappingRule,
-  ColumnMappingTargetField,
-  ExtractedCell,
-  ExtractedPdfPage,
-  ExtractedSvgSummary,
-  ExtractedTableRow,
-  ExtractedTableSheet,
-  ImportCommitRequest,
-  ImportFileFormat,
-  ImportMappingConfiguration,
-  ImportNumberStyle,
-  ImportPreviewPlan,
-  ImportPreviewPlanSchema,
-  ImportRowActionDecision,
-  ImportTargetDomain,
-  IMPORT_FORMAT_CAPABILITY_MATRIX,
-  MAX_IMPORT_FILE_BYTES,
-  OcrExtractionResult,
-  OcrExtractionResultSchema,
-  OcrRecognitionLine,
-  ParsedImportDocument,
-  ParsedImportDocumentSchema,
-  ReconciledFieldDiff,
-  ReconciledImportRecord,
+  readSupplierMeasurementUnit,
+  splitSupplierHeadingUnit,
+  splitSupplierValueUnit,
+} from './importMeasurementUnits';
+import {
+  type BatchImportCommitRequest,
+  type BatchImportPreviewPlan,
+  BatchImportPreviewPlanSchema,
+  type BatchSheetPreviewPlan,
+  type ColumnMappingRule,
+  type ColumnMappingTargetField,
   canApplyImportRow,
+  type ExtractedCell,
+  type ExtractedPdfPage,
+  type ExtractedSvgSummary,
+  type ExtractedTableRow,
+  type ExtractedTableSheet,
+  IMPORT_FORMAT_CAPABILITY_MATRIX,
+  type ImportCommitRequest,
+  type ImportFileFormat,
+  type ImportMappingConfiguration,
+  type ImportNumberStyle,
+  type ImportPreviewPlan,
+  ImportPreviewPlanSchema,
+  type ImportRowActionDecision,
+  type ImportTargetDomain,
+  MAX_IMPORT_FILE_BYTES,
+  type OcrExtractionResult,
+  OcrExtractionResultSchema,
+  type OcrRecognitionLine,
+  type OnboardingImportInspection,
+  OnboardingImportInspectionSchema,
+  type ParsedImportDocument,
+  ParsedImportDocumentSchema,
+  type ReconciledFieldDiff,
+  type ReconciledImportRecord,
+  type SuggestedWorkbookSheetMapping,
+  SuggestedWorkbookSheetMappingSchema,
 } from './importSchemas';
+import { formatMaterialFiberComposition, validateMaterialFiberComposition } from './manufacturingEngine';
+import { normalizeMaterialCode } from './materialReferences';
+import { isInvalidDimension } from './measurementBounds';
+import { groupMeasurementCodes, measurementCodeKey } from './measurementCodes';
 import {
   convertDimensionUnit,
   extractReferencedPomTokens,
@@ -72,30 +67,66 @@ import {
   recalculateAllProjectPoms,
   toScaledInt,
 } from './measurementEngine';
-import { isInvalidDimension } from './measurementBounds';
-import { groupMeasurementCodes, measurementCodeKey } from './measurementCodes';
-import { normalizeMaterialCode } from './materialReferences';
 import {
-  normalizeDecimalDigits, normalizeMeasurementNumberText, readMeasurementNumber, removeDirectionMarks,
-} from './importMeasurementNumber';
-import { readSupplierMeasurementUnit, splitSupplierHeadingUnit, splitSupplierValueUnit } from './importMeasurementUnits';
-import { formatMaterialFiberComposition, validateMaterialFiberComposition } from './manufacturingEngine';
-import { sanitizeSvgContent, validateAndSanitizeFileName } from '../server/assetStorageService';
-import { backupRestoreService } from '../services/backupService';
-import { ActorIdentity } from '../services/contracts';
-import { readPositionedPdfTables, readTaggedPdfTables, type PdfImportTable, type PdfTableReadContext } from './pdfImportTables';
+  type PdfImportTable,
+  type PdfTableReadContext,
+  readPositionedPdfTables,
+  readTaggedPdfTables,
+} from './pdfImportTables';
 import { collectPdfMarkedText, normalizePdfCjkGlyphs } from './pdfMarkedText';
+import {
+  BOM_COMPONENT_CATEGORY_LABELS,
+  BomComponentCategorySchema,
+  BomConsumptionUnitSchema,
+  type BomEntry,
+  CONSTRUCTION_OPERATION_CODE_LIMIT,
+  CONSTRUCTION_TEXT_LIMITS,
+  ColorwayStatusSchema,
+  type ColorwayVariant,
+  type ConstructionSpec,
+  createMissingTraceableNumber,
+  createMissingTraceableString,
+  createUserTraceableString,
+  type DecorationMethod,
+  DecorationMethodSchema,
+  type DecorationSpec,
+  type DrawingAnnotation,
+  type DrawingVectorObject,
+  type FiberComponent,
+  IMPORTED_EXTRA_FIELDS_SECTION_ID,
+  type ImportFieldProvenance,
+  type LabelPackagingSpec,
+  LabelPackagingSpecSchema,
+  type MaterialSpec,
+  MaterialTypeSchema,
+  type MeasurementUnit,
+  type PointOfMeasure,
+  type PortableProjectArchive,
+  type ProductCategoryId,
+  type QualityRequirementCategory,
+  QualityRequirementCategorySchema,
+  type QualityTestRequirement,
+  StyleIdentificationSchema,
+  type TechnicalDrawingDoc,
+  type TechPackProject,
+  type TraceableNumber,
+  type TraceableString,
+  updateColorwayReference,
+  updateTraceableNumberWithInvalidation,
+  updateTraceableStringWithInvalidation,
+} from './schemas';
 
-export const IMPORT_PARSER_VERSION = '1.3.0-m7';
+const IMPORT_PARSER_VERSION = '1.3.0-m7';
 export const IMPORT_PREVIEW_ID_PREFIX = 'prv_v7_';
-export const MAX_XLSX_UNCOMPRESSED_BYTES = 15 * 1024 * 1024; // 15 MB
-export const MAX_XLSX_ZIP_ENTRIES = 250;
-export const MAX_XLSX_SHEET_ID = 10_000;
-export const MAX_XLSX_ROW_NUMBER = 50_000;
-export const MAX_XLSX_DRAWING_COL = 500;
-export const MAX_XLSX_FORMULA_LENGTH = 4_096;
-export const MAX_XLSX_XML_ENTRY_BYTES = 10 * 1024 * 1024; // 10 MB per XML part
-export const MAX_RASTER_DIMENSION_PX = 12000;
+export const IMPORT_BATCH_PREVIEW_ID_PREFIX = 'bprv_v7_';
+const MAX_XLSX_UNCOMPRESSED_BYTES = 15 * 1024 * 1024; // 15 MB
+const MAX_XLSX_ZIP_ENTRIES = 250;
+const MAX_XLSX_SHEET_ID = 10_000;
+const MAX_XLSX_ROW_NUMBER = 50_000;
+const MAX_XLSX_DRAWING_COL = 500;
+const MAX_XLSX_FORMULA_LENGTH = 4_096;
+const MAX_XLSX_XML_ENTRY_BYTES = 10 * 1024 * 1024; // 10 MB per XML part
+const MAX_RASTER_DIMENSION_PX = 12000;
 
 // ============================================================================
 // 1. FORMULA INJECTION & MAGIC-BYTE SECURITY GATES (Prompt 07 §§4, 19)
@@ -143,21 +174,13 @@ export function neutralizeFormulaInjectionForExport(raw: string): string {
 /**
  * Inspects a ZIP buffer (.xlsx) for decompression bomb limits and prohibited macro payloads (`vbaProject.bin`).
  */
-export function inspectZipArchiveSafety(buffer: Buffer): {
+function inspectZipArchiveSafety(buffer: Buffer): {
   entryCount: number;
   totalUncompressedBytes: number;
   entryNames: string[];
 } {
-  if (
-    buffer.byteLength < 4 ||
-    buffer[0] !== 0x50 ||
-    buffer[1] !== 0x4b ||
-    buffer[2] !== 0x03 ||
-    buffer[3] !== 0x04
-  ) {
-    throw new Error(
-      'Invalid .xlsx workbook: file does not begin with a valid ZIP/OOXML signature (PK\\x03\\x04).'
-    );
+  if (buffer.byteLength < 4 || buffer[0] !== 0x50 || buffer[1] !== 0x4b || buffer[2] !== 0x03 || buffer[3] !== 0x04) {
+    throw new Error('Invalid .xlsx workbook: file does not begin with a valid ZIP/OOXML signature (PK\\x03\\x04).');
   }
 
   let offset = 0;
@@ -173,7 +196,7 @@ export function inspectZipArchiveSafety(buffer: Buffer): {
     entryCount += 1;
     if (entryCount > MAX_XLSX_ZIP_ENTRIES) {
       throw new Error(
-        `Security rejection: .xlsx archive contains more than ${MAX_XLSX_ZIP_ENTRIES} internal ZIP entries.`
+        `Security rejection: .xlsx archive contains more than ${MAX_XLSX_ZIP_ENTRIES} internal ZIP entries.`,
       );
     }
 
@@ -187,25 +210,22 @@ export function inspectZipArchiveSafety(buffer: Buffer): {
     const entryName = buffer.subarray(nameStart, nameEnd).toString('utf8');
     entryNames.push(entryName);
 
-    if (
-      entryName.toLowerCase().includes('vbaproject.bin') ||
-      entryName.toLowerCase().endsWith('.bin')
-    ) {
+    if (entryName.toLowerCase().includes('vbaproject.bin') || entryName.toLowerCase().endsWith('.bin')) {
       throw new Error(
-        'Security rejection: Excel workbooks containing embedded VBA macros (vbaProject.bin / .xlsm) are prohibited.'
+        'Security rejection: Excel workbooks containing embedded VBA macros (vbaProject.bin / .xlsm) are prohibited.',
       );
     }
 
     totalUncompressedBytes += uncompressedSize;
     if (totalUncompressedBytes > MAX_XLSX_UNCOMPRESSED_BYTES) {
       throw new Error(
-        `Security rejection: .xlsx uncompressed size (${totalUncompressedBytes} bytes) exceeds decompression safety limit (${MAX_XLSX_UNCOMPRESSED_BYTES} bytes).`
+        `Security rejection: .xlsx uncompressed size (${totalUncompressedBytes} bytes) exceeds decompression safety limit (${MAX_XLSX_UNCOMPRESSED_BYTES} bytes).`,
       );
     }
 
     if (compressedSize > 0 && uncompressedSize / compressedSize > 120) {
       throw new Error(
-        'Security rejection: abnormal ZIP compression ratio detected (> 120:1 decompression bomb threshold).'
+        'Security rejection: abnormal ZIP compression ratio detected (> 120:1 decompression bomb threshold).',
       );
     }
 
@@ -222,7 +242,7 @@ export function inspectZipArchiveSafety(buffer: Buffer): {
   // Also scan raw buffer for vbaProject.bin in central directory just in case streaming descriptors were used
   if (buffer.includes(Buffer.from('vbaProject.bin', 'utf8'))) {
     throw new Error(
-      'Security rejection: Excel workbooks containing embedded VBA macros (vbaProject.bin) are prohibited.'
+      'Security rejection: Excel workbooks containing embedded VBA macros (vbaProject.bin) are prohibited.',
     );
   }
 
@@ -254,7 +274,7 @@ export function inspectXlsxXmlBounds(buffer: Buffer): void {
 
   if (totalEntries > MAX_XLSX_ZIP_ENTRIES) {
     throw new Error(
-      `Security rejection: .xlsx archive contains more than ${MAX_XLSX_ZIP_ENTRIES} central directory entries.`
+      `Security rejection: .xlsx archive contains more than ${MAX_XLSX_ZIP_ENTRIES} central directory entries.`,
     );
   }
   if (cdOffset + cdSize > buffer.byteLength) {
@@ -283,14 +303,14 @@ export function inspectXlsxXmlBounds(buffer: Buffer): void {
 
     if (lowerName.includes('vbaproject.bin') || lowerName.endsWith('.bin')) {
       throw new Error(
-        'Security rejection: Excel workbooks containing embedded VBA macros (vbaProject.bin / .xlsm) are prohibited.'
+        'Security rejection: Excel workbooks containing embedded VBA macros (vbaProject.bin / .xlsm) are prohibited.',
       );
     }
 
     totalUncompressed += uncompressedSize;
     if (totalUncompressed > MAX_XLSX_UNCOMPRESSED_BYTES) {
       throw new Error(
-        `Security rejection: .xlsx uncompressed size (${totalUncompressed} bytes) exceeds decompression safety limit (${MAX_XLSX_UNCOMPRESSED_BYTES} bytes).`
+        `Security rejection: .xlsx uncompressed size (${totalUncompressed} bytes) exceeds decompression safety limit (${MAX_XLSX_UNCOMPRESSED_BYTES} bytes).`,
       );
     }
 
@@ -324,11 +344,11 @@ export function inspectXlsxXmlBounds(buffer: Buffer): void {
       xmlText = payload.toString('utf8');
     } else if (method === 8) {
       try {
-        xmlText = zlib
-          .inflateRawSync(payload, { maxOutputLength: MAX_XLSX_XML_ENTRY_BYTES })
-          .toString('utf8');
+        xmlText = zlib.inflateRawSync(payload, { maxOutputLength: MAX_XLSX_XML_ENTRY_BYTES }).toString('utf8');
       } catch {
-        throw new Error(`Security rejection: .xlsx XML entry "${entryName}" failed safe decompression or exceeded size limit.`);
+        throw new Error(
+          `Security rejection: .xlsx XML entry "${entryName}" failed safe decompression or exceeded size limit.`,
+        );
       }
     } else {
       throw new Error(`Security rejection: unsupported ZIP compression method (${method}) for "${entryName}".`);
@@ -339,7 +359,7 @@ export function inspectXlsxXmlBounds(buffer: Buffer): void {
         const num = Number(match[1]);
         if (!Number.isInteger(num) || num < 1 || num > MAX_XLSX_SHEET_ID) {
           throw new Error(
-            `Security rejection: .xlsx worksheet sheetId (${match[1]}) exceeds safe limit (${MAX_XLSX_SHEET_ID}).`
+            `Security rejection: .xlsx worksheet sheetId (${match[1]}) exceeds safe limit (${MAX_XLSX_SHEET_ID}).`,
           );
         }
       }
@@ -350,14 +370,14 @@ export function inspectXlsxXmlBounds(buffer: Buffer): void {
         const rowNum = Number(match[1]);
         if (!Number.isInteger(rowNum) || rowNum < 1 || rowNum > MAX_XLSX_ROW_NUMBER) {
           throw new Error(
-            `Security rejection: .xlsx row number (${match[1]}) exceeds safe limit (${MAX_XLSX_ROW_NUMBER}).`
+            `Security rejection: .xlsx row number (${match[1]}) exceeds safe limit (${MAX_XLSX_ROW_NUMBER}).`,
           );
         }
       }
       for (const match of xmlText.matchAll(/<f\b[^>]*>([\s\S]*?)<\/f>/gi)) {
         if (match[1].length > MAX_XLSX_FORMULA_LENGTH) {
           throw new Error(
-            `Security rejection: .xlsx formula length (${match[1].length}) exceeds safe limit (${MAX_XLSX_FORMULA_LENGTH}).`
+            `Security rejection: .xlsx formula length (${match[1].length}) exceeds safe limit (${MAX_XLSX_FORMULA_LENGTH}).`,
           );
         }
       }
@@ -368,7 +388,7 @@ export function inspectXlsxXmlBounds(buffer: Buffer): void {
         const colNum = Number(match[1]);
         if (!Number.isInteger(colNum) || colNum < 0 || colNum > MAX_XLSX_DRAWING_COL) {
           throw new Error(
-            `Security rejection: .xlsx drawing anchor column (${match[1]}) exceeds safe limit (${MAX_XLSX_DRAWING_COL}).`
+            `Security rejection: .xlsx drawing anchor column (${match[1]}) exceeds safe limit (${MAX_XLSX_DRAWING_COL}).`,
           );
         }
       }
@@ -376,9 +396,7 @@ export function inspectXlsxXmlBounds(buffer: Buffer): void {
 
     if (isCommentsXml) {
       if (/__proto__/i.test(xmlText) || /(?:^|["'{,\s])(?:constructor|prototype)\s*["']?\s*:/i.test(xmlText)) {
-        throw new Error(
-          'Security rejection: .xlsx comment XML contains prohibited prototype-pollution key.'
-        );
+        throw new Error('Security rejection: .xlsx comment XML contains prohibited prototype-pollution key.');
       }
     }
   }
@@ -406,7 +424,7 @@ export function detectAndValidateImportFormat(input: {
   }
   if (buffer.byteLength > MAX_IMPORT_FILE_BYTES) {
     throw new Error(
-      `File size (${buffer.byteLength} bytes) exceeds maximum limit of ${MAX_IMPORT_FILE_BYTES} bytes (5 MB).`
+      `File size (${buffer.byteLength} bytes) exceeds maximum limit of ${MAX_IMPORT_FILE_BYTES} bytes (5 MB).`,
     );
   }
 
@@ -414,15 +432,12 @@ export function detectAndValidateImportFormat(input: {
   const blockedImportExtensions = new Set(['.xlsm', '.xlsb', '.xls', '.doc', '.docm', '.pptm']);
   if (blockedImportExtensions.has(extension)) {
     throw new Error(
-      `Unsupported or unsafe spreadsheet/document extension "${extension}". Please save as standard macro-free .xlsx or .csv.`
+      `Unsupported or unsafe spreadsheet/document extension "${extension}". Please save as standard macro-free .xlsx or .csv.`,
     );
   }
 
   // 1. Check .xlsx
-  if (
-    extension === '.xlsx' ||
-    rawMime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-  ) {
+  if (extension === '.xlsx' || rawMime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') {
     inspectZipArchiveSafety(buffer);
     return {
       detectedFormat: 'xlsx',
@@ -437,13 +452,13 @@ export function detectAndValidateImportFormat(input: {
     const headerStr = buffer.subarray(0, 8).toString('ascii');
     if (!headerStr.startsWith('%PDF-')) {
       throw new Error(
-        'Security rejection: file has .pdf extension or MIME type but does not begin with a valid "%PDF-" header.'
+        'Security rejection: file has .pdf extension or MIME type but does not begin with a valid "%PDF-" header.',
       );
     }
     const rawLatin1 = buffer.toString('latin1');
     if (/\/Encrypt\b/.test(rawLatin1)) {
       throw new Error(
-        'Encrypted or password-protected PDF documents cannot be parsed. Please upload an unencrypted PDF.'
+        'Encrypted or password-protected PDF documents cannot be parsed. Please upload an unencrypted PDF.',
       );
     }
     return {
@@ -489,15 +504,13 @@ export function detectAndValidateImportFormat(input: {
         buffer[2] !== 0x4e ||
         buffer[3] !== 0x47
       ) {
-        throw new Error(
-          'Security rejection: file claims to be PNG but lacks a valid PNG magic signature.'
-        );
+        throw new Error('Security rejection: file claims to be PNG but lacks a valid PNG magic signature.');
       }
       const widthPx = buffer.readUInt32BE(16);
       const heightPx = buffer.readUInt32BE(20);
       if (widthPx > MAX_RASTER_DIMENSION_PX || heightPx > MAX_RASTER_DIMENSION_PX) {
         throw new Error(
-          `Security rejection: PNG dimensions (${widthPx}x${heightPx}px) exceed maximum allowed pixel flood threshold (${MAX_RASTER_DIMENSION_PX}px).`
+          `Security rejection: PNG dimensions (${widthPx}x${heightPx}px) exceed maximum allowed pixel flood threshold (${MAX_RASTER_DIMENSION_PX}px).`,
         );
       }
       return {
@@ -512,9 +525,7 @@ export function detectAndValidateImportFormat(input: {
     // Check JPEG magic bytes: FF D8 FF
     if (extension === '.jpg' || extension === '.jpeg' || rawMime === 'image/jpeg') {
       if (buffer.byteLength < 4 || buffer[0] !== 0xff || buffer[1] !== 0xd8 || buffer[2] !== 0xff) {
-        throw new Error(
-          'Security rejection: file claims to be JPEG but lacks a valid JPEG SOI (FF D8 FF) signature.'
-        );
+        throw new Error('Security rejection: file claims to be JPEG but lacks a valid JPEG SOI (FF D8 FF) signature.');
       }
       return {
         detectedFormat: 'raster_image',
@@ -532,9 +543,7 @@ export function detectAndValidateImportFormat(input: {
         buffer.subarray(0, 4).toString('ascii') !== 'RIFF' ||
         buffer.subarray(8, 12).toString('ascii') !== 'WEBP'
       ) {
-        throw new Error(
-          'Security rejection: file claims to be WebP but lacks a valid RIFF/WEBP header.'
-        );
+        throw new Error('Security rejection: file claims to be WebP but lacks a valid RIFF/WEBP header.');
       }
       return {
         detectedFormat: 'raster_image',
@@ -572,7 +581,7 @@ export function detectAndValidateImportFormat(input: {
       };
     }
     throw new Error(
-      'Unsupported JSON document: only verified RUN APPAREL project archives (.runpack.json with archiveFormat "run-apparel-techpack-archive-v1") are accepted for JSON import.'
+      'Unsupported JSON document: only verified RUN APPAREL project archives (.runpack.json with archiveFormat "run-apparel-techpack-archive-v1") are accepted for JSON import.',
     );
   }
 
@@ -600,7 +609,7 @@ export function detectAndValidateImportFormat(input: {
   }
 
   throw new Error(
-    `Unsupported import file format (${extension || rawMime}). Supported formats: .csv, .tsv, .txt, .xlsx, .pdf, .svg, .png, .jpg, .webp, .runpack.json.`
+    `Unsupported import file format (${extension || rawMime}). Supported formats: .csv, .tsv, .txt, .xlsx, .pdf, .svg, .png, .jpg, .webp, .runpack.json.`,
   );
 }
 
@@ -608,7 +617,7 @@ export function detectAndValidateImportFormat(input: {
 // 2. CANDIDATE TABLE CLASSIFICATION & COLUMN ADDRESSING HELPERS
 // ============================================================================
 
-export function columnIndexToExcelAlpha(colIndex: number): string {
+function columnIndexToExcelAlpha(colIndex: number): string {
   let n = colIndex + 1;
   let str = '';
   while (n > 0) {
@@ -619,20 +628,24 @@ export function columnIndexToExcelAlpha(colIndex: number): string {
   return str || 'A';
 }
 
-export function classifyCandidateTableSheet(headers: string[]): {
+function classifyCandidateTableSheet(
+  headers: string[],
+  _sheetName?: string,
+): {
   candidateTableType: ExtractedTableSheet['candidateTableType'];
   candidateConfidenceReason: string;
 } {
-  const lower = headers.map(header => headingKey(headerWithoutUnit(header)));
+  const lower = headers.map((header) => headingKey(headerWithoutUnit(header)));
   const joined = lower.join(' | ');
 
   const hasPomKeywords =
     lower.some((h) => /\b(pom|point of measure|how to measure|tolerance|tol\b)/i.test(h)) ||
-    lower.some(heading => MEASUREMENT_IDENTITY_HEADINGS.has(heading)) ||
-    (lower.some((h) => /\b(code|id)\b/.test(h)) &&
-      lower.some((h) => /^(xs|s|m|l|xl|xxl|2xl|base)$/i.test(h)));
+    lower.some((heading) => MEASUREMENT_IDENTITY_HEADINGS.has(heading)) ||
+    (lower.some((h) => /\b(code|id)\b/.test(h)) && lower.some((h) => /^(xs|s|m|l|xl|xxl|2xl|base)$/i.test(h)));
 
-  const sizeColumnsCount = lower.filter(header => STANDARD_SIZE_CODES.has(normalizeDecimalDigits(sizeHeading(header)))).length;
+  const sizeColumnsCount = lower.filter((header) =>
+    STANDARD_SIZE_CODES.has(normalizeDecimalDigits(sizeHeading(header))),
+  ).length;
 
   if (hasPomKeywords && sizeColumnsCount >= 2) {
     return {
@@ -648,32 +661,64 @@ export function classifyCandidateTableSheet(headers: string[]): {
     };
   }
   if (
-    lower.some((h) => /\b(bom|consumption|wastage|trim|component|placement|part code)\b/i.test(h))
+    lower.some((h) =>
+      /\b(style code|style name|product summary|customer reference|target gender|fit description)\b/i.test(h),
+    )
   ) {
     return {
-      candidateTableType: 'bom_table',
-      candidateConfidenceReason:
-        'Detected Bill of Materials headers (component, placement, consumption, wastage).',
+      candidateTableType: 'project_metadata_table',
+      candidateConfidenceReason: 'Detected Style & Product Metadata headers (style code, style name, season, summary).',
     };
   }
   if (
-    lower.some((h) => /\b(gsm|fiber|composition|cuttable width|fabric|material code)\b/i.test(h))
+    lower.some((h) => /\b(artwork|decoration|print method|embroidery|graphic|artwork code|print placement)\b/i.test(h))
   ) {
     return {
-      candidateTableType: 'materials_table',
-      candidateConfidenceReason:
-        'Detected Material / Textile specification headers (composition, GSM, width).',
+      candidateTableType: 'artwork_table',
+      candidateConfidenceReason: 'Detected Artwork & Decoration headers (artwork code, method, placement, dimensions).',
     };
   }
   if (
     lower.some((h) =>
-      /\b(spi|spc|stitch(?:es)?|seam allowance|iso 4915|iso 4916|operation|seam class)\b/i.test(h)
+      /\b(label type|care text|care label|care instructions|hangtag|polybag|attachment method|label material|country of origin|packaging)\b/i.test(
+        h,
+      ),
     )
   ) {
     return {
-      candidateTableType: 'construction_table',
+      candidateTableType: 'labels_packaging_table',
+      candidateConfidenceReason: 'Detected Labels & Packaging headers (label type, placement, care text, attachment).',
+    };
+  }
+  if (
+    lower.some((h) =>
+      /\b(test method|acceptance criteria|qc code|quality requirement|planned test|actual result|lab test|colorfastness|shrinkage|test standard)\b/i.test(
+        h,
+      ),
+    )
+  ) {
+    return {
+      candidateTableType: 'quality_table',
       candidateConfidenceReason:
-        'Detected Garment Construction & Seam headers (stitch ISO, seam allowance, SPI).',
+        'Detected Quality & Test Requirement headers (test method, acceptance criteria, spec).',
+    };
+  }
+  if (lower.some((h) => /\b(bom|consumption|wastage|trim|component|placement|part code)\b/i.test(h))) {
+    return {
+      candidateTableType: 'bom_table',
+      candidateConfidenceReason: 'Detected Bill of Materials headers (component, placement, consumption, wastage).',
+    };
+  }
+  if (lower.some((h) => /\b(gsm|fiber|composition|cuttable width|fabric|material code)\b/i.test(h))) {
+    return {
+      candidateTableType: 'materials_table',
+      candidateConfidenceReason: 'Detected Material / Textile specification headers (composition, GSM, width).',
+    };
+  }
+  if (lower.some((h) => /\b(spi|spc|stitch(?:es)?|seam allowance|iso 4915|iso 4916|operation|seam class)\b/i.test(h))) {
+    return {
+      candidateTableType: 'construction_table',
+      candidateConfidenceReason: 'Detected Garment Construction & Seam headers (stitch ISO, seam allowance, SPI).',
     };
   }
   if (lower.some((h) => /\b(pantone|colorway|hex|lab dip|tcx)\b/i.test(h))) {
@@ -707,18 +752,43 @@ export function decodeSpreadsheetText(buffer: Buffer): string {
   const littleEndian = buffer[0] === 0xff && buffer[1] === 0xfe;
   const bigEndian = buffer[0] === 0xfe && buffer[1] === 0xff;
   const encoding = littleEndian ? 'utf-16le' : bigEndian ? 'utf-16be' : 'utf-8';
-  const decodeError = 'The studio could not read the text in this file. Save the original spreadsheet as Excel (.xlsx) or CSV UTF-8 and upload it again.';
+  const decodeError =
+    'The studio could not read the text in this file. Save the original spreadsheet as Excel (.xlsx) or CSV UTF-8 and upload it again.';
   let text: string;
   try {
     text = new TextDecoder(encoding, { fatal: true }).decode(buffer);
   } catch {
     throw new Error(decodeError);
   }
-  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(text)) throw new Error(decodeError);
+  if (hasControlCharacter(text)) throw new Error(decodeError);
   return text;
 }
 
-export function detectCsvDelimiter(sampleText: string): CsvDelimiter {
+function isDisallowedControlCode(code: number): boolean {
+  return (
+    (code >= 0x00 && code <= 0x08) || code === 0x0b || code === 0x0c || (code >= 0x0e && code <= 0x1f) || code === 0x7f
+  );
+}
+
+function hasControlCharacter(value: string, includeReplacementChar = false): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (isDisallowedControlCode(code) || (includeReplacementChar && code === 0xfffd)) return true;
+  }
+  return false;
+}
+
+function replaceControlCharacters(value: string, replacement: string): string {
+  if (!hasControlCharacter(value)) return value;
+  let out = '';
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    out += isDisallowedControlCode(code) ? replacement : value[i];
+  }
+  return out;
+}
+
+function detectCsvDelimiter(sampleText: string): CsvDelimiter {
   const text = sampleText.replace(/^\uFEFF/, '');
   let winner: CsvDelimiter = ',';
   let bestScore = 0;
@@ -726,13 +796,16 @@ export function detectCsvDelimiter(sampleText: string): CsvDelimiter {
   for (const delimiter of CSV_DELIMITERS) {
     const widths = new Map<number, number>();
     const rows = readCsvRecords(text, delimiter, 60);
-    const recognisesHeader = rows.some(row => row.length > 1 && isKnownSheetHeader(row));
+    const recognisesHeader = rows.some((row) => row.length > 1 && isKnownSheetHeader(row));
     for (const row of rows) {
-      if (row.length <= 1 || row.filter(cell => cell.trim()).length <= 1) continue;
+      if (row.length <= 1 || row.filter((cell) => cell.trim()).length <= 1) continue;
       widths.set(row.length, (widths.get(row.length) ?? 0) + 1);
     }
     const score = Math.max(0, ...Array.from(widths, ([width, count]) => count * (width - 1)));
-    if ((recognisesHeader && !bestRecognisesHeader) || (recognisesHeader === bestRecognisesHeader && score > bestScore)) {
+    if (
+      (recognisesHeader && !bestRecognisesHeader) ||
+      (recognisesHeader === bestRecognisesHeader && score > bestScore)
+    ) {
       winner = delimiter;
       bestScore = score;
       bestRecognisesHeader = recognisesHeader;
@@ -745,13 +818,15 @@ export function detectCsvDelimiter(sampleText: string): CsvDelimiter {
  * Parses an RFC 4180 CSV string into a 2D array of raw string cells,
  * handling UTF-8 BOM, quoted commas, quoted multiline strings, and escaped quotes `""`.
  */
-export function parseRfc4180CsvGrid(rawText: string, delimiter?: CsvDelimiter): string[][] {
+function parseRfc4180CsvGrid(rawText: string, delimiter?: CsvDelimiter): string[][] {
   const cleaned = rawText.replace(/^\uFEFF/, '');
   const directive = /^(?:sep=([^\r\n])|"sep=([^\r\n])")[ \t]*(?:\r\n|[\r\n]|$)/iu.exec(cleaned);
   if (directive) {
-    const selected = delimiter ?? CSV_DELIMITERS.find(option => option === (directive[1] ?? directive[2]));
+    const selected = delimiter ?? CSV_DELIMITERS.find((option) => option === (directive[1] ?? directive[2]));
     if (!selected) {
-      throw new Error('This file uses a separator the studio cannot read. Save it as Excel (.xlsx) or as a text spreadsheet with commas, semicolons or tabs.');
+      throw new Error(
+        'This file uses a separator the studio cannot read. Save it as Excel (.xlsx) or as a text spreadsheet with commas, semicolons or tabs.',
+      );
     }
     // Count the separator line when reporting the original row numbers.
     return [[''], ...readCsvRecords(cleaned.slice(directive[0].length), selected, undefined, true)];
@@ -759,7 +834,12 @@ export function parseRfc4180CsvGrid(rawText: string, delimiter?: CsvDelimiter): 
   return readCsvRecords(cleaned, delimiter ?? detectCsvDelimiter(cleaned), undefined, true);
 }
 
-function readCsvRecords(cleaned: string, delimiter: CsvDelimiter, limit = Infinity, requireClosedQuotes = false): string[][] {
+function readCsvRecords(
+  cleaned: string,
+  delimiter: CsvDelimiter,
+  limit = Infinity,
+  requireClosedQuotes = false,
+): string[][] {
   const rows: string[][] = [];
   let currentRow: string[] = [];
   let currentCell = '';
@@ -807,7 +887,8 @@ function readCsvRecords(cleaned: string, delimiter: CsvDelimiter, limit = Infini
     currentCell += ch;
   }
 
-  if (inQuotes && requireClosedQuotes) throw new Error('A quoted cell in this CSV is unfinished. Save the original sheet again and retry.');
+  if (inQuotes && requireClosedQuotes)
+    throw new Error('A quoted cell in this CSV is unfinished. Save the original sheet again and retry.');
   if (currentCell.length > 0 || currentRow.length > 0) {
     currentRow.push(currentCell);
     rows.push(currentRow);
@@ -816,7 +897,7 @@ function readCsvRecords(cleaned: string, delimiter: CsvDelimiter, limit = Infini
   return rows;
 }
 
-export function buildExtractedSheetFromGrid(params: {
+function buildExtractedSheetFromGrid(params: {
   sheetId: string;
   sheetName: string;
   grid: string[][];
@@ -850,13 +931,15 @@ export function buildExtractedSheetFromGrid(params: {
     };
   }
 
-  const chosenHeader = params.headerRowIndex === undefined ? findSheetHeader(grid, params.hiddenRowIndices)
-    : Math.max(0, Math.min(grid.length - 1, Math.trunc(params.headerRowIndex)));
+  const chosenHeader =
+    params.headerRowIndex === undefined
+      ? findSheetHeader(grid, params.hiddenRowIndices)
+      : Math.max(0, Math.min(grid.length - 1, Math.trunc(params.headerRowIndex)));
   const grouped = params.mergedCellRanges?.length
-    ? readGroupedMeasurementHeader(grid, chosenHeader - 1, params.mergedCellRanges, params.hiddenRowIndices) ??
+    ? (readGroupedMeasurementHeader(grid, chosenHeader - 1, params.mergedCellRanges, params.hiddenRowIndices) ??
       (params.headerRowIndex === undefined
         ? readGroupedMeasurementHeader(grid, chosenHeader, params.mergedCellRanges, params.hiddenRowIndices)
-        : undefined)
+        : undefined))
     : undefined;
   const headerRowIdx = grouped ? grouped.firstRow + 1 : chosenHeader;
 
@@ -865,8 +948,11 @@ export function buildExtractedSheetFromGrid(params: {
   const headers: string[] = [];
   const originalHeaders: string[] = [];
   const seenHeaders = new Set<string>();
-  const reservedHeaders = new Set(rawHeaders.map(header => header.trim().toLowerCase()));
-  if (grouped) warnings.push(`Read the column names in “${params.sheetName}” from rows ${grouped.firstRow + 1} and ${headerRowIdx + 1}.`);
+  const reservedHeaders = new Set(rawHeaders.map((header) => header.trim().toLowerCase()));
+  if (grouped)
+    warnings.push(
+      `Read the column names in “${params.sheetName}” from rows ${grouped.firstRow + 1} and ${headerRowIdx + 1}.`,
+    );
 
   for (let c = 0; c < maxCols; c++) {
     const rawH = (rawHeaders[c] ?? '').trim();
@@ -874,10 +960,11 @@ export function buildExtractedSheetFromGrid(params: {
     let header = baseHeader;
     if (seenHeaders.has(header.toLowerCase()) || (!rawH && reservedHeaders.has(header.toLowerCase()))) {
       let suffix = 2;
-      do { header = `${baseHeader}_${suffix++}`; }
-      while (seenHeaders.has(header.toLowerCase()) || reservedHeaders.has(header.toLowerCase()));
+      do {
+        header = `${baseHeader}_${suffix++}`;
+      } while (seenHeaders.has(header.toLowerCase()) || reservedHeaders.has(header.toLowerCase()));
       warnings.push(
-        `Duplicate column header “${baseHeader}” at column ${columnIndexToExcelAlpha(c)} was renamed “${header}” for this import.`
+        `Duplicate column header “${baseHeader}” at column ${columnIndexToExcelAlpha(c)} was renamed “${header}” for this import.`,
       );
     }
     headers.push(header);
@@ -895,9 +982,7 @@ export function buildExtractedSheetFromGrid(params: {
       continue;
     }
     if (rawRow.length !== rawHeaders.length) {
-      warnings.push(
-        `Row ${r + 1} has ${rawRow.length} cells while the header row has ${rawHeaders.length} columns.`
-      );
+      warnings.push(`Row ${r + 1} has ${rawRow.length} cells while the header row has ${rawHeaders.length} columns.`);
     }
 
     const cells: ExtractedCell[] = [];
@@ -950,11 +1035,11 @@ export function buildExtractedSheetFromGrid(params: {
 
   if (formulaDangerCount > 0) {
     warnings.push(
-      `Security alert: ${formulaDangerCount} cell(s) in "${params.sheetName}" begin with a formula trigger prefix (=, +, -, @). RUN APPAREL never executes imported formulas; values are treated as inert text.`
+      `Security alert: ${formulaDangerCount} cell(s) in "${params.sheetName}" begin with a formula trigger prefix (=, +, -, @). RUN APPAREL never executes imported formulas; values are treated as inert text.`,
     );
   }
 
-  const classification = classifyCandidateTableSheet(headers);
+  const classification = classifyCandidateTableSheet(headers, params.sheetName);
 
   return {
     sheet: {
@@ -980,7 +1065,7 @@ export function buildExtractedSheetFromGrid(params: {
 
 export function parseCsvBuffer(
   buffer: Buffer,
-  options: { headerRowIndex?: number; delimiter?: CsvDelimiter } = {}
+  options: { headerRowIndex?: number; delimiter?: CsvDelimiter } = {},
 ): { sheets: ExtractedTableSheet[]; warnings: string[] } {
   return parseSpreadsheetText(decodeSpreadsheetText(buffer), options);
 }
@@ -1005,14 +1090,13 @@ function parseSpreadsheetText(text: string, options: { headerRowIndex?: number; 
 
 export async function parseXlsxBuffer(
   buffer: Buffer,
-  options: { headerRowIndex?: number; headerRowsBySheet?: ReadonlyMap<string, number> } = {}
+  options: { headerRowIndex?: number; headerRowsBySheet?: ReadonlyMap<string, number> } = {},
 ): Promise<{ sheets: ExtractedTableSheet[]; warnings: string[] }> {
   inspectZipArchiveSafety(buffer);
   inspectXlsxXmlBounds(buffer);
 
   const workbook = new ExcelJS.Workbook();
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  await workbook.xlsx.load(buffer as any);
+  await workbook.xlsx.load(buffer as unknown as Parameters<typeof workbook.xlsx.load>[0]);
 
   const sheets: ExtractedTableSheet[] = [];
   const allWarnings: string[] = [];
@@ -1021,16 +1105,14 @@ export async function parseXlsxBuffer(
     const isHiddenSheet = worksheet.state !== 'visible';
     if (isHiddenSheet) {
       allWarnings.push(
-        `Worksheet "${worksheet.name}" is marked as hidden (${worksheet.state}) in the source workbook.`
+        `Worksheet "${worksheet.name}" is marked as hidden (${worksheet.state}) in the source workbook.`,
       );
     }
 
-    const mergedCellRanges: string[] = Array.isArray(worksheet.model?.merges)
-      ? [...worksheet.model.merges]
-      : [];
+    const mergedCellRanges: string[] = Array.isArray(worksheet.model?.merges) ? [...worksheet.model.merges] : [];
     if (mergedCellRanges.length > 0) {
       allWarnings.push(
-        `Worksheet "${worksheet.name}" contains ${mergedCellRanges.length} merged cell range(s) (${mergedCellRanges.slice(0, 4).join(', ')}).`
+        `Worksheet "${worksheet.name}" contains ${mergedCellRanges.length} merged cell range(s) (${mergedCellRanges.slice(0, 4).join(', ')}).`,
       );
     }
 
@@ -1042,7 +1124,9 @@ export async function parseXlsxBuffer(
     let maxColCount = Math.min(worksheet.columnCount || 20, 80);
     const maxRowCount = Math.min(worksheet.rowCount || 0, 2000);
     if (worksheet.rowCount > 2000 || worksheet.columnCount > 80) {
-      allWarnings.push(`Only the first 2,000 rows and 80 columns of “${worksheet.name}” were read. Split that sheet into smaller files if you need the rest.`);
+      allWarnings.push(
+        `Only the first 2,000 rows and 80 columns of “${worksheet.name}” were read. Split that sheet into smaller files if you need the rest.`,
+      );
     }
 
     for (let r = 1; r <= maxRowCount; r++) {
@@ -1090,7 +1174,7 @@ export async function parseXlsxBuffer(
             } else {
               strVal = `=${formulaStr}`;
               allWarnings.push(
-                `Cell ${columnIndexToExcelAlpha(c - 1)}${r} in "${worksheet.name}" contains formula "=${formulaStr}" without a cached result value.`
+                `Cell ${columnIndexToExcelAlpha(c - 1)}${r} in "${worksheet.name}" contains formula "=${formulaStr}" without a cached result value.`,
               );
             }
           } else if ('richText' in val && Array.isArray(val.richText)) {
@@ -1108,9 +1192,7 @@ export async function parseXlsxBuffer(
     }
 
     if (hiddenRowIndices.size > 0) {
-      allWarnings.push(
-        `Worksheet "${worksheet.name}" contains ${hiddenRowIndices.size} hidden row(s).`
-      );
+      allWarnings.push(`Worksheet "${worksheet.name}" contains ${hiddenRowIndices.size} hidden row(s).`);
     }
 
     const sheetId = `xlsx_sheet_${sheetIdNum}`;
@@ -1141,7 +1223,7 @@ export async function parseXlsxBuffer(
 /**
  * Tokenizes a line of extracted PDF or OCR text into tabular cells if it resembles a specification row.
  */
-export function tokenizeTextLineIntoCells(line: string): string[] {
+function tokenizeTextLineIntoCells(line: string): string[] {
   const trimmed = line.trim();
   if (!trimmed) return [];
 
@@ -1166,7 +1248,7 @@ export function tokenizeTextLineIntoCells(line: string): string[] {
 
   // 4. Structured POM / BOM code line with single spaces: e.g. "POM-A01 Chest_Width 50.0 52.0 54.0"
   const pomPattern = trimmed.match(
-    /^([A-Z]{2,5}[-_]?[A-Z0-9]{1,5})\s+([A-Za-z][A-Za-z0-9\s/()_-]+?)\s+([+-]?\d+(?:\.\d+)?(?:\s+[+-]?\d+(?:\.\d+)?)+)$/
+    /^([A-Z]{2,5}[-_]?[A-Z0-9]{1,5})\s+([A-Za-z][A-Za-z0-9\s/()_-]+?)\s+([+-]?\d+(?:\.\d+)?(?:\s+[+-]?\d+(?:\.\d+)?)+)$/,
   );
   if (pomPattern) {
     const [, code, name, nums] = pomPattern;
@@ -1183,11 +1265,13 @@ export function tokenizeTextLineIntoCells(line: string): string[] {
 }
 
 function readTextTables(lines: string[], requireKnownHeader = false) {
-  const source = lines.map(text => ({ text, cells: tokenizeTextLineIntoCells(text) }))
-    .filter(line => line.cells.length >= 2);
+  const source = lines
+    .map((text) => ({ text, cells: tokenizeTextLineIntoCells(text) }))
+    .filter((line) => line.cells.length >= 2);
   if (!source.length) return { tables: [], ambiguousRows: 0 };
-  const headerIndices = source.flatMap((line, index) => isKnownSheetHeader(line.cells) ? [index] : []);
-  if (!headerIndices.length && !requireKnownHeader) headerIndices.push(findSheetHeader(source.map(line => line.cells)));
+  const headerIndices = source.flatMap((line, index) => (isKnownSheetHeader(line.cells) ? [index] : []));
+  if (!headerIndices.length && !requireKnownHeader)
+    headerIndices.push(findSheetHeader(source.map((line) => line.cells)));
   const tables: string[][][] = [];
   let ambiguousRows = 0;
   for (const [index, start] of headerIndices.entries()) {
@@ -1200,7 +1284,7 @@ function readTextTables(lines: string[], requireKnownHeader = false) {
       }
       // Pipes between cells can explicitly mark a blank first or last cell.
       // Leave out short rows whose empty cell cannot be located.
-      const explicitCells = line.text.includes('|') ? line.text.split('|').map(cell => cell.trim()) : [];
+      const explicitCells = line.text.includes('|') ? line.text.split('|').map((cell) => cell.trim()) : [];
       if (explicitCells.length === headings.length) rows.push(explicitCells);
       else ambiguousRows++;
     }
@@ -1248,9 +1332,7 @@ export async function parsePdfBuffer(buffer: Buffer): Promise<{
           if (item.height > 0) characterHeight = item.height;
           // PDF.js represents spacing between positioned cells as a wide space.
           // Keep visible column breaks without adding or changing cell values.
-          line += item.str === ' ' && item.width >= Math.max(10, characterHeight * 1.1)
-            ? '\t'
-            : item.str;
+          line += item.str === ' ' && item.width >= Math.max(10, characterHeight * 1.1) ? '\t' : item.str;
           if (item.hasEOL) {
             if (line.trim()) textLines.push(line.trim());
             line = '';
@@ -1261,10 +1343,8 @@ export async function parsePdfBuffer(buffer: Buffer): Promise<{
 
         // Some embedded fonts return control codes in place of visible characters.
         // Keep the page for inspection and require corrected text before using its rows.
-        const unreadableCharacters = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\uFFFD]/;
-        const needsCorrection = textLines.some(line => unreadableCharacters.test(line));
-        const displayLines = textLines.map(line => normalizePdfCjkGlyphs(line)
-          .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '\uFFFD'));
+        const needsCorrection = textLines.some((line) => hasControlCharacter(line, true));
+        const displayLines = textLines.map((line) => replaceControlCharacters(normalizePdfCjkGlyphs(line), '\uFFFD'));
         const hasDigitalTextLayer = displayLines.length > 0;
         let tables: PdfImportTable[] = [];
         let ambiguousRows = 0;
@@ -1274,25 +1354,34 @@ export async function parsePdfBuffer(buffer: Buffer): Promise<{
             ({ tables, ambiguousRows } = tagged);
           } else {
             const textItems = items.filter((item): item is TextItem => 'str' in item && Boolean(item.str.trim()));
-            const positioned = textItems.length >= 4 ? readPositionedPdfTables(
-              textItems,
-              await page.getOperatorList().catch(() => ({ fnArray: [], argsArray: [] })),
-              OPS,
-              isKnownSheetHeader,
-            ) : { tables: [], ambiguousRows: 0 };
+            const positioned =
+              textItems.length >= 4
+                ? readPositionedPdfTables(
+                    textItems,
+                    await page.getOperatorList().catch(() => ({ fnArray: [], argsArray: [] })),
+                    OPS,
+                    isKnownSheetHeader,
+                  )
+                : { tables: [], ambiguousRows: 0 };
             const hasPositionedRows = positioned.tables.length > 0 || positioned.ambiguousRows > 0;
-            const textual = readTextTables(displayLines.filter(line => line.includes('|') ||
-              (!hasPositionedRows && !tree && line.includes('\t'))), Boolean(tree));
-            tables = [...positioned.tables, ...textual.tables.map(rows => ({ rows }))];
+            const textual = readTextTables(
+              displayLines.filter((line) => line.includes('|') || (!hasPositionedRows && !tree && line.includes('\t'))),
+              Boolean(tree),
+            );
+            tables = [...positioned.tables, ...textual.tables.map((rows) => ({ rows }))];
             ambiguousRows = positioned.ambiguousRows + textual.ambiguousRows;
             if (!tables.length && tagged.hasTaggedTables) ambiguousRows = Math.max(ambiguousRows, tagged.ambiguousRows);
           }
         }
         if (needsCorrection) {
-          warnings.push(`Some characters on page ${pageNumber} couldn’t be read. Paste the correct chart text for that page before matching its rows.`);
+          warnings.push(
+            `Some characters on page ${pageNumber} couldn’t be read. Paste the correct chart text for that page before matching its rows.`,
+          );
         }
         if (ambiguousRows) {
-          warnings.push(`Some rows on page ${pageNumber} were left out because their columns couldn’t be matched. Compare the result with the original or paste corrected chart text.`);
+          warnings.push(
+            `Some rows on page ${pageNumber} were left out because their columns couldn’t be matched. Compare the result with the original or paste corrected chart text.`,
+          );
         }
         pdfPages.push({
           pageNumber,
@@ -1330,17 +1419,21 @@ export async function parsePdfBuffer(buffer: Buffer): Promise<{
     if (error instanceof InvalidPDFException || pdfPages.length === 0) {
       throw new Error('Couldn’t read this PDF. Open it and save a fresh copy, then choose that file.');
     }
-    throw new Error('Couldn’t read every page in this PDF. Save a fresh copy or export the chart as Excel or CSV, then try again.');
+    throw new Error(
+      'Couldn’t read every page in this PDF. Save a fresh copy or export the chart as Excel or CSV, then try again.',
+    );
   } finally {
     await task.destroy();
   }
 
-  const scannedPageCount = pdfPages.filter(page => !page.hasDigitalTextLayer).length;
+  const scannedPageCount = pdfPages.filter((page) => !page.hasDigitalTextLayer).length;
   if (scannedPageCount) {
-    warnings.push(`${scannedPageCount} of ${pdfPages.length} pages have no selectable text. Read the scan or paste the chart text for those pages.`);
+    warnings.push(
+      `${scannedPageCount} of ${pdfPages.length} pages have no selectable text. Read the scan or paste the chart text for those pages.`,
+    );
   }
   return {
-    detectedFormat: pdfPages.some(page => page.requiresOcrForText) ? 'pdf_scanned_or_mixed' : 'pdf_searchable',
+    detectedFormat: pdfPages.some((page) => page.requiresOcrForText) ? 'pdf_scanned_or_mixed' : 'pdf_searchable',
     pdfPages,
     sheets,
     warnings,
@@ -1368,9 +1461,7 @@ export function parseSvgForImport(rawSvg: string): {
   const warnings: string[] = [];
 
   if (audit.strippedThreats.length > 0) {
-    warnings.push(
-      `SVG security sanitizer stripped unsafe construct(s): ${audit.strippedThreats.join(', ')}.`
-    );
+    warnings.push(`SVG security sanitizer stripped unsafe construct(s): ${audit.strippedThreats.join(', ')}.`);
   }
 
   const svgTagMatch = clean.match(/<svg\b[^>]*>/i);
@@ -1402,7 +1493,7 @@ export function parseSvgForImport(rawSvg: string): {
   }
   if (unsupportedConstructs.length > 0) {
     warnings.push(
-      `SVG contains complex vector construct(s) (${unsupportedConstructs.join(', ')}) which are preserved in the visual reference layer.`
+      `SVG contains complex vector construct(s) (${unsupportedConstructs.join(', ')}) which are preserved in the visual reference layer.`,
     );
   }
 
@@ -1411,9 +1502,8 @@ export function parseSvgForImport(rawSvg: string): {
 
   // Extract <path>, <rect>, <circle>, <ellipse>, <line>, <polygon>
   const shapeRegex = /<(path|rect|circle|ellipse|line|polygon)\b[^>]*\/?>/gi;
-  let shapeMatch: RegExpExecArray | null;
   let idx = 1;
-  while ((shapeMatch = shapeRegex.exec(clean)) !== null) {
+  for (const shapeMatch of clean.matchAll(shapeRegex)) {
     const tagType = shapeMatch[1].toLowerCase();
     const tagStr = shapeMatch[0];
     const idAttr = extractAttr(tagStr, 'id') || `svg_imp_shape_${idx}`;
@@ -1558,9 +1648,8 @@ export function parseSvgForImport(rawSvg: string): {
 
   // Extract <text> elements into editable text objects & candidate callout annotations
   const textRegex = /<text\b([^>]*)>([\s\S]*?)<\/text>/gi;
-  let textMatch: RegExpExecArray | null;
   let textIdx = 1;
-  while ((textMatch = textRegex.exec(clean)) !== null) {
+  for (const textMatch of clean.matchAll(textRegex)) {
     const attrs = textMatch[1];
     const innerText = textMatch[2]
       .replace(/<[^>]+>/g, ' ')
@@ -1652,15 +1741,18 @@ export async function executeNonAiOcr(params: {
   extractedSheet?: ExtractedTableSheet;
 }> {
   if (params.signal?.aborted) throw new Error('Scan reading was cancelled.');
-  const manual = params.manualOverrideText !== undefined;
-  if (manual && params.manualOverrideText!.length > 60_000) {
+  const manualText = params.manualOverrideText;
+  const manual = manualText !== undefined;
+  if (manualText !== undefined && manualText.length > 60_000) {
     throw new Error('Paste at most 60,000 characters at a time.');
   }
   const page = params.pageNumber ?? 1;
   params.onProgress?.(10, manual ? 'Reading pasted text…' : 'Reading printed text…');
   let lines: OcrRecognitionLine[];
-  if (manual) {
-    lines = params.manualOverrideText!.split(/\r?\n/).filter(text => text.trim())
+  if (manualText !== undefined) {
+    lines = manualText
+      .split(/\r?\n/)
+      .filter((text) => text.trim())
       .map((text, lineIndex) => ({ text, lineIndex, confidencePct: null }));
   } else {
     try {
@@ -1676,19 +1768,22 @@ export async function executeNonAiOcr(params: {
   if (!lines.length) {
     warnings.push('No printed text was recognized. Attach the scan for reference or paste the chart text manually.');
   }
-  if (lines.some(line => line.confidencePct !== null && line.confidencePct < 75)) {
+  if (lines.some((line) => line.confidencePct !== null && line.confidencePct < 75)) {
     warnings.push('Some lines have low scan confidence. Check them against the original before importing.');
   }
-  const overallConfidencePct = manual || !lines.length
-    ? null
-    : Number((lines.reduce((sum, line) => sum + (line.confidencePct ?? 0), 0) / lines.length).toFixed(1));
+  const overallConfidencePct =
+    manual || !lines.length
+      ? null
+      : Number((lines.reduce((sum, line) => sum + (line.confidencePct ?? 0), 0) / lines.length).toFixed(1));
   params.onProgress?.(100, 'Text ready to review.');
 
   const recognizedText = lines.map((l) => l.text).join('\n');
-  const { tables, ambiguousRows } = readTextTables(lines.map(line => line.text));
+  const { tables, ambiguousRows } = readTextTables(lines.map((line) => line.text));
   const candidateRows = tables[0] ?? [];
   if (ambiguousRows) {
-    warnings.push('Some rows were left out because their columns couldn’t be matched. Use a | between every pair of cells, including blank cells.');
+    warnings.push(
+      'Some rows were left out because their columns couldn’t be matched. Use a | between every pair of cells, including blank cells.',
+    );
   }
   if (tables.length > 1) {
     warnings.push('The first chart is ready to match. Paste one chart at a time to review the others.');
@@ -1697,7 +1792,8 @@ export async function executeNonAiOcr(params: {
   const ocrResult = OcrExtractionResultSchema.parse({
     engineName: manual ? 'Manually entered text' : 'Tesseract',
     executedAt: new Date().toISOString(),
-    sourcePageOrRegion: params.sourcePageOrRegion ?? (params.mimeType === 'application/pdf' ? `Page ${page}` : 'Full image'),
+    sourcePageOrRegion:
+      params.sourcePageOrRegion ?? (params.mimeType === 'application/pdf' ? `Page ${page}` : 'Full image'),
     overallConfidencePct,
     recognizedText,
     userCorrectedText: params.manualOverrideText,
@@ -1752,11 +1848,16 @@ export async function parseUploadedDocumentBuffer(input: {
   const errors: string[] = [];
 
   if (formatCheck.detectedFormat === 'csv') {
-    const res = parseSpreadsheetText(formatCheck.csvText, { headerRowIndex: input.headerRowsBySheet?.get('csv_sheet_1') ?? input.headerRowIndex });
+    const res = parseSpreadsheetText(formatCheck.csvText, {
+      headerRowIndex: input.headerRowsBySheet?.get('csv_sheet_1') ?? input.headerRowIndex,
+    });
     sheets = res.sheets;
     warnings.push(...res.warnings);
   } else if (detectedFormat === 'xlsx') {
-    const res = await parseXlsxBuffer(input.buffer, { headerRowIndex: input.headerRowIndex, headerRowsBySheet: input.headerRowsBySheet });
+    const res = await parseXlsxBuffer(input.buffer, {
+      headerRowIndex: input.headerRowIndex,
+      headerRowsBySheet: input.headerRowsBySheet,
+    });
     sheets = res.sheets;
     warnings.push(...res.warnings);
   } else if (detectedFormat === 'pdf_searchable' || detectedFormat === 'pdf_scanned_or_mixed') {
@@ -1774,11 +1875,11 @@ export async function parseUploadedDocumentBuffer(input: {
   } else if (detectedFormat === 'runpack_archive') {
     const archive = backupRestoreService.parseAndVerifyArchive(input.buffer.toString('utf8'));
     warnings.push(
-      `Verified RUN APPAREL project archive "${archive.project.style.styleCode} — ${archive.project.style.styleName}" (checksum ${archive.checksumSha256Hex}). Ready to import as a new cloned project without overwriting existing projects.`
+      `Verified RUN APPAREL project archive "${archive.project.style.styleCode} — ${archive.project.style.styleName}" (checksum ${archive.checksumSha256Hex}). Ready to import as a new cloned project without overwriting existing projects.`,
     );
   } else if (detectedFormat === 'cad_reference_only') {
     warnings.push(
-      'Pattern CAD file (.dxf/.rul) verified for attachment & provenance archiving. Full ASTM/AAMA cutting-pattern geometry conversion is outside Version 1.'
+      'Pattern CAD file (.dxf/.rul) verified for attachment & provenance archiving. Full ASTM/AAMA cutting-pattern geometry conversion is outside Version 1.',
     );
   }
 
@@ -1814,16 +1915,34 @@ interface HeaderAliasRule {
 }
 
 function headingKey(value: string) {
-  return removeDirectionMarks(value).normalize('NFKC').replace(/[\u0640\u064b-\u0652\u0670]/gu, '')
-    .trim().toLowerCase().replace(/\s+/gu, ' ');
+  return removeDirectionMarks(value)
+    .normalize('NFKC')
+    .replace(/[\u0640\u064b-\u0652\u0670]/gu, '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/gu, ' ');
 }
 
 const supplierMeasurementCodes = [
-  'code mesure', 'code de mesure', 'código de medida', 'código de medición', '测量代码', 'رمز القياس', 'پیمائش کا کوڈ',
+  'code mesure',
+  'code de mesure',
+  'código de medida',
+  'código de medición',
+  '测量代码',
+  'رمز القياس',
+  'پیمائش کا کوڈ',
 ];
 const supplierMeasurementNames = [
-  'point de mesure', 'nom de la mesure', 'punto de medida', 'punto de medición', '测量部位', '测量项目',
-  'موضع القياس', 'نقطة القياس', 'پیمائش کی جگہ', 'پیمائش کا نام',
+  'point de mesure',
+  'nom de la mesure',
+  'punto de medida',
+  'punto de medición',
+  '测量部位',
+  '测量项目',
+  'موضع القياس',
+  'نقطة القياس',
+  'پیمائش کی جگہ',
+  'پیمائش کا نام',
 ];
 const MEASUREMENT_IDENTITY_HEADINGS = new Set([...supplierMeasurementCodes, ...supplierMeasurementNames]);
 
@@ -1849,30 +1968,73 @@ const DOMAIN_HEADER_RULES: Record<ImportTargetDomain, HeaderAliasRule[]> = {
     },
     {
       targetField: 'pom_measurement_method',
-      exactMatches: ['how to measure', 'measurement method', 'method', 'measuring instruction', 'méthode de mesure', 'método de medición',
-        '测量方法', 'طريقة القياس', 'پیمائش کا طریقہ'],
+      exactMatches: [
+        'how to measure',
+        'measurement method',
+        'method',
+        'measuring instruction',
+        'méthode de mesure',
+        'método de medición',
+        '测量方法',
+        'طريقة القياس',
+        'پیمائش کا طریقہ',
+      ],
       aliasPatterns: [/how\s*to\s*measure/i, /measure\s*method/i],
     },
     {
       targetField: 'pom_tolerance_minus',
       exactMatches: ['tol -', 'tol-', 'tolerance -', 'minus tol', 'tol minus', '- tol', '-tol', '下偏差'],
-      aliasPatterns: [/tol(erance)?\s*[-−]/i, /minus\s*tol/i, /^(?:tolérance|tolerancia|التفاوت|السماحية|قابل قبول فرق)\s*\(?\s*[-−]\s*\)?$/iu],
+      aliasPatterns: [
+        /tol(erance)?\s*[-−]/i,
+        /minus\s*tol/i,
+        /^(?:tolérance|tolerancia|التفاوت|السماحية|قابل قبول فرق)\s*\(?\s*[-−]\s*\)?$/iu,
+      ],
     },
     {
       targetField: 'pom_tolerance_plus',
       exactMatches: ['tol +', 'tol+', 'tolerance +', 'plus tol', 'tol plus', '+ tol', '+tol', '上偏差'],
-      aliasPatterns: [/tol(erance)?\s*\+/i, /plus\s*tol/i, /^(?:tolérance|tolerancia|التفاوت|السماحية|قابل قبول فرق)\s*\(?\s*\+\s*\)?$/iu],
+      aliasPatterns: [
+        /tol(erance)?\s*\+/i,
+        /plus\s*tol/i,
+        /^(?:tolérance|tolerancia|التفاوت|السماحية|قابل قبول فرق)\s*\(?\s*\+\s*\)?$/iu,
+      ],
     },
     {
       targetField: 'pom_tolerance_symmetric',
-      exactMatches: ['tol', 'tolerance', 'tol +/-', 'tol ±', '+/-', '±', 'tolérance', 'tolerancia', '公差', '尺寸公差',
-        'التفاوت', 'السماحية', 'قابل قبول فرق'],
+      exactMatches: [
+        'tol',
+        'tolerance',
+        'tol +/-',
+        'tol ±',
+        '+/-',
+        '±',
+        'tolérance',
+        'tolerancia',
+        '公差',
+        '尺寸公差',
+        'التفاوت',
+        'السماحية',
+        'قابل قبول فرق',
+      ],
       aliasPatterns: [/^tol(erance)?(\s*(\+\/-|±))?$/i],
     },
     {
       targetField: 'pom_unit',
-      exactMatches: ['unit', 'uom', 'units', 'measure unit', 'unité', 'unité de mesure', 'unidad', 'unidad de medida', '单位', '计量单位',
-        'وحدة القياس', 'پیمائش کی اکائی', 'اکائی'],
+      exactMatches: [
+        'unit',
+        'uom',
+        'units',
+        'measure unit',
+        'unité',
+        'unité de mesure',
+        'unidad',
+        'unidad de medida',
+        '单位',
+        '计量单位',
+        'وحدة القياس',
+        'پیمائش کی اکائی',
+        'اکائی',
+      ],
       aliasPatterns: [/^(unit|uom)s?$/i],
     },
     {
@@ -1892,7 +2054,17 @@ const DOMAIN_HEADER_RULES: Record<ImportTargetDomain, HeaderAliasRule[]> = {
     },
     {
       targetField: 'pom_notes',
-      exactMatches: ['notes', 'remarks', 'comments', 'pom notes', 'remarques', 'observaciones', '备注', 'ملاحظات', 'نوٹس'],
+      exactMatches: [
+        'notes',
+        'remarks',
+        'comments',
+        'pom notes',
+        'remarques',
+        'observaciones',
+        '备注',
+        'ملاحظات',
+        'نوٹس',
+      ],
       aliasPatterns: [/^(notes|remarks|comments)$/i],
     },
   ],
@@ -2059,10 +2231,208 @@ const DOMAIN_HEADER_RULES: Record<ImportTargetDomain, HeaderAliasRule[]> = {
       aliasPatterns: [/^(colou?r(?:way)?|planning)\s+status$/i],
     },
   ],
-  artwork_decoration: [],
-  labels_packaging: [],
-  quality: [],
-  project_metadata: [],
+  artwork_decoration: [
+    {
+      targetField: 'artwork_code',
+      exactMatches: ['artwork code', 'art code', 'decoration code', 'graphic code', 'print code', 'code'],
+      aliasPatterns: [/^(art(work)?|decoration|graphic|print)\s*code$/i],
+    },
+    {
+      targetField: 'artwork_name',
+      exactMatches: ['artwork name', 'artwork', 'decoration', 'graphic', 'graphic name', 'print name', 'logo', 'name'],
+      aliasPatterns: [/^(art(work)?|decoration|graphic|print|logo)(\s*name)?$/i],
+    },
+    {
+      targetField: 'artwork_method',
+      exactMatches: ['method', 'print method', 'decoration method', 'technique', 'application', 'type'],
+      aliasPatterns: [/(print|decoration|art(work)?)\s*(method|technique|type)|^method$|^technique$/i],
+    },
+    {
+      targetField: 'artwork_placement',
+      exactMatches: ['placement', 'print placement', 'location', 'position', 'artwork placement'],
+      aliasPatterns: [/placement|location|position/i],
+    },
+    {
+      targetField: 'artwork_dimensions',
+      exactMatches: ['dimensions', 'size', 'artwork size', 'print size', 'width x height', 'dimensions spec'],
+      aliasPatterns: [/dimension|size|width.*height/i],
+    },
+    {
+      targetField: 'artwork_colors',
+      exactMatches: [
+        'colors',
+        'colours',
+        'artwork colors',
+        'artwork colours',
+        'ink colors',
+        'pantone',
+        'colorway note',
+      ],
+      aliasPatterns: [/colou?rs?|ink|pantone/i],
+    },
+    {
+      targetField: 'artwork_notes',
+      exactMatches: ['notes', 'production notes', 'remarks', 'comments', 'instructions'],
+      aliasPatterns: [/^(production\s*)?(notes|remarks|comments|instructions)$/i],
+    },
+  ],
+  labels_packaging: [
+    {
+      targetField: 'label_type',
+      exactMatches: ['label type', 'type', 'label', 'packaging type', 'item type', 'label name'],
+      aliasPatterns: [/^(label|packaging|packing)(\s*type|\s*name)?$|^type$/i],
+    },
+    {
+      targetField: 'label_material',
+      exactMatches: ['label material', 'material', 'substrate', 'fabric'],
+      aliasPatterns: [/^(label\s*)?(material|substrate)$/i],
+    },
+    {
+      targetField: 'label_placement',
+      exactMatches: ['placement', 'label placement', 'location', 'position'],
+      aliasPatterns: [/placement|location|position/i],
+    },
+    {
+      targetField: 'label_attachment_method',
+      exactMatches: ['attachment', 'attachment method', 'sewing method', 'application', 'how attached'],
+      aliasPatterns: [/attach(ment)?|sewing\s*method|application/i],
+    },
+    {
+      targetField: 'label_care_content_text',
+      exactMatches: [
+        'care text',
+        'care instructions',
+        'care or content text',
+        'content text',
+        'care label text',
+        'wording',
+        'text',
+      ],
+      aliasPatterns: [/care|content\s*text|wording/i],
+    },
+    {
+      targetField: 'label_country_of_origin',
+      exactMatches: ['country of origin', 'origin', 'coo', 'made in'],
+      aliasPatterns: [/country\s*of\s*origin|\bcoo\b|made\s*in/i],
+    },
+    {
+      targetField: 'label_dimensions',
+      exactMatches: ['dimensions', 'size', 'label size', 'dimensions spec'],
+      aliasPatterns: [/dimension|size/i],
+    },
+    {
+      targetField: 'label_notes',
+      exactMatches: ['notes', 'remarks', 'comments', 'packing notes'],
+      aliasPatterns: [/^(packing\s*)?(notes|remarks|comments)$/i],
+    },
+  ],
+  quality: [
+    {
+      targetField: 'quality_code',
+      exactMatches: ['qc code', 'quality code', 'test code', 'check code', 'code'],
+      aliasPatterns: [/^(qc|quality|test|check)\s*code$/i],
+    },
+    {
+      targetField: 'quality_category',
+      exactMatches: ['category', 'test category', 'quality category', 'check type', 'type'],
+      aliasPatterns: [/^(quality|test|check)?\s*category$/i],
+    },
+    {
+      targetField: 'quality_required_spec',
+      exactMatches: [
+        'required specification',
+        'requirement',
+        'specification',
+        'quality requirement',
+        'check',
+        'parameter',
+        'name',
+      ],
+      aliasPatterns: [/required\s*spec|requirement|parameter|quality\s*check/i],
+    },
+    {
+      targetField: 'quality_planned_test',
+      exactMatches: ['planned test', 'test', 'test name', 'lab test', 'inspection'],
+      aliasPatterns: [/planned\s*test|lab\s*test|^test(\s*name)?$/i],
+    },
+    {
+      targetField: 'quality_test_method',
+      exactMatches: ['test method', 'standard', 'test standard', 'iso standard', 'method', 'astm'],
+      aliasPatterns: [/test\s*(method|standard)|^standard$|\biso\b|\bastm\b/i],
+    },
+    {
+      targetField: 'quality_acceptance_criteria',
+      exactMatches: ['acceptance criteria', 'pass criteria', 'criteria', 'target', 'tolerance', 'standard limit'],
+      aliasPatterns: [/acceptance|pass\s*criteria|criteria|limit/i],
+    },
+    {
+      targetField: 'quality_actual_result',
+      exactMatches: ['actual result', 'result', 'test result', 'observed result'],
+      aliasPatterns: [/actual\s*result|test\s*result|^result$/i],
+    },
+    {
+      targetField: 'quality_notes',
+      exactMatches: ['notes', 'remarks', 'comments'],
+      aliasPatterns: [/^(notes|remarks|comments)$/i],
+    },
+  ],
+  project_metadata: [
+    {
+      targetField: 'style_code',
+      exactMatches: ['style code', 'style #', 'style no', 'style number', 'sku', 'code'],
+      aliasPatterns: [/^style\s*(code|#|no\.?|number)$|^sku$/i],
+    },
+    {
+      targetField: 'style_name',
+      exactMatches: ['style name', 'product name', 'style', 'garment name', 'title', 'name'],
+      aliasPatterns: [/^(style|product|garment)\s*name$/i],
+    },
+    {
+      targetField: 'style_season',
+      exactMatches: ['season', 'collection', 'season or collection', 'drop'],
+      aliasPatterns: [/season|collection/i],
+    },
+    {
+      targetField: 'style_customer_reference',
+      exactMatches: ['customer reference', 'customer ref', 'reference', 'buyer ref', 'po ref'],
+      aliasPatterns: [/(customer|buyer|client)\s*ref(erence)?|^reference$/i],
+    },
+    {
+      targetField: 'style_subcategory',
+      exactMatches: ['subcategory', 'product subcategory', 'product type', 'garment type'],
+      aliasPatterns: [/sub\s*category|(product|garment)\s*type/i],
+    },
+    {
+      targetField: 'style_summary',
+      exactMatches: ['product summary', 'summary', 'description', 'style description'],
+      aliasPatterns: [/^(product\s*)?summary$|^(style\s*)?description$/i],
+    },
+    {
+      targetField: 'style_intended_use',
+      exactMatches: ['intended use', 'end use', 'use case', 'sport', 'activity'],
+      aliasPatterns: [/intended\s*use|end\s*use/i],
+    },
+    {
+      targetField: 'style_fit_description',
+      exactMatches: ['fit', 'fit description', 'block', 'silhouette'],
+      aliasPatterns: [/^fit(\s*description)?$|silhouette/i],
+    },
+    {
+      targetField: 'style_target_gender',
+      exactMatches: ['gender', 'target gender', 'target gender or fit', 'department', 'size group'],
+      aliasPatterns: [/gender|department/i],
+    },
+    {
+      targetField: 'style_country_of_origin',
+      exactMatches: ['country of origin', 'made in', 'origin', 'coo'],
+      aliasPatterns: [/country\s*of\s*origin|made\s*in|\bcoo\b/i],
+    },
+    {
+      targetField: 'style_technical_notes',
+      exactMatches: ['technical notes', 'notes', 'remarks', 'comments'],
+      aliasPatterns: [/^(technical\s*)?(notes|remarks|comments)$/i],
+    },
+  ],
   drawing_svg_or_reference: [],
 };
 
@@ -2105,27 +2475,39 @@ function headerWithoutUnit(header: string) {
 
 function sizeHeading(header: string) {
   return headingKey(headerWithoutUnit(header))
-    .replace(/^(?:(?:size|taille|talla|المقاس|مقاس|سائز)\s+|(?:尺码|尺碼)\s*)/iu, '').toUpperCase();
+    .replace(/^(?:(?:size|taille|talla|المقاس|مقاس|سائز)\s+|(?:尺码|尺碼)\s*)/iu, '')
+    .toUpperCase();
 }
 
 function readGroupedMeasurementHeader(
-  grid: string[][], firstRow: number, mergedRanges: string[], hiddenRows?: ReadonlySet<number>
+  grid: string[][],
+  firstRow: number,
+  mergedRanges: string[],
+  hiddenRows?: ReadonlySet<number>,
 ) {
   const upper = grid[firstRow];
   const lower = grid[firstRow + 1];
   if (!upper || !lower || hiddenRows?.has(firstRow) || hiddenRows?.has(firstRow + 1)) return;
 
-  const names = DOMAIN_HEADER_RULES.measurements_pom.filter(rule =>
-    rule.targetField === 'pom_code' || rule.targetField === 'pom_name');
+  const names = DOMAIN_HEADER_RULES.measurements_pom.filter(
+    (rule) => rule.targetField === 'pom_code' || rule.targetField === 'pom_name',
+  );
   const identityColumns = upper.flatMap((cell, index) => {
     const heading = headingKey(cell);
-    return names.some(rule => rule.exactMatches.includes(heading) || rule.aliasPatterns.some(pattern => pattern.test(heading)))
-      ? [index] : [];
+    return names.some(
+      (rule) => rule.exactMatches.includes(heading) || rule.aliasPatterns.some((pattern) => pattern.test(heading)),
+    )
+      ? [index]
+      : [];
   });
-  if (!identityColumns.length || identityColumns.some(index => {
-    const value = headingKey(lower[index] ?? '');
-    return value && value !== headingKey(upper[index]);
-  })) return;
+  if (
+    !identityColumns.length ||
+    identityColumns.some((index) => {
+      const value = headingKey(lower[index] ?? '');
+      return value && value !== headingKey(upper[index]);
+    })
+  )
+    return;
 
   const columnIndex = (letters: string) =>
     [...letters].reduce((index, letter) => 26 * index + letter.charCodeAt(0) - 64, 0) - 1;
@@ -2148,10 +2530,16 @@ function readGroupedMeasurementHeader(
     const groupName = headingKey(headerWithoutUnit(group));
     const unitOnly = readSupplierMeasurementUnit(group);
     const unit = unitOnly ?? measurementHeadingUnit(group);
-    const sizeGroup = unitOnly ||
-      /^(?:(?:finished garment|garment) )?(?:sizes?|size range|size measurements?|measurements?|dimensions?)(?: values)?$/.test(groupName) ||
+    const sizeGroup =
+      unitOnly ||
+      /^(?:(?:finished garment|garment) )?(?:sizes?|size range|size measurements?|measurements?|dimensions?)(?: values)?$/.test(
+        groupName,
+      ) ||
       /^(?:tailles?|tallas?|尺码|尺碼|成衣尺寸|المقاسات|المقاس|سائز)$/u.test(groupName);
-    const toleranceGroup = /^(?:tol|tolerances?|tolérances?|tolerancias?|(?:尺寸)?公差|التفاوت|السماحية|قابل قبول فرق)(?:\s*(?:\+\/-|±))?$/u.test(groupName);
+    const toleranceGroup =
+      /^(?:tol|tolerances?|tolérances?|tolerancias?|(?:尺寸)?公差|التفاوت|السماحية|قابل قبول فرق)(?:\s*(?:\+\/-|±))?$/u.test(
+        groupName,
+      );
     for (let column = start; column <= end; column++) {
       const leaf = lower[column]?.trim();
       if (!leaf) continue;
@@ -2176,13 +2564,19 @@ function readGroupedMeasurementHeader(
       headings[column] = declared ? `${name} (${declared})` : name;
     }
   }
-  if (sizes.length < 2 || !grid.slice(firstRow + 2).some((row, index) =>
-    !hiddenRows?.has(firstRow + 2 + index) && identityColumns.some(column => row[column]?.trim()) &&
-    sizes.some(column => {
-      const number = parseNumericMeasurementToken(row[column] ?? '');
-      return number.numericValue !== null || number.needsNumberStyle;
-    })
-  )) return;
+  if (
+    sizes.length < 2 ||
+    !grid.slice(firstRow + 2).some(
+      (row, index) =>
+        !hiddenRows?.has(firstRow + 2 + index) &&
+        identityColumns.some((column) => row[column]?.trim()) &&
+        sizes.some((column) => {
+          const number = parseNumericMeasurementToken(row[column] ?? '');
+          return number.numericValue !== null || number.needsNumberStyle;
+        }),
+    )
+  )
+    return;
   return { firstRow, headers: headings, conflicts };
 }
 
@@ -2191,7 +2585,7 @@ function findSheetHeader(grid: string[][], hiddenRows?: ReadonlySet<number>) {
   let firstWithText = -1;
   for (let index = 0; index < Math.min(grid.length, 60); index++) {
     if (hiddenRows?.has(index)) continue;
-    const headers = new Set(grid[index].map(value => value.trim().toLowerCase()).filter(Boolean));
+    const headers = new Set(grid[index].map((value) => value.trim().toLowerCase()).filter(Boolean));
     if (headers.size && firstWithText < 0) firstWithText = index;
     if (headers.size < 2) continue;
     if (firstWithColumns < 0) firstWithColumns = index;
@@ -2201,11 +2595,15 @@ function findSheetHeader(grid: string[][], hiddenRows?: ReadonlySet<number>) {
 }
 
 function isKnownSheetHeader(cells: string[]) {
-  const headings = new Set(cells.map(value => headingKey(headerWithoutUnit(value))).filter(Boolean));
-  return (Object.entries(DOMAIN_HEADER_RULES)).some(([domain, rules]) => {
-    const namedFields = rules.filter(rule => rule.exactMatches.some(name => headings.has(name))).length;
-    return namedFields >= 2 || (domain === 'measurements_pom' && namedFields === 1 &&
-      [...headings].some(header => STANDARD_SIZE_CODES.has(normalizeDecimalDigits(sizeHeading(header)))));
+  const headings = new Set(cells.map((value) => headingKey(headerWithoutUnit(value))).filter(Boolean));
+  return Object.entries(DOMAIN_HEADER_RULES).some(([domain, rules]) => {
+    const namedFields = rules.filter((rule) => rule.exactMatches.some((name) => headings.has(name))).length;
+    return (
+      namedFields >= 2 ||
+      (domain === 'measurements_pom' &&
+        namedFields === 1 &&
+        [...headings].some((header) => STANDARD_SIZE_CODES.has(normalizeDecimalDigits(sizeHeading(header)))))
+    );
   });
 }
 
@@ -2213,22 +2611,38 @@ function isKnownSheetHeader(cells: string[]) {
  * Proposes deterministic, rule-based column mappings for an extracted table sheet.
  * Never guesses; unmatched columns default to `unmapped_ignore`.
  */
+function inferDomainFromCandidateTableType(
+  candidateTableType: ExtractedTableSheet['candidateTableType'],
+): ImportTargetDomain {
+  switch (candidateTableType) {
+    case 'bom_table':
+      return 'bom';
+    case 'materials_table':
+      return 'materials';
+    case 'construction_table':
+      return 'construction';
+    case 'colorways_table':
+      return 'colorways';
+    case 'artwork_table':
+      return 'artwork_decoration';
+    case 'labels_packaging_table':
+      return 'labels_packaging';
+    case 'quality_table':
+      return 'quality';
+    case 'project_metadata_table':
+      return 'project_metadata';
+    default:
+      return 'measurements_pom';
+  }
+}
+
 export function proposeColumnMappings(params: {
   sheet: ExtractedTableSheet;
   targetDomain?: ImportTargetDomain;
   project?: TechPackProject;
 }): ImportMappingConfiguration {
   const inferredDomain: ImportTargetDomain =
-    params.targetDomain ??
-    (params.sheet.candidateTableType === 'bom_table'
-      ? 'bom'
-      : params.sheet.candidateTableType === 'materials_table'
-        ? 'materials'
-        : params.sheet.candidateTableType === 'construction_table'
-          ? 'construction'
-          : params.sheet.candidateTableType === 'colorways_table'
-            ? 'colorways'
-            : 'measurements_pom');
+    params.targetDomain ?? inferDomainFromCandidateTableType(params.sheet.candidateTableType);
 
   const rulesForDomain = DOMAIN_HEADER_RULES[inferredDomain] ?? [];
   const projectSizeCodes = new Map<string, Set<string>>();
@@ -2253,7 +2667,12 @@ export function proposeColumnMappings(params: {
   const usedSizeCodes = new Set<string>();
   const columnRules: ColumnMappingRule[] = params.sheet.headers.map((header, colIdx) => {
     if (params.sheet.headingUnitConflictColumns?.includes(colIdx)) {
-      return { sourceColIndex: colIdx, sourceHeader: header, targetField: 'needs_review_hold', matchedByRule: 'unmatched' };
+      return {
+        sourceColIndex: colIdx,
+        sourceHeader: header,
+        targetField: 'needs_review_hold',
+        matchedByRule: 'unmatched',
+      };
     }
     const original = params.sheet.originalHeaders?.[colIdx] ?? header;
     const cleanHeader = inferredDomain === 'measurements_pom' ? headerWithoutUnit(original) : original.trim();
@@ -2263,13 +2682,19 @@ export function proposeColumnMappings(params: {
     // 1. In POM domain, check if header matches a project size code or standard size code
     if (inferredDomain === 'measurements_pom') {
       const digits = normalizeDecimalDigits(upperHeader);
-      const matches = projectSizeCodes.get(upperHeader) ?? projectDigitCodes.get(digits) ?? projectSizeLabels.get(digits);
+      const matches =
+        projectSizeCodes.get(upperHeader) ?? projectDigitCodes.get(digits) ?? projectSizeLabels.get(digits);
       if (matches && matches.size > 1) {
-        return { sourceColIndex: colIdx, sourceHeader: header, targetField: 'needs_review_hold', matchedByRule: 'unmatched' };
+        return {
+          sourceColIndex: colIdx,
+          sourceHeader: header,
+          targetField: 'needs_review_hold',
+          matchedByRule: 'unmatched',
+        };
       }
       const matchedProjectSize = matches?.values().next().value;
-      const sizeCode = matchedProjectSize ?? (STANDARD_SIZE_CODES.has(digits)
-        ? digits === 'ONE SIZE' ? 'OS' : digits : undefined);
+      const sizeCode =
+        matchedProjectSize ?? (STANDARD_SIZE_CODES.has(digits) ? (digits === 'ONE SIZE' ? 'OS' : digits) : undefined);
       if (sizeCode) {
         const repeated = usedSizeCodes.has(sizeCode);
         usedSizeCodes.add(sizeCode);
@@ -2331,24 +2756,232 @@ export function proposeColumnMappings(params: {
   };
 }
 
+function normalizeDecorationMethod(raw: string): { method: DecorationMethod; customMethodLabel?: string } {
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[\s/-]+/g, '_');
+  const direct = DecorationMethodSchema.safeParse(cleaned);
+  if (direct.success) return { method: direct.data };
+  if (/screen|silk/.test(cleaned)) return { method: 'screen_print' };
+  if (/heat|vinyl|htv/.test(cleaned)) return { method: 'heat_transfer' };
+  if (/sublim/.test(cleaned)) return { method: 'sublimation' };
+  if (/embroider/.test(cleaned)) return { method: 'embroidery' };
+  if (/\bdtg\b|direct_to_garment/.test(cleaned)) return { method: 'other', customMethodLabel: 'DTG' };
+  if (/\bdtf\b|direct_to_film/.test(cleaned)) return { method: 'heat_transfer', customMethodLabel: 'DTF' };
+  if (/silicon|silicone|puff|hd_print/.test(cleaned)) return { method: 'silicon_print' };
+  if (/woven_patch/.test(cleaned)) return { method: 'woven_patch' };
+  if (/patch|badge/.test(cleaned)) return { method: 'patch' };
+  if (/applique/.test(cleaned)) return { method: 'applique' };
+  if (/reflect/.test(cleaned)) return { method: 'reflective_transfer' };
+  if (/deboss|emboss/.test(cleaned)) return { method: 'deboss_emboss' };
+  return { method: 'other', customMethodLabel: raw.trim().slice(0, 120) || undefined };
+}
+
+type LabelPackagingType = LabelPackagingSpec['type'];
+
+function normalizeLabelPackagingType(raw: string): { type: LabelPackagingType; customLabelTypeLabel?: string } {
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[\s/-]+/g, '_');
+  const direct = LabelPackagingSpecSchema.shape.type.safeParse(cleaned);
+  if (direct.success) return { type: direct.data };
+  if (/main|brand|neck/.test(cleaned)) return { type: 'main_brand_label' };
+  if (/size/.test(cleaned)) return { type: 'size_label' };
+  if (/care/.test(cleaned)) return { type: 'care_content_label' };
+  if (/compos|fiber|fibre|content/.test(cleaned)) return { type: 'composition_label' };
+  if (/origin|coo|made_in/.test(cleaned)) return { type: 'country_of_origin_label' };
+  if (/hang_?tag|swing_?tag/.test(cleaned)) return { type: 'hangtag' };
+  if (/poly_?bag|bag/.test(cleaned)) return { type: 'polybag' };
+  if (/carton|box|pack/.test(cleaned)) return { type: 'carton_packing' };
+  if (/compliance|legal|regulat/.test(cleaned)) return { type: 'regional_compliance' };
+  return { type: 'custom_label', customLabelTypeLabel: raw.trim().slice(0, 120) || undefined };
+}
+
+function normalizeQualityCategory(raw: string): QualityRequirementCategory {
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[\s/-]+/g, '_');
+  const direct = QualityRequirementCategorySchema.safeParse(cleaned);
+  if (direct.success) return direct.data;
+  if (/dimens|measur/.test(cleaned)) return 'dimensional_inspection';
+  if (/toleran/.test(cleaned)) return 'tolerance_checks';
+  if (/seam|tensile|strength/.test(cleaned)) return 'seam_strength';
+  if (/stitch/.test(cleaned)) return 'stitch_quality';
+  if (/fabric|pilling|abrasion|gsm/.test(cleaned)) return 'fabric_performance';
+  if (/colou?rfast|crock|rub|wash_fast/.test(cleaned)) return 'colorfastness';
+  if (/shrink|stability|skew|torque/.test(cleaned)) return 'shrinkage';
+  if (/print|wash_durab|cracking/.test(cleaned)) return 'print_durability';
+  if (/art|logo|placement/.test(cleaned)) return 'artwork_placement';
+  if (/label|care/.test(cleaned)) return 'label_accuracy';
+  if (/attach|pull|button|zip|trim/.test(cleaned)) return 'component_attachment';
+  if (/pack|carton|polybag/.test(cleaned)) return 'packaging_inspection';
+  return 'visual_workmanship';
+}
+
+function normalizeTargetGender(raw: string): TechPackProject['style']['targetGenderOrFit'] | null {
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[\s/-]+/g, '_');
+  const direct = StyleIdentificationSchema.shape.targetGenderOrFit.safeParse(cleaned);
+  if (direct.success) return direct.data;
+  if (/unisex|all/.test(cleaned)) return 'unisex';
+  if (/men|male/.test(cleaned)) return 'mens';
+  if (/women|female|ladies/.test(cleaned)) return 'womens';
+  if (/youth|kid|child|junior/.test(cleaned)) return 'youth';
+  if (/one_size|accessory|os/.test(cleaned)) return 'accessory_one_size';
+  if (/n_a|not_applicable|none/.test(cleaned)) return 'not_applicable';
+  return null;
+}
+
+/**
+ * Proposes per-sheet mappings for an entire parsed workbook.
+ * Unrecognized (`generic_unclassified`), hidden, or empty sheets are marked skipped (`included: false`) by default.
+ */
+export function proposeWorkbookSheetMappings(params: {
+  parsedDoc: ParsedImportDocument;
+  project?: TechPackProject;
+}): SuggestedWorkbookSheetMapping[] {
+  return params.parsedDoc.sheets.map((sheet) => {
+    const mappingConfig = proposeColumnMappings({ sheet, project: params.project });
+    const recognized = sheet.candidateTableType !== 'generic_unclassified';
+    const included = !sheet.isHiddenSheet && sheet.totalRowCount > 0 && recognized;
+    return SuggestedWorkbookSheetMappingSchema.parse({
+      sheetId: sheet.sheetId,
+      sheetName: sheet.sheetName,
+      included,
+      isHiddenSheet: sheet.isHiddenSheet,
+      totalRowCount: sheet.totalRowCount,
+      candidateTableType: sheet.candidateTableType,
+      candidateConfidenceReason: sheet.candidateConfidenceReason,
+      mappingConfig,
+    });
+  });
+}
+
+function inferCategoryFromText(text: string): ProductCategoryId | null {
+  const lower = text.toLowerCase();
+  if (/hoodie|sweatshirt|fleece|pullover/.test(lower)) return 'hoodies_sweatshirts';
+  if (/jacket|shell|coat|puffer|windbreaker|outerwear|parka/.test(lower)) return 'jackets_outerwear';
+  if (/jersey|uniform|kit/.test(lower)) return 'jerseys_uniforms';
+  if (/short|trouser|pant|legging|jogger|tight/.test(lower)) return 'shorts_trousers_leggings';
+  if (/active|compression|bra|base\s*layer/.test(lower)) return 'activewear_compression';
+  if (/train|warm\s*up|track/.test(lower)) return 'training_apparel';
+  if (/cap|hat|visor|beanie|headband/.test(lower)) return 'caps_headwear';
+  if (/bag|pack|duffel|tote/.test(lower)) return 'bags_packs';
+  if (/sock|glove|sleeve|scarf|accessor/.test(lower)) return 'sewn_accessories';
+  if (/tee|t-?shirt|polo|crew/.test(lower)) return 'tshirts_polos';
+  return null;
+}
+
+/**
+ * Extracts minimal pack identity defaults from an uploaded document for onboarding
+ * without requiring a pre-existing project.
+ */
+export function inspectOnboardingImportDocument(parsedDoc: ParsedImportDocument): OnboardingImportInspection {
+  const baseName = parsedDoc.fileName
+    .replace(/\.[^.]+$/, '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  let suggestedStyleName = baseName
+    ? baseName.replace(/\b\w/g, (ch) => ch.toUpperCase()).slice(0, 120)
+    : 'Imported Tech Pack';
+  let suggestedStyleCode =
+    baseName
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 32) || 'IMP-STYLE-01';
+  let suggestedSeason = '';
+  let suggestedCategoryId: ProductCategoryId | null = inferCategoryFromText(baseName);
+  let suggestedUnit: MeasurementUnit | null = null;
+
+  const metaSheet = parsedDoc.sheets.find(
+    (sheet) => !sheet.isHiddenSheet && sheet.totalRowCount > 0 && sheet.candidateTableType === 'project_metadata_table',
+  );
+  if (metaSheet) {
+    const mapping = proposeColumnMappings({ sheet: metaSheet, targetDomain: 'project_metadata' });
+    const firstRow = metaSheet.rows[0];
+    if (firstRow) {
+      const getVal = (field: ColumnMappingTargetField) => {
+        const rule = mapping.columnRules.find((r) => r.targetField === field);
+        if (!rule) return '';
+        return firstRow.cells.find((c) => c.colIndex === rule.sourceColIndex)?.rawValue.trim() ?? '';
+      };
+      const code = getVal('style_code');
+      const name = getVal('style_name');
+      const season = getVal('style_season');
+      const subcat = getVal('style_subcategory');
+      const summary = getVal('style_summary');
+      if (code) suggestedStyleCode = code.slice(0, 48);
+      if (name) suggestedStyleName = name.slice(0, 140);
+      if (season) suggestedSeason = season.slice(0, 64);
+      suggestedCategoryId = inferCategoryFromText(`${name} ${subcat} ${summary}`) ?? suggestedCategoryId;
+    }
+  }
+
+  for (const sheet of parsedDoc.sheets) {
+    if (sheet.candidateTableType === 'pom_wide_matrix' || sheet.candidateTableType === 'pom_long_table') {
+      for (const h of sheet.originalHeaders ?? sheet.headers) {
+        const u = measurementHeadingUnit(h);
+        if (u) {
+          suggestedUnit = u;
+          break;
+        }
+      }
+      if (suggestedUnit) break;
+    }
+  }
+
+  return OnboardingImportInspectionSchema.parse({
+    fileName: parsedDoc.fileName,
+    detectedFormat: parsedDoc.detectedFormat,
+    suggestedStyleName,
+    suggestedStyleCode,
+    suggestedCategoryId,
+    suggestedSeason,
+    suggestedUnit,
+    sheetCount: parsedDoc.sheets.length,
+    sheets: parsedDoc.sheets.map((sheet) => ({
+      sheetId: sheet.sheetId,
+      sheetName: sheet.sheetName,
+      rowCount: sheet.totalRowCount,
+      suggestedDomain: inferDomainFromCandidateTableType(sheet.candidateTableType),
+      recognized: sheet.candidateTableType !== 'generic_unclassified',
+    })),
+    warnings: parsedDoc.warnings,
+  });
+}
+
 // ============================================================================
 // 10. DRY-RUN RECONCILIATION PREVIEW & UNIT VERIFICATION ENGINE (Prompt 07 §§11, 14–16)
 // ============================================================================
 
 function parseImportNumber(token: string, raw: string, numberStyle: ImportNumberStyle = 'auto', native = false) {
   const value = native && token ? Number(token) : readMeasurementNumber(token, numberStyle);
-  if (value === 'ambiguous') return {
-    numericValue: null, needsNumberStyle: true,
-    error: `“${raw}” has two possible meanings. Choose the number format in Match fields, or rewrite the number in the file.`,
-  };
-  if (value === null || !Number.isFinite(value)) return {
-    numericValue: null, error: `“${raw}” is not a valid number for the chosen format.`,
-  };
+  if (value === 'ambiguous')
+    return {
+      numericValue: null,
+      needsNumberStyle: true,
+      error: `“${raw}” has two possible meanings. Choose the number format in Match fields, or rewrite the number in the file.`,
+    };
+  if (value === null || !Number.isFinite(value))
+    return {
+      numericValue: null,
+      error: `“${raw}” is not a valid number for the chosen format.`,
+    };
   return { numericValue: value };
 }
 
-function readImportedFibers(raw: string, numberStyle?: ImportNumberStyle):
-  { fibers: FiberComponent[] } | { error: string } {
+function readImportedFibers(
+  raw: string,
+  numberStyle?: ImportNumberStyle,
+): { fibers: FiberComponent[] } | { error: string } {
   const hasPercent = /[%％٪]/u;
   if (!hasPercent.test(raw)) return { fibers: [] };
 
@@ -2378,8 +3011,8 @@ function fabricBlendMatches(material: MaterialSpec, fibers: FiberComponent[], de
   const normalizeName = (text: string) => text.normalize('NFC').trim().replace(/\s+/gu, ' ').toLowerCase();
   if (material.compositionFibers.length !== fibers.length) return false;
   if (fibers.length === 0) return normalizeName(material.compositionSummary.value ?? '') === normalizeName(description);
-  const fiberKeys = (components: FiberComponent[]) => components
-    .map(fiber => JSON.stringify([normalizeName(fiber.fiberName), fiber.percentage])).sort();
+  const fiberKeys = (components: FiberComponent[]) =>
+    components.map((fiber) => JSON.stringify([normalizeName(fiber.fiberName), fiber.percentage])).sort();
   const saved = fiberKeys(material.compositionFibers);
   return fiberKeys(fibers).every((fiber, index) => fiber === saved[index]);
 }
@@ -2392,7 +3025,11 @@ function parseNumberWithUnitText(cell: ExtractedCell, numberStyle?: ImportNumber
   return { ...parseImportNumber(number, cell.rawValue, numberStyle, cell.numberStoredAsValue), suffix };
 }
 
-function parseNumericMeasurementToken(raw: string, numberStyle: ImportNumberStyle = 'auto', native = false): {
+function parseNumericMeasurementToken(
+  raw: string,
+  numberStyle: ImportNumberStyle = 'auto',
+  native = false,
+): {
   numericValue: number | null;
   inlineUnit?: MeasurementUnit;
   error?: string;
@@ -2413,8 +3050,12 @@ function hasImportedNumber(cell: ExtractedCell | undefined): cell is ExtractedCe
   return Boolean(cell && !/^(?:|[-−–—]|missing(?:\s*\([-−–—]\))?|n\/?a)$/i.test(cell.rawValue.trim()));
 }
 
-function parseImportedLength(cell: ExtractedCell, targetUnit: MeasurementUnit, fallback: MeasurementUnit | null,
-  options: { allowZero?: boolean; numberStyle?: ImportNumberStyle } = {}) {
+function parseImportedLength(
+  cell: ExtractedCell,
+  targetUnit: MeasurementUnit,
+  fallback: MeasurementUnit | null,
+  options: { allowZero?: boolean; numberStyle?: ImportNumberStyle } = {},
+) {
   const parsed = parseNumericMeasurementToken(cell.rawValue, options.numberStyle, cell.numberStoredAsValue);
   if (parsed.error) return { error: parsed.error };
   const heading = measurementHeadingUnit(cell.colHeader);
@@ -2436,11 +3077,18 @@ function parseImportedLength(cell: ExtractedCell, targetUnit: MeasurementUnit, f
   };
 }
 
-const gsmPerOuncePerSquareYard = 28.349523125 / (0.9144 ** 2);
+const gsmPerOuncePerSquareYard = 28.349523125 / 0.9144 ** 2;
 
-function parseImportedFabricWeight(cell: ExtractedCell, targetUnit: MaterialSpec['weightUnit'], numberStyle?: ImportNumberStyle) {
+function parseImportedFabricWeight(
+  cell: ExtractedCell,
+  targetUnit: MaterialSpec['weightUnit'],
+  numberStyle?: ImportNumberStyle,
+) {
   const { numericValue, suffix, error } = parseNumberWithUnitText(cell, numberStyle);
-  const suffixToken = suffix.normalize('NFKC').toLowerCase().replace(/[\s^]+/g, '');
+  const suffixToken = suffix
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[\s^]+/g, '');
   const inline = suffixToken === 'oz/yd2' ? 'oz_yd2' : ['gsm', 'g/m2'].includes(suffixToken) ? 'gsm' : undefined;
   const headingText = cell.colHeader.normalize('NFKC');
   const namesGsm = /\b(?:gsm|g\s*\/\s*m\s*\^?2)\b/i.test(headingText);
@@ -2458,8 +3106,12 @@ function parseImportedFabricWeight(cell: ExtractedCell, targetUnit: MaterialSpec
   if (value === null || value <= 0 || value > MAX_DIMENSION_MAGNITUDE) {
     return { error: error ?? 'Enter a fabric weight greater than zero within the supported range.' };
   }
-  const converted = sourceUnit === targetUnit ? value :
-    sourceUnit === 'gsm' ? value / gsmPerOuncePerSquareYard : value * gsmPerOuncePerSquareYard;
+  const converted =
+    sourceUnit === targetUnit
+      ? value
+      : sourceUnit === 'gsm'
+        ? value / gsmPerOuncePerSquareYard
+        : value * gsmPerOuncePerSquareYard;
   if (converted > MAX_DIMENSION_MAGNITUDE) return { error: 'The converted fabric weight is too large.' };
   return { value: fromScaledInt(toScaledInt(converted), 4), sourceUnit };
 }
@@ -2467,23 +3119,39 @@ function parseImportedFabricWeight(cell: ExtractedCell, targetUnit: MaterialSpec
 function parseBomUnit(raw: string) {
   const unit = normalizeMeasurementNumberText(raw).toLowerCase().replace(/\.$/, '');
   const aliases: Record<string, string> = {
-    pc: 'pcs', piece: 'pcs', pieces: 'pcs', pair: 'pairs',
-    meter: 'm', meters: 'm', metre: 'm', metres: 'm',
-    yard: 'yd', yards: 'yd', yds: 'yd', inch: 'in', inches: 'in',
-    cone: 'cones', set: 'sets',
+    pc: 'pcs',
+    piece: 'pcs',
+    pieces: 'pcs',
+    pair: 'pairs',
+    meter: 'm',
+    meters: 'm',
+    metre: 'm',
+    metres: 'm',
+    yard: 'yd',
+    yards: 'yd',
+    yds: 'yd',
+    inch: 'in',
+    inches: 'in',
+    cone: 'cones',
+    set: 'sets',
   };
   const parsed = BomConsumptionUnitSchema.safeParse(aliases[unit] ?? unit);
   return parsed.success ? parsed.data : undefined;
 }
 
 function parseBomCategory(raw: string) {
-  const normalize = (value: string) => value.toLowerCase().replace(/[ _/-]+/g, ' ').trim();
+  const normalize = (value: string) =>
+    value
+      .toLowerCase()
+      .replace(/[ _/-]+/g, ' ')
+      .trim();
   const name = normalize(raw);
   if (name === 'rib trim') return 'rib_trim_fabric';
   if (name === 'hardware') return 'hardware_trim';
   if (name === 'label pack') return 'label_packaging';
-  return BomComponentCategorySchema.options.find(category =>
-    normalize(category) === name || normalize(BOM_COMPONENT_CATEGORY_LABELS[category]) === name);
+  return BomComponentCategorySchema.options.find(
+    (category) => normalize(category) === name || normalize(BOM_COMPONENT_CATEGORY_LABELS[category]) === name,
+  );
 }
 
 const STITCH_DENSITY_UNITS = [
@@ -2505,7 +3173,9 @@ function parseStitchDensity(cell: ExtractedCell, numberStyle?: ImportNumberStyle
   }
   const unit = inline ?? heading;
   if (!unit || (suffix && !inline)) {
-    return { error: 'Enter a positive stitch count and state whether it is per inch, per centimetre, or per 3 centimetres.' };
+    return {
+      error: 'Enter a positive stitch count and state whether it is per inch, per centimetre, or per 3 centimetres.',
+    };
   }
   if (value === null || value <= 0 || value > MAX_DIMENSION_MAGNITUDE) {
     return { error: error ?? 'Enter a positive stitch count within the supported range.' };
@@ -2547,8 +3217,12 @@ function isMeasurementNumberDiff(diff: ReconciledFieldDiff) {
 }
 
 function makeImportRowMatcher<T>(
-  items: T[], codeOf: (item: T) => string, nameOf: (item: T) => string,
-  prefix: string, suppliedCodes: ReadonlySet<string>, codeKey = (code: string) => code.trim().toUpperCase(),
+  items: T[],
+  codeOf: (item: T) => string,
+  nameOf: (item: T) => string,
+  prefix: string,
+  suppliedCodes: ReadonlySet<string>,
+  codeKey = (code: string) => code.trim().toUpperCase(),
   generatedKey = codeKey,
 ) {
   const codes = new Map<string, T[]>();
@@ -2557,17 +3231,19 @@ function makeImportRowMatcher<T>(
   for (const item of items) {
     const code = codeKey(codeOf(item));
     const name = nameOf(item).trim().toLowerCase();
-    codes.set(code, [...codes.get(code) ?? [], item]);
-    names.set(name, [...names.get(name) ?? [], item]);
+    codes.set(code, [...(codes.get(code) ?? []), item]);
+    names.set(name, [...(names.get(name) ?? []), item]);
     occupied.add(generatedKey(codeOf(item)));
   }
   let nextCode = 1;
   const match = (rawCode: string, rawName: string, errors: string[]) => {
     const matches = (rawCode ? codes.get(codeKey(rawCode)) : names.get(rawName.toLowerCase())) ?? [];
     if (matches.length > 1) {
-      errors.push(rawCode
-        ? `More than one item in this pack uses code “${rawCode}”. Give those items different codes before importing.`
-        : `More than one item in this pack is named “${rawName}”. Add the code to this row to choose the right one.`);
+      errors.push(
+        rawCode
+          ? `More than one item in this pack uses code “${rawCode}”. Give those items different codes before importing.`
+          : `More than one item in this pack is named “${rawName}”. Add the code to this row to choose the right one.`,
+      );
     }
     const existing = matches.length === 1 ? matches[0] : undefined;
     let entityKeyCode = (existing !== undefined ? codeOf(existing) : rawCode).trim();
@@ -2592,7 +3268,7 @@ function supplierMeasurementCodeKey(code: string) {
 function holdRepeatedImportRows(
   records: ReconciledImportRecord[],
   keyOf: (record: ReconciledImportRecord) => string | undefined,
-  message: (record: ReconciledImportRecord, otherRow: number) => string
+  message: (record: ReconciledImportRecord, otherRow: number) => string,
 ) {
   const grouped = new Map<string, ReconciledImportRecord[]>();
   for (const record of records) {
@@ -2640,20 +3316,20 @@ export function buildImportPreviewPlan(params: {
 
   if ((params.previouslyImportedSameFileCount ?? 0) > 0) {
     warnings.push(
-      `Duplicate file notice: a file with identical SHA-256 checksum (${parsedDoc.sha256Hex.slice(0, 12)}…) was previously imported into this project (${params.previouslyImportedSameFileCount} time(s)). Review row diffs carefully to avoid unintended duplicate edits.`
+      `Duplicate file notice: a file with identical SHA-256 checksum (${parsedDoc.sha256Hex.slice(0, 12)}…) was previously imported into this project (${params.previouslyImportedSameFileCount} time(s)). Review row diffs carefully to avoid unintended duplicate edits.`,
     );
   }
 
   // Handle SVG drawing import preview
-  if (
-    mappingConfig.targetDomain === 'drawing_svg_or_reference' ||
-    parsedDoc.detectedFormat === 'svg'
-  ) {
+  if (mappingConfig.targetDomain === 'drawing_svg_or_reference' || parsedDoc.detectedFormat === 'svg') {
     const svgRec: ReconciledImportRecord = {
       recordIndex: 0,
       sourceRowIndex: 0,
       sourceLocationLabel: `SVG Vector Document "${parsedDoc.fileName}"`,
-      entityKeyCode: `DRW-IMP-${parsedDoc.fileName.replace(/[^A-Za-z0-9]/g, '').slice(0, 8).toUpperCase()}`,
+      entityKeyCode: `DRW-IMP-${parsedDoc.fileName
+        .replace(/[^A-Za-z0-9]/g, '')
+        .slice(0, 8)
+        .toUpperCase()}`,
       entityDisplayName: `Imported Technical Flat (${parsedDoc.fileName})`,
       targetDomain: 'drawing_svg_or_reference',
       existingEntityId: null,
@@ -2696,7 +3372,7 @@ export function buildImportPreviewPlan(params: {
       importSessionId: parsedDoc.importSessionId,
       projectId: project.id,
       basedOnProjectRevision: project.revisionNumber,
-    basedOnProjectUpdatedAt: project.updatedAt,
+      basedOnProjectUpdatedAt: project.updatedAt,
       sourceAssetId: parsedDoc.sourceAssetId,
       fileName: parsedDoc.fileName,
       fileSha256Hex: parsedDoc.sha256Hex,
@@ -2722,19 +3398,19 @@ export function buildImportPreviewPlan(params: {
     });
   }
 
-  const sheet = parsedDoc.sheets.find(s => s.sheetId === mappingConfig.sheetId);
+  const sheet = parsedDoc.sheets.find((s) => s.sheetId === mappingConfig.sheetId);
   if (!sheet) {
     blockingErrors.push(
       parsedDoc.sheets.length
         ? 'Choose a sheet or table from the current file before importing.'
-        : 'No rows are ready to match. For a scan or picture, read the printed text or paste the chart first.'
+        : 'No rows are ready to match. For a scan or picture, read the printed text or paste the chart first.',
     );
     return ImportPreviewPlanSchema.parse({
       previewPlanId,
       importSessionId: parsedDoc.importSessionId,
       projectId: project.id,
       basedOnProjectRevision: project.revisionNumber,
-    basedOnProjectUpdatedAt: project.updatedAt,
+      basedOnProjectUpdatedAt: project.updatedAt,
       sourceAssetId: parsedDoc.sourceAssetId,
       fileName: parsedDoc.fileName,
       fileSha256Hex: parsedDoc.sha256Hex,
@@ -2776,7 +3452,9 @@ export function buildImportPreviewPlan(params: {
       continue;
     }
     if (target !== 'custom_field' && sheet.headingUnitConflictColumns?.includes(r.sourceColIndex)) {
-      blockingErrors.push(`The two heading rows disagree about units in “${header}”. Correct the file or ignore this column.`);
+      blockingErrors.push(
+        `The two heading rows disagree about units in “${header}”. Correct the file or ignore this column.`,
+      );
       continue;
     }
     if (target === 'pom_size_column' && !r.targetSizeCode?.trim()) {
@@ -2788,16 +3466,26 @@ export function buildImportPreviewPlan(params: {
       blockingErrors.push(`Give the extra field for “${header}” a name with 1 to 90 characters.`);
       continue;
     }
-    const destination = target === 'custom_field' ? `extra:${normalizedImportIdentifier(extraLabel)}`
-      : target === 'pom_size_column' ? `Size ${r.targetSizeCode ?? ''}` : target;
+    const destination =
+      target === 'custom_field'
+        ? `extra:${normalizedImportIdentifier(extraLabel)}`
+        : target === 'pom_size_column'
+          ? `Size ${r.targetSizeCode ?? ''}`
+          : target;
     const previousHeader = mappedDestinations.get(destination);
     if (previousHeader) {
-      blockingErrors.push(`“${previousHeader}” and “${header}” are matched to the same field. Choose which column to use.`);
+      blockingErrors.push(
+        `“${previousHeader}” and “${header}” are matched to the same field. Choose which column to use.`,
+      );
     }
     mappedDestinations.set(destination, header);
     if (extraLabel) extraFieldLabels.set(r.sourceColIndex, extraLabel);
-    if (target === 'pom_size_column' || target === 'pom_base_size_value' ||
-        target === 'pom_step_increment' || target.startsWith('pom_tolerance_')) {
+    if (
+      target === 'pom_size_column' ||
+      target === 'pom_base_size_value' ||
+      target === 'pom_step_increment' ||
+      target.startsWith('pom_tolerance_')
+    ) {
       measurementColumns.add(r.sourceColIndex);
       if (target.startsWith('pom_tolerance_')) toleranceColumns.add(r.sourceColIndex);
       const unit = measurementHeadingUnit(sheet.originalHeaders?.[r.sourceColIndex] ?? header);
@@ -2809,21 +3497,17 @@ export function buildImportPreviewPlan(params: {
   }
 
   const unmappedColumnsCount = mappingConfig.columnRules.filter(
-    (r) => r.targetField === 'unmapped_ignore' || r.targetField === 'needs_review_hold'
+    (r) => r.targetField === 'unmapped_ignore' || r.targetField === 'needs_review_hold',
   ).length;
 
-  const needsReviewCols = mappingConfig.columnRules.filter(
-    (r) => r.targetField === 'needs_review_hold'
-  );
+  const needsReviewCols = mappingConfig.columnRules.filter((r) => r.targetField === 'needs_review_hold');
   if (needsReviewCols.length > 0) {
     blockingErrors.push(
-      `${needsReviewCols.length} column(s) are marked "Needs Review Hold" (${needsReviewCols.map((c) => c.sourceHeader).join(', ')}). Resolve their target mapping or set them to Ignore before committing.`
+      `${needsReviewCols.length} column(s) are marked "Needs Review Hold" (${needsReviewCols.map((c) => c.sourceHeader).join(', ')}). Resolve their target mapping or set them to Ignore before committing.`,
     );
   }
 
-  const selectedSet = mappingConfig.selectedRowIndices
-    ? new Set(mappingConfig.selectedRowIndices)
-    : null;
+  const selectedSet = mappingConfig.selectedRowIndices ? new Set(mappingConfig.selectedRowIndices) : null;
 
   const codeFields: Partial<Record<ImportTargetDomain, ColumnMappingTargetField>> = {
     measurements_pom: 'pom_code',
@@ -2831,46 +3515,115 @@ export function buildImportPreviewPlan(params: {
     bom: 'bom_part_code',
     construction: 'construction_op_code',
     colorways: 'colorway_code',
+    artwork_decoration: 'artwork_code',
+    labels_packaging: 'label_type',
+    quality: 'quality_code',
+    project_metadata: 'style_code',
   };
-  const codeColumn = mappingConfig.columnRules.find(rule =>
-    rule.targetField === codeFields[mappingConfig.targetDomain])?.sourceColIndex;
-  const hasStructuredFields = [...mappedDestinations.keys()].some(destination =>
-    !destination.startsWith('extra:') && destination !== codeFields[mappingConfig.targetDomain]);
-  const extraFieldsOnly = !codeFields[mappingConfig.targetDomain] || (extraFieldLabels.size > 0 && !hasStructuredFields);
+  const codeColumn = mappingConfig.columnRules.find(
+    (rule) => rule.targetField === codeFields[mappingConfig.targetDomain],
+  )?.sourceColIndex;
+  const hasStructuredFields = [...mappedDestinations.keys()].some(
+    (destination) =>
+      !destination.startsWith('extra:') &&
+      (mappingConfig.targetDomain === 'project_metadata' ||
+        mappingConfig.targetDomain === 'labels_packaging' ||
+        destination !== codeFields[mappingConfig.targetDomain]),
+  );
+  const extraFieldsOnly =
+    !codeFields[mappingConfig.targetDomain] || (extraFieldLabels.size > 0 && !hasStructuredFields);
   if (extraFieldsOnly && !extraFieldLabels.size) {
     blockingErrors.push('Match at least one column to an extra field.');
   }
   const measurementImport = mappingConfig.targetDomain === 'measurements_pom' && !extraFieldsOnly;
   const formulaDependents = indexFormulaDependents(measurementImport ? project.pointsOfMeasure : []);
-  const hasUnitColMapped = mappingConfig.columnRules.some(rule => rule.targetField === 'pom_unit');
-  const unitConfirmed = !measurementImport || mappingConfig.sourceMeasurementUnit !== null ||
-    hasUnitColMapped || unitInHeading.size > 0 ||
-    sheet.rows.some(row => row.cells.some(cell => measurementColumns.has(cell.colIndex) &&
-      parseNumericMeasurementToken(cell.rawValue).inlineUnit));
+  const hasUnitColMapped = mappingConfig.columnRules.some((rule) => rule.targetField === 'pom_unit');
+  const unitConfirmed =
+    !measurementImport ||
+    mappingConfig.sourceMeasurementUnit !== null ||
+    hasUnitColMapped ||
+    unitInHeading.size > 0 ||
+    sheet.rows.some((row) =>
+      row.cells.some(
+        (cell) => measurementColumns.has(cell.colIndex) && parseNumericMeasurementToken(cell.rawValue).inlineUnit,
+      ),
+    );
   if (!unitConfirmed) {
-    blockingErrors.push('Unit confirmation required: please explicitly confirm the source measurement unit (cm, mm, or in) before importing Points of Measure.');
+    blockingErrors.push(
+      'Unit confirmation required: please explicitly confirm the source measurement unit (cm, mm, or in) before importing Points of Measure.',
+    );
   }
-  const codesBySourceRow = new Map(codeColumn === undefined ? [] : sheet.rows.flatMap(row => {
-    const code = row.cells.find(cell => cell.colIndex === codeColumn)?.rawValue.trim();
-    return code ? [[row.rowIndex, measurementImport ? measurementCodeKey(code) : code.toUpperCase()] as const] : [];
-  }));
+  const codesBySourceRow = new Map(
+    codeColumn === undefined
+      ? []
+      : sheet.rows.flatMap((row) => {
+          const code = row.cells.find((cell) => cell.colIndex === codeColumn)?.rawValue.trim();
+          return code
+            ? [[row.rowIndex, measurementImport ? measurementCodeKey(code) : code.toUpperCase()] as const]
+            : [];
+        }),
+  );
   const explicitCodes = new Set(codesBySourceRow.values());
   const measurementRows = measurementImport ? project.pointsOfMeasure : [];
   const measurementCodeGroups = groupMeasurementCodes(measurementRows);
-  const measurementIdentity = makeImportRowMatcher(measurementRows,
-    row => row.pomCode, row => row.name, 'POM', explicitCodes, supplierMeasurementCodeKey, measurementCodeKey);
-  const materialIdentity = makeImportRowMatcher(mappingConfig.targetDomain === 'materials' ? (project.materials ?? []) : [],
-    row => row.materialCode, row => row.materialName, 'MAT', explicitCodes);
-  const bomIdentity = makeImportRowMatcher(mappingConfig.targetDomain === 'bom' ? project.bomEntries : [],
-    row => row.partCode, row => row.componentName, 'BOM', explicitCodes);
-  const constructionIdentity = makeImportRowMatcher(mappingConfig.targetDomain === 'construction' ? project.constructionSpecs : [],
-    row => row.operationCode, row => row.areaOrSeam, 'OP', explicitCodes);
-  const colorIdentity = makeImportRowMatcher(mappingConfig.targetDomain === 'colorways' ? project.colorways : [],
-    row => row.code, row => row.name, 'CW', explicitCodes);
+  const measurementIdentity = makeImportRowMatcher(
+    measurementRows,
+    (row) => row.pomCode,
+    (row) => row.name,
+    'POM',
+    explicitCodes,
+    supplierMeasurementCodeKey,
+    measurementCodeKey,
+  );
+  const materialIdentity = makeImportRowMatcher(
+    mappingConfig.targetDomain === 'materials' ? (project.materials ?? []) : [],
+    (row) => row.materialCode,
+    (row) => row.materialName,
+    'MAT',
+    explicitCodes,
+  );
+  const bomIdentity = makeImportRowMatcher(
+    mappingConfig.targetDomain === 'bom' ? project.bomEntries : [],
+    (row) => row.partCode,
+    (row) => row.componentName,
+    'BOM',
+    explicitCodes,
+  );
+  const constructionIdentity = makeImportRowMatcher(
+    mappingConfig.targetDomain === 'construction' ? project.constructionSpecs : [],
+    (row) => row.operationCode,
+    (row) => row.areaOrSeam,
+    'OP',
+    explicitCodes,
+  );
+  const colorIdentity = makeImportRowMatcher(
+    mappingConfig.targetDomain === 'colorways' ? project.colorways : [],
+    (row) => row.code,
+    (row) => row.name,
+    'CW',
+    explicitCodes,
+  );
+  const artworkIdentity = makeImportRowMatcher(
+    mappingConfig.targetDomain === 'artwork_decoration' ? (project.decorationSpecs ?? []) : [],
+    (row) => row.code,
+    (row) => row.name,
+    'ART',
+    explicitCodes,
+  );
+  const qualityIdentity = makeImportRowMatcher(
+    mappingConfig.targetDomain === 'quality' ? (project.qualityRequirements ?? []) : [],
+    (row) => row.code,
+    (row) => row.requiredSpecification,
+    'QC',
+    explicitCodes,
+  );
 
   const records: ReconciledImportRecord[] = [];
-  const existingExtraFields = new Map(project.customSections.find(section => section.id === IMPORTED_EXTRA_FIELDS_SECTION_ID)
-    ?.fields.map(field => [field.id, field]));
+  const existingExtraFields = new Map(
+    project.customSections
+      .find((section) => section.id === IMPORTED_EXTRA_FIELDS_SECTION_ID)
+      ?.fields.map((field) => [field.id, field]),
+  );
 
   for (const row of sheet.rows) {
     if (selectedSet && !selectedSet.has(row.rowIndex)) {
@@ -2883,9 +3636,7 @@ export function buildImportPreviewPlan(params: {
     const unmappedCells: ReconciledImportRecord['unmappedCells'] = [];
 
     if (row.isHiddenRow) {
-      rowValidationWarnings.push(
-        `Source row ${row.rowIndex + 1} was hidden in the original spreadsheet.`
-      );
+      rowValidationWarnings.push(`Source row ${row.rowIndex + 1} was hidden in the original spreadsheet.`);
     }
 
     const getMappedCell = (targetField: ColumnMappingTargetField): ExtractedCell | undefined => {
@@ -2911,7 +3662,7 @@ export function buildImportPreviewPlan(params: {
       }
       if (cell.hasFormulaDangerPrefix) {
         rowValidationWarnings.push(
-          `Cell ${cell.cellAddress} ("${cell.rawValue}") starts with a spreadsheet formula trigger prefix and is treated as inert literal text.`
+          `Cell ${cell.cellAddress} ("${cell.rawValue}") starts with a spreadsheet formula trigger prefix and is treated as inert literal text.`,
         );
       }
     }
@@ -2919,7 +3670,7 @@ export function buildImportPreviewPlan(params: {
     const makeProvenance = (
       cell: ExtractedCell | undefined,
       normalizedValue: string | number | null,
-      unitInfo?: { originalUnit?: string; targetUnit?: string; transformationRule?: string }
+      unitInfo?: { originalUnit?: string; targetUnit?: string; transformationRule?: string },
     ): ImportFieldProvenance => ({
       sourceAssetId: parsedDoc.sourceAssetId,
       fileName: parsedDoc.fileName,
@@ -2948,10 +3699,15 @@ export function buildImportPreviewPlan(params: {
         return;
       }
       const rawCode = codesBySourceRow.get(row.rowIndex);
-      const heading = rawCode ? record.entityKeyCode : record.extraFieldsOnly
-        ? `Row ${row.rowIndex + 1}` : record.entityDisplayName;
-      const identity = rawCode ? ['code', normalizedImportIdentifier(record.entityKeyCode)]
-        : record.extraFieldsOnly ? ['source row', parsedDoc.sha256Hex, sheet.sheetId, row.rowIndex]
+      const heading = rawCode
+        ? record.entityKeyCode
+        : record.extraFieldsOnly
+          ? `Row ${row.rowIndex + 1}`
+          : record.entityDisplayName;
+      const identity = rawCode
+        ? ['code', normalizedImportIdentifier(record.entityKeyCode)]
+        : record.extraFieldsOnly
+          ? ['source row', parsedDoc.sha256Hex, sheet.sheetId, row.rowIndex]
           : ['name', normalizedImportIdentifier(record.entityDisplayName)];
       let changedExtraField = false;
       let checkedExtraField = false;
@@ -2959,17 +3715,22 @@ export function buildImportPreviewPlan(params: {
         const label = extraFieldLabels.get(cell.colIndex);
         const value = cell.rawValue.trim();
         if (!label || !value) continue;
-        const fieldId = `imp_extra_${crypto.createHash('sha256').update(
-          JSON.stringify([record.targetDomain, identity, normalizedImportIdentifier(label)])
-        ).digest('hex').slice(0, 40)}`;
+        const fieldId = `imp_extra_${crypto
+          .createHash('sha256')
+          .update(JSON.stringify([record.targetDomain, identity, normalizedImportIdentifier(label)]))
+          .digest('hex')
+          .slice(0, 40)}`;
         const fullLabel = `${heading.slice(0, 97 - label.length)} — ${label}`;
         // Earlier measurement imports used a sanitized code and label as their key.
         const oldId = `cf_${record.entityKeyCode.replace(/[^A-Za-z0-9]/g, '_')}_${label.replace(/[^A-Za-z0-9]/g, '_')}`;
         const oldField = record.targetDomain === 'measurements_pom' ? existingExtraFields.get(oldId) : undefined;
-        const saved = existingExtraFields.get(fieldId) ??
+        const saved =
+          existingExtraFields.get(fieldId) ??
           (oldField?.label === `${record.entityKeyCode} — ${label}` ? oldField : undefined);
         if (saved && saved.fieldType !== 'text' && saved.fieldType !== 'notes') {
-          record.validationErrors.push(`Extra field (${cell.cellAddress}). Give “${label}” a new name, because the saved field uses a different type.`);
+          record.validationErrors.push(
+            `Extra field (${cell.cellAddress}). Give “${label}” a new name, because the saved field uses a different type.`,
+          );
           continue;
         }
         const existingValue = saved?.value.value ?? null;
@@ -2998,8 +3759,12 @@ export function buildImportPreviewPlan(params: {
         record.recommendedAction = 'keep_existing_skip';
       } else if (record.extraFieldsOnly) {
         record.recommendedAction = changedExtraField ? 'create_custom_field' : 'keep_existing_skip';
-      } else if (changedExtraField && record.existingEntityId && record.recommendedAction === 'keep_existing_skip' &&
-          !record.invalidatesVerifiedData) {
+      } else if (
+        changedExtraField &&
+        record.existingEntityId &&
+        record.recommendedAction === 'keep_existing_skip' &&
+        !record.invalidatesVerifiedData
+      ) {
         record.recommendedAction = 'create_custom_field';
       }
       record.userSelectedAction = record.recommendedAction;
@@ -3048,41 +3813,54 @@ export function buildImportPreviewPlan(params: {
       if (!rawCode && !rawName) {
         rowValidationErrors.push('Enter a measurement code or name for this row.');
       }
-      const { existing: matchedPom, entityKeyCode, entityDisplayName } =
-        measurementIdentity.match(rawCode, rawName, rowValidationErrors);
+      const {
+        existing: matchedPom,
+        entityKeyCode,
+        entityDisplayName,
+      } = measurementIdentity.match(rawCode, rawName, rowValidationErrors);
       const existingPom = matchedPom ?? null;
-      const codeGroup = rawCode ? measurementCodeGroups.get(measurementCodeKey(rawCode)) ?? [] : [];
+      const codeGroup = rawCode ? (measurementCodeGroups.get(measurementCodeKey(rawCode)) ?? []) : [];
       if (codeGroup.length > 1 && !rowValidationErrors.length) {
-        rowValidationErrors.push(`More than one measurement uses code “${rawCode}” in formulas. Give those measurements different codes before importing.`);
+        rowValidationErrors.push(
+          `More than one measurement uses code “${rawCode}” in formulas. Give those measurements different codes before importing.`,
+        );
       } else if (!existingPom && codeGroup.length === 1) {
-        rowValidationErrors.push(`File code “${rawCode}” would use the same formula code as “${codeGroup[0].pomCode}”. Check which code this row should use before importing.`);
+        rowValidationErrors.push(
+          `File code “${rawCode}” would use the same formula code as “${codeGroup[0].pomCode}”. Check which code this row should use before importing.`,
+        );
       }
       if (existingPom && rawCode && rawCode.toUpperCase() !== entityKeyCode.toUpperCase()) {
-        rowValidationWarnings.push(`File code “${rawCode}” matches saved measurement “${entityKeyCode}”. The saved code will stay the same.`);
+        rowValidationWarnings.push(
+          `File code “${rawCode}” matches saved measurement “${entityKeyCode}”. The saved code will stay the same.`,
+        );
       }
 
       // Determine row source unit
       let rowSourceUnit: MeasurementUnit | null = null;
-      if (unitCell && unitCell.rawValue.trim()) {
+      if (unitCell?.rawValue.trim()) {
         rowSourceUnit = readSupplierMeasurementUnit(unitCell.rawValue) ?? null;
         if (!rowSourceUnit) {
           rowValidationErrors.push(
-            `Invalid measurement unit "${unitCell.rawValue}" at ${unitCell.cellAddress}. Expected cm, mm, or in.`
+            `Invalid measurement unit "${unitCell.rawValue}" at ${unitCell.cellAddress}. Expected cm, mm, or in.`,
           );
         }
       }
 
-      const unitsShownInRow = new Set(row.cells.flatMap(cell => {
-        if (!measurementColumns.has(cell.colIndex) || toleranceColumns.has(cell.colIndex) || !cell.rawValue.trim()) return [];
-        const unit = unitInHeading.get(cell.colIndex) ?? (!mappingConfig.convertToProjectBaseUnit
-          ? parseMeasurementCell(cell).inlineUnit : null);
-        return unit ? [unit] : [];
-      }));
+      const unitsShownInRow = new Set(
+        row.cells.flatMap((cell) => {
+          if (!measurementColumns.has(cell.colIndex) || toleranceColumns.has(cell.colIndex) || !cell.rawValue.trim())
+            return [];
+          const unit =
+            unitInHeading.get(cell.colIndex) ??
+            (!mappingConfig.convertToProjectBaseUnit ? parseMeasurementCell(cell).inlineUnit : null);
+          return unit ? [unit] : [];
+        }),
+      );
       const commonUnit = unitsShownInRow.size === 1 ? [...unitsShownInRow][0] : null;
       const unconvertedUnit = rowSourceUnit ?? commonUnit ?? mappingConfig.sourceMeasurementUnit;
       const keepNewRowUnit = !existingPom && !mappingConfig.convertToProjectBaseUnit;
-      const effectiveTargetUnit: MeasurementUnit = existingPom?.unit ??
-        (keepNewRowUnit ? unconvertedUnit ?? targetProjectUnit : targetProjectUnit);
+      const effectiveTargetUnit: MeasurementUnit =
+        existingPom?.unit ?? (keepNewRowUnit ? (unconvertedUnit ?? targetProjectUnit) : targetProjectUnit);
 
       const convertNumCell = (
         cell: ExtractedCell | undefined,
@@ -3103,9 +3881,7 @@ export function buildImportPreviewPlan(params: {
         }
         const parsed = parseMeasurementCell(cell);
         if (parsed.error || parsed.numericValue === null) {
-          rowValidationErrors.push(
-            `${fieldLabel} (${cell.cellAddress}): ${parsed.error ?? 'invalid number'}`
-          );
+          rowValidationErrors.push(`${fieldLabel} (${cell.cellAddress}): ${parsed.error ?? 'invalid number'}`);
           return {
             raw: cell.rawValue,
             normalized: null,
@@ -3115,10 +3891,18 @@ export function buildImportPreviewPlan(params: {
         const headingUnit = unitInHeading.get(cell.colIndex);
         const srcU = parsed.inlineUnit ?? headingUnit ?? rowSourceUnit ?? mappingConfig.sourceMeasurementUnit;
         // A tolerance may declare its own unit. The row unit still governs the sizes.
-        const sizeUnitConflict = !opts.isTolerance && rowSourceUnit &&
-          ((headingUnit && headingUnit !== rowSourceUnit) || (parsed.inlineUnit && parsed.inlineUnit !== rowSourceUnit));
-        const inconsistency = (headingUnit && parsed.inlineUnit && headingUnit !== parsed.inlineUnit) || sizeUnitConflict;
-        if (!srcU || inconsistency || (!opts.isTolerance && keepNewRowUnit && (!unconvertedUnit || srcU !== unconvertedUnit))) {
+        const sizeUnitConflict =
+          !opts.isTolerance &&
+          rowSourceUnit &&
+          ((headingUnit && headingUnit !== rowSourceUnit) ||
+            (parsed.inlineUnit && parsed.inlineUnit !== rowSourceUnit));
+        const inconsistency =
+          (headingUnit && parsed.inlineUnit && headingUnit !== parsed.inlineUnit) || sizeUnitConflict;
+        if (
+          !srcU ||
+          inconsistency ||
+          (!opts.isTolerance && keepNewRowUnit && (!unconvertedUnit || srcU !== unconvertedUnit))
+        ) {
           let message = 'No unit is given for this number. Choose a unit for cells without one.';
           if (inconsistency) message = 'The stated units disagree. Check the measurement against the original.';
           else if (srcU) message = 'This row needs one unit. Turn on conversion to combine different units.';
@@ -3127,18 +3911,23 @@ export function buildImportPreviewPlan(params: {
         }
         const val = opts.isTolerance ? Math.abs(parsed.numericValue) : parsed.numericValue;
         if (Math.abs(val) > MAX_DIMENSION_MAGNITUDE) {
-          rowValidationErrors.push(`${fieldLabel} (${cell.cellAddress}). This number is too large. Check the number and its unit.`);
+          rowValidationErrors.push(
+            `${fieldLabel} (${cell.cellAddress}). This number is too large. Check the number and its unit.`,
+          );
           return { raw: cell.rawValue, normalized: null, provenance: makeProvenance(cell, null) };
         }
         const converted =
           srcU !== effectiveTargetUnit
             ? convertDimensionUnit(val, srcU, effectiveTargetUnit)
             : fromScaledInt(toScaledInt(val), 4);
-        if (Math.abs(converted) > MAX_DIMENSION_MAGNITUDE ||
-            (!opts.isTolerance && isInvalidDimension(existingPom ?? {}, converted))) {
-          const explanation = Math.abs(converted) > MAX_DIMENSION_MAGNITUDE
-            ? 'This number is too large after conversion. Check the unit.'
-            : 'Enter a measurement greater than zero.';
+        if (
+          Math.abs(converted) > MAX_DIMENSION_MAGNITUDE ||
+          (!opts.isTolerance && isInvalidDimension(existingPom ?? {}, converted))
+        ) {
+          const explanation =
+            Math.abs(converted) > MAX_DIMENSION_MAGNITUDE
+              ? 'This number is too large after conversion. Check the unit.'
+              : 'Enter a measurement greater than zero.';
           rowValidationErrors.push(`${fieldLabel} (${cell.cellAddress}). ${explanation}`);
           return { raw: cell.rawValue, normalized: null, provenance: makeProvenance(cell, null) };
         }
@@ -3178,13 +3967,9 @@ export function buildImportPreviewPlan(params: {
       }
 
       // Method diff
-      if (methodCell && methodCell.rawValue.trim()) {
+      if (methodCell?.rawValue.trim()) {
         const mVal = methodCell.rawValue.trim();
-        const mConflict = Boolean(
-          existingPom &&
-            existingPom.measurementMethod &&
-            existingPom.measurementMethod !== mVal
-        );
+        const mConflict = Boolean(existingPom?.measurementMethod && existingPom.measurementMethod !== mVal);
         if (mConflict) hasConflict = true;
         fieldDiffs.push({
           fieldKey: 'measurementMethod',
@@ -3201,13 +3986,12 @@ export function buildImportPreviewPlan(params: {
       // Tolerance Minus & Plus
       const effectiveTolMinusCell = tolMinusCell ?? tolSymCell;
       const effectiveTolPlusCell = tolPlusCell ?? tolSymCell;
-      if (effectiveTolMinusCell && effectiveTolMinusCell.rawValue.trim()) {
+      if (effectiveTolMinusCell?.rawValue.trim()) {
         const conv = convertNumCell(effectiveTolMinusCell, 'Tolerance (-)', { isTolerance: true });
         if (conv.normalized !== null) {
           const exVal = existingPom?.toleranceMinus.value ?? null;
           const isDiff = exVal !== null && exVal !== conv.normalized;
-          const wasVerified =
-            existingPom !== null && existingPom.toleranceMinus.verificationStatus !== 'unverified';
+          const wasVerified = existingPom !== null && existingPom.toleranceMinus.verificationStatus !== 'unverified';
           if (isDiff) hasConflict = true;
           if (isDiff && wasVerified) invalidatesVerifiedData = true;
           fieldDiffs.push({
@@ -3224,13 +4008,12 @@ export function buildImportPreviewPlan(params: {
           });
         }
       }
-      if (effectiveTolPlusCell && effectiveTolPlusCell.rawValue.trim()) {
+      if (effectiveTolPlusCell?.rawValue.trim()) {
         const conv = convertNumCell(effectiveTolPlusCell, 'Tolerance (+)', { isTolerance: true });
         if (conv.normalized !== null) {
           const exVal = existingPom?.tolerancePlus.value ?? null;
           const isDiff = exVal !== null && exVal !== conv.normalized;
-          const wasVerified =
-            existingPom !== null && existingPom.tolerancePlus.verificationStatus !== 'unverified';
+          const wasVerified = existingPom !== null && existingPom.tolerancePlus.verificationStatus !== 'unverified';
           if (isDiff) hasConflict = true;
           if (isDiff && wasVerified) invalidatesVerifiedData = true;
           fieldDiffs.push({
@@ -3250,16 +4033,13 @@ export function buildImportPreviewPlan(params: {
 
       // Size columns & Base Size Value
       const baseSizeCode =
-        project.sizeSystem.sizes.find((s) => s.isBaseSize)?.code ??
-        project.sizeSystem.sizes[0]?.code ??
-        'M';
+        project.sizeSystem.sizes.find((s) => s.isBaseSize)?.code ?? project.sizeSystem.sizes[0]?.code ?? 'M';
 
       const addBaseSizeDiff = (conv: ReturnType<typeof convertNumCell>) => {
         if (conv.normalized === null) return;
         const exBaseVal = existingPom?.baseSizeValue.value ?? null;
         const isBaseDiff = exBaseVal !== null && exBaseVal !== conv.normalized;
-        const wasBaseVerified =
-          existingPom !== null && existingPom.baseSizeValue.verificationStatus !== 'unverified';
+        const wasBaseVerified = existingPom !== null && existingPom.baseSizeValue.verificationStatus !== 'unverified';
         if (isBaseDiff) hasConflict = true;
         if (isBaseDiff && wasBaseVerified) invalidatesVerifiedData = true;
 
@@ -3281,7 +4061,7 @@ export function buildImportPreviewPlan(params: {
       for (const rule of mappingConfig.columnRules) {
         if (rule.targetField === 'pom_size_column' && rule.targetSizeCode) {
           const szCell = row.cells.find((c) => c.colIndex === rule.sourceColIndex);
-          if (!szCell || !szCell.rawValue.trim()) continue;
+          if (!szCell?.rawValue.trim()) continue;
           const szCode = rule.targetSizeCode;
           const conv = convertNumCell(szCell, `Size ${szCode}`);
           if (conv.normalized === null) continue;
@@ -3289,8 +4069,7 @@ export function buildImportPreviewPlan(params: {
           const exTraceable = szCode === baseSizeCode ? existingPom?.baseSizeValue : existingPom?.gradedValues[szCode];
           const exVal = exTraceable?.value ?? null;
           const isDiff = exVal !== null && exVal !== conv.normalized;
-          const wasVerified =
-            exTraceable !== undefined && exTraceable.verificationStatus !== 'unverified';
+          const wasVerified = exTraceable !== undefined && exTraceable.verificationStatus !== 'unverified';
           if (isDiff) hasConflict = true;
           if (isDiff && wasVerified) invalidatesVerifiedData = true;
 
@@ -3318,7 +4097,7 @@ export function buildImportPreviewPlan(params: {
         addBaseSizeDiff(convertNumCell(baseCell, `Base Size (${baseSizeCode})`));
       }
 
-      if (notesCell && notesCell.rawValue.trim()) {
+      if (notesCell?.rawValue.trim()) {
         const nVal = notesCell.rawValue.trim();
         fieldDiffs.push({
           fieldKey: 'notes',
@@ -3332,35 +4111,42 @@ export function buildImportPreviewPlan(params: {
         });
       }
 
-      const numberDiffs = fieldDiffs.filter(diff =>
-        isMeasurementNumberDiff(diff) && diff.existingValue !== diff.incomingNormalizedValue
+      const numberDiffs = fieldDiffs.filter(
+        (diff) => isMeasurementNumberDiff(diff) && diff.existingValue !== diff.incomingNormalizedValue,
       );
       const affectedFormulaPomCodes = numberDiffs.length
         ? findLinkedFormulaCodes([entityKeyCode], formulaDependents)
         : [];
       const affectedDrawingAnnotationIds = existingPom?.linkedDrawingAnnotationIds ?? [];
       const suppliedSizes = fieldDiffs
-        .filter(diff => diff.fieldKey.startsWith('size:') && diff.fieldKey !== `size:${baseSizeCode}`)
-        .map(diff => diff.fieldKey.slice('size:'.length));
-      const calculatedRow = existingPom && ['incremental', 'asymmetric_per_size', 'formula'].includes(existingPom.gradingMethod);
+        .filter((diff) => diff.fieldKey.startsWith('size:') && diff.fieldKey !== `size:${baseSizeCode}`)
+        .map((diff) => diff.fieldKey.slice('size:'.length));
+      const calculatedRow =
+        existingPom && ['incremental', 'asymmetric_per_size', 'formula'].includes(existingPom.gradingMethod);
       if (calculatedRow && suppliedSizes.length) {
         rowValidationWarnings.push(`Imported values stay as supplied for sizes ${suppliedSizes.join(', ')}.`);
       }
       if (affectedFormulaPomCodes.length) {
-        rowValidationWarnings.push(`Applying this row will also update calculations for ${affectedFormulaPomCodes.join(', ')}.`);
+        rowValidationWarnings.push(
+          `Applying this row will also update calculations for ${affectedFormulaPomCodes.join(', ')}.`,
+        );
       }
-      const rowsToCheck = affectedFormulaPomCodes.flatMap(code => measurementIdentity.codes.get(supplierMeasurementCodeKey(code)) ?? []);
+      const rowsToCheck = affectedFormulaPomCodes.flatMap(
+        (code) => measurementIdentity.codes.get(supplierMeasurementCodeKey(code)) ?? [],
+      );
       if (calculatedRow && numberDiffs.length) rowsToCheck.push(existingPom);
-      const mayChangeCheckedGrades = rowsToCheck.some(pom => Object.entries(pom.gradedValues)
-        .some(([size, cell]) => size !== baseSizeCode && cell.verificationStatus !== 'unverified' &&
-          !isSizeMeasurementOverride(pom, size))
+      const mayChangeCheckedGrades = rowsToCheck.some((pom) =>
+        Object.entries(pom.gradedValues).some(
+          ([size, cell]) =>
+            size !== baseSizeCode && cell.verificationStatus !== 'unverified' && !isSizeMeasurementOverride(pom, size),
+        ),
       );
       if (mayChangeCheckedGrades) {
         rowValidationWarnings.push('A linked calculation may change a size that was already checked.');
       }
       if (affectedDrawingAnnotationIds.length > 0 && hasConflict) {
         rowValidationWarnings.push(
-          `POM "${entityKeyCode}" is linked to ${affectedDrawingAnnotationIds.length} technical drawing callout(s).`
+          `POM "${entityKeyCode}" is linked to ${affectedDrawingAnnotationIds.length} technical drawing callout(s).`,
         );
       }
 
@@ -3368,13 +4154,13 @@ export function buildImportPreviewPlan(params: {
       if (rowValidationErrors.length > 0) {
         recommendedAction = 'reject_invalid';
       } else if (existingPom) {
-        if (!fieldDiffs.some(diff => diff.incomingNormalizedValue !== diff.existingValue)) {
+        if (!fieldDiffs.some((diff) => diff.incomingNormalizedValue !== diff.existingValue)) {
           recommendedAction = 'keep_existing_skip';
         } else if (invalidatesVerifiedData) {
           // Protect verified data by default unless user explicitly chooses update_existing
           recommendedAction = 'keep_existing_skip';
           rowValidationWarnings.push(
-            `Existing POM "${entityKeyCode}" has verified measurements. Default action is "Keep Existing" unless you explicitly select "Update Existing" and confirm verification invalidation.`
+            `Existing POM "${entityKeyCode}" has verified measurements. Default action is "Keep Existing" unless you explicitly select "Update Existing" and confirm verification invalidation.`,
           );
         } else {
           recommendedAction = 'update_existing';
@@ -3420,8 +4206,11 @@ export function buildImportPreviewPlan(params: {
       if (!rawCode && !rawName) {
         rowValidationErrors.push('Material row requires at least a Material Code or Material Name.');
       }
-      const { existing: existingMat, entityKeyCode, entityDisplayName } =
-        materialIdentity.match(rawCode, rawName, rowValidationErrors);
+      const {
+        existing: existingMat,
+        entityKeyCode,
+        entityDisplayName,
+      } = materialIdentity.match(rawCode, rawName, rowValidationErrors);
 
       let hasConflict = false;
       let invalidatesVerifiedData = false;
@@ -3440,7 +4229,7 @@ export function buildImportPreviewPlan(params: {
           provenance: makeProvenance(nameCell, rawName),
         });
       }
-      if (typeCell && typeCell.rawValue.trim()) {
+      if (typeCell?.rawValue.trim()) {
         const tVal = typeCell.rawValue.trim();
         const type = MaterialTypeSchema.safeParse(tVal.toLowerCase().replace(/[\s/-]+/g, '_'));
         if (type.success) {
@@ -3455,10 +4244,12 @@ export function buildImportPreviewPlan(params: {
             provenance: makeProvenance(typeCell, type.data),
           });
         } else {
-          rowValidationWarnings.push(`Material type at ${typeCell.cellAddress} is not recognized. Choose a type in the pack if you know it.`);
+          rowValidationWarnings.push(
+            `Material type at ${typeCell.cellAddress} is not recognized. Choose a type in the pack if you know it.`,
+          );
         }
       }
-      if (compCell && compCell.rawValue.trim()) {
+      if (compCell?.rawValue.trim()) {
         const parsed = readImportedFibers(compCell.rawValue.trim(), mappingConfig.numberStyle);
         if ('error' in parsed) {
           rowValidationErrors.push(`Fabric blend (${compCell.cellAddress}). ${parsed.error}`);
@@ -3471,16 +4262,21 @@ export function buildImportPreviewPlan(params: {
             compositionFibers: parsed.fibers,
           });
           if (audit.status === 'invalid_exceeds_100') {
-            rowValidationErrors.push(`Fabric blend (${compCell.cellAddress}) adds up to ${audit.totalPercentage}%. Check the percentages before importing.`);
+            rowValidationErrors.push(
+              `Fabric blend (${compCell.cellAddress}) adds up to ${audit.totalPercentage}%. Check the percentages before importing.`,
+            );
           } else if (audit.status === 'incomplete_partial_draft') {
-            rowValidationWarnings.push(`Fabric blend (${compCell.cellAddress}) adds up to ${audit.totalPercentage}%. It will be saved as an incomplete blend.`);
+            rowValidationWarnings.push(
+              `Fabric blend (${compCell.cellAddress}) adds up to ${audit.totalPercentage}%. It will be saved as an incomplete blend.`,
+            );
           }
           const existing = existingMat
             ? formatMaterialFiberComposition(existingMat.compositionFibers) || existingMat.compositionSummary.value
             : null;
-          const priorStatus = existingMat && existingMat.compositionSummary.verificationStatus !== 'unverified'
-            ? existingMat.compositionSummary.verificationStatus
-            : existingMat?.verificationStatus;
+          const priorStatus =
+            existingMat && existingMat.compositionSummary.verificationStatus !== 'unverified'
+              ? existingMat.compositionSummary.verificationStatus
+              : existingMat?.verificationStatus;
           const changed = Boolean(existingMat && !fabricBlendMatches(existingMat, parsed.fibers, incoming));
           const replacesCheck = Boolean(changed && priorStatus && priorStatus !== 'unverified');
           hasConflict ||= changed && Boolean(existing);
@@ -3505,8 +4301,7 @@ export function buildImportPreviewPlan(params: {
         if (parsed.value !== undefined) {
           const exGsm = existingMat?.weightSpec.value ?? null;
           const isDiff = exGsm !== null && exGsm !== parsed.value;
-          const wasVerified =
-            Boolean(existingMat && existingMat.weightSpec.verificationStatus !== 'unverified');
+          const wasVerified = Boolean(existingMat && existingMat.weightSpec.verificationStatus !== 'unverified');
           if (isDiff) hasConflict = true;
           if (isDiff && wasVerified) invalidatesVerifiedData = true;
           fieldDiffs.push({
@@ -3529,9 +4324,12 @@ export function buildImportPreviewPlan(params: {
       }
       if (hasImportedNumber(widthCell)) {
         const unit = existingMat?.widthUnit ?? 'cm';
-        const parsed = unit === 'not_applicable'
-          ? { error: 'Set the material’s width unit in the pack before importing a width.' }
-          : parseImportedLength(widthCell, unit, mappingConfig.sourceMeasurementUnit, { numberStyle: mappingConfig.numberStyle });
+        const parsed =
+          unit === 'not_applicable'
+            ? { error: 'Set the material’s width unit in the pack before importing a width.' }
+            : parseImportedLength(widthCell, unit, mappingConfig.sourceMeasurementUnit, {
+                numberStyle: mappingConfig.numberStyle,
+              });
         if (parsed.value !== undefined) {
           const exW = existingMat?.usableWidth.value ?? null;
           const isDiff = exW !== null && exW !== parsed.value;
@@ -3557,7 +4355,7 @@ export function buildImportPreviewPlan(params: {
           rowValidationErrors.push(`Fabric width (${widthCell.cellAddress}). ${parsed.error}`);
         }
       }
-      if (suppCell && suppCell.rawValue.trim()) {
+      if (suppCell?.rawValue.trim()) {
         const sVal = suppCell.rawValue.trim();
         fieldDiffs.push({
           fieldKey: 'supplierName',
@@ -3620,12 +4418,17 @@ export function buildImportPreviewPlan(params: {
       if (!rawCode && !rawName) {
         rowValidationErrors.push('BOM row requires at least a Part Code or Component Name.');
       }
-      const { existing: existingBom, entityKeyCode, entityDisplayName } =
-        bomIdentity.match(rawCode, rawName, rowValidationErrors);
+      const {
+        existing: existingBom,
+        entityKeyCode,
+        entityDisplayName,
+      } = bomIdentity.match(rawCode, rawName, rowValidationErrors);
 
       let hasConflict = false;
       let invalidatesVerifiedData = false;
-      const partWasChecked = Boolean(existingBom?.verificationStatus && existingBom.verificationStatus !== 'unverified');
+      const partWasChecked = Boolean(
+        existingBom?.verificationStatus && existingBom.verificationStatus !== 'unverified',
+      );
 
       if (rawName) {
         const isDiff = Boolean(existingBom && existingBom.componentName !== rawName);
@@ -3641,7 +4444,7 @@ export function buildImportPreviewPlan(params: {
           provenance: makeProvenance(nameCell, rawName),
         });
       }
-      if (catCell && catCell.rawValue.trim()) {
+      if (catCell?.rawValue.trim()) {
         const rawCategory = catCell.rawValue.trim();
         const category = parseBomCategory(rawCategory);
         if (category) {
@@ -3660,17 +4463,21 @@ export function buildImportPreviewPlan(params: {
             provenance: makeProvenance(catCell, category),
           });
         } else {
-          rowValidationErrors.push(`Part category (${catCell.cellAddress}). The studio does not recognize “${rawCategory}”. Check the category in the parts list.`);
+          rowValidationErrors.push(
+            `Part category (${catCell.cellAddress}). The studio does not recognize “${rawCategory}”. Check the category in the parts list.`,
+          );
         }
       }
-      if (materialCell && materialCell.rawValue.trim()) {
+      if (materialCell?.rawValue.trim()) {
         const materialCode = materialCell.rawValue.trim();
-        const matches = (project.materials ?? []).filter(material =>
-          normalizeMaterialCode(material.materialCode) === normalizeMaterialCode(materialCode));
+        const matches = (project.materials ?? []).filter(
+          (material) => normalizeMaterialCode(material.materialCode) === normalizeMaterialCode(materialCode),
+        );
         if (matches.length === 1) {
           const material = matches[0];
-          const existingCode = project.materials?.find(item => item.id === existingBom?.materialId)?.materialCode
-            ?? existingBom?.materialCode;
+          const existingCode =
+            project.materials?.find((item) => item.id === existingBom?.materialId)?.materialCode ??
+            existingBom?.materialCode;
           const isDiff = Boolean(existingBom && existingBom.materialId !== material.id);
           if (isDiff) hasConflict = true;
           if (isDiff && partWasChecked) invalidatesVerifiedData = true;
@@ -3686,11 +4493,12 @@ export function buildImportPreviewPlan(params: {
             provenance: makeProvenance(materialCell, material.materialCode),
           });
         } else {
-          const problem = matches.length > 0 ? 'More than one material uses this code.' : 'Add this material to the pack first.';
+          const problem =
+            matches.length > 0 ? 'More than one material uses this code.' : 'Add this material to the pack first.';
           rowValidationErrors.push(`Linked material (${materialCell.cellAddress}). ${problem}`);
         }
       }
-      if (placeCell && placeCell.rawValue.trim()) {
+      if (placeCell?.rawValue.trim()) {
         const pVal = placeCell.rawValue.trim();
         const isDiff = Boolean(existingBom && existingBom.placement !== pVal);
         if (isDiff) hasConflict = true;
@@ -3708,11 +4516,12 @@ export function buildImportPreviewPlan(params: {
       const unitText = unitCell?.rawValue.trim() || '';
       const declaredUnit = parseBomUnit(unitText);
       const quantityParts = hasImportedNumber(qtyCell)
-        ? parseNumberWithUnitText(qtyCell, mappingConfig.numberStyle) : null;
+        ? parseNumberWithUnitText(qtyCell, mappingConfig.numberStyle)
+        : null;
       const quantitySuffix = quantityParts?.suffix ?? '';
       const inlineUnit = parseBomUnit(quantitySuffix);
       const headerUnit = parseBomUnit(qtyCell?.colHeader.match(/\(([^()]*)\)\s*$/)?.[1] ?? '');
-      const units = new Set([declaredUnit, inlineUnit, headerUnit].filter(unit => unit !== undefined));
+      const units = new Set([declaredUnit, inlineUnit, headerUnit].filter((unit) => unit !== undefined));
       const hasInvalidQuantityUnit = Boolean((unitText && !declaredUnit) || (quantitySuffix && !inlineUnit));
       const invalidQuantityUnit = hasInvalidQuantityUnit || units.size > 1;
       const suppliedUnit = invalidQuantityUnit ? undefined : [...units][0];
@@ -3721,23 +4530,31 @@ export function buildImportPreviewPlan(params: {
         rowValidationErrors.push('The material list has a quantity unit the studio does not recognize.');
       }
       if (units.size > 1) rowValidationErrors.push('The stated quantity units disagree. Check the original file.');
-      if (changedUnit && existingBom && (
-        (quantityParts?.numericValue == null && existingBom.consumptionPerUnit.value !== null) ||
-        existingBom.quantityPerUnit?.value != null ||
-        Object.values(existingBom.sizeVariants ?? {}).some(variant => variant.quantityOverride != null)
-      )) {
-        rowValidationErrors.push('Changing this unit would relabel saved quantities. Check those quantities before changing the unit.');
+      if (
+        changedUnit &&
+        existingBom &&
+        ((quantityParts?.numericValue == null && existingBom.consumptionPerUnit.value !== null) ||
+          existingBom.quantityPerUnit?.value != null ||
+          Object.values(existingBom.sizeVariants ?? {}).some((variant) => variant.quantityOverride != null))
+      ) {
+        rowValidationErrors.push(
+          'Changing this unit would relabel saved quantities. Check those quantities before changing the unit.',
+        );
       }
       if (hasImportedNumber(qtyCell)) {
         const quantity = quantityParts?.numericValue;
         if (suppliedUnit && quantity != null && quantity > 0 && quantity <= MAX_DIMENSION_MAGNITUDE) {
-          const previous = existingBom?.consumptionPerUnit.value == null
-            ? existingBom?.quantityPerUnit : existingBom.consumptionPerUnit;
+          const previous =
+            existingBom?.consumptionPerUnit.value == null
+              ? existingBom?.quantityPerUnit
+              : existingBom.consumptionPerUnit;
           const exVal = previous?.value ?? null;
           const changed = Boolean(existingBom && (exVal !== quantity || changedUnit));
           const isDiff = exVal !== null && changed;
-          const priorStatus = previous?.verificationStatus === 'unverified' || !previous
-            ? existingBom?.verificationStatus : previous.verificationStatus;
+          const priorStatus =
+            previous?.verificationStatus === 'unverified' || !previous
+              ? existingBom?.verificationStatus
+              : previous.verificationStatus;
           const replacesCheck = Boolean(changed && priorStatus && priorStatus !== 'unverified');
           hasConflict ||= isDiff;
           invalidatesVerifiedData ||= replacesCheck;
@@ -3754,7 +4571,7 @@ export function buildImportPreviewPlan(params: {
           });
         } else if (!invalidQuantityUnit) {
           rowValidationErrors.push(
-            `Consumption (${qtyCell.cellAddress}). ${quantityParts?.error ?? 'Enter a number greater than zero and its unit.'}`
+            `Consumption (${qtyCell.cellAddress}). ${quantityParts?.error ?? 'Enter a number greater than zero and its unit.'}`,
           );
         }
       }
@@ -3776,13 +4593,20 @@ export function buildImportPreviewPlan(params: {
       }
       if (hasImportedNumber(wasteCell)) {
         const cleanedW = normalizeMeasurementNumberText(wasteCell.rawValue).replace(/[%٪]$/u, '').trimEnd();
-        const parsedW = parseImportNumber(cleanedW, wasteCell.rawValue, mappingConfig.numberStyle, wasteCell.numberStoredAsValue);
+        const parsedW = parseImportNumber(
+          cleanedW,
+          wasteCell.rawValue,
+          mappingConfig.numberStyle,
+          wasteCell.numberStoredAsValue,
+        );
         if (parsedW.numericValue !== null && parsedW.numericValue >= 0 && parsedW.numericValue <= 100) {
           const previous = existingBom?.wasteAllowancePct;
           const changed = Boolean(existingBom && (previous?.value ?? null) !== parsedW.numericValue);
           const isDiff = previous?.value != null && changed;
-          const priorStatus = previous?.verificationStatus === 'unverified' || !previous
-            ? existingBom?.verificationStatus : previous.verificationStatus;
+          const priorStatus =
+            previous?.verificationStatus === 'unverified' || !previous
+              ? existingBom?.verificationStatus
+              : previous.verificationStatus;
           const replacesCheck = Boolean(changed && priorStatus && priorStatus !== 'unverified');
           hasConflict ||= isDiff;
           invalidatesVerifiedData ||= replacesCheck;
@@ -3798,10 +4622,12 @@ export function buildImportPreviewPlan(params: {
             provenance: makeProvenance(wasteCell, parsedW.numericValue),
           });
         } else {
-          rowValidationErrors.push(`Wastage (${wasteCell.cellAddress}). ${parsedW.error ?? 'Enter a percentage from 0 to 100.'}`);
+          rowValidationErrors.push(
+            `Wastage (${wasteCell.cellAddress}). ${parsedW.error ?? 'Enter a percentage from 0 to 100.'}`,
+          );
         }
       }
-      if (suppCell && suppCell.rawValue.trim()) {
+      if (suppCell?.rawValue.trim()) {
         fieldDiffs.push({
           fieldKey: 'supplier',
           fieldLabel: 'Supplier',
@@ -3813,7 +4639,7 @@ export function buildImportPreviewPlan(params: {
           provenance: makeProvenance(suppCell, suppCell.rawValue.trim()),
         });
       }
-      if (notesCell && notesCell.rawValue.trim()) {
+      if (notesCell?.rawValue.trim()) {
         fieldDiffs.push({
           fieldKey: 'notes',
           fieldLabel: 'Notes',
@@ -3869,15 +4695,22 @@ export function buildImportPreviewPlan(params: {
       if (!rawCode && !rawArea) {
         rowValidationErrors.push('Construction row requires at least an Op Code or Seam/Area.');
       }
-      const { existing: existingOp, entityKeyCode, entityDisplayName } =
-        constructionIdentity.match(rawCode, rawArea, rowValidationErrors);
+      const {
+        existing: existingOp,
+        entityKeyCode,
+        entityDisplayName,
+      } = constructionIdentity.match(rawCode, rawArea, rowValidationErrors);
       if (entityKeyCode.length > CONSTRUCTION_OPERATION_CODE_LIMIT) {
-        rowValidationErrors.push(`Operation code (${codeCell?.cellAddress}). Use ${CONSTRUCTION_OPERATION_CODE_LIMIT} characters or fewer.`);
+        rowValidationErrors.push(
+          `Operation code (${codeCell?.cellAddress}). Use ${CONSTRUCTION_OPERATION_CODE_LIMIT} characters or fewer.`,
+        );
       }
 
       let hasConflict = false;
       let invalidatesVerifiedData = false;
-      const operationWasChecked = Boolean(existingOp?.verificationStatus && existingOp.verificationStatus !== 'unverified');
+      const operationWasChecked = Boolean(
+        existingOp?.verificationStatus && existingOp.verificationStatus !== 'unverified',
+      );
       const textFields = [
         ['areaOrSeam', 'Garment area or seam', areaCell],
         ['operationCategory', 'Operation category', getMappedCell('construction_category')],
@@ -3896,7 +4729,8 @@ export function buildImportPreviewPlan(params: {
         }
         const existingValue = existingOp?.[fieldKey] || null;
         const changed = Boolean(existingOp && existingValue !== value);
-        const standardWasChecked = (fieldKey === 'stitchTypeIsoCode' && existingOp?.iso4915Verified) ||
+        const standardWasChecked =
+          (fieldKey === 'stitchTypeIsoCode' && existingOp?.iso4915Verified) ||
           (fieldKey === 'seamType' && existingOp?.iso4916Verified);
         const invalidatesCheck = changed && Boolean(operationWasChecked || standardWasChecked);
         if (changed) hasConflict = true;
@@ -3914,8 +4748,10 @@ export function buildImportPreviewPlan(params: {
         });
       }
       if (hasImportedNumber(saCell)) {
-        const parsed = parseImportedLength(saCell, 'mm', mappingConfig.sourceMeasurementUnit,
-          { allowZero: true, numberStyle: mappingConfig.numberStyle });
+        const parsed = parseImportedLength(saCell, 'mm', mappingConfig.sourceMeasurementUnit, {
+          allowZero: true,
+          numberStyle: mappingConfig.numberStyle,
+        });
         if (parsed.value !== undefined) {
           const previous = existingOp?.seamAllowance;
           const isDiff = Boolean(previous && previous.value !== `${parsed.value} mm`);
@@ -3930,9 +4766,13 @@ export function buildImportPreviewPlan(params: {
             incomingNormalizedValue: parsed.value,
             hasConflictWithExisting: isDiff,
             invalidatesPriorVerification: isDiff && wasVerified,
-            priorVerificationStatus: operationWasChecked ? existingOp?.verificationStatus : previous?.verificationStatus,
+            priorVerificationStatus: operationWasChecked
+              ? existingOp?.verificationStatus
+              : previous?.verificationStatus,
             provenance: makeProvenance(saCell, parsed.value, {
-              originalUnit: parsed.sourceUnit, targetUnit: 'mm', transformationRule: parsed.conversionNote,
+              originalUnit: parsed.sourceUnit,
+              targetUnit: 'mm',
+              transformationRule: parsed.conversionNote,
             }),
           });
         } else {
@@ -3955,8 +4795,13 @@ export function buildImportPreviewPlan(params: {
             incomingNormalizedValue: parsed.value,
             hasConflictWithExisting: changed,
             invalidatesPriorVerification: changed && wasChecked,
-            priorVerificationStatus: operationWasChecked ? existingOp?.verificationStatus : previous?.verificationStatus,
-            provenance: makeProvenance(densityCell, parsed.value, { originalUnit: parsed.unit, targetUnit: parsed.unit }),
+            priorVerificationStatus: operationWasChecked
+              ? existingOp?.verificationStatus
+              : previous?.verificationStatus,
+            provenance: makeProvenance(densityCell, parsed.value, {
+              originalUnit: parsed.unit,
+              targetUnit: parsed.unit,
+            }),
           });
         } else {
           rowValidationErrors.push(`Stitch density (${densityCell.cellAddress}). ${parsed.error}`);
@@ -3967,7 +4812,9 @@ export function buildImportPreviewPlan(params: {
         rowValidationErrors.length > 0
           ? 'reject_invalid'
           : existingOp
-            ? invalidatesVerifiedData ? 'keep_existing_skip' : 'update_existing'
+            ? invalidatesVerifiedData
+              ? 'keep_existing_skip'
+              : 'update_existing'
             : 'add_new';
 
       appendRecord({
@@ -4005,8 +4852,11 @@ export function buildImportPreviewPlan(params: {
       if (!rawCode && !rawName) {
         rowValidationErrors.push('Colorway row requires at least a Colorway Code or Name.');
       }
-      const { existing: existingCw, entityKeyCode, entityDisplayName } =
-        colorIdentity.match(rawCode, rawName, rowValidationErrors);
+      const {
+        existing: existingCw,
+        entityKeyCode,
+        entityDisplayName,
+      } = colorIdentity.match(rawCode, rawName, rowValidationErrors);
       let invalidatesVerifiedData = false;
 
       if (rawName) {
@@ -4021,13 +4871,17 @@ export function buildImportPreviewPlan(params: {
           provenance: makeProvenance(nameCell, rawName),
         });
       }
-      if (pantoneCell && pantoneCell.rawValue.trim()) {
+      if (pantoneCell?.rawValue.trim()) {
         const reference = pantoneCell.rawValue.trim();
         const changesReference = Boolean(existingCw && existingCw.pantoneOrColorRef.value !== reference);
-        invalidatesVerifiedData = changesReference && Boolean(existingCw && (
-          existingCw.physicalSwatchApproved || existingCw.pantoneOrColorRef.verificationStatus !== 'unverified' ||
-          (existingCw.verificationStatus && existingCw.verificationStatus !== 'unverified')
-        ));
+        invalidatesVerifiedData =
+          changesReference &&
+          Boolean(
+            existingCw &&
+              (existingCw.physicalSwatchApproved ||
+                existingCw.pantoneOrColorRef.verificationStatus !== 'unverified' ||
+                (existingCw.verificationStatus && existingCw.verificationStatus !== 'unverified')),
+          );
         fieldDiffs.push({
           fieldKey: 'pantoneRef',
           fieldLabel: 'Colour reference',
@@ -4040,11 +4894,13 @@ export function buildImportPreviewPlan(params: {
           provenance: makeProvenance(pantoneCell, reference),
         });
       }
-      if (hexCell && hexCell.rawValue.trim()) {
+      if (hexCell?.rawValue.trim()) {
         const rawHex = hexCell.rawValue.trim();
         const normalizedHex = (rawHex.startsWith('#') ? rawHex : `#${rawHex}`).toUpperCase();
         if (!/^#[0-9A-Fa-f]{6}$/.test(normalizedHex)) {
-          rowValidationErrors.push(`Screen colour (${hexCell.cellAddress}). Use a six-character colour code such as #1122AA.`);
+          rowValidationErrors.push(
+            `Screen colour (${hexCell.cellAddress}). Use a six-character colour code such as #1122AA.`,
+          );
         } else {
           fieldDiffs.push({
             fieldKey: 'hexApproximation',
@@ -4072,7 +4928,11 @@ export function buildImportPreviewPlan(params: {
             incomingNormalizedValue: status.data,
             hasConflictWithExisting: Boolean(existingCw && existingCw.status !== status.data),
             invalidatesPriorVerification: false,
-            provenance: makeProvenance(statusCell, status.data, rawStatus ? undefined : { transformationRule: 'new_colour_defaults_to_planned' }),
+            provenance: makeProvenance(
+              statusCell,
+              status.data,
+              rawStatus ? undefined : { transformationRule: 'new_colour_defaults_to_planned' },
+            ),
           });
         }
       }
@@ -4081,7 +4941,9 @@ export function buildImportPreviewPlan(params: {
         rowValidationErrors.length > 0
           ? 'reject_invalid'
           : existingCw
-            ? invalidatesVerifiedData ? 'keep_existing_skip' : 'update_existing'
+            ? invalidatesVerifiedData
+              ? 'keep_existing_skip'
+              : 'update_existing'
             : 'add_new';
 
       appendRecord({
@@ -4094,8 +4956,675 @@ export function buildImportPreviewPlan(params: {
         existingEntityId: existingCw?.id ?? null,
         recommendedAction,
         userSelectedAction: recommendedAction,
-        hasConflict: fieldDiffs.some(diff => diff.hasConflictWithExisting),
+        hasConflict: fieldDiffs.some((diff) => diff.hasConflictWithExisting),
         invalidatesVerifiedData,
+        affectedDrawingAnnotationIds: [],
+        affectedFormulaPomCodes: [],
+        fieldDiffs,
+        unmappedCells,
+        validationErrors: rowValidationErrors,
+        validationWarnings: rowValidationWarnings,
+      });
+    }
+
+    // Domain: ARTWORK & DECORATION
+    if (mappingConfig.targetDomain === 'artwork_decoration') {
+      const codeCell = getMappedCell('artwork_code');
+      const nameCell = getMappedCell('artwork_name');
+      const methodCell = getMappedCell('artwork_method');
+      const placementCell = getMappedCell('artwork_placement');
+      const dimensionsCell = getMappedCell('artwork_dimensions');
+      const colorsCell = getMappedCell('artwork_colors');
+      const notesCell = getMappedCell('artwork_notes');
+
+      const rawCode = (codeCell?.rawValue ?? '').trim();
+      const rawName = (nameCell?.rawValue ?? '').trim();
+      if (!rawCode && !rawName) {
+        rowValidationErrors.push('Artwork row requires at least an Artwork Code or Artwork Name.');
+      }
+      const {
+        existing: existingArt,
+        entityKeyCode,
+        entityDisplayName,
+      } = artworkIdentity.match(rawCode, rawName, rowValidationErrors);
+
+      let invalidatesVerifiedData = false;
+      const existingArtVerified = Boolean(
+        existingArt &&
+          ((existingArt.verificationStatus && existingArt.verificationStatus !== 'unverified') ||
+            existingArt.dimensionsSpec.verificationStatus !== 'unverified'),
+      );
+
+      if (rawName) {
+        fieldDiffs.push({
+          fieldKey: 'name',
+          fieldLabel: 'Artwork name',
+          existingValue: existingArt?.name ?? null,
+          incomingRawValue: rawName,
+          incomingNormalizedValue: rawName.slice(0, 120),
+          hasConflictWithExisting: Boolean(existingArt && existingArt.name !== rawName.slice(0, 120)),
+          invalidatesPriorVerification: false,
+          provenance: makeProvenance(nameCell, rawName.slice(0, 120)),
+        });
+      }
+      const rawMethod = (methodCell?.rawValue ?? '').trim();
+      if (rawMethod || !existingArt) {
+        const normalized = rawMethod
+          ? normalizeDecorationMethod(rawMethod)
+          : { method: 'screen_print' as DecorationMethod };
+        const changed = Boolean(existingArt && existingArt.method !== normalized.method);
+        if (changed && existingArtVerified) invalidatesVerifiedData = true;
+        fieldDiffs.push({
+          fieldKey: 'method',
+          fieldLabel: 'Print or decoration method',
+          existingValue: existingArt?.method ?? null,
+          incomingRawValue: rawMethod || null,
+          incomingNormalizedValue: normalized.method,
+          hasConflictWithExisting: changed,
+          invalidatesPriorVerification: changed && existingArtVerified,
+          provenance: makeProvenance(methodCell, normalized.method),
+        });
+        if (normalized.customMethodLabel) {
+          fieldDiffs.push({
+            fieldKey: 'customMethodLabel',
+            fieldLabel: 'Custom method label',
+            existingValue: existingArt?.customMethodLabel ?? null,
+            incomingRawValue: rawMethod,
+            incomingNormalizedValue: normalized.customMethodLabel,
+            hasConflictWithExisting: Boolean(
+              existingArt && existingArt.customMethodLabel !== normalized.customMethodLabel,
+            ),
+            invalidatesPriorVerification: false,
+            provenance: makeProvenance(methodCell, normalized.customMethodLabel),
+          });
+        }
+      }
+      if (placementCell?.rawValue.trim()) {
+        const val = placementCell.rawValue.trim().slice(0, 160);
+        const changed = Boolean(existingArt && existingArt.placement !== val);
+        if (changed && existingArtVerified) invalidatesVerifiedData = true;
+        fieldDiffs.push({
+          fieldKey: 'placement',
+          fieldLabel: 'Placement',
+          existingValue: existingArt?.placement ?? null,
+          incomingRawValue: placementCell.rawValue.trim(),
+          incomingNormalizedValue: val,
+          hasConflictWithExisting: changed,
+          invalidatesPriorVerification: changed && existingArtVerified,
+          provenance: makeProvenance(placementCell, val),
+        });
+      }
+      if (dimensionsCell?.rawValue.trim()) {
+        const val = dimensionsCell.rawValue.trim();
+        const changed = Boolean(existingArt && existingArt.dimensionsSpec.value !== val);
+        const invalidatesDim =
+          changed && Boolean(existingArt && existingArt.dimensionsSpec.verificationStatus !== 'unverified');
+        if (invalidatesDim) invalidatesVerifiedData = true;
+        fieldDiffs.push({
+          fieldKey: 'dimensionsSpec',
+          fieldLabel: 'Dimensions',
+          existingValue: existingArt?.dimensionsSpec.value ?? null,
+          incomingRawValue: val,
+          incomingNormalizedValue: val,
+          hasConflictWithExisting: changed,
+          invalidatesPriorVerification: invalidatesDim,
+          priorVerificationStatus: existingArt?.dimensionsSpec.verificationStatus,
+          provenance: makeProvenance(dimensionsCell, val),
+        });
+      }
+      if (colorsCell?.rawValue.trim()) {
+        const val = colorsCell.rawValue.trim().slice(0, 240);
+        fieldDiffs.push({
+          fieldKey: 'colorwayNote',
+          fieldLabel: 'Artwork colours',
+          existingValue: existingArt?.colorwayNote ?? null,
+          incomingRawValue: colorsCell.rawValue.trim(),
+          incomingNormalizedValue: val,
+          hasConflictWithExisting: Boolean(existingArt && existingArt.colorwayNote !== val),
+          invalidatesPriorVerification: false,
+          provenance: makeProvenance(colorsCell, val),
+        });
+      }
+      if (notesCell?.rawValue.trim()) {
+        const val = notesCell.rawValue.trim().slice(0, 400);
+        fieldDiffs.push({
+          fieldKey: 'productionNotes',
+          fieldLabel: 'Production notes',
+          existingValue: existingArt?.productionNotes ?? null,
+          incomingRawValue: notesCell.rawValue.trim(),
+          incomingNormalizedValue: val,
+          hasConflictWithExisting: Boolean(existingArt && existingArt.productionNotes !== val),
+          invalidatesPriorVerification: false,
+          provenance: makeProvenance(notesCell, val),
+        });
+      }
+
+      const recommendedAction: ImportRowActionDecision =
+        rowValidationErrors.length > 0
+          ? 'reject_invalid'
+          : existingArt
+            ? invalidatesVerifiedData
+              ? 'keep_existing_skip'
+              : 'update_existing'
+            : 'add_new';
+
+      appendRecord({
+        recordIndex: records.length,
+        sourceRowIndex: row.rowIndex,
+        sourceLocationLabel: `${sheet.sheetName} · Row ${row.rowIndex + 1}`,
+        entityKeyCode,
+        entityDisplayName,
+        targetDomain: 'artwork_decoration',
+        existingEntityId: existingArt?.id ?? null,
+        recommendedAction,
+        userSelectedAction: recommendedAction,
+        hasConflict: fieldDiffs.some((diff) => diff.hasConflictWithExisting),
+        invalidatesVerifiedData,
+        affectedDrawingAnnotationIds: [],
+        affectedFormulaPomCodes: [],
+        fieldDiffs,
+        unmappedCells,
+        validationErrors: rowValidationErrors,
+        validationWarnings: rowValidationWarnings,
+      });
+    }
+
+    // Domain: LABELS & PACKAGING
+    if (mappingConfig.targetDomain === 'labels_packaging') {
+      const typeCell = getMappedCell('label_type');
+      const materialCell = getMappedCell('label_material');
+      const placementCell = getMappedCell('label_placement');
+      const attachmentCell = getMappedCell('label_attachment_method');
+      const careCell = getMappedCell('label_care_content_text');
+      const originCell = getMappedCell('label_country_of_origin');
+      const dimensionsCell = getMappedCell('label_dimensions');
+      const notesCell = getMappedCell('label_notes');
+
+      const rawType = (typeCell?.rawValue ?? '').trim();
+      const rawPlacement = (placementCell?.rawValue ?? '').trim();
+      const rawCare = (careCell?.rawValue ?? '').trim();
+      if (!rawType && !rawPlacement && !rawCare) {
+        rowValidationErrors.push('Label row requires at least a Label Type, Placement, or Care text.');
+      }
+
+      const normalizedType = rawType
+        ? normalizeLabelPackagingType(rawType)
+        : {
+            type: 'custom_label' as LabelPackagingType,
+            customLabelTypeLabel: rawPlacement || `Label ${row.rowIndex + 1}`,
+          };
+      const existingLabel = (project.labelPackagingSpecs ?? []).find(
+        (item) =>
+          item.type === normalizedType.type &&
+          (normalizedType.type !== 'custom_label' ||
+            (item.customLabelTypeLabel ?? '').toLowerCase() ===
+              (normalizedType.customLabelTypeLabel ?? '').toLowerCase()) &&
+          (!rawPlacement || item.placement.toLowerCase() === rawPlacement.toLowerCase()),
+      );
+
+      let invalidatesVerifiedData = false;
+      const existingLabelVerified = Boolean(
+        existingLabel &&
+          ((existingLabel.verificationStatus && existingLabel.verificationStatus !== 'unverified') ||
+            existingLabel.dimensionsSpec.verificationStatus !== 'unverified'),
+      );
+
+      fieldDiffs.push({
+        fieldKey: 'type',
+        fieldLabel: 'Label type',
+        existingValue: existingLabel?.type ?? null,
+        incomingRawValue: rawType || null,
+        incomingNormalizedValue: normalizedType.type,
+        hasConflictWithExisting: Boolean(existingLabel && existingLabel.type !== normalizedType.type),
+        invalidatesPriorVerification: false,
+        provenance: makeProvenance(typeCell, normalizedType.type),
+      });
+      if (normalizedType.customLabelTypeLabel) {
+        fieldDiffs.push({
+          fieldKey: 'customLabelTypeLabel',
+          fieldLabel: 'Custom label name',
+          existingValue: existingLabel?.customLabelTypeLabel ?? null,
+          incomingRawValue: rawType || normalizedType.customLabelTypeLabel,
+          incomingNormalizedValue: normalizedType.customLabelTypeLabel,
+          hasConflictWithExisting: Boolean(
+            existingLabel && existingLabel.customLabelTypeLabel !== normalizedType.customLabelTypeLabel,
+          ),
+          invalidatesPriorVerification: false,
+          provenance: makeProvenance(typeCell, normalizedType.customLabelTypeLabel),
+        });
+      }
+      if (materialCell?.rawValue.trim()) {
+        const val = materialCell.rawValue.trim().slice(0, 160);
+        fieldDiffs.push({
+          fieldKey: 'labelMaterial',
+          fieldLabel: 'Label material',
+          existingValue: existingLabel?.labelMaterial ?? null,
+          incomingRawValue: materialCell.rawValue.trim(),
+          incomingNormalizedValue: val,
+          hasConflictWithExisting: Boolean(existingLabel && existingLabel.labelMaterial !== val),
+          invalidatesPriorVerification: false,
+          provenance: makeProvenance(materialCell, val),
+        });
+      }
+      if (rawPlacement) {
+        const val = rawPlacement.slice(0, 160);
+        fieldDiffs.push({
+          fieldKey: 'placement',
+          fieldLabel: 'Placement',
+          existingValue: existingLabel?.placement ?? null,
+          incomingRawValue: rawPlacement,
+          incomingNormalizedValue: val,
+          hasConflictWithExisting: Boolean(existingLabel && existingLabel.placement !== val),
+          invalidatesPriorVerification: false,
+          provenance: makeProvenance(placementCell, val),
+        });
+      }
+      if (attachmentCell?.rawValue.trim()) {
+        const val = attachmentCell.rawValue.trim().slice(0, 160);
+        fieldDiffs.push({
+          fieldKey: 'attachmentMethod',
+          fieldLabel: 'Attachment method',
+          existingValue: existingLabel?.attachmentMethod ?? null,
+          incomingRawValue: attachmentCell.rawValue.trim(),
+          incomingNormalizedValue: val,
+          hasConflictWithExisting: Boolean(existingLabel && existingLabel.attachmentMethod !== val),
+          invalidatesPriorVerification: false,
+          provenance: makeProvenance(attachmentCell, val),
+        });
+      }
+      if (rawCare) {
+        const val = rawCare.slice(0, 500);
+        const changed = Boolean(existingLabel && existingLabel.careOrContentText !== val);
+        if (changed && existingLabelVerified) invalidatesVerifiedData = true;
+        fieldDiffs.push({
+          fieldKey: 'careOrContentText',
+          fieldLabel: 'Care or content text',
+          existingValue: existingLabel?.careOrContentText ?? null,
+          incomingRawValue: rawCare,
+          incomingNormalizedValue: val,
+          hasConflictWithExisting: changed,
+          invalidatesPriorVerification: changed && existingLabelVerified,
+          provenance: makeProvenance(careCell, val),
+        });
+      }
+      if (originCell?.rawValue.trim()) {
+        const val = originCell.rawValue.trim().slice(0, 100);
+        fieldDiffs.push({
+          fieldKey: 'countryOfOriginText',
+          fieldLabel: 'Country of origin',
+          existingValue: existingLabel?.countryOfOriginText ?? null,
+          incomingRawValue: originCell.rawValue.trim(),
+          incomingNormalizedValue: val,
+          hasConflictWithExisting: Boolean(existingLabel && existingLabel.countryOfOriginText !== val),
+          invalidatesPriorVerification: false,
+          provenance: makeProvenance(originCell, val),
+        });
+      }
+      if (dimensionsCell?.rawValue.trim()) {
+        const val = dimensionsCell.rawValue.trim();
+        const changed = Boolean(existingLabel && existingLabel.dimensionsSpec.value !== val);
+        const invalidatesDim =
+          changed && Boolean(existingLabel && existingLabel.dimensionsSpec.verificationStatus !== 'unverified');
+        if (invalidatesDim) invalidatesVerifiedData = true;
+        fieldDiffs.push({
+          fieldKey: 'dimensionsSpec',
+          fieldLabel: 'Dimensions',
+          existingValue: existingLabel?.dimensionsSpec.value ?? null,
+          incomingRawValue: val,
+          incomingNormalizedValue: val,
+          hasConflictWithExisting: changed,
+          invalidatesPriorVerification: invalidatesDim,
+          priorVerificationStatus: existingLabel?.dimensionsSpec.verificationStatus,
+          provenance: makeProvenance(dimensionsCell, val),
+        });
+      }
+      if (notesCell?.rawValue.trim()) {
+        const val = notesCell.rawValue.trim().slice(0, 400);
+        fieldDiffs.push({
+          fieldKey: 'notes',
+          fieldLabel: 'Notes',
+          existingValue: existingLabel?.notes ?? null,
+          incomingRawValue: notesCell.rawValue.trim(),
+          incomingNormalizedValue: val,
+          hasConflictWithExisting: Boolean(existingLabel && existingLabel.notes !== val),
+          invalidatesPriorVerification: false,
+          provenance: makeProvenance(notesCell, val),
+        });
+      }
+
+      const entityKeyCode = `LBL-${String(row.rowIndex + 1).padStart(2, '0')}`;
+      const entityDisplayName = rawType || normalizedType.customLabelTypeLabel || normalizedType.type;
+      const recommendedAction: ImportRowActionDecision =
+        rowValidationErrors.length > 0
+          ? 'reject_invalid'
+          : existingLabel
+            ? invalidatesVerifiedData
+              ? 'keep_existing_skip'
+              : 'update_existing'
+            : 'add_new';
+
+      appendRecord({
+        recordIndex: records.length,
+        sourceRowIndex: row.rowIndex,
+        sourceLocationLabel: `${sheet.sheetName} · Row ${row.rowIndex + 1}`,
+        entityKeyCode,
+        entityDisplayName,
+        targetDomain: 'labels_packaging',
+        existingEntityId: existingLabel?.id ?? null,
+        recommendedAction,
+        userSelectedAction: recommendedAction,
+        hasConflict: fieldDiffs.some((diff) => diff.hasConflictWithExisting),
+        invalidatesVerifiedData,
+        affectedDrawingAnnotationIds: [],
+        affectedFormulaPomCodes: [],
+        fieldDiffs,
+        unmappedCells,
+        validationErrors: rowValidationErrors,
+        validationWarnings: rowValidationWarnings,
+      });
+    }
+
+    // Domain: QUALITY & TEST REQUIREMENTS
+    if (mappingConfig.targetDomain === 'quality') {
+      const codeCell = getMappedCell('quality_code');
+      const categoryCell = getMappedCell('quality_category');
+      const specCell = getMappedCell('quality_required_spec');
+      const testCell = getMappedCell('quality_planned_test');
+      const methodCell = getMappedCell('quality_test_method');
+      const criteriaCell = getMappedCell('quality_acceptance_criteria');
+      const resultCell = getMappedCell('quality_actual_result');
+      const notesCell = getMappedCell('quality_notes');
+
+      const rawCode = (codeCell?.rawValue ?? '').trim();
+      const rawSpec = (specCell?.rawValue ?? '').trim();
+      const rawTest = (testCell?.rawValue ?? '').trim();
+      if (!rawCode && !rawSpec && !rawTest) {
+        rowValidationErrors.push('Quality row requires at least a QC Code, Required Specification, or Planned Test.');
+      }
+      const {
+        existing: existingQc,
+        entityKeyCode,
+        entityDisplayName,
+      } = qualityIdentity.match(rawCode, rawSpec || rawTest, rowValidationErrors);
+
+      let invalidatesVerifiedData = false;
+      const existingQcVerified = Boolean(
+        existingQc &&
+          (existingQc.reviewDecision === 'accepted_verified' ||
+            existingQc.acceptanceCriteria.verificationStatus !== 'unverified'),
+      );
+
+      const rawCategory = (categoryCell?.rawValue ?? '').trim();
+      if (rawCategory || !existingQc) {
+        const category = rawCategory
+          ? normalizeQualityCategory(rawCategory)
+          : normalizeQualityCategory(`${rawSpec} ${rawTest}`);
+        fieldDiffs.push({
+          fieldKey: 'category',
+          fieldLabel: 'Quality category',
+          existingValue: existingQc?.category ?? null,
+          incomingRawValue: rawCategory || null,
+          incomingNormalizedValue: category,
+          hasConflictWithExisting: Boolean(existingQc && existingQc.category !== category),
+          invalidatesPriorVerification: false,
+          provenance: makeProvenance(categoryCell, category),
+        });
+      }
+      if (rawSpec) {
+        const val = rawSpec.slice(0, 300);
+        fieldDiffs.push({
+          fieldKey: 'requiredSpecification',
+          fieldLabel: 'Required specification',
+          existingValue: existingQc?.requiredSpecification ?? null,
+          incomingRawValue: rawSpec,
+          incomingNormalizedValue: val,
+          hasConflictWithExisting: Boolean(existingQc && existingQc.requiredSpecification !== val),
+          invalidatesPriorVerification: false,
+          provenance: makeProvenance(specCell, val),
+        });
+      }
+      if (rawTest) {
+        const val = rawTest.slice(0, 240);
+        fieldDiffs.push({
+          fieldKey: 'plannedTest',
+          fieldLabel: 'Planned test',
+          existingValue: existingQc?.plannedTest ?? null,
+          incomingRawValue: rawTest,
+          incomingNormalizedValue: val,
+          hasConflictWithExisting: Boolean(existingQc && existingQc.plannedTest !== val),
+          invalidatesPriorVerification: false,
+          provenance: makeProvenance(testCell, val),
+        });
+      }
+      if (methodCell?.rawValue.trim()) {
+        const val = methodCell.rawValue.trim().slice(0, 160);
+        fieldDiffs.push({
+          fieldKey: 'testMethodStandard',
+          fieldLabel: 'Test method standard',
+          existingValue: existingQc?.testMethodStandard ?? null,
+          incomingRawValue: methodCell.rawValue.trim(),
+          incomingNormalizedValue: val,
+          hasConflictWithExisting: Boolean(existingQc && existingQc.testMethodStandard !== val),
+          invalidatesPriorVerification: false,
+          provenance: makeProvenance(methodCell, val),
+        });
+      }
+      if (criteriaCell?.rawValue.trim()) {
+        const val = criteriaCell.rawValue.trim();
+        const changed = Boolean(existingQc && existingQc.acceptanceCriteria.value !== val);
+        const invalidates = changed && existingQcVerified;
+        if (invalidates) invalidatesVerifiedData = true;
+        fieldDiffs.push({
+          fieldKey: 'acceptanceCriteria',
+          fieldLabel: 'Acceptance criteria',
+          existingValue: existingQc?.acceptanceCriteria.value ?? null,
+          incomingRawValue: val,
+          incomingNormalizedValue: val,
+          hasConflictWithExisting: changed,
+          invalidatesPriorVerification: invalidates,
+          priorVerificationStatus: existingQc?.acceptanceCriteria.verificationStatus,
+          provenance: makeProvenance(criteriaCell, val),
+        });
+      }
+      if (resultCell?.rawValue.trim()) {
+        const val = resultCell.rawValue.trim();
+        const changed = Boolean(existingQc && existingQc.actualResult.value !== val);
+        fieldDiffs.push({
+          fieldKey: 'actualResult',
+          fieldLabel: 'Actual result',
+          existingValue: existingQc?.actualResult.value ?? null,
+          incomingRawValue: val,
+          incomingNormalizedValue: val,
+          hasConflictWithExisting: changed,
+          invalidatesPriorVerification: false,
+          provenance: makeProvenance(resultCell, val),
+        });
+      }
+      if (notesCell?.rawValue.trim()) {
+        const val = notesCell.rawValue.trim().slice(0, 400);
+        fieldDiffs.push({
+          fieldKey: 'notes',
+          fieldLabel: 'Notes',
+          existingValue: existingQc?.notes ?? null,
+          incomingRawValue: notesCell.rawValue.trim(),
+          incomingNormalizedValue: val,
+          hasConflictWithExisting: Boolean(existingQc && existingQc.notes !== val),
+          invalidatesPriorVerification: false,
+          provenance: makeProvenance(notesCell, val),
+        });
+      }
+
+      const recommendedAction: ImportRowActionDecision =
+        rowValidationErrors.length > 0
+          ? 'reject_invalid'
+          : existingQc
+            ? invalidatesVerifiedData
+              ? 'keep_existing_skip'
+              : 'update_existing'
+            : 'add_new';
+
+      appendRecord({
+        recordIndex: records.length,
+        sourceRowIndex: row.rowIndex,
+        sourceLocationLabel: `${sheet.sheetName} · Row ${row.rowIndex + 1}`,
+        entityKeyCode,
+        entityDisplayName,
+        targetDomain: 'quality',
+        existingEntityId: existingQc?.id ?? null,
+        recommendedAction,
+        userSelectedAction: recommendedAction,
+        hasConflict: fieldDiffs.some((diff) => diff.hasConflictWithExisting),
+        invalidatesVerifiedData,
+        affectedDrawingAnnotationIds: [],
+        affectedFormulaPomCodes: [],
+        fieldDiffs,
+        unmappedCells,
+        validationErrors: rowValidationErrors,
+        validationWarnings: rowValidationWarnings,
+      });
+    }
+
+    // Domain: PROJECT / STYLE METADATA
+    if (mappingConfig.targetDomain === 'project_metadata') {
+      const stylePairs: Array<{
+        target: ColumnMappingTargetField;
+        fieldKey: string;
+        fieldLabel: string;
+        existingValue: string | null;
+        maxLen: number;
+      }> = [
+        {
+          target: 'style_code',
+          fieldKey: 'styleCode',
+          fieldLabel: 'Style code',
+          existingValue: project.style.styleCode,
+          maxLen: 48,
+        },
+        {
+          target: 'style_name',
+          fieldKey: 'styleName',
+          fieldLabel: 'Style name',
+          existingValue: project.style.styleName,
+          maxLen: 140,
+        },
+        {
+          target: 'style_season',
+          fieldKey: 'seasonOrCollection',
+          fieldLabel: 'Season or collection',
+          existingValue: project.style.seasonOrCollection || null,
+          maxLen: 64,
+        },
+        {
+          target: 'style_customer_reference',
+          fieldKey: 'customerReference',
+          fieldLabel: 'Customer reference',
+          existingValue: project.style.customerReference || null,
+          maxLen: 80,
+        },
+        {
+          target: 'style_subcategory',
+          fieldKey: 'productSubcategory',
+          fieldLabel: 'Subcategory',
+          existingValue: project.style.productSubcategory ?? null,
+          maxLen: 100,
+        },
+        {
+          target: 'style_summary',
+          fieldKey: 'productSummary',
+          fieldLabel: 'Product summary',
+          existingValue: project.style.productSummary || null,
+          maxLen: 1000,
+        },
+        {
+          target: 'style_intended_use',
+          fieldKey: 'intendedUse',
+          fieldLabel: 'Intended use',
+          existingValue: project.style.intendedUse ?? null,
+          maxLen: 400,
+        },
+        {
+          target: 'style_fit_description',
+          fieldKey: 'fitDescription',
+          fieldLabel: 'Fit description',
+          existingValue: project.style.fitDescription ?? null,
+          maxLen: 400,
+        },
+        {
+          target: 'style_country_of_origin',
+          fieldKey: 'countryOfOriginTarget',
+          fieldLabel: 'Country of origin',
+          existingValue: project.style.countryOfOriginTarget || null,
+          maxLen: 64,
+        },
+        {
+          target: 'style_technical_notes',
+          fieldKey: 'technicalNotes',
+          fieldLabel: 'Technical notes',
+          existingValue: project.style.technicalNotes ?? null,
+          maxLen: 1000,
+        },
+      ];
+
+      for (const pair of stylePairs) {
+        const cell = getMappedCell(pair.target);
+        const raw = cell?.rawValue.trim() ?? '';
+        if (!raw) continue;
+        const val = raw.slice(0, pair.maxLen);
+        fieldDiffs.push({
+          fieldKey: pair.fieldKey,
+          fieldLabel: pair.fieldLabel,
+          existingValue: pair.existingValue,
+          incomingRawValue: raw,
+          incomingNormalizedValue: val,
+          hasConflictWithExisting: Boolean(pair.existingValue && pair.existingValue !== val),
+          invalidatesPriorVerification: false,
+          provenance: makeProvenance(cell, val),
+        });
+      }
+
+      const genderCell = getMappedCell('style_target_gender');
+      const rawGender = genderCell?.rawValue.trim() ?? '';
+      if (rawGender) {
+        const normalizedGender = normalizeTargetGender(rawGender);
+        if (!normalizedGender) {
+          rowValidationErrors.push(
+            `Target gender (${genderCell?.cellAddress}). Use Unisex, Mens, Womens, Youth, or One Size.`,
+          );
+        } else {
+          fieldDiffs.push({
+            fieldKey: 'targetGenderOrFit',
+            fieldLabel: 'Target gender or fit',
+            existingValue: project.style.targetGenderOrFit,
+            incomingRawValue: rawGender,
+            incomingNormalizedValue: normalizedGender,
+            hasConflictWithExisting: project.style.targetGenderOrFit !== normalizedGender,
+            invalidatesPriorVerification: false,
+            provenance: makeProvenance(genderCell, normalizedGender),
+          });
+        }
+      }
+
+      if (fieldDiffs.length === 0 && rowValidationErrors.length === 0) {
+        rowValidationErrors.push('Style details row has no mapped values to update.');
+      }
+
+      const incomingCode = getMappedCell('style_code')?.rawValue.trim() || project.style.styleCode;
+      const incomingName = getMappedCell('style_name')?.rawValue.trim() || project.style.styleName;
+      const recommendedAction: ImportRowActionDecision =
+        rowValidationErrors.length > 0 ? 'reject_invalid' : 'update_existing';
+
+      appendRecord({
+        recordIndex: records.length,
+        sourceRowIndex: row.rowIndex,
+        sourceLocationLabel: `${sheet.sheetName} · Row ${row.rowIndex + 1}`,
+        entityKeyCode: incomingCode,
+        entityDisplayName: incomingName,
+        targetDomain: 'project_metadata',
+        existingEntityId: project.id,
+        recommendedAction,
+        userSelectedAction: recommendedAction,
+        hasConflict: fieldDiffs.some((diff) => diff.hasConflictWithExisting),
+        invalidatesVerifiedData: false,
         affectedDrawingAnnotationIds: [],
         affectedFormulaPomCodes: [],
         fieldDiffs,
@@ -4106,19 +5635,27 @@ export function buildImportPreviewPlan(params: {
     }
   }
 
-  holdRepeatedImportRows(records, record => measurementImport ? measurementCodeKey(record.entityKeyCode) : record.entityKeyCode.toUpperCase(),
-    (record, row) => `Code “${record.entityKeyCode}” is also used on row ${row}. Check the codes in the file before importing.`);
-  holdRepeatedImportRows(records, record =>
-    record.existingEntityId || codesBySourceRow.has(record.sourceRowIndex)
-      ? undefined : record.entityDisplayName.trim().toLowerCase(),
-    (record, row) => `“${record.entityDisplayName}” also appears without a code on row ${row}. Give each item its own code.`);
+  holdRepeatedImportRows(
+    records,
+    (record) => (measurementImport ? measurementCodeKey(record.entityKeyCode) : record.entityKeyCode.toUpperCase()),
+    (record, row) =>
+      `Code “${record.entityKeyCode}” is also used on row ${row}. Check the codes in the file before importing.`,
+  );
+  holdRepeatedImportRows(
+    records,
+    (record) =>
+      record.existingEntityId || codesBySourceRow.has(record.sourceRowIndex)
+        ? undefined
+        : record.entityDisplayName.trim().toLowerCase(),
+    (record, row) =>
+      `“${record.entityDisplayName}” also appears without a code on row ${row}. Give each item its own code.`,
+  );
 
   const summaryCounts = {
     totalCandidateRows: records.length,
     newEntitiesCount: records.filter((r) => r.userSelectedAction === 'add_new').length,
     updatedEntitiesCount: records.filter((r) => r.userSelectedAction === 'update_existing').length,
-    unchangedOrSkippedCount: records.filter((r) => r.userSelectedAction === 'keep_existing_skip')
-      .length,
+    unchangedOrSkippedCount: records.filter((r) => r.userSelectedAction === 'keep_existing_skip').length,
     conflictingEntitiesCount: records.filter((r) => r.hasConflict).length,
     verificationInvalidationsCount: records.filter((r) => r.invalidatesVerifiedData).length,
     rejectedRowsCount: records.filter((r) => r.userSelectedAction === 'reject_invalid').length,
@@ -4155,7 +5692,7 @@ function makeImportedTraceableNumber(
   value: number | null,
   actorId: string,
   nowIso: string,
-  provenance: ImportFieldProvenance
+  provenance: ImportFieldProvenance,
 ): TraceableNumber {
   return {
     value,
@@ -4172,7 +5709,7 @@ function makeImportedTraceableString(
   value: string | null,
   actorId: string,
   nowIso: string,
-  provenance: ImportFieldProvenance
+  provenance: ImportFieldProvenance,
 ): TraceableString {
   return {
     value,
@@ -4203,14 +5740,10 @@ export function applyImportPlanToProject(params: {
     throw new Error('Explicit user confirmation is required before committing an import plan.');
   }
   if (previewPlan.blockingErrors.length > 0) {
-    throw new Error(
-      `Cannot commit import plan with blocking errors: ${previewPlan.blockingErrors.join(' ')}`
-    );
+    throw new Error(`Cannot commit import plan with blocking errors: ${previewPlan.blockingErrors.join(' ')}`);
   }
   if (!previewPlan.unitConfirmed && previewPlan.targetDomain === 'measurements_pom') {
-    throw new Error(
-      'Cannot commit measurement import without explicit source unit confirmation (cm, mm, or in).'
-    );
+    throw new Error('Cannot commit measurement import without explicit source unit confirmation (cm, mm, or in).');
   }
 
   const nowIso = new Date().toISOString();
@@ -4219,8 +5752,8 @@ export function applyImportPlanToProject(params: {
   let acceptedRecordsCount = 0;
   let rejectedRecordsCount = 0;
   const changedMeasurementCodes = new Set<string>();
-  let extraSection = cloned.customSections.find(item => item.id === IMPORTED_EXTRA_FIELDS_SECTION_ID);
-  const savedExtraFields = new Map(extraSection?.fields.map(field => [field.id, field]));
+  let extraSection = cloned.customSections.find((item) => item.id === IMPORTED_EXTRA_FIELDS_SECTION_ID);
+  const savedExtraFields = new Map(extraSection?.fields.map((field) => [field.id, field]));
 
   // Handle SVG technical drawing import
   if (
@@ -4285,7 +5818,7 @@ export function applyImportPlanToProject(params: {
     cloned.drawings.push(newDrawing);
     acceptedRecordsCount = 1;
     appliedChangesSummary.push(
-      `Imported SVG technical drawing "${parsedDoc.fileName}" with ${parsedSvg.extractedObjects.length} editable vector objects and ${parsedSvg.extractedAnnotations.length} callout notes.`
+      `Imported SVG technical drawing "${parsedDoc.fileName}" with ${parsedSvg.extractedObjects.length} editable vector objects and ${parsedSvg.extractedAnnotations.length} callout notes.`,
     );
 
     return {
@@ -4297,15 +5830,14 @@ export function applyImportPlanToProject(params: {
   }
 
   const baseSizeCode =
-    cloned.sizeSystem.sizes.find((s) => s.isBaseSize)?.code ??
-    cloned.sizeSystem.sizes[0]?.code ??
-    'M';
-  const measurementCodes = groupMeasurementCodes(previewPlan.targetDomain === 'measurements_pom' ? cloned.pointsOfMeasure : []);
+    cloned.sizeSystem.sizes.find((s) => s.isBaseSize)?.code ?? cloned.sizeSystem.sizes[0]?.code ?? 'M';
+  const measurementCodes = groupMeasurementCodes(
+    previewPlan.targetDomain === 'measurements_pom' ? cloned.pointsOfMeasure : [],
+  );
   const addedMeasurementCodes = new Set<string>();
 
   for (const record of previewPlan.records) {
-    const effectiveAction =
-      commitRequest.rowActionOverrides[String(record.recordIndex)] ?? record.userSelectedAction;
+    const effectiveAction = commitRequest.rowActionOverrides[String(record.recordIndex)] ?? record.userSelectedAction;
 
     if (effectiveAction === 'keep_existing_skip') {
       continue;
@@ -4323,23 +5855,28 @@ export function applyImportPlanToProject(params: {
       const matches = measurementCodes.get(key) ?? [];
       if (effectiveAction === 'add_new') {
         if (matches.length || addedMeasurementCodes.has(key)) {
-          throw new Error(`Measurement code “${record.entityKeyCode}” is already in use. Review a new preview before importing.`);
+          throw new Error(
+            `Measurement code “${record.entityKeyCode}” is already in use. Review a new preview before importing.`,
+          );
         }
         addedMeasurementCodes.add(key);
       } else if (effectiveAction === 'update_existing' && matches.length > 1) {
-        throw new Error(`More than one measurement uses code “${record.entityKeyCode}”. Give those measurements different codes and review a new preview.`);
+        throw new Error(
+          `More than one measurement uses code “${record.entityKeyCode}”. Give those measurements different codes and review a new preview.`,
+        );
       }
     }
 
-    const extraDiffs = record.fieldDiffs.filter(diff =>
-      diff.customField && diff.incomingNormalizedValue !== diff.existingValue);
+    const extraDiffs = record.fieldDiffs.filter(
+      (diff) => diff.customField && diff.incomingNormalizedValue !== diff.existingValue,
+    );
     const isExtraOnly = effectiveAction === 'create_custom_field';
     const replacesCheckedValues = isExtraOnly
-      ? extraDiffs.some(diff => diff.invalidatesPriorVerification)
+      ? extraDiffs.some((diff) => diff.invalidatesPriorVerification)
       : record.invalidatesVerifiedData;
     if (replacesCheckedValues && !commitRequest.userConfirmedVerificationInvalidation) {
       throw new Error(
-        `Record "${record.entityKeyCode}" overwrites previously verified manufacturing data. You must explicitly confirm verification invalidation before committing.`
+        `Record "${record.entityKeyCode}" overwrites previously verified manufacturing data. You must explicitly confirm verification invalidation before committing.`,
       );
     }
 
@@ -4357,10 +5894,20 @@ export function applyImportPlanToProject(params: {
       for (const diff of extraDiffs) {
         const field = diff.customField;
         if (!field || typeof diff.incomingNormalizedValue !== 'string') continue;
-        const importedValue = makeImportedTraceableString(diff.incomingNormalizedValue, actor.userId, nowIso, diff.provenance);
+        const importedValue = makeImportedTraceableString(
+          diff.incomingNormalizedValue,
+          actor.userId,
+          nowIso,
+          diff.provenance,
+        );
         const existing = savedExtraFields.get(field.id);
         if (existing) {
-          const invalidated = updateTraceableStringWithInvalidation(existing.value, diff.incomingNormalizedValue, actor.userId, nowIso);
+          const invalidated = updateTraceableStringWithInvalidation(
+            existing.value,
+            diff.incomingNormalizedValue,
+            actor.userId,
+            nowIso,
+          );
           existing.value = { ...invalidated, ...importedValue };
         } else {
           const added = {
@@ -4412,9 +5959,13 @@ export function applyImportPlanToProject(params: {
         ? cloned.pointsOfMeasure.find((p) => p.id === record.existingEntityId)
         : undefined;
       const measurementUnit = record.measurementUnit ?? previewPlan.targetProjectUnit;
-      if ((existingPom && effectiveAction === 'update_existing' && existingPom.unit !== measurementUnit) ||
-          record.fieldDiffs.some(diff => diff.provenance.targetUnit && diff.provenance.targetUnit !== measurementUnit)) {
-        throw new Error('The measurement units changed since this preview. Review a new preview before applying these rows.');
+      if (
+        (existingPom && effectiveAction === 'update_existing' && existingPom.unit !== measurementUnit) ||
+        record.fieldDiffs.some((diff) => diff.provenance.targetUnit && diff.provenance.targetUnit !== measurementUnit)
+      ) {
+        throw new Error(
+          'The measurement units changed since this preview. Review a new preview before applying these rows.',
+        );
       }
 
       if (existingPom && effectiveAction === 'update_existing') {
@@ -4432,7 +5983,7 @@ export function applyImportPlanToProject(params: {
             existingPom.toleranceMinus,
             tolMinusDiff.incomingNormalizedValue,
             actor.userId,
-            nowIso
+            nowIso,
           );
           existingPom.toleranceMinus = {
             ...invalidated,
@@ -4445,7 +5996,7 @@ export function applyImportPlanToProject(params: {
             existingPom.tolerancePlus,
             tolPlusDiff.incomingNormalizedValue,
             actor.userId,
-            nowIso
+            nowIso,
           );
           existingPom.tolerancePlus = {
             ...invalidated,
@@ -4458,7 +6009,7 @@ export function applyImportPlanToProject(params: {
             existingPom.baseSizeValue,
             baseDiff.incomingNormalizedValue,
             actor.userId,
-            nowIso
+            nowIso,
           );
           existingPom.baseSizeValue = {
             ...invalidated,
@@ -4475,7 +6026,7 @@ export function applyImportPlanToProject(params: {
                 exCell,
                 sd.incomingNormalizedValue,
                 actor.userId,
-                nowIso
+                nowIso,
               );
               existingPom.gradedValues[szCode] = {
                 ...invalidated,
@@ -4487,35 +6038,44 @@ export function applyImportPlanToProject(params: {
                 sd.incomingNormalizedValue,
                 actor.userId,
                 nowIso,
-                sd.provenance
+                sd.provenance,
               );
             }
-            if (szCode !== baseSizeCode && existingPom.gradingMethod !== 'manual' && existingPom.gradingMethod !== 'not_applicable') {
+            if (
+              szCode !== baseSizeCode &&
+              existingPom.gradingMethod !== 'manual' &&
+              existingPom.gradingMethod !== 'not_applicable'
+            ) {
               existingPom.manualSizeOverrides = { ...existingPom.manualSizeOverrides, [szCode]: true };
             }
           }
         }
-        if (record.fieldDiffs.some(diff => isMeasurementNumberDiff(diff) &&
-          typeof diff.incomingNormalizedValue === 'number' && diff.incomingNormalizedValue !== diff.existingValue)) {
+        if (
+          record.fieldDiffs.some(
+            (diff) =>
+              isMeasurementNumberDiff(diff) &&
+              typeof diff.incomingNormalizedValue === 'number' &&
+              diff.incomingNormalizedValue !== diff.existingValue,
+          )
+        ) {
           changedMeasurementCodes.add(existingPom.pomCode);
         }
         acceptedRecordsCount += 1;
         appliedChangesSummary.push(`Updated POM "${existingPom.pomCode} — ${existingPom.name}"`);
       } else {
         // Add new POM
-        const defaultProv: ImportFieldProvenance =
-          record.fieldDiffs[0]?.provenance ?? {
-            sourceAssetId: parsedDoc.sourceAssetId,
-            fileName: parsedDoc.fileName,
-            mimeFormat: parsedDoc.mimeType,
-            fileSha256Hex: parsedDoc.sha256Hex,
-            importedBy: actor.userId,
-            importedAt: nowIso,
-            importOperationId: previewPlan.previewPlanId,
-            originalExtractedValue: record.entityKeyCode,
-            normalizedValue: record.entityKeyCode,
-            userVerificationDecision: 'user_confirmed_mapping',
-          };
+        const defaultProv: ImportFieldProvenance = record.fieldDiffs[0]?.provenance ?? {
+          sourceAssetId: parsedDoc.sourceAssetId,
+          fileName: parsedDoc.fileName,
+          mimeFormat: parsedDoc.mimeType,
+          fileSha256Hex: parsedDoc.sha256Hex,
+          importedBy: actor.userId,
+          importedAt: nowIso,
+          importOperationId: previewPlan.previewPlanId,
+          originalExtractedValue: record.entityKeyCode,
+          normalizedValue: record.entityKeyCode,
+          userVerificationDecision: 'user_confirmed_mapping',
+        };
 
         const gradedValues: Record<string, TraceableNumber> = {};
         for (const sz of cloned.sizeSystem.sizes) {
@@ -4529,7 +6089,7 @@ export function applyImportPlanToProject(params: {
               sd.incomingNormalizedValue,
               actor.userId,
               nowIso,
-              sd.provenance
+              sd.provenance,
             );
           }
         }
@@ -4537,16 +6097,11 @@ export function applyImportPlanToProject(params: {
         const baseValNum =
           typeof baseDiff?.incomingNormalizedValue === 'number'
             ? baseDiff.incomingNormalizedValue
-            : gradedValues[baseSizeCode]?.value ?? null;
+            : (gradedValues[baseSizeCode]?.value ?? null);
 
         const baseTraceable =
           baseValNum !== null
-            ? makeImportedTraceableNumber(
-                baseValNum,
-                actor.userId,
-                nowIso,
-                baseDiff?.provenance ?? defaultProv
-              )
+            ? makeImportedTraceableNumber(baseValNum, actor.userId, nowIso, baseDiff?.provenance ?? defaultProv)
             : createMissingTraceableNumber(actor.userId, nowIso);
 
         if (gradedValues[baseSizeCode]?.value === null && baseValNum !== null) {
@@ -4558,9 +6113,7 @@ export function applyImportPlanToProject(params: {
           pomCode: record.entityKeyCode,
           name: record.entityDisplayName,
           measurementMethod:
-            typeof methodDiff?.incomingNormalizedValue === 'string'
-              ? methodDiff.incomingNormalizedValue
-              : '',
+            typeof methodDiff?.incomingNormalizedValue === 'string' ? methodDiff.incomingNormalizedValue : '',
           dimensionType: 'finished_garment',
           unit: measurementUnit,
           toleranceMinus:
@@ -4569,7 +6122,7 @@ export function applyImportPlanToProject(params: {
                   tolMinusDiff.incomingNormalizedValue,
                   actor.userId,
                   nowIso,
-                  tolMinusDiff.provenance
+                  tolMinusDiff.provenance,
                 )
               : createMissingTraceableNumber(actor.userId, nowIso),
           tolerancePlus:
@@ -4578,7 +6131,7 @@ export function applyImportPlanToProject(params: {
                   tolPlusDiff.incomingNormalizedValue,
                   actor.userId,
                   nowIso,
-                  tolPlusDiff.provenance
+                  tolPlusDiff.provenance,
                 )
               : createMissingTraceableNumber(actor.userId, nowIso),
           gradingMethod: 'manual',
@@ -4607,13 +6160,21 @@ export function applyImportPlanToProject(params: {
       const widthDiff = getDiff('cuttableWidthCm');
       const compDiff = getDiff('fiberComposition');
       if (compDiff && !compDiff.compositionFibers) {
-        throw new Error('This fabric blend was previewed with an older reader. Generate a new import preview before saving.');
+        throw new Error(
+          'This fabric blend was previewed with an older reader. Generate a new import preview before saving.',
+        );
       }
       const suppDiff = getDiff('supplierName');
       const type = MaterialTypeSchema.safeParse(getDiff('materialType')?.incomingNormalizedValue);
       const materialType = type.success ? type.data : 'other';
-      const knitOrWoven = materialType === 'knit_fabric' ? 'knit' : materialType === 'woven_fabric' ? 'woven' :
-        materialType === 'nonwoven_interlining' ? 'nonwoven' : 'not_applicable';
+      const knitOrWoven =
+        materialType === 'knit_fabric'
+          ? 'knit'
+          : materialType === 'woven_fabric'
+            ? 'woven'
+            : materialType === 'nonwoven_interlining'
+              ? 'nonwoven'
+              : 'not_applicable';
 
       const existingMat = record.existingEntityId
         ? cloned.materials.find((m) => m.id === record.existingEntityId)
@@ -4625,26 +6186,35 @@ export function applyImportPlanToProject(params: {
           existingMat.materialType = materialType;
           existingMat.knitOrWoven = knitOrWoven;
         }
-        if (gsmDiff && typeof gsmDiff.incomingNormalizedValue === 'number' &&
-            (gsmDiff.hasConflictWithExisting || existingMat.weightSpec.verificationStatus === 'unverified')) {
+        if (
+          gsmDiff &&
+          typeof gsmDiff.incomingNormalizedValue === 'number' &&
+          (gsmDiff.hasConflictWithExisting || existingMat.weightSpec.verificationStatus === 'unverified')
+        ) {
           existingMat.weightSpec = makeImportedTraceableNumber(
             gsmDiff.incomingNormalizedValue,
             actor.userId,
             nowIso,
-            gsmDiff.provenance
+            gsmDiff.provenance,
           );
         }
-        if (widthDiff && typeof widthDiff.incomingNormalizedValue === 'number' &&
-            (widthDiff.hasConflictWithExisting || existingMat.usableWidth.verificationStatus === 'unverified')) {
+        if (
+          widthDiff &&
+          typeof widthDiff.incomingNormalizedValue === 'number' &&
+          (widthDiff.hasConflictWithExisting || existingMat.usableWidth.verificationStatus === 'unverified')
+        ) {
           existingMat.usableWidth = makeImportedTraceableNumber(
             widthDiff.incomingNormalizedValue,
             actor.userId,
             nowIso,
-            widthDiff.provenance
+            widthDiff.provenance,
           );
         }
-        if (compDiff?.compositionFibers && typeof compDiff.incomingNormalizedValue === 'string' &&
-            compDiff.hasConflictWithExisting) {
+        if (
+          compDiff?.compositionFibers &&
+          typeof compDiff.incomingNormalizedValue === 'string' &&
+          compDiff.hasConflictWithExisting
+        ) {
           existingMat.compositionFibers = compDiff.compositionFibers;
           existingMat.compositionMarkedComplete = false;
           existingMat.verificationStatus = 'unverified';
@@ -4652,16 +6222,14 @@ export function applyImportPlanToProject(params: {
             compDiff.incomingNormalizedValue,
             actor.userId,
             nowIso,
-            compDiff.provenance
+            compDiff.provenance,
           );
         }
         if (suppDiff && typeof suppDiff.incomingNormalizedValue === 'string') {
           existingMat.supplierRef = suppDiff.incomingNormalizedValue;
         }
         acceptedRecordsCount += 1;
-        appliedChangesSummary.push(
-          `Updated Material "${existingMat.materialCode} — ${existingMat.materialName}"`
-        );
+        appliedChangesSummary.push(`Updated Material "${existingMat.materialCode} — ${existingMat.materialName}"`);
       } else {
         const newMat: MaterialSpec = {
           id: `mat_imp_${Date.now()}_${record.recordIndex}`,
@@ -4673,21 +6241,11 @@ export function applyImportPlanToProject(params: {
           compositionFibers: compDiff?.compositionFibers ?? [],
           compositionSummary:
             compDiff && typeof compDiff.incomingNormalizedValue === 'string'
-              ? makeImportedTraceableString(
-                  compDiff.incomingNormalizedValue,
-                  actor.userId,
-                  nowIso,
-                  compDiff.provenance
-                )
+              ? makeImportedTraceableString(compDiff.incomingNormalizedValue, actor.userId, nowIso, compDiff.provenance)
               : createUserTraceableString(null, actor.userId, nowIso),
           weightSpec:
             gsmDiff && typeof gsmDiff.incomingNormalizedValue === 'number'
-              ? makeImportedTraceableNumber(
-                  gsmDiff.incomingNormalizedValue,
-                  actor.userId,
-                  nowIso,
-                  gsmDiff.provenance
-                )
+              ? makeImportedTraceableNumber(gsmDiff.incomingNormalizedValue, actor.userId, nowIso, gsmDiff.provenance)
               : createMissingTraceableNumber(actor.userId, nowIso),
           weightUnit: 'gsm',
           fullWidth: createMissingTraceableNumber(actor.userId, nowIso),
@@ -4697,7 +6255,7 @@ export function applyImportPlanToProject(params: {
                   widthDiff.incomingNormalizedValue,
                   actor.userId,
                   nowIso,
-                  widthDiff.provenance
+                  widthDiff.provenance,
                 )
               : createMissingTraceableNumber(actor.userId, nowIso),
           widthUnit: 'cm',
@@ -4709,9 +6267,7 @@ export function applyImportPlanToProject(params: {
           performanceProperties: '',
           placementUsage: '',
           supplierRef:
-            suppDiff && typeof suppDiff.incomingNormalizedValue === 'string'
-              ? suppDiff.incomingNormalizedValue
-              : '',
+            suppDiff && typeof suppDiff.incomingNormalizedValue === 'string' ? suppDiff.incomingNormalizedValue : '',
           supplierMaterialCode: '',
           approvedAlternatives: [],
           testingRequirements: '',
@@ -4721,9 +6277,7 @@ export function applyImportPlanToProject(params: {
         };
         cloned.materials.push(newMat);
         acceptedRecordsCount += 1;
-        appliedChangesSummary.push(
-          `Added Material "${newMat.materialCode} — ${newMat.materialName}"`
-        );
+        appliedChangesSummary.push(`Added Material "${newMat.materialCode} — ${newMat.materialName}"`);
       }
       continue;
     }
@@ -4733,9 +6287,10 @@ export function applyImportPlanToProject(params: {
       const placeDiff = getDiff('placement');
       const category = BomComponentCategorySchema.safeParse(getDiff('componentCategory')?.incomingNormalizedValue);
       const incomingMaterialCode = getDiff('materialCode')?.incomingNormalizedValue;
-      const material = typeof incomingMaterialCode === 'string'
-        ? cloned.materials?.find(item => item.materialCode === incomingMaterialCode)
-        : undefined;
+      const material =
+        typeof incomingMaterialCode === 'string'
+          ? cloned.materials?.find((item) => item.materialCode === incomingMaterialCode)
+          : undefined;
       const qtyDiff = getDiff('consumptionPerUnit');
       const wasteDiff = getDiff('wastagePct');
       const suppDiff = getDiff('supplier');
@@ -4748,8 +6303,11 @@ export function applyImportPlanToProject(params: {
 
       if (existingBom && effectiveAction === 'update_existing') {
         existingBom.componentName = record.entityDisplayName;
-        if ([getDiff('componentCategory'), getDiff('materialCode'), qtyDiff, getDiff('unit'), wasteDiff]
-          .some(diff => diff?.invalidatesPriorVerification)) {
+        if (
+          [getDiff('componentCategory'), getDiff('materialCode'), qtyDiff, getDiff('unit'), wasteDiff].some(
+            (diff) => diff?.invalidatesPriorVerification,
+          )
+        ) {
           existingBom.verificationStatus = 'unverified';
         }
         if (category.success) existingBom.componentCategory = category.data;
@@ -4760,24 +6318,31 @@ export function applyImportPlanToProject(params: {
         if (placeDiff && typeof placeDiff.incomingNormalizedValue === 'string') {
           existingBom.placement = placeDiff.incomingNormalizedValue;
         }
-        if (qtyDiff && typeof qtyDiff.incomingNormalizedValue === 'number' &&
-            (qtyDiff.hasConflictWithExisting || existingBom.consumptionPerUnit.verificationStatus === 'unverified')) {
+        if (
+          qtyDiff &&
+          typeof qtyDiff.incomingNormalizedValue === 'number' &&
+          (qtyDiff.hasConflictWithExisting || existingBom.consumptionPerUnit.verificationStatus === 'unverified')
+        ) {
           existingBom.consumptionPerUnit = makeImportedTraceableNumber(
             qtyDiff.incomingNormalizedValue,
             actor.userId,
             nowIso,
-            qtyDiff.provenance
+            qtyDiff.provenance,
           );
         }
         if (unit.success) existingBom.consumptionUnit = unit.data;
-        if (wasteDiff && typeof wasteDiff.incomingNormalizedValue === 'number' &&
-            (wasteDiff.hasConflictWithExisting || !existingBom.wasteAllowancePct ||
-              existingBom.wasteAllowancePct.verificationStatus === 'unverified')) {
+        if (
+          wasteDiff &&
+          typeof wasteDiff.incomingNormalizedValue === 'number' &&
+          (wasteDiff.hasConflictWithExisting ||
+            !existingBom.wasteAllowancePct ||
+            existingBom.wasteAllowancePct.verificationStatus === 'unverified')
+        ) {
           existingBom.wasteAllowancePct = makeImportedTraceableNumber(
             wasteDiff.incomingNormalizedValue,
             actor.userId,
             nowIso,
-            wasteDiff.provenance
+            wasteDiff.provenance,
           );
         }
         if (notesDiff && typeof notesDiff.incomingNormalizedValue === 'string') {
@@ -4804,19 +6369,12 @@ export function applyImportPlanToProject(params: {
           widthSpec: createUserTraceableString(null, actor.userId, nowIso),
           finishAndPerformance: '',
           supplierRef:
-            suppDiff && typeof suppDiff.incomingNormalizedValue === 'string'
-              ? suppDiff.incomingNormalizedValue
-              : '',
+            suppDiff && typeof suppDiff.incomingNormalizedValue === 'string' ? suppDiff.incomingNormalizedValue : '',
           materialId: material?.id,
           materialCode: material?.materialCode ?? '',
           consumptionPerUnit:
             qtyDiff && typeof qtyDiff.incomingNormalizedValue === 'number'
-              ? makeImportedTraceableNumber(
-                  qtyDiff.incomingNormalizedValue,
-                  actor.userId,
-                  nowIso,
-                  qtyDiff.provenance
-                )
+              ? makeImportedTraceableNumber(qtyDiff.incomingNormalizedValue, actor.userId, nowIso, qtyDiff.provenance)
               : createMissingTraceableNumber(actor.userId, nowIso),
           wasteAllowancePct:
             wasteDiff && typeof wasteDiff.incomingNormalizedValue === 'number'
@@ -4824,7 +6382,7 @@ export function applyImportPlanToProject(params: {
                   wasteDiff.incomingNormalizedValue,
                   actor.userId,
                   nowIso,
-                  wasteDiff.provenance
+                  wasteDiff.provenance,
                 )
               : createMissingTraceableNumber(actor.userId, nowIso),
           consumptionUnit: unit.success ? unit.data : 'pcs',
@@ -4842,9 +6400,10 @@ export function applyImportPlanToProject(params: {
     }
 
     if (previewPlan.targetDomain === 'construction') {
-      const existingOp = effectiveAction === 'update_existing'
-        ? cloned.constructionSpecs.find(op => op.id === record.existingEntityId)
-        : undefined;
+      const existingOp =
+        effectiveAction === 'update_existing'
+          ? cloned.constructionSpecs.find((op) => op.id === record.existingEntityId)
+          : undefined;
       const operation: ConstructionSpec = existingOp ?? {
         id: `con_imp_${Date.now()}_${record.recordIndex}`,
         operationCode: record.entityKeyCode,
@@ -4858,7 +6417,7 @@ export function applyImportPlanToProject(params: {
         workmanshipNote: '',
         standardReferenceNote: '',
       };
-      const getDiff = (key: string) => record.fieldDiffs.find(diff => diff.fieldKey === key);
+      const getDiff = (key: string) => record.fieldDiffs.find((diff) => diff.fieldKey === key);
 
       for (const field of Object.keys(CONSTRUCTION_TEXT_LIMITS) as (keyof typeof CONSTRUCTION_TEXT_LIMITS)[]) {
         const value = getDiff(field)?.incomingNormalizedValue;
@@ -4868,23 +6427,35 @@ export function applyImportPlanToProject(params: {
         if (field === 'seamType' && existingOp) operation.iso4916Verified = false;
       }
       const allowance = getDiff('seamAllowanceMm');
-      if (typeof allowance?.incomingNormalizedValue === 'number' &&
-          (allowance.hasConflictWithExisting || operation.seamAllowance.verificationStatus === 'unverified')) {
+      if (
+        typeof allowance?.incomingNormalizedValue === 'number' &&
+        (allowance.hasConflictWithExisting || operation.seamAllowance.verificationStatus === 'unverified')
+      ) {
         operation.seamAllowance = makeImportedTraceableString(
-          `${allowance.incomingNormalizedValue} mm`, actor.userId, nowIso, allowance.provenance
+          `${allowance.incomingNormalizedValue} mm`,
+          actor.userId,
+          nowIso,
+          allowance.provenance,
         );
       }
       const density = getDiff('stitchDensity');
-      if (typeof density?.incomingNormalizedValue === 'string' &&
-          (density.hasConflictWithExisting || operation.stitchesPerInchOrCm.verificationStatus === 'unverified')) {
+      if (
+        typeof density?.incomingNormalizedValue === 'string' &&
+        (density.hasConflictWithExisting || operation.stitchesPerInchOrCm.verificationStatus === 'unverified')
+      ) {
         operation.stitchesPerInchOrCm = makeImportedTraceableString(
-          density.incomingNormalizedValue, actor.userId, nowIso, density.provenance
+          density.incomingNormalizedValue,
+          actor.userId,
+          nowIso,
+          density.provenance,
         );
       }
       if (existingOp && record.invalidatesVerifiedData) operation.verificationStatus = 'unverified';
       if (!existingOp) cloned.constructionSpecs.push(operation);
       acceptedRecordsCount += 1;
-      appliedChangesSummary.push(`${existingOp ? 'Updated' : 'Added'} sewing operation "${operation.operationCode} — ${operation.areaOrSeam}"`);
+      appliedChangesSummary.push(
+        `${existingOp ? 'Updated' : 'Added'} sewing operation "${operation.operationCode} — ${operation.areaOrSeam}"`,
+      );
       continue;
     }
 
@@ -4905,7 +6476,7 @@ export function applyImportPlanToProject(params: {
             pantoneDiff.incomingNormalizedValue,
             actor.userId,
             nowIso,
-            pantoneDiff.provenance
+            pantoneDiff.provenance,
           );
           Object.assign(existingCw, updateColorwayReference(existingCw, reference));
         }
@@ -4922,34 +6493,357 @@ export function applyImportPlanToProject(params: {
           name: record.entityDisplayName,
           pantoneOrColorRef: createMissingTraceableString(actor.userId, nowIso),
           hexPreview:
-            hexDiff && typeof hexDiff.incomingNormalizedValue === 'string'
-              ? hexDiff.incomingNormalizedValue
-              : null,
+            hexDiff && typeof hexDiff.incomingNormalizedValue === 'string' ? hexDiff.incomingNormalizedValue : null,
           status: pickedStatus.success ? pickedStatus.data : 'planned',
           notes: `Imported from ${parsedDoc.fileName}`,
         };
-        const reference = pantoneDiff && typeof pantoneDiff.incomingNormalizedValue === 'string'
-          ? makeImportedTraceableString(pantoneDiff.incomingNormalizedValue, actor.userId, nowIso, pantoneDiff.provenance)
-          : newCw.pantoneOrColorRef;
+        const reference =
+          pantoneDiff && typeof pantoneDiff.incomingNormalizedValue === 'string'
+            ? makeImportedTraceableString(
+                pantoneDiff.incomingNormalizedValue,
+                actor.userId,
+                nowIso,
+                pantoneDiff.provenance,
+              )
+            : newCw.pantoneOrColorRef;
         cloned.colorways.push(updateColorwayReference(newCw, reference));
         acceptedRecordsCount += 1;
         appliedChangesSummary.push(`Added Colorway "${newCw.code} — ${newCw.name}"`);
       }
+      continue;
+    }
+
+    if (previewPlan.targetDomain === 'artwork_decoration') {
+      const getDiff = (key: string) => record.fieldDiffs.find((d) => d.fieldKey === key);
+      const methodDiff = getDiff('method');
+      const customMethodDiff = getDiff('customMethodLabel');
+      const placementDiff = getDiff('placement');
+      const dimensionsDiff = getDiff('dimensionsSpec');
+      const colorsDiff = getDiff('colorwayNote');
+      const notesDiff = getDiff('productionNotes');
+
+      const existingArt = record.existingEntityId
+        ? cloned.decorationSpecs.find((d) => d.id === record.existingEntityId)
+        : undefined;
+
+      const parsedMethod = DecorationMethodSchema.safeParse(methodDiff?.incomingNormalizedValue);
+      const nextColorsStr =
+        typeof colorsDiff?.incomingNormalizedValue === 'string' ? colorsDiff.incomingNormalizedValue : undefined;
+      const splitColors = nextColorsStr
+        ? nextColorsStr
+            .split(/[,;/]+/)
+            .map((s) => s.trim())
+            .filter(Boolean)
+            .slice(0, 12)
+        : undefined;
+
+      if (existingArt && effectiveAction === 'update_existing') {
+        existingArt.name = record.entityDisplayName.slice(0, 120);
+        if (parsedMethod.success) existingArt.method = parsedMethod.data;
+        if (typeof customMethodDiff?.incomingNormalizedValue === 'string') {
+          existingArt.customMethodLabel = customMethodDiff.incomingNormalizedValue;
+        }
+        if (typeof placementDiff?.incomingNormalizedValue === 'string') {
+          existingArt.placement = placementDiff.incomingNormalizedValue;
+        }
+        if (dimensionsDiff && typeof dimensionsDiff.incomingNormalizedValue === 'string') {
+          existingArt.dimensionsSpec = makeImportedTraceableString(
+            dimensionsDiff.incomingNormalizedValue,
+            actor.userId,
+            nowIso,
+            dimensionsDiff.provenance,
+          );
+        }
+        if (nextColorsStr !== undefined) {
+          existingArt.colorwayNote = nextColorsStr;
+          if (splitColors?.length) existingArt.artworkColors = splitColors;
+        }
+        if (typeof notesDiff?.incomingNormalizedValue === 'string') {
+          existingArt.productionNotes = notesDiff.incomingNormalizedValue;
+        }
+        existingArt.verificationStatus = 'unverified';
+        acceptedRecordsCount += 1;
+        appliedChangesSummary.push(`Updated Artwork "${existingArt.code} — ${existingArt.name}"`);
+      } else {
+        const newArt: DecorationSpec = {
+          id: `art_imp_${Date.now()}_${record.recordIndex}`,
+          code: record.entityKeyCode.slice(0, 32),
+          name: record.entityDisplayName.slice(0, 120),
+          method: parsedMethod.success ? parsedMethod.data : 'screen_print',
+          customMethodLabel:
+            typeof customMethodDiff?.incomingNormalizedValue === 'string'
+              ? customMethodDiff.incomingNormalizedValue
+              : undefined,
+          placement:
+            typeof placementDiff?.incomingNormalizedValue === 'string' ? placementDiff.incomingNormalizedValue : '',
+          dimensionsSpec:
+            dimensionsDiff && typeof dimensionsDiff.incomingNormalizedValue === 'string'
+              ? makeImportedTraceableString(
+                  dimensionsDiff.incomingNormalizedValue,
+                  actor.userId,
+                  nowIso,
+                  dimensionsDiff.provenance,
+                )
+              : createMissingTraceableString(actor.userId, nowIso),
+          artworkColors: splitColors?.length ? splitColors : undefined,
+          colorwayNote: nextColorsStr ?? '',
+          productionNotes:
+            typeof notesDiff?.incomingNormalizedValue === 'string'
+              ? notesDiff.incomingNormalizedValue
+              : `Imported from ${parsedDoc.fileName}`,
+          verificationStatus: 'unverified',
+        };
+        cloned.decorationSpecs.push(newArt);
+        acceptedRecordsCount += 1;
+        appliedChangesSummary.push(`Added Artwork "${newArt.code} — ${newArt.name}"`);
+      }
+      continue;
+    }
+
+    if (previewPlan.targetDomain === 'labels_packaging') {
+      const getDiff = (key: string) => record.fieldDiffs.find((d) => d.fieldKey === key);
+      const typeDiff = getDiff('type');
+      const customTypeDiff = getDiff('customLabelTypeLabel');
+      const materialDiff = getDiff('labelMaterial');
+      const placementDiff = getDiff('placement');
+      const attachmentDiff = getDiff('attachmentMethod');
+      const careDiff = getDiff('careOrContentText');
+      const originDiff = getDiff('countryOfOriginText');
+      const dimensionsDiff = getDiff('dimensionsSpec');
+      const notesDiff = getDiff('notes');
+
+      const existingLabel = record.existingEntityId
+        ? cloned.labelPackagingSpecs.find((l) => l.id === record.existingEntityId)
+        : undefined;
+      const parsedType = LabelPackagingSpecSchema.shape.type.safeParse(typeDiff?.incomingNormalizedValue);
+
+      if (existingLabel && effectiveAction === 'update_existing') {
+        if (parsedType.success) existingLabel.type = parsedType.data;
+        if (typeof customTypeDiff?.incomingNormalizedValue === 'string') {
+          existingLabel.customLabelTypeLabel = customTypeDiff.incomingNormalizedValue;
+        }
+        if (typeof materialDiff?.incomingNormalizedValue === 'string') {
+          existingLabel.labelMaterial = materialDiff.incomingNormalizedValue;
+        }
+        if (typeof placementDiff?.incomingNormalizedValue === 'string') {
+          existingLabel.placement = placementDiff.incomingNormalizedValue;
+        }
+        if (typeof attachmentDiff?.incomingNormalizedValue === 'string') {
+          existingLabel.attachmentMethod = attachmentDiff.incomingNormalizedValue;
+        }
+        if (typeof careDiff?.incomingNormalizedValue === 'string') {
+          existingLabel.careOrContentText = careDiff.incomingNormalizedValue;
+        }
+        if (typeof originDiff?.incomingNormalizedValue === 'string') {
+          existingLabel.countryOfOriginText = originDiff.incomingNormalizedValue;
+        }
+        if (dimensionsDiff && typeof dimensionsDiff.incomingNormalizedValue === 'string') {
+          existingLabel.dimensionsSpec = makeImportedTraceableString(
+            dimensionsDiff.incomingNormalizedValue,
+            actor.userId,
+            nowIso,
+            dimensionsDiff.provenance,
+          );
+        }
+        if (typeof notesDiff?.incomingNormalizedValue === 'string') {
+          existingLabel.notes = notesDiff.incomingNormalizedValue;
+        }
+        existingLabel.verificationStatus = 'unverified';
+        acceptedRecordsCount += 1;
+        appliedChangesSummary.push(`Updated Label/Packaging "${existingLabel.type}"`);
+      } else {
+        const newLabel: LabelPackagingSpec = {
+          id: `lbl_imp_${Date.now()}_${record.recordIndex}`,
+          type: parsedType.success ? parsedType.data : 'custom_label',
+          customLabelTypeLabel:
+            typeof customTypeDiff?.incomingNormalizedValue === 'string'
+              ? customTypeDiff.incomingNormalizedValue
+              : undefined,
+          labelMaterial:
+            typeof materialDiff?.incomingNormalizedValue === 'string'
+              ? materialDiff.incomingNormalizedValue
+              : undefined,
+          placement:
+            typeof placementDiff?.incomingNormalizedValue === 'string' ? placementDiff.incomingNormalizedValue : '',
+          attachmentMethod:
+            typeof attachmentDiff?.incomingNormalizedValue === 'string' ? attachmentDiff.incomingNormalizedValue : '',
+          careOrContentText:
+            typeof careDiff?.incomingNormalizedValue === 'string' ? careDiff.incomingNormalizedValue : '',
+          countryOfOriginText:
+            typeof originDiff?.incomingNormalizedValue === 'string' ? originDiff.incomingNormalizedValue : undefined,
+          dimensionsSpec:
+            dimensionsDiff && typeof dimensionsDiff.incomingNormalizedValue === 'string'
+              ? makeImportedTraceableString(
+                  dimensionsDiff.incomingNormalizedValue,
+                  actor.userId,
+                  nowIso,
+                  dimensionsDiff.provenance,
+                )
+              : createMissingTraceableString(actor.userId, nowIso),
+          verificationStatus: 'unverified',
+          notes:
+            typeof notesDiff?.incomingNormalizedValue === 'string'
+              ? notesDiff.incomingNormalizedValue
+              : `Imported from ${parsedDoc.fileName}`,
+        };
+        cloned.labelPackagingSpecs.push(newLabel);
+        acceptedRecordsCount += 1;
+        appliedChangesSummary.push(`Added Label/Packaging "${newLabel.type}"`);
+      }
+      continue;
+    }
+
+    if (previewPlan.targetDomain === 'quality') {
+      const getDiff = (key: string) => record.fieldDiffs.find((d) => d.fieldKey === key);
+      const categoryDiff = getDiff('category');
+      const specDiff = getDiff('requiredSpecification');
+      const testDiff = getDiff('plannedTest');
+      const methodDiff = getDiff('testMethodStandard');
+      const criteriaDiff = getDiff('acceptanceCriteria');
+      const resultDiff = getDiff('actualResult');
+      const notesDiff = getDiff('notes');
+
+      if (!cloned.qualityRequirements) {
+        cloned.qualityRequirements = [];
+      }
+      const existingQc = record.existingEntityId
+        ? cloned.qualityRequirements.find((q) => q.id === record.existingEntityId)
+        : undefined;
+      const parsedCategory = QualityRequirementCategorySchema.safeParse(categoryDiff?.incomingNormalizedValue);
+
+      if (existingQc && effectiveAction === 'update_existing') {
+        if (parsedCategory.success) existingQc.category = parsedCategory.data;
+        if (typeof specDiff?.incomingNormalizedValue === 'string') {
+          existingQc.requiredSpecification = specDiff.incomingNormalizedValue;
+        }
+        if (typeof testDiff?.incomingNormalizedValue === 'string') {
+          existingQc.plannedTest = testDiff.incomingNormalizedValue;
+        }
+        if (typeof methodDiff?.incomingNormalizedValue === 'string') {
+          existingQc.testMethodStandard = methodDiff.incomingNormalizedValue;
+        }
+        if (criteriaDiff && typeof criteriaDiff.incomingNormalizedValue === 'string') {
+          existingQc.acceptanceCriteria = makeImportedTraceableString(
+            criteriaDiff.incomingNormalizedValue,
+            actor.userId,
+            nowIso,
+            criteriaDiff.provenance,
+          );
+        }
+        if (resultDiff && typeof resultDiff.incomingNormalizedValue === 'string') {
+          existingQc.actualResult = makeImportedTraceableString(
+            resultDiff.incomingNormalizedValue,
+            actor.userId,
+            nowIso,
+            resultDiff.provenance,
+          );
+        }
+        if (typeof notesDiff?.incomingNormalizedValue === 'string') {
+          existingQc.notes = notesDiff.incomingNormalizedValue;
+        }
+        existingQc.reviewDecision = 'pending';
+        acceptedRecordsCount += 1;
+        appliedChangesSummary.push(`Updated Quality check "${existingQc.code}"`);
+      } else {
+        const newQc: QualityTestRequirement = {
+          id: `qc_imp_${Date.now()}_${record.recordIndex}`,
+          code: record.entityKeyCode.slice(0, 32),
+          category: parsedCategory.success ? parsedCategory.data : 'visual_workmanship',
+          requiredSpecification:
+            typeof specDiff?.incomingNormalizedValue === 'string'
+              ? specDiff.incomingNormalizedValue
+              : record.entityDisplayName.slice(0, 300),
+          plannedTest: typeof testDiff?.incomingNormalizedValue === 'string' ? testDiff.incomingNormalizedValue : '',
+          testMethodStandard:
+            typeof methodDiff?.incomingNormalizedValue === 'string' ? methodDiff.incomingNormalizedValue : '',
+          standardApplicabilityJustification: '',
+          acceptanceCriteria:
+            criteriaDiff && typeof criteriaDiff.incomingNormalizedValue === 'string'
+              ? makeImportedTraceableString(
+                  criteriaDiff.incomingNormalizedValue,
+                  actor.userId,
+                  nowIso,
+                  criteriaDiff.provenance,
+                )
+              : createMissingTraceableString(actor.userId, nowIso),
+          actualResult:
+            resultDiff && typeof resultDiff.incomingNormalizedValue === 'string'
+              ? makeImportedTraceableString(
+                  resultDiff.incomingNormalizedValue,
+                  actor.userId,
+                  nowIso,
+                  resultDiff.provenance,
+                )
+              : createMissingTraceableString(actor.userId, nowIso),
+          supportingEvidenceNote: '',
+          supportingEvidenceAssetIds: [],
+          reviewDecision: 'pending',
+          linkedEntitySection: 'none',
+          notes:
+            typeof notesDiff?.incomingNormalizedValue === 'string'
+              ? notesDiff.incomingNormalizedValue
+              : `Imported from ${parsedDoc.fileName}`,
+        };
+        cloned.qualityRequirements.push(newQc);
+        acceptedRecordsCount += 1;
+        appliedChangesSummary.push(`Added Quality check "${newQc.code}"`);
+      }
+      continue;
+    }
+
+    if (previewPlan.targetDomain === 'project_metadata') {
+      const getStr = (key: string) => {
+        const val = record.fieldDiffs.find((d) => d.fieldKey === key)?.incomingNormalizedValue;
+        return typeof val === 'string' ? val.trim() : '';
+      };
+      const nextCode = getStr('styleCode');
+      const nextName = getStr('styleName');
+      const nextSeason = getStr('seasonOrCollection');
+      const nextRef = getStr('customerReference');
+      const nextSubcat = getStr('productSubcategory');
+      const nextSummary = getStr('productSummary');
+      const nextUse = getStr('intendedUse');
+      const nextFit = getStr('fitDescription');
+      const nextGender = getStr('targetGenderOrFit');
+      const nextOrigin = getStr('countryOfOriginTarget');
+      const nextNotes = getStr('technicalNotes');
+
+      if (nextCode) cloned.style.styleCode = nextCode.slice(0, 48);
+      if (nextName) cloned.style.styleName = nextName.slice(0, 140);
+      if (nextSeason) cloned.style.seasonOrCollection = nextSeason.slice(0, 64);
+      if (nextRef) cloned.style.customerReference = nextRef.slice(0, 80);
+      if (nextSubcat) cloned.style.productSubcategory = nextSubcat.slice(0, 100);
+      if (nextSummary) cloned.style.productSummary = nextSummary.slice(0, 1000);
+      if (nextUse) cloned.style.intendedUse = nextUse.slice(0, 400);
+      if (nextFit) cloned.style.fitDescription = nextFit.slice(0, 400);
+      const parsedGender = StyleIdentificationSchema.shape.targetGenderOrFit.safeParse(nextGender);
+      if (parsedGender.success) cloned.style.targetGenderOrFit = parsedGender.data;
+      if (nextOrigin) cloned.style.countryOfOriginTarget = nextOrigin.slice(0, 64);
+      if (nextNotes) cloned.style.technicalNotes = nextNotes.slice(0, 1000);
+
+      acceptedRecordsCount += 1;
+      appliedChangesSummary.push(`Updated Style details "${cloned.style.styleCode} — ${cloned.style.styleName}"`);
     }
   }
 
   if (changedMeasurementCodes.size) {
-    const linkedCodes = new Set(findLinkedFormulaCodes([...changedMeasurementCodes], indexFormulaDependents(cloned.pointsOfMeasure)));
-    const priorSizeCodes = new Set(project.sizeSystem.sizes.map(size => size.code));
-    const addedSizes = cloned.sizeSystem.sizes.filter(size => !priorSizeCodes.has(size.code));
+    const linkedCodes = new Set(
+      findLinkedFormulaCodes([...changedMeasurementCodes], indexFormulaDependents(cloned.pointsOfMeasure)),
+    );
+    const priorSizeCodes = new Set(project.sizeSystem.sizes.map((size) => size.code));
+    const addedSizes = cloned.sizeSystem.sizes.filter((size) => !priorSizeCodes.has(size.code));
     const { poms: recalculated } = recalculateAllProjectPoms(
-      cloned.pointsOfMeasure, cloned.sizeSystem.sizes, actor.userId, project.revisionNumber + 1, nowIso
+      cloned.pointsOfMeasure,
+      cloned.sizeSystem.sizes,
+      actor.userId,
+      project.revisionNumber + 1,
+      nowIso,
     );
     const changedLinkedCodes = new Set<string>();
     cloned.pointsOfMeasure = cloned.pointsOfMeasure.map((oldRow, index) => {
       const fresh = recalculated[index];
       if (!changedMeasurementCodes.has(oldRow.pomCode) && !linkedCodes.has(oldRow.pomCode)) {
-        const newCells = addedSizes.flatMap(size => {
+        const newCells = addedSizes.flatMap((size) => {
           const cell = fresh.gradedValues[size.code];
           return cell ? [[size.code, cell] as const] : [];
         });
@@ -4962,8 +6856,14 @@ export function applyImportPlanToProject(params: {
         const before = oldRow.gradedValues[size.code];
         const after = fresh.gradedValues[size.code];
         if ((before?.value ?? null) === (after?.value ?? null)) continue;
-        if (before && before.verificationStatus !== 'unverified' && !commitRequest.userConfirmedVerificationInvalidation) {
-          throw new Error(`Importing these rows will change the checked measurement ${oldRow.pomCode}, size ${size.code}. Review a fresh preview and confirm the change to checked values.`);
+        if (
+          before &&
+          before.verificationStatus !== 'unverified' &&
+          !commitRequest.userConfirmedVerificationInvalidation
+        ) {
+          throw new Error(
+            `Importing these rows will change the checked measurement ${oldRow.pomCode}, size ${size.code}. Review a fresh preview and confirm the change to checked values.`,
+          );
         }
         if (linkedCodes.has(oldRow.pomCode)) changedLinkedCodes.add(oldRow.pomCode);
       }
@@ -4979,6 +6879,180 @@ export function applyImportPlanToProject(params: {
     acceptedRecordsCount,
     rejectedRecordsCount,
     appliedChangesSummary,
+  };
+}
+
+/**
+ * Generates a grouped dry-run preview plan across multiple sheets of a workbook.
+ */
+export function buildBatchImportPreviewPlan(params: {
+  actor: ActorIdentity;
+  project: TechPackProject;
+  parsedDoc: ParsedImportDocument;
+  sheetMappings: ImportMappingConfiguration[];
+  previouslyImportedSheetNames?: string[];
+}): BatchImportPreviewPlan {
+  const { actor, project, parsedDoc, sheetMappings } = params;
+  const nowIso = new Date().toISOString();
+  const batchPreviewPlanId = `${IMPORT_BATCH_PREVIEW_ID_PREFIX}${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+  const prevSheetSet = new Set((params.previouslyImportedSheetNames ?? []).map((s) => s.toLowerCase()));
+
+  const blockingErrors: string[] = [];
+  const warnings: string[] = [...parsedDoc.warnings];
+  const sheetPlans: BatchSheetPreviewPlan[] = [];
+  const seenSheetIds = new Set<string>();
+
+  if (sheetMappings.length === 0) {
+    blockingErrors.push('Select at least one sheet to import.');
+  }
+
+  for (const mappingConfig of sheetMappings) {
+    if (seenSheetIds.has(mappingConfig.sheetId)) {
+      blockingErrors.push(`Sheet "${mappingConfig.sheetId}" was included more than once.`);
+      continue;
+    }
+    seenSheetIds.add(mappingConfig.sheetId);
+
+    const sheet = parsedDoc.sheets.find((s) => s.sheetId === mappingConfig.sheetId);
+    const sheetName = sheet?.sheetName ?? mappingConfig.sheetId;
+    const sheetPreviouslyImported = prevSheetSet.has(sheetName.toLowerCase()) ? 1 : 0;
+
+    const previewPlan = buildImportPreviewPlan({
+      actor,
+      project,
+      parsedDoc,
+      mappingConfig,
+      previouslyImportedSameFileCount: sheetPreviouslyImported,
+    });
+
+    if (sheetPreviouslyImported > 0) {
+      warnings.push(
+        `Sheet "${sheetName}" from this file was previously imported into this project. Review its row diffs carefully.`,
+      );
+    }
+    for (const err of previewPlan.blockingErrors) {
+      blockingErrors.push(`[${sheetName}] ${err}`);
+    }
+
+    sheetPlans.push({
+      sheetId: mappingConfig.sheetId,
+      sheetName,
+      targetDomain: mappingConfig.targetDomain,
+      previewPlan,
+    });
+  }
+
+  const summaryCounts = {
+    includedSheetsCount: sheetPlans.length,
+    totalCandidateRows: sheetPlans.reduce((sum, sp) => sum + sp.previewPlan.summaryCounts.totalCandidateRows, 0),
+    newEntitiesCount: sheetPlans.reduce((sum, sp) => sum + sp.previewPlan.summaryCounts.newEntitiesCount, 0),
+    updatedEntitiesCount: sheetPlans.reduce((sum, sp) => sum + sp.previewPlan.summaryCounts.updatedEntitiesCount, 0),
+    unchangedOrSkippedCount: sheetPlans.reduce(
+      (sum, sp) => sum + sp.previewPlan.summaryCounts.unchangedOrSkippedCount,
+      0,
+    ),
+    conflictingEntitiesCount: sheetPlans.reduce(
+      (sum, sp) => sum + sp.previewPlan.summaryCounts.conflictingEntitiesCount,
+      0,
+    ),
+    verificationInvalidationsCount: sheetPlans.reduce(
+      (sum, sp) => sum + sp.previewPlan.summaryCounts.verificationInvalidationsCount,
+      0,
+    ),
+    rejectedRowsCount: sheetPlans.reduce((sum, sp) => sum + sp.previewPlan.summaryCounts.rejectedRowsCount, 0),
+  };
+
+  return BatchImportPreviewPlanSchema.parse({
+    batchPreviewPlanId,
+    importSessionId: parsedDoc.importSessionId,
+    projectId: project.id,
+    basedOnProjectRevision: project.revisionNumber,
+    basedOnProjectUpdatedAt: project.updatedAt,
+    sourceAssetId: parsedDoc.sourceAssetId,
+    fileName: parsedDoc.fileName,
+    fileSha256Hex: parsedDoc.sha256Hex,
+    generatedAt: nowIso,
+    previouslyImportedSheetNames: params.previouslyImportedSheetNames ?? [],
+    sheetPlans,
+    summaryCounts,
+    blockingErrors,
+    warnings: Array.from(new Set(warnings)),
+  });
+}
+
+/**
+ * Applies all approved sheets in a batch preview plan onto a single cloned project.
+ * Throws before returning if any sheet has blocking errors, missing unit confirmation,
+ * or unconfirmed verification invalidation (all-or-nothing).
+ */
+export function applyBatchImportPlanToProject(params: {
+  actor: ActorIdentity;
+  project: TechPackProject;
+  parsedDoc: ParsedImportDocument;
+  batchPreviewPlan: BatchImportPreviewPlan;
+  commitRequest: BatchImportCommitRequest;
+}): {
+  updatedProject: TechPackProject;
+  acceptedRecordsCount: number;
+  rejectedRecordsCount: number;
+  appliedChangesSummary: string[];
+  committedSheetNames: string[];
+} {
+  const { actor, project, parsedDoc, batchPreviewPlan, commitRequest } = params;
+
+  if (!commitRequest.userConfirmedCommit) {
+    throw new Error('Explicit user confirmation is required before committing a batch import plan.');
+  }
+  if (batchPreviewPlan.blockingErrors.length > 0) {
+    throw new Error(
+      `Cannot commit batch import plan with blocking errors: ${batchPreviewPlan.blockingErrors.join(' ')}`,
+    );
+  }
+  for (const sheetPlan of batchPreviewPlan.sheetPlans) {
+    if (sheetPlan.targetDomain === 'measurements_pom' && !sheetPlan.previewPlan.unitConfirmed) {
+      throw new Error(
+        `Cannot commit measurement sheet "${sheetPlan.sheetName}" without explicit source unit confirmation (cm, mm, or in).`,
+      );
+    }
+  }
+
+  let currentProject: TechPackProject = JSON.parse(JSON.stringify(project));
+  let totalAccepted = 0;
+  let totalRejected = 0;
+  const appliedChangesSummary: string[] = [];
+  const committedSheetNames: string[] = [];
+
+  for (const sheetPlan of batchPreviewPlan.sheetPlans) {
+    const overrides = commitRequest.rowActionOverridesBySheet[sheetPlan.sheetId] ?? {};
+    const sheetResult = applyImportPlanToProject({
+      actor,
+      project: currentProject,
+      parsedDoc,
+      previewPlan: sheetPlan.previewPlan,
+      commitRequest: {
+        previewPlanId: sheetPlan.previewPlan.previewPlanId,
+        expectedProjectRevision: commitRequest.expectedProjectRevision,
+        idempotencyKey: `${commitRequest.idempotencyKey}_${sheetPlan.sheetId}`,
+        userConfirmedCommit: commitRequest.userConfirmedCommit,
+        userConfirmedVerificationInvalidation: commitRequest.userConfirmedVerificationInvalidation,
+        rowActionOverrides: overrides,
+      },
+    });
+    currentProject = sheetResult.updatedProject;
+    totalAccepted += sheetResult.acceptedRecordsCount;
+    totalRejected += sheetResult.rejectedRecordsCount;
+    if (sheetResult.acceptedRecordsCount > 0) {
+      committedSheetNames.push(sheetPlan.sheetName);
+      appliedChangesSummary.push(`[${sheetPlan.sheetName}] ${sheetResult.appliedChangesSummary.join('; ')}`);
+    }
+  }
+
+  return {
+    updatedProject: currentProject,
+    acceptedRecordsCount: totalAccepted,
+    rejectedRecordsCount: totalRejected,
+    appliedChangesSummary,
+    committedSheetNames,
   };
 }
 
@@ -5032,8 +7106,7 @@ export function preparePortableArchiveClone(params: {
 
   cloned.style.styleCode =
     params.customStyleCode?.trim() || `${src.style.styleCode}-IMP-${suffix.slice(0, 4).toUpperCase()}`;
-  cloned.style.styleName =
-    params.customStyleName?.trim() || `${src.style.styleName} (Imported Archive)`;
+  cloned.style.styleName = params.customStyleName?.trim() || `${src.style.styleName} (Imported Archive)`;
 
   for (const mat of cloned.materials ?? []) {
     const newId = `mat_${suffix}_${mat.id}`;
@@ -5060,7 +7133,7 @@ export function preparePortableArchiveClone(params: {
     const newId = `con_${suffix}_${op.id}`;
     conIdMap.set(op.id, newId);
     op.id = newId;
-    op.componentRefs = op.componentRefs?.map(ref => bomIdMap.get(ref) ?? ref);
+    op.componentRefs = op.componentRefs?.map((ref) => bomIdMap.get(ref) ?? ref);
   }
 
   for (const pom of cloned.pointsOfMeasure) {
@@ -5100,9 +7173,7 @@ export function preparePortableArchiveClone(params: {
   }
 
   for (const pom of cloned.pointsOfMeasure) {
-    pom.linkedDrawingAnnotationIds = pom.linkedDrawingAnnotationIds.map(
-      (id) => annIdMap.get(id) ?? id
-    );
+    pom.linkedDrawingAnnotationIds = pom.linkedDrawingAnnotationIds.map((id) => annIdMap.get(id) ?? id);
   }
 
   return {

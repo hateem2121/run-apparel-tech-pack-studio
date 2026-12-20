@@ -1,5 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
-import { goToStep, openPack, setTheme, setView, signInAs } from './support/studio.ts';
+import { expect, type Page, test } from '@playwright/test';
+import { goToStep, must, openPack, setTheme, setView, signInAs } from './support/studio.ts';
 
 const CAPTURE = process.env.CAPTURE_RESPONSIVE_SCREENSHOTS === '1';
 
@@ -9,12 +9,14 @@ async function maybeScreenshot(page: Page, name: string) {
 }
 
 test.describe('Height-aware modals, menus, and sheets', () => {
-  test.beforeEach(({ }, testInfo) => {
+  test.beforeEach(({ baseURL: _baseURL }, testInfo) => {
     // Viewports are explicitly controlled inside each test; running once under desktop avoids duplicates.
     test.skip(testInfo.project.name !== 'desktop', 'Viewports are explicitly set per test.');
   });
 
-  test('NewPackFlow at 844x390 shows garment cards, compact step label, and reachable template link', async ({ page }) => {
+  test('NewPackFlow at 844x390 shows garment cards, compact step label, and reachable template link', async ({
+    page,
+  }) => {
     await page.setViewportSize({ width: 844, height: 390 });
     await signInAs(page, 'customer_alpha');
     await page.goto('/');
@@ -28,23 +30,22 @@ test.describe('Height-aware modals, menus, and sheets', () => {
     await expect(dialog.getByText('Step 1 of 3')).toBeVisible();
 
     // Dialog fits inside the 390px viewport with no horizontal overflow.
-    const dialogBox = await dialog.boundingBox();
-    expect(dialogBox).not.toBeNull();
-    expect(dialogBox!.y).toBeGreaterThanOrEqual(0);
-    expect(dialogBox!.y + dialogBox!.height).toBeLessThanOrEqual(390);
+    const dialogBox = must(await dialog.boundingBox(), 'dialog bounding box');
+    expect(dialogBox.y).toBeGreaterThanOrEqual(0);
+    expect(dialogBox.y + dialogBox.height).toBeLessThanOrEqual(390);
     const sideways = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
     expect(sideways).toBe(false);
 
     // At least one full row of garment cards is visible above the sticky footer.
-    const firstCard = dialog.getByRole('radio', { name: 'T-shirts and polos', exact: true }).locator('xpath=ancestor::label[1]');
+    const firstCard = dialog
+      .getByRole('radio', { name: 'T-shirts and polos', exact: true })
+      .locator('xpath=ancestor::label[1]');
     const nextButton = dialog.getByRole('button', { name: 'Next' });
-    const firstCardBox = await firstCard.boundingBox();
-    const nextBox = await nextButton.boundingBox();
-    expect(firstCardBox).not.toBeNull();
-    expect(nextBox).not.toBeNull();
-    expect(firstCardBox!.height).toBeGreaterThanOrEqual(80);
-    expect(firstCardBox!.y + firstCardBox!.height).toBeLessThanOrEqual(nextBox!.y + 2);
-    expect(nextBox!.y + nextBox!.height).toBeLessThanOrEqual(390);
+    const firstCardBox = must(await firstCard.boundingBox(), 'first card bounding box');
+    const nextBox = must(await nextButton.boundingBox(), 'next button bounding box');
+    expect(firstCardBox.height).toBeGreaterThanOrEqual(80);
+    expect(firstCardBox.y + firstCardBox.height).toBeLessThanOrEqual(nextBox.y + 2);
+    expect(nextBox.y + nextBox.height).toBeLessThanOrEqual(390);
 
     await maybeScreenshot(page, 'new-pack-844x390');
 
@@ -56,7 +57,9 @@ test.describe('Height-aware modals, menus, and sheets', () => {
     await expect(templateButton).toBeVisible();
   });
 
-  test('AuthWorkspaceModal Manage access at 844x390 is unclipped across light, dark, and high-contrast themes', async ({ page }) => {
+  test('AuthWorkspaceModal Manage access at 844x390 is unclipped across light, dark, and high-contrast themes', async ({
+    page,
+  }) => {
     await page.setViewportSize({ width: 844, height: 390 });
     await signInAs(page, 'run_admin');
     await page.goto('/');
@@ -68,10 +71,8 @@ test.describe('Height-aware modals, menus, and sheets', () => {
     for (const theme of ['light', 'dark', 'high-contrast'] as const) {
       await setTheme(page, theme);
       const modalCard = dialog.locator('> div').first();
-      const box = await modalCard.boundingBox();
-      expect(box, `${theme}: modal box`).not.toBeNull();
-      const modalClipped =
-        box!.y < -1 || box!.x < -1 || box!.y + box!.height > 391 || box!.x + box!.width > 845;
+      const box = must(await modalCard.boundingBox(), `${theme}: modal box`);
+      const modalClipped = box.y < -1 || box.x < -1 || box.y + box.height > 391 || box.x + box.width > 845;
       expect(modalClipped, `${theme}: modalClipped must be false`).toBe(false);
 
       // Invite form inputs and submit button are reachable inside the scrollable panel.
@@ -100,7 +101,9 @@ test.describe('Height-aware modals, menus, and sheets', () => {
     await expect(submitBtn).toBeVisible();
   });
 
-  test('AppHeader #studio-menu at 844x390 stays within calc(100dvh - 4rem), scrolls, and closes on outside tap', async ({ page }) => {
+  test('AppHeader #studio-menu at 844x390 stays within calc(100dvh - 4rem), scrolls, and closes on outside tap', async ({
+    page,
+  }) => {
     await page.setViewportSize({ width: 844, height: 390 });
     await signInAs(page, 'run_admin');
     await page.goto('/');
@@ -113,7 +116,7 @@ test.describe('Height-aware modals, menus, and sheets', () => {
     const menu = page.locator('#studio-menu');
     await expect(menu).toBeVisible();
 
-    const metrics = await menu.evaluate(el => {
+    const metrics = await menu.evaluate((el) => {
       const rect = el.getBoundingClientRect();
       const cs = getComputedStyle(el);
       return {
@@ -136,10 +139,12 @@ test.describe('Height-aware modals, menus, and sheets', () => {
     await expect(menu).toBeHidden();
   });
 
-  test('VectorCraftSheet fits 844x390 with reachable Done button and preserves >=260px canvas on taller screens', async ({ page }) => {
+  test('VectorCraftSheet fits 844x390 with reachable Done button and preserves >=260px canvas on taller screens', async ({
+    page,
+  }) => {
     await signInAs(page, 'customer_alpha');
     // Mock vectorCraftAvailable=true so the iframe canvas is rendered even when vendor bundle is absent.
-    await page.route('**/api/v1/drawing-tools', async route => {
+    await page.route('**/api/v1/drawing-tools', async (route) => {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
@@ -163,12 +168,10 @@ test.describe('Height-aware modals, menus, and sheets', () => {
     await expect(iframe).toBeVisible();
     await expect(doneBtn).toBeVisible();
 
-    const iframeBoxShort = await iframe.boundingBox();
-    const doneBoxShort = await doneBtn.boundingBox();
-    expect(iframeBoxShort).not.toBeNull();
-    expect(doneBoxShort).not.toBeNull();
-    expect(iframeBoxShort!.height).toBeGreaterThanOrEqual(120);
-    expect(doneBoxShort!.y + doneBoxShort!.height).toBeLessThanOrEqual(390);
+    const iframeBoxShort = must(await iframe.boundingBox(), 'iframe short box');
+    const doneBoxShort = must(await doneBtn.boundingBox(), 'done short box');
+    expect(iframeBoxShort.height).toBeGreaterThanOrEqual(120);
+    expect(doneBoxShort.y + doneBoxShort.height).toBeLessThanOrEqual(390);
 
     await maybeScreenshot(page, 'vectorcraft-sheet-844x390');
 
@@ -178,12 +181,15 @@ test.describe('Height-aware modals, menus, and sheets', () => {
       { width: 390, height: 844 },
     ]) {
       await page.setViewportSize(vp);
-      const iframeBoxTall = await iframe.boundingBox();
-      const doneBoxTall = await doneBtn.boundingBox();
-      expect(iframeBoxTall, `${vp.width}x${vp.height} iframe`).not.toBeNull();
-      expect(doneBoxTall, `${vp.width}x${vp.height} done`).not.toBeNull();
-      expect(iframeBoxTall!.height, `${vp.width}x${vp.height} canvas height`).toBeGreaterThanOrEqual(260);
-      expect(doneBoxTall!.y + doneBoxTall!.height, `${vp.width}x${vp.height} done reachable`).toBeLessThanOrEqual(vp.height);
+      await expect
+        .poll(async () => (await iframe.boundingBox())?.height ?? 0, {
+          message: `${vp.width}x${vp.height} canvas height`,
+        })
+        .toBeGreaterThanOrEqual(260);
+      const doneBoxTall = must(await doneBtn.boundingBox(), `${vp.width}x${vp.height} done`);
+      expect(doneBoxTall.y + doneBoxTall.height, `${vp.width}x${vp.height} done reachable`).toBeLessThanOrEqual(
+        vp.height,
+      );
     }
 
     await doneBtn.click();
@@ -214,9 +220,8 @@ test.describe('Height-aware modals, menus, and sheets', () => {
       await page.getByRole('button', { name: 'Manage access' }).click();
       const authModal = page.getByRole('dialog', { name: 'Account' });
       await expect(authModal).toBeVisible();
-      const box = await authModal.locator('> div').first().boundingBox();
-      expect(box).not.toBeNull();
-      expect(box!.y + box!.height).toBeLessThanOrEqual(vp.height + 1);
+      const box = must(await authModal.locator('> div').first().boundingBox(), 'auth modal box');
+      expect(box.y + box.height).toBeLessThanOrEqual(vp.height + 1);
       expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)).toBe(false);
       await page.keyboard.press('Escape');
       await expect(authModal).toBeHidden();
