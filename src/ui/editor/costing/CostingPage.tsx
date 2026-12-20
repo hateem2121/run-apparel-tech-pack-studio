@@ -389,11 +389,11 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                 <p className="rounded-card bg-wash p-3 text-label text-text">{message.text}</p>
               )}
             </div>
-            <div role="alert">
-              {message?.tone === 'error' && (
-                <p className="rounded-card bg-wash p-3 text-label text-danger">{message.text}</p>
-              )}
-            </div>
+            {message?.tone === 'error' && (
+              <p role="alert" className="rounded-card bg-wash p-3 text-label text-danger">
+                {message.text}
+              </p>
+            )}
           </div>
         )}
       </section>
