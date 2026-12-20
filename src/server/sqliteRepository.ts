@@ -5743,6 +5743,10 @@ export class SqliteTechPackStore
   }
 
   async createLibraryMaterial(actor: ActorIdentity, input: CreateLibraryMaterialInput): Promise<LibraryMaterialRecord> {
+    this.assertNotFactory(actor, 'create brand library materials');
+    if (actor.accountStatus && actor.accountStatus !== 'active') {
+      throw new AuthorizationError('Suspended or inactive accounts cannot create brand library materials.');
+    }
     const parsed = CreateLibraryMaterialInputSchema.parse(input);
     const materialClass = inferMaterialClass(parsed.spec);
     const normalizedSpec = {
@@ -5792,6 +5796,10 @@ export class SqliteTechPackStore
     id: string,
     input: UpdateLibraryMaterialInput,
   ): Promise<LibraryMaterialRecord> {
+    this.assertNotFactory(actor, 'update brand library materials');
+    if (actor.accountStatus && actor.accountStatus !== 'active') {
+      throw new AuthorizationError('Suspended or inactive accounts cannot update brand library materials.');
+    }
     const existing = await this.getLibraryMaterialById(actor, id);
     const parsed = UpdateLibraryMaterialInputSchema.parse(input);
     const materialClass = inferMaterialClass(parsed.spec);
@@ -5841,6 +5849,12 @@ export class SqliteTechPackStore
   }
 
   async archiveLibraryMaterial(actor: ActorIdentity, id: string, archived = true): Promise<LibraryMaterialRecord> {
+    this.assertNotFactory(actor, archived ? 'archive brand library materials' : 'restore brand library materials');
+    if (actor.accountStatus && actor.accountStatus !== 'active') {
+      throw new AuthorizationError(
+        `Suspended or inactive accounts cannot ${archived ? 'archive' : 'restore'} brand library materials.`,
+      );
+    }
     const existing = await this.getLibraryMaterialById(actor, id);
     const nowIso = new Date().toISOString();
 
@@ -5995,6 +6009,10 @@ export class SqliteTechPackStore
   }
 
   async createLibraryColorway(actor: ActorIdentity, input: CreateLibraryColorwayInput): Promise<LibraryColorwayRecord> {
+    this.assertNotFactory(actor, 'create brand library colorways');
+    if (actor.accountStatus && actor.accountStatus !== 'active') {
+      throw new AuthorizationError('Suspended or inactive accounts cannot create brand library colorways.');
+    }
     const parsed = CreateLibraryColorwayInputSchema.parse(input);
     const normalizedSpec = {
       ...parsed.spec,
@@ -6046,6 +6064,10 @@ export class SqliteTechPackStore
     id: string,
     input: UpdateLibraryColorwayInput,
   ): Promise<LibraryColorwayRecord> {
+    this.assertNotFactory(actor, 'update brand library colorways');
+    if (actor.accountStatus && actor.accountStatus !== 'active') {
+      throw new AuthorizationError('Suspended or inactive accounts cannot update brand library colorways.');
+    }
     const existing = await this.getLibraryColorwayById(actor, id);
     const parsed = UpdateLibraryColorwayInputSchema.parse(input);
     const normalizedSpec = {
@@ -6098,6 +6120,12 @@ export class SqliteTechPackStore
   }
 
   async archiveLibraryColorway(actor: ActorIdentity, id: string, archived = true): Promise<LibraryColorwayRecord> {
+    this.assertNotFactory(actor, archived ? 'archive brand library colorways' : 'restore brand library colorways');
+    if (actor.accountStatus && actor.accountStatus !== 'active') {
+      throw new AuthorizationError(
+        `Suspended or inactive accounts cannot ${archived ? 'archive' : 'restore'} brand library colorways.`,
+      );
+    }
     const existing = await this.getLibraryColorwayById(actor, id);
     const nowIso = new Date().toISOString();
 
@@ -6133,6 +6161,10 @@ export class SqliteTechPackStore
     libraryItemId: string,
     options?: PropagateLibraryItemInput,
   ): Promise<PropagateLibraryItemResult> {
+    this.assertNotFactory(actor, 'propagate brand library items');
+    if (actor.accountStatus && actor.accountStatus !== 'active') {
+      throw new AuthorizationError('Suspended or inactive accounts cannot propagate brand library items.');
+    }
     const parsedOptions = PropagateLibraryItemInputSchema.parse(options ?? {});
 
     let itemType: LibraryItemType | null = parsedOptions.itemType ?? null;

@@ -21,7 +21,8 @@ import {
 import { EphemeralFilesystemR2Driver, NodeSqliteD1Driver } from '../server/cloudStorageAbstraction';
 import { AccountSessionService } from '../server/securityService';
 import { SqliteTechPackStore } from '../server/sqliteRepository';
-import { DEV_FIXTURE_IDENTITIES } from '../services/authService';
+import { AuthorizationError, DEV_FIXTURE_IDENTITIES } from '../services/authService';
+import type { ActorIdentity } from '../services/contracts';
 
 function extractCookie(res: Response): string {
   const raw = res.headers.get('set-cookie') ?? '';
@@ -608,6 +609,345 @@ test('Migration 0013 runs cleanly on an existing pre-0013 SQLite database and pr
     });
     assert.equal(saved.revisionNotes, 'Verified after 0013 migration');
   } finally {
+    driver.close?.();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Brand Library mutation endpoints enforce HTTP 403 for brand viewers, factory accounts, and suspended accounts while keeping viewer reads and editor writes working', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-library-rbac-'));
+  const dbPath = path.join(tmpDir, 'studio.sqlite');
+  const driver = new NodeSqliteD1Driver(dbPath);
+  const store = new SqliteTechPackStore(driver);
+  const r2 = new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2'));
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    NODE_ENV: 'test',
+    ALLOW_DEV_AUTH_FIXTURES: 'false',
+    ADMIN_BOOTSTRAP_TOKEN: 'bootstrap-library-rbac-secret-1234',
+  };
+  const accountSvc = new AccountSessionService(driver, { env });
+  const app = createTechPackExpressApp({
+    projectStore: store,
+    r2Driver: r2,
+    accountService: accountSvc,
+    autoBackup: null,
+    env,
+  });
+
+  const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+
+  try {
+    const port = (server.address() as AddressInfo).port;
+    const base = `http://127.0.0.1:${port}`;
+    const originHeaders = { 'Content-Type': 'application/json', Origin: base };
+
+    // 1. Bootstrap admin
+    const bootRes = await fetch(`${base}/api/v1/auth/bootstrap-admin`, {
+      method: 'POST',
+      headers: originHeaders,
+      body: JSON.stringify({
+        bootstrapSecret: 'bootstrap-library-rbac-secret-1234',
+        email: 'admin@wear-run.example',
+        displayName: 'RUN Admin',
+        password: 'AdminPassword123',
+      }),
+    });
+    assert.equal(bootRes.status, 201);
+    const adminCookie = extractCookie(bootRes);
+    const { csrfToken: adminCsrf } = (await bootRes.json()) as { csrfToken: string };
+    const adminHeaders = { ...originHeaders, Cookie: adminCookie, 'x-csrf-token': adminCsrf };
+
+    // 2. Create Brand Owner via admin invitation
+    const ownerInvRes = await fetch(`${base}/api/v1/auth/invitations`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ email: 'owner@atelier-rbac.example', role: 'customer', organizationName: 'Atelier RBAC' }),
+    });
+    assert.equal(ownerInvRes.status, 201);
+    const { previewInvitationToken: ownerToken } = (await ownerInvRes.json()) as { previewInvitationToken: string };
+
+    const ownerAccRes = await fetch(`${base}/api/v1/auth/invitations/accept`, {
+      method: 'POST',
+      headers: originHeaders,
+      body: JSON.stringify({ token: ownerToken, displayName: 'Atelier Owner', password: 'OwnerPassword123' }),
+    });
+    assert.equal(ownerAccRes.status, 201);
+    const ownerCookie = extractCookie(ownerAccRes);
+    const ownerBody = (await ownerAccRes.json()) as {
+      csrfToken: string;
+      user: { id: string; organizationId: string; brandRole?: string };
+    };
+    assert.equal(ownerBody.user.brandRole, 'owner');
+    const ownerHeaders = { ...originHeaders, Cookie: ownerCookie, 'x-csrf-token': ownerBody.csrfToken };
+
+    // 3. Invite a Brand Viewer and a Brand Editor into the same organization
+    const inviteTeamMember = async (email: string, brandRole: 'viewer' | 'editor', displayName: string) => {
+      const invRes = await fetch(`${base}/api/v1/team/invitations`, {
+        method: 'POST',
+        headers: ownerHeaders,
+        body: JSON.stringify({ email, brandRole }),
+      });
+      assert.equal(invRes.status, 201);
+      const { previewInvitationToken } = (await invRes.json()) as { previewInvitationToken: string };
+
+      const accRes = await fetch(`${base}/api/v1/auth/invitations/accept`, {
+        method: 'POST',
+        headers: originHeaders,
+        body: JSON.stringify({ token: previewInvitationToken, displayName, password: 'MemberPassword123' }),
+      });
+      assert.equal(accRes.status, 201);
+      const cookie = extractCookie(accRes);
+      const body = (await accRes.json()) as {
+        csrfToken: string;
+        user: { id: string; organizationId: string; brandRole?: string };
+      };
+      assert.equal(body.user.brandRole, brandRole);
+      assert.equal(body.user.organizationId, ownerBody.user.organizationId);
+      return {
+        userId: body.user.id,
+        orgId: body.user.organizationId,
+        headers: { ...originHeaders, Cookie: cookie, 'x-csrf-token': body.csrfToken },
+      };
+    };
+
+    const viewer = await inviteTeamMember('viewer@atelier-rbac.example', 'viewer', 'Atelier Viewer');
+    const editor = await inviteTeamMember('editor@atelier-rbac.example', 'editor', 'Atelier Editor');
+
+    // 4. Create a Factory account via admin invitation
+    const factoryInvRes = await fetch(`${base}/api/v1/auth/invitations`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ email: 'qa@factory-rbac.example', role: 'factory', organizationName: 'Factory RBAC' }),
+    });
+    assert.equal(factoryInvRes.status, 201);
+    const { previewInvitationToken: factoryToken } = (await factoryInvRes.json()) as {
+      previewInvitationToken: string;
+    };
+    const factoryAccRes = await fetch(`${base}/api/v1/auth/invitations/accept`, {
+      method: 'POST',
+      headers: originHeaders,
+      body: JSON.stringify({ token: factoryToken, displayName: 'Factory QA', password: 'FactoryPassword123' }),
+    });
+    assert.equal(factoryAccRes.status, 201);
+    const factoryCookie = extractCookie(factoryAccRes);
+    const factoryBody = (await factoryAccRes.json()) as {
+      csrfToken: string;
+      user: { id: string; organizationId: string; role: string };
+    };
+    assert.equal(factoryBody.user.role, 'factory');
+    const factory = {
+      userId: factoryBody.user.id,
+      orgId: factoryBody.user.organizationId,
+      headers: { ...originHeaders, Cookie: factoryCookie, 'x-csrf-token': factoryBody.csrfToken },
+    };
+
+    // 5. Owner creates a library material, a library colorway, and a linked draft project
+    const createMatRes = await fetch(`${base}/api/v1/library/materials`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({ spec: makeFabricSpec({ materialName: 'Owner Core Terry' }) }),
+    });
+    assert.equal(createMatRes.status, 201);
+    const { material: ownerMat } = (await createMatRes.json()) as { material: LibraryMaterialRecord };
+
+    const createCwRes = await fetch(`${base}/api/v1/library/colorways`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({ spec: makeColorwaySpec({ name: 'Owner Core Black' }) }),
+    });
+    assert.equal(createCwRes.status, 201);
+    const { colorway: ownerCw } = (await createCwRes.json()) as { colorway: LibraryColorwayRecord };
+
+    const createProjRes = await fetch(`${base}/api/v1/projects`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        styleCode: 'RBAC-01',
+        styleName: 'RBAC Linked Hoodie',
+        categoryId: 'hoodies_sweatshirts',
+      }),
+    });
+    assert.equal(createProjRes.status, 201);
+    const { project: draftProject } = (await createProjRes.json()) as { project: TechPackProject };
+    const linked = instantiateMaterialFromLibrary(draftProject, ownerMat, 'linked', ownerBody.user.id);
+    const saveProjRes = await fetch(`${base}/api/v1/projects/${draftProject.id}`, {
+      method: 'PUT',
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        project: linked.project,
+        expectedRevision: draftProject.revisionNumber,
+        expectedUpdatedAt: draftProject.updatedAt,
+        saveRevisionSnapshot: false,
+      }),
+    });
+    assert.equal(saveProjRes.status, 200);
+
+    // 6. Verify all 7 mutation endpoints return HTTP 403 FORBIDDEN for both viewer and factory accounts
+    const mutationProbes: Array<{ label: string; method: 'POST' | 'PUT'; path: string; body: unknown }> = [
+      {
+        label: 'POST /api/v1/library/materials',
+        method: 'POST',
+        path: '/api/v1/library/materials',
+        body: { spec: makeFabricSpec({ materialCode: 'UNAUTH-FAB' }) },
+      },
+      {
+        label: 'PUT /api/v1/library/materials/:id',
+        method: 'PUT',
+        path: `/api/v1/library/materials/${ownerMat.id}`,
+        body: { spec: makeFabricSpec({ materialName: 'Unauthorized Overwrite' }) },
+      },
+      {
+        label: 'POST /api/v1/library/materials/:id/archive',
+        method: 'POST',
+        path: `/api/v1/library/materials/${ownerMat.id}/archive`,
+        body: { archived: true },
+      },
+      {
+        label: 'POST /api/v1/library/colorways',
+        method: 'POST',
+        path: '/api/v1/library/colorways',
+        body: { spec: makeColorwaySpec({ code: 'UNAUTH-CW' }) },
+      },
+      {
+        label: 'PUT /api/v1/library/colorways/:id',
+        method: 'PUT',
+        path: `/api/v1/library/colorways/${ownerCw.id}`,
+        body: { spec: makeColorwaySpec({ name: 'Unauthorized Colorway' }) },
+      },
+      {
+        label: 'POST /api/v1/library/colorways/:id/archive',
+        method: 'POST',
+        path: `/api/v1/library/colorways/${ownerCw.id}/archive`,
+        body: { archived: true },
+      },
+      {
+        label: 'POST /api/v1/library/items/:id/propagate',
+        method: 'POST',
+        path: `/api/v1/library/items/${ownerMat.id}/propagate`,
+        body: { itemType: 'material' },
+      },
+    ];
+
+    for (const [roleLabel, actorSession] of [
+      ['viewer', viewer],
+      ['factory', factory],
+    ] as const) {
+      for (const probe of mutationProbes) {
+        const res = await fetch(`${base}${probe.path}`, {
+          method: probe.method,
+          headers: actorSession.headers,
+          body: JSON.stringify(probe.body),
+        });
+        assert.equal(res.status, 403, `${roleLabel} must receive 403 on ${probe.label}`);
+        const errBody = (await res.json()) as { code?: string; error?: string };
+        assert.equal(errBody.code, 'FORBIDDEN', `${roleLabel} 403 on ${probe.label} must have FORBIDDEN code`);
+      }
+    }
+
+    // 7. Verify no library.* audit events were recorded for viewer or factory actors and owner records remain intact
+    const unauthAudits = await driver
+      .prepare(
+        "SELECT actor_user_id, action FROM audit_events WHERE actor_user_id IN (?, ?) AND action LIKE 'library.%'",
+      )
+      .bind(viewer.userId, factory.userId)
+      .all<{ actor_user_id: string; action: string }>();
+    assert.equal(unauthAudits.length, 0, 'Rejected viewer/factory mutations must not record library.* audit events');
+
+    const checkMatRes = await fetch(`${base}/api/v1/library/materials/${ownerMat.id}`, { headers: ownerHeaders });
+    assert.equal(checkMatRes.status, 200);
+    const { material: intactMat } = (await checkMatRes.json()) as { material: LibraryMaterialRecord };
+    assert.equal(intactMat.version, 1);
+    assert.equal(intactMat.materialName, 'Owner Core Terry');
+    assert.equal(intactMat.isArchived, false);
+
+    const checkCwRes = await fetch(`${base}/api/v1/library/colorways/${ownerCw.id}`, { headers: ownerHeaders });
+    assert.equal(checkCwRes.status, 200);
+    const { colorway: intactCw } = (await checkCwRes.json()) as { colorway: LibraryColorwayRecord };
+    assert.equal(intactCw.version, 1);
+    assert.equal(intactCw.name, 'Owner Core Black');
+    assert.equal(intactCw.isArchived, false);
+
+    // 8. Verify brand viewer can still read all 5 library GET endpoints in their own organization
+    for (const readPath of [
+      '/api/v1/library/materials',
+      `/api/v1/library/materials/${ownerMat.id}`,
+      '/api/v1/library/colorways',
+      `/api/v1/library/colorways/${ownerCw.id}`,
+      `/api/v1/library/items/${ownerMat.id}/where-used?itemType=material`,
+    ]) {
+      const readRes = await fetch(`${base}${readPath}`, { headers: viewer.headers });
+      assert.equal(readRes.status, 200, `Viewer must still be able to GET ${readPath}`);
+    }
+
+    // 9. Verify suspended/inactive accounts are rejected before any DB write or audit event across all 7 store methods
+    const suspendedActor: ActorIdentity = {
+      userId: 'usr_suspended_brand_owner',
+      email: 'suspended@atelier-rbac.example',
+      displayName: 'Suspended Owner',
+      role: 'customer',
+      brandRole: 'owner',
+      organizationId: ownerBody.user.organizationId,
+      organizationName: 'Atelier RBAC',
+      accountStatus: 'suspended',
+      isDevelopmentFixture: false,
+    };
+
+    await assert.rejects(
+      () => store.createLibraryMaterial(suspendedActor, { spec: makeFabricSpec({ materialCode: 'SUSP-FAB' }) }),
+      AuthorizationError,
+    );
+    await assert.rejects(
+      () =>
+        store.updateLibraryMaterial(suspendedActor, ownerMat.id, {
+          spec: makeFabricSpec({ materialName: 'Suspended Overwrite' }),
+        }),
+      AuthorizationError,
+    );
+    await assert.rejects(() => store.archiveLibraryMaterial(suspendedActor, ownerMat.id, true), AuthorizationError);
+    await assert.rejects(
+      () => store.createLibraryColorway(suspendedActor, { spec: makeColorwaySpec({ code: 'SUSP-CW' }) }),
+      AuthorizationError,
+    );
+    await assert.rejects(
+      () =>
+        store.updateLibraryColorway(suspendedActor, ownerCw.id, {
+          spec: makeColorwaySpec({ name: 'Suspended Colorway' }),
+        }),
+      AuthorizationError,
+    );
+    await assert.rejects(() => store.archiveLibraryColorway(suspendedActor, ownerCw.id, true), AuthorizationError);
+    await assert.rejects(
+      () => store.propagateLibraryItem(suspendedActor, ownerMat.id, { itemType: 'material' }),
+      AuthorizationError,
+    );
+
+    const suspendedAudits = await driver
+      .prepare("SELECT action FROM audit_events WHERE actor_user_id = ? AND action LIKE 'library.%'")
+      .bind(suspendedActor.userId)
+      .all<{ action: string }>();
+    assert.equal(suspendedAudits.length, 0, 'Suspended account rejections must not record library.* audit events');
+
+    // 10. Verify brand editor in the same organization can still mutate and propagate library items
+    const editorUpdateRes = await fetch(`${base}/api/v1/library/materials/${ownerMat.id}`, {
+      method: 'PUT',
+      headers: editor.headers,
+      body: JSON.stringify({ spec: makeFabricSpec({ materialName: 'Editor Updated Terry', weightGsm: 440 }) }),
+    });
+    assert.equal(editorUpdateRes.status, 200);
+    const { material: editorMat } = (await editorUpdateRes.json()) as { material: LibraryMaterialRecord };
+    assert.equal(editorMat.version, 2);
+
+    const editorPropRes = await fetch(`${base}/api/v1/library/items/${ownerMat.id}/propagate`, {
+      method: 'POST',
+      headers: editor.headers,
+      body: JSON.stringify({ itemType: 'material' }),
+    });
+    assert.equal(editorPropRes.status, 200);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
     driver.close?.();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
