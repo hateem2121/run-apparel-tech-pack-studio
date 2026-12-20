@@ -153,6 +153,9 @@ const SignInPage = React.lazy(() =>
 const AccountPage = React.lazy(() =>
   import('./ui/account/AccountPage').then((module) => ({ default: module.AccountPage })),
 );
+const AdminAccessPage = React.lazy(() =>
+  import('./ui/account/AdminAccessPage').then((module) => ({ default: module.AdminAccessPage })),
+);
 const NewPackFlow = React.lazy(() =>
   import('./ui/newpack/NewPackFlow').then((module) => ({ default: module.NewPackFlow })),
 );
@@ -168,13 +171,15 @@ const AlertsSheet = React.lazy(() =>
 
 import type { OnboardingImportFilePayload, PendingOnboardingImportFile } from './ui/home/ImportNewPackDialog';
 
-type TopNavView = 'workspace' | 'templates' | 'active_spec' | 'review_queue' | 'audit' | 'architecture' | 'account';
+type TopNavView =
+  'workspace' | 'templates' | 'active_spec' | 'review_queue' | 'access' | 'audit' | 'architecture' | 'account';
 
 const viewRoutes: Record<TopNavView, string> = {
   workspace: 'projects',
   templates: 'templates',
   active_spec: 'specification',
   review_queue: 'review-queue',
+  access: 'access',
   audit: 'audit-log',
   architecture: 'system',
   account: 'account',
@@ -185,6 +190,7 @@ const viewLabels: Record<TopNavView, string> = {
   templates: 'the template library',
   active_spec: 'the tech pack editor',
   review_queue: 'the review queue',
+  access: 'access management',
   audit: 'the audit log',
   architecture: 'system status',
   account: 'your account',
@@ -318,6 +324,9 @@ export default function App() {
   const [availableFixtures, setAvailableFixtures] = useState<Array<ActorIdentity & { key: string }>>([]);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
   const [authModalInitialTab, setAuthModalInitialTab] = useState<AuthModalTab>('login');
+  const [authModalInviteToken, setAuthModalInviteToken] = useState<string | undefined>(undefined);
+  const [authModalRecoveryEmail, setAuthModalRecoveryEmail] = useState<string | undefined>(undefined);
+  const [authModalRecoveryToken, setAuthModalRecoveryToken] = useState<string | undefined>(undefined);
   const [signInNotice, setSignInNotice] = useState<string | null>(null);
 
   // Project Dashboard State
@@ -1458,6 +1467,7 @@ export default function App() {
     routeKey,
     activePackName: activePackTitleName,
     isStaffAuthorized,
+    isAdminAuthorized: activeActor?.role === 'admin',
     isAuthenticated: !accountKnown || Boolean(activeActor),
     hasActiveSubmission: Boolean(routeSubmissionId),
   });
@@ -1490,7 +1500,12 @@ export default function App() {
         adminLinks={
           devAuthFixturesEnabled || activeActor?.role === 'admin'
             ? [
-                ...(activeActor?.role === 'admin' ? [{ place: 'audit' as const, label: 'Audit log' }] : []),
+                ...(activeActor?.role === 'admin'
+                  ? [
+                      { place: 'access' as const, label: 'Manage access' },
+                      { place: 'audit' as const, label: 'Audit log' },
+                    ]
+                  : []),
                 { place: 'architecture' as const, label: 'System status' },
               ]
             : []
@@ -1533,6 +1548,7 @@ export default function App() {
           canCreatePacks &&
           activeNav !== 'active_spec' &&
           activeNav !== 'workspace' &&
+          activeNav !== 'access' &&
           !(activeNav === 'review_queue' && Boolean(routeSubmissionId))
             ? () => {
                 setNewPackTemplateContext(null);
@@ -1600,107 +1616,75 @@ export default function App() {
             )}
 
             {activeNav === 'workspace' && activeActor && (
-              <div className="space-y-6">
-                {activeActor.role === 'admin' && (
+              <HomeFrame>
+                <HomeTitle
+                  organizationName={activeActor.organizationName}
+                  onNewPack={
+                    canCreatePacks && !isFirstVisit(projects, isLoadingProjects, dashboardError, filter)
+                      ? () => {
+                          setNewPackTemplateContext(null);
+                          setIsCreateModalOpen(true);
+                        }
+                      : undefined
+                  }
+                  onImportPack={
+                    canCreatePacks && !isFirstVisit(projects, isLoadingProjects, dashboardError, filter)
+                      ? () => setIsImportNewPackOpen(true)
+                      : undefined
+                  }
+                />
+                {homeLoadFailed ? (
                   <section
-                    aria-label="Administration"
-                    className="space-y-3 rounded-card bg-surface p-4 text-text sm:p-5"
+                    role="alert"
+                    className="flex flex-col items-start gap-3 rounded-card bg-surface p-5 text-text"
                   >
-                    <h2 className="text-subhead font-semibold text-text">Administration</h2>
-                    <div className="flex flex-wrap gap-2">
-                      <Button
-                        variant="secondary"
-                        size="small"
-                        onPress={() => {
-                          setAuthModalInitialTab('admin_console');
-                          setIsAuthModalOpen(true);
-                        }}
-                      >
-                        Manage access
-                      </Button>
-                      <Button variant="secondary" size="small" onPress={() => setActiveNav('review_queue')}>
-                        Review queue
-                      </Button>
-                      <Button variant="secondary" size="small" onPress={() => setActiveNav('audit')}>
-                        Audit log
-                      </Button>
-                      <Button variant="secondary" size="small" onPress={() => setActiveNav('architecture')}>
-                        System status
-                      </Button>
-                    </div>
+                    <p>Your tech packs could not open. Check your connection, then try again.</p>
+                    <Button onPress={() => setHomeLoadFailed(false)}>Try again</Button>
                   </section>
-                )}
-
-                <HomeFrame>
-                  <HomeTitle
-                    organizationName={activeActor.organizationName}
+                ) : !home ? (
+                  <div aria-busy="true" className="flex flex-col gap-5">
+                    <p role="status" className="text-label text-muted">
+                      Opening your tech packs…
+                    </p>
+                    <SkeletonCardGrid />
+                  </div>
+                ) : (
+                  <home.ProjectsHome
+                    projects={projects}
+                    isLoading={isLoadingProjects}
+                    error={dashboardError}
+                    filter={filter}
+                    onFilterChange={setFilter}
+                    onOpenProject={(projectId, openChanges) =>
+                      void handleOpenProject(projectId, true, false, openChanges)
+                    }
                     onNewPack={
-                      canCreatePacks && !isFirstVisit(projects, isLoadingProjects, dashboardError, filter)
+                      canCreatePacks
                         ? () => {
                             setNewPackTemplateContext(null);
                             setIsCreateModalOpen(true);
                           }
                         : undefined
                     }
-                    onImportPack={
-                      canCreatePacks && !isFirstVisit(projects, isLoadingProjects, dashboardError, filter)
-                        ? () => setIsImportNewPackOpen(true)
-                        : undefined
+                    onImportPack={canCreatePacks ? () => setIsImportNewPackOpen(true) : undefined}
+                    onOpenRenameModal={(prj) => setProjectToRename(prj)}
+                    onDuplicateProject={handleDuplicateProject}
+                    onArchiveProject={handleArchiveProject}
+                    onRestoreProject={handleRestoreProject}
+                    onDeleteDraftProject={handleDeleteDraftProject}
+                    onToggleFavorite={handleToggleFavorite}
+                    onExportBackup={handleExportBackup}
+                    onImportBackupFile={handleImportBackupFile}
+                    activeActor={activeActor}
+                    availableFixtures={
+                      authMode === 'development_fixture_preview' && devAuthFixturesEnabled ? availableFixtures : []
                     }
+                    activeFixtureKey={activeFixtureKey}
+                    onSwitchFixture={handleSwitchFixture}
+                    onRetryLoad={() => (currentActorRef.current ? loadProjects() : refreshAccount())}
                   />
-                  {homeLoadFailed ? (
-                    <section
-                      role="alert"
-                      className="flex flex-col items-start gap-3 rounded-card bg-surface p-5 text-text"
-                    >
-                      <p>Your tech packs could not open. Check your connection, then try again.</p>
-                      <Button onPress={() => setHomeLoadFailed(false)}>Try again</Button>
-                    </section>
-                  ) : !home ? (
-                    <div aria-busy="true" className="flex flex-col gap-5">
-                      <p role="status" className="text-label text-muted">
-                        Opening your tech packs…
-                      </p>
-                      <SkeletonCardGrid />
-                    </div>
-                  ) : (
-                    <home.ProjectsHome
-                      projects={projects}
-                      isLoading={isLoadingProjects}
-                      error={dashboardError}
-                      filter={filter}
-                      onFilterChange={setFilter}
-                      onOpenProject={(projectId, openChanges) =>
-                        void handleOpenProject(projectId, true, false, openChanges)
-                      }
-                      onNewPack={
-                        canCreatePacks
-                          ? () => {
-                              setNewPackTemplateContext(null);
-                              setIsCreateModalOpen(true);
-                            }
-                          : undefined
-                      }
-                      onImportPack={canCreatePacks ? () => setIsImportNewPackOpen(true) : undefined}
-                      onOpenRenameModal={(prj) => setProjectToRename(prj)}
-                      onDuplicateProject={handleDuplicateProject}
-                      onArchiveProject={handleArchiveProject}
-                      onRestoreProject={handleRestoreProject}
-                      onDeleteDraftProject={handleDeleteDraftProject}
-                      onToggleFavorite={handleToggleFavorite}
-                      onExportBackup={handleExportBackup}
-                      onImportBackupFile={handleImportBackupFile}
-                      activeActor={activeActor}
-                      availableFixtures={
-                        authMode === 'development_fixture_preview' && devAuthFixturesEnabled ? availableFixtures : []
-                      }
-                      activeFixtureKey={activeFixtureKey}
-                      onSwitchFixture={handleSwitchFixture}
-                      onRetryLoad={() => (currentActorRef.current ? loadProjects() : refreshAccount())}
-                    />
-                  )}
-                </HomeFrame>
-              </div>
+                )}
+              </HomeFrame>
             )}
 
             {activeNav === 'templates' && (
@@ -1836,6 +1820,39 @@ export default function App() {
                 />
               ))}
 
+            {activeNav === 'access' &&
+              (activeActor?.role === 'admin' ? (
+                <AdminAccessPage
+                  actor={activeActor}
+                  emailDeliveryMode={emailDeliveryMode}
+                  onOpenTestInvitation={(token) => {
+                    setAuthModalInviteToken(token);
+                    setAuthModalRecoveryEmail(undefined);
+                    setAuthModalRecoveryToken(undefined);
+                    setAuthModalInitialTab('accept_invite');
+                    setIsAuthModalOpen(true);
+                  }}
+                  onOpenTestRecovery={(email, token) => {
+                    setAuthModalInviteToken(undefined);
+                    setAuthModalRecoveryEmail(email);
+                    setAuthModalRecoveryToken(token);
+                    setAuthModalInitialTab('recovery');
+                    setIsAuthModalOpen(true);
+                  }}
+                />
+              ) : (
+                <section
+                  aria-label="Administrator access required"
+                  className="mx-auto flex max-w-lg flex-col items-start gap-3 rounded-panel bg-surface p-6 text-text"
+                >
+                  <h1 className="text-heading font-bold text-text">Administrator access required</h1>
+                  <p className="text-label text-muted">
+                    Manage access is available to RUN APPAREL workspace administrators only.
+                  </p>
+                  <Button onPress={() => setActiveNav('workspace')}>Back to your packs</Button>
+                </section>
+              ))}
+
             {(activeNav === 'audit' || activeNav === 'architecture') &&
               (activeActor?.role === 'staff' || activeActor?.role === 'admin' ? (
                 <div className="rounded-panel bg-surface p-2 text-text sm:p-4">
@@ -1958,7 +1975,15 @@ export default function App() {
               <AuthWorkspaceModal
                 isOpen
                 initialTab={authModalInitialTab}
-                onClose={() => setIsAuthModalOpen(false)}
+                initialInviteToken={authModalInviteToken}
+                initialRecoveryEmail={authModalRecoveryEmail}
+                initialRecoveryToken={authModalRecoveryToken}
+                onClose={() => {
+                  setIsAuthModalOpen(false);
+                  setAuthModalInviteToken(undefined);
+                  setAuthModalRecoveryEmail(undefined);
+                  setAuthModalRecoveryToken(undefined);
+                }}
                 actor={activeActor}
                 authMode={authMode}
                 emailDeliveryMode={emailDeliveryMode}

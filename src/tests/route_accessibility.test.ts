@@ -48,6 +48,18 @@ test('computeDocumentTitle handles staff authorization and submission states', (
     computeDocumentTitle({ activeNav: 'review_queue', isStaffAuthorized: false }),
     `Staff review page - ${STUDIO_TITLE}`,
   );
+  assert.equal(
+    computeDocumentTitle({ activeNav: 'access', isStaffAuthorized: true, isAdminAuthorized: true }),
+    `Manage access - ${STUDIO_TITLE}`,
+  );
+  assert.equal(
+    computeDocumentTitle({ activeNav: 'access', isStaffAuthorized: true, isAdminAuthorized: false }),
+    `Administrator access required - ${STUDIO_TITLE}`,
+  );
+  assert.equal(
+    computeDocumentTitle({ activeNav: 'access', isStaffAuthorized: false, isAdminAuthorized: false }),
+    `Administrator access required - ${STUDIO_TITLE}`,
+  );
   assert.equal(computeDocumentTitle({ activeNav: 'audit', isStaffAuthorized: true }), `Audit log - ${STUDIO_TITLE}`);
   assert.equal(
     computeDocumentTitle({ activeNav: 'audit', isStaffAuthorized: false }),

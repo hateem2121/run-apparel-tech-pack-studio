@@ -115,11 +115,16 @@ test('AuthWorkspaceModal hides background landmarks and restores focus on Escape
 }, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'Admin modal verification runs on desktop');
   await signInAs(page, 'run_admin');
-  await page.goto('/');
+  await page.goto('/?view=access');
 
-  const manageAccessBtn = page.getByRole('button', { name: 'Manage access' });
-  await expect(manageAccessBtn).toBeVisible();
-  await manageAccessBtn.click();
+  await page.getByTestId('admin-invite-email').fill(`a11y-modal-${Date.now()}@brand.example`);
+  await page.getByTestId('admin-invite-role').click();
+  await page.getByRole('option', { name: 'RUN APPAREL Staff' }).click();
+  await page.getByTestId('btn-create-invitation').click();
+
+  const openTestInviteBtn = page.getByTestId('btn-open-last-test-invitation');
+  await expect(openTestInviteBtn).toBeVisible();
+  await openTestInviteBtn.click();
 
   const dialog = page.getByRole('dialog', { name: 'Account' });
   await expect(dialog).toBeVisible();
@@ -129,17 +134,17 @@ test('AuthWorkspaceModal hides background landmarks and restores focus on Escape
     await page.screenshot({ path: '/tmp/auth-workspace-modal.png' });
   }
 
-  // Pressing Escape closes dialog and restores focus to Manage access button
+  // Pressing Escape closes dialog and restores focus to Open test invitation button
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
-  await expect(manageAccessBtn).toBeFocused();
+  await expect(openTestInviteBtn).toBeFocused();
 
   // Reopen and close via Close account button -> also restores focus
-  await manageAccessBtn.click();
+  await openTestInviteBtn.click();
   await expect(dialog).toBeVisible();
   await dialog.getByRole('button', { name: 'Close account' }).click();
   await expect(dialog).toBeHidden();
-  await expect(manageAccessBtn).toBeFocused();
+  await expect(openTestInviteBtn).toBeFocused();
 });
 
 test('MeasurementCodeDialog and MeasurementRemovalDialog hide background landmarks and restore focus', async ({

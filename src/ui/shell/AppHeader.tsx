@@ -7,7 +7,7 @@ import { parseThemeChoice, THEME_OPTIONS, useThemeChoice } from '../theme/themeP
 import { getSupportUrl, isExternalSupportUrl } from './supportLink';
 
 export type NavPlace =
-  'workspace' | 'templates' | 'active_spec' | 'review_queue' | 'audit' | 'architecture' | 'account';
+  'workspace' | 'templates' | 'active_spec' | 'review_queue' | 'access' | 'audit' | 'architecture' | 'account';
 
 export type AppHeaderProps = {
   activeNav: NavPlace;
@@ -15,7 +15,7 @@ export type AppHeaderProps = {
   onNavigate(place: NavPlace): void;
   /** Staff and admin see the review queue. */
   canReview: boolean;
-  /** Admin pages (System status and Audit log). */
+  /** Admin pages (Manage access, Audit log, and System status). */
   adminLinks: { place: NavPlace; label: string }[];
   /** Null before anyone is known, so the alerts button is hidden. */
   unreadAlerts: number | null;
@@ -28,7 +28,7 @@ export type AppHeaderProps = {
   onNewPack?: () => void;
 };
 
-const ADMIN_PLACES: NavPlace[] = ['audit', 'architecture'];
+const ADMIN_PLACES: NavPlace[] = ['access', 'audit', 'architecture'];
 
 function NavLink({
   place,
@@ -149,8 +149,10 @@ export function AppHeader(props: AppHeaderProps) {
       {adminLinks.length > 0 && (
         <details ref={adminRef} className="group relative">
           <summary
-            className={`inline-flex min-h-11 cursor-pointer list-none items-center gap-1 whitespace-nowrap rounded-button px-2.5 text-label outline-hidden hover:text-text focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus xl:px-3 [&::-webkit-details-marker]:hidden ${
-              adminIsCurrent ? 'font-semibold text-text' : 'text-muted'
+            className={`relative inline-flex min-h-11 cursor-pointer list-none items-center gap-1 whitespace-nowrap rounded-button px-2.5 text-label outline-hidden hover:text-text focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus xl:px-3 [&::-webkit-details-marker]:hidden ${
+              adminIsCurrent
+                ? 'font-semibold text-text after:absolute after:inset-x-3 after:bottom-1.5 after:h-[3px] after:rounded-full after:bg-volt'
+                : 'text-muted'
             }`}
           >
             Admin tools

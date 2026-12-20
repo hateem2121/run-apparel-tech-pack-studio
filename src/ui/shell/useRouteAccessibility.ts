@@ -7,6 +7,7 @@ export interface RouteTitleOptions {
   activeNav: NavPlace;
   activePackName?: string | null;
   isStaffAuthorized: boolean;
+  isAdminAuthorized?: boolean;
   isAuthenticated?: boolean;
   hasActiveSubmission?: boolean;
 }
@@ -26,6 +27,7 @@ export function computeDocumentTitle({
   activeNav,
   activePackName,
   isStaffAuthorized,
+  isAdminAuthorized = false,
   isAuthenticated = true,
   hasActiveSubmission = false,
 }: RouteTitleOptions): string {
@@ -52,6 +54,9 @@ export function computeDocumentTitle({
       } else {
         viewTitle = hasActiveSubmission ? 'Review submission' : 'Review queue';
       }
+      break;
+    case 'access':
+      viewTitle = isAdminAuthorized ? 'Manage access' : 'Administrator access required';
       break;
     case 'audit':
       viewTitle = isStaffAuthorized ? 'Audit log' : 'Staff access required';
@@ -104,6 +109,7 @@ export function useRouteAccessibility({
   routeKey,
   activePackName,
   isStaffAuthorized,
+  isAdminAuthorized = false,
   isAuthenticated = true,
   hasActiveSubmission = false,
   mainContentId = 'main-content',
@@ -112,6 +118,7 @@ export function useRouteAccessibility({
     activeNav,
     activePackName,
     isStaffAuthorized,
+    isAdminAuthorized,
     isAuthenticated,
     hasActiveSubmission,
   });
