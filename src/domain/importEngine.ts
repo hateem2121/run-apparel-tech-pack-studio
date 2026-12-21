@@ -171,6 +171,80 @@ export function neutralizeFormulaInjectionForExport(raw: string): string {
   return raw;
 }
 
+const ZIP_LOCAL_HEADER_SIG = new Uint8Array([0x50, 0x4b, 0x03, 0x04]);
+const VBA_PROJECT_BYTES = new TextEncoder().encode('vbaProject.bin');
+
+function findByteSequence(haystack: Uint8Array, needle: Uint8Array, fromIndex = 0): number {
+  if (!(haystack instanceof Uint8Array)) {
+    throw new TypeError('ZIP inspection requires a binary byte buffer.');
+  }
+  const haystackLen = Math.min(haystack.byteLength, MAX_IMPORT_FILE_BYTES);
+  const needleLen = needle.byteLength;
+  if (needleLen === 0 || fromIndex < 0 || fromIndex + needleLen > haystackLen) {
+    return -1;
+  }
+  const lastStart = haystackLen - needleLen;
+  const firstByte = needle[0];
+  for (let i = fromIndex; i <= lastStart; i += 1) {
+    if (haystack[i] !== firstByte) continue;
+    let matched = true;
+    for (let j = 1; j < needleLen; j += 1) {
+      if (haystack[i + j] !== needle[j]) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) return i;
+  }
+  return -1;
+}
+
+function hasProhibitedPrototypeKey(xmlText: string): boolean {
+  const lower = xmlText.toLowerCase();
+  if (lower.includes('__proto__')) {
+    return true;
+  }
+  for (const key of ['constructor', 'prototype']) {
+    let idx = lower.indexOf(key);
+    while (idx !== -1) {
+      const prev = idx === 0 ? '' : lower[idx - 1];
+      const validBoundary =
+        idx === 0 ||
+        prev === '"' ||
+        prev === "'" ||
+        prev === '{' ||
+        prev === ',' ||
+        prev === ' ' ||
+        prev === '\t' ||
+        prev === '\n' ||
+        prev === '\r';
+      if (validBoundary) {
+        let pos = idx + key.length;
+        while (
+          pos < lower.length &&
+          (lower[pos] === ' ' || lower[pos] === '\t' || lower[pos] === '\n' || lower[pos] === '\r')
+        ) {
+          pos += 1;
+        }
+        if (pos < lower.length && (lower[pos] === '"' || lower[pos] === "'")) {
+          pos += 1;
+          while (
+            pos < lower.length &&
+            (lower[pos] === ' ' || lower[pos] === '\t' || lower[pos] === '\n' || lower[pos] === '\r')
+          ) {
+            pos += 1;
+          }
+        }
+        if (pos < lower.length && lower[pos] === ':') {
+          return true;
+        }
+      }
+      idx = lower.indexOf(key, idx + key.length);
+    }
+  }
+  return false;
+}
+
 /**
  * Inspects a ZIP buffer (.xlsx) for decompression bomb limits and prohibited macro payloads (`vbaProject.bin`).
  */
@@ -231,7 +305,7 @@ function inspectZipArchiveSafety(buffer: Buffer): {
 
     if (compressedSize === 0 && uncompressedSize === 0) {
       // Data descriptor stream mode; scan ahead for next local header or central directory
-      const nextHeader = buffer.indexOf(Buffer.from([0x50, 0x4b, 0x03, 0x04]), nameEnd + extraLen);
+      const nextHeader = findByteSequence(buffer, ZIP_LOCAL_HEADER_SIG, nameEnd + extraLen);
       if (nextHeader === -1) break;
       offset = nextHeader;
     } else {
@@ -240,7 +314,7 @@ function inspectZipArchiveSafety(buffer: Buffer): {
   }
 
   // Also scan raw buffer for vbaProject.bin in central directory just in case streaming descriptors were used
-  if (buffer.includes(Buffer.from('vbaProject.bin', 'utf8'))) {
+  if (findByteSequence(buffer, VBA_PROJECT_BYTES) !== -1) {
     throw new Error(
       'Security rejection: Excel workbooks containing embedded VBA macros (vbaProject.bin) are prohibited.',
     );
@@ -395,7 +469,7 @@ export function inspectXlsxXmlBounds(buffer: Buffer): void {
     }
 
     if (isCommentsXml) {
-      if (/__proto__/i.test(xmlText) || /(?:^|["'{,\s])(?:constructor|prototype)\s*["']?\s*:/i.test(xmlText)) {
+      if (hasProhibitedPrototypeKey(xmlText)) {
         throw new Error('Security rejection: .xlsx comment XML contains prohibited prototype-pollution key.');
       }
     }
