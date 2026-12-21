@@ -11,12 +11,11 @@ import {
   type BackupReason,
   createEmptyRestoreReport,
   finalizeRestoreReport,
-  IN_PROGRESS_PREFIX,
-  isManagedBackupFolderName,
+  listSummariesAsync,
+  pruneAsync,
   type RestoreCheckReport,
   removeSqliteFile,
   runRestoreDatabaseChecks,
-  STALE_IN_PROGRESS_MS,
 } from './autoBackupService';
 
 export interface AutoBackupWorkerData {
@@ -97,28 +96,6 @@ async function listFilesAsync(root: string): Promise<string[]> {
   return out.sort();
 }
 
-async function readManifestAsync(folder: string): Promise<AutoBackupManifest | null> {
-  try {
-    const raw = await fs.promises.readFile(path.join(folder, 'manifest.json'), 'utf8');
-    const manifest = JSON.parse(raw) as AutoBackupManifest;
-    return manifest.format === AUTO_BACKUP_FORMAT ? manifest : null;
-  } catch {
-    return null;
-  }
-}
-
-async function folderNamesAsync(directory: string): Promise<string[]> {
-  try {
-    const entries = await fs.promises.readdir(directory, { withFileTypes: true });
-    return entries
-      .filter((entry) => entry.isDirectory() && isManagedBackupFolderName(entry.name))
-      .map((entry) => entry.name)
-      .sort();
-  } catch {
-    return [];
-  }
-}
-
 async function testRestoreBackupAsync(
   folder: string,
   files: readonly BackupFileEntry[] = [],
@@ -149,65 +126,6 @@ async function testRestoreBackupAsync(
     removeSqliteFile(copy);
   }
   return finalizeRestoreReport(report);
-}
-
-async function pruneAsync(directory: string, keep: number, keepFailed: number, nowMs: number): Promise<string[]> {
-  const removed: string[] = [];
-  const names = await folderNamesAsync(directory);
-  const good: string[] = [];
-  const failed: string[] = [];
-  for (const name of names) {
-    if (name.endsWith('_FAILED')) {
-      failed.push(name);
-    } else {
-      const manifest = await readManifestAsync(path.join(directory, name));
-      if (manifest?.restoreCheck.passed) good.push(name);
-    }
-  }
-  const drop = [
-    ...good.slice(0, Math.max(0, good.length - keep)),
-    ...failed.slice(0, Math.max(0, failed.length - keepFailed)),
-  ];
-  for (const name of drop) {
-    const folder = path.join(directory, name);
-    if (!name.endsWith('_FAILED') && !(await readManifestAsync(folder))) continue;
-    await fs.promises.rm(folder, { recursive: true, force: true });
-    removed.push(name);
-  }
-  try {
-    const entries = await fs.promises.readdir(directory, { withFileTypes: true });
-    for (const entry of entries) {
-      if (!entry.isDirectory() || !entry.name.startsWith(IN_PROGRESS_PREFIX)) continue;
-      const folder = path.join(directory, entry.name);
-      const stat = await fs.promises.stat(folder);
-      if (nowMs - stat.mtimeMs > STALE_IN_PROGRESS_MS) {
-        await fs.promises.rm(folder, { recursive: true, force: true });
-        removed.push(entry.name);
-      }
-    }
-  } catch {
-    // Directory missing or unreadable; ignore.
-  }
-  return removed;
-}
-
-async function listSummariesAsync(directory: string): Promise<AutoBackupSummary[]> {
-  const names = (await folderNamesAsync(directory)).reverse();
-  const summaries: AutoBackupSummary[] = [];
-  for (const name of names) {
-    const manifest = await readManifestAsync(path.join(directory, name));
-    summaries.push({
-      folderName: name,
-      reason: manifest?.reason ?? 'manual',
-      createdAt: manifest?.createdAt ?? '',
-      passed: Boolean(manifest?.restoreCheck.passed),
-      projects: manifest?.restoreCheck.counts.projects ?? 0,
-      files: manifest?.files.length ?? 0,
-      sizeBytes: (manifest?.database.sizeBytes ?? 0) + (manifest?.filesTotalBytes ?? 0),
-      problems: manifest?.restoreCheck.problems ?? ['No readable manifest'],
-    });
-  }
-  return summaries;
 }
 
 export async function executeBackupWorkerTask(data: AutoBackupWorkerData): Promise<{
