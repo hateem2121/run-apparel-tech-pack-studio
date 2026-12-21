@@ -315,6 +315,18 @@ function sendSubmissionPdf(
   res.send(bytes);
 }
 
+function sanitizeExportFilenameSegment(value: string, fallback = ''): string {
+  return value.replace(/[^A-Za-z0-9_-]/g, '_') || fallback;
+}
+
+function sendPrivateAttachment(res: Response, contentType: string, fileName: string, body: Buffer): void {
+  res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Type', contentType);
+  res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+  res.send(body);
+}
+
 export function createTechPackExpressApp(options?: {
   projectStore?: SqliteTechPackStore;
   r2Driver?: IR2CompatibleObjectStorageDriver;
@@ -1097,15 +1109,13 @@ export function createTechPackExpressApp(options?: {
   );
 
   // 10a. Get Single Full Historical Revision Snapshot On Demand
-  app.get('/api/v1/projects/:id/revisions/:revisionId', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.get(
+    '/api/v1/projects/:id/revisions/:revisionId',
+    authedRoute(async (req, res, actor) => {
       const revision = await activeStore.getRevisionById(actor, req.params.id, req.params.revisionId);
       res.json({ revision });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // 10. Restore Historical Revision
   app.post(
@@ -1806,9 +1816,9 @@ export function createTechPackExpressApp(options?: {
   );
 
   // Inspect an uploaded spreadsheet/document during onboarding to prefill draft pack identity
-  app.post('/api/v1/imports/inspect-onboarding', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/imports/inspect-onboarding',
+    authedRoute(async (req, res, actor) => {
       if (actor.role === 'factory') {
         throw new AuthorizationError('Factory users cannot create new tech packs from imports.');
       }
@@ -1831,10 +1841,8 @@ export function createTechPackExpressApp(options?: {
       });
       const inspection = inspectOnboardingImportDocument(parsedDoc);
       res.json({ inspection });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Upload & Parse Source Document for Import Session
   app.post(
@@ -2095,9 +2103,9 @@ export function createTechPackExpressApp(options?: {
   );
 
   // Generate Dry-Run Multi-Sheet Batch Import Preview Plan
-  app.post('/api/v1/projects/:id/imports/:sessionId/batch-preview', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/projects/:id/imports/:sessionId/batch-preview',
+    authedRoute(async (req, res, actor) => {
       const { sheetMappings } = BatchImportPreviewRequestSchema.parse(req.body ?? {});
       const batchPreviewPlan = await activeStore.generateAndSaveBatchImportPreview(
         actor,
@@ -2106,15 +2114,13 @@ export function createTechPackExpressApp(options?: {
         sheetMappings,
       );
       res.json({ batchPreviewPlan });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Commit Approved Multi-Sheet Batch Import Plan Transactionally
-  app.post('/api/v1/projects/:id/imports/:sessionId/batch-commit', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/projects/:id/imports/:sessionId/batch-commit',
+    authedRoute(async (req, res, actor) => {
       const commitReq = BatchImportCommitRequestSchema.parse(req.body ?? {});
       const result = await activeStore.commitBatchImportPlanTransactionally(
         actor,
@@ -2129,10 +2135,8 @@ export function createTechPackExpressApp(options?: {
         revisions,
         validationReport,
       });
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Non-Overwriting Portable Project Archive Clone Import (.runpack.json)
   app.post(
@@ -2558,24 +2562,22 @@ export function createTechPackExpressApp(options?: {
         },
       );
 
-      const safeStyle = rendered.layoutModel.styleCode.replace(/[^A-Za-z0-9_-]/g, '_');
-      const safeStatus = auditRecord.documentStatusLabel.replace(/[^A-Za-z0-9_-]/g, '_');
+      const safeStyle = sanitizeExportFilenameSegment(rendered.layoutModel.styleCode);
+      const safeStatus = sanitizeExportFilenameSegment(auditRecord.documentStatusLabel);
       const datePart = auditRecord.exportedAt.slice(0, 10);
       const fileName = `${safeStyle}_TechPack_Rev${auditRecord.projectRevision}_${safeStatus}_${datePart}.pdf`;
 
-      res.setHeader('Cache-Control', 'private, no-store, max-age=0');
-      res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('X-PDF-SHA256', rendered.fileSha256Hex);
       res.setHeader('X-PDF-Page-Count', String(rendered.pageCount));
 
       const format = req.query.format || rawBody.format;
       if (format === 'binary') {
-        res.setHeader('Content-Type', 'application/pdf');
-        res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
-        res.send(Buffer.from(rendered.pdfBytes));
+        sendPrivateAttachment(res, 'application/pdf', fileName, Buffer.from(rendered.pdfBytes));
         return;
       }
 
+      res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
       res.json({
         fileName,
         pdfBase64: Buffer.from(rendered.pdfBytes).toString('base64'),
@@ -2609,15 +2611,16 @@ export function createTechPackExpressApp(options?: {
         factoryOverlay,
         showSupplierNames,
       });
-      const safeStyle = project.style.styleCode.replace(/[^A-Za-z0-9_-]/g, '_') || 'TechPack';
+      const safeStyle = sanitizeExportFilenameSegment(project.style.styleCode, 'TechPack');
       const datePart = new Date().toISOString().slice(0, 10);
       const fileName = `${safeStyle}_TechPack_Rev${project.revisionNumber}_${datePart}.xlsx`;
 
-      res.setHeader('Cache-Control', 'private, no-store, max-age=0');
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-      res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
-      res.send(Buffer.from(xlsxBytes));
+      sendPrivateAttachment(
+        res,
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        fileName,
+        Buffer.from(xlsxBytes),
+      );
     }),
   );
 
@@ -2633,22 +2636,18 @@ export function createTechPackExpressApp(options?: {
         factoryOverlay,
         showSupplierNames,
       });
-      const safeStyle = project.style.styleCode.replace(/[^A-Za-z0-9_-]/g, '_') || 'TechPack';
+      const safeStyle = sanitizeExportFilenameSegment(project.style.styleCode, 'TechPack');
       const datePart = new Date().toISOString().slice(0, 10);
       const fileName = `${safeStyle}_BOM_Rev${project.revisionNumber}_${datePart}.csv`;
 
-      res.setHeader('Cache-Control', 'private, no-store, max-age=0');
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-      res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
-      res.send(Buffer.from(csvText, 'utf8'));
+      sendPrivateAttachment(res, 'text/csv; charset=utf-8', fileName, Buffer.from(csvText, 'utf8'));
     }),
   );
 
   // Export RFC-4180 POM CSV (.csv)
-  app.get('/api/v1/projects/:id/export/pom.csv', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.get(
+    '/api/v1/projects/:id/export/pom.csv',
+    authedRoute(async (req, res, actor) => {
       const { project, factoryOverlay, showSupplierNames } = await activeStore.resolveAuthorizedStructuredExport(
         actor,
         req.params.id,
@@ -2657,24 +2656,18 @@ export function createTechPackExpressApp(options?: {
         factoryOverlay,
         showSupplierNames,
       });
-      const safeStyle = project.style.styleCode.replace(/[^A-Za-z0-9_-]/g, '_') || 'TechPack';
+      const safeStyle = sanitizeExportFilenameSegment(project.style.styleCode, 'TechPack');
       const datePart = new Date().toISOString().slice(0, 10);
       const fileName = `${safeStyle}_POM_Rev${project.revisionNumber}_${datePart}.csv`;
 
-      res.setHeader('Cache-Control', 'private, no-store, max-age=0');
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-      res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
-      res.send(Buffer.from(csvText, 'utf8'));
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+      sendPrivateAttachment(res, 'text/csv; charset=utf-8', fileName, Buffer.from(csvText, 'utf8'));
+    }),
+  );
 
   // Batch Visual Line Sheet PDF (.pdf)
-  app.post('/api/v1/projects/batch/line-sheet.pdf', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/projects/batch/line-sheet.pdf',
+    authedRoute(async (req, res, actor) => {
       const rawBody = req.body ?? {};
       const layout = rawBody.layout === 'list' ? 'list' : 'grid';
       const title = typeof rawBody.title === 'string' ? rawBody.title : undefined;
@@ -2686,37 +2679,30 @@ export function createTechPackExpressApp(options?: {
         activeAssetSvc,
         activeR2,
       );
-      res.setHeader('Cache-Control', 'private, no-store, max-age=0');
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', `attachment; filename="${result.fileName}"`);
-      res.send(Buffer.from(result.pdfBytes));
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+      sendPrivateAttachment(res, 'application/pdf', result.fileName, Buffer.from(result.pdfBytes));
+    }),
+  );
 
   // Batch Collection Overview Excel (.xlsx)
-  app.post('/api/v1/projects/batch/summary.xlsx', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/projects/batch/summary.xlsx',
+    authedRoute(async (req, res, actor) => {
       const rawBody = req.body ?? {};
       const title = typeof rawBody.title === 'string' ? rawBody.title : undefined;
       const result = await buildBatchCollectionSummaryExcel(actor, rawBody.projectIds, { title }, activeStore);
-      res.setHeader('Cache-Control', 'private, no-store, max-age=0');
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-      res.setHeader('Content-Disposition', `attachment; filename="${result.fileName}"`);
-      res.send(Buffer.from(result.xlsxBytes));
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+      sendPrivateAttachment(
+        res,
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        result.fileName,
+        Buffer.from(result.xlsxBytes),
+      );
+    }),
+  );
 
   // Batch Collection Export ZIP (.zip)
-  app.post('/api/v1/projects/batch/export.zip', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
+  app.post(
+    '/api/v1/projects/batch/export.zip',
+    authedRoute(async (req, res, actor) => {
       const rawBody = req.body ?? {};
       const includeFactoryPdfs = Boolean(rawBody.includeFactoryPdfs);
       const title = typeof rawBody.title === 'string' ? rawBody.title : undefined;
@@ -2727,26 +2713,21 @@ export function createTechPackExpressApp(options?: {
         activeStore,
         activeR2,
       );
-      res.setHeader('Cache-Control', 'private, no-store, max-age=0');
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader('Content-Type', 'application/zip');
-      res.setHeader('Content-Disposition', `attachment; filename="${result.fileName}"`);
-      res.send(Buffer.from(result.zipBytes));
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+      sendPrivateAttachment(res, 'application/zip', result.fileName, Buffer.from(result.zipBytes));
+    }),
+  );
 
   // Task 15: Export Project Artwork & Uploaded Files ZIP Archive (.zip)
   app.get(
     '/api/v1/projects/:id/export/assets.zip',
     authedRoute(async (req, res, actor) => {
       const bundle = await buildProjectAssetsZip(actor, req.params.id, activeStore, activeAssetSvc, activeR2);
-      res.setHeader('Cache-Control', 'private, no-store, max-age=0');
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader('Content-Type', 'application/zip');
-      res.setHeader('Content-Disposition', `attachment; filename="${bundle.fileName}"`);
-      res.send(Buffer.from(bundle.zipBytes.buffer, bundle.zipBytes.byteOffset, bundle.zipBytes.byteLength));
+      sendPrivateAttachment(
+        res,
+        'application/zip',
+        bundle.fileName,
+        Buffer.from(bundle.zipBytes.buffer, bundle.zipBytes.byteOffset, bundle.zipBytes.byteLength),
+      );
     }),
   );
 
