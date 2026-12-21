@@ -122,11 +122,13 @@ test('Factory Portal sets lang/dir across all six languages with zero axe violat
   // Verify header portal language selector options have lang and dir attributes
   const headerSelect = page.getByTestId('factory-portal-language-select');
   await expect(headerSelect).toBeVisible();
+  await headerSelect.click();
   for (const lang of PORTAL_LANGUAGES) {
-    const opt = headerSelect.locator(`option[value="${lang.code}"]`);
-    await expect(opt).toHaveAttribute('lang', lang.code);
-    await expect(opt).toHaveAttribute('dir', lang.dir);
+    const optLabel = page.getByRole('option', { name: lang.nativeLabel, exact: true }).locator('span').first();
+    await expect(optLabel).toHaveAttribute('lang', lang.code);
+    await expect(optLabel).toHaveAttribute('dir', lang.dir);
   }
+  await page.keyboard.press('Escape');
 
   // Navigate to Samples and fit
   await goToStep(page, 'Samples and fit');
@@ -134,21 +136,28 @@ test('Factory Portal sets lang/dir across all six languages with zero axe violat
 
   // Verify comments panel language selector options have lang and dir attributes
   const commentsSelect = page.getByTestId('factory-translation-select');
+  await commentsSelect.click();
   for (const lang of PORTAL_LANGUAGES) {
-    const opt = commentsSelect.locator(`option[value="${lang.code}"]`);
-    await expect(opt).toHaveAttribute('lang', lang.code);
-    await expect(opt).toHaveAttribute('dir', lang.dir);
+    const expectedLabel = lang.code === 'en' ? lang.label : `${lang.nativeLabel} — ${lang.label}`;
+    const optLabel = page.getByRole('option', { name: expectedLabel, exact: true }).locator('span').first();
+    await expect(optLabel).toHaveAttribute('lang', lang.code);
+    await expect(optLabel).toHaveAttribute('dir', lang.dir);
   }
+  await page.keyboard.press('Escape');
 
   // Verify zero axe-core violations across all 6 PORTAL_LANGUAGES
   for (const lang of PORTAL_LANGUAGES) {
-    await headerSelect.selectOption(lang.code);
+    await headerSelect.click();
+    await page.getByRole('option', { name: lang.nativeLabel, exact: true }).click();
     const violations = await axeViolations(page, ['[data-testid="editor-frame"]']);
     expect(violations, `axe violations for portal language ${lang.code}`).toEqual([]);
   }
 
   // Switch to Urdu (ur) and verify RTL + lang="ur" attributes + <bdi dir="ltr"> mentions
-  await headerSelect.selectOption('ur');
+  const urduOption = PORTAL_LANGUAGES.find((entry) => entry.code === 'ur');
+  expect(urduOption).toBeTruthy();
+  await headerSelect.click();
+  await page.getByRole('option', { name: urduOption?.nativeLabel ?? 'اردو', exact: true }).click();
 
   // Document root must remain lang="en"
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');

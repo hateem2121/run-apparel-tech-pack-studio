@@ -82,7 +82,7 @@ export function SelectItem({
     <ListBoxItem
       textValue={children}
       {...props}
-      className="group flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-button px-3 text-body text-text outline-hidden data-focused:bg-wash data-focus-visible:outline-2 data-focus-visible:outline-solid data-focus-visible:-outline-offset-2 data-focus-visible:outline-focus data-selected:font-semibold"
+      className="group flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-button px-3 text-body text-text outline-hidden data-disabled:cursor-not-allowed data-disabled:opacity-50 data-focused:bg-wash data-focus-visible:outline-2 data-focus-visible:outline-solid data-focus-visible:-outline-offset-2 data-focus-visible:outline-focus data-selected:font-semibold"
     >
       <span lang={lang} dir={dir}>
         {children}

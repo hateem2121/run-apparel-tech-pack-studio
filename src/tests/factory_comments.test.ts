@@ -20,7 +20,7 @@ import {
   translatePlaceHeading,
 } from '../domain/factoryTranslation';
 import { createFictionalDemoProjectFixture } from '../domain/manufacturingEngine';
-import { NotFoundError, SqliteTechPackStore } from '../server/sqliteRepository';
+import { NotFoundError, OptimisticConcurrencyError, SqliteTechPackStore } from '../server/sqliteRepository';
 import { AuthorizationError, DEV_FIXTURE_IDENTITIES } from '../services/authService';
 import type { ActorIdentity } from '../services/contracts';
 import { commentFormScript, commentFormScriptHash } from '../services/pdfReadingCopy';
@@ -742,4 +742,173 @@ test('MentionTextField helpers detect active @queries and insert mentions with c
 
   const fallbackInsert = insertMentionAtQuery('Check chest', 'amina.qa');
   assert.deepEqual(fallbackInsert, { nextText: 'Check chest @amina.qa ', nextCaret: 22 });
+});
+
+test('factory comment validation, missing comment lookup, and optimistic concurrency retries', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-factory-helpers-'));
+  const store = new SqliteTechPackStore(path.join(tmpDir, 'studio.sqlite'));
+  store.seedDevelopmentStarterIfEmpty();
+  const customer = DEV_FIXTURE_IDENTITIES.customer_alpha;
+  const staff = DEV_FIXTURE_IDENTITIES.run_staff;
+  const now = new Date().toISOString();
+  store.driver.exec(`
+    INSERT INTO organizations (id, name, slug, organization_type, status, created_at, updated_at)
+    VALUES
+      ('org_factory_1', 'Factory One', 'org-factory-1', 'factory', 'active', '${now}', '${now}'),
+      ('org_factory_2', 'Factory Two', 'org-factory-2', 'factory', 'active', '${now}', '${now}');
+  `);
+  const factory1 = factoryActor('org_factory_1');
+  const factory2 = factoryActor('org_factory_2');
+
+  try {
+    const created = await store.createProject(customer, {
+      styleCode: 'RUN-CAS-1',
+      styleName: 'Retry Jacket',
+      categoryId: 'jackets_outerwear',
+    });
+
+    const { SubmissionWorkflowService } = await import('../server/submissionWorkflowService');
+    const { EphemeralFilesystemR2Driver } = await import('../server/cloudStorageAbstraction');
+    const { AccountSessionService } = await import('../server/securityService');
+    const workflow = new SubmissionWorkflowService(
+      store,
+      new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2')),
+      new AccountSessionService(store.driver),
+    );
+    await workflow.createSubmission(customer, created.id, {
+      customerNotes: 'Submit for retry tests',
+      confirmedByUser: true,
+      includeSubmissionPdf: false,
+    });
+    await store.setFactorySharing(staff, created.id, ['org_factory_1', 'org_factory_2']);
+
+    const comment = await store.addFactoryAccountComment(factory1, created.id, {
+      about: 'General',
+      text: 'Initial thread comment',
+    });
+
+    // Invalid status rejected before retry loop
+    await assert.rejects(
+      store.addFactoryCommentReply(staff, created.id, comment.id, {
+        text: 'Invalid status reply',
+        status: 'invalid_status' as never,
+      }),
+      { message: 'Invalid comment status.' },
+    );
+    await assert.rejects(store.updateFactoryCommentStatus(staff, created.id, comment.id, 'invalid_status' as never), {
+      message: 'Invalid comment status.',
+    });
+
+    // Factory cannot set 'answered' via reply either
+    await assert.rejects(
+      store.addFactoryCommentReply(factory1, created.id, comment.id, {
+        text: 'Trying to mark answered',
+        status: 'answered',
+      }),
+      (err: unknown) =>
+        err instanceof AuthorizationError && err.message === 'Factory accounts cannot mark a comment as answered.',
+    );
+
+    // Missing commentId throws NotFoundError in both reply and status update
+    await assert.rejects(
+      store.addFactoryCommentReply(staff, created.id, 'fcm_missing', { text: 'No such thread' }),
+      (err: unknown) => err instanceof NotFoundError && err.message === 'Factory comment "fcm_missing" was not found.',
+    );
+    await assert.rejects(
+      store.updateFactoryCommentStatus(staff, created.id, 'fcm_missing', 'resolved'),
+      (err: unknown) => err instanceof NotFoundError && err.message === 'Factory comment "fcm_missing" was not found.',
+    );
+
+    // Cross-factory isolation preserves exact per-method AuthorizationError messages
+    await assert.rejects(
+      store.addFactoryCommentReply(factory2, created.id, comment.id, { text: 'Cross-tenant reply' }),
+      (err: unknown) =>
+        err instanceof AuthorizationError &&
+        err.message === 'Factory accounts can only reply to comments from their own workspace.',
+    );
+    await assert.rejects(
+      store.updateFactoryCommentStatus(factory2, created.id, comment.id, 'resolved'),
+      (err: unknown) =>
+        err instanceof AuthorizationError &&
+        err.message === 'Factory accounts can only update comments from their own workspace.',
+    );
+
+    // Simulate CAS contention by intercepting UPDATE projects SET payload_json
+    const originalPrepare = store.driver.prepare.bind(store.driver);
+    let failNextUpdates = 0;
+    let updateAttempts = 0;
+    store.driver.prepare = ((sql: string) => {
+      const stmt = originalPrepare(sql);
+      if (sql === 'UPDATE projects SET payload_json = ? WHERE id = ? AND payload_json = ?') {
+        const originalBind = stmt.bind.bind(stmt);
+        return {
+          ...stmt,
+          bind: (...params: Parameters<typeof stmt.bind>) => {
+            const bound = originalBind(...params);
+            const originalRun = bound.run.bind(bound);
+            return {
+              ...bound,
+              run: async () => {
+                updateAttempts += 1;
+                if (failNextUpdates > 0) {
+                  failNextUpdates -= 1;
+                  return { changes: 0 };
+                }
+                return originalRun();
+              },
+            };
+          },
+        };
+      }
+      return stmt;
+    }) as typeof store.driver.prepare;
+
+    try {
+      // Single CAS conflict retries and succeeds on the second attempt
+      failNextUpdates = 1;
+      updateAttempts = 0;
+      const retriedReply = await store.addFactoryCommentReply(staff, created.id, comment.id, {
+        text: 'Reply succeeding after one retry',
+      });
+      assert.equal(updateAttempts, 2);
+      assert.equal(retriedReply.status, 'answered');
+      assert.equal(retriedReply.replies?.length, 1);
+
+      // Two consecutive CAS conflicts throw OptimisticConcurrencyError with exact per-method messages
+      failNextUpdates = 2;
+      updateAttempts = 0;
+      await assert.rejects(
+        store.addFactoryAccountComment(factory1, created.id, { about: 'General', text: 'Conflict comment' }),
+        (err: unknown) =>
+          err instanceof OptimisticConcurrencyError &&
+          err.message === 'The pack changed while the comment was saved. Try again.',
+      );
+      assert.equal(updateAttempts, 2);
+
+      failNextUpdates = 2;
+      updateAttempts = 0;
+      await assert.rejects(
+        store.addFactoryCommentReply(staff, created.id, comment.id, { text: 'Conflict reply' }),
+        (err: unknown) =>
+          err instanceof OptimisticConcurrencyError &&
+          err.message === 'The pack changed while the reply was saved. Try again.',
+      );
+      assert.equal(updateAttempts, 2);
+
+      failNextUpdates = 2;
+      updateAttempts = 0;
+      await assert.rejects(
+        store.updateFactoryCommentStatus(staff, created.id, comment.id, 'resolved'),
+        (err: unknown) =>
+          err instanceof OptimisticConcurrencyError &&
+          err.message === 'The pack changed while updating comment status. Try again.',
+      );
+      assert.equal(updateAttempts, 2);
+    } finally {
+      store.driver.prepare = originalPrepare;
+    }
+  } finally {
+    store.driver.close?.();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

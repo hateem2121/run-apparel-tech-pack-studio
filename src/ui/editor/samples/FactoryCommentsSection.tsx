@@ -326,6 +326,7 @@ export function FactoryCommentsSection({
 
   const handleStatusChange = async (comment: FactoryComment, nextStatus: FactoryComment['status']) => {
     if (nextStatus === comment.status) return;
+    if (actorRole === 'factory' && nextStatus === 'answered') return;
     if (canReplyFactoryComments) {
       setStatusUpdatingId(comment.id);
       setMessage(null);
@@ -437,23 +438,23 @@ export function FactoryCommentsSection({
 
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1.5" data-testid="factory-translation-control">
-            <Languages className="size-4 text-muted" aria-hidden />
-            <label htmlFor="factory-comments-lang-select" className="sr-only">
-              Display language
-            </label>
-            <select
-              id="factory-comments-lang-select"
-              data-testid="factory-translation-select"
+            <Languages className="size-4 shrink-0 text-muted" aria-hidden />
+            <Select
+              label="Display language"
+              hideLabel
+              compact
+              buttonTestId="factory-translation-select"
               value={activeLanguage}
-              onChange={(e) => setLanguage(e.target.value as PortalLanguageCode)}
-              className="min-h-11 rounded-button border border-line-control bg-raised px-2.5 py-1 text-compact text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
+              onChange={(key) => {
+                if (key !== null) setLanguage(String(key) as PortalLanguageCode);
+              }}
             >
               {PORTAL_LANGUAGES.map((lang) => (
-                <option key={lang.code} value={lang.code} lang={lang.code} dir={lang.dir}>
+                <SelectItem key={lang.code} id={lang.code} lang={lang.code} dir={lang.dir}>
                   {lang.code === 'en' ? lang.label : `${lang.nativeLabel} — ${lang.label}`}
-                </option>
+                </SelectItem>
               ))}
-            </select>
+            </Select>
           </div>
 
           {canPostLiveFactoryComments && (
@@ -740,7 +741,11 @@ export function FactoryCommentsSection({
                         );
                       })()}
                     <StatusChip tone="todo">
-                      {comment.source === 'factory_account' ? 'Factory account' : 'Comment file'}
+                      {comment.source === 'factory_account'
+                        ? comment.factoryOrganizationId
+                          ? 'Factory account'
+                          : 'RUN APPAREL staff'
+                        : 'Comment file'}
                     </StatusChip>
                     {comment.revisionLabel && (
                       <span className="font-mono text-meta text-muted">{comment.revisionLabel}</span>
@@ -829,13 +834,7 @@ export function FactoryCommentsSection({
                   <Select
                     label="Status"
                     value={comment.status}
-                    isDisabled={
-                      statusUpdatingId === comment.id ||
-                      (!canReplyFactoryComments && isReadOnly) ||
-                      (actorRole === 'factory' &&
-                        comment.status === 'answered' &&
-                        !availableStatuses.includes('answered'))
-                    }
+                    isDisabled={statusUpdatingId === comment.id || (!canReplyFactoryComments && isReadOnly)}
                     onChange={(key) => {
                       if (key === null) return;
                       void handleStatusChange(comment, String(key) as FactoryComment['status']);
@@ -845,7 +844,12 @@ export function FactoryCommentsSection({
                       ? (['open', 'answered', 'resolved'] as const)
                       : availableStatuses
                     ).map((val) => (
-                      <SelectItem key={val} id={val} {...effectiveLangAttrs}>
+                      <SelectItem
+                        key={val}
+                        id={val}
+                        {...effectiveLangAttrs}
+                        isDisabled={actorRole === 'factory' && val === 'answered'}
+                      >
                         {translateFactoryStatus(val, effectiveLang)}
                       </SelectItem>
                     ))}
