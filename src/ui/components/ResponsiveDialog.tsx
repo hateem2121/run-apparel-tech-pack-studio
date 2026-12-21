@@ -31,12 +31,12 @@ export function ResponsiveDialog({
     <ModalOverlay
       {...overlayProps}
       isDismissable={isDismissable}
-      className="fixed inset-0 z-50 flex justify-end bg-scrim sm:items-center sm:justify-center sm:p-4 short:p-2"
+      className="fixed inset-0 z-50 flex justify-end bg-scrim sm:items-center sm:justify-center sm:p-4 short:p-2 motion-safe:data-entering:animate-backdrop-in motion-safe:data-exiting:animate-backdrop-out"
     >
       <Modal
-        className={`flex w-full flex-col bg-raised text-text shadow-2xl max-sm:h-dvh max-sm:motion-safe:data-entering:animate-sheet-in sm:max-h-[calc(100dvh-2rem)] sm:rounded-panel short:max-h-[92dvh] ${SIZES[size]}`}
+        className={`flex w-full flex-col overflow-hidden bg-raised text-text shadow-2xl max-sm:h-dvh max-sm:motion-safe:data-entering:animate-sheet-in max-sm:motion-safe:data-exiting:animate-sheet-out sm:max-h-[calc(100dvh-2rem)] sm:rounded-panel sm:motion-safe:data-entering:animate-dialog-in sm:motion-safe:data-exiting:animate-dialog-out short:max-h-[92dvh] ${SIZES[size]}`}
       >
-        <AriaDialog className="flex min-h-0 max-sm:flex-1 flex-col outline-hidden">
+        <AriaDialog className="flex min-h-0 flex-1 flex-col outline-hidden">
           {({ close }) => (
             <>
               <SkeletonFocusRestorer />
@@ -48,7 +48,7 @@ export function ResponsiveDialog({
                   <X aria-hidden className="size-6" />
                 </Button>
               </div>
-              <div className="flex min-h-0 max-sm:flex-1 flex-col gap-6 overflow-y-auto px-safe-6 pt-2 pb-safe-8 sm:gap-4 sm:px-8 sm:pb-8 short:gap-2 short:px-safe-5 short:pt-1 short:pb-safe-3">
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-safe-6 pt-2 sm:px-8 short:px-safe-5 short:pt-1">
                 {typeof children === 'function' ? children(close) : children}
               </div>
             </>

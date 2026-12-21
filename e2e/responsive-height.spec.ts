@@ -227,4 +227,115 @@ test.describe('Height-aware modals, menus, and sheets', () => {
       await expect(authModal).toBeHidden();
     }
   });
+
+  test('NewPackFlow, SendForReviewDialog, and ImportFlow separate scrollable body from flush footer with zero bleed-through', async ({
+    page,
+  }) => {
+    const assertWizardContainment = async (label: string, isShort: boolean) => {
+      const metrics = await page.evaluate(() => {
+        const dialog = document.querySelector('[role="dialog"]') as HTMLElement | null;
+        const modal = dialog?.parentElement as HTMLElement | null;
+        const panels = dialog?.querySelector('[data-step-flow-panels]') as HTMLElement | null;
+        const footer = panels?.nextElementSibling as HTMLElement | null;
+        if (!dialog || !modal || !panels || !footer) {
+          throw new Error('Missing wizard dialog structure');
+        }
+        // Scroll the wizard body halfway down when it overflows so any bleed-through would be exposed.
+        if (panels.scrollHeight > panels.clientHeight) {
+          panels.scrollTop = Math.min(120, panels.scrollHeight - panels.clientHeight);
+        }
+        const modalRect = modal.getBoundingClientRect();
+        const panelsRect = panels.getBoundingClientRect();
+        const footerRect = footer.getBoundingClientRect();
+        const footerStyle = getComputedStyle(footer);
+        const panelsStyle = getComputedStyle(panels);
+
+        // Verify no ancestor between panels and modal creates a second scrollbar.
+        let doubleScrollbar = false;
+        for (let el = panels.parentElement; el && el !== modal; el = el.parentElement) {
+          const cs = getComputedStyle(el);
+          if (['auto', 'scroll'].includes(cs.overflowY) && el.scrollHeight > el.clientHeight + 1) {
+            doubleScrollbar = true;
+          }
+        }
+
+        return {
+          panelsOverflowY: panelsStyle.overflowY,
+          panelsBottom: panelsRect.bottom,
+          footerTop: footerRect.top,
+          footerBottom: footerRect.bottom,
+          modalBottom: modalRect.bottom,
+          footerPosition: footerStyle.position,
+          footerBorderTopWidth: parseFloat(footerStyle.borderTopWidth),
+          footerPaddingBottom: parseFloat(footerStyle.paddingBottom),
+          doubleScrollbar,
+        };
+      });
+
+      expect(['auto', 'scroll'], `${label}: WizardPanels must be scrollable`).toContain(metrics.panelsOverflowY);
+      expect(metrics.footerPosition, `${label}: footer must not be sticky`).not.toBe('sticky');
+      expect(metrics.footerBorderTopWidth, `${label}: footer must have top divider`).toBeGreaterThan(0);
+      expect(metrics.panelsBottom, `${label}: scrollable panels must clip at or above footer top`).toBeLessThanOrEqual(
+        metrics.footerTop + 1,
+      );
+      expect(
+        Math.abs(metrics.footerBottom - metrics.modalBottom),
+        `${label}: footer bottom must sit flush with modal bottom (zero gap for bleed-through)`,
+      ).toBeLessThanOrEqual(1);
+      expect(metrics.doubleScrollbar, `${label}: must not render double scrollbars`).toBe(false);
+      if (isShort) {
+        expect(metrics.footerPaddingBottom, `${label}: short viewport footer pb-safe-3`).toBeCloseTo(12, 0);
+      } else {
+        expect(metrics.footerPaddingBottom, `${label}: standard viewport footer pb-safe-8`).toBeCloseTo(32, 0);
+      }
+    };
+
+    await signInAs(page, 'customer_alpha');
+    await page.goto('/');
+    await page.getByRole('heading', { name: 'Your tech packs', level: 1 }).waitFor();
+
+    // 1. NewPackFlow across 640x400, 844x390, 1280x800, and 390x844
+    for (const vp of [
+      { width: 640, height: 400, short: true, shot: 'wizard-new-pack-640x400' },
+      { width: 844, height: 390, short: true, shot: 'wizard-new-pack-844x390' },
+      { width: 1280, height: 800, short: false, shot: 'wizard-new-pack-1280x800' },
+      { width: 390, height: 844, short: false, shot: 'wizard-new-pack-390x844' },
+    ]) {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await page.getByRole('button', { name: 'New tech pack' }).click();
+      const dialog = page.getByRole('dialog', { name: 'New tech pack' });
+      await expect(dialog).toBeVisible();
+      await assertWizardContainment(`NewPackFlow ${vp.width}x${vp.height}`, vp.short);
+      await maybeScreenshot(page, vp.shot);
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
+    }
+
+    // 2. SendForReviewDialog and ImportFlow at 640x400 and 844x390
+    await openPack(page);
+    await setView(page, 'simple');
+    await goToStep(page, 'Check and send');
+
+    for (const vp of [
+      { width: 640, height: 400, shot: 'wizard-send-review-640x400' },
+      { width: 844, height: 390, shot: 'wizard-send-review-844x390' },
+    ]) {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await page.getByTestId('btn-open-submission-wizard').click();
+      const reviewDialog = page.getByRole('dialog', { name: 'Send for review' });
+      await expect(reviewDialog).toBeVisible();
+      await assertWizardContainment(`SendForReviewDialog ${vp.width}x${vp.height}`, true);
+      await maybeScreenshot(page, vp.shot);
+      await page.keyboard.press('Escape');
+      await expect(reviewDialog).toBeHidden();
+
+      await page.getByTestId('editor-bar').getByRole('button', { name: 'More', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'Bring in a file' }).click();
+      const importDialog = page.getByRole('dialog', { name: 'Bring in a file' });
+      await expect(importDialog).toBeVisible();
+      await assertWizardContainment(`ImportFlow ${vp.width}x${vp.height}`, true);
+      await page.keyboard.press('Escape');
+      await expect(importDialog).toBeHidden();
+    }
+  });
 });
