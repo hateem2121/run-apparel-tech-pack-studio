@@ -503,9 +503,9 @@ function buildWeightedPoProject(): TechPackProject {
     sizeSystem: {
       ...base.sizeSystem,
       sizes: [
-        { code: 'S', label: 'Small', sortOrder: 1, isBaseSize: false, applicable: true },
-        { code: 'M', label: 'Medium', sortOrder: 2, isBaseSize: true, applicable: true },
-        { code: 'L', label: 'Large', sortOrder: 3, isBaseSize: false, applicable: true },
+        { id: 'sz_s', code: 'S', label: 'Small', sortOrder: 1, isBaseSize: false, applicable: true },
+        { id: 'sz_m', code: 'M', label: 'Medium', sortOrder: 2, isBaseSize: true, applicable: true },
+        { id: 'sz_l', code: 'L', label: 'Large', sortOrder: 3, isBaseSize: false, applicable: true },
       ],
     },
     bomEntries: [shellBom, zipBom, patchBom],
