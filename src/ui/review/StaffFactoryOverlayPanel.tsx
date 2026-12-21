@@ -88,8 +88,8 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
   const materials = project.materials ?? [];
 
   return (
-    <div className="flex flex-col gap-6" data-testid="staff-factory-overlay-panel">
-      <div className="flex flex-wrap items-start justify-between gap-3 rounded-card bg-surface p-5">
+    <div className="@container flex min-w-0 flex-col gap-6" data-testid="staff-factory-overlay-panel">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex flex-col gap-1">
           <h2 className="text-body font-bold">RUN APPAREL Factory Engineering Specs</h2>
           <p className="max-w-prose text-label text-muted">
@@ -113,14 +113,17 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
 
       {/* 1. Fabric Cuttable Width & Mill Codes */}
       {materials.length > 0 && (
-        <section className="flex flex-col gap-3 rounded-card bg-surface p-5">
+        <section className="flex min-w-0 flex-col gap-3">
           <h3 className="text-body font-bold">Fabrics — Cuttable Width & Mill Reference</h3>
           <div className="flex flex-col gap-4">
             {materials.map((mat) => {
               const ov = overlay.materialOverrides[mat.id] ?? {};
               return (
-                <div key={mat.id} className="grid gap-3 rounded-card bg-raised p-4 sm:grid-cols-3">
-                  <p className="sm:col-span-3 font-semibold">
+                <div
+                  key={mat.id}
+                  className="grid min-w-0 grid-cols-1 items-end gap-3 rounded-card bg-raised p-4 @md:grid-cols-2 @xl:grid-cols-[minmax(10rem,1fr)_minmax(0,1.4fr)_minmax(10rem,1.05fr)]"
+                >
+                  <p className="col-span-full font-semibold">
                     <span className="font-mono">{mat.materialCode}</span> · {mat.materialName}
                   </p>
                   <DecimalField
@@ -173,14 +176,17 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
 
       {/* 2. BOM Marker Consumption & Waste % */}
       {project.bomEntries.length > 0 && (
-        <section className="flex flex-col gap-3 rounded-card bg-surface p-5">
+        <section className="flex min-w-0 flex-col gap-3">
           <h3 className="text-body font-bold">BOM — Marker Yield & Waste %</h3>
           <div className="flex flex-col gap-4">
             {project.bomEntries.map((bom) => {
               const ov = overlay.bomOverrides[bom.id] ?? {};
               return (
-                <div key={bom.id} className="grid gap-3 rounded-card bg-raised p-4 sm:grid-cols-3">
-                  <p className="sm:col-span-3 font-semibold">
+                <div
+                  key={bom.id}
+                  className="grid min-w-0 grid-cols-1 items-end gap-3 rounded-card bg-raised p-4 @md:grid-cols-2 @xl:grid-cols-3"
+                >
+                  <p className="col-span-full font-semibold">
                     <span className="font-mono">{bom.partCode}</span> · {bom.componentName} ({bom.consumptionUnit})
                   </p>
                   <DecimalField
@@ -232,14 +238,17 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
 
       {/* 3. Sewing ISO Stitch & Seam Allowances */}
       {project.constructionSpecs.length > 0 && (
-        <section className="flex flex-col gap-3 rounded-card bg-surface p-5">
+        <section className="flex min-w-0 flex-col gap-3">
           <h3 className="text-body font-bold">Sewing — ISO Stitch Codes & Seam Allowances</h3>
           <div className="flex flex-col gap-4">
             {project.constructionSpecs.map((spec) => {
               const ov = overlay.constructionOverrides[spec.id] ?? {};
               return (
-                <div key={spec.id} className="grid gap-3 rounded-card bg-raised p-4 sm:grid-cols-4">
-                  <p className="sm:col-span-4 font-semibold">
+                <div
+                  key={spec.id}
+                  className="grid min-w-0 grid-cols-1 items-end gap-3 rounded-card bg-raised p-4 @md:grid-cols-2 @4xl:grid-cols-4"
+                >
+                  <p className="col-span-full font-semibold">
                     <span className="font-mono">{spec.operationCode}</span> · {spec.areaOrSeam}
                   </p>
                   <TextField
@@ -302,9 +311,9 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
       )}
 
       {/* 4. Master Carton & Engineering Notes */}
-      <section className="flex flex-col gap-4 rounded-card bg-surface p-5">
+      <section className="flex min-w-0 flex-col gap-4">
         <h3 className="text-body font-bold">Master Carton & Factory Notes</h3>
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid min-w-0 grid-cols-1 items-end gap-4 @md:grid-cols-2">
           <TextField
             label="Master carton dimensions"
             placeholder="e.g. 60 × 40 × 35 cm"

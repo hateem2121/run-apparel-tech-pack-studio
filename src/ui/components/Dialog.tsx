@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Dialog as AriaDialog, Heading, Modal, ModalOverlay, type ModalOverlayProps } from 'react-aria-components';
+import { SkeletonFocusRestorer } from './Skeleton';
 
 export type DialogProps = Omit<ModalOverlayProps, 'children'> & {
   /** Every dialog says what it is about; screen readers read this first. */
@@ -55,6 +56,7 @@ export function Dialog({
             const content = typeof children === 'function' ? children(close) : children;
             return (
               <>
+                <SkeletonFocusRestorer />
                 {header !== undefined ? (
                   typeof header === 'function' ? (
                     header(close)
