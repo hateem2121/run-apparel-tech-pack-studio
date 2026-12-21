@@ -2001,6 +2001,7 @@ export class SubmissionWorkflowService {
     const allowedTransitions = getAllowedTriggersForActor({
       currentState: summary.submissionState,
       actorRole: actor.role,
+      actorBrandRole: actor.brandRole,
       actorOrganizationId: actor.organizationId,
       submissionOrganizationId: summary.organizationId,
     });
@@ -2537,6 +2538,7 @@ export class SubmissionWorkflowService {
       currentState: current.submissionState,
       trigger: 'withdraw_submission',
       actorRole: actor.role,
+      actorBrandRole: actor.brandRole,
       actorOrganizationId: actor.organizationId,
       submissionOrganizationId: current.organizationId,
       rationale: input.reason,
@@ -2907,18 +2909,21 @@ export class SubmissionWorkflowService {
     const input = CustomerRespondFeedbackRequestSchema.parse(rawInput);
     const { summary } = await this.authorizeSubmissionRead(actor, submissionId);
 
-    if (actor.role !== 'customer' || actor.organizationId !== summary.organizationId) {
+    const isViewer = identityAccessService.isBrandViewer(actor);
+    if (actor.role !== 'customer' || actor.organizationId !== summary.organizationId || isViewer) {
       await this.store.recordEvent({
         actorUserId: actor.userId,
         actorRole: actor.role,
         organizationId: actor.organizationId,
         action: 'auth.unauthorized_rejected',
         targetProjectId: summary.projectId,
-        summary: `Rejected unauthorized customer feedback response attempt on ${feedbackId} by ${actor.userId} (${actor.role})`,
-        metadata: { submissionId, feedbackId },
+        summary: `Rejected unauthorized customer feedback response attempt on ${feedbackId} by ${actor.userId} (${actor.role}${actor.brandRole ? `:${actor.brandRole}` : ''})`,
+        metadata: { submissionId, feedbackId, brandRole: actor.brandRole ?? null },
       });
       throw new AuthorizationError(
-        'Only the owning Customer organization can submit customer responses to technical feedback.',
+        isViewer
+          ? 'Read-only brand viewers cannot submit customer responses to technical feedback.'
+          : 'Only the owning Customer organization can submit customer responses to technical feedback.',
       );
     }
 
