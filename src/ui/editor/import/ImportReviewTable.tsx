@@ -1,5 +1,5 @@
 import { AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import {
   canApplyImportRow,
   type ImportRowActionDecision,
@@ -47,7 +47,9 @@ export function ImportReviewTable({
   onRowActionChange,
   onBulkAction,
 }: ImportReviewTableProps) {
+  const idPrefix = useId();
   const [activeFilter, setActiveFilter] = useState<ReviewFilterKey>('all');
+  const [hasFiltered, setHasFiltered] = useState(false);
   const [expandedRows, setExpandedRows] = useState<Record<string, boolean>>({});
 
   const isMultiSheet = sheets.length > 1 || Boolean(sheets[0]?.isMultiSheet);
@@ -55,6 +57,7 @@ export function ImportReviewTable({
 
   const handleSelectFilter = (nextFilter: ReviewFilterKey) => {
     setActiveFilter(nextFilter);
+    setHasFiltered(true);
     if (nextFilter === 'needs_fixing' || nextFilter === 'warnings') {
       setExpandedRows((prev) => {
         const next = { ...prev };
@@ -104,9 +107,19 @@ export function ImportReviewTable({
   );
 
   const totalMatchingRows = filteredSheets.reduce((sum, s) => sum + s.filteredRecords.length, 0);
+  const activeFilterLabel = REVIEW_FILTER_OPTIONS.find((option) => option.key === activeFilter)?.label ?? activeFilter;
+  const filterStatusMessage = !hasFiltered
+    ? ''
+    : totalMatchingRows === 0
+      ? `No rows match the ${activeFilterLabel} filter.`
+      : `Showing ${totalMatchingRows} ${totalMatchingRows === 1 ? 'row' : 'rows'} for ${activeFilterLabel}.`;
 
   return (
     <div className="flex flex-col gap-4" data-testid="import-review-table">
+      <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+        {filterStatusMessage}
+      </div>
+
       {/* Filter chips */}
       <fieldset
         aria-label="Filter rows"
@@ -133,8 +146,9 @@ export function ImportReviewTable({
       </fieldset>
 
       {/* Workbook-level bulk actions */}
-      <div
-        className="flex flex-col gap-2 rounded-card bg-surface p-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"
+      <fieldset
+        aria-label={isMultiSheet ? 'All sheets bulk actions' : 'Bulk actions'}
+        className="m-0 flex min-w-0 flex-col gap-2 rounded-card border-0 bg-surface p-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"
         data-testid="workbook-bulk-actions"
       >
         <span className="text-compact font-semibold text-muted">{isMultiSheet ? 'All sheets' : 'Bulk actions'}</span>
@@ -144,6 +158,7 @@ export function ImportReviewTable({
               key={action}
               size="small"
               variant="secondary"
+              aria-label={isMultiSheet ? `${label} across all sheets` : undefined}
               isDisabled={loading || workbookBulkCounts[action] === 0}
               onPress={() => onBulkAction(action)}
               data-testid={`bulk-action-all-${action}`}
@@ -152,7 +167,7 @@ export function ImportReviewTable({
             </Button>
           ))}
         </div>
-      </div>
+      </fieldset>
 
       {totalMatchingRows === 0 ? (
         <div className="flex flex-col items-start gap-3 rounded-card bg-surface p-5" data-testid="review-empty-filter">
@@ -167,6 +182,7 @@ export function ImportReviewTable({
             if (activeFilter !== 'all' && sheet.filteredRecords.length === 0) {
               return null;
             }
+            const sheetHeadingId = `${idPrefix}-sheet-heading-${sheet.sheetId}`;
             const sheetOverrides = getSheetOverrides(sheet.sheetId);
             const sheetWarningCount = sheet.records.filter((r) => r.validationWarnings.length > 0).length;
             const sheetErrorCount = sheet.records.filter((r) => r.validationErrors.length > 0).length;
@@ -176,7 +192,7 @@ export function ImportReviewTable({
                 {sheet.isMultiSheet && (
                   <div className="flex flex-col gap-2 rounded-card bg-surface p-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h4 className="text-body font-bold text-text [overflow-wrap:anywhere]">
+                      <h4 id={sheetHeadingId} className="text-body font-bold text-text [overflow-wrap:anywhere]">
                         {sheet.sheetName} · {TARGET_DOMAIN_LABELS[sheet.targetDomain]}
                       </h4>
                       <div className="flex flex-wrap items-center gap-2">
@@ -199,7 +215,11 @@ export function ImportReviewTable({
                         )}
                       </div>
                     </div>
-                    <div className="flex flex-wrap gap-2" data-testid={`sheet-bulk-actions-${sheet.sheetId}`}>
+                    <fieldset
+                      aria-label={`${sheet.sheetName} bulk actions`}
+                      className="m-0 flex min-w-0 flex-wrap gap-2 border-0 p-0"
+                      data-testid={`sheet-bulk-actions-${sheet.sheetId}`}
+                    >
                       {BULK_ACTION_LABELS.map(({ action, label }) => {
                         const eligible = countBulkActionChanges(sheet.records, sheetOverrides, action);
                         return (
@@ -207,6 +227,7 @@ export function ImportReviewTable({
                             key={action}
                             size="small"
                             variant="quiet"
+                            aria-label={`${label} for ${sheet.sheetName}`}
                             isDisabled={loading || eligible === 0}
                             onPress={() => onBulkAction(action, sheet.sheetId)}
                             data-testid={`bulk-action-sheet-${sheet.sheetId}-${action}`}
@@ -215,7 +236,7 @@ export function ImportReviewTable({
                           </Button>
                         );
                       })}
-                    </div>
+                    </fieldset>
                   </div>
                 )}
 
@@ -258,6 +279,7 @@ export function ImportReviewTable({
               return (
                 <section
                   key={sheet.sheetId}
+                  aria-labelledby={sheetHeadingId}
                   data-testid={`batch-sheet-preview-${sheet.sheetId}`}
                   className="flex flex-col gap-3"
                 >
