@@ -190,10 +190,18 @@ test.describe('StatusMessage persistent live regions', () => {
     const uniqueCode = `LIB-A11Y-${Date.now().toString(36).slice(-4).toUpperCase()}`;
     const itemName = 'Heavyweight French Terry';
 
-    // Create form heading must be h3 (no skipped level).
+    // Create form heading must be h3 (no skipped level) and receives focus on view switch.
     await dialog.getByTestId('btn-new-library-item').click();
     await expect(dialog.locator('h3')).toHaveText('New brand library fabric');
+    await expect(dialog.locator('h3')).toBeFocused();
     await expect(dialog.locator('h5')).toHaveCount(0);
+
+    // Returning to list restores focus to the triggering New button.
+    await dialog.getByRole('button', { name: 'Back to list' }).click();
+    await expect(dialog.getByTestId('btn-new-library-item')).toBeFocused();
+
+    await dialog.getByTestId('btn-new-library-item').click();
+    await expect(dialog.locator('h3')).toBeFocused();
 
     await dialog.getByRole('textbox', { name: 'Material code' }).fill(uniqueCode);
     await dialog.getByRole('textbox', { name: 'Fabric name' }).fill(itemName);
@@ -201,6 +209,10 @@ test.describe('StatusMessage persistent live regions', () => {
 
     // Visible action banner announces save via persistent role="status".
     await expect(drawer.locator('> [role="status"]').first()).toContainText(`Added ${uniqueCode} to brand library.`);
+
+    // Card title is rendered as h3 under h2 dialog title.
+    const itemCard = dialog.getByTestId(`library-material-${uniqueCode}`);
+    await expect(itemCard.locator('h3')).toHaveText(itemName);
 
     // Row action buttons have item-specific accessible names starting with visible button text.
     const expectedDetail = `${uniqueCode} ${itemName}`;
@@ -228,12 +240,13 @@ test.describe('StatusMessage persistent live regions', () => {
     await searchInput.fill('zzzz-nonexistent-fabric-query');
     await expect(dialog.getByTestId('library-list-status')).toHaveText('No fabrics match your search');
 
-    // Open edit view and verify contiguous h2 -> h3 -> h4 heading outline with zero h5.
+    // Open edit view and verify contiguous h2 -> h3 -> h4 heading outline with zero h5 and focus handoff.
     await searchInput.fill(uniqueCode);
     await expect(dialog.getByTestId(`btn-edit-library-${uniqueCode}`)).toBeVisible();
     await dialog.getByTestId(`btn-edit-library-${uniqueCode}`).click();
 
     await expect(dialog.locator('h3')).toContainText(`Edit ${uniqueCode}`);
+    await expect(dialog.locator('h3')).toBeFocused();
     await expect(dialog.locator('h4')).toContainText('Where used');
     await expect(dialog.locator('h5')).toHaveCount(0);
     // List-status live region is suppressed while form is open.
@@ -241,5 +254,103 @@ test.describe('StatusMessage persistent live regions', () => {
     await page.screenshot({ path: '/tmp/material-library-drawer-edit.png' });
 
     expect(await axeViolations(page, ['[role="dialog"]']), 'drawer edit view axe').toEqual([]);
+
+    // Back to list restores focus to the triggering Edit & sync button.
+    await dialog.getByRole('button', { name: 'Back to list' }).click();
+    await expect(dialog.getByTestId(`btn-edit-library-${uniqueCode}`)).toBeFocused();
+  });
+
+  test('PomLibraryDrawer is reachable at 320px and keeps contiguous headings, focus handoff, item labels, and live search status', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 800 });
+    await signInAs(page, 'customer_alpha');
+    const pack = await makePack(page);
+
+    await openPack(page, pack.id);
+    await goToStep(page, 'Measurements (POM)');
+    await page.getByTestId('measurement-step').waitFor();
+
+    // At 320px with existing measurements, Insert from POM library is visible with >=44px target and zero horizontal overflow.
+    const mobilePomButton = page.getByTestId('btn-open-pom-library-step-mobile');
+    await mobilePomButton.scrollIntoViewIfNeeded();
+    await expect(mobilePomButton).toBeVisible();
+    const buttonBox = await mobilePomButton.boundingBox();
+    expect(buttonBox).not.toBeNull();
+    expect(buttonBox?.height).toBeGreaterThanOrEqual(44);
+    const sidewaysBefore = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
+    expect(sidewaysBefore).toBe(false);
+    await page.screenshot({ path: '/tmp/measurement-step-320px.png' });
+
+    await mobilePomButton.focus();
+    await expect(mobilePomButton).toBeFocused();
+    await page.keyboard.press('Enter');
+
+    const dialog = page.getByRole('dialog', { name: 'Brand POM Library' });
+    await dialog.waitFor();
+    await expect(dialog.locator('h2')).toHaveText('Brand POM Library');
+
+    const uniqueCode = `POM-A11Y-${Date.now().toString(36).slice(-4).toUpperCase()}`;
+    const pomName = 'Chest Width Below Armhole';
+
+    // New brand POM moves focus to h3 editor heading; Back to list restores focus to New brand POM.
+    await dialog.getByTestId('btn-new-pom-library-item').click();
+    await expect(dialog.locator('h3')).toHaveText('New brand POM');
+    await expect(dialog.locator('h3')).toBeFocused();
+    await expect(dialog.locator('h4')).toHaveCount(0);
+    await expect(dialog.locator('h5')).toHaveCount(0);
+
+    await dialog.getByRole('button', { name: 'Back to list' }).click();
+    await expect(dialog.getByTestId('btn-new-pom-library-item')).toBeFocused();
+
+    // Create a brand POM to verify h3 card title, item-specific row labels, live search status, and edit focus handoff.
+    await dialog.getByTestId('btn-new-pom-library-item').click();
+    await dialog.getByRole('textbox', { name: 'POM code' }).fill(uniqueCode);
+    await dialog.getByRole('textbox', { name: 'Measurement name' }).fill(pomName);
+    await dialog.getByTestId('btn-save-pom-library-form').click();
+
+    const pomCard = dialog.getByTestId(`library-pom-${uniqueCode}`);
+    await expect(pomCard).toBeVisible();
+    await expect(pomCard.locator('h3')).toHaveText(pomName);
+
+    const expectedDetail = `${uniqueCode} ${pomName}`;
+    await expect(dialog.getByTestId(`btn-link-library-pom-${uniqueCode}`)).toHaveAttribute(
+      'aria-label',
+      `Link to style: ${expectedDetail}`,
+    );
+    await expect(dialog.getByTestId(`btn-detach-library-pom-${uniqueCode}`)).toHaveAttribute(
+      'aria-label',
+      `Copy detached: ${expectedDetail}`,
+    );
+    await expect(dialog.getByTestId(`btn-edit-library-pom-${uniqueCode}`)).toHaveAttribute(
+      'aria-label',
+      `Edit: ${expectedDetail}`,
+    );
+
+    const searchInput = dialog.getByTestId('pom-library-search-input');
+    await searchInput.fill(uniqueCode);
+    await expect(dialog.getByTestId('pom-library-list-status')).toHaveText('Showing 1 Point of Measure');
+    await page.screenshot({ path: '/tmp/pom-library-drawer-list-320px.png' });
+
+    expect(await axeViolations(page, ['[role="dialog"]']), 'POM drawer list view axe').toEqual([]);
+
+    await searchInput.fill('zzzz-nonexistent-pom-query');
+    await expect(dialog.getByTestId('pom-library-list-status')).toHaveText('No Points of Measure match your search');
+
+    await searchInput.fill(uniqueCode);
+    await expect(dialog.getByTestId(`btn-edit-library-pom-${uniqueCode}`)).toBeVisible();
+    await dialog.getByTestId(`btn-edit-library-pom-${uniqueCode}`).click();
+
+    await expect(dialog.locator('h3')).toContainText(`Edit ${uniqueCode}`);
+    await expect(dialog.locator('h3')).toBeFocused();
+    await expect(dialog.locator('h4')).toContainText('Where used');
+    await expect(dialog.locator('h5')).toHaveCount(0);
+    await expect(dialog.getByTestId('pom-library-list-status')).toHaveCount(0);
+    await page.screenshot({ path: '/tmp/pom-library-drawer-edit-320px.png' });
+
+    expect(await axeViolations(page, ['[role="dialog"]']), 'POM drawer edit view axe').toEqual([]);
+
+    await dialog.getByRole('button', { name: 'Back to list' }).click();
+    await expect(dialog.getByTestId(`btn-edit-library-pom-${uniqueCode}`)).toBeFocused();
   });
 });
