@@ -39,6 +39,7 @@ Git pre-commit hooks are managed by [Lefthook](https://github.com/evilmartians/l
 | --- | --- | --- |
 | `bunx lefthook run pre-commit` | Lefthook | Run pre-commit hooks against staged changes |
 | `bun run check:unused` | `knip` | Strict dead-code check (`.github/workflows/dead-code.yml`) |
+| `bun run check:secrets` | `node scripts/check-staged-files.mjs --ci` | Scan all tracked files for forbidden paths (`.data/`, `.env*`) and secret patterns (`.github/workflows/security.yml`) |
 | `bun run format` | `biome format --write .` | Auto-format source files with Biome |
 | `bun run format:check` | `biome format .` | Verify formatting with no drift |
 | `bun run lint` | `biome lint --error-on-warnings .` | Run Biome static lint rules in strict mode |
@@ -80,7 +81,7 @@ Playwright E2E runs across `desktop` (1440×900) and `phone` (390×844) Chromium
 - It calls five reusable (`workflow_call`) workflows in parallel and concludes with an `All Checks Passed` aggregator gate (`if: always()` inspecting `needs`):
   - `.github/workflows/ci.yml` — `typecheck` (`bun run typecheck`), `lint` (`bun run check`), `test` (Node `24` and `26` LTS matrix, `bun run test`), and `build` (`bun run build`).
   - `.github/workflows/dead-code.yml` — `knip` (`bun run check:unused`).
-  - `.github/workflows/security.yml` — SHA-256-verified `actionlint`, `zizmor` (`persona: pedantic`), and PR `dependency-review` (also runs on a weekly Monday schedule).
+  - `.github/workflows/security.yml` — SHA-256-verified `actionlint`, `zizmor` (`persona: pedantic`), PR `dependency-review`, and `secret-and-file-guard` (`node scripts/check-staged-files.mjs --ci`) (also runs on a weekly Monday schedule).
   - `.github/workflows/codeql.yml` — CodeQL analysis for `javascript-typescript` and `actions` (also runs on a weekly Monday schedule).
   - `.github/workflows/e2e.yml` — sharded Playwright E2E suite (below).
 - Each Node/Bun job runs `step-security/harden-runner` (`egress-policy: audit`) and uses `.github/actions/setup-runtime` to install Node.js (from `.node-version`, or matrix override) and Bun (from `package.json`), cache `~/.bun/install/cache` (disabled for releases), and run `bun install --frozen-lockfile`.
