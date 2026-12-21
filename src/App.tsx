@@ -5,6 +5,13 @@ import type { ProjectRevisionSummary, SubmissionSnapshotSummary, TechPackProject
 import type { WorkflowNotificationRecord } from './domain/submissionWorkflowSchemas';
 import type { ValidationReadinessReport } from './domain/validationEngine';
 import {
+  canAccessAdminTools,
+  canCreatePack,
+  canMutatePack,
+  canReviewSubmissions,
+  canUseTemplates,
+} from './services/actorCapabilities';
+import {
   ApiRequestError,
   getActiveFixtureKey,
   registerUnauthorizedHandler,
@@ -34,6 +41,8 @@ import {
 import { type ToastMessage, ToastRegion } from './ui/components/ToastRegion';
 import {
   createDebouncedAutosaveScheduler,
+  createDebouncedTaskScheduler,
+  createDraftFlushLifecycleListeners,
   createOnlineAutosaveRecovery,
   executeLeaveSave,
   handlePopstateWithUnsavedGuard,
@@ -44,6 +53,7 @@ import { measurementLayoutFromMode, writeMeasurementLayout } from './ui/editor/v
 import { HomeFrame, HomeTitle, isFirstVisit } from './ui/home/HomeTitle';
 import type { NewPackTemplateSelection } from './ui/newpack/NewPackFlow';
 import { AppHeader } from './ui/shell/AppHeader';
+import { type HelpTab, shouldIgnoreHelpHotkey } from './ui/shell/helpContent';
 import { useRouteAccessibility } from './ui/shell/useRouteAccessibility';
 
 const AuthWorkspaceModal = React.lazy(() =>
@@ -165,6 +175,7 @@ const RenameDialog = React.lazy(() =>
 const AlertsSheet = React.lazy(() =>
   import('./ui/shell/AlertsSheet').then((module) => ({ default: module.AlertsSheet })),
 );
+const HelpDrawer = React.lazy(() => import('./ui/shell/HelpDrawer').then((module) => ({ default: module.HelpDrawer })));
 
 import type { OnboardingImportFilePayload, PendingOnboardingImportFile } from './ui/home/ImportNewPackDialog';
 
@@ -383,6 +394,7 @@ export default function App() {
   const listRequestRef = useRef(0);
   const accountRequestRef = useRef(0);
   const currentActorRef = useRef<ActorIdentity | null>(null);
+  const projectsLoadedActorIdRef = useRef<string | null>(null);
 
   const setFilter = (nextFilter: ProjectListFilter) => {
     listRequestRef.current++;
@@ -398,17 +410,18 @@ export default function App() {
   const projectDraftRef = useRef<TechPackProject | null>(null);
   const savedProjectRef = useRef<TechPackProject | null>(null);
   const latestBufferRef = useRef<BufferedDraftEnvelope | null>(null);
-  const pendingBrowserDraftTimerRef = useRef<number | null>(null);
-  const pendingBrowserDraftPayloadRef = useRef<{ draft: TechPackProject; base?: TechPackProject } | null>(null);
+  const validationSchedulerRef = useRef<ReturnType<
+    typeof createDebouncedTaskScheduler<{ draft: TechPackProject; editVersion: number }>
+  > | null>(null);
+  const browserDraftSchedulerRef = useRef<ReturnType<
+    typeof createDebouncedTaskScheduler<{ draft: TechPackProject; base?: TechPackProject; editVersion: number }>
+  > | null>(null);
   const currentSaveRef = useRef<Promise<boolean> | null>(null);
   const draftEditVersionRef = useRef(0);
 
-  const cancelPendingBrowserDraft = useCallback(() => {
-    if (pendingBrowserDraftTimerRef.current !== null) {
-      window.clearTimeout(pendingBrowserDraftTimerRef.current);
-      pendingBrowserDraftTimerRef.current = null;
-    }
-    pendingBrowserDraftPayloadRef.current = null;
+  const cancelPendingDraftTasks = useCallback(() => {
+    validationSchedulerRef.current?.cancel();
+    browserDraftSchedulerRef.current?.cancel();
   }, []);
 
   const showProjectDraft = useCallback((project: TechPackProject | null) => {
@@ -420,13 +433,13 @@ export default function App() {
     (project: TechPackProject | null) => {
       draftEditVersionRef.current++;
       autosaveSchedulerRef.current?.cancel();
-      cancelPendingBrowserDraft();
+      cancelPendingDraftTasks();
       savedProjectRef.current = project;
       latestBufferRef.current = null;
       setDraftCopyUnavailable(false);
       showProjectDraft(project);
     },
-    [cancelPendingBrowserDraft, showProjectDraft],
+    [cancelPendingDraftTasks, showProjectDraft],
   );
   const [activeRevisions, setActiveRevisions] = useState<ProjectRevisionSummary[]>([]);
   const [activeSubmissions, setActiveSubmissions] = useState<SubmissionSnapshotSummary[]>([]);
@@ -467,6 +480,12 @@ export default function App() {
   const [notifications, setNotifications] = useState<WorkflowNotificationRecord[]>([]);
   const [unreadNotificationsCount, setUnreadNotificationsCount] = useState<number>(0);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState<boolean>(false);
+  const [isHelpOpen, setIsHelpOpen] = useState<boolean>(false);
+  const [helpTab, setHelpTab] = useState<HelpTab>('guides');
+  const openHelp = useCallback((tab: HelpTab = 'guides') => {
+    setHelpTab(tab);
+    setIsHelpOpen(true);
+  }, []);
   // Each dialog is mounted from its first opening onwards (state adjusted during render, as React's
   // "You Might Not Need an Effect" guide describes), so its code stays out of the first download.
   const [isImportNewPackOpen, setIsImportNewPackOpen] = useState<boolean>(false);
@@ -476,20 +495,33 @@ export default function App() {
     importPack: false,
     rename: false,
     alerts: false,
+    help: false,
   });
   if (
     (isCreateModalOpen && !openedDialogs.create) ||
     (isImportNewPackOpen && !openedDialogs.importPack) ||
     (projectToRename && !openedDialogs.rename) ||
-    (isNotificationsOpen && !openedDialogs.alerts)
+    (isNotificationsOpen && !openedDialogs.alerts) ||
+    (isHelpOpen && !openedDialogs.help)
   ) {
     setOpenedDialogs({
       create: openedDialogs.create || isCreateModalOpen,
       importPack: openedDialogs.importPack || isImportNewPackOpen,
       rename: openedDialogs.rename || Boolean(projectToRename),
       alerts: openedDialogs.alerts || isNotificationsOpen,
+      help: openedDialogs.help || isHelpOpen,
     });
   }
+
+  useEffect(() => {
+    const handleHelpHotkey = (event: KeyboardEvent) => {
+      if (shouldIgnoreHelpHotkey(event, { hasOpenDialog: isHelpOpen })) return;
+      event.preventDefault();
+      openHelp('shortcuts');
+    };
+    window.addEventListener('keydown', handleHelpHotkey);
+    return () => window.removeEventListener('keydown', handleHelpHotkey);
+  }, [isHelpOpen, openHelp]);
   const [alertsLoading, setAlertsLoading] = useState(false);
   const [alertsError, setAlertsError] = useState(false);
   const [nextAlertPage, setNextAlertPage] = useState<string | null>(null);
@@ -569,10 +601,12 @@ export default function App() {
   };
 
   const loadProjects = useCallback(async () => {
-    if (!currentActorRef.current) return;
+    const actor = currentActorRef.current;
+    if (!actor) return;
     const request = ++listRequestRef.current;
     const requestedFilter = filterRef.current;
     lastRequestedFilter.current = requestedFilter;
+    projectsLoadedActorIdRef.current = actor.userId;
     setIsLoadingProjects(true);
     setDashboardError(null);
     try {
@@ -580,6 +614,9 @@ export default function App() {
       if (request === listRequestRef.current) setProjects(response.projects);
     } catch (err) {
       if (request === listRequestRef.current) {
+        if (projectsLoadedActorIdRef.current === actor.userId) {
+          projectsLoadedActorIdRef.current = null;
+        }
         setDashboardError(err instanceof Error ? err.message : 'Could not load projects.');
       }
     } finally {
@@ -598,7 +635,8 @@ export default function App() {
     const request = ++accountRequestRef.current;
     listRequestRef.current++;
     currentActorRef.current = null;
-    setIsLoadingProjects(true);
+    projectsLoadedActorIdRef.current = null;
+    setIsLoadingProjects(activeNavRef.current === 'workspace');
     setDashboardError(null);
     setProjects([]);
     setNotifications([]);
@@ -623,8 +661,14 @@ export default function App() {
       setAvailableFixtures(status.availableDevFixtures || []);
       if (status.activeActor) {
         void loadNotifications();
-        await loadProjects();
+        if (activeNavRef.current === 'workspace') {
+          await loadProjects();
+        } else {
+          setIsLoadingProjects(false);
+        }
       } else {
+        autosaveSchedulerRef.current?.cancel();
+        cancelPendingDraftTasks();
         savedProjectRef.current = null;
         projectDraftRef.current = null;
         latestBufferRef.current = null;
@@ -637,7 +681,7 @@ export default function App() {
       setIsLoadingProjects(false);
       setAccountKnown(true);
     }
-  }, [loadNotifications, loadProjects]);
+  }, [cancelPendingDraftTasks, loadNotifications, loadProjects]);
 
   // A safety cap: a slow answer never leaves the page blank for long.
   useEffect(() => {
@@ -652,6 +696,12 @@ export default function App() {
     }
     void refreshAccount();
   }, [activeFixtureKey, refreshAccount]);
+
+  useEffect(() => {
+    if (activeNav !== 'workspace' || !activeActor) return;
+    if (projectsLoadedActorIdRef.current === activeActor.userId) return;
+    void loadProjects();
+  }, [activeNav, activeActor, loadProjects]);
 
   useEffect(() => {
     if (lastRequestedFilter.current === filter) return;
@@ -669,6 +719,7 @@ export default function App() {
     listRequestRef.current++;
     accountRequestRef.current++;
     currentActorRef.current = null;
+    projectsLoadedActorIdRef.current = null;
     setActiveActor(null);
     setActiveFixtureKey(nextKey);
     setActiveFixtureKeyState(nextKey);
@@ -820,7 +871,7 @@ export default function App() {
       .catch(() => undefined);
   };
 
-  const runValidationForEdit = (draft: TechPackProject, editVersion: number) => {
+  const runValidationForEdit = useCallback((draft: TechPackProject, editVersion: number) => {
     if (validationEngineModule) {
       if (editVersion === draftEditVersionRef.current) {
         setActiveValidation(validationEngineModule.validateTechPackProject(draft));
@@ -833,25 +884,45 @@ export default function App() {
         setActiveValidation(validateTechPackProject(draft));
       })
       .catch(() => undefined);
-  };
+  }, []);
+
+  useEffect(() => {
+    const validationScheduler = createDebouncedTaskScheduler<{ draft: TechPackProject; editVersion: number }>({
+      delayMs: 250,
+      onRun: ({ draft, editVersion }) => {
+        runValidationForEdit(draft, editVersion);
+      },
+    });
+    const browserDraftScheduler = createDebouncedTaskScheduler<{
+      draft: TechPackProject;
+      base?: TechPackProject;
+      editVersion: number;
+    }>({
+      delayMs: 500,
+      onRun: ({ draft, base, editVersion }) => {
+        keepBrowserDraft(draft, base, editVersion);
+      },
+    });
+    validationSchedulerRef.current = validationScheduler;
+    browserDraftSchedulerRef.current = browserDraftScheduler;
+    return () => {
+      validationScheduler.cancel();
+      browserDraftScheduler.cancel();
+      validationSchedulerRef.current = null;
+      browserDraftSchedulerRef.current = null;
+    };
+  }, [keepBrowserDraft, runValidationForEdit]);
+
+  const flushPendingValidation = useCallback(() => {
+    validationSchedulerRef.current?.flushNow();
+  }, []);
 
   const flushPendingBrowserDraft = useCallback(() => {
-    const pending = pendingBrowserDraftPayloadRef.current;
-    if (!pending) return;
-    keepBrowserDraft(pending.draft, pending.base);
-  }, [keepBrowserDraft]);
-
-  const scheduleBrowserDraft = (draft: TechPackProject, base?: TechPackProject) => {
-    pendingBrowserDraftPayloadRef.current = { draft, base };
-    if (pendingBrowserDraftTimerRef.current !== null) {
-      window.clearTimeout(pendingBrowserDraftTimerRef.current);
-    }
-    pendingBrowserDraftTimerRef.current = window.setTimeout(() => {
-      flushPendingBrowserDraft();
-    }, 150);
-  };
+    browserDraftSchedulerRef.current?.flushNow();
+  }, []);
 
   const stageDraft = (draft: TechPackProject, base: TechPackProject) => {
+    cancelPendingDraftTasks();
     const editVersion = ++draftEditVersionRef.current;
     showProjectDraft(draft);
     savedProjectRef.current = base;
@@ -885,7 +956,10 @@ export default function App() {
       return;
     }
 
+    cancelPendingDraftTasks();
+    const editVersion = ++draftEditVersionRef.current;
     showProjectDraft(draftToRestore.projectDraft);
+    runValidationForEdit(draftToRestore.projectDraft, editVersion);
     setRecoverableDraft(null);
     setAutosaveStatus('error');
 
@@ -950,7 +1024,7 @@ export default function App() {
     const base = savedProjectRef.current;
     const activeConflict = draftConflict;
     showProjectDraft(next);
-    runValidationForEdit(next, editVersion);
+    validationSchedulerRef.current?.schedule({ draft: next, editVersion });
     if (activeConflict) {
       const applyConflictCheck = ({ mergeProjectDraft }: MergeProjectDraftModule) => {
         if (editVersion !== draftEditVersionRef.current) return;
@@ -973,11 +1047,12 @@ export default function App() {
       }
     }
     if (!currentSaveRef.current) setAutosaveStatus('unsaved_changes');
-    scheduleBrowserDraft(next, base ?? undefined);
+    browserDraftSchedulerRef.current?.schedule({ draft: next, base: base ?? undefined, editVersion });
     autosaveSchedulerRef.current?.schedule();
   };
 
   const handleReviewLatestSave = async () => {
+    flushPendingBrowserDraft();
     const draft = projectDraftRef.current;
     const base = savedProjectRef.current;
     if (!draft) return;
@@ -1040,6 +1115,7 @@ export default function App() {
   };
 
   const handleDownloadLocalDraft = async () => {
+    flushPendingBrowserDraft();
     const draft = projectDraftRef.current;
     const actor = currentActorRef.current;
     if (!draft || !actor) return;
@@ -1060,6 +1136,7 @@ export default function App() {
 
   const handleSaveProject = (saveRevisionSnapshot: boolean, revisionNotes?: string): Promise<boolean> => {
     autosaveSchedulerRef.current?.cancel();
+    flushPendingValidation();
     if (currentSaveRef.current) return currentSaveRef.current;
     const draft = projectDraftRef.current;
     const base = savedProjectRef.current;
@@ -1127,11 +1204,12 @@ export default function App() {
           });
           return false;
         }
+        const bufferToClear = latestBufferRef.current ?? bufferedAtStart;
         setActiveProject(res.project);
         setActiveValidation(res.validationReport);
         setAutosaveStatus('saved');
         lastSaveFailureMessageRef.current = null;
-        clearBrowserDraft(res.project.id, bufferedAtStart);
+        clearBrowserDraft(res.project.id, bufferToClear);
         void loadProjects();
         setStatusBanner({
           type: 'success',
@@ -1367,8 +1445,7 @@ export default function App() {
     }
   };
 
-  // Everyone the server lets start a pack: not factory accounts (createProject, 30 Nov decision).
-  const canCreatePacks = Boolean(activeActor) && activeActor?.role !== 'factory';
+  const canCreatePacks = canCreatePack(activeActor);
 
   const handleSaveProjectRef = useRef(handleSaveProject);
   handleSaveProjectRef.current = handleSaveProject;
@@ -1380,11 +1457,7 @@ export default function App() {
       !currentSaveRef.current &&
       !sessionExpiredOpen &&
       projectDraftRef.current?.lifecycleState !== 'archived' &&
-      currentActorRef.current?.role !== 'factory' &&
-      !(
-        (currentActorRef.current?.role === 'staff' || currentActorRef.current?.role === 'admin') &&
-        projectDraftRef.current?.organizationId !== currentActorRef.current?.organizationId
-      ),
+      canMutatePack(currentActorRef.current, projectDraftRef.current),
     [conflictError, sessionExpiredOpen],
   );
 
@@ -1417,6 +1490,12 @@ export default function App() {
   }, [authMode]);
 
   useEffect(() => {
+    return createDraftFlushLifecycleListeners({
+      onFlush: flushPendingBrowserDraft,
+    });
+  }, [flushPendingBrowserDraft]);
+
+  useEffect(() => {
     const hasUnsaved = activeNav === 'active_spec' && shouldBlockNavigationForUnsaved(autosaveStatus, costingDirty);
     if (!hasUnsaved) return;
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
@@ -1424,14 +1503,9 @@ export default function App() {
       event.preventDefault();
       event.returnValue = '';
     };
-    const onPageHide = () => {
-      flushPendingBrowserDraft();
-    };
     window.addEventListener('beforeunload', onBeforeUnload);
-    window.addEventListener('pagehide', onPageHide);
     return () => {
       window.removeEventListener('beforeunload', onBeforeUnload);
-      window.removeEventListener('pagehide', onPageHide);
     };
   }, [activeNav, autosaveStatus, costingDirty, flushPendingBrowserDraft]);
 
@@ -1446,7 +1520,7 @@ export default function App() {
     action();
   };
 
-  const isStaffAuthorized = activeActor?.role === 'staff' || activeActor?.role === 'admin';
+  const isStaffAuthorized = canReviewSubmissions(activeActor);
   const routeKey = `${activeNav}:${routeProjectId ?? ''}:${routeSubmissionId ?? ''}`;
   const activePackTitleName =
     activeNav === 'active_spec' && activeProject && (!routeProjectId || activeProject.id === routeProjectId)
@@ -1482,13 +1556,23 @@ export default function App() {
             if (place !== 'active_spec') setActiveNav(place);
             else if (activeProject) setActiveNav('active_spec');
             else if (projects[0]) void handleOpenProject(projects[0].id);
+            else {
+              setActiveNav('workspace');
+              setStatusBanner({
+                type: 'success',
+                message: canCreatePacks
+                  ? 'Open or create a tech pack first to use the editor.'
+                  : 'No tech packs are available to open in the editor yet.',
+              });
+            }
           };
           if (place !== 'active_spec') navigateWithUnsavedGuard(go);
           else go();
         }}
-        canReview={activeActor?.role === 'staff' || activeActor?.role === 'admin'}
+        canUseTemplates={canUseTemplates(activeActor)}
+        canReview={canReviewSubmissions(activeActor)}
         adminLinks={
-          devAuthFixturesEnabled || activeActor?.role === 'admin'
+          canAccessAdminTools(activeActor)
             ? [
                 ...(activeActor?.role === 'admin' ? [{ place: 'audit' as const, label: 'Audit log' }] : []),
                 { place: 'architecture' as const, label: 'System status' },
@@ -1500,6 +1584,7 @@ export default function App() {
           loadNotifications();
           setIsNotificationsOpen(true);
         }}
+        onOpenHelp={() => openHelp('guides')}
         accountLabel={
           activeActor && authMode === 'session_cookie'
             ? 'Account'
@@ -1556,6 +1641,7 @@ export default function App() {
           scope="view"
           label={viewLabels[activeNav]}
           resetKeys={[activeNav, routeProjectId, routeSubmissionId]}
+          onOpenHelp={() => openHelp('support')}
         >
           <React.Suspense fallback={<SkeletonViewport label="Opening the studio…" />}>
             {(activeNav === 'workspace' ||
@@ -1707,10 +1793,14 @@ export default function App() {
               <div className="rounded-panel bg-surface p-2 text-text sm:p-4">
                 <TemplateLibraryStudio
                   activeActor={activeActor || DEV_FIXTURE_IDENTITIES.customer_alpha}
-                  onUseTemplate={(template, activeComponentIds) => {
-                    setNewPackTemplateContext({ template, activeComponentIds });
-                    setIsCreateModalOpen(true);
-                  }}
+                  onUseTemplate={
+                    canCreatePacks
+                      ? (template, activeComponentIds) => {
+                          setNewPackTemplateContext({ template, activeComponentIds });
+                          setIsCreateModalOpen(true);
+                        }
+                      : undefined
+                  }
                 />
               </div>
             )}
@@ -1765,6 +1855,7 @@ export default function App() {
                   onDiscardBufferedDraft={handleDiscardBufferedDraft}
                   onReloadFromServer={() => void handleReviewLatestSave()}
                   onCostingDirtyChange={setCostingDirty}
+                  onOpenHelp={openHelp}
                   onBackToDashboard={() =>
                     navigateWithUnsavedGuard(() => {
                       setActiveNav('workspace');
@@ -1772,6 +1863,7 @@ export default function App() {
                     })
                   }
                   onChangeProjectDraft={handleChangeProjectDraft}
+                  onFlushValidation={flushPendingValidation}
                   onSaveProject={handleSaveProject}
                   onRestoreRevision={handleRestoreRevision}
                   onDuplicateProject={handleDuplicateProject}
@@ -1804,16 +1896,20 @@ export default function App() {
                 />
               ))}
 
-            {activeNav === 'review_queue' && activeActor?.role === 'customer' && (
+            {activeNav === 'review_queue' && activeActor && !canReviewSubmissions(activeActor) && (
               <section className="mx-auto flex max-w-lg flex-col items-start gap-3 rounded-panel bg-surface p-6 font-display text-body text-text">
                 <h1 className="text-title font-bold text-text">Staff review page</h1>
-                <p className="text-label text-muted">Open a pack from Projects to see your sent rounds and notes.</p>
+                <p className="text-label text-muted">
+                  {activeActor.role === 'factory'
+                    ? 'Open a shared pack from Projects to view its specs and post factory comments.'
+                    : 'Open a pack from Projects to see your sent rounds and notes.'}
+                </p>
                 <Button onPress={() => setActiveNav('workspace')}>Go to Projects</Button>
               </section>
             )}
             {activeNav === 'review_queue' &&
               activeActor &&
-              (activeActor.role === 'staff' || activeActor.role === 'admin') &&
+              canReviewSubmissions(activeActor) &&
               (routeSubmissionId ? (
                 <StaffReviewWorkspacePage
                   key={routeSubmissionId}
@@ -1837,7 +1933,7 @@ export default function App() {
               ))}
 
             {(activeNav === 'audit' || activeNav === 'architecture') &&
-              (activeActor?.role === 'staff' || activeActor?.role === 'admin' ? (
+              (canAccessAdminTools(activeActor) ? (
                 <div className="rounded-panel bg-surface p-2 text-text sm:p-4">
                   <SystemGovernanceView activeTab={activeNav} activeActor={activeActor} />
                 </div>
@@ -1863,6 +1959,7 @@ export default function App() {
           scope="dialog"
           label="the new pack form"
           resetKeys={[isCreateModalOpen, activeNav]}
+          onOpenHelp={() => openHelp('support')}
           onDismiss={() => {
             setIsCreateModalOpen(false);
             setNewPackTemplateContext(null);
@@ -1902,6 +1999,7 @@ export default function App() {
           scope="dialog"
           label="the import form"
           resetKeys={[isImportNewPackOpen, activeNav]}
+          onOpenHelp={() => openHelp('support')}
           onDismiss={() => {
             setIsImportNewPackOpen(false);
             setOpenedDialogs((prev) => ({ ...prev, importPack: false }));
@@ -1931,6 +2029,7 @@ export default function App() {
           scope="dialog"
           label="rename pack"
           resetKeys={[projectToRename?.id ?? null, activeNav]}
+          onOpenHelp={() => openHelp('support')}
           onDismiss={() => {
             setProjectToRename(null);
             setOpenedDialogs((prev) => ({ ...prev, rename: false }));
@@ -1951,6 +2050,7 @@ export default function App() {
           scope="dialog"
           label="your account"
           resetKeys={[isAuthModalOpen, authModalInitialTab, activeNav]}
+          onOpenHelp={() => openHelp('support')}
           onDismiss={() => setIsAuthModalOpen(false)}
         >
           <React.Suspense fallback={<SkeletonModalOverlay size="wide" label="Opening your account…" />}>
@@ -1978,6 +2078,7 @@ export default function App() {
           scope="dialog"
           label="alerts"
           resetKeys={[isNotificationsOpen, activeNav]}
+          onOpenHelp={() => openHelp('support')}
           onDismiss={() => {
             setIsNotificationsOpen(false);
             setOpenedDialogs((prev) => ({ ...prev, alerts: false }));
@@ -2035,6 +2136,27 @@ export default function App() {
                 }
                 openAlertTarget();
               }}
+            />
+          </React.Suspense>
+        </AppErrorBoundary>
+      )}
+      {openedDialogs.help && (
+        <AppErrorBoundary
+          scope="dialog"
+          label="help and shortcuts"
+          resetKeys={[isHelpOpen, helpTab, activeNav]}
+          onDismiss={() => {
+            setIsHelpOpen(false);
+            setOpenedDialogs((prev) => ({ ...prev, help: false }));
+          }}
+        >
+          <React.Suspense fallback={isHelpOpen ? <SkeletonSheetOverlay label="Opening help and shortcuts…" /> : null}>
+            <HelpDrawer
+              isOpen={isHelpOpen}
+              activeTab={helpTab}
+              onTabChange={setHelpTab}
+              onClose={() => setIsHelpOpen(false)}
+              activeViewLabel={viewLabels[activeNav]}
             />
           </React.Suspense>
         </AppErrorBoundary>

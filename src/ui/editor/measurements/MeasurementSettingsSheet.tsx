@@ -1,4 +1,4 @@
-import { Link2, Pencil, Trash2 } from 'lucide-react';
+import { BookmarkPlus, Link2, Pencil, Trash2, Unlink } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import {
   type DimensionType,
@@ -7,6 +7,7 @@ import {
   type PointOfMeasure,
   type TechPackProject,
 } from '../../../domain/schemas';
+import { techPackApiClient } from '../../../services/apiClient';
 import { Button } from '../../components/Button';
 import { Select, SelectItem } from '../../components/Select';
 import { Sheet } from '../../components/Sheet';
@@ -35,6 +36,9 @@ export type MeasurementSettingsSheetProps = {
   onOpenBulkCheck(pomId: string): void;
   onResetCheck(pomId: string): void;
   onOpenDrawings?: () => void;
+  onSaveToLibrary?: (pomId: string) => void;
+  onDetachFromLibrary?: (pomId: string) => void;
+  savingToLibrary?: boolean;
 };
 
 function parseSignedDecimal(text: string): number | null {
@@ -59,6 +63,9 @@ export function MeasurementSettingsSheet({
   onOpenBulkCheck,
   onResetCheck,
   onOpenDrawings,
+  onSaveToLibrary,
+  onDetachFromLibrary,
+  savingToLibrary,
 }: MeasurementSettingsSheetProps) {
   const [stepDraft, setStepDraft] = useState<string | null>(null);
   const [perSizeDrafts, setPerSizeDrafts] = useState<Record<string, string>>({});
@@ -306,6 +313,63 @@ export function MeasurementSettingsSheet({
                   Record check
                 </Button>
               )}
+            </div>
+          )}
+        </div>
+
+        {/* Brand POM library linkage & HTM sketch */}
+        <div className="flex flex-col gap-3 rounded-card bg-surface p-4" data-testid="settings-pom-library-section">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-col gap-1">
+              <span className="text-meta text-muted">Brand POM library</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <StatusChip tone={pom.libraryItemId && pom.syncMode !== 'detached' ? 'done' : 'todo'}>
+                  {pom.libraryItemId
+                    ? pom.syncMode === 'detached'
+                      ? 'Detached copy'
+                      : `Linked · v${pom.libraryVersion ?? 1}`
+                    : 'Project-only'}
+                </StatusChip>
+              </div>
+            </div>
+            {!isReadOnly && (
+              <div className="flex flex-wrap items-center gap-2">
+                {onSaveToLibrary && (
+                  <Button
+                    size="small"
+                    variant="quiet"
+                    isDisabled={savingToLibrary}
+                    data-testid="settings-btn-save-pom-to-library"
+                    onPress={() => onSaveToLibrary(pom.id)}
+                  >
+                    <BookmarkPlus className="size-4" aria-hidden />
+                    {savingToLibrary ? 'Saving…' : 'Save to library'}
+                  </Button>
+                )}
+                {pom.libraryItemId && pom.syncMode !== 'detached' && onDetachFromLibrary && (
+                  <Button
+                    size="small"
+                    variant="quiet"
+                    data-testid="settings-btn-detach-pom"
+                    onPress={() => onDetachFromLibrary(pom.id)}
+                  >
+                    <Unlink className="size-4" aria-hidden />
+                    Detach
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
+          {pom.htmLibraryAssetId && (
+            <div className="flex items-center gap-3 rounded-button bg-wash p-2">
+              <img
+                src={techPackApiClient.getLibraryAssetDownloadUrl(pom.htmLibraryAssetId)}
+                alt={`HTM sketch for ${pom.name}`}
+                className="size-14 shrink-0 rounded bg-surface object-contain p-1"
+              />
+              <span className="text-compact text-muted">
+                Brand HTM sketch attached. View it in the Measurement Diagram panel.
+              </span>
             </div>
           )}
         </div>

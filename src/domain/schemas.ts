@@ -187,7 +187,10 @@ export type SizeSystem = z.infer<typeof SizeSystemSchema>;
 export const MEASUREMENT_CODE_LIMIT = 32;
 export const MEASUREMENT_FORMULA_LIMIT = 240;
 
-const PointOfMeasureSchema = z.object({
+export const LibrarySyncModeSchema = z.enum(['linked', 'detached']);
+export type LibrarySyncMode = z.infer<typeof LibrarySyncModeSchema>;
+
+export const PointOfMeasureSchema = z.object({
   id: z.string().min(1),
   pomCode: z.string().min(1).max(MEASUREMENT_CODE_LIMIT),
   name: z.string().min(1).max(140),
@@ -196,6 +199,7 @@ const PointOfMeasureSchema = z.object({
   measurementLocation: z.string().max(200).optional(),
   applicableComponent: z.string().max(140).optional(),
   referenceAssetId: z.string().optional(),
+  htmLibraryAssetId: z.string().min(1).optional(),
   dimensionType: DimensionTypeSchema.default('finished_garment'),
   unit: MeasurementUnitSchema.default('cm'),
   precisionDecimals: z.number().int().min(0).max(4).optional(),
@@ -222,6 +226,10 @@ const PointOfMeasureSchema = z.object({
   linkedDrawingAnnotationIds: z.array(z.string()).default([]),
   supportingAssetIds: z.array(z.string()).optional(),
   notes: z.string().max(500).default(''),
+  /** Optional linkage to a brand-scoped shared POM library record. */
+  libraryItemId: z.string().min(1).optional(),
+  libraryVersion: z.number().int().min(1).optional(),
+  syncMode: LibrarySyncModeSchema.optional(),
 });
 export type PointOfMeasure = z.infer<typeof PointOfMeasureSchema>;
 
@@ -321,9 +329,6 @@ const TrimSpecsSchema = z.object({
   finishNote: z.string().max(140).optional(),
   attachmentNote: z.string().max(200).optional(),
 });
-
-export const LibrarySyncModeSchema = z.enum(['linked', 'detached']);
-export type LibrarySyncMode = z.infer<typeof LibrarySyncModeSchema>;
 
 export const MaterialSpecSchema = z.object({
   id: z.string().min(1),
@@ -972,7 +977,7 @@ export const CustomFieldSchema = z.looseObject({
   referencedEntityId: z.string().optional(),
 });
 export type CustomField = z.infer<typeof CustomFieldSchema>;
-export const IMPORTED_EXTRA_FIELDS_SECTION_ID = 'csec_imported_specs';
+export { IMPORTED_EXTRA_FIELDS_SECTION_ID } from './projectHelpers';
 
 export const CustomSectionSchema = z.looseObject({
   id: z.string().min(1),
@@ -1237,6 +1242,11 @@ const AuditActionSchema = z.enum([
   'library.colorway_created',
   'library.colorway_updated',
   'library.colorway_archived',
+  'library.pom_created',
+  'library.pom_updated',
+  'library.pom_archived',
+  'library.asset_uploaded',
+  'library.asset_downloaded',
   'library.item_propagated',
   'workspace.care_symbol_pack_saved',
   'workspace.care_symbol_source_changed',

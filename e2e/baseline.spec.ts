@@ -42,7 +42,7 @@ const SCREENS: { id: string; open: (page: Page) => Promise<void> }[] = [
     open: async (page) => {
       await page.goto('/');
       await page.getByRole('button', { name: 'New Tech Pack' }).first().click();
-      await page.getByRole('dialog').waitFor();
+      await page.getByRole('dialog', { name: 'New tech pack' }).waitFor();
     },
   },
   {

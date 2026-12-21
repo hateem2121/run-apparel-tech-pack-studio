@@ -242,6 +242,8 @@ export const PdfDocumentConfigurationSchema = z.object({
   includeDraftWatermark: z.boolean().default(true),
   includeProvenanceIndicators: z.boolean().default(true),
   includeMissingDataWarningSummary: z.boolean().default(true),
+  includeAutomatedChangelog: z.boolean().default(false),
+  changelogBaselineRef: z.string().max(160).optional(),
   /**
    * Print supplier, factory and certificate-holder names. Unset: the server decides per pack (off for
    * RUN APPAREL's own packs, on for customer packs, Hateem 29 Nov 2026).
@@ -466,6 +468,7 @@ export function createDefaultPdfConfigurationForPreset(
     includeDraftWatermark: true,
     includeProvenanceIndicators: true,
     includeMissingDataWarningSummary: true,
+    includeAutomatedChangelog: false,
     includedDrawingViews: ['front', 'back', 'side', 'detail', 'interior'],
     headerFooterConfig: {
       showStyleCodeInHeader: true,
