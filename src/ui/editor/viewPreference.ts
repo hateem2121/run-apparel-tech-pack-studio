@@ -2,32 +2,7 @@ import { useCallback, useSyncExternalStore } from 'react';
 import type { EditingMode } from '../../domain/schemas';
 import { loadWorkspacePreferences, saveWorkspacePreferences } from '../../services/workspacePreferences';
 
-/**
- * Simple (shown today as "Guided") or Expert ("Professional"). Each person's
- * own choice, kept in their browser and never saved in the pack. Packs still
- * carry `editingMode` from before; it only decides the view for someone who
- * has not chosen yet.
- */
-export type EditorView = 'simple' | 'expert';
-
 const listeners = new Set<() => void>();
-
-/** Today's screens still say "Guided" and "Professional". */
-function editorViewFromMode(mode?: EditingMode): EditorView {
-  return mode === 'professional' ? 'expert' : 'simple';
-}
-
-export function readEditorView(userId: string, legacy?: EditingMode): EditorView {
-  const stored = loadWorkspacePreferences().editorViewByUser?.[userId];
-  if (stored === 'simple' || stored === 'expert') return stored;
-  return editorViewFromMode(legacy);
-}
-
-export function writeEditorView(userId: string, view: EditorView): void {
-  const current = loadWorkspacePreferences().editorViewByUser ?? {};
-  saveWorkspacePreferences({ editorViewByUser: { ...current, [userId]: view } });
-  for (const listener of listeners) listener();
-}
 
 // Other tabs of the same browser change local storage too; the `storage`
 // event tells this tab.
