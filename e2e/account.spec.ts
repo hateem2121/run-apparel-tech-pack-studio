@@ -190,7 +190,26 @@ test('"Your account" is a page: who you are, where you are signed in, and signin
   }
   await setTheme(page, 'light');
 
-  await page.getByRole('button', { name: 'Sign out everywhere' }).click();
+  const signOutEverywhereBtn = page.getByRole('button', { name: 'Sign out everywhere' });
+  await signOutEverywhereBtn.click();
+  const confirmDialog = page.getByRole('dialog', { name: 'Sign out everywhere?' });
+  await expect(confirmDialog).toBeVisible();
+  await expect(confirmDialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await expect(confirmDialog.getByRole('button', { name: 'Sign out everywhere' })).toHaveAttribute(
+    'data-variant',
+    'danger',
+  );
+  if (process.env.CAPTURE_SCREENSHOTS === '1') {
+    await page.screenshot({ path: '/tmp/account-sign-out-everywhere-dialog.png', fullPage: false });
+  }
+  await page.keyboard.press('Escape');
+  await expect(confirmDialog).toBeHidden();
+  await expect(signOutEverywhereBtn).toBeFocused();
+  await expect(page).toHaveURL(/view=account/);
+
+  await signOutEverywhereBtn.click();
+  await expect(confirmDialog).toBeVisible();
+  await confirmDialog.getByRole('button', { name: 'Sign out everywhere' }).click();
   await page.getByRole('heading', SIGN_IN).waitFor();
   const otherAfter = await (await otherDevice.get('/api/v1/system/status')).json();
   expect(otherAfter.activeActor ?? null).toBeNull();

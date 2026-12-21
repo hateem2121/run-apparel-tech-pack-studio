@@ -4,12 +4,13 @@ import { Dialog } from './Dialog';
 export type ConfirmDialogProps = {
   isOpen: boolean;
   title: string;
-  itemName: string;
+  itemName?: string;
   warningText: string;
   isPending?: boolean;
   confirmLabel?: string;
   pendingLabel?: string;
   cancelLabel?: string;
+  confirmVariant?: 'danger' | 'primary';
   onConfirm(): void;
   onCancel(): void;
 };
@@ -27,6 +28,7 @@ export function ConfirmDialog({
   confirmLabel = 'Remove permanently',
   pendingLabel = 'Removing…',
   cancelLabel = 'Cancel',
+  confirmVariant = 'danger',
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
@@ -52,10 +54,10 @@ export function ConfirmDialog({
           <p className="m-0">{warningText}</p>
         </div>
         <div className="flex flex-wrap justify-end gap-3">
-          <Button variant="secondary" isDisabled={isPending} onPress={onCancel}>
+          <Button variant="secondary" autoFocus isDisabled={isPending} onPress={onCancel}>
             {cancelLabel}
           </Button>
-          <Button variant="primary" isDisabled={isPending} onPress={onConfirm}>
+          <Button variant={confirmVariant} isDisabled={isPending} onPress={onConfirm}>
             {isPending ? pendingLabel : confirmLabel}
           </Button>
         </div>

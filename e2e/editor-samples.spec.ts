@@ -443,3 +443,104 @@ test('PhotoMarkupDialog supports keyboard placement, arrow-key nudging, single-p
   await expect(liveRegion).toContainText('Deleted Pin 1');
   await expect(reticle).toBeFocused();
 });
+
+test('removing a fit comment or annotated photo requires ConfirmDialog and restores focus on Escape', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'verifies fit comment and photo removal confirmation dialogs once');
+  await signInAs(page, 'customer_alpha');
+  const pack = await makePack(page);
+
+  await openPack(page, pack.id);
+  await setView(page, 'simple');
+  await goToStep(page, 'Samples and fit');
+  await page.getByRole('button', { name: /Start round/ }).click();
+
+  // Add a fit comment with a photo and 1 markup callout
+  await page.getByRole('button', { name: 'Add fit comment' }).click();
+  await page.getByLabel('Garment area').fill('Shoulder seam');
+  await page.getByLabel('What you see').fill('Seam pulls forward 1 cm.');
+  await page.getByRole('button', { name: 'Add comment' }).click();
+
+  const pngBase64 = await page.evaluate(() => {
+    const c = document.createElement('canvas');
+    c.width = 160;
+    c.height = 120;
+    const ctx = c.getContext('2d');
+    if (!ctx) throw new Error('2d canvas context unavailable');
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(0, 0, 160, 120);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(40, 25, 80, 70);
+    return c.toDataURL('image/png').split(',')[1];
+  });
+  await page
+    .locator('input[type="file"][accept="image/*"]')
+    .first()
+    .setInputFiles({
+      name: 'shoulder-fit.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(pngBase64, 'base64'),
+    });
+
+  const thumbBtn = page.locator('button[aria-label*="Markup comment photo"]').first();
+  await expect(thumbBtn).toBeVisible({ timeout: 10_000 });
+  await thumbBtn.click();
+
+  const svg = page.getByTestId('photo-markup-svg');
+  await expect(svg).toBeVisible();
+  const box = must(await svg.boundingBox(), 'photo markup svg bounding box');
+  await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.5);
+  await expect(page.getByTestId('markup-pin-1')).toBeVisible();
+  await page.getByRole('button', { name: 'Save markup' }).click();
+  await expect(page.getByTestId('photo-markup-dialog')).toBeHidden();
+
+  // 1. Clicking Remove comment shows attached photo and callout counts; Escape cancels and restores focus
+  const removeCommentBtn = page.getByRole('button', { name: 'Remove comment' });
+  await removeCommentBtn.click();
+  const commentDialog = page.getByRole('dialog', { name: 'Remove fit comment?' });
+  await expect(commentDialog).toBeVisible();
+  await expect(commentDialog).toContainText('Shoulder seam');
+  await expect(commentDialog).toContainText('1 attached photo');
+  await expect(commentDialog).toContainText('1 markup callout');
+  await expect(commentDialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await expect(commentDialog.getByRole('button', { name: 'Remove comment' })).toHaveAttribute('data-variant', 'danger');
+  if (process.env.CAPTURE_SCREENSHOTS === '1') {
+    await page.screenshot({ path: '/tmp/sample-remove-comment-dialog.png', fullPage: false });
+  }
+  await page.keyboard.press('Escape');
+  await expect(commentDialog).toBeHidden();
+  await expect(removeCommentBtn).toBeFocused();
+  await expect(page.getByText('Seam pulls forward 1 cm.')).toBeVisible();
+
+  // 2. Clicking photo Remove shows callout count; Escape cancels and restores focus; confirming deletes photo only
+  const removePhotoBtn = page.getByRole('button', { name: 'Remove', exact: true });
+  await removePhotoBtn.click();
+  const photoDialog = page.getByRole('dialog', { name: 'Remove photo?' });
+  await expect(photoDialog).toBeVisible();
+  await expect(photoDialog).toContainText('Shoulder seam · Photo 1');
+  await expect(photoDialog).toContainText('1 markup callout');
+  await expect(photoDialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await expect(photoDialog.getByRole('button', { name: 'Remove photo' })).toHaveAttribute('data-variant', 'danger');
+  if (process.env.CAPTURE_SCREENSHOTS === '1') {
+    await page.screenshot({ path: '/tmp/sample-remove-photo-dialog.png', fullPage: false });
+  }
+  await page.keyboard.press('Escape');
+  await expect(photoDialog).toBeHidden();
+  await expect(removePhotoBtn).toBeFocused();
+  await expect(thumbBtn).toBeVisible();
+
+  await removePhotoBtn.click();
+  await expect(photoDialog).toBeVisible();
+  await photoDialog.getByRole('button', { name: 'Remove photo' }).click();
+  await expect(photoDialog).toBeHidden();
+  await expect(thumbBtn).toHaveCount(0);
+  await expect(page.getByText('Seam pulls forward 1 cm.')).toBeVisible();
+
+  // 3. Confirming Remove comment deletes the fit comment
+  await removeCommentBtn.click();
+  await expect(commentDialog).toBeVisible();
+  await commentDialog.getByRole('button', { name: 'Remove comment' }).click();
+  await expect(commentDialog).toBeHidden();
+  await expect(page.getByText('Seam pulls forward 1 cm.')).toHaveCount(0);
+});
