@@ -4,7 +4,6 @@ import { Button } from '../components/Button';
 import { DeferredMenu } from '../components/DeferredMenu';
 import { THEME } from '../copy/terms';
 import { parseThemeChoice, THEME_OPTIONS, useThemeChoice } from '../theme/themePreference';
-import { getSupportUrl, isExternalSupportUrl } from './supportLink';
 
 export type NavPlace =
   'workspace' | 'templates' | 'active_spec' | 'review_queue' | 'audit' | 'architecture' | 'account';
@@ -26,6 +25,8 @@ export type AppHeaderProps = {
   onSignOut?: () => void;
   /** Present only for people who can start a pack here. */
   onNewPack?: () => void;
+  /** Opens the in-app Help and shortcuts drawer. */
+  onOpenHelp(): void;
 };
 
 const ADMIN_PLACES: NavPlace[] = ['audit', 'architecture'];
@@ -82,6 +83,7 @@ export function AppHeader(props: AppHeaderProps) {
     onOpenAccount,
     onSignOut,
     onNewPack,
+    onOpenHelp,
   } = props;
   const [menuOpen, setMenuOpen] = useState(false);
   const [themeChoice, setThemeChoice] = useThemeChoice();
@@ -89,8 +91,6 @@ export function AppHeader(props: AppHeaderProps) {
   const menuRef = useRef<HTMLDivElement>(null);
   const menuButtonRef = useRef<HTMLSpanElement>(null);
   const adminIsCurrent = ADMIN_PLACES.includes(activeNav);
-  const supportUrl = getSupportUrl();
-  const supportIsExternal = isExternalSupportUrl(supportUrl);
 
   const go = (place: NavPlace) => {
     setMenuOpen(false);
@@ -204,18 +204,20 @@ export function AppHeader(props: AppHeaderProps) {
           </Button>
         }
       />
-      <a
-        href={supportUrl}
-        target={supportIsExternal ? '_blank' : undefined}
-        rel={supportIsExternal ? 'noopener noreferrer' : undefined}
+      <Button
+        variant="quiet"
+        size="small"
         aria-label="Help and support"
         data-testid="link-support"
-        onClick={() => setMenuOpen(false)}
-        className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 whitespace-nowrap rounded-button px-3 text-label font-semibold text-text outline-hidden transition-colors duration-(--ui) ease-ui hover:bg-wash focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus"
+        onPress={() => {
+          setMenuOpen(false);
+          onOpenHelp();
+        }}
+        className="whitespace-nowrap"
       >
         <HelpCircle aria-hidden className="size-4 shrink-0" />
         <span className="lg:hidden 2xl:inline">Support</span>
-      </a>
+      </Button>
       {unreadAlerts !== null && (
         <Button
           variant="quiet"

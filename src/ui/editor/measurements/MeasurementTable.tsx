@@ -90,6 +90,7 @@ export type MeasurementTableProps = {
   onChangeProjectDraft(next: TechPackProject): void;
   onConvertProjectUnit?: (unit: MeasurementUnit) => void;
   onOpenDrawings?: () => void;
+  onOpenShortcuts?: () => void;
   focusTarget?: PendingFocusTarget | null;
   onConsumeFocusTarget?: ConsumeFocusTarget;
 };
@@ -201,6 +202,7 @@ export function MeasurementTable({
   onChangeProjectDraft,
   onConvertProjectUnit,
   onOpenDrawings,
+  onOpenShortcuts,
   focusTarget,
   onConsumeFocusTarget,
 }: MeasurementTableProps) {
@@ -1108,9 +1110,22 @@ export function MeasurementTable({
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-2 text-label text-muted">
-        <p className="m-0 hidden md:block">
-          Arrows move · Enter or F2 to type · Esc to cancel · paste from a spreadsheet · Cmd/Ctrl+Z to undo
-        </p>
+        <div className="hidden flex-wrap items-center gap-x-2 gap-y-1 md:flex">
+          <p className="m-0">
+            Arrows move · Enter or F2 to type · Esc to cancel · paste from a spreadsheet · Cmd/Ctrl+Z to undo
+          </p>
+          {onOpenShortcuts && (
+            <Button
+              variant="link"
+              size="small"
+              onPress={onOpenShortcuts}
+              data-testid="btn-measurement-shortcuts"
+              className="text-muted"
+            >
+              Shortcuts (?)
+            </Button>
+          )}
+        </div>
         <div className="flex flex-wrap items-center gap-2 md:ml-auto">
           <fieldset
             aria-label="Measurement unit"
