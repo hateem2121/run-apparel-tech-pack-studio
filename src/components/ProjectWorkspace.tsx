@@ -1,28 +1,31 @@
 import { Languages, Redo2, Undo2 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { hasMixedPomUnits } from '../domain/categories';
 import type { FactoryComment } from '../domain/factoryCommentSchemas';
 import { PORTAL_LANGUAGES, type PortalLanguageCode } from '../domain/factoryTranslation';
-import { convertPomUnit, recalculateAllProjectPoms } from '../domain/measurementEngine';
 import type { DraftConflict } from '../domain/mergeProjectDraft';
-import {
-  type EditingMode,
-  IMPORTED_EXTRA_FIELDS_SECTION_ID,
-  type MeasurementUnit,
-  type PointOfMeasure,
-  type ProjectAssetRecord,
-  type ProjectRevisionSummary,
-  type SubmissionSnapshotSummary,
-  type TechPackProject,
+import { hasMixedPomUnits, IMPORTED_EXTRA_FIELDS_SECTION_ID } from '../domain/projectHelpers';
+import type {
+  EditingMode,
+  MeasurementUnit,
+  ProjectAssetRecord,
+  ProjectRevisionSummary,
+  SubmissionSnapshotSummary,
+  TechPackProject,
 } from '../domain/schemas';
 import type { FeedbackSection } from '../domain/submissionWorkflowSchemas';
 import type { TemplateMigrationDiffReport } from '../domain/templateEngine';
 import type { ValidationFinding, ValidationReadinessReport } from '../domain/validationEngine';
+import {
+  canReplyFactoryComments as canActorReplyFactoryComments,
+  canCreatePack,
+  canMutatePack,
+} from '../services/actorCapabilities';
 import { techPackApiClient } from '../services/apiClient';
 import type { ActorIdentity } from '../services/contracts';
 import type { BufferedDraftEnvelope } from '../services/draftRecoveryService';
 import { AppErrorBoundary } from '../ui/components/AppErrorBoundary';
 import { Button } from '../ui/components/Button';
+import { Select, SelectItem } from '../ui/components/Select';
 import { StatusMessage } from '../ui/components/StatusMessage';
 import { EDITOR, IMPORT_FLOW } from '../ui/copy/terms';
 import type { CustomerReplyDraft } from '../ui/editor/check/checkHelpers';
@@ -39,7 +42,20 @@ import {
 } from '../ui/editor/steps';
 import { StyleStep } from '../ui/editor/style/StyleStep';
 import { measurementLayoutFromMode, useMeasurementLayout } from '../ui/editor/viewPreference';
+import type { HelpTab } from '../ui/shell/helpContent';
 import { focusWithoutScroll, isElementFocusableAfterFlush } from '../ui/shell/useRouteAccessibility';
+
+type MeasurementEngineModule = typeof import('../domain/measurementEngine');
+let measurementEngineModule: MeasurementEngineModule | null = null;
+let measurementEngineLoad: Promise<MeasurementEngineModule> | null = null;
+const loadMeasurementEngine = () =>
+  (measurementEngineLoad ??= import('../domain/measurementEngine').then(
+    (module) => (measurementEngineModule = module),
+    (error) => {
+      measurementEngineLoad = null;
+      throw error;
+    },
+  ));
 
 const LazyMeasurementStep = React.lazy(() =>
   import('../ui/editor/measurements/MeasurementStep').then((module) => ({ default: module.MeasurementStep })),
@@ -84,11 +100,12 @@ export interface WorkspaceToolProps {
   label: string;
   children: React.ReactNode;
   loadingTestId?: string;
+  onOpenHelp?: () => void;
 }
 
-export function WorkspaceTool({ projectId, label, children, loadingTestId }: WorkspaceToolProps) {
+export function WorkspaceTool({ projectId, label, children, loadingTestId, onOpenHelp }: WorkspaceToolProps) {
   return (
-    <AppErrorBoundary scope="tool" label={label} resetKeys={[projectId, label]}>
+    <AppErrorBoundary scope="tool" label={label} resetKeys={[projectId, label]} onOpenHelp={onOpenHelp}>
       <React.Suspense
         fallback={
           <p role="status" data-testid={loadingTestId} className="rounded-card bg-surface p-4 text-label text-muted">
@@ -127,6 +144,7 @@ export interface ProjectWorkspaceProps {
   onReloadFromServer?: () => void;
   onBackToDashboard: () => void;
   onChangeProjectDraft: (next: TechPackProject) => void;
+  onFlushValidation?: () => void;
   onSaveProject: (saveRevisionSnapshot: boolean, revisionNotes?: string) => Promise<boolean>;
   onRestoreRevision: (revisionId: string) => Promise<void>;
   onDuplicateProject: (projectId: string) => Promise<void>;
@@ -144,6 +162,7 @@ export interface ProjectWorkspaceProps {
   onSubmissionCommitted?: () => Promise<void> | void;
   onStatusMessage?: (type: 'success' | 'error', message: string) => void;
   onCostingDirtyChange?: (dirty: boolean) => void;
+  onOpenHelp?: (tab?: HelpTab) => void;
 }
 
 export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
@@ -167,6 +186,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   onReloadFromServer,
   onBackToDashboard,
   onChangeProjectDraft: commitDraft,
+  onFlushValidation,
   onSaveProject,
   onRestoreRevision,
   onDuplicateProject,
@@ -179,7 +199,10 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   onSubmissionCommitted,
   onStatusMessage,
   onCostingDirtyChange,
+  onOpenHelp,
 }) => {
+  const handleOpenSupportHelp = useMemo(() => (onOpenHelp ? () => onOpenHelp('support') : undefined), [onOpenHelp]);
+  const handleOpenShortcuts = useMemo(() => (onOpenHelp ? () => onOpenHelp('shortcuts') : undefined), [onOpenHelp]);
   // Step 2 measurements layout (Cards or Table) is this person's own choice, not the pack's.
   const [measurementLayout, setMeasurementLayout] = useMeasurementLayout(activeActor.userId, project.editingMode);
   const visibleStepKeys = useMemo(
@@ -254,6 +277,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   const [projectAssetsError, setProjectAssetsError] = useState<string | null>(null);
   const [assetsReloadTick, setAssetsReloadTick] = useState(0);
   const assetsKeyRef = useRef<string>('');
+  const loadedAssetsCacheKeyRef = useRef<string | null>(null);
   const [migrationDiffPreview, setMigrationDiffPreview] = useState<TemplateMigrationDiffReport | null>(null);
   const [migrationStatusBanner, setMigrationStatusBanner] = useState<string | null>(null);
   const [portalLanguage, setPortalLanguage] = useState<PortalLanguageCode>('en');
@@ -265,9 +289,10 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
     const reviewKey = `${initialSelectedSubmissionId}:${reviewOpenRequest ?? 0}`;
     if (lastReviewOpenKeyRef.current === reviewKey) return;
     lastReviewOpenKeyRef.current = reviewKey;
+    onFlushValidation?.();
     setActiveTool(null);
     setPlace('check');
-  }, [initialSelectedSubmissionId, reviewOpenRequest]);
+  }, [initialSelectedSubmissionId, onFlushValidation, reviewOpenRequest]);
 
   const handleRetryLoadAssets = useCallback(() => {
     setAssetsReloadTick((tick) => tick + 1);
@@ -276,12 +301,19 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   useEffect(() => {
     let cancelled = false;
     const key = `${project.id}:${activeActor.userId}`;
-    const loadAttempt = assetsReloadTick;
-    if (assetsKeyRef.current !== key || loadAttempt === 0) {
-      if (assetsKeyRef.current !== key) {
-        assetsKeyRef.current = key;
-        setProjectAssets([]);
-      }
+    if (assetsKeyRef.current !== key) {
+      assetsKeyRef.current = key;
+      loadedAssetsCacheKeyRef.current = null;
+      setProjectAssets([]);
+      setProjectAssetsError(null);
+    }
+    if (place !== 'drawings') {
+      setProjectAssetsLoading(false);
+      return;
+    }
+    const cacheKey = `${key}:${assetsReloadTick}`;
+    if (loadedAssetsCacheKeyRef.current === cacheKey) {
+      return;
     }
     setProjectAssetsLoading(true);
     setProjectAssetsError(null);
@@ -289,11 +321,13 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
       .listProjectAssets(project.id)
       .then((res) => {
         if (cancelled) return;
+        loadedAssetsCacheKeyRef.current = cacheKey;
         setProjectAssets(res.assets);
         setProjectAssetsError(null);
       })
       .catch((err) => {
         if (cancelled) return;
+        loadedAssetsCacheKeyRef.current = null;
         setProjectAssetsError(err instanceof Error ? err.message : 'Could not load project files. Try again.');
       })
       .finally(() => {
@@ -302,7 +336,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [project.id, activeActor.userId, assetsReloadTick]);
+  }, [project.id, activeActor.userId, place, assetsReloadTick]);
 
   const focusSection = useCallback((fieldId?: string) => {
     requestAnimationFrame(() => {
@@ -338,24 +372,12 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
     focusSection();
   };
 
-  const isExternalStaffSnapshotReader =
-    project.organizationId !== activeActor.organizationId &&
-    (activeActor.role === 'staff' || activeActor.role === 'admin');
-  const isBrandViewer = activeActor.role === 'customer' && activeActor.brandRole === 'viewer';
-  const isReadOnly =
-    project.lifecycleState === 'archived' ||
-    isExternalStaffSnapshotReader ||
-    activeActor.role === 'factory' ||
-    isBrandViewer;
+  const isReadOnly = project.lifecycleState === 'archived' || !canMutatePack(activeActor, project);
   const canPostLiveFactoryComments =
     project.lifecycleState !== 'archived' &&
     (activeActor.role === 'factory' || activeActor.role === 'staff' || activeActor.role === 'admin');
-  const canReplyFactoryComments =
-    project.lifecycleState !== 'archived' &&
-    (activeActor.role === 'factory' ||
-      activeActor.role === 'staff' ||
-      activeActor.role === 'admin' ||
-      (activeActor.role === 'customer' && !isBrandViewer));
+  const canReplyFactoryComments = canActorReplyFactoryComments(activeActor, project);
+  const canDuplicatePack = canCreatePack(activeActor) && canMutatePack(activeActor, project);
 
   const handleFactoryCommentUpdated = useCallback(
     (updated: FactoryComment) => {
@@ -433,23 +455,39 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
     setMeasurementLayout(measurementLayoutFromMode(nextMode));
   };
 
-  const updateGrading = (poms: PointOfMeasure[], sizes = project.sizeSystem.sizes, nowIso = new Date().toISOString()) =>
-    recalculateAllProjectPoms(poms, sizes, activeActor.userId, project.revisionNumber, nowIso).poms;
-
   const mixedUnits = hasMixedPomUnits(project);
+
+  const applyConvertProjectUnit = (engine: MeasurementEngineModule, nextUnit: MeasurementUnit) => {
+    const current = projectRef.current;
+    if (isReadOnly || (nextUnit === current.baseMeasurementUnit && !hasMixedPomUnits(current))) return;
+    const nowIso = new Date().toISOString();
+    const convertedPoms = current.pointsOfMeasure.map((pom) =>
+      pom.unit === nextUnit
+        ? pom
+        : engine.convertPomUnit(pom, nextUnit, activeActor.userId, current.revisionNumber, nowIso),
+    );
+    const recalculatedPoms = engine.recalculateAllProjectPoms(
+      convertedPoms,
+      current.sizeSystem.sizes,
+      activeActor.userId,
+      current.revisionNumber,
+      nowIso,
+    ).poms;
+    changeDraft({
+      ...current,
+      baseMeasurementUnit: nextUnit,
+      pointsOfMeasure: recalculatedPoms,
+      updatedAt: nowIso,
+    });
+  };
 
   const handleConvertProjectUnit = (nextUnit: MeasurementUnit) => {
     if (isReadOnly || (nextUnit === project.baseMeasurementUnit && !mixedUnits)) return;
-    const nowIso = new Date().toISOString();
-    const convertedPoms = project.pointsOfMeasure.map((pom) =>
-      pom.unit === nextUnit ? pom : convertPomUnit(pom, nextUnit, activeActor.userId, project.revisionNumber, nowIso),
-    );
-    changeDraft({
-      ...project,
-      baseMeasurementUnit: nextUnit,
-      pointsOfMeasure: updateGrading(convertedPoms, project.sizeSystem.sizes, nowIso),
-      updatedAt: nowIso,
-    });
+    if (measurementEngineModule) {
+      applyConvertProjectUnit(measurementEngineModule, nextUnit);
+      return;
+    }
+    void loadMeasurementEngine().then((engine) => applyConvertProjectUnit(engine, nextUnit));
   };
 
   const handlePreviewTemplateMigration = async () => {
@@ -531,6 +569,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
     commitDraft(step.project);
     const moved = step.place !== placeRef.current;
     if (moved) {
+      if (step.place === 'check') onFlushValidation?.();
       setActiveTool(null);
       setPlace(step.place);
     }
@@ -580,7 +619,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
     { key: 'import', label: EDITOR.bringInFile },
     { key: 'past_imports', label: IMPORT_FLOW.pastImports },
     { key: 'pdf', label: EDITOR.factoryPdf },
-    { key: 'duplicate', label: EDITOR.duplicate },
+    ...(canDuplicatePack ? [{ key: 'duplicate', label: EDITOR.duplicate }] : []),
     { key: 'download', label: EDITOR.download },
     ...(project.sourceTemplate && !isReadOnly ? [{ key: 'template', label: EDITOR.newerTemplate }] : []),
   ];
@@ -642,6 +681,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
       visibleStepKeys={visibleStepKeys}
       place={place}
       onPlaceChange={(next) => {
+        if (next === 'check') onFlushValidation?.();
         setActiveTool(null);
         setPendingFocusTarget(null);
         setPlace(next);
@@ -662,23 +702,23 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
         <>
           {activeActor.role === 'factory' && (
             <div className="flex items-center gap-1.5" data-testid="factory-portal-header-translate">
-              <Languages className="size-4 text-muted" aria-hidden />
-              <label htmlFor="factory-portal-header-lang" className="sr-only">
-                Translate portal
-              </label>
-              <select
-                id="factory-portal-header-lang"
-                data-testid="factory-portal-language-select"
+              <Languages className="size-4 shrink-0 text-muted" aria-hidden />
+              <Select
+                label="Translate portal"
+                hideLabel
+                compact
+                buttonTestId="factory-portal-language-select"
                 value={portalLanguage}
-                onChange={(e) => setPortalLanguage(e.target.value as PortalLanguageCode)}
-                className="min-h-9 rounded-button border border-line-control bg-raised px-2 py-1 text-meta text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
+                onChange={(key) => {
+                  if (key !== null) setPortalLanguage(String(key) as PortalLanguageCode);
+                }}
               >
                 {PORTAL_LANGUAGES.map((lang) => (
-                  <option key={lang.code} value={lang.code}>
+                  <SelectItem key={lang.code} id={lang.code}>
                     {lang.nativeLabel}
-                  </option>
+                  </SelectItem>
                 ))}
-              </select>
+              </Select>
             </div>
           )}
           {!isReadOnly && (
@@ -734,7 +774,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
         className="flex min-w-0 scroll-mt-[var(--scroll-offset-gap)] flex-col gap-6 outline-hidden"
       >
         {importOpen && (
-          <WorkspaceTool projectId={project.id} label="the import tool">
+          <WorkspaceTool projectId={project.id} label="the import tool" onOpenHelp={handleOpenSupportHelp}>
             <LazyImportFlow
               isOpen={importOpen}
               onClose={() => {
@@ -757,7 +797,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
         )}
 
         {pastImportsOpen && (
-          <WorkspaceTool projectId={project.id} label="past imports">
+          <WorkspaceTool projectId={project.id} label="past imports" onOpenHelp={handleOpenSupportHelp}>
             <LazyPastImportsSheet
               isOpen={pastImportsOpen}
               onOpenChange={setPastImportsOpen}
@@ -770,7 +810,12 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
         )}
 
         {activeTool === 'pdf_publisher' && (
-          <WorkspaceTool projectId={project.id} label="the print preview" loadingTestId="pdf-studio-loading-fallback">
+          <WorkspaceTool
+            projectId={project.id}
+            label="the print preview"
+            loadingTestId="pdf-studio-loading-fallback"
+            onOpenHelp={handleOpenSupportHelp}
+          >
             <LazyFactoryPdfStudio
               project={project}
               revisions={revisions}
@@ -823,7 +868,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                 </div>
 
                 {measurementLayout === 'cards' ? (
-                  <WorkspaceTool projectId={project.id} label="measurements">
+                  <WorkspaceTool projectId={project.id} label="measurements" onOpenHelp={handleOpenSupportHelp}>
                     <LazyMeasurementStep
                       project={project}
                       isReadOnly={isReadOnly}
@@ -831,6 +876,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                       focusedPomId={focusedPomId}
                       onFocusedPomHandled={() => setFocusedPomId(null)}
                       onChangeProjectDraft={changeDraft}
+                      onReloadProject={onReloadFromServer}
                       onOpenExpert={() => handleSwitchEditingMode('professional')}
                       focusTarget={pendingFocusTarget}
                       onConsumeFocusTarget={consumeFocusTarget}
@@ -841,7 +887,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                     className="flex flex-col gap-4 rounded-panel bg-surface p-5 sm:p-8"
                     aria-label="Measurements table"
                   >
-                    <WorkspaceTool projectId={project.id} label="measurements table">
+                    <WorkspaceTool projectId={project.id} label="measurements table" onOpenHelp={handleOpenSupportHelp}>
                       <LazyMeasurementTable
                         project={project}
                         isReadOnly={isReadOnly}
@@ -851,8 +897,10 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                         focusedPomId={focusedPomId}
                         onFocusedPomHandled={() => setFocusedPomId(null)}
                         onChangeProjectDraft={changeDraft}
+                        onReloadProject={onReloadFromServer}
                         onConvertProjectUnit={handleConvertProjectUnit}
                         onOpenDrawings={() => setPlace('drawings')}
+                        onOpenShortcuts={handleOpenShortcuts}
                         focusTarget={pendingFocusTarget}
                         onConsumeFocusTarget={consumeFocusTarget}
                       />
@@ -864,7 +912,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
 
             {/* STEP 3: MATERIALS (BOM) AND COLOURS */}
             {place === 'materials' && (
-              <WorkspaceTool projectId={project.id} label="materials and colours">
+              <WorkspaceTool projectId={project.id} label="materials and colours" onOpenHelp={handleOpenSupportHelp}>
                 <LazyMaterialsStep
                   project={project}
                   isReadOnly={isReadOnly}
@@ -879,14 +927,20 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
 
             {/* STEP 4: SEWING, ARTWORK AND LABELS */}
             {place === 'sewing' && (
-              <WorkspaceTool projectId={project.id} label="sewing, artwork and labels">
+              <WorkspaceTool
+                projectId={project.id}
+                label="sewing, artwork and labels"
+                onOpenHelp={handleOpenSupportHelp}
+              >
                 <LazySewingStep
                   project={project}
                   isReadOnly={isReadOnly}
                   actorId={activeActor.userId}
                   onChange={changeDraft}
                   onCreateSample={
-                    activeActor.isDevelopmentFixture && activeActor.role === 'customer' ? onCreateSample : undefined
+                    activeActor.isDevelopmentFixture && activeActor.role === 'customer' && canCreatePack(activeActor)
+                      ? onCreateSample
+                      : undefined
                   }
                   focusTarget={pendingFocusTarget}
                   onConsumeFocusTarget={consumeFocusTarget}
@@ -896,7 +950,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
 
             {/* STEP 5: DRAWINGS */}
             {place === 'drawings' && (
-              <WorkspaceTool projectId={project.id} label="drawings and files">
+              <WorkspaceTool projectId={project.id} label="drawings and files" onOpenHelp={handleOpenSupportHelp}>
                 <LazyDrawingsStep
                   project={project}
                   assets={projectAssets}
@@ -916,7 +970,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
 
             {/* STEP 6: MARKETS AND RULES */}
             {place === 'markets' && (
-              <WorkspaceTool projectId={project.id} label="markets and rules">
+              <WorkspaceTool projectId={project.id} label="markets and rules" onOpenHelp={handleOpenSupportHelp}>
                 <LazyMarketsStep
                   project={project}
                   isReadOnly={isReadOnly}
@@ -931,7 +985,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
 
             {/* STEP 7: SAMPLES AND FIT */}
             {place === 'samples' && (
-              <WorkspaceTool projectId={project.id} label="samples and fit">
+              <WorkspaceTool projectId={project.id} label="samples and fit" onOpenHelp={handleOpenSupportHelp}>
                 <LazySamplesStep
                   project={project}
                   isReadOnly={isReadOnly}
@@ -949,7 +1003,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
 
             {/* CHECK AND SEND */}
             {place === 'check' && (
-              <WorkspaceTool projectId={project.id} label="check and send">
+              <WorkspaceTool projectId={project.id} label="check and send" onOpenHelp={handleOpenSupportHelp}>
                 <LazyCheckAndSendPage
                   project={project}
                   revisions={revisions}
@@ -1003,7 +1057,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
 
             {/* COSTING (FULL FOR STAFF/ADMIN, TARGET COSTING FOR CUSTOMERS) */}
             {canSeeCosting && place === 'costing' && (
-              <WorkspaceTool projectId={project.id} label="costing">
+              <WorkspaceTool projectId={project.id} label="costing" onOpenHelp={handleOpenSupportHelp}>
                 <LazyCostingPage project={project} mode={costingMode} onDirtyChange={onCostingDirtyChange} />
               </WorkspaceTool>
             )}

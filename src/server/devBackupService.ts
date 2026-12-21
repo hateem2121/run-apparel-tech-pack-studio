@@ -1,11 +1,14 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { backup, DatabaseSync } from 'node:sqlite';
+import { Worker } from 'node:worker_threads';
 import { migrateProjectSchema, type TechPackProject } from '../domain/schemas';
+import { removeSqliteFile, workerExecArgv } from './autoBackupService';
+import type { DevBackupWorkerData, DevBackupWorkerResult } from './devBackupWorker';
 import { resolveStudioStorage } from './storagePaths';
 
-interface DevBackupAssetEntry {
+export interface DevBackupAssetEntry {
   assetId: string;
   projectId: string;
   organizationId: string;
@@ -20,7 +23,7 @@ interface DevBackupAssetEntry {
   integrityMatch: boolean;
 }
 
-interface SanitizedAccountSummary {
+export interface SanitizedAccountSummary {
   id: string;
   email: string;
   displayName: string;
@@ -182,6 +185,205 @@ export interface IsolatedRestoreVerificationReport {
   cleanedUpIsolatedDb: boolean;
 }
 
+export interface DevBackupResult {
+  manifest: DevBackupManifest;
+  bundlePath: string;
+  sqliteSnapshotPath: string;
+  sanitizedSqliteDerivativePath: string;
+  bundle: SanitizedDevCheckpointBundle;
+}
+
+/**
+ * Produces a distinct, explicitly scrubbed SQLite derivative from a raw snapshot
+ * and executes `VACUUM` so SQLite rewrites every page and purges deleted secrets from freelist space.
+ */
+export function buildSanitizedSqliteDerivative(rawSnapshotPath: string, sanitizedTargetPath: string): void {
+  const tempWorkPath = `${sanitizedTargetPath}.work`;
+  removeSqliteFile(tempWorkPath);
+  removeSqliteFile(sanitizedTargetPath);
+  fs.copyFileSync(rawSnapshotPath, tempWorkPath);
+  try {
+    fs.chmodSync(tempWorkPath, 0o600);
+  } catch {
+    // Ignore on non-POSIX filesystems
+  }
+
+  const scrubDb = new DatabaseSync(tempWorkPath);
+  try {
+    scrubDb.exec(`
+      UPDATE users
+         SET password_hash = 'REDACTED_SCRUBBED',
+             password_salt = 'REDACTED_SCRUBBED';
+      DELETE FROM sessions;
+      DELETE FROM invitations;
+      DELETE FROM password_recovery_tokens;
+      DELETE FROM dev_email_outbox;
+    `);
+
+    // Also scrub any sensitive metadata fields in audit_events
+    const auditRows = scrubDb.prepare('SELECT id, metadata_json FROM audit_events').all() as Array<{
+      id: string;
+      metadata_json: string;
+    }>;
+    const updateAuditStmt = scrubDb.prepare('UPDATE audit_events SET metadata_json = ? WHERE id = ?');
+    for (const row of auditRows) {
+      try {
+        const parsed = JSON.parse(row.metadata_json || '{}') as Record<string, unknown>;
+        const scrubbedMeta: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(parsed)) {
+          if (/token|secret|password|hash|salt|cookie/i.test(k)) {
+            scrubbedMeta[k] = '[REDACTED]';
+          } else {
+            scrubbedMeta[k] = v;
+          }
+        }
+        updateAuditStmt.run(JSON.stringify(scrubbedMeta), row.id);
+      } catch {
+        updateAuditStmt.run('{}', row.id);
+      }
+    }
+
+    // Rebuild the SQLite file cleanly via VACUUM INTO so zero deleted secret bytes survive in freelist pages
+    const escapedFinal = sanitizedTargetPath.replace(/'/g, "''");
+    scrubDb.exec(`VACUUM INTO '${escapedFinal}';`);
+  } finally {
+    scrubDb.close();
+    removeSqliteFile(tempWorkPath);
+  }
+
+  try {
+    fs.chmodSync(sanitizedTargetPath, 0o600);
+  } catch {
+    // Ignore on non-POSIX filesystems
+  }
+}
+
+/**
+ * Audits a sanitized SQLite derivative database to verify that zero password hashes,
+ * password salts, session tokens, invitation tokens, recovery tokens, or dev outbox messages remain.
+ */
+export function verifySanitizedSqliteDerivativeFile(sanitizedSqlitePath: string): SanitizedSqliteVerificationReport {
+  if (!fs.existsSync(sanitizedSqlitePath)) {
+    throw new Error(`Sanitized SQLite derivative not found at ${sanitizedSqlitePath}`);
+  }
+  const stat = fs.statSync(sanitizedSqlitePath);
+  const fileModeOctal = (stat.mode & 0o777).toString(8);
+
+  const db = new DatabaseSync(sanitizedSqlitePath, { readOnly: true });
+  try {
+    const intRow = db.prepare('PRAGMA integrity_check').get() as { integrity_check?: string } | undefined;
+    const sqliteIntegrityCheck = String(intRow?.integrity_check ?? 'unknown');
+
+    const nonRedactedHashes = (
+      db.prepare(`SELECT COUNT(*) as c FROM users WHERE password_hash != 'REDACTED_SCRUBBED'`).get() as { c: number }
+    ).c;
+    const nonRedactedSalts = (
+      db.prepare(`SELECT COUNT(*) as c FROM users WHERE password_salt != 'REDACTED_SCRUBBED'`).get() as { c: number }
+    ).c;
+    const sessionsCount = (db.prepare('SELECT COUNT(*) as c FROM sessions').get() as { c: number }).c;
+    const invitationsCount = (db.prepare('SELECT COUNT(*) as c FROM invitations').get() as { c: number }).c;
+    const recoveryCount = (db.prepare('SELECT COUNT(*) as c FROM password_recovery_tokens').get() as { c: number }).c;
+    const outboxCount = (db.prepare('SELECT COUNT(*) as c FROM dev_email_outbox').get() as { c: number }).c;
+    const projectsCount = (db.prepare('SELECT COUNT(*) as c FROM projects').get() as { c: number }).c;
+    const revisionsCount = (db.prepare('SELECT COUNT(*) as c FROM project_revisions').get() as { c: number }).c;
+    const submissionsCount = (db.prepare('SELECT COUNT(*) as c FROM submissions').get() as { c: number }).c;
+
+    const isFullySanitized =
+      sqliteIntegrityCheck === 'ok' &&
+      nonRedactedHashes === 0 &&
+      nonRedactedSalts === 0 &&
+      sessionsCount === 0 &&
+      invitationsCount === 0 &&
+      recoveryCount === 0 &&
+      outboxCount === 0;
+
+    return {
+      verifiedAt: new Date().toISOString(),
+      sanitizedSqlitePath,
+      fileModeOctal,
+      sqliteIntegrityCheck,
+      nonRedactedPasswordHashesCount: Number(nonRedactedHashes),
+      nonRedactedPasswordSaltsCount: Number(nonRedactedSalts),
+      remainingSessionRowsCount: Number(sessionsCount),
+      remainingInvitationRowsCount: Number(invitationsCount),
+      remainingRecoveryTokenRowsCount: Number(recoveryCount),
+      remainingDevEmailOutboxRowsCount: Number(outboxCount),
+      preservedProjectsCount: Number(projectsCount),
+      preservedRevisionsCount: Number(revisionsCount),
+      preservedSubmissionsCount: Number(submissionsCount),
+      isFullySanitized,
+    };
+  } finally {
+    db.close();
+  }
+}
+
+export function inspectIsolatedRestoreDatabase(
+  isolatedDbPath: string,
+): Omit<IsolatedRestoreVerificationReport, 'verifiedAt' | 'isolatedDbPath' | 'cleanedUpIsolatedDb'> {
+  let sqliteIntegrityCheck = 'failed';
+  let restoredProjectsCount = 0;
+  let restoredRevisionsCount = 0;
+  let restoredSubmissionsCount = 0;
+  let starterProjectPreserved = false;
+  let starterProjectOwnerUnchanged = false;
+  let starterProjectSummary: IsolatedRestoreVerificationReport['starterProjectSummary'] = null;
+
+  const verifyDb = new DatabaseSync(isolatedDbPath);
+  try {
+    const intRow = verifyDb.prepare('PRAGMA integrity_check').get() as { integrity_check?: string } | undefined;
+    sqliteIntegrityCheck = String(intRow?.integrity_check ?? 'unknown');
+
+    const projRows = verifyDb
+      .prepare('SELECT id, organization_id, owner_user_id, revision_number, payload_json FROM projects')
+      .all() as Array<{
+      id: string;
+      organization_id: string;
+      owner_user_id: string;
+      revision_number: number;
+      payload_json: string;
+    }>;
+    restoredProjectsCount = projRows.length;
+
+    for (const r of projRows) {
+      const parsed: TechPackProject = migrateProjectSchema(JSON.parse(r.payload_json));
+      if (parsed.id === 'prj_dev_starter_01') {
+        starterProjectPreserved = true;
+        starterProjectOwnerUnchanged =
+          parsed.organizationId === 'org_customer_alpha' && parsed.ownerUserId === 'usr_cust_alpha_01';
+        starterProjectSummary = {
+          id: parsed.id,
+          styleCode: parsed.style.styleCode,
+          styleName: parsed.style.styleName,
+          organizationId: parsed.organizationId,
+          ownerUserId: parsed.ownerUserId,
+          revisionNumber: parsed.revisionNumber,
+          drawingsCount: parsed.drawings.length,
+          pomsCount: parsed.pointsOfMeasure.length,
+        };
+      }
+    }
+
+    const revCount = verifyDb.prepare('SELECT COUNT(*) as c FROM project_revisions').get() as { c: number };
+    restoredRevisionsCount = Number(revCount?.c ?? 0);
+
+    const subCount = verifyDb.prepare('SELECT COUNT(*) as c FROM submissions').get() as { c: number };
+    restoredSubmissionsCount = Number(subCount?.c ?? 0);
+  } finally {
+    verifyDb.close();
+  }
+
+  return {
+    sqliteIntegrityCheck,
+    restoredProjectsCount,
+    restoredRevisionsCount,
+    restoredSubmissionsCount,
+    starterProjectPreserved,
+    starterProjectOwnerUnchanged,
+    starterProjectSummary,
+  };
+}
+
 /**
  * Non-Destructive Development Backup, Sanitized Derivative & Isolated Recovery Service
  * (Prompt 04 §1.2 & Prompt 05 §2).
@@ -203,13 +405,167 @@ export interface IsolatedRestoreVerificationReport {
  */
 export class DevelopmentBackupRecoveryService {
   private readonly checkpointDir: string;
+  private readonly workerUrl: URL | string;
+  private backupInFlight: Promise<DevBackupResult> | null = null;
 
   constructor(
     private readonly dbPath: string = resolveStudioStorage().database,
     private readonly r2PreviewDir: string = resolveStudioStorage().attachments,
     checkpointDir?: string,
+    workerUrl?: URL | string,
   ) {
     this.checkpointDir = checkpointDir || resolveStudioStorage().backups;
+    this.workerUrl = workerUrl ?? new URL('./devBackupWorker.ts', import.meta.url);
+  }
+
+  private runWorker<T extends DevBackupWorkerResult & { ok: true }>(data: DevBackupWorkerData): Promise<T> {
+    return new Promise((resolve, reject) => {
+      const worker = new Worker(this.workerUrl, {
+        workerData: data,
+        execArgv: workerExecArgv(),
+      });
+      let settled = false;
+
+      const finish = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
+        fn();
+      };
+
+      worker.once('message', (result: DevBackupWorkerResult) => {
+        if (result?.ok) {
+          finish(() => resolve(result as T));
+        } else {
+          const err = new Error(result?.error?.message ?? 'Dev backup worker failed without a message');
+          if (result?.error?.stack) err.stack = result.error.stack;
+          finish(() => reject(err));
+        }
+      });
+
+      worker.once('error', (error) => {
+        finish(() => reject(error));
+      });
+
+      worker.once('exit', (code) => {
+        if (settled) return;
+        finish(() => reject(new Error(`Dev backup worker exited unexpectedly with code ${code}`)));
+      });
+    });
+  }
+
+  /**
+   * Async version of `createConsistentDevelopmentBackup` that takes an online `node:sqlite` `backup()`
+   * snapshot and offloads integrity checks, sanitization, streaming SHA-256 hashing, and atomic
+   * checkpoint bundle writing to a dedicated worker thread.
+   *
+   * Concurrent calls on the same service instance are serialized so parallel admin requests cannot
+   * race on `latest-dev-checkpoint.json`.
+   */
+  async createConsistentDevelopmentBackupAsync(label = 'milestone5-checkpoint'): Promise<DevBackupResult> {
+    while (this.backupInFlight) {
+      await this.backupInFlight.catch(() => undefined);
+    }
+    const job = this.executeConsistentDevelopmentBackupAsync(label);
+    this.backupInFlight = job;
+    try {
+      return await job;
+    } finally {
+      if (this.backupInFlight === job) {
+        this.backupInFlight = null;
+      }
+    }
+  }
+
+  private async executeConsistentDevelopmentBackupAsync(label: string): Promise<DevBackupResult> {
+    const baseBackupDir = this.checkpointDir;
+    const rawSecurityDir = path.join(baseBackupDir, 'raw-security');
+    const sanitizedDir = path.join(baseBackupDir, 'sanitized');
+
+    for (const dir of [baseBackupDir, rawSecurityDir, sanitizedDir]) {
+      await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 });
+      try {
+        await fs.promises.chmod(dir, 0o700);
+      } catch {
+        // Ignore on non-POSIX filesystems
+      }
+    }
+
+    const safeLabel = label.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const timestampSlug = new Date().toISOString().replace(/[:.]/g, '-');
+
+    const sqliteSnapshotPath = path.join(rawSecurityDir, `techpack_raw_security_${safeLabel}_${timestampSlug}.sqlite`);
+    const sanitizedSqliteDerivativePath = path.join(
+      sanitizedDir,
+      `techpack_sanitized_${safeLabel}_${timestampSlug}.sqlite`,
+    );
+
+    removeSqliteFile(sqliteSnapshotPath);
+    removeSqliteFile(sanitizedSqliteDerivativePath);
+
+    let journalMode = 'unknown';
+    const sourceDb = new DatabaseSync(this.dbPath, { timeout: 5000 });
+    try {
+      const journalRow = sourceDb.prepare('PRAGMA journal_mode').get() as { journal_mode?: string } | undefined;
+      journalMode = String(journalRow?.journal_mode ?? 'unknown');
+      await backup(sourceDb, sqliteSnapshotPath, { rate: 256 });
+    } finally {
+      sourceDb.close();
+    }
+
+    try {
+      await fs.promises.chmod(sqliteSnapshotPath, 0o600);
+    } catch {
+      // Ignore on non-POSIX filesystems
+    }
+
+    try {
+      const response = await this.runWorker<{ ok: true; task: 'backup'; result: DevBackupResult }>({
+        task: 'backup',
+        sourceDatabasePath: this.dbPath,
+        sourceR2PreviewDir: this.r2PreviewDir,
+        checkpointDir: this.checkpointDir,
+        sqliteSnapshotPath,
+        sanitizedSqliteDerivativePath,
+        journalMode,
+      });
+      return response.result;
+    } finally {
+      removeSqliteFile(`${sanitizedSqliteDerivativePath}.work`);
+    }
+  }
+
+  /**
+   * Async version of `verifyIsolatedRestore` that offloads copying, `PRAGMA integrity_check`,
+   * and `migrateProjectSchema` validation to a worker thread and cleans up temp files on exit.
+   */
+  async verifyIsolatedRestoreAsync(sqliteSnapshotPath: string): Promise<IsolatedRestoreVerificationReport> {
+    try {
+      await fs.promises.access(sqliteSnapshotPath);
+    } catch {
+      throw new Error(`SQLite snapshot not found at ${sqliteSnapshotPath}`);
+    }
+
+    await fs.promises.mkdir(this.checkpointDir, { recursive: true, mode: 0o700 });
+    const isolatedDbPath = path.join(
+      this.checkpointDir,
+      `isolated_verify_${Date.now()}_${crypto.randomBytes(4).toString('hex')}.sqlite`,
+    );
+
+    try {
+      const response = await this.runWorker<{
+        ok: true;
+        task: 'verifyRestore';
+        report: IsolatedRestoreVerificationReport;
+      }>({
+        task: 'verifyRestore',
+        sqliteSnapshotPath,
+        checkpointDir: this.checkpointDir,
+        isolatedDbPath,
+      });
+      return response.report;
+    } finally {
+      removeSqliteFile(isolatedDbPath);
+    }
   }
 
   /**
@@ -218,13 +574,7 @@ export class DevelopmentBackupRecoveryService {
    * 2. An explicitly scrubbed & re-vacuumed Sanitized SQLite Derivative (`sanitizedSqliteDerivativePath`, mode `0600`), and
    * 3. A Sanitized JSON Checkpoint Bundle (`latest-dev-checkpoint.json`, mode `0600`).
    */
-  createConsistentDevelopmentBackup(label = 'milestone5-checkpoint'): {
-    manifest: DevBackupManifest;
-    bundlePath: string;
-    sqliteSnapshotPath: string;
-    sanitizedSqliteDerivativePath: string;
-    bundle: SanitizedDevCheckpointBundle;
-  } {
+  createConsistentDevelopmentBackup(label = 'milestone5-checkpoint'): DevBackupResult {
     fs.mkdirSync(this.checkpointDir, { recursive: true, mode: 0o700 });
     try {
       fs.chmodSync(this.checkpointDir, 0o700);
@@ -275,7 +625,7 @@ export class DevelopmentBackupRecoveryService {
       const sqliteSnapshotSha256Hex = crypto.createHash('sha256').update(snapshotBytes).digest('hex');
 
       // 2. Create the distinct, explicitly Sanitized SQLite Derivative and rebuild via VACUUM
-      this.buildSanitizedSqliteDerivative(sqliteSnapshotPath, sanitizedSqliteDerivativePath);
+      buildSanitizedSqliteDerivative(sqliteSnapshotPath, sanitizedSqliteDerivativePath);
       const sanitizedBytes = fs.readFileSync(sanitizedSqliteDerivativePath);
       const sanitizedSqliteDerivativeSha256Hex = crypto.createHash('sha256').update(sanitizedBytes).digest('hex');
       const sanitizedSqliteVerification = this.verifySanitizedSqliteDerivative(sanitizedSqliteDerivativePath);
@@ -468,123 +818,11 @@ export class DevelopmentBackupRecoveryService {
   }
 
   /**
-   * Produces a distinct, explicitly scrubbed SQLite derivative from a raw snapshot
-   * and executes `VACUUM` so SQLite rewrites every page and purges deleted secrets from freelist space.
-   */
-  private buildSanitizedSqliteDerivative(rawSnapshotPath: string, sanitizedTargetPath: string): void {
-    const tempWorkPath = `${sanitizedTargetPath}.work`;
-    if (fs.existsSync(tempWorkPath)) {
-      fs.unlinkSync(tempWorkPath);
-    }
-    fs.copyFileSync(rawSnapshotPath, tempWorkPath);
-    fs.chmodSync(tempWorkPath, 0o600);
-
-    const scrubDb = new DatabaseSync(tempWorkPath);
-    try {
-      scrubDb.exec(`
-        UPDATE users
-           SET password_hash = 'REDACTED_SCRUBBED',
-               password_salt = 'REDACTED_SCRUBBED';
-        DELETE FROM sessions;
-        DELETE FROM invitations;
-        DELETE FROM password_recovery_tokens;
-        DELETE FROM dev_email_outbox;
-      `);
-
-      // Also scrub any sensitive metadata fields in audit_events
-      const auditRows = scrubDb.prepare('SELECT id, metadata_json FROM audit_events').all() as Array<{
-        id: string;
-        metadata_json: string;
-      }>;
-      const updateAuditStmt = scrubDb.prepare('UPDATE audit_events SET metadata_json = ? WHERE id = ?');
-      for (const row of auditRows) {
-        try {
-          const parsed = JSON.parse(row.metadata_json || '{}') as Record<string, unknown>;
-          const scrubbedMeta: Record<string, unknown> = {};
-          for (const [k, v] of Object.entries(parsed)) {
-            if (/token|secret|password|hash|salt|cookie/i.test(k)) {
-              scrubbedMeta[k] = '[REDACTED]';
-            } else {
-              scrubbedMeta[k] = v;
-            }
-          }
-          updateAuditStmt.run(JSON.stringify(scrubbedMeta), row.id);
-        } catch {
-          updateAuditStmt.run('{}', row.id);
-        }
-      }
-
-      // Rebuild the SQLite file cleanly via VACUUM INTO so zero deleted secret bytes survive in freelist pages
-      const escapedFinal = sanitizedTargetPath.replace(/'/g, "''");
-      scrubDb.exec(`VACUUM INTO '${escapedFinal}';`);
-    } finally {
-      scrubDb.close();
-      if (fs.existsSync(tempWorkPath)) {
-        fs.unlinkSync(tempWorkPath);
-      }
-    }
-
-    fs.chmodSync(sanitizedTargetPath, 0o600);
-  }
-
-  /**
    * Audits a sanitized SQLite derivative database to verify that zero password hashes,
    * password salts, session tokens, invitation tokens, recovery tokens, or dev outbox messages remain.
    */
   verifySanitizedSqliteDerivative(sanitizedSqlitePath: string): SanitizedSqliteVerificationReport {
-    if (!fs.existsSync(sanitizedSqlitePath)) {
-      throw new Error(`Sanitized SQLite derivative not found at ${sanitizedSqlitePath}`);
-    }
-    const stat = fs.statSync(sanitizedSqlitePath);
-    const fileModeOctal = (stat.mode & 0o777).toString(8);
-
-    const db = new DatabaseSync(sanitizedSqlitePath, { readOnly: true });
-    try {
-      const intRow = db.prepare('PRAGMA integrity_check').get() as { integrity_check?: string } | undefined;
-      const sqliteIntegrityCheck = String(intRow?.integrity_check ?? 'unknown');
-
-      const nonRedactedHashes = (
-        db.prepare(`SELECT COUNT(*) as c FROM users WHERE password_hash != 'REDACTED_SCRUBBED'`).get() as { c: number }
-      ).c;
-      const nonRedactedSalts = (
-        db.prepare(`SELECT COUNT(*) as c FROM users WHERE password_salt != 'REDACTED_SCRUBBED'`).get() as { c: number }
-      ).c;
-      const sessionsCount = (db.prepare('SELECT COUNT(*) as c FROM sessions').get() as { c: number }).c;
-      const invitationsCount = (db.prepare('SELECT COUNT(*) as c FROM invitations').get() as { c: number }).c;
-      const recoveryCount = (db.prepare('SELECT COUNT(*) as c FROM password_recovery_tokens').get() as { c: number }).c;
-      const outboxCount = (db.prepare('SELECT COUNT(*) as c FROM dev_email_outbox').get() as { c: number }).c;
-      const projectsCount = (db.prepare('SELECT COUNT(*) as c FROM projects').get() as { c: number }).c;
-      const revisionsCount = (db.prepare('SELECT COUNT(*) as c FROM project_revisions').get() as { c: number }).c;
-      const submissionsCount = (db.prepare('SELECT COUNT(*) as c FROM submissions').get() as { c: number }).c;
-
-      const isFullySanitized =
-        sqliteIntegrityCheck === 'ok' &&
-        nonRedactedHashes === 0 &&
-        nonRedactedSalts === 0 &&
-        sessionsCount === 0 &&
-        invitationsCount === 0 &&
-        recoveryCount === 0 &&
-        outboxCount === 0;
-
-      return {
-        verifiedAt: new Date().toISOString(),
-        sanitizedSqlitePath,
-        fileModeOctal,
-        sqliteIntegrityCheck,
-        nonRedactedPasswordHashesCount: Number(nonRedactedHashes),
-        nonRedactedPasswordSaltsCount: Number(nonRedactedSalts),
-        remainingSessionRowsCount: Number(sessionsCount),
-        remainingInvitationRowsCount: Number(invitationsCount),
-        remainingRecoveryTokenRowsCount: Number(recoveryCount),
-        remainingDevEmailOutboxRowsCount: Number(outboxCount),
-        preservedProjectsCount: Number(projectsCount),
-        preservedRevisionsCount: Number(revisionsCount),
-        preservedSubmissionsCount: Number(submissionsCount),
-        isFullySanitized,
-      };
-    } finally {
-      db.close();
-    }
+    return verifySanitizedSqliteDerivativeFile(sanitizedSqlitePath);
   }
 
   /**
@@ -604,71 +842,19 @@ export class DevelopmentBackupRecoveryService {
     fs.copyFileSync(sqliteSnapshotPath, isolatedDbPath, fs.constants.COPYFILE_EXCL);
     fs.chmodSync(isolatedDbPath, 0o600);
 
-    let sqliteIntegrityCheck = 'failed';
-    let restoredProjectsCount = 0;
-    let restoredRevisionsCount = 0;
-    let restoredSubmissionsCount = 0;
-    let starterProjectPreserved = false;
-    let starterProjectOwnerUnchanged = false;
-    let starterProjectSummary: IsolatedRestoreVerificationReport['starterProjectSummary'] = null;
-
-    const verifyDb = new DatabaseSync(isolatedDbPath);
+    let inspection: ReturnType<typeof inspectIsolatedRestoreDatabase>;
     try {
-      const intRow = verifyDb.prepare('PRAGMA integrity_check').get() as { integrity_check?: string } | undefined;
-      sqliteIntegrityCheck = String(intRow?.integrity_check ?? 'unknown');
-
-      const projRows = verifyDb
-        .prepare('SELECT id, organization_id, owner_user_id, revision_number, payload_json FROM projects')
-        .all() as Array<{
-        id: string;
-        organization_id: string;
-        owner_user_id: string;
-        revision_number: number;
-        payload_json: string;
-      }>;
-      restoredProjectsCount = projRows.length;
-
-      for (const r of projRows) {
-        const parsed: TechPackProject = migrateProjectSchema(JSON.parse(r.payload_json));
-        if (parsed.id === 'prj_dev_starter_01') {
-          starterProjectPreserved = true;
-          starterProjectOwnerUnchanged =
-            parsed.organizationId === 'org_customer_alpha' && parsed.ownerUserId === 'usr_cust_alpha_01';
-          starterProjectSummary = {
-            id: parsed.id,
-            styleCode: parsed.style.styleCode,
-            styleName: parsed.style.styleName,
-            organizationId: parsed.organizationId,
-            ownerUserId: parsed.ownerUserId,
-            revisionNumber: parsed.revisionNumber,
-            drawingsCount: parsed.drawings.length,
-            pomsCount: parsed.pointsOfMeasure.length,
-          };
-        }
-      }
-
-      const revCount = verifyDb.prepare('SELECT COUNT(*) as c FROM project_revisions').get() as { c: number };
-      restoredRevisionsCount = Number(revCount?.c ?? 0);
-
-      const subCount = verifyDb.prepare('SELECT COUNT(*) as c FROM submissions').get() as { c: number };
-      restoredSubmissionsCount = Number(subCount?.c ?? 0);
+      inspection = inspectIsolatedRestoreDatabase(isolatedDbPath);
     } finally {
-      verifyDb.close();
+      removeSqliteFile(isolatedDbPath);
     }
 
-    fs.unlinkSync(isolatedDbPath);
     const cleanedUpIsolatedDb = !fs.existsSync(isolatedDbPath);
 
     return {
       verifiedAt: new Date().toISOString(),
       isolatedDbPath,
-      sqliteIntegrityCheck,
-      restoredProjectsCount,
-      restoredRevisionsCount,
-      restoredSubmissionsCount,
-      starterProjectPreserved,
-      starterProjectOwnerUnchanged,
-      starterProjectSummary,
+      ...inspection,
       cleanedUpIsolatedDb,
     };
   }
