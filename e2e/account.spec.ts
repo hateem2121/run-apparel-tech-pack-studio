@@ -20,7 +20,7 @@ const CUSTOMER = {
 };
 const SIGN_IN = { name: 'Sign in to Tech Pack Studio', level: 1 } as const;
 
-test.describe.configure({ mode: 'serial' });
+test.describe.configure({ mode: 'serial', retries: 0 });
 test.beforeEach(({ baseURL: _baseURL }, testInfo) => {
   test.skip(
     testInfo.project.name !== 'desktop',
@@ -242,23 +242,38 @@ test('brand owner invites a viewer with a magic link, manages roles/removal/owne
   await page.getByTestId('btn-retry-team-load').click();
   await expect(teamSection.getByTestId('active-seat-count')).toContainText('1 active seat');
 
-  // 2. Invite a Viewer teammate and verify Copy invite link button + magic URL
-  await page.getByTestId('brand-invite-email-input').fill('viewer@maker-studio.test');
+  // 2. Invite form validates inline with aria-invalid and supports Enter submission
+  const inviteInput = page.getByTestId('brand-invite-email-input');
+  await inviteInput.fill('not-an-email');
+  await inviteInput.press('Enter');
+  await expect(inviteInput).toHaveAttribute('aria-invalid', 'true');
+  await expect(teamSection.getByText('Enter a valid teammate email address.')).toBeVisible();
+
+  // Invite a Viewer teammate via Enter submission and verify Copy invite link button + magic URL
+  await inviteInput.fill('viewer@maker-studio.test');
+  await expect(inviteInput).not.toHaveAttribute('aria-invalid', 'true');
   await teamSection.getByRole('button', { name: /Role/ }).click();
   await page.getByRole('option', { name: 'Viewer' }).click();
-  await page.getByTestId('btn-send-brand-team-invite').click();
+  await inviteInput.focus();
+  await inviteInput.press('Enter');
 
   await expect(page.getByTestId('btn-copy-invite-link')).toBeVisible();
   const viewerInviteUrl = (await page.getByTestId('latest-invite-url').innerText()).trim();
   expect(viewerInviteUrl).toContain('?invite=');
+  await expect(
+    teamSection.getByRole('button', { name: 'Revoke invitation for viewer@maker-studio.test', exact: true }),
+  ).toBeVisible();
 
   // Also invite an Editor teammate for ownership transfer
-  await page.getByTestId('brand-invite-email-input').fill('lead@maker-studio.test');
+  await inviteInput.fill('lead@maker-studio.test');
   await teamSection.getByRole('button', { name: /Role/ }).click();
   await page.getByRole('option', { name: 'Editor' }).click();
   await page.getByTestId('btn-send-brand-team-invite').click();
   const leadInviteUrl = (await page.getByTestId('latest-invite-url').innerText()).trim();
   expect(leadInviteUrl).toContain('?invite=');
+  await expect(
+    teamSection.getByRole('button', { name: 'Revoke invitation for lead@maker-studio.test', exact: true }),
+  ).toBeVisible();
 
   // Sign out and open magic link for Viewer
   await signOutFromHeader(page);
@@ -289,21 +304,35 @@ test('brand owner invites a viewer with a magic link, manages roles/removal/owne
   await page.goto(`${AUTH}/?view=account`);
   await expect(teamSection.getByTestId('active-seat-count')).toContainText('3 active seats');
 
-  // Remove Vera Viewer via confirmation dialog
+  // Verify contextual accessible names on repeated row buttons
   const veraRow = teamSection.locator('li', { hasText: 'viewer@maker-studio.test' });
-  await veraRow.getByRole('button', { name: 'Remove' }).click();
+  const removeVeraButton = veraRow.getByRole('button', { name: 'Remove Vera Viewer', exact: true });
+  await expect(removeVeraButton).toBeVisible();
+  await expect(veraRow.getByRole('button', { name: 'Transfer ownership to Vera Viewer', exact: true })).toBeVisible();
+
+  // Dismissing the removal dialog with Cancel restores focus to the trigger button
+  await removeVeraButton.click();
+  await page.getByRole('dialog', { name: 'Remove teammate?' }).getByRole('button', { name: 'Cancel' }).click();
+  await expect(removeVeraButton).toBeFocused();
+
+  // Remove Vera Viewer via confirmation dialog and verify focus moves to #account-team
+  await removeVeraButton.click();
   await page.getByTestId('btn-confirm-remove-member').click();
   await expect(teamSection.getByTestId('active-seat-count')).toContainText('2 active seats');
   await expect(veraRow.getByText('Suspended')).toBeVisible();
+  await expect(page.locator('#account-team')).toBeFocused();
 
-  // Transfer ownership to Leo Lead via confirmation dialog
+  // Transfer ownership to Leo Lead via confirmation dialog and verify focus moves to #account-team
   const leoRow = teamSection.locator('li', { hasText: 'lead@maker-studio.test' });
-  await leoRow.getByRole('button', { name: 'Transfer ownership' }).click();
+  const transferLeoButton = leoRow.getByRole('button', { name: 'Transfer ownership to Leo Lead', exact: true });
+  await expect(transferLeoButton).toBeVisible();
+  await transferLeoButton.click();
   await page.getByTestId('btn-confirm-transfer-ownership').click();
   await expect(page.getByRole('status').filter({ hasText: /Ownership transferred to Leo Lead/i })).toBeVisible();
   await expect(leoRow.getByText('Brand owner')).toBeVisible();
   // Former owner no longer sees invite form
   await expect(page.getByTestId('brand-invite-email-input')).toHaveCount(0);
+  await expect(page.locator('#account-team')).toBeFocused();
 });
 
 // Check-up finding 15, on the development studio with sample accounts on.

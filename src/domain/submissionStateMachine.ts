@@ -1,4 +1,4 @@
-import type { AuditAction, WorkspaceRole } from './schemas';
+import type { AuditAction, BrandRole, WorkspaceRole } from './schemas';
 import type {
   EnrichedSubmissionSummary,
   ReviewDecisionAction,
@@ -282,6 +282,7 @@ export interface TransitionValidationInput {
   currentState: SubmissionWorkflowState;
   trigger: SubmissionTransitionTrigger;
   actorRole: WorkspaceRole;
+  actorBrandRole?: BrandRole;
   actorOrganizationId: string;
   submissionOrganizationId: string;
   rationale?: string;
@@ -318,6 +319,16 @@ export function validateSubmissionStateTransition(input: TransitionValidationInp
       rule,
       errorCode: 'FORBIDDEN_ACTOR',
       errorMessage: `Role "${input.actorRole}" is not authorized to perform "${input.trigger}". Permitted roles: ${rule.permittedRoles.join(', ')}.`,
+    };
+  }
+
+  if (input.actorRole === 'customer' && input.actorBrandRole === 'viewer') {
+    return {
+      allowed: false,
+      nextState: input.currentState,
+      rule,
+      errorCode: 'FORBIDDEN_ACTOR',
+      errorMessage: `Read-only brand viewers are not authorized to perform "${input.trigger}".`,
     };
   }
 
@@ -364,6 +375,7 @@ export function validateSubmissionStateTransition(input: TransitionValidationInp
 export function getAllowedTriggersForActor(params: {
   currentState: SubmissionWorkflowState;
   actorRole: WorkspaceRole;
+  actorBrandRole?: BrandRole;
   actorOrganizationId: string;
   submissionOrganizationId: string;
 }): SubmissionTransitionTrigger[] {
@@ -371,6 +383,7 @@ export function getAllowedTriggersForActor(params: {
   for (const rule of SUBMISSION_STATE_TRANSITIONS) {
     if (rule.trigger === 'supersede_by_new_submission') continue;
     if (!rule.permittedRoles.includes(params.actorRole)) continue;
+    if (params.actorRole === 'customer' && params.actorBrandRole === 'viewer') continue;
     if (rule.requiresOwningOrganization && params.actorOrganizationId !== params.submissionOrganizationId) {
       continue;
     }

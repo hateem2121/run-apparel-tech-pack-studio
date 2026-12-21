@@ -287,11 +287,17 @@
     --color-wash: Canvas;
     --color-raised: Canvas;
     --color-text: CanvasText;
-    --color-muted: GrayText;
+    --color-muted: CanvasText;
     --color-line: ButtonBorder;
     --color-line-control: ButtonBorder;
     --color-focus: Highlight;
     --color-accent: Highlight;
+  }
+
+  :is(:disabled, [data-disabled]) {
+    color: GrayText;
+    border-color: GrayText;
+    opacity: 1;
   }
 
   [role="dialog"] {

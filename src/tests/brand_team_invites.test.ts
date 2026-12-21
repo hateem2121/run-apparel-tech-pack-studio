@@ -8,6 +8,7 @@ import { createTechPackExpressApp } from '../../server';
 import { EphemeralFilesystemR2Driver, NodeSqliteD1Driver } from '../server/cloudStorageAbstraction';
 import { AccountSessionService } from '../server/securityService';
 import { SqliteTechPackStore } from '../server/sqliteRepository';
+import { AuthorizationError } from '../services/authService';
 
 function extractCookie(res: Response): string {
   const raw = res.headers.get('set-cookie') ?? '';
@@ -651,6 +652,172 @@ test('Brand RBAC enforces viewer read-only permissions, magic invite URLs, membe
     assert.equal(activeOwners[0].brandRole, 'owner');
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
+    driver.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Brand member mutation guards preserve exact not-found errors, cross-org rejections, owner blocks, and audit metadata', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-team-guards-'));
+  const driver = new NodeSqliteD1Driver(path.join(tmpDir, 'test.sqlite'));
+  // Initialize schema migrations via SqliteTechPackStore
+  new SqliteTechPackStore(driver);
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    NODE_ENV: 'test',
+    ALLOW_DEV_AUTH_FIXTURES: 'false',
+    ADMIN_BOOTSTRAP_TOKEN: 'bootstrap-secret-token-1234',
+  };
+  const accountSvc = new AccountSessionService(driver, { env });
+
+  try {
+    const adminResult = await accountSvc.bootstrapFirstAdmin(
+      {
+        bootstrapSecret: 'bootstrap-secret-token-1234',
+        email: 'admin-guards@wear-run.example',
+        displayName: 'RUN Admin',
+        password: 'AdminPassword123',
+      },
+      env,
+    );
+    const adminSession = await accountSvc.validateSessionToken(adminResult.rawSessionToken);
+    assert.ok(adminSession);
+    const adminActor = adminSession.actor;
+
+    const inviteA = await accountSvc.createInvitation(adminActor, {
+      email: 'owner-a@brand-alpha.example',
+      role: 'customer',
+      organizationName: 'Brand Alpha Guard Test',
+    });
+    const inviteB = await accountSvc.createInvitation(adminActor, {
+      email: 'owner-b@brand-beta.example',
+      role: 'customer',
+      organizationName: 'Brand Beta Guard Test',
+    });
+
+    const ownerAResult = await accountSvc.acceptInvitation({
+      rawToken: inviteA.rawToken,
+      displayName: 'Owner Alpha',
+      password: 'OwnerPassword123',
+    });
+    const ownerBResult = await accountSvc.acceptInvitation({
+      rawToken: inviteB.rawToken,
+      displayName: 'Owner Beta',
+      password: 'OwnerPassword123',
+    });
+
+    const ownerASession = await accountSvc.validateSessionToken(ownerAResult.rawSessionToken);
+    const ownerBSession = await accountSvc.validateSessionToken(ownerBResult.rawSessionToken);
+    assert.ok(ownerASession);
+    assert.ok(ownerBSession);
+    const ownerA = ownerASession.actor;
+    const ownerB = ownerBSession.actor;
+
+    const fetchRejectedAudits = async () => {
+      const rows = await driver
+        .prepare(
+          `SELECT action, summary, metadata_json
+           FROM audit_events
+           WHERE actor_user_id = ? AND action = 'auth.unauthorized_rejected'
+           ORDER BY rowid ASC`,
+        )
+        .bind(ownerA.userId)
+        .all<{ action: string; summary: string; metadata_json: string }>();
+      return rows.map((row) => ({
+        action: row.action,
+        summary: row.summary,
+        metadata: JSON.parse(row.metadata_json) as Record<string, unknown>,
+      }));
+    };
+
+    // 1. Missing-member errors (including raw targetUserId preservation for transferBrandOwnership)
+    await assert.rejects(
+      () => accountSvc.updateBrandMemberRole(ownerA, 'missing-role-id', 'viewer'),
+      (err: unknown) =>
+        err instanceof Error &&
+        !(err instanceof AuthorizationError) &&
+        err.message === 'Team member "missing-role-id" not found.',
+    );
+    await assert.rejects(
+      () => accountSvc.removeBrandMember(ownerA, 'missing-remove-id'),
+      (err: unknown) =>
+        err instanceof Error &&
+        !(err instanceof AuthorizationError) &&
+        err.message === 'Team member "missing-remove-id" not found.',
+    );
+    await assert.rejects(
+      () => accountSvc.transferBrandOwnership(ownerA, '  missing-transfer-id  '),
+      (err: unknown) =>
+        err instanceof Error &&
+        !(err instanceof AuthorizationError) &&
+        err.message === 'Team member "  missing-transfer-id  " not found.',
+    );
+
+    // 2. Cross-organization rejections + auth.unauthorized_rejected audit records
+    await assert.rejects(
+      () => accountSvc.updateBrandMemberRole(ownerA, ownerB.userId, 'viewer'),
+      (err: unknown) =>
+        err instanceof AuthorizationError &&
+        err.message === 'You can only manage teammates within your own brand workspace.',
+    );
+    await assert.rejects(
+      () => accountSvc.removeBrandMember(ownerA, ownerB.userId),
+      (err: unknown) =>
+        err instanceof AuthorizationError &&
+        err.message === 'You can only remove teammates from your own brand workspace.',
+    );
+    const paddedOwnerBId = ` ${ownerB.userId} `;
+    await assert.rejects(
+      () => accountSvc.transferBrandOwnership(ownerA, paddedOwnerBId),
+      (err: unknown) =>
+        err instanceof AuthorizationError &&
+        err.message === 'You can only transfer ownership to an active teammate in your own brand workspace.',
+    );
+
+    // 3. Owner self-demotion and self-removal blocks + audit metadata
+    await assert.rejects(
+      () => accountSvc.updateBrandMemberRole(ownerA, ownerA.userId, 'editor'),
+      (err: unknown) =>
+        err instanceof AuthorizationError &&
+        err.message === 'You cannot demote the brand owner. Transfer ownership to another active teammate first.',
+    );
+    await assert.rejects(
+      () => accountSvc.removeBrandMember(ownerA, ownerA.userId),
+      (err: unknown) =>
+        err instanceof AuthorizationError &&
+        err.message ===
+          'You cannot remove yourself as brand owner. Transfer ownership to another active teammate first.',
+    );
+
+    const audits = await fetchRejectedAudits();
+    assert.deepEqual(audits, [
+      {
+        action: 'auth.unauthorized_rejected',
+        summary: `Rejected cross-organization member role change (${ownerB.userId}) by ${ownerA.userId}`,
+        metadata: { targetUserId: ownerB.userId },
+      },
+      {
+        action: 'auth.unauthorized_rejected',
+        summary: `Rejected cross-organization member removal (${ownerB.userId}) by ${ownerA.userId}`,
+        metadata: { targetUserId: ownerB.userId },
+      },
+      {
+        action: 'auth.unauthorized_rejected',
+        summary: `Rejected cross-organization ownership transfer (${paddedOwnerBId}) by ${ownerA.userId}`,
+        metadata: { targetUserId: paddedOwnerBId },
+      },
+      {
+        action: 'auth.unauthorized_rejected',
+        summary: `Blocked brand owner self-demotion attempt by ${ownerA.userId}`,
+        metadata: { targetUserId: ownerA.userId, requestedBrandRole: 'editor' },
+      },
+      {
+        action: 'auth.unauthorized_rejected',
+        summary: `Blocked brand owner self-removal attempt by ${ownerA.userId}`,
+        metadata: { targetUserId: ownerA.userId },
+      },
+    ]);
+  } finally {
     driver.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
