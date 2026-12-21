@@ -1892,3 +1892,141 @@ test('Milestone 8.13 — Benchmark & Regression: captureConsistentExportSource S
     cleanup();
   }
 });
+
+test('resolveDrawingForPdf builds consistent legends for construction, broken BOM/construction, and visual_note callouts', () => {
+  const project = createFictionalDemoProjectFixture(
+    'technical_outerwear_jacket',
+    'usr_staff_01',
+    'org_customer_alpha',
+    '2026-11-29T10:00:00.000Z',
+  );
+  const baseDrawing = project.drawings[0];
+  const validCon = project.constructionSpecs[0];
+  assert.ok(baseDrawing, 'Fixture must include a drawing');
+  assert.ok(validCon, 'Fixture must include a construction spec');
+
+  const drawing = {
+    ...baseDrawing,
+    annotations: [
+      {
+        id: 'ann_valid_con',
+        viewType: baseDrawing.viewType,
+        badgeNumber: 1,
+        label: 'Shoulder Seam Op',
+        annotationKind: 'callout_construction' as const,
+        leaderStyle: 'straight_arrow' as const,
+        anchorX: 110,
+        anchorY: 120,
+        targetX: 130,
+        targetY: 140,
+        linkedConstructionId: validCon.id,
+        notes: 'Double check SPI',
+      },
+      {
+        id: 'ann_broken_bom',
+        viewType: baseDrawing.viewType,
+        badgeNumber: 2,
+        label: 'Missing Zipper \u2014 Trim',
+        annotationKind: 'callout_bom' as const,
+        leaderStyle: 'elbow_arrow' as const,
+        anchorX: 210,
+        anchorY: 220,
+        targetX: 230,
+        targetY: 240,
+        linkedBomId: 'bom_missing_999',
+        notes: 'Replaced by drawcord',
+      },
+      {
+        id: 'ann_broken_con',
+        viewType: baseDrawing.viewType,
+        badgeNumber: 3,
+        label: 'Removed Bartack',
+        annotationKind: 'callout_construction' as const,
+        leaderStyle: 'elbow_arrow' as const,
+        anchorX: 310,
+        anchorY: 320,
+        targetX: 330,
+        targetY: 340,
+        linkedConstructionId: 'con_missing_888',
+        notes: '',
+      },
+      {
+        id: 'ann_visual_note_with_text',
+        viewType: baseDrawing.viewType,
+        label: 'Fold Line',
+        annotationKind: 'text_note' as const,
+        leaderStyle: 'pin_badge' as const,
+        anchorX: 410,
+        anchorY: 420,
+        targetX: 430,
+        targetY: 440,
+        notes: 'Press flat after wash',
+      },
+      {
+        id: 'ann_visual_note_empty',
+        viewType: baseDrawing.viewType,
+        label: 'Reference Arrow',
+        annotationKind: 'text_note' as const,
+        leaderStyle: 'pin_badge' as const,
+        anchorX: 510,
+        anchorY: 520,
+        targetX: 530,
+        targetY: 540,
+        notes: '',
+      },
+    ],
+  };
+
+  const resolved = resolveDrawingForPdf(drawing, project);
+  assert.equal(resolved.brokenCalloutLinksCount, 2);
+  assert.equal(resolved.calloutLegends.length, 5);
+
+  const [conEntry, brokenBomEntry, brokenConEntry, noteEntry, emptyNoteEntry] = resolved.calloutLegends;
+
+  assert.equal(conEntry.resolvedTargetType, 'construction');
+  assert.equal(conEntry.resolvedCode, validCon.operationCode);
+  assert.equal(conEntry.isBrokenLink, false);
+  assert.equal(conEntry.brokenLinkDetail, undefined);
+  assert.match(conEntry.resolvedSummary, /Drawing note · Double check SPI/);
+
+  assert.equal(brokenBomEntry.resolvedTargetType, 'broken_reference');
+  assert.equal(brokenBomEntry.resolvedCode, 'UNRESOLVED-BOM');
+  assert.equal(brokenBomEntry.isBrokenLink, true);
+  assert.equal(brokenBomEntry.label, 'Missing Zipper - Trim');
+  assert.equal(
+    brokenBomEntry.brokenLinkDetail,
+    'Annotation #2 ("Missing Zipper \u2014 Trim") references missing BOM entry "bom_missing_999".',
+  );
+  assert.match(
+    brokenBomEntry.resolvedSummary,
+    new RegExp(
+      `Linked material is missing from revision ${project.revisionNumber}\\. · Drawing note · Replaced by drawcord`,
+    ),
+  );
+
+  assert.equal(brokenConEntry.resolvedTargetType, 'broken_reference');
+  assert.equal(brokenConEntry.resolvedCode, 'UNRESOLVED-OP');
+  assert.equal(brokenConEntry.isBrokenLink, true);
+  assert.equal(
+    brokenConEntry.brokenLinkDetail,
+    'Annotation #3 ("Removed Bartack") references missing Construction Op "con_missing_888".',
+  );
+  assert.equal(
+    brokenConEntry.resolvedSummary,
+    `Linked construction step is missing from revision ${project.revisionNumber}.`,
+  );
+
+  assert.equal(noteEntry.badgeNumber, 4);
+  assert.equal(noteEntry.resolvedTargetType, 'visual_note');
+  assert.equal(noteEntry.resolvedCode, 'NOTE-4');
+  assert.equal(noteEntry.resolvedSummary, 'Press flat after wash');
+  assert.equal(noteEntry.isBrokenLink, false);
+  assert.equal(noteEntry.anchorX, 410);
+  assert.equal(noteEntry.targetY, 440);
+
+  assert.equal(emptyNoteEntry.badgeNumber, 5);
+  assert.equal(emptyNoteEntry.resolvedTargetType, 'visual_note');
+  assert.equal(emptyNoteEntry.resolvedCode, 'NOTE-5');
+  assert.equal(emptyNoteEntry.resolvedSummary, 'Drawing note with no linked specification.');
+  assert.equal(emptyNoteEntry.isBrokenLink, false);
+});
