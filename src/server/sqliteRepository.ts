@@ -330,6 +330,116 @@ function parseImportJob(row: ImportJobRow): ImportHistoryJobRecord {
   });
 }
 
+type LibraryRecordBaseRow = {
+  id: string;
+  organization_id: string;
+  version: number;
+  is_archived: number;
+  spec_json: string;
+  created_by_user_id: string;
+  updated_by_user_id: string;
+  created_at: string;
+  updated_at: string;
+};
+
+type LibraryMaterialRow = LibraryRecordBaseRow & {
+  material_class: 'fabric' | 'trim';
+  material_code: string;
+  material_name: string;
+};
+
+type LibraryColorwayRow = LibraryRecordBaseRow & {
+  code: string;
+  name: string;
+  pantone_or_color_ref: string;
+  hex_preview: string | null;
+};
+
+type LibraryUsageSummary = {
+  whereUsedCount: number;
+  linkedDraftCount: number;
+};
+
+type LibraryRowParseOptions = Partial<LibraryUsageSummary> & {
+  whereUsed?: LibraryWhereUsedEntry[];
+};
+
+const libraryMaterialColumns = `
+  id, organization_id, material_class, material_code, material_name,
+  version, is_archived, spec_json, created_by_user_id, updated_by_user_id,
+  created_at, updated_at`;
+
+const libraryColorwayColumns = `
+  id, organization_id, code, name, pantone_or_color_ref, hex_preview,
+  version, is_archived, spec_json, created_by_user_id, updated_by_user_id,
+  created_at, updated_at`;
+
+function summarizeLibraryWhereUsed(whereUsed: LibraryWhereUsedEntry[]): LibraryUsageSummary {
+  const linked = whereUsed.filter((w) => w.syncMode === 'linked');
+  const uniqueProjects = new Set(linked.map((w) => w.projectId));
+  const uniqueDrafts = new Set(linked.filter((w) => w.isDraftEligible).map((w) => w.projectId));
+  return {
+    whereUsedCount: uniqueProjects.size,
+    linkedDraftCount: uniqueDrafts.size,
+  };
+}
+
+function buildLibraryRecordBase(row: LibraryRecordBaseRow, options: LibraryRowParseOptions = {}) {
+  return {
+    id: row.id,
+    organizationId: row.organization_id,
+    version: Number(row.version),
+    isArchived: Boolean(row.is_archived),
+    spec: JSON.parse(row.spec_json),
+    createdByUserId: row.created_by_user_id,
+    updatedByUserId: row.updated_by_user_id,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    whereUsedCount: options.whereUsedCount ?? 0,
+    linkedDraftCount: options.linkedDraftCount ?? 0,
+    ...(options.whereUsed !== undefined ? { whereUsed: options.whereUsed } : {}),
+  };
+}
+
+function parseLibraryMaterialRow(row: LibraryMaterialRow, options: LibraryRowParseOptions = {}): LibraryMaterialRecord {
+  return LibraryMaterialRecordSchema.parse({
+    ...buildLibraryRecordBase(row, options),
+    materialClass: row.material_class,
+    materialCode: row.material_code,
+    materialName: row.material_name,
+  });
+}
+
+function parseLibraryColorwayRow(row: LibraryColorwayRow, options: LibraryRowParseOptions = {}): LibraryColorwayRecord {
+  return LibraryColorwayRecordSchema.parse({
+    ...buildLibraryRecordBase(row, options),
+    code: row.code,
+    name: row.name,
+    pantoneOrColorRef: row.pantone_or_color_ref,
+    hexPreview: row.hex_preview,
+  });
+}
+
+const libraryArchiveConfig: Record<
+  LibraryItemType,
+  { updateSql: string; action: 'library.material_archived' | 'library.colorway_archived'; label: string }
+> = {
+  material: {
+    updateSql: `UPDATE library_materials
+       SET is_archived = ?, updated_by_user_id = ?, updated_at = ?
+       WHERE id = ? AND organization_id = ?`,
+    action: 'library.material_archived',
+    label: 'library material',
+  },
+  colorway: {
+    updateSql: `UPDATE library_colorways
+       SET is_archived = ?, updated_by_user_id = ?, updated_at = ?
+       WHERE id = ? AND organization_id = ?`,
+    action: 'library.colorway_archived',
+    label: 'library colorway',
+  },
+};
+
 export class OptimisticConcurrencyError extends Error {
   public readonly statusCode = 409;
   constructor(message: string) {
@@ -6227,52 +6337,20 @@ export class SqliteTechPackStore
 
     const rows = await this.driver
       .prepare(
-        `SELECT id, organization_id, material_class, material_code, material_name,
-                version, is_archived, spec_json, created_by_user_id, updated_by_user_id,
-                created_at, updated_at
+        `SELECT ${libraryMaterialColumns}
          FROM library_materials
          WHERE ${clauses.join(' AND ')}
          ORDER BY updated_at DESC`,
       )
       .bind(...params)
-      .all<{
-        id: string;
-        organization_id: string;
-        material_class: 'fabric' | 'trim';
-        material_code: string;
-        material_name: string;
-        version: number;
-        is_archived: number;
-        spec_json: string;
-        created_by_user_id: string;
-        updated_by_user_id: string;
-        created_at: string;
-        updated_at: string;
-      }>();
+      .all<LibraryMaterialRow>();
 
     const counts = await this.computeLibraryUsageCounts(actor.organizationId, 'material');
     const q = filter?.search?.trim().toLowerCase() ?? '';
     const out: LibraryMaterialRecord[] = [];
 
     for (const r of rows) {
-      const spec = JSON.parse(r.spec_json);
-      const usage = counts.get(r.id) ?? { whereUsedCount: 0, linkedDraftCount: 0 };
-      const record = LibraryMaterialRecordSchema.parse({
-        id: r.id,
-        organizationId: r.organization_id,
-        materialClass: r.material_class,
-        materialCode: r.material_code,
-        materialName: r.material_name,
-        version: Number(r.version),
-        isArchived: Boolean(r.is_archived),
-        spec,
-        createdByUserId: r.created_by_user_id,
-        updatedByUserId: r.updated_by_user_id,
-        createdAt: r.created_at,
-        updatedAt: r.updated_at,
-        whereUsedCount: usage.whereUsedCount,
-        linkedDraftCount: usage.linkedDraftCount,
-      });
+      const record = parseLibraryMaterialRow(r, counts.get(r.id));
 
       if (q) {
         const haystack = [
@@ -6297,54 +6375,21 @@ export class SqliteTechPackStore
   async getLibraryMaterialById(actor: ActorIdentity, id: string): Promise<LibraryMaterialRecord> {
     const row = await this.driver
       .prepare(
-        `SELECT id, organization_id, material_class, material_code, material_name,
-                version, is_archived, spec_json, created_by_user_id, updated_by_user_id,
-                created_at, updated_at
+        `SELECT ${libraryMaterialColumns}
          FROM library_materials
          WHERE id = ? AND organization_id = ?`,
       )
       .bind(id, actor.organizationId)
-      .first<{
-        id: string;
-        organization_id: string;
-        material_class: 'fabric' | 'trim';
-        material_code: string;
-        material_name: string;
-        version: number;
-        is_archived: number;
-        spec_json: string;
-        created_by_user_id: string;
-        updated_by_user_id: string;
-        created_at: string;
-        updated_at: string;
-      }>();
+      .first<LibraryMaterialRow>();
 
     if (!row) {
       throw new NotFoundError(`Library material "${id}" was not found.`);
     }
 
     const whereUsed = await this.getLibraryItemWhereUsed(actor, id, 'material');
-    const linked = whereUsed.filter((w) => w.syncMode === 'linked');
-    const uniqueProjects = new Set(linked.map((w) => w.projectId));
-    const uniqueDrafts = new Set(linked.filter((w) => w.isDraftEligible).map((w) => w.projectId));
+    const usage = summarizeLibraryWhereUsed(whereUsed);
 
-    return LibraryMaterialRecordSchema.parse({
-      id: row.id,
-      organizationId: row.organization_id,
-      materialClass: row.material_class,
-      materialCode: row.material_code,
-      materialName: row.material_name,
-      version: Number(row.version),
-      isArchived: Boolean(row.is_archived),
-      spec: JSON.parse(row.spec_json),
-      createdByUserId: row.created_by_user_id,
-      updatedByUserId: row.updated_by_user_id,
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
-      whereUsedCount: uniqueProjects.size,
-      linkedDraftCount: uniqueDrafts.size,
-      whereUsed,
-    });
+    return parseLibraryMaterialRow(row, { ...usage, whereUsed });
   }
 
   async createLibraryMaterial(actor: ActorIdentity, input: CreateLibraryMaterialInput): Promise<LibraryMaterialRecord> {
@@ -6445,16 +6490,20 @@ export class SqliteTechPackStore
     return this.getLibraryMaterialById(actor, id);
   }
 
-  async archiveLibraryMaterial(actor: ActorIdentity, id: string, archived = true): Promise<LibraryMaterialRecord> {
-    const existing = await this.getLibraryMaterialById(actor, id);
+  private async archiveLibraryRecord<TRecord>(
+    actor: ActorIdentity,
+    id: string,
+    archived: boolean,
+    itemType: LibraryItemType,
+    loadRecord: () => Promise<TRecord>,
+    getCode: (record: TRecord) => string,
+  ): Promise<TRecord> {
+    const existing = await loadRecord();
     const nowIso = new Date().toISOString();
+    const config = libraryArchiveConfig[itemType];
 
     await this.driver
-      .prepare(
-        `UPDATE library_materials
-         SET is_archived = ?, updated_by_user_id = ?, updated_at = ?
-         WHERE id = ? AND organization_id = ?`,
-      )
+      .prepare(config.updateSql)
       .bind(archived ? 1 : 0, actor.userId, nowIso, id, actor.organizationId)
       .run();
 
@@ -6462,12 +6511,23 @@ export class SqliteTechPackStore
       actorUserId: actor.userId,
       actorRole: actor.role,
       organizationId: actor.organizationId,
-      action: 'library.material_archived',
-      summary: `${archived ? 'Archived' : 'Restored'} library material ${existing.materialCode}`,
+      action: config.action,
+      summary: `${archived ? 'Archived' : 'Restored'} ${config.label} ${getCode(existing)}`,
       metadata: { libraryItemId: id, archived },
     });
 
-    return this.getLibraryMaterialById(actor, id);
+    return loadRecord();
+  }
+
+  async archiveLibraryMaterial(actor: ActorIdentity, id: string, archived = true): Promise<LibraryMaterialRecord> {
+    return this.archiveLibraryRecord(
+      actor,
+      id,
+      archived,
+      'material',
+      () => this.getLibraryMaterialById(actor, id),
+      (record) => record.materialCode,
+    );
   }
 
   async listLibraryColorways(
@@ -6483,54 +6543,20 @@ export class SqliteTechPackStore
 
     const rows = await this.driver
       .prepare(
-        `SELECT id, organization_id, code, name, pantone_or_color_ref, hex_preview,
-                version, is_archived, spec_json, created_by_user_id, updated_by_user_id,
-                created_at, updated_at
+        `SELECT ${libraryColorwayColumns}
          FROM library_colorways
          WHERE ${clauses.join(' AND ')}
          ORDER BY updated_at DESC`,
       )
       .bind(...params)
-      .all<{
-        id: string;
-        organization_id: string;
-        code: string;
-        name: string;
-        pantone_or_color_ref: string;
-        hex_preview: string | null;
-        version: number;
-        is_archived: number;
-        spec_json: string;
-        created_by_user_id: string;
-        updated_by_user_id: string;
-        created_at: string;
-        updated_at: string;
-      }>();
+      .all<LibraryColorwayRow>();
 
     const counts = await this.computeLibraryUsageCounts(actor.organizationId, 'colorway');
     const q = filter?.search?.trim().toLowerCase() ?? '';
     const out: LibraryColorwayRecord[] = [];
 
     for (const r of rows) {
-      const spec = JSON.parse(r.spec_json);
-      const usage = counts.get(r.id) ?? { whereUsedCount: 0, linkedDraftCount: 0 };
-      const record = LibraryColorwayRecordSchema.parse({
-        id: r.id,
-        organizationId: r.organization_id,
-        code: r.code,
-        name: r.name,
-        pantoneOrColorRef: r.pantone_or_color_ref,
-        hexPreview: r.hex_preview,
-        version: Number(r.version),
-        isArchived: Boolean(r.is_archived),
-        spec,
-        createdByUserId: r.created_by_user_id,
-        updatedByUserId: r.updated_by_user_id,
-        createdAt: r.created_at,
-        updatedAt: r.updated_at,
-        whereUsedCount: usage.whereUsedCount,
-        linkedDraftCount: usage.linkedDraftCount,
-      });
+      const record = parseLibraryColorwayRow(r, counts.get(r.id));
 
       if (q) {
         const haystack = [record.code, record.name, record.pantoneOrColorRef, record.spec.notes]
@@ -6547,56 +6573,21 @@ export class SqliteTechPackStore
   async getLibraryColorwayById(actor: ActorIdentity, id: string): Promise<LibraryColorwayRecord> {
     const row = await this.driver
       .prepare(
-        `SELECT id, organization_id, code, name, pantone_or_color_ref, hex_preview,
-                version, is_archived, spec_json, created_by_user_id, updated_by_user_id,
-                created_at, updated_at
+        `SELECT ${libraryColorwayColumns}
          FROM library_colorways
          WHERE id = ? AND organization_id = ?`,
       )
       .bind(id, actor.organizationId)
-      .first<{
-        id: string;
-        organization_id: string;
-        code: string;
-        name: string;
-        pantone_or_color_ref: string;
-        hex_preview: string | null;
-        version: number;
-        is_archived: number;
-        spec_json: string;
-        created_by_user_id: string;
-        updated_by_user_id: string;
-        created_at: string;
-        updated_at: string;
-      }>();
+      .first<LibraryColorwayRow>();
 
     if (!row) {
       throw new NotFoundError(`Library colorway "${id}" was not found.`);
     }
 
     const whereUsed = await this.getLibraryItemWhereUsed(actor, id, 'colorway');
-    const linked = whereUsed.filter((w) => w.syncMode === 'linked');
-    const uniqueProjects = new Set(linked.map((w) => w.projectId));
-    const uniqueDrafts = new Set(linked.filter((w) => w.isDraftEligible).map((w) => w.projectId));
+    const usage = summarizeLibraryWhereUsed(whereUsed);
 
-    return LibraryColorwayRecordSchema.parse({
-      id: row.id,
-      organizationId: row.organization_id,
-      code: row.code,
-      name: row.name,
-      pantoneOrColorRef: row.pantone_or_color_ref,
-      hexPreview: row.hex_preview,
-      version: Number(row.version),
-      isArchived: Boolean(row.is_archived),
-      spec: JSON.parse(row.spec_json),
-      createdByUserId: row.created_by_user_id,
-      updatedByUserId: row.updated_by_user_id,
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
-      whereUsedCount: uniqueProjects.size,
-      linkedDraftCount: uniqueDrafts.size,
-      whereUsed,
-    });
+    return parseLibraryColorwayRow(row, { ...usage, whereUsed });
   }
 
   async createLibraryColorway(actor: ActorIdentity, input: CreateLibraryColorwayInput): Promise<LibraryColorwayRecord> {
@@ -6703,28 +6694,14 @@ export class SqliteTechPackStore
   }
 
   async archiveLibraryColorway(actor: ActorIdentity, id: string, archived = true): Promise<LibraryColorwayRecord> {
-    const existing = await this.getLibraryColorwayById(actor, id);
-    const nowIso = new Date().toISOString();
-
-    await this.driver
-      .prepare(
-        `UPDATE library_colorways
-         SET is_archived = ?, updated_by_user_id = ?, updated_at = ?
-         WHERE id = ? AND organization_id = ?`,
-      )
-      .bind(archived ? 1 : 0, actor.userId, nowIso, id, actor.organizationId)
-      .run();
-
-    await this.recordEvent({
-      actorUserId: actor.userId,
-      actorRole: actor.role,
-      organizationId: actor.organizationId,
-      action: 'library.colorway_archived',
-      summary: `${archived ? 'Archived' : 'Restored'} library colorway ${existing.code}`,
-      metadata: { libraryItemId: id, archived },
-    });
-
-    return this.getLibraryColorwayById(actor, id);
+    return this.archiveLibraryRecord(
+      actor,
+      id,
+      archived,
+      'colorway',
+      () => this.getLibraryColorwayById(actor, id),
+      (record) => record.code,
+    );
   }
 
   private async getLibraryAssetMetadata(
