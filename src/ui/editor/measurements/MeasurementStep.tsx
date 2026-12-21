@@ -284,10 +284,21 @@ export function MeasurementStep({
         {clampedIndex > 0 ? <Button onPress={() => go(clampedIndex - 1)}>← Back</Button> : <span />}
         <div className="flex flex-wrap items-center gap-2">
           {!isReadOnly && (
-            <Button size="small" className="sm:hidden" onPress={handleAddMeasurement}>
-              <Plus className="size-4" aria-hidden />
-              Add measurement
-            </Button>
+            <>
+              <Button
+                size="small"
+                className="sm:hidden"
+                data-testid="btn-open-pom-library-step-mobile"
+                onPress={() => setLibraryDrawerOpen(true)}
+              >
+                <BookMarked className="size-4" aria-hidden />
+                Insert from POM library
+              </Button>
+              <Button size="small" className="sm:hidden" onPress={handleAddMeasurement}>
+                <Plus className="size-4" aria-hidden />
+                Add measurement
+              </Button>
+            </>
           )}
           {clampedIndex < rows.length - 1 ? (
             <Button onPress={() => go(clampedIndex + 1)}>Next measurement →</Button>
