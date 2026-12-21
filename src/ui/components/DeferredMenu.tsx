@@ -12,7 +12,11 @@ import type { Key, Selection, SelectionMode } from 'react-aria-components';
 
 type MenuModule = typeof import('./Menu');
 let menuModule: Promise<MenuModule> | null = null;
-const loadMenu = () => (menuModule ??= import('./Menu'));
+const loadMenu = () =>
+  (menuModule ??= import('./Menu').catch((error) => {
+    menuModule = null;
+    throw error;
+  }));
 
 type DeferredMenuItem = { id: string; textValue: string; content: ReactNode };
 
@@ -20,6 +24,8 @@ export type DeferredMenuProps = {
   /** The button that opens the menu; it is shown at once. */
   trigger: ReactElement<{
     onPress?: () => void;
+    onFocus?: () => void;
+    onHoverStart?: () => void;
     ref?: Ref<HTMLButtonElement>;
     'aria-haspopup'?: 'menu';
     'aria-expanded'?: boolean;
@@ -35,10 +41,9 @@ export type DeferredMenuProps = {
 };
 
 /**
- * A Menu whose code is asked for once the browser is idle after the first
- * paint, or at the first press, whichever comes first. The editor's first
- * screen then does not wait for the menu and popover code (Plan 3, Task 2:
- * the phone speed check charged that code to the largest paint).
+ * A Menu whose code is loaded on first focus, hover, or press of its trigger.
+ * The editor's first screen does not download or evaluate the menu and popover
+ * code until the user interacts with a menu trigger.
  */
 export function DeferredMenu({
   trigger,
@@ -54,35 +59,17 @@ export function DeferredMenu({
   const [menu, setMenu] = useState<MenuModule | null>(null);
   const [openWhenReady, setOpenWhenReady] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const mountedRef = useRef(true);
   const restoreFocusRef = useRef(false);
   const restorePassiveFocusRef = useRef(false);
   const openWhenReadyRef = useRef(false);
 
   useEffect(() => {
-    if (menu) return;
-    let current = true;
-    const start = () =>
-      loadMenu().then(
-        (module) => {
-          if (current) {
-            restorePassiveFocusRef.current =
-              triggerRef.current !== null && document.activeElement === triggerRef.current;
-            setMenu(module);
-          }
-        },
-        () => undefined,
-      );
-    const idle =
-      typeof window.requestIdleCallback === 'function'
-        ? window.requestIdleCallback(start, { timeout: 300 })
-        : undefined;
-    const timer = idle === undefined ? window.setTimeout(start, 50) : undefined;
+    mountedRef.current = true;
     return () => {
-      current = false;
-      if (idle !== undefined) window.cancelIdleCallback(idle);
-      if (timer !== undefined) window.clearTimeout(timer);
+      mountedRef.current = false;
     };
-  }, [menu]);
+  }, []);
 
   useLayoutEffect(() => {
     if (!menu || !restorePassiveFocusRef.current) return;
@@ -92,23 +79,33 @@ export function DeferredMenu({
     }
   }, [menu]);
 
+  const hydrateMenu = () => {
+    void loadMenu().then(
+      (module) => {
+        if (!mountedRef.current) return;
+        restorePassiveFocusRef.current = triggerRef.current !== null && document.activeElement === triggerRef.current;
+        setMenu(module);
+      },
+      () => undefined,
+    );
+  };
+
   if (!menu) {
     return cloneElement(trigger, {
       ref: triggerRef,
       'aria-haspopup': 'menu',
       'aria-expanded': false,
+      onFocus: () => {
+        hydrateMenu();
+      },
+      onHoverStart: () => {
+        hydrateMenu();
+      },
       onPress: () => {
         restoreFocusRef.current = true;
         openWhenReadyRef.current = true;
         setOpenWhenReady(true);
-        void loadMenu().then(
-          (module) => {
-            restorePassiveFocusRef.current =
-              triggerRef.current !== null && document.activeElement === triggerRef.current;
-            setMenu(module);
-          },
-          () => undefined,
-        );
+        hydrateMenu();
       },
     });
   }

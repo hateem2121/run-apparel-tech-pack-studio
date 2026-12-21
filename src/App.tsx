@@ -144,6 +144,24 @@ const loadDraftRecovery = () =>
       throw error;
     },
   ));
+
+const DRAFT_BUFFER_KEY_PREFIX = 'run_tp_draft_buffer_v1_';
+
+function hasLocalDraftBufferKey(projectId: string): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const prefix = `${DRAFT_BUFFER_KEY_PREFIX}${projectId}`;
+    for (let index = 0; index < window.localStorage.length; index++) {
+      const key = window.localStorage.key(index);
+      if (key && (key === prefix || key.startsWith(`${prefix}:`))) {
+        return true;
+      }
+    }
+  } catch {
+    // Restricted browser storage modes must never throw on project open.
+  }
+  return false;
+}
 const SystemGovernanceView = React.lazy(() =>
   import('./components/SystemGovernanceView').then((module) => ({ default: module.SystemGovernanceView })),
 );
@@ -767,43 +785,41 @@ export default function App() {
           setActiveNav('active_spec', projectId, openChanges ? changesSubmissionId(detail.submissions) : undefined);
         }
 
-        // Warm validation and check for an interrupted local draft buffer once the
-        // browser is idle after painting the editor, so heavy domain engines do
-        // not compete with initial paint on mobile connections.
-        const warmEditorEngines = () => {
-          if (
-            request !== projectOpenRef.current ||
-            accountToken !== accountRequestRef.current ||
-            projectDraftRef.current !== detail.project
-          ) {
-            return;
+        if (hasLocalDraftBufferKey(projectId)) {
+          const checkRecoverableDraft = () => {
+            if (
+              request !== projectOpenRef.current ||
+              accountToken !== accountRequestRef.current ||
+              projectDraftRef.current !== detail.project
+            ) {
+              return;
+            }
+            void loadDraftRecovery()
+              .then(({ draftRecoveryService, evaluateBufferedDraftStatus }) => {
+                if (
+                  request !== projectOpenRef.current ||
+                  accountToken !== accountRequestRef.current ||
+                  projectDraftRef.current !== detail.project
+                ) {
+                  return;
+                }
+                const buffered = draftRecoveryService.loadBufferedDraft(projectId, currentActorRef.current?.userId);
+                const evalStatus = evaluateBufferedDraftStatus(buffered, detail.project);
+                if (evalStatus.status === 'recoverable_same_revision') {
+                  setRecoverableDraft(evalStatus.envelope);
+                } else if (evalStatus.status === 'stale_conflict_newer_on_server') {
+                  setRecoverableDraft(evalStatus.envelope);
+                } else {
+                  setRecoverableDraft(null);
+                }
+              })
+              .catch(() => undefined);
+          };
+          if (typeof window.requestAnimationFrame === 'function') {
+            window.requestAnimationFrame(checkRecoverableDraft);
+          } else {
+            checkRecoverableDraft();
           }
-          void loadValidationEngine().catch(() => undefined);
-          void loadDraftRecovery()
-            .then(({ draftRecoveryService, evaluateBufferedDraftStatus }) => {
-              if (
-                request !== projectOpenRef.current ||
-                accountToken !== accountRequestRef.current ||
-                projectDraftRef.current !== detail.project
-              ) {
-                return;
-              }
-              const buffered = draftRecoveryService.loadBufferedDraft(projectId, currentActorRef.current?.userId);
-              const evalStatus = evaluateBufferedDraftStatus(buffered, detail.project);
-              if (evalStatus.status === 'recoverable_same_revision') {
-                setRecoverableDraft(evalStatus.envelope);
-              } else if (evalStatus.status === 'stale_conflict_newer_on_server') {
-                setRecoverableDraft(evalStatus.envelope);
-              } else {
-                setRecoverableDraft(null);
-              }
-            })
-            .catch(() => undefined);
-        };
-        if (typeof window.requestIdleCallback === 'function') {
-          window.requestIdleCallback(warmEditorEngines, { timeout: 300 });
-        } else {
-          window.setTimeout(warmEditorEngines, 50);
         }
       } catch (err) {
         if (request !== projectOpenRef.current || accountToken !== accountRequestRef.current) return;
@@ -821,6 +837,27 @@ export default function App() {
   );
 
   const routeActorId = activeActor?.userId;
+
+  const mainContentRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (activeNav !== 'active_spec' || !activeProject || !workspace || validationEngineModule) return;
+    const container = mainContentRef.current;
+    if (!container) return;
+    const warmValidation = () => {
+      cleanup();
+      void loadValidationEngine().catch(() => undefined);
+    };
+    const cleanup = () => {
+      container.removeEventListener('pointerdown', warmValidation, true);
+      container.removeEventListener('keydown', warmValidation, true);
+      container.removeEventListener('focusin', warmValidation, true);
+    };
+    container.addEventListener('pointerdown', warmValidation, { once: true, capture: true });
+    container.addEventListener('keydown', warmValidation, { once: true, capture: true });
+    container.addEventListener('focusin', warmValidation, { once: true, capture: true });
+    return cleanup;
+  }, [activeNav, activeProject, workspace]);
 
   useEffect(() => {
     if (
@@ -1632,6 +1669,7 @@ export default function App() {
 
       {/* Main Content Viewport */}
       <main
+        ref={mainContentRef}
         id="main-content"
         tabIndex={-1}
         // The editor brings its own spacing; on phones it uses the full width (Plan 3).
