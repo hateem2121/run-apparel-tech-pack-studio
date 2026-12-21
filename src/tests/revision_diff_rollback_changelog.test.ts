@@ -104,7 +104,7 @@ test('compareProjectVersions diffs draft vs saved revision, revision vs submissi
       },
       expectedUpdatedAt: baseProj.updatedAt,
       saveRevisionSnapshot: true,
-      changeSummary: 'Proto 1 baseline',
+      revisionNotes: 'Proto 1 baseline',
     });
     const revisions = await h.store.listRevisionSummaries(custA, baseProj.id);
     const baselineRev = revisions.find((r) => r.revisionNumber === rev1Project.revisionNumber) ?? revisions[0];
@@ -224,7 +224,7 @@ test('publishProjectTechPackPdf renders structured automated changelog in SEC-M 
       },
       expectedUpdatedAt: baseProj.updatedAt,
       saveRevisionSnapshot: true,
-      changeSummary: 'Initial factory pack',
+      revisionNotes: 'Initial factory pack',
     });
     const revisions = await h.store.listRevisionSummaries(custA, baseProj.id);
     const revId = (revisions.find((r) => r.revisionNumber === savedRevProject.revisionNumber) ?? revisions[0]).id;
