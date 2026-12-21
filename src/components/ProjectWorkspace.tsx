@@ -838,6 +838,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                       focusedPomId={focusedPomId}
                       onFocusedPomHandled={() => setFocusedPomId(null)}
                       onChangeProjectDraft={changeDraft}
+                      onReloadProject={onReloadFromServer}
                       onOpenExpert={() => handleSwitchEditingMode('professional')}
                       focusTarget={pendingFocusTarget}
                       onConsumeFocusTarget={consumeFocusTarget}
@@ -858,6 +859,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                         focusedPomId={focusedPomId}
                         onFocusedPomHandled={() => setFocusedPomId(null)}
                         onChangeProjectDraft={changeDraft}
+                        onReloadProject={onReloadFromServer}
                         onConvertProjectUnit={handleConvertProjectUnit}
                         onOpenDrawings={() => setPlace('drawings')}
                         onOpenShortcuts={handleOpenShortcuts}

@@ -4,9 +4,19 @@ import type {
   LibraryColorwaySpec,
   LibraryMaterialRecord,
   LibraryMaterialSpec,
+  LibraryPomRecord,
+  LibraryPomSpec,
 } from './materialLibrarySchemas';
 import { normalizeMaterialCode } from './materialReferences';
-import type { ColorwayVariant, LibrarySyncMode, MaterialSpec, TechPackProject } from './schemas';
+import { measurementCodeKey, nextUnusedMeasurementCode } from './measurementCodes';
+import {
+  type ColorwayVariant,
+  createMissingTraceableNumber,
+  type LibrarySyncMode,
+  type MaterialSpec,
+  type PointOfMeasure,
+  type TechPackProject,
+} from './schemas';
 
 /**
  * Only working drafts (`draft` and `in_progress`) are eligible for library propagation.
@@ -195,6 +205,115 @@ export function applyLibraryColorwayToLinkedItem(
     trimColorMappings: localColorway.trimColorMappings,
     labDips: localColorway.labDips,
     supportingAssetIds: localColorway.supportingAssetIds,
+    libraryItemId: libraryItem.id,
+    libraryVersion: libraryItem.version,
+    syncMode: 'linked',
+  };
+}
+
+/**
+ * Extracts a clean reusable brand library POM spec from a project's `PointOfMeasure`,
+ * stripping project-local measurements, overrides, drawing pins, and linkage fields.
+ */
+export function extractLibraryPomSpec(pom: PointOfMeasure): LibraryPomSpec {
+  const {
+    id: _id,
+    baseSizeValue: _baseSizeValue,
+    gradedValues: _gradedValues,
+    manualSizeOverrides: _manualSizeOverrides,
+    linkedDrawingAnnotationIds: _linkedDrawingAnnotationIds,
+    referenceAssetId: _referenceAssetId,
+    supportingAssetIds: _supportingAssetIds,
+    sortOrder: _sortOrder,
+    libraryItemId: _libraryItemId,
+    libraryVersion: _libraryVersion,
+    syncMode: _syncMode,
+    ...rest
+  } = pom;
+  return {
+    ...rest,
+    perSizeStepIncrements: rest.perSizeStepIncrements ? { ...rest.perSizeStepIncrements } : undefined,
+  };
+}
+
+function allocateUniquePomCode(existing: PointOfMeasure[], preferredCode: string): string {
+  const used = new Set(existing.map((p) => measurementCodeKey(p.pomCode)));
+  const cleaned = preferredCode.trim();
+  if (cleaned && !used.has(measurementCodeKey(cleaned))) {
+    return cleaned;
+  }
+  if (cleaned) {
+    let suffix = 2;
+    while (used.has(measurementCodeKey(`${cleaned}-${suffix}`))) suffix += 1;
+    return `${cleaned}-${suffix}`;
+  }
+  return nextUnusedMeasurementCode(used, existing.length + 1);
+}
+
+/**
+ * Inserts a brand library POM into a project as either a linked record or a detached copy,
+ * pre-filling standardized instructions, tolerances, grading defaults, and HTM sketch linkage.
+ */
+export function instantiatePomFromLibrary(
+  project: TechPackProject,
+  libraryItem: LibraryPomRecord,
+  syncMode: LibrarySyncMode,
+  actorId: string,
+  now = new Date().toISOString(),
+): { project: TechPackProject; created: PointOfMeasure } {
+  const existing = project.pointsOfMeasure ?? [];
+  const pomCode = allocateUniquePomCode(existing, libraryItem.spec.pomCode);
+  const created: PointOfMeasure = {
+    ...libraryItem.spec,
+    perSizeStepIncrements: libraryItem.spec.perSizeStepIncrements
+      ? { ...libraryItem.spec.perSizeStepIncrements }
+      : undefined,
+    id: `pom_${Date.now()}_${existing.length + 1}`,
+    pomCode,
+    sortOrder: existing.length,
+    baseSizeValue: createMissingTraceableNumber(actorId, now),
+    gradedValues: {},
+    linkedDrawingAnnotationIds: [],
+    htmLibraryAssetId: libraryItem.htmLibraryAssetId ?? libraryItem.spec.htmLibraryAssetId,
+    libraryItemId: libraryItem.id,
+    libraryVersion: libraryItem.version,
+    syncMode,
+  };
+
+  return {
+    created,
+    project: {
+      ...project,
+      pointsOfMeasure: [...existing, created],
+      updatedAt: now,
+    },
+  };
+}
+
+/**
+ * Applies an updated brand library POM spec to a linked project POM,
+ * updating standardized fields (name, method, dimension type, unit, tolerances,
+ * grading defaults, HTM sketch asset) while strictly preserving project-local
+ * `id`, `pomCode`, `baseSizeValue`, `gradedValues`, `manualSizeOverrides`,
+ * `linkedDrawingAnnotationIds`, `referenceAssetId`, `supportingAssetIds`, and `sortOrder`.
+ */
+export function applyLibraryPomToLinkedItem(localPom: PointOfMeasure, libraryItem: LibraryPomRecord): PointOfMeasure {
+  return {
+    ...localPom,
+    ...libraryItem.spec,
+    perSizeStepIncrements: libraryItem.spec.perSizeStepIncrements
+      ? { ...libraryItem.spec.perSizeStepIncrements }
+      : undefined,
+    id: localPom.id,
+    pomCode: localPom.pomCode,
+    baseSizeValue: localPom.baseSizeValue,
+    gradedValues: localPom.gradedValues,
+    manualSizeOverrides: localPom.manualSizeOverrides,
+    linkedDrawingAnnotationIds: localPom.linkedDrawingAnnotationIds,
+    referenceAssetId: localPom.referenceAssetId,
+    supportingAssetIds: localPom.supportingAssetIds,
+    sortOrder: localPom.sortOrder,
+    htmLibraryAssetId: libraryItem.htmLibraryAssetId ?? libraryItem.spec.htmLibraryAssetId,
     libraryItemId: libraryItem.id,
     libraryVersion: libraryItem.version,
     syncMode: 'linked',

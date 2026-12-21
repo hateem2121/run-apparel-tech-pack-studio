@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import compression from 'compression';
 import express, { type Express, type Request, type Response } from 'express';
+import { rateLimit } from 'express-rate-limit';
 import { createServer as createViteServer } from 'vite';
 import { BrandCostingSheetSchema, CostingSheetSchema } from './src/domain/costingSchemas';
 import { buildBomCsv, buildPomCsv, buildTechPackExcelWorkbook } from './src/domain/excelExportEngine';
@@ -355,6 +356,23 @@ export function createTechPackExpressApp(options?: {
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     next();
   });
+
+  // Rate-limit API routes to protect authenticated and resource-intensive endpoints from abuse
+  const configuredApiRateLimitMax = Number.parseInt(env.API_RATE_LIMIT_MAX ?? '', 10);
+  const apiRateLimitMax =
+    Number.isFinite(configuredApiRateLimitMax) && configuredApiRateLimitMax > 0
+      ? configuredApiRateLimitMax
+      : env.NODE_ENV === 'production'
+        ? 600
+        : 10_000;
+  const apiRateLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    limit: apiRateLimitMax,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: { error: 'Too many requests. Please wait a moment and try again.' },
+  });
+  app.use('/api/v1', apiRateLimiter);
 
   const apiRoute =
     (handler: (req: Request<Record<string, string>>, res: Response) => Promise<void> | void) =>
@@ -2324,10 +2342,96 @@ export function createTechPackExpressApp(options?: {
   );
 
   app.get(
+    '/api/v1/library/poms',
+    authedRoute(async (req, res, actor) => {
+      const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+      const includeArchived = req.query.includeArchived === 'true';
+      const poms = await activeStore.listLibraryPoms(actor, {
+        search,
+        includeArchived,
+      });
+      res.json({ poms });
+    }),
+  );
+
+  app.post(
+    '/api/v1/library/poms',
+    authedRoute(async (req, res, actor) => {
+      const pom = await activeStore.createLibraryPom(actor, {
+        spec: req.body?.spec ?? req.body,
+      });
+      res.status(201).json({ pom });
+    }),
+  );
+
+  app.post(
+    '/api/v1/library/poms/htm-assets',
+    authedRoute(async (req, res, actor) => {
+      const { fileName, mimeType, contentBase64OrUtf8, encoding } = req.body ?? {};
+      const asset = await activeAssetSvc.uploadLibraryAsset(actor, {
+        fileName: String(fileName ?? ''),
+        mimeType: String(mimeType ?? ''),
+        contentBase64OrUtf8: String(contentBase64OrUtf8 ?? ''),
+        encoding: encoding === 'utf8' ? 'utf8' : 'base64',
+        assetKind: 'htm_sketch',
+      });
+      res.status(201).json({ asset });
+    }),
+  );
+
+  app.get(
+    '/api/v1/library/assets/:assetId/download',
+    authedRoute(async (req, res, actor) => {
+      const { asset, body, safeHeaders } = await activeAssetSvc.downloadLibraryAsset(actor, req.params.assetId);
+      for (const [headerName, headerVal] of Object.entries(safeHeaders)) {
+        res.setHeader(headerName, headerVal);
+      }
+      if (req.query.format === 'json') {
+        res.setHeader('Content-Type', 'application/json');
+        const bytes = Buffer.from(body);
+        res.json({
+          asset,
+          contentBase64: bytes.toString('base64'),
+          contentUtf8: asset.mimeType === 'image/svg+xml' ? bytes.toString('utf8') : undefined,
+        });
+        return;
+      }
+      res.send(Buffer.from(body));
+    }),
+  );
+
+  app.get(
+    '/api/v1/library/poms/:id',
+    authedRoute(async (req, res, actor) => {
+      const pom = await activeStore.getLibraryPomById(actor, req.params.id);
+      res.json({ pom });
+    }),
+  );
+
+  app.put(
+    '/api/v1/library/poms/:id',
+    authedRoute(async (req, res, actor) => {
+      const pom = await activeStore.updateLibraryPom(actor, req.params.id, {
+        spec: req.body?.spec ?? req.body,
+      });
+      res.json({ pom });
+    }),
+  );
+
+  app.post(
+    '/api/v1/library/poms/:id/archive',
+    authedRoute(async (req, res, actor) => {
+      const archived = req.body?.archived !== false;
+      const pom = await activeStore.archiveLibraryPom(actor, req.params.id, archived);
+      res.json({ pom });
+    }),
+  );
+
+  app.get(
     '/api/v1/library/items/:id/where-used',
     authedRoute(async (req, res, actor) => {
       const rawType = typeof req.query.itemType === 'string' ? req.query.itemType : undefined;
-      const itemType = rawType === 'material' || rawType === 'colorway' ? rawType : undefined;
+      const itemType = rawType === 'material' || rawType === 'colorway' || rawType === 'pom' ? rawType : undefined;
       const whereUsed = await activeStore.getLibraryItemWhereUsed(actor, req.params.id, itemType);
       res.json({ whereUsed });
     }),
