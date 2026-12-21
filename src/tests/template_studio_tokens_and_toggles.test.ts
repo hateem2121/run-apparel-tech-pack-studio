@@ -162,3 +162,36 @@ test('TemplateLibraryStudio applies border-line, viewport-relative list sizing, 
   // 3-column governance form grid aligns inputs along one horizontal baseline.
   assert.match(source, /className="grid grid-cols-1 items-end gap-4 sm:grid-cols-3"/);
 });
+
+test('forced-colors tokens map --color-muted to CanvasText and reserve GrayText for disabled states', () => {
+  const css = fs.readFileSync(path.resolve('src/ui/tokens.css'), 'utf8');
+  const forcedColorsStart = css.indexOf('@media (forced-colors: active) {');
+  assert.ok(forcedColorsStart !== -1, 'Expected @media (forced-colors: active) block in tokens.css');
+  const forcedColorsBlock = css.slice(forcedColorsStart);
+
+  assert.match(forcedColorsBlock, /--color-muted:\s*CanvasText;/);
+  assert.doesNotMatch(forcedColorsBlock, /--color-muted:\s*GrayText;/);
+  assert.match(forcedColorsBlock, /:is\(:disabled,\s*\[data-disabled\]\)[\s\S]*?color:\s*GrayText;/);
+});
+
+test('TemplateLibraryStudio and CompareVersionsPanel share DrawingPreviewSurface for SVG previews', () => {
+  const surface = fs.readFileSync(path.resolve('src/ui/components/DrawingPreviewSurface.tsx'), 'utf8');
+  const templateStudio = fs.readFileSync(path.resolve('src/components/TemplateLibraryStudio.tsx'), 'utf8');
+  const comparePanel = fs.readFileSync(path.resolve('src/ui/editor/check/CompareVersionsPanel.tsx'), 'utf8');
+
+  assert.match(surface, /forced-color-adjust-none/);
+  assert.match(surface, /bg-\[#FAF9F6\]/);
+  assert.match(surface, /forced-colors:border-\[CanvasText\]/);
+
+  assert.match(
+    templateStudio,
+    /import\s+\{\s*DrawingPreviewSurface\s*\}\s+from\s+['"]\.\.\/ui\/components\/DrawingPreviewSurface['"]/,
+  );
+  assert.match(templateStudio, /<DrawingPreviewSurface[\s\S]*?data-testid="template-svg-preview"/);
+
+  assert.match(
+    comparePanel,
+    /import\s+\{\s*DrawingPreviewSurface\s*\}\s+from\s+['"]\.\.\/\.\.\/components\/DrawingPreviewSurface['"]/,
+  );
+  assert.match(comparePanel, /<DrawingPreviewSurface[\s\S]*?data-testid="compare-svg-preview"/);
+});

@@ -25,8 +25,9 @@ import { techPackApiClient } from '../services/apiClient';
 import type { ActorIdentity } from '../services/contracts';
 import { GarmentPicture } from '../ui/art/garments';
 import { Button } from '../ui/components/Button';
-import { CheckboxRow } from '../ui/components/CheckboxRow';
+import { CheckboxGroup, CheckboxRow } from '../ui/components/CheckboxRow';
 import { Dialog } from '../ui/components/Dialog';
+import { DrawingPreviewSurface } from '../ui/components/DrawingPreviewSurface';
 import { EmptyState } from '../ui/components/EmptyState';
 import { SearchField } from '../ui/components/SearchField';
 import { Select, SelectItem } from '../ui/components/Select';
@@ -657,7 +658,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({ ac
                           aria-controls="selected-template-details"
                           aria-pressed={isSelected}
                           data-testid={`template-card-${tpl.id}`}
-                          className="cursor-pointer text-left outline-hidden after:absolute after:inset-0 after:rounded-panel focus-visible:after:outline-3 focus-visible:after:outline-solid focus-visible:after:outline-focus"
+                          className="flex min-h-6 w-full cursor-pointer items-center text-left outline-hidden after:absolute after:inset-0 after:rounded-panel focus-visible:after:outline-3 focus-visible:after:outline-solid focus-visible:after:outline-focus"
                         >
                           {tpl.name}
                         </button>
@@ -721,15 +722,17 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({ ac
                   </div>
 
                   <div className="flex shrink-0 flex-col gap-2">
-                    <Button
-                      variant="primary"
-                      isDisabled={composedResult.conflictReport.hasBlockingConflicts}
-                      onPress={() => onUseTemplate?.(selectedTemplate, activeComponentIds)}
-                      data-testid="btn-instantiate-from-template"
-                    >
-                      <FilePlus2 aria-hidden className="size-4" />
-                      {TEMPLATE_LIBRARY.useTemplate}
-                    </Button>
+                    {onUseTemplate && (
+                      <Button
+                        variant="primary"
+                        isDisabled={composedResult.conflictReport.hasBlockingConflicts}
+                        onPress={() => onUseTemplate(selectedTemplate, activeComponentIds)}
+                        data-testid="btn-instantiate-from-template"
+                      >
+                        <FilePlus2 aria-hidden className="size-4" />
+                        {TEMPLATE_LIBRARY.useTemplate}
+                      </Button>
+                    )}
                     {isStaffOrAdmin && (
                       <Button
                         variant="secondary"
@@ -815,7 +818,11 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({ ac
                       {TEMPLATE_LIBRARY.fixedParts}
                     </p>
                   ) : (
-                    <div className="space-y-2.5">
+                    <CheckboxGroup
+                      legend={TEMPLATE_LIBRARY.partsTitle(activeComponentIds.length)}
+                      hideLegend
+                      className="space-y-2.5"
+                    >
                       {selectedTemplate.compatibleComponentBlockIds.map((cmpId) => {
                         const block: ReusableComponentBlock | undefined = REUSABLE_COMPONENT_BLOCK_LIBRARY[cmpId];
                         if (!block) return null;
@@ -832,7 +839,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({ ac
                           </div>
                         );
                       })}
-                    </div>
+                    </CheckboxGroup>
                   )}
 
                   {/* Plain-Language Part Conflict Alert */}
@@ -873,16 +880,13 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({ ac
                     {/* Flat drawing paper canvas — stays light paper for crisp monochrome line art */}
                     {(['front', 'back'] as const).map((viewKey) => (
                       <TabPanel key={viewKey} id={viewKey}>
-                        <div
-                          className="flex items-center justify-center overflow-hidden rounded-panel bg-[#FAF9F6] p-6 text-[#1D1F1A]"
+                        <DrawingPreviewSurface
+                          svg={previewSvg}
+                          alt={`${selectedTemplate.name} ${viewKey} flat drawing`}
                           data-testid="template-svg-preview"
-                        >
-                          <img
-                            src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(previewSvg)}`}
-                            alt={`${selectedTemplate.name} ${viewKey} flat drawing`}
-                            className="block h-auto w-full max-w-[520px]"
-                          />
-                        </div>
+                          className="rounded-panel p-6"
+                          imgClassName="block h-auto w-full max-w-[520px]"
+                        />
                       </TabPanel>
                     ))}
                   </Tabs>
@@ -905,9 +909,9 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({ ac
                 {/* Calm Bottom Preview: Measurements & Materials */}
                 <div className="grid grid-cols-1 gap-4 border-t border-line pt-6 sm:grid-cols-2">
                   <div className="space-y-2 rounded-card bg-surface p-4 dark:bg-wash">
-                    <h4 className="text-label font-semibold text-text">
+                    <h3 className="text-label font-semibold text-text">
                       {TEMPLATE_LIBRARY.measurementsTitle(measurementNames.length)}
-                    </h4>
+                    </h3>
                     <p className="text-compact leading-relaxed text-muted">
                       {measurementNames.length > 0 ? measurementNames.join(', ') : 'No measurements listed yet.'}
                     </p>
@@ -915,9 +919,9 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({ ac
                   </div>
 
                   <div className="space-y-2 rounded-card bg-surface p-4 dark:bg-wash">
-                    <h4 className="text-label font-semibold text-text">
+                    <h3 className="text-label font-semibold text-text">
                       {TEMPLATE_LIBRARY.materialsTitle(materialNames.length)}
-                    </h4>
+                    </h3>
                     <p className="text-compact leading-relaxed text-muted">
                       {materialNames.length > 0 ? materialNames.join(', ') : 'No materials listed yet.'}
                     </p>
@@ -934,7 +938,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({ ac
                 <div className="grid grid-cols-1 gap-4 border-t border-line pt-6 md:grid-cols-2">
                   <div className="space-y-3 rounded-card bg-surface p-4 dark:bg-wash">
                     <div>
-                      <h4 className="text-label font-semibold text-text">{TEMPLATE_LIBRARY.includedStepsTitle}</h4>
+                      <h3 className="text-label font-semibold text-text">{TEMPLATE_LIBRARY.includedStepsTitle}</h3>
                       <p className="text-meta text-muted">{TEMPLATE_LIBRARY.includedStepsHelp}</p>
                     </div>
                     <ul className="space-y-2 text-compact">
@@ -958,7 +962,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({ ac
 
                   <div className="space-y-3 rounded-card bg-surface p-4 dark:bg-wash">
                     <div>
-                      <h4 className="text-label font-semibold text-text">{TEMPLATE_LIBRARY.fillNextTitle}</h4>
+                      <h3 className="text-label font-semibold text-text">{TEMPLATE_LIBRARY.fillNextTitle}</h3>
                       <p className="text-meta text-muted">{TEMPLATE_LIBRARY.fillNextHelp}</p>
                     </div>
                     <ul className="list-disc space-y-1.5 pl-5 text-compact text-text">

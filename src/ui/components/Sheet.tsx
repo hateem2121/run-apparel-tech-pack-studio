@@ -2,6 +2,7 @@ import { X } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Dialog as AriaDialog, Heading, Modal, ModalOverlay, type ModalOverlayProps } from 'react-aria-components';
 import { Button } from './Button';
+import { SkeletonFocusRestorer } from './Skeleton';
 
 export type SheetProps = Omit<ModalOverlayProps, 'children'> & {
   /** Every drawer says what it is about; screen readers read this first. */
@@ -31,6 +32,7 @@ export function Sheet({ title, children, width = 'narrow', ...overlayProps }: Sh
         <AriaDialog className="flex min-h-0 flex-1 flex-col outline-hidden">
           {({ close }) => (
             <>
+              <SkeletonFocusRestorer />
               <div className="flex items-center justify-between gap-4 px-safe-6 pt-safe-4 pb-2 short:px-safe-4 short:pt-safe-2 short:pb-2">
                 <Heading slot="title" className="font-display text-title font-bold short:text-subhead">
                   {title}

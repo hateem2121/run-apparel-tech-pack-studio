@@ -222,4 +222,42 @@ test.describe('Template Library Studio WCAG 2.2 AA tokens, contrast, and toggle 
       ).toBeLessThanOrEqual(2);
     }
   });
+
+  test('template card buttons meet >= 24px target size, inspector peer headings are level 3, and part checkboxes sit in a named group', async ({
+    page,
+  }) => {
+    await signInAs(page, 'run_admin');
+    await page.goto('/?view=templates');
+    await page.getByTestId('template-library-studio').waitFor();
+
+    const cards = page.locator('[data-testid^="template-card-"]');
+    await cards.first().waitFor();
+    const cardCount = await cards.count();
+    expect(cardCount).toBeGreaterThan(0);
+
+    for (let i = 0; i < cardCount; i++) {
+      const card = cards.nth(i);
+      const box = await card.boundingBox();
+      expect(box?.width ?? 0, `template card #${i} width`).toBeGreaterThanOrEqual(24);
+      expect(box?.height ?? 0, `template card #${i} height`).toBeGreaterThanOrEqual(24);
+    }
+
+    await cards.first().click();
+    const inspector = page.getByTestId('template-detail-inspector');
+    await inspector.waitFor();
+
+    await expect(inspector.getByRole('heading', { level: 3, name: /^Measurements \(\d+\)$/ })).toBeVisible();
+    await expect(inspector.getByRole('heading', { level: 3, name: /^Materials \(\d+\)$/ })).toBeVisible();
+    await expect(inspector.getByRole('heading', { level: 3, name: 'Included steps' })).toBeVisible();
+    await expect(inspector.getByRole('heading', { level: 3, name: 'What you fill in next' })).toBeVisible();
+
+    const composer = page.getByTestId('component-block-composer');
+    const partsGroup = composer.getByRole('group', { name: /^Template parts \(\d+ selected\)$/ });
+    await expect(partsGroup).toBeVisible();
+    expect(await partsGroup.getByRole('checkbox').count()).toBeGreaterThan(0);
+
+    if (process.env.CAPTURE_SCREENSHOTS === '1') {
+      await page.screenshot({ path: '/tmp/template-studio-catalog-a11y.png' });
+    }
+  });
 });

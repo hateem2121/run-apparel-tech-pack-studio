@@ -96,7 +96,7 @@ async function openAlerts(page: Page) {
   const alerts = header.getByRole('button', { name: /^Alerts/ });
   if (!(await alerts.isVisible())) await header.getByRole('button', { name: 'Menu' }).click();
   await alerts.click();
-  await page.getByRole('dialog', { name: 'Alerts' }).getByRole('listitem').first().waitFor();
+  await page.getByRole('dialog', { name: 'Alerts', exact: true }).getByRole('listitem').first().waitFor();
 }
 
 async function closeDialog(page: Page) {

@@ -134,8 +134,10 @@ test('every old action still works through "More"', async ({ page }) => {
   await expect(card(page, `${name} (Copy)`).first()).toBeVisible();
 
   await chooseFromMore(page, name, 'Rename');
-  await expect(page.getByRole('dialog')).toBeVisible();
+  const renameDialog = page.getByRole('dialog', { name: `Rename ${name}` });
+  await expect(renameDialog).toBeVisible();
   await page.keyboard.press('Escape');
+  await expect(renameDialog).toBeHidden();
 
   await chooseFromMore(page, name, 'Archive');
   const confirm = page.getByRole('dialog', { name: `Archive ${name}?` });
