@@ -719,15 +719,17 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({ ac
                   </div>
 
                   <div className="flex shrink-0 flex-col gap-2">
-                    <Button
-                      variant="primary"
-                      isDisabled={composedResult.conflictReport.hasBlockingConflicts}
-                      onPress={() => onUseTemplate?.(selectedTemplate, activeComponentIds)}
-                      data-testid="btn-instantiate-from-template"
-                    >
-                      <FilePlus2 aria-hidden className="size-4" />
-                      {TEMPLATE_LIBRARY.useTemplate}
-                    </Button>
+                    {onUseTemplate && (
+                      <Button
+                        variant="primary"
+                        isDisabled={composedResult.conflictReport.hasBlockingConflicts}
+                        onPress={() => onUseTemplate(selectedTemplate, activeComponentIds)}
+                        data-testid="btn-instantiate-from-template"
+                      >
+                        <FilePlus2 aria-hidden className="size-4" />
+                        {TEMPLATE_LIBRARY.useTemplate}
+                      </Button>
+                    )}
                     {isStaffOrAdmin && (
                       <Button
                         variant="secondary"

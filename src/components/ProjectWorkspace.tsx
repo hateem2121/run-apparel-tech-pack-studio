@@ -18,6 +18,11 @@ import {
 import type { FeedbackSection } from '../domain/submissionWorkflowSchemas';
 import type { TemplateMigrationDiffReport } from '../domain/templateEngine';
 import type { ValidationFinding, ValidationReadinessReport } from '../domain/validationEngine';
+import {
+  canReplyFactoryComments as canActorReplyFactoryComments,
+  canCreatePack,
+  canMutatePack,
+} from '../services/actorCapabilities';
 import { techPackApiClient } from '../services/apiClient';
 import type { ActorIdentity } from '../services/contracts';
 import type { BufferedDraftEnvelope } from '../services/draftRecoveryService';
@@ -344,20 +349,12 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
     focusSection();
   };
 
-  const isExternalStaffSnapshotReader =
-    project.organizationId !== activeActor.organizationId &&
-    (activeActor.role === 'staff' || activeActor.role === 'admin');
-  const isReadOnly =
-    project.lifecycleState === 'archived' || isExternalStaffSnapshotReader || activeActor.role === 'factory';
+  const isReadOnly = project.lifecycleState === 'archived' || !canMutatePack(activeActor, project);
   const canPostLiveFactoryComments =
     project.lifecycleState !== 'archived' &&
     (activeActor.role === 'factory' || activeActor.role === 'staff' || activeActor.role === 'admin');
-  const canReplyFactoryComments =
-    project.lifecycleState !== 'archived' &&
-    (activeActor.role === 'factory' ||
-      activeActor.role === 'staff' ||
-      activeActor.role === 'admin' ||
-      activeActor.role === 'customer');
+  const canReplyFactoryComments = canActorReplyFactoryComments(activeActor, project);
+  const canDuplicatePack = canCreatePack(activeActor) && canMutatePack(activeActor, project);
 
   const handleFactoryCommentUpdated = useCallback(
     (updated: FactoryComment) => {
@@ -582,7 +579,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
     { key: 'import', label: EDITOR.bringInFile },
     { key: 'past_imports', label: IMPORT_FLOW.pastImports },
     { key: 'pdf', label: EDITOR.factoryPdf },
-    { key: 'duplicate', label: EDITOR.duplicate },
+    ...(canDuplicatePack ? [{ key: 'duplicate', label: EDITOR.duplicate }] : []),
     { key: 'download', label: EDITOR.download },
     ...(project.sourceTemplate && !isReadOnly ? [{ key: 'template', label: EDITOR.newerTemplate }] : []),
   ];
@@ -900,7 +897,9 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
                   actorId={activeActor.userId}
                   onChange={changeDraft}
                   onCreateSample={
-                    activeActor.isDevelopmentFixture && activeActor.role === 'customer' ? onCreateSample : undefined
+                    activeActor.isDevelopmentFixture && activeActor.role === 'customer' && canCreatePack(activeActor)
+                      ? onCreateSample
+                      : undefined
                   }
                   focusTarget={pendingFocusTarget}
                   onConsumeFocusTarget={consumeFocusTarget}

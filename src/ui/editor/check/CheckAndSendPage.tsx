@@ -3,6 +3,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ProjectAssetRecord, ProjectRevisionSummary, TechPackProject } from '../../../domain/schemas';
 import type { EnrichedSubmissionSummary, FeedbackSection } from '../../../domain/submissionWorkflowSchemas';
 import type { ValidationFinding, ValidationReadinessReport } from '../../../domain/validationEngine';
+import { canSubmitPack } from '../../../services/actorCapabilities';
 import { ApiRequestError, techPackApiClient } from '../../../services/apiClient';
 import { downloadBase64File, downloadBlob } from '../../../services/browserDownload';
 import type { ActorIdentity } from '../../../services/contracts';
@@ -124,7 +125,7 @@ export function CheckAndSendPage({
     }
   };
 
-  const canCustomerSubmit = !isReadOnly && activeActor.role === 'customer';
+  const canCustomerSubmit = !isReadOnly && canSubmitPack(activeActor, project);
   const draftSaved = autosaveStatus === 'saved';
   const isSavingDraft = autosaveStatus === 'saving';
 

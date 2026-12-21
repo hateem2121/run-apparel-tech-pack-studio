@@ -5,6 +5,13 @@ import type { ProjectRevisionSummary, SubmissionSnapshotSummary, TechPackProject
 import type { WorkflowNotificationRecord } from './domain/submissionWorkflowSchemas';
 import type { ValidationReadinessReport } from './domain/validationEngine';
 import {
+  canAccessAdminTools,
+  canCreatePack,
+  canMutatePack,
+  canReviewSubmissions,
+  canUseTemplates,
+} from './services/actorCapabilities';
+import {
   ApiRequestError,
   getActiveFixtureKey,
   registerUnauthorizedHandler,
@@ -1388,8 +1395,7 @@ export default function App() {
     }
   };
 
-  // Everyone the server lets start a pack: not factory accounts (createProject, 30 Nov decision).
-  const canCreatePacks = Boolean(activeActor) && activeActor?.role !== 'factory';
+  const canCreatePacks = canCreatePack(activeActor);
 
   const handleSaveProjectRef = useRef(handleSaveProject);
   handleSaveProjectRef.current = handleSaveProject;
@@ -1401,11 +1407,7 @@ export default function App() {
       !currentSaveRef.current &&
       !sessionExpiredOpen &&
       projectDraftRef.current?.lifecycleState !== 'archived' &&
-      currentActorRef.current?.role !== 'factory' &&
-      !(
-        (currentActorRef.current?.role === 'staff' || currentActorRef.current?.role === 'admin') &&
-        projectDraftRef.current?.organizationId !== currentActorRef.current?.organizationId
-      ),
+      canMutatePack(currentActorRef.current, projectDraftRef.current),
     [conflictError, sessionExpiredOpen],
   );
 
@@ -1467,7 +1469,7 @@ export default function App() {
     action();
   };
 
-  const isStaffAuthorized = activeActor?.role === 'staff' || activeActor?.role === 'admin';
+  const isStaffAuthorized = canReviewSubmissions(activeActor);
   const routeKey = `${activeNav}:${routeProjectId ?? ''}:${routeSubmissionId ?? ''}`;
   const activePackTitleName =
     activeNav === 'active_spec' && activeProject && (!routeProjectId || activeProject.id === routeProjectId)
@@ -1503,13 +1505,23 @@ export default function App() {
             if (place !== 'active_spec') setActiveNav(place);
             else if (activeProject) setActiveNav('active_spec');
             else if (projects[0]) void handleOpenProject(projects[0].id);
+            else {
+              setActiveNav('workspace');
+              setStatusBanner({
+                type: 'success',
+                message: canCreatePacks
+                  ? 'Open or create a tech pack first to use the editor.'
+                  : 'No tech packs are available to open in the editor yet.',
+              });
+            }
           };
           if (place !== 'active_spec') navigateWithUnsavedGuard(go);
           else go();
         }}
-        canReview={activeActor?.role === 'staff' || activeActor?.role === 'admin'}
+        canUseTemplates={canUseTemplates(activeActor)}
+        canReview={canReviewSubmissions(activeActor)}
         adminLinks={
-          devAuthFixturesEnabled || activeActor?.role === 'admin'
+          canAccessAdminTools(activeActor)
             ? [
                 ...(activeActor?.role === 'admin' ? [{ place: 'audit' as const, label: 'Audit log' }] : []),
                 { place: 'architecture' as const, label: 'System status' },
@@ -1730,10 +1742,14 @@ export default function App() {
               <div className="rounded-panel bg-surface p-2 text-text sm:p-4">
                 <TemplateLibraryStudio
                   activeActor={activeActor || DEV_FIXTURE_IDENTITIES.customer_alpha}
-                  onUseTemplate={(template, activeComponentIds) => {
-                    setNewPackTemplateContext({ template, activeComponentIds });
-                    setIsCreateModalOpen(true);
-                  }}
+                  onUseTemplate={
+                    canCreatePacks
+                      ? (template, activeComponentIds) => {
+                          setNewPackTemplateContext({ template, activeComponentIds });
+                          setIsCreateModalOpen(true);
+                        }
+                      : undefined
+                  }
                 />
               </div>
             )}
@@ -1828,16 +1844,20 @@ export default function App() {
                 />
               ))}
 
-            {activeNav === 'review_queue' && activeActor?.role === 'customer' && (
+            {activeNav === 'review_queue' && activeActor && !canReviewSubmissions(activeActor) && (
               <section className="mx-auto flex max-w-lg flex-col items-start gap-3 rounded-panel bg-surface p-6 font-display text-body text-text">
                 <h1 className="text-title font-bold text-text">Staff review page</h1>
-                <p className="text-label text-muted">Open a pack from Projects to see your sent rounds and notes.</p>
+                <p className="text-label text-muted">
+                  {activeActor.role === 'factory'
+                    ? 'Open a shared pack from Projects to view its specs and post factory comments.'
+                    : 'Open a pack from Projects to see your sent rounds and notes.'}
+                </p>
                 <Button onPress={() => setActiveNav('workspace')}>Go to Projects</Button>
               </section>
             )}
             {activeNav === 'review_queue' &&
               activeActor &&
-              (activeActor.role === 'staff' || activeActor.role === 'admin') &&
+              canReviewSubmissions(activeActor) &&
               (routeSubmissionId ? (
                 <StaffReviewWorkspacePage
                   key={routeSubmissionId}
@@ -1861,7 +1881,7 @@ export default function App() {
               ))}
 
             {(activeNav === 'audit' || activeNav === 'architecture') &&
-              (activeActor?.role === 'staff' || activeActor?.role === 'admin' ? (
+              (canAccessAdminTools(activeActor) ? (
                 <div className="rounded-panel bg-surface p-2 text-text sm:p-4">
                   <SystemGovernanceView activeTab={activeNav} activeActor={activeActor} />
                 </div>

@@ -14,6 +14,8 @@ export type AppHeaderProps = {
   onNavigate(place: NavPlace): void;
   /** Staff and admin see the review queue. */
   canReview: boolean;
+  /** Non-factory accounts can browse the template library. */
+  canUseTemplates?: boolean;
   /** Admin pages (System status and Audit log). */
   adminLinks: { place: NavPlace; label: string }[];
   /** Null before anyone is known, so the alerts button is hidden. */
@@ -76,6 +78,7 @@ export function AppHeader(props: AppHeaderProps) {
     hrefFor,
     onNavigate,
     canReview,
+    canUseTemplates = true,
     adminLinks,
     unreadAlerts,
     onOpenAlerts,
@@ -87,14 +90,12 @@ export function AppHeader(props: AppHeaderProps) {
   } = props;
   const [menuOpen, setMenuOpen] = useState(false);
   const [themeChoice, setThemeChoice] = useThemeChoice();
-  const adminRef = useRef<HTMLDetailsElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuButtonRef = useRef<HTMLSpanElement>(null);
   const adminIsCurrent = ADMIN_PLACES.includes(activeNav);
 
   const go = (place: NavPlace) => {
     setMenuOpen(false);
-    if (adminRef.current) adminRef.current.open = false;
     onNavigate(place);
   };
 
@@ -104,7 +105,6 @@ export function AppHeader(props: AppHeaderProps) {
     if (prevNavRef.current === activeNav) return;
     prevNavRef.current = activeNav;
     setMenuOpen(false);
-    if (adminRef.current) adminRef.current.open = false;
   }, [activeNav]);
 
   useEffect(() => {
@@ -135,9 +135,11 @@ export function AppHeader(props: AppHeaderProps) {
       <NavLink place="workspace" activeNav={activeNav} hrefFor={hrefFor} onGo={go}>
         Projects
       </NavLink>
-      <NavLink place="templates" activeNav={activeNav} hrefFor={hrefFor} onGo={go}>
-        Templates
-      </NavLink>
+      {canUseTemplates && (
+        <NavLink place="templates" activeNav={activeNav} hrefFor={hrefFor} onGo={go}>
+          Templates
+        </NavLink>
+      )}
       <NavLink place="active_spec" activeNav={activeNav} hrefFor={hrefFor} onGo={go}>
         Editor
       </NavLink>
@@ -147,26 +149,34 @@ export function AppHeader(props: AppHeaderProps) {
         </NavLink>
       )}
       {adminLinks.length > 0 && (
-        <details ref={adminRef} className="group relative">
-          <summary
-            className={`inline-flex min-h-11 cursor-pointer list-none items-center gap-1 whitespace-nowrap rounded-button px-2.5 text-label outline-hidden hover:text-text focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus xl:px-3 [&::-webkit-details-marker]:hidden ${
-              adminIsCurrent ? 'font-semibold text-text' : 'text-muted'
-            }`}
-          >
-            Admin tools
-            <ChevronDown
-              aria-hidden
-              className="size-4 transition-transform duration-(--ui) ease-ui group-open:rotate-180"
-            />
-          </summary>
-          <div className="z-40 mt-1 flex min-w-48 flex-col rounded-card bg-raised p-2 shadow-lg lg:absolute lg:right-0">
-            {adminLinks.map((link) => (
-              <NavLink key={link.place} place={link.place} activeNav={activeNav} hrefFor={hrefFor} onGo={go}>
-                {link.label}
-              </NavLink>
-            ))}
-          </div>
-        </details>
+        <DeferredMenu
+          label="Admin tools"
+          items={adminLinks.map((link) => ({
+            id: link.place,
+            textValue: link.label,
+            content: link.label,
+          }))}
+          onAction={(key) => {
+            const target = adminLinks.find((link) => link.place === key);
+            if (target) go(target.place);
+          }}
+          trigger={
+            <Button
+              variant="quiet"
+              size="small"
+              aria-current={adminIsCurrent ? 'page' : undefined}
+              data-testid="btn-admin-tools"
+              className={`relative whitespace-nowrap ${
+                adminIsCurrent
+                  ? 'font-semibold text-text after:absolute after:inset-x-3 after:bottom-1.5 after:h-[3px] after:rounded-full after:bg-volt'
+                  : 'text-muted'
+              }`}
+            >
+              <span>Admin tools</span>
+              <ChevronDown aria-hidden className="size-4 shrink-0" />
+            </Button>
+          }
+        />
       )}
     </>
   );
