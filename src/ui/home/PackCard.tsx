@@ -57,7 +57,7 @@ export function PackMenu({
       }
     >
       {canChange && <MenuItem id="rename">Rename</MenuItem>}
-      <MenuItem id="duplicate">Duplicate</MenuItem>
+      {canChange && <MenuItem id="duplicate">Duplicate</MenuItem>}
       <MenuItem id="download">Download a copy</MenuItem>
       {canChange && (
         <MenuItem id="favourite">

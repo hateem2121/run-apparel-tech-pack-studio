@@ -214,3 +214,122 @@ test('new-pack flow step 1 offers "Import a tech pack instead" and opens the onb
 
   await expect(page.getByRole('dialog')).toBeVisible();
 });
+
+test('multi-sheet Step 4 supports filters, warning parity with auto-expand, bulk actions, preserved unit on profile load, and per-sheet step links', async ({
+  page,
+}, testInfo) => {
+  await signInAs(page, 'customer_alpha');
+  await page.goto('/');
+  await page.getByTestId('projects-home').waitFor();
+
+  await page.getByTestId('projects-home').getByRole('button', { name: 'Import tech pack' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+
+  // Build workbook with a hidden POM row so importEngine emits a real validationWarning
+  const wb = new ExcelJS.Workbook();
+  const meta = wb.addWorksheet('Style Info');
+  meta.addRows([
+    ['Style Code', 'Style Name', 'Season'],
+    ['WARN-HD-01', 'Alpine Warning Hoodie', 'AW26'],
+  ]);
+  const pom = wb.addWorksheet('Measurements');
+  pom.addRows([
+    ['POM Code', 'Point of Measure', 'How to Measure', 'S', 'M', 'L'],
+    ['POM-W01', 'Chest Width', 'Across chest flat', 52, 55, 58],
+    ['POM-W02', 'Body Length', 'From HPS to hem', 68, 70, 72],
+  ]);
+  pom.getRow(3).hidden = true;
+  const bom = wb.addWorksheet('BOM');
+  bom.addRows([
+    ['Part Code', 'Component Name', 'Placement', 'Consumption', 'Unit'],
+    ['BOM-W01', 'Organic Terry 340gsm', 'Main Body', 1.5, 'm'],
+  ]);
+  const xlsxBuffer = Buffer.from(await wb.xlsx.writeBuffer());
+
+  await dialog.locator('input[type="file"]').setInputFiles({
+    name: 'Alpine_Warning_Test.xlsx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer: xlsxBuffer,
+  });
+  await expect(dialog.getByLabel(/Product name/i)).toHaveValue('Alpine Warning Hoodie', { timeout: 10_000 });
+  await dialog.getByRole('button', { name: /Create pack and map sheets/i }).click();
+
+  const flow = page.getByRole('dialog', { name: 'Bring in a file' });
+  await expect(flow).toBeVisible({ timeout: 15_000 });
+  await expect(flow.getByText('Workbook sheets (3 of 3 included)')).toBeVisible({ timeout: 15_000 });
+
+  // Advance to Step 3: Match the columns
+  await flow.getByRole('button', { name: 'Next', exact: true }).click();
+  await flow.getByRole('tab', { name: /Measurements \(Measurements/i }).click();
+
+  // Save a profile with no explicit unit, then select cm and load that profile -> cm must be preserved
+  const profileName = `NoUnitProfile-${testInfo.project.name}-${Date.now()}`;
+  await flow.getByText('Save these column matches for next time').click();
+  await flow.getByLabel('Name for these column matches').fill(profileName);
+  await flow.getByRole('button', { name: 'Save matches' }).click();
+  await expect(flow.getByText(`Saved column matches as "${profileName}".`)).toBeVisible({ timeout: 10_000 });
+
+  await flow.getByRole('button', { name: /Unit for numbers without one/i }).click();
+  await page.getByRole('option', { name: /Centimetres \(cm\)/i }).click();
+
+  await flow.getByRole('button', { name: /Load saved column matches/i }).click();
+  await page.getByRole('option', { name: profileName }).click();
+  await expect(flow.getByText(`Loaded saved column matches "${profileName}".`)).toBeVisible({ timeout: 10_000 });
+  await expect(flow.getByRole('button', { name: /Unit for numbers without one/i })).toContainText('Centimetres (cm)');
+
+  // Advance to Step 4: Check the changes
+  await flow.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(flow.getByTestId('import-review-table')).toBeVisible({ timeout: 15_000 });
+
+  // Filter chips show live counts and Warnings auto-expands flagged rows with warning text visible
+  await expect(flow.getByTestId('review-filter-all')).toContainText('All (4)');
+  await expect(flow.getByTestId('review-filter-warnings')).toContainText('Warnings (1)');
+  await expect(flow.getByTestId('review-filter-updates_existing')).toContainText('Updates existing (1)');
+  await expect(flow.getByTestId('review-filter-new_rows')).toContainText('New rows (3)');
+
+  await flow.getByTestId('review-filter-warnings').click();
+  await expect(flow.getByText(/was hidden in the original spreadsheet/i)).toBeVisible();
+
+  if (process.env.CAPTURE_SCREENSHOTS === '1' && testInfo.project.name === 'desktop') {
+    await page.screenshot({ path: '/tmp/multisheet-import-warnings-expanded.png', fullPage: false });
+  }
+  if (process.env.CAPTURE_SCREENSHOTS === '1' && testInfo.project.name === 'phone') {
+    await page.screenshot({ path: '/tmp/multisheet-import-phone-review.png', fullPage: false });
+  }
+
+  // Verify no horizontal overflow on narrow viewports
+  const hasHorizontalOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+  );
+  expect(hasHorizontalOverflow).toBe(false);
+
+  // Return to All and test workbook bulk actions
+  await flow.getByTestId('review-filter-all').click();
+  await flow.getByTestId('bulk-action-all-skip_all_warnings').click();
+  await expect(flow.getByText('1 skipped')).toBeVisible();
+
+  await flow.getByTestId('bulk-action-all-skip_all_updates').click();
+  await expect(flow.getByText('2 skipped')).toBeVisible();
+
+  await flow.getByTestId('bulk-action-all-accept_all_valid').click();
+  await expect(flow.getByText('1 to update')).toBeVisible();
+  await expect(flow.getByText('3 new')).toBeVisible();
+
+  // Advance to Step 5 and commit
+  await flow.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(flow.getByRole('heading', { name: 'Bring them in' })).toBeVisible({ timeout: 10_000 });
+  await flow.getByRole('checkbox', { name: /^I reviewed these rows/ }).check();
+  await flow.getByRole('button', { name: 'Bring them in', exact: true }).click();
+
+  // Verify post-commit panel lists every imported sheet and navigates directly to Measurements
+  await expect(flow.getByTestId('import-done-panel')).toBeVisible({ timeout: 15_000 });
+  await expect(flow.getByTestId('import-done-sheets')).toBeVisible();
+  await expect(flow.getByTestId('import-done-sheets')).toContainText('Style Info');
+  await expect(flow.getByTestId('import-done-sheets')).toContainText('Measurements');
+  await expect(flow.getByTestId('import-done-sheets')).toContainText('BOM');
+
+  await flow.getByRole('button', { name: 'Open Measurements (POM) for Measurements' }).click();
+  await expect(flow).toBeHidden();
+  await expect(page.getByRole('heading', { name: /Measurements/i }).first()).toBeVisible({ timeout: 10_000 });
+});
