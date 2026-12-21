@@ -1,4 +1,4 @@
-import { inferMaterialClass } from '../../domain/bomSyncEngine';
+import { inferMaterialClass } from '../../domain/projectHelpers';
 import type { TechPackProject } from '../../domain/schemas';
 import type { FeedbackSection } from '../../domain/submissionWorkflowSchemas';
 import type { ValidationSection } from '../../domain/validationEngine';
