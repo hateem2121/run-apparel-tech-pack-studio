@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, Trash2 } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import type { PdfDocumentLayoutModel } from '../../../domain/pdfPublishingEngine';
 import type {
   BuiltInPdfPresetDefinition,
@@ -29,7 +29,9 @@ import { StatusChip } from '../../components/StatusChip';
 import { Tab, TabList, TabPanel, Tabs } from '../../components/Tabs';
 import { TextField } from '../../components/TextField';
 import { PDF_STUDIO } from '../../copy/terms';
+import { formatRevisionLabel } from './compareHelpers';
 import {
+  getAvailableChangelogBaselines,
   movePdfSection,
   PDF_BRANDING_LABELS,
   PDF_DENSITY_LABELS,
@@ -100,6 +102,46 @@ export function PdfSettingsPanel({
   const isCustomSavedPreset = savedPresets.some((p) => p.id === selectedPresetKey);
   const orderedSections = config.sections.toSorted((a, b) => a.order - b.order);
   const sectionById = new Map(orderedSections.map((item, idx) => [item.sectionId, { item, idx }]));
+
+  const { allOptionsCount, baselineOptions, defaultBaseline } = useMemo(
+    () =>
+      getAvailableChangelogBaselines({
+        sourceType,
+        sourceReferenceId,
+        revisions,
+        submissions,
+        isExternalStaffSnapshotReader,
+      }),
+    [isExternalStaffSnapshotReader, revisions, sourceReferenceId, sourceType, submissions],
+  );
+
+  useEffect(() => {
+    if (!config.includeAutomatedChangelog) return;
+    if (baselineOptions.length === 0) {
+      onChangeConfig(
+        {
+          ...config,
+          includeAutomatedChangelog: false,
+          changelogBaselineRef: undefined,
+        },
+        true,
+      );
+      return;
+    }
+    if (
+      config.changelogBaselineRef &&
+      !baselineOptions.some((opt) => opt.ref === config.changelogBaselineRef) &&
+      defaultBaseline
+    ) {
+      onChangeConfig(
+        {
+          ...config,
+          changelogBaselineRef: defaultBaseline,
+        },
+        true,
+      );
+    }
+  }, [baselineOptions, config, defaultBaseline, onChangeConfig]);
 
   const submitPreset = async () => {
     if (!presetName.trim() || savingPreset) return;
@@ -235,7 +277,7 @@ export function PdfSettingsPanel({
               >
                 {revisions.map((rev) => (
                   <SelectItem key={rev.id} id={rev.id}>
-                    {`${rev.revisionLabel} (#${rev.revisionNumber})`}
+                    {formatRevisionLabel(rev.revisionLabel, rev.revisionNumber)}
                   </SelectItem>
                 ))}
               </Select>
@@ -262,34 +304,14 @@ export function PdfSettingsPanel({
               <p className="text-label text-muted">{PDF_STUDIO.changelogHelp}</p>
             </div>
             {(() => {
-              const baselineOptions: Array<{ ref: string; label: string }> = [];
-              if (!isExternalStaffSnapshotReader) {
-                for (const rev of revisions) {
-                  baselineOptions.push({
-                    ref: `revision:${rev.id}`,
-                    label: `${rev.revisionLabel} (Rev #${rev.revisionNumber})`,
-                  });
-                }
-              }
-              submissions.forEach((sub, idx) => {
-                baselineOptions.push({
-                  ref: `submission:${sub.id}`,
-                  label: `Round #${submissions.length - idx} · Rev ${sub.submittedRevision}`,
-                });
-              });
-
               if (baselineOptions.length === 0) {
-                return <p className="text-label text-muted">{PDF_STUDIO.changelogNoBaselines}</p>;
+                return (
+                  <p className="text-label text-muted">
+                    {allOptionsCount > 0 ? PDF_STUDIO.changelogNoAlternateBaselines : PDF_STUDIO.changelogNoBaselines}
+                  </p>
+                );
               }
 
-              const currentSourceRef =
-                sourceType === 'revision_snapshot' && sourceReferenceId
-                  ? `revision:${sourceReferenceId}`
-                  : sourceType === 'submitted_snapshot' && sourceReferenceId
-                    ? `submission:${sourceReferenceId}`
-                    : null;
-              const defaultBaseline =
-                baselineOptions.find((opt) => opt.ref !== currentSourceRef)?.ref ?? baselineOptions[0]?.ref;
               const selectedBaseline =
                 config.changelogBaselineRef && baselineOptions.some((o) => o.ref === config.changelogBaselineRef)
                   ? config.changelogBaselineRef

@@ -44,6 +44,7 @@ import { StatusMessage } from '../../components/StatusMessage';
 import { PDF_STUDIO } from '../../copy/terms';
 import { type PdfPageReadingContent, PdfPageReadingView, readPdfPage } from './PdfPageReadingView';
 import { PdfSettingsPanel } from './PdfSettingsPanel';
+import { getAvailableChangelogBaselines } from './pdfHelpers';
 
 export interface FactoryPdfStudioProps {
   project: TechPackProject;
@@ -772,7 +773,33 @@ export function FactoryPdfStudio({
       onChangeSource={(nextType, nextRef) => {
         setSourceType(nextType);
         setSourceReferenceId(nextRef);
-        void handleGeneratePreview(config, nextType, nextRef);
+        const { baselineOptions, defaultBaseline } = getAvailableChangelogBaselines({
+          sourceType: nextType,
+          sourceReferenceId: nextRef,
+          revisions,
+          submissions,
+          isExternalStaffSnapshotReader,
+        });
+        let nextConfig = config;
+        if (config.includeAutomatedChangelog) {
+          if (baselineOptions.length === 0) {
+            nextConfig = {
+              ...config,
+              includeAutomatedChangelog: false,
+              changelogBaselineRef: undefined,
+            };
+          } else if (
+            !config.changelogBaselineRef ||
+            !baselineOptions.some((opt) => opt.ref === config.changelogBaselineRef)
+          ) {
+            nextConfig = {
+              ...config,
+              changelogBaselineRef: defaultBaseline,
+            };
+          }
+          if (nextConfig !== config) setConfig(nextConfig);
+        }
+        void handleGeneratePreview(nextConfig, nextType, nextRef);
       }}
       onApplyPreset={handleApplyPreset}
       onSaveNewPreset={handleSaveNewPreset}

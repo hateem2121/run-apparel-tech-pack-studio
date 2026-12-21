@@ -20,6 +20,8 @@ import {
   changeKindTone,
   formatCompareFieldLabel,
   formatCompareValue,
+  formatComparisonColumnLabel,
+  formatRevisionLabel,
 } from './compareHelpers';
 
 export interface CompareVersionsPanelProps {
@@ -122,16 +124,17 @@ export function CompareVersionsPanel({
     if (workingDraft) {
       opts.push({
         ref: 'draft',
-        label: `${COMPARE_VIEW.workingDraft} (Rev #${workingDraft.revisionNumber})`,
+        label: COMPARE_VIEW.workingDraft,
         shortLabel: COMPARE_VIEW.workingDraft,
       });
     }
     for (const rev of sortedRevisions) {
+      const revDisplay = formatRevisionLabel(rev.revisionLabel, rev.revisionNumber);
       const noteSuffix = rev.revisionNotes?.trim() ? ` · ${rev.revisionNotes.trim()}` : '';
       opts.push({
         ref: `revision:${rev.id}`,
-        label: `${rev.revisionLabel} (Rev #${rev.revisionNumber})${noteSuffix}`,
-        shortLabel: `${rev.revisionLabel} (Rev #${rev.revisionNumber})`,
+        label: `${revDisplay}${noteSuffix}`,
+        shortLabel: revDisplay,
       });
     }
     for (const sub of sortedSubmissions.toReversed()) {
@@ -252,8 +255,8 @@ export function CompareVersionsPanel({
   const toShort =
     optionByRef.get(targetRef)?.shortLabel ??
     (report && report.targetSubmissionSequence > 0 ? `Submission #${report.targetSubmissionSequence}` : '');
-  const fromLabel = fromShort ? `${COMPARE_VIEW.beforeLabel} (${fromShort})` : COMPARE_VIEW.beforeLabel;
-  const toLabel = toShort ? `${COMPARE_VIEW.afterLabel} (${toShort})` : COMPARE_VIEW.afterLabel;
+  const fromLabel = formatComparisonColumnLabel(COMPARE_VIEW.beforeLabel, fromShort);
+  const toLabel = formatComparisonColumnLabel(COMPARE_VIEW.afterLabel, toShort);
 
   const changePair = (nextBase: string, nextTarget: string) => {
     setBaseRef(nextBase);
@@ -266,7 +269,7 @@ export function CompareVersionsPanel({
       id={panelId}
       aria-label={COMPARE_VIEW.title}
       data-testid="submission-comparison-view"
-      className="@container flex min-w-0 flex-col gap-6 rounded-panel bg-surface p-5 font-display text-body text-text sm:p-6"
+      className="@container flex min-w-0 scroll-mt-20 flex-col gap-6 rounded-panel bg-surface p-5 font-display text-body text-text sm:p-6"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1">
