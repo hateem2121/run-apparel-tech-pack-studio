@@ -64,6 +64,23 @@ type PomFormDraft = {
 
 const now = () => new Date().toISOString();
 
+export const POM_LIBRARY_SEARCH_DEBOUNCE_MS = 250;
+
+export type PomLibraryListFilter = {
+  search: string;
+  showArchived: boolean;
+};
+
+export function isTypingPomSearchOnly(prev: PomLibraryListFilter | null, next: PomLibraryListFilter): boolean {
+  if (!prev) return false;
+  if (prev.search === next.search || next.search === '') return false;
+  return prev.showArchived === next.showArchived;
+}
+
+export function isAbortError(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && 'name' in err && err.name === 'AbortError';
+}
+
 function emptyPomDraft(defaultUnit: MeasurementUnit): PomFormDraft {
   return {
     pomCode: 'POM-A01',
@@ -203,22 +220,49 @@ export function PomLibraryDrawer({
   const [uploadingHtm, setUploadingHtm] = useState(false);
   const [propagating, setPropagating] = useState(false);
   const htmInputRef = useRef<HTMLInputElement>(null);
+  const loadRequestSeqRef = useRef(0);
+  const activeRequestRef = useRef<AbortController | null>(null);
+  const debounceTimerRef = useRef<number | null>(null);
+  const lastRequestedFilterRef = useRef<PomLibraryListFilter | null>(null);
+
+  const clearDebounceTimer = useCallback(() => {
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+  }, []);
 
   const loadLibrary = useCallback(async () => {
+    clearDebounceTimer();
+    activeRequestRef.current?.abort();
+    const controller = new AbortController();
+    activeRequestRef.current = controller;
+    const seq = ++loadRequestSeqRef.current;
+    lastRequestedFilterRef.current = { search, showArchived };
     setLoading(true);
     setError(null);
     try {
-      const res = await techPackApiClient.listLibraryPoms({
-        search,
-        includeArchived: showArchived,
-      });
+      const res = await techPackApiClient.listLibraryPoms(
+        {
+          search,
+          includeArchived: showArchived,
+        },
+        controller.signal,
+      );
+      if (seq !== loadRequestSeqRef.current) return;
       setPoms(res.poms);
     } catch (err) {
+      if (seq !== loadRequestSeqRef.current || controller.signal.aborted || isAbortError(err)) return;
       setError(err instanceof Error ? err.message : 'Could not load brand POM library.');
     } finally {
-      setLoading(false);
+      if (activeRequestRef.current === controller) {
+        activeRequestRef.current = null;
+      }
+      if (seq === loadRequestSeqRef.current) {
+        setLoading(false);
+      }
     }
-  }, [search, showArchived]);
+  }, [clearDebounceTimer, search, showArchived]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -226,8 +270,43 @@ export function PomLibraryDrawer({
     setEditingPom(null);
     setWhereUsed([]);
     setStatusMessage(null);
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      clearDebounceTimer();
+      loadRequestSeqRef.current += 1;
+      activeRequestRef.current?.abort();
+      activeRequestRef.current = null;
+      lastRequestedFilterRef.current = null;
+      setLoading(false);
+      return;
+    }
+
+    const nextFilter: PomLibraryListFilter = { search, showArchived };
+    if (isTypingPomSearchOnly(lastRequestedFilterRef.current, nextFilter)) {
+      clearDebounceTimer();
+      debounceTimerRef.current = window.setTimeout(() => {
+        debounceTimerRef.current = null;
+        void loadLibrary();
+      }, POM_LIBRARY_SEARCH_DEBOUNCE_MS);
+      return clearDebounceTimer;
+    }
+
+    clearDebounceTimer();
     void loadLibrary();
-  }, [isOpen, loadLibrary]);
+    return undefined;
+  }, [clearDebounceTimer, isOpen, loadLibrary, search, showArchived]);
+
+  useEffect(() => {
+    return () => {
+      clearDebounceTimer();
+      loadRequestSeqRef.current += 1;
+      activeRequestRef.current?.abort();
+      activeRequestRef.current = null;
+      lastRequestedFilterRef.current = null;
+    };
+  }, [clearDebounceTimer]);
 
   if (!isOpen) return null;
 
@@ -328,10 +407,9 @@ export function PomLibraryDrawer({
       if (result.updatedProjectIds.includes(project.id)) {
         onReloadProject?.();
       }
-      const detail = await techPackApiClient.getLibraryPom(itemId);
+      const [detail] = await Promise.all([techPackApiClient.getLibraryPom(itemId), loadLibrary()]);
       setEditingPom(detail.pom);
       setWhereUsed(detail.pom.whereUsed ?? []);
-      await loadLibrary();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not push library POM update.');
     } finally {
