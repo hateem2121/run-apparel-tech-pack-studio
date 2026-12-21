@@ -423,7 +423,7 @@ function parseLibraryColorwayRow(row: LibraryColorwayRow, options: LibraryRowPar
 }
 
 const libraryArchiveConfig: Record<
-  LibraryItemType,
+  Exclude<LibraryItemType, 'pom'>,
   { updateSql: string; action: 'library.material_archived' | 'library.colorway_archived'; label: string }
 > = {
   material: {
@@ -6596,7 +6596,7 @@ export class SqliteTechPackStore
     actor: ActorIdentity,
     id: string,
     archived: boolean,
-    itemType: LibraryItemType,
+    itemType: Exclude<LibraryItemType, 'pom'>,
     loadRecord: () => Promise<TRecord>,
     getCode: (record: TRecord) => string,
   ): Promise<TRecord> {

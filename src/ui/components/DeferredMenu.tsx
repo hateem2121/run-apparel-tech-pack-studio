@@ -12,11 +12,17 @@ import type { Key, Selection, SelectionMode } from 'react-aria-components';
 
 type MenuModule = typeof import('./Menu');
 let menuModule: Promise<MenuModule> | null = null;
+let resolvedMenuModule: MenuModule | null = null;
 const loadMenu = () =>
-  (menuModule ??= import('./Menu').catch((error) => {
-    menuModule = null;
-    throw error;
-  }));
+  (menuModule ??= import('./Menu')
+    .then((module) => {
+      resolvedMenuModule = module;
+      return module;
+    })
+    .catch((error) => {
+      menuModule = null;
+      throw error;
+    }));
 
 type DeferredMenuItem = { id: string; textValue: string; content: ReactNode };
 
@@ -24,6 +30,8 @@ export type DeferredMenuProps = {
   /** The button that opens the menu; it is shown at once. */
   trigger: ReactElement<{
     onPress?: () => void;
+    onPressStart?: () => void;
+    onPressEnd?: () => void;
     onFocus?: () => void;
     onHoverStart?: () => void;
     ref?: Ref<HTMLButtonElement>;
@@ -56,18 +64,25 @@ export function DeferredMenu({
   onSelectionChange,
   disallowEmptySelection,
 }: DeferredMenuProps) {
-  const [menu, setMenu] = useState<MenuModule | null>(null);
+  const [menu, setMenu] = useState<MenuModule | null>(() => resolvedMenuModule);
   const [openWhenReady, setOpenWhenReady] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const mountedRef = useRef(true);
   const restoreFocusRef = useRef(false);
   const restorePassiveFocusRef = useRef(false);
   const openWhenReadyRef = useRef(false);
+  const pressingRef = useRef(false);
+  const pendingModuleRef = useRef<MenuModule | null>(null);
+  const pressEndTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (pressEndTimerRef.current !== null) {
+        window.clearTimeout(pressEndTimerRef.current);
+        pressEndTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -79,12 +94,23 @@ export function DeferredMenu({
     }
   }, [menu]);
 
+  const commitMenu = (module: MenuModule) => {
+    if (!mountedRef.current) return;
+    pendingModuleRef.current = null;
+    restorePassiveFocusRef.current = triggerRef.current !== null && document.activeElement === triggerRef.current;
+    setMenu(module);
+  };
+
   const hydrateMenu = () => {
     void loadMenu().then(
       (module) => {
         if (!mountedRef.current) return;
-        restorePassiveFocusRef.current = triggerRef.current !== null && document.activeElement === triggerRef.current;
-        setMenu(module);
+        // Avoid unmounting the placeholder trigger between pointerdown and click/onPress.
+        if (pressingRef.current && !openWhenReadyRef.current) {
+          pendingModuleRef.current = module;
+          return;
+        }
+        commitMenu(module);
       },
       () => undefined,
     );
@@ -99,13 +125,44 @@ export function DeferredMenu({
         hydrateMenu();
       },
       onHoverStart: () => {
+        // Warm the Menu chunk on hover without swapping the placeholder button mid-click.
+        void loadMenu().catch(() => undefined);
+      },
+      onPressStart: () => {
+        if (pressEndTimerRef.current !== null) {
+          window.clearTimeout(pressEndTimerRef.current);
+          pressEndTimerRef.current = null;
+        }
+        pressingRef.current = true;
         hydrateMenu();
       },
+      onPressEnd: () => {
+        pressingRef.current = false;
+        if (pendingModuleRef.current && !openWhenReadyRef.current) {
+          pressEndTimerRef.current = window.setTimeout(() => {
+            pressEndTimerRef.current = null;
+            if (!mountedRef.current || pressingRef.current || openWhenReadyRef.current) return;
+            const pending = pendingModuleRef.current;
+            if (pending) {
+              commitMenu(pending);
+            }
+          }, 0);
+        }
+      },
       onPress: () => {
+        if (pressEndTimerRef.current !== null) {
+          window.clearTimeout(pressEndTimerRef.current);
+          pressEndTimerRef.current = null;
+        }
+        pressingRef.current = false;
         restoreFocusRef.current = true;
         openWhenReadyRef.current = true;
         setOpenWhenReady(true);
-        hydrateMenu();
+        if (pendingModuleRef.current) {
+          commitMenu(pendingModuleRef.current);
+        } else {
+          hydrateMenu();
+        }
       },
     });
   }
