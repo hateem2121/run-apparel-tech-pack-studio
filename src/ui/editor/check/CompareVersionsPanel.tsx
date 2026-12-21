@@ -13,14 +13,8 @@ import { DrawingPreviewSurface } from '../../components/DrawingPreviewSurface';
 import { Select, SelectItem } from '../../components/Select';
 import { StatusChip } from '../../components/StatusChip';
 import { COMPARE_VIEW } from '../../copy/terms';
-import {
-  CHANGE_KIND_LABELS,
-  COMPARISON_SECTION_GROUPS,
-  COMPARISON_SECTION_LABELS,
-  changeKindTone,
-  formatCompareFieldLabel,
-  formatCompareValue,
-} from './compareHelpers';
+import { CHANGE_KIND_LABELS, COMPARISON_SECTION_GROUPS, changeKindTone } from './compareHelpers';
+import { RevisionDiffEntry } from './RevisionDiffEntry';
 
 export interface CompareVersionsPanelProps {
   submissions: EnrichedSubmissionSummary[];
@@ -35,6 +29,7 @@ export interface CompareVersionsPanelProps {
   initialBaseRef?: string;
   initialTargetRef?: string;
   panelId?: string;
+  focusRequestKey?: number;
   onClose?: () => void;
 }
 
@@ -100,6 +95,7 @@ export function CompareVersionsPanel({
   initialBaseRef,
   initialTargetRef,
   panelId,
+  focusRequestKey,
   onClose,
 }: CompareVersionsPanelProps) {
   const isUnifiedMode = Boolean(projectId);
@@ -208,8 +204,10 @@ export function CompareVersionsPanel({
   }, [baseRef, defaultPair.base, defaultPair.target, targetRef]);
 
   useEffect(() => {
-    if (panelId) headingRef.current?.focus({ preventScroll: true });
-  }, [panelId]);
+    if (panelId && (focusRequestKey === undefined || focusRequestKey >= 0)) {
+      headingRef.current?.focus({ preventScroll: true });
+    }
+  }, [panelId, focusRequestKey]);
 
   const sameVersion = Boolean(baseRef && baseRef === targetRef);
   const canCompare = Boolean(baseRef && targetRef && !sameVersion);
@@ -387,50 +385,13 @@ export function CompareVersionsPanel({
                   seenCounts.set(baseKey, occurrence + 1);
                   const entryKey = occurrence === 0 ? baseKey : `${baseKey}-${occurrence}`;
                   return (
-                    <li
+                    <RevisionDiffEntry
                       key={entryKey}
-                      className="grid min-w-0 grid-cols-1 gap-4 rounded-card bg-raised p-4 [overflow-wrap:anywhere] lg:grid-cols-3 lg:items-start"
-                    >
-                      <div className="flex min-w-0 flex-col gap-1.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <StatusChip tone={changeKindTone(entry.changeKind)}>
-                            {CHANGE_KIND_LABELS[entry.changeKind]}
-                          </StatusChip>
-                          {entry.unitMismatchWarning && (
-                            <StatusChip tone="warning">{COMPARE_VIEW.unitChanged}</StatusChip>
-                          )}
-                        </div>
-                        <p className="text-label text-muted">{COMPARISON_SECTION_LABELS[entry.section]}</p>
-                        <p className="font-semibold text-text">
-                          {entry.entityCode ? `${entry.entityCode} · ` : ''}
-                          {entry.entityLabel}
-                        </p>
-                        <p className="text-label text-text">{formatCompareFieldLabel(entry.fieldPath)}</p>
-                      </div>
-
-                      <dl className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:col-span-2">
-                        <div className="min-w-0 rounded-card bg-surface p-3">
-                          <dt className="text-meta text-muted">{fromLabel}</dt>
-                          <dd
-                            className={`mt-1 whitespace-pre-line font-mono text-label tabular-nums ${
-                              entry.changeKind === 'modified' || entry.changeKind === 'removed'
-                                ? 'text-muted line-through'
-                                : 'text-text'
-                            }`}
-                          >
-                            {formatCompareValue(entry.fieldPath, entry.previousValue, entry.previousUnit)}
-                          </dd>
-                        </div>
-                        <div className="min-w-0 rounded-card bg-wash p-3">
-                          <dt className="text-meta text-muted">{toLabel}</dt>
-                          <dd className="mt-1 whitespace-pre-line font-mono text-label font-semibold text-text tabular-nums">
-                            {entry.changeKind === 'removed'
-                              ? 'Removed'
-                              : formatCompareValue(entry.fieldPath, entry.currentValue, entry.currentUnit)}
-                          </dd>
-                        </div>
-                      </dl>
-                    </li>
+                      entry={entry}
+                      layout="detailed"
+                      fromLabel={fromLabel}
+                      toLabel={toLabel}
+                    />
                   );
                 });
               })()}

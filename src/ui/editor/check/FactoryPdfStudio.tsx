@@ -253,6 +253,7 @@ export function FactoryPdfStudio({
   const [zoomPercent, setZoomPercent] = useState<75 | 100 | 125 | 150>(100);
   const [showPageText, setShowPageText] = useState(false);
   const [warningsOpen, setWarningsOpen] = useState(false);
+  const readinessTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [pageText, setPageText] = useState<{
     page: number;
     version: number;
@@ -895,6 +896,7 @@ export function FactoryPdfStudio({
 
         {readinessBreakdown && (
           <button
+            ref={readinessTriggerRef}
             type="button"
             data-testid="pdf-readiness-trigger"
             aria-expanded={warningsOpen}
@@ -922,7 +924,14 @@ export function FactoryPdfStudio({
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-label text-muted">{PDF_STUDIO.warningsHelp}</p>
-            <Button size="small" variant="quiet" onPress={() => setWarningsOpen(false)}>
+            <Button
+              size="small"
+              variant="quiet"
+              onPress={() => {
+                setWarningsOpen(false);
+                readinessTriggerRef.current?.focus();
+              }}
+            >
               Close
             </Button>
           </div>

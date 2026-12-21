@@ -254,3 +254,99 @@ test('Check and send jumps from missing item, confirms version restore, submits 
   await expect(withdrawDialog).toBeHidden();
   await expect(page.getByTestId('customer-submission-row-1')).toContainText('Withdrawn');
 });
+
+test('saved revision buttons expose revision labels, rollback preview uses semantic diff and h3, and repeat Compare moves heading focus', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'Full revision accessibility check once is enough');
+  test.setTimeout(90_000);
+  await signInAs(page, 'customer_alpha');
+  const pack = await makePack(page, 'Rollback A11y Hoodie V1');
+
+  // Create two saved revision snapshots and then update the working draft so both diffs have visible field changes
+  const saveRev1 = await page.request.put(`/api/v1/projects/${pack.id}`, {
+    headers: devHeaders('customer_alpha'),
+    data: {
+      project: { ...pack, style: { ...pack.style, styleName: 'Rollback A11y Hoodie V1' } },
+      expectedUpdatedAt: pack.updatedAt,
+      saveRevisionSnapshot: true,
+      revisionNotes: 'Proto 1 baseline',
+    },
+  });
+  expect(saveRev1.ok(), await saveRev1.text()).toBe(true);
+  const rev1Proj = ((await saveRev1.json()) as { project: TechPackProject }).project;
+
+  const saveRev2 = await page.request.put(`/api/v1/projects/${pack.id}`, {
+    headers: devHeaders('customer_alpha'),
+    data: {
+      project: { ...rev1Proj, style: { ...rev1Proj.style, styleName: 'Rollback A11y Hoodie V2' } },
+      expectedUpdatedAt: rev1Proj.updatedAt,
+      saveRevisionSnapshot: true,
+      revisionNotes: 'Proto 2 fit update',
+    },
+  });
+  expect(saveRev2.ok(), await saveRev2.text()).toBe(true);
+  const rev2Proj = ((await saveRev2.json()) as { project: TechPackProject }).project;
+
+  const updateDraft = await page.request.put(`/api/v1/projects/${pack.id}`, {
+    headers: devHeaders('customer_alpha'),
+    data: {
+      project: { ...rev2Proj, style: { ...rev2Proj.style, styleName: 'Rollback A11y Hoodie V3 Draft' } },
+      expectedUpdatedAt: rev2Proj.updatedAt,
+      saveRevisionSnapshot: false,
+    },
+  });
+  expect(updateDraft.ok(), await updateDraft.text()).toBe(true);
+
+  await openPack(page, pack.id);
+  await setView(page, 'simple');
+  await goToStep(page, 'Check and send');
+  await expect(page.getByTestId('customer-submission-studio')).toBeVisible();
+
+  // 1. Saved revision Compare and Restore buttons have unique revision-specific aria-labels starting with visible text
+  const compareRev1 = page.getByTestId(`btn-compare-revision-${rev1Proj.revisionNumber}`);
+  const compareRev2 = page.getByTestId(`btn-compare-revision-${rev2Proj.revisionNumber}`);
+  const restoreRev1 = page.getByTestId(`btn-restore-revision-${rev1Proj.revisionNumber}`);
+  await expect(compareRev1).toHaveAttribute(
+    'aria-label',
+    `Compare ${rev1Proj.revisionLabel} (Rev #${rev1Proj.revisionNumber})`,
+  );
+  await expect(compareRev2).toHaveAttribute(
+    'aria-label',
+    `Compare ${rev2Proj.revisionLabel} (Rev #${rev2Proj.revisionNumber})`,
+  );
+  await expect(restoreRev1).toHaveAttribute(
+    'aria-label',
+    `Restore ${rev1Proj.revisionLabel} (Rev #${rev1Proj.revisionNumber})`,
+  );
+
+  // 2. First Compare click opens panel and focuses its h3 heading; second Compare click while already open re-focuses it
+  await compareRev1.click();
+  const cmp = page.getByTestId('submission-comparison-view');
+  await expect(cmp).toBeVisible();
+  const cmpHeading = cmp.getByRole('heading', { level: 3, name: 'Compare two versions' });
+  await expect(cmpHeading).toBeFocused();
+  await expect(cmp.locator('dl dt').first()).toBeVisible();
+  await expect(cmp.locator('dl dd del').first()).toContainText('Rollback A11y Hoodie V1');
+  await expect(cmp.locator('dl dd ins').first()).toContainText('Rollback A11y Hoodie V3 Draft');
+
+  await compareRev2.focus();
+  await expect(compareRev2).toBeFocused();
+  await compareRev2.press('Enter');
+  await expect(cmpHeading).toBeFocused();
+  await expect(cmp.locator('dl dd del').first()).toContainText('Rollback A11y Hoodie V2');
+
+  // 3. Rollback confirmation dialog renders h3 preview heading and semantic <dl>/<dt>/<dd>/<del>/<ins>
+  await restoreRev1.click();
+  const restoreDialog = page.getByRole('dialog', { name: /Restore saved version/i });
+  await expect(restoreDialog).toBeVisible();
+  await expect(restoreDialog.getByRole('heading', { level: 3, name: 'What will change in your draft' })).toBeVisible();
+  const preview = restoreDialog.getByTestId('restore-diff-preview');
+  await preview.locator('details summary').first().click();
+  await expect(preview.locator('dl dt').first()).toHaveText('Before');
+  await expect(preview.locator('dl dd del').first()).toContainText('Rollback A11y Hoodie V3 Draft');
+  await expect(preview.locator('dl dd ins').first()).toContainText('Rollback A11y Hoodie V1');
+  expect(await axeViolations(page, ['[role="dialog"]']), 'Restore dialog axe').toEqual([]);
+  await restoreDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(restoreDialog).toBeHidden();
+});
