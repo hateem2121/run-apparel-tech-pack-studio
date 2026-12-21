@@ -1,19 +1,16 @@
 import { Languages, Redo2, Undo2 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { hasMixedPomUnits } from '../domain/categories';
 import type { FactoryComment } from '../domain/factoryCommentSchemas';
 import { PORTAL_LANGUAGES, type PortalLanguageCode } from '../domain/factoryTranslation';
-import { convertPomUnit, recalculateAllProjectPoms } from '../domain/measurementEngine';
 import type { DraftConflict } from '../domain/mergeProjectDraft';
-import {
-  type EditingMode,
-  IMPORTED_EXTRA_FIELDS_SECTION_ID,
-  type MeasurementUnit,
-  type PointOfMeasure,
-  type ProjectAssetRecord,
-  type ProjectRevisionSummary,
-  type SubmissionSnapshotSummary,
-  type TechPackProject,
+import { hasMixedPomUnits, IMPORTED_EXTRA_FIELDS_SECTION_ID } from '../domain/projectHelpers';
+import type {
+  EditingMode,
+  MeasurementUnit,
+  ProjectAssetRecord,
+  ProjectRevisionSummary,
+  SubmissionSnapshotSummary,
+  TechPackProject,
 } from '../domain/schemas';
 import type { FeedbackSection } from '../domain/submissionWorkflowSchemas';
 import type { TemplateMigrationDiffReport } from '../domain/templateEngine';
@@ -47,6 +44,18 @@ import { StyleStep } from '../ui/editor/style/StyleStep';
 import { measurementLayoutFromMode, useMeasurementLayout } from '../ui/editor/viewPreference';
 import type { HelpTab } from '../ui/shell/helpContent';
 import { focusWithoutScroll, isElementFocusableAfterFlush } from '../ui/shell/useRouteAccessibility';
+
+type MeasurementEngineModule = typeof import('../domain/measurementEngine');
+let measurementEngineModule: MeasurementEngineModule | null = null;
+let measurementEngineLoad: Promise<MeasurementEngineModule> | null = null;
+const loadMeasurementEngine = () =>
+  (measurementEngineLoad ??= import('../domain/measurementEngine').then(
+    (module) => (measurementEngineModule = module),
+    (error) => {
+      measurementEngineLoad = null;
+      throw error;
+    },
+  ));
 
 const LazyMeasurementStep = React.lazy(() =>
   import('../ui/editor/measurements/MeasurementStep').then((module) => ({ default: module.MeasurementStep })),
@@ -446,23 +455,39 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
     setMeasurementLayout(measurementLayoutFromMode(nextMode));
   };
 
-  const updateGrading = (poms: PointOfMeasure[], sizes = project.sizeSystem.sizes, nowIso = new Date().toISOString()) =>
-    recalculateAllProjectPoms(poms, sizes, activeActor.userId, project.revisionNumber, nowIso).poms;
-
   const mixedUnits = hasMixedPomUnits(project);
+
+  const applyConvertProjectUnit = (engine: MeasurementEngineModule, nextUnit: MeasurementUnit) => {
+    const current = projectRef.current;
+    if (isReadOnly || (nextUnit === current.baseMeasurementUnit && !hasMixedPomUnits(current))) return;
+    const nowIso = new Date().toISOString();
+    const convertedPoms = current.pointsOfMeasure.map((pom) =>
+      pom.unit === nextUnit
+        ? pom
+        : engine.convertPomUnit(pom, nextUnit, activeActor.userId, current.revisionNumber, nowIso),
+    );
+    const recalculatedPoms = engine.recalculateAllProjectPoms(
+      convertedPoms,
+      current.sizeSystem.sizes,
+      activeActor.userId,
+      current.revisionNumber,
+      nowIso,
+    ).poms;
+    changeDraft({
+      ...current,
+      baseMeasurementUnit: nextUnit,
+      pointsOfMeasure: recalculatedPoms,
+      updatedAt: nowIso,
+    });
+  };
 
   const handleConvertProjectUnit = (nextUnit: MeasurementUnit) => {
     if (isReadOnly || (nextUnit === project.baseMeasurementUnit && !mixedUnits)) return;
-    const nowIso = new Date().toISOString();
-    const convertedPoms = project.pointsOfMeasure.map((pom) =>
-      pom.unit === nextUnit ? pom : convertPomUnit(pom, nextUnit, activeActor.userId, project.revisionNumber, nowIso),
-    );
-    changeDraft({
-      ...project,
-      baseMeasurementUnit: nextUnit,
-      pointsOfMeasure: updateGrading(convertedPoms, project.sizeSystem.sizes, nowIso),
-      updatedAt: nowIso,
-    });
+    if (measurementEngineModule) {
+      applyConvertProjectUnit(measurementEngineModule, nextUnit);
+      return;
+    }
+    void loadMeasurementEngine().then((engine) => applyConvertProjectUnit(engine, nextUnit));
   };
 
   const handlePreviewTemplateMigration = async () => {
