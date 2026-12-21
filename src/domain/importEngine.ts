@@ -3553,16 +3553,25 @@ export function buildImportPreviewPlan(params: {
       'Unit confirmation required: please explicitly confirm the source measurement unit (cm, mm, or in) before importing Points of Measure.',
     );
   }
-  const codesBySourceRow = new Map(
-    codeColumn === undefined
-      ? []
-      : sheet.rows.flatMap((row) => {
-          const code = row.cells.find((cell) => cell.colIndex === codeColumn)?.rawValue.trim();
-          return code
-            ? [[row.rowIndex, measurementImport ? measurementCodeKey(code) : code.toUpperCase()] as const]
-            : [];
-        }),
-  );
+  const rowCellsByCol: Map<number, ExtractedCell>[] = sheet.rows.map((row) => {
+    const cellsByCol = new Map<number, ExtractedCell>();
+    for (const cell of row.cells) {
+      if (!cellsByCol.has(cell.colIndex)) {
+        cellsByCol.set(cell.colIndex, cell);
+      }
+    }
+    return cellsByCol;
+  });
+  const codesBySourceRow = new Map<number, string>();
+  if (codeColumn !== undefined) {
+    for (let i = 0; i < sheet.rows.length; i += 1) {
+      const row = sheet.rows[i];
+      const code = rowCellsByCol[i].get(codeColumn)?.rawValue.trim();
+      if (code) {
+        codesBySourceRow.set(row.rowIndex, measurementImport ? measurementCodeKey(code) : code.toUpperCase());
+      }
+    }
+  }
   const explicitCodes = new Set(codesBySourceRow.values());
   const measurementRows = measurementImport ? project.pointsOfMeasure : [];
   const measurementCodeGroups = groupMeasurementCodes(measurementRows);
@@ -3625,11 +3634,58 @@ export function buildImportPreviewPlan(params: {
       ?.fields.map((field) => [field.id, field]),
   );
 
-  for (const row of sheet.rows) {
+  const baseSizeCode =
+    project.sizeSystem.sizes.find((s) => s.isBaseSize)?.code ?? project.sizeSystem.sizes[0]?.code ?? 'M';
+  const pomSizeColumnRules = mappingConfig.columnRules.filter(
+    (rule): rule is ColumnMappingRule & { targetSizeCode: string } =>
+      rule.targetField === 'pom_size_column' && Boolean(rule.targetSizeCode),
+  );
+
+  const materialsByNormalizedCode = new Map<string, MaterialSpec[]>();
+  const materialsById = new Map<string, MaterialSpec>();
+  if (mappingConfig.targetDomain === 'bom') {
+    for (const material of project.materials ?? []) {
+      if (!materialsById.has(material.id)) {
+        materialsById.set(material.id, material);
+      }
+      const normalizedCode = normalizeMaterialCode(material.materialCode);
+      const group = materialsByNormalizedCode.get(normalizedCode);
+      if (group) {
+        group.push(material);
+      } else {
+        materialsByNormalizedCode.set(normalizedCode, [material]);
+      }
+    }
+  }
+
+  const labelsByBaseKey = new Map<string, LabelPackagingSpec>();
+  const labelsByBaseKeyAndPlacement = new Map<string, Map<string, LabelPackagingSpec>>();
+  if (mappingConfig.targetDomain === 'labels_packaging') {
+    for (const item of project.labelPackagingSpecs ?? []) {
+      const baseKey =
+        item.type === 'custom_label' ? `custom_label:${(item.customLabelTypeLabel ?? '').toLowerCase()}` : item.type;
+      if (!labelsByBaseKey.has(baseKey)) {
+        labelsByBaseKey.set(baseKey, item);
+      }
+      const placementLower = item.placement.toLowerCase();
+      let byPlacement = labelsByBaseKeyAndPlacement.get(baseKey);
+      if (!byPlacement) {
+        byPlacement = new Map();
+        labelsByBaseKeyAndPlacement.set(baseKey, byPlacement);
+      }
+      if (!byPlacement.has(placementLower)) {
+        byPlacement.set(placementLower, item);
+      }
+    }
+  }
+
+  for (let rowIdx = 0; rowIdx < sheet.rows.length; rowIdx += 1) {
+    const row = sheet.rows[rowIdx];
     if (selectedSet && !selectedSet.has(row.rowIndex)) {
       continue;
     }
 
+    const cellsByCol = rowCellsByCol[rowIdx];
     const rowValidationErrors: string[] = [];
     const rowValidationWarnings: string[] = [];
     const fieldDiffs: ReconciledFieldDiff[] = [];
@@ -3639,18 +3695,12 @@ export function buildImportPreviewPlan(params: {
       rowValidationWarnings.push(`Source row ${row.rowIndex + 1} was hidden in the original spreadsheet.`);
     }
 
-    const getMappedCell = (targetField: ColumnMappingTargetField): ExtractedCell | undefined => {
-      for (const cell of row.cells) {
-        const rule = ruleByCol.get(cell.colIndex);
-        if (rule && rule.targetField === targetField) {
-          return cell;
-        }
-      }
-      return undefined;
-    };
-
+    const mappedCellByTarget = new Map<ColumnMappingTargetField, ExtractedCell>();
     for (const cell of row.cells) {
       const rule = ruleByCol.get(cell.colIndex);
+      if (rule && !mappedCellByTarget.has(rule.targetField)) {
+        mappedCellByTarget.set(rule.targetField, cell);
+      }
       if (!rule || rule.targetField === 'unmapped_ignore') {
         if (cell.rawValue.trim().length > 0) {
           unmappedCells.push({
@@ -3666,6 +3716,9 @@ export function buildImportPreviewPlan(params: {
         );
       }
     }
+
+    const getMappedCell = (targetField: ColumnMappingTargetField): ExtractedCell | undefined =>
+      mappedCellByTarget.get(targetField);
 
     const makeProvenance = (
       cell: ExtractedCell | undefined,
@@ -4032,9 +4085,6 @@ export function buildImportPreviewPlan(params: {
       }
 
       // Size columns & Base Size Value
-      const baseSizeCode =
-        project.sizeSystem.sizes.find((s) => s.isBaseSize)?.code ?? project.sizeSystem.sizes[0]?.code ?? 'M';
-
       const addBaseSizeDiff = (conv: ReturnType<typeof convertNumCell>) => {
         if (conv.normalized === null) return;
         const exBaseVal = existingPom?.baseSizeValue.value ?? null;
@@ -4058,38 +4108,36 @@ export function buildImportPreviewPlan(params: {
       };
 
       let baseSizeHandled = false;
-      for (const rule of mappingConfig.columnRules) {
-        if (rule.targetField === 'pom_size_column' && rule.targetSizeCode) {
-          const szCell = row.cells.find((c) => c.colIndex === rule.sourceColIndex);
-          if (!szCell?.rawValue.trim()) continue;
-          const szCode = rule.targetSizeCode;
-          const conv = convertNumCell(szCell, `Size ${szCode}`);
-          if (conv.normalized === null) continue;
+      for (const rule of pomSizeColumnRules) {
+        const szCell = cellsByCol.get(rule.sourceColIndex);
+        if (!szCell?.rawValue.trim()) continue;
+        const szCode = rule.targetSizeCode;
+        const conv = convertNumCell(szCell, `Size ${szCode}`);
+        if (conv.normalized === null) continue;
 
-          const exTraceable = szCode === baseSizeCode ? existingPom?.baseSizeValue : existingPom?.gradedValues[szCode];
-          const exVal = exTraceable?.value ?? null;
-          const isDiff = exVal !== null && exVal !== conv.normalized;
-          const wasVerified = exTraceable !== undefined && exTraceable.verificationStatus !== 'unverified';
-          if (isDiff) hasConflict = true;
-          if (isDiff && wasVerified) invalidatesVerifiedData = true;
+        const exTraceable = szCode === baseSizeCode ? existingPom?.baseSizeValue : existingPom?.gradedValues[szCode];
+        const exVal = exTraceable?.value ?? null;
+        const isDiff = exVal !== null && exVal !== conv.normalized;
+        const wasVerified = exTraceable !== undefined && exTraceable.verificationStatus !== 'unverified';
+        if (isDiff) hasConflict = true;
+        if (isDiff && wasVerified) invalidatesVerifiedData = true;
 
-          fieldDiffs.push({
-            fieldKey: `size:${szCode}`,
-            fieldLabel: `Size ${szCode} [${effectiveTargetUnit}]`,
-            existingValue: exVal,
-            incomingRawValue: conv.raw,
-            incomingNormalizedValue: conv.normalized,
-            unitConversionApplied: conv.conversionNote,
-            hasConflictWithExisting: isDiff,
-            invalidatesPriorVerification: isDiff && wasVerified,
-            priorVerificationStatus: exTraceable?.verificationStatus,
-            provenance: conv.provenance,
-          });
+        fieldDiffs.push({
+          fieldKey: `size:${szCode}`,
+          fieldLabel: `Size ${szCode} [${effectiveTargetUnit}]`,
+          existingValue: exVal,
+          incomingRawValue: conv.raw,
+          incomingNormalizedValue: conv.normalized,
+          unitConversionApplied: conv.conversionNote,
+          hasConflictWithExisting: isDiff,
+          invalidatesPriorVerification: isDiff && wasVerified,
+          priorVerificationStatus: exTraceable?.verificationStatus,
+          provenance: conv.provenance,
+        });
 
-          if (szCode === baseSizeCode) {
-            baseSizeHandled = true;
-            addBaseSizeDiff(conv);
-          }
+        if (szCode === baseSizeCode) {
+          baseSizeHandled = true;
+          addBaseSizeDiff(conv);
         }
       }
 
@@ -4470,14 +4518,13 @@ export function buildImportPreviewPlan(params: {
       }
       if (materialCell?.rawValue.trim()) {
         const materialCode = materialCell.rawValue.trim();
-        const matches = (project.materials ?? []).filter(
-          (material) => normalizeMaterialCode(material.materialCode) === normalizeMaterialCode(materialCode),
-        );
+        const matches = materialsByNormalizedCode.get(normalizeMaterialCode(materialCode)) ?? [];
         if (matches.length === 1) {
           const material = matches[0];
           const existingCode =
-            project.materials?.find((item) => item.id === existingBom?.materialId)?.materialCode ??
-            existingBom?.materialCode;
+            (existingBom?.materialId !== undefined
+              ? materialsById.get(existingBom.materialId)?.materialCode
+              : undefined) ?? existingBom?.materialCode;
           const isDiff = Boolean(existingBom && existingBom.materialId !== material.id);
           if (isDiff) hasConflict = true;
           if (isDiff && partWasChecked) invalidatesVerifiedData = true;
@@ -5153,14 +5200,13 @@ export function buildImportPreviewPlan(params: {
             type: 'custom_label' as LabelPackagingType,
             customLabelTypeLabel: rawPlacement || `Label ${row.rowIndex + 1}`,
           };
-      const existingLabel = (project.labelPackagingSpecs ?? []).find(
-        (item) =>
-          item.type === normalizedType.type &&
-          (normalizedType.type !== 'custom_label' ||
-            (item.customLabelTypeLabel ?? '').toLowerCase() ===
-              (normalizedType.customLabelTypeLabel ?? '').toLowerCase()) &&
-          (!rawPlacement || item.placement.toLowerCase() === rawPlacement.toLowerCase()),
-      );
+      const labelBaseKey =
+        normalizedType.type === 'custom_label'
+          ? `custom_label:${(normalizedType.customLabelTypeLabel ?? '').toLowerCase()}`
+          : normalizedType.type;
+      const existingLabel = rawPlacement
+        ? labelsByBaseKeyAndPlacement.get(labelBaseKey)?.get(rawPlacement.toLowerCase())
+        : labelsByBaseKey.get(labelBaseKey);
 
       let invalidatesVerifiedData = false;
       const existingLabelVerified = Boolean(
@@ -5722,6 +5768,18 @@ function makeImportedTraceableString(
   };
 }
 
+function indexByFirstKey<T>(items: readonly T[] | undefined, getKey: (item: T) => string): Map<string, T> {
+  const map = new Map<string, T>();
+  if (!items) return map;
+  for (const item of items) {
+    const key = getKey(item);
+    if (!map.has(key)) {
+      map.set(key, item);
+    }
+  }
+  return map;
+}
+
 export function applyImportPlanToProject(params: {
   actor: ActorIdentity;
   project: TechPackProject;
@@ -5746,8 +5804,41 @@ export function applyImportPlanToProject(params: {
     throw new Error('Cannot commit measurement import without explicit source unit confirmation (cm, mm, or in).');
   }
 
-  const nowIso = new Date().toISOString();
   const cloned: TechPackProject = JSON.parse(JSON.stringify(project));
+  return applyImportPlanToClonedProject({
+    actor,
+    cloned,
+    parsedDoc,
+    previewPlan,
+    commitRequest,
+  });
+}
+
+function applyImportPlanToClonedProject(params: {
+  actor: ActorIdentity;
+  cloned: TechPackProject;
+  parsedDoc: ParsedImportDocument;
+  previewPlan: ImportPreviewPlan;
+  commitRequest: ImportCommitRequest;
+}): {
+  updatedProject: TechPackProject;
+  acceptedRecordsCount: number;
+  rejectedRecordsCount: number;
+  appliedChangesSummary: string[];
+} {
+  const { actor, cloned, parsedDoc, previewPlan, commitRequest } = params;
+
+  if (!commitRequest.userConfirmedCommit) {
+    throw new Error('Explicit user confirmation is required before committing an import plan.');
+  }
+  if (previewPlan.blockingErrors.length > 0) {
+    throw new Error(`Cannot commit import plan with blocking errors: ${previewPlan.blockingErrors.join(' ')}`);
+  }
+  if (!previewPlan.unitConfirmed && previewPlan.targetDomain === 'measurements_pom') {
+    throw new Error('Cannot commit measurement import without explicit source unit confirmation (cm, mm, or in).');
+  }
+
+  const nowIso = new Date().toISOString();
   const appliedChangesSummary: string[] = [];
   let acceptedRecordsCount = 0;
   let rejectedRecordsCount = 0;
@@ -5831,10 +5922,47 @@ export function applyImportPlanToProject(params: {
 
   const baseSizeCode =
     cloned.sizeSystem.sizes.find((s) => s.isBaseSize)?.code ?? cloned.sizeSystem.sizes[0]?.code ?? 'M';
+  const priorSizeCodes = new Set(cloned.sizeSystem.sizes.map((size) => size.code));
+  const sizeCodesSet = new Set(priorSizeCodes);
   const measurementCodes = groupMeasurementCodes(
     previewPlan.targetDomain === 'measurements_pom' ? cloned.pointsOfMeasure : [],
   );
   const addedMeasurementCodes = new Set<string>();
+
+  const pomsById =
+    previewPlan.targetDomain === 'measurements_pom'
+      ? indexByFirstKey(cloned.pointsOfMeasure, (p) => p.id)
+      : new Map<string, PointOfMeasure>();
+  const materialsById =
+    previewPlan.targetDomain === 'materials'
+      ? indexByFirstKey(cloned.materials, (m) => m.id)
+      : new Map<string, MaterialSpec>();
+  const materialsByCode =
+    previewPlan.targetDomain === 'bom'
+      ? indexByFirstKey(cloned.materials, (m) => m.materialCode)
+      : new Map<string, MaterialSpec>();
+  const bomEntriesById =
+    previewPlan.targetDomain === 'bom' ? indexByFirstKey(cloned.bomEntries, (b) => b.id) : new Map<string, BomEntry>();
+  const constructionById =
+    previewPlan.targetDomain === 'construction'
+      ? indexByFirstKey(cloned.constructionSpecs, (op) => op.id)
+      : new Map<string, ConstructionSpec>();
+  const colorwaysById =
+    previewPlan.targetDomain === 'colorways'
+      ? indexByFirstKey(cloned.colorways, (c) => c.id)
+      : new Map<string, ColorwayVariant>();
+  const decorationsById =
+    previewPlan.targetDomain === 'artwork_decoration'
+      ? indexByFirstKey(cloned.decorationSpecs, (d) => d.id)
+      : new Map<string, DecorationSpec>();
+  const labelsById =
+    previewPlan.targetDomain === 'labels_packaging'
+      ? indexByFirstKey(cloned.labelPackagingSpecs, (l) => l.id)
+      : new Map<string, LabelPackagingSpec>();
+  const qualityById =
+    previewPlan.targetDomain === 'quality'
+      ? indexByFirstKey(cloned.qualityRequirements, (q) => q.id)
+      : new Map<string, QualityTestRequirement>();
 
   for (const record of previewPlan.records) {
     const effectiveAction = commitRequest.rowActionOverrides[String(record.recordIndex)] ?? record.userSelectedAction;
@@ -5930,8 +6058,10 @@ export function applyImportPlanToProject(params: {
       continue;
     }
 
+    const diffByKey = indexByFirstKey(record.fieldDiffs, (diff) => diff.fieldKey);
+    const getDiff = (key: string) => diffByKey.get(key);
+
     if (previewPlan.targetDomain === 'measurements_pom') {
-      const getDiff = (key: string) => record.fieldDiffs.find((d) => d.fieldKey === key);
       const nameDiff = getDiff('name');
       const methodDiff = getDiff('measurementMethod');
       const tolMinusDiff = getDiff('toleranceMinus');
@@ -5943,7 +6073,7 @@ export function applyImportPlanToProject(params: {
       // Ensure any new size codes from the imported sheet exist in cloned.sizeSystem.sizes
       for (const sd of sizeDiffs) {
         const szCode = sd.fieldKey.replace(/^size:/, '');
-        if (!cloned.sizeSystem.sizes.some((s) => s.code === szCode)) {
+        if (!sizeCodesSet.has(szCode)) {
           cloned.sizeSystem.sizes.push({
             id: `sz_imp_${szCode.toLowerCase()}`,
             code: szCode,
@@ -5952,12 +6082,11 @@ export function applyImportPlanToProject(params: {
             isBaseSize: cloned.sizeSystem.sizes.length === 0,
             applicable: true,
           });
+          sizeCodesSet.add(szCode);
         }
       }
 
-      const existingPom = record.existingEntityId
-        ? cloned.pointsOfMeasure.find((p) => p.id === record.existingEntityId)
-        : undefined;
+      const existingPom = record.existingEntityId ? pomsById.get(record.existingEntityId) : undefined;
       const measurementUnit = record.measurementUnit ?? previewPlan.targetProjectUnit;
       if (
         (existingPom && effectiveAction === 'update_existing' && existingPom.unit !== measurementUnit) ||
@@ -6146,6 +6275,7 @@ export function applyImportPlanToProject(params: {
         };
 
         cloned.pointsOfMeasure.push(newPom);
+        if (!pomsById.has(newPom.id)) pomsById.set(newPom.id, newPom);
         changedMeasurementCodes.add(newPom.pomCode);
         acceptedRecordsCount += 1;
         appliedChangesSummary.push(`Added POM "${newPom.pomCode} — ${newPom.name}"`);
@@ -6155,7 +6285,6 @@ export function applyImportPlanToProject(params: {
 
     if (previewPlan.targetDomain === 'materials') {
       cloned.materials = cloned.materials ?? [];
-      const getDiff = (key: string) => record.fieldDiffs.find((d) => d.fieldKey === key);
       const gsmDiff = getDiff('weightGsm');
       const widthDiff = getDiff('cuttableWidthCm');
       const compDiff = getDiff('fiberComposition');
@@ -6176,9 +6305,7 @@ export function applyImportPlanToProject(params: {
               ? 'nonwoven'
               : 'not_applicable';
 
-      const existingMat = record.existingEntityId
-        ? cloned.materials.find((m) => m.id === record.existingEntityId)
-        : undefined;
+      const existingMat = record.existingEntityId ? materialsById.get(record.existingEntityId) : undefined;
 
       if (existingMat && effectiveAction === 'update_existing') {
         existingMat.materialName = record.entityDisplayName;
@@ -6276,6 +6403,7 @@ export function applyImportPlanToProject(params: {
           notes: `Imported from ${parsedDoc.fileName} (${record.sourceLocationLabel})`,
         };
         cloned.materials.push(newMat);
+        if (!materialsById.has(newMat.id)) materialsById.set(newMat.id, newMat);
         acceptedRecordsCount += 1;
         appliedChangesSummary.push(`Added Material "${newMat.materialCode} — ${newMat.materialName}"`);
       }
@@ -6283,23 +6411,17 @@ export function applyImportPlanToProject(params: {
     }
 
     if (previewPlan.targetDomain === 'bom') {
-      const getDiff = (key: string) => record.fieldDiffs.find((d) => d.fieldKey === key);
       const placeDiff = getDiff('placement');
       const category = BomComponentCategorySchema.safeParse(getDiff('componentCategory')?.incomingNormalizedValue);
       const incomingMaterialCode = getDiff('materialCode')?.incomingNormalizedValue;
-      const material =
-        typeof incomingMaterialCode === 'string'
-          ? cloned.materials?.find((item) => item.materialCode === incomingMaterialCode)
-          : undefined;
+      const material = typeof incomingMaterialCode === 'string' ? materialsByCode.get(incomingMaterialCode) : undefined;
       const qtyDiff = getDiff('consumptionPerUnit');
       const wasteDiff = getDiff('wastagePct');
       const suppDiff = getDiff('supplier');
       const notesDiff = getDiff('notes');
       const unit = BomConsumptionUnitSchema.safeParse(getDiff('unit')?.incomingNormalizedValue);
 
-      const existingBom = record.existingEntityId
-        ? cloned.bomEntries.find((b) => b.id === record.existingEntityId)
-        : undefined;
+      const existingBom = record.existingEntityId ? bomEntriesById.get(record.existingEntityId) : undefined;
 
       if (existingBom && effectiveAction === 'update_existing') {
         existingBom.componentName = record.entityDisplayName;
@@ -6393,6 +6515,7 @@ export function applyImportPlanToProject(params: {
               : `Imported from ${parsedDoc.fileName}`,
         };
         cloned.bomEntries.push(newBom);
+        if (!bomEntriesById.has(newBom.id)) bomEntriesById.set(newBom.id, newBom);
         acceptedRecordsCount += 1;
         appliedChangesSummary.push(`Added BOM item "${newBom.partCode} — ${newBom.componentName}"`);
       }
@@ -6401,8 +6524,8 @@ export function applyImportPlanToProject(params: {
 
     if (previewPlan.targetDomain === 'construction') {
       const existingOp =
-        effectiveAction === 'update_existing'
-          ? cloned.constructionSpecs.find((op) => op.id === record.existingEntityId)
+        effectiveAction === 'update_existing' && record.existingEntityId
+          ? constructionById.get(record.existingEntityId)
           : undefined;
       const operation: ConstructionSpec = existingOp ?? {
         id: `con_imp_${Date.now()}_${record.recordIndex}`,
@@ -6417,7 +6540,6 @@ export function applyImportPlanToProject(params: {
         workmanshipNote: '',
         standardReferenceNote: '',
       };
-      const getDiff = (key: string) => record.fieldDiffs.find((diff) => diff.fieldKey === key);
 
       for (const field of Object.keys(CONSTRUCTION_TEXT_LIMITS) as (keyof typeof CONSTRUCTION_TEXT_LIMITS)[]) {
         const value = getDiff(field)?.incomingNormalizedValue;
@@ -6451,7 +6573,10 @@ export function applyImportPlanToProject(params: {
         );
       }
       if (existingOp && record.invalidatesVerifiedData) operation.verificationStatus = 'unverified';
-      if (!existingOp) cloned.constructionSpecs.push(operation);
+      if (!existingOp) {
+        cloned.constructionSpecs.push(operation);
+        if (!constructionById.has(operation.id)) constructionById.set(operation.id, operation);
+      }
       acceptedRecordsCount += 1;
       appliedChangesSummary.push(
         `${existingOp ? 'Updated' : 'Added'} sewing operation "${operation.operationCode} — ${operation.areaOrSeam}"`,
@@ -6460,14 +6585,11 @@ export function applyImportPlanToProject(params: {
     }
 
     if (previewPlan.targetDomain === 'colorways') {
-      const getDiff = (key: string) => record.fieldDiffs.find((d) => d.fieldKey === key);
       const pantoneDiff = getDiff('pantoneRef');
       const hexDiff = getDiff('hexApproximation');
       const pickedStatus = ColorwayStatusSchema.safeParse(getDiff('colorwayStatus')?.incomingNormalizedValue);
 
-      const existingCw = record.existingEntityId
-        ? cloned.colorways.find((c) => c.id === record.existingEntityId)
-        : undefined;
+      const existingCw = record.existingEntityId ? colorwaysById.get(record.existingEntityId) : undefined;
 
       if (existingCw && effectiveAction === 'update_existing') {
         existingCw.name = record.entityDisplayName;
@@ -6506,7 +6628,9 @@ export function applyImportPlanToProject(params: {
                 pantoneDiff.provenance,
               )
             : newCw.pantoneOrColorRef;
-        cloned.colorways.push(updateColorwayReference(newCw, reference));
+        const createdCw = updateColorwayReference(newCw, reference);
+        cloned.colorways.push(createdCw);
+        if (!colorwaysById.has(createdCw.id)) colorwaysById.set(createdCw.id, createdCw);
         acceptedRecordsCount += 1;
         appliedChangesSummary.push(`Added Colorway "${newCw.code} — ${newCw.name}"`);
       }
@@ -6514,7 +6638,6 @@ export function applyImportPlanToProject(params: {
     }
 
     if (previewPlan.targetDomain === 'artwork_decoration') {
-      const getDiff = (key: string) => record.fieldDiffs.find((d) => d.fieldKey === key);
       const methodDiff = getDiff('method');
       const customMethodDiff = getDiff('customMethodLabel');
       const placementDiff = getDiff('placement');
@@ -6522,9 +6645,7 @@ export function applyImportPlanToProject(params: {
       const colorsDiff = getDiff('colorwayNote');
       const notesDiff = getDiff('productionNotes');
 
-      const existingArt = record.existingEntityId
-        ? cloned.decorationSpecs.find((d) => d.id === record.existingEntityId)
-        : undefined;
+      const existingArt = record.existingEntityId ? decorationsById.get(record.existingEntityId) : undefined;
 
       const parsedMethod = DecorationMethodSchema.safeParse(methodDiff?.incomingNormalizedValue);
       const nextColorsStr =
@@ -6594,6 +6715,7 @@ export function applyImportPlanToProject(params: {
           verificationStatus: 'unverified',
         };
         cloned.decorationSpecs.push(newArt);
+        if (!decorationsById.has(newArt.id)) decorationsById.set(newArt.id, newArt);
         acceptedRecordsCount += 1;
         appliedChangesSummary.push(`Added Artwork "${newArt.code} — ${newArt.name}"`);
       }
@@ -6601,7 +6723,6 @@ export function applyImportPlanToProject(params: {
     }
 
     if (previewPlan.targetDomain === 'labels_packaging') {
-      const getDiff = (key: string) => record.fieldDiffs.find((d) => d.fieldKey === key);
       const typeDiff = getDiff('type');
       const customTypeDiff = getDiff('customLabelTypeLabel');
       const materialDiff = getDiff('labelMaterial');
@@ -6612,9 +6733,7 @@ export function applyImportPlanToProject(params: {
       const dimensionsDiff = getDiff('dimensionsSpec');
       const notesDiff = getDiff('notes');
 
-      const existingLabel = record.existingEntityId
-        ? cloned.labelPackagingSpecs.find((l) => l.id === record.existingEntityId)
-        : undefined;
+      const existingLabel = record.existingEntityId ? labelsById.get(record.existingEntityId) : undefined;
       const parsedType = LabelPackagingSpecSchema.shape.type.safeParse(typeDiff?.incomingNormalizedValue);
 
       if (existingLabel && effectiveAction === 'update_existing') {
@@ -6687,6 +6806,7 @@ export function applyImportPlanToProject(params: {
               : `Imported from ${parsedDoc.fileName}`,
         };
         cloned.labelPackagingSpecs.push(newLabel);
+        if (!labelsById.has(newLabel.id)) labelsById.set(newLabel.id, newLabel);
         acceptedRecordsCount += 1;
         appliedChangesSummary.push(`Added Label/Packaging "${newLabel.type}"`);
       }
@@ -6694,7 +6814,6 @@ export function applyImportPlanToProject(params: {
     }
 
     if (previewPlan.targetDomain === 'quality') {
-      const getDiff = (key: string) => record.fieldDiffs.find((d) => d.fieldKey === key);
       const categoryDiff = getDiff('category');
       const specDiff = getDiff('requiredSpecification');
       const testDiff = getDiff('plannedTest');
@@ -6706,9 +6825,7 @@ export function applyImportPlanToProject(params: {
       if (!cloned.qualityRequirements) {
         cloned.qualityRequirements = [];
       }
-      const existingQc = record.existingEntityId
-        ? cloned.qualityRequirements.find((q) => q.id === record.existingEntityId)
-        : undefined;
+      const existingQc = record.existingEntityId ? qualityById.get(record.existingEntityId) : undefined;
       const parsedCategory = QualityRequirementCategorySchema.safeParse(categoryDiff?.incomingNormalizedValue);
 
       if (existingQc && effectiveAction === 'update_existing') {
@@ -6785,6 +6902,7 @@ export function applyImportPlanToProject(params: {
               : `Imported from ${parsedDoc.fileName}`,
         };
         cloned.qualityRequirements.push(newQc);
+        if (!qualityById.has(newQc.id)) qualityById.set(newQc.id, newQc);
         acceptedRecordsCount += 1;
         appliedChangesSummary.push(`Added Quality check "${newQc.code}"`);
       }
@@ -6793,7 +6911,7 @@ export function applyImportPlanToProject(params: {
 
     if (previewPlan.targetDomain === 'project_metadata') {
       const getStr = (key: string) => {
-        const val = record.fieldDiffs.find((d) => d.fieldKey === key)?.incomingNormalizedValue;
+        const val = getDiff(key)?.incomingNormalizedValue;
         return typeof val === 'string' ? val.trim() : '';
       };
       const nextCode = getStr('styleCode');
@@ -6830,13 +6948,12 @@ export function applyImportPlanToProject(params: {
     const linkedCodes = new Set(
       findLinkedFormulaCodes([...changedMeasurementCodes], indexFormulaDependents(cloned.pointsOfMeasure)),
     );
-    const priorSizeCodes = new Set(project.sizeSystem.sizes.map((size) => size.code));
     const addedSizes = cloned.sizeSystem.sizes.filter((size) => !priorSizeCodes.has(size.code));
     const { poms: recalculated } = recalculateAllProjectPoms(
       cloned.pointsOfMeasure,
       cloned.sizeSystem.sizes,
       actor.userId,
-      project.revisionNumber + 1,
+      cloned.revisionNumber + 1,
       nowIso,
     );
     const changedLinkedCodes = new Set<string>();
@@ -7024,9 +7141,9 @@ export function applyBatchImportPlanToProject(params: {
 
   for (const sheetPlan of batchPreviewPlan.sheetPlans) {
     const overrides = commitRequest.rowActionOverridesBySheet[sheetPlan.sheetId] ?? {};
-    const sheetResult = applyImportPlanToProject({
+    const sheetResult = applyImportPlanToClonedProject({
       actor,
-      project: currentProject,
+      cloned: currentProject,
       parsedDoc,
       previewPlan: sheetPlan.previewPlan,
       commitRequest: {
