@@ -21,9 +21,7 @@ function useMemoryStorage(): Map<string, string> {
   return items;
 }
 
-const { readEditorView, writeEditorView, readMeasurementLayout, writeMeasurementLayout } = await import(
-  '../ui/editor/viewPreference.ts'
-);
+const { readMeasurementLayout, writeMeasurementLayout } = await import('../ui/editor/viewPreference.ts');
 const { parseMeasureInput } = await import('../ui/components/measureInput.ts');
 const { fleschKincaidGrade, countSyllables } = await import('../ui/copy/readingLevel.ts');
 const { TERMS, HELP, termLabel } = await import('../ui/copy/terms.ts');
@@ -94,37 +92,6 @@ test('a negative number needs permission', () => {
 });
 const { saveWorkspacePreferences } = await import('../services/draftRecoveryService.ts');
 
-test('readEditorView falls back to the pack’s old setting', () => {
-  useMemoryStorage();
-  assert.equal(readEditorView('u1', 'professional'), 'expert');
-  assert.equal(readEditorView('u1', 'guided'), 'simple');
-  assert.equal(readEditorView('u1'), 'simple');
-});
-
-test('writeEditorView keeps one choice per person', () => {
-  useMemoryStorage();
-  writeEditorView('u1', 'expert');
-  assert.equal(readEditorView('u1'), 'expert');
-  assert.equal(readEditorView('u2'), 'simple');
-  // A person's own choice beats the pack's old setting.
-  assert.equal(readEditorView('u1', 'guided'), 'expert');
-});
-
-test('other layout settings keep the view choice', () => {
-  useMemoryStorage();
-  writeEditorView('u1', 'expert');
-  saveWorkspacePreferences({ tableDensity: 'comfortable' });
-  assert.equal(readEditorView('u1'), 'expert');
-});
-
-test('a damaged stored value falls back to simple', () => {
-  const items = useMemoryStorage();
-  items.set('run_tp_workspace_prefs_v1', JSON.stringify({ editorViewByUser: { u1: 'banana' } }));
-  assert.equal(readEditorView('u1'), 'simple');
-  items.set('run_tp_workspace_prefs_v1', '{not json');
-  assert.equal(readEditorView('u1'), 'simple');
-});
-
 test('readMeasurementLayout seeds from legacy editorViewByUser and project editingMode', () => {
   const items = useMemoryStorage();
   assert.equal(readMeasurementLayout('u1', 'professional'), 'table');
@@ -146,7 +113,7 @@ test('writeMeasurementLayout persists independently from editorViewByUser and su
   assert.equal(readMeasurementLayout('u1', 'guided'), 'table');
   assert.equal(readMeasurementLayout('u2'), 'cards');
   // Legacy editorViewByUser is not mutated when Step 2 layout changes.
-  assert.equal(readEditorView('u1'), 'simple');
+  assert.deepEqual(JSON.parse(items.get('run_tp_workspace_prefs_v1') ?? '{}').editorViewByUser, { u1: 'simple' });
 
   saveWorkspacePreferences({ tableDensity: 'comfortable' });
   assert.equal(readMeasurementLayout('u1'), 'table');

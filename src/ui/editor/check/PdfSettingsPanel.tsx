@@ -256,6 +256,95 @@ export function PdfSettingsPanel({
             )}
           </div>
 
+          <div className="flex flex-col gap-3 rounded-card bg-surface p-4" data-testid="pdf-automated-changelog-card">
+            <div className="flex flex-col gap-0.5">
+              <h4 className="text-label font-bold text-text">{PDF_STUDIO.changelogHeading}</h4>
+              <p className="text-label text-muted">{PDF_STUDIO.changelogHelp}</p>
+            </div>
+            {(() => {
+              const baselineOptions: Array<{ ref: string; label: string }> = [];
+              if (!isExternalStaffSnapshotReader) {
+                for (const rev of revisions) {
+                  baselineOptions.push({
+                    ref: `revision:${rev.id}`,
+                    label: `${rev.revisionLabel} (Rev #${rev.revisionNumber})`,
+                  });
+                }
+              }
+              submissions.forEach((sub, idx) => {
+                baselineOptions.push({
+                  ref: `submission:${sub.id}`,
+                  label: `Round #${submissions.length - idx} · Rev ${sub.submittedRevision}`,
+                });
+              });
+
+              if (baselineOptions.length === 0) {
+                return <p className="text-label text-muted">{PDF_STUDIO.changelogNoBaselines}</p>;
+              }
+
+              const currentSourceRef =
+                sourceType === 'revision_snapshot' && sourceReferenceId
+                  ? `revision:${sourceReferenceId}`
+                  : sourceType === 'submitted_snapshot' && sourceReferenceId
+                    ? `submission:${sourceReferenceId}`
+                    : null;
+              const defaultBaseline =
+                baselineOptions.find((opt) => opt.ref !== currentSourceRef)?.ref ?? baselineOptions[0]?.ref;
+              const selectedBaseline =
+                config.changelogBaselineRef && baselineOptions.some((o) => o.ref === config.changelogBaselineRef)
+                  ? config.changelogBaselineRef
+                  : defaultBaseline;
+
+              return (
+                <>
+                  <CheckboxRow
+                    label={PDF_STUDIO.changelogToggle}
+                    isSelected={Boolean(config.includeAutomatedChangelog)}
+                    onChange={(checked) => {
+                      const nextSections = checked
+                        ? config.sections.map((sec) =>
+                            sec.sectionId === 'revisions' ? { ...sec, included: true } : sec,
+                          )
+                        : config.sections;
+                      onChangeConfig(
+                        {
+                          ...config,
+                          includeAutomatedChangelog: checked,
+                          changelogBaselineRef: checked ? selectedBaseline : config.changelogBaselineRef,
+                          sections: nextSections,
+                        },
+                        true,
+                      );
+                    }}
+                  />
+                  {config.includeAutomatedChangelog && (
+                    <Select
+                      label={PDF_STUDIO.changelogCompareAgainst}
+                      value={selectedBaseline ?? null}
+                      onChange={(key) =>
+                        key &&
+                        onChangeConfig(
+                          {
+                            ...config,
+                            includeAutomatedChangelog: true,
+                            changelogBaselineRef: String(key),
+                          },
+                          true,
+                        )
+                      }
+                    >
+                      {baselineOptions.map((opt) => (
+                        <SelectItem key={opt.ref} id={opt.ref}>
+                          {opt.label}
+                        </SelectItem>
+                      ))}
+                    </Select>
+                  )}
+                </>
+              );
+            })()}
+          </div>
+
           <div className="flex flex-col gap-4 rounded-card bg-surface p-4">
             <Select
               label="Paper size"

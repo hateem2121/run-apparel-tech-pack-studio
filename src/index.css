@@ -120,9 +120,9 @@
     scrollbar-gutter: stable;
   }
 
-  /* Keep keyboard-focused fields inside StepFlow panels clear of its sticky bottom bar (WCAG 2.2 SC 2.4.11). */
+  /* Keep keyboard-focused fields inside StepFlow panels comfortably clear of scroll edges (WCAG 2.2 SC 2.4.11). */
   [data-step-flow-panels] :is(a, button, input, select, textarea, summary, [tabindex], [contenteditable]) {
-    scroll-margin-bottom: var(--sticky-wizard-footer);
+    scroll-margin-block: var(--scroll-offset-gap);
   }
 }
 

@@ -1,28 +1,17 @@
 import { spawnSync } from 'node:child_process';
-import { readdirSync } from 'node:fs';
 import os from 'node:os';
-import path from 'node:path';
+import { getE2eSpecManifest } from './e2e-spec-manifest.mjs';
 
 /**
  * Fast parallel Playwright runner (`npm run test:e2e:fast`):
  * - Uses up to 6 parallel workers on multi-core Macs (configurable via STUDIO_E2E_WORKERS).
  * - Turns off trace recording on clean passes (STUDIO_E2E_FAST=1) to cut ~35% per-test overhead.
- * - Isolates the 7 serial/timing-sensitive specs (`baseline`, `editor-style`, `gate-3`,
- *   `measurements-expert`, `measurements-simple`, `new-pack`, `speed`) into a quick
- *   1-worker tail pass so keystroke/paint latency (<100ms) and shared list assertions stay rock-solid.
+ * - Isolates the serial/timing-sensitive specs defined in `scripts/e2e-spec-manifest.mjs`
+ *   into a 1-worker tail pass so keystroke/paint latency (<100ms) and shared state assertions
+ *   stay rock-solid.
  * - Passing explicit spec files or flags (`npm run test:e2e:fast -- e2e/final-gate.spec.ts`)
  *   forwards them directly to Playwright in fast parallel mode.
  */
-
-const SERIAL_SPECS = new Set([
-  'e2e/baseline.spec.ts',
-  'e2e/editor-style.spec.ts',
-  'e2e/gate-3.spec.ts',
-  'e2e/measurements-expert.spec.ts',
-  'e2e/measurements-simple.spec.ts',
-  'e2e/new-pack.spec.ts',
-  'e2e/speed.spec.ts',
-]);
 
 const requestedWorkers = Number.parseInt(process.env.STUDIO_E2E_WORKERS ?? '', 10);
 const parallelWorkers =
@@ -58,13 +47,7 @@ const startedAt = Date.now();
 if (hasExplicitSpecs) {
   process.exitCode = runPlaywright(extraArgs, parallelWorkers);
 } else {
-  const allSpecs = readdirSync('e2e')
-    .filter((file) => file.endsWith('.spec.ts'))
-    .sort()
-    .map((file) => path.posix.join('e2e', file));
-
-  const parallelSpecs = allSpecs.filter((spec) => !SERIAL_SPECS.has(spec));
-  const serialSpecs = allSpecs.filter((spec) => SERIAL_SPECS.has(spec));
+  const { parallelSpecs, serialSpecs } = getE2eSpecManifest();
 
   const traceLabel = explicitTrace ? `trace=${explicitTrace}` : 'tracing off';
   console.log(
