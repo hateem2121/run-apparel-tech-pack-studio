@@ -904,3 +904,198 @@ export function signOffFindings(
   }
   return findings;
 }
+
+interface SampleProgressionCell {
+  roundId: string;
+  roundNumber: number;
+  sizeMeasuredInRound: boolean;
+  specValue: number | null;
+  measuredValue: number | null;
+  deviation: number | null;
+  status: SampleMeasurementStatus;
+  requestedSpecValue: number | null;
+  changeAppliedAt?: string;
+  toleranceMinus: number | null;
+  tolerancePlus: number | null;
+  unit: SampleMeasurement['unit'] | null;
+}
+
+interface SampleProgressionRow {
+  pomId: string;
+  pomCode: string;
+  pomName: string;
+  unit: SampleMeasurement['unit'];
+  precisionDecimals: number;
+  toleranceMinus: number | null;
+  tolerancePlus: number | null;
+  cells: SampleProgressionCell[];
+  hasOutOfTolerance: boolean;
+}
+
+interface SampleProgressionRound {
+  round: SampleRound;
+  sizes: string[];
+  includesTargetSize: boolean;
+}
+
+interface SampleProgressionMatrix {
+  sizeCode: string;
+  availableSizes: string[];
+  rounds: SampleProgressionRound[];
+  rows: SampleProgressionRow[];
+}
+
+/**
+ * Pivots immutable per-round POM snapshots against chronological non-cancelled rounds
+ * for a requested size, reading per-size `bySize` snapshots alongside single-size rounds.
+ */
+export function buildSampleProgressionMatrix(
+  project: Pick<TechPackProject, 'sampleRounds' | 'pointsOfMeasure' | 'sizeSystem'>,
+  requestedSizeCode?: string,
+): SampleProgressionMatrix {
+  const nonCancelled = sortedSampleRounds(project).filter((round) => round.decision !== 'cancelled');
+
+  // Collect all sizes present in any non-cancelled round, preserving pack size order first.
+  const seenSizes = new Set<string>();
+  for (const round of nonCancelled) {
+    for (const sz of roundSizeCodes(round)) {
+      seenSizes.add(sz);
+    }
+  }
+  const packOrder = new Map(project.sizeSystem.sizes.map((entry, idx) => [entry.code, idx]));
+  const availableSizes = [...seenSizes].sort((a, b) => {
+    const idxA = packOrder.get(a);
+    const idxB = packOrder.get(b);
+    if (idxA !== undefined && idxB !== undefined) return idxA - idxB;
+    if (idxA !== undefined) return -1;
+    if (idxB !== undefined) return 1;
+    return a.localeCompare(b);
+  });
+
+  const base = baseSizeCode(project);
+  const resolvedSizeCode =
+    requestedSizeCode && requestedSizeCode.trim().length > 0
+      ? requestedSizeCode
+      : base && availableSizes.includes(base)
+        ? base
+        : (availableSizes[0] ?? base ?? project.sizeSystem.sizes[0]?.code ?? '');
+
+  const rounds: SampleProgressionRound[] = nonCancelled.map((round) => {
+    const sizes = roundSizeCodes(round);
+    return {
+      round,
+      sizes,
+      includesTargetSize: resolvedSizeCode.length > 0 && sizes.includes(resolvedSizeCode),
+    };
+  });
+
+  // Index measurements per round by pomId and collect all POMs seen across rounds.
+  const roundMeasurementMaps = nonCancelled.map((round) => new Map(round.measurements.map((m) => [m.pomId, m])));
+  const pomLatestMeta = new Map<
+    string,
+    {
+      pomCode: string;
+      pomName: string;
+      unit: SampleMeasurement['unit'];
+      toleranceMinus: number | null;
+      tolerancePlus: number | null;
+    }
+  >();
+  const historicalPomOrder: string[] = [];
+
+  for (const round of nonCancelled) {
+    for (const m of round.measurements) {
+      if (!pomLatestMeta.has(m.pomId)) {
+        historicalPomOrder.push(m.pomId);
+      }
+      pomLatestMeta.set(m.pomId, {
+        pomCode: m.pomCode,
+        pomName: m.pomName,
+        unit: m.unit,
+        toleranceMinus: m.toleranceMinus,
+        tolerancePlus: m.tolerancePlus,
+      });
+    }
+  }
+
+  const pomsById = new Map(project.pointsOfMeasure.map((pom) => [pom.id, pom]));
+  const orderedPomIds: string[] = [];
+  const addedPomIds = new Set<string>();
+
+  for (const pom of [...project.pointsOfMeasure].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))) {
+    if (pomLatestMeta.has(pom.id)) {
+      orderedPomIds.push(pom.id);
+      addedPomIds.add(pom.id);
+    }
+  }
+  for (const pomId of historicalPomOrder) {
+    if (!addedPomIds.has(pomId)) {
+      orderedPomIds.push(pomId);
+      addedPomIds.add(pomId);
+    }
+  }
+
+  const rows: SampleProgressionRow[] = orderedPomIds.map((pomId) => {
+    const meta = pomLatestMeta.get(pomId);
+    const projectPom = pomsById.get(pomId);
+    const precisionDecimals = projectPom?.precisionDecimals ?? 2;
+
+    let hasOutOfTolerance = false;
+    const cells: SampleProgressionCell[] = rounds.map(({ round, includesTargetSize }, roundIdx) => {
+      const measurement = roundMeasurementMaps[roundIdx]?.get(pomId);
+      if (!measurement || !includesTargetSize) {
+        return {
+          roundId: round.id,
+          roundNumber: round.roundNumber,
+          sizeMeasuredInRound: false,
+          specValue: null,
+          measuredValue: null,
+          deviation: null,
+          status: 'not_measured',
+          requestedSpecValue: null,
+          toleranceMinus: null,
+          tolerancePlus: null,
+          unit: null,
+        };
+      }
+      const sizeCell = getSampleSizeMeasurement(measurement, resolvedSizeCode, round.sizeCode);
+      const evaluation = evaluateSampleMeasurementForSize(measurement, resolvedSizeCode, round.sizeCode);
+      if (evaluation.status === 'over' || evaluation.status === 'under') {
+        hasOutOfTolerance = true;
+      }
+      return {
+        roundId: round.id,
+        roundNumber: round.roundNumber,
+        sizeMeasuredInRound: true,
+        specValue: sizeCell.specValue,
+        measuredValue: sizeCell.measuredValue,
+        deviation: evaluation.deviation,
+        status: evaluation.status,
+        requestedSpecValue: sizeCell.requestedSpecValue,
+        ...(sizeCell.changeAppliedAt ? { changeAppliedAt: sizeCell.changeAppliedAt } : {}),
+        toleranceMinus: measurement.toleranceMinus,
+        tolerancePlus: measurement.tolerancePlus,
+        unit: measurement.unit,
+      };
+    });
+
+    return {
+      pomId,
+      pomCode: meta?.pomCode ?? projectPom?.pomCode ?? pomId,
+      pomName: meta?.pomName ?? projectPom?.name ?? '',
+      unit: meta?.unit ?? projectPom?.unit ?? 'cm',
+      precisionDecimals,
+      toleranceMinus: meta?.toleranceMinus ?? null,
+      tolerancePlus: meta?.tolerancePlus ?? null,
+      cells,
+      hasOutOfTolerance,
+    };
+  });
+
+  return {
+    sizeCode: resolvedSizeCode,
+    availableSizes,
+    rounds,
+    rows,
+  };
+}

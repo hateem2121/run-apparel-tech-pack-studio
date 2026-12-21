@@ -19,6 +19,7 @@ import {
 } from '../domain/excelExportEngine';
 import { FactoryEngineeringOverlaySchema } from '../domain/factoryOverlaySchemas';
 import { buildLineSheetPdf } from '../domain/lineSheetPdfEngine';
+import { createSampleRound, evaluateSampleMeasurementForSize } from '../domain/sampleEngine';
 import { CURRENT_SCHEMA_VERSION, createUserTraceableString, TechPackProjectSchema } from '../domain/schemas';
 import { buildProjectAssetsZip } from '../server/artworkBundleService';
 import { ProjectAssetStorageService } from '../server/assetStorageService';
@@ -1097,4 +1098,107 @@ test('buildProjectAssetsZip caps parallel R2 fetches at 4 and avoids event-loop 
     driver.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('buildTechPackExcelWorkbook expands multi-size bySize rows and adds pivoted Fit Progression sheet with live variance formulas', async () => {
+  const baseProject = buildSampleJacketProject();
+  const firstPom = must(baseProject.pointsOfMeasure[0], 'first POM');
+  const baseSz = must(baseProject.sizeSystem.sizes.find((s) => s.isBaseSize)?.code, 'base size');
+  const allSizes = baseProject.sizeSystem.sizes.map((s) => s.code);
+
+  // Give first POM numeric base value & tolerance so graded sizes have specs
+  let project = {
+    ...baseProject,
+    pointsOfMeasure: baseProject.pointsOfMeasure.map((pom, idx) =>
+      idx === 0
+        ? {
+            ...pom,
+            baseSizeValue: { ...pom.baseSizeValue, value: 22 },
+            toleranceMinus: { ...pom.toleranceMinus, value: 0.5 },
+            tolerancePlus: { ...pom.tolerancePlus, value: 0.5 },
+            gradedValues: Object.fromEntries(
+              allSizes.filter((sz) => sz !== baseSz).map((sz, i) => [sz, { ...pom.baseSizeValue, value: 20 + i * 2 }]),
+            ),
+          }
+        : pom,
+    ),
+  };
+
+  // Round 1: single-size Fit on base size
+  const r1Raw = createSampleRound(project, { stage: 'fit', sizeCode: baseSz }, 'usr_1', NOW);
+  const r1 = {
+    ...r1Raw,
+    decision: 'approved_with_changes' as const,
+    measurements: r1Raw.measurements.map((m) =>
+      m.pomId === firstPom.id ? { ...m, measuredValue: 23.1, requestedSpecValue: 22.5 } : m,
+    ),
+  };
+  project = { ...project, sampleRounds: [r1] };
+
+  // Round 2: multi-size size_set across all pack sizes
+  const r2Raw = createSampleRound(project, { stage: 'size_set', sizeCodes: allSizes }, 'usr_1', NOW);
+  const r2 = {
+    ...r2Raw,
+    measurements: r2Raw.measurements.map((m) => {
+      if (m.pomId !== firstPom.id || !m.bySize) return m;
+      const nextBySize = { ...m.bySize };
+      for (const sz of allSizes) {
+        const spec = nextBySize[sz]?.specValue ?? 22;
+        nextBySize[sz] = {
+          ...nextBySize[sz],
+          measuredValue: sz === baseSz ? spec + 0.2 : spec - 0.8,
+        };
+      }
+      return { ...m, bySize: nextBySize };
+    }),
+  };
+  project = { ...project, sampleRounds: [r1, r2] };
+
+  const xlsxBytes = await buildTechPackExcelWorkbook(project);
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(Buffer.from(xlsxBytes) as never);
+
+  const sheetNames = wb.worksheets.map((ws) => ws.name);
+  assert.ok(sheetNames.includes('Fit Progression'), 'Fit Progression worksheet must be present');
+
+  // Verify flat Sample Rounds sheet expanded all sizes of Round 2
+  const sampleWs = must(wb.getWorksheet('Sample Rounds'), 'Sample Rounds worksheet');
+  const flatSizesForR2 = new Set<string>();
+  sampleWs.eachRow((row) => {
+    if (row.getCell(1).value === 2 && row.getCell(4).value === firstPom.pomCode) {
+      flatSizesForR2.add(String(row.getCell(3).value ?? ''));
+    }
+  });
+  for (const sz of allSizes) {
+    assert.ok(flatSizesForR2.has(sz), `Sample Rounds flat table must include expanded size ${sz}`);
+  }
+
+  // Verify Fit Progression sheet has continuous base-size progression across R1 and R2 with valid Excel formulas
+  const progWs = must(wb.getWorksheet('Fit Progression'), 'Fit Progression worksheet');
+  let baseSectionActive = false;
+  let checkedBasePomRow = false;
+  progWs.eachRow((row) => {
+    const colA = String(row.getCell(1).value ?? '');
+    if (colA.startsWith('Fit Progression — Size ')) {
+      baseSectionActive = colA.includes(`Size ${baseSz}`);
+      return;
+    }
+    if (!baseSectionActive || colA !== firstPom.pomCode) return;
+
+    // R1: Spec=F(6), Measured=G(7), Variance=H(8), Requested=I(9)
+    const r1Var = row.getCell(8).value as ExcelJS.CellFormulaValue;
+    assert.equal(r1Var.formula, `ROUND(G${row.number}-F${row.number},4)`);
+    const expectedR1 = evaluateSampleMeasurementForSize(must(r1.measurements[0]), baseSz, r1.sizeCode);
+    assert.equal(r1Var.result, expectedR1.deviation);
+    assert.equal(row.getCell(9).value, 22.5);
+
+    // R2: Spec=J(10), Measured=K(11), Variance=L(12), Requested=M(13)
+    const r2Var = row.getCell(12).value as ExcelJS.CellFormulaValue;
+    assert.equal(r2Var.formula, `ROUND(K${row.number}-J${row.number},4)`);
+    const expectedR2 = evaluateSampleMeasurementForSize(must(r2.measurements[0]), baseSz, r2.sizeCode);
+    assert.equal(r2Var.result, expectedR2.deviation);
+
+    checkedBasePomRow = true;
+  });
+  assert.equal(checkedBasePomRow, true, 'Must verify pivoted Fit Progression row for base size');
 });

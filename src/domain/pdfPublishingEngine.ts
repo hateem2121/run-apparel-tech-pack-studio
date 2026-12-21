@@ -66,6 +66,7 @@ import { drawPdfText, embedPdfBodyFont, installPdfLanguageFonts, measurePdfText,
 import { endOfLifeSummary, sizeLabelLines } from './productSafetyEngine';
 import {
   BULK_RELEASE_LABELS,
+  buildSampleProgressionMatrix,
   bulkReleaseStatus,
   evaluateSampleMeasurement,
   evaluateSampleMeasurementForSize,
@@ -3578,6 +3579,83 @@ export function buildTypedDocumentLayoutModel(
               };
             }),
           });
+
+          const progression = buildSampleProgressionMatrix(project);
+          if (progression.rounds.length >= 2 && progression.rows.length > 0) {
+            const MAX_ROUNDS_PER_TABLE = 4;
+            for (let offset = 0; offset < progression.rounds.length; offset += MAX_ROUNDS_PER_TABLE) {
+              const chunk = progression.rounds.slice(offset, offset + MAX_ROUNDS_PER_TABLE);
+              const codeW = contentWidthPt * 0.09;
+              const nameW = contentWidthPt * 0.21;
+              const tolW = contentWidthPt * 0.1;
+              const roundW = (contentWidthPt - codeW - nameW - tolW) / chunk.length;
+              const rangeLabel =
+                progression.rounds.length > MAX_ROUNDS_PER_TABLE
+                  ? `rounds ${chunk[0].round.roundNumber}-${chunk[chunk.length - 1].round.roundNumber}`
+                  : `${progression.rounds.length} rounds`;
+              blocks.push({
+                kind: 'table',
+                tableTitle: preparePdfText(
+                  `Measurement progression across rounds, size ${progression.sizeCode} (${rangeLabel})`,
+                ),
+                tableSubtitle: 'Format per round: Spec / Measured (Diff, status). "-> value" shows agreed new spec.',
+                columns: [
+                  { key: 'code', header: 'Code', widthPt: codeW, align: 'left', isMonospace: true, isRowHeader: true },
+                  { key: 'name', header: 'Measurement', widthPt: nameW, align: 'left' },
+                  { key: 'tol', header: 'Tolerance', widthPt: tolW, align: 'right', isMonospace: true },
+                  ...chunk.map(({ round }) => {
+                    const rev = round.cutFromRevisionLabel || `Rev ${round.cutFromRevisionNumber}`;
+                    return {
+                      key: `r_${round.id}`,
+                      header: preparePdfText(`R${round.roundNumber} ${roundName(round)} (${rev})`),
+                      widthPt: roundW,
+                      align: 'right' as const,
+                      isMonospace: true,
+                    };
+                  }),
+                ],
+                rows: progression.rows.map((progRow) => {
+                  const precision = progRow.precisionDecimals;
+                  const row: Record<string, string> = {
+                    code: preparePdfText(progRow.pomCode),
+                    name: preparePdfText(`${progRow.pomName} (${progRow.unit})`),
+                    tol: preparePdfText(
+                      `${progRow.toleranceMinus === null ? '-' : `-${formatDimensionDisplay(progRow.toleranceMinus, precision)}`} / ${
+                        progRow.tolerancePlus === null
+                          ? '-'
+                          : `+${formatDimensionDisplay(progRow.tolerancePlus, precision)}`
+                      }`,
+                    ),
+                  };
+                  for (let chunkIdx = 0; chunkIdx < chunk.length; chunkIdx++) {
+                    const roundEntry = chunk[chunkIdx];
+                    const cell = progRow.cells[offset + chunkIdx];
+                    if (!cell?.sizeMeasuredInRound) {
+                      row[`r_${roundEntry.round.id}`] = '-';
+                      continue;
+                    }
+                    const specStr = formatDimensionDisplay(cell.specValue, precision);
+                    const measStr =
+                      cell.measuredValue === null ? '-' : formatDimensionDisplay(cell.measuredValue, precision);
+                    const statusFlag =
+                      cell.status === 'over'
+                        ? ` ${signed(cell.deviation, precision)} OVER`
+                        : cell.status === 'under'
+                          ? ` ${signed(cell.deviation, precision)} UNDER`
+                          : cell.status === 'within'
+                            ? ` (${signed(cell.deviation, precision)})`
+                            : '';
+                    const nextStr =
+                      cell.requestedSpecValue !== null
+                        ? ` -> ${formatDimensionDisplay(cell.requestedSpecValue, precision)}${cell.changeAppliedAt ? ' (in pack)' : ''}`
+                        : '';
+                    row[`r_${roundEntry.round.id}`] = preparePdfText(`${specStr} / ${measStr}${statusFlag}${nextStr}`);
+                  }
+                  return row;
+                }),
+              });
+            }
+          }
         }
       }
       const dipColours = project.colorways.filter((colorway) => (colorway.labDips ?? []).length > 0);

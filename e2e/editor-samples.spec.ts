@@ -443,3 +443,90 @@ test('PhotoMarkupDialog supports keyboard placement, arrow-key nudging, single-p
   await expect(liveRegion).toContainText('Deleted Pin 1');
   await expect(reticle).toBeFocused();
 });
+
+test('round progression view compares single-size and multi-size rounds, filters out-of-tolerance rows, and jumps to round cards', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'Desktop progression matrix verification');
+  test.setTimeout(120_000);
+  await signInAs(page, 'customer_alpha');
+  const pack = await makePack(page);
+
+  await openPack(page, pack.id);
+  await setView(page, 'simple');
+  await goToStep(page, 'Samples and fit');
+
+  // With 0 or 1 round, view toggle is hidden
+  await expect(page.getByTestId('sample-rounds-view-toggle')).toBeHidden();
+
+  // Start Round 1: Proto on base size (M) and enter an out-of-tolerance value on the first POM
+  await page.getByRole('button', { name: /Start round/ }).click();
+  await expect(page.getByTestId('sample-rounds-view-toggle')).toBeHidden();
+  await page
+    .getByLabel(/^Measured /)
+    .first()
+    .fill('53.2');
+  await page
+    .getByLabel(/^New spec for /)
+    .first()
+    .fill('52.5');
+
+  // Start Round 2: Size set on all sizes — view toggle now appears
+  await page.getByRole('button', { name: 'Sample type' }).click();
+  await page.getByRole('option', { name: 'Size set' }).click();
+  await page.getByRole('button', { name: /Start round/ }).click();
+
+  const toggle = page.getByTestId('sample-rounds-view-toggle');
+  await expect(toggle).toBeVisible();
+
+  // Enter Round 2 measurements for base size M (within tolerance) and size L (under tolerance)
+  const firstPomCode = pack.pointsOfMeasure[0].pomCode;
+  const baseSize = pack.sizeSystem.sizes.find((s) => s.isBaseSize)?.code ?? 'M';
+  const otherSize = pack.sizeSystem.sizes.find((s) => s.code !== baseSize)?.code ?? 'L';
+  await page.getByTestId(`matrix-measured-${firstPomCode}-${baseSize}`).fill('52.2');
+  await page.getByTestId(`matrix-measured-${firstPomCode}-${otherSize}`).fill('48.0');
+
+  // Switch to Round progression view
+  await page.getByTestId('sample-view-progression').click();
+  const progressionTable = page.getByTestId('sample-progression-table');
+  await expect(progressionTable).toBeVisible();
+
+  // Continuous progression for base size across Round 1 (OVER) and Round 2 (within)
+  await expect(page.getByTestId(`progression-cell-${firstPomCode}-r1`)).toContainText('OVER');
+  await expect(page.getByTestId(`progression-cell-${firstPomCode}-r1`)).toContainText('52.5');
+  await expect(page.getByTestId(`progression-cell-${firstPomCode}-r2`)).toContainText('52.2');
+
+  // Capture desktop screenshot for visual review
+  if (process.env.CAPTURE_SCREENSHOTS === '1') {
+    await page.getByTestId('sample-rounds-panel').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: '/tmp/samples-round-progression.png', fullPage: false });
+  }
+
+  // Verify calm metrics & zero axe violations in light, dark, and high-contrast themes
+  expectCalm(await measureScreen(page, PANEL), 'progression view at 1440px');
+  for (const theme of ['light', 'dark', 'high-contrast'] as const) {
+    await setTheme(page, theme);
+    expect(await axeViolations(page, [PANEL]), `progression view ${theme}`).toEqual([]);
+  }
+  await setTheme(page, 'light');
+
+  // Toggle Out of tolerance only: keeps first POM (which has OVER in R1), hides other POMs
+  const totalRowsBefore = await progressionTable.locator('tbody tr').count();
+  await page.getByTestId('progression-oot-toggle').click();
+  await expect(page.getByTestId('progression-oot-toggle')).toHaveAttribute('aria-checked', 'true');
+  const filteredRows = await progressionTable.locator('tbody tr').count();
+  expect(filteredRows).toBe(1);
+  expect(filteredRows).toBeLessThan(totalRowsBefore);
+  await page.getByTestId('progression-oot-toggle').click();
+
+  // Switch to non-base size: Round 1 shows blanks, Round 2 shows size_set measurement
+  await page.getByTestId(`progression-size-${otherSize}`).click();
+  await expect(page.getByTestId(`progression-cell-${firstPomCode}-r1`)).toContainText('—');
+  await expect(page.getByTestId(`progression-cell-${firstPomCode}-r2`)).toContainText('48');
+
+  // Click Round 1 header to switch back to Round cards and expand Round 1
+  await page.getByTestId('progression-round-header-1').click();
+  await expect(page.getByTestId('sample-view-cards')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('sample-progression-table')).toBeHidden();
+  await expect(page.getByLabel(/^Measured /).first()).toHaveValue('53.2');
+});
