@@ -193,3 +193,52 @@ test('WorkspaceTool composes AppErrorBoundary with tool scope and [projectId, la
   const html = renderToStaticMarkup(element);
   assert.match(html, /Costing content/);
 });
+
+test('AppErrorBoundary renders Help and support action for view, dialog, and tool scopes when onOpenHelp is provided', () => {
+  for (const scope of ['view', 'dialog', 'tool'] as const) {
+    let helpOpened = 0;
+    const boundary = createBoundary({
+      scope,
+      label: `${scope} panel`,
+      onOpenHelp: () => {
+        helpOpened += 1;
+      },
+      children: React.createElement('div', null, 'Healthy'),
+    });
+    boundary.state = {
+      ...boundary.state,
+      ...AppErrorBoundary.getDerivedStateFromError(new Error(`${scope} failure`)),
+    };
+
+    const html = renderToStaticMarkup(boundary.render() as React.ReactElement);
+    assert.match(html, /data-testid="error-boundary-help"/, `${scope} scope renders help action`);
+    assert.match(html, /Help and support/, `${scope} scope labels help action`);
+    boundary.props.onOpenHelp?.();
+    assert.equal(helpOpened, 1);
+  }
+});
+
+test('AppErrorBoundary root scope renders inline copy-email fallback and support link without requiring shell drawer', async () => {
+  const boundary = createBoundary({
+    scope: 'root',
+    label: 'the studio',
+    children: React.createElement('div', null, 'Healthy app'),
+  });
+  boundary.state = {
+    ...boundary.state,
+    ...AppErrorBoundary.getDerivedStateFromError(new Error('Root crash')),
+  };
+
+  const initialHtml = renderToStaticMarkup(boundary.render() as React.ReactElement);
+  assert.match(initialHtml, /data-testid="root-error-copy-email"/);
+  assert.match(initialHtml, /Copy support email/);
+  assert.match(initialHtml, /data-testid="root-error-support-link"/);
+  assert.match(initialHtml, /support@runapparel\.com/);
+
+  // In Node (no navigator.clipboard), copying falls back to a selectable read-only input.
+  await boundary.handleCopySupportEmail('support@runapparel.com');
+  assert.equal(boundary.state.copyState, 'fallback');
+  const fallbackHtml = renderToStaticMarkup(boundary.render() as React.ReactElement);
+  assert.match(fallbackHtml, /data-testid="root-error-email-manual-input"/);
+  assert.match(fallbackHtml, /value="support@runapparel\.com"/);
+});

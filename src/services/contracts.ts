@@ -184,12 +184,19 @@ export interface UpdateProjectInput {
   revisionNotes?: string;
 }
 
+export interface ProjectDetailRecord {
+  project: TechPackProject;
+  revisions: ProjectRevisionSummary[];
+  submissions: SubmissionSnapshotSummary[];
+}
+
 /**
  * 1. Project Repository Boundary (D1 / SQLite / Portable)
  */
 export interface IProjectRepository {
   listProjects(actor: ActorIdentity, filter?: ProjectListFilter): Promise<TechPackProject[]>;
   getProjectById(actor: ActorIdentity, projectId: string): Promise<TechPackProject>;
+  getProjectDetail(actor: ActorIdentity, projectId: string): Promise<ProjectDetailRecord>;
   createProject(actor: ActorIdentity, input: CreateProjectInput): Promise<TechPackProject>;
   updateProject(actor: ActorIdentity, input: UpdateProjectInput): Promise<TechPackProject>;
   setProjectFavorite(actor: ActorIdentity, projectId: string, isFavorite: boolean): Promise<void>;

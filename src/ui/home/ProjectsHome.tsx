@@ -12,6 +12,7 @@ import {
 import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Disclosure, type Key, ToggleButton, ToggleButtonGroup } from 'react-aria-components';
 import { useMediaQuery } from '../../components/useMediaQuery';
+import { canCreatePack, canMutatePack } from '../../services/actorCapabilities';
 import { techPackApiClient } from '../../services/apiClient';
 import { downloadBlob } from '../../services/browserDownload';
 import type {
@@ -448,7 +449,8 @@ export function ProjectsHome(props: ProjectsHomeProps) {
     event.target.value = '';
   };
 
-  const canChange = (entry: ProjectListEntry) => entry.organizationId === activeActor.organizationId;
+  const canChange = (entry: ProjectListEntry) => canMutatePack(activeActor, entry);
+  const canRestoreBackup = canCreatePack(activeActor);
   const actions: PackActions = {
     onOpen: (entry) =>
       props.onOpenProject(entry.id, entry.latestSubmission?.state === 'revision_requested' && canChange(entry)),
@@ -548,27 +550,31 @@ export function ProjectsHome(props: ProjectsHomeProps) {
                 Manage folders
               </Button>
             )}
-            <Menu
-              label="More for your tech packs"
-              onAction={(key) => {
-                if (key === 'manage-folders') setManageFoldersOpen(true);
-                if (key === 'import-pack') onImportPack?.();
-                if (key === 'restore-backup') fileInput.current?.click();
-              }}
-              trigger={<Button variant="quiet">More</Button>}
-            >
-              {!tableFits && canManageFolders && <MenuItem id="manage-folders">Manage folders</MenuItem>}
-              {onImportPack && <MenuItem id="import-pack">{HOME.importPack}</MenuItem>}
-              <MenuItem id="restore-backup">Restore a backup</MenuItem>
-            </Menu>
-            <input
-              ref={fileInput}
-              type="file"
-              accept=".json,.runpack.json"
-              hidden
-              onChange={restoreBackup}
-              aria-label="Backup file"
-            />
+            {((!tableFits && canManageFolders) || onImportPack || canRestoreBackup) && (
+              <>
+                <Menu
+                  label="More for your tech packs"
+                  onAction={(key) => {
+                    if (key === 'manage-folders') setManageFoldersOpen(true);
+                    if (key === 'import-pack') onImportPack?.();
+                    if (key === 'restore-backup') fileInput.current?.click();
+                  }}
+                  trigger={<Button variant="quiet">More</Button>}
+                >
+                  {!tableFits && canManageFolders && <MenuItem id="manage-folders">Manage folders</MenuItem>}
+                  {onImportPack && <MenuItem id="import-pack">{HOME.importPack}</MenuItem>}
+                  {canRestoreBackup && <MenuItem id="restore-backup">Restore a backup</MenuItem>}
+                </Menu>
+                <input
+                  ref={fileInput}
+                  type="file"
+                  accept=".json,.runpack.json"
+                  hidden
+                  onChange={restoreBackup}
+                  aria-label="Backup file"
+                />
+              </>
+            )}
           </div>
           <HomeFilters
             filter={filter}
