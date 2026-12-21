@@ -11,7 +11,6 @@ import {
   createDebouncedAutosaveScheduler,
   createOnlineAutosaveRecovery,
   executeLeaveSave,
-  flushPendingSubDraft,
   handlePopstateWithUnsavedGuard,
   shouldBlockNavigationForUnsaved,
   shouldGuardAlertNavigation,
@@ -40,14 +39,6 @@ test('debounced autosave coalesces rapid edits into a single save after delay an
   await new Promise((r) => setTimeout(r, 60));
   assert.equal(saves, 1, 'Autosave must pause while a merge conflict is active');
   scheduler.cancel();
-});
-
-test('flushPendingSubDraft commits valid pending text on Done and ignores blank drafts', () => {
-  const committed: string[] = [];
-  flushPendingSubDraft('  Cotton  ', (val) => committed.push(val.trim()));
-  flushPendingSubDraft('   ', (val) => committed.push(val.trim()));
-  flushPendingSubDraft<string>(null, (val) => committed.push(val));
-  assert.deepEqual(committed, ['Cotton']);
 });
 
 test('shouldBlockNavigationForUnsaved catches unsaved edits, failed saves, and dirty costing', () => {

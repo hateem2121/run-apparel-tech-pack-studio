@@ -135,17 +135,6 @@ export function createDraftFlushLifecycleListeners({
   };
 }
 
-/**
- * Commits a pending sub-item draft (e.g. typed fibre, new size, fit comment, section title)
- * when closing a drawer or clicking Done so valid text is never silently dropped.
- */
-export function flushPendingSubDraft<T>(draft: T | null | undefined, commit: (value: T) => void): boolean {
-  if (draft === null || draft === undefined) return false;
-  if (typeof draft === 'string' && draft.trim() === '') return false;
-  commit(draft);
-  return true;
-}
-
 export function shouldBlockNavigationForUnsaved(autosaveStatus: AutosaveState, costingDirty: boolean): boolean {
   return (
     autosaveStatus === 'unsaved_changes' || autosaveStatus === 'saving' || autosaveStatus === 'error' || costingDirty

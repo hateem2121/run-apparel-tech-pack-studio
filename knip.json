@@ -1,6 +1,17 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "entry": ["scripts/*.{mjs,mts}", "src/tests/*.test.ts", "e2e/*.spec.ts"],
-  "project": ["src/**/*.{ts,tsx,css}", "scripts/**/*.{mjs,mts}", "e2e/**/*.{ts,tsx}"],
+  "entry": ["src/main.tsx!", "scripts/*.{mjs,mts}", "src/tests/*.test.ts", "e2e/*.spec.ts"],
+  "project": [
+    "src/*.{ts,tsx,css}!",
+    "src/components/**/*.{ts,tsx,css}!",
+    "src/ui/**/*.{ts,tsx,css}!",
+    "src/domain/**/*.{ts,tsx}",
+    "src/server/**/*.{ts,tsx}",
+    "src/services/**/*.{ts,tsx}",
+    "src/tests/**/*.{ts,tsx}",
+    "scripts/**/*.{mjs,mts}",
+    "e2e/**/*.{ts,tsx}"
+  ],
+  "ignoreExportsUsedInFile": true,
   "ignoreBinaries": ["pdftoppm"]
 }

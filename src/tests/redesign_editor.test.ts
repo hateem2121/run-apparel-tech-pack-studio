@@ -842,7 +842,7 @@ test('step 7 starts a round, flags out-of-range measurements in words, previews 
     round.measurements.find((m) => m.pomId === pom.id),
     'sample measurement row',
   );
-  const check = samples.describeSampleMeasurement(row);
+  const check = samples.describeSampleMeasurementForSize(row, round.sizeCode, round.sizeCode);
   assert.equal(check.status, 'over');
   assert.match(check.label, /over allowed difference/i);
 
@@ -885,15 +885,6 @@ test('bring in a file validates file size limits in plain words and maps target 
   assert.equal(importFlow.stepForImportDomain('colorways'), 'materials');
   assert.equal(importFlow.stepForImportDomain('construction'), 'sewing');
   assert.equal(importFlow.stepForImportDomain('drawing_svg_or_reference'), 'drawings');
-
-  assert.equal(importFlow.IMPORT_STEP_TITLES.length, 5);
-  assert.deepEqual(importFlow.IMPORT_STEP_TITLES, [
-    'Choose a file',
-    'Check what we read',
-    'Match the columns',
-    'Check the changes',
-    'Bring them in',
-  ]);
 });
 
 test('bring in a file help strings read at grade 6 or lower and use British spelling', async () => {
