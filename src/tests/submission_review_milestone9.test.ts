@@ -19,7 +19,11 @@ import { compareSubmissionSnapshots, evaluateFeedbackTargetFreshness } from '../
 import { computeExplicitQueuePriority } from '../domain/submissionStateMachine';
 import { StaffQueueFilterSchema } from '../domain/submissionWorkflowSchemas';
 import { ProjectAssetStorageService } from '../server/assetStorageService';
-import { EphemeralFilesystemR2Driver } from '../server/cloudStorageAbstraction';
+import {
+  EphemeralFilesystemR2Driver,
+  type IR2CompatibleObjectStorageDriver,
+  type R2ObjectMetadata,
+} from '../server/cloudStorageAbstraction';
 import { AccountSessionService, SESSION_COOKIE_NAME } from '../server/securityService';
 import { NotFoundError, OptimisticConcurrencyError, SqliteTechPackStore } from '../server/sqliteRepository';
 import {
@@ -2257,6 +2261,374 @@ test('Milestone 9 — 7. SQLite review queue EXPLAIN QUERY PLAN and before-and-a
       sqlSubmittedDescMs < legacyMs,
       `Expected SQLite submitted_desc page (${sqlSubmittedDescMs.toFixed(2)}ms) to beat legacy full-scan (${legacyMs.toFixed(2)}ms)`,
     );
+  } finally {
+    h.cleanup();
+  }
+});
+
+interface InstrumentedR2Options {
+  getDelayMs?: (key: string) => number;
+  putDelayMs?: (key: string) => number;
+  deleteDelayMs?: (key: string) => number;
+  shouldReturnNullOnGet?: (key: string) => boolean;
+  shouldFailPut?: (key: string) => Error | null;
+  shouldFailDelete?: (key: string) => Error | null;
+}
+
+function createInstrumentedR2Driver(inner: IR2CompatibleObjectStorageDriver, opts: InstrumentedR2Options = {}) {
+  const sleep = (ms: number) => (ms > 0 ? new Promise<void>((resolve) => setTimeout(resolve, ms)) : Promise.resolve());
+  let activeFreezeOps = 0;
+  let maxInFlightFreezeOps = 0;
+  let activeDeleteOps = 0;
+  let maxInFlightDeleteOps = 0;
+  let freezeGetCalls = 0;
+  const stagedSubmissionPutKeys: string[] = [];
+  const putCompletedSubmissionKeys: string[] = [];
+  const deletedSubmissionKeys: string[] = [];
+  let failureTriggeredAtMs: number | null = null;
+  let putsSettledAfterFailure = 0;
+
+  const isSubmissionAssetKey = (key: string) => key.includes('/submissions/') && key.includes('/assets/');
+  const isSubmissionKey = (key: string) => key.includes('/submissions/');
+
+  const driver: IR2CompatibleObjectStorageDriver = {
+    get driverName() {
+      return inner.driverName;
+    },
+    get isProductionDurable() {
+      return inner.isProductionDurable;
+    },
+    get storageRoot() {
+      return inner.storageRoot;
+    },
+    async put(key, data, options): Promise<R2ObjectMetadata> {
+      const tracked = isSubmissionAssetKey(key);
+      if (tracked) {
+        activeFreezeOps += 1;
+        maxInFlightFreezeOps = Math.max(maxInFlightFreezeOps, activeFreezeOps);
+      }
+      try {
+        const delay = opts.putDelayMs?.(key) ?? 0;
+        await sleep(delay);
+        const putErr = opts.shouldFailPut?.(key);
+        if (putErr) {
+          if (failureTriggeredAtMs === null) {
+            failureTriggeredAtMs = performance.now();
+          }
+          throw putErr;
+        }
+        const meta = await inner.put(key, data, options);
+        if (isSubmissionKey(key)) {
+          stagedSubmissionPutKeys.push(key);
+          putCompletedSubmissionKeys.push(key);
+          if (failureTriggeredAtMs !== null) {
+            putsSettledAfterFailure += 1;
+          }
+        }
+        return meta;
+      } finally {
+        if (tracked) {
+          activeFreezeOps -= 1;
+        }
+      }
+    },
+    async get(key) {
+      const tracked = !isSubmissionKey(key);
+      if (tracked) {
+        freezeGetCalls += 1;
+        activeFreezeOps += 1;
+        maxInFlightFreezeOps = Math.max(maxInFlightFreezeOps, activeFreezeOps);
+      }
+      try {
+        const delay = opts.getDelayMs?.(key) ?? 0;
+        await sleep(delay);
+        if (opts.shouldReturnNullOnGet?.(key)) {
+          if (failureTriggeredAtMs === null) {
+            failureTriggeredAtMs = performance.now();
+          }
+          return null;
+        }
+        return await inner.get(key);
+      } finally {
+        if (tracked) {
+          activeFreezeOps -= 1;
+        }
+      }
+    },
+    async head(key) {
+      return inner.head(key);
+    },
+    async delete(key) {
+      const tracked = isSubmissionKey(key);
+      if (tracked) {
+        activeDeleteOps += 1;
+        maxInFlightDeleteOps = Math.max(maxInFlightDeleteOps, activeDeleteOps);
+      }
+      try {
+        const delay = opts.deleteDelayMs?.(key) ?? 0;
+        await sleep(delay);
+        const delErr = opts.shouldFailDelete?.(key);
+        if (delErr) {
+          throw delErr;
+        }
+        const deleted = await inner.delete(key);
+        if (tracked) {
+          deletedSubmissionKeys.push(key);
+        }
+        return deleted;
+      } finally {
+        if (tracked) {
+          activeDeleteOps -= 1;
+        }
+      }
+    },
+  };
+
+  return {
+    driver,
+    getStats: () => ({
+      maxInFlightFreezeOps,
+      maxInFlightDeleteOps,
+      freezeGetCalls,
+      stagedSubmissionPutKeys: [...stagedSubmissionPutKeys],
+      putCompletedSubmissionKeys: [...putCompletedSubmissionKeys],
+      deletedSubmissionKeys: [...deletedSubmissionKeys],
+      putsSettledAfterFailure,
+    }),
+  };
+}
+
+test('Submission asset freezing uses bounded R2 concurrency, preserves deterministic order, and beats serial R2 latency', async () => {
+  const h = createTempHarness();
+  try {
+    const custA = DEV_FIXTURE_IDENTITIES.customer_alpha;
+    const project = await h.store.createProject(custA, {
+      styleCode: 'CONC-SUB-01',
+      styleName: 'Concurrent Freeze Jacket',
+      categoryId: 'jackets_outerwear',
+    });
+
+    const ASSET_COUNT = 12;
+    const uploadedAssets = [];
+    for (let i = 0; i < ASSET_COUNT; i++) {
+      const uploaded = await h.assetService.uploadProjectAsset(custA, {
+        projectId: project.id,
+        fileName: `shared_spec_${String(i + 1).padStart(2, '0')}.txt`,
+        mimeType: 'text/plain',
+        contentBase64OrUtf8: Buffer.from(`SHARED-ASSET-CONTENT-${i + 1}`).toString('base64'),
+        encoding: 'base64',
+        assetCategory: 'specification_doc',
+        isSubmissionShared: true,
+      });
+      uploadedAssets.push(uploaded);
+    }
+
+    const expectedOrderRows = await h.store.driver
+      .prepare(
+        `SELECT id, r2_object_key FROM project_assets
+         WHERE project_id = ? AND is_submission_shared = 1 AND deleted_at IS NULL
+         ORDER BY created_at ASC`,
+      )
+      .bind(project.id)
+      .all<{ id: string; r2_object_key: string }>();
+    assert.equal(expectedOrderRows.length, ASSET_COUNT);
+    const expectedAssetIds = expectedOrderRows.map((row) => row.id);
+    const indexByAssetId = new Map(expectedAssetIds.map((id, idx) => [id, idx]));
+
+    // Measure serial reference timing with identical simulated 12ms get + 12ms put latency
+    const GET_DELAY_MS = 12;
+    const PUT_DELAY_MS = 12;
+    const tSerialStart = performance.now();
+    for (const row of expectedOrderRows) {
+      await new Promise<void>((resolve) => setTimeout(resolve, GET_DELAY_MS));
+      const fetched = await h.r2Driver.get(row.r2_object_key);
+      assert.ok(fetched);
+      await new Promise<void>((resolve) => setTimeout(resolve, PUT_DELAY_MS));
+    }
+    const serialMs = performance.now() - tSerialStart;
+
+    // Assign decreasing put latency across the first 6 assets so later assets finish put before earlier ones
+    const instrumented = createInstrumentedR2Driver(h.r2Driver, {
+      getDelayMs: () => GET_DELAY_MS,
+      putDelayMs: (key) => {
+        if (!key.includes('/submissions/') || !key.includes('/assets/')) return 0;
+        for (const [assetId, idx] of indexByAssetId) {
+          if (key.includes(assetId)) {
+            return PUT_DELAY_MS + (idx < 6 ? (5 - idx) * 6 : 0);
+          }
+        }
+        return PUT_DELAY_MS;
+      },
+    });
+    const concurrentWorkflow = new SubmissionWorkflowService(h.store, instrumented.driver, h.accountService);
+
+    const tConcStart = performance.now();
+    const created = await concurrentWorkflow.createSubmission(custA, project.id, {
+      confirmedByUser: true,
+      includeSubmissionPdf: false,
+      customerNotes: 'Bounded R2 concurrency test',
+    });
+    const concurrentMs = performance.now() - tConcStart;
+    const stats = instrumented.getStats();
+
+    assert.equal(created.frozenAssets.length, ASSET_COUNT);
+    assert.ok(
+      stats.maxInFlightFreezeOps > 1 && stats.maxInFlightFreezeOps <= 6,
+      `Expected bounded concurrency in (1, 6], observed maxInFlightFreezeOps=${stats.maxInFlightFreezeOps}`,
+    );
+
+    // Deterministic frozenAssets ordering matches DB source order even when R2 puts complete out of order
+    assert.deepEqual(
+      created.frozenAssets.map((a) => a.sourceAssetId),
+      expectedAssetIds,
+    );
+    const detail = await concurrentWorkflow.getSubmissionDetail(custA, created.submission.id);
+    assert.deepEqual(
+      detail.frozenAssets.map((a) => a.sourceAssetId),
+      expectedAssetIds,
+    );
+
+    // Every frozen asset exists in R2 with matching SHA-256
+    for (const frozen of created.frozenAssets) {
+      const obj = await h.r2Driver.get(frozen.immutableR2Key);
+      assert.ok(obj, `Expected frozen object in R2: ${frozen.immutableR2Key}`);
+      const actualSha = crypto.createHash('sha256').update(obj.body).digest('hex');
+      assert.equal(actualSha, frozen.sha256Hex);
+    }
+
+    assert.ok(
+      concurrentMs < serialMs * 0.75,
+      `Expected concurrent freeze (${concurrentMs.toFixed(1)}ms) to beat serial baseline (${serialMs.toFixed(1)}ms)`,
+    );
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('Submission asset freeze partial failure settles in-flight puts, rolls back concurrently, and leaves zero orphaned R2 objects', async () => {
+  const h = createTempHarness();
+  try {
+    const custA = DEV_FIXTURE_IDENTITIES.customer_alpha;
+    const project = await h.store.createProject(custA, {
+      styleCode: 'CONC-ROLLBACK-01',
+      styleName: 'Rollback Verification Parka',
+      categoryId: 'jackets_outerwear',
+    });
+
+    const ASSET_COUNT = 12;
+    for (let i = 0; i < ASSET_COUNT; i++) {
+      await h.assetService.uploadProjectAsset(custA, {
+        projectId: project.id,
+        fileName: `rollback_asset_${String(i + 1).padStart(2, '0')}.txt`,
+        mimeType: 'text/plain',
+        contentBase64OrUtf8: Buffer.from(`ROLLBACK-PAYLOAD-${i + 1}`).toString('base64'),
+        encoding: 'base64',
+        assetCategory: 'specification_doc',
+        isSubmissionShared: true,
+      });
+    }
+
+    const orderedAssets = await h.store.driver
+      .prepare(
+        `SELECT id, r2_object_key FROM project_assets
+         WHERE project_id = ? AND is_submission_shared = 1 AND deleted_at IS NULL
+         ORDER BY created_at ASC`,
+      )
+      .bind(project.id)
+      .all<{ id: string; r2_object_key: string }>();
+    assert.equal(orderedAssets.length, ASSET_COUNT);
+
+    // 1. Missing binary on asset #4 while sibling workers have in-flight puts (35ms put delay)
+    const missingKey = orderedAssets[3].r2_object_key;
+    const missingInst = createInstrumentedR2Driver(h.r2Driver, {
+      getDelayMs: (key) => (key === missingKey ? 15 : 5),
+      putDelayMs: () => 35,
+      shouldReturnNullOnGet: (key) => key === missingKey,
+    });
+    const missingWorkflow = new SubmissionWorkflowService(h.store, missingInst.driver, h.accountService);
+
+    await assert.rejects(
+      () =>
+        missingWorkflow.createSubmission(custA, project.id, {
+          confirmedByUser: true,
+          includeSubmissionPdf: false,
+        }),
+      /binary object is missing in storage/,
+    );
+
+    const missingStats = missingInst.getStats();
+    assert.ok(
+      missingStats.putsSettledAfterFailure > 0,
+      'Expected sibling in-flight puts to settle after worker failure before rollback ran',
+    );
+    for (const stagedKey of missingStats.stagedSubmissionPutKeys) {
+      assert.equal(
+        await h.r2Driver.head(stagedKey),
+        null,
+        `Orphaned R2 object remained after partial-failure rollback: ${stagedKey}`,
+      );
+    }
+    assert.equal((await missingWorkflow.listProjectSubmissions(custA, project.id)).length, 0);
+
+    // 2. Bounded concurrent rollback when failAfterAssetStage triggers after all 12 assets are staged,
+    //    and a single delete failure does not block remaining deletes
+    let injectedDeleteFailureKey: string | null = null;
+    const rollbackInst = createInstrumentedR2Driver(h.r2Driver, {
+      deleteDelayMs: () => 15,
+      shouldFailDelete: (key) => {
+        if (injectedDeleteFailureKey === null && key.includes('/submissions/') && key.includes('/assets/')) {
+          injectedDeleteFailureKey = key;
+          return new Error('Simulated transient R2 delete failure');
+        }
+        return null;
+      },
+    });
+    const rollbackWorkflow = new SubmissionWorkflowService(h.store, rollbackInst.driver, h.accountService);
+
+    await assert.rejects(
+      () =>
+        rollbackWorkflow.createSubmission(
+          custA,
+          project.id,
+          { confirmedByUser: true, includeSubmissionPdf: false },
+          { failAfterAssetStage: true },
+        ),
+      /Simulated failure after frozen asset preservation stage/,
+    );
+
+    const rollbackStats = rollbackInst.getStats();
+    assert.ok(
+      rollbackStats.maxInFlightDeleteOps > 1 && rollbackStats.maxInFlightDeleteOps <= 6,
+      `Expected bounded rollback concurrency in (1, 6], observed maxInFlightDeleteOps=${rollbackStats.maxInFlightDeleteOps}`,
+    );
+    assert.ok(injectedDeleteFailureKey);
+    for (const stagedKey of rollbackStats.stagedSubmissionPutKeys) {
+      if (stagedKey === injectedDeleteFailureKey) {
+        // Clean up the intentionally failed delete key
+        await h.r2Driver.delete(stagedKey);
+        continue;
+      }
+      assert.equal(
+        await h.r2Driver.head(stagedKey),
+        null,
+        `Expected rollback to continue deleting other keys despite one failed delete: ${stagedKey}`,
+      );
+    }
+
+    // 3. Empty assetsToFreeze edge case: 0 shared assets makes 0 freeze R2 get calls
+    const emptyProject = await h.store.createProject(custA, {
+      styleCode: 'CONC-EMPTY-01',
+      styleName: 'No Shared Assets Tee',
+      categoryId: 'tshirts_polos',
+    });
+    const emptyInst = createInstrumentedR2Driver(h.r2Driver);
+    const emptyWorkflow = new SubmissionWorkflowService(h.store, emptyInst.driver, h.accountService);
+    const emptySub = await emptyWorkflow.createSubmission(custA, emptyProject.id, {
+      confirmedByUser: true,
+      includeSubmissionPdf: false,
+    });
+    assert.equal(emptySub.frozenAssets.length, 0);
+    assert.equal(emptyInst.getStats().freezeGetCalls, 0);
   } finally {
     h.cleanup();
   }

@@ -65,6 +65,7 @@ import { type ValidationReadinessReport, validateTechPackProject } from '../doma
 import { AuthorizationError, identityAccessService } from '../services/authService';
 import type { ActorIdentity } from '../services/contracts';
 import { buildPdfReadingCopy } from '../services/pdfReadingCopy';
+import { mapWithConcurrency } from './asyncConcurrency';
 import {
   type ID1PreparedStatement,
   type IR2CompatibleObjectStorageDriver,
@@ -73,6 +74,8 @@ import {
 import { decodeHistoryCursor, encodeHistoryCursor } from './historyCursor';
 import type { AccountSessionService } from './securityService';
 import { NotFoundError, OptimisticConcurrencyError, type SqliteTechPackStore } from './sqliteRepository';
+
+const SUBMISSION_R2_CONCURRENCY = 6;
 
 const WORKFLOW_NOTIFICATION_AUDIENCE = `
   n.recipient_organization_id = ?
@@ -1004,13 +1007,13 @@ export class SubmissionWorkflowService {
   }
 
   private async rollbackStagedR2Keys(keys: string[]): Promise<void> {
-    for (const key of keys) {
+    await mapWithConcurrency(keys, SUBMISSION_R2_CONCURRENCY, async (key) => {
       try {
         await this.r2Driver.delete(key);
       } catch {
         // Best-effort cleanup of staged objects on failure
       }
-    }
+    });
   }
 
   // ============================================================================
@@ -1230,54 +1233,79 @@ export class SubmissionWorkflowService {
         assetsToFreeze = assetsToFreeze.filter((a) => requestedSet.has(a.id));
       }
 
-      const frozenAssetsToInsert: SubmissionFrozenAsset[] = [];
-      for (const srcAsset of assetsToFreeze) {
-        const fetched = await this.r2Driver.get(srcAsset.r2_object_key);
-        if (!fetched) {
-          throw new Error(
-            `Submission aborted: shared attachment "${srcAsset.file_name}" binary object is missing in storage.`,
-          );
-        }
-        const verifiedSha = sha256Hex(fetched.body);
-        const safeName = sanitizeSegment(srcAsset.sanitized_name || srcAsset.file_name, 90);
-        const frozenKey = validateSafeStorageObjectKey(
-          `orgs/${sanitizeSegment(project.organizationId, 60)}/projects/${sanitizeSegment(
-            projectId,
-            60,
-          )}/submissions/${sanitizeSegment(submissionId, 60)}/assets/${sanitizeSegment(
-            srcAsset.id,
-            50,
-          )}_${verifiedSha.slice(0, 8)}_${safeName}`,
-        );
+      let hasFreezeError = false;
+      let firstFreezeError: unknown;
+      const frozenAssetResults = await mapWithConcurrency(
+        assetsToFreeze,
+        SUBMISSION_R2_CONCURRENCY,
+        async (srcAsset): Promise<SubmissionFrozenAsset | null> => {
+          if (hasFreezeError) {
+            return null;
+          }
+          try {
+            const fetched = await this.r2Driver.get(srcAsset.r2_object_key);
+            if (!fetched) {
+              throw new Error(
+                `Submission aborted: shared attachment "${srcAsset.file_name}" binary object is missing in storage.`,
+              );
+            }
+            if (hasFreezeError) {
+              return null;
+            }
+            const verifiedSha = sha256Hex(fetched.body);
+            const safeName = sanitizeSegment(srcAsset.sanitized_name || srcAsset.file_name, 90);
+            const frozenKey = validateSafeStorageObjectKey(
+              `orgs/${sanitizeSegment(project.organizationId, 60)}/projects/${sanitizeSegment(
+                projectId,
+                60,
+              )}/submissions/${sanitizeSegment(submissionId, 60)}/assets/${sanitizeSegment(
+                srcAsset.id,
+                50,
+              )}_${verifiedSha.slice(0, 8)}_${safeName}`,
+            );
 
-        await this.r2Driver.put(frozenKey, fetched.body, {
-          contentType: srcAsset.mime_type,
-          customMetadata: {
-            submissionId,
-            sourceAssetId: srcAsset.id,
-            sha256Hex: verifiedSha,
-            immutable: 'true',
-          },
-        });
-        stagedR2Keys.push(frozenKey);
+            await this.r2Driver.put(frozenKey, fetched.body, {
+              contentType: srcAsset.mime_type,
+              customMetadata: {
+                submissionId,
+                sourceAssetId: srcAsset.id,
+                sha256Hex: verifiedSha,
+                immutable: 'true',
+              },
+            });
+            stagedR2Keys.push(frozenKey);
 
-        frozenAssetsToInsert.push({
-          id: `sfa_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
-          submissionId,
-          projectId,
-          organizationId: project.organizationId,
-          sourceAssetId: srcAsset.id,
-          fileName: srcAsset.file_name,
-          sanitizedName: safeName,
-          mimeType: srcAsset.mime_type,
-          sizeBytes: fetched.body.byteLength,
-          sha256Hex: verifiedSha,
-          immutableR2Key: frozenKey,
-          assetCategory: srcAsset.asset_category || 'other_attachment',
-          sharingScope: 'submission_shared',
-          preservedAt: now,
-        });
+            return {
+              id: `sfa_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
+              submissionId,
+              projectId,
+              organizationId: project.organizationId,
+              sourceAssetId: srcAsset.id,
+              fileName: srcAsset.file_name,
+              sanitizedName: safeName,
+              mimeType: srcAsset.mime_type,
+              sizeBytes: fetched.body.byteLength,
+              sha256Hex: verifiedSha,
+              immutableR2Key: frozenKey,
+              assetCategory: srcAsset.asset_category || 'other_attachment',
+              sharingScope: 'submission_shared',
+              preservedAt: now,
+            };
+          } catch (err) {
+            if (!hasFreezeError) {
+              hasFreezeError = true;
+              firstFreezeError = err;
+            }
+            return null;
+          }
+        },
+      );
+      if (hasFreezeError) {
+        throw firstFreezeError;
       }
+      const frozenAssetsToInsert: SubmissionFrozenAsset[] = frozenAssetResults.filter(
+        (asset): asset is SubmissionFrozenAsset => asset !== null,
+      );
 
       if (hooks?.failAfterAssetStage) {
         throw new Error('Simulated failure after frozen asset preservation stage.');
