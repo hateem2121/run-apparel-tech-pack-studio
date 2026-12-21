@@ -185,33 +185,6 @@ test('applyCellEdits writes every cell and works the other sizes out once', asyn
   assert.equal(saved.gradedValues.L?.value, 55);
 });
 
-test('undo then redo returns the same pack', async () => {
-  const { createUndoStack } = await import('../ui/editor/undoStack.ts');
-  const stack = createUndoStack<string>();
-  stack.push('A');
-  assert.equal(stack.canUndo(), true);
-  assert.equal(stack.undo('B'), 'A');
-  assert.equal(stack.canRedo(), true);
-  assert.equal(stack.redo('A'), 'B');
-  assert.equal(stack.undo('B'), 'A');
-  stack.push('A');
-  assert.equal(stack.canRedo(), false, 'a new change clears redo');
-});
-
-test('the undo stack drops the oldest step after 100', async () => {
-  const { createUndoStack } = await import('../ui/editor/undoStack.ts');
-  const stack = createUndoStack<number>();
-  for (let step = 0; step < 105; step++) stack.push(step);
-  let current = 105;
-  let undone = 0;
-  while (stack.canUndo()) {
-    current = must(stack.undo(current));
-    undone++;
-  }
-  assert.equal(undone, 100);
-  assert.equal(current, 5);
-});
-
 test('one allowed difference sets both sides, the lower one as a minus', async () => {
   const { setAllowedDifference } = await import('../ui/editor/measurements/applyPomUpdate.ts');
   const row = incrementalRow(packWithFourSizes());

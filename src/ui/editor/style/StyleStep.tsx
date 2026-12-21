@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Disclosure, DisclosurePanel, Label, RadioButton, RadioField, RadioGroup, Text } from 'react-aria-components';
-import { planBaseSizeChange } from '../../../domain/measurementEngine';
 import type { TechPackProject } from '../../../domain/schemas';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
@@ -17,7 +16,31 @@ import {
   VALIDATION_HIGHLIGHT_MS,
   VALIDATION_HIGHLIGHT_RING,
 } from '../focusTarget';
-import { addSize, FIT_NAMES, moveSize, removeSize, type StyleField, setStyleField } from './styleChanges';
+import { FIT_NAMES, type StyleField, setStyleField } from './styleFields';
+
+type MeasurementEngineModule = typeof import('../../../domain/measurementEngine');
+let measurementEngineModule: MeasurementEngineModule | null = null;
+let measurementEngineLoad: Promise<MeasurementEngineModule> | null = null;
+const loadMeasurementEngine = () =>
+  (measurementEngineLoad ??= import('../../../domain/measurementEngine').then(
+    (module) => (measurementEngineModule = module),
+    (error) => {
+      measurementEngineLoad = null;
+      throw error;
+    },
+  ));
+
+type StyleChangesModule = typeof import('./styleChanges');
+let styleChangesModule: StyleChangesModule | null = null;
+let styleChangesLoad: Promise<StyleChangesModule> | null = null;
+const loadStyleChanges = () =>
+  (styleChangesLoad ??= import('./styleChanges').then(
+    (module) => (styleChangesModule = module),
+    (error) => {
+      styleChangesLoad = null;
+      throw error;
+    },
+  ));
 
 export type StyleStepProps = {
   project: TechPackProject;
@@ -49,6 +72,7 @@ export function StyleStep({
   );
   const base = sizes.find((size) => size.isBaseSize) ?? sizes[0];
   const [pendingBase, setPendingBase] = useState<string | null>(null);
+  const [measurementEngineReady, setMeasurementEngineReady] = useState(() => measurementEngineModule !== null);
   const [sizesOpen, setSizesOpen] = useState(false);
   const [newSize, setNewSize] = useState('');
   const [sizeMessage, setSizeMessage] = useState<string | null>(null);
@@ -57,6 +81,8 @@ export function StyleStep({
   const summaryWrapRef = useRef<HTMLDivElement>(null);
   const customCategoryWrapRef = useRef<HTMLDivElement>(null);
   const lastConsumedNonceRef = useRef<number | null>(null);
+  const projectRef = useRef(project);
+  projectRef.current = project;
 
   const lastProjectIdRef = useRef(project.id);
   const productSummaryTrimmed = project.style.productSummary.trim();
@@ -93,10 +119,32 @@ export function StyleStep({
     });
     onConsumeFocusTarget?.(focusTarget.nonce, false);
   }, [focusTarget, isReadOnly, onConsumeFocusTarget, project.style.categoryId]);
+  useEffect(() => {
+    if (!pendingBase || measurementEngineModule) return;
+    let cancelled = false;
+    void loadMeasurementEngine().then(() => {
+      if (!cancelled) setMeasurementEngineReady(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [pendingBase]);
+
   const plan = useMemo(
-    () => (pendingBase ? planBaseSizeChange(project, pendingBase, actorId) : null),
-    [pendingBase, project, actorId],
+    () =>
+      pendingBase && measurementEngineReady && measurementEngineModule
+        ? measurementEngineModule.planBaseSizeChange(project, pendingBase, actorId)
+        : null,
+    [pendingBase, measurementEngineReady, project, actorId],
   );
+
+  const runStyleChange = (apply: (mod: StyleChangesModule, current: TechPackProject) => void) => {
+    if (styleChangesModule) {
+      apply(styleChangesModule, projectRef.current);
+      return;
+    }
+    void loadStyleChanges().then((mod) => apply(mod, projectRef.current));
+  };
   const style = project.style;
   const set = (field: StyleField) => (value: string) => onChange(setStyleField(project, field, value, now()));
   const kind = KIND_NAMES[style.categoryId as keyof typeof KIND_NAMES] ?? style.categoryId;
@@ -248,6 +296,7 @@ export function StyleStep({
               onPress={() => {
                 setSizeMessage(null);
                 setSizesOpen(true);
+                void loadStyleChanges();
               }}
             >
               {STYLE_STEP.editSizes}
@@ -333,9 +382,12 @@ export function StyleStep({
         isDismissable
         onOpenChange={(open) => {
           if (!open) {
-            if (newSize.trim()) {
-              const result = addSize(project, newSize, '', actorId, now());
-              if ('project' in result) onChange(result.project);
+            const pendingCode = newSize.trim();
+            if (pendingCode) {
+              runStyleChange(({ addSize }, current) => {
+                const result = addSize(current, pendingCode, '', actorId, now());
+                if ('project' in result) onChange(result.project);
+              });
             }
             setNewSize('');
             setSizeMessage(null);
@@ -361,8 +413,10 @@ export function StyleStep({
                         isDisabled={idx === 0}
                         aria-label={`Move ${size.code} earlier`}
                         onPress={() => {
-                          const result = moveSize(project, size.id, -1, actorId, now());
-                          if ('project' in result) onChange(result.project);
+                          runStyleChange(({ moveSize }, current) => {
+                            const result = moveSize(current, size.id, -1, actorId, now());
+                            if ('project' in result) onChange(result.project);
+                          });
                         }}
                       >
                         ↑
@@ -373,8 +427,10 @@ export function StyleStep({
                         isDisabled={idx === sizes.length - 1}
                         aria-label={`Move ${size.code} later`}
                         onPress={() => {
-                          const result = moveSize(project, size.id, 1, actorId, now());
-                          if ('project' in result) onChange(result.project);
+                          runStyleChange(({ moveSize }, current) => {
+                            const result = moveSize(current, size.id, 1, actorId, now());
+                            if ('project' in result) onChange(result.project);
+                          });
                         }}
                       >
                         ↓
@@ -385,12 +441,14 @@ export function StyleStep({
                         isDisabled={isStart || sizes.length <= 1}
                         aria-describedby={isStart ? 'style-start-cannot-go' : undefined}
                         onPress={() => {
-                          const result = removeSize(project, size.id, actorId, now());
-                          if ('error' in result) setSizeMessage(result.error);
-                          else {
-                            setSizeMessage(null);
-                            onChange(result.project);
-                          }
+                          runStyleChange(({ removeSize }, current) => {
+                            const result = removeSize(current, size.id, actorId, now());
+                            if ('error' in result) setSizeMessage(result.error);
+                            else {
+                              setSizeMessage(null);
+                              onChange(result.project);
+                            }
+                          });
                         }}
                       >
                         {STYLE_STEP.remove(size.code)}
@@ -407,13 +465,16 @@ export function StyleStep({
               className="flex flex-wrap items-end gap-3"
               onSubmit={(event) => {
                 event.preventDefault();
-                const result = addSize(project, newSize, '', actorId, now());
-                if ('error' in result) setSizeMessage(result.error);
-                else {
-                  setSizeMessage(null);
-                  setNewSize('');
-                  onChange(result.project);
-                }
+                const pendingCode = newSize;
+                runStyleChange(({ addSize }, current) => {
+                  const result = addSize(current, pendingCode, '', actorId, now());
+                  if ('error' in result) setSizeMessage(result.error);
+                  else {
+                    setSizeMessage(null);
+                    setNewSize('');
+                    onChange(result.project);
+                  }
+                });
               }}
             >
               <div className="min-w-0 flex-1 basis-40">

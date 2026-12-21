@@ -1,8 +1,11 @@
 import { execFileSync } from 'node:child_process';
+import { lstatSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const GIT_MAX_BUFFER = 50 * 1024 * 1024;
 
-const SECRET_PATTERNS = [
+export const SECRET_PATTERNS = [
   {
     name: 'Private key header',
     regex: /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/,
@@ -33,19 +36,29 @@ const SECRET_PATTERNS = [
   },
 ];
 
-function runGit(args) {
+function runGit(args, cwd = process.cwd()) {
   return execFileSync('git', args, {
+    cwd,
     encoding: 'utf8',
     maxBuffer: GIT_MAX_BUFFER,
   });
 }
 
-function getStagedFiles() {
-  const output = runGit(['diff', '--cached', '--name-only', '--diff-filter=ACMR', '-z']);
+function getStagedFiles(cwd = process.cwd()) {
+  const output = runGit(['diff', '--cached', '--name-only', '--diff-filter=ACMR', '-z'], cwd);
   return output.split('\0').filter(Boolean);
 }
 
-function checkStagedPaths(files) {
+function getTrackedFiles(cwd = process.cwd()) {
+  const output = runGit(['ls-files', '-z'], cwd);
+  return output.split('\0').filter(Boolean);
+}
+
+/**
+ * @param {string[]} files
+ * @returns {Array<{ file: string; reason: string }>}
+ */
+export function checkStagedPaths(files) {
   const violations = [];
 
   for (const file of files) {
@@ -56,14 +69,14 @@ function checkStagedPaths(files) {
     if (segments.includes('.data')) {
       violations.push({
         file,
-        reason: 'Forbidden staged path under .data/ (private local data must never be committed).',
+        reason: 'Forbidden path under .data/ (private local data must never be committed).',
       });
     }
 
     if (basename.startsWith('.env') && basename !== '.env.example') {
       violations.push({
         file,
-        reason: 'Forbidden staged .env* file (only .env.example may be committed).',
+        reason: 'Forbidden .env* file (only .env.example may be committed).',
       });
     }
   }
@@ -71,8 +84,56 @@ function checkStagedPaths(files) {
   return violations;
 }
 
-function checkStagedContent() {
-  const diff = runGit(['diff', '--cached', '-U0', '--no-color', '--diff-filter=ACMR']);
+/**
+ * @param {Buffer} buffer
+ * @returns {boolean}
+ */
+export function isBinaryBuffer(buffer) {
+  return buffer.includes(0);
+}
+
+/**
+ * @param {string[]} files
+ * @param {string} [rootDir]
+ * @returns {Array<{ file: string; reason: string }>}
+ */
+export function checkFilesContent(files, rootDir = process.cwd()) {
+  const violations = [];
+
+  for (const file of files) {
+    const fullPath = path.resolve(rootDir, file);
+    let stats;
+    try {
+      stats = lstatSync(fullPath);
+    } catch {
+      continue;
+    }
+
+    if (!stats.isFile()) {
+      continue;
+    }
+
+    const buffer = readFileSync(fullPath);
+    if (isBinaryBuffer(buffer)) {
+      continue;
+    }
+
+    const content = buffer.toString('utf8');
+    for (const pattern of SECRET_PATTERNS) {
+      if (pattern.regex.test(content)) {
+        violations.push({
+          file,
+          reason: `Potential secret detected in tracked file (${pattern.name}).`,
+        });
+      }
+    }
+  }
+
+  return violations;
+}
+
+function checkStagedContent(cwd = process.cwd()) {
+  const diff = runGit(['diff', '--cached', '-U0', '--no-color', '--diff-filter=ACMR'], cwd);
   if (!diff) return [];
 
   const violations = [];
@@ -107,18 +168,44 @@ function checkStagedContent() {
   return violations;
 }
 
-const stagedFiles = getStagedFiles();
-if (stagedFiles.length === 0) {
-  process.exit(0);
+function main(argv = process.argv.slice(2)) {
+  const ciMode = argv.includes('--ci');
+
+  if (ciMode) {
+    const trackedFiles = getTrackedFiles();
+    const violations = [...checkStagedPaths(trackedFiles), ...checkFilesContent(trackedFiles)];
+
+    if (violations.length > 0) {
+      console.error('CI secret and forbidden-file guard failed:');
+      for (const violation of violations) {
+        console.error(`  - ${violation.file}: ${violation.reason}`);
+      }
+      console.error('Remove the offending files or secrets from the repository.');
+      process.exit(1);
+    }
+
+    return;
+  }
+
+  const stagedFiles = getStagedFiles();
+  if (stagedFiles.length === 0) {
+    process.exit(0);
+  }
+
+  const violations = [...checkStagedPaths(stagedFiles), ...checkStagedContent()];
+
+  if (violations.length > 0) {
+    console.error('Pre-commit staged-file guard failed:');
+    for (const violation of violations) {
+      console.error(`  - ${violation.file}: ${violation.reason}`);
+    }
+    console.error('Unstage or remove the offending files/secrets before committing.');
+    process.exit(1);
+  }
 }
 
-const violations = [...checkStagedPaths(stagedFiles), ...checkStagedContent()];
+const isDirectRun = process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
-if (violations.length > 0) {
-  console.error('Pre-commit staged-file guard failed:');
-  for (const violation of violations) {
-    console.error(`  - ${violation.file}: ${violation.reason}`);
-  }
-  console.error('Unstage or remove the offending files/secrets before committing.');
-  process.exit(1);
+if (isDirectRun) {
+  main();
 }
