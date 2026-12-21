@@ -85,7 +85,7 @@ Playwright E2E runs across `desktop` (1440×900) and `phone` (390×844) Chromium
   - `.github/workflows/codeql.yml` — CodeQL analysis for `javascript-typescript` and `actions` (also runs on a weekly Monday schedule).
   - `.github/workflows/e2e.yml` — sharded Playwright E2E suite (below).
 - Each Node/Bun job runs `step-security/harden-runner` (`egress-policy: audit`) and uses `.github/actions/setup-runtime` to install Node.js (from `.node-version`, or matrix override) and Bun (from `package.json`), cache `~/.bun/install/cache` (disabled for releases), and run `bun install --frozen-lockfile`.
-- Dependency updates run via `.github/dependabot.yml` (weekly `github-actions` and `bun` with cooldowns) alongside `bunfig.toml` (`minimumReleaseAge = 259200`).
+- Dependency updates run via `.github/dependabot.yml` (weekly `github-actions` and `bun` with cooldowns) alongside `bunfig.toml` (`minimumReleaseAge = 259200`). After `CI Gate` passes on a Dependabot PR, `.github/workflows/dependabot-auto-merge.yml` (`workflow_run`) verifies commit metadata and squash-merges minor and patch updates automatically.
 
 ## Matching the CI E2E Workflow (`.github/workflows/e2e.yml`)
 
