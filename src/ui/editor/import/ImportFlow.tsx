@@ -1,5 +1,5 @@
 import { Check, Download, FileSpreadsheet, Image as ImageIcon, Upload } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Key } from 'react-aria-components';
 import {
   type BatchImportPreviewPlan,
@@ -38,12 +38,11 @@ import { StatusMessage } from '../../components/StatusMessage';
 import { type FlowStep, StepFlow } from '../../components/StepFlow';
 import { TextField } from '../../components/TextField';
 import { IMPORT_FLOW } from '../../copy/terms';
-import type { StepKey } from '../steps';
+import { type StepKey, stepName } from '../steps';
+import { ImportReviewTable } from './ImportReviewTable';
 import {
   COLUMN_MATCH_LABELS,
   canMatchImportDocument,
-  filterVisibleImportFields,
-  importValueLabel,
   isSpreadsheet,
   NUMBER_FORMAT_LABELS,
   stepForImportDomain,
@@ -52,6 +51,14 @@ import {
   validateImportFileSize,
   withUniqueKeys,
 } from './importHelpers';
+import {
+  applyBulkActionToSheetOverrides,
+  applySavedProfileToMapping,
+  buildCommittedSheetSummaries,
+  type CommittedSheetSummary,
+  type ReviewBulkAction,
+  type ReviewSheetGroup,
+} from './importReviewHelpers';
 
 export type ImportFlowProps = {
   isOpen: boolean;
@@ -85,16 +92,6 @@ type BatchSheetState = {
   mapping: ImportMappingConfiguration;
 };
 
-type PreviewRecordCardProps = {
-  record: ReconciledImportRecord;
-  testId: string;
-  baseSizeCode?: string;
-  effectiveAction: ImportRowActionDecision;
-  loading: boolean;
-  showValidationWarnings: boolean;
-  onActionChange(action: ImportRowActionDecision): void;
-};
-
 function PreviewMessageList({ messages, className }: { messages: readonly string[]; className: string }) {
   if (messages.length === 0) return null;
   return (
@@ -103,90 +100,6 @@ function PreviewMessageList({ messages, className }: { messages: readonly string
         <li key={key}>{item}</li>
       ))}
     </ul>
-  );
-}
-
-function PreviewRecordCard({
-  record,
-  testId,
-  baseSizeCode,
-  effectiveAction,
-  loading,
-  showValidationWarnings,
-  onActionChange,
-}: PreviewRecordCardProps) {
-  const visibleFields = filterVisibleImportFields(record.fieldDiffs, effectiveAction, baseSizeCode);
-  return (
-    <li data-testid={testId} className="flex flex-col gap-3 rounded-card bg-surface p-4">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <p className="text-body font-bold text-text [overflow-wrap:anywhere]">
-            <span className="font-mono">{record.entityKeyCode}</span> {record.entityDisplayName}
-          </p>
-          <p className="font-mono text-meta text-muted">{record.sourceLocationLabel}</p>
-        </div>
-        <StatusChip tone={record.validationErrors.length > 0 ? 'error' : record.existingEntityId ? 'warning' : 'done'}>
-          {record.validationErrors.length > 0
-            ? 'Needs fixing'
-            : record.existingEntityId
-              ? 'Updates existing'
-              : 'New row'}
-        </StatusChip>
-      </div>
-
-      <Select
-        label={`What should happen for ${record.entityKeyCode}?`}
-        value={effectiveAction}
-        isDisabled={loading || record.validationErrors.length > 0}
-        onChange={(key) => {
-          if (key === null) return;
-          onActionChange(String(key) as ImportRowActionDecision);
-        }}
-      >
-        {!record.extraFieldsOnly && !record.existingEntityId && <SelectItem id="add_new">Add as a new row</SelectItem>}
-        {!record.extraFieldsOnly && record.existingEntityId && (
-          <SelectItem id="update_existing">Update this row</SelectItem>
-        )}
-        <SelectItem id="keep_existing_skip">Skip this row</SelectItem>
-        {canApplyImportRow(record, 'create_custom_field') && (
-          <SelectItem id="create_custom_field">Only save extra fields</SelectItem>
-        )}
-        <SelectItem id="reject_invalid">Leave out</SelectItem>
-      </Select>
-
-      <PreviewMessageList
-        messages={record.validationErrors}
-        className="list-disc space-y-1 pl-5 text-label text-danger"
-      />
-
-      {showValidationWarnings && (
-        <PreviewMessageList
-          messages={record.validationWarnings}
-          className="list-disc space-y-1 pl-5 text-label text-muted"
-        />
-      )}
-
-      {visibleFields.length > 0 && (
-        <dl className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          {withUniqueKeys(visibleFields, (fd) => `${fd.fieldKey}-${fd.provenance.sourceCellOrRange}`).map(
-            ({ key, item: fd }) => (
-              <div key={key} className="rounded-button bg-raised p-3 text-label">
-                <dt className="font-semibold text-text [overflow-wrap:anywhere]">{fd.fieldLabel}</dt>
-                <dd className="text-muted [overflow-wrap:anywhere]">
-                  {String(importValueLabel(fd.fieldKey, fd.existingValue))} →{' '}
-                  <strong className="text-text">
-                    {String(importValueLabel(fd.fieldKey, fd.incomingNormalizedValue))}
-                  </strong>
-                  {fd.invalidatesPriorVerification && (
-                    <span className="block text-meta text-danger">Needs a new check</span>
-                  )}
-                </dd>
-              </div>
-            ),
-          )}
-        </dl>
-      )}
-    </li>
   );
 }
 
@@ -251,6 +164,7 @@ function ImportSteps({
   const [userConfirmedVerificationInvalidation, setUserConfirmedVerificationInvalidation] = useState(false);
   const [committedJob, setCommittedJob] = useState<ImportHistoryJobRecord | null>(null);
   const [committedExtrasOnly, setCommittedExtrasOnly] = useState(false);
+  const [committedSheets, setCommittedSheets] = useState<CommittedSheetSummary[]>([]);
 
   const [ocrManualText, setOcrManualText] = useState('');
   const [scanAvailable, setScanAvailable] = useState<{ image: boolean; pdf: boolean } | null>(null);
@@ -372,6 +286,7 @@ function ImportSteps({
     setStatusMessage(`Reading ${params.fileName}…`);
     clearPreview();
     setCommittedJob(null);
+    setCommittedSheets([]);
 
     try {
       const res = await techPackApiClient.uploadAndParseImportDocument(project.id, {
@@ -723,6 +638,82 @@ function ImportSteps({
     }
   };
 
+  const reviewSheets = useMemo<ReviewSheetGroup[]>(() => {
+    if (isMultiSheetWorkbook && batchPreviewPlan) {
+      return batchPreviewPlan.sheetPlans.map((sheetPlan) => ({
+        sheetId: sheetPlan.sheetId,
+        sheetName: sheetPlan.sheetName,
+        targetDomain: sheetPlan.targetDomain,
+        records: sheetPlan.previewPlan.records,
+        isMultiSheet: true,
+      }));
+    }
+    if (previewPlan) {
+      return [
+        {
+          sheetId: '__single__',
+          sheetName: activeSheet?.sheetName ?? TARGET_DOMAIN_LABELS[previewPlan.targetDomain],
+          targetDomain: previewPlan.targetDomain,
+          records: previewPlan.records,
+          isMultiSheet: false,
+        },
+      ];
+    }
+    return [];
+  }, [isMultiSheetWorkbook, batchPreviewPlan, previewPlan, activeSheet?.sheetName]);
+
+  const getSheetOverrides = useCallback(
+    (sheetId: string): Record<string, ImportRowActionDecision> =>
+      isMultiSheetWorkbook ? (batchRowOverrides[sheetId] ?? {}) : rowOverrides,
+    [isMultiSheetWorkbook, batchRowOverrides, rowOverrides],
+  );
+
+  const handleRowActionChange = useCallback(
+    (sheetId: string, recordIndex: number, action: ImportRowActionDecision) => {
+      setUserConfirmedCommit(false);
+      setUserConfirmedVerificationInvalidation(false);
+      if (isMultiSheetWorkbook) {
+        setBatchRowOverrides((prev) => ({
+          ...prev,
+          [sheetId]: {
+            ...(prev[sheetId] ?? {}),
+            [String(recordIndex)]: action,
+          },
+        }));
+      } else {
+        setRowOverrides((prev) => ({
+          ...prev,
+          [String(recordIndex)]: action,
+        }));
+      }
+    },
+    [isMultiSheetWorkbook],
+  );
+
+  const handleBulkAction = useCallback(
+    (action: ReviewBulkAction, targetSheetId?: string) => {
+      setUserConfirmedCommit(false);
+      setUserConfirmedVerificationInvalidation(false);
+      if (isMultiSheetWorkbook && batchPreviewPlan) {
+        setBatchRowOverrides((prev) => {
+          const next: Record<string, Record<string, ImportRowActionDecision>> = { ...prev };
+          for (const sheetPlan of batchPreviewPlan.sheetPlans) {
+            if (targetSheetId && sheetPlan.sheetId !== targetSheetId) continue;
+            next[sheetPlan.sheetId] = applyBulkActionToSheetOverrides(
+              sheetPlan.previewPlan.records,
+              prev[sheetPlan.sheetId] ?? {},
+              action,
+            );
+          }
+          return next;
+        });
+      } else if (previewPlan) {
+        setRowOverrides((prev) => applyBulkActionToSheetOverrides(previewPlan.records, prev, action));
+      }
+    },
+    [isMultiSheetWorkbook, batchPreviewPlan, previewPlan],
+  );
+
   const reviewedRows = isMultiSheetWorkbook
     ? (batchPreviewPlan?.sheetPlans ?? []).flatMap((sheetPlan) =>
         sheetPlan.previewPlan.records.map((record) => ({
@@ -757,6 +748,8 @@ function ImportSteps({
               userConfirmedVerificationInvalidation,
               rowActionOverridesBySheet: batchRowOverrides,
             }),
+          resolveAction: (sheetId: string, record: ReconciledImportRecord) =>
+            batchRowOverrides[sheetId]?.[String(record.recordIndex)] ?? record.userSelectedAction,
         }
       : previewPlan && {
           statusMessage: 'Bringing rows into your pack…',
@@ -769,6 +762,8 @@ function ImportSteps({
               userConfirmedVerificationInvalidation,
               rowActionOverrides: rowOverrides,
             }),
+          resolveAction: (_sheetId: string, record: ReconciledImportRecord) =>
+            rowOverrides[String(record.recordIndex)] ?? record.userSelectedAction,
         };
     if (!commitTarget) return;
 
@@ -777,10 +772,12 @@ function ImportSteps({
     setStatusMessage(commitTarget.statusMessage);
     try {
       const res = await commitTarget.run();
+      const committedSnapshot = buildCommittedSheetSummaries(reviewSheets, commitTarget.resolveAction);
       setCommittedExtrasOnly(
         readyRows.every(({ action }) => action === 'create_custom_field') &&
           readyRows.some(({ record }) => canApplyImportRow(record, 'create_custom_field')),
       );
+      setCommittedSheets(committedSnapshot);
       setCommittedJob(res.importJob);
       onProjectUpdated(res.project, res.revisions, res.validationReport);
       setStatusMessage(null);
@@ -808,7 +805,7 @@ function ImportSteps({
             <StatusChip tone="done">Imported</StatusChip>
             <span className="font-mono text-meta text-muted">Version {committedJob.createdRevisionNumber}</span>
           </div>
-          <p className="text-body font-bold text-text">
+          <p className="text-body font-bold text-text [overflow-wrap:anywhere]">
             Brought in {committedJob.acceptedRecordsCount} {committedJob.acceptedRecordsCount === 1 ? 'row' : 'rows'}{' '}
             from {committedJob.fileName}.
           </p>
@@ -817,16 +814,60 @@ function ImportSteps({
             Past imports.
           </p>
         </div>
+
+        {committedSheets.length > 0 && (
+          <div className="flex flex-col gap-3 rounded-card bg-surface p-5" data-testid="import-done-sheets">
+            <p className="text-label font-bold text-text">
+              Updated {committedSheets.length === 1 ? 'sheet' : `${committedSheets.length} sheets`}
+            </p>
+            <ul className="flex flex-col gap-2">
+              {committedSheets.map((sheet) => {
+                const sheetTargetStep = sheet.extrasOnly ? 'drawings' : stepForImportDomain(sheet.targetDomain);
+                const destinationName = stepName(sheetTargetStep);
+                return (
+                  <li
+                    key={sheet.sheetId}
+                    data-testid={`import-done-sheet-${sheet.sheetId}`}
+                    className="flex flex-col gap-2 rounded-button bg-raised p-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-label font-semibold text-text [overflow-wrap:anywhere]">{sheet.sheetName}</p>
+                      <p className="text-meta text-muted">
+                        {TARGET_DOMAIN_LABELS[sheet.targetDomain]} · {sheet.acceptedRowCount}{' '}
+                        {sheet.acceptedRowCount === 1 ? 'row' : 'rows'}
+                      </p>
+                    </div>
+                    <Button
+                      variant="secondary"
+                      size="small"
+                      className="shrink-0 self-start sm:self-auto"
+                      aria-label={`Open ${destinationName} for ${sheet.sheetName}`}
+                      onPress={() => {
+                        onDone();
+                        onNavigateToStep(sheetTargetStep, sheet.extrasOnly);
+                      }}
+                    >
+                      {`Open ${destinationName}`}
+                    </Button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+
         <div className="flex flex-wrap justify-end gap-3">
-          <Button
-            variant="quiet"
-            onPress={() => {
-              onDone();
-              onNavigateToStep(targetStep, committedExtrasOnly);
-            }}
-          >
-            Open updated step
-          </Button>
+          {committedSheets.length === 0 && (
+            <Button
+              variant="quiet"
+              onPress={() => {
+                onDone();
+                onNavigateToStep(targetStep, committedExtrasOnly);
+              }}
+            >
+              Open updated step
+            </Button>
+          )}
           <Button variant="primary" onPress={onDone}>
             {IMPORT_FLOW.done}
           </Button>
@@ -1324,16 +1365,7 @@ function ImportSteps({
                         onChange={(key) => {
                           const prof = savedProfiles.find((p) => p.id === key);
                           if (!prof) return;
-                          const byHeader = new Map(prof.config.columnRules.map((r) => [r.sourceHeader, r]));
-                          updateMapping({
-                            ...mappingConfig,
-                            sourceMeasurementUnit: null,
-                            selectedRowIndices: undefined,
-                            columnRules: mappingConfig.columnRules.map((rule) => {
-                              const saved = byHeader.get(rule.sourceHeader);
-                              return saved ? { ...saved, sourceColIndex: rule.sourceColIndex } : rule;
-                            }),
-                          });
+                          updateMapping(applySavedProfileToMapping(mappingConfig, prof));
                           setStatusMessage(`Loaded saved column matches "${prof.name}".`);
                         }}
                       >
@@ -1483,76 +1515,16 @@ function ImportSteps({
             </div>
           )}
 
-          {isMultiSheetWorkbook && batchPreviewPlan ? (
-            <div className="flex flex-col gap-6">
-              {batchPreviewPlan.sheetPlans.map((sheetPlan) => (
-                <section
-                  key={sheetPlan.sheetId}
-                  data-testid={`batch-sheet-preview-${sheetPlan.sheetId}`}
-                  className="flex flex-col gap-3"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h4 className="text-body font-bold text-text">
-                      {sheetPlan.sheetName} · {TARGET_DOMAIN_LABELS[sheetPlan.targetDomain]}
-                    </h4>
-                    <StatusChip tone="todo">
-                      {`${sheetPlan.previewPlan.records.length} ${
-                        sheetPlan.previewPlan.records.length === 1 ? 'row' : 'rows'
-                      }`}
-                    </StatusChip>
-                  </div>
-                  <ul className="flex flex-col gap-4">
-                    {sheetPlan.previewPlan.records.map((rec) => (
-                      <PreviewRecordCard
-                        key={`${sheetPlan.sheetId}-${rec.recordIndex}`}
-                        record={rec}
-                        testId={`reconciled-record-${sheetPlan.sheetId}-${rec.recordIndex}`}
-                        baseSizeCode={project.sizeSystem.sizes.find((s) => s.isBaseSize)?.code}
-                        effectiveAction={
-                          batchRowOverrides[sheetPlan.sheetId]?.[String(rec.recordIndex)] ?? rec.userSelectedAction
-                        }
-                        loading={loading}
-                        showValidationWarnings={false}
-                        onActionChange={(action) => {
-                          setUserConfirmedCommit(false);
-                          setUserConfirmedVerificationInvalidation(false);
-                          setBatchRowOverrides((prev) => ({
-                            ...prev,
-                            [sheetPlan.sheetId]: {
-                              ...(prev[sheetPlan.sheetId] ?? {}),
-                              [String(rec.recordIndex)]: action,
-                            },
-                          }));
-                        }}
-                      />
-                    ))}
-                  </ul>
-                </section>
-              ))}
-            </div>
-          ) : previewPlan ? (
-            <ul className="flex flex-col gap-4">
-              {previewPlan.records.map((rec) => (
-                <PreviewRecordCard
-                  key={rec.recordIndex}
-                  record={rec}
-                  testId={`reconciled-record-${rec.recordIndex}`}
-                  baseSizeCode={project.sizeSystem.sizes.find((s) => s.isBaseSize)?.code}
-                  effectiveAction={rowOverrides[String(rec.recordIndex)] ?? rec.userSelectedAction}
-                  loading={loading}
-                  showValidationWarnings
-                  onActionChange={(action) => {
-                    setUserConfirmedCommit(false);
-                    setUserConfirmedVerificationInvalidation(false);
-                    setRowOverrides((prev) => ({
-                      ...prev,
-                      [String(rec.recordIndex)]: action,
-                    }));
-                  }}
-                />
-              ))}
-            </ul>
-          ) : null}
+          {reviewSheets.length > 0 && (
+            <ImportReviewTable
+              sheets={reviewSheets}
+              baseSizeCode={project.sizeSystem.sizes.find((s) => s.isBaseSize)?.code}
+              loading={loading}
+              getSheetOverrides={getSheetOverrides}
+              onRowActionChange={handleRowActionChange}
+              onBulkAction={handleBulkAction}
+            />
+          )}
         </div>
       ) : null,
     },
@@ -1608,9 +1580,9 @@ function ImportSteps({
   ];
 
   return (
-    <div className="flex flex-col gap-4" data-testid="document-import-studio">
+    <div className="flex min-h-0 flex-1 flex-col gap-4 short:gap-2" data-testid="document-import-studio">
       {hasUnsavedChanges && !readOnly && (
-        <p role="status" className="rounded-card bg-wash p-3 text-label text-text">
+        <p role="status" className="shrink-0 rounded-card bg-wash p-3 text-label text-text">
           This import checks your file against the last saved version. Your unsaved edits stay in the editor.
         </p>
       )}
@@ -1628,8 +1600,8 @@ function ImportSteps({
         icon={!errorMessage ? <Check className="size-4 shrink-0 text-accent" aria-hidden /> : undefined}
         className={
           errorMessage
-            ? 'rounded-card bg-wash p-4 text-label text-danger'
-            : 'rounded-card bg-surface p-3 text-label text-text'
+            ? 'shrink-0 rounded-card bg-wash p-4 text-label text-danger'
+            : 'shrink-0 rounded-card bg-surface p-3 text-label text-text'
         }
       />
 

@@ -1,5 +1,5 @@
 import { Check } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect, useRef } from 'react';
 import {
   Menu as AriaMenu,
   MenuItem as AriaMenuItem,
@@ -27,7 +27,16 @@ export type MenuProps = {
   /** Opens as soon as it appears, for a menu whose code arrived after its button was pressed. */
   defaultOpen?: boolean;
   onOpenChange?: (isOpen: boolean) => void;
+  /** Fires after the Popover finishes its exit animation and unmounts. */
+  onCloseComplete?: () => void;
 };
+
+function PopoverUnmountNotifier({ onUnmount }: { onUnmount: () => void }) {
+  const callbackRef = useRef(onUnmount);
+  callbackRef.current = onUnmount;
+  useEffect(() => () => callbackRef.current(), []);
+  return null;
+}
 
 /**
  * A short list of actions behind one button. Arrow keys move, Enter chooses,
@@ -45,11 +54,13 @@ export function Menu({
   disallowEmptySelection,
   defaultOpen,
   onOpenChange,
+  onCloseComplete,
 }: MenuProps) {
   return (
     <MenuTrigger defaultOpen={defaultOpen} onOpenChange={onOpenChange}>
       {trigger}
       <Popover placement="bottom end">
+        {onCloseComplete ? <PopoverUnmountNotifier onUnmount={onCloseComplete} /> : null}
         <AriaMenu
           aria-label={label}
           onAction={onAction}
