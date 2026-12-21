@@ -54,6 +54,23 @@ test('costing meets the rules at six widths with zero sideways scroll at 320px',
       await expect(panel.getByLabel(/^Price \([^)]+\), line 1$/)).toBeVisible();
       await expect(panel.getByRole('textbox', { name: 'Overhead %', exact: true })).toBeVisible();
       await expect(panel.getByRole('textbox', { name: 'Margin on price %', exact: true })).toBeVisible();
+
+      await panel.getByRole('button', { name: 'Add MOQ tier' }).click();
+      const mobileMinQty = panel.getByLabel('Tier 1 minimum quantity');
+      const mobileTargetFob = panel.getByLabel('Tier 1 target FOB');
+      const mobileCostAdj = panel.getByLabel('Tier 1 unit cost adjustment');
+      await expect(mobileMinQty).toBeVisible();
+      await expect(mobileTargetFob).toBeVisible();
+      await expect(mobileTargetFob).toHaveAttribute('placeholder', '0.00');
+      await expect(mobileCostAdj).toBeVisible();
+      await expect(mobileCostAdj).toHaveAttribute('placeholder', '0.00');
+      await mobileMinQty.fill('500');
+      await mobileTargetFob.fill('12.50');
+      await expect(mobileTargetFob).toHaveValue('12.50');
+      await mobileCostAdj.fill('-1.25');
+      await expect(mobileMinQty).toHaveValue('500');
+      await expect(mobileTargetFob).toHaveValue('12.5');
+      await expect(mobileCostAdj).toHaveValue('-1.25');
     }
     const m = await measureScreen(page, PANEL);
     expectCalm(m, `costing at ${width}px`);
@@ -92,6 +109,23 @@ test('staff saves full costing, and a brand customer sees target costing with MO
   await panel.getByLabel(/^Price \([^)]+\), line 1$/).fill('400');
   await expect(panel.getByRole('textbox', { name: 'Overhead %', exact: true })).toBeVisible();
   await expect(panel.getByRole('textbox', { name: 'Margin on price %', exact: true })).toBeVisible();
+
+  await panel.getByRole('button', { name: 'Add MOQ tier' }).click();
+  const desktopMinQty = panel.getByLabel('Tier 1 minimum quantity');
+  const desktopTargetFob = panel.getByLabel('Tier 1 target FOB');
+  const desktopCostAdj = panel.getByLabel('Tier 1 unit cost adjustment');
+  await expect(desktopMinQty).toBeVisible();
+  await expect(desktopTargetFob).toBeVisible();
+  await expect(desktopTargetFob).toHaveAttribute('placeholder', '600.00');
+  await expect(desktopCostAdj).toBeVisible();
+  await expect(desktopCostAdj).toHaveAttribute('placeholder', '0.00');
+  await desktopMinQty.fill('500');
+  await desktopTargetFob.fill('580');
+  await desktopCostAdj.fill('-2.5');
+  await expect(desktopMinQty).toHaveValue('500');
+  await expect(desktopTargetFob).toHaveValue('580');
+  await expect(desktopCostAdj).toHaveValue('-2.5');
+
   await panel.getByRole('button', { name: 'Save costing' }).click();
   await expect(panel.getByRole('status')).toContainText('Costing saved');
   await expect(panel.getByTestId('costing-totals-words')).toContainText('600.00');
