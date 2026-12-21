@@ -65,14 +65,28 @@ function buildMultiRowProject(): TechPackProject {
   };
 }
 
-function stripTags(html: string): string {
-  return html
-    .replace(/<[^>]+>/g, '')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#x27;/g, "'")
+const HTML_ENTITIES: Record<string, string> = {
+  '&amp;': '&',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&quot;': '"',
+  '&#x27;': "'",
+};
+
+function extractTextContent(html: string): string {
+  let text = '';
+  let inTag = false;
+  for (const ch of html) {
+    if (ch === '<') {
+      inTag = true;
+    } else if (ch === '>') {
+      inTag = false;
+    } else if (!inTag) {
+      text += ch;
+    }
+  }
+  return text
+    .replace(/&(?:amp|lt|gt|quot|#x27);/g, (entity) => HTML_ENTITIES[entity] ?? entity)
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -141,7 +155,7 @@ test('StaffFactoryOverlayPanel groups multi-row fabric, BOM, and sewing cards wi
   // Verify exact legend texts and responsive grid classes per section.
   const legends = fieldsets.map((match) => {
     const legendInner = match[2]?.match(/<legend[^>]*>([\s\S]*?)<\/legend>/)?.[1] ?? '';
-    return stripTags(legendInner);
+    return extractTextContent(legendInner);
   });
 
   let cursor = 0;
