@@ -39,20 +39,20 @@ test.describe('route titles, main focus, unauthorized h1, and save focus', () =>
     await expect(page.locator('#main-content')).toBeFocused();
 
     // Navigate to Admin tools -> Manage access
-    await header.locator('summary', { hasText: 'Admin tools' }).click();
-    await header.getByRole('link', { name: 'Manage access' }).click();
+    await header.getByRole('button', { name: 'Admin tools' }).click();
+    await page.getByRole('menuitem', { name: 'Manage access' }).click();
     await expect(page).toHaveTitle(`Manage access - ${STUDIO_TITLE}`);
     await expect(page.locator('#main-content')).toBeFocused();
 
     // Navigate to Admin tools -> System status
-    await header.locator('summary', { hasText: 'Admin tools' }).click();
-    await header.getByRole('link', { name: 'System status' }).click();
+    await header.getByRole('button', { name: 'Admin tools' }).click();
+    await page.getByRole('menuitem', { name: 'System status' }).click();
     await expect(page).toHaveTitle(`System status - ${STUDIO_TITLE}`);
     await expect(page.locator('#main-content')).toBeFocused();
 
     // Navigate to Admin tools -> Audit log
-    await header.locator('summary', { hasText: 'Admin tools' }).click();
-    await header.getByRole('link', { name: 'Audit log' }).click();
+    await header.getByRole('button', { name: 'Admin tools' }).click();
+    await page.getByRole('menuitem', { name: 'Audit log' }).click();
     await expect(page).toHaveTitle(`Audit log - ${STUDIO_TITLE}`);
     await expect(page.locator('#main-content')).toBeFocused();
 

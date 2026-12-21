@@ -6,7 +6,7 @@ import { ApiRequestError, techPackApiClient } from '../services/apiClient';
 import type { ActiveSessionSummary, ActorIdentity } from '../services/contracts';
 import { Dialog } from '../ui/components/Dialog';
 import { StatusMessage } from '../ui/components/StatusMessage';
-import { getSupportUrl, isExternalSupportUrl } from '../ui/shell/supportLink';
+import { SupportFallback } from '../ui/shell/SupportFallback';
 
 export type AuthModalTab = 'profile' | 'login' | 'accept_invite' | 'recovery' | 'bootstrap';
 
@@ -631,18 +631,12 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
           <section className="mx-auto max-w-lg space-y-4 rounded-lg border border-hair bg-raised p-4 sm:p-5">
             <h3 className="text-lg font-semibold">Reset your password</h3>
             {emailDeliveryMode === 'unavailable' ? (
-              <p className="text-sm text-muted">
-                Password reset email is unavailable. Contact your workspace administrator or{' '}
-                <a
-                  href={getSupportUrl()}
-                  target={isExternalSupportUrl(getSupportUrl()) ? '_blank' : undefined}
-                  rel={isExternalSupportUrl(getSupportUrl()) ? 'noopener noreferrer' : undefined}
-                  className="font-semibold text-text underline underline-offset-4 decoration-line-control hover:decoration-text"
-                >
-                  contact support
-                </a>{' '}
-                for help.
-              </p>
+              <div className="space-y-3">
+                <p className="text-sm text-muted">
+                  Password reset email is unavailable. Contact your workspace administrator or support for help.
+                </p>
+                <SupportFallback compact />
+              </div>
             ) : (
               <form onSubmit={handleRequestRecovery} className="space-y-3">
                 <div>

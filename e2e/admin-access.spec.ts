@@ -19,15 +19,16 @@ test.describe('Dedicated Manage access page', () => {
     if (testInfo.project.name === 'phone') {
       await page.getByRole('button', { name: 'Menu', exact: true }).click();
     }
-    await header.locator('summary', { hasText: 'Admin tools' }).click();
-    await expect(header.getByRole('link', { name: 'Manage access' })).toBeVisible();
-    await expect(header.getByRole('link', { name: 'Audit log' })).toBeVisible();
-    await expect(header.getByRole('link', { name: 'System status' })).toBeVisible();
+    await header.getByTestId('btn-admin-tools').click();
+    const adminMenu = page.getByRole('menu', { name: 'Admin tools' });
+    await expect(adminMenu.getByRole('menuitem', { name: 'Manage access' })).toBeVisible();
+    await expect(adminMenu.getByRole('menuitem', { name: 'Audit log' })).toBeVisible();
+    await expect(adminMenu.getByRole('menuitem', { name: 'System status' })).toBeVisible();
 
-    await header.getByRole('link', { name: 'Manage access' }).click();
+    await adminMenu.getByRole('menuitem', { name: 'Manage access' }).click();
     await expect(page).toHaveURL(/\/\?view=access$/);
     await expect(page.getByRole('heading', { level: 1, name: 'Manage access' })).toBeVisible();
-    await expect(header.locator('[aria-current="page"]')).toHaveText('Manage access');
+    await expect(header.locator('[aria-current="page"]')).toHaveText('Admin tools');
 
     // Direct reload preserves the Manage access page.
     await page.reload();
@@ -89,7 +90,7 @@ test.describe('Dedicated Manage access page', () => {
       const openInviteBtn = page.getByRole('button', { name: 'Open test invitation' }).first();
       await expect(openInviteBtn).toBeVisible();
       await openInviteBtn.click();
-      const dialog = page.getByRole('dialog', { name: 'Account' });
+      const dialog = page.getByRole('dialog', { name: 'Account', exact: true });
       await expect(dialog).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(dialog).toBeHidden();

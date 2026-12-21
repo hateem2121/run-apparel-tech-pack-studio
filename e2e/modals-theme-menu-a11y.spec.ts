@@ -126,7 +126,7 @@ test('AuthWorkspaceModal hides background landmarks and restores focus on Escape
   await expect(openTestInviteBtn).toBeVisible();
   await openTestInviteBtn.click();
 
-  const dialog = page.getByRole('dialog', { name: 'Account' });
+  const dialog = page.getByRole('dialog', { name: 'Account', exact: true });
   await expect(dialog).toBeVisible();
   await assertBackgroundHiddenFromAT(page);
 
@@ -212,4 +212,235 @@ test('TemplateLibraryStudio modals hide background landmarks and restore focus o
   await page.keyboard.press('Escape');
   await expect(draftDialog).toBeHidden();
   await expect(createDraftBtn).toBeFocused();
+});
+
+test('SkeletonModalOverlay traps focus, marks #root inert, and hands focus cleanly to the loaded modal', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'Skeleton modal fallback verification runs on desktop');
+
+  let releaseChunk: (() => void) | undefined;
+  const chunkGate = new Promise<void>((resolve) => {
+    releaseChunk = resolve;
+  });
+  await page.route(/\/AuthWorkspaceModal(\.tsx|-[^/]+\.js)(\?|$)/, async (route) => {
+    await chunkGate;
+    await route.continue();
+  });
+
+  await signInAs(page, 'run_admin');
+  await page.goto('/?view=access');
+
+  await page.getByTestId('admin-invite-email').fill(`skeleton-modal-${Date.now()}@brand.example`);
+  await page.getByTestId('admin-invite-role').click();
+  await page.getByRole('option', { name: 'RUN APPAREL Staff' }).click();
+  await page.getByTestId('btn-create-invitation').click();
+
+  const openTestInviteBtn = page.getByTestId('btn-open-last-test-invitation');
+  await expect(openTestInviteBtn).toBeVisible();
+  await openTestInviteBtn.focus();
+  await openTestInviteBtn.click();
+
+  const overlay = page.getByTestId('skeleton-modal-overlay');
+  await expect(overlay).toBeVisible();
+
+  const skeletonDialog = overlay.getByRole('dialog', { name: 'Opening your account…' });
+  await expect(skeletonDialog).toHaveAttribute('aria-modal', 'true');
+  await expect(skeletonDialog).toHaveAttribute('aria-busy', 'true');
+  await expect(skeletonDialog.getByRole('status')).toHaveText('Opening your account…');
+
+  await assertBackgroundHiddenFromAT(page);
+  const portalAndInert = await page.evaluate(() => {
+    const root = document.getElementById('root');
+    const el = document.querySelector('[data-testid="skeleton-modal-overlay"]');
+    return {
+      isPortaledToBody: el?.parentElement === document.body,
+      rootInert: Boolean(root?.inert),
+      rootAriaHidden: root?.getAttribute('aria-hidden'),
+      focusInsideOverlay: Boolean(document.activeElement && el?.contains(document.activeElement)),
+    };
+  });
+  expect(portalAndInert.isPortaledToBody).toBe(true);
+  expect(portalAndInert.rootInert).toBe(true);
+  expect(portalAndInert.rootAriaHidden).toBe('true');
+  expect(portalAndInert.focusInsideOverlay).toBe(true);
+
+  if (process.env.CAPTURE_A11Y_SCREENSHOTS === '1') {
+    await page.screenshot({ path: '/tmp/skeleton-modal-overlay.png' });
+  }
+
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  const stillInsideAfterTab = await page.evaluate(() => {
+    const el = document.querySelector('[data-testid="skeleton-modal-overlay"]');
+    return Boolean(document.activeElement && el?.contains(document.activeElement));
+  });
+  expect(stillInsideAfterTab).toBe(true);
+
+  releaseChunk?.();
+
+  const loadedDialog = page.getByRole('dialog', { name: 'Account', exact: true });
+  await expect(loadedDialog).toBeVisible();
+  await expect(overlay).toBeHidden();
+  await assertBackgroundHiddenFromAT(page);
+
+  await page.keyboard.press('Escape');
+  await expect(loadedDialog).toBeHidden();
+  await expect(openTestInviteBtn).toBeFocused();
+});
+
+test('SkeletonSheetOverlay traps focus, marks #root inert, and hands focus cleanly to the loaded sheet', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'Skeleton sheet fallback verification runs on desktop');
+
+  let releaseChunk: (() => void) | undefined;
+  const chunkGate = new Promise<void>((resolve) => {
+    releaseChunk = resolve;
+  });
+  await page.route(/\/AlertsSheet(\.tsx|-[^/]+\.js)(\?|$)/, async (route) => {
+    await chunkGate;
+    await route.continue();
+  });
+
+  await signInAs(page, 'customer_alpha');
+  await page.goto('/');
+
+  const alertsBtn = page.getByTestId('btn-open-notifications');
+  await expect(alertsBtn).toBeVisible();
+  await alertsBtn.focus();
+  await alertsBtn.click();
+
+  const overlay = page.getByTestId('skeleton-sheet-overlay');
+  await expect(overlay).toBeVisible();
+
+  const skeletonDialog = overlay.getByRole('dialog', { name: 'Opening alerts…' });
+  await expect(skeletonDialog).toHaveAttribute('aria-modal', 'true');
+  await expect(skeletonDialog).toHaveAttribute('aria-busy', 'true');
+  await expect(skeletonDialog.getByRole('status')).toHaveText('Opening alerts…');
+
+  await assertBackgroundHiddenFromAT(page);
+  const portalAndInert = await page.evaluate(() => {
+    const root = document.getElementById('root');
+    const el = document.querySelector('[data-testid="skeleton-sheet-overlay"]');
+    return {
+      isPortaledToBody: el?.parentElement === document.body,
+      rootInert: Boolean(root?.inert),
+      rootAriaHidden: root?.getAttribute('aria-hidden'),
+      focusInsideOverlay: Boolean(document.activeElement && el?.contains(document.activeElement)),
+    };
+  });
+  expect(portalAndInert.isPortaledToBody).toBe(true);
+  expect(portalAndInert.rootInert).toBe(true);
+  expect(portalAndInert.rootAriaHidden).toBe('true');
+  expect(portalAndInert.focusInsideOverlay).toBe(true);
+
+  if (process.env.CAPTURE_A11Y_SCREENSHOTS === '1') {
+    await page.screenshot({ path: '/tmp/skeleton-sheet-overlay.png' });
+  }
+
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  const stillInsideAfterTab = await page.evaluate(() => {
+    const el = document.querySelector('[data-testid="skeleton-sheet-overlay"]');
+    return Boolean(document.activeElement && el?.contains(document.activeElement));
+  });
+  expect(stillInsideAfterTab).toBe(true);
+
+  releaseChunk?.();
+
+  const loadedSheet = page.getByRole('dialog', { name: 'Alerts', exact: true });
+  await expect(loadedSheet).toBeVisible();
+  await expect(overlay).toBeHidden();
+  await assertBackgroundHiddenFromAT(page);
+
+  await page.keyboard.press('Escape');
+  await expect(loadedSheet).toBeHidden();
+  await expect(alertsBtn).toBeFocused();
+});
+
+test('DeferredMenu exposes menu ARIA before hydration and preserves passive keyboard focus', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'DeferredMenu idle hydration check runs on desktop');
+
+  let releaseMenuChunk: (() => void) | undefined;
+  const menuChunkGate = new Promise<void>((resolve) => {
+    releaseMenuChunk = resolve;
+  });
+  let markMenuRequested: (() => void) | undefined;
+  const menuRequested = new Promise<void>((resolve) => {
+    markMenuRequested = resolve;
+  });
+
+  await page.route(/\/Menu(\.tsx|-[^/]+\.js)(\?|$)/, async (route) => {
+    markMenuRequested?.();
+    await menuChunkGate;
+    await route.continue();
+  });
+
+  await signInAs(page, 'customer_alpha');
+  await page.goto('/');
+
+  const trigger = page.getByTestId('btn-theme-menu');
+  await expect(trigger).toBeVisible();
+  await expect(trigger).toHaveAttribute('aria-haspopup', 'menu');
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+
+  await trigger.focus();
+  await expect(trigger).toBeFocused();
+
+  await trigger.evaluate((el) => {
+    el.setAttribute('data-pre-hydration-marker', '1');
+  });
+
+  await menuRequested;
+  releaseMenuChunk?.();
+
+  // Wait until DeferredMenu replaces the placeholder trigger with the hydrated Menu trigger.
+  await expect(trigger).not.toHaveAttribute('data-pre-hydration-marker', '1');
+
+  // Passive focus must remain on the trigger rather than dropping to document.body.
+  await expect(trigger).toBeFocused();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+
+  // Keyboard activation continues to work after passive focus preservation.
+  await page.keyboard.press('Enter');
+  const menu = page.getByRole('menu', { name: 'Theme' });
+  await expect(menu).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  await expect(trigger).toBeFocused();
+});
+
+test('DeferredMenu restores focus to trigger when activated before hydration and dismissed with Escape', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'DeferredMenu pre-hydration activation check runs on desktop');
+
+  let releaseMenuChunk: (() => void) | undefined;
+  const menuChunkGate = new Promise<void>((resolve) => {
+    releaseMenuChunk = resolve;
+  });
+  await page.route(/\/Menu(\.tsx|-[^/]+\.js)(\?|$)/, async (route) => {
+    await menuChunkGate;
+    await route.continue();
+  });
+
+  await signInAs(page, 'customer_alpha');
+  await page.goto('/');
+
+  const trigger = page.getByTestId('btn-theme-menu');
+  await expect(trigger).toBeVisible();
+  await trigger.focus();
+  await page.keyboard.press('Enter');
+
+  releaseMenuChunk?.();
+
+  const menu = page.getByRole('menu', { name: 'Theme' });
+  await expect(menu).toBeVisible();
+
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  await expect(trigger).toBeFocused();
 });

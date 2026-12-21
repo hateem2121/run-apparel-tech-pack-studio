@@ -4,7 +4,6 @@ import { Button } from '../components/Button';
 import { DeferredMenu } from '../components/DeferredMenu';
 import { THEME } from '../copy/terms';
 import { parseThemeChoice, THEME_OPTIONS, useThemeChoice } from '../theme/themePreference';
-import { getSupportUrl, isExternalSupportUrl } from './supportLink';
 
 export type NavPlace =
   'workspace' | 'templates' | 'active_spec' | 'review_queue' | 'access' | 'audit' | 'architecture' | 'account';
@@ -15,6 +14,8 @@ export type AppHeaderProps = {
   onNavigate(place: NavPlace): void;
   /** Staff and admin see the review queue. */
   canReview: boolean;
+  /** Non-factory accounts can browse the template library. */
+  canUseTemplates?: boolean;
   /** Admin pages (Manage access, Audit log, and System status). */
   adminLinks: { place: NavPlace; label: string }[];
   /** Null before anyone is known, so the alerts button is hidden. */
@@ -26,6 +27,8 @@ export type AppHeaderProps = {
   onSignOut?: () => void;
   /** Present only for people who can start a pack here. */
   onNewPack?: () => void;
+  /** Opens the in-app Help and shortcuts drawer. */
+  onOpenHelp(): void;
 };
 
 const ADMIN_PLACES: NavPlace[] = ['access', 'audit', 'architecture'];
@@ -75,6 +78,7 @@ export function AppHeader(props: AppHeaderProps) {
     hrefFor,
     onNavigate,
     canReview,
+    canUseTemplates = true,
     adminLinks,
     unreadAlerts,
     onOpenAlerts,
@@ -82,19 +86,16 @@ export function AppHeader(props: AppHeaderProps) {
     onOpenAccount,
     onSignOut,
     onNewPack,
+    onOpenHelp,
   } = props;
   const [menuOpen, setMenuOpen] = useState(false);
   const [themeChoice, setThemeChoice] = useThemeChoice();
-  const adminRef = useRef<HTMLDetailsElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuButtonRef = useRef<HTMLSpanElement>(null);
   const adminIsCurrent = ADMIN_PLACES.includes(activeNav);
-  const supportUrl = getSupportUrl();
-  const supportIsExternal = isExternalSupportUrl(supportUrl);
 
   const go = (place: NavPlace) => {
     setMenuOpen(false);
-    if (adminRef.current) adminRef.current.open = false;
     onNavigate(place);
   };
 
@@ -104,7 +105,6 @@ export function AppHeader(props: AppHeaderProps) {
     if (prevNavRef.current === activeNav) return;
     prevNavRef.current = activeNav;
     setMenuOpen(false);
-    if (adminRef.current) adminRef.current.open = false;
   }, [activeNav]);
 
   useEffect(() => {
@@ -135,9 +135,11 @@ export function AppHeader(props: AppHeaderProps) {
       <NavLink place="workspace" activeNav={activeNav} hrefFor={hrefFor} onGo={go}>
         Projects
       </NavLink>
-      <NavLink place="templates" activeNav={activeNav} hrefFor={hrefFor} onGo={go}>
-        Templates
-      </NavLink>
+      {canUseTemplates && (
+        <NavLink place="templates" activeNav={activeNav} hrefFor={hrefFor} onGo={go}>
+          Templates
+        </NavLink>
+      )}
       <NavLink place="active_spec" activeNav={activeNav} hrefFor={hrefFor} onGo={go}>
         Editor
       </NavLink>
@@ -147,28 +149,34 @@ export function AppHeader(props: AppHeaderProps) {
         </NavLink>
       )}
       {adminLinks.length > 0 && (
-        <details ref={adminRef} className="group relative">
-          <summary
-            className={`relative inline-flex min-h-11 cursor-pointer list-none items-center gap-1 whitespace-nowrap rounded-button px-2.5 text-label outline-hidden hover:text-text focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus xl:px-3 [&::-webkit-details-marker]:hidden ${
-              adminIsCurrent
-                ? 'font-semibold text-text after:absolute after:inset-x-3 after:bottom-1.5 after:h-[3px] after:rounded-full after:bg-volt'
-                : 'text-muted'
-            }`}
-          >
-            Admin tools
-            <ChevronDown
-              aria-hidden
-              className="size-4 transition-transform duration-(--ui) ease-ui group-open:rotate-180"
-            />
-          </summary>
-          <div className="z-40 mt-1 flex min-w-48 flex-col rounded-card bg-raised p-2 shadow-lg lg:absolute lg:right-0">
-            {adminLinks.map((link) => (
-              <NavLink key={link.place} place={link.place} activeNav={activeNav} hrefFor={hrefFor} onGo={go}>
-                {link.label}
-              </NavLink>
-            ))}
-          </div>
-        </details>
+        <DeferredMenu
+          label="Admin tools"
+          items={adminLinks.map((link) => ({
+            id: link.place,
+            textValue: link.label,
+            content: link.label,
+          }))}
+          onAction={(key) => {
+            const target = adminLinks.find((link) => link.place === key);
+            if (target) go(target.place);
+          }}
+          trigger={
+            <Button
+              variant="quiet"
+              size="small"
+              aria-current={adminIsCurrent ? 'page' : undefined}
+              data-testid="btn-admin-tools"
+              className={`relative whitespace-nowrap ${
+                adminIsCurrent
+                  ? 'font-semibold text-text after:absolute after:inset-x-3 after:bottom-1.5 after:h-[3px] after:rounded-full after:bg-volt'
+                  : 'text-muted'
+              }`}
+            >
+              <span>Admin tools</span>
+              <ChevronDown aria-hidden className="size-4 shrink-0" />
+            </Button>
+          }
+        />
       )}
     </>
   );
@@ -206,18 +214,20 @@ export function AppHeader(props: AppHeaderProps) {
           </Button>
         }
       />
-      <a
-        href={supportUrl}
-        target={supportIsExternal ? '_blank' : undefined}
-        rel={supportIsExternal ? 'noopener noreferrer' : undefined}
+      <Button
+        variant="quiet"
+        size="small"
         aria-label="Help and support"
         data-testid="link-support"
-        onClick={() => setMenuOpen(false)}
-        className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 whitespace-nowrap rounded-button px-3 text-label font-semibold text-text outline-hidden transition-colors duration-(--ui) ease-ui hover:bg-wash focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus"
+        onPress={() => {
+          setMenuOpen(false);
+          onOpenHelp();
+        }}
+        className="whitespace-nowrap"
       >
         <HelpCircle aria-hidden className="size-4 shrink-0" />
         <span className="lg:hidden 2xl:inline">Support</span>
-      </a>
+      </Button>
       {unreadAlerts !== null && (
         <Button
           variant="quiet"

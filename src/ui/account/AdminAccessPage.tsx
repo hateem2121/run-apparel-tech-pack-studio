@@ -25,7 +25,7 @@ const NEW_WORKSPACE_KEY = '__new_workspace__';
 function roleName(role: WorkspaceRole): string {
   if (role === 'admin') return 'Administrator';
   if (role === 'staff') return 'RUN APPAREL staff';
-  if (role === 'factory') return 'Factory';
+  if (role === 'factory') return 'Factory partner';
   return 'Customer';
 }
 
@@ -80,6 +80,7 @@ export function AdminAccessPage({
   const [lastIssuedTokenPreview, setLastIssuedTokenPreview] = useState<string | null>(null);
 
   const [customerWorkspaces, setCustomerWorkspaces] = useState<Array<{ id: string; name: string }>>([]);
+  const [factoryWorkspaces, setFactoryWorkspaces] = useState<Array<{ id: string; name: string }>>([]);
   const [invitationsList, setInvitationsList] = useState<InvitationRecord[]>([]);
   const [usersList, setUsersList] = useState<AccountProfileRecord[]>([]);
   const [outboxMessages, setOutboxMessages] = useState<DevOutboxEmailRecord[]>([]);
@@ -105,10 +106,11 @@ export function AdminAccessPage({
     setLoading(true);
     setFailedSections([]);
 
-    const [invitations, users, workspaces, outbox] = await Promise.allSettled([
+    const [invitations, users, workspaces, factories, outbox] = await Promise.allSettled([
       techPackApiClient.listInvitations(),
       techPackApiClient.listUsers(),
       techPackApiClient.listCustomerWorkspaces(),
+      techPackApiClient.listFactoryWorkspaces(),
       isDevOutbox ? techPackApiClient.listDevEmailOutbox() : Promise.resolve({ messages: [] }),
     ]);
 
@@ -117,7 +119,10 @@ export function AdminAccessPage({
     const failed: AccessSection[] = [];
     if (invitations.status === 'fulfilled') setInvitationsList(invitations.value.invitations);
     if (workspaces.status === 'fulfilled') setCustomerWorkspaces(workspaces.value.workspaces);
-    if (invitations.status === 'rejected' || workspaces.status === 'rejected') failed.push('invitations');
+    if (factories.status === 'fulfilled') setFactoryWorkspaces(factories.value.workspaces);
+    if (invitations.status === 'rejected' || workspaces.status === 'rejected' || factories.status === 'rejected') {
+      failed.push('invitations');
+    }
 
     if (users.status === 'fulfilled') setUsersList(users.value.users);
     else failed.push('accounts');
@@ -135,16 +140,14 @@ export function AdminAccessPage({
 
   const parsedHours = Number.parseInt(newInviteHours, 10);
   const hoursValid = Number.isFinite(parsedHours) && parsedHours >= 1 && parsedHours <= 720;
-  const customerWorkspaceMissing =
-    newInviteRole === 'customer' &&
+  const requiresWorkspace = newInviteRole === 'customer' || newInviteRole === 'factory';
+  const activeWorkspaces = newInviteRole === 'factory' ? factoryWorkspaces : customerWorkspaces;
+  const workspaceMissing =
+    requiresWorkspace &&
     (newInviteOrgId === CHOOSE_WORKSPACE_KEY || (newInviteOrgId === NEW_WORKSPACE_KEY && !newInviteOrgName.trim()));
 
   const canSubmitInvite =
-    !busy &&
-    emailDeliveryMode !== 'unavailable' &&
-    Boolean(newInviteEmail.trim()) &&
-    hoursValid &&
-    !customerWorkspaceMissing;
+    !busy && emailDeliveryMode !== 'unavailable' && Boolean(newInviteEmail.trim()) && hoursValid && !workspaceMissing;
 
   const handleCreateInvitation = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -156,13 +159,11 @@ export function AdminAccessPage({
         email: newInviteEmail.trim(),
         role: newInviteRole,
         organizationId:
-          newInviteRole === 'customer' &&
-          newInviteOrgId !== CHOOSE_WORKSPACE_KEY &&
-          newInviteOrgId !== NEW_WORKSPACE_KEY
+          requiresWorkspace && newInviteOrgId !== CHOOSE_WORKSPACE_KEY && newInviteOrgId !== NEW_WORKSPACE_KEY
             ? newInviteOrgId
             : undefined,
         organizationName:
-          newInviteRole === 'customer' && newInviteOrgId === NEW_WORKSPACE_KEY ? newInviteOrgName.trim() : undefined,
+          requiresWorkspace && newInviteOrgId === NEW_WORKSPACE_KEY ? newInviteOrgName.trim() : undefined,
         expiresInHours: parsedHours,
       });
       setNewInviteEmail('');
@@ -340,19 +341,22 @@ export function AdminAccessPage({
                   isDisabled={busy}
                   buttonTestId="admin-invite-role"
                   onChange={(next) => {
-                    if (next === 'customer' || next === 'staff' || next === 'admin') {
+                    if (next === 'customer' || next === 'factory' || next === 'staff' || next === 'admin') {
                       setNewInviteRole(next);
+                      setNewInviteOrgId(CHOOSE_WORKSPACE_KEY);
+                      setNewInviteOrgName('');
                     }
                   }}
                 >
                   <SelectItem id="customer">Customer</SelectItem>
+                  <SelectItem id="factory">Factory partner</SelectItem>
                   <SelectItem id="staff">RUN APPAREL Staff</SelectItem>
                   <SelectItem id="admin">Administrator</SelectItem>
                 </Select>
 
-                {newInviteRole === 'customer' && (
+                {requiresWorkspace && (
                   <Select
-                    label="Customer workspace"
+                    label={newInviteRole === 'factory' ? 'Factory workspace' : 'Customer workspace'}
                     value={newInviteOrgId}
                     isDisabled={busy}
                     buttonTestId="admin-invite-workspace"
@@ -363,7 +367,7 @@ export function AdminAccessPage({
                     }}
                   >
                     <SelectItem id={CHOOSE_WORKSPACE_KEY}>Choose a workspace</SelectItem>
-                    {customerWorkspaces.map((workspace) => (
+                    {activeWorkspaces.map((workspace) => (
                       <SelectItem key={workspace.id} id={workspace.id}>
                         {workspace.name}
                       </SelectItem>
@@ -373,7 +377,7 @@ export function AdminAccessPage({
                 )}
               </div>
 
-              {newInviteRole === 'customer' && newInviteOrgId === NEW_WORKSPACE_KEY && (
+              {requiresWorkspace && newInviteOrgId === NEW_WORKSPACE_KEY && (
                 <div className="max-w-md">
                   <TextField
                     label="New workspace name"
