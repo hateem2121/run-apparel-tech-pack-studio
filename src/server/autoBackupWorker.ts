@@ -14,9 +14,9 @@ import {
   listSummariesAsync,
   pruneAsync,
   type RestoreCheckReport,
-  removeSqliteFile,
   runRestoreDatabaseChecks,
 } from './autoBackupService';
+import { removeSqliteFile, sha256FileStream } from './backupWorkerUtils';
 
 export interface AutoBackupWorkerData {
   root: string;
@@ -36,16 +36,6 @@ export interface AutoBackupWorkerData {
 export type AutoBackupWorkerResult =
   | { ok: true; manifest: AutoBackupManifest; summaries: AutoBackupSummary[] }
   | { ok: false; error: { message: string; stack?: string } };
-
-async function sha256FileStream(filePath: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = crypto.createHash('sha256');
-    const stream = fs.createReadStream(filePath);
-    stream.on('data', (chunk) => hash.update(chunk));
-    stream.on('error', reject);
-    stream.on('end', () => resolve(hash.digest('hex')));
-  });
-}
 
 async function copyFileAndSha256(from: string, to: string): Promise<string> {
   const hash = crypto.createHash('sha256');
