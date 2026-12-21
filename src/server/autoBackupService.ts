@@ -232,7 +232,7 @@ async function pathExists(filePath: string): Promise<boolean> {
  * Inherits `process.execArgv` (e.g. `--import tsx` or tsx preflight/loader flags) while filtering out
  * CLI flags that Node.js forbids in worker threads (`--test*`, `-e`/`--eval`, `-p`/`--print`).
  */
-function workerExecArgv(): string[] {
+export function workerExecArgv(): string[] {
   const valueFlags = new Set([
     '--import',
     '--loader',
