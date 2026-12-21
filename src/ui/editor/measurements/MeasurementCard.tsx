@@ -1,3 +1,4 @@
+import { BookmarkPlus, Link2, Unlink } from 'lucide-react';
 import { forwardRef, type ReactNode, useEffect, useRef, useState } from 'react';
 import { formatDimensionDisplay, formatImperialFraction } from '../../../domain/measurementEngine';
 import { createUserTraceableNumber, type PointOfMeasure, type SizeEntry } from '../../../domain/schemas';
@@ -21,6 +22,9 @@ export type MeasurementCardProps = {
   actorId: string;
   onChange(next: PointOfMeasure): void;
   onDelete?(): void;
+  onSaveToLibrary?(): void;
+  onDetachFromLibrary?(): void;
+  savingToLibrary?: boolean;
   /** The drawing with this measurement's pin, when there is one. */
   sketch?: ReactNode;
   focusRequest?: { pomId: string; field: MeasurementCardFocusField; nonce: number } | null;
@@ -32,7 +36,19 @@ export function isMeasurementFilled(pom: PointOfMeasure): boolean {
 }
 
 export const MeasurementCard = forwardRef<HTMLHeadingElement, MeasurementCardProps>(function MeasurementCard(
-  { pom, sizes, isReadOnly, actorId, onChange, onDelete, sketch, focusRequest },
+  {
+    pom,
+    sizes,
+    isReadOnly,
+    actorId,
+    onChange,
+    onDelete,
+    onSaveToLibrary,
+    onDetachFromLibrary,
+    savingToLibrary,
+    sketch,
+    focusRequest,
+  },
   headingRef,
 ) {
   const [editingMeta, setEditingMeta] = useState(false);
@@ -90,6 +106,15 @@ export const MeasurementCard = forwardRef<HTMLHeadingElement, MeasurementCardPro
         <div className="flex flex-wrap items-center gap-3">
           <StatusChip tone={filled ? 'done' : 'todo'}>{filled ? 'Filled in' : 'To fill in'}</StatusChip>
           <span className="font-mono text-meta text-muted">{pom.pomCode}</span>
+          {pom.libraryItemId && (
+            <span
+              data-testid="pom-library-link-chip"
+              className="inline-flex items-center gap-1 rounded-chip bg-wash px-2 py-0.5 font-mono text-meta text-muted"
+            >
+              <Link2 className="size-3.5 text-accent" aria-hidden />
+              {pom.syncMode === 'detached' ? 'Detached' : `Linked · v${pom.libraryVersion ?? 1}`}
+            </span>
+          )}
         </div>
         {editingMeta && !isReadOnly ? (
           <div
@@ -162,6 +187,29 @@ export const MeasurementCard = forwardRef<HTMLHeadingElement, MeasurementCardPro
           <Button size="small" variant="quiet" onPress={() => setEditingMeta((v) => !v)}>
             {editingMeta ? 'Done editing details' : 'Edit name & guide'}
           </Button>
+          {onSaveToLibrary && (
+            <Button
+              size="small"
+              variant="quiet"
+              isDisabled={savingToLibrary}
+              data-testid="btn-save-pom-to-library"
+              onPress={onSaveToLibrary}
+            >
+              <BookmarkPlus className="size-4" aria-hidden />
+              {savingToLibrary ? 'Saving…' : 'Save to library'}
+            </Button>
+          )}
+          {pom.libraryItemId && pom.syncMode !== 'detached' && onDetachFromLibrary && (
+            <Button
+              size="small"
+              variant="quiet"
+              data-testid="btn-detach-pom-from-library"
+              onPress={onDetachFromLibrary}
+            >
+              <Unlink className="size-4" aria-hidden />
+              Detach
+            </Button>
+          )}
           {onDelete && (
             <Button size="small" variant="quiet" onPress={onDelete}>
               Delete

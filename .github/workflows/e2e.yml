@@ -13,14 +13,14 @@ permissions:
 
 jobs:
   e2e-parallel:
-    name: E2E (${{ matrix.project }} shard ${{ matrix.shard }}/2)
+    name: E2E (${{ matrix.project }} shard ${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         project: [desktop, phone]
-        shard: [1, 2]
+        shard: [1, 2, 3]
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
@@ -63,30 +63,12 @@ jobs:
         env:
           PROJECT: ${{ matrix.project }}
           SHARD: ${{ matrix.shard }}
-          STUDIO_E2E_WORKERS: '2'
+          STUDIO_E2E_WORKERS: '1'
         run: |
-          mapfile -t PARALLEL_SPECS < <(node --input-type=module -e "
-            import { readdirSync } from 'node:fs';
-            import path from 'node:path';
-            const serial = new Set([
-              'e2e/baseline.spec.ts',
-              'e2e/editor-style.spec.ts',
-              'e2e/gate-3.spec.ts',
-              'e2e/measurements-expert.spec.ts',
-              'e2e/measurements-simple.spec.ts',
-              'e2e/new-pack.spec.ts',
-              'e2e/speed.spec.ts',
-            ]);
-            const specs = readdirSync('e2e')
-              .filter((file) => file.endsWith('.spec.ts'))
-              .sort()
-              .map((file) => path.posix.join('e2e', file))
-              .filter((spec) => !serial.has(spec));
-            for (const spec of specs) console.log(spec);
-          ")
+          mapfile -t PARALLEL_SPECS < <(node scripts/e2e-spec-manifest.mjs --parallel)
           npx playwright test \
             --project="$PROJECT" \
-            --shard="$SHARD/2" \
+            --shard="$SHARD/3" \
             "${PARALLEL_SPECS[@]}"
 
       - name: Upload Playwright HTML report
@@ -152,15 +134,9 @@ jobs:
       - name: Run serial Playwright E2E specs
         env:
           STUDIO_E2E_WORKERS: '1'
-        run: >-
-          npx playwright test
-          e2e/baseline.spec.ts
-          e2e/editor-style.spec.ts
-          e2e/gate-3.spec.ts
-          e2e/measurements-expert.spec.ts
-          e2e/measurements-simple.spec.ts
-          e2e/new-pack.spec.ts
-          e2e/speed.spec.ts
+        run: |
+          mapfile -t SERIAL_SPECS < <(node scripts/e2e-spec-manifest.mjs --serial)
+          npx playwright test "${SERIAL_SPECS[@]}"
 
       - name: Upload Playwright HTML report
         if: failure()

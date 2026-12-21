@@ -2001,6 +2001,7 @@ export class SubmissionWorkflowService {
     const allowedTransitions = getAllowedTriggersForActor({
       currentState: summary.submissionState,
       actorRole: actor.role,
+      actorBrandRole: actor.brandRole,
       actorOrganizationId: actor.organizationId,
       submissionOrganizationId: summary.organizationId,
     });
@@ -2537,6 +2538,7 @@ export class SubmissionWorkflowService {
       currentState: current.submissionState,
       trigger: 'withdraw_submission',
       actorRole: actor.role,
+      actorBrandRole: actor.brandRole,
       actorOrganizationId: actor.organizationId,
       submissionOrganizationId: current.organizationId,
       rationale: input.reason,
@@ -2907,18 +2909,21 @@ export class SubmissionWorkflowService {
     const input = CustomerRespondFeedbackRequestSchema.parse(rawInput);
     const { summary } = await this.authorizeSubmissionRead(actor, submissionId);
 
-    if (actor.role !== 'customer' || actor.organizationId !== summary.organizationId) {
+    const isViewer = identityAccessService.isBrandViewer(actor);
+    if (actor.role !== 'customer' || actor.organizationId !== summary.organizationId || isViewer) {
       await this.store.recordEvent({
         actorUserId: actor.userId,
         actorRole: actor.role,
         organizationId: actor.organizationId,
         action: 'auth.unauthorized_rejected',
         targetProjectId: summary.projectId,
-        summary: `Rejected unauthorized customer feedback response attempt on ${feedbackId} by ${actor.userId} (${actor.role})`,
-        metadata: { submissionId, feedbackId },
+        summary: `Rejected unauthorized customer feedback response attempt on ${feedbackId} by ${actor.userId} (${actor.role}${actor.brandRole ? `:${actor.brandRole}` : ''})`,
+        metadata: { submissionId, feedbackId, brandRole: actor.brandRole ?? null },
       });
       throw new AuthorizationError(
-        'Only the owning Customer organization can submit customer responses to technical feedback.',
+        isViewer
+          ? 'Read-only brand viewers cannot submit customer responses to technical feedback.'
+          : 'Only the owning Customer organization can submit customer responses to technical feedback.',
       );
     }
 
@@ -3630,6 +3635,140 @@ export class SubmissionWorkflowService {
       metadata: {
         baseSubmissionId,
         targetSubmissionId,
+        totalChanges: report.summaryCounts.totalChanges,
+        isIdenticalTechnicalContent: report.isIdenticalTechnicalContent,
+      },
+    });
+
+    return report;
+  }
+
+  async compareProjectVersions(
+    actor: ActorIdentity,
+    projectId: string,
+    baseRefRaw: string,
+    targetRefRaw: string,
+  ): Promise<SubmissionComparisonReport> {
+    this.assertActiveActor(actor);
+
+    const parseVersionRef = (
+      raw: string,
+      paramName: string,
+    ): { kind: 'draft' } | { kind: 'revision'; id: string } | { kind: 'submission'; id: string } => {
+      const trimmed = raw.trim();
+      if (trimmed === 'draft') return { kind: 'draft' };
+      if (trimmed.startsWith('revision:')) {
+        const id = trimmed.slice('revision:'.length).trim();
+        if (id) return { kind: 'revision', id };
+      }
+      if (trimmed.startsWith('submission:')) {
+        const id = trimmed.slice('submission:'.length).trim();
+        if (id) return { kind: 'submission', id };
+      }
+      throw new Error(`Invalid ${paramName} "${raw}". Expected "draft", "revision:<id>", or "submission:<id>".`);
+    };
+
+    const baseRef = parseVersionRef(baseRefRaw, 'baseRef');
+    const targetRef = parseVersionRef(targetRefRaw, 'targetRef');
+
+    const rawRow = await this.store.driver
+      .prepare('SELECT id, organization_id, payload_json FROM projects WHERE id = ?')
+      .bind(projectId)
+      .first<{ id: string; organization_id: string; payload_json: string }>();
+
+    if (!rawRow) {
+      throw new NotFoundError(`Project "${projectId}" not found.`);
+    }
+
+    const subExistsRow = await this.store.driver
+      .prepare('SELECT 1 AS found FROM submissions WHERE project_id = ? LIMIT 1')
+      .bind(projectId)
+      .first<{ found: number }>();
+    const hasSubmittedSnapshot = Boolean(subExistsRow);
+    const liveProject = migrateProjectSchema(JSON.parse(rawRow.payload_json));
+
+    if (!identityAccessService.canReadProject(actor, liveProject, hasSubmittedSnapshot)) {
+      throw new AuthorizationError('Access denied: you are not authorized to compare versions of this project.');
+    }
+
+    const canReadWorkingDraft = identityAccessService.canReadWorkingDraft(actor, liveProject);
+
+    const resolveVersionRef = async (
+      ref: { kind: 'draft' } | { kind: 'revision'; id: string } | { kind: 'submission'; id: string },
+    ): Promise<{
+      id: string;
+      submissionSequence: number;
+      submittedRevision: number;
+      project: TechPackProject;
+      frozenAssets: SubmissionFrozenAsset[];
+    }> => {
+      if (ref.kind === 'draft') {
+        if (!canReadWorkingDraft) {
+          throw new AuthorizationError(
+            'Access denied: you are not authorized to compare the private working draft of this project.',
+          );
+        }
+        return {
+          id: 'draft',
+          submissionSequence: 0,
+          submittedRevision: liveProject.revisionNumber,
+          project: liveProject,
+          frozenAssets: [],
+        };
+      }
+
+      if (ref.kind === 'revision') {
+        if (!canReadWorkingDraft) {
+          throw new AuthorizationError(
+            'Access denied: you are not authorized to compare private revision snapshots of this project.',
+          );
+        }
+        const revision = await this.store.getRevisionById(actor, projectId, ref.id);
+        const revProject = migrateProjectSchema(JSON.parse(revision.snapshotJson));
+        return {
+          id: `revision:${revision.id}`,
+          submissionSequence: 0,
+          submittedRevision: revision.revisionNumber,
+          project: revProject,
+          frozenAssets: [],
+        };
+      }
+
+      const auth = await this.authorizeSubmissionRead(actor, ref.id);
+      if (auth.summary.projectId !== projectId) {
+        throw new NotFoundError(`Submission "${ref.id}" does not belong to project "${projectId}".`);
+      }
+      const subProject = migrateProjectSchema(JSON.parse(auth.immutablePayloadJson));
+      const frozenAssets = await this.listFrozenAssetsInternal(ref.id);
+      return {
+        id: auth.summary.id,
+        submissionSequence: auth.summary.submissionSequence,
+        submittedRevision: auth.summary.submittedRevision,
+        project: subProject,
+        frozenAssets,
+      };
+    };
+
+    const [baseSubmission, targetSubmission] = await Promise.all([
+      resolveVersionRef(baseRef),
+      resolveVersionRef(targetRef),
+    ]);
+
+    const report = compareSubmissionSnapshots({
+      baseSubmission,
+      targetSubmission,
+    });
+
+    await this.store.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: rawRow.organization_id,
+      action: 'submission.compared',
+      targetProjectId: projectId,
+      summary: `Compared ${baseRefRaw.trim()} vs ${targetRefRaw.trim()} (${report.summaryCounts.totalChanges} field diff(s))`,
+      metadata: {
+        baseRef: baseRefRaw.trim(),
+        targetRef: targetRefRaw.trim(),
         totalChanges: report.summaryCounts.totalChanges,
         isIdenticalTechnicalContent: report.isIdenticalTechnicalContent,
       },
