@@ -57,8 +57,6 @@ export function SendForReviewDialog(props: SendForReviewDialogProps) {
     if (!open) onClose();
   };
 
-  if (!isOpen) return null;
-
   const body = (close: () => void) => <SendForReviewSteps {...props} onDone={close} />;
 
   return (
@@ -561,7 +559,7 @@ function SendForReviewSteps({
   ];
 
   return (
-    <div data-testid="submission-wizard-panel">
+    <div data-testid="submission-wizard-panel" className="flex min-h-0 flex-1 flex-col">
       <StepFlow
         label={CHECK_SEND.sendAction}
         steps={steps}

@@ -7,7 +7,18 @@ import { monitorEventLoopDelay } from 'node:perf_hooks';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { createTechPackExpressApp } from '../../server';
-import { AutoBackupService, BACKUP_INTERVAL_MS, testRestoreBackup } from '../server/autoBackupService';
+import {
+  AutoBackupService,
+  BACKUP_INTERVAL_MS,
+  folderNamesAsync,
+  IN_PROGRESS_PREFIX,
+  isManagedBackupFolderName,
+  listSummariesAsync,
+  pruneAsync,
+  readManifestAsync,
+  STALE_IN_PROGRESS_MS,
+  testRestoreBackup,
+} from '../server/autoBackupService';
 import { EphemeralFilesystemR2Driver } from '../server/cloudStorageAbstraction';
 import { SqliteTechPackStore } from '../server/sqliteRepository';
 import { AUTO_BACKUP_FOLDER_NAME, resolveAutoBackupTarget, resolveStudioStorage } from '../server/storagePaths';
@@ -397,6 +408,196 @@ test('a failing or crashing worker creates a _FAILED folder with error.txt, rele
     const recovered = await service.runBackup('manual');
     assert.equal(recovered.restoreCheck.passed, true, recovered.restoreCheck.problems.join('; '));
     assert.ok(!recovered.folderName.endsWith('_FAILED'));
+  } finally {
+    s.store.driver.close?.();
+    fs.rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test('list(), listAsync(), and worker-cached summaries match for passing, failed, and manifest-missing folders', async () => {
+  const s = studio();
+  try {
+    const backupsDir = path.join(s.root, 'Backups');
+    fs.mkdirSync(backupsDir, { recursive: true });
+    // Managed folder without a manifest.json and an unmanaged folder that should be ignored.
+    const missingManifestFolder = '2020-01-01_000000_manual';
+    fs.mkdirSync(path.join(backupsDir, missingManifestFolder), { recursive: true });
+    fs.mkdirSync(path.join(backupsDir, 'Notes'), { recursive: true });
+
+    const service = s.make();
+    const passing = await service.runBackup('start');
+
+    // Break a pack so the next backup produces a _FAILED folder with a readable manifest.
+    s.store.driver.exec(`UPDATE projects SET payload_json = '{"broken": true}' WHERE id = 'prj_dev_starter_01'`);
+    s.tick();
+    const failed = await service.runBackup('scheduled');
+    assert.equal(failed.restoreCheck.passed, false);
+
+    // Worker-cached summaries returned by list() right after runBackup().
+    const workerCachedSummaries = service.list();
+    // Mutating returned problems must not mutate the internal cache.
+    workerCachedSummaries[0].problems.push('mutated');
+
+    const freshService = s.make();
+    const syncSummaries = freshService.list();
+    const asyncSummaries = await freshService.listAsync();
+    const helperSummaries = await listSummariesAsync(backupsDir);
+
+    // Re-read cached summaries from original service to confirm defensive cloning held.
+    const cachedAgain = service.list();
+    assert.deepEqual(cachedAgain, syncSummaries);
+    assert.deepEqual(asyncSummaries, syncSummaries);
+    assert.deepEqual(helperSummaries, syncSummaries);
+
+    assert.deepEqual(
+      syncSummaries.map((entry) => entry.folderName),
+      [failed.folderName, passing.folderName, missingManifestFolder],
+    );
+    assert.equal(syncSummaries[0].passed, false);
+    assert.ok(syncSummaries[0].problems.length > 0);
+    assert.equal(syncSummaries[1].passed, true);
+    assert.deepEqual(syncSummaries[1].problems, []);
+    assert.equal(syncSummaries[2].passed, false);
+    assert.equal(syncSummaries[2].reason, 'manual');
+    assert.equal(syncSummaries[2].createdAt, '');
+    assert.deepEqual(syncSummaries[2].problems, ['No readable manifest']);
+
+    // Verify exported folder and manifest helpers directly.
+    assert.equal(isManagedBackupFolderName(passing.folderName), true);
+    assert.equal(isManagedBackupFolderName('Notes'), false);
+    assert.deepEqual(await folderNamesAsync(backupsDir), [
+      missingManifestFolder,
+      passing.folderName,
+      failed.folderName,
+    ]);
+    assert.equal((await readManifestAsync(path.join(backupsDir, passing.folderName)))?.folderName, passing.folderName);
+    assert.equal(await readManifestAsync(path.join(backupsDir, missingManifestFolder)), null);
+  } finally {
+    s.store.driver.close?.();
+    fs.rmSync(s.root, { recursive: true, force: true });
+  }
+});
+
+test('prune() and worker pruning remove identical excess passing, failed, and stale .in-progress- directories', async () => {
+  const s = studio();
+  try {
+    const seedBackupsDir = async (dir: string, nowMs: number) => {
+      const seeder = new AutoBackupService({
+        databasePath: s.databasePath,
+        attachmentsDir: s.attachmentsDir,
+        directory: dir,
+        keep: 10,
+        keepFailed: 10,
+        now: () => new Date(nowMs),
+        log: () => undefined,
+      });
+      // Create 3 passing backups by cloning a real passing backup manifest/folder.
+      const base = await seeder.runBackup('start');
+      const basePath = path.join(dir, base.folderName);
+      const goodNames = ['2026-11-28_090000_scheduled', '2026-11-28_100000_scheduled', '2026-11-28_110000_scheduled'];
+      for (const name of goodNames) {
+        fs.cpSync(basePath, path.join(dir, name), { recursive: true });
+      }
+      fs.rmSync(basePath, { recursive: true, force: true });
+
+      // Create 3 failed folders (keepFailed = 1 should drop the oldest 2).
+      const failedNames = [
+        '2026-11-28_090000_manual_FAILED',
+        '2026-11-28_100000_manual_FAILED',
+        '2026-11-28_110000_manual_FAILED',
+      ];
+      for (const name of failedNames) {
+        fs.mkdirSync(path.join(dir, name), { recursive: true });
+      }
+
+      // Manifest-less managed folder and unmanaged folder should be preserved.
+      fs.mkdirSync(path.join(dir, '2020-01-01_000000_manual'), { recursive: true });
+      fs.mkdirSync(path.join(dir, 'CustomNotes'), { recursive: true });
+
+      // One stale .in-progress- directory and one fresh .in-progress- directory.
+      const staleDir = path.join(dir, `${IN_PROGRESS_PREFIX}2026-11-26_000000_manual`);
+      const freshDir = path.join(dir, `${IN_PROGRESS_PREFIX}2026-11-29_085900_manual`);
+      fs.mkdirSync(staleDir, { recursive: true });
+      fs.mkdirSync(freshDir, { recursive: true });
+      const staleTime = new Date(nowMs - STALE_IN_PROGRESS_MS - 60_000);
+      const freshTime = new Date(nowMs - 60_000);
+      fs.utimesSync(staleDir, staleTime, staleTime);
+      fs.utimesSync(freshDir, freshTime, freshTime);
+    };
+
+    const nowMs = new Date('2026-11-29T09:00:00.000Z').getTime();
+    const syncDir = path.join(s.root, 'BackupsSync');
+    const asyncDir = path.join(s.root, 'BackupsAsync');
+    const workerDir = path.join(s.root, 'BackupsWorker');
+    await seedBackupsDir(syncDir, nowMs);
+    await seedBackupsDir(asyncDir, nowMs);
+    await seedBackupsDir(workerDir, nowMs);
+
+    const syncService = new AutoBackupService({
+      databasePath: s.databasePath,
+      attachmentsDir: s.attachmentsDir,
+      directory: syncDir,
+      keep: 1,
+      keepFailed: 1,
+      now: () => new Date(nowMs),
+      log: () => undefined,
+    });
+
+    const removedBySync = syncService.prune().sort();
+    const removedByAsync = (await pruneAsync(asyncDir, 1, 1, nowMs)).sort();
+
+    assert.deepEqual(removedBySync, removedByAsync);
+    assert.deepEqual(removedBySync, [
+      `${IN_PROGRESS_PREFIX}2026-11-26_000000_manual`,
+      '2026-11-28_090000_manual_FAILED',
+      '2026-11-28_090000_scheduled',
+      '2026-11-28_100000_manual_FAILED',
+      '2026-11-28_100000_scheduled',
+    ]);
+    assert.deepEqual(fs.readdirSync(syncDir).sort(), fs.readdirSync(asyncDir).sort());
+    assert.deepEqual(fs.readdirSync(syncDir).sort(), [
+      `${IN_PROGRESS_PREFIX}2026-11-29_085900_manual`,
+      '2020-01-01_000000_manual',
+      '2026-11-28_110000_manual_FAILED',
+      '2026-11-28_110000_scheduled',
+      'CustomNotes',
+    ]);
+
+    // Worker runBackup() with keep=2 (the 1 existing newest + 1 newly created) and keepFailed=1
+    // should prune the same excess passing, excess failed, and stale .in-progress- directories.
+    const workerService = new AutoBackupService({
+      databasePath: s.databasePath,
+      attachmentsDir: s.attachmentsDir,
+      directory: workerDir,
+      keep: 2,
+      keepFailed: 1,
+      now: () => new Date(nowMs),
+      log: () => undefined,
+    });
+    const created = await workerService.runBackup('manual');
+    assert.equal(created.restoreCheck.passed, true);
+    assert.deepEqual(fs.readdirSync(workerDir).sort(), [
+      `${IN_PROGRESS_PREFIX}2026-11-29_085900_manual`,
+      '2020-01-01_000000_manual',
+      '2026-11-28_110000_manual_FAILED',
+      '2026-11-28_110000_scheduled',
+      created.folderName,
+      'CustomNotes',
+    ]);
+
+    // Missing directories are ignored safely by both prune() and pruneAsync().
+    const missingDir = path.join(s.root, 'DoesNotExist');
+    const missingService = new AutoBackupService({
+      databasePath: s.databasePath,
+      attachmentsDir: s.attachmentsDir,
+      directory: missingDir,
+      keep: 1,
+      keepFailed: 1,
+      now: () => new Date(nowMs),
+      log: () => undefined,
+    });
+    assert.deepEqual(missingService.prune(), []);
+    assert.deepEqual(await pruneAsync(missingDir, 1, 1, nowMs), []);
   } finally {
     s.store.driver.close?.();
     fs.rmSync(s.root, { recursive: true, force: true });

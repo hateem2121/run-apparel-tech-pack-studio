@@ -4,6 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { build } from 'vite';
+import * as categories from '../domain/categories';
+import { hasMixedPomUnits, IMPORTED_EXTRA_FIELDS_SECTION_ID } from '../domain/projectHelpers';
+import * as schemas from '../domain/schemas';
 import * as draftRecovery from '../services/draftRecoveryService';
 import {
   clampPanelWidth,
@@ -11,6 +14,29 @@ import {
   loadWorkspacePreferences,
   saveWorkspacePreferences,
 } from '../services/workspacePreferences';
+
+test('projectHelpers stays free of runtime domain/zod imports and matches schemas/categories re-exports', () => {
+  const source = fs.readFileSync(path.resolve('src/domain/projectHelpers.ts'), 'utf8');
+  assert.doesNotMatch(source, /\bfrom\s+['"]zod['"]/);
+  assert.doesNotMatch(source, /^\s*import\s+(?!type\b)/m);
+
+  assert.equal(schemas.IMPORTED_EXTRA_FIELDS_SECTION_ID, IMPORTED_EXTRA_FIELDS_SECTION_ID);
+  assert.equal(categories.hasMixedPomUnits, hasMixedPomUnits);
+  assert.equal(
+    hasMixedPomUnits({
+      baseMeasurementUnit: 'cm',
+      pointsOfMeasure: [{ unit: 'cm' } as schemas.PointOfMeasure],
+    }),
+    false,
+  );
+  assert.equal(
+    hasMixedPomUnits({
+      baseMeasurementUnit: 'cm',
+      pointsOfMeasure: [{ unit: 'in' } as schemas.PointOfMeasure],
+    }),
+    true,
+  );
+});
 
 test('workspacePreferences stays free of zod/schema imports and matches draftRecoveryService re-exports', () => {
   const source = fs.readFileSync(path.resolve('src/services/workspacePreferences.ts'), 'utf8');
@@ -83,6 +109,69 @@ test('production entry chunk stays below 500 kB and excludes lazy-loaded domain 
         chunks.some((chunk) => !chunk.isEntry && Object.keys(chunk.modules).some((id) => id.includes(moduleSubpath))),
         true,
         `Expected ${moduleSubpath} to live in an async chunk`,
+      );
+    }
+
+    const byFile = new Map(chunks.map((chunk) => [chunk.fileName, chunk]));
+    const collectStaticGraph = (roots: string[]): Set<string> => {
+      const visited = new Set<string>();
+      const queue = [...roots];
+      while (queue.length > 0) {
+        const file = queue.shift();
+        if (!file || visited.has(file)) continue;
+        visited.add(file);
+        const chunk = byFile.get(file);
+        if (!chunk) continue;
+        for (const imported of chunk.imports) {
+          if (!visited.has(imported)) queue.push(imported);
+        }
+      }
+      return visited;
+    };
+
+    const editor = chunks.find((chunk) => chunk.facadeModuleId?.endsWith('/src/components/ProjectWorkspace.tsx'));
+    assert.ok(editor, 'Expected a ProjectWorkspace chunk');
+
+    const entryStaticGraph = collectStaticGraph(chunks.filter((chunk) => chunk.isEntry).map((chunk) => chunk.fileName));
+    const editorStaticGraph = collectStaticGraph([editor.fileName]);
+    const expectedEditorPreloads = [...editorStaticGraph]
+      .filter((file) => !entryStaticGraph.has(file))
+      .map((file) => `/${file}`);
+
+    const html = fs.readFileSync(path.join(outDir, 'index.html'), 'utf8');
+    const editorCodeMatch = html.match(/var editorCode = (\[.*?\]);/);
+    assert.ok(editorCodeMatch, 'Expected var editorCode = [...] in built index.html');
+    const actualEditorPreloads = JSON.parse(editorCodeMatch[1]) as string[];
+    const actualPreloadSet = new Set(actualEditorPreloads);
+    const expectedPreloadSet = new Set(expectedEditorPreloads);
+
+    const missingPreloads = expectedEditorPreloads.filter((file) => !actualPreloadSet.has(file));
+    assert.deepEqual(
+      missingPreloads,
+      [],
+      `Expected index.html editorCode to preload all transitive static chunks of ProjectWorkspace.tsx; missing: ${missingPreloads.join(', ')}`,
+    );
+
+    const unexpectedPreloads = actualEditorPreloads.filter((file) => !expectedPreloadSet.has(file));
+    assert.deepEqual(
+      unexpectedPreloads,
+      [],
+      `Expected index.html editorCode to preload only static chunks of ProjectWorkspace.tsx; unexpected: ${unexpectedPreloads.join(', ')}`,
+    );
+
+    const editorStaticModules = [...editorStaticGraph].flatMap((file) => Object.keys(byFile.get(file)?.modules ?? {}));
+    const forbiddenEditorStaticModules = [
+      'node_modules/zod',
+      'src/domain/schemas.ts',
+      'src/domain/categories.ts',
+      'src/services/drawingAdapter.ts',
+      'src/domain/measurementEngine.ts',
+    ];
+    for (const moduleSubpath of forbiddenEditorStaticModules) {
+      assert.equal(
+        editorStaticModules.some((id) => id.includes(moduleSubpath)),
+        false,
+        `Expected ${moduleSubpath} to stay out of the initial ProjectWorkspace.tsx static chunk graph`,
       );
     }
   } finally {

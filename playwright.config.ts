@@ -44,6 +44,8 @@ const BASE_URL = `http://127.0.0.1:${PORT}`;
 const isCI = !!process.env.CI;
 const parsedWorkers = Number.parseInt(process.env.STUDIO_E2E_WORKERS ?? '', 10);
 const workers = Number.isFinite(parsedWorkers) && parsedWorkers >= 1 ? parsedWorkers : 1;
+const parsedRetries = Number.parseInt(process.env.STUDIO_E2E_RETRIES ?? '', 10);
+const retries = Number.isFinite(parsedRetries) && parsedRetries >= 0 ? parsedRetries : isCI ? 1 : 0;
 const fastMode = process.env.STUDIO_E2E_FAST === '1';
 const configuredTrace = process.env.STUDIO_E2E_TRACE?.trim() as
   | 'off'
@@ -67,11 +69,12 @@ const browserChannel = configuredChannel ?? (!hasBundledChromium && hasMacChrome
 export default defineConfig({
   testDir: './e2e',
   // Default 1 worker (safe for shared baseline/timing specs); `npm run test:e2e:fast`
-  // sets STUDIO_E2E_WORKERS=6 for parallel-safe specs and runs the 3 serial specs after.
+  // sets STUDIO_E2E_WORKERS for parallel-safe specs and runs the serial specs from
+  // `scripts/e2e-spec-manifest.mjs` with 1 worker afterward.
   workers,
   fullyParallel: false,
   forbidOnly: isCI,
-  retries: isCI ? 1 : 0,
+  retries,
   reporter: [['list'], ['html', { open: 'never' }]],
   use: {
     baseURL: BASE_URL,
@@ -95,6 +98,7 @@ export default defineConfig({
         PORT: String(PORT),
         ALLOW_DEV_AUTH_FIXTURES: 'true',
         TECHPACK_DATA_DIR: process.env.STUDIO_E2E_DATA_DIR,
+        TECHPACK_DISABLE_HMR: '1',
       },
     },
     // A second studio with the sample accounts off, for sign-in, invitations and
@@ -113,6 +117,7 @@ export default defineConfig({
         ALLOW_DEV_AUTH_FIXTURES: 'false',
         ADMIN_BOOTSTRAP_TOKEN: 'e2e-one-time-setup-code-2026',
         TECHPACK_DATA_DIR: process.env.STUDIO_E2E_AUTH_DATA_DIR,
+        TECHPACK_DISABLE_HMR: '1',
       },
     },
   ],
