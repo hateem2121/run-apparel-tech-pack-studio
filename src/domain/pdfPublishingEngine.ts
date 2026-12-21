@@ -112,6 +112,7 @@ import {
   type VerificationStatus,
 } from './schemas';
 import { pdfSectionStepName } from './stepNames';
+import type { FieldChangeEntry, SubmissionComparisonReport } from './submissionComparisonEngine';
 import { validateTechPackProject } from './validationEngine';
 
 // ============================================================================
@@ -246,6 +247,13 @@ export type ExportSubmissionMetadata = Omit<SubmissionSnapshotRecord, 'immutable
   immutablePayloadJson?: string;
 };
 
+export interface PdfAutomatedChangelogSnapshot {
+  baselineRef: string;
+  baselineLabel: string;
+  targetLabel: string;
+  report: SubmissionComparisonReport;
+}
+
 export interface CapturedExportSourceSnapshot {
   capturedAt: string;
   sourceType: PdfExportSourceType;
@@ -258,6 +266,7 @@ export interface CapturedExportSourceSnapshot {
   statusJustification: string;
   isDraftOrUnapproved: boolean;
   omitRevisionHistory?: boolean;
+  automatedChangelog?: PdfAutomatedChangelogSnapshot;
 }
 
 function computeAuthoritativeDocumentStatus(
@@ -414,6 +423,7 @@ export function captureConsistentExportSource(params: {
   useProvidedProject?: boolean;
   useProvidedProjectSnapshot?: boolean;
   omitRevisionHistory?: boolean;
+  automatedChangelog?: PdfAutomatedChangelogSnapshot;
 }): CapturedExportSourceSnapshot {
   const sourceType = params.sourceType ?? 'live_draft';
   const useProvidedProject = params.useProvidedProject ?? false;
@@ -489,6 +499,7 @@ export function captureConsistentExportSource(params: {
     statusJustification: statusInfo.justification,
     isDraftOrUnapproved: statusInfo.isDraftOrUnapproved,
     omitRevisionHistory: params.omitRevisionHistory === true ? true : undefined,
+    automatedChangelog: params.automatedChangelog,
   };
 }
 
@@ -3684,6 +3695,103 @@ export function buildTypedDocumentLayoutModel(
         ],
         rows: revRows,
       });
+
+      if (config.includeAutomatedChangelog && snapshot.automatedChangelog) {
+        const { baselineLabel, targetLabel, report } = snapshot.automatedChangelog;
+        const changelogSectionLabel: Record<FieldChangeEntry['section'], string> = {
+          product_metadata: 'STYLE',
+          pom_values: 'POM',
+          size_grading: 'GRADING',
+          tolerances: 'TOLERANCE',
+          materials: 'MATERIAL',
+          bom: 'BOM',
+          construction: 'SEW',
+          colorways: 'COLOUR',
+          artwork: 'ARTWORK',
+          labels: 'LABEL',
+          packaging: 'PACK',
+          quality: 'QC',
+          custom_sections: 'CUSTOM',
+          drawings: 'DRAWING',
+          attachments: 'FILE',
+        };
+        const formatChangelogField = (fieldPath: string): string => {
+          const clean = fieldPath.replace(/^style\./, '');
+          if (clean.startsWith('gradedValues.')) return `Size ${clean.slice('gradedValues.'.length)}`;
+          if (clean.startsWith('quantityBySize.')) return `Qty (${clean.slice('quantityBySize.'.length)})`;
+          if (clean === 'baseSizeValue') return 'Base size';
+          if (clean === 'tolerancePlus') return 'Tol +';
+          if (clean === 'toleranceMinus') return 'Tol -';
+          return clean.replaceAll('_', ' ').replace(/([a-z0-9])([A-Z])/g, '$1 $2');
+        };
+        const formatChangelogVal = (val: string | number | null, unit?: string, emptyFallback = 'None'): string => {
+          if (val === null || val === '') return emptyFallback;
+          return unit ? `${val} ${unit}` : String(val);
+        };
+
+        if (report.isIdenticalTechnicalContent) {
+          blocks.push({
+            kind: 'warning_box',
+            title: `Automated Technical Changelog (${preparePdfText(baselineLabel)} -> ${preparePdfText(targetLabel)})`,
+            items: [
+              `No technical fields changed between ${preparePdfText(baselineLabel)} and ${preparePdfText(targetLabel)}.`,
+            ],
+          });
+        } else {
+          const unitMismatchEntries = report.changes.filter((entry) => Boolean(entry.unitMismatchWarning));
+          if (unitMismatchEntries.length > 0) {
+            blocks.push({
+              kind: 'warning_box',
+              title: `Unit Mismatch Warning (${unitMismatchEntries.length} ${unitMismatchEntries.length === 1 ? 'field' : 'fields'})`,
+              items: unitMismatchEntries.slice(0, 10).map((entry) => {
+                const itemTag = entry.entityCode ? `${entry.entityCode} ${entry.entityLabel}` : entry.entityLabel;
+                return preparePdfText(
+                  `${itemTag} (${formatChangelogField(entry.fieldPath)}): ${entry.unitMismatchWarning ?? 'Unit changed.'}`,
+                );
+              }),
+            });
+          }
+
+          blocks.push({
+            kind: 'table',
+            tableTitle: `Automated Technical Changelog (${preparePdfText(baselineLabel)} -> ${preparePdfText(targetLabel)})`,
+            tableSubtitle: `${report.summaryCounts.totalChanges} ${report.summaryCounts.totalChanges === 1 ? 'change' : 'changes'} (${report.summaryCounts.added} added, ${report.summaryCounts.modified} modified, ${report.summaryCounts.removed} removed)`,
+            columns: [
+              { key: 'section', header: 'Section', widthPt: contentWidthPt * 0.12, align: 'left', isMonospace: true },
+              { key: 'item', header: 'Item', widthPt: contentWidthPt * 0.22, align: 'left', isRowHeader: true },
+              { key: 'field', header: 'Field', widthPt: contentWidthPt * 0.2, align: 'left' },
+              {
+                key: 'was',
+                header: 'Previous Value',
+                widthPt: contentWidthPt * 0.22,
+                align: 'left',
+                isMonospace: true,
+              },
+              { key: 'now', header: 'New Value', widthPt: contentWidthPt * 0.24, align: 'left', isMonospace: true },
+            ],
+            rows: report.changes.map((entry) => {
+              const itemText = entry.entityCode
+                ? `${entry.entityCode} · ${entry.entityLabel}`
+                : entry.entityLabel || entry.entityId;
+              const prevText = formatChangelogVal(entry.previousValue, entry.previousUnit, 'None');
+              const baseNewText =
+                entry.changeKind === 'removed'
+                  ? 'Removed'
+                  : formatChangelogVal(entry.currentValue, entry.currentUnit, 'None');
+              const newText = entry.unitMismatchWarning
+                ? `${baseNewText} [UNIT WARNING: ${entry.unitMismatchWarning}]`
+                : baseNewText;
+              return {
+                section: changelogSectionLabel[entry.section] ?? entry.section.toUpperCase(),
+                item: preparePdfText(itemText),
+                field: preparePdfText(formatChangelogField(entry.fieldPath)),
+                was: preparePdfText(prevText),
+                now: preparePdfText(newText),
+              };
+            }),
+          });
+        }
+      }
 
       if (submissions.length > 0) {
         blocks.push({
