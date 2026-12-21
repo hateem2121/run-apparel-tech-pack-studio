@@ -1,5 +1,5 @@
-import { BookMarked, Link2, Paperclip, Trash2, Unlink } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { Paperclip, Trash2 } from 'lucide-react';
+import { useState } from 'react';
 import { approvedLabDip, evaluateLabDipOption, sortedLabDips } from '../../../domain/colourApprovalEngine';
 import { extractLibraryColorwaySpec } from '../../../domain/materialLibrarySync';
 import { type ColourTolerance, LabDipDecisionSchema, LightSourceSchema } from '../../../domain/sampleSchemas';
@@ -19,6 +19,7 @@ import { StatusMessage } from '../../components/StatusMessage';
 import { TechnicalDetailsDisclosure } from '../../components/TechnicalDetailsDisclosure';
 import { TextField } from '../../components/TextField';
 import { MATERIALS_STEP } from '../../copy/terms';
+import { LibraryLinkBar } from './LibraryLinkBar';
 import {
   addLabDip,
   COLOUR_STATUS_NAMES,
@@ -47,16 +48,6 @@ const DEFAULT_PICKER_VALUE = [String.fromCharCode(35), '1d1f1a'].join('');
 export function ColourSheet({ project, colour, isReadOnly, actorId, onChange, onClose }: ColourSheetProps) {
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
   const [refDraft, setRefDraft] = useState<string | null>(null);
-  const [librarySaving, setLibrarySaving] = useState(false);
-  const [libraryNotice, setLibraryNotice] = useState<string | null>(null);
-
-  const colourId = colour?.id ?? null;
-  const lastColourIdRef = useRef<string | null>(colourId);
-  useEffect(() => {
-    if (lastColourIdRef.current === colourId) return;
-    lastColourIdRef.current = colourId;
-    setLibraryNotice(null);
-  }, [colourId]);
 
   if (!colour) return null;
 
@@ -102,94 +93,37 @@ export function ColourSheet({ project, colour, isReadOnly, actorId, onChange, on
     >
       {(close) => (
         <div className="flex flex-col gap-6">
-          <div
-            className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-line bg-surface px-4 py-3"
-            data-testid="colour-library-banner"
-          >
-            <div className="flex items-center gap-2 text-compact">
-              {colour.libraryItemId && colour.syncMode !== 'detached' ? (
-                <>
-                  <Link2 aria-hidden className="size-4 text-accent" />
-                  <span>
-                    <strong>Linked to brand library</strong> (v{colour.libraryVersion ?? 1})
-                  </span>
-                </>
-              ) : colour.syncMode === 'detached' ? (
-                <>
-                  <Unlink aria-hidden className="size-4 text-muted" />
-                  <span className="text-muted">
-                    <strong>Local copy</strong> — detached from brand library updates
-                  </span>
-                </>
-              ) : (
-                <>
-                  <BookMarked aria-hidden className="size-4 text-muted" />
-                  <span className="text-muted">Project-local colour</span>
-                </>
-              )}
-            </div>
-            {!isReadOnly && (
-              <div className="flex flex-wrap items-center gap-2">
-                {colour.libraryItemId && colour.syncMode !== 'detached' ? (
-                  <Button
-                    size="small"
-                    variant="quiet"
-                    data-testid="btn-detach-library-colour"
-                    onPress={() => {
-                      onChange(updateColour(project, colour.id, (c) => ({ ...c, syncMode: 'detached' }), now()));
-                      setLibraryNotice('Detached from library. Future library updates will skip this style.');
-                    }}
-                  >
-                    <Unlink aria-hidden className="size-4" />
-                    Detach from library
-                  </Button>
-                ) : (
-                  <Button
-                    size="small"
-                    isDisabled={librarySaving}
-                    data-testid="btn-save-library-colour"
-                    onPress={async () => {
-                      setLibrarySaving(true);
-                      setLibraryNotice(null);
-                      try {
-                        const { colorway: saved } = await techPackApiClient.createLibraryColorway(
-                          extractLibraryColorwaySpec(colour),
-                        );
-                        onChange(
-                          updateColour(
-                            project,
-                            colour.id,
-                            (c) => ({
-                              ...c,
-                              libraryItemId: saved.id,
-                              libraryVersion: saved.version,
-                              syncMode: 'linked',
-                            }),
-                            now(),
-                          ),
-                        );
-                        setLibraryNotice(`Saved to brand library (v${saved.version}) and linked.`);
-                      } catch (err) {
-                        setLibraryNotice(
-                          err instanceof Error ? err.message : 'Could not save colour to brand library.',
-                        );
-                      } finally {
-                        setLibrarySaving(false);
-                      }
-                    }}
-                  >
-                    <BookMarked aria-hidden className="size-4" />
-                    {librarySaving ? 'Saving…' : 'Save to library'}
-                  </Button>
-                )}
-              </div>
-            )}
-          </div>
-          {libraryNotice && (
-            <p role="status" className="text-compact text-muted">
-              {libraryNotice}
-            </p>
-          )}
+          <LibraryLinkBar
+            itemId={colour.id}
+            libraryItemId={colour.libraryItemId}
+            libraryVersion={colour.libraryVersion}
+            syncMode={colour.syncMode}
+            entityLabel="colour"
+            testIdPrefix="colour"
+            isReadOnly={isReadOnly}
+            onDetach={() => onChange(updateColour(project, colour.id, (c) => ({ ...c, syncMode: 'detached' }), now()))}
+            onSave={async () => {
+              const { colorway: saved } = await techPackApiClient.createLibraryColorway(
+                extractLibraryColorwaySpec(colour),
+              );
+              return saved;
+            }}
+            onLink={(saved) =>
+              onChange(
+                updateColour(
+                  project,
+                  colour.id,
+                  (c) => ({
+                    ...c,
+                    libraryItemId: saved.id,
+                    libraryVersion: saved.version,
+                    syncMode: 'linked',
+                  }),
+                  now(),
+                ),
+              )
+            }
+          />
 
           <div className="grid gap-4 sm:grid-cols-2">
             <TextField

@@ -14,7 +14,6 @@ import {
   type ProductCategoryId,
   type SizeSystem,
   type TechnicalDrawingDoc,
-  type TechPackProject,
 } from './schemas';
 
 export interface ProductCategoryDefinition {
@@ -678,9 +677,7 @@ function adaptMetricLandmarkCopy(text: string, unit: MeasurementUnit): string {
   return text.replace(/\b2\.5cm\b/gi, '2.5 cm');
 }
 
-export function hasMixedPomUnits(project: Pick<TechPackProject, 'baseMeasurementUnit' | 'pointsOfMeasure'>): boolean {
-  return project.pointsOfMeasure.some((pom) => pom.unit !== project.baseMeasurementUnit);
-}
+export { hasMixedPomUnits } from './projectHelpers';
 
 export function buildInitialCategoryStructures(
   categoryId: ProductCategoryId,

@@ -254,8 +254,32 @@ export function FactorySharingPanel({
 
   const copyTextToClipboard = async (text: string, onCopied: () => void, successMessage: string) => {
     try {
+      let copied = false;
       if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
+        try {
+          await navigator.clipboard.writeText(text);
+          copied = true;
+        } catch {
+          copied = false;
+        }
+      }
+      if (!copied && typeof document !== 'undefined') {
+        const textarea = document.createElement('textarea');
+        textarea.value = text;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.focus();
+        textarea.select();
+        try {
+          copied = document.execCommand('copy');
+        } finally {
+          document.body.removeChild(textarea);
+        }
+      }
+      if (!copied) {
+        throw new Error('Clipboard copy unavailable');
       }
       onCopied();
       onStatusMessage?.('success', successMessage);
@@ -339,7 +363,7 @@ export function FactorySharingPanel({
               ? 'No factory workspaces are linked to your brand yet. Invite your first factory partner below to link their workspace and share this pack.'
               : isCustomer
                 ? 'No factory workspaces are linked to your brand yet. Ask your brand owner to invite a factory partner.'
-                : 'No active factory workspaces exist yet. Invite a factory account from Admin & Invitations to share packs directly.'}
+                : 'No active factory workspaces exist yet. Invite a factory partner from Manage access to share packs directly.'}
           </p>
         ) : (
           <ul className="flex flex-col gap-2" data-testid="factory-workspaces-list">

@@ -40,8 +40,22 @@ export interface BufferedDraftEnvelope {
 }
 
 const DRAFT_BUFFER_PREFIX = 'run_tp_draft_buffer_v1_';
+const DRAFT_BASE_PREFIX = 'run_tp_draft_base_v1_';
 
 let pageWriter: { id: string; previousId?: string } | undefined;
+const writtenBaseByStorage = new WeakMap<Storage, Map<string, string>>();
+
+function getWrittenBaseMap(): Map<string, string> | null {
+  if (typeof window === 'undefined' || !window.localStorage) return null;
+  let map = writtenBaseByStorage.get(window.localStorage);
+  if (!map) {
+    map = new Map<string, string>();
+    writtenBaseByStorage.set(window.localStorage, map);
+  } else if (window.localStorage.length === 0 && map.size > 0) {
+    map.clear();
+  }
+  return map;
+}
 
 function getPageWriter() {
   if (pageWriter) return pageWriter;
@@ -62,19 +76,50 @@ function bufferStorageKey(projectId: string, writerId?: string): string {
   return `${DRAFT_BUFFER_PREFIX}${projectId}${writerId ? `:${writerId}` : ''}`;
 }
 
+function baseBufferStorageKey(projectId: string, writerId?: string): string {
+  return `${DRAFT_BASE_PREFIX}${projectId}${writerId ? `:${writerId}` : ''}`;
+}
+
+function baseStorageKeyForBufferKey(bufferKey: string): string {
+  return `${DRAFT_BASE_PREFIX}${bufferKey.slice(DRAFT_BUFFER_PREFIX.length)}`;
+}
+
+function baseProjectSignature(baseProject: TechPackProject): string {
+  return `${baseProject.id}:${baseProject.revisionNumber}:${baseProject.updatedAt}`;
+}
+
+function readCompanionBaseProject(bufferKey: string, expectedProjectId: string): TechPackProject | undefined {
+  try {
+    const raw = window.localStorage.getItem(baseStorageKeyForBufferKey(bufferKey));
+    if (!raw) return undefined;
+    const parsed = TechPackProjectSchema.safeParse(JSON.parse(raw));
+    if (!parsed.success || parsed.data.id !== expectedProjectId) return undefined;
+    return parsed.data;
+  } catch {
+    return undefined;
+  }
+}
+
 function readBuffer(key: string): BufferedDraftEnvelope | null {
   try {
     const raw = window.localStorage.getItem(key);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as BufferedDraftEnvelope;
     const draft = TechPackProjectSchema.safeParse(parsed.projectDraft);
-    const base = TechPackProjectSchema.safeParse(parsed.baseProject);
     if (!draft.success || parsed.projectId !== draft.data.id) return null;
+    // Preserve backward-compatible reading of legacy single-key envelopes that embed baseProject inline.
+    let baseProject: TechPackProject | undefined;
+    if (parsed.baseProject !== undefined) {
+      const inlineBase = TechPackProjectSchema.safeParse(parsed.baseProject);
+      baseProject = inlineBase.success ? inlineBase.data : undefined;
+    } else {
+      baseProject = readCompanionBaseProject(key, draft.data.id);
+    }
     return {
       ...parsed,
       savedAtIso: parsed.savedAtIso || parsed.bufferedAt,
       projectDraft: draft.data,
-      baseProject: base.success ? base.data : undefined,
+      baseProject,
     };
   } catch {
     return null;
@@ -127,6 +172,7 @@ export const draftRecoveryService = {
     if (!validated.success) return null;
 
     const nowIso = new Date().toISOString();
+    const writerId = typeof window === 'undefined' ? undefined : getPageWriter().id;
     const envelope: BufferedDraftEnvelope = {
       projectId: project.id,
       organizationId: project.organizationId,
@@ -136,12 +182,28 @@ export const draftRecoveryService = {
       projectDraft: validated.data,
       baseProject,
       draftOwnerId: userId ?? project.ownerUserId,
-      writerId: typeof window === 'undefined' ? undefined : getPageWriter().id,
+      writerId,
     };
 
     if (typeof window !== 'undefined') {
       try {
-        window.localStorage.setItem(bufferStorageKey(project.id, envelope.writerId), JSON.stringify(envelope));
+        const bufferKey = bufferStorageKey(project.id, writerId);
+        const baseKey = baseBufferStorageKey(project.id, writerId);
+        const writtenBaseMap = getWrittenBaseMap();
+
+        if (baseProject) {
+          const signature = baseProjectSignature(baseProject);
+          if (writtenBaseMap?.get(baseKey) !== signature) {
+            window.localStorage.setItem(baseKey, JSON.stringify(baseProject));
+            writtenBaseMap?.set(baseKey, signature);
+          }
+        } else {
+          window.localStorage.removeItem(baseKey);
+          writtenBaseMap?.delete(baseKey);
+        }
+
+        const { baseProject: _splitBaseProject, ...storedEnvelope } = envelope;
+        window.localStorage.setItem(bufferKey, JSON.stringify(storedEnvelope));
       } catch {
         return null;
       }
@@ -176,7 +238,8 @@ export const draftRecoveryService = {
   clearBufferedDraft(projectId: string, ownDraft?: BufferedDraftEnvelope | null): void {
     if (typeof window === 'undefined' || ownDraft === null) return;
     try {
-      const key = bufferStorageKey(projectId, ownDraft ? ownDraft.writerId : getPageWriter().id);
+      const writerId = ownDraft ? ownDraft.writerId : getPageWriter().id;
+      const key = bufferStorageKey(projectId, writerId);
       if (ownDraft) {
         const stored = readBuffer(key);
         if (
@@ -186,7 +249,10 @@ export const draftRecoveryService = {
         )
           return;
       }
+      const baseKey = baseBufferStorageKey(projectId, writerId);
       window.localStorage.removeItem(key);
+      window.localStorage.removeItem(baseKey);
+      getWrittenBaseMap()?.delete(baseKey);
     } catch {
       // Restricted browser storage does not affect the server save.
     }

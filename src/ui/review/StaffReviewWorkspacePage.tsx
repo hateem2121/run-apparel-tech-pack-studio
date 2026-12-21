@@ -503,7 +503,7 @@ export function StaffReviewWorkspacePage({
   return (
     <div
       data-testid="staff-review-workspace"
-      className="mx-auto flex w-full min-w-0 max-w-[1440px] flex-col gap-6 rounded-panel bg-bg p-4 font-display text-body text-text sm:p-8"
+      className="mx-auto flex w-full min-w-0 max-w-[1440px] flex-col gap-6 rounded-panel bg-bg p-4 font-display text-body text-text sm:p-6"
     >
       {/* Workspace Header */}
       <header className="flex flex-col gap-4 rounded-panel bg-surface p-5">
@@ -594,12 +594,12 @@ export function StaffReviewWorkspacePage({
         </div>
       )}
 
-      {/* Main 3-Zone Workspace on Desktop, Calm 1-Column + Sheets on Compact */}
-      <div className="grid min-w-0 grid-cols-1 items-start gap-6 lg:grid-cols-[12.5rem_minmax(0,1fr)_21rem]">
+      {/* Main 3-Zone Workspace on xl+, 2-Column with Inline Rail on lg, Calm 1-Column + Sheets on Compact */}
+      <div className="grid min-w-0 grid-cols-1 items-start gap-5 lg:grid-cols-[12rem_minmax(0,1fr)] xl:grid-cols-[12rem_minmax(0,1fr)_18.5rem]">
         {/* Zone 1: Section Navigation + Downloads */}
         <aside
           aria-label="Review navigation and downloads"
-          className="flex min-w-0 flex-col gap-3 rounded-panel bg-surface p-4"
+          className="flex min-w-0 flex-col gap-3 rounded-panel bg-surface p-4 lg:row-span-2 xl:row-span-1"
         >
           {compact ? (
             <label className="block text-label font-semibold text-text">
@@ -642,7 +642,7 @@ export function StaffReviewWorkspacePage({
         </aside>
 
         {/* Zone 2: Read-Only Technical Data Sheets & Non-Destructive Drawing Overlay */}
-        <section className="min-w-0 rounded-panel bg-surface p-5">
+        <section className="@container min-w-0 rounded-panel bg-surface p-5">
           <ReviewSnapshotPanels
             activeTab={activeTab}
             submission={submission}
@@ -659,7 +659,10 @@ export function StaffReviewWorkspacePage({
 
         {/* Zone 3: Desktop Action Rail (Reviewer, Add feedback, Decision, Notes, History) */}
         {!compact && (
-          <aside aria-label="Review actions and history" className="flex min-w-0 flex-col gap-5">
+          <aside
+            aria-label="Review actions and history"
+            className="flex min-w-0 flex-col gap-5 lg:col-start-2 xl:col-start-auto"
+          >
             <ReviewerCard
               submission={submission}
               activeActor={activeActor}
