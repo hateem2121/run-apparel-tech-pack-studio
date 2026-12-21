@@ -3,6 +3,7 @@ build/
 dist/
 server.js
 autoBackupWorker.js
+devBackupWorker.js
 coverage/
 .DS_Store
 *.log

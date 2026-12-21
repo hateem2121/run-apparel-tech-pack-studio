@@ -39,13 +39,14 @@ Git pre-commit hooks are managed by [Lefthook](https://github.com/evilmartians/l
 | --- | --- | --- |
 | `bunx lefthook run pre-commit` | Lefthook | Run pre-commit hooks against staged changes |
 | `bun run check:unused` | `knip` | Strict dead-code check (`.github/workflows/dead-code.yml`) |
+| `bun run check:secrets` | `node scripts/check-staged-files.mjs --ci` | Scan all tracked files for forbidden paths (`.data/`, `.env*`) and secret patterns (`.github/workflows/security.yml`) |
 | `bun run format` | `biome format --write .` | Auto-format source files with Biome |
 | `bun run format:check` | `biome format .` | Verify formatting with no drift |
 | `bun run lint` | `biome lint --error-on-warnings .` | Run Biome static lint rules in strict mode |
 | `bun run check` | `biome ci --error-on-warnings .` | Run Biome CI check (lint, format, import organization) in strict mode |
 | `bun run typecheck` | `tsc --noEmit && node scripts/check-typography-tokens.mjs` | Run TypeScript type checking and typography token audit |
 | `bun run test` | `node --import tsx scripts/test-local.mjs` | Run the full unit/server test suite against an isolated temporary database |
-| `bun run build` | `vite build && node scripts/build-server.mjs` | Build the client (`dist/`) and standalone ESM server (`server.js`, `autoBackupWorker.js`) bundles |
+| `bun run build` | `vite build && node scripts/build-server.mjs` | Build the client (`dist/`) and standalone ESM server (`server.js`, `autoBackupWorker.js`, `devBackupWorker.js`) bundles |
 | `npm run test:e2e:fast` | `node scripts/test-e2e-fast.mjs` | Run fast local Playwright E2E tests (parallel-safe + serial specs) |
 
 Standard pre-completion sequence:
@@ -61,7 +62,7 @@ bun run build
 
 Playwright E2E runs across `desktop` (1440×900) and `phone` (390×844) Chromium projects:
 
-- **Fast local E2E run** (parallel-safe specs with multiple workers, followed by 7 serial/timing specs with 1 worker):
+- **Fast local E2E run** (parallel-safe specs with multiple workers, followed by 8 serial/timing/stateful specs with 1 worker from `scripts/e2e-spec-manifest.mjs`):
   ```bash
   npm run test:e2e:fast
   ```
@@ -80,7 +81,7 @@ Playwright E2E runs across `desktop` (1440×900) and `phone` (390×844) Chromium
 - It calls five reusable (`workflow_call`) workflows in parallel and concludes with an `All Checks Passed` aggregator gate (`if: always()` inspecting `needs`):
   - `.github/workflows/ci.yml` — `typecheck` (`bun run typecheck`), `lint` (`bun run check`), `test` (Node `24` and `26` LTS matrix, `bun run test`), and `build` (`bun run build`).
   - `.github/workflows/dead-code.yml` — `knip` (`bun run check:unused`).
-  - `.github/workflows/security.yml` — SHA-256-verified `actionlint`, `zizmor` (`persona: pedantic`), and PR `dependency-review` (also runs on a weekly Monday schedule).
+  - `.github/workflows/security.yml` — SHA-256-verified `actionlint`, `zizmor` (`persona: pedantic`), PR `dependency-review`, and `secret-and-file-guard` (`node scripts/check-staged-files.mjs --ci`) (also runs on a weekly Monday schedule).
   - `.github/workflows/codeql.yml` — CodeQL analysis for `javascript-typescript` and `actions` (also runs on a weekly Monday schedule).
   - `.github/workflows/e2e.yml` — sharded Playwright E2E suite (below).
 - Each Node/Bun job runs `step-security/harden-runner` (`egress-policy: audit`) and uses `.github/actions/setup-runtime` to install Node.js (from `.node-version`, or matrix override) and Bun (from `package.json`), cache `~/.bun/install/cache` (disabled for releases), and run `bun install --frozen-lockfile`.
@@ -88,16 +89,17 @@ Playwright E2E runs across `desktop` (1440×900) and `phone` (390×844) Chromium
 
 ## Matching the CI E2E Workflow (`.github/workflows/e2e.yml`)
 
-GitHub Actions splits the 56 E2E specs into two jobs that run on every `pull_request` and `push` to `main`:
+GitHub Actions and `npm run test:e2e:fast` share the spec partition manifest in `scripts/e2e-spec-manifest.mjs`, splitting the 56 E2E specs into two jobs that run on every `pull_request` and `push` to `main`:
 
-- **Parallel sharded matrix (`e2e-parallel`)**: Runs the 49 parallel-safe specs across `project` (`desktop`, `phone`) and `shard` (`1/2`, `2/2`):
+- **Parallel sharded matrix (`e2e-parallel`)**: Runs the 48 parallel-safe specs across `project` (`desktop`, `phone`) and `shard` (`1/3`, `2/3`, `3/3`) with `STUDIO_E2E_WORKERS=1` so each shard has its own isolated SQLite database without intra-shard contention:
   ```bash
-  STUDIO_E2E_WORKERS=2 npx playwright test --project=desktop --shard=1/2 <parallel-specs>
+  STUDIO_E2E_WORKERS=1 npx playwright test --project=desktop --shard=1/3 $(node scripts/e2e-spec-manifest.mjs --parallel)
   ```
-- **Serial job (`e2e-serial`)**: Runs the 7 timing/shared-state specs with `STUDIO_E2E_WORKERS=1` across both `desktop` and `phone`:
+- **Serial job (`e2e-serial`)**: Runs the 8 timing/stateful specs (`e2e/account.spec.ts`, `e2e/baseline.spec.ts`, `e2e/editor-style.spec.ts`, `e2e/gate-3.spec.ts`, `e2e/measurements-expert.spec.ts`, `e2e/measurements-simple.spec.ts`, `e2e/new-pack.spec.ts`, `e2e/speed.spec.ts`) with `STUDIO_E2E_WORKERS=1` across both `desktop` and `phone`:
   ```bash
-  STUDIO_E2E_WORKERS=1 npx playwright test e2e/baseline.spec.ts e2e/editor-style.spec.ts e2e/gate-3.spec.ts e2e/measurements-expert.spec.ts e2e/measurements-simple.spec.ts e2e/new-pack.spec.ts e2e/speed.spec.ts
+  STUDIO_E2E_WORKERS=1 npx playwright test $(node scripts/e2e-spec-manifest.mjs --serial)
   ```
+- Both Playwright dev servers (ports `3996` and `3997`) set `TECHPACK_DISABLE_HMR=1` automatically so Vite never binds HMR port `24678` during E2E runs, while local `npm run dev` keeps HMR enabled. `e2e/account.spec.ts` pins `retries: 0` so stateful admin bootstrap tests never cascade retries against a mutated auth database; other specs honor `CI=true` (`retries: 1`) or `STUDIO_E2E_RETRIES`.
 
 ### Running a Single Spec or Debugging Traces
 
@@ -129,9 +131,9 @@ You can also specify an explicit release label (for example, to test a candidate
 RELEASE_TAG=v0.1.0-rc.1 bun run release:package
 ```
 
-- `bun run build` compiles the Vite SPA into `dist/` and bundles `server.ts` and `src/server/autoBackupWorker.ts` into standalone Node.js ESM files (`server.js` and `autoBackupWorker.js`) via `scripts/build-server.mjs`.
+- `bun run build` compiles the Vite SPA into `dist/` and bundles `server.ts`, `src/server/autoBackupWorker.ts`, and `src/server/devBackupWorker.ts` into standalone Node.js ESM files (`server.js`, `autoBackupWorker.js`, and `devBackupWorker.js`) via `scripts/build-server.mjs`.
 - `npm start` / `bun run start` runs `node server.js` directly on Node.js 24+ without `tsx` or TypeScript source files (`NODE_ENV=production` requires `TECHPACK_DATA_DIR` to be set).
-- `scripts/package-release.mjs` packages `dist/`, `server.js`, `autoBackupWorker.js`, `migrations/`, `assets/`, `package.json`, and `bun.lock` into `release/run-apparel-tech-pack-studio-<tag>.tar.gz`, generates `release/SHA256SUMS.txt`, and immediately verifies the SHA-256 digest.
+- `scripts/package-release.mjs` packages `dist/`, `server.js`, `autoBackupWorker.js`, `devBackupWorker.js`, `migrations/`, `assets/`, `package.json`, and `bun.lock` into `release/run-apparel-tech-pack-studio-<tag>.tar.gz`, generates `release/SHA256SUMS.txt`, and immediately verifies the SHA-256 digest.
 - `bun run release:verify` (`node scripts/package-release.mjs --verify`) verifies `SHA256SUMS.txt`, extracts the archive into an isolated temporary directory, runs `bun install --frozen-lockfile --production`, boots `node server.js` with `NODE_ENV=production` and an isolated `TECHPACK_DATA_DIR`, asserts HTTP 200 on `GET /api/v1/system/status` and `GET /`, shuts down cleanly, and removes temporary files.
 
 ## GitHub Release Pipeline (`.github/workflows/release.yml`)

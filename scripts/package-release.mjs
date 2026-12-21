@@ -23,12 +23,13 @@ const RELEASE_ENTRIES = [
   'dist',
   'server.js',
   'autoBackupWorker.js',
+  'devBackupWorker.js',
   'migrations',
   'assets',
   'package.json',
   'bun.lock',
 ];
-const BUILT_ENTRIES = new Set(['dist', 'server.js', 'autoBackupWorker.js']);
+const BUILT_ENTRIES = new Set(['dist', 'server.js', 'autoBackupWorker.js', 'devBackupWorker.js']);
 
 const SAFE_LABEL_RE = /^[A-Za-z0-9._-]+$/;
 const STARTUP_TIMEOUT_MS = 30_000;

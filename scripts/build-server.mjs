@@ -10,6 +10,7 @@ await build({
   entryPoints: {
     server: path.join(REPO_ROOT, 'server.ts'),
     autoBackupWorker: path.join(REPO_ROOT, 'src/server/autoBackupWorker.ts'),
+    devBackupWorker: path.join(REPO_ROOT, 'src/server/devBackupWorker.ts'),
   },
   outdir: REPO_ROOT,
   bundle: true,

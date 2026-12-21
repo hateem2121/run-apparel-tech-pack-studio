@@ -77,7 +77,7 @@ test.describe('alerts', () => {
     await openHome(page);
     await expect(alertsButton(page)).toHaveText(/\(\d+\)/);
     await alertsButton(page).click();
-    const sheet = page.getByRole('dialog', { name: 'Alerts' });
+    const sheet = page.getByRole('dialog', { name: 'Alerts', exact: true });
     await expect(sheet).toBeVisible();
     const unread = sheet.getByRole('listitem').filter({ hasText: 'Unread' });
     await expect(unread.first()).toBeVisible();
@@ -97,7 +97,7 @@ test.describe('alerts', () => {
     const before = await unreadInHeader(page);
     expect(before).toBeGreaterThan(0);
     await alertsButton(page).click();
-    const sheet = page.getByRole('dialog', { name: 'Alerts' });
+    const sheet = page.getByRole('dialog', { name: 'Alerts', exact: true });
     await sheet
       .getByRole('button', { name: /^Mark as read/ })
       .first()
@@ -109,7 +109,7 @@ test.describe('alerts', () => {
   test('Escape closes the alerts and focus goes back to the header button', async ({ page }) => {
     await openHome(page);
     await alertsButton(page).click();
-    const sheet = page.getByRole('dialog', { name: 'Alerts' });
+    const sheet = page.getByRole('dialog', { name: 'Alerts', exact: true });
     await expect(sheet).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(sheet).toBeHidden();
@@ -120,7 +120,11 @@ test.describe('alerts', () => {
     await alertForAlpha(page);
     await openHome(page);
     await alertsButton(page).click();
-    await page.getByRole('dialog', { name: 'Alerts' }).getByRole('link', { name: /^Open/ }).first().click();
+    await page
+      .getByRole('dialog', { name: 'Alerts', exact: true })
+      .getByRole('link', { name: /^Open/ })
+      .first()
+      .click();
     await expect(page).toHaveURL(/view=specification/);
   });
 
@@ -129,7 +133,7 @@ test.describe('alerts', () => {
       await alertForAlpha(page);
       await openHome(page);
       await alertsButton(page).click();
-      await page.getByRole('dialog', { name: 'Alerts' }).getByRole('listitem').first().waitFor();
+      await page.getByRole('dialog', { name: 'Alerts', exact: true }).getByRole('listitem').first().waitFor();
       await setTheme(page, theme);
       expect(await axeViolations(page, ['[role=dialog]'])).toEqual([]);
     });

@@ -104,14 +104,16 @@ export function StepFlow({
       selectedKey={current}
       onSelectionChange={setCurrent}
       completedKeys={completedKeys}
-      className="flex flex-col gap-6 short:gap-2.5"
+      className="flex min-h-0 flex-1 flex-col gap-6 short:gap-2.5"
     >
-      <p className={`font-mono text-meta text-muted ${manySteps ? 'md:hidden short:block' : 'sm:hidden short:block'}`}>
+      <p
+        className={`shrink-0 font-mono text-meta text-muted ${manySteps ? 'md:hidden short:block' : 'sm:hidden short:block'}`}
+      >
         Step {index + 1} of {steps.length}
       </p>
       <WizardStepList
         aria-label={label}
-        className={`flex gap-2 short:hidden ${manySteps ? 'max-md:hidden flex-wrap' : 'max-sm:hidden'}`}
+        className={`flex shrink-0 gap-2 short:hidden ${manySteps ? 'max-md:hidden flex-wrap' : 'max-sm:hidden'}`}
       >
         {steps.map((each) => (
           <WizardStep
@@ -137,7 +139,10 @@ export function StepFlow({
         ))}
       </WizardStepList>
 
-      <WizardPanels data-step-flow-panels className="pb-6 short:pb-2">
+      <WizardPanels
+        data-step-flow-panels
+        className="-mx-1.5 min-h-0 flex-1 overflow-y-auto px-1.5 pt-0.5 pb-6 short:pb-2"
+      >
         {steps.map((each) => (
           <WizardPanel
             key={each.id}
@@ -156,9 +161,8 @@ export function StepFlow({
         ))}
       </WizardPanels>
 
-      {/* Stays in view at the bottom of a scrolling drawer or window, so Next is never out of reach.
-          Its ground also covers the container's bottom padding, so nothing shows through below it. */}
-      <div className="sticky bottom-0 z-10 -mx-1 flex flex-col gap-3 bg-raised px-1 py-3 short:gap-1.5 short:py-2 after:absolute after:inset-x-0 after:top-full after:h-10 after:bg-raised short:after:hidden">
+      {/* Dedicated footer sibling below the scrolling step body so Next stays anchored with zero content bleed-through. */}
+      <div className="flex shrink-0 flex-col gap-3 border-t border-line bg-raised pt-3 pb-safe-8 sm:pb-8 short:gap-1.5 short:pt-2 short:pb-safe-3">
         {!currentComplete && step.whyNotComplete && (
           <p className="text-label text-muted" aria-live="polite">
             {step.whyNotComplete}

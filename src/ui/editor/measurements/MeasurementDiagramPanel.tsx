@@ -54,8 +54,12 @@ export function MeasurementDiagramPanel({
       )
     : null;
 
+  const activeHtmAssetId = activePom?.htmLibraryAssetId;
+
   const [view, setView] = useState<'front' | 'back'>(activeLine?.view ?? 'front');
-  const [mode, setMode] = useState<'diagram' | 'photo'>(customPhotoAssetId ? 'photo' : 'diagram');
+  const [mode, setMode] = useState<'htm' | 'diagram' | 'photo'>(
+    activeHtmAssetId ? 'htm' : customPhotoAssetId ? 'photo' : 'diagram',
+  );
   const [pinning, setPinning] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -107,11 +111,25 @@ export function MeasurementDiagramPanel({
     }
   }, [activePomId, activeLineView, mode]);
 
+  const prevActivePomIdRef = useRef<string | undefined>(activePomId);
+  useEffect(() => {
+    if (prevActivePomIdRef.current !== activePomId) {
+      prevActivePomIdRef.current = activePomId;
+      if (activeHtmAssetId) {
+        setMode('htm');
+      } else if (mode === 'htm') {
+        setMode(customPhotoAssetId ? 'photo' : 'diagram');
+      }
+    } else if (!activeHtmAssetId && mode === 'htm') {
+      setMode(customPhotoAssetId ? 'photo' : 'diagram');
+    }
+  }, [activePomId, activeHtmAssetId, customPhotoAssetId, mode]);
+
   useEffect(() => {
     if (!customPhotoAssetId && mode === 'photo') {
-      setMode('diagram');
+      setMode(activeHtmAssetId ? 'htm' : 'diagram');
     }
-  }, [customPhotoAssetId, mode]);
+  }, [customPhotoAssetId, activeHtmAssetId, mode]);
 
   useEffect(() => {
     const currentPom = latestActivePomRef.current;
@@ -324,7 +342,52 @@ export function MeasurementDiagramPanel({
           </p>
         </div>
 
-        <div className="inline-flex rounded-button bg-wash p-0.5 text-label">
+        <div className="inline-flex flex-wrap rounded-button bg-wash p-0.5 text-label">
+          {activeHtmAssetId && (
+            <button
+              type="button"
+              aria-pressed={mode === 'htm'}
+              data-testid="diagram-tab-htm"
+              onClick={() => {
+                setMode('htm');
+                setPinning(false);
+              }}
+              className={`min-h-11 cursor-pointer rounded-button px-3 font-semibold ${
+                mode === 'htm' ? 'bg-raised text-text' : 'text-muted'
+              }`}
+            >
+              HTM sketch
+            </button>
+          )}
+          {(activeHtmAssetId || customPhotoAssetId) && (
+            <button
+              type="button"
+              aria-pressed={mode === 'diagram'}
+              data-testid="diagram-tab-garment"
+              onClick={() => {
+                setMode('diagram');
+                setPinning(false);
+              }}
+              className={`min-h-11 cursor-pointer rounded-button px-3 font-semibold ${
+                mode === 'diagram' ? 'bg-raised text-text' : 'text-muted'
+              }`}
+            >
+              Garment diagram
+            </button>
+          )}
+          {customPhotoAssetId && (
+            <button
+              type="button"
+              aria-pressed={mode === 'photo'}
+              data-testid="diagram-tab-photo"
+              onClick={() => setMode('photo')}
+              className={`min-h-11 cursor-pointer rounded-button px-3 font-semibold ${
+                mode === 'photo' ? 'bg-raised text-text' : 'text-muted'
+              }`}
+            >
+              Custom photo
+            </button>
+          )}
           {mode === 'diagram' && (
             <>
               <button
@@ -349,296 +412,329 @@ export function MeasurementDiagramPanel({
               </button>
             </>
           )}
-          {customPhotoAssetId && (
-            <button
-              type="button"
-              onClick={() => setMode((m) => (m === 'photo' ? 'diagram' : 'photo'))}
-              className="min-h-11 cursor-pointer rounded-button px-3 font-semibold text-text"
-            >
-              {mode === 'photo' ? 'Built-in diagram' : 'Your photo'}
-            </button>
-          )}
         </div>
       </div>
 
-      {/* Interactive SVG Guide */}
-      <div className="relative overflow-hidden rounded-card bg-surface">
-        {/* biome-ignore lint/a11y/useSemanticElements: interactive SVG diagram groups pins/callouts */}
-        {/* biome-ignore lint/a11y/useKeyWithClickEvents: pointer click-to-pin; keyboard pinning uses the focusable reticle */}
-        <svg
-          viewBox={`0 0 ${spec.viewBoxWidth} ${spec.viewBoxHeight}`}
-          role="group"
-          aria-label={`Measurement guide for ${activePom ? activePom.name : spec.title}`}
-          onClick={handlePhotoClick}
-          className={`mx-auto block h-auto w-full max-w-[340px] select-none ${pinning ? 'cursor-crosshair' : ''}`}
+      {/* HTM Sketch View or Interactive SVG Guide */}
+      {mode === 'htm' && activeHtmAssetId && activePom ? (
+        <div
+          className="relative flex flex-col items-center justify-center gap-3 overflow-hidden rounded-card bg-surface p-4"
+          data-testid="measurement-htm-sketch-view"
         >
-          <defs>
-            <marker
-              id="pom-arrow-active"
-              viewBox="0 0 10 10"
-              refX="5"
-              refY="5"
-              markerWidth="6"
-              markerHeight="6"
-              orient="auto-start-reverse"
-            >
-              <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="var(--color-accent)" />
-            </marker>
-            <marker
-              id="pom-arrow-muted"
-              viewBox="0 0 10 10"
-              refX="5"
-              refY="5"
-              markerWidth="5"
-              markerHeight="5"
-              orient="auto-start-reverse"
-            >
-              <path d="M 0 2 L 10 5 L 0 8 z" fill="var(--color-muted)" />
-            </marker>
-          </defs>
-
-          {mode === 'photo' && customPhotoAssetId ? (
-            <image
-              href={`/api/v1/assets/${encodeURIComponent(customPhotoAssetId)}/download`}
-              x={0}
-              y={0}
-              width={spec.viewBoxWidth}
-              height={spec.viewBoxHeight}
-              preserveAspectRatio="xMidYMid meet"
-            >
-              <title>{`Measurement guide showing ${activePom ? activePom.name : spec.title}`}</title>
-            </image>
-          ) : (
-            <g>
-              <title>{`Measurement guide showing ${activePom ? activePom.name : spec.title}`}</title>
-              {(() => {
-                const counts = new Map<string, number>();
-                return paths.map((p) => {
-                  const base = `${p.kind}-${p.d}`;
-                  const seen = (counts.get(base) ?? 0) + 1;
-                  counts.set(base, seen);
-                  return (
-                    <path
-                      key={seen > 1 ? `${base}#${seen}` : base}
-                      d={p.d}
-                      fill={p.kind === 'outline' ? 'var(--color-raised)' : 'none'}
-                      stroke="var(--color-text)"
-                      strokeWidth={p.kind === 'outline' ? 2.4 : p.kind === 'trim' ? 2.2 : 1.2}
-                      strokeDasharray={p.kind === 'dashed' ? '4 4' : undefined}
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      opacity={p.kind === 'outline' ? 1 : p.kind === 'trim' ? 0.85 : 0.45}
-                    />
-                  );
-                });
-              })()}
-            </g>
+          <div className="flex w-full items-center justify-between gap-2">
+            <span className="rounded-chip bg-wash px-2 py-0.5 font-mono text-meta text-muted">
+              HTM SKETCH · {activePom.pomCode}
+            </span>
+            {activePom.libraryItemId && (
+              <span className="font-mono text-meta text-muted">
+                {activePom.syncMode === 'detached' ? 'Detached copy' : `Library v${activePom.libraryVersion ?? 1}`}
+              </span>
+            )}
+          </div>
+          <img
+            src={techPackApiClient.getLibraryAssetDownloadUrl(activeHtmAssetId)}
+            alt={`How-to-Measure sketch for ${activePom.pomCode} ${activePom.name}`}
+            className="mx-auto max-h-[320px] w-full max-w-[340px] rounded-button object-contain"
+          />
+          {activePom.measurementMethod.trim() && (
+            <p className="m-0 text-center text-label text-muted">{activePom.measurementMethod}</p>
           )}
+        </div>
+      ) : (
+        <div className="relative overflow-hidden rounded-card bg-surface">
+          {/* biome-ignore lint/a11y/useSemanticElements: interactive SVG diagram groups pins/callouts */}
+          {/* biome-ignore lint/a11y/useKeyWithClickEvents: pointer click-to-pin; keyboard pinning uses the focusable reticle */}
+          <svg
+            viewBox={`0 0 ${spec.viewBoxWidth} ${spec.viewBoxHeight}`}
+            role="group"
+            aria-label={`Measurement guide for ${activePom ? activePom.name : spec.title}`}
+            onClick={handlePhotoClick}
+            className={`mx-auto block h-auto w-full max-w-[340px] select-none ${pinning ? 'cursor-crosshair' : ''}`}
+          >
+            <defs>
+              <marker
+                id="pom-arrow-active"
+                viewBox="0 0 10 10"
+                refX="5"
+                refY="5"
+                markerWidth="6"
+                markerHeight="6"
+                orient="auto-start-reverse"
+              >
+                <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="var(--color-accent)" />
+              </marker>
+              <marker
+                id="pom-arrow-muted"
+                viewBox="0 0 10 10"
+                refX="5"
+                refY="5"
+                markerWidth="5"
+                markerHeight="5"
+                orient="auto-start-reverse"
+              >
+                <path d="M 0 2 L 10 5 L 0 8 z" fill="var(--color-muted)" />
+              </marker>
+            </defs>
 
-          {/* Render POM measurement callouts */}
-          {mode === 'photo' && frontDrawing
-            ? rows.map((pom, idx) => {
-                const isActive = pom.id === activePom?.id;
-                const isFocused = focusedKey === pom.id;
-                const tabIdx = pinning ? -1 : activeFocusPomId === pom.id ? 0 : -1;
-                const ann = frontDrawing.annotations.find((a) => a.linkedPomId === pom.id);
-                const px = ann
-                  ? Math.round(((ann.anchorX - (frontDrawing.artboard.width - 600) / 2) / 600) * spec.viewBoxWidth)
-                  : 40 + (idx % 5) * 70;
-                const py = ann
-                  ? Math.round(((ann.anchorY - (frontDrawing.artboard.height - 620) / 2) / 620) * spec.viewBoxHeight)
-                  : 60 + Math.floor(idx / 5) * 60;
-                const cx = Math.max(20, Math.min(spec.viewBoxWidth - 20, px));
-                const cy = Math.max(20, Math.min(spec.viewBoxHeight - 20, py));
-                return (
-                  // biome-ignore lint/a11y/useSemanticElements: SVG photo pin button cannot be replaced with HTML <button>
-                  <g
-                    key={pom.id}
-                    ref={(el) => {
-                      if (el) itemRefs.current.set(pom.id, el);
-                      else itemRefs.current.delete(pom.id);
-                    }}
-                    data-measurement-photo-pin={pom.pomCode}
-                    role="button"
-                    tabIndex={tabIdx}
-                    aria-pressed={isActive}
-                    aria-label={`Measurement pin ${idx + 1}: ${pom.pomCode} ${pom.name}${isActive ? ', active' : ''}`}
-                    onFocus={() => {
-                      setRovingPomId(pom.id);
-                      setFocusedKey(pom.id);
-                    }}
-                    onBlur={() => setFocusedKey((prev) => (prev === pom.id ? null : prev))}
-                    onKeyDown={(e) => handlePomKeyDown(e, pom)}
-                    onClick={(e) => {
-                      if (pinning) return;
-                      e.stopPropagation();
-                      onSelectPom(pom.id);
-                    }}
-                    className="cursor-pointer outline-none"
-                  >
-                    <circle cx={cx} cy={cy} r={36} fill="transparent" />
-                    <circle
-                      cx={cx}
-                      cy={cy}
-                      r={isActive ? 14 : 10}
-                      fill={isActive ? 'var(--color-accent)' : 'var(--color-text)'}
-                      stroke="var(--color-raised)"
-                      strokeWidth={2}
-                    />
-                    {isFocused && (
+            {mode === 'photo' && customPhotoAssetId ? (
+              <image
+                href={`/api/v1/assets/${encodeURIComponent(customPhotoAssetId)}/download`}
+                x={0}
+                y={0}
+                width={spec.viewBoxWidth}
+                height={spec.viewBoxHeight}
+                preserveAspectRatio="xMidYMid meet"
+              >
+                <title>{`Measurement guide showing ${activePom ? activePom.name : spec.title}`}</title>
+              </image>
+            ) : (
+              <g>
+                <title>{`Measurement guide showing ${activePom ? activePom.name : spec.title}`}</title>
+                {(() => {
+                  const counts = new Map<string, number>();
+                  return paths.map((p) => {
+                    const base = `${p.kind}-${p.d}`;
+                    const seen = (counts.get(base) ?? 0) + 1;
+                    counts.set(base, seen);
+                    return (
+                      <path
+                        key={seen > 1 ? `${base}#${seen}` : base}
+                        d={p.d}
+                        fill={p.kind === 'outline' ? 'var(--color-raised)' : 'none'}
+                        stroke="var(--color-text)"
+                        strokeWidth={p.kind === 'outline' ? 2.4 : p.kind === 'trim' ? 2.2 : 1.2}
+                        strokeDasharray={p.kind === 'dashed' ? '4 4' : undefined}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        opacity={p.kind === 'outline' ? 1 : p.kind === 'trim' ? 0.85 : 0.45}
+                      />
+                    );
+                  });
+                })()}
+              </g>
+            )}
+
+            {/* Render POM measurement callouts */}
+            {mode === 'photo' && frontDrawing
+              ? rows.map((pom, idx) => {
+                  const isActive = pom.id === activePom?.id;
+                  const isFocused = focusedKey === pom.id;
+                  const tabIdx = pinning ? -1 : activeFocusPomId === pom.id ? 0 : -1;
+                  const ann = frontDrawing.annotations.find((a) => a.linkedPomId === pom.id);
+                  const px = ann
+                    ? Math.round(((ann.anchorX - (frontDrawing.artboard.width - 600) / 2) / 600) * spec.viewBoxWidth)
+                    : 40 + (idx % 5) * 70;
+                  const py = ann
+                    ? Math.round(((ann.anchorY - (frontDrawing.artboard.height - 620) / 2) / 620) * spec.viewBoxHeight)
+                    : 60 + Math.floor(idx / 5) * 60;
+                  const cx = Math.max(20, Math.min(spec.viewBoxWidth - 20, px));
+                  const cy = Math.max(20, Math.min(spec.viewBoxHeight - 20, py));
+                  return (
+                    // biome-ignore lint/a11y/useSemanticElements: SVG photo pin button cannot be replaced with HTML <button>
+                    <g
+                      key={pom.id}
+                      ref={(el) => {
+                        if (el) itemRefs.current.set(pom.id, el);
+                        else itemRefs.current.delete(pom.id);
+                      }}
+                      data-measurement-photo-pin={pom.pomCode}
+                      role="button"
+                      tabIndex={tabIdx}
+                      aria-pressed={isActive}
+                      aria-label={`Measurement pin ${idx + 1}: ${pom.pomCode} ${pom.name}${isActive ? ', active' : ''}`}
+                      onFocus={() => {
+                        setRovingPomId(pom.id);
+                        setFocusedKey(pom.id);
+                      }}
+                      onBlur={() => setFocusedKey((prev) => (prev === pom.id ? null : prev))}
+                      onKeyDown={(e) => handlePomKeyDown(e, pom)}
+                      onClick={(e) => {
+                        if (pinning) return;
+                        e.stopPropagation();
+                        onSelectPom(pom.id);
+                      }}
+                      className="cursor-pointer outline-none"
+                    >
+                      <circle cx={cx} cy={cy} r={36} fill="transparent" />
                       <circle
-                        data-focus-ring="photo-pin"
                         cx={cx}
                         cy={cy}
-                        r={isActive ? 19 : 15}
-                        fill="none"
-                        stroke="var(--color-focus)"
-                        strokeWidth={3}
-                        pointerEvents="none"
+                        r={isActive ? 14 : 10}
+                        fill={isActive ? 'var(--color-accent)' : 'var(--color-text)'}
+                        stroke="var(--color-raised)"
+                        strokeWidth={2}
                       />
-                    )}
-                    <text
-                      x={cx}
-                      y={cy + 4}
-                      textAnchor="middle"
-                      fontSize={13}
-                      fontWeight="bold"
-                      fill="var(--color-raised)"
-                      pointerEvents="none"
-                    >
-                      {idx + 1}
-                    </text>
-                  </g>
-                );
-              })
-            : diagramCallouts.map(({ pom, line }) => {
-                const isActive = pom.id === activePom?.id;
-                const isFocused = focusedKey === pom.id;
-                const tabIdx = pinning ? -1 : activeFocusPomId === pom.id ? 0 : -1;
-                const midX = (line.x1 + line.x2) / 2;
-                const midY = (line.y1 + line.y2) / 2;
-                const minX = Math.min(line.x1, line.x2);
-                const minY = Math.min(line.y1, line.y2);
-
-                return (
-                  // biome-ignore lint/a11y/useSemanticElements: SVG callout button cannot be replaced with HTML <button>
-                  <g
-                    key={pom.id}
-                    ref={(el) => {
-                      if (el) itemRefs.current.set(pom.id, el);
-                      else itemRefs.current.delete(pom.id);
-                    }}
-                    data-measurement-callout={pom.pomCode}
-                    role="button"
-                    tabIndex={tabIdx}
-                    aria-pressed={isActive}
-                    aria-label={`Select measurement ${pom.pomCode}: ${pom.name}${isActive ? ', active' : ''}`}
-                    onFocus={() => {
-                      setRovingPomId(pom.id);
-                      setFocusedKey(pom.id);
-                    }}
-                    onBlur={() => setFocusedKey((prev) => (prev === pom.id ? null : prev))}
-                    onKeyDown={(e) => handlePomKeyDown(e, pom)}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onSelectPom(pom.id);
-                    }}
-                    className="cursor-pointer outline-none"
-                    opacity={isActive || isFocused ? 1 : 0.32}
-                  >
-                    <rect
-                      x={Math.max(0, minX - 42)}
-                      y={Math.max(0, minY - 42)}
-                      width={Math.max(84, Math.abs(line.x2 - line.x1) + 84)}
-                      height={Math.max(84, Math.abs(line.y2 - line.y1) + 84)}
-                      fill="transparent"
-                    />
-                    <line
-                      x1={line.x1}
-                      y1={line.y1}
-                      x2={line.x2}
-                      y2={line.y2}
-                      stroke={isActive ? 'var(--color-accent)' : 'var(--color-muted)'}
-                      strokeWidth={isActive ? 3.5 : 1.8}
-                      markerStart={isActive ? 'url(#pom-arrow-active)' : 'url(#pom-arrow-muted)'}
-                      markerEnd={isActive ? 'url(#pom-arrow-active)' : 'url(#pom-arrow-muted)'}
-                    />
-                    {isFocused && (
-                      <rect
-                        data-focus-ring="callout"
-                        x={Math.max(4, minX - 10)}
-                        y={Math.max(4, minY - 10)}
-                        width={Math.max(24, Math.abs(line.x2 - line.x1) + 20)}
-                        height={Math.max(24, Math.abs(line.y2 - line.y1) + 20)}
-                        rx={6}
-                        fill="none"
-                        stroke="var(--color-focus)"
-                        strokeWidth={3}
-                        pointerEvents="none"
-                      />
-                    )}
-                    {isActive && (
-                      <g>
-                        <rect
-                          x={Math.max(8, Math.min(spec.viewBoxWidth - 88, midX - 40))}
-                          y={Math.max(8, Math.min(spec.viewBoxHeight - 28, midY - 12))}
-                          width={80}
-                          height={22}
-                          rx={11}
-                          fill="var(--color-text)"
+                      {isFocused && (
+                        <circle
+                          data-focus-ring="photo-pin"
+                          cx={cx}
+                          cy={cy}
+                          r={isActive ? 19 : 15}
+                          fill="none"
+                          stroke="var(--color-focus)"
+                          strokeWidth={3}
+                          pointerEvents="none"
                         />
-                        <text
-                          x={Math.max(48, Math.min(spec.viewBoxWidth - 48, midX))}
-                          y={Math.max(23, Math.min(spec.viewBoxHeight - 13, midY + 4))}
-                          textAnchor="middle"
-                          fontSize={13}
-                          fontFamily="monospace"
-                          fontWeight="bold"
-                          fill="var(--color-bg)"
-                        >
-                          {pom.pomCode}
-                        </text>
-                      </g>
-                    )}
-                  </g>
-                );
-              })}
+                      )}
+                      <text
+                        x={cx}
+                        y={cy + 4}
+                        textAnchor="middle"
+                        fontSize={13}
+                        fontWeight="bold"
+                        fill="var(--color-raised)"
+                        pointerEvents="none"
+                      >
+                        {idx + 1}
+                      </text>
+                    </g>
+                  );
+                })
+              : diagramCallouts.map(({ pom, line }) => {
+                  const isActive = pom.id === activePom?.id;
+                  const isFocused = focusedKey === pom.id;
+                  const tabIdx = pinning ? -1 : activeFocusPomId === pom.id ? 0 : -1;
+                  const midX = (line.x1 + line.x2) / 2;
+                  const midY = (line.y1 + line.y2) / 2;
+                  const minX = Math.min(line.x1, line.x2);
+                  const minY = Math.min(line.y1, line.y2);
 
-          {/* Keyboard placement reticle when photo pinning is active */}
-          {pinning && mode === 'photo' && !isReadOnly && activePom && (
-            // biome-ignore lint/a11y/useSemanticElements: SVG placement reticle requires <g transform>
-            <g
-              ref={reticleRef}
-              data-testid="measurement-pin-reticle"
-              data-reticle-x={reticle.x}
-              data-reticle-y={reticle.y}
-              role="button"
-              tabIndex={0}
-              aria-label={`Pin placement reticle for ${activePom.pomCode} at ${reticle.x}, ${reticle.y}. Use arrow keys to move, Enter to place, Escape to cancel.`}
-              transform={`translate(${reticle.x}, ${reticle.y})`}
-              className="cursor-crosshair outline-none"
-              onFocus={() => setFocusedKey('reticle')}
-              onBlur={() => setFocusedKey((prev) => (prev === 'reticle' ? null : prev))}
-              onKeyDown={handleReticleKeyDown}
-            >
-              <circle r={32} fill="transparent" pointerEvents="none" />
-              <circle
-                r={focusedKey === 'reticle' ? 18 : 14}
-                fill="none"
-                stroke="var(--color-focus)"
-                strokeWidth={3}
-                strokeDasharray="5,3"
-                pointerEvents="none"
-              />
-              <line x1={-22} y1={0} x2={-6} y2={0} stroke="var(--color-focus)" strokeWidth="2.5" pointerEvents="none" />
-              <line x1={6} y1={0} x2={22} y2={0} stroke="var(--color-focus)" strokeWidth="2.5" pointerEvents="none" />
-              <line x1={0} y1={-22} x2={0} y2={-6} stroke="var(--color-focus)" strokeWidth="2.5" pointerEvents="none" />
-              <line x1={0} y1={6} x2={0} y2={22} stroke="var(--color-focus)" strokeWidth="2.5" pointerEvents="none" />
-              <circle r={3} fill="var(--color-focus)" pointerEvents="none" />
-            </g>
-          )}
-        </svg>
-      </div>
+                  return (
+                    // biome-ignore lint/a11y/useSemanticElements: SVG callout button cannot be replaced with HTML <button>
+                    <g
+                      key={pom.id}
+                      ref={(el) => {
+                        if (el) itemRefs.current.set(pom.id, el);
+                        else itemRefs.current.delete(pom.id);
+                      }}
+                      data-measurement-callout={pom.pomCode}
+                      role="button"
+                      tabIndex={tabIdx}
+                      aria-pressed={isActive}
+                      aria-label={`Select measurement ${pom.pomCode}: ${pom.name}${isActive ? ', active' : ''}`}
+                      onFocus={() => {
+                        setRovingPomId(pom.id);
+                        setFocusedKey(pom.id);
+                      }}
+                      onBlur={() => setFocusedKey((prev) => (prev === pom.id ? null : prev))}
+                      onKeyDown={(e) => handlePomKeyDown(e, pom)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectPom(pom.id);
+                      }}
+                      className="cursor-pointer outline-none"
+                      opacity={isActive || isFocused ? 1 : 0.32}
+                    >
+                      <rect
+                        x={Math.max(0, minX - 42)}
+                        y={Math.max(0, minY - 42)}
+                        width={Math.max(84, Math.abs(line.x2 - line.x1) + 84)}
+                        height={Math.max(84, Math.abs(line.y2 - line.y1) + 84)}
+                        fill="transparent"
+                      />
+                      <line
+                        x1={line.x1}
+                        y1={line.y1}
+                        x2={line.x2}
+                        y2={line.y2}
+                        stroke={isActive ? 'var(--color-accent)' : 'var(--color-muted)'}
+                        strokeWidth={isActive ? 3.5 : 1.8}
+                        markerStart={isActive ? 'url(#pom-arrow-active)' : 'url(#pom-arrow-muted)'}
+                        markerEnd={isActive ? 'url(#pom-arrow-active)' : 'url(#pom-arrow-muted)'}
+                      />
+                      {isFocused && (
+                        <rect
+                          data-focus-ring="callout"
+                          x={Math.max(4, minX - 10)}
+                          y={Math.max(4, minY - 10)}
+                          width={Math.max(24, Math.abs(line.x2 - line.x1) + 20)}
+                          height={Math.max(24, Math.abs(line.y2 - line.y1) + 20)}
+                          rx={6}
+                          fill="none"
+                          stroke="var(--color-focus)"
+                          strokeWidth={3}
+                          pointerEvents="none"
+                        />
+                      )}
+                      {isActive && (
+                        <g>
+                          <rect
+                            x={Math.max(8, Math.min(spec.viewBoxWidth - 88, midX - 40))}
+                            y={Math.max(8, Math.min(spec.viewBoxHeight - 28, midY - 12))}
+                            width={80}
+                            height={22}
+                            rx={11}
+                            fill="var(--color-text)"
+                          />
+                          <text
+                            x={Math.max(48, Math.min(spec.viewBoxWidth - 48, midX))}
+                            y={Math.max(23, Math.min(spec.viewBoxHeight - 13, midY + 4))}
+                            textAnchor="middle"
+                            fontSize={13}
+                            fontFamily="monospace"
+                            fontWeight="bold"
+                            fill="var(--color-bg)"
+                          >
+                            {pom.pomCode}
+                          </text>
+                        </g>
+                      )}
+                    </g>
+                  );
+                })}
+
+            {/* Keyboard placement reticle when photo pinning is active */}
+            {pinning && mode === 'photo' && !isReadOnly && activePom && (
+              // biome-ignore lint/a11y/useSemanticElements: SVG placement reticle requires <g transform>
+              <g
+                ref={reticleRef}
+                data-testid="measurement-pin-reticle"
+                data-reticle-x={reticle.x}
+                data-reticle-y={reticle.y}
+                role="button"
+                tabIndex={0}
+                aria-label={`Pin placement reticle for ${activePom.pomCode} at ${reticle.x}, ${reticle.y}. Use arrow keys to move, Enter to place, Escape to cancel.`}
+                transform={`translate(${reticle.x}, ${reticle.y})`}
+                className="cursor-crosshair outline-none"
+                onFocus={() => setFocusedKey('reticle')}
+                onBlur={() => setFocusedKey((prev) => (prev === 'reticle' ? null : prev))}
+                onKeyDown={handleReticleKeyDown}
+              >
+                <circle r={32} fill="transparent" pointerEvents="none" />
+                <circle
+                  r={focusedKey === 'reticle' ? 18 : 14}
+                  fill="none"
+                  stroke="var(--color-focus)"
+                  strokeWidth={3}
+                  strokeDasharray="5,3"
+                  pointerEvents="none"
+                />
+                <line
+                  x1={-22}
+                  y1={0}
+                  x2={-6}
+                  y2={0}
+                  stroke="var(--color-focus)"
+                  strokeWidth="2.5"
+                  pointerEvents="none"
+                />
+                <line x1={6} y1={0} x2={22} y2={0} stroke="var(--color-focus)" strokeWidth="2.5" pointerEvents="none" />
+                <line
+                  x1={0}
+                  y1={-22}
+                  x2={0}
+                  y2={-6}
+                  stroke="var(--color-focus)"
+                  strokeWidth="2.5"
+                  pointerEvents="none"
+                />
+                <line x1={0} y1={6} x2={0} y2={22} stroke="var(--color-focus)" strokeWidth="2.5" pointerEvents="none" />
+                <circle r={3} fill="var(--color-focus)" pointerEvents="none" />
+              </g>
+            )}
+          </svg>
+        </div>
+      )}
 
       {/* Upload your own photo/sketch & pin controls */}
       {!isReadOnly && (

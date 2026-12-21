@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { PDFPageProxy } from 'pdfjs-dist';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { Key } from 'react-aria-components';
 import type { PdfDocumentLayoutModel, PdfPublishWarningItem } from '../../../domain/pdfPublishingEngine';
 import {
   BUILT_IN_PDF_PRESETS,
@@ -34,7 +35,7 @@ import { decodeBase64, downloadBase64File, downloadBlob } from '../../../service
 import type { ActorIdentity } from '../../../services/contracts';
 import { buildPdfReadingCopy } from '../../../services/pdfReadingCopy';
 import { Button } from '../../components/Button';
-import { DeferredMenu } from '../../components/DeferredMenu';
+import { DeferredMenu, type DeferredMenuProps } from '../../components/DeferredMenu';
 import { ScrollableRegion } from '../../components/ScrollableRegion';
 import { Select, SelectItem } from '../../components/Select';
 import { Sheet } from '../../components/Sheet';
@@ -52,6 +53,109 @@ export interface FactoryPdfStudioProps {
   autosaveStatus: 'saved' | 'unsaved_changes' | 'saving' | 'error';
   savedProjectUpdatedAt?: string;
   onSaveProjectBeforeExport?: () => Promise<boolean>;
+}
+
+type ExportMenuItem = DeferredMenuProps['items'][number];
+
+const READING_COPY_MENU_ITEM: ExportMenuItem = {
+  id: 'reading_copy',
+  textValue: PDF_STUDIO.downloadReading,
+  content: PDF_STUDIO.downloadReading,
+};
+
+const OTHER_EXPORT_MENU_ITEMS: readonly ExportMenuItem[] = [
+  {
+    id: 'print',
+    textValue: PDF_STUDIO.openToPrint,
+    content: PDF_STUDIO.openToPrint,
+  },
+  {
+    id: 'xlsx',
+    textValue: 'Excel spec workbook (.xlsx)',
+    content: 'Excel spec workbook (.xlsx)',
+  },
+  {
+    id: 'csv',
+    textValue: 'Materials & trims CSV (.csv)',
+    content: 'Materials & trims CSV (.csv)',
+  },
+  {
+    id: 'pom-csv',
+    textValue: 'Measurements (POM) CSV (.csv)',
+    content: 'Measurements (POM) CSV (.csv)',
+  },
+  {
+    id: 'zip',
+    textValue: 'Artwork & attached files (.zip)',
+    content: 'Artwork & attached files (.zip)',
+  },
+];
+
+function buildExportMenuItems(compactOptions?: { isGenerating: boolean; isSavingConfig: boolean }): ExportMenuItem[] {
+  if (!compactOptions) {
+    return [READING_COPY_MENU_ITEM, ...OTHER_EXPORT_MENU_ITEMS];
+  }
+  return [
+    READING_COPY_MENU_ITEM,
+    {
+      id: 'refresh',
+      textValue: PDF_STUDIO.refreshPreview,
+      content: compactOptions.isGenerating ? PDF_STUDIO.preparingPdf : PDF_STUDIO.refreshPreview,
+    },
+    {
+      id: 'save',
+      textValue: PDF_STUDIO.saveSettings,
+      content: compactOptions.isSavingConfig ? PDF_STUDIO.saving : PDF_STUDIO.saveSettings,
+    },
+    ...OTHER_EXPORT_MENU_ITEMS,
+  ];
+}
+
+function buildExportMenuDisabledKeys(options: {
+  canUsePreview: boolean;
+  isDownloadingOtherFormat: boolean;
+  disableRefresh?: boolean;
+  disableSave?: boolean;
+}): string[] {
+  return [
+    ...(options.disableRefresh ? ['refresh'] : []),
+    ...(options.disableSave ? ['save'] : []),
+    ...(!options.canUsePreview ? ['reading_copy', 'print'] : []),
+    ...(options.isDownloadingOtherFormat ? ['xlsx', 'csv', 'pom-csv', 'zip'] : []),
+  ];
+}
+
+function ReadinessWarningCard({
+  title,
+  subtitle,
+  warnings,
+}: {
+  title: string;
+  subtitle: string;
+  warnings: PdfPublishWarningItem[];
+}) {
+  if (warnings.length === 0) {
+    return null;
+  }
+
+  const seenCounts = new Map<string, number>();
+
+  return (
+    <div className="flex flex-col gap-1.5 rounded-card bg-wash p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-label font-semibold text-text">{title}</h3>
+        <span className="text-meta text-muted">{subtitle}</span>
+      </div>
+      <ul className="list-disc space-y-1 pl-5 text-label text-text [overflow-wrap:anywhere]">
+        {warnings.map((warning) => {
+          const baseKey = `${warning.code}-${warning.message}`;
+          const occurrence = seenCounts.get(baseKey) ?? 0;
+          seenCounts.set(baseKey, occurrence + 1);
+          return <li key={occurrence === 0 ? baseKey : `${baseKey}-${occurrence}`}>{warning.message}</li>;
+        })}
+      </ul>
+    </div>
+  );
 }
 
 /**
@@ -676,6 +780,29 @@ export function FactoryPdfStudio({
     />
   );
 
+  const handleExportMenuAction = (key: Key) => {
+    if (key === 'refresh') void handleGeneratePreview();
+    else if (key === 'save') void handleSaveProjectConfig();
+    else if (key === 'reading_copy') handleDownloadReadingCopy();
+    else if (key === 'print') handleOpenPdfToPrint();
+    else if (key === 'xlsx' || key === 'csv' || key === 'pom-csv' || key === 'zip') {
+      void handleDownloadOtherFormat(key);
+    }
+  };
+
+  const desktopExportMenuItems = buildExportMenuItems();
+  const desktopExportDisabledKeys = buildExportMenuDisabledKeys({
+    canUsePreview,
+    isDownloadingOtherFormat: downloadingOtherFormat !== null,
+  });
+  const compactExportMenuItems = buildExportMenuItems({ isGenerating, isSavingConfig });
+  const compactExportDisabledKeys = buildExportMenuDisabledKeys({
+    canUsePreview,
+    isDownloadingOtherFormat: downloadingOtherFormat !== null,
+    disableRefresh: isGenerating || needsSourceChoice || !printSettingsLoaded,
+    disableSave: isSavingConfig,
+  });
+
   return (
     <div data-testid="pdf-publishing-studio" className="flex min-w-0 flex-col gap-3 font-display text-body text-text">
       {/* Compact single-row action & readiness header */}
@@ -708,49 +835,9 @@ export function FactoryPdfStudio({
                   <ChevronDown aria-hidden className="size-4 shrink-0" />
                 </Button>
               }
-              disabledKeys={[
-                ...(!canUsePreview ? ['reading_copy', 'print'] : []),
-                ...(downloadingOtherFormat !== null ? ['xlsx', 'csv', 'pom-csv', 'zip'] : []),
-              ]}
-              onAction={(key) => {
-                if (key === 'reading_copy') handleDownloadReadingCopy();
-                else if (key === 'print') handleOpenPdfToPrint();
-                else if (key === 'xlsx' || key === 'csv' || key === 'pom-csv' || key === 'zip') {
-                  void handleDownloadOtherFormat(key);
-                }
-              }}
-              items={[
-                {
-                  id: 'reading_copy',
-                  textValue: PDF_STUDIO.downloadReading,
-                  content: PDF_STUDIO.downloadReading,
-                },
-                {
-                  id: 'print',
-                  textValue: PDF_STUDIO.openToPrint,
-                  content: PDF_STUDIO.openToPrint,
-                },
-                {
-                  id: 'xlsx',
-                  textValue: 'Excel spec workbook (.xlsx)',
-                  content: 'Excel spec workbook (.xlsx)',
-                },
-                {
-                  id: 'csv',
-                  textValue: 'Materials & trims CSV (.csv)',
-                  content: 'Materials & trims CSV (.csv)',
-                },
-                {
-                  id: 'pom-csv',
-                  textValue: 'Measurements (POM) CSV (.csv)',
-                  content: 'Measurements (POM) CSV (.csv)',
-                },
-                {
-                  id: 'zip',
-                  textValue: 'Artwork & attached files (.zip)',
-                  content: 'Artwork & attached files (.zip)',
-                },
-              ]}
+              disabledKeys={desktopExportDisabledKeys}
+              onAction={handleExportMenuAction}
+              items={desktopExportMenuItems}
             />
           </div>
 
@@ -799,63 +886,9 @@ export function FactoryPdfStudio({
                   More
                 </Button>
               }
-              disabledKeys={[
-                ...(isGenerating || needsSourceChoice || !printSettingsLoaded ? ['refresh'] : []),
-                ...(isSavingConfig ? ['save'] : []),
-                ...(!canUsePreview ? ['reading_copy', 'print'] : []),
-                ...(downloadingOtherFormat !== null ? ['xlsx', 'csv', 'pom-csv', 'zip'] : []),
-              ]}
-              onAction={(key) => {
-                if (key === 'refresh') void handleGeneratePreview();
-                else if (key === 'save') void handleSaveProjectConfig();
-                else if (key === 'reading_copy') handleDownloadReadingCopy();
-                else if (key === 'print') handleOpenPdfToPrint();
-                else if (key === 'xlsx' || key === 'csv' || key === 'pom-csv' || key === 'zip') {
-                  void handleDownloadOtherFormat(key);
-                }
-              }}
-              items={[
-                {
-                  id: 'reading_copy',
-                  textValue: PDF_STUDIO.downloadReading,
-                  content: PDF_STUDIO.downloadReading,
-                },
-                {
-                  id: 'refresh',
-                  textValue: PDF_STUDIO.refreshPreview,
-                  content: isGenerating ? PDF_STUDIO.preparingPdf : PDF_STUDIO.refreshPreview,
-                },
-                {
-                  id: 'save',
-                  textValue: PDF_STUDIO.saveSettings,
-                  content: isSavingConfig ? PDF_STUDIO.saving : PDF_STUDIO.saveSettings,
-                },
-                {
-                  id: 'print',
-                  textValue: PDF_STUDIO.openToPrint,
-                  content: PDF_STUDIO.openToPrint,
-                },
-                {
-                  id: 'xlsx',
-                  textValue: 'Excel spec workbook (.xlsx)',
-                  content: 'Excel spec workbook (.xlsx)',
-                },
-                {
-                  id: 'csv',
-                  textValue: 'Materials & trims CSV (.csv)',
-                  content: 'Materials & trims CSV (.csv)',
-                },
-                {
-                  id: 'pom-csv',
-                  textValue: 'Measurements (POM) CSV (.csv)',
-                  content: 'Measurements (POM) CSV (.csv)',
-                },
-                {
-                  id: 'zip',
-                  textValue: 'Artwork & attached files (.zip)',
-                  content: 'Artwork & attached files (.zip)',
-                },
-              ]}
+              disabledKeys={compactExportDisabledKeys}
+              onAction={handleExportMenuAction}
+              items={compactExportMenuItems}
             />
           </div>
         </div>
@@ -894,72 +927,23 @@ export function FactoryPdfStudio({
             </Button>
           </div>
 
-          {readinessBreakdown.validationErrors.length > 0 && (
-            <div className="flex flex-col gap-1.5 rounded-card bg-wash p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-label font-semibold text-text">
-                  Missing in pack ({readinessBreakdown.validationErrors.length} missing)
-                </h3>
-                <span className="text-meta text-muted">Same items shown in Check and send</span>
-              </div>
-              <ul className="list-disc space-y-1 pl-5 text-label text-text [overflow-wrap:anywhere]">
-                {(() => {
-                  const seenCounts = new Map<string, number>();
-                  return readinessBreakdown.validationErrors.map((warning) => {
-                    const baseKey = `${warning.code}-${warning.message}`;
-                    const occurrence = seenCounts.get(baseKey) ?? 0;
-                    seenCounts.set(baseKey, occurrence + 1);
-                    return <li key={occurrence === 0 ? baseKey : `${baseKey}-${occurrence}`}>{warning.message}</li>;
-                  });
-                })()}
-              </ul>
-            </div>
-          )}
-
-          {readinessBreakdown.validationWarnings.length > 0 && (
-            <div className="flex flex-col gap-1.5 rounded-card bg-wash p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-label font-semibold text-text">
-                  Items to check ({readinessBreakdown.validationWarnings.length} to check)
-                </h3>
-                <span className="text-meta text-muted">Recommended checks from Check and send</span>
-              </div>
-              <ul className="list-disc space-y-1 pl-5 text-label text-text [overflow-wrap:anywhere]">
-                {(() => {
-                  const seenCounts = new Map<string, number>();
-                  return readinessBreakdown.validationWarnings.map((warning) => {
-                    const baseKey = `${warning.code}-${warning.message}`;
-                    const occurrence = seenCounts.get(baseKey) ?? 0;
-                    seenCounts.set(baseKey, occurrence + 1);
-                    return <li key={occurrence === 0 ? baseKey : `${baseKey}-${occurrence}`}>{warning.message}</li>;
-                  });
-                })()}
-              </ul>
-            </div>
-          )}
-
-          {readinessBreakdown.pdfGaps.length > 0 && (
-            <div className="flex flex-col gap-1.5 rounded-card bg-wash p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-label font-semibold text-text">
-                  PDF section gaps &amp; links ({readinessBreakdown.pdfGaps.length}{' '}
-                  {readinessBreakdown.pdfGaps.length === 1 ? 'PDF gap' : 'PDF gaps'})
-                </h3>
-                <span className="text-meta text-muted">PDF-only section and drawing checks</span>
-              </div>
-              <ul className="list-disc space-y-1 pl-5 text-label text-text [overflow-wrap:anywhere]">
-                {(() => {
-                  const seenCounts = new Map<string, number>();
-                  return readinessBreakdown.pdfGaps.map((warning) => {
-                    const baseKey = `${warning.code}-${warning.message}`;
-                    const occurrence = seenCounts.get(baseKey) ?? 0;
-                    seenCounts.set(baseKey, occurrence + 1);
-                    return <li key={occurrence === 0 ? baseKey : `${baseKey}-${occurrence}`}>{warning.message}</li>;
-                  });
-                })()}
-              </ul>
-            </div>
-          )}
+          <ReadinessWarningCard
+            title={`Missing in pack (${readinessBreakdown.validationErrors.length} missing)`}
+            subtitle="Same items shown in Check and send"
+            warnings={readinessBreakdown.validationErrors}
+          />
+          <ReadinessWarningCard
+            title={`Items to check (${readinessBreakdown.validationWarnings.length} to check)`}
+            subtitle="Recommended checks from Check and send"
+            warnings={readinessBreakdown.validationWarnings}
+          />
+          <ReadinessWarningCard
+            title={`PDF section gaps & links (${readinessBreakdown.pdfGaps.length} ${
+              readinessBreakdown.pdfGaps.length === 1 ? 'PDF gap' : 'PDF gaps'
+            })`}
+            subtitle="PDF-only section and drawing checks"
+            warnings={readinessBreakdown.pdfGaps}
+          />
         </section>
       )}
 
