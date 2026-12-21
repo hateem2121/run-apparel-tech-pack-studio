@@ -238,6 +238,16 @@ class IdentityAccessService implements IIdentityAccessService {
     return project.organizationId === actor.organizationId;
   }
 
+  canUploadLibraryAsset(actor: ActorIdentity): boolean {
+    if (!this.isActiveActor(actor)) {
+      return false;
+    }
+    if (actor.role === 'factory' || this.isBrandViewer(actor)) {
+      return false;
+    }
+    return true;
+  }
+
   canDeleteProjectAsset(actor: ActorIdentity, project: TechPackProject): boolean {
     if (!this.isActiveActor(actor)) {
       return false;
