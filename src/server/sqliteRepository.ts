@@ -1157,25 +1157,15 @@ export class SqliteTechPackStore
     }
 
     const canReadDraft = identityAccessService.canReadWorkingDraft(actor, workingProject);
-    const submissionRows = canReadDraft
-      ? await this.driver
-          .prepare(
-            `SELECT ${submissionSummaryColumns}
-             FROM submissions
-             WHERE project_id = ?
-             ORDER BY submitted_at DESC`,
-          )
-          .bind(projectId)
-          .all<SubmissionSummaryRow>()
-      : await this.driver
-          .prepare(
-            `SELECT ${submissionColumns}
-             FROM submissions
-             WHERE project_id = ?
-             ORDER BY submitted_at DESC`,
-          )
-          .bind(projectId)
-          .all<SubmissionRow>();
+    const submissionRows = await this.driver
+      .prepare(
+        `SELECT ${submissionSummaryColumns}
+         FROM submissions
+         WHERE project_id = ?
+         ORDER BY submitted_at DESC`,
+      )
+      .bind(projectId)
+      .all<SubmissionSummaryRow>();
 
     const latestSub = submissionRows[0] ?? null;
     const hasSubmission = latestSub !== null;
@@ -1197,14 +1187,17 @@ export class SqliteTechPackStore
 
     let project: TechPackProject;
     if (!canReadDraft) {
-      if (
-        !latestSub ||
-        !('immutable_payload_json' in latestSub) ||
-        typeof latestSub.immutable_payload_json !== 'string'
-      ) {
+      if (!latestSub) {
         throw new AuthorizationError('Access denied: no submitted snapshot is available for staff inspection.');
       }
-      const submittedSnapshot = migrateProjectSchema(JSON.parse(latestSub.immutable_payload_json));
+      const latestPayloadRow = await this.driver
+        .prepare('SELECT immutable_payload_json FROM submissions WHERE id = ?')
+        .bind(latestSub.id)
+        .first<{ immutable_payload_json: string }>();
+      if (!latestPayloadRow || typeof latestPayloadRow.immutable_payload_json !== 'string') {
+        throw new AuthorizationError('Access denied: no submitted snapshot is available for staff inspection.');
+      }
+      const submittedSnapshot = migrateProjectSchema(JSON.parse(latestPayloadRow.immutable_payload_json));
       project = {
         ...submittedSnapshot,
         lifecycleState: latestSub.review_status === 'pending_staff_review' ? 'submitted' : 'reviewed',
