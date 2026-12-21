@@ -4,15 +4,19 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import ExcelJS from 'exceljs';
 import { createTechPackExpressApp } from '../../server';
 import { computeCosting, fillCostLinesFromBom, roundMoney } from '../domain/costingEngine';
-import { BrandCostingSheetSchema, CostingSheetSchema } from '../domain/costingSchemas';
+import { BrandCostingSheetSchema, CostingSheetSchema, toBrandCostingSheet } from '../domain/costingSchemas';
+import { buildCostingExcelWorkbook } from '../domain/excelExportEngine';
 import { createFictionalDemoProjectFixture } from '../domain/manufacturingEngine';
+import type { BomEntry, TechPackProject } from '../domain/schemas';
 import { EphemeralFilesystemR2Driver } from '../server/cloudStorageAbstraction';
 import { AccountSessionService, SESSION_COOKIE_NAME } from '../server/securityService';
 import { OptimisticConcurrencyError, SqliteTechPackStore } from '../server/sqliteRepository';
 import { AuthorizationError, DEV_FIXTURE_IDENTITIES } from '../services/authService';
 import type { ActorIdentity } from '../services/contracts';
+import { buildCostingCsv, describeCostingTotals } from '../ui/editor/costing/costingHelpers';
 import { must } from './testHelpers.ts';
 
 test('cost per garment adds waste, other costs and overhead, prices on margin and converts at the typed rate', () => {
@@ -418,4 +422,309 @@ test('brand viewers can read brand costing but cannot mutate costing via store o
     store.driver.close?.();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+function buildWeightedPoProject(): TechPackProject {
+  const base = createFictionalDemoProjectFixture('technical_outerwear_jacket');
+  const cwBlack = {
+    ...base.colorways[0],
+    id: 'cw_black',
+    code: 'CW-BLK',
+    name: 'Core Black',
+    hexPreview: '#1D1F1A',
+  };
+  const cwIndigo = {
+    ...base.colorways[0],
+    id: 'cw_indigo',
+    code: 'CW-IND',
+    name: 'Vintage Indigo',
+    hexPreview: '#3D4856',
+  };
+  const cwOlive = {
+    ...base.colorways[0],
+    id: 'cw_olive',
+    code: 'CW-OLV',
+    name: 'Olive Wash',
+    hexPreview: '#486549',
+  };
+
+  const baseBom = base.bomEntries[0];
+  const shellBom: BomEntry = {
+    ...baseBom,
+    id: 'bom_shell',
+    partCode: 'FAB-01',
+    componentName: '420gsm French Terry',
+    consumptionUnit: 'm',
+    applicableColorwayIds: undefined,
+    applicableSizeCodes: undefined,
+    sizeVariants: {
+      S: { sizeCode: 'S', quantityOverride: 1.5 },
+      M: { sizeCode: 'M', quantityOverride: 1.7 },
+      L: { sizeCode: 'L', quantityOverride: 2.0 },
+    },
+    colorwayMappings: {
+      cw_black: 'Core Black',
+      cw_indigo: 'Vintage Indigo',
+      cw_olive: 'Olive Wash',
+    },
+  };
+  const zipBom: BomEntry = {
+    ...baseBom,
+    id: 'bom_zip',
+    partCode: 'TRM-01',
+    componentName: '#5 Metal Zipper',
+    consumptionUnit: 'pcs',
+    applicableColorwayIds: undefined,
+    applicableSizeCodes: undefined,
+    sizeVariants: undefined,
+    colorwayMappings: {
+      cw_black: 'Antique Brass',
+      cw_indigo: 'Antique Brass',
+      cw_olive: 'Antique Brass',
+    },
+  };
+  const patchBom: BomEntry = {
+    ...baseBom,
+    id: 'bom_patch',
+    partCode: 'TRM-02',
+    componentName: 'Olive Sleeve Patch',
+    consumptionUnit: 'pcs',
+    applicableColorwayIds: ['cw_olive'],
+    applicableSizeCodes: ['L'],
+    sizeVariants: undefined,
+    colorwayMappings: {
+      cw_olive: 'Tonal Olive',
+    },
+  };
+
+  return {
+    ...base,
+    colorways: [cwBlack, cwIndigo, cwOlive],
+    sizeSystem: {
+      ...base.sizeSystem,
+      sizes: [
+        { code: 'S', label: 'Small', sortOrder: 1, isBaseSize: false, applicable: true },
+        { code: 'M', label: 'Medium', sortOrder: 2, isBaseSize: true, applicable: true },
+        { code: 'L', label: 'Large', sortOrder: 3, isBaseSize: false, applicable: true },
+      ],
+    },
+    bomEntries: [shellBom, zipBom, patchBom],
+    orderQuantities: {
+      byColorwaySize: {
+        cw_black: { S: 200, M: 300 }, // 500 pcs: shell net = 200*1.5 + 300*1.7 = 810m (avg 1.62m)
+        cw_indigo: { M: 250, L: 200 }, // 450 pcs: shell net = 250*1.7 + 200*2.0 = 825m (avg 1.8333m)
+        cw_olive: { S: 50, M: 100, L: 100 }, // 250 pcs: shell net = 50*1.5 + 100*1.7 + 100*2.0 = 445m (avg 1.78m); patch = 100 pcs
+      },
+    },
+  };
+}
+
+test('computeCosting computes size-weighted consumption, scoped trims, per-colorway summaries, and MRP rollup', () => {
+  const project = buildWeightedPoProject();
+  const sheet = CostingSheetSchema.parse({
+    costCurrency: 'PKR',
+    quoteCurrency: 'USD',
+    exchangeRate: 280,
+    labourCmt: 500,
+    overheadPct: 10,
+    marginPct: 20,
+    landedCosts: { freightPerUnit: 1.5, dutyPct: 10, insurancePerUnit: 0.25 },
+    materialLines: [
+      {
+        id: 'line_shell',
+        bomEntryId: 'bom_shell',
+        description: 'FAB-01 420gsm French Terry',
+        consumption: 1.6,
+        unit: 'm',
+        wastePct: 5,
+        unitPrice: 1000,
+      },
+      {
+        id: 'line_zip',
+        bomEntryId: 'bom_zip',
+        description: 'TRM-01 #5 Metal Zipper',
+        consumption: 1,
+        unit: 'pcs',
+        wastePct: 2,
+        unitPrice: 100,
+      },
+      {
+        id: 'line_patch',
+        bomEntryId: 'bom_patch',
+        description: 'TRM-02 Olive Sleeve Patch',
+        consumption: 1,
+        unit: 'pcs',
+        wastePct: 0,
+        unitPrice: 120,
+      },
+    ],
+  });
+
+  const result = computeCosting(sheet, project);
+  assert.equal(result.orderQuantitySource, 'po');
+  assert.equal(result.poGrandTotal, 1200);
+  assert.equal(result.effectiveOrderQuantity, 1200);
+
+  // Shell net = 810 + 825 + 445 = 2080m across 1200 pcs -> weighted avg = 1.7333m
+  assert.equal(result.lines[0].hasSizeVariantOverride, true);
+  assert.equal(result.lines[0].isScoped, false);
+  assert.equal(roundMoney(must(result.lines[0].effectiveConsumption)), 1.73);
+  // Shell weighted cost = (2080 / 1200) * 1.05 * 1000 = 1820 PKR
+  assert.equal(result.lines[0].cost, 1820);
+
+  // Zip: flat 1.0 across all 1200 pcs -> 1.0 * 1.02 * 100 = 102 PKR
+  assert.equal(result.lines[1].hasSizeVariantOverride, false);
+  assert.equal(result.lines[1].cost, 102);
+
+  // Scoped patch: only cw_olive size L (100 pcs out of 1200) -> weighted cost = (100/1200) * 120 = 10 PKR
+  assert.equal(result.lines[2].isScoped, true);
+  assert.equal(result.lines[2].cost, 10);
+
+  // Total weighted materials = 1820 + 102 + 10 = 1932 PKR
+  assert.equal(result.materials, 1932);
+  assert.equal(result.colorwaySummaries.length, 3);
+
+  const blackCw = must(result.colorwaySummaries.find((c) => c.colorwayId === 'cw_black'));
+  const oliveCw = must(result.colorwaySummaries.find((c) => c.colorwayId === 'cw_olive'));
+  assert.equal(blackCw.quantity, 500);
+  // Black materials = (810/500)*1.05*1000 + 102 + 0 = 1701 + 102 = 1803 PKR
+  assert.equal(blackCw.unitMaterials, 1803);
+  // Olive materials = (445/250)*1.05*1000 + 102 + (100/250)*120 = 1869 + 102 + 48 = 2019 PKR
+  assert.equal(oliveCw.unitMaterials, 2019);
+  assert.ok(oliveCw.unitFob > blackCw.unitFob, 'Olive colorway with larger sizes + patch must have higher unit FOB');
+  assert.ok(oliveCw.unitLandedCost > oliveCw.unitFob, 'Landed cost must include freight, duty, and insurance');
+
+  // MRP rollup: 3 rows for shell (distinct colorway shades), 1 row for zip (shared Antique Brass), 1 row for patch (restricted to Olive L = 100 pcs)
+  assert.equal(result.mrpRows.length, 5);
+  const shellMrp = result.mrpRows.filter((r) => r.lineId === 'line_shell');
+  assert.equal(shellMrp.length, 3);
+  assert.equal(shellMrp[0].netQuantity, 810);
+  assert.equal(shellMrp[0].grossQuantity, 850.5);
+  assert.equal(shellMrp[0].estimatedSpend, 850500);
+
+  const zipMrp = must(result.mrpRows.find((r) => r.lineId === 'line_zip'));
+  assert.equal(zipMrp.colorwayLabel, 'All colourways');
+  assert.equal(zipMrp.shadeMapping, 'Antique Brass');
+  assert.equal(zipMrp.netQuantity, 1200);
+  assert.equal(zipMrp.grossQuantity, 1224);
+  assert.equal(zipMrp.estimatedSpend, 122400);
+
+  const patchMrp = must(result.mrpRows.find((r) => r.lineId === 'line_patch'));
+  assert.equal(patchMrp.garmentQuantity, 100);
+  assert.equal(patchMrp.netQuantity, 100);
+  assert.equal(patchMrp.grossQuantity, 100);
+  assert.equal(patchMrp.estimatedSpend, 12000);
+
+  // Total MRP spend = (810+825+445)*1.05*1000 + 122400 + 12000 = 2184000 + 122400 + 12000 = 2318400 PKR
+  assert.equal(result.totalMrpSpend, 2318400);
+
+  // Totals summary text references weighted FOB & PO units
+  const words = describeCostingTotals(sheet, result, 'staff');
+  assert.match(words, /Weighted FOB/i);
+  assert.match(words, /1,200 pcs/);
+
+  // Explicit manual mode override falls back to flat line consumption and manual orderQuantity
+  const manualResult = computeCosting({ ...sheet, orderQuantitySource: 'manual', orderQuantity: 300 }, project);
+  assert.equal(manualResult.orderQuantitySource, 'manual');
+  assert.equal(manualResult.effectiveOrderQuantity, 300);
+  assert.equal(manualResult.colorwaySummaries.length, 0);
+  // Flat shell: 1.6 * 1.05 * 1000 = 1680; flat zip: 102; flat patch: 120 -> 1902 PKR
+  assert.equal(manualResult.materials, 1902);
+  assert.equal(manualResult.mrpRows.length, 3);
+  assert.equal(manualResult.mrpRows[0].netQuantity, 480);
+
+  // Empty PO quantities falls back cleanly to manual mode without errors
+  const emptyPoProject: TechPackProject = { ...project, orderQuantities: undefined };
+  const emptyPoResult = computeCosting({ ...sheet, orderQuantity: null }, emptyPoProject);
+  assert.equal(emptyPoResult.orderQuantitySource, 'manual');
+  assert.equal(emptyPoResult.poGrandTotal, 0);
+  assert.equal(emptyPoResult.materials, 1902);
+  assert.equal(emptyPoResult.colorwaySummaries.length, 0);
+  assert.equal(emptyPoResult.mrpRows.length, 0);
+});
+
+test('CSV and Excel costing exports include colorway summary, MRP rollup with live formulas, and enforce brand redaction', async () => {
+  const project = buildWeightedPoProject();
+  const staffSheet = CostingSheetSchema.parse({
+    costCurrency: 'PKR',
+    quoteCurrency: 'USD',
+    exchangeRate: 280,
+    labourCmt: 500,
+    overheadPct: 10,
+    marginPct: 20,
+    notes: 'CONFIDENTIAL_FACTORY_MARGIN_NOTE',
+    materialLines: [
+      {
+        id: 'line_shell',
+        bomEntryId: 'bom_shell',
+        description: 'FAB-01 420gsm French Terry',
+        consumption: 1.6,
+        unit: 'm',
+        wastePct: 5,
+        unitPrice: 1000,
+      },
+      {
+        id: 'line_zip',
+        bomEntryId: 'bom_zip',
+        description: 'TRM-01 #5 Metal Zipper',
+        consumption: 1,
+        unit: 'pcs',
+        wastePct: 2,
+        unitPrice: 100,
+      },
+    ],
+  });
+
+  const staffResult = computeCosting(staffSheet, project);
+  const staffCsv = buildCostingCsv(project, staffSheet, staffResult, 'staff');
+  assert.match(staffCsv, /Colourway cost summary/);
+  assert.match(staffCsv, /Core Black/);
+  assert.match(staffCsv, /Material requirements \(MRP\)/);
+  assert.match(staffCsv, /Total MRP spend/);
+  assert.match(staffCsv, /Overhead/);
+
+  const brandSheet = toBrandCostingSheet(staffSheet);
+  const brandResult = computeCosting(brandSheet, project);
+  const brandCsv = buildCostingCsv(project, brandSheet, brandResult, 'brand');
+  assert.match(brandCsv, /Colourway cost summary/);
+  assert.match(brandCsv, /Material requirements \(MRP\)/);
+  assert.doesNotMatch(brandCsv, /Overhead|labourCmt|CONFIDENTIAL_FACTORY_MARGIN_NOTE/);
+
+  // Staff Excel workbook
+  const staffXlsx = await buildCostingExcelWorkbook(project, staffSheet, 'staff');
+  const staffWb = new ExcelJS.Workbook();
+  await staffWb.xlsx.load(Buffer.from(staffXlsx) as never);
+  assert.deepEqual(
+    staffWb.worksheets.map((ws) => ws.name),
+    ['Costing Summary', 'Material Requirements (MRP)'],
+  );
+  const mrpWs = must(staffWb.getWorksheet('Material Requirements (MRP)'));
+  const mrpFormulas: string[] = [];
+  mrpWs.eachRow((row) => {
+    row.eachCell((cell) => {
+      if (cell.value && typeof cell.value === 'object' && 'formula' in cell.value) {
+        mrpFormulas.push((cell.value as ExcelJS.CellFormulaValue).formula);
+      }
+    });
+  });
+  assert.ok(
+    mrpFormulas.some((f) => f.includes('*(1+')),
+    'MRP sheet must include live gross order quantity formulas',
+  );
+  assert.ok(
+    mrpFormulas.some((f) => f.startsWith('SUM(')),
+    'MRP sheet must include live SUM formula for total spend',
+  );
+
+  // Brand Excel workbook must omit staff-only overhead/labour/margin/notes even if raw staffSheet is passed
+  const brandXlsx = await buildCostingExcelWorkbook(project, staffSheet, 'brand');
+  const brandWb = new ExcelJS.Workbook();
+  await brandWb.xlsx.load(Buffer.from(brandXlsx) as never);
+  const brandText = brandWb.worksheets
+    .flatMap((ws) => ws.getSheetValues().flat(3))
+    .filter(Boolean)
+    .join(' ');
+  assert.match(brandText, /Core Black/);
+  assert.match(brandText, /TOTAL MRP SPEND/);
+  assert.doesNotMatch(brandText, /Overhead|Cost per garment|CONFIDENTIAL_FACTORY_MARGIN_NOTE/);
 });

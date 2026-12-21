@@ -11,7 +11,12 @@ import express, { type Express, type Request, type Response } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { createServer as createViteServer } from 'vite';
 import { BrandCostingSheetSchema, CostingSheetSchema } from './src/domain/costingSchemas';
-import { buildBomCsv, buildPomCsv, buildTechPackExcelWorkbook } from './src/domain/excelExportEngine';
+import {
+  buildBomCsv,
+  buildCostingExcelWorkbook,
+  buildPomCsv,
+  buildTechPackExcelWorkbook,
+} from './src/domain/excelExportEngine';
 import { FactoryEngineeringOverlaySchema } from './src/domain/factoryOverlaySchemas';
 import {
   decodeSpreadsheetText,
@@ -2214,6 +2219,28 @@ export function createTechPackExpressApp(options?: {
     '/api/v1/projects/:id/costing',
     authedRoute(async (req, res, actor) => {
       res.json({ costing: await activeStore.getProjectCosting(actor, req.params.id) });
+    }),
+  );
+
+  app.get(
+    '/api/v1/projects/:id/costing/export/xlsx',
+    authedRoute(async (req, res, actor) => {
+      const [project, costing] = await Promise.all([
+        activeStore.getProjectById(actor, req.params.id),
+        activeStore.getProjectCosting(actor, req.params.id),
+      ]);
+      const audience = costing.audience ?? (actor.role === 'customer' ? 'brand' : 'staff');
+      const xlsxBytes = await buildCostingExcelWorkbook(project, costing.sheet, audience);
+      const safeStyle = project.style.styleCode.replace(/[^A-Za-z0-9_-]/g, '_') || 'Costing';
+      const datePart = new Date().toISOString().slice(0, 10);
+      const suffix = audience === 'brand' ? 'TargetCosting_MRP' : 'Costing_MRP';
+      const fileName = `${safeStyle}_${suffix}_${datePart}.xlsx`;
+
+      res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+      res.send(Buffer.from(xlsxBytes));
     }),
   );
 
