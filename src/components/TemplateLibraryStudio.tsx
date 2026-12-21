@@ -27,6 +27,7 @@ import { GarmentPicture } from '../ui/art/garments';
 import { Button } from '../ui/components/Button';
 import { CheckboxRow } from '../ui/components/CheckboxRow';
 import { Dialog } from '../ui/components/Dialog';
+import { DrawingPreviewSurface } from '../ui/components/DrawingPreviewSurface';
 import { EmptyState } from '../ui/components/EmptyState';
 import { SearchField } from '../ui/components/SearchField';
 import { Select, SelectItem } from '../ui/components/Select';
@@ -873,16 +874,13 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({ ac
                     {/* Flat drawing paper canvas — stays light paper for crisp monochrome line art */}
                     {(['front', 'back'] as const).map((viewKey) => (
                       <TabPanel key={viewKey} id={viewKey}>
-                        <div
-                          className="flex items-center justify-center overflow-hidden rounded-panel bg-[#FAF9F6] p-6 text-[#1D1F1A]"
+                        <DrawingPreviewSurface
+                          svg={previewSvg}
+                          alt={`${selectedTemplate.name} ${viewKey} flat drawing`}
                           data-testid="template-svg-preview"
-                        >
-                          <img
-                            src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(previewSvg)}`}
-                            alt={`${selectedTemplate.name} ${viewKey} flat drawing`}
-                            className="block h-auto w-full max-w-[520px]"
-                          />
-                        </div>
+                          className="rounded-panel p-6"
+                          imgClassName="block h-auto w-full max-w-[520px]"
+                        />
                       </TabPanel>
                     ))}
                   </Tabs>
