@@ -172,3 +172,53 @@ test('on a phone, Undo is a button in the bar and Redo is under More', async ({ 
   await page.getByRole('menuitem', { name: 'Redo', exact: true }).click();
   await expect(page.getByRole('textbox', { name: 'Product name' })).toHaveValue('Phone undo');
 });
+
+test('Cmd/Ctrl+Z inside text inputs, revision notes, and costing does not roll back pack history', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'keys are checked on desktop');
+  await signInAs(page, 'customer_alpha');
+  const pack = await makePack(page);
+  await openPack(page, pack.id);
+
+  // Make a pack edit in Step 1 and leave/return so its input has no browser text-undo stack,
+  // while pack history still holds the snapshot.
+  const productName = page.getByRole('textbox', { name: 'Product name' });
+  await productName.fill('Kept style name');
+  await goToStep(page, 'Drawings');
+  await goToStep(page, 'Style and sizes');
+
+  // Type into Style code and press Cmd/Ctrl+Z: native text undo applies to Style code
+  // without triggering pack-level undo or reverting Product name.
+  const styleCode = page.getByRole('textbox', { name: 'Style code' });
+  await styleCode.click();
+  await styleCode.pressSequentially('-TYPO');
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(styleCode).toHaveValue(pack.style.styleCode);
+  await expect(productName).toHaveValue('Kept style name');
+  await expect(page.getByTestId('undo-status')).toBeHidden();
+
+  // Go to Check & Send, type in local-state Revision snapshot notes, and press Cmd/Ctrl+Z:
+  // native text undo applies locally; must stay on Check & Send and leave Step 1 intact.
+  await goToStep(page, /Check and send/);
+  const revisionNotes = page.getByRole('textbox', { name: 'Revision snapshot notes' });
+  await revisionNotes.click();
+  await revisionNotes.pressSequentially('Proto 1');
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(revisionNotes).toBeVisible();
+  await expect(revisionNotes).toHaveValue('');
+  await expect(page.getByTestId('undo-status')).toBeHidden();
+
+  // Go to Costing, click non-editable page background, and press Cmd/Ctrl+Z:
+  // must stay on Costing and not roll back the Step 1 edit.
+  await goToStep(page, /Target costing|Costing/);
+  await expect(page.getByTestId('costing-panel')).toBeVisible();
+  await page.getByRole('heading', { level: 2 }).first().click();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(page.getByTestId('costing-panel')).toBeVisible();
+  await expect(page.getByTestId('undo-status')).toBeHidden();
+
+  // Verify the Step 1 pack edit is still intact.
+  await goToStep(page, 'Style and sizes');
+  await expect(productName).toHaveValue('Kept style name');
+});

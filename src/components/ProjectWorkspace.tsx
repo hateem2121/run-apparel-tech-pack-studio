@@ -41,6 +41,7 @@ import {
   visibleStepsForProject,
 } from '../ui/editor/steps';
 import { StyleStep } from '../ui/editor/style/StyleStep';
+import { resolveWorkspaceUndoAction } from '../ui/editor/undoShortcut';
 import { measurementLayoutFromMode, useMeasurementLayout } from '../ui/editor/viewPreference';
 import type { HelpTab } from '../ui/shell/helpContent';
 import { focusWithoutScroll, isElementFocusableAfterFlush } from '../ui/shell/useRouteAccessibility';
@@ -588,15 +589,10 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
-      const key = event.key.toLowerCase();
-      const redo =
-        (key === 'z' && event.shiftKey) || (key === 'y' && event.ctrlKey && !event.metaKey && !event.shiftKey);
-      if (key !== 'z' && !redo) return;
-      const target = event.target instanceof Element ? event.target : null;
-      if (target?.closest('[role="dialog"], [data-own-undo]')) return;
+      const action = resolveWorkspaceUndoAction(event, placeRef.current);
+      if (!action) return;
       event.preventDefault();
-      applyHistoryRef.current(redo);
+      applyHistoryRef.current(action === 'redo');
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);

@@ -11,6 +11,7 @@ import {
   getShortcutGroups,
   HELP_COPY,
   HELP_GUIDES,
+  isEditableTarget,
   isMacPlatform,
   shouldIgnoreHelpHotkey,
 } from '../ui/shell/helpContent.ts';
@@ -87,8 +88,11 @@ test('getShortcutGroups documents all workspace, costing, and measurement bindin
   assert.deepEqual(macSave?.chords, [['Cmd', 'S']]);
   assert.deepEqual(winSave?.chords, [['Ctrl', 'S']]);
 
+  const macUndo = macItems.find((item) => item.id === 'undo');
   const macRedo = macItems.find((item) => item.id === 'redo');
   const winRedo = winItems.find((item) => item.id === 'redo');
+  assert.match(macUndo?.label ?? '', /outside text fields/i);
+  assert.match(macRedo?.label ?? '', /outside text fields/i);
   assert.deepEqual(macRedo?.chords, [['Cmd', 'Shift', 'Z']]);
   assert.deepEqual(winRedo?.chords, [
     ['Ctrl', 'Shift', 'Z'],
@@ -161,6 +165,92 @@ test('shouldIgnoreHelpHotkey suppresses ? inside inputs, contenteditable, dialog
     shouldIgnoreHelpHotkey({
       key: '?',
       target: { ...nonEditableTarget, closest: (selector: string) => (selector.includes('dialog') ? {} : null) },
+    }),
+    true,
+  );
+  assert.equal(
+    shouldIgnoreHelpHotkey({
+      key: '?',
+      target: { ...nonEditableTarget, tagName: 'INPUT', type: 'checkbox' },
+    }),
+    false,
+  );
+});
+
+test('isEditableTarget detects editable form fields and contenteditable while excluding non-text inputs', () => {
+  const baseTarget = {
+    tagName: 'DIV',
+    isContentEditable: false,
+    getAttribute: () => null as string | null,
+    closest: () => null as unknown,
+  };
+
+  assert.equal(isEditableTarget(null), false);
+  assert.equal(isEditableTarget(undefined), false);
+  assert.equal(isEditableTarget(baseTarget), false);
+  assert.equal(isEditableTarget({ ...baseTarget, tagName: 'BUTTON' }), false);
+
+  for (const tagName of ['INPUT', 'TEXTAREA', 'SELECT']) {
+    assert.equal(isEditableTarget({ ...baseTarget, tagName }), true, `expected ${tagName} to be editable`);
+  }
+  for (const type of ['text', 'search', 'number', 'email', 'password', 'url']) {
+    assert.equal(
+      isEditableTarget({ ...baseTarget, tagName: 'INPUT', type }),
+      true,
+      `expected <input type="${type}"> to be editable`,
+    );
+  }
+  assert.equal(
+    isEditableTarget({
+      ...baseTarget,
+      tagName: 'INPUT',
+      getAttribute: (name: string) => (name === 'type' ? 'search' : null),
+    }),
+    true,
+  );
+
+  for (const type of ['checkbox', 'radio', 'button', 'submit', 'reset', 'color', 'file', 'image']) {
+    assert.equal(
+      isEditableTarget({ ...baseTarget, tagName: 'INPUT', type }),
+      false,
+      `expected <input type="${type}"> to allow non-text shortcuts`,
+    );
+  }
+
+  assert.equal(isEditableTarget({ ...baseTarget, isContentEditable: true }), true);
+  assert.equal(
+    isEditableTarget({
+      ...baseTarget,
+      getAttribute: (name: string) => (name === 'contenteditable' ? '' : null),
+    }),
+    true,
+  );
+  assert.equal(
+    isEditableTarget({
+      ...baseTarget,
+      getAttribute: (name: string) => (name === 'contenteditable' ? 'true' : null),
+    }),
+    true,
+  );
+  assert.equal(
+    isEditableTarget({
+      ...baseTarget,
+      getAttribute: (name: string) => (name === 'contenteditable' ? 'plaintext-only' : null),
+    }),
+    true,
+  );
+  assert.equal(
+    isEditableTarget({
+      ...baseTarget,
+      getAttribute: (name: string) => (name === 'contenteditable' ? 'false' : null),
+      closest: () => ({}),
+    }),
+    false,
+  );
+  assert.equal(
+    isEditableTarget({
+      ...baseTarget,
+      closest: (selector: string) => (selector.includes('contenteditable') ? {} : null),
     }),
     true,
   );

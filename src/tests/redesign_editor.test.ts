@@ -342,6 +342,82 @@ test('an undone pack keeps the version the studio saved last, so a save cannot c
   assert.equal(back.project.revisionLabel, 'Rev 2');
 });
 
+test('global workspace undo/redo skips editable targets, dialogs, data-own-undo, and costing while allowing non-text inputs', async () => {
+  const { resolveWorkspaceUndoAction } = await import('../ui/editor/undoShortcut.ts');
+  const divTarget = {
+    tagName: 'DIV',
+    isContentEditable: false,
+    getAttribute: () => null as string | null,
+    closest: () => null as unknown,
+  };
+
+  // Pack-backed steps trigger undo/redo outside editable fields.
+  assert.equal(resolveWorkspaceUndoAction({ key: 'z', metaKey: true, target: divTarget }, 'style'), 'undo');
+  assert.equal(resolveWorkspaceUndoAction({ key: 'z', ctrlKey: true, target: divTarget }, 'measurements'), 'undo');
+  assert.equal(
+    resolveWorkspaceUndoAction({ key: 'z', metaKey: true, shiftKey: true, target: divTarget }, 'materials'),
+    'redo',
+  );
+  assert.equal(resolveWorkspaceUndoAction({ key: 'y', ctrlKey: true, target: divTarget }, 'check'), 'redo');
+  assert.equal(resolveWorkspaceUndoAction({ key: 'y', metaKey: true, target: divTarget }, 'style'), null);
+  assert.equal(resolveWorkspaceUndoAction({ key: 'z', metaKey: true, altKey: true, target: divTarget }, 'style'), null);
+  assert.equal(
+    resolveWorkspaceUndoAction({ key: 'z', metaKey: true, defaultPrevented: true, target: divTarget }, 'style'),
+    null,
+  );
+
+  // Non-text inputs continue to trigger pack-level undo/redo.
+  for (const type of ['checkbox', 'radio', 'button', 'submit', 'color', 'file']) {
+    const input = { ...divTarget, tagName: 'INPUT', type };
+    assert.equal(
+      resolveWorkspaceUndoAction({ key: 'z', ctrlKey: true, target: input }, 'markets'),
+      'undo',
+      `expected <input type="${type}"> to trigger pack undo`,
+    );
+    assert.equal(
+      resolveWorkspaceUndoAction({ key: 'y', ctrlKey: true, target: input }, 'markets'),
+      'redo',
+      `expected <input type="${type}"> to trigger pack redo`,
+    );
+  }
+
+  // Editable fields leave Cmd/Ctrl+Z, Cmd/Ctrl+Shift+Z, and Ctrl+Y to the browser.
+  const editableTargets = [
+    { ...divTarget, tagName: 'INPUT', type: 'text' },
+    { ...divTarget, tagName: 'INPUT', type: 'search' },
+    { ...divTarget, tagName: 'INPUT', type: 'number' },
+    { ...divTarget, tagName: 'TEXTAREA' },
+    { ...divTarget, tagName: 'SELECT' },
+    { ...divTarget, isContentEditable: true },
+    { ...divTarget, closest: (selector: string) => (selector.includes('contenteditable') ? {} : null) },
+  ];
+  for (const target of editableTargets) {
+    assert.equal(resolveWorkspaceUndoAction({ key: 'z', metaKey: true, target }, 'style'), null);
+    assert.equal(resolveWorkspaceUndoAction({ key: 'z', ctrlKey: true, target }, 'check'), null);
+    assert.equal(resolveWorkspaceUndoAction({ key: 'z', metaKey: true, shiftKey: true, target }, 'style'), null);
+    assert.equal(resolveWorkspaceUndoAction({ key: 'y', ctrlKey: true, target }, 'style'), null);
+  }
+
+  // Dialogs, aria-modal, and data-own-undo keep local undo control.
+  for (const matchToken of ['dialog', 'aria-modal', 'data-own-undo']) {
+    const guarded = {
+      ...divTarget,
+      closest: (selector: string) => (selector.includes(matchToken) ? {} : null),
+    };
+    assert.equal(resolveWorkspaceUndoAction({ key: 'z', metaKey: true, target: guarded }, 'measurements'), null);
+    assert.equal(resolveWorkspaceUndoAction({ key: 'y', ctrlKey: true, target: guarded }, 'measurements'), null);
+  }
+
+  // Costing step never runs pack-level keyboard undo/redo even on non-editable page background.
+  assert.equal(resolveWorkspaceUndoAction({ key: 'z', metaKey: true, target: divTarget }, 'costing'), null);
+  assert.equal(resolveWorkspaceUndoAction({ key: 'z', ctrlKey: true, target: null }, 'costing'), null);
+  assert.equal(
+    resolveWorkspaceUndoAction({ key: 'z', metaKey: true, shiftKey: true, target: divTarget }, 'costing'),
+    null,
+  );
+  assert.equal(resolveWorkspaceUndoAction({ key: 'y', ctrlKey: true, target: divTarget }, 'costing'), null);
+});
+
 // Plan 3, Task 4: step 1's changes, moved out of ProjectWorkspace.tsx.
 const style = await import('../ui/editor/style/styleChanges.ts');
 const NOW = '2026-12-04T12:00:00.000Z';

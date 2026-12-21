@@ -175,20 +175,20 @@ export function getShortcutGroups(isMac = isMacPlatform()): readonly ShortcutGro
         },
         {
           id: 'undo',
-          label: 'Undo',
+          label: 'Undo pack change (outside text fields)',
           chords: [[mod, 'Z']],
-          keywords: ['undo', 'revert', 'back'],
+          keywords: ['undo', 'revert', 'back', 'pack', 'text'],
         },
         {
           id: 'redo',
-          label: 'Redo',
+          label: 'Redo pack change (outside text fields)',
           chords: isMac
             ? [[mod, 'Shift', 'Z']]
             : [
                 [mod, 'Shift', 'Z'],
                 ['Ctrl', 'Y'],
               ],
-          keywords: ['redo', 'repeat', 'forward'],
+          keywords: ['redo', 'repeat', 'forward', 'pack', 'text'],
         },
         {
           id: 'open-shortcuts',
@@ -292,7 +292,59 @@ export interface HelpHotkeyEventLike {
   target?: unknown;
 }
 
-const EDITABLE_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
+const EDITABLE_TAGS = new Set(['TEXTAREA', 'SELECT']);
+const NON_TEXT_INPUT_TYPES = new Set(['checkbox', 'radio', 'button', 'submit', 'reset', 'color', 'file', 'image']);
+const CONTENT_EDITABLE_ANCESTOR_SELECTOR =
+  '[contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"]';
+
+/**
+ * Returns `true` when `target` is an editable form control (`textarea`, `select`,
+ * text-like `input`) or a `contenteditable` element / descendant.
+ * Non-text inputs such as `checkbox`, `radio`, `button`, and `submit` return `false`.
+ */
+export function isEditableTarget(target: unknown): boolean {
+  const el = target as
+    | {
+        tagName?: string;
+        type?: string;
+        isContentEditable?: boolean;
+        getAttribute?: (name: string) => string | null;
+        closest?: (selector: string) => unknown;
+      }
+    | null
+    | undefined;
+
+  if (!el || typeof el !== 'object') return false;
+
+  const tag = typeof el.tagName === 'string' ? el.tagName.toUpperCase() : '';
+  if (EDITABLE_TAGS.has(tag)) return true;
+  if (tag === 'INPUT') {
+    const rawType =
+      typeof el.type === 'string'
+        ? el.type
+        : typeof el.getAttribute === 'function'
+          ? (el.getAttribute('type') ?? '')
+          : '';
+    return !NON_TEXT_INPUT_TYPES.has(rawType.trim().toLowerCase());
+  }
+
+  if (el.isContentEditable) return true;
+  if (typeof el.getAttribute === 'function') {
+    const contentEditable = el.getAttribute('contenteditable');
+    if (contentEditable !== null) {
+      const normalized = contentEditable.trim().toLowerCase();
+      if (normalized === '' || normalized === 'true' || normalized === 'plaintext-only') return true;
+      if (normalized === 'false') return false;
+    }
+  }
+  if (typeof el.closest === 'function') {
+    if (el.closest(CONTENT_EDITABLE_ANCESTOR_SELECTOR)) {
+      return true;
+    }
+  }
+
+  return false;
+}
 
 /**
  * Returns `true` when the global `?` shortcut should be ignored:
@@ -305,29 +357,12 @@ export function shouldIgnoreHelpHotkey(event: HelpHotkeyEventLike, options?: { h
   if (event.key !== '?') return true;
   if (event.ctrlKey || event.metaKey || event.altKey) return true;
   if (options?.hasOpenDialog) return true;
+  if (isEditableTarget(event.target)) return true;
 
-  const target = event.target as
-    | {
-        tagName?: string;
-        isContentEditable?: boolean;
-        getAttribute?: (name: string) => string | null;
-        closest?: (selector: string) => unknown;
-      }
-    | null
-    | undefined;
-
-  if (target) {
-    const tag = typeof target.tagName === 'string' ? target.tagName.toUpperCase() : '';
-    if (EDITABLE_TAGS.has(tag)) return true;
-    if (target.isContentEditable) return true;
-    if (typeof target.getAttribute === 'function') {
-      const contentEditable = target.getAttribute('contenteditable');
-      if (contentEditable === '' || contentEditable === 'true') return true;
-    }
-    if (typeof target.closest === 'function') {
-      if (target.closest('[contenteditable="true"], [contenteditable=""], [role="dialog"], [aria-modal="true"]')) {
-        return true;
-      }
+  const target = event.target as { closest?: (selector: string) => unknown } | null | undefined;
+  if (target && typeof target.closest === 'function') {
+    if (target.closest('[role="dialog"], [aria-modal="true"]')) {
+      return true;
     }
   }
 
