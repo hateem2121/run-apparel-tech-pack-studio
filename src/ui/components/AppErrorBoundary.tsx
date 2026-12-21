@@ -1,4 +1,5 @@
 import React from 'react';
+import { copyTextToClipboard, getSupportEmail, getSupportUrl, isExternalSupportUrl } from '../shell/supportLink';
 import { Button } from './Button';
 
 type AppErrorBoundaryScope = 'root' | 'view' | 'dialog' | 'tool';
@@ -10,12 +11,14 @@ export interface AppErrorBoundaryProps {
   onReset?: () => void;
   onDismiss?: () => void;
   onReload?: () => void;
+  onOpenHelp?: () => void;
   children: React.ReactNode;
 }
 
 interface AppErrorBoundaryState {
   error: Error | null;
   resetCount: number;
+  copyState: 'idle' | 'copied' | 'fallback';
 }
 
 const CHUNK_ERROR_PATTERNS = [
@@ -96,10 +99,11 @@ export class AppErrorBoundary extends React.Component<AppErrorBoundaryProps, App
   state: AppErrorBoundaryState = {
     error: null,
     resetCount: 0,
+    copyState: 'idle',
   };
 
   static getDerivedStateFromError(error: Error): Partial<AppErrorBoundaryState> {
-    return { error };
+    return { error, copyState: 'idle' };
   }
 
   componentDidUpdate(prevProps: AppErrorBoundaryProps): void {
@@ -107,6 +111,7 @@ export class AppErrorBoundary extends React.Component<AppErrorBoundaryProps, App
       this.setState((prev) => ({
         error: null,
         resetCount: prev.resetCount + 1,
+        copyState: 'idle',
       }));
     }
   }
@@ -116,6 +121,7 @@ export class AppErrorBoundary extends React.Component<AppErrorBoundaryProps, App
       (prev) => ({
         error: null,
         resetCount: prev.resetCount + 1,
+        copyState: 'idle',
       }),
       () => {
         this.props.onReset?.();
@@ -133,9 +139,14 @@ export class AppErrorBoundary extends React.Component<AppErrorBoundaryProps, App
     }
   };
 
+  handleCopySupportEmail = async (email: string): Promise<void> => {
+    const copied = await copyTextToClipboard(email);
+    this.setState({ copyState: copied ? 'copied' : 'fallback' });
+  };
+
   render(): React.ReactNode {
-    const { error, resetCount } = this.state;
-    const { scope = 'view', label, onDismiss, children } = this.props;
+    const { error, resetCount, copyState } = this.state;
+    const { scope = 'view', label, onDismiss, onOpenHelp, children } = this.props;
 
     if (!error) {
       return <React.Fragment key={resetCount}>{children}</React.Fragment>;
@@ -171,12 +182,20 @@ export class AppErrorBoundary extends React.Component<AppErrorBoundaryProps, App
                 Close
               </Button>
             )}
+            {onOpenHelp && (
+              <Button variant="quiet" onPress={onOpenHelp} data-testid="error-boundary-help">
+                Help and support
+              </Button>
+            )}
           </>
         )}
       </div>
     );
 
     if (scope === 'root') {
+      const supportUrl = getSupportUrl();
+      const supportIsExternal = isExternalSupportUrl(supportUrl);
+      const supportEmail = getSupportEmail();
       return (
         <div className="flex min-h-dvh items-center justify-center bg-bg p-6 text-text">
           <section
@@ -187,6 +206,45 @@ export class AppErrorBoundary extends React.Component<AppErrorBoundaryProps, App
             <h1 className="m-0 font-display text-title font-bold text-text">{heading}</h1>
             <p className="m-0 text-body text-muted">{body}</p>
             {actions}
+            <div className="flex w-full flex-col gap-2 border-t border-line pt-4">
+              <div className="flex flex-wrap items-center gap-2">
+                {supportEmail && (
+                  <Button
+                    variant="secondary"
+                    size="small"
+                    onPress={() => void this.handleCopySupportEmail(supportEmail)}
+                    data-testid="root-error-copy-email"
+                  >
+                    {copyState === 'copied' ? 'Copied support email' : 'Copy support email'}
+                  </Button>
+                )}
+                <a
+                  href={supportUrl}
+                  target={supportIsExternal ? '_blank' : undefined}
+                  rel={supportIsExternal ? 'noopener noreferrer' : undefined}
+                  data-testid="root-error-support-link"
+                  className="inline-flex min-h-11 items-center rounded-button px-2 text-label font-semibold text-text underline underline-offset-4 decoration-line-control hover:decoration-text focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus"
+                >
+                  {supportIsExternal ? 'Open support portal' : 'Contact support'}
+                </a>
+              </div>
+              {supportEmail && (
+                <p className="m-0 text-meta text-muted">
+                  Support email: <span className="font-mono text-text">{supportEmail}</span>
+                </p>
+              )}
+              {copyState === 'fallback' && supportEmail && (
+                <input
+                  type="text"
+                  readOnly
+                  aria-label="Support email address"
+                  data-testid="root-error-email-manual-input"
+                  value={supportEmail}
+                  onFocus={(event) => event.currentTarget.select()}
+                  className="h-11 w-full rounded-button border border-line-control bg-raised px-3 font-mono text-label text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
+                />
+              )}
+            </div>
           </section>
         </div>
       );

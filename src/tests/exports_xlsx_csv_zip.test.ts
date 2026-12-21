@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { performance } from 'node:perf_hooks';
 import test from 'node:test';
 import ExcelJS from 'exceljs';
 import { strFromU8, unzipSync } from 'fflate';
@@ -20,7 +22,11 @@ import { buildLineSheetPdf } from '../domain/lineSheetPdfEngine';
 import { CURRENT_SCHEMA_VERSION, createUserTraceableString, TechPackProjectSchema } from '../domain/schemas';
 import { buildProjectAssetsZip } from '../server/artworkBundleService';
 import { ProjectAssetStorageService } from '../server/assetStorageService';
-import { EphemeralFilesystemR2Driver, NodeSqliteD1Driver } from '../server/cloudStorageAbstraction';
+import {
+  EphemeralFilesystemR2Driver,
+  type IR2CompatibleObjectStorageDriver,
+  NodeSqliteD1Driver,
+} from '../server/cloudStorageAbstraction';
 import { SqliteTechPackStore } from '../server/sqliteRepository';
 import { AuthorizationError, DEV_FIXTURE_IDENTITIES } from '../services/authService';
 import { must } from './testHelpers';
@@ -713,6 +719,377 @@ test('Batch line sheet PDF, collection Excel summary, and batch ZIP endpoints en
       assert.equal(capRes.status, 400);
       const capBody = (await capRes.json()) as { error?: string };
       assert.match(capBody.error ?? '', /25/);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  } finally {
+    driver.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+interface ZipCentralDirEntry {
+  name: string;
+  method: number;
+  compressedSize: number;
+  uncompressedSize: number;
+}
+
+function wrapR2Get(
+  base: EphemeralFilesystemR2Driver,
+  get: IR2CompatibleObjectStorageDriver['get'],
+): IR2CompatibleObjectStorageDriver {
+  return {
+    driverName: base.driverName,
+    isProductionDurable: base.isProductionDurable,
+    storageRoot: base.storageRoot,
+    put: (k, d, o) => base.put(k, d, o),
+    head: (k) => base.head(k),
+    delete: (k) => base.delete(k),
+    get,
+  };
+}
+
+function parseZipCentralDirectory(zipBytes: Uint8Array): Map<string, ZipCentralDirEntry> {
+  const view = new DataView(zipBytes.buffer, zipBytes.byteOffset, zipBytes.byteLength);
+  let eocdOffset = -1;
+  for (let i = zipBytes.byteLength - 22; i >= Math.max(0, zipBytes.byteLength - 65557); i -= 1) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  assert.notEqual(eocdOffset, -1, 'ZIP end-of-central-directory record not found');
+
+  const entryCount = view.getUint16(eocdOffset + 10, true);
+  let offset = view.getUint32(eocdOffset + 16, true);
+  const entries = new Map<string, ZipCentralDirEntry>();
+
+  for (let i = 0; i < entryCount; i += 1) {
+    assert.equal(view.getUint32(offset, true), 0x02014b50, `Invalid central directory signature at entry ${i}`);
+    const method = view.getUint16(offset + 10, true);
+    const compressedSize = view.getUint32(offset + 20, true);
+    const uncompressedSize = view.getUint32(offset + 24, true);
+    const nameLen = view.getUint16(offset + 28, true);
+    const extraLen = view.getUint16(offset + 30, true);
+    const commentLen = view.getUint16(offset + 32, true);
+    const name = strFromU8(zipBytes.subarray(offset + 46, offset + 46 + nameLen));
+    entries.set(name, { name, method, compressedSize, uncompressedSize });
+    offset += 46 + nameLen + extraLen + commentLen;
+  }
+
+  return entries;
+}
+
+test('buildProjectAssetsZip preserves byte equality, deterministic duplicate suffixes, per-file compression levels, and edge-case handling', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-zip-levels-'));
+  const dbPath = path.join(tmpDir, 'test.sqlite');
+  const r2Dir = path.join(tmpDir, 'r2');
+  const driver = new NodeSqliteD1Driver(dbPath);
+  const store = new SqliteTechPackStore(driver);
+  const r2 = new EphemeralFilesystemR2Driver(r2Dir);
+  const assetSvc = new ProjectAssetStorageService(driver, r2, store);
+
+  try {
+    const owner = DEV_FIXTURE_IDENTITIES.customer_alpha;
+
+    // 1. Zero-asset project still emits a valid ZIP containing README.txt
+    const emptyProject = await store.createProject(owner, {
+      styleCode: 'RUN-EMPTY-ZIP',
+      styleName: 'Empty Asset Style',
+      categoryId: 'tshirts_polos',
+      baseMeasurementUnit: 'cm',
+    });
+    const emptyBundle = await buildProjectAssetsZip(owner, emptyProject.id, store, assetSvc, r2);
+    assert.equal(emptyBundle.includedAssetCount, 0);
+    const emptyUnpacked = unzipSync(emptyBundle.zipBytes);
+    assert.deepEqual(Object.keys(emptyUnpacked), ['README.txt']);
+    assert.match(strFromU8(emptyUnpacked['README.txt']), /No uploaded files are currently attached/);
+
+    // 2. Mixed PNG, duplicate PNG, PDF, and compressible SVG bundle
+    const project = await store.createProject(owner, {
+      styleCode: 'RUN-MIXED-ZIP',
+      styleName: 'Mixed Media Pack',
+      categoryId: 'jackets_outerwear',
+      baseMeasurementUnit: 'cm',
+    });
+
+    const pngBytesA = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      crypto.randomBytes(4096),
+    ]);
+    const pngBytesB = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      crypto.randomBytes(4096),
+    ]);
+    const pdfBytes = Buffer.concat([Buffer.from('%PDF-1.7\n'), crypto.randomBytes(4096), Buffer.from('\n%%EOF\n')]);
+    const svgSource = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">${'<rect x="10" y="10" width="80" height="80" fill="none" stroke="#111"/>'.repeat(120)}</svg>`;
+
+    const firstPng = await assetSvc.uploadProjectAsset(owner, {
+      projectId: project.id,
+      fileName: 'swatch.png',
+      mimeType: 'image/png',
+      assetCategory: 'color_swatch',
+      encoding: 'base64',
+      contentBase64OrUtf8: pngBytesA.toString('base64'),
+    });
+    const secondPng = await assetSvc.uploadProjectAsset(owner, {
+      projectId: project.id,
+      fileName: 'swatch.png',
+      mimeType: 'image/png',
+      assetCategory: 'color_swatch',
+      encoding: 'base64',
+      contentBase64OrUtf8: pngBytesB.toString('base64'),
+    });
+    const pdfAsset = await assetSvc.uploadProjectAsset(owner, {
+      projectId: project.id,
+      fileName: 'mill-spec.pdf',
+      mimeType: 'application/pdf',
+      assetCategory: 'specification_doc',
+      encoding: 'base64',
+      contentBase64OrUtf8: pdfBytes.toString('base64'),
+    });
+    const svgAsset = await assetSvc.uploadProjectAsset(owner, {
+      projectId: project.id,
+      fileName: 'chest-vector.svg',
+      mimeType: 'image/svg+xml',
+      assetCategory: 'artwork_graphic',
+      encoding: 'utf8',
+      contentBase64OrUtf8: svgSource,
+    });
+    const missingAsset = await assetSvc.uploadProjectAsset(owner, {
+      projectId: project.id,
+      fileName: 'swatch.png',
+      mimeType: 'image/png',
+      assetCategory: 'color_swatch',
+      encoding: 'base64',
+      contentBase64OrUtf8: pngBytesA.toString('base64'),
+    });
+
+    // Delete the third swatch from R2 so it returns null and must be skipped before path deduplication
+    await r2.delete(missingAsset.r2ObjectKey);
+
+    // Resolve earlier assets slower than later assets to prove deterministic ordering & suffix assignment
+    const listedAssets = await assetSvc.listProjectAssets(owner, project.id);
+    const delayByKey = new Map<string, number>();
+    listedAssets.forEach((asset, idx) => {
+      delayByKey.set(asset.r2ObjectKey, (listedAssets.length - idx) * 5);
+    });
+    const outOfOrderR2 = wrapR2Get(r2, async (key) => {
+      const delayMs = delayByKey.get(key) ?? 0;
+      if (delayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      }
+      return r2.get(key);
+    });
+
+    const bundle = await buildProjectAssetsZip(owner, project.id, store, assetSvc, outOfOrderR2);
+    assert.equal(bundle.includedAssetCount, 4);
+
+    const unpacked = unzipSync(bundle.zipBytes);
+    const entryPaths = Object.keys(unpacked).sort();
+    assert.deepEqual(entryPaths, [
+      'README.txt',
+      'artwork/chest-vector.svg',
+      'fabrics-and-colours/swatch.png',
+      'fabrics-and-colours/swatch_2.png',
+      'specs/mill-spec.pdf',
+    ]);
+
+    // Determine expected first/second swatch order from listProjectAssets (ordered newest-first or DB order)
+    const presentSwatches = listedAssets.filter((a) => a.id === firstPng.id || a.id === secondPng.id);
+    const expectedFirstPngBytes = presentSwatches[0].id === firstPng.id ? pngBytesA : pngBytesB;
+    const expectedSecondPngBytes = presentSwatches[1].id === firstPng.id ? pngBytesA : pngBytesB;
+    const storedSvg = must(await r2.get(svgAsset.r2ObjectKey), 'stored sanitized svg');
+
+    assert.deepEqual(Buffer.from(unpacked['fabrics-and-colours/swatch.png']), expectedFirstPngBytes);
+    assert.deepEqual(Buffer.from(unpacked['fabrics-and-colours/swatch_2.png']), expectedSecondPngBytes);
+    assert.deepEqual(Buffer.from(unpacked['specs/mill-spec.pdf']), pdfBytes);
+    assert.deepEqual(Buffer.from(unpacked['artwork/chest-vector.svg']), Buffer.from(storedSvg.body));
+
+    // Verify per-entry ZIP compression methods: level 0 (method 0) for PNG/PDF, deflate (method 8) for SVG/README
+    const cd = parseZipCentralDirectory(bundle.zipBytes);
+    for (const storedPath of [
+      'fabrics-and-colours/swatch.png',
+      'fabrics-and-colours/swatch_2.png',
+      'specs/mill-spec.pdf',
+    ]) {
+      const entry = must(cd.get(storedPath), `central dir entry for ${storedPath}`);
+      assert.equal(entry.method, 0, `${storedPath} should be stored at compression level 0 (method 0)`);
+      assert.equal(entry.compressedSize, entry.uncompressedSize);
+    }
+
+    const svgEntry = must(cd.get('artwork/chest-vector.svg'), 'central dir entry for SVG');
+    assert.equal(svgEntry.method, 8, 'SVG should be deflated (method 8)');
+    assert.ok(
+      svgEntry.compressedSize < svgEntry.uncompressedSize,
+      `Expected SVG to compress (${svgEntry.compressedSize} < ${svgEntry.uncompressedSize})`,
+    );
+
+    const readmeEntry = must(cd.get('README.txt'), 'central dir entry for README.txt');
+    assert.equal(readmeEntry.method, 8, 'README.txt should be deflated (method 8)');
+    assert.ok(
+      readmeEntry.compressedSize < readmeEntry.uncompressedSize,
+      `Expected README.txt to compress (${readmeEntry.compressedSize} < ${readmeEntry.uncompressedSize})`,
+    );
+
+    const readmeText = strFromU8(unpacked['README.txt']);
+    assert.match(readmeText, /fabrics-and-colours\/swatch\.png/);
+    assert.match(readmeText, /fabrics-and-colours\/swatch_2\.png/);
+    assert.doesNotMatch(readmeText, /swatch_3\.png/);
+    assert.ok(readmeText.includes(pdfAsset.sha256Hex.slice(0, 16)));
+
+    // 3. Error from r2Driver.get rejects cleanly without hanging
+    const failingR2 = wrapR2Get(r2, async () => {
+      throw new Error('Simulated R2 read failure');
+    });
+    await assert.rejects(
+      () => buildProjectAssetsZip(owner, project.id, store, assetSvc, failingR2),
+      /Simulated R2 read failure/,
+    );
+  } finally {
+    driver.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('buildProjectAssetsZip caps parallel R2 fetches at 4 and avoids event-loop stalls on 10 MB mixed media exports', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-zip-perf-'));
+  const dbPath = path.join(tmpDir, 'test.sqlite');
+  const r2Dir = path.join(tmpDir, 'r2');
+  const driver = new NodeSqliteD1Driver(dbPath);
+  const store = new SqliteTechPackStore(driver);
+  const r2 = new EphemeralFilesystemR2Driver(r2Dir);
+  const assetSvc = new ProjectAssetStorageService(driver, r2, store);
+
+  try {
+    const owner = DEV_FIXTURE_IDENTITIES.customer_alpha;
+    const project = await store.createProject(owner, {
+      styleCode: 'RUN-PERF-10MB',
+      styleName: 'Ten Megabyte Media Pack',
+      categoryId: 'jackets_outerwear',
+      baseMeasurementUnit: 'cm',
+    });
+
+    // Upload 5 x 2 MB incompressible media assets + 1 compressible SVG (~10.2 MB total across 6 files)
+    const twoMb = 2 * 1024 * 1024;
+    const mediaSpecs: Array<{ fileName: string; mimeType: string; category: 'reference_image' | 'specification_doc' }> =
+      [
+        { fileName: 'front-highres.png', mimeType: 'image/png', category: 'reference_image' },
+        { fileName: 'back-highres.jpg', mimeType: 'image/jpeg', category: 'reference_image' },
+        { fileName: 'detail-highres.webp', mimeType: 'image/webp', category: 'reference_image' },
+        { fileName: 'fit-reference.png', mimeType: 'image/png', category: 'reference_image' },
+        { fileName: 'lab-report.pdf', mimeType: 'application/pdf', category: 'specification_doc' },
+      ];
+
+    for (const spec of mediaSpecs) {
+      await assetSvc.uploadProjectAsset(owner, {
+        projectId: project.id,
+        fileName: spec.fileName,
+        mimeType: spec.mimeType,
+        assetCategory: spec.category,
+        encoding: 'base64',
+        contentBase64OrUtf8: crypto.randomBytes(twoMb).toString('base64'),
+      });
+    }
+
+    const largeSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000">${'<path d="M10 10 L990 990" stroke="#000"/>'.repeat(4000)}</svg>`;
+    await assetSvc.uploadProjectAsset(owner, {
+      projectId: project.id,
+      fileName: 'pattern-vector.svg',
+      mimeType: 'image/svg+xml',
+      assetCategory: 'artwork_graphic',
+      encoding: 'utf8',
+      contentBase64OrUtf8: largeSvg,
+    });
+
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let totalGets = 0;
+    const meteredR2 = wrapR2Get(r2, async (key) => {
+      totalGets += 1;
+      inFlight += 1;
+      if (inFlight > maxInFlight) maxInFlight = inFlight;
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        return await r2.get(key);
+      } finally {
+        inFlight -= 1;
+      }
+    });
+
+    const app = createTechPackExpressApp({
+      projectStore: store,
+      r2Driver: meteredR2,
+      assetService: assetSvc,
+      autoBackup: null,
+      env: { ...process.env, NODE_ENV: 'test', ALLOW_DEV_AUTH_FIXTURES: 'true' },
+    });
+    app.get('/healthz', (_req, res) => {
+      res.status(200).json({ ok: true });
+    });
+    const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+
+    try {
+      const port = (server.address() as AddressInfo).port;
+      const base = `http://127.0.0.1:${port}`;
+      const ownerHeaders = { 'x-dev-actor-fixture': 'customer_alpha' };
+
+      // Probe event loop with a 5 ms timer and concurrent /healthz pings while exporting 10 MB ZIP
+      let lastTick = performance.now();
+      let maxTimerStallMs = 0;
+      const timer = setInterval(() => {
+        const now = performance.now();
+        const stallMs = Math.max(0, now - lastTick - 5);
+        if (stallMs > maxTimerStallMs) maxTimerStallMs = stallMs;
+        lastTick = now;
+      }, 5);
+
+      let maxHealthzMs = 0;
+      let exportDone = false;
+      const healthzPoller = (async () => {
+        while (!exportDone) {
+          const started = performance.now();
+          const healthRes = await fetch(`${base}/healthz`);
+          assert.equal(healthRes.status, 200);
+          await healthRes.text();
+          const elapsed = performance.now() - started;
+          if (elapsed > maxHealthzMs) maxHealthzMs = elapsed;
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+      })();
+
+      let zipArrayBuf: ArrayBuffer;
+      try {
+        const zipRes = await fetch(`${base}/api/v1/projects/${project.id}/export/assets.zip`, {
+          headers: ownerHeaders,
+        });
+        assert.equal(zipRes.status, 200);
+        zipArrayBuf = await zipRes.arrayBuffer();
+      } finally {
+        exportDone = true;
+        clearInterval(timer);
+      }
+      await healthzPoller;
+
+      assert.equal(totalGets, 6);
+      assert.ok(maxInFlight >= 2, `Expected parallel R2 reads, observed maxInFlight=${maxInFlight}`);
+      assert.ok(maxInFlight <= 4, `Expected R2 fetch concurrency <= 4, observed maxInFlight=${maxInFlight}`);
+      assert.ok(
+        maxTimerStallMs < 150,
+        `Expected event-loop stall < 150 ms during 10 MB export (baseline 836.8 ms), got ${maxTimerStallMs.toFixed(1)} ms`,
+      );
+      assert.ok(
+        maxHealthzMs < 150,
+        `Expected /healthz latency < 150 ms during 10 MB export (baseline 840.1 ms), got ${maxHealthzMs.toFixed(1)} ms`,
+      );
+
+      const unpacked = unzipSync(new Uint8Array(zipArrayBuf));
+      assert.equal(Object.keys(unpacked).length, 7); // 6 assets + README.txt
+      assert.equal(unpacked['reference-images/front-highres.png'].byteLength, twoMb);
+      assert.equal(unpacked['specs/lab-report.pdf'].byteLength, twoMb);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
