@@ -8,6 +8,7 @@ import {
   ProjectAssetCategorySchema,
   type ProjectAssetRecord,
   ProjectAssetRecordSchema,
+  type TechPackProject,
   type WorkspaceRole,
 } from '../domain/schemas';
 import { AuthorizationError, identityAccessService } from '../services/authService';
@@ -449,6 +450,94 @@ export class ProjectAssetStorageService {
           createdAt: r.created_at,
         }),
       );
+  }
+
+  /**
+   * Lists non-deleted assets across multiple already-authorized projects in one batched
+   * `IN (...)` SQL pass without re-calling `getProjectById` per project.
+   * Enforces the exact same tenant and submission-sharing visibility rules as `listProjectAssets`.
+   */
+  async listProjectAssetsForProjects(
+    actor: ActorIdentity,
+    projects: readonly TechPackProject[],
+  ): Promise<Map<string, ProjectAssetRecord[]>> {
+    const result = new Map<string, ProjectAssetRecord[]>();
+    if (projects.length === 0) {
+      return result;
+    }
+
+    const isOwningOrgByProjectId = new Map<string, boolean>();
+    const uniqueProjectIds: string[] = [];
+    for (const project of projects) {
+      if (!isOwningOrgByProjectId.has(project.id)) {
+        isOwningOrgByProjectId.set(project.id, project.organizationId === actor.organizationId);
+        uniqueProjectIds.push(project.id);
+        result.set(project.id, []);
+      }
+    }
+
+    const CHUNK_SIZE = 50;
+    for (let i = 0; i < uniqueProjectIds.length; i += CHUNK_SIZE) {
+      const chunk = uniqueProjectIds.slice(i, i + CHUNK_SIZE);
+      const placeholders = chunk.map(() => '?').join(', ');
+      const rows = await this.driver
+        .prepare(
+          `SELECT id, project_id, organization_id, uploaded_by_user_id, uploaded_by_name,
+                  file_name, sanitized_name, mime_type, size_bytes, sha256_hex,
+                  r2_object_key, asset_category, is_submission_shared, sanitized_svg_applied, created_at
+           FROM project_assets
+           WHERE project_id IN (${placeholders}) AND deleted_at IS NULL
+           ORDER BY created_at DESC`,
+        )
+        .bind(...chunk)
+        .all<{
+          id: string;
+          project_id: string;
+          organization_id: string;
+          uploaded_by_user_id: string;
+          uploaded_by_name: string;
+          file_name: string;
+          sanitized_name: string;
+          mime_type: string;
+          size_bytes: number;
+          sha256_hex: string;
+          r2_object_key: string;
+          asset_category: ProjectAssetCategory;
+          is_submission_shared: number;
+          sanitized_svg_applied: number;
+          created_at: string;
+        }>();
+
+      for (const r of rows) {
+        const isOwningOrg = isOwningOrgByProjectId.get(r.project_id) ?? false;
+        if (!isOwningOrg && r.is_submission_shared !== 1) {
+          continue;
+        }
+        const bucket = result.get(r.project_id);
+        if (!bucket) continue;
+        bucket.push(
+          ProjectAssetRecordSchema.parse({
+            id: r.id,
+            projectId: r.project_id,
+            organizationId: r.organization_id,
+            uploadedByUserId: r.uploaded_by_user_id,
+            uploadedByName: r.uploaded_by_name,
+            fileName: r.file_name,
+            sanitizedName: r.sanitized_name,
+            mimeType: r.mime_type,
+            sizeBytes: r.size_bytes,
+            sha256Hex: r.sha256_hex,
+            r2ObjectKey: r.r2_object_key,
+            assetCategory: r.asset_category,
+            isSubmissionShared: r.is_submission_shared === 1,
+            sanitizedSvgApplied: r.sanitized_svg_applied === 1,
+            createdAt: r.created_at,
+          }),
+        );
+      }
+    }
+
+    return result;
   }
 
   /**
