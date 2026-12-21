@@ -154,3 +154,132 @@ test('staff saves full costing, and a brand customer sees target costing with MO
   });
   expect(otherRes.status()).toBe(403);
 });
+
+test('target costing avoids document overflow at 1024px to 1280px, keeps Line and Tier label readable, and aligns form grids', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'viewport widths are set here');
+  test.setTimeout(90_000);
+  await signInAs(page, 'customer_alpha');
+
+  const listRes = await page.request.get('/api/v1/projects', {
+    headers: devHeaders('customer_alpha'),
+  });
+  expect(listRes.status()).toBe(200);
+  const { projects } = (await listRes.json()) as { projects: TechPackProject[] };
+  const packWithBom = projects.find((entry) => entry.bomEntries.length > 0) ?? (await makePack(page, 'customer_alpha'));
+
+  const panel = page.getByTestId('costing-panel');
+
+  for (const width of [1024, 1100]) {
+    await page.setViewportSize({ width, height: 768 });
+    await openPack(page, packWithBom.id);
+    await goToStep(page, 'Target costing');
+    await expect(panel).toBeVisible();
+
+    await panel.getByRole('button', { name: 'Fill from parts list' }).click();
+    await panel.getByRole('button', { name: 'Add MOQ tier' }).click();
+
+    await expect(panel.getByLabel('Line 1 description')).toBeVisible();
+    await expect(panel.getByLabel('Tier 1 label')).toBeVisible();
+    await expect(panel.locator('table')).toHaveCount(0);
+
+    const overflow = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+    }));
+    expect(overflow.scrollWidth, `document scrollWidth at ${width}x768`).toBeLessThanOrEqual(overflow.innerWidth);
+  }
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openPack(page, packWithBom.id);
+  await goToStep(page, 'Target costing');
+  await expect(panel).toBeVisible();
+
+  await panel.getByRole('button', { name: 'Fill from parts list' }).click();
+  await panel.getByRole('button', { name: 'Add MOQ tier' }).click();
+  await panel.getByRole('button', { name: 'Add quote' }).click();
+
+  await expect(panel.locator('table')).toHaveCount(2);
+
+  const metrics = await page.evaluate(() => {
+    const root = document.querySelector('[data-testid="costing-panel"]');
+    const lineInput = root?.querySelector<HTMLInputElement>('input[aria-label="Line 1 description"]');
+    const tierInput = root?.querySelector<HTMLInputElement>('input[aria-label="Tier 1 label"]');
+
+    const srRemoveChecks = Array.from(root?.querySelectorAll('th span.sr-only') ?? []).map((span) => {
+      const th = span.closest('th');
+      const wrapper = span.closest<HTMLElement>('[data-scroll-region]');
+      const table = span.closest('table');
+      const spanRect = span.getBoundingClientRect();
+      const thRect = th?.getBoundingClientRect();
+      const wrapperRect = wrapper?.getBoundingClientRect();
+      const tableRect = table?.getBoundingClientRect();
+      return {
+        text: span.textContent?.trim() ?? '',
+        insideTh:
+          !!thRect &&
+          spanRect.left >= thRect.left - 1 &&
+          spanRect.right <= thRect.right + 1 &&
+          spanRect.top >= thRect.top - 1 &&
+          spanRect.bottom <= thRect.bottom + 1,
+        withinScrollContent:
+          !!wrapper &&
+          !!wrapperRect &&
+          !!tableRect &&
+          spanRect.right <= wrapperRect.left + wrapper.scrollWidth + 1 &&
+          wrapper.scrollWidth <= Math.ceil(tableRect.width) + 1,
+      };
+    });
+
+    const rowBottomSpread = (selector: string) => {
+      const section = root?.querySelector(selector);
+      const grid = section?.querySelector('div.grid');
+      if (!grid) return null;
+      const controls = Array.from(grid.querySelectorAll<HTMLElement>('input, button[aria-haspopup="listbox"]')).filter(
+        (el) => el.getBoundingClientRect().width > 0,
+      );
+      if (controls.length < 2) return null;
+      const rows = new Map<number, number[]>();
+      for (const control of controls) {
+        const rect = control.getBoundingClientRect();
+        const key = Math.round(rect.bottom / 24);
+        const existing = rows.get(key) ?? [];
+        existing.push(rect.bottom);
+        rows.set(key, existing);
+      }
+      let maxSpread = 0;
+      for (const bottoms of rows.values()) {
+        if (bottoms.length > 1) {
+          maxSpread = Math.max(maxSpread, Math.max(...bottoms) - Math.min(...bottoms));
+        }
+      }
+      return maxSpread;
+    };
+
+    return {
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+      lineInputWidth: lineInput?.getBoundingClientRect().width ?? 0,
+      tierInputWidth: tierInput?.getBoundingClientRect().width ?? 0,
+      srRemoveChecks,
+      currenciesSpread: rowBottomSpread('section[aria-labelledby="costing-currencies-title"]'),
+      landedSpread: rowBottomSpread('[data-testid="costing-landed-section"]'),
+      otherSpread: rowBottomSpread('section[aria-labelledby="costing-other-title"]'),
+      quotesSpread: rowBottomSpread('section[aria-labelledby="costing-quotes-title"]'),
+    };
+  });
+
+  expect(metrics.scrollWidth, 'document scrollWidth at 1280x800').toBeLessThanOrEqual(metrics.innerWidth);
+  expect(metrics.lineInputWidth, 'Line 1 description input width at 1280x800').toBeGreaterThanOrEqual(220);
+  expect(metrics.tierInputWidth, 'Tier 1 label input width at 1280x800').toBeGreaterThanOrEqual(140);
+  expect(metrics.srRemoveChecks.length).toBe(2);
+  for (const check of metrics.srRemoveChecks) {
+    expect(check.insideTh, `sr-only "${check.text}" inside th`).toBe(true);
+    expect(check.withinScrollContent, `sr-only "${check.text}" does not extend scroll wrapper`).toBe(true);
+  }
+  expect(metrics.currenciesSpread, 'Currencies row bottom alignment').toBeLessThanOrEqual(1);
+  expect(metrics.landedSpread, 'Landed costs row bottom alignment').toBeLessThanOrEqual(1);
+  expect(metrics.otherSpread, 'Extra costs row bottom alignment').toBeLessThanOrEqual(1);
+  expect(metrics.quotesSpread, 'Shared quotes row bottom alignment').toBeLessThanOrEqual(1);
+});
