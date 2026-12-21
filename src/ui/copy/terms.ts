@@ -486,24 +486,27 @@ export const COSTING_PAGE = {
 /** The words in Compare two versions (Plan 4, Task 3). Help texts are held to grade 6. */
 export const COMPARE_VIEW = {
   title: 'Compare two versions',
-  help: 'Pick two rounds to see what changed between them.',
+  help: 'Pick two versions to see what changed between them.',
   compareFrom: 'Compare from',
   compareTo: 'Compare to',
   swap: 'Swap versions',
   close: 'Close',
-  chooseTwo: 'Pick two different rounds.',
+  chooseTwo: 'Pick two versions that are not the same.',
   loading: 'Checking what changed…',
   loadFailed: 'We could not load this check. Try again.',
   tryAgain: 'Try again',
-  noChanges: 'Nothing changed in these fields. Check any open notes first.',
+  noChanges: 'No technical fields changed between these two versions.',
   unitMismatch: 'Some units changed. Each number stays in the unit it was saved in.',
   showChangesIn: 'Show changes in',
   allSections: 'All sections',
   noSectionChanges: 'Nothing changed in this section.',
-  drawingsHeading: 'Drawings from each round',
-  noDrawing: 'No drawing in this round.',
+  drawingsHeading: 'Drawings from each version',
+  noDrawing: 'No drawing in this version.',
   drawingUnavailable: 'Drawing preview could not load.',
   unitChanged: 'Unit changed',
+  workingDraft: 'Working draft',
+  beforeLabel: 'Before',
+  afterLabel: 'After',
 } as const;
 
 /** The words in Factory PDF Studio (Plan 4, Task 4). Help texts are held to grade 6. */
@@ -538,6 +541,11 @@ export const PDF_STUDIO = {
   sectionsTab: 'Sections',
   brandTab: 'Brand',
   historyTab: 'History',
+  changelogHeading: 'Automated changelog',
+  changelogHelp: 'Add a change list sheet to the factory PDF.',
+  changelogToggle: 'Include automated changelog in PDF',
+  changelogCompareAgainst: 'Compare against',
+  changelogNoBaselines: 'Save a version or send a round first to add a change list.',
 } as const;
 
 /** The words in Check and send, Send for review, and Feedback drawer (Plan 4, Task 5). Help texts are held to grade 6. */
@@ -558,6 +566,11 @@ export const CHECK_SEND = {
   restoreTitle: 'Restore saved version?',
   restoreBody: 'This brings back the saved copy as your new draft. Your old copies stay in the list.',
   restoreAction: 'Restore version',
+  compareVersionAction: 'Compare',
+  restorePreviewLoading: 'Checking what will change…',
+  restorePreviewFailed: 'We could not load the change preview. Try again.',
+  restorePreviewNoChanges: 'No technical fields will change. Your draft already matches this version.',
+  restorePreviewHeading: 'What will change in your draft',
   historyHeading: 'Sent for review',
   historyHelp: 'Your working draft stays private until you send a copy. Sent copies stay locked.',
   emptyHistory: 'No copies sent yet. Your draft stays private until you send it for review.',
