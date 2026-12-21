@@ -1,16 +1,4 @@
-import {
-  Archive,
-  ArchiveRestore,
-  BookMarked,
-  Copy,
-  ImagePlus,
-  Link2,
-  Pencil,
-  Plus,
-  RefreshCw,
-  Ruler,
-  Trash2,
-} from 'lucide-react';
+import { Archive, ArchiveRestore, BookMarked, Copy, ImagePlus, Link2, Pencil, Ruler, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LibraryPomRecord, LibraryPomSpec, LibraryWhereUsedEntry } from '../../../domain/materialLibrarySchemas';
 import { instantiatePomFromLibrary } from '../../../domain/materialLibrarySync';
@@ -28,11 +16,14 @@ import {
 import { techPackApiClient } from '../../../services/apiClient';
 import { blobToBase64 } from '../../../services/browserUpload';
 import { Button } from '../../components/Button';
-import { SearchField } from '../../components/SearchField';
 import { Select, SelectItem } from '../../components/Select';
 import { Sheet } from '../../components/Sheet';
-import { StatusChip } from '../../components/StatusChip';
+import { StatusMessage } from '../../components/StatusMessage';
 import { TextField } from '../../components/TextField';
+import { LibrarySearchToolbar } from '../library/LibrarySearchToolbar';
+import { LibraryWhereUsedPanel } from '../library/LibraryWhereUsedPanel';
+import { useLibraryListLoader } from '../library/useLibraryListLoader';
+import { useLibraryPropagation } from '../library/useLibraryPropagation';
 import { DIMENSION_TYPE_LABELS, GRADING_METHOD_LABELS, GRADING_METHOD_SHORT_LABELS } from './measurementTableHelpers';
 
 export type PomLibraryDrawerProps = {
@@ -177,6 +168,15 @@ function formatUsageSummary(item: LibraryPomRecord): string {
   return `Used in ${parts.join(', ')}`;
 }
 
+export function formatPomLibraryListStatus(count: number, search: string): string {
+  if (count === 0) {
+    return search.trim().length > 0
+      ? 'No Points of Measure match your search'
+      : 'No Points of Measure in your brand library yet.';
+  }
+  return `Showing ${count} ${count === 1 ? 'Point of Measure' : 'Points of Measure'}`;
+}
+
 export function PomLibraryDrawer({
   isOpen,
   project,
@@ -189,7 +189,6 @@ export function PomLibraryDrawer({
 }: PomLibraryDrawerProps) {
   const [search, setSearch] = useState('');
   const [showArchived, setShowArchived] = useState(false);
-  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [poms, setPoms] = useState<LibraryPomRecord[]>([]);
@@ -201,33 +200,60 @@ export function PomLibraryDrawer({
   const [whereUsed, setWhereUsed] = useState<LibraryWhereUsedEntry[]>([]);
   const [saving, setSaving] = useState(false);
   const [uploadingHtm, setUploadingHtm] = useState(false);
-  const [propagating, setPropagating] = useState(false);
   const htmInputRef = useRef<HTMLInputElement>(null);
 
-  const loadLibrary = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await techPackApiClient.listLibraryPoms({
+  const isFormOpen = isCreating || editingPom !== null;
+
+  const fetchItems = useCallback(
+    () =>
+      techPackApiClient.listLibraryPoms({
         search,
         includeArchived: showArchived,
-      });
-      setPoms(res.poms);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not load brand POM library.');
-    } finally {
-      setLoading(false);
-    }
-  }, [search, showArchived]);
+      }),
+    [search, showArchived],
+  );
+
+  const { loading, listStatus, loadLibrary, cancelPendingLoad } = useLibraryListLoader({
+    isFormOpen,
+    loadingMessage: 'Loading brand POM library…',
+    errorFallbackMessage: 'Could not load brand POM library.',
+    fetchItems,
+    onLoaded: (res) => setPoms(res.poms),
+    formatSettledStatus: (res) => formatPomLibraryListStatus(res.poms.length, search),
+    onError: setError,
+  });
+
+  const refreshItemDetail = useCallback(async (itemId: string) => {
+    const detail = await techPackApiClient.getLibraryPom(itemId);
+    setEditingPom(detail.pom);
+    setDraft(draftFromPomRecord(detail.pom));
+    setWhereUsed(detail.pom.whereUsed ?? []);
+  }, []);
+
+  const reloadListSilently = useCallback(() => loadLibrary({ announce: false }), [loadLibrary]);
+
+  const { propagating, propagate: handlePropagate } = useLibraryPropagation<'pom'>({
+    projectId: project.id,
+    onReloadProject,
+    onAnnouncement,
+    onStatusMessage: setStatusMessage,
+    onError: setError,
+    refreshItemDetail,
+    reloadList: reloadListSilently,
+    errorFallbackMessage: 'Could not push library POM update.',
+  });
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      cancelPendingLoad();
+      return;
+    }
     setIsCreating(false);
     setEditingPom(null);
     setWhereUsed([]);
     setStatusMessage(null);
-    void loadLibrary();
-  }, [isOpen, loadLibrary]);
+    void loadLibrary({ forceAnnounce: true });
+  }, [isOpen, loadLibrary, cancelPendingLoad]);
 
   if (!isOpen) return null;
 
@@ -305,7 +331,7 @@ export function PomLibraryDrawer({
         setIsCreating(false);
         setStatusMessage(`Added ${pom.pomCode} (${pom.name}) to brand POM library.`);
       }
-      await loadLibrary();
+      await loadLibrary({ announce: false });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save library POM.');
     } finally {
@@ -313,45 +339,16 @@ export function PomLibraryDrawer({
     }
   };
 
-  const handlePropagate = async (itemId: string) => {
-    setPropagating(true);
-    setError(null);
-    setStatusMessage(null);
-    try {
-      const { result } = await techPackApiClient.propagateLibraryItem(itemId, { itemType: 'pom' });
-      const skippedCount = result.skippedProjects.length;
-      const summary = `Pushed v${result.libraryVersion} to ${result.updatedProjectIds.length} draft style(s)${
-        skippedCount > 0 ? ` (${skippedCount} skipped — submitted or detached)` : ''
-      }.`;
-      setStatusMessage(summary);
-      onAnnouncement(summary);
-      if (result.updatedProjectIds.includes(project.id)) {
-        onReloadProject?.();
-      }
-      const detail = await techPackApiClient.getLibraryPom(itemId);
-      setEditingPom(detail.pom);
-      setWhereUsed(detail.pom.whereUsed ?? []);
-      await loadLibrary();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not push library POM update.');
-    } finally {
-      setPropagating(false);
-    }
-  };
-
   const handleArchivePom = async (item: LibraryPomRecord) => {
     setError(null);
     try {
       await techPackApiClient.archiveLibraryPom(item.id, !item.isArchived);
-      await loadLibrary();
+      await loadLibrary({ announce: false });
       setStatusMessage(item.isArchived ? `Restored ${item.pomCode}.` : `Archived ${item.pomCode}.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not update archive status.');
     }
   };
-
-  const eligibleDraftEntries = whereUsed.filter((w) => w.isDraftEligible);
-  const nonDraftOrDetachedEntries = whereUsed.filter((w) => !w.isDraftEligible);
 
   return (
     <Sheet
@@ -369,31 +366,34 @@ export function PomLibraryDrawer({
             styles. Linked rows stay connected so future updates push to drafts without altering submitted packs.
           </p>
 
-          {error && (
-            <div
-              role="alert"
-              className="rounded-card border border-danger/40 bg-danger/10 p-3 text-compact text-danger"
-            >
-              {error}
-            </div>
-          )}
+          <StatusMessage
+            message={error ?? statusMessage}
+            tone={error ? 'error' : 'info'}
+            className={
+              error
+                ? 'rounded-card border border-danger/40 bg-danger/10 p-3 text-compact text-danger'
+                : 'rounded-card border border-accent/30 bg-wash p-3 text-compact text-text'
+            }
+          />
 
-          {statusMessage && (
-            <div role="status" className="rounded-card border border-accent/30 bg-wash p-3 text-compact text-text">
-              {statusMessage}
-            </div>
-          )}
+          <StatusMessage
+            visuallyHidden
+            tone="info"
+            message={isFormOpen ? null : listStatus.message}
+            messageKey={listStatus.key}
+            testId="pom-library-list-status"
+          />
 
           {/* Create or Edit Form */}
-          {isCreating || editingPom ? (
+          {isFormOpen ? (
             <div
               className="flex flex-col gap-4 rounded-card border border-line bg-surface p-4"
               data-testid="pom-library-editor"
             >
               <div className="flex items-center justify-between gap-2">
-                <h4 className="text-body font-bold">
+                <h3 className="text-body font-bold">
                   {editingPom ? `Edit ${editingPom.pomCode} (v${editingPom.version})` : 'New brand POM'}
-                </h4>
+                </h3>
                 <Button
                   size="small"
                   variant="quiet"
@@ -595,102 +595,37 @@ export function PomLibraryDrawer({
 
               {/* Where-used summary & explicit propagation confirmation */}
               {editingPom && (
-                <div className="flex flex-col gap-3 border-t border-line pt-4" data-testid="pom-library-where-used">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <h5 className="text-label font-bold">Where used ({whereUsed.length})</h5>
-                      <p className="text-meta text-muted">
-                        {eligibleDraftEntries.length} linked draft style(s) eligible for update
-                        {nonDraftOrDetachedEntries.length > 0
-                          ? ` · ${nonDraftOrDetachedEntries.length} skipped (submitted or detached)`
-                          : ''}
-                      </p>
-                    </div>
-                    {eligibleDraftEntries.length > 0 && (
-                      <Button
-                        size="small"
-                        variant="primary"
-                        isDisabled={propagating}
-                        data-testid="btn-propagate-pom-library-item"
-                        onPress={() => void handlePropagate(editingPom.id)}
-                      >
-                        <RefreshCw aria-hidden className="size-4" />
-                        {propagating
-                          ? 'Updating drafts…'
-                          : `Push update to ${eligibleDraftEntries.length} draft${
-                              eligibleDraftEntries.length === 1 ? '' : 's'
-                            }`}
-                      </Button>
-                    )}
-                  </div>
-
-                  {whereUsed.length === 0 ? (
-                    <p className="text-compact text-muted">Not linked to any tech packs yet.</p>
-                  ) : (
-                    <ul className="flex flex-col gap-2">
-                      {whereUsed.map((entry) => (
-                        <li
-                          key={`${entry.projectId}_${entry.projectItemId}`}
-                          className="flex flex-wrap items-center justify-between gap-2 rounded-button bg-raised px-3 py-2 text-compact"
-                        >
-                          <div className="flex flex-col">
-                            <span className="font-semibold">
-                              <span className="font-mono">{entry.styleCode}</span> · {entry.styleName}
-                            </span>
-                            <span className="text-meta text-muted">
-                              Row {entry.projectItemCode || entry.projectItemId} · linked v{entry.linkedVersion}
-                            </span>
-                          </div>
-                          <StatusChip tone={entry.isDraftEligible ? 'done' : 'todo'}>
-                            {entry.syncMode === 'detached'
-                              ? 'Detached (skipped)'
-                              : entry.isDraftEligible
-                                ? `Draft (${entry.lifecycleState})`
-                                : `${entry.lifecycleState} (protected)`}
-                          </StatusChip>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
+                <LibraryWhereUsedPanel
+                  whereUsed={whereUsed}
+                  propagating={propagating}
+                  itemLabelPrefix="Row"
+                  panelTestId="pom-library-where-used"
+                  propagateButtonTestId="btn-propagate-pom-library-item"
+                  onPropagate={() => void handlePropagate(editingPom.id, 'pom')}
+                />
               )}
             </div>
           ) : (
             <>
               {/* Search & Controls */}
-              <div className="flex flex-wrap items-end justify-between gap-3">
-                <div className="min-w-[200px] flex-1">
-                  <SearchField
-                    label="Search brand POM library"
-                    hideLabel
-                    value={search}
-                    onChange={setSearch}
-                    placeholder="Search POM code or name"
-                    inputTestId="pom-library-search-input"
-                  />
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button size="small" variant="quiet" onPress={() => setShowArchived((v) => !v)}>
-                    {showArchived ? 'Hide archived' : 'Show archived'}
-                  </Button>
-                  {!isReadOnly && (
-                    <Button
-                      size="small"
-                      variant="primary"
-                      data-testid="btn-new-pom-library-item"
-                      onPress={() => {
-                        setError(null);
-                        setStatusMessage(null);
-                        setDraft(emptyPomDraft(project.baseMeasurementUnit));
-                        setIsCreating(true);
-                      }}
-                    >
-                      <Plus aria-hidden className="size-4" />
-                      New brand POM
-                    </Button>
-                  )}
-                </div>
-              </div>
+              <LibrarySearchToolbar
+                search={search}
+                onSearchChange={setSearch}
+                searchLabel="Search brand POM library"
+                searchPlaceholder="Search POM code or name"
+                searchInputTestId="pom-library-search-input"
+                showArchived={showArchived}
+                onToggleShowArchived={() => setShowArchived((v) => !v)}
+                isReadOnly={isReadOnly}
+                createButtonLabel="New brand POM"
+                createButtonTestId="btn-new-pom-library-item"
+                onCreate={() => {
+                  setError(null);
+                  setStatusMessage(null);
+                  setDraft(emptyPomDraft(project.baseMeasurementUnit));
+                  setIsCreating(true);
+                }}
+              />
 
               {/* POM Library List */}
               {loading ? (
