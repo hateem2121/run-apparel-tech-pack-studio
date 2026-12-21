@@ -1,3 +1,4 @@
+import { inferMaterialClass } from './projectHelpers';
 import {
   type BomComponentCategory,
   type BomConsumptionUnit,
@@ -13,6 +14,8 @@ import {
   type TrimSubtype,
 } from './schemas';
 
+export { inferMaterialClass };
+
 /** Formats a material's structured fibre mix or plain composition summary. */
 function formatMaterialComposition(material: MaterialSpec): string | null {
   if (material.compositionFibers.length > 0) {
@@ -21,21 +24,6 @@ function formatMaterialComposition(material: MaterialSpec): string | null {
   }
   const summary = material.compositionSummary.value?.trim();
   return summary ? summary : null;
-}
-
-/** Determines whether a MaterialSpec is a trim/hardware item or a fabric layer. */
-export function inferMaterialClass(material: Pick<MaterialSpec, 'materialClass' | 'materialType'>): MaterialClass {
-  if (material.materialClass) return material.materialClass;
-  if (
-    material.materialType === 'hardware_metal_plastic' ||
-    material.materialType === 'thread_yarn' ||
-    material.materialType === 'packaging_material' ||
-    material.materialType === 'webbing_strapping' ||
-    material.materialType === 'elastomeric_trim'
-  ) {
-    return 'trim';
-  }
-  return 'fabric';
 }
 
 /** Maps a MaterialSpec (fabric layer or trim) to its corresponding BOM componentCategory. */

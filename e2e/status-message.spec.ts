@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
+import { axeViolations } from './support/metrics.ts';
 import { devHeaders, goToStep, openPack, signInAs } from './support/studio.ts';
 
 async function makePack(page: Page) {
@@ -227,5 +228,82 @@ test.describe('StatusMessage persistent live regions', () => {
     // Second Escape with no modal dialog open dismisses the toast.
     await page.keyboard.press('Escape');
     await expect(toast).toHaveCount(0);
+  });
+
+  test('MaterialLibraryDrawer keeps contiguous h2->h3->h4 headings, item-specific row labels, and live search status', async ({
+    page,
+  }) => {
+    await signInAs(page, 'customer_alpha');
+    const pack = await makePack(page);
+
+    await openPack(page, pack.id);
+    await goToStep(page, 'Materials (BOM) and colours');
+
+    await page.getByTestId('btn-pick-library-fabric').click();
+    const dialog = page.getByRole('dialog', { name: 'Brand Fabric Library' });
+    await dialog.waitFor();
+
+    // Drawer root title is h2, and persistent live regions stay mounted inside the drawer.
+    await expect(dialog.locator('h2')).toHaveText('Brand Fabric Library');
+    const drawer = dialog.getByTestId('material-library-drawer');
+    await expect(drawer.locator('> div > [role="status"][aria-atomic="true"]')).toHaveCount(2);
+    await expect(drawer.locator('> div > [role="alert"][aria-atomic="true"]')).toHaveCount(2);
+
+    const uniqueCode = `LIB-A11Y-${Date.now().toString(36).slice(-4).toUpperCase()}`;
+    const itemName = 'Heavyweight French Terry';
+
+    // Create form heading must be h3 (no skipped level).
+    await dialog.getByTestId('btn-new-library-item').click();
+    await expect(dialog.locator('h3')).toHaveText('New brand library fabric');
+    await expect(dialog.locator('h5')).toHaveCount(0);
+
+    await dialog.getByRole('textbox', { name: 'Material code' }).fill(uniqueCode);
+    await dialog.getByRole('textbox', { name: 'Fabric name' }).fill(itemName);
+    await dialog.getByTestId('btn-save-library-form').click();
+
+    // Visible action banner announces save via persistent role="status".
+    await expect(drawer.locator('> div > [role="status"]').first()).toContainText(
+      `Added ${uniqueCode} to brand library.`,
+    );
+
+    // Row action buttons have item-specific accessible names starting with visible button text.
+    const expectedDetail = `${uniqueCode} ${itemName}`;
+    await expect(dialog.getByTestId(`btn-link-library-${uniqueCode}`)).toHaveAttribute(
+      'aria-label',
+      `Link to pack: ${expectedDetail}`,
+    );
+    await expect(dialog.getByTestId(`btn-copy-library-${uniqueCode}`)).toHaveAttribute(
+      'aria-label',
+      `Copy detached: ${expectedDetail}`,
+    );
+    await expect(dialog.getByTestId(`btn-edit-library-${uniqueCode}`)).toHaveAttribute(
+      'aria-label',
+      `Edit & sync: ${expectedDetail}`,
+    );
+
+    // Search announces settled match count and zero-match count via visuallyHidden StatusMessage.
+    const searchInput = dialog.getByTestId('library-search-input');
+    await searchInput.fill(uniqueCode);
+    await expect(dialog.getByTestId('library-list-status')).toHaveText('Showing 1 fabric');
+    await page.screenshot({ path: '/tmp/material-library-drawer-list.png' });
+
+    expect(await axeViolations(page, ['[role="dialog"]']), 'drawer list view axe').toEqual([]);
+
+    await searchInput.fill('zzzz-nonexistent-fabric-query');
+    await expect(dialog.getByTestId('library-list-status')).toHaveText('No fabrics match your search');
+
+    // Open edit view and verify contiguous h2 -> h3 -> h4 heading outline with zero h5.
+    await searchInput.fill(uniqueCode);
+    await expect(dialog.getByTestId(`btn-edit-library-${uniqueCode}`)).toBeVisible();
+    await dialog.getByTestId(`btn-edit-library-${uniqueCode}`).click();
+
+    await expect(dialog.locator('h3')).toContainText(`Edit ${uniqueCode}`);
+    await expect(dialog.locator('h4')).toContainText('Where used');
+    await expect(dialog.locator('h5')).toHaveCount(0);
+    // List-status live region is suppressed while form is open.
+    await expect(dialog.getByTestId('library-list-status')).toHaveCount(0);
+    await page.screenshot({ path: '/tmp/material-library-drawer-edit.png' });
+
+    expect(await axeViolations(page, ['[role="dialog"]']), 'drawer edit view axe').toEqual([]);
   });
 });

@@ -16,12 +16,28 @@ function preloadEditorCode(): Plugin {
       order: 'post',
       handler(html, ctx) {
         const chunks = Object.values(ctx.bundle ?? {}).filter((item) => item.type === 'chunk');
+        const byFile = new Map(chunks.map((chunk) => [chunk.fileName, chunk]));
+        const collectStaticGraph = (roots: string[]): Set<string> => {
+          const visited = new Set<string>();
+          const queue = [...roots];
+          while (queue.length > 0) {
+            const file = queue.shift();
+            if (!file || visited.has(file)) continue;
+            visited.add(file);
+            const chunk = byFile.get(file);
+            if (!chunk) continue;
+            for (const imported of chunk.imports) {
+              if (!visited.has(imported)) queue.push(imported);
+            }
+          }
+          return visited;
+        };
+
         const editor = chunks.find((chunk) => chunk.facadeModuleId?.endsWith('/src/components/ProjectWorkspace.tsx'));
         if (!editor) throw new Error('preload-editor-code: the editor chunk was not found.');
-        const start = new Set(
-          chunks.filter((chunk) => chunk.isEntry).flatMap((chunk) => [chunk.fileName, ...chunk.imports]),
-        );
-        const files = [editor.fileName, ...editor.imports].filter((file) => !start.has(file)).map((file) => `/${file}`);
+        const start = collectStaticGraph(chunks.filter((chunk) => chunk.isEntry).map((chunk) => chunk.fileName));
+        const editorGraph = collectStaticGraph([editor.fileName]);
+        const files = [...editorGraph].filter((file) => !start.has(file)).map((file) => `/${file}`);
         if (!html.includes('/*EDITOR_CODE*/[]'))
           throw new Error('preload-editor-code: the marker in index.html is missing.');
         return html.replace('/*EDITOR_CODE*/[]', JSON.stringify(files));

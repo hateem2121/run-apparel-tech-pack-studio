@@ -166,7 +166,7 @@ test('StatusMessage keeps icon, action, and dismiss button outside role="status"
   assert.doesNotMatch(idleHtml, /Dismiss/);
 });
 
-test('All 19 migrated surfaces use StatusMessage and FilesSection has no polite override on role="alert"', () => {
+test('All 20 migrated surfaces use StatusMessage and FilesSection has no polite override on role="alert"', () => {
   const migratedFiles = [
     'src/ui/components/ToastRegion.tsx',
     'src/ui/account/AccountPage.tsx',
@@ -175,6 +175,7 @@ test('All 19 migrated surfaces use StatusMessage and FilesSection has no polite 
     'src/components/ProjectWorkspace.tsx',
     'src/ui/editor/materials/MaterialsStep.tsx',
     'src/ui/editor/materials/MaterialsExpertTables.tsx',
+    'src/ui/editor/materials/MaterialLibraryDrawer.tsx',
     'src/ui/editor/materials/ColourSheet.tsx',
     'src/ui/editor/measurements/BulkCheckSheet.tsx',
     'src/ui/editor/sewing/SewingTab.tsx',
