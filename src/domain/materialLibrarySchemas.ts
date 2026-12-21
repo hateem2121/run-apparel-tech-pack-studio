@@ -213,11 +213,7 @@ const PropagateLibraryItemResultSchema = z.object({
 });
 export type PropagateLibraryItemResult = z.infer<typeof PropagateLibraryItemResultSchema>;
 
-export const LIBRARY_ASSET_ID_PREFIX = 'libast_';
-
-export function isLibraryAssetId(assetId: string | undefined | null): boolean {
-  return typeof assetId === 'string' && assetId.startsWith(LIBRARY_ASSET_ID_PREFIX);
-}
+export { isLibraryAssetId, LIBRARY_ASSET_ID_PREFIX } from './projectHelpers';
 
 export const LibraryImportDuplicateStrategySchema = z.enum(['skip', 'update']);
 export type LibraryImportDuplicateStrategy = z.infer<typeof LibraryImportDuplicateStrategySchema>;

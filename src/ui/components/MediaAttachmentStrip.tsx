@@ -1,6 +1,6 @@
 import { FileText, ImagePlus, Trash2, ZoomIn } from 'lucide-react';
 import { type DragEvent, useRef, useState } from 'react';
-import { isLibraryAssetId } from '../../domain/materialLibrarySchemas';
+import { isLibraryAssetId } from '../../domain/projectHelpers';
 import type { ProjectAssetCategory } from '../../domain/schemas';
 import { techPackApiClient } from '../../services/apiClient';
 import { blobToBase64, resolveUploadMimeType } from '../../services/browserUpload';

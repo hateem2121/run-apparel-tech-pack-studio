@@ -1,6 +1,6 @@
 import { ImagePlus, Trash2 } from 'lucide-react';
 import { useRef, useState } from 'react';
-import { isLibraryAssetId } from '../../domain/materialLibrarySchemas';
+import { isLibraryAssetId } from '../../domain/projectHelpers';
 import { techPackApiClient } from '../../services/apiClient';
 import { blobToBase64, resolveUploadMimeType } from '../../services/browserUpload';
 import { Button } from '../components/Button';
