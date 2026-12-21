@@ -1561,6 +1561,14 @@ export class SqliteTechPackStore
     }
   }
 
+  /** Brand library writes require an active non-factory, non-viewer actor. */
+  private assertCanWriteBrandLibrary(actor: ActorIdentity, action: string): void {
+    this.assertNotFactory(actor, action);
+    if (actor.accountStatus && actor.accountStatus !== 'active') {
+      throw new AuthorizationError(`Suspended or inactive accounts cannot ${action}.`);
+    }
+  }
+
   async createProject(actor: ActorIdentity, input: CreateProjectInput): Promise<TechPackProject> {
     this.assertNotFactory(actor, 'create packs');
     if (actor.accountStatus && actor.accountStatus !== 'active') {
@@ -7008,6 +7016,7 @@ export class SqliteTechPackStore
   }
 
   async createLibraryPom(actor: ActorIdentity, input: CreateLibraryPomInput): Promise<LibraryPomRecord> {
+    this.assertCanWriteBrandLibrary(actor, 'create POM library records');
     const parsed = CreateLibraryPomInputSchema.parse(input);
     const htmLibraryAssetId = parsed.spec.htmLibraryAssetId?.trim() || undefined;
     await this.assertLibraryAssetBelongsToOrg(actor.organizationId, htmLibraryAssetId);
@@ -7063,6 +7072,7 @@ export class SqliteTechPackStore
   }
 
   async updateLibraryPom(actor: ActorIdentity, id: string, input: UpdateLibraryPomInput): Promise<LibraryPomRecord> {
+    this.assertCanWriteBrandLibrary(actor, 'update POM library records');
     const existing = await this.getLibraryPomById(actor, id);
     const parsed = UpdateLibraryPomInputSchema.parse(input);
     const htmLibraryAssetId = parsed.spec.htmLibraryAssetId?.trim() || undefined;
@@ -7124,6 +7134,7 @@ export class SqliteTechPackStore
   }
 
   async archiveLibraryPom(actor: ActorIdentity, id: string, archived = true): Promise<LibraryPomRecord> {
+    this.assertCanWriteBrandLibrary(actor, 'archive POM library records');
     const existing = await this.getLibraryPomById(actor, id);
     const nowIso = new Date().toISOString();
 
@@ -7160,6 +7171,7 @@ export class SqliteTechPackStore
     libraryItemId: string,
     options?: PropagateLibraryItemInput,
   ): Promise<PropagateLibraryItemResult> {
+    this.assertCanWriteBrandLibrary(actor, 'propagate library items');
     const parsedOptions = PropagateLibraryItemInputSchema.parse(options ?? {});
 
     let itemType: LibraryItemType | null = parsedOptions.itemType ?? null;
