@@ -1,4 +1,4 @@
-import { Archive, ArchiveRestore, BookMarked, Copy, Link2, Pencil, Plus } from 'lucide-react';
+import { Archive, ArchiveRestore, BookMarked, Copy, Link2, Pencil, Plus, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   LibraryColorwayRecord,
@@ -16,12 +16,13 @@ import { techPackApiClient } from '../../../services/apiClient';
 import { Button } from '../../components/Button';
 import { SearchField } from '../../components/SearchField';
 import { Sheet } from '../../components/Sheet';
+import { StatusChip } from '../../components/StatusChip';
+import { StatusMessage } from '../../components/StatusMessage';
 import {
   type ArchiveTarget,
   LibraryArchiveConfirmDialog,
   LibraryColorwayForm,
   LibraryMaterialForm,
-  LibraryWhereUsedPanel,
 } from './LibraryAuthoringForm';
 import {
   buildColorwaySpecFromDraft,
@@ -51,6 +52,25 @@ export type MaterialLibraryDrawerProps = {
 const SEARCH_DEBOUNCE_MS = 275;
 const now = () => new Date().toISOString();
 
+const LIBRARY_KIND_NOUNS: Record<LibraryPickerKind, { singular: string; plural: string }> = {
+  fabric: { singular: 'fabric', plural: 'fabrics' },
+  trim: { singular: 'trim', plural: 'trims' },
+  colorway: { singular: 'colour', plural: 'colours' },
+};
+
+export function formatLibraryActionLabel(action: string, code: string, name?: string | null): string {
+  const detail = [code.trim(), (name ?? '').trim()].filter(Boolean).join(' ');
+  return detail ? `${action}: ${detail}` : action;
+}
+
+export function formatLibraryListStatus(kind: LibraryPickerKind, count: number, search: string): string {
+  const { singular, plural } = LIBRARY_KIND_NOUNS[kind];
+  if (count === 0) {
+    return search.trim().length > 0 ? `No ${plural} match your search` : `No ${plural} in your brand library yet.`;
+  }
+  return `Showing ${count} ${count === 1 ? singular : plural}`;
+}
+
 export function MaterialLibraryDrawer({
   isOpen,
   kind,
@@ -69,6 +89,10 @@ export function MaterialLibraryDrawer({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [listStatus, setListStatus] = useState<{ message: string | null; key: number }>({
+    message: null,
+    key: 0,
+  });
 
   const [materials, setMaterials] = useState<LibraryMaterialRecord[]>([]);
   const [colorways, setColorways] = useState<LibraryColorwayRecord[]>([]);
@@ -87,7 +111,10 @@ export function MaterialLibraryDrawer({
   const [pendingArchiveTarget, setPendingArchiveTarget] = useState<ArchiveTarget | null>(null);
   const [archiving, setArchiving] = useState(false);
 
-  const requestIdRef = useRef(0);
+  const isFormOpen = isCreating || editingMaterial !== null || editingColorway !== null;
+  const isFormOpenRef = useRef(isFormOpen);
+  isFormOpenRef.current = isFormOpen;
+  const loadRequestSeqRef = useRef(0);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -99,33 +126,51 @@ export function MaterialLibraryDrawer({
   }, [search]);
 
   const loadLibrary = useCallback(
-    async (searchTerm: string) => {
-      const requestId = ++requestIdRef.current;
+    async (searchTerm: string, options?: { announce?: boolean }) => {
+      const shouldAnnounce = (options?.announce ?? true) && !isFormOpenRef.current;
+      const seq = ++loadRequestSeqRef.current;
       setLoading(true);
       setError(null);
+      if (shouldAnnounce) {
+        setListStatus((prev) => ({ message: 'Loading brand library…', key: prev.key + 1 }));
+      }
       try {
         if (kind === 'colorway') {
           const res = await techPackApiClient.listLibraryColorways({
             search: searchTerm,
             includeArchived: showArchived,
           });
-          if (requestId !== requestIdRef.current) return;
+          if (seq !== loadRequestSeqRef.current) return;
           setColorways(res.colorways);
+          setHasLoaded(true);
+          if (shouldAnnounce && !isFormOpenRef.current) {
+            setListStatus((prev) => ({
+              message: formatLibraryListStatus(kind, res.colorways.length, searchTerm),
+              key: prev.key + 1,
+            }));
+          }
         } else {
           const res = await techPackApiClient.listLibraryMaterials({
             materialClass: kind,
             search: searchTerm,
             includeArchived: showArchived,
           });
-          if (requestId !== requestIdRef.current) return;
+          if (seq !== loadRequestSeqRef.current) return;
           setMaterials(res.materials);
+          setHasLoaded(true);
+          if (shouldAnnounce && !isFormOpenRef.current) {
+            setListStatus((prev) => ({
+              message: formatLibraryListStatus(kind, res.materials.length, searchTerm),
+              key: prev.key + 1,
+            }));
+          }
         }
-        setHasLoaded(true);
       } catch (err) {
-        if (requestId !== requestIdRef.current) return;
+        if (seq !== loadRequestSeqRef.current) return;
         setError(err instanceof Error ? err.message : 'Could not load brand library.');
+        setListStatus((prev) => ({ message: null, key: prev.key }));
       } finally {
-        if (requestId === requestIdRef.current) {
+        if (seq === loadRequestSeqRef.current) {
           setLoading(false);
         }
       }
@@ -136,9 +181,10 @@ export function MaterialLibraryDrawer({
   // Reset editor/view state when drawer opens or switches kind
   useEffect(() => {
     if (!isOpen) {
-      requestIdRef.current += 1;
+      loadRequestSeqRef.current += 1;
       setHasLoaded(false);
       setPendingArchiveTarget(null);
+      setListStatus((prev) => ({ message: null, key: prev.key }));
       return;
     }
     setIsCreating(false);
@@ -150,6 +196,7 @@ export function MaterialLibraryDrawer({
     setError(null);
     setHasLoaded(false);
     setPendingArchiveTarget(null);
+    isFormOpenRef.current = false;
   }, [isOpen, kind]);
 
   // Fetch when open, kind/showArchived changes, or debouncedSearch settles
@@ -247,7 +294,7 @@ export function MaterialLibraryDrawer({
         setIsCreating(false);
         setStatusMessage(`Added ${material.materialCode} to brand library.`);
       }
-      await loadLibrary(debouncedSearch);
+      await loadLibrary(debouncedSearch, { announce: false });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save library material.');
     } finally {
@@ -277,7 +324,7 @@ export function MaterialLibraryDrawer({
         setIsCreating(false);
         setStatusMessage(`Added ${colorway.code} to brand colour library.`);
       }
-      await loadLibrary(debouncedSearch);
+      await loadLibrary(debouncedSearch, { announce: false });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save library colour.');
     } finally {
@@ -309,7 +356,7 @@ export function MaterialLibraryDrawer({
         setEditingColorway(detail.colorway);
         setWhereUsed(detail.colorway.whereUsed ?? []);
       }
-      await loadLibrary(debouncedSearch);
+      await loadLibrary(debouncedSearch, { announce: false });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not push library update.');
     } finally {
@@ -327,7 +374,7 @@ export function MaterialLibraryDrawer({
         await techPackApiClient.archiveLibraryColorway(id, archived);
       }
       setPendingArchiveTarget(null);
-      await loadLibrary(debouncedSearch);
+      await loadLibrary(debouncedSearch, { announce: false });
       setStatusMessage(archived ? `Archived ${code}.` : `Restored ${code}.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not update archive status.');
@@ -368,6 +415,9 @@ export function MaterialLibraryDrawer({
     });
   };
 
+  const eligibleDraftEntries = whereUsed.filter((w) => w.isDraftEligible);
+  const nonDraftOrDetachedEntries = whereUsed.filter((w) => !w.isDraftEligible);
+
   return (
     <>
       <Sheet
@@ -385,35 +435,38 @@ export function MaterialLibraryDrawer({
               draft tech packs without altering submitted snapshots.
             </p>
 
-            {error && (
-              <div
-                role="alert"
-                className="rounded-card border border-danger/40 bg-danger/10 p-3 text-compact text-danger"
-              >
-                {error}
-              </div>
-            )}
+            <StatusMessage
+              message={error ?? statusMessage}
+              tone={error ? 'error' : 'info'}
+              className={
+                error
+                  ? 'rounded-card border border-danger/40 bg-danger/10 p-3 text-compact text-danger'
+                  : 'rounded-card border border-accent/30 bg-wash p-3 text-compact text-text'
+              }
+            />
 
-            {statusMessage && (
-              <div role="status" className="rounded-card border border-accent/30 bg-wash p-3 text-compact text-text">
-                {statusMessage}
-              </div>
-            )}
+            <StatusMessage
+              visuallyHidden
+              tone="info"
+              message={isFormOpen ? null : listStatus.message}
+              messageKey={listStatus.key}
+              testId="library-list-status"
+            />
 
             {/* Create or Edit Form */}
-            {isCreating || editingMaterial || editingColorway ? (
+            {isFormOpen ? (
               <div
                 className="flex flex-col gap-4 rounded-card border border-line bg-surface p-4"
                 data-testid="library-item-editor"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <h4 className="text-body font-bold">
+                  <h3 className="text-body font-bold">
                     {editingMaterial
                       ? `Edit ${editingMaterial.materialCode} (v${editingMaterial.version})`
                       : editingColorway
                         ? `Edit ${editingColorway.code} (v${editingColorway.version})`
                         : `New brand library ${kind === 'colorway' ? 'colour' : kind}`}
-                  </h4>
+                  </h3>
                   <Button
                     size="small"
                     variant="quiet"
@@ -448,18 +501,72 @@ export function MaterialLibraryDrawer({
                   </Button>
                 </div>
 
+                {/* Where-used summary & propagation confirmation */}
                 {(editingMaterial || editingColorway) && (
-                  <LibraryWhereUsedPanel
-                    whereUsed={whereUsed}
-                    propagating={propagating}
-                    onPropagate={() => {
-                      if (editingMaterial) {
-                        void handlePropagate(editingMaterial.id, 'material');
-                      } else if (editingColorway) {
-                        void handlePropagate(editingColorway.id, 'colorway');
-                      }
-                    }}
-                  />
+                  <div className="flex flex-col gap-3 border-t border-line pt-4" data-testid="library-where-used-panel">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h4 className="text-label font-bold">Where used ({whereUsed.length})</h4>
+                        <p className="text-meta text-muted">
+                          {eligibleDraftEntries.length} linked draft style(s) eligible for update
+                          {nonDraftOrDetachedEntries.length > 0
+                            ? ` · ${nonDraftOrDetachedEntries.length} skipped (submitted or detached)`
+                            : ''}
+                        </p>
+                      </div>
+                      {eligibleDraftEntries.length > 0 && (
+                        <Button
+                          size="small"
+                          variant="primary"
+                          isDisabled={propagating}
+                          data-testid="btn-propagate-library-item"
+                          onPress={() => {
+                            if (editingMaterial) {
+                              void handlePropagate(editingMaterial.id, 'material');
+                            } else if (editingColorway) {
+                              void handlePropagate(editingColorway.id, 'colorway');
+                            }
+                          }}
+                        >
+                          <RefreshCw aria-hidden className="size-4" />
+                          {propagating
+                            ? 'Updating drafts…'
+                            : `Push update to ${eligibleDraftEntries.length} draft${
+                                eligibleDraftEntries.length === 1 ? '' : 's'
+                              }`}
+                        </Button>
+                      )}
+                    </div>
+
+                    {whereUsed.length === 0 ? (
+                      <p className="text-compact text-muted">Not linked to any tech packs yet.</p>
+                    ) : (
+                      <ul className="flex flex-col gap-2">
+                        {whereUsed.map((entry) => (
+                          <li
+                            key={`${entry.projectId}_${entry.projectItemId}`}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-button bg-wash px-3 py-2 text-compact"
+                          >
+                            <div className="flex flex-col">
+                              <span className="font-semibold text-text">
+                                <span className="font-mono">{entry.styleCode}</span> · {entry.styleName}
+                              </span>
+                              <span className="text-meta text-muted">
+                                Item {entry.projectItemCode || entry.projectItemId} · linked v{entry.linkedVersion}
+                              </span>
+                            </div>
+                            <StatusChip tone={entry.isDraftEligible ? 'done' : 'todo'}>
+                              {entry.syncMode === 'detached'
+                                ? 'Detached (skipped)'
+                                : entry.isDraftEligible
+                                  ? `Draft (${entry.lifecycleState})`
+                                  : `${entry.lifecycleState} (protected)`}
+                            </StatusChip>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
                 )}
               </div>
             ) : (
@@ -557,6 +664,7 @@ export function MaterialLibraryDrawer({
                                   <Button
                                     size="small"
                                     variant="primary"
+                                    aria-label={formatLibraryActionLabel('Link to pack', item.code, item.name)}
                                     data-testid={`btn-link-library-${item.code}`}
                                     onPress={() => handleInsertColorway(item, 'linked')}
                                   >
@@ -565,6 +673,7 @@ export function MaterialLibraryDrawer({
                                   </Button>
                                   <Button
                                     size="small"
+                                    aria-label={formatLibraryActionLabel('Copy detached', item.code, item.name)}
                                     data-testid={`btn-copy-library-${item.code}`}
                                     onPress={() => handleInsertColorway(item, 'detached')}
                                   >
@@ -576,7 +685,12 @@ export function MaterialLibraryDrawer({
                             </div>
                             {!isReadOnly && (
                               <div className="flex items-center gap-1">
-                                <Button size="small" variant="quiet" onPress={() => void openEditColorway(item)}>
+                                <Button
+                                  size="small"
+                                  variant="quiet"
+                                  aria-label={formatLibraryActionLabel('Edit & sync', item.code, item.name)}
+                                  onPress={() => void openEditColorway(item)}
+                                >
                                   <Pencil aria-hidden className="size-4" />
                                   Edit &amp; sync
                                 </Button>
@@ -661,6 +775,11 @@ export function MaterialLibraryDrawer({
                                   <Button
                                     size="small"
                                     variant="primary"
+                                    aria-label={formatLibraryActionLabel(
+                                      'Link to pack',
+                                      item.materialCode,
+                                      item.materialName,
+                                    )}
                                     data-testid={`btn-link-library-${item.materialCode}`}
                                     onPress={() => handleInsertMaterial(item, 'linked')}
                                   >
@@ -669,6 +788,11 @@ export function MaterialLibraryDrawer({
                                   </Button>
                                   <Button
                                     size="small"
+                                    aria-label={formatLibraryActionLabel(
+                                      'Copy detached',
+                                      item.materialCode,
+                                      item.materialName,
+                                    )}
                                     data-testid={`btn-copy-library-${item.materialCode}`}
                                     onPress={() => handleInsertMaterial(item, 'detached')}
                                   >
@@ -683,6 +807,11 @@ export function MaterialLibraryDrawer({
                                 <Button
                                   size="small"
                                   variant="quiet"
+                                  aria-label={formatLibraryActionLabel(
+                                    'Edit & sync',
+                                    item.materialCode,
+                                    item.materialName,
+                                  )}
                                   data-testid={`btn-edit-library-${item.materialCode}`}
                                   onPress={() => void openEditMaterial(item)}
                                 >

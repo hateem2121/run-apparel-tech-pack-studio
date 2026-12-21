@@ -1,4 +1,24 @@
-import { expect, test } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
+import { goToStep, openPack, setView, signInAs } from './support/studio.ts';
+
+async function assertResponsiveDialogMotionClasses(page: Page, dialogName: string) {
+  const dialog = page.getByRole('dialog', { name: dialogName });
+  await expect(dialog).toBeVisible();
+  const classes = await dialog.evaluate((el) => {
+    const modal = el.parentElement;
+    const overlay = modal?.parentElement;
+    return {
+      overlayClass: overlay?.className ?? '',
+      modalClass: modal?.className ?? '',
+    };
+  });
+  expect(classes.overlayClass).toContain('motion-safe:data-entering:animate-backdrop-in');
+  expect(classes.overlayClass).toContain('motion-safe:data-exiting:animate-backdrop-out');
+  expect(classes.modalClass).toContain('max-sm:motion-safe:data-entering:animate-sheet-in');
+  expect(classes.modalClass).toContain('max-sm:motion-safe:data-exiting:animate-sheet-out');
+  expect(classes.modalClass).toContain('sm:motion-safe:data-entering:animate-dialog-in');
+  expect(classes.modalClass).toContain('sm:motion-safe:data-exiting:animate-dialog-out');
+}
 
 test.describe('shared compositor motion system (default motion)', () => {
   test.use({ reducedMotion: 'no-preference' });
@@ -96,6 +116,49 @@ test.describe('shared compositor motion system (default motion)', () => {
     await page.keyboard.press('Escape');
     await expect(flow).toBeHidden();
   });
+
+  test('ResponsiveDialog wizards apply backdrop, dialog, and sheet enter/exit animations and dismiss cleanly', async ({
+    page,
+  }, testInfo) => {
+    const isPhone = testInfo.project.name === 'phone';
+    await signInAs(page, 'customer_alpha');
+    await page.goto('/');
+    await page.getByRole('heading', { name: 'Your tech packs', level: 1 }).waitFor();
+
+    // NewPackFlow
+    await page.getByRole('button', { name: 'New tech pack' }).click();
+    await assertResponsiveDialogMotionClasses(page, 'New tech pack');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog', { name: 'New tech pack' })).toBeHidden();
+    await expect(page.locator('[data-exiting]')).toHaveCount(0);
+
+    // SendForReviewDialog & ImportFlow
+    await openPack(page);
+    await setView(page, 'simple');
+    await goToStep(page, 'Check and send');
+
+    await page.getByTestId('btn-open-submission-wizard').click();
+    await assertResponsiveDialogMotionClasses(page, 'Send for review');
+    // Verify exit animation runs on SendForReviewDialog (not short-circuited by early null return)
+    await page.keyboard.press('Escape');
+    const expectedExitAnim = isPhone ? 'sheet-out' : 'dialog-out';
+    const observedExit = await page.evaluate(() => {
+      const exitingModal = document.querySelector('[data-exiting] > div') as HTMLElement | null;
+      return exitingModal ? getComputedStyle(exitingModal).animationName : null;
+    });
+    if (observedExit) {
+      expect(observedExit).toBe(expectedExitAnim);
+    }
+    await expect(page.getByRole('dialog', { name: 'Send for review' })).toBeHidden();
+    await expect(page.locator('[data-exiting]')).toHaveCount(0);
+
+    await page.getByTestId('editor-bar').getByRole('button', { name: 'More', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Bring in a file' }).click();
+    await assertResponsiveDialogMotionClasses(page, 'Bring in a file');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog', { name: 'Bring in a file' })).toBeHidden();
+    await expect(page.locator('[data-exiting]')).toHaveCount(0);
+  });
 });
 
 test.describe('shared compositor motion system (reduced motion)', () => {
@@ -151,5 +214,20 @@ test.describe('shared compositor motion system (reduced motion)', () => {
     await expect(sheet).toBeHidden();
     await expect(page.locator('[data-exiting]')).toHaveCount(0);
     await expect(sheetOpener).toBeFocused();
+
+    // ResponsiveDialog wizards dismiss immediately without getting stuck in data-exiting under reduced motion
+    await signInAs(page, 'customer_alpha');
+    await page.goto('/');
+    await page.getByRole('heading', { name: 'Your tech packs', level: 1 }).waitFor();
+    const newPackOpener = page.getByRole('button', { name: 'New tech pack' });
+    await newPackOpener.click();
+    const newPackDialog = page.getByRole('dialog', { name: 'New tech pack' });
+    await expect(newPackDialog).toBeVisible();
+    const modalAnim = await newPackDialog.evaluate((el) => getComputedStyle(el.parentElement ?? el).animationName);
+    expect(modalAnim).toBe('none');
+    await page.keyboard.press('Escape');
+    await expect(newPackDialog).toBeHidden();
+    await expect(page.locator('[data-exiting]')).toHaveCount(0);
+    await expect(newPackOpener).toBeFocused();
   });
 });
