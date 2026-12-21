@@ -13,6 +13,7 @@ export type ResolveCanvasKeyOptions = {
  * Resolves a keyboard event on an interactive SVG canvas element into a
  * semantic action: activate (Enter/Space), nudge (Arrow keys, Shift for fine
  * step), or delete (Delete/Backspace).
+ * @testonly
  */
 export function resolveCanvasKeyAction(
   event: Pick<KeyboardEvent, 'key' | 'shiftKey'>,

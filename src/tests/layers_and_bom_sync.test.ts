@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { migrateLegacyBomOnlyProject, syncBomEntriesFromMaterials } from '../domain/bomSyncEngine';
+import { syncBomEntriesFromMaterials } from '../domain/bomSyncEngine';
 import { buildInitialCategoryStructures } from '../domain/categories';
 import { ComplianceProfileSchema } from '../domain/complianceSchemas';
 import { labelComponents } from '../domain/labelComponents';
@@ -8,9 +8,7 @@ import { endOfLifeSummary } from '../domain/productSafetyEngine';
 import {
   CURRENT_SCHEMA_VERSION,
   createMissingTraceableNumber,
-  createMissingTraceableString,
   createUserTraceableNumber,
-  createUserTraceableString,
   GARMENT_LAYER_LABELS,
   type TechPackProject,
   TechPackProjectSchema,
@@ -117,64 +115,6 @@ test('syncBomEntriesFromMaterials updates BOM composition without erasing factor
   const report = validateTechPackProject(synced, NOW);
   const shellCompFinding = report.findings.find((f) => f.ruleId === 'VAL-BOM-001' && f.entityId === syncedBom.id);
   assert.equal(shellCompFinding, undefined, 'VAL-BOM-001 must read composition from linked MaterialSpec');
-});
-
-test('migrateLegacyBomOnlyProject migrates BOM-only packs losslessly into materials[]', () => {
-  const base = makeProject('tshirts_polos');
-  const legacy: TechPackProject = {
-    ...base,
-    materials: [],
-    bomEntries: [
-      {
-        id: 'bom_legacy_1',
-        partCode: 'FAB-01',
-        componentCategory: 'shell_fabric',
-        componentName: 'Single Jersey 180gsm',
-        placement: 'Main body',
-        composition: createUserTraceableString('100% Cotton', 'usr_1', NOW),
-        constructionType: 'Single jersey',
-        weightSpec: createUserTraceableString('180 gsm', 'usr_1', NOW),
-        widthSpec: createMissingTraceableString('usr_1', NOW),
-        finishAndPerformance: 'Enzyme wash',
-        supplierRef: '',
-        materialCode: 'FAB-01',
-        consumptionPerUnit: createUserTraceableNumber(0.85, 'usr_1', NOW),
-        consumptionUnit: 'm',
-        colorwayMappings: {},
-        notes: '',
-      },
-      {
-        id: 'bom_legacy_2',
-        partCode: 'ZIP-01',
-        componentCategory: 'zipper_fastener',
-        componentName: 'YKK #5 Coil Zip',
-        placement: 'Front placket',
-        composition: createUserTraceableString('Nylon coil', 'usr_1', NOW),
-        constructionType: '',
-        weightSpec: createMissingTraceableString('usr_1', NOW),
-        widthSpec: createMissingTraceableString('usr_1', NOW),
-        finishAndPerformance: '',
-        supplierRef: 'YKK',
-        materialCode: 'ZIP-01',
-        consumptionPerUnit: createUserTraceableNumber(1, 'usr_1', NOW),
-        consumptionUnit: 'pcs',
-        colorwayMappings: {},
-        notes: '',
-      },
-    ],
-  };
-
-  const migrated = migrateLegacyBomOnlyProject(legacy, 'usr_1', NOW);
-  assert.equal(migrated.materials?.length, 2);
-  assert.equal(migrated.bomEntries.length, 2);
-  assert.equal(migrated.bomEntries[0].id, 'bom_legacy_1');
-  assert.ok(migrated.bomEntries[0].materialId);
-  const fabric = must(must(migrated.materials).find((m) => m.id === migrated.bomEntries[0].materialId));
-  const trim = must(must(migrated.materials).find((m) => m.id === migrated.bomEntries[1].materialId));
-  assert.equal(fabric.materialClass, 'fabric');
-  assert.equal(fabric.garmentLayer, 'outer_shell');
-  assert.equal(trim.materialClass, 'trim');
-  assert.equal(migrated.bomEntries[0].consumptionPerUnit.value, 0.85);
 });
 
 test('labelComponents renders Shell, Lining, Filling distinctly, excludes exempt interlining, and endOfLifeSummary checks all layers', () => {

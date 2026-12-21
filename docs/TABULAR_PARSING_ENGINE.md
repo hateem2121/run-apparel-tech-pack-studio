@@ -1,6 +1,6 @@
 # Tabular Parsing Engine — CSV & Excel (.xlsx) (Milestone 7)
 
-## 1. RFC 4180 CSV Parser (`parseCsvBuffer` & `parseRfc4180CsvGrid`)
+## 1. RFC 4180 CSV Parser (`parseUploadedDocumentBuffer` & `parseRfc4180CsvGrid`)
 Located in `src/domain/importEngine.ts`, the CSV parser implements deterministic character-by-character state machine parsing:
 - **UTF-8 BOM Stripping**: Automatically strips leading `\uFEFF` byte-order marks.
 - **Delimiter Auto-Detection**: Inspects unquoted delimiters across initial rows to support `,`, `;`, and `\t`.

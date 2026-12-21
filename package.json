@@ -19,6 +19,7 @@
     "test:e2e:fast": "node scripts/test-e2e-fast.mjs",
     "check:speed": "node --import tsx scripts/check-phone-speed.mts",
     "check:unused": "knip",
+    "check:unused:prod": "knip --production --config knip.production.json",
     "check:secrets": "node scripts/check-staged-files.mjs --ci",
     "setup:vectorcraft": "sh scripts/setup-vectorcraft.sh",
     "release:package": "node scripts/package-release.mjs",

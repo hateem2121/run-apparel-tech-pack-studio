@@ -9,6 +9,7 @@ import { BOM_COMPONENT_CATEGORY_LABELS, BomComponentCategorySchema } from '../..
 import { IMPORT_FLOW } from '../../copy/terms';
 import type { StepKey } from '../steps';
 
+/** @testonly */
 export const IMPORT_STEP_TITLES = [
   IMPORT_FLOW.stepChoose,
   IMPORT_FLOW.stepRead,

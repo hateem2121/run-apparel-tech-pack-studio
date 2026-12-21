@@ -27,11 +27,11 @@ import {
 } from '../domain/measurementEngine';
 import {
   applyTraceableNumberVerification,
-  applyTraceableStringVerification,
   createUserTraceableNumber,
   createUserTraceableString,
   migrateProjectSchema,
   type PointOfMeasure,
+  type TraceableString,
   updateTraceableNumberWithInvalidation,
   updateTraceableStringWithInvalidation,
 } from '../domain/schemas';
@@ -325,16 +325,23 @@ test('Milestone 5 §§5–6 & 17: Measurement types, asymmetric grading, cross-P
 
   // Same for TraceableString verification & invalidation
   const strSpec = createUserTraceableString('88% Recycled Polyester / 12% Elastane', actorId, nowIso);
-  const verifiedStr = applyTraceableStringVerification(
-    strSpec,
-    { userId: 'usr_staff_01', role: 'staff' },
-    {
-      method: 'laboratory_test_report',
-      basis: 'SGS Fiber Report #SGS-8812',
-      revisionNumber: 2,
-      nowIso,
+  const verifiedStr: TraceableString = {
+    ...strSpec,
+    origin: 'verified',
+    verificationStatus: 'verified',
+    verifiedBy: 'usr_staff_01',
+    verifiedAt: nowIso,
+    verificationMeta: {
+      verifiedBy: 'usr_staff_01',
+      verifiedByRole: 'staff',
+      verifiedAt: nowIso,
+      verificationBasis: 'SGS Fiber Report #SGS-8812',
+      verificationMethod: 'laboratory_test_report',
+      verifiedRevision: 2,
+      verifiedValueSnapshot: strSpec.value,
+      isFactoryApproved: false,
     },
-  );
+  };
   assert.equal(verifiedStr.verificationStatus, 'verified');
   const invalidatedStr = updateTraceableStringWithInvalidation(verifiedStr, '90% Polyester / 10% Elastane', actorId);
   assert.equal(invalidatedStr.verificationStatus, 'unverified');

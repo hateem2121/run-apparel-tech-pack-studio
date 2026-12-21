@@ -138,6 +138,7 @@ export function createDraftFlushLifecycleListeners({
 /**
  * Commits a pending sub-item draft (e.g. typed fibre, new size, fit comment, section title)
  * when closing a drawer or clicking Done so valid text is never silently dropped.
+ * @testonly
  */
 export function flushPendingSubDraft<T>(draft: T | null | undefined, commit: (value: T) => void): boolean {
   if (draft === null || draft === undefined) return false;

@@ -20,7 +20,6 @@ import {
   evaluateSampleMeasurement,
   evaluateSampleMeasurementForSize,
   getSampleSizeMeasurement,
-  latestSampleRound,
   roundSizeCodes,
   summarizeSampleRound,
 } from '../domain/sampleEngine';
@@ -240,7 +239,6 @@ test('open comments carry forward to the next round, cancelled rounds are skippe
   assert.notEqual(second.comments[0].id, 'c1');
 
   project = withRound(project, second);
-  assert.equal(latestSampleRound(project)?.id, second.id);
 
   project = { ...project, pointsOfMeasure: project.pointsOfMeasure.filter((pom) => pom.pomCode !== 'POM-O02') };
   const result = applySampleRoundChanges(project, first.id, 'usr_staff_01', NOW);

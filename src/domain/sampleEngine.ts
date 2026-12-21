@@ -102,11 +102,6 @@ export function sortedSampleRounds(project: Pick<TechPackProject, 'sampleRounds'
   return [...(project.sampleRounds ?? [])].sort((a, b) => a.roundNumber - b.roundNumber);
 }
 
-export function latestSampleRound(project: Pick<TechPackProject, 'sampleRounds'>): SampleRound | undefined {
-  const rounds = sortedSampleRounds(project).filter((round) => round.decision !== 'cancelled');
-  return rounds[rounds.length - 1];
-}
-
 /**
  * Starts a sample round for one or more sizes. Every measurement's spec and tolerance
  * is copied in now, so the record still shows what the sample was judged against after

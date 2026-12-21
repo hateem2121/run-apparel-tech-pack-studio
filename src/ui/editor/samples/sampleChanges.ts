@@ -55,6 +55,7 @@ function formatDeviation(value: number | null, precision = 2): string {
   return text;
 }
 
+/** @testonly */
 export function describeSampleMeasurement(measurement: SampleMeasurement, precision = 2): SampleMeasurementDescription {
   const evaluation = evaluateSampleMeasurement(measurement);
   const deviationText = formatDeviation(evaluation.deviation, precision);

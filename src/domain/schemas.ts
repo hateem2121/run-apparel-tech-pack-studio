@@ -1551,28 +1551,6 @@ export function updateTraceableStringWithInvalidation(
   };
 }
 
-/** Records a check on a written specification. */
-export function applyTraceableStringVerification(
-  existing: TraceableString,
-  actor: VerificationActor,
-  options: VerificationOptions,
-): TraceableString {
-  if (!existing.value || existing.value.trim().length === 0) {
-    throw new Error('Cannot verify or check a missing (empty) specification value.');
-  }
-  const { fields } = buildVerification(existing.value, actor, options);
-  return {
-    ...existing,
-    ...fields,
-    origin:
-      actor.role === 'customer'
-        ? options.method === 'supplier_datasheet'
-          ? 'reference_derived'
-          : 'user_supplied'
-        : 'verified',
-  };
-}
-
 /**
  * Versioned schema migration gate (Prompt 05 §22).
  * Converts older or unversioned project payloads to CURRENT_SCHEMA_VERSION safely

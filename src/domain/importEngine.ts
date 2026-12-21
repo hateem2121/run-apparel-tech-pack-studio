@@ -162,16 +162,6 @@ export function hasSpreadsheetFormulaDangerPrefix(raw: string): boolean {
 }
 
 /**
- * Neutralizes spreadsheet formula injection prefixes when exporting untrusted string values to CSV.
- */
-export function neutralizeFormulaInjectionForExport(raw: string): string {
-  if (hasSpreadsheetFormulaDangerPrefix(raw)) {
-    return `'${raw}`;
-  }
-  return raw;
-}
-
-/**
  * Inspects a ZIP buffer (.xlsx) for decompression bomb limits and prohibited macro payloads (`vbaProject.bin`).
  */
 function inspectZipArchiveSafety(buffer: Buffer): {
@@ -1061,13 +1051,6 @@ function buildExtractedSheetFromGrid(params: {
     },
     warnings,
   };
-}
-
-export function parseCsvBuffer(
-  buffer: Buffer,
-  options: { headerRowIndex?: number; delimiter?: CsvDelimiter } = {},
-): { sheets: ExtractedTableSheet[]; warnings: string[] } {
-  return parseSpreadsheetText(decodeSpreadsheetText(buffer), options);
 }
 
 function parseSpreadsheetText(text: string, options: { headerRowIndex?: number; delimiter?: CsvDelimiter }) {
