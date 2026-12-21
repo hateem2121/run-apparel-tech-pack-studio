@@ -22,6 +22,7 @@ import { buildLineSheetPdf } from '../domain/lineSheetPdfEngine';
 import { CURRENT_SCHEMA_VERSION, createUserTraceableString, TechPackProjectSchema } from '../domain/schemas';
 import { buildProjectAssetsZip } from '../server/artworkBundleService';
 import { ProjectAssetStorageService } from '../server/assetStorageService';
+import { buildBatchExportZip } from '../server/batchExportService';
 import {
   EphemeralFilesystemR2Driver,
   type IR2CompatibleObjectStorageDriver,
@@ -1093,6 +1094,111 @@ test('buildProjectAssetsZip caps parallel R2 fetches at 4 and avoids event-loop 
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  } finally {
+    driver.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('buildBatchExportZip stores .xlsx and .pdf entries at level 0 (method 0) and deflates README.txt (method 8)', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-batch-zip-levels-'));
+  const dbPath = path.join(tmpDir, 'test.sqlite');
+  const r2Dir = path.join(tmpDir, 'r2');
+  const driver = new NodeSqliteD1Driver(dbPath);
+  const store = new SqliteTechPackStore(driver);
+  const r2 = new EphemeralFilesystemR2Driver(r2Dir);
+
+  try {
+    const owner = DEV_FIXTURE_IDENTITIES.customer_alpha;
+    const styleA = await store.createProject(owner, {
+      styleCode: 'BATCH-LVL-A',
+      styleName: 'Alpine Shell',
+      categoryId: 'jackets_outerwear',
+      baseMeasurementUnit: 'cm',
+    });
+    const styleB = await store.createProject(owner, {
+      styleCode: 'BATCH-LVL-B',
+      styleName: 'Merino Crew',
+      categoryId: 'tshirts_polos',
+      baseMeasurementUnit: 'cm',
+    });
+
+    // 1. includeFactoryPdfs: false
+    const noPdfResult = await buildBatchExportZip(
+      owner,
+      [styleA.id, styleB.id],
+      { includeFactoryPdfs: false, title: 'Level Check No PDF' },
+      store,
+      r2,
+    );
+    assert.equal(noPdfResult.styleCount, 2);
+
+    const noPdfUnpacked = unzipSync(Buffer.from(noPdfResult.zipBytes));
+    const noPdfPaths = Object.keys(noPdfUnpacked);
+    assert.equal(noPdfPaths.length, 4); // 1 summary xlsx + 2 style xlsx + 1 README.txt
+
+    const noPdfCd = parseZipCentralDirectory(noPdfResult.zipBytes);
+    assert.equal(noPdfCd.size, 4);
+    for (const entryPath of noPdfPaths) {
+      const entry = must(noPdfCd.get(entryPath), `central dir entry for ${entryPath}`);
+      if (entryPath.endsWith('.xlsx')) {
+        assert.equal(entry.method, 0, `${entryPath} should be stored at compression level 0 (method 0)`);
+        assert.equal(entry.compressedSize, entry.uncompressedSize);
+        assert.equal(noPdfUnpacked[entryPath][0], 0x50);
+        assert.equal(noPdfUnpacked[entryPath][1], 0x4b);
+      } else {
+        assert.equal(entryPath, 'README.txt');
+        assert.equal(entry.method, 8, 'README.txt should be deflated (method 8)');
+        assert.ok(
+          entry.compressedSize < entry.uncompressedSize,
+          `Expected README.txt to compress (${entry.compressedSize} < ${entry.uncompressedSize})`,
+        );
+      }
+    }
+
+    // 2. includeFactoryPdfs: true
+    const withPdfResult = await buildBatchExportZip(
+      owner,
+      [styleA.id, styleB.id],
+      { includeFactoryPdfs: true, title: 'Level Check With PDF' },
+      store,
+      r2,
+    );
+    assert.equal(withPdfResult.styleCount, 2);
+
+    const withPdfUnpacked = unzipSync(Buffer.from(withPdfResult.zipBytes));
+    const withPdfPaths = Object.keys(withPdfUnpacked);
+    assert.equal(withPdfPaths.length, 6); // 1 summary xlsx + 2 style xlsx + 2 style pdf + 1 README.txt
+
+    const withPdfCd = parseZipCentralDirectory(withPdfResult.zipBytes);
+    assert.equal(withPdfCd.size, 6);
+    for (const entryPath of withPdfPaths) {
+      const entry = must(withPdfCd.get(entryPath), `central dir entry for ${entryPath}`);
+      if (entryPath.endsWith('.xlsx')) {
+        assert.equal(entry.method, 0, `${entryPath} should be stored at compression level 0 (method 0)`);
+        assert.equal(entry.compressedSize, entry.uncompressedSize);
+        assert.equal(withPdfUnpacked[entryPath][0], 0x50);
+        assert.equal(withPdfUnpacked[entryPath][1], 0x4b);
+      } else if (entryPath.endsWith('.pdf')) {
+        assert.equal(entry.method, 0, `${entryPath} should be stored at compression level 0 (method 0)`);
+        assert.equal(entry.compressedSize, entry.uncompressedSize);
+        assert.equal(strFromU8(withPdfUnpacked[entryPath].subarray(0, 5)), '%PDF-');
+      } else {
+        assert.equal(entryPath, 'README.txt');
+        assert.equal(entry.method, 8, 'README.txt should be deflated (method 8)');
+        assert.ok(
+          entry.compressedSize < entry.uncompressedSize,
+          `Expected README.txt to compress (${entry.compressedSize} < ${entry.uncompressedSize})`,
+        );
+      }
+    }
+
+    const readmeText = strFromU8(withPdfUnpacked['README.txt']);
+    assert.match(readmeText, /Includes factory PDFs: Yes/);
+    assert.match(readmeText, /BATCH-LVL-A_Alpine_Shell\/BATCH-LVL-A_TechPack_Rev1\.xlsx/);
+    assert.match(readmeText, /BATCH-LVL-A_Alpine_Shell\/BATCH-LVL-A_TechPack_Rev1\.pdf/);
+    assert.match(readmeText, /BATCH-LVL-B_Merino_Crew\/BATCH-LVL-B_TechPack_Rev1\.xlsx/);
+    assert.match(readmeText, /BATCH-LVL-B_Merino_Crew\/BATCH-LVL-B_TechPack_Rev1\.pdf/);
   } finally {
     driver.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
