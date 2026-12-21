@@ -228,6 +228,11 @@ type SubmissionRow = SubmissionSummaryRow & {
   immutable_payload_json: string;
 };
 
+type ReadableSubmissionRow = {
+  review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
+  immutable_payload_json?: string;
+};
+
 const submissionSummaryColumns = `
   id, project_id, submitted_revision, submitted_by_user_id, submitted_by_name,
   submitted_at, customer_notes, review_status, feedback_json`;
@@ -954,20 +959,14 @@ export class SqliteTechPackStore
           continue;
         }
         const submittedSnapshot = migrateProjectSchema(JSON.parse(latestSub.immutable_payload_json));
-        const workingComments = project.factoryComments ?? [];
-        project = {
-          ...submittedSnapshot,
-          lifecycleState: latestSub.review_status === 'pending_staff_review' ? 'submitted' : 'reviewed',
-        };
-        if (actor.role === 'factory') {
-          project = {
-            ...project,
-            factoryComments: workingComments.filter(
-              (comment) => comment.factoryOrganizationId === actor.organizationId,
-            ),
-            sharedWithFactoryOrganizationIds: undefined,
-          };
-        }
+        project = this.redactFactoryCommentsForActor(
+          actor,
+          {
+            ...submittedSnapshot,
+            lifecycleState: latestSub.review_status === 'pending_staff_review' ? 'submitted' : 'reviewed',
+          },
+          workingProject,
+        );
       }
 
       if (filter) {
@@ -1066,9 +1065,30 @@ export class SqliteTechPackStore
     return loaded;
   }
 
-  async getProjectById(actor: ActorIdentity, projectId: string): Promise<TechPackProject> {
-    const { project: workingProject } = await this.loadStoredProject(projectId);
-    const latestSub = await this.getLatestSubmissionRowAsync(projectId);
+  private redactFactoryCommentsForActor(
+    actor: ActorIdentity,
+    snapshot: TechPackProject,
+    workingProject: TechPackProject,
+  ): TechPackProject {
+    if (actor.role !== 'factory') {
+      return snapshot;
+    }
+    return {
+      ...snapshot,
+      factoryComments: (workingProject.factoryComments ?? []).filter(
+        (comment) => comment.factoryOrganizationId === actor.organizationId,
+      ),
+      sharedWithFactoryOrganizationIds: undefined,
+    };
+  }
+
+  private async authorizeAndResolveReadableProject(
+    actor: ActorIdentity,
+    workingProject: TechPackProject,
+    latestSub: ReadableSubmissionRow | null,
+    canReadDraft?: boolean,
+  ): Promise<TechPackProject> {
+    const projectId = workingProject.id;
     const hasSubmission = latestSub !== null;
 
     if (!identityAccessService.canReadProject(actor, workingProject, hasSubmission)) {
@@ -1088,8 +1108,9 @@ export class SqliteTechPackStore
 
     // If actor is NOT a member of the owning organization (e.g. RUN APPAREL Staff reviewing a submission),
     // return the immutable submitted snapshot rather than the customer's unsubmitted working draft!
-    if (!identityAccessService.canReadWorkingDraft(actor, workingProject)) {
-      if (!latestSub) {
+    const effectiveCanReadDraft = canReadDraft ?? identityAccessService.canReadWorkingDraft(actor, workingProject);
+    if (!effectiveCanReadDraft) {
+      if (!latestSub || typeof latestSub.immutable_payload_json !== 'string') {
         throw new AuthorizationError('Access denied: no submitted snapshot is available for staff inspection.');
       }
       const submittedSnapshot = migrateProjectSchema(JSON.parse(latestSub.immutable_payload_json));
@@ -1099,13 +1120,7 @@ export class SqliteTechPackStore
       };
       // A factory sees its own comments only, and not who else the pack is shared with.
       if (actor.role === 'factory') {
-        return {
-          ...snapshot,
-          factoryComments: (workingProject.factoryComments ?? []).filter(
-            (comment) => comment.factoryOrganizationId === actor.organizationId,
-          ),
-          sharedWithFactoryOrganizationIds: undefined,
-        };
+        return this.redactFactoryCommentsForActor(actor, snapshot, workingProject);
       }
       // Staff and admin inspecting a customer's submitted snapshot still see live factory sharing & comments.
       return {
@@ -1118,41 +1133,18 @@ export class SqliteTechPackStore
     return workingProject;
   }
 
+  async getProjectById(actor: ActorIdentity, projectId: string): Promise<TechPackProject> {
+    const { project: workingProject } = await this.loadStoredProject(projectId);
+    const latestSub = await this.getLatestSubmissionRowAsync(projectId);
+    return this.authorizeAndResolveReadableProject(actor, workingProject, latestSub);
+  }
+
   async getProjectDetail(actor: ActorIdentity, projectId: string): Promise<ProjectDetailRecord> {
     const { project: workingProject } = await this.loadStoredProject(projectId);
 
     if (actor.role === 'factory') {
       const latestSub = await this.getLatestSubmissionRowAsync(projectId);
-      const hasSubmission = latestSub !== null;
-
-      if (!identityAccessService.canReadProject(actor, workingProject, hasSubmission)) {
-        await this.recordEvent({
-          actorUserId: actor.userId,
-          actorRole: actor.role,
-          organizationId: actor.organizationId,
-          action: 'auth.unauthorized_rejected',
-          targetProjectId: projectId,
-          summary: `Rejected unauthorized read attempt by ${actor.userId} (${actor.role}) on project ${projectId}`,
-          metadata: { projectOrganizationId: workingProject.organizationId },
-        });
-        throw new AuthorizationError(
-          `Access denied: role "${actor.role}" in organization "${actor.organizationId}" cannot access private project "${projectId}".`,
-        );
-      }
-
-      if (!latestSub) {
-        throw new AuthorizationError('Access denied: no submitted snapshot is available for staff inspection.');
-      }
-
-      const submittedSnapshot = migrateProjectSchema(JSON.parse(latestSub.immutable_payload_json));
-      const project: TechPackProject = {
-        ...submittedSnapshot,
-        lifecycleState: latestSub.review_status === 'pending_staff_review' ? 'submitted' : 'reviewed',
-        factoryComments: (workingProject.factoryComments ?? []).filter(
-          (comment) => comment.factoryOrganizationId === actor.organizationId,
-        ),
-        sharedWithFactoryOrganizationIds: undefined,
-      };
+      const project = await this.authorizeAndResolveReadableProject(actor, workingProject, latestSub, false);
       return { project, revisions: [], submissions: [] };
     }
 
@@ -1178,42 +1170,7 @@ export class SqliteTechPackStore
           .all<SubmissionRow>();
 
     const latestSub = submissionRows[0] ?? null;
-    const hasSubmission = latestSub !== null;
-
-    if (!identityAccessService.canReadProject(actor, workingProject, hasSubmission)) {
-      await this.recordEvent({
-        actorUserId: actor.userId,
-        actorRole: actor.role,
-        organizationId: actor.organizationId,
-        action: 'auth.unauthorized_rejected',
-        targetProjectId: projectId,
-        summary: `Rejected unauthorized read attempt by ${actor.userId} (${actor.role}) on project ${projectId}`,
-        metadata: { projectOrganizationId: workingProject.organizationId },
-      });
-      throw new AuthorizationError(
-        `Access denied: role "${actor.role}" in organization "${actor.organizationId}" cannot access private project "${projectId}".`,
-      );
-    }
-
-    let project: TechPackProject;
-    if (!canReadDraft) {
-      if (
-        !latestSub ||
-        !('immutable_payload_json' in latestSub) ||
-        typeof latestSub.immutable_payload_json !== 'string'
-      ) {
-        throw new AuthorizationError('Access denied: no submitted snapshot is available for staff inspection.');
-      }
-      const submittedSnapshot = migrateProjectSchema(JSON.parse(latestSub.immutable_payload_json));
-      project = {
-        ...submittedSnapshot,
-        lifecycleState: latestSub.review_status === 'pending_staff_review' ? 'submitted' : 'reviewed',
-        sharedWithFactoryOrganizationIds: workingProject.sharedWithFactoryOrganizationIds,
-        factoryComments: workingProject.factoryComments,
-      };
-    } else {
-      project = workingProject;
-    }
+    const project = await this.authorizeAndResolveReadableProject(actor, workingProject, latestSub, canReadDraft);
 
     const submissions = submissionRows.map(parseSubmissionSummaryRow);
     const revisions = await this.listRevisionSummariesForAuthorizedProject(actor, project);
@@ -5053,51 +5010,12 @@ export class SqliteTechPackStore
 
       const canReadDraft = identityAccessService.canReadWorkingDraft(actor, workingProject);
       const latestSub = !canReadDraft ? (latestSubmissionsByProjectId.get(projectId) ?? null) : null;
-      const hasSubmission = latestSub !== null;
-
-      if (!identityAccessService.canReadProject(actor, workingProject, hasSubmission)) {
-        await this.recordEvent({
-          actorUserId: actor.userId,
-          actorRole: actor.role,
-          organizationId: actor.organizationId,
-          action: 'auth.unauthorized_rejected',
-          targetProjectId: projectId,
-          summary: `Rejected unauthorized read attempt by ${actor.userId} (${actor.role}) on project ${projectId}`,
-          metadata: { projectOrganizationId: workingProject.organizationId },
-        });
-        throw new AuthorizationError(
-          `Access denied: role "${actor.role}" in organization "${actor.organizationId}" cannot access private project "${projectId}".`,
-        );
-      }
-
-      let resolvedProject: TechPackProject;
-      if (!canReadDraft) {
-        if (!latestSub) {
-          throw new AuthorizationError('Access denied: no submitted snapshot is available for staff inspection.');
-        }
-        const submittedSnapshot = migrateProjectSchema(JSON.parse(latestSub.immutable_payload_json));
-        const snapshot: TechPackProject = {
-          ...submittedSnapshot,
-          lifecycleState: latestSub.review_status === 'pending_staff_review' ? 'submitted' : 'reviewed',
-        };
-        if (actor.role === 'factory') {
-          resolvedProject = {
-            ...snapshot,
-            factoryComments: (workingProject.factoryComments ?? []).filter(
-              (comment) => comment.factoryOrganizationId === actor.organizationId,
-            ),
-            sharedWithFactoryOrganizationIds: undefined,
-          };
-        } else {
-          resolvedProject = {
-            ...snapshot,
-            sharedWithFactoryOrganizationIds: workingProject.sharedWithFactoryOrganizationIds,
-            factoryComments: workingProject.factoryComments,
-          };
-        }
-      } else {
-        resolvedProject = workingProject;
-      }
+      const resolvedProject = await this.authorizeAndResolveReadableProject(
+        actor,
+        workingProject,
+        latestSub,
+        canReadDraft,
+      );
 
       resolvedItems.push({
         project: resolvedProject,
@@ -5798,16 +5716,7 @@ export class SqliteTechPackStore
           throw new NotFoundError(`Requested submitted project snapshot "${targetSub.id}" was not found.`);
         }
         const parsedSubmissionProject = migrateProjectSchema(JSON.parse(subPayloadJson));
-        targetProject =
-          actor.role === 'factory'
-            ? {
-                ...parsedSubmissionProject,
-                factoryComments: (rawLiveProject.factoryComments ?? []).filter(
-                  (comment) => comment.factoryOrganizationId === actor.organizationId,
-                ),
-                sharedWithFactoryOrganizationIds: undefined,
-              }
-            : parsedSubmissionProject;
+        targetProject = this.redactFactoryCommentsForActor(actor, parsedSubmissionProject, rawLiveProject);
         useProvidedProject = true;
       } else if (effectiveSourceType === 'revision_snapshot') {
         const targetRev = effectiveSourceReferenceId
