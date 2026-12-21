@@ -33,7 +33,11 @@ function preloadEditorCode(): Plugin {
           return visited;
         };
 
-        const editor = chunks.find((chunk) => chunk.facadeModuleId?.endsWith('/src/components/ProjectWorkspace.tsx'));
+        const isProjectWorkspace = (id: string | null | undefined) =>
+          typeof id === 'string' && /[\\/]src[\\/]components[\\/]ProjectWorkspace\.tsx$/.test(id);
+        const editor = chunks.find(
+          (chunk) => isProjectWorkspace(chunk.facadeModuleId) || chunk.moduleIds.some((id) => isProjectWorkspace(id)),
+        );
         if (!editor) throw new Error('preload-editor-code: the editor chunk was not found.');
         const start = collectStaticGraph(chunks.filter((chunk) => chunk.isEntry).map((chunk) => chunk.fileName));
         const editorGraph = collectStaticGraph([editor.fileName]);
@@ -58,9 +62,13 @@ export default defineConfig(() => {
     build: {
       rolldownOptions: {
         output: {
-          // Everything the first screen needs in one file instead of about 25 (Plan 2, Task 2).
+          // Everything the first screen needs in one file instead of about 25 (Plan 2, Task 2),
+          // and consolidate ProjectWorkspace's remaining static graph into one editor-shell chunk.
           codeSplitting: {
-            groups: [{ name: 'studio-start', tags: ['$initial' as const] }],
+            groups: [
+              { name: 'studio-start', tags: ['$initial' as const] },
+              { name: 'editor-shell', test: /[\\/]src[\\/]components[\\/]ProjectWorkspace\.tsx$/ },
+            ],
           },
         },
       },
