@@ -619,9 +619,9 @@ test('Migration 0013 runs cleanly on an existing pre-0013 SQLite database and pr
   }
 });
 
-test('Migration 0014 adds project_item_code to project_library_links and backfills existing material and colorway links', async () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-migration-0014-'));
-  const dbPath = path.join(tmpDir, 'pre-0014.sqlite');
+test('Migration 0017 adds project_item_code to project_library_links and backfills existing material, colorway, and POM links', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-migration-0017-'));
+  const dbPath = path.join(tmpDir, 'pre-0017.sqlite');
   const driver = new NodeSqliteD1Driver(dbPath);
   try {
     driver.exec(`
@@ -633,11 +633,11 @@ test('Migration 0014 adds project_item_code to project_library_links and backfil
     `);
 
     const migDir = path.resolve(process.cwd(), 'migrations');
-    const upTo0013 = fs
+    const upTo0016 = fs
       .readdirSync(migDir)
-      .filter((f) => /^\d{4}_.*\.sql$/.test(f) && f <= '0013_shared_material_library.sql')
+      .filter((f) => /^\d{4}_.*\.sql$/.test(f) && f < '0017_')
       .sort();
-    for (const file of upTo0013) {
+    for (const file of upTo0016) {
       driver.exec(fs.readFileSync(path.join(migDir, file), 'utf8'));
       const version = file.slice(0, -4);
       driver
@@ -649,11 +649,12 @@ test('Migration 0014 adds project_item_code to project_library_links and backfil
     const now = new Date().toISOString();
     const actor = DEV_FIXTURE_IDENTITIES.customer_alpha;
     const payload = {
-      id: 'proj_legacy_0014',
+      id: 'proj_legacy_0017',
       organizationId: actor.organizationId,
       style: { styleCode: 'LEG-100', styleName: 'Legacy Backfill Hoodie', categoryId: 'hoodies_sweatshirts' },
       materials: [{ id: 'mat_leg_1', materialCode: 'FAB-LEG-01', libraryItemId: 'libmat_leg_1', syncMode: 'linked' }],
       colorways: [{ id: 'cw_leg_1', code: 'CW-LEG-01', libraryItemId: 'libcw_leg_1', syncMode: 'linked' }],
+      pointsOfMeasure: [{ id: 'pom_leg_1', pomCode: 'POM-LEG-01', libraryItemId: 'libpom_leg_1', syncMode: 'linked' }],
     };
 
     driver
@@ -664,7 +665,7 @@ test('Migration 0014 adds project_item_code to project_library_links and backfil
         ) VALUES (?, ?, ?, ?, ?, ?, 'draft', 1, ?, ?, ?)`,
       )
       .bind(
-        'proj_legacy_0014',
+        'proj_legacy_0017',
         actor.organizationId,
         actor.userId,
         'LEG-100',
@@ -683,7 +684,7 @@ test('Migration 0014 adds project_item_code to project_library_links and backfil
           project_item_id, linked_version, sync_mode, updated_at
         ) VALUES (?, ?, ?, 'material', ?, ?, 1, 'linked', ?)`,
       )
-      .bind('plink_leg_mat', actor.organizationId, 'proj_legacy_0014', 'libmat_leg_1', 'mat_leg_1', now)
+      .bind('plink_leg_mat', actor.organizationId, 'proj_legacy_0017', 'libmat_leg_1', 'mat_leg_1', now)
       .runSync();
 
     driver
@@ -693,12 +694,22 @@ test('Migration 0014 adds project_item_code to project_library_links and backfil
           project_item_id, linked_version, sync_mode, updated_at
         ) VALUES (?, ?, ?, 'colorway', ?, ?, 1, 'linked', ?)`,
       )
-      .bind('plink_leg_cw', actor.organizationId, 'proj_legacy_0014', 'libcw_leg_1', 'cw_leg_1', now)
+      .bind('plink_leg_cw', actor.organizationId, 'proj_legacy_0017', 'libcw_leg_1', 'cw_leg_1', now)
       .runSync();
 
-    // Run migrations including 0014_project_library_links_item_code.sql
+    driver
+      .prepare(
+        `INSERT INTO project_library_links (
+          id, organization_id, project_id, item_type, library_item_id,
+          project_item_id, linked_version, sync_mode, updated_at
+        ) VALUES (?, ?, ?, 'pom', ?, ?, 1, 'linked', ?)`,
+      )
+      .bind('plink_leg_pom', actor.organizationId, 'proj_legacy_0017', 'libpom_leg_1', 'pom_leg_1', now)
+      .runSync();
+
+    // Run migrations including 0017_project_library_links_item_code.sql
     const applied = runSynchronousMigrations(driver);
-    assert.ok(applied.includes('0014_project_library_links_item_code'));
+    assert.ok(applied.includes('0017_project_library_links_item_code'));
 
     const rows = driver
       .prepare('SELECT id, item_type, project_item_code FROM project_library_links ORDER BY id ASC')
@@ -707,6 +718,7 @@ test('Migration 0014 adds project_item_code to project_library_links and backfil
     assert.deepEqual(rows, [
       { id: 'plink_leg_cw', item_type: 'colorway', project_item_code: 'CW-LEG-01' },
       { id: 'plink_leg_mat', item_type: 'material', project_item_code: 'FAB-LEG-01' },
+      { id: 'plink_leg_pom', item_type: 'pom', project_item_code: 'POM-LEG-01' },
     ]);
 
     const store = new SqliteTechPackStore(driver);
@@ -716,6 +728,9 @@ test('Migration 0014 adds project_item_code to project_library_links and backfil
     const cwWhereUsed = await store.getLibraryItemWhereUsed(actor, 'libcw_leg_1', 'colorway');
     assert.equal(cwWhereUsed.length, 1);
     assert.equal(cwWhereUsed[0].projectItemCode, 'CW-LEG-01');
+    const pomWhereUsed = await store.getLibraryItemWhereUsed(actor, 'libpom_leg_1', 'pom');
+    assert.equal(pomWhereUsed.length, 1);
+    assert.equal(pomWhereUsed[0].projectItemCode, 'POM-LEG-01');
   } finally {
     driver.close?.();
     fs.rmSync(tmpDir, { recursive: true, force: true });
