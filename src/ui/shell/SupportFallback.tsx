@@ -1,6 +1,7 @@
 import { Check, Copy, ExternalLink, Mail } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '../components/Button';
+import { StatusMessage } from '../components/StatusMessage';
 import { HELP_COPY } from './helpContent';
 import { copyTextToClipboard, getSupportEmail, getSupportUrl, isExternalSupportUrl } from './supportLink';
 
@@ -23,15 +24,30 @@ export function SupportFallback({ configuredUrl, compact = false, linkLabel }: S
   const external = isExternalSupportUrl(supportUrl);
   const supportEmail = getSupportEmail(configuredUrl);
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'fallback'>('idle');
+  const [statusAnnouncement, setStatusAnnouncement] = useState<{ message: string | null; key: number }>({
+    message: null,
+    key: 0,
+  });
 
   const handleCopyEmail = async () => {
     if (!supportEmail) return;
     const copied = await copyTextToClipboard(supportEmail);
     setCopyState(copied ? 'copied' : 'fallback');
+    setStatusAnnouncement((prev) => ({
+      message: copied ? HELP_COPY.emailCopiedStatus : HELP_COPY.emailManualCopyStatus,
+      key: prev.key + 1,
+    }));
   };
 
   return (
     <div className={`flex flex-col ${compact ? 'gap-2' : 'gap-3'}`}>
+      <StatusMessage
+        message={statusAnnouncement.message}
+        messageKey={statusAnnouncement.key}
+        tone="info"
+        visuallyHidden
+        testId="support-fallback-copy-status"
+      />
       <div className="flex flex-wrap items-center gap-2">
         {supportEmail && (
           <Button
