@@ -21,6 +21,7 @@ import type { ID1CompatibleSqlDriver } from './cloudStorageAbstraction';
 
 export const SESSION_COOKIE_NAME = 'run_tp_session';
 export const DEFAULT_SESSION_TTL_HOURS = Math.max(1, Number.parseInt(process.env.SESSION_TTL_HOURS || '24', 10) || 24);
+export const DEFAULT_SESSION_LAST_ACTIVE_THROTTLE_MS = 5 * 60 * 1000;
 export const DEFAULT_INVITATION_TTL_HOURS = Math.max(
   1,
   Number.parseInt(process.env.INVITATION_TTL_HOURS || '72', 10) || 72,
@@ -549,6 +550,7 @@ export class AccountSessionService {
   public readonly rateLimiter: AuthRateLimiter;
   public readonly ipRateLimiter: AuthRateLimiter;
   private readonly env: NodeJS.ProcessEnv;
+  private readonly lastActiveThrottleMs: number;
 
   constructor(
     private readonly driver: ID1CompatibleSqlDriver,
@@ -557,12 +559,18 @@ export class AccountSessionService {
       rateLimiter?: AuthRateLimiter;
       ipRateLimiter?: AuthRateLimiter;
       env?: NodeJS.ProcessEnv;
+      lastActiveThrottleMs?: number;
     },
   ) {
     this.env = options?.env ?? process.env;
     this.emailAdapter = options?.emailAdapter ?? new SqliteDevEmailCaptureAdapter(driver, this.env);
     this.rateLimiter = options?.rateLimiter ?? new AuthRateLimiter(6, 60_000, 10_000);
     this.ipRateLimiter = options?.ipRateLimiter ?? new AuthRateLimiter(20, 60_000, 10_000);
+    const rawThrottleMs = options?.lastActiveThrottleMs;
+    this.lastActiveThrottleMs =
+      typeof rawThrottleMs === 'number' && Number.isFinite(rawThrottleMs)
+        ? Math.max(0, rawThrottleMs)
+        : DEFAULT_SESSION_LAST_ACTIVE_THROTTLE_MS;
   }
 
   private async recordAudit(event: {
@@ -1348,6 +1356,7 @@ export class AccountSessionService {
           s.csrf_token,
           s.expires_at,
           s.revoked_at,
+          s.last_active_at,
           u.id as user_id,
           u.email,
           u.display_name,
@@ -1367,6 +1376,7 @@ export class AccountSessionService {
         csrf_token: string;
         expires_at: string;
         revoked_at: string | null;
+        last_active_at: string | null;
         user_id: string;
         email: string;
         display_name: string;
@@ -1386,10 +1396,11 @@ export class AccountSessionService {
       return null;
     }
 
-    if (new Date(row.expires_at).getTime() <= Date.now()) {
+    const nowMs = Date.now();
+    if (new Date(row.expires_at).getTime() <= nowMs) {
       await this.driver
         .prepare('UPDATE sessions SET revoked_at = ? WHERE id = ?')
-        .bind(new Date().toISOString(), row.session_id)
+        .bind(new Date(nowMs).toISOString(), row.session_id)
         .run();
       return null;
     }
@@ -1398,8 +1409,14 @@ export class AccountSessionService {
       return null;
     }
 
-    const nowIso = new Date().toISOString();
-    await this.driver.prepare('UPDATE sessions SET last_active_at = ? WHERE id = ?').bind(nowIso, row.session_id).run();
+    const lastActiveMs = row.last_active_at ? Date.parse(row.last_active_at) : Number.NaN;
+    if (!Number.isFinite(lastActiveMs) || nowMs - lastActiveMs >= this.lastActiveThrottleMs) {
+      const nowIso = new Date(nowMs).toISOString();
+      await this.driver
+        .prepare('UPDATE sessions SET last_active_at = ? WHERE id = ?')
+        .bind(nowIso, row.session_id)
+        .run();
+    }
 
     return {
       actor: {
