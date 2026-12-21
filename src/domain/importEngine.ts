@@ -395,7 +395,7 @@ export function inspectXlsxXmlBounds(buffer: Buffer): void {
     }
 
     if (isCommentsXml) {
-      if (/__proto__/i.test(xmlText) || /(?:^|["'{,\s])(?:constructor|prototype)\s*["']?\s*:/i.test(xmlText)) {
+      if (/__proto__/i.test(xmlText) || /(?:^|["'{,\s])(?:constructor|prototype)\s*(?:["']\s*)?:/i.test(xmlText)) {
         throw new Error('Security rejection: .xlsx comment XML contains prohibited prototype-pollution key.');
       }
     }

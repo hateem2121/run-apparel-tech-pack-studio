@@ -13,6 +13,9 @@ import type { ActorIdentity, IBackupRestoreService } from './contracts';
  * Works identically in browser and Node/Cloudflare Workers without requiring native OpenSSL.
  */
 function computeDeterministicChecksum(payload: string): string {
+  if (typeof payload !== 'string') {
+    throw new TypeError('Invalid checksum payload: expected string.');
+  }
   let h1 = 0xdeadbeef ^ payload.length;
   let h2 = 0x41c6ce57 ^ payload.length;
   for (let i = 0; i < payload.length; i++) {
