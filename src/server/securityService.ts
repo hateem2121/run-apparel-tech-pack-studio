@@ -35,6 +35,7 @@ import type { ID1CompatibleSqlDriver } from './cloudStorageAbstraction';
 
 export const SESSION_COOKIE_NAME = 'run_tp_session';
 export const DEFAULT_SESSION_TTL_HOURS = Math.max(1, Number.parseInt(process.env.SESSION_TTL_HOURS || '24', 10) || 24);
+export const DEFAULT_SESSION_LAST_ACTIVE_THROTTLE_MS = 5 * 60 * 1000;
 export const DEFAULT_INVITATION_TTL_HOURS = Math.max(
   1,
   Number.parseInt(process.env.INVITATION_TTL_HOURS || '72', 10) || 72,
@@ -88,6 +89,19 @@ type InspectedInvitationSqlRow = Pick<
   InvitationSqlRow,
   'id' | 'email' | 'role' | 'brand_role' | 'organization_id' | 'organization_name' | 'status' | 'expires_at'
 >;
+
+type BrandMemberRow = {
+  id: string;
+  email: string;
+  display_name: string;
+  role: WorkspaceRole;
+  brand_role?: string | null;
+  status: 'active' | 'suspended' | 'pending_activation';
+  is_org_owner?: number;
+  created_at: string;
+  last_login_at: string | null;
+  organization_id: string;
+};
 
 const INVITATION_SELECT_COLUMNS =
   'id, email, role, brand_role, organization_id, organization_name, invited_by_user_id, status, expires_at, accepted_at, accepted_by_user_id, created_at';
@@ -551,6 +565,7 @@ export class AccountSessionService {
   public readonly ipRateLimiter: AuthRateLimiter;
   public readonly signupIpRateLimiter: AuthRateLimiter;
   private readonly env: NodeJS.ProcessEnv;
+  private readonly lastActiveThrottleMs: number;
 
   constructor(
     private readonly driver: ID1CompatibleSqlDriver,
@@ -560,6 +575,7 @@ export class AccountSessionService {
       ipRateLimiter?: AuthRateLimiter;
       signupIpRateLimiter?: AuthRateLimiter;
       env?: NodeJS.ProcessEnv;
+      lastActiveThrottleMs?: number;
     },
   ) {
     this.env = options?.env ?? process.env;
@@ -567,6 +583,11 @@ export class AccountSessionService {
     this.rateLimiter = options?.rateLimiter ?? new AuthRateLimiter(6, 60_000, 10_000);
     this.ipRateLimiter = options?.ipRateLimiter ?? new AuthRateLimiter(20, 60_000, 10_000);
     this.signupIpRateLimiter = options?.signupIpRateLimiter ?? new AuthRateLimiter(5, 60_000, 10_000);
+    const rawThrottleMs = options?.lastActiveThrottleMs;
+    this.lastActiveThrottleMs =
+      typeof rawThrottleMs === 'number' && Number.isFinite(rawThrottleMs)
+        ? Math.max(0, rawThrottleMs)
+        : DEFAULT_SESSION_LAST_ACTIVE_THROTTLE_MS;
   }
 
   private async recordAudit(event: {
@@ -1488,6 +1509,7 @@ export class AccountSessionService {
           s.csrf_token,
           s.expires_at,
           s.revoked_at,
+          s.last_active_at,
           u.id as user_id,
           u.email,
           u.display_name,
@@ -1512,6 +1534,7 @@ export class AccountSessionService {
         csrf_token: string;
         expires_at: string;
         revoked_at: string | null;
+        last_active_at: string | null;
         user_id: string;
         email: string;
         display_name: string;
@@ -1535,10 +1558,11 @@ export class AccountSessionService {
       return null;
     }
 
-    if (new Date(row.expires_at).getTime() <= Date.now()) {
+    const nowMs = Date.now();
+    if (new Date(row.expires_at).getTime() <= nowMs) {
       await this.driver
         .prepare('UPDATE sessions SET revoked_at = ? WHERE id = ?')
-        .bind(new Date().toISOString(), row.session_id)
+        .bind(new Date(nowMs).toISOString(), row.session_id)
         .run();
       return null;
     }
@@ -1547,8 +1571,14 @@ export class AccountSessionService {
       return null;
     }
 
-    const nowIso = new Date().toISOString();
-    await this.driver.prepare('UPDATE sessions SET last_active_at = ? WHERE id = ?').bind(nowIso, row.session_id).run();
+    const lastActiveMs = row.last_active_at ? Date.parse(row.last_active_at) : Number.NaN;
+    if (!Number.isFinite(lastActiveMs) || nowMs - lastActiveMs >= this.lastActiveThrottleMs) {
+      const nowIso = new Date(nowMs).toISOString();
+      await this.driver
+        .prepare('UPDATE sessions SET last_active_at = ? WHERE id = ?')
+        .bind(nowIso, row.session_id)
+        .run();
+    }
 
     const billingReadOnly =
       row.role === 'customer' &&
@@ -2344,6 +2374,59 @@ export class AccountSessionService {
     return mapInvitationRow(row, { status: 'cancelled' });
   }
 
+  private async fetchBrandMemberRow(userId: string): Promise<BrandMemberRow | null> {
+    const row = await this.driver
+      .prepare(
+        `SELECT id, email, display_name, role, brand_role, status, is_org_owner, created_at, last_login_at, organization_id
+         FROM users WHERE id = ?`,
+      )
+      .bind(userId)
+      .first<BrandMemberRow>();
+    return row ?? null;
+  }
+
+  private async assertBrandMemberTarget(
+    actor: ActorIdentity,
+    targetUserId: string,
+    target: BrandMemberRow | null,
+    options: {
+      crossOrgAuditSummary: string;
+      crossOrgErrorMessage: string;
+      ownerProtection?: {
+        auditSummary: string;
+        auditMetadata?: Record<string, unknown>;
+        errorMessage: string;
+      };
+    },
+  ): Promise<BrandMemberRow> {
+    if (!target) {
+      throw new Error(`Team member "${targetUserId}" not found.`);
+    }
+    if (target.organization_id !== actor.organizationId || target.role !== 'customer') {
+      await this.recordAudit({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'auth.unauthorized_rejected',
+        summary: options.crossOrgAuditSummary,
+        metadata: { targetUserId },
+      });
+      throw new AuthorizationError(options.crossOrgErrorMessage);
+    }
+    if (options.ownerProtection && (target.id === actor.userId || Number(target.is_org_owner ?? 0) === 1)) {
+      await this.recordAudit({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'auth.unauthorized_rejected',
+        summary: options.ownerProtection.auditSummary,
+        metadata: { targetUserId, ...options.ownerProtection.auditMetadata },
+      });
+      throw new AuthorizationError(options.ownerProtection.errorMessage);
+    }
+    return target;
+  }
+
   /**
    * Owner-only: Changes an active non-owner brand teammate's role between `editor` and `viewer`.
    * Blocks self-demotion, owner demotion, and cross-organization changes.
@@ -2373,52 +2456,20 @@ export class AccountSessionService {
     }
     const nextBrandRole: BrandRole = requested;
 
-    const target = await this.driver
-      .prepare(
-        `SELECT id, email, display_name, role, brand_role, status, is_org_owner, created_at, last_login_at, organization_id
-         FROM users WHERE id = ?`,
-      )
-      .bind(targetUserId)
-      .first<{
-        id: string;
-        email: string;
-        display_name: string;
-        role: WorkspaceRole;
-        brand_role?: string | null;
-        status: 'active' | 'suspended' | 'pending_activation';
-        is_org_owner?: number;
-        created_at: string;
-        last_login_at: string | null;
-        organization_id: string;
-      }>();
-
-    if (!target) {
-      throw new Error(`Team member "${targetUserId}" not found.`);
-    }
-    if (target.organization_id !== actor.organizationId || target.role !== 'customer') {
-      await this.recordAudit({
-        actorUserId: actor.userId,
-        actorRole: actor.role,
-        organizationId: actor.organizationId,
-        action: 'auth.unauthorized_rejected',
-        summary: `Rejected cross-organization member role change (${targetUserId}) by ${actor.userId}`,
-        metadata: { targetUserId },
-      });
-      throw new AuthorizationError('You can only manage teammates within your own brand workspace.');
-    }
-    if (target.id === actor.userId || Number(target.is_org_owner ?? 0) === 1) {
-      await this.recordAudit({
-        actorUserId: actor.userId,
-        actorRole: actor.role,
-        organizationId: actor.organizationId,
-        action: 'auth.unauthorized_rejected',
-        summary: `Blocked brand owner self-demotion attempt by ${actor.userId}`,
-        metadata: { targetUserId, requestedBrandRole: nextBrandRole },
-      });
-      throw new AuthorizationError(
-        'You cannot demote the brand owner. Transfer ownership to another active teammate first.',
-      );
-    }
+    const target = await this.assertBrandMemberTarget(
+      actor,
+      targetUserId,
+      await this.fetchBrandMemberRow(targetUserId),
+      {
+        crossOrgAuditSummary: `Rejected cross-organization member role change (${targetUserId}) by ${actor.userId}`,
+        crossOrgErrorMessage: 'You can only manage teammates within your own brand workspace.',
+        ownerProtection: {
+          auditSummary: `Blocked brand owner self-demotion attempt by ${actor.userId}`,
+          auditMetadata: { requestedBrandRole: nextBrandRole },
+          errorMessage: 'You cannot demote the brand owner. Transfer ownership to another active teammate first.',
+        },
+      },
+    );
     if (target.status !== 'active') {
       throw new Error('Only active teammates can have their role changed.');
     }
@@ -2460,52 +2511,20 @@ export class AccountSessionService {
   async removeBrandMember(actor: ActorIdentity, targetUserId: string): Promise<TeamMemberSummary> {
     await this.verifyActiveBrandOwner(actor);
 
-    const target = await this.driver
-      .prepare(
-        `SELECT id, email, display_name, role, brand_role, status, is_org_owner, created_at, last_login_at, organization_id
-         FROM users WHERE id = ?`,
-      )
-      .bind(targetUserId)
-      .first<{
-        id: string;
-        email: string;
-        display_name: string;
-        role: WorkspaceRole;
-        brand_role?: string | null;
-        status: 'active' | 'suspended' | 'pending_activation';
-        is_org_owner?: number;
-        created_at: string;
-        last_login_at: string | null;
-        organization_id: string;
-      }>();
-
-    if (!target) {
-      throw new Error(`Team member "${targetUserId}" not found.`);
-    }
-    if (target.organization_id !== actor.organizationId || target.role !== 'customer') {
-      await this.recordAudit({
-        actorUserId: actor.userId,
-        actorRole: actor.role,
-        organizationId: actor.organizationId,
-        action: 'auth.unauthorized_rejected',
-        summary: `Rejected cross-organization member removal (${targetUserId}) by ${actor.userId}`,
-        metadata: { targetUserId },
-      });
-      throw new AuthorizationError('You can only remove teammates from your own brand workspace.');
-    }
-    if (target.id === actor.userId || Number(target.is_org_owner ?? 0) === 1) {
-      await this.recordAudit({
-        actorUserId: actor.userId,
-        actorRole: actor.role,
-        organizationId: actor.organizationId,
-        action: 'auth.unauthorized_rejected',
-        summary: `Blocked brand owner self-removal attempt by ${actor.userId}`,
-        metadata: { targetUserId },
-      });
-      throw new AuthorizationError(
-        'You cannot remove yourself as brand owner. Transfer ownership to another active teammate first.',
-      );
-    }
+    const target = await this.assertBrandMemberTarget(
+      actor,
+      targetUserId,
+      await this.fetchBrandMemberRow(targetUserId),
+      {
+        crossOrgAuditSummary: `Rejected cross-organization member removal (${targetUserId}) by ${actor.userId}`,
+        crossOrgErrorMessage: 'You can only remove teammates from your own brand workspace.',
+        ownerProtection: {
+          auditSummary: `Blocked brand owner self-removal attempt by ${actor.userId}`,
+          errorMessage:
+            'You cannot remove yourself as brand owner. Transfer ownership to another active teammate first.',
+        },
+      },
+    );
 
     const nowIso = new Date().toISOString();
     await this.driver.batch([
@@ -2553,61 +2572,15 @@ export class AccountSessionService {
       throw new Error('Choose another active teammate to transfer brand ownership to.');
     }
 
-    const [currentOwner, target] = await Promise.all([
-      this.driver
-        .prepare(
-          `SELECT id, email, display_name, role, brand_role, status, is_org_owner, created_at, last_login_at, organization_id
-           FROM users WHERE id = ?`,
-        )
-        .bind(actor.userId)
-        .first<{
-          id: string;
-          email: string;
-          display_name: string;
-          role: WorkspaceRole;
-          brand_role?: string | null;
-          status: 'active' | 'suspended' | 'pending_activation';
-          is_org_owner?: number;
-          created_at: string;
-          last_login_at: string | null;
-          organization_id: string;
-        }>(),
-      this.driver
-        .prepare(
-          `SELECT id, email, display_name, role, brand_role, status, is_org_owner, created_at, last_login_at, organization_id
-           FROM users WHERE id = ?`,
-        )
-        .bind(targetUserId.trim())
-        .first<{
-          id: string;
-          email: string;
-          display_name: string;
-          role: WorkspaceRole;
-          brand_role?: string | null;
-          status: 'active' | 'suspended' | 'pending_activation';
-          is_org_owner?: number;
-          created_at: string;
-          last_login_at: string | null;
-          organization_id: string;
-        }>(),
+    const [currentOwner, targetRow] = await Promise.all([
+      this.fetchBrandMemberRow(actor.userId),
+      this.fetchBrandMemberRow(targetUserId.trim()),
     ]);
 
-    if (!target) {
-      throw new Error(`Team member "${targetUserId}" not found.`);
-    }
-    if (target.organization_id !== actor.organizationId || target.role !== 'customer') {
-      await this.recordAudit({
-        actorUserId: actor.userId,
-        actorRole: actor.role,
-        organizationId: actor.organizationId,
-        action: 'auth.unauthorized_rejected',
-        summary: `Rejected cross-organization ownership transfer (${targetUserId}) by ${actor.userId}`,
-        metadata: { targetUserId },
-      });
-      throw new AuthorizationError(
-        'You can only transfer ownership to an active teammate in your own brand workspace.',
-      );
-    }
+    const target = await this.assertBrandMemberTarget(actor, targetUserId, targetRow, {
+      crossOrgAuditSummary: `Rejected cross-organization ownership transfer (${targetUserId}) by ${actor.userId}`,
+      crossOrgErrorMessage: 'You can only transfer ownership to an active teammate in your own brand workspace.',
+    });
     if (target.status !== 'active') {
       throw new Error('Ownership can only be transferred to an active teammate.');
     }

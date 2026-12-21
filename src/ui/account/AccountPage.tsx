@@ -1,5 +1,6 @@
 import { Check } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { Form } from 'react-aria-components';
 import type { BrandRole } from '../../domain/schemas';
 import { ApiRequestError, techPackApiClient } from '../../services/apiClient';
 import type {
@@ -82,6 +83,7 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
   const [seatLimitPrompt, setSeatLimitPrompt] = useState<string | null>(null);
   const billingSectionRef = useRef<HTMLElement>(null);
   const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteEmailError, setInviteEmailError] = useState<string | null>(null);
   const [inviteBrandRole, setInviteBrandRole] = useState<'editor' | 'viewer'>('editor');
   const [inviteBusy, setInviteBusy] = useState(false);
   const [memberActionBusyId, setMemberActionBusyId] = useState<string | null>(null);
@@ -90,6 +92,7 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
   const [copiedInviteLink, setCopiedInviteLink] = useState(false);
   const [confirmRemoveMember, setConfirmRemoveMember] = useState<TeamMemberSummary | null>(null);
   const [confirmTransferMember, setConfirmTransferMember] = useState<TeamMemberSummary | null>(null);
+  const teamHeadingRef = useRef<HTMLHeadingElement>(null);
 
   const activeSeatCount = teamMembers.filter((member) => member.status === 'active').length;
 
@@ -224,12 +227,15 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
     billingSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
-  const handleInviteTeammate = async () => {
+  const handleInviteTeammate = async (event: FormEvent) => {
+    event.preventDefault();
     const email = inviteEmail.trim();
     if (!email.includes('@')) {
-      setMessage({ tone: 'error', text: 'Enter a valid teammate email address.' });
+      setInviteEmailError('Enter a valid teammate email address.');
+      setMessage(null);
       return;
     }
+    setInviteEmailError(null);
     setInviteBusy(true);
     setMessage(null);
     setSeatLimitPrompt(null);
@@ -328,6 +334,9 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
         text: `${target.displayName} was removed and signed out of all active sessions.`,
       });
       await Promise.all([loadTeam(), loadBilling()]);
+      requestAnimationFrame(() => {
+        teamHeadingRef.current?.focus();
+      });
     } catch (err) {
       setMessage({
         tone: 'error',
@@ -355,6 +364,9 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
       } else {
         await loadTeam();
       }
+      requestAnimationFrame(() => {
+        teamHeadingRef.current?.focus();
+      });
     } catch (err) {
       setMessage({
         tone: 'error',
@@ -700,7 +712,12 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
             >
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="flex flex-col gap-1">
-                  <h2 id="account-team" className="text-body font-semibold">
+                  <h2
+                    id="account-team"
+                    ref={teamHeadingRef}
+                    tabIndex={-1}
+                    className="text-body font-semibold outline-hidden"
+                  >
                     Your team ({actor.organizationName})
                   </h2>
                   <p className="text-label text-muted">
@@ -777,6 +794,7 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
                                   variant="secondary"
                                   isDisabled={isRowBusy}
                                   data-testid={`btn-transfer-ownership-${member.id}`}
+                                  aria-label={`Transfer ownership to ${member.displayName}`}
                                   onPress={() => setConfirmTransferMember(member)}
                                 >
                                   Transfer ownership
@@ -786,6 +804,7 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
                                   variant="quiet"
                                   isDisabled={isRowBusy}
                                   data-testid={`btn-remove-member-${member.id}`}
+                                  aria-label={`Remove ${member.displayName}`}
                                   onPress={() => setConfirmRemoveMember(member)}
                                 >
                                   Remove
@@ -800,40 +819,47 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
 
                   {actor.isOrgOwner && (
                     <div className="flex flex-col gap-4 border-t border-line pt-4">
-                      <div className="flex flex-wrap items-end gap-3">
+                      <Form
+                        validationBehavior="aria"
+                        onSubmit={(event) => void handleInviteTeammate(event)}
+                        className="flex flex-wrap items-start gap-3"
+                      >
                         <div className="min-w-52 flex-1">
                           <TextField
                             label="Invite a teammate by email"
                             type="email"
                             value={inviteEmail}
-                            onChange={setInviteEmail}
+                            onChange={(value) => {
+                              setInviteEmail(value);
+                              if (inviteEmailError) setInviteEmailError(null);
+                            }}
+                            isInvalid={Boolean(inviteEmailError)}
+                            errorMessage={inviteEmailError}
                             placeholder="colleague@yourbrand.com"
                             inputTestId="brand-invite-email-input"
                           />
                         </div>
-                        <div className="min-w-36">
-                          <Select
-                            label="Role"
-                            value={inviteBrandRole}
-                            isDisabled={inviteBusy}
-                            onChange={(next) => {
-                              if (next === 'editor' || next === 'viewer') {
-                                setInviteBrandRole(next);
-                              }
-                            }}
-                          >
-                            <SelectItem id="editor">Editor</SelectItem>
-                            <SelectItem id="viewer">Viewer</SelectItem>
-                          </Select>
+                        <div className="flex flex-wrap items-end gap-3">
+                          <div className="min-w-36">
+                            <Select
+                              label="Role"
+                              value={inviteBrandRole}
+                              isDisabled={inviteBusy}
+                              onChange={(next) => {
+                                if (next === 'editor' || next === 'viewer') {
+                                  setInviteBrandRole(next);
+                                }
+                              }}
+                            >
+                              <SelectItem id="editor">Editor</SelectItem>
+                              <SelectItem id="viewer">Viewer</SelectItem>
+                            </Select>
+                          </div>
+                          <Button type="submit" isDisabled={inviteBusy} data-testid="btn-send-brand-team-invite">
+                            {inviteBusy ? 'Sending…' : 'Send invite'}
+                          </Button>
                         </div>
-                        <Button
-                          isDisabled={inviteBusy}
-                          data-testid="btn-send-brand-team-invite"
-                          onPress={() => void handleInviteTeammate()}
-                        >
-                          {inviteBusy ? 'Sending…' : 'Send invite'}
-                        </Button>
-                      </div>
+                      </Form>
 
                       {seatLimitPrompt && (
                         <div
@@ -901,6 +927,7 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
                                   size="small"
                                   variant="quiet"
                                   isDisabled={inviteBusy}
+                                  aria-label={`Revoke invitation for ${inv.email}`}
                                   onPress={() => void handleRevokeInvite(inv.id)}
                                 >
                                   Revoke

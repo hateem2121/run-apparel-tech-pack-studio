@@ -6,7 +6,7 @@ import { Button } from '../components/Button';
 import { StatusMessage } from '../components/StatusMessage';
 import { TextField } from '../components/TextField';
 import { ACCOUNT } from '../copy/terms';
-import { getSupportUrl, isExternalSupportUrl } from '../shell/supportLink';
+import { SupportFallback } from '../shell/SupportFallback';
 
 export type EmailDeliveryMode = 'email' | 'development_outbox' | 'unavailable';
 type Mode = 'sign_in' | 'sign_up' | 'reset' | 'invite' | 'first_admin';
@@ -304,19 +304,10 @@ export function ResetForm({
   const [busy, setBusy] = useState(false);
 
   if (emailDeliveryMode === 'unavailable') {
-    const supportUrl = getSupportUrl();
-    const external = isExternalSupportUrl(supportUrl);
     return (
       <div className="space-y-3">
         <p>{ACCOUNT.resetNeedsEmail}</p>
-        <a
-          href={supportUrl}
-          target={external ? '_blank' : undefined}
-          rel={external ? 'noopener noreferrer' : undefined}
-          className="inline-flex min-h-11 items-center font-semibold text-text underline underline-offset-4 decoration-line-control hover:decoration-text focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus"
-        >
-          Contact support
-        </a>
+        <SupportFallback compact />
       </div>
     );
   }

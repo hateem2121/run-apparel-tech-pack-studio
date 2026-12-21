@@ -183,7 +183,7 @@ class IdentityAccessService implements IIdentityAccessService {
     return true;
   }
 
-  private isBrandViewer(actor: ActorIdentity): boolean {
+  isBrandViewer(actor: ActorIdentity): boolean {
     return actor.role === 'customer' && actor.brandRole === 'viewer';
   }
 
