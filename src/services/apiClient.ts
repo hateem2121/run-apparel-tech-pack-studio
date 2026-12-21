@@ -42,6 +42,7 @@ import type {
 } from '../domain/pdfPublishingSchemas';
 import type {
   AuditEvent,
+  MeasurementUnit,
   PortableProjectArchive,
   ProjectAssetCategory,
   ProjectAssetRecord,
@@ -1100,6 +1101,7 @@ export const techPackApiClient = {
       encoding?: 'base64' | 'utf8';
       headerRowIndex?: number;
       assetCategory?: ProjectAssetCategory;
+      defaultMeasurementUnit?: MeasurementUnit | null;
     },
   ) {
     return apiRequest<{

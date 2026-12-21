@@ -117,6 +117,7 @@ import {
   type AuditEvent,
   AuditEventSchema,
   CURRENT_SCHEMA_VERSION,
+  type MeasurementUnit,
   migrateProjectSchema,
   type ProjectRevisionRecord,
   type ProjectRevisionSummary,
@@ -3507,6 +3508,7 @@ export class SqliteTechPackStore
     actor: ActorIdentity,
     projectId: string,
     parsedDoc: ParsedImportDocument,
+    options?: { defaultMeasurementUnit?: MeasurementUnit | null },
   ): Promise<{
     parsedDoc: ParsedImportDocument;
     suggestedMapping: ImportMappingConfiguration;
@@ -3557,13 +3559,14 @@ export class SqliteTechPackStore
       validatedDoc.sheets.find((sheet) => !sheet.isHiddenSheet && sheet.totalRowCount > 0) ??
       validatedDoc.sheets.find((sheet) => !sheet.isHiddenSheet) ??
       validatedDoc.sheets[0];
+    const defaultMeasurementUnit = options?.defaultMeasurementUnit ?? null;
     const suggestedMapping: ImportMappingConfiguration = firstSheet
-      ? proposeColumnMappings({ sheet: firstSheet, project })
+      ? proposeColumnMappings({ sheet: firstSheet, project, defaultMeasurementUnit })
       : {
           targetDomain: validatedDoc.detectedFormat === 'svg' ? 'drawing_svg_or_reference' : 'measurements_pom',
           sheetId: 'sheet_0',
           headerRowIndex: 0,
-          sourceMeasurementUnit: null,
+          sourceMeasurementUnit: validatedDoc.detectedFormat === 'svg' ? null : defaultMeasurementUnit,
           convertToProjectBaseUnit: true,
           defaultDimensionType: 'finished_garment',
           preserveImportedGradedValuesAsManual: true,
@@ -3572,6 +3575,7 @@ export class SqliteTechPackStore
     const suggestedBatchMappings = proposeWorkbookSheetMappings({
       parsedDoc: validatedDoc,
       project,
+      defaultMeasurementUnit,
     });
 
     await this.recordEvent({

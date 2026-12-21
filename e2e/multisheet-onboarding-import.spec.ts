@@ -264,15 +264,18 @@ test('multi-sheet Step 4 supports filters, warning parity with auto-expand, bulk
   );
   expect(hasHorizontalOverflow).toBe(false);
 
-  // Return to All and test workbook bulk actions
+  // Return to All and test workbook bulk actions via compact Bulk actions menu
   await flow.getByTestId('review-filter-all').click();
-  await flow.getByTestId('bulk-action-all-skip_all_warnings').click();
+  await flow.getByTestId('workbook-bulk-actions-trigger').click();
+  await page.getByTestId('bulk-action-all-skip_all_warnings').click();
   await expect(flow.getByText('1 skipped')).toBeVisible();
 
-  await flow.getByTestId('bulk-action-all-skip_all_updates').click();
+  await flow.getByTestId('workbook-bulk-actions-trigger').click();
+  await page.getByTestId('bulk-action-all-skip_all_updates').click();
   await expect(flow.getByText('2 skipped')).toBeVisible();
 
-  await flow.getByTestId('bulk-action-all-accept_all_valid').click();
+  await flow.getByTestId('workbook-bulk-actions-trigger').click();
+  await page.getByTestId('bulk-action-all-accept_all_valid').click();
   await expect(flow.getByText('1 to update')).toBeVisible();
   await expect(flow.getByText('3 new')).toBeVisible();
 
@@ -292,4 +295,99 @@ test('multi-sheet Step 4 supports filters, warning parity with auto-expand, bulk
   await flow.getByRole('button', { name: 'Open Measurements (POM) for Measurements' }).click();
   await expect(flow).toBeHidden();
   await expect(page.getByRole('heading', { name: /Measurements/i }).first()).toBeVisible({ timeout: 10_000 });
+});
+
+test('onboarding unit default avoids Step 4 blocker, compacts rows above the fold, layers toast above modal, and supports Step 3 badge + Step 4 inline quick-fix', async ({
+  page,
+}, testInfo) => {
+  if (testInfo.project.name === 'desktop') {
+    await page.setViewportSize({ width: 1280, height: 800 });
+  }
+  await signInAs(page, 'customer_alpha');
+  await page.goto('/');
+  await page.getByTestId('projects-home').waitFor();
+
+  await page.getByTestId('projects-home').getByRole('button', { name: 'Import tech pack' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+
+  const xlsxBuffer = await buildMultiSheetXlsx();
+  await dialog.locator('input[type="file"]').setInputFiles({
+    name: 'Alpine_Merino_Hoodie_UnitFlow.xlsx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer: xlsxBuffer,
+  });
+  await expect(dialog.getByLabel(/Product name/i)).toHaveValue('Alpine Merino Hoodie', { timeout: 10_000 });
+
+  await dialog.getByRole('button', { name: /Create pack and map sheets/i }).click();
+  const flow = page.getByRole('dialog', { name: 'Bring in a file' });
+  await expect(flow).toBeVisible({ timeout: 15_000 });
+
+  // ToastRegion should render above the modal backdrop (z-index 60 > 50)
+  const toastZ = await page
+    .getByTestId('toast-region')
+    .evaluate((el) => Number.parseInt(window.getComputedStyle(el).zIndex, 10));
+  expect(toastZ).toBeGreaterThanOrEqual(60);
+
+  await expect(flow.getByText('Workbook sheets (6 of 7 included)')).toBeVisible({ timeout: 15_000 });
+
+  // Advance directly to Step 3 -> Step 4 WITHOUT manually picking unit in Step 3
+  await flow.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(flow.getByTestId('multisheet-match-tabs')).toBeVisible({ timeout: 10_000 });
+  // No "Unit needed" badge initially because onboarding unit (cm) was carried into Measurements
+  await expect(flow.getByTestId('multisheet-match-tabs').getByText('Unit needed')).toHaveCount(0);
+
+  await flow.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(flow.getByTestId('import-review-table')).toBeVisible({ timeout: 15_000 });
+
+  // Zero blocking errors and confirmed unit pill visible
+  await expect(flow.getByTestId('step4-blocking-errors')).toHaveCount(0);
+  await expect(flow.getByTestId('step4-confirmed-unit-pill')).toContainText('Measurements unit: cm');
+  await expect(flow.getByRole('button', { name: 'Next', exact: true })).toBeEnabled();
+
+  if (process.env.CAPTURE_SCREENSHOTS === '1') {
+    await page.screenshot({
+      path: testInfo.project.name === 'phone' ? '/tmp/step4-mobile-390x844.png' : '/tmp/step4-desktop-1280x800.png',
+      fullPage: false,
+    });
+  }
+
+  // Review rows must be visible above the fold inside the scrollable step panels without scrolling
+  const visibleRowCount = await flow.evaluate((dialogEl) => {
+    const panels = dialogEl.querySelector('[data-step-flow-panels]');
+    if (!panels) return 0;
+    const panelRect = panels.getBoundingClientRect();
+    const rows = Array.from(dialogEl.querySelectorAll('[data-testid^="reconciled-record-"]'));
+    return rows.filter((row) => {
+      const r = row.getBoundingClientRect();
+      return r.height > 0 && r.top < panelRect.bottom - 8 && r.bottom > panelRect.top;
+    }).length;
+  });
+  expect(visibleRowCount).toBeGreaterThanOrEqual(testInfo.project.name === 'phone' ? 1 : 2);
+
+  // Now go back to Step 3 via "Change" link, clear the unit, verify "Unit needed" badge, then fix in Step 4
+  await flow.getByTestId('step4-confirmed-unit-pill').getByRole('button', { name: 'Change' }).click();
+  await expect(flow.getByTestId('multisheet-match-tabs')).toBeVisible({ timeout: 10_000 });
+  await flow.getByRole('button', { name: /Unit for numbers without one/i }).click();
+  await page.getByRole('option', { name: /Use the unit in the file/i }).click();
+
+  await expect(flow.getByTestId('multisheet-match-tabs').getByText('Unit needed')).toBeVisible();
+  if (process.env.CAPTURE_SCREENSHOTS === '1' && testInfo.project.name === 'desktop') {
+    await page.screenshot({ path: '/tmp/step3-unit-needed-1280x800.png', fullPage: false });
+  }
+
+  // Advance to Step 4 with unconfirmed unit -> blocking error card with inline unit quick-fix
+  await flow.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(flow.getByTestId('step4-blocking-errors')).toBeVisible({ timeout: 15_000 });
+  await expect(flow.getByTestId('step4-unit-quickfix')).toBeVisible();
+  await expect(flow.getByTestId('step4-goto-measurements-tab')).toBeVisible();
+  await expect(flow.getByRole('button', { name: 'Next', exact: true })).toBeDisabled();
+  if (process.env.CAPTURE_SCREENSHOTS === '1' && testInfo.project.name === 'desktop') {
+    await page.screenshot({ path: '/tmp/step4-quickfix-1280x800.png', fullPage: false });
+  }
+
+  // Resolve in place with "Apply and re-check"
+  await flow.getByTestId('step4-apply-unit-btn').click();
+  await expect(flow.getByTestId('step4-blocking-errors')).toHaveCount(0, { timeout: 15_000 });
+  await expect(flow.getByRole('button', { name: 'Next', exact: true })).toBeEnabled();
 });

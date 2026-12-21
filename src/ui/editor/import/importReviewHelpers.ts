@@ -1,5 +1,7 @@
+import { splitSupplierHeadingUnit, splitSupplierValueUnit } from '../../../domain/importMeasurementUnits';
 import {
   canApplyImportRow,
+  type ExtractedTableSheet,
   type ImportMappingConfiguration,
   type ImportRowActionDecision,
   type ImportTargetDomain,
@@ -188,4 +190,58 @@ export function buildCommittedSheetSummaries(
     });
   }
   return summaries;
+}
+
+/**
+ * Returns true when a measurements_pom sheet lacks an explicit or detected unit
+ * (no chosen sourceMeasurementUnit, no pom_unit column, no heading units, and
+ * no inline cell units) and will trigger a unit confirmation blocker in Step 4.
+ */
+export function sheetNeedsUnitConfirmation(
+  sheet: ExtractedTableSheet | undefined,
+  mapping: ImportMappingConfiguration,
+): boolean {
+  if (mapping.targetDomain !== 'measurements_pom') return false;
+  if (mapping.sourceMeasurementUnit !== null) return false;
+  if (mapping.columnRules.some((rule) => rule.targetField === 'pom_unit')) return false;
+
+  const hasStructuredFields = mapping.columnRules.some(
+    (rule) =>
+      rule.targetField !== 'unmapped_ignore' &&
+      rule.targetField !== 'needs_review_hold' &&
+      rule.targetField !== 'custom_field' &&
+      rule.targetField !== 'pom_code',
+  );
+  const hasExtraFields = mapping.columnRules.some((rule) => rule.targetField === 'custom_field');
+  if (hasExtraFields && !hasStructuredFields) return false;
+
+  const measurementColumns = new Set<number>();
+  for (const rule of mapping.columnRules) {
+    if (
+      rule.targetField === 'pom_size_column' ||
+      rule.targetField === 'pom_base_size_value' ||
+      rule.targetField === 'pom_step_increment' ||
+      rule.targetField.startsWith('pom_tolerance_')
+    ) {
+      measurementColumns.add(rule.sourceColIndex);
+      const originalHeader = sheet?.originalHeaders?.[rule.sourceColIndex] ?? rule.sourceHeader;
+      if (splitSupplierHeadingUnit(originalHeader).unit) {
+        return false;
+      }
+    }
+  }
+
+  if (sheet && measurementColumns.size > 0) {
+    for (const row of sheet.rows) {
+      for (const cell of row.cells) {
+        if (!measurementColumns.has(cell.colIndex)) continue;
+        const cleaned = cell.rawValue.trim().replace(/^±\s*/, '');
+        if (cleaned && splitSupplierValueUnit(cleaned).unit) {
+          return false;
+        }
+      }
+    }
+  }
+
+  return true;
 }

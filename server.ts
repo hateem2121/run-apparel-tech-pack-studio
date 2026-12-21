@@ -34,6 +34,7 @@ import {
   PdfDocumentConfigurationSchema,
   PdfPublishRequestSchema,
 } from './src/domain/pdfPublishingSchemas';
+import { MeasurementUnitSchema } from './src/domain/schemas';
 import { validateTechPackProject } from './src/domain/validationEngine';
 import { buildProjectAssetsZip } from './src/server/artworkBundleService';
 import { ProjectAssetStorageService } from './src/server/assetStorageService';
@@ -1845,7 +1846,16 @@ export function createTechPackExpressApp(options?: {
       if (!identityAccessService.canUploadProjectAsset(actor, project)) {
         throw new AuthorizationError('You do not have permission to import documents into this project.');
       }
-      const { fileName, mimeType, contentBase64OrUtf8, encoding, headerRowIndex, assetCategory } = req.body ?? {};
+      const {
+        fileName,
+        mimeType,
+        contentBase64OrUtf8,
+        encoding,
+        headerRowIndex,
+        assetCategory,
+        defaultMeasurementUnit,
+      } = req.body ?? {};
+      const parsedDefaultUnit = MeasurementUnitSchema.safeParse(defaultMeasurementUnit);
 
       const enc = encoding === 'utf8' ? 'utf8' : 'base64';
       const rawBuffer =
@@ -1884,7 +1894,12 @@ export function createTechPackExpressApp(options?: {
         isSubmissionShared: true,
       });
 
-      const saved = await activeStore.saveImportSession(actor, projectId, { ...parsedDoc, sourceAssetId: asset.id });
+      const saved = await activeStore.saveImportSession(
+        actor,
+        projectId,
+        { ...parsedDoc, sourceAssetId: asset.id },
+        { defaultMeasurementUnit: parsedDefaultUnit.success ? parsedDefaultUnit.data : null },
+      );
       res.status(201).json({
         asset,
         parsedDoc: saved.parsedDoc,

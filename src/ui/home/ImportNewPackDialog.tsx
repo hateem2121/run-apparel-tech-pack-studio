@@ -23,6 +23,7 @@ export type OnboardingImportFilePayload = {
 
 export type PendingOnboardingImportFile = OnboardingImportFilePayload & {
   projectId: string;
+  defaultMeasurementUnit?: MeasurementUnit;
 };
 
 export type ImportNewPackDialogProps = {

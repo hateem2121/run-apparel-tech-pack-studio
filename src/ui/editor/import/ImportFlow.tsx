@@ -56,6 +56,7 @@ import {
   type CommittedSheetSummary,
   type ReviewBulkAction,
   type ReviewSheetGroup,
+  sheetNeedsUnitConfirmation,
 } from './importReviewHelpers';
 
 export type ImportFlowProps = {
@@ -69,6 +70,7 @@ export type ImportFlowProps = {
     mimeType: string;
     contentBase64OrUtf8: string;
     encoding: 'utf8' | 'base64';
+    defaultMeasurementUnit?: MeasurementUnit;
   };
   onConsumeInitialFile?: () => void;
   onProjectUpdated(
@@ -160,6 +162,7 @@ function ImportSteps({
   const [savedProfiles, setSavedProfiles] = useState<SavedMappingProfile[]>([]);
   const [newProfileName, setNewProfileName] = useState('');
   const [headerRowDraft, setHeaderRowDraft] = useState('1');
+  const [quickFixUnit, setQuickFixUnit] = useState<MeasurementUnit>(project.baseMeasurementUnit);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const previewRequest = useRef(0);
@@ -266,6 +269,7 @@ function ImportSteps({
     mimeType: string;
     contentBase64OrUtf8: string;
     encoding: 'utf8' | 'base64';
+    defaultMeasurementUnit?: MeasurementUnit;
     localFile?: File;
   }) => {
     setLoading(true);
@@ -281,6 +285,7 @@ function ImportSteps({
         mimeType: params.mimeType,
         contentBase64OrUtf8: params.contentBase64OrUtf8,
         encoding: params.encoding,
+        defaultMeasurementUnit: params.defaultMeasurementUnit,
       });
       setUploadedAsset(res.asset);
       setParsedDoc(res.parsedDoc);
@@ -570,20 +575,24 @@ function ImportSteps({
     }
   };
 
-  const generatePreview = async (): Promise<boolean> => {
+  const generatePreview = async (override?: {
+    batchMappings?: ImportMappingConfiguration[];
+    singleMapping?: ImportMappingConfiguration;
+  }): Promise<boolean> => {
     if (!parsedDoc || loading) return false;
     if (isMultiSheetWorkbook) {
-      if (includedBatchSheets.length === 0) return false;
+      const targetMappings = override?.batchMappings ?? includedBatchSheets.map((s) => s.mapping);
+      if (targetMappings.length === 0) return false;
       clearPreview();
       const request = previewRequest.current;
       setLoading(true);
       setErrorMessage(null);
-      setStatusMessage(`Checking changes across ${includedBatchSheets.length} sheets…`);
+      setStatusMessage(`Checking changes across ${targetMappings.length} sheets…`);
       try {
         const res = await techPackApiClient.generateBatchImportPreviewPlan(
           project.id,
           parsedDoc.importSessionId,
-          includedBatchSheets.map((s) => s.mapping),
+          targetMappings,
         );
         if (request !== previewRequest.current) return false;
         setBatchPreviewPlan(res.batchPreviewPlan);
@@ -600,7 +609,8 @@ function ImportSteps({
       }
     }
 
-    if (!mappingConfig) return false;
+    const targetSingleMapping = override?.singleMapping ?? mappingConfig;
+    if (!targetSingleMapping) return false;
     clearPreview();
     const request = previewRequest.current;
     setLoading(true);
@@ -610,7 +620,7 @@ function ImportSteps({
       const res = await techPackApiClient.generateImportPreviewPlan(
         project.id,
         parsedDoc.importSessionId,
-        mappingConfig,
+        targetSingleMapping,
       );
       if (request !== previewRequest.current) return false;
       setPreviewPlan(res.previewPlan);
@@ -720,6 +730,77 @@ function ImportSteps({
   const activeBlockingErrors = isMultiSheetWorkbook
     ? (batchPreviewPlan?.blockingErrors ?? [])
     : (previewPlan?.blockingErrors ?? []);
+  const unconfirmedMeasurementSheetIds = isMultiSheetWorkbook
+    ? (batchPreviewPlan?.sheetPlans ?? [])
+        .filter((sp) => sp.targetDomain === 'measurements_pom' && !sp.previewPlan.unitConfirmed)
+        .map((sp) => sp.sheetId)
+    : previewPlan && previewPlan.targetDomain === 'measurements_pom' && !previewPlan.unitConfirmed
+      ? [singleMappingConfig?.sheetId ?? '__single__']
+      : [];
+  const hasUnitConfirmationError =
+    unconfirmedMeasurementSheetIds.length > 0 ||
+    activeBlockingErrors.some((err) => err.includes('Unit confirmation required'));
+  const firstMeasurementSheetId = isMultiSheetWorkbook
+    ? (unconfirmedMeasurementSheetIds[0] ??
+      includedBatchSheets.find((s) => s.mapping.targetDomain === 'measurements_pom')?.sheetId ??
+      null)
+    : null;
+  const confirmedMeasurementUnit: MeasurementUnit | null = (() => {
+    if (hasUnitConfirmationError) return null;
+    if (isMultiSheetWorkbook && batchPreviewPlan) {
+      const pomPlans = batchPreviewPlan.sheetPlans.filter((sp) => sp.targetDomain === 'measurements_pom');
+      if (pomPlans.length === 0) return null;
+      const units = new Set(
+        pomPlans.map((sp) => sp.previewPlan.sourceMeasurementUnit).filter((u): u is MeasurementUnit => Boolean(u)),
+      );
+      return units.size === 1 ? [...units][0] : null;
+    }
+    if (previewPlan && previewPlan.targetDomain === 'measurements_pom' && previewPlan.unitConfirmed) {
+      return previewPlan.sourceMeasurementUnit;
+    }
+    return null;
+  })();
+
+  const handleGoToMeasurementsTab = () => {
+    if (isMultiSheetWorkbook && firstMeasurementSheetId) {
+      setActiveBatchSheetId(firstMeasurementSheetId);
+    }
+    setStepKey('match');
+  };
+
+  const handleQuickFixMeasurementUnit = async () => {
+    if (loading) return;
+    if (isMultiSheetWorkbook) {
+      const unconfirmedSet = new Set(unconfirmedMeasurementSheetIds);
+      const nextBatchSheets = batchSheets.map((sheet) => {
+        const shouldApply =
+          sheet.included &&
+          sheet.mapping.targetDomain === 'measurements_pom' &&
+          (unconfirmedSet.size === 0 || unconfirmedSet.has(sheet.sheetId));
+        return shouldApply
+          ? {
+              ...sheet,
+              mapping: {
+                ...sheet.mapping,
+                sourceMeasurementUnit: quickFixUnit,
+              },
+            }
+          : sheet;
+      });
+      setBatchSheets(nextBatchSheets);
+      await generatePreview({
+        batchMappings: nextBatchSheets.filter((s) => s.included).map((s) => s.mapping),
+      });
+      return;
+    }
+    if (!singleMappingConfig) return;
+    const nextSingleMapping: ImportMappingConfiguration = {
+      ...singleMappingConfig,
+      sourceMeasurementUnit: quickFixUnit,
+    };
+    setSingleMappingConfig(nextSingleMapping);
+    await generatePreview({ singleMapping: nextSingleMapping });
+  };
 
   const commitImport = async () => {
     if (!parsedDoc || loading || !hasRowsToApply) return;
@@ -1233,14 +1314,24 @@ function ImportSteps({
                 <div className="flex flex-wrap gap-2">
                   {includedBatchSheets.map((sheet) => {
                     const isSelected = sheet.sheetId === mappingConfig.sheetId;
+                    const parsedSheet = parsedDoc.sheets.find((s) => s.sheetId === sheet.sheetId);
+                    const needsUnit = sheetNeedsUnitConfirmation(parsedSheet, sheet.mapping);
                     return (
                       <Button
                         key={sheet.sheetId}
                         variant={isSelected ? 'secondary' : 'quiet'}
                         onPress={() => setActiveBatchSheetId(sheet.sheetId)}
+                        data-testid={`multisheet-match-tab-${sheet.sheetId}`}
                       >
                         <FileSpreadsheet className="size-4" aria-hidden />
-                        {sheet.sheetName} ({TARGET_DOMAIN_LABELS[sheet.mapping.targetDomain]})
+                        <span>
+                          {sheet.sheetName} ({TARGET_DOMAIN_LABELS[sheet.mapping.targetDomain]})
+                        </span>
+                        {needsUnit && (
+                          <StatusChip tone="warning" testId={`sheet-unit-needed-${sheet.sheetId}`}>
+                            Unit needed
+                          </StatusChip>
+                        )}
                       </Button>
                     );
                   })}
@@ -1481,20 +1572,10 @@ function ImportSteps({
     {
       id: 'changes',
       title: IMPORT_FLOW.stepChanges,
-      isComplete: Boolean(
-        !loading &&
-          (isMultiSheetWorkbook ? batchPreviewPlan : previewPlan) &&
-          activeBlockingErrors.length === 0 &&
-          hasRowsToApply,
-      ),
-      whyNotComplete: activeBlockingErrors.length
-        ? 'Fix the blocking problems above, or click Back to change column matches.'
-        : IMPORT_FLOW.needRowsToApply,
-      content: (isMultiSheetWorkbook ? batchPreviewPlan : previewPlan) ? (
-        <div className="flex flex-col gap-5" data-testid="import-reconcile-stage">
-          <p className="text-label text-muted">{IMPORT_FLOW.changesHelp}</p>
-
-          <div className="flex flex-wrap gap-2">
+      compact: true,
+      headerAccessory: (isMultiSheetWorkbook ? batchPreviewPlan : previewPlan) ? (
+        <>
+          <div className="flex flex-wrap items-center gap-1.5" data-testid="step4-summary-chips">
             {isMultiSheetWorkbook && batchPreviewPlan && (
               <StatusChip tone="done">{`${batchPreviewPlan.sheetPlans.length} sheets`}</StatusChip>
             )}
@@ -1515,9 +1596,39 @@ function ImportSteps({
               </StatusChip>
             )}
           </div>
-
+          {confirmedMeasurementUnit && (
+            <div
+              className="inline-flex items-center gap-1.5 rounded-chip bg-surface px-2.5 text-meta text-muted"
+              data-testid="step4-confirmed-unit-pill"
+            >
+              <span>
+                Measurements unit: <strong className="font-mono text-text">{confirmedMeasurementUnit}</strong>
+              </span>
+              <span aria-hidden>·</span>
+              <Button variant="link" size="small" onPress={handleGoToMeasurementsTab}>
+                Change
+              </Button>
+            </div>
+          )}
+        </>
+      ) : undefined,
+      isComplete: Boolean(
+        !loading &&
+          (isMultiSheetWorkbook ? batchPreviewPlan : previewPlan) &&
+          activeBlockingErrors.length === 0 &&
+          hasRowsToApply,
+      ),
+      whyNotComplete: activeBlockingErrors.length
+        ? 'Fix the blocking problems above, or click Back to change column matches.'
+        : IMPORT_FLOW.needRowsToApply,
+      content: (isMultiSheetWorkbook ? batchPreviewPlan : previewPlan) ? (
+        <div className="flex flex-col gap-3" data-testid="import-reconcile-stage">
           {activeBlockingErrors.length > 0 && (
-            <div role="alert" className="flex flex-col gap-2 rounded-card bg-wash p-4 text-danger">
+            <div
+              role="alert"
+              className="flex flex-col gap-3 rounded-card bg-wash p-4 text-danger"
+              data-testid="step4-blocking-errors"
+            >
               <p className="text-label font-bold">Fix these before bringing rows in</p>
               <ul className="list-disc space-y-1 pl-5 text-label">
                 {(() => {
@@ -1529,6 +1640,49 @@ function ImportSteps({
                   });
                 })()}
               </ul>
+              {hasUnitConfirmationError && (
+                <div
+                  className="flex flex-wrap items-center gap-2 border-t border-line pt-3 text-text"
+                  data-testid="step4-unit-quickfix"
+                >
+                  <div className="min-w-44">
+                    <Select
+                      compact
+                      hideLabel
+                      label="Measurement unit for numbers without one"
+                      value={quickFixUnit}
+                      isDisabled={loading}
+                      onChange={(key) => {
+                        if (key !== null) {
+                          setQuickFixUnit(String(key) as MeasurementUnit);
+                        }
+                      }}
+                    >
+                      <SelectItem id="cm">Centimetres (cm)</SelectItem>
+                      <SelectItem id="mm">Millimetres (mm)</SelectItem>
+                      <SelectItem id="in">Inches (in)</SelectItem>
+                    </Select>
+                  </div>
+                  <Button
+                    size="small"
+                    variant="secondary"
+                    isDisabled={loading}
+                    onPress={() => void handleQuickFixMeasurementUnit()}
+                    data-testid="step4-apply-unit-btn"
+                  >
+                    Apply and re-check
+                  </Button>
+                  <Button
+                    size="small"
+                    variant="link"
+                    isDisabled={loading}
+                    onPress={handleGoToMeasurementsTab}
+                    data-testid="step4-goto-measurements-tab"
+                  >
+                    Go to Measurements tab
+                  </Button>
+                </div>
+              )}
             </div>
           )}
 
@@ -1608,7 +1762,9 @@ function ImportSteps({
         message={
           errorMessage
             ? errorMessage
-            : statusMessage && (stepKey === 'choose' || !statusMessage.includes('Click Next'))
+            : statusMessage &&
+                !(stepKey === 'changes' && Boolean(isMultiSheetWorkbook ? batchPreviewPlan : previewPlan)) &&
+                (stepKey === 'choose' || !statusMessage.includes('Click Next'))
               ? statusMessage
               : null
         }

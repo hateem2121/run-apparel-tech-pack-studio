@@ -344,3 +344,80 @@ test('Per-sheet duplicate tracking avoids false warnings when importing differen
     'Re-importing the same sheet from the same workbook should flag duplicate warning',
   );
 });
+
+test('Onboarding defaultMeasurementUnit populates measurements_pom mappings without overriding explicit file units', async () => {
+  const actor = DEV_FIXTURE_IDENTITIES.customer_alpha;
+  const store = new SqliteTechPackStore(':memory:');
+  store.seedDevelopmentStarterIfEmpty();
+  const project = await store.getProjectById(actor, 'prj_dev_starter_01');
+  const wbBuf = await buildMultiSheetWorkbookBuffer();
+
+  const parsedDoc = await parseUploadedDocumentBuffer({
+    importSessionId: 'sess_unit_default_1',
+    projectId: project.id,
+    sourceAssetId: 'asset_unit_default_1',
+    fileName: 'Alpine_Merino_Hoodie_Units.xlsx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer: wbBuf,
+  });
+
+  // Without defaultMeasurementUnit, measurements_pom keeps sourceMeasurementUnit: null
+  const withoutDefault = proposeWorkbookSheetMappings({ parsedDoc, project });
+  const pomWithoutDefault = must(
+    withoutDefault.find((s) => s.sheetName === 'Measurements'),
+    'Measurements sheet',
+  );
+  assert.equal(pomWithoutDefault.mappingConfig.sourceMeasurementUnit, null);
+
+  // With defaultMeasurementUnit: 'cm' (onboarding pack unit), measurements_pom receives 'cm' and preview has 0 blockers
+  const savedWithUnit = await store.saveImportSession(actor, project.id, parsedDoc, {
+    defaultMeasurementUnit: 'cm',
+  });
+  const pomWithDefault = must(
+    savedWithUnit.suggestedBatchMappings.find((s) => s.sheetName === 'Measurements'),
+    'Measurements sheet with default unit',
+  );
+  const bomWithDefault = must(
+    savedWithUnit.suggestedBatchMappings.find((s) => s.sheetName === 'BOM'),
+    'BOM sheet with default unit',
+  );
+  assert.equal(pomWithDefault.mappingConfig.sourceMeasurementUnit, 'cm');
+  assert.equal(bomWithDefault.mappingConfig.sourceMeasurementUnit, null);
+
+  const preview = await store.generateAndSaveBatchImportPreview(
+    actor,
+    project.id,
+    parsedDoc.importSessionId,
+    savedWithUnit.suggestedBatchMappings.filter((s) => s.included).map((s) => s.mappingConfig),
+  );
+  assert.equal(preview.blockingErrors.length, 0);
+
+  // Explicit heading unit in file ('in') must still take precedence over defaultMeasurementUnit ('cm')
+  const explicitWb = new ExcelJS.Workbook();
+  const explicitPom = explicitWb.addWorksheet('Measurements');
+  explicitPom.addRows([
+    ['POM Code', 'Point of Measure', 'M (in)'],
+    ['POM-EX1', 'Chest Width', 20],
+  ]);
+  const explicitDoc = await parseUploadedDocumentBuffer({
+    importSessionId: 'sess_unit_explicit_1',
+    projectId: project.id,
+    sourceAssetId: 'asset_unit_explicit_1',
+    fileName: 'Explicit_Inches.xlsx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer: Buffer.from(await explicitWb.xlsx.writeBuffer()),
+  });
+  const savedExplicit = await store.saveImportSession(actor, project.id, explicitDoc, {
+    defaultMeasurementUnit: 'cm',
+  });
+  const explicitPreview = await store.generateAndSaveImportPreview(
+    actor,
+    project.id,
+    explicitDoc.importSessionId,
+    savedExplicit.suggestedMapping,
+  );
+  assert.equal(explicitPreview.blockingErrors.length, 0);
+  const baseDiff = explicitPreview.records[0]?.fieldDiffs.find((d) => d.fieldKey === 'baseSizeValue');
+  // 20 in converted to project base unit cm = 50.8 cm (NOT 20 cm)
+  assert.equal(baseDiff?.incomingNormalizedValue, 50.8);
+});

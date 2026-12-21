@@ -19,6 +19,10 @@ export type FlowStep = {
   hideBack?: boolean;
   /** Prevent jumping back to this step in the step list. */
   isDisabled?: boolean;
+  /** Optional inline content rendered alongside the step heading (e.g. summary chips). */
+  headerAccessory?: ReactNode;
+  /** Tighten vertical spacing inside this step panel so dense tables fit above the fold. */
+  compact?: boolean;
 };
 
 export type StepFlowProps = {
@@ -147,15 +151,30 @@ export function StepFlow({
           <WizardPanel
             key={each.id}
             id={each.id}
-            className="flex flex-col gap-6 outline-hidden short:gap-3 motion-safe:animate-step-in"
+            className={`flex flex-col outline-hidden short:gap-2.5 motion-safe:animate-step-in ${
+              each.compact ? 'gap-3' : 'gap-6'
+            }`}
           >
-            <h3
-              id={`${rootId}-${each.id}`}
-              tabIndex={-1}
-              className="font-display text-title font-bold text-text outline-hidden short:text-subhead"
-            >
-              {each.title}
-            </h3>
+            {each.headerAccessory ? (
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+                <h3
+                  id={`${rootId}-${each.id}`}
+                  tabIndex={-1}
+                  className="font-display text-title font-bold text-text outline-hidden short:text-subhead"
+                >
+                  {each.title}
+                </h3>
+                {each.headerAccessory}
+              </div>
+            ) : (
+              <h3
+                id={`${rootId}-${each.id}`}
+                tabIndex={-1}
+                className="font-display text-title font-bold text-text outline-hidden short:text-subhead"
+              >
+                {each.title}
+              </h3>
+            )}
             {each.content}
           </WizardPanel>
         ))}
