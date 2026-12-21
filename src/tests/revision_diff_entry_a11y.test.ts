@@ -10,7 +10,6 @@ import { RevisionDiffEntry } from '../ui/editor/check/RevisionDiffEntry.tsx';
 function makeEntry(overrides: Partial<FieldChangeEntry> = {}): FieldChangeEntry {
   return {
     section: 'pom_values',
-    entityType: 'pom',
     entityId: 'pom-1',
     entityCode: 'A1',
     entityLabel: 'Chest width',
