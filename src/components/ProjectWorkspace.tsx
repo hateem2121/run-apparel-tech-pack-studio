@@ -155,8 +155,9 @@ export interface ProjectWorkspaceProps {
   initialImportFile?: {
     fileName: string;
     mimeType: string;
-    contentBase64OrUtf8: string;
-    encoding: 'base64' | 'utf8';
+    file?: File;
+    contentBase64OrUtf8?: string;
+    encoding?: 'base64' | 'utf8';
   } | null;
   onConsumeInitialImportFile?: () => void;
   onSubmissionCommitted?: () => Promise<void> | void;

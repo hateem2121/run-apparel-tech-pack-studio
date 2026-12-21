@@ -22,7 +22,8 @@ import {
 import { NotFoundError, type SqliteTechPackStore } from './sqliteRepository';
 import { sanitizeSvgWithXmlAllowlist } from './svgSanitizer';
 
-const MAX_ASSET_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
+const MAX_ASSET_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB
+const MAX_SVG_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB (keep XML parsing bounded)
 
 const ALLOWED_ASSET_MIME_TYPES = new Set<string>([
   'image/svg+xml',
@@ -43,7 +44,7 @@ const ALLOWED_ASSET_MIME_TYPES = new Set<string>([
   'application/dxf',
 ]);
 
-/** Apparel vector, embroidery, and layered artwork extensions allowed with safe binary download. */
+/** Apparel vector, embroidery, CAD pattern, and layered artwork extensions allowed with safe binary download. */
 const ALLOWED_APPAREL_DESIGN_EXTENSIONS = new Set<string>([
   '.ai',
   '.eps',
@@ -54,6 +55,7 @@ const ALLOWED_APPAREL_DESIGN_EXTENSIONS = new Set<string>([
   '.tiff',
   '.tif',
   '.dxf',
+  '.rul',
 ]);
 
 const BLOCKED_DANGEROUS_EXTENSIONS = new Set<string>([
@@ -125,7 +127,7 @@ export function sanitizeSvgContent(
   rawSvg: string,
   options: { maxNodes?: number; maxBytes?: number } = {},
 ): SvgSecurityAuditResult {
-  const maxBytes = options.maxBytes ?? MAX_ASSET_SIZE_BYTES;
+  const maxBytes = options.maxBytes ?? MAX_SVG_SIZE_BYTES;
   const maxNodes = options.maxNodes ?? MAX_SVG_NODE_COUNT;
 
   return sanitizeSvgWithXmlAllowlist(rawSvg, {
@@ -235,7 +237,8 @@ export class ProjectAssetStorageService {
       projectId: string;
       fileName: string;
       mimeType: string;
-      contentBase64OrUtf8: string;
+      contentBase64OrUtf8?: string;
+      contentBuffer?: Buffer;
       encoding?: 'base64' | 'utf8';
       assetCategory?: ProjectAssetCategory;
       isSubmissionShared?: boolean;
@@ -265,7 +268,9 @@ export class ProjectAssetStorageService {
             ? 'image/vnd.adobe.photoshop'
             : extension === '.tiff' || extension === '.tif'
               ? 'image/tiff'
-              : 'application/octet-stream';
+              : extension === '.dxf'
+                ? 'application/dxf'
+                : 'application/octet-stream';
     }
 
     const isAllowedDesignBinary =
@@ -279,21 +284,28 @@ export class ProjectAssetStorageService {
 
     const encoding = input.encoding ?? 'base64';
     let buffer: Buffer =
-      encoding === 'utf8'
-        ? Buffer.from(input.contentBase64OrUtf8 ?? '', 'utf8')
-        : Buffer.from(input.contentBase64OrUtf8 ?? '', 'base64');
+      input.contentBuffer !== undefined
+        ? Buffer.from(input.contentBuffer)
+        : encoding === 'utf8'
+          ? Buffer.from(input.contentBase64OrUtf8 ?? '', 'utf8')
+          : Buffer.from(input.contentBase64OrUtf8 ?? '', 'base64');
 
     if (buffer.byteLength === 0) {
       throw new Error('Cannot upload an empty (0-byte) asset file.');
     }
     if (buffer.byteLength > MAX_ASSET_SIZE_BYTES) {
       throw new Error(
-        `Asset file size (${buffer.byteLength} bytes) exceeds maximum limit of ${MAX_ASSET_SIZE_BYTES} bytes (5 MB).`,
+        `Asset file size (${buffer.byteLength} bytes) exceeds maximum limit of ${MAX_ASSET_SIZE_BYTES} bytes (25 MB).`,
       );
     }
 
     let sanitizedSvgApplied = false;
     if (mimeType === 'image/svg+xml' || extension === '.svg') {
+      if (buffer.byteLength > MAX_SVG_SIZE_BYTES) {
+        throw new Error(
+          `SVG security rejection: payload size (${buffer.byteLength} bytes) exceeds limit of ${MAX_SVG_SIZE_BYTES} bytes (5 MB).`,
+        );
+      }
       const textContent = buffer.toString('utf8');
       if (!textContent.includes('<svg')) {
         throw new Error('Invalid SVG file: missing <svg> root element.');
@@ -735,7 +747,8 @@ export class ProjectAssetStorageService {
     input: {
       fileName: string;
       mimeType: string;
-      contentBase64OrUtf8: string;
+      contentBase64OrUtf8?: string;
+      contentBuffer?: Buffer;
       encoding?: 'base64' | 'utf8';
       assetKind?: 'htm_sketch';
     },
@@ -752,21 +765,28 @@ export class ProjectAssetStorageService {
 
     const encoding = input.encoding ?? 'base64';
     let buffer: Buffer =
-      encoding === 'utf8'
-        ? Buffer.from(input.contentBase64OrUtf8 ?? '', 'utf8')
-        : Buffer.from(input.contentBase64OrUtf8 ?? '', 'base64');
+      input.contentBuffer !== undefined
+        ? Buffer.from(input.contentBuffer)
+        : encoding === 'utf8'
+          ? Buffer.from(input.contentBase64OrUtf8 ?? '', 'utf8')
+          : Buffer.from(input.contentBase64OrUtf8 ?? '', 'base64');
 
     if (buffer.byteLength === 0) {
       throw new Error('Cannot upload an empty (0-byte) HTM sketch.');
     }
     if (buffer.byteLength > MAX_ASSET_SIZE_BYTES) {
       throw new Error(
-        `HTM sketch file size (${buffer.byteLength} bytes) exceeds maximum limit of ${MAX_ASSET_SIZE_BYTES} bytes (5 MB).`,
+        `HTM sketch file size (${buffer.byteLength} bytes) exceeds maximum limit of ${MAX_ASSET_SIZE_BYTES} bytes (25 MB).`,
       );
     }
 
     let sanitizedSvgApplied = false;
     if (mimeType === 'image/svg+xml' || extension === '.svg') {
+      if (buffer.byteLength > MAX_SVG_SIZE_BYTES) {
+        throw new Error(
+          `SVG security rejection: payload size (${buffer.byteLength} bytes) exceeds limit of ${MAX_SVG_SIZE_BYTES} bytes (5 MB).`,
+        );
+      }
       const textContent = buffer.toString('utf8');
       if (!textContent.includes('<svg')) {
         throw new Error('Invalid SVG file: missing <svg> root element.');

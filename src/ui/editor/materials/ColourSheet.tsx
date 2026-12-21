@@ -5,7 +5,6 @@ import { extractLibraryColorwaySpec } from '../../../domain/materialLibrarySync'
 import { type ColourTolerance, LabDipDecisionSchema, LightSourceSchema } from '../../../domain/sampleSchemas';
 import type { ColorwayVariant, TechPackProject } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
-import { blobToBase64 } from '../../../services/browserUpload';
 import { Button } from '../../components/Button';
 import { DecimalField } from '../../components/DecimalField';
 import { FileUploadButton } from '../../components/FileUploadButton';
@@ -64,10 +63,9 @@ export function ColourSheet({ project, colour, isReadOnly, actorId, onChange, on
     setUploadStatus(`Uploading ${file.name}…`);
     try {
       const { asset } = await techPackApiClient.uploadProjectAsset(project.id, {
+        file,
         fileName: file.name,
         mimeType: isSpectral ? 'text/plain' : mimeType,
-        contentBase64OrUtf8: await blobToBase64(file),
-        encoding: 'base64',
         assetCategory: 'color_swatch',
         isSubmissionShared: true,
       });

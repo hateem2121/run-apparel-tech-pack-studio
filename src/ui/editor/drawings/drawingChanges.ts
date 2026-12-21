@@ -445,8 +445,9 @@ export function removeExtraField(
 // Files (attachments)
 // ---------------------------------------------------------------------------
 
-export const MAX_FILE_BYTES = 5 * 1024 * 1024;
-export const ACCEPTED_FILE_EXTENSIONS = '.pdf,.png,.jpg,.jpeg,.webp,.svg,.ai,.eps,.dst,.emb,.pes,.psd,.tiff,.tif';
+export { MAX_FILE_BYTES } from '../../../services/browserUpload';
+export const ACCEPTED_FILE_EXTENSIONS =
+  '.pdf,.png,.jpg,.jpeg,.webp,.svg,.ai,.eps,.dst,.emb,.pes,.psd,.tiff,.tif,.dxf,.rul';
 
 export function describeFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -471,6 +472,7 @@ export function describeFileKindLabel(mimeType: string, fileName: string): strin
   if (lower.endsWith('.xlsx')) return 'Excel spreadsheet';
   if (lower.endsWith('.csv')) return 'CSV table';
   if (lower.endsWith('.dxf')) return 'CAD pattern (.dxf)';
+  if (lower.endsWith('.rul')) return 'CAD grading rules (.rul)';
   return 'Attachment file';
 }
 

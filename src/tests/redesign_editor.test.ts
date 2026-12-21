@@ -876,7 +876,8 @@ const importFlow = await import('../ui/editor/import/importHelpers.ts');
 
 test('bring in a file validates file size limits in plain words and maps target domains to the 7 step keys', async () => {
   assert.match(importFlow.validateImportFileSize(0) ?? '', /empty/i);
-  assert.match(importFlow.validateImportFileSize(6 * 1024 * 1024) ?? '', /5 MB/i);
+  assert.equal(importFlow.validateImportFileSize(6 * 1024 * 1024), null);
+  assert.match(importFlow.validateImportFileSize(26 * 1024 * 1024) ?? '', /25 MB/i);
   assert.equal(importFlow.validateImportFileSize(1024), null);
 
   assert.equal(importFlow.stepForImportDomain('measurements_pom'), 'measurements');

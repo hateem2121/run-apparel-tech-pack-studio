@@ -219,7 +219,7 @@ test('PastImportsSheet requires confirmation before deleting saved mapping profi
   await expect(sheet.getByRole('button', { name: `Remove ${profileName}` })).toHaveCount(0);
 });
 
-test('DrawingsStep validates 5 MB underlay limit and displays inline upload error alert', async ({
+test('DrawingsStep validates 25 MB underlay limit and displays inline upload error alert', async ({
   page,
 }, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'runs once on desktop');
@@ -247,14 +247,14 @@ test('DrawingsStep validates 5 MB underlay limit and displays inline upload erro
   const drawingsSection = page.locator('section[aria-labelledby="drawings-main-title"]');
   const underlayInput = drawingsSection.locator('input[type="file"]');
 
-  // 1. Oversized (> 5 MB) file shows inline alert without calling upload API
-  const oversized = Buffer.alloc(5 * 1024 * 1024 + 1024, 1);
+  // 1. Oversized (> 25 MB) file shows inline alert without calling upload API
+  const oversized = Buffer.alloc(25 * 1024 * 1024 + 1024, 1);
   await underlayInput.setInputFiles({
     name: 'huge-sketch.png',
     mimeType: 'image/png',
     buffer: oversized,
   });
-  await expect(drawingsSection.getByRole('alert')).toContainText('huge-sketch.png is larger than 5 MB');
+  await expect(drawingsSection.getByRole('alert')).toContainText('huge-sketch.png is larger than 25 MB');
   expect(uploadCalls).toBe(0);
 
   // 2. Failed upload API shows inline alert near drawing toolbar

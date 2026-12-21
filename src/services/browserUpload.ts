@@ -1,3 +1,5 @@
+export const MAX_FILE_BYTES = 25 * 1024 * 1024;
+
 export async function blobToBase64(blob: Blob): Promise<string> {
   const bytes = new Uint8Array(await blob.arrayBuffer());
   let binary = '';
@@ -18,5 +20,6 @@ export function resolveUploadMimeType(file: Pick<File, 'name' | 'type'>): string
   if (lower.endsWith('.ai') || lower.endsWith('.eps')) return 'application/postscript';
   if (lower.endsWith('.psd')) return 'image/vnd.adobe.photoshop';
   if (lower.endsWith('.tif') || lower.endsWith('.tiff')) return 'image/tiff';
+  if (lower.endsWith('.dxf')) return 'application/dxf';
   return 'application/octet-stream';
 }

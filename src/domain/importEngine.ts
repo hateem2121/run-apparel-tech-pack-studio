@@ -424,7 +424,7 @@ export function detectAndValidateImportFormat(input: {
   }
   if (buffer.byteLength > MAX_IMPORT_FILE_BYTES) {
     throw new Error(
-      `File size (${buffer.byteLength} bytes) exceeds maximum limit of ${MAX_IMPORT_FILE_BYTES} bytes (5 MB).`,
+      `File size (${buffer.byteLength} bytes) exceeds maximum limit of ${MAX_IMPORT_FILE_BYTES} bytes (25 MB).`,
     );
   }
 

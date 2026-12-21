@@ -14,7 +14,7 @@ import { useMemo, useRef, useState } from 'react';
 import type { ProjectAssetRecord, TechnicalDrawingDoc, TechPackProject } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
 import { downloadBlob } from '../../../services/browserDownload';
-import { blobToBase64 } from '../../../services/browserUpload';
+import { resolveUploadMimeType } from '../../../services/browserUpload';
 import {
   type DrawingLinkIntegrityIssue,
   drawingDocumentService,
@@ -105,17 +105,16 @@ export function DrawingsStep({
   const handleUploadUnderlay = async (file: File | undefined) => {
     if (!file || !activeDrawing || isReadOnly) return;
     if (file.size > MAX_FILE_BYTES) {
-      setUnderlayError(`${file.name} is larger than 5 MB. Pick a smaller file.`);
+      setUnderlayError(`${file.name} is larger than 25 MB. Pick a smaller file.`);
       return;
     }
     setUnderlayError(null);
     setUnderlayBusy(true);
     try {
       const res = await techPackApiClient.uploadProjectAsset(project.id, {
+        file,
         fileName: file.name,
-        mimeType: file.type || 'image/png',
-        contentBase64OrUtf8: await blobToBase64(file),
-        encoding: 'base64',
+        mimeType: resolveUploadMimeType(file),
         assetCategory: 'technical_drawing',
         isSubmissionShared: true,
       });

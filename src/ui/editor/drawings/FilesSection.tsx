@@ -2,7 +2,7 @@ import { FileText, Paperclip, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import type { ProjectAssetCategory, ProjectAssetRecord, TechPackProject } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
-import { blobToBase64, resolveUploadMimeType } from '../../../services/browserUpload';
+import { resolveUploadMimeType } from '../../../services/browserUpload';
 import { Button } from '../../components/Button';
 import { CheckboxRow } from '../../components/CheckboxRow';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
@@ -72,20 +72,17 @@ export function FilesSection({
   const handleUpload = async (file: File | undefined) => {
     if (!file || isReadOnly) return;
     if (file.size > MAX_FILE_BYTES) {
-      setBanner({ tone: 'err', text: `${file.name} is larger than 5 MB. Pick a smaller file.` });
+      setBanner({ tone: 'err', text: `${file.name} is larger than 25 MB. Pick a smaller file.` });
       return;
     }
     setBanner(null);
     setBusy(true);
     try {
       const mimeType = resolveUploadMimeType(file);
-      const isSvg = mimeType === 'image/svg+xml' || file.name.toLowerCase().endsWith('.svg');
-      const contentBase64OrUtf8 = isSvg ? await file.text() : await blobToBase64(file);
       const res = await techPackApiClient.uploadProjectAsset(projectId, {
+        file,
         fileName: file.name,
         mimeType,
-        contentBase64OrUtf8,
-        encoding: isSvg ? 'utf8' : 'base64',
         assetCategory: category,
         isSubmissionShared: sharedWithStaff,
       });
