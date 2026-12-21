@@ -1,5 +1,5 @@
-import { expect, type Page, test } from '@playwright/test';
-import { goToStep, openPack, STARTER_PACK_ID, setView, signInAs } from './support/studio.ts';
+import { expect, type Locator, type Page, test } from '@playwright/test';
+import { goToStep, must, openPack, STARTER_PACK_ID, setTheme, setView, signInAs } from './support/studio.ts';
 
 async function assertBackgroundHiddenFromAT(page: Page) {
   const state = await page.evaluate(() => {
@@ -433,4 +433,163 @@ test('DeferredMenu restores focus to trigger when activated before hydration and
   await page.keyboard.press('Escape');
   await expect(menu).toBeHidden();
   await expect(trigger).toBeFocused();
+});
+
+async function assertDialogActionButtonsAccessible(dialog: Locator, label: string) {
+  const buttons = dialog.locator('button[data-variant]');
+  const count = await buttons.count();
+  expect(count, `${label}: expected at least one shared Button`).toBeGreaterThan(0);
+
+  for (let i = 0; i < count; i++) {
+    const btn = buttons.nth(i);
+    if (!(await btn.isVisible())) continue;
+    const text = (await btn.innerText()).trim() || (await btn.getAttribute('aria-label')) || `button#${i}`;
+    const metrics = await btn.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      const isTransparent = (color: string) =>
+        color === 'transparent' || color === 'rgba(0, 0, 0, 0)' || color === 'rgb(0 0 0 / 0)';
+      const borderWidth = Number.parseFloat(cs.borderTopWidth) || 0;
+      const hasVisibleBorder = borderWidth > 0 && cs.borderTopStyle !== 'none' && !isTransparent(cs.borderTopColor);
+      const hasVisibleFill = !isTransparent(cs.backgroundColor);
+      return {
+        width: rect.width,
+        height: rect.height,
+        hasVisibleBorder,
+        hasVisibleFill,
+        variant: el.getAttribute('data-variant'),
+      };
+    });
+    expect(metrics.width, `${label} "${text}": width >= 44px (WCAG 2.5.8 >= 24px)`).toBeGreaterThanOrEqual(44);
+    expect(metrics.height, `${label} "${text}": height >= 44px (WCAG 2.5.8 >= 24px)`).toBeGreaterThanOrEqual(44);
+    expect(
+      metrics.hasVisibleBorder || metrics.hasVisibleFill,
+      `${label} "${text}" (${metrics.variant}): must render visible border or fill`,
+    ).toBe(true);
+  }
+}
+
+async function assertFocusIndicatorVisible(button: Locator, label: string) {
+  const indicator = await button.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return {
+      isFocused: document.activeElement === el,
+      focusVisible: el.hasAttribute('data-focus-visible'),
+      outlineStyle: cs.outlineStyle,
+      outlineWidth: Number.parseFloat(cs.outlineWidth) || 0,
+    };
+  });
+  expect(indicator.isFocused, `${label}: button should be focused`).toBe(true);
+  expect(indicator.focusVisible, `${label}: button should expose data-focus-visible`).toBe(true);
+  expect(indicator.outlineStyle, `${label}: focus outline style must not be none`).not.toBe('none');
+  expect(indicator.outlineWidth, `${label}: focus outline width must be > 0`).toBeGreaterThan(0);
+}
+
+test('AuthWorkspaceModal desktop buttons meet 44x44px target size, contrast boundaries across themes, and keyboard focus restoration', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'Desktop target-size audit runs on desktop');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await signInAs(page, 'run_admin');
+  await page.goto('/');
+
+  await page.getByRole('button', { name: 'Manage access' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Account', exact: true });
+  await expect(dialog).toBeVisible();
+
+  const closeBtn = dialog.getByRole('button', { name: 'Close account' });
+  await expect(closeBtn).toBeVisible();
+
+  // Verify target sizes and visible borders/fills in light, dark, and high-contrast themes.
+  for (const theme of ['light', 'dark', 'high-contrast'] as const) {
+    await setTheme(page, theme);
+    await assertDialogActionButtonsAccessible(dialog, `AuthWorkspaceModal (${theme})`);
+  }
+
+  // Verify forced-colors mode keeps visible button boundaries.
+  await setTheme(page, 'light');
+  await page.emulateMedia({ forcedColors: 'active' });
+  await assertDialogActionButtonsAccessible(dialog, 'AuthWorkspaceModal (forced-colors)');
+  await page.emulateMedia({ forcedColors: 'none' });
+
+  // Verify keyboard focus ring on Close account button via keyboard navigation.
+  await dialog.focus();
+  await page.keyboard.press('Tab');
+  await expect(closeBtn).toBeFocused();
+  await assertFocusIndicatorVisible(closeBtn, 'Close account');
+
+  // Issue a test invitation, then cancel it with keyboard Enter and verify focus moves to [data-invitation-label].
+  const inviteEmail = `a11y-cancel-${Date.now()}@brand.example`;
+  await dialog.getByLabel('Email address').fill(inviteEmail);
+  await dialog.getByLabel('Access level').selectOption('staff');
+  const submitBtn = dialog.getByRole('button', { name: /Create test invitation|Send invitation/ });
+  await expect(submitBtn).toBeEnabled();
+  await submitBtn.click();
+
+  const cancelBtn = dialog.getByRole('button', { name: `Cancel invitation for ${inviteEmail}` });
+  await expect(cancelBtn).toBeVisible();
+  const cancelBox = must(await cancelBtn.boundingBox(), 'Cancel invitation button box');
+  expect(cancelBox.width).toBeGreaterThanOrEqual(44);
+  expect(cancelBox.height).toBeGreaterThanOrEqual(44);
+
+  // Focus the Cancel invitation button via keyboard flow and activate with Enter.
+  await cancelBtn.focus();
+  await expect(cancelBtn).toBeFocused();
+  await page.keyboard.press('Enter');
+
+  await expect(cancelBtn).toBeHidden();
+  const invitationLabel = dialog.locator('[data-invitation-label]', { hasText: inviteEmail });
+  await expect(invitationLabel).toBeFocused();
+});
+
+test('MeasurementCodeDialog desktop buttons meet 44x44px target size, disabled state, contrast boundaries, and focus indicators', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'Desktop target-size audit runs on desktop');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await signInAs(page, 'customer_alpha');
+  await openPack(page, STARTER_PACK_ID);
+  await goToStep(page, /Measurements/);
+  await setView(page, 'expert');
+
+  await page
+    .getByRole('button', { name: /Row settings/ })
+    .first()
+    .click();
+  const settingsDialog = page.getByRole('dialog', { name: /Measurement settings/ });
+  await expect(settingsDialog).toBeVisible();
+
+  await settingsDialog.getByRole('button', { name: /Change code/ }).click();
+  const codeDialog = page.getByRole('dialog', { name: 'Change measurement code' });
+  await expect(codeDialog).toBeVisible();
+
+  const cancelBtn = codeDialog.getByRole('button', { name: 'Cancel' });
+  const applyBtn = codeDialog.getByRole('button', { name: 'Apply code change' });
+  await expect(cancelBtn).toBeVisible();
+  await expect(applyBtn).toBeDisabled();
+  await expect(applyBtn).toHaveAttribute('data-disabled', 'true');
+
+  for (const theme of ['light', 'dark', 'high-contrast'] as const) {
+    await setTheme(page, theme);
+    await assertDialogActionButtonsAccessible(codeDialog, `MeasurementCodeDialog (${theme})`);
+  }
+
+  await setTheme(page, 'light');
+  await page.emulateMedia({ forcedColors: 'active' });
+  await assertDialogActionButtonsAccessible(codeDialog, 'MeasurementCodeDialog (forced-colors)');
+  await page.emulateMedia({ forcedColors: 'none' });
+
+  // Entering a valid new code enables Apply code change, and Tab exposes visible focus rings on both buttons.
+  const codeInput = codeDialog.getByLabel('New measurement code');
+  await codeInput.fill('POM-A11Y-99');
+  await expect(applyBtn).toBeEnabled();
+  await expect(applyBtn).not.toHaveAttribute('data-disabled', 'true');
+
+  await page.keyboard.press('Tab');
+  await expect(cancelBtn).toBeFocused();
+  await assertFocusIndicatorVisible(cancelBtn, 'MeasurementCodeDialog Cancel');
+
+  await page.keyboard.press('Tab');
+  await expect(applyBtn).toBeFocused();
+  await assertFocusIndicatorVisible(applyBtn, 'MeasurementCodeDialog Apply code change');
 });

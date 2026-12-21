@@ -10,6 +10,7 @@ import type {
   DevOutboxEmailRecord,
   InvitationRecord,
 } from '../services/contracts';
+import { Button } from '../ui/components/Button';
 import { Dialog } from '../ui/components/Dialog';
 import { StatusMessage } from '../ui/components/StatusMessage';
 import { SupportFallback } from '../ui/shell/SupportFallback';
@@ -443,7 +444,7 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
     }
   };
 
-  const handleCancelInvitation = async (invitationId: string, trigger: HTMLButtonElement) => {
+  const handleCancelInvitation = async (invitationId: string, trigger: Element) => {
     const label = trigger.closest('li')?.querySelector<HTMLElement>('[data-invitation-label]');
     const startedWithFocus = document.activeElement === trigger;
     setBusy(true);
@@ -537,9 +538,9 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
           <Heading slot="title" id="auth-workspace-modal-title" className="text-xl font-semibold short:text-lg">
             Account
           </Heading>
-          <button type="button" onClick={close} className="studio-secondary text-sm">
+          <Button variant="secondary" size="small" onPress={close}>
             Close account
-          </button>
+          </Button>
         </header>
       )}
     >
@@ -590,13 +591,13 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
                 </>
               )}
               {signedIn ? (
-                <button type="button" disabled={busy} onClick={handleLogout} className="studio-secondary text-sm">
+                <Button variant="secondary" size="small" isDisabled={busy} onPress={() => void handleLogout()}>
                   Sign out
-                </button>
+                </Button>
               ) : (
-                <button type="button" onClick={() => openTab('login')} className="studio-primary text-sm">
+                <Button variant="primary" size="small" onPress={() => openTab('login')}>
                   Sign in with an account
-                </button>
+                </Button>
               )}
             </section>
 
@@ -609,9 +610,9 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
                 {sessionsFailed ? (
                   <div className="space-y-2 text-sm">
                     <p role="alert">Couldn’t load your active sessions.</p>
-                    <button type="button" onClick={() => void refreshSessions()} className="studio-secondary text-sm">
+                    <Button variant="secondary" size="small" onPress={() => void refreshSessions()}>
                       Try again
-                    </button>
+                    </Button>
                   </div>
                 ) : (
                   activeSessions.length > 0 && (
@@ -626,14 +627,14 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
                             </p>
                           </div>
                           {!session.isCurrent && (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void signOutSession(session)}
-                              className="studio-secondary text-sm"
+                            <Button
+                              variant="secondary"
+                              size="small"
+                              isDisabled={busy}
+                              onPress={() => void signOutSession(session)}
                             >
                               Sign out this session
-                            </button>
+                            </Button>
                           )}
                         </li>
                       ))}
@@ -681,17 +682,12 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
               />
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <button type="submit" disabled={busy} className="studio-primary text-sm">
+              <Button type="submit" variant="primary" size="small" isDisabled={busy}>
                 {busy ? 'Signing in…' : 'Sign in'}
-              </button>
-              <button
-                type="button"
-                onClick={() => openTab('recovery')}
-                disabled={busy}
-                className="studio-secondary text-sm"
-              >
+              </Button>
+              <Button variant="secondary" size="small" isDisabled={busy} onPress={() => openTab('recovery')}>
                 Forgot password?
-              </button>
+              </Button>
             </div>
           </form>
         )}
@@ -727,9 +723,9 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
                   className={accountField}
                 />
               </div>
-              <button type="submit" disabled={busy || !inviteTokenInput.trim()} className="studio-secondary text-sm">
+              <Button type="submit" variant="secondary" size="small" isDisabled={busy || !inviteTokenInput.trim()}>
                 Check invitation
-              </button>
+              </Button>
             </form>
             {inspectedInvite?.status === 'pending' && (
               <form onSubmit={handleAcceptInviteSubmit} className="space-y-3 border-t border-hair pt-4">
@@ -776,9 +772,9 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
                     Use at least 10 characters, including a letter and a number.
                   </p>
                 </div>
-                <button type="submit" disabled={busy} className="studio-primary text-sm">
+                <Button type="submit" variant="primary" size="small" isDisabled={busy}>
                   {busy ? 'Joining…' : 'Join workspace'}
-                </button>
+                </Button>
               </form>
             )}
           </section>
@@ -811,20 +807,15 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
                     className={accountField}
                   />
                 </div>
-                <button type="submit" disabled={busy} className="studio-primary text-sm">
+                <Button type="submit" variant="primary" size="small" isDisabled={busy}>
                   Request a reset code
-                </button>
+                </Button>
               </form>
             )}
             {!showResetCode && (
-              <button
-                type="button"
-                onClick={() => setShowResetCode(true)}
-                disabled={busy}
-                className="studio-secondary text-sm"
-              >
+              <Button variant="secondary" size="small" isDisabled={busy} onPress={() => setShowResetCode(true)}>
                 I already have a reset code
-              </button>
+              </Button>
             )}
             {showResetCode && (
               <form onSubmit={handleResetPasswordSubmit} className="space-y-3 border-t border-hair pt-4">
@@ -864,9 +855,9 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
                     Use at least 10 characters, including a letter and a number.
                   </p>
                 </div>
-                <button type="submit" disabled={busy} className="studio-primary text-sm">
+                <Button type="submit" variant="primary" size="small" isDisabled={busy}>
                   Save new password
-                </button>
+                </Button>
               </form>
             )}
           </section>
@@ -950,9 +941,9 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
                     Use at least 10 characters, including a letter and a number.
                   </p>
                 </div>
-                <button type="submit" disabled={busy} className="studio-primary text-sm">
+                <Button type="submit" variant="primary" size="small" isDisabled={busy}>
                   {busy ? 'Setting up…' : 'Create administrator account'}
-                </button>
+                </Button>
               </form>
             )}
           </section>
@@ -988,13 +979,9 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
                 <p role="alert" className="text-sm text-danger">
                   Couldn’t refresh all records for this section.
                 </p>
-                <button
-                  type="button"
-                  onClick={() => void refreshAdminConsoleData()}
-                  className="studio-secondary text-sm"
-                >
+                <Button variant="secondary" size="small" onPress={() => void refreshAdminConsoleData()}>
                   Try again
-                </button>
+                </Button>
               </div>
             )}
 
@@ -1098,18 +1085,19 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
                         className={accountField}
                       />
                     </div>
-                    <button
+                    <Button
                       type="submit"
-                      disabled={
+                      variant="primary"
+                      size="small"
+                      isDisabled={
                         busy ||
                         emailDeliveryMode === 'unavailable' ||
                         (requiresWorkspace &&
                           (!newInviteOrgId || (newInviteOrgId === 'new' && !newInviteOrgName.trim())))
                       }
-                      className="studio-primary text-sm"
                     >
                       {emailDeliveryMode === 'development_outbox' ? 'Create test invitation' : 'Send invitation'}
-                    </button>
+                    </Button>
                   </div>
                   {emailDeliveryMode === 'unavailable' && (
                     <p className="mt-3 text-sm text-danger">
@@ -1118,17 +1106,18 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
                   )}
 
                   {lastIssuedTokenPreview && (
-                    <button
-                      type="button"
-                      className="studio-secondary mt-3 text-sm"
-                      onClick={() => {
+                    <Button
+                      variant="secondary"
+                      size="small"
+                      className="mt-3"
+                      onPress={() => {
                         setInviteTokenInput(lastIssuedTokenPreview);
                         setActiveTab('accept_invite');
                         void handleInspectInvite(lastIssuedTokenPreview);
                       }}
                     >
                       Open test invitation
-                    </button>
+                    </Button>
                   )}
                 </form>
 
@@ -1173,15 +1162,15 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
                             </p>
                           </div>
                           {invitation.status === 'pending' && (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={(event) => void handleCancelInvitation(invitation.id, event.currentTarget)}
+                            <Button
+                              variant="secondary"
+                              size="small"
+                              isDisabled={busy}
+                              onPress={(event) => void handleCancelInvitation(invitation.id, event.target)}
                               aria-label={`Cancel invitation for ${invitation.email}`}
-                              className="studio-secondary text-sm"
                             >
                               Cancel invitation
-                            </button>
+                            </Button>
                           )}
                         </li>
                       ))}
@@ -1223,15 +1212,15 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
                           </p>
                         </div>
                         {user.id !== actor.userId && (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void handleToggleUserStatus(user)}
+                          <Button
+                            variant="secondary"
+                            size="small"
+                            isDisabled={busy}
+                            onPress={() => void handleToggleUserStatus(user)}
                             aria-label={`${user.status === 'active' ? 'Suspend' : 'Reactivate'} account for ${user.email}`}
-                            className="studio-secondary text-sm"
                           >
                             {user.status === 'active' ? 'Suspend account' : 'Reactivate account'}
-                          </button>
+                          </Button>
                         )}
                       </li>
                     ))}
@@ -1271,11 +1260,11 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
                         <p>{message.recipientEmail}</p>
                         <p className="text-muted">{message.previewBodyText}</p>
                         {message.actionTokenPreviewOnly && (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            className="studio-secondary text-sm"
-                            onClick={() => {
+                          <Button
+                            variant="secondary"
+                            size="small"
+                            isDisabled={busy}
+                            onPress={() => {
                               const code = message.actionTokenPreviewOnly;
                               if (!code) return;
                               if (message.templateType === 'invitation') {
@@ -1292,7 +1281,7 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
                             }}
                           >
                             {message.templateType === 'invitation' ? 'Open test invitation' : 'Use test reset code'}
-                          </button>
+                          </Button>
                         )}
                       </li>
                     ))}
