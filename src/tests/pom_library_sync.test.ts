@@ -14,9 +14,15 @@ import {
 import { extractLibraryPomSpec, instantiatePomFromLibrary } from '../domain/materialLibrarySync';
 import { recalculateAllProjectPoms } from '../domain/measurementEngine';
 import { createUserTraceableNumber, type TechPackProject } from '../domain/schemas';
-import { EphemeralFilesystemR2Driver, NodeSqliteD1Driver } from '../server/cloudStorageAbstraction';
+import {
+  EphemeralFilesystemR2Driver,
+  type ID1CompatibleSqlDriver,
+  type ID1PreparedStatement,
+  NodeSqliteD1Driver,
+} from '../server/cloudStorageAbstraction';
 import { AccountSessionService } from '../server/securityService';
 import { SqliteTechPackStore } from '../server/sqliteRepository';
+import type { ActorIdentity } from '../services/contracts';
 
 function extractCookie(res: Response): string {
   const raw = res.headers.get('set-cookie') ?? '';
@@ -632,6 +638,277 @@ test('API routes enforce rate limiting when API_RATE_LIMIT_MAX is exceeded', asy
     assert.match(body.error ?? '', /too many requests/i);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
+    driver.close?.();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+function instrumentSqlDriver(driver: ID1CompatibleSqlDriver) {
+  const queries: Array<{ sql: string; boundValues: unknown[] }> = [];
+  const originalPrepare = driver.prepare.bind(driver);
+
+  const wrapStatement = (stmt: ID1PreparedStatement): ID1PreparedStatement => ({
+    get sql() {
+      return stmt.sql;
+    },
+    get boundValues() {
+      return stmt.boundValues;
+    },
+    bind(...values) {
+      return wrapStatement(stmt.bind(...values));
+    },
+    async all<T = Record<string, unknown>>() {
+      queries.push({ sql: stmt.sql, boundValues: [...stmt.boundValues] });
+      return stmt.all<T>();
+    },
+    async first<T = Record<string, unknown>>() {
+      queries.push({ sql: stmt.sql, boundValues: [...stmt.boundValues] });
+      return stmt.first<T>();
+    },
+    async run() {
+      queries.push({ sql: stmt.sql, boundValues: [...stmt.boundValues] });
+      return stmt.run();
+    },
+    allSync<T = Record<string, unknown>>() {
+      queries.push({ sql: stmt.sql, boundValues: [...stmt.boundValues] });
+      return stmt.allSync<T>();
+    },
+    firstSync<T = Record<string, unknown>>() {
+      queries.push({ sql: stmt.sql, boundValues: [...stmt.boundValues] });
+      return stmt.firstSync<T>();
+    },
+    runSync() {
+      queries.push({ sql: stmt.sql, boundValues: [...stmt.boundValues] });
+      return stmt.runSync();
+    },
+  });
+
+  driver.prepare = (sql: string) => wrapStatement(originalPrepare(sql));
+
+  return {
+    queries,
+    reset() {
+      queries.length = 0;
+    },
+  };
+}
+
+test('listLibraryPoms executes exactly 2 SQL queries via LEFT JOIN and preserves htmAsset null semantics and search filtering', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-pom-list-perf-test-'));
+  const dbPath = path.join(tmpDir, 'pom-list.sqlite');
+  const driver = new NodeSqliteD1Driver(dbPath);
+  const store = new SqliteTechPackStore(driver);
+
+  const actorA: ActorIdentity = {
+    userId: 'usr_perf_a',
+    displayName: 'Tech Designer A',
+    email: 'a@brand-a.test',
+    role: 'customer',
+    organizationId: 'org_perf_a',
+    organizationName: 'Brand Perf Alpha',
+    isDevelopmentFixture: true,
+  };
+  const now = '2026-06-01T12:00:00.000Z';
+
+  const insertAsset = (id: string, orgId: string, fileName: string, sanitizedSvgApplied: number) => {
+    driver
+      .prepare(
+        `INSERT INTO library_assets (
+          id, organization_id, uploaded_by_user_id, uploaded_by_name,
+          file_name, sanitized_name, mime_type, size_bytes, sha256_hex,
+          r2_object_key, asset_kind, sanitized_svg_applied, created_at, deleted_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'htm_sketch', ?, ?, NULL)`,
+      )
+      .bind(
+        id,
+        orgId,
+        'usr_perf_a',
+        'Tech Designer A',
+        fileName,
+        fileName,
+        'image/svg+xml',
+        128,
+        'a'.repeat(64),
+        `library/${orgId}/${id}/${fileName}`,
+        sanitizedSvgApplied,
+        now,
+      )
+      .runSync();
+  };
+
+  try {
+    insertAsset('ast_a_1', actorA.organizationId, 'chest.svg', 0);
+    insertAsset('ast_a_2', actorA.organizationId, 'length.svg', 1);
+    insertAsset('ast_a_3', actorA.organizationId, 'sleeve.svg', 0);
+    insertAsset('ast_a_deleted', actorA.organizationId, 'deleted.svg', 0);
+    insertAsset('ast_b_cross', 'org_perf_b', 'cross-org.svg', 0);
+
+    const pom1 = await store.createLibraryPom(actorA, {
+      spec: {
+        ...makePomSpec({
+          pomCode: 'POM-01',
+          name: 'Chest Width',
+          measurementMethod: 'Measure straight across chest below armhole.',
+          htmLibraryAssetId: 'ast_a_1',
+          notes: 'Alpha fit note',
+        }),
+        definition: 'Horizontal half chest width',
+        measurementLocation: '2.5cm below armhole',
+      },
+    });
+    const pom2 = await store.createLibraryPom(actorA, {
+      spec: makePomSpec({
+        pomCode: 'POM-02',
+        name: 'Body Length',
+        measurementMethod: 'Measure from HPS straight down to bottom hem.',
+        htmLibraryAssetId: 'ast_a_2',
+        notes: 'HPS vertical spec',
+      }),
+    });
+    const pom3 = await store.createLibraryPom(actorA, {
+      spec: makePomSpec({
+        pomCode: 'POM-03',
+        name: 'Sleeve Length',
+        measurementMethod: 'Measure from shoulder point to cuff edge.',
+        htmLibraryAssetId: 'ast_a_3',
+        notes: 'Set-in sleeve spec',
+      }),
+    });
+    const pomNoAsset = await store.createLibraryPom(actorA, {
+      spec: makePomSpec({
+        pomCode: 'POM-04',
+        name: 'Neck Opening',
+        measurementMethod: 'Measure straight across neck seam to seam.',
+        htmLibraryAssetId: undefined,
+        notes: '',
+      }),
+    });
+    // Strip optional fields from raw spec_json to verify pre-filter defaults missing fields to ''
+    const rawNoAssetSpec = JSON.parse(
+      driver
+        .prepare('SELECT spec_json FROM library_poms WHERE id = ?')
+        .bind(pomNoAsset.id)
+        .firstSync<{ spec_json: string }>()?.spec_json ?? '{}',
+    ) as Record<string, unknown>;
+    delete rawNoAssetSpec.definition;
+    delete rawNoAssetSpec.measurementLocation;
+    delete rawNoAssetSpec.notes;
+    driver
+      .prepare('UPDATE library_poms SET spec_json = ? WHERE id = ?')
+      .bind(JSON.stringify(rawNoAssetSpec), pomNoAsset.id)
+      .runSync();
+
+    const pomSoftDeleted = await store.createLibraryPom(actorA, {
+      spec: makePomSpec({
+        pomCode: 'POM-05',
+        name: 'Hem Width',
+        htmLibraryAssetId: 'ast_a_deleted',
+      }),
+    });
+    driver
+      .prepare('UPDATE library_assets SET deleted_at = ? WHERE id = ?')
+      .bind('2026-06-02T00:00:00.000Z', 'ast_a_deleted')
+      .runSync();
+
+    const pomCrossOrg = await store.createLibraryPom(actorA, {
+      spec: makePomSpec({
+        pomCode: 'POM-06',
+        name: 'Shoulder Drop',
+        htmLibraryAssetId: undefined,
+      }),
+    });
+    driver
+      .prepare('UPDATE library_poms SET htm_library_asset_id = ? WHERE id = ?')
+      .bind('ast_b_cross', pomCrossOrg.id)
+      .runSync();
+
+    const pomArchived = await store.createLibraryPom(actorA, {
+      spec: makePomSpec({
+        pomCode: 'POM-07',
+        name: 'Archived Collar Height',
+        htmLibraryAssetId: 'ast_a_1',
+      }),
+    });
+    await store.archiveLibraryPom(actorA, pomArchived.id, true);
+
+    const probe = instrumentSqlDriver(driver);
+
+    // 1. Unfiltered list executes exactly 2 SQL queries (LEFT JOIN + usage counts)
+    probe.reset();
+    const listed = await store.listLibraryPoms(actorA);
+    assert.equal(
+      probe.queries.length,
+      2,
+      `Expected listLibraryPoms to execute exactly 2 queries, got ${probe.queries.length}`,
+    );
+    assert.equal(listed.length, 6, 'Archived POM should be excluded by default');
+
+    const byId = new Map(listed.map((p) => [p.id, p]));
+    assert.equal(byId.get(pom1.id)?.htmLibraryAssetId, 'ast_a_1');
+    assert.equal(byId.get(pom1.id)?.htmAsset?.id, 'ast_a_1');
+    assert.equal(byId.get(pom1.id)?.htmAsset?.sanitizedSvgApplied, false);
+
+    assert.equal(byId.get(pom2.id)?.htmLibraryAssetId, 'ast_a_2');
+    assert.equal(byId.get(pom2.id)?.htmAsset?.id, 'ast_a_2');
+    assert.equal(byId.get(pom2.id)?.htmAsset?.sanitizedSvgApplied, true);
+
+    assert.equal(byId.get(pom3.id)?.htmLibraryAssetId, 'ast_a_3');
+    assert.equal(byId.get(pom3.id)?.htmAsset?.id, 'ast_a_3');
+
+    assert.equal(byId.get(pomNoAsset.id)?.htmLibraryAssetId, null);
+    assert.equal(byId.get(pomNoAsset.id)?.htmAsset, null);
+
+    // Soft-deleted and cross-org assets must resolve htmAsset to null while preserving htmLibraryAssetId
+    assert.equal(byId.get(pomSoftDeleted.id)?.htmLibraryAssetId, 'ast_a_deleted');
+    assert.equal(byId.get(pomSoftDeleted.id)?.htmAsset, null);
+
+    assert.equal(byId.get(pomCrossOrg.id)?.htmLibraryAssetId, 'ast_b_cross');
+    assert.equal(byId.get(pomCrossOrg.id)?.htmAsset, null);
+
+    // Output parity with getLibraryPomById for every returned row
+    for (const item of listed) {
+      const { whereUsed: _unused, ...singleWithoutWhereUsed } = await store.getLibraryPomById(actorA, item.id);
+      assert.deepEqual(item, singleWithoutWhereUsed);
+    }
+
+    // 2. Filtered search queries also execute exactly 2 SQL queries and match across all searchable fields
+    const searchCases: Array<{ query: string; expectedIds: string[] }> = [
+      { query: 'POM-02', expectedIds: [pom2.id] },
+      { query: 'horizontal half chest', expectedIds: [pom1.id] },
+      { query: '2.5cm below armhole', expectedIds: [pom1.id] },
+      { query: 'hps vertical spec', expectedIds: [pom2.id] },
+      { query: 'shoulder point to cuff', expectedIds: [pom3.id] },
+      { query: 'neck opening', expectedIds: [pomNoAsset.id] },
+      { query: 'no-such-pom-match', expectedIds: [] },
+    ];
+
+    for (const { query, expectedIds } of searchCases) {
+      probe.reset();
+      const filtered = await store.listLibraryPoms(actorA, { search: query });
+      assert.equal(
+        probe.queries.length,
+        2,
+        `Expected filtered listLibraryPoms("${query}") to execute 2 queries, got ${probe.queries.length}`,
+      );
+      assert.deepEqual(
+        filtered.map((p) => p.id),
+        expectedIds,
+      );
+    }
+
+    // 3. includeArchived returns archived POMs and still executes 2 queries
+    probe.reset();
+    const withArchived = await store.listLibraryPoms(actorA, {
+      search: 'archived collar',
+      includeArchived: true,
+    });
+    assert.equal(probe.queries.length, 2);
+    assert.deepEqual(
+      withArchived.map((p) => p.id),
+      [pomArchived.id],
+    );
+    assert.equal(withArchived[0].htmAsset?.id, 'ast_a_1');
+  } finally {
     driver.close?.();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
