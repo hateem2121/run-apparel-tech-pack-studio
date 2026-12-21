@@ -951,3 +951,102 @@ test('the factory PDF renders vector pin and arrow overlays on embedded sample p
   assert.match(text, /Release front armhole/);
   assert.match(text, /Sample & Fit Review Photos \(Round 1\)/);
 });
+
+test('the factory PDF builds sorted comment photo callout rows without mutating source annotations', async () => {
+  let project = jacket();
+  const round = createSampleRound(
+    project,
+    { stage: 'proto', sizeCodes: ['M'], factoryName: 'Line 2' },
+    'usr_staff_01',
+    NOW,
+    ids,
+  );
+  const unsortedCommentAnnotations = [
+    { id: 'c_ann_2', kind: 'arrow' as const, number: 2, x: 41.6, y: 22.2, note: '' },
+    { id: 'c_ann_1', kind: 'arrow' as const, number: 1, x: 10.4, y: 15.6, x2: 25.4, y2: 30.8, note: 'Relax cuff ease' },
+  ];
+  const fallbackSectionAnnotations = [
+    { id: 'c_ann_3', kind: 'pin' as const, number: 1, x: 80.2, y: 60.7, note: 'Check label alignment' },
+  ];
+  const annotatedRound: SampleRound = {
+    ...round,
+    photoAssetIds: ['ast_round_1'],
+    photoAnnotations: {
+      ast_round_1: [{ id: 'r_ann_1', kind: 'pin', number: 1, x: 12, y: 18, note: 'Front hem twist' }],
+    },
+    comments: [
+      {
+        id: 'cmt_sleeve',
+        section: 'Sleeve',
+        issue: 'Cuff tight',
+        requestedChange: 'Add 1cm',
+        priority: 'high',
+        category: 'fit',
+        photoAssetIds: ['ast_cmt_1'],
+        photoAnnotations: { ast_cmt_1: unsortedCommentAnnotations },
+        status: 'open',
+      },
+      {
+        id: 'cmt_general',
+        section: '',
+        issue: 'Label crooked',
+        requestedChange: 'Center label',
+        priority: 'low',
+        category: 'construction',
+        photoAssetIds: ['ast_cmt_2'],
+        photoAnnotations: { ast_cmt_2: fallbackSectionAnnotations },
+        status: 'open',
+      },
+    ],
+  };
+  project = withRound(project, annotatedRound);
+
+  const snapshot = captureConsistentExportSource({ project, revisions: [], submissions: [] });
+  const result = await renderTechPackPdfDocument(
+    snapshot,
+    createDefaultPdfConfigurationForPreset('comprehensive_factory_tech_pack'),
+  );
+
+  // Verify input annotation arrays were not mutated in place
+  assert.deepEqual(
+    unsortedCommentAnnotations.map((ann) => ann.number),
+    [2, 1],
+  );
+
+  const sampleSection = result.layoutModel.sections.find((sec) => sec.sectionId === 'samples');
+  assert.ok(sampleSection, 'Sample evaluation section must be rendered');
+  const photoCalloutTable = sampleSection.blocks.find(
+    (block) => block.kind === 'table' && block.tableTitle.startsWith('Photo callout legend, round 1'),
+  );
+  assert.ok(photoCalloutTable && photoCalloutTable.kind === 'table', 'Photo callout legend table must be present');
+  assert.deepEqual(photoCalloutTable.rows, [
+    {
+      photo: 'Round 1 photo 1',
+      num: '#1',
+      kind: 'Pin',
+      position: '12%,18%',
+      note: 'Front hem twist',
+    },
+    {
+      photo: 'Comment (Sleeve) photo 1',
+      num: '#1',
+      kind: 'Arrow',
+      position: '10%,16% -> 25%,31%',
+      note: 'Relax cuff ease',
+    },
+    {
+      photo: 'Comment (Sleeve) photo 1',
+      num: '#2',
+      kind: 'Arrow',
+      position: '42%,22%',
+      note: '-',
+    },
+    {
+      photo: 'Comment (General) photo 1',
+      num: '#1',
+      kind: 'Pin',
+      position: '80%,61%',
+      note: 'Check label alignment',
+    },
+  ]);
+});
