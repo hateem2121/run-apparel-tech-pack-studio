@@ -315,7 +315,7 @@
     --color-wash: Canvas;
     --color-raised: Canvas;
     --color-text: CanvasText;
-    --color-muted: GrayText;
+    --color-muted: CanvasText;
     --color-line: ButtonBorder;
     --color-line-control: ButtonBorder;
     --color-focus: Highlight;
@@ -325,6 +325,12 @@
     --color-markup-selected: Highlight;
     --color-on-markup: HighlightText;
     --color-markup-halo: Canvas;
+  }
+
+  :is(:disabled, [data-disabled]) {
+    color: GrayText;
+    border-color: GrayText;
+    opacity: 1;
   }
 
   [role="dialog"] {
