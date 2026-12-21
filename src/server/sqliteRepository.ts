@@ -424,7 +424,11 @@ function parseLibraryColorwayRow(row: LibraryColorwayRow, options: LibraryRowPar
 
 const libraryArchiveConfig: Record<
   LibraryItemType,
-  { updateSql: string; action: 'library.material_archived' | 'library.colorway_archived'; label: string }
+  {
+    updateSql: string;
+    action: 'library.material_archived' | 'library.colorway_archived' | 'library.pom_archived';
+    label: string;
+  }
 > = {
   material: {
     updateSql: `UPDATE library_materials
@@ -439,6 +443,13 @@ const libraryArchiveConfig: Record<
        WHERE id = ? AND organization_id = ?`,
     action: 'library.colorway_archived',
     label: 'library colorway',
+  },
+  pom: {
+    updateSql: `UPDATE library_poms
+       SET is_archived = ?, updated_by_user_id = ?, updated_at = ?
+       WHERE id = ? AND organization_id = ?`,
+    action: 'library.pom_archived',
+    label: 'library POM',
   },
 };
 
@@ -7218,28 +7229,14 @@ export class SqliteTechPackStore
   }
 
   async archiveLibraryPom(actor: ActorIdentity, id: string, archived = true): Promise<LibraryPomRecord> {
-    const existing = await this.getLibraryPomById(actor, id);
-    const nowIso = new Date().toISOString();
-
-    await this.driver
-      .prepare(
-        `UPDATE library_poms
-         SET is_archived = ?, updated_by_user_id = ?, updated_at = ?
-         WHERE id = ? AND organization_id = ?`,
-      )
-      .bind(archived ? 1 : 0, actor.userId, nowIso, id, actor.organizationId)
-      .run();
-
-    await this.recordEvent({
-      actorUserId: actor.userId,
-      actorRole: actor.role,
-      organizationId: actor.organizationId,
-      action: 'library.pom_archived',
-      summary: `${archived ? 'Archived' : 'Restored'} library POM ${existing.pomCode}`,
-      metadata: { libraryItemId: id, archived },
-    });
-
-    return this.getLibraryPomById(actor, id);
+    return this.archiveLibraryRecord(
+      actor,
+      id,
+      archived,
+      'pom',
+      () => this.getLibraryPomById(actor, id),
+      (record) => record.pomCode,
+    );
   }
 
   /**
