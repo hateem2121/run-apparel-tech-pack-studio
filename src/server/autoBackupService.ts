@@ -116,7 +116,7 @@ function readManifest(folder: string): AutoBackupManifest | null {
   }
 }
 
-async function readManifestAsync(folder: string): Promise<AutoBackupManifest | null> {
+export async function readManifestAsync(folder: string): Promise<AutoBackupManifest | null> {
   try {
     const raw = await fs.promises.readFile(path.join(folder, 'manifest.json'), 'utf8');
     const manifest = JSON.parse(raw) as AutoBackupManifest;
@@ -124,6 +124,99 @@ async function readManifestAsync(folder: string): Promise<AutoBackupManifest | n
   } catch {
     return null;
   }
+}
+
+export async function folderNamesAsync(directory: string): Promise<string[]> {
+  try {
+    const entries = await fs.promises.readdir(directory, { withFileTypes: true });
+    return entries
+      .filter((entry) => entry.isDirectory() && isManagedBackupFolderName(entry.name))
+      .map((entry) => entry.name)
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
+function toAutoBackupSummary(folderName: string, manifest: AutoBackupManifest | null): AutoBackupSummary {
+  return {
+    folderName,
+    reason: manifest?.reason ?? 'manual',
+    createdAt: manifest?.createdAt ?? '',
+    passed: Boolean(manifest?.restoreCheck.passed),
+    projects: manifest?.restoreCheck.counts.projects ?? 0,
+    files: manifest?.files.length ?? 0,
+    sizeBytes: (manifest?.database.sizeBytes ?? 0) + (manifest?.filesTotalBytes ?? 0),
+    problems: manifest ? [...manifest.restoreCheck.problems] : ['No readable manifest'],
+  };
+}
+
+export async function listSummariesAsync(directory: string): Promise<AutoBackupSummary[]> {
+  const names = (await folderNamesAsync(directory)).reverse();
+  const summaries: AutoBackupSummary[] = [];
+  for (const name of names) {
+    const manifest = await readManifestAsync(path.join(directory, name));
+    summaries.push(toAutoBackupSummary(name, manifest));
+  }
+  return summaries;
+}
+
+function selectExcessBackupFolders(
+  good: readonly string[],
+  failed: readonly string[],
+  keep: number,
+  keepFailed: number,
+): string[] {
+  return [
+    ...good.slice(0, Math.max(0, good.length - keep)),
+    ...failed.slice(0, Math.max(0, failed.length - keepFailed)),
+  ];
+}
+
+function isStaleInProgressDir(mtimeMs: number, nowMs: number): boolean {
+  return nowMs - mtimeMs > STALE_IN_PROGRESS_MS;
+}
+
+export async function pruneAsync(
+  directory: string,
+  keep: number,
+  keepFailed: number,
+  nowMs: number,
+): Promise<string[]> {
+  const removed: string[] = [];
+  const names = await folderNamesAsync(directory);
+  const good: string[] = [];
+  const failed: string[] = [];
+  for (const name of names) {
+    if (name.endsWith('_FAILED')) {
+      failed.push(name);
+    } else {
+      const manifest = await readManifestAsync(path.join(directory, name));
+      if (manifest?.restoreCheck.passed) good.push(name);
+    }
+  }
+  const drop = selectExcessBackupFolders(good, failed, keep, keepFailed);
+  for (const name of drop) {
+    const folder = path.join(directory, name);
+    if (!name.endsWith('_FAILED') && !(await readManifestAsync(folder))) continue;
+    await fs.promises.rm(folder, { recursive: true, force: true });
+    removed.push(name);
+  }
+  try {
+    const entries = await fs.promises.readdir(directory, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !entry.name.startsWith(IN_PROGRESS_PREFIX)) continue;
+      const folder = path.join(directory, entry.name);
+      const stat = await fs.promises.stat(folder);
+      if (isStaleInProgressDir(stat.mtimeMs, nowMs)) {
+        await fs.promises.rm(folder, { recursive: true, force: true });
+        removed.push(entry.name);
+      }
+    }
+  } catch {
+    // Directory missing or unreadable; ignore.
+  }
+  return removed;
 }
 
 async function pathExists(filePath: string): Promise<boolean> {
@@ -507,21 +600,13 @@ export class AutoBackupService {
     if (!fs.existsSync(this.options.directory)) return [];
     return fs
       .readdirSync(this.options.directory, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory() && FOLDER_PATTERN.test(entry.name))
+      .filter((entry) => entry.isDirectory() && isManagedBackupFolderName(entry.name))
       .map((entry) => entry.name)
       .sort();
   }
 
   private async folderNamesAsync(): Promise<string[]> {
-    try {
-      const entries = await fs.promises.readdir(this.options.directory, { withFileTypes: true });
-      return entries
-        .filter((entry) => entry.isDirectory() && FOLDER_PATTERN.test(entry.name))
-        .map((entry) => entry.name)
-        .sort();
-    } catch {
-      return [];
-    }
+    return folderNamesAsync(this.options.directory);
   }
 
   /**
@@ -531,29 +616,34 @@ export class AutoBackupService {
   prune(): string[] {
     const removed: string[] = [];
     const names = this.folderNames();
-    const good = names.filter(
-      (name) => !name.endsWith('_FAILED') && readManifest(path.join(this.options.directory, name))?.restoreCheck.passed,
-    );
-    const failed = names.filter((name) => name.endsWith('_FAILED'));
-    const drop = [
-      ...good.slice(0, Math.max(0, good.length - this.keep)),
-      ...failed.slice(0, Math.max(0, failed.length - this.keepFailed)),
-    ];
+    const good: string[] = [];
+    const failed: string[] = [];
+    for (const name of names) {
+      if (name.endsWith('_FAILED')) {
+        failed.push(name);
+      } else if (readManifest(path.join(this.options.directory, name))?.restoreCheck.passed) {
+        good.push(name);
+      }
+    }
+    const drop = selectExcessBackupFolders(good, failed, this.keep, this.keepFailed);
     for (const name of drop) {
       const folder = path.join(this.options.directory, name);
       if (!name.endsWith('_FAILED') && !readManifest(folder)) continue;
       fs.rmSync(folder, { recursive: true, force: true });
       removed.push(name);
     }
-    if (fs.existsSync(this.options.directory)) {
+    try {
+      const nowMs = this.now().getTime();
       for (const entry of fs.readdirSync(this.options.directory, { withFileTypes: true })) {
         if (!entry.isDirectory() || !entry.name.startsWith(IN_PROGRESS_PREFIX)) continue;
         const folder = path.join(this.options.directory, entry.name);
-        if (this.now().getTime() - fs.statSync(folder).mtimeMs > STALE_IN_PROGRESS_MS) {
+        if (isStaleInProgressDir(fs.statSync(folder).mtimeMs, nowMs)) {
           fs.rmSync(folder, { recursive: true, force: true });
           removed.push(entry.name);
         }
       }
+    } catch {
+      // Directory missing or unreadable; ignore.
     }
     this.cachedSummaries = null;
     return removed;
@@ -565,37 +655,11 @@ export class AutoBackupService {
     }
     return this.folderNames()
       .reverse()
-      .map((name) => {
-        const manifest = readManifest(path.join(this.options.directory, name));
-        return {
-          folderName: name,
-          reason: manifest?.reason ?? 'manual',
-          createdAt: manifest?.createdAt ?? '',
-          passed: Boolean(manifest?.restoreCheck.passed),
-          projects: manifest?.restoreCheck.counts.projects ?? 0,
-          files: manifest?.files.length ?? 0,
-          sizeBytes: (manifest?.database.sizeBytes ?? 0) + (manifest?.filesTotalBytes ?? 0),
-          problems: manifest?.restoreCheck.problems ?? ['No readable manifest'],
-        };
-      });
+      .map((name) => toAutoBackupSummary(name, readManifest(path.join(this.options.directory, name))));
   }
 
   async listAsync(): Promise<AutoBackupSummary[]> {
-    const names = (await this.folderNamesAsync()).reverse();
-    const summaries: AutoBackupSummary[] = [];
-    for (const name of names) {
-      const manifest = await readManifestAsync(path.join(this.options.directory, name));
-      summaries.push({
-        folderName: name,
-        reason: manifest?.reason ?? 'manual',
-        createdAt: manifest?.createdAt ?? '',
-        passed: Boolean(manifest?.restoreCheck.passed),
-        projects: manifest?.restoreCheck.counts.projects ?? 0,
-        files: manifest?.files.length ?? 0,
-        sizeBytes: (manifest?.database.sizeBytes ?? 0) + (manifest?.filesTotalBytes ?? 0),
-        problems: manifest?.restoreCheck.problems ?? ['No readable manifest'],
-      });
-    }
+    const summaries = await listSummariesAsync(this.options.directory);
     this.cachedSummaries = summaries;
     return summaries.map((entry) => ({ ...entry, problems: [...entry.problems] }));
   }
