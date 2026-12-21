@@ -3,6 +3,7 @@ import path from 'node:path';
 import { scrubDeletedAssetReferences } from '../domain/assetReferences';
 import {
   LIBRARY_ASSET_ID_PREFIX,
+  type LibraryAssetKind,
   type LibraryAssetRecord,
   LibraryAssetRecordSchema,
 } from '../domain/materialLibrarySchemas';
@@ -13,6 +14,7 @@ import {
   ProjectAssetCategorySchema,
   type ProjectAssetRecord,
   ProjectAssetRecordSchema,
+  type TechPackProject,
   type WorkspaceRole,
 } from '../domain/schemas';
 import { AuthorizationError, identityAccessService } from '../services/authService';
@@ -457,6 +459,94 @@ export class ProjectAssetStorageService {
   }
 
   /**
+   * Lists non-deleted assets across multiple already-authorized projects in one batched
+   * `IN (...)` SQL pass without re-calling `getProjectById` per project.
+   * Enforces the exact same tenant and submission-sharing visibility rules as `listProjectAssets`.
+   */
+  async listProjectAssetsForProjects(
+    actor: ActorIdentity,
+    projects: readonly TechPackProject[],
+  ): Promise<Map<string, ProjectAssetRecord[]>> {
+    const result = new Map<string, ProjectAssetRecord[]>();
+    if (projects.length === 0) {
+      return result;
+    }
+
+    const isOwningOrgByProjectId = new Map<string, boolean>();
+    const uniqueProjectIds: string[] = [];
+    for (const project of projects) {
+      if (!isOwningOrgByProjectId.has(project.id)) {
+        isOwningOrgByProjectId.set(project.id, project.organizationId === actor.organizationId);
+        uniqueProjectIds.push(project.id);
+        result.set(project.id, []);
+      }
+    }
+
+    const CHUNK_SIZE = 50;
+    for (let i = 0; i < uniqueProjectIds.length; i += CHUNK_SIZE) {
+      const chunk = uniqueProjectIds.slice(i, i + CHUNK_SIZE);
+      const placeholders = chunk.map(() => '?').join(', ');
+      const rows = await this.driver
+        .prepare(
+          `SELECT id, project_id, organization_id, uploaded_by_user_id, uploaded_by_name,
+                  file_name, sanitized_name, mime_type, size_bytes, sha256_hex,
+                  r2_object_key, asset_category, is_submission_shared, sanitized_svg_applied, created_at
+           FROM project_assets
+           WHERE project_id IN (${placeholders}) AND deleted_at IS NULL
+           ORDER BY created_at DESC`,
+        )
+        .bind(...chunk)
+        .all<{
+          id: string;
+          project_id: string;
+          organization_id: string;
+          uploaded_by_user_id: string;
+          uploaded_by_name: string;
+          file_name: string;
+          sanitized_name: string;
+          mime_type: string;
+          size_bytes: number;
+          sha256_hex: string;
+          r2_object_key: string;
+          asset_category: ProjectAssetCategory;
+          is_submission_shared: number;
+          sanitized_svg_applied: number;
+          created_at: string;
+        }>();
+
+      for (const r of rows) {
+        const isOwningOrg = isOwningOrgByProjectId.get(r.project_id) ?? false;
+        if (!isOwningOrg && r.is_submission_shared !== 1) {
+          continue;
+        }
+        const bucket = result.get(r.project_id);
+        if (!bucket) continue;
+        bucket.push(
+          ProjectAssetRecordSchema.parse({
+            id: r.id,
+            projectId: r.project_id,
+            organizationId: r.organization_id,
+            uploadedByUserId: r.uploaded_by_user_id,
+            uploadedByName: r.uploaded_by_name,
+            fileName: r.file_name,
+            sanitizedName: r.sanitized_name,
+            mimeType: r.mime_type,
+            sizeBytes: r.size_bytes,
+            sha256Hex: r.sha256_hex,
+            r2ObjectKey: r.r2_object_key,
+            assetCategory: r.asset_category,
+            isSubmissionShared: r.is_submission_shared === 1,
+            sanitizedSvgApplied: r.sanitized_svg_applied === 1,
+            createdAt: r.created_at,
+          }),
+        );
+      }
+    }
+
+    return result;
+  }
+
+  /**
    * Retrieves an asset's binary payload and metadata after verifying object-level authorization.
    */
   async downloadProjectAsset(
@@ -642,8 +732,9 @@ export class ProjectAssetStorageService {
   }
 
   /**
-   * Uploads an organization-scoped library swatch image (PNG, JPEG, or WebP only, <= 5 MB).
-   * Stored independently of project_assets so deleting a tech pack never removes shared swatches.
+   * Uploads an organization-scoped library asset (material swatch or How-to-Measure sketch)
+   * into `library_assets` (owned by `actor.organizationId`).
+   * Stored independently of project_assets so deleting a tech pack never removes shared brand assets.
    */
   async uploadLibraryAsset(
     actor: ActorIdentity,
@@ -652,48 +743,76 @@ export class ProjectAssetStorageService {
       mimeType: string;
       contentBase64OrUtf8: string;
       encoding?: 'base64' | 'utf8';
+      assetKind?: LibraryAssetKind;
     },
   ): Promise<LibraryAssetRecord> {
+    const assetKind: LibraryAssetKind = input.assetKind ?? 'material_swatch';
     if (!identityAccessService.canManageLibrary(actor)) {
       await this.recordAssetAudit({
         actorUserId: actor.userId,
         actorRole: actor.role,
         organizationId: actor.organizationId,
         action: 'asset.access_rejected',
-        summary: `Rejected unauthorized library swatch upload by ${actor.userId} (${actor.role})`,
+        summary: `Rejected unauthorized library asset upload by ${actor.userId} (${actor.role})`,
       });
-      throw new AuthorizationError('You do not have permission to upload library swatch images.');
+      throw new AuthorizationError('You do not have permission to upload library assets.');
     }
 
     const { originalName, sanitizedName, extension } = validateAndSanitizeFileName(input.fileName);
-    const allowedSwatchExtensions = new Set(['.png', '.jpg', '.jpeg', '.webp']);
-    const allowedSwatchMimes = new Set(['image/png', 'image/jpeg', 'image/webp']);
-
     let mimeType = (input.mimeType ?? '').trim().toLowerCase();
     if (mimeType === 'image/jpg') mimeType = 'image/jpeg';
     if (!mimeType || mimeType === 'application/octet-stream') {
       if (extension === '.png') mimeType = 'image/png';
       else if (extension === '.jpg' || extension === '.jpeg') mimeType = 'image/jpeg';
       else if (extension === '.webp') mimeType = 'image/webp';
+      else if (extension === '.svg' && assetKind === 'htm_sketch') mimeType = 'image/svg+xml';
     }
 
-    if (!allowedSwatchMimes.has(mimeType) || !allowedSwatchExtensions.has(extension)) {
-      throw new Error('Library swatches must be PNG, JPEG, or WebP raster images.');
+    if (assetKind === 'htm_sketch') {
+      const allowedImageMimes = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml']);
+      if (!allowedImageMimes.has(mimeType)) {
+        throw new Error(
+          `Unsupported HTM sketch image type "${mimeType}". Allowed types: ${Array.from(allowedImageMimes).join(', ')}`,
+        );
+      }
+    } else {
+      const allowedSwatchExtensions = new Set(['.png', '.jpg', '.jpeg', '.webp']);
+      const allowedSwatchMimes = new Set(['image/png', 'image/jpeg', 'image/webp']);
+      if (!allowedSwatchMimes.has(mimeType) || !allowedSwatchExtensions.has(extension)) {
+        throw new Error('Library swatches must be PNG, JPEG, or WebP raster images.');
+      }
     }
 
     const encoding = input.encoding ?? 'base64';
-    const buffer =
+    let buffer: Buffer =
       encoding === 'utf8'
         ? Buffer.from(input.contentBase64OrUtf8 ?? '', 'utf8')
         : Buffer.from(input.contentBase64OrUtf8 ?? '', 'base64');
 
     if (buffer.byteLength === 0) {
-      throw new Error('Cannot upload an empty (0-byte) swatch image.');
+      throw new Error(
+        assetKind === 'htm_sketch'
+          ? 'Cannot upload an empty (0-byte) HTM sketch.'
+          : 'Cannot upload an empty (0-byte) swatch image.',
+      );
     }
     if (buffer.byteLength > MAX_ASSET_SIZE_BYTES) {
       throw new Error(
-        `Swatch image size (${buffer.byteLength} bytes) exceeds maximum limit of ${MAX_ASSET_SIZE_BYTES} bytes (5 MB).`,
+        assetKind === 'htm_sketch'
+          ? `HTM sketch file size (${buffer.byteLength} bytes) exceeds maximum limit of ${MAX_ASSET_SIZE_BYTES} bytes (5 MB).`
+          : `Swatch image size (${buffer.byteLength} bytes) exceeds maximum limit of ${MAX_ASSET_SIZE_BYTES} bytes (5 MB).`,
       );
+    }
+
+    let sanitizedSvgApplied = false;
+    if (assetKind === 'htm_sketch' && (mimeType === 'image/svg+xml' || extension === '.svg')) {
+      const textContent = buffer.toString('utf8');
+      if (!textContent.includes('<svg')) {
+        throw new Error('Invalid SVG file: missing <svg> root element.');
+      }
+      const { sanitizedSvg, modified } = sanitizeSvgContent(textContent);
+      buffer = Buffer.from(sanitizedSvg, 'utf8');
+      sanitizedSvgApplied = modified;
     }
 
     const sha256Hex = crypto.createHash('sha256').update(buffer).digest('hex');
@@ -709,6 +828,7 @@ export class ProjectAssetStorageService {
       customMetadata: {
         assetId,
         organizationId: actor.organizationId,
+        assetKind,
         sha256Hex,
       },
     });
@@ -719,8 +839,8 @@ export class ProjectAssetStorageService {
           `INSERT INTO library_assets (
             id, organization_id, uploaded_by_user_id, uploaded_by_name,
             file_name, sanitized_name, mime_type, size_bytes, sha256_hex,
-            r2_object_key, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            r2_object_key, asset_kind, sanitized_svg_applied, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .bind(
           assetId,
@@ -733,6 +853,8 @@ export class ProjectAssetStorageService {
           buffer.byteLength,
           sha256Hex,
           r2ObjectKey,
+          assetKind,
+          sanitizedSvgApplied ? 1 : 0,
           nowIso,
         )
         .run();
@@ -752,6 +874,8 @@ export class ProjectAssetStorageService {
       sizeBytes: buffer.byteLength,
       sha256Hex,
       r2ObjectKey,
+      assetKind,
+      sanitizedSvgApplied,
       createdAt: nowIso,
     });
 
@@ -760,33 +884,44 @@ export class ProjectAssetStorageService {
       actorRole: actor.role,
       organizationId: actor.organizationId,
       action: 'library.asset_uploaded',
-      summary: `Uploaded library swatch "${originalName}" (${buffer.byteLength} bytes)`,
-      metadata: { assetId, mimeType, sizeBytes: buffer.byteLength, sha256Hex },
+      summary:
+        assetKind === 'htm_sketch'
+          ? `Uploaded brand library HTM sketch "${originalName}" (${buffer.byteLength} bytes)`
+          : `Uploaded library swatch "${originalName}" (${buffer.byteLength} bytes)`,
+      metadata: {
+        assetId,
+        assetKind,
+        mimeType,
+        sizeBytes: buffer.byteLength,
+        sha256Hex,
+        sanitizedSvgApplied,
+      },
     });
 
     return record;
   }
 
   /**
-   * Retrieves an organization-scoped library swatch image, enforcing strict organization isolation.
+   * Retrieves an organization-scoped library asset (material swatch or HTM sketch),
+   * strictly enforcing organization isolation.
    */
   async downloadLibraryAsset(
     actor: ActorIdentity,
     assetId: string,
   ): Promise<{ asset: LibraryAssetRecord; body: Uint8Array; safeHeaders: Record<string, string> }> {
     if (!identityAccessService.canReadLibrary(actor)) {
-      throw new AuthorizationError('You do not have permission to view library swatch images.');
+      throw new AuthorizationError('You do not have permission to view library assets.');
     }
 
     const row = await this.driver
       .prepare(
         `SELECT id, organization_id, uploaded_by_user_id, uploaded_by_name,
                 file_name, sanitized_name, mime_type, size_bytes, sha256_hex,
-                r2_object_key, created_at
+                r2_object_key, asset_kind, sanitized_svg_applied, created_at
          FROM library_assets
-         WHERE id = ? AND deleted_at IS NULL`,
+         WHERE id = ? AND organization_id = ? AND deleted_at IS NULL`,
       )
-      .bind(assetId)
+      .bind(assetId, actor.organizationId)
       .first<{
         id: string;
         organization_id: string;
@@ -798,10 +933,12 @@ export class ProjectAssetStorageService {
         size_bytes: number;
         sha256_hex: string;
         r2_object_key: string;
+        asset_kind: LibraryAssetKind;
+        sanitized_svg_applied: number;
         created_at: string;
       }>();
 
-    if (!row || row.organization_id !== actor.organizationId) {
+    if (!row) {
       throw new NotFoundError(`Library asset "${assetId}" not found.`);
     }
 
@@ -816,12 +953,14 @@ export class ProjectAssetStorageService {
       sizeBytes: row.size_bytes,
       sha256Hex: row.sha256_hex,
       r2ObjectKey: row.r2_object_key,
+      assetKind: row.asset_kind,
+      sanitizedSvgApplied: row.sanitized_svg_applied === 1,
       createdAt: row.created_at,
     });
 
     const r2Object = await this.r2Driver.get(asset.r2ObjectKey);
     if (!r2Object) {
-      throw new NotFoundError(`Storage object for library asset "${asset.id}" is missing.`);
+      throw new NotFoundError(`Storage object for library asset "${asset.id}" is missing from storage.`);
     }
 
     const safeHeaders: Record<string, string> = {
@@ -829,6 +968,7 @@ export class ProjectAssetStorageService {
       'Content-Length': String(r2Object.body.byteLength),
       'Content-Disposition': `inline; filename="${asset.sanitizedName}"`,
       'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
       'Cache-Control': 'private, max-age=3600',
     };
 
@@ -836,7 +976,7 @@ export class ProjectAssetStorageService {
   }
 
   /**
-   * Soft-deletes an organization-scoped library swatch image and removes it from R2 storage.
+   * Soft-deletes an organization-scoped library asset and removes it from R2 storage.
    */
   async deleteLibraryAsset(actor: ActorIdentity, assetId: string): Promise<void> {
     if (!identityAccessService.canManageLibrary(actor)) {

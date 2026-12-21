@@ -59,7 +59,11 @@ import {
   CreateLibraryColorwayInputSchema,
   type CreateLibraryMaterialInput,
   CreateLibraryMaterialInputSchema,
+  type CreateLibraryPomInput,
+  CreateLibraryPomInputSchema,
   isLibraryAssetId,
+  type LibraryAssetRecord,
+  LibraryAssetRecordSchema,
   type LibraryColorwayRecord,
   LibraryColorwayRecordSchema,
   type LibraryImportDuplicateStrategy,
@@ -69,6 +73,8 @@ import {
   type LibraryItemType,
   type LibraryMaterialRecord,
   LibraryMaterialRecordSchema,
+  type LibraryPomRecord,
+  LibraryPomRecordSchema,
   type LibraryWhereUsedEntry,
   type PropagateLibraryItemInput,
   PropagateLibraryItemInputSchema,
@@ -77,19 +83,23 @@ import {
   UpdateLibraryColorwayInputSchema,
   type UpdateLibraryMaterialInput,
   UpdateLibraryMaterialInputSchema,
+  type UpdateLibraryPomInput,
+  UpdateLibraryPomInputSchema,
 } from '../domain/materialLibrarySchemas';
 import { parseMaterialSpreadsheet } from '../domain/materialLibrarySpreadsheet';
 import {
   applyLibraryColorwayToLinkedItem,
   applyLibraryMaterialToLinkedItem,
+  applyLibraryPomToLinkedItem,
   isProjectEligibleForPropagation,
 } from '../domain/materialLibrarySync';
 import { requireValidProjectDimensions } from '../domain/measurementBounds';
-import { convertTraceableDimension } from '../domain/measurementEngine';
+import { convertTraceableDimension, recalculateAllProjectPoms } from '../domain/measurementEngine';
 import {
   captureConsistentExportSource,
   type ExportRevisionMetadata,
   type ExportSubmissionMetadata,
+  type PdfAutomatedChangelogSnapshot,
   type PdfResolvedBinaryAssets,
   type RenderedPdfDocumentResult,
   renderTechPackPdfDocument,
@@ -123,6 +133,7 @@ import {
   type TraceableNumber,
   updateTraceableNumberWithInvalidation,
 } from '../domain/schemas';
+import { compareSubmissionSnapshots } from '../domain/submissionComparisonEngine';
 import { BUILTIN_PRODUCT_TEMPLATE_CATALOG } from '../domain/templateCatalog';
 import {
   applyNonDestructiveTemplateMigration,
@@ -151,15 +162,61 @@ import type {
   IPdfPublishingRepository,
   IProjectRepository,
   ITemplateLibraryRepository,
+  ProjectDetailRecord,
   ProjectListFilter,
   TemplateListFilter,
   UpdateProjectInput,
   UpdateTemplateDraftInput,
 } from '../services/contracts';
+import { BATCH_R2_READ_CONCURRENCY, mapWithConcurrency } from './asyncConcurrency';
 import { type ID1CompatibleSqlDriver, type ID1PreparedStatement, NodeSqliteD1Driver } from './cloudStorageAbstraction';
 import { decodeHistoryCursor, encodeHistoryCursor } from './historyCursor';
 import { runSynchronousMigrations } from './migrations';
 import { AuthRateLimiter } from './securityService';
+
+const ASSET_IN_CLAUSE_CHUNK_SIZE = 50;
+
+export interface BatchStructuredExportEntry {
+  project: TechPackProject;
+  workingProject: TechPackProject;
+  factoryOverlay: FactoryEngineeringOverlay | null;
+  showSupplierNames: boolean;
+  latestSubmission: {
+    id: string;
+    submitted_revision: number;
+    review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
+    immutable_payload_json: string;
+  } | null;
+}
+
+interface PreResolvedPdfAssetRow {
+  id: string;
+  project_id: string;
+  organization_id: string;
+  file_name: string;
+  mime_type: string;
+  r2_object_key: string;
+  is_submission_shared: number;
+  deleted_at: string | null;
+}
+
+interface PreResolvedSubmissionMetaRow {
+  submission_state: string;
+  factory_approval_status: string;
+  submission_sequence: number | null;
+}
+
+interface PreResolvedPdfPublishContext {
+  rawLiveProject?: TechPackProject;
+  savedPdfConfigRow?: { config_json: string } | null;
+  showSupplierNamesDefault?: boolean;
+  submissions?: ExportSubmissionMetadata[];
+  submissionMetaById?: Map<string, PreResolvedSubmissionMetaRow>;
+  latestSubmissionPayload?: { id: string; immutablePayloadJson: string } | null;
+  revisions?: ExportRevisionMetadata[];
+  assetsById?: Map<string, PreResolvedPdfAssetRow>;
+  factoryOverlay?: FactoryEngineeringOverlay | null;
+}
 
 type SubmissionSummaryRow = {
   id: string;
@@ -280,6 +337,127 @@ function parseImportJob(row: ImportJobRow): ImportHistoryJobRecord {
     committedAt: row.committed_at,
   });
 }
+
+type LibraryRecordBaseRow = {
+  id: string;
+  organization_id: string;
+  version: number;
+  is_archived: number;
+  spec_json: string;
+  created_by_user_id: string;
+  updated_by_user_id: string;
+  created_at: string;
+  updated_at: string;
+};
+
+type LibraryMaterialRow = LibraryRecordBaseRow & {
+  material_class: 'fabric' | 'trim';
+  material_code: string;
+  material_name: string;
+};
+
+type LibraryColorwayRow = LibraryRecordBaseRow & {
+  code: string;
+  name: string;
+  pantone_or_color_ref: string;
+  hex_preview: string | null;
+};
+
+type LibraryUsageSummary = {
+  whereUsedCount: number;
+  linkedDraftCount: number;
+};
+
+type LibraryRowParseOptions = Partial<LibraryUsageSummary> & {
+  whereUsed?: LibraryWhereUsedEntry[];
+};
+
+const libraryMaterialColumns = `
+  id, organization_id, material_class, material_code, material_name,
+  version, is_archived, spec_json, created_by_user_id, updated_by_user_id,
+  created_at, updated_at`;
+
+const libraryColorwayColumns = `
+  id, organization_id, code, name, pantone_or_color_ref, hex_preview,
+  version, is_archived, spec_json, created_by_user_id, updated_by_user_id,
+  created_at, updated_at`;
+
+function summarizeLibraryWhereUsed(whereUsed: LibraryWhereUsedEntry[]): LibraryUsageSummary {
+  const linked = whereUsed.filter((w) => w.syncMode === 'linked');
+  const uniqueProjects = new Set(linked.map((w) => w.projectId));
+  const uniqueDrafts = new Set(linked.filter((w) => w.isDraftEligible).map((w) => w.projectId));
+  return {
+    whereUsedCount: uniqueProjects.size,
+    linkedDraftCount: uniqueDrafts.size,
+  };
+}
+
+function buildLibraryRecordBase(row: LibraryRecordBaseRow, options: LibraryRowParseOptions = {}) {
+  return {
+    id: row.id,
+    organizationId: row.organization_id,
+    version: Number(row.version),
+    isArchived: Boolean(row.is_archived),
+    spec: JSON.parse(row.spec_json),
+    createdByUserId: row.created_by_user_id,
+    updatedByUserId: row.updated_by_user_id,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    whereUsedCount: options.whereUsedCount ?? 0,
+    linkedDraftCount: options.linkedDraftCount ?? 0,
+    ...(options.whereUsed !== undefined ? { whereUsed: options.whereUsed } : {}),
+  };
+}
+
+function parseLibraryMaterialRow(row: LibraryMaterialRow, options: LibraryRowParseOptions = {}): LibraryMaterialRecord {
+  return LibraryMaterialRecordSchema.parse({
+    ...buildLibraryRecordBase(row, options),
+    materialClass: row.material_class,
+    materialCode: row.material_code,
+    materialName: row.material_name,
+  });
+}
+
+function parseLibraryColorwayRow(row: LibraryColorwayRow, options: LibraryRowParseOptions = {}): LibraryColorwayRecord {
+  return LibraryColorwayRecordSchema.parse({
+    ...buildLibraryRecordBase(row, options),
+    code: row.code,
+    name: row.name,
+    pantoneOrColorRef: row.pantone_or_color_ref,
+    hexPreview: row.hex_preview,
+  });
+}
+
+const libraryArchiveConfig: Record<
+  LibraryItemType,
+  {
+    updateSql: string;
+    action: 'library.material_archived' | 'library.colorway_archived' | 'library.pom_archived';
+    label: string;
+  }
+> = {
+  material: {
+    updateSql: `UPDATE library_materials
+       SET is_archived = ?, updated_by_user_id = ?, updated_at = ?
+       WHERE id = ? AND organization_id = ?`,
+    action: 'library.material_archived',
+    label: 'library material',
+  },
+  colorway: {
+    updateSql: `UPDATE library_colorways
+       SET is_archived = ?, updated_by_user_id = ?, updated_at = ?
+       WHERE id = ? AND organization_id = ?`,
+    action: 'library.colorway_archived',
+    label: 'library colorway',
+  },
+  pom: {
+    updateSql: `UPDATE library_poms
+       SET is_archived = ?, updated_by_user_id = ?, updated_at = ?
+       WHERE id = ? AND organization_id = ?`,
+    action: 'library.pom_archived',
+    label: 'library POM',
+  },
+};
 
 export class OptimisticConcurrencyError extends Error {
   public readonly statusCode = 409;
@@ -957,6 +1135,108 @@ export class SqliteTechPackStore
     return workingProject;
   }
 
+  async getProjectDetail(actor: ActorIdentity, projectId: string): Promise<ProjectDetailRecord> {
+    const { project: workingProject } = await this.loadStoredProject(projectId);
+
+    if (actor.role === 'factory') {
+      const latestSub = await this.getLatestSubmissionRowAsync(projectId);
+      const hasSubmission = latestSub !== null;
+
+      if (!identityAccessService.canReadProject(actor, workingProject, hasSubmission)) {
+        await this.recordEvent({
+          actorUserId: actor.userId,
+          actorRole: actor.role,
+          organizationId: actor.organizationId,
+          action: 'auth.unauthorized_rejected',
+          targetProjectId: projectId,
+          summary: `Rejected unauthorized read attempt by ${actor.userId} (${actor.role}) on project ${projectId}`,
+          metadata: { projectOrganizationId: workingProject.organizationId },
+        });
+        throw new AuthorizationError(
+          `Access denied: role "${actor.role}" in organization "${actor.organizationId}" cannot access private project "${projectId}".`,
+        );
+      }
+
+      if (!latestSub) {
+        throw new AuthorizationError('Access denied: no submitted snapshot is available for staff inspection.');
+      }
+
+      const submittedSnapshot = migrateProjectSchema(JSON.parse(latestSub.immutable_payload_json));
+      const project: TechPackProject = {
+        ...submittedSnapshot,
+        lifecycleState: latestSub.review_status === 'pending_staff_review' ? 'submitted' : 'reviewed',
+        factoryComments: (workingProject.factoryComments ?? []).filter(
+          (comment) => comment.factoryOrganizationId === actor.organizationId,
+        ),
+        sharedWithFactoryOrganizationIds: undefined,
+      };
+      return { project, revisions: [], submissions: [] };
+    }
+
+    const canReadDraft = identityAccessService.canReadWorkingDraft(actor, workingProject);
+    const submissionRows = canReadDraft
+      ? await this.driver
+          .prepare(
+            `SELECT ${submissionSummaryColumns}
+             FROM submissions
+             WHERE project_id = ?
+             ORDER BY submitted_at DESC`,
+          )
+          .bind(projectId)
+          .all<SubmissionSummaryRow>()
+      : await this.driver
+          .prepare(
+            `SELECT ${submissionColumns}
+             FROM submissions
+             WHERE project_id = ?
+             ORDER BY submitted_at DESC`,
+          )
+          .bind(projectId)
+          .all<SubmissionRow>();
+
+    const latestSub = submissionRows[0] ?? null;
+    const hasSubmission = latestSub !== null;
+
+    if (!identityAccessService.canReadProject(actor, workingProject, hasSubmission)) {
+      await this.recordEvent({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'auth.unauthorized_rejected',
+        targetProjectId: projectId,
+        summary: `Rejected unauthorized read attempt by ${actor.userId} (${actor.role}) on project ${projectId}`,
+        metadata: { projectOrganizationId: workingProject.organizationId },
+      });
+      throw new AuthorizationError(
+        `Access denied: role "${actor.role}" in organization "${actor.organizationId}" cannot access private project "${projectId}".`,
+      );
+    }
+
+    let project: TechPackProject;
+    if (!canReadDraft) {
+      if (
+        !latestSub ||
+        !('immutable_payload_json' in latestSub) ||
+        typeof latestSub.immutable_payload_json !== 'string'
+      ) {
+        throw new AuthorizationError('Access denied: no submitted snapshot is available for staff inspection.');
+      }
+      const submittedSnapshot = migrateProjectSchema(JSON.parse(latestSub.immutable_payload_json));
+      project = {
+        ...submittedSnapshot,
+        lifecycleState: latestSub.review_status === 'pending_staff_review' ? 'submitted' : 'reviewed',
+        sharedWithFactoryOrganizationIds: workingProject.sharedWithFactoryOrganizationIds,
+        factoryComments: workingProject.factoryComments,
+      };
+    } else {
+      project = workingProject;
+    }
+
+    const submissions = submissionRows.map(parseSubmissionSummaryRow);
+    const revisions = await this.listRevisionSummariesForAuthorizedProject(actor, project);
+    return { project, revisions, submissions };
+  }
+
   /**
    * Supplier, factory and certificate-holder names print by default on customer packs (their own
    * names) and are withheld by default on RUN APPAREL's own packs (Hateem, 29 Nov 2026).
@@ -1006,6 +1286,66 @@ export class SqliteTechPackStore
     return unique;
   }
 
+  private validateFactoryCommentStatus(actor: ActorIdentity, status: FactoryComment['status']): void {
+    if (status !== 'open' && status !== 'answered' && status !== 'resolved') {
+      throw new Error('Invalid comment status.');
+    }
+    if (actor.role === 'factory' && status === 'answered') {
+      throw new AuthorizationError('Factory accounts cannot mark a comment as answered.');
+    }
+  }
+
+  private findFactoryCommentForActor(
+    actor: ActorIdentity,
+    comments: FactoryComment[],
+    commentId: string,
+    crossTenantErrorMessage: string,
+  ): FactoryComment {
+    const target = comments.find((c) => c.id === commentId);
+    if (!target) {
+      throw new NotFoundError(`Factory comment "${commentId}" was not found.`);
+    }
+    if (actor.role === 'factory' && target.factoryOrganizationId !== actor.organizationId) {
+      throw new AuthorizationError(crossTenantErrorMessage);
+    }
+    return target;
+  }
+
+  private async updateProjectPayloadWithRetry<T>(
+    actor: ActorIdentity,
+    projectId: string,
+    concurrencyErrorMessage: string,
+    buildUpdate: (working: TechPackProject) => {
+      nextProject: TechPackProject;
+      result: T;
+      auditSummary: string;
+      auditMetadata: Record<string, unknown>;
+    },
+  ): Promise<T> {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { project: working, rawPayload } = await this.loadStoredProject(projectId);
+      const { nextProject, result: returnValue, auditSummary, auditMetadata } = buildUpdate(working);
+      const next = TechPackProjectSchema.parse(nextProject);
+      const updateResult = await this.driver
+        .prepare('UPDATE projects SET payload_json = ? WHERE id = ? AND payload_json = ?')
+        .bind(JSON.stringify(next), projectId, rawPayload)
+        .run();
+      if (Number(updateResult.changes) === 1) {
+        await this.recordEvent({
+          actorUserId: actor.userId,
+          actorRole: actor.role,
+          organizationId: actor.organizationId,
+          action: 'project.updated',
+          targetProjectId: projectId,
+          summary: auditSummary,
+          metadata: auditMetadata,
+        });
+        return returnValue;
+      }
+    }
+    throw new OptimisticConcurrencyError(concurrencyErrorMessage);
+  }
+
   /** A factory account (or staff) adds a comment to a pack it can read. The server writes every stamp. */
   async addFactoryAccountComment(
     actor: ActorIdentity,
@@ -1022,48 +1362,41 @@ export class SqliteTechPackStore
     const mentions = FactoryCommentMentionSchema.array()
       .max(20)
       .parse(input.mentions ?? []);
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const { project: working, rawPayload } = await this.loadStoredProject(projectId);
-      const pomId = pomForTopic(working, about);
-      const comment: FactoryComment = {
-        id: `fcm_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-        source: 'factory_account',
-        author: actor.displayName.slice(0, 120),
-        factory: actor.organizationName.slice(0, 140),
-        ...(actor.role === 'factory' ? { factoryOrganizationId: actor.organizationId } : {}),
-        about,
-        ...(pomId ? { pomId } : {}),
-        text,
-        ...(mentions.length > 0 ? { mentions } : {}),
-        revisionLabel: visible.revisionLabel,
-        receivedAt: new Date().toISOString(),
-        receivedByUserId: actor.userId,
-        status: 'open',
-        response: '',
-        replies: [],
-      };
-      const next = TechPackProjectSchema.parse({
-        ...working,
-        factoryComments: [...(working.factoryComments ?? []), comment],
-      });
-      const result = await this.driver
-        .prepare('UPDATE projects SET payload_json = ? WHERE id = ? AND payload_json = ?')
-        .bind(JSON.stringify(next), projectId, rawPayload)
-        .run();
-      if (Number(result.changes) === 1) {
-        await this.recordEvent({
-          actorUserId: actor.userId,
-          actorRole: actor.role,
-          organizationId: actor.organizationId,
-          action: 'project.updated',
-          targetProjectId: projectId,
-          summary: `Factory comment from ${comment.factory || comment.author} on ${about}`,
-          metadata: { commentId: comment.id },
-        });
-        return comment;
-      }
-    }
-    throw new OptimisticConcurrencyError('The pack changed while the comment was saved. Try again.');
+
+    return this.updateProjectPayloadWithRetry(
+      actor,
+      projectId,
+      'The pack changed while the comment was saved. Try again.',
+      (working) => {
+        const pomId = pomForTopic(working, about);
+        const comment: FactoryComment = {
+          id: `fcm_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+          source: 'factory_account',
+          author: actor.displayName.slice(0, 120),
+          factory: actor.organizationName.slice(0, 140),
+          ...(actor.role === 'factory' ? { factoryOrganizationId: actor.organizationId } : {}),
+          about,
+          ...(pomId ? { pomId } : {}),
+          text,
+          ...(mentions.length > 0 ? { mentions } : {}),
+          revisionLabel: visible.revisionLabel,
+          receivedAt: new Date().toISOString(),
+          receivedByUserId: actor.userId,
+          status: 'open',
+          response: '',
+          replies: [],
+        };
+        return {
+          nextProject: {
+            ...working,
+            factoryComments: [...(working.factoryComments ?? []), comment],
+          },
+          result: comment,
+          auditSummary: `Factory comment from ${comment.factory || comment.author} on ${about}`,
+          auditMetadata: { commentId: comment.id },
+        };
+      },
+    );
   }
 
   /** Appends a server-stamped threaded reply to an existing factory comment with role & org isolation. */
@@ -1081,73 +1414,54 @@ export class SqliteTechPackStore
       .parse(input.mentions ?? []);
     const requestedStatus = input.status;
     if (requestedStatus !== undefined) {
-      if (requestedStatus !== 'open' && requestedStatus !== 'answered' && requestedStatus !== 'resolved') {
-        throw new Error('Invalid comment status.');
-      }
-      if (actor.role === 'factory' && requestedStatus === 'answered') {
-        throw new AuthorizationError('Factory accounts cannot mark a comment as answered.');
-      }
+      this.validateFactoryCommentStatus(actor, requestedStatus);
     }
 
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const row = await this.driver
-        .prepare('SELECT payload_json FROM projects WHERE id = ?')
-        .bind(projectId)
-        .first<{ payload_json: string }>();
-      if (!row) throw new NotFoundError(`Project "${projectId}" was not found.`);
-      const working = migrateProjectSchema(JSON.parse(row.payload_json));
-      const existingComments = working.factoryComments ?? [];
-      const target = existingComments.find((c) => c.id === commentId);
-      if (!target) {
-        throw new NotFoundError(`Factory comment "${commentId}" was not found.`);
-      }
-      if (actor.role === 'factory' && target.factoryOrganizationId !== actor.organizationId) {
-        throw new AuthorizationError('Factory accounts can only reply to comments from their own workspace.');
-      }
+    return this.updateProjectPayloadWithRetry(
+      actor,
+      projectId,
+      'The pack changed while the reply was saved. Try again.',
+      (working) => {
+        const existingComments = working.factoryComments ?? [];
+        const target = this.findFactoryCommentForActor(
+          actor,
+          existingComments,
+          commentId,
+          'Factory accounts can only reply to comments from their own workspace.',
+        );
 
-      const reply: FactoryCommentReply = {
-        id: `fcr_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-        authorUserId: actor.userId,
-        authorName: actor.displayName.slice(0, 120),
-        authorRole: actor.role,
-        organizationName: actor.organizationName.slice(0, 140),
-        text,
-        mentions,
-        createdAt: new Date().toISOString(),
-      };
+        const reply: FactoryCommentReply = {
+          id: `fcr_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+          authorUserId: actor.userId,
+          authorName: actor.displayName.slice(0, 120),
+          authorRole: actor.role,
+          organizationName: actor.organizationName.slice(0, 140),
+          text,
+          mentions,
+          createdAt: new Date().toISOString(),
+        };
 
-      const nextStatus: FactoryComment['status'] =
-        requestedStatus ??
-        ((actor.role === 'staff' || actor.role === 'admin' || actor.role === 'customer') && target.status === 'open'
-          ? 'answered'
-          : target.status);
+        const nextStatus: FactoryComment['status'] =
+          requestedStatus ??
+          ((actor.role === 'staff' || actor.role === 'admin' || actor.role === 'customer') && target.status === 'open'
+            ? 'answered'
+            : target.status);
 
-      const updatedComment: FactoryComment = {
-        ...target,
-        status: nextStatus,
-        replies: [...(target.replies ?? []), reply],
-      };
+        const updatedComment: FactoryComment = {
+          ...target,
+          status: nextStatus,
+          replies: [...(target.replies ?? []), reply],
+        };
 
-      const nextComments = existingComments.map((c) => (c.id === commentId ? updatedComment : c));
-      const next = TechPackProjectSchema.parse({ ...working, factoryComments: nextComments });
-      const result = await this.driver
-        .prepare('UPDATE projects SET payload_json = ? WHERE id = ? AND payload_json = ?')
-        .bind(JSON.stringify(next), projectId, row.payload_json)
-        .run();
-      if (Number(result.changes) === 1) {
-        await this.recordEvent({
-          actorUserId: actor.userId,
-          actorRole: actor.role,
-          organizationId: actor.organizationId,
-          action: 'project.updated',
-          targetProjectId: projectId,
-          summary: `Reply posted by ${actor.displayName} on ${target.about}`,
-          metadata: { commentId, replyId: reply.id, status: nextStatus },
-        });
-        return updatedComment;
-      }
-    }
-    throw new OptimisticConcurrencyError('The pack changed while the reply was saved. Try again.');
+        const nextComments = existingComments.map((c) => (c.id === commentId ? updatedComment : c));
+        return {
+          nextProject: { ...working, factoryComments: nextComments },
+          result: updatedComment,
+          auditSummary: `Reply posted by ${actor.displayName} on ${target.about}`,
+          auditMetadata: { commentId, replyId: reply.id, status: nextStatus },
+        };
+      },
+    );
   }
 
   /** Updates a factory comment thread status with role rules and optimistic concurrency. */
@@ -1158,53 +1472,34 @@ export class SqliteTechPackStore
     status: FactoryComment['status'],
   ): Promise<FactoryComment> {
     await this.getProjectById(actor, projectId);
-    if (status !== 'open' && status !== 'answered' && status !== 'resolved') {
-      throw new Error('Invalid comment status.');
-    }
-    if (actor.role === 'factory' && status === 'answered') {
-      throw new AuthorizationError('Factory accounts cannot mark a comment as answered.');
-    }
+    this.validateFactoryCommentStatus(actor, status);
 
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const row = await this.driver
-        .prepare('SELECT payload_json FROM projects WHERE id = ?')
-        .bind(projectId)
-        .first<{ payload_json: string }>();
-      if (!row) throw new NotFoundError(`Project "${projectId}" was not found.`);
-      const working = migrateProjectSchema(JSON.parse(row.payload_json));
-      const existingComments = working.factoryComments ?? [];
-      const target = existingComments.find((c) => c.id === commentId);
-      if (!target) {
-        throw new NotFoundError(`Factory comment "${commentId}" was not found.`);
-      }
-      if (actor.role === 'factory' && target.factoryOrganizationId !== actor.organizationId) {
-        throw new AuthorizationError('Factory accounts can only update comments from their own workspace.');
-      }
+    return this.updateProjectPayloadWithRetry(
+      actor,
+      projectId,
+      'The pack changed while updating comment status. Try again.',
+      (working) => {
+        const existingComments = working.factoryComments ?? [];
+        const target = this.findFactoryCommentForActor(
+          actor,
+          existingComments,
+          commentId,
+          'Factory accounts can only update comments from their own workspace.',
+        );
 
-      const updatedComment: FactoryComment = {
-        ...target,
-        status,
-      };
-      const nextComments = existingComments.map((c) => (c.id === commentId ? updatedComment : c));
-      const next = TechPackProjectSchema.parse({ ...working, factoryComments: nextComments });
-      const result = await this.driver
-        .prepare('UPDATE projects SET payload_json = ? WHERE id = ? AND payload_json = ?')
-        .bind(JSON.stringify(next), projectId, row.payload_json)
-        .run();
-      if (Number(result.changes) === 1) {
-        await this.recordEvent({
-          actorUserId: actor.userId,
-          actorRole: actor.role,
-          organizationId: actor.organizationId,
-          action: 'project.updated',
-          targetProjectId: projectId,
-          summary: `Comment status changed to ${status} by ${actor.displayName}`,
-          metadata: { commentId, status },
-        });
-        return updatedComment;
-      }
-    }
-    throw new OptimisticConcurrencyError('The pack changed while updating comment status. Try again.');
+        const updatedComment: FactoryComment = {
+          ...target,
+          status,
+        };
+        const nextComments = existingComments.map((c) => (c.id === commentId ? updatedComment : c));
+        return {
+          nextProject: { ...working, factoryComments: nextComments },
+          result: updatedComment,
+          auditSummary: `Comment status changed to ${status} by ${actor.displayName}`,
+          auditMetadata: { commentId, status },
+        };
+      },
+    );
   }
 
   /** Lists active workspace members who can be @mentioned on a project without leaking cross-tenant accounts. */
@@ -1899,8 +2194,10 @@ export class SqliteTechPackStore
     }));
   }
 
-  async listRevisionSummaries(actor: ActorIdentity, projectId: string): Promise<ProjectRevisionSummary[]> {
-    const project = await this.getProjectById(actor, projectId);
+  async listRevisionSummariesForAuthorizedProject(
+    actor: ActorIdentity,
+    project: TechPackProject,
+  ): Promise<ProjectRevisionSummary[]> {
     // Revision snapshots carry every factory's comments and the sharing list; factories read the submitted copy only.
     if (actor.role === 'factory') return [];
     const isWorkingDraftOwner = identityAccessService.canReadWorkingDraft(actor, project);
@@ -1920,7 +2217,7 @@ export class SqliteTechPackStore
                AND revision_number IN (SELECT submitted_revision FROM submissions WHERE project_id = ?)
              ORDER BY revision_number DESC, created_at DESC`,
       )
-      .bind(...(isWorkingDraftOwner ? [projectId] : [projectId, projectId]))
+      .bind(...(isWorkingDraftOwner ? [project.id] : [project.id, project.id]))
       .all<{
         id: string;
         project_id: string;
@@ -1942,6 +2239,11 @@ export class SqliteTechPackStore
       createdByUserId: r.created_by_user_id,
       createdAt: r.created_at,
     }));
+  }
+
+  async listRevisionSummaries(actor: ActorIdentity, projectId: string): Promise<ProjectRevisionSummary[]> {
+    const project = await this.getProjectById(actor, projectId);
+    return this.listRevisionSummariesForAuthorizedProject(actor, project);
   }
 
   async listRevisionMetadata(actor: ActorIdentity, projectId: string): Promise<ExportRevisionMetadata[]> {
@@ -3403,35 +3705,32 @@ export class SqliteTechPackStore
     return validated;
   }
 
-  async generateAndSaveImportPreview(
-    actor: ActorIdentity,
-    projectId: string,
-    importSessionId: string,
-    mappingConfig: ImportMappingConfiguration,
-  ): Promise<ImportPreviewPlan> {
+  private async persistGeneratedImportPreview<TPlan>(params: {
+    actor: ActorIdentity;
+    projectId: string;
+    importSessionId: string;
+    buildPreview: (context: {
+      project: TechPackProject;
+      parsedDoc: ParsedImportDocument;
+      previousFileImports: { totalCommittedCount: number; sheetNames: string[] };
+    }) => {
+      previewPlan: TPlan;
+      auditSummary: string;
+      auditMetadata: Record<string, unknown>;
+    };
+  }): Promise<TPlan> {
+    const { actor, projectId, importSessionId, buildPreview } = params;
     const project = await this.getProjectById(actor, projectId);
     if (!identityAccessService.canMutateProject(actor, project)) {
       throw new AuthorizationError('You do not have permission to preview imports on this project.');
     }
 
     const session = await this.getImportSession(actor, projectId, importSessionId);
-    const validatedConfig = ImportMappingConfigurationSchema.parse(mappingConfig);
-
     const previousFileImports = await this.listPreviouslyImportedSheetsForFile(projectId, session.parsedDoc.sha256Hex);
-    const targetSheet = session.parsedDoc.sheets.find((s) => s.sheetId === validatedConfig.sheetId);
-    const sameSheetImportedBefore =
-      targetSheet && previousFileImports.sheetNames.length > 0
-        ? previousFileImports.sheetNames.includes(targetSheet.sheetName)
-          ? 1
-          : 0
-        : previousFileImports.totalCommittedCount;
-
-    const previewPlan = buildImportPreviewPlan({
-      actor,
+    const { previewPlan, auditSummary, auditMetadata } = buildPreview({
       project,
       parsedDoc: session.parsedDoc,
-      mappingConfig: validatedConfig,
-      previouslyImportedSameFileCount: sameSheetImportedBefore,
+      previousFileImports,
     });
 
     const nowIso = new Date().toISOString();
@@ -3453,29 +3752,66 @@ export class SqliteTechPackStore
       organizationId: actor.organizationId,
       action: 'import.preview_generated',
       targetProjectId: project.id,
-      summary: `Generated dry-run import preview (${previewPlan.summaryCounts.totalCandidateRows} candidate rows) for "${session.parsedDoc.fileName}"`,
-      metadata: {
-        importSessionId,
-        previewPlanId: previewPlan.previewPlanId,
-        targetDomain: previewPlan.targetDomain,
-        summaryCounts: previewPlan.summaryCounts,
-      },
+      summary: auditSummary,
+      metadata: auditMetadata,
     });
 
     return previewPlan;
   }
 
-  async commitImportPlanTransactionally(
-    actor: ActorIdentity,
-    projectId: string,
-    importSessionId: string,
-    commitRequest: ImportCommitRequest,
-  ): Promise<{
+  private async commitImportPlanWithTransaction<TPlan>(params: {
+    actor: ActorIdentity;
+    projectId: string;
+    importSessionId: string;
+    idempotencyKey: string;
+    expectedProjectRevision: number;
+    requestedPreviewPlanId: string;
+    previewPlanIdPrefix: string;
+    missingPreviewErrorMessage: string;
+    emptyRowsErrorMessage: string;
+    selectPreviewPlan: (session: Awaited<ReturnType<SqliteTechPackStore['getImportSession']>>) => {
+      plan: TPlan;
+      previewPlanId: string;
+      basedOnProjectUpdatedAt: string | undefined;
+      warnings: ImportHistoryJobRecord['warnings'];
+    } | null;
+    applyPlan: (context: { existingProject: TechPackProject; parsedDoc: ParsedImportDocument; previewPlan: TPlan }) => {
+      updatedProject: TechPackProject;
+      acceptedRecordsCount: number;
+      rejectedRecordsCount: number;
+      appliedChangesSummary: string[];
+      revisionNotes: string;
+      targetDomain: ImportTargetDomain;
+      sheetNames: string[];
+    };
+    buildAuditPayload: (context: {
+      importJob: ImportHistoryJobRecord;
+      nextRevNumber: number;
+      baseMetadata: Record<string, unknown>;
+    }) => {
+      summary: string;
+      metadata: Record<string, unknown>;
+    };
+  }): Promise<{
     project: TechPackProject;
     importJob: ImportHistoryJobRecord;
     wasIdempotentReplay: boolean;
   }> {
-    const validatedReq = ImportCommitRequestSchema.parse(commitRequest);
+    const {
+      actor,
+      projectId,
+      importSessionId,
+      idempotencyKey,
+      expectedProjectRevision,
+      requestedPreviewPlanId,
+      previewPlanIdPrefix,
+      missingPreviewErrorMessage,
+      emptyRowsErrorMessage,
+      selectPreviewPlan,
+      applyPlan,
+      buildAuditPayload,
+    } = params;
+
     const existingProject = await this.getProjectById(actor, projectId);
 
     if (!identityAccessService.canMutateProject(actor, existingProject)) {
@@ -3489,7 +3825,7 @@ export class SqliteTechPackStore
          FROM import_jobs
          WHERE project_id = ? AND idempotency_key = ?`,
       )
-      .bind(projectId, validatedReq.idempotencyKey)
+      .bind(projectId, idempotencyKey)
       .first<ImportJobRow>();
 
     if (existingJobRow) {
@@ -3501,28 +3837,29 @@ export class SqliteTechPackStore
     }
 
     // 2. Enforce Optimistic Concurrency Check (Prompt 07 §16)
-    if (validatedReq.expectedProjectRevision !== existingProject.revisionNumber) {
+    if (expectedProjectRevision !== existingProject.revisionNumber) {
       throw new OptimisticConcurrencyError(
-        `Project was modified by another operation since the import preview was generated (expected Revision ${validatedReq.expectedProjectRevision}, current is Revision ${existingProject.revisionNumber}). Regenerate the import preview before committing.`,
+        `Project was modified by another operation since the import preview was generated (expected Revision ${expectedProjectRevision}, current is Revision ${existingProject.revisionNumber}). Regenerate the import preview before committing.`,
       );
     }
 
     const session = await this.getImportSession(actor, projectId, importSessionId);
-    if (!session.latestPreviewPlan || !session.previewPlanJson) {
-      throw new OptimisticConcurrencyError('This import needs a new preview before applying any rows.');
+    const selectedPlan = selectPreviewPlan(session);
+    if (!selectedPlan || !session.previewPlanJson) {
+      throw new OptimisticConcurrencyError(missingPreviewErrorMessage);
     }
-    if (session.latestPreviewPlan.previewPlanId !== validatedReq.previewPlanId) {
+    if (selectedPlan.previewPlanId !== requestedPreviewPlanId) {
       throw new OptimisticConcurrencyError(
         'A newer preview replaced this import preview. Review the new one before applying any rows.',
       );
     }
-    if (!validatedReq.previewPlanId.startsWith(IMPORT_PREVIEW_ID_PREFIX)) {
+    if (!requestedPreviewPlanId.startsWith(previewPlanIdPrefix)) {
       throw new OptimisticConcurrencyError(
         'This preview uses older import rules. Review a new preview before applying rows.',
       );
     }
 
-    const sourceVersion = session.latestPreviewPlan.basedOnProjectUpdatedAt;
+    const sourceVersion = selectedPlan.basedOnProjectUpdatedAt;
     if (!sourceVersion || sourceVersion !== existingProject.updatedAt) {
       throw new OptimisticConcurrencyError(
         'This pack changed since the import preview. Review a new preview before applying it.',
@@ -3534,15 +3871,13 @@ export class SqliteTechPackStore
       .first<{ payload_json: string }>();
     if (!stored) throw new OptimisticConcurrencyError('This pack changed. Review a new import preview.');
 
-    const applied = applyImportPlanToProject({
-      actor,
-      project: existingProject,
+    const applied = applyPlan({
+      existingProject,
       parsedDoc: session.parsedDoc,
-      previewPlan: session.latestPreviewPlan,
-      commitRequest: validatedReq,
+      previewPlan: selectedPlan.plan,
     });
     if (applied.acceptedRecordsCount === 0) {
-      throw new Error('No rows were ready to apply. Check the file or change the column matches.');
+      throw new Error(emptyRowsErrorMessage);
     }
 
     const nowIso = this.nextProjectSaveTime(existingProject);
@@ -3558,7 +3893,7 @@ export class SqliteTechPackStore
       lifecycleState: nextLifecycleState,
       revisionNumber: nextRevNumber,
       revisionLabel: `Rev ${nextRevNumber}.0`,
-      revisionNotes: `Imported ${applied.acceptedRecordsCount} specification record(s) from "${session.parsedDoc.fileName}" (${session.latestPreviewPlan.targetDomain}).`,
+      revisionNotes: applied.revisionNotes,
       updatedAt: nowIso,
       lastSavedByUserId: actor.userId,
     });
@@ -3566,14 +3901,6 @@ export class SqliteTechPackStore
     requireValidProjectDimensions(updatedProject);
 
     const jobId = `imp_job_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    const recordSheetName = session.latestPreviewPlan.records
-      .flatMap((r) => r.fieldDiffs)
-      .find((d) => d.provenance?.sourceWorksheet)?.provenance?.sourceWorksheet;
-    const importedSheetNames = recordSheetName
-      ? [recordSheetName]
-      : session.parsedDoc.sheets[0]?.sheetName
-        ? [session.parsedDoc.sheets[0].sheetName]
-        : [];
     const importJob = ImportHistoryJobRecordSchema.parse({
       id: jobId,
       projectId: existingProject.id,
@@ -3584,19 +3911,19 @@ export class SqliteTechPackStore
       fileName: session.parsedDoc.fileName,
       fileSha256Hex: session.parsedDoc.sha256Hex,
       detectedFormat: session.parsedDoc.detectedFormat,
-      targetDomain: session.latestPreviewPlan.targetDomain,
+      targetDomain: applied.targetDomain,
       parserVersion: session.parsedDoc.parserVersion,
       mappingProfileId: null,
       status: 'committed',
-      idempotencyKey: validatedReq.idempotencyKey,
+      idempotencyKey,
       basedOnRevision: existingProject.revisionNumber,
       createdRevisionNumber: nextRevNumber,
       acceptedRecordsCount: applied.acceptedRecordsCount,
       rejectedRecordsCount: applied.rejectedRecordsCount,
-      warningsCount: session.latestPreviewPlan.warnings.length,
+      warningsCount: selectedPlan.warnings.length,
       appliedChangesSummary: applied.appliedChangesSummary,
-      warnings: session.latestPreviewPlan.warnings,
-      sheetNames: importedSheetNames,
+      warnings: selectedPlan.warnings,
+      sheetNames: applied.sheetNames,
       createdAt: nowIso,
       committedAt: nowIso,
     });
@@ -3667,24 +3994,27 @@ export class SqliteTechPackStore
       throw new OptimisticConcurrencyError('This pack changed. Review a new import preview.');
     }
 
+    const baseMetadata: Record<string, unknown> = {
+      importJobId: importJob.id,
+      importSessionId,
+      sourceAssetId: importJob.sourceAssetId,
+      fileSha256Hex: importJob.fileSha256Hex,
+      targetDomain: importJob.targetDomain,
+      basedOnRevision: importJob.basedOnRevision,
+      createdRevisionNumber: importJob.createdRevisionNumber,
+      acceptedRecordsCount: importJob.acceptedRecordsCount,
+      rejectedRecordsCount: importJob.rejectedRecordsCount,
+    };
+    const audit = buildAuditPayload({ importJob, nextRevNumber, baseMetadata });
+
     await this.recordEvent({
       actorUserId: actor.userId,
       actorRole: actor.role,
       organizationId: actor.organizationId,
       action: 'import.committed',
       targetProjectId: updatedProject.id,
-      summary: `Committed import "${importJob.fileName}" (${importJob.acceptedRecordsCount} accepted, ${importJob.rejectedRecordsCount} rejected) creating Revision ${nextRevNumber}`,
-      metadata: {
-        importJobId: importJob.id,
-        importSessionId,
-        sourceAssetId: importJob.sourceAssetId,
-        fileSha256Hex: importJob.fileSha256Hex,
-        targetDomain: importJob.targetDomain,
-        basedOnRevision: importJob.basedOnRevision,
-        createdRevisionNumber: importJob.createdRevisionNumber,
-        acceptedRecordsCount: importJob.acceptedRecordsCount,
-        rejectedRecordsCount: importJob.rejectedRecordsCount,
-      },
+      summary: audit.summary,
+      metadata: audit.metadata,
     });
 
     return {
@@ -3694,58 +4024,141 @@ export class SqliteTechPackStore
     };
   }
 
+  async generateAndSaveImportPreview(
+    actor: ActorIdentity,
+    projectId: string,
+    importSessionId: string,
+    mappingConfig: ImportMappingConfiguration,
+  ): Promise<ImportPreviewPlan> {
+    const validatedConfig = ImportMappingConfigurationSchema.parse(mappingConfig);
+    return this.persistGeneratedImportPreview({
+      actor,
+      projectId,
+      importSessionId,
+      buildPreview: ({ project, parsedDoc, previousFileImports }) => {
+        const targetSheet = parsedDoc.sheets.find((s) => s.sheetId === validatedConfig.sheetId);
+        const sameSheetImportedBefore =
+          targetSheet && previousFileImports.sheetNames.length > 0
+            ? previousFileImports.sheetNames.includes(targetSheet.sheetName)
+              ? 1
+              : 0
+            : previousFileImports.totalCommittedCount;
+
+        const previewPlan = buildImportPreviewPlan({
+          actor,
+          project,
+          parsedDoc,
+          mappingConfig: validatedConfig,
+          previouslyImportedSameFileCount: sameSheetImportedBefore,
+        });
+
+        return {
+          previewPlan,
+          auditSummary: `Generated dry-run import preview (${previewPlan.summaryCounts.totalCandidateRows} candidate rows) for "${parsedDoc.fileName}"`,
+          auditMetadata: {
+            importSessionId,
+            previewPlanId: previewPlan.previewPlanId,
+            targetDomain: previewPlan.targetDomain,
+            summaryCounts: previewPlan.summaryCounts,
+          },
+        };
+      },
+    });
+  }
+
+  async commitImportPlanTransactionally(
+    actor: ActorIdentity,
+    projectId: string,
+    importSessionId: string,
+    commitRequest: ImportCommitRequest,
+  ): Promise<{
+    project: TechPackProject;
+    importJob: ImportHistoryJobRecord;
+    wasIdempotentReplay: boolean;
+  }> {
+    const validatedReq = ImportCommitRequestSchema.parse(commitRequest);
+    return this.commitImportPlanWithTransaction({
+      actor,
+      projectId,
+      importSessionId,
+      idempotencyKey: validatedReq.idempotencyKey,
+      expectedProjectRevision: validatedReq.expectedProjectRevision,
+      requestedPreviewPlanId: validatedReq.previewPlanId,
+      previewPlanIdPrefix: IMPORT_PREVIEW_ID_PREFIX,
+      missingPreviewErrorMessage: 'This import needs a new preview before applying any rows.',
+      emptyRowsErrorMessage: 'No rows were ready to apply. Check the file or change the column matches.',
+      selectPreviewPlan: (session) =>
+        session.latestPreviewPlan
+          ? {
+              plan: session.latestPreviewPlan,
+              previewPlanId: session.latestPreviewPlan.previewPlanId,
+              basedOnProjectUpdatedAt: session.latestPreviewPlan.basedOnProjectUpdatedAt,
+              warnings: session.latestPreviewPlan.warnings,
+            }
+          : null,
+      applyPlan: ({ existingProject, parsedDoc, previewPlan }) => {
+        const applied = applyImportPlanToProject({
+          actor,
+          project: existingProject,
+          parsedDoc,
+          previewPlan,
+          commitRequest: validatedReq,
+        });
+        const recordSheetName = previewPlan.records
+          .flatMap((r) => r.fieldDiffs)
+          .find((d) => d.provenance?.sourceWorksheet)?.provenance?.sourceWorksheet;
+        const importedSheetNames = recordSheetName
+          ? [recordSheetName]
+          : parsedDoc.sheets[0]?.sheetName
+            ? [parsedDoc.sheets[0].sheetName]
+            : [];
+
+        return {
+          ...applied,
+          revisionNotes: `Imported ${applied.acceptedRecordsCount} specification record(s) from "${parsedDoc.fileName}" (${previewPlan.targetDomain}).`,
+          targetDomain: previewPlan.targetDomain,
+          sheetNames: importedSheetNames,
+        };
+      },
+      buildAuditPayload: ({ importJob, nextRevNumber, baseMetadata }) => ({
+        summary: `Committed import "${importJob.fileName}" (${importJob.acceptedRecordsCount} accepted, ${importJob.rejectedRecordsCount} rejected) creating Revision ${nextRevNumber}`,
+        metadata: baseMetadata,
+      }),
+    });
+  }
+
   async generateAndSaveBatchImportPreview(
     actor: ActorIdentity,
     projectId: string,
     importSessionId: string,
     sheetMappings: ImportMappingConfiguration[],
   ): Promise<BatchImportPreviewPlan> {
-    const project = await this.getProjectById(actor, projectId);
-    if (!identityAccessService.canMutateProject(actor, project)) {
-      throw new AuthorizationError('You do not have permission to preview imports on this project.');
-    }
-
-    const session = await this.getImportSession(actor, projectId, importSessionId);
     const validatedMappings = sheetMappings.map((m) => ImportMappingConfigurationSchema.parse(m));
-    const previousFileImports = await this.listPreviouslyImportedSheetsForFile(projectId, session.parsedDoc.sha256Hex);
-
-    const batchPreviewPlan = buildBatchImportPreviewPlan({
+    return this.persistGeneratedImportPreview({
       actor,
-      project,
-      parsedDoc: session.parsedDoc,
-      sheetMappings: validatedMappings,
-      previouslyImportedSheetNames: previousFileImports.sheetNames,
-    });
+      projectId,
+      importSessionId,
+      buildPreview: ({ project, parsedDoc, previousFileImports }) => {
+        const batchPreviewPlan = buildBatchImportPreviewPlan({
+          actor,
+          project,
+          parsedDoc,
+          sheetMappings: validatedMappings,
+          previouslyImportedSheetNames: previousFileImports.sheetNames,
+        });
 
-    const nowIso = new Date().toISOString();
-    const storedPreview = await this.driver
-      .prepare(
-        `UPDATE import_sessions
-         SET latest_preview_plan_json = ?, status = 'preview_ready', updated_at = ?
-         WHERE id = ? AND project_id = ? AND parsed_doc_json = ?`,
-      )
-      .bind(JSON.stringify(batchPreviewPlan), nowIso, importSessionId, projectId, session.parsedDocumentJson)
-      .run();
-    if (Number(storedPreview.changes) !== 1) {
-      throw new OptimisticConcurrencyError('The source document changed. Review a new import preview.');
-    }
-
-    await this.recordEvent({
-      actorUserId: actor.userId,
-      actorRole: actor.role,
-      organizationId: actor.organizationId,
-      action: 'import.preview_generated',
-      targetProjectId: project.id,
-      summary: `Generated multi-sheet import preview (${batchPreviewPlan.sheetPlans.length} sheets, ${batchPreviewPlan.summaryCounts.totalCandidateRows} candidate rows) for "${session.parsedDoc.fileName}"`,
-      metadata: {
-        importSessionId,
-        batchPreviewPlanId: batchPreviewPlan.batchPreviewPlanId,
-        sheetCount: batchPreviewPlan.sheetPlans.length,
-        summaryCounts: batchPreviewPlan.summaryCounts,
+        return {
+          previewPlan: batchPreviewPlan,
+          auditSummary: `Generated multi-sheet import preview (${batchPreviewPlan.sheetPlans.length} sheets, ${batchPreviewPlan.summaryCounts.totalCandidateRows} candidate rows) for "${parsedDoc.fileName}"`,
+          auditMetadata: {
+            importSessionId,
+            batchPreviewPlanId: batchPreviewPlan.batchPreviewPlanId,
+            sheetCount: batchPreviewPlan.sheetPlans.length,
+            summaryCounts: batchPreviewPlan.summaryCounts,
+          },
+        };
       },
     });
-
-    return batchPreviewPlan;
   }
 
   async commitBatchImportPlanTransactionally(
@@ -3759,211 +4172,51 @@ export class SqliteTechPackStore
     wasIdempotentReplay: boolean;
   }> {
     const validatedReq = BatchImportCommitRequestSchema.parse(commitRequest);
-    const existingProject = await this.getProjectById(actor, projectId);
-
-    if (!identityAccessService.canMutateProject(actor, existingProject)) {
-      throw new AuthorizationError('You do not have permission to commit imports to this project.');
-    }
-
-    const existingJobRow = await this.driver
-      .prepare(
-        `SELECT ${importJobColumns}
-         FROM import_jobs
-         WHERE project_id = ? AND idempotency_key = ?`,
-      )
-      .bind(projectId, validatedReq.idempotencyKey)
-      .first<ImportJobRow>();
-
-    if (existingJobRow) {
-      return {
-        project: existingProject,
-        importJob: parseImportJob(existingJobRow),
-        wasIdempotentReplay: true,
-      };
-    }
-
-    if (validatedReq.expectedProjectRevision !== existingProject.revisionNumber) {
-      throw new OptimisticConcurrencyError(
-        `Project was modified by another operation since the import preview was generated (expected Revision ${validatedReq.expectedProjectRevision}, current is Revision ${existingProject.revisionNumber}). Regenerate the import preview before committing.`,
-      );
-    }
-
-    const session = await this.getImportSession(actor, projectId, importSessionId);
-    if (!session.latestBatchPreviewPlan || !session.previewPlanJson) {
-      throw new OptimisticConcurrencyError('This workbook import needs a new preview before applying any rows.');
-    }
-    if (session.latestBatchPreviewPlan.batchPreviewPlanId !== validatedReq.batchPreviewPlanId) {
-      throw new OptimisticConcurrencyError(
-        'A newer preview replaced this import preview. Review the new one before applying any rows.',
-      );
-    }
-    if (!validatedReq.batchPreviewPlanId.startsWith(IMPORT_BATCH_PREVIEW_ID_PREFIX)) {
-      throw new OptimisticConcurrencyError(
-        'This preview uses older import rules. Review a new preview before applying rows.',
-      );
-    }
-
-    const sourceVersion = session.latestBatchPreviewPlan.basedOnProjectUpdatedAt;
-    if (!sourceVersion || sourceVersion !== existingProject.updatedAt) {
-      throw new OptimisticConcurrencyError(
-        'This pack changed since the import preview. Review a new preview before applying it.',
-      );
-    }
-    const stored = await this.driver
-      .prepare('SELECT payload_json FROM projects WHERE id = ? AND updated_at = ?')
-      .bind(projectId, sourceVersion)
-      .first<{ payload_json: string }>();
-    if (!stored) throw new OptimisticConcurrencyError('This pack changed. Review a new import preview.');
-
-    const applied = applyBatchImportPlanToProject({
+    return this.commitImportPlanWithTransaction({
       actor,
-      project: existingProject,
-      parsedDoc: session.parsedDoc,
-      batchPreviewPlan: session.latestBatchPreviewPlan,
-      commitRequest: validatedReq,
-    });
-    if (applied.acceptedRecordsCount === 0) {
-      throw new Error('No rows were ready to apply. Check the selected sheets or change the column matches.');
-    }
-
-    const nowIso = this.nextProjectSaveTime(existingProject);
-    const nextRevNumber = existingProject.revisionNumber + 1;
-    const nextLifecycleState =
-      existingProject.lifecycleState === 'submitted' ? 'in_progress' : existingProject.lifecycleState;
-
-    const sheetListLabel = applied.committedSheetNames.join(', ');
-    const updatedProject: TechPackProject = TechPackProjectSchema.parse({
-      ...applied.updatedProject,
-      lifecycleState: nextLifecycleState,
-      revisionNumber: nextRevNumber,
-      revisionLabel: `Rev ${nextRevNumber}.0`,
-      revisionNotes: `Imported ${applied.acceptedRecordsCount} specification record(s) from "${session.parsedDoc.fileName}" (${applied.committedSheetNames.length} sheet(s): ${sheetListLabel}).`,
-      updatedAt: nowIso,
-      lastSavedByUserId: actor.userId,
-    });
-
-    requireValidProjectDimensions(updatedProject);
-
-    const jobId = `imp_job_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    const primaryDomain = session.latestBatchPreviewPlan.sheetPlans[0]?.targetDomain ?? 'measurements_pom';
-    const importJob = ImportHistoryJobRecordSchema.parse({
-      id: jobId,
-      projectId: existingProject.id,
-      organizationId: existingProject.organizationId,
-      actorUserId: actor.userId,
-      actorDisplayName: actor.displayName,
-      sourceAssetId: session.parsedDoc.sourceAssetId,
-      fileName: session.parsedDoc.fileName,
-      fileSha256Hex: session.parsedDoc.sha256Hex,
-      detectedFormat: session.parsedDoc.detectedFormat,
-      targetDomain: primaryDomain,
-      parserVersion: session.parsedDoc.parserVersion,
-      mappingProfileId: null,
-      status: 'committed',
+      projectId,
+      importSessionId,
       idempotencyKey: validatedReq.idempotencyKey,
-      basedOnRevision: existingProject.revisionNumber,
-      createdRevisionNumber: nextRevNumber,
-      acceptedRecordsCount: applied.acceptedRecordsCount,
-      rejectedRecordsCount: applied.rejectedRecordsCount,
-      warningsCount: session.latestBatchPreviewPlan.warnings.length,
-      appliedChangesSummary: applied.appliedChangesSummary,
-      warnings: session.latestBatchPreviewPlan.warnings,
-      sheetNames: applied.committedSheetNames,
-      createdAt: nowIso,
-      committedAt: nowIso,
-    });
+      expectedProjectRevision: validatedReq.expectedProjectRevision,
+      requestedPreviewPlanId: validatedReq.batchPreviewPlanId,
+      previewPlanIdPrefix: IMPORT_BATCH_PREVIEW_ID_PREFIX,
+      missingPreviewErrorMessage: 'This workbook import needs a new preview before applying any rows.',
+      emptyRowsErrorMessage: 'No rows were ready to apply. Check the selected sheets or change the column matches.',
+      selectPreviewPlan: (session) =>
+        session.latestBatchPreviewPlan
+          ? {
+              plan: session.latestBatchPreviewPlan,
+              previewPlanId: session.latestBatchPreviewPlan.batchPreviewPlanId,
+              basedOnProjectUpdatedAt: session.latestBatchPreviewPlan.basedOnProjectUpdatedAt,
+              warnings: session.latestBatchPreviewPlan.warnings,
+            }
+          : null,
+      applyPlan: ({ existingProject, parsedDoc, previewPlan }) => {
+        const applied = applyBatchImportPlanToProject({
+          actor,
+          project: existingProject,
+          parsedDoc,
+          batchPreviewPlan: previewPlan,
+          commitRequest: validatedReq,
+        });
+        const sheetListLabel = applied.committedSheetNames.join(', ');
+        const primaryDomain = previewPlan.sheetPlans[0]?.targetDomain ?? 'measurements_pom';
 
-    const savePrjStmt = this.buildSaveProjectStatement(updatedProject, stored.payload_json, importJob.id);
-    const { stmt: insertRevStmt } = this.buildInsertRevisionStatement(
-      updatedProject,
-      actor.userId,
-      stored.payload_json,
-      importJob.id,
-    );
-    const insertJobStmt = this.driver
-      .prepare(
-        `INSERT INTO import_jobs (
-          id, project_id, organization_id, actor_user_id, actor_display_name,
-          source_asset_id, file_name, file_sha256_hex, detected_format,
-          target_domain, parser_version, mapping_profile_id, status,
-          idempotency_key, based_on_revision, created_revision_number,
-          accepted_records_count, rejected_records_count, warnings_count,
-          applied_changes_json, warnings_json, sheet_names_json, created_at, committed_at
-        ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-          WHERE EXISTS (SELECT 1 FROM projects WHERE id = ? AND payload_json = ?)
-            AND EXISTS (SELECT 1 FROM import_sessions WHERE id = ? AND latest_preview_plan_json = ?)`,
-      )
-      .bind(
-        importJob.id,
-        importJob.projectId,
-        importJob.organizationId,
-        importJob.actorUserId,
-        importJob.actorDisplayName,
-        importJob.sourceAssetId,
-        importJob.fileName,
-        importJob.fileSha256Hex,
-        importJob.detectedFormat,
-        importJob.targetDomain,
-        importJob.parserVersion,
-        importJob.mappingProfileId,
-        importJob.status,
-        importJob.idempotencyKey,
-        importJob.basedOnRevision,
-        importJob.createdRevisionNumber,
-        importJob.acceptedRecordsCount,
-        importJob.rejectedRecordsCount,
-        importJob.warningsCount,
-        JSON.stringify(importJob.appliedChangesSummary),
-        JSON.stringify(importJob.warnings),
-        JSON.stringify(importJob.sheetNames),
-        importJob.createdAt,
-        importJob.committedAt,
-        projectId,
-        stored.payload_json,
-        importSessionId,
-        session.previewPlanJson,
-      );
-
-    const updateSessionStmt = this.driver
-      .prepare(
-        `UPDATE import_sessions
-         SET status = 'committed', updated_at = ?
-         WHERE id = ? AND project_id = ?
-           AND EXISTS (SELECT 1 FROM import_jobs WHERE id = ?)`,
-      )
-      .bind(nowIso, importSessionId, projectId, importJob.id);
-
-    const [, , , saved] = await this.driver.batch([insertJobStmt, insertRevStmt, updateSessionStmt, savePrjStmt]);
-    if (Number(saved.changes) !== 1) {
-      throw new OptimisticConcurrencyError('This pack changed. Review a new import preview.');
-    }
-
-    await this.recordEvent({
-      actorUserId: actor.userId,
-      actorRole: actor.role,
-      organizationId: actor.organizationId,
-      action: 'import.committed',
-      targetProjectId: updatedProject.id,
-      summary: `Committed multi-sheet import "${importJob.fileName}" (${applied.committedSheetNames.length} sheet(s), ${importJob.acceptedRecordsCount} accepted) creating Revision ${nextRevNumber}`,
-      metadata: {
-        importJobId: importJob.id,
-        importSessionId,
-        sourceAssetId: importJob.sourceAssetId,
-        fileSha256Hex: importJob.fileSha256Hex,
-        targetDomain: importJob.targetDomain,
-        sheetNames: importJob.sheetNames,
-        basedOnRevision: importJob.basedOnRevision,
-        createdRevisionNumber: importJob.createdRevisionNumber,
-        acceptedRecordsCount: importJob.acceptedRecordsCount,
-        rejectedRecordsCount: importJob.rejectedRecordsCount,
+        return {
+          ...applied,
+          revisionNotes: `Imported ${applied.acceptedRecordsCount} specification record(s) from "${parsedDoc.fileName}" (${applied.committedSheetNames.length} sheet(s): ${sheetListLabel}).`,
+          targetDomain: primaryDomain,
+          sheetNames: applied.committedSheetNames,
+        };
       },
+      buildAuditPayload: ({ importJob, nextRevNumber, baseMetadata }) => ({
+        summary: `Committed multi-sheet import "${importJob.fileName}" (${importJob.sheetNames.length} sheet(s), ${importJob.acceptedRecordsCount} accepted) creating Revision ${nextRevNumber}`,
+        metadata: {
+          ...baseMetadata,
+          sheetNames: importJob.sheetNames,
+        },
+      }),
     });
-
-    return {
-      project: updatedProject,
-      importJob,
-      wasIdempotentReplay: false,
-    };
   }
 
   async listImportHistoryForProject(actor: ActorIdentity, projectId: string): Promise<ImportHistoryJobRecord[]> {
@@ -4278,6 +4531,18 @@ export class SqliteTechPackStore
   ): Promise<StoredCosting<TSheet>> {
     const project = await this.requireCostingAccess(actor, projectId);
     const isStaff = this.isStaffCostingRole(actor);
+    if (!isStaff && !identityAccessService.canMutateProject(actor, project)) {
+      await this.recordEvent({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'auth.unauthorized_rejected',
+        targetProjectId: projectId,
+        summary: `Rejected costing write by ${actor.userId} (${actor.role}) on project ${projectId}`,
+        metadata: { brandRole: actor.brandRole ?? null },
+      });
+      throw new AuthorizationError('You are not authorized to save costing for this project.');
+    }
     let validated: CostingSheet;
     if (isStaff) {
       validated = CostingSheetSchema.parse(sheet);
@@ -4723,6 +4988,402 @@ export class SqliteTechPackStore
   }
 
   /**
+   * Resolves up to `MAX_BATCH_EXPORT_STYLES` (25) authorized project snapshots, organization
+   * supplier-name defaults, and role-gated factory overlays in one constant-count batched SQL
+   * pass using parameterized `IN (?, ...)` clauses.
+   *
+   * Enforces active-actor checks, single export rate-limit check before batch reads, exact
+   * `canReadProject` / `canReadWorkingDraft` rules, snapshot-only substitution, factory comment
+   * filtering, and `auth.unauthorized_rejected` audit recording in input `projectIds` order.
+   */
+  async resolveAuthorizedStructuredExportBatch(
+    actor: ActorIdentity,
+    projectIds: readonly string[],
+  ): Promise<BatchStructuredExportEntry[]> {
+    if (!actor?.userId) {
+      throw new AuthorizationError('Authentication required to export tech pack files.');
+    }
+    if (actor.accountStatus && actor.accountStatus !== 'active') {
+      throw new AuthorizationError('Suspended or inactive accounts cannot export tech pack files.');
+    }
+
+    // Enforce export rate limit once per batch request before batch data reads
+    this.checkExportRateLimit(actor.userId);
+
+    if (projectIds.length === 0) {
+      return [];
+    }
+
+    // 1. Load all requested projects in one batched IN (...) query
+    const uniqueProjectIds = Array.from(new Set(projectIds));
+    const workingProjectsById = new Map<string, TechPackProject>();
+    for (let i = 0; i < uniqueProjectIds.length; i += ASSET_IN_CLAUSE_CHUNK_SIZE) {
+      const chunk = uniqueProjectIds.slice(i, i + ASSET_IN_CLAUSE_CHUNK_SIZE);
+      const placeholders = chunk.map(() => '?').join(', ');
+      const rows = await this.driver
+        .prepare(`SELECT id, payload_json FROM projects WHERE id IN (${placeholders})`)
+        .bind(...chunk)
+        .all<{ id: string; payload_json: string }>();
+      for (const row of rows) {
+        workingProjectsById.set(row.id, migrateProjectSchema(JSON.parse(row.payload_json)));
+      }
+    }
+
+    // 2. Load latest submission snapshots in one batched IN (...) query only for external projects
+    const externalProjectIds: string[] = [];
+    for (const id of uniqueProjectIds) {
+      const workingProject = workingProjectsById.get(id);
+      if (workingProject && !identityAccessService.canReadWorkingDraft(actor, workingProject)) {
+        externalProjectIds.push(id);
+      }
+    }
+    const latestSubmissionsByProjectId =
+      externalProjectIds.length > 0
+        ? await this.getLatestSubmissionRowsByProjectIdsAsync(externalProjectIds)
+        : new Map<
+            string,
+            {
+              id: string;
+              submitted_revision: number;
+              review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
+              immutable_payload_json: string;
+            }
+          >();
+
+    // 3. Enforce per-project existence, authorization, and snapshot substitution in exact input order
+    const resolvedItems: Array<{
+      project: TechPackProject;
+      workingProject: TechPackProject;
+      latestSubmission: {
+        id: string;
+        submitted_revision: number;
+        review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
+        immutable_payload_json: string;
+      } | null;
+    }> = [];
+
+    for (const projectId of projectIds) {
+      const workingProject = workingProjectsById.get(projectId);
+      if (!workingProject) {
+        throw new NotFoundError(`Project "${projectId}" was not found.`);
+      }
+
+      const canReadDraft = identityAccessService.canReadWorkingDraft(actor, workingProject);
+      const latestSub = !canReadDraft ? (latestSubmissionsByProjectId.get(projectId) ?? null) : null;
+      const hasSubmission = latestSub !== null;
+
+      if (!identityAccessService.canReadProject(actor, workingProject, hasSubmission)) {
+        await this.recordEvent({
+          actorUserId: actor.userId,
+          actorRole: actor.role,
+          organizationId: actor.organizationId,
+          action: 'auth.unauthorized_rejected',
+          targetProjectId: projectId,
+          summary: `Rejected unauthorized read attempt by ${actor.userId} (${actor.role}) on project ${projectId}`,
+          metadata: { projectOrganizationId: workingProject.organizationId },
+        });
+        throw new AuthorizationError(
+          `Access denied: role "${actor.role}" in organization "${actor.organizationId}" cannot access private project "${projectId}".`,
+        );
+      }
+
+      let resolvedProject: TechPackProject;
+      if (!canReadDraft) {
+        if (!latestSub) {
+          throw new AuthorizationError('Access denied: no submitted snapshot is available for staff inspection.');
+        }
+        const submittedSnapshot = migrateProjectSchema(JSON.parse(latestSub.immutable_payload_json));
+        const snapshot: TechPackProject = {
+          ...submittedSnapshot,
+          lifecycleState: latestSub.review_status === 'pending_staff_review' ? 'submitted' : 'reviewed',
+        };
+        if (actor.role === 'factory') {
+          resolvedProject = {
+            ...snapshot,
+            factoryComments: (workingProject.factoryComments ?? []).filter(
+              (comment) => comment.factoryOrganizationId === actor.organizationId,
+            ),
+            sharedWithFactoryOrganizationIds: undefined,
+          };
+        } else {
+          resolvedProject = {
+            ...snapshot,
+            sharedWithFactoryOrganizationIds: workingProject.sharedWithFactoryOrganizationIds,
+            factoryComments: workingProject.factoryComments,
+          };
+        }
+      } else {
+        resolvedProject = workingProject;
+      }
+
+      resolvedItems.push({
+        project: resolvedProject,
+        workingProject,
+        latestSubmission: latestSub,
+      });
+    }
+
+    // 4. Batch-load distinct organization defaults for supplierNamesShownByDefault
+    const distinctOrgIds = Array.from(new Set(resolvedItems.map((item) => item.project.organizationId)));
+    const showSupplierByOrgId = new Map<string, boolean>();
+    if (distinctOrgIds.length > 0) {
+      const orgPlaceholders = distinctOrgIds.map(() => '?').join(', ');
+      const orgRows = await this.driver
+        .prepare(`SELECT id, organization_type FROM organizations WHERE id IN (${orgPlaceholders})`)
+        .bind(...distinctOrgIds)
+        .all<{ id: string; organization_type: string }>();
+      for (const orgRow of orgRows) {
+        showSupplierByOrgId.set(orgRow.id, orgRow.organization_type !== 'internal');
+      }
+    }
+
+    // 5. Batch-load factory overlays for staff, admin, and factory roles
+    const overlaysByProjectId = new Map<string, FactoryEngineeringOverlay>();
+    if (actor.role === 'staff' || actor.role === 'admin' || actor.role === 'factory') {
+      for (let i = 0; i < uniqueProjectIds.length; i += ASSET_IN_CLAUSE_CHUNK_SIZE) {
+        const chunk = uniqueProjectIds.slice(i, i + ASSET_IN_CLAUSE_CHUNK_SIZE);
+        const placeholders = chunk.map(() => '?').join(', ');
+        const overlayRows = await this.driver
+          .prepare(
+            `SELECT project_id, overlay_json FROM project_factory_overlays WHERE project_id IN (${placeholders})`,
+          )
+          .bind(...chunk)
+          .all<{ project_id: string; overlay_json: string }>();
+        for (const row of overlayRows) {
+          overlaysByProjectId.set(row.project_id, FactoryEngineeringOverlaySchema.parse(JSON.parse(row.overlay_json)));
+        }
+      }
+    }
+
+    return resolvedItems.map((item) => ({
+      project: item.project,
+      workingProject: item.workingProject,
+      factoryOverlay: overlaysByProjectId.get(item.project.id) ?? null,
+      showSupplierNames: showSupplierByOrgId.get(item.project.organizationId) ?? false,
+      latestSubmission: item.latestSubmission,
+    }));
+  }
+
+  /**
+   * Pre-fetches `project_pdf_configs`, `submissions` metadata, `submission_records_meta`,
+   * `project_revisions`, and referenced `project_assets` rows across a batch of authorized
+   * entries in constant-count batched SQL queries for `buildBatchExportZip`.
+   */
+  async prefetchBatchPdfExportData(
+    actor: ActorIdentity,
+    entries: readonly BatchStructuredExportEntry[],
+  ): Promise<{
+    savedConfigByProjectId: Map<string, PdfDocumentConfiguration>;
+    preResolvedByProjectId: Map<string, PreResolvedPdfPublishContext>;
+    assetsById: Map<string, PreResolvedPdfAssetRow>;
+  }> {
+    const savedConfigByProjectId = new Map<string, PdfDocumentConfiguration>();
+    const preResolvedByProjectId = new Map<string, PreResolvedPdfPublishContext>();
+    const assetsById = new Map<string, PreResolvedPdfAssetRow>();
+
+    if (entries.length === 0) {
+      return { savedConfigByProjectId, preResolvedByProjectId, assetsById };
+    }
+
+    const projectIds = Array.from(new Set(entries.map((e) => e.project.id)));
+    const placeholders = projectIds.map(() => '?').join(', ');
+
+    // 1. Batch-load project_pdf_configs
+    const rawConfigRowByProjectId = new Map<string, { config_json: string }>();
+    const configRows = await this.driver
+      .prepare(`SELECT project_id, config_json FROM project_pdf_configs WHERE project_id IN (${placeholders})`)
+      .bind(...projectIds)
+      .all<{ project_id: string; config_json: string }>();
+    for (const row of configRows) {
+      rawConfigRowByProjectId.set(row.project_id, { config_json: row.config_json });
+      try {
+        savedConfigByProjectId.set(row.project_id, PdfDocumentConfigurationSchema.parse(JSON.parse(row.config_json)));
+      } catch {
+        savedConfigByProjectId.set(row.project_id, createDefaultPdfConfigurationForPreset('compact_sample_room'));
+      }
+    }
+    for (const projectId of projectIds) {
+      if (!savedConfigByProjectId.has(projectId)) {
+        savedConfigByProjectId.set(projectId, createDefaultPdfConfigurationForPreset('compact_sample_room'));
+      }
+    }
+
+    // 2. Batch-load submissions metadata (without immutable_payload_json)
+    const submissionsByProjectId = new Map<string, ExportSubmissionMetadata[]>();
+    for (const projectId of projectIds) {
+      submissionsByProjectId.set(projectId, []);
+    }
+    const subRows = await this.driver
+      .prepare(
+        `SELECT id, project_id, submitted_revision, submitted_by_user_id, submitted_by_name,
+                submitted_at, customer_notes, review_status, feedback_json
+         FROM submissions
+         WHERE project_id IN (${placeholders})
+         ORDER BY submitted_at DESC`,
+      )
+      .bind(...projectIds)
+      .all<{
+        id: string;
+        project_id: string;
+        submitted_revision: number;
+        submitted_by_user_id: string;
+        submitted_by_name: string;
+        submitted_at: string;
+        customer_notes: string;
+        review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
+        feedback_json: string;
+      }>();
+    for (const s of subRows) {
+      const bucket = submissionsByProjectId.get(s.project_id);
+      if (!bucket) continue;
+      bucket.push({
+        id: s.id,
+        projectId: s.project_id,
+        submittedRevision: s.submitted_revision,
+        submittedByUserId: s.submitted_by_user_id,
+        submittedByName: s.submitted_by_name,
+        submittedAt: s.submitted_at,
+        customerNotes: s.customer_notes,
+        reviewStatus: s.review_status,
+        feedbackEntries: JSON.parse(s.feedback_json || '[]'),
+      });
+    }
+
+    // 3. Batch-load submission_records_meta only for entries exporting a submitted snapshot
+    const targetSubmissionIds: string[] = [];
+    for (const entry of entries) {
+      const canReadLive = identityAccessService.canReadWorkingDraft(actor, entry.workingProject);
+      if (!canReadLive) {
+        const subs = submissionsByProjectId.get(entry.project.id) ?? [];
+        const targetSubId = subs[0]?.id ?? entry.latestSubmission?.id;
+        if (targetSubId) {
+          targetSubmissionIds.push(targetSubId);
+        }
+      }
+    }
+    const submissionMetaById = new Map<string, PreResolvedSubmissionMetaRow>();
+    const uniqueSubIds = Array.from(new Set(targetSubmissionIds));
+    if (uniqueSubIds.length > 0) {
+      const subPlaceholders = uniqueSubIds.map(() => '?').join(', ');
+      const metaRows = await this.driver
+        .prepare(
+          `SELECT submission_id, submission_state, factory_approval_status, submission_sequence
+           FROM submission_records_meta
+           WHERE submission_id IN (${subPlaceholders})`,
+        )
+        .bind(...uniqueSubIds)
+        .all<{
+          submission_id: string;
+          submission_state: string;
+          factory_approval_status: string;
+          submission_sequence: number | null;
+        }>();
+      for (const m of metaRows) {
+        submissionMetaById.set(m.submission_id, {
+          submission_state: m.submission_state,
+          factory_approval_status: m.factory_approval_status,
+          submission_sequence: m.submission_sequence ?? null,
+        });
+      }
+    }
+
+    // 4. Batch-load project_revisions metadata (skipped for factory role, which always omits revisions)
+    const revisionsByProjectId = new Map<string, ExportRevisionMetadata[]>();
+    for (const projectId of projectIds) {
+      revisionsByProjectId.set(projectId, []);
+    }
+    if (actor.role !== 'factory') {
+      const revRows = await this.driver
+        .prepare(
+          `SELECT id, project_id, organization_id, revision_number, revision_label,
+                  revision_notes, created_by_user_id, created_at
+           FROM project_revisions
+           WHERE project_id IN (${placeholders})
+           ORDER BY revision_number DESC`,
+        )
+        .bind(...projectIds)
+        .all<{
+          id: string;
+          project_id: string;
+          organization_id: string;
+          revision_number: number;
+          revision_label: string;
+          revision_notes: string;
+          created_by_user_id: string;
+          created_at: string;
+        }>();
+      for (const r of revRows) {
+        const bucket = revisionsByProjectId.get(r.project_id);
+        if (!bucket) continue;
+        bucket.push({
+          id: r.id,
+          projectId: r.project_id,
+          organizationId: r.organization_id,
+          revisionNumber: r.revision_number,
+          revisionLabel: r.revision_label,
+          revisionNotes: r.revision_notes,
+          createdByUserId: r.created_by_user_id,
+          createdAt: r.created_at,
+        });
+      }
+    }
+
+    // 5. Batch-load all referenced project_assets (embedded assets + customerLogoAssetId), chunked at 50
+    const allReferencedAssetIds = new Set<string>();
+    for (const entry of entries) {
+      for (const assetId of collectReferencedAssetIds(entry.project)) {
+        allReferencedAssetIds.add(assetId);
+      }
+      const savedConfig = savedConfigByProjectId.get(entry.project.id);
+      if (savedConfig?.customerLogoAssetId) {
+        allReferencedAssetIds.add(savedConfig.customerLogoAssetId);
+      }
+    }
+
+    const assetIdList = Array.from(allReferencedAssetIds);
+    for (let i = 0; i < assetIdList.length; i += ASSET_IN_CLAUSE_CHUNK_SIZE) {
+      const chunk = assetIdList.slice(i, i + ASSET_IN_CLAUSE_CHUNK_SIZE);
+      const assetPlaceholders = chunk.map(() => '?').join(', ');
+      const assetRows = await this.driver
+        .prepare(
+          `SELECT id, project_id, organization_id, file_name, mime_type, r2_object_key, is_submission_shared, deleted_at
+           FROM project_assets
+           WHERE id IN (${assetPlaceholders})`,
+        )
+        .bind(...chunk)
+        .all<PreResolvedPdfAssetRow>();
+      for (const row of assetRows) {
+        assetsById.set(row.id, row);
+      }
+    }
+
+    for (const entry of entries) {
+      preResolvedByProjectId.set(entry.project.id, {
+        rawLiveProject: entry.workingProject,
+        savedPdfConfigRow: rawConfigRowByProjectId.get(entry.project.id) ?? null,
+        showSupplierNamesDefault: entry.showSupplierNames,
+        submissions: submissionsByProjectId.get(entry.project.id) ?? [],
+        submissionMetaById,
+        latestSubmissionPayload: entry.latestSubmission
+          ? {
+              id: entry.latestSubmission.id,
+              immutablePayloadJson: entry.latestSubmission.immutable_payload_json,
+            }
+          : null,
+        revisions: revisionsByProjectId.get(entry.project.id) ?? [],
+        assetsById,
+        factoryOverlay: entry.factoryOverlay,
+      });
+    }
+
+    return {
+      savedConfigByProjectId,
+      preResolvedByProjectId,
+      assetsById,
+    };
+  }
+
+  /**
    * Resolves the authorized project and exact asset download scope for `/export/assets.zip`.
    * Enforces active actor, export rate limiting, `canDownloadProjectAsset` RBAC (blocking
    * factory accounts), and strict snapshot isolation so post-submission working-draft uploads
@@ -4831,7 +5492,7 @@ export class SqliteTechPackStore
     projectId: string,
     rawRequest: PdfPublishRequestInput,
     loadAuthorizedAssetBytes?: (r2ObjectKey: string) => Promise<Uint8Array | null>,
-    options: { skipRateLimit?: boolean } = {},
+    options: { skipRateLimit?: boolean; preResolved?: PreResolvedPdfPublishContext } = {},
   ): Promise<{
     rendered: RenderedPdfDocumentResult;
     auditRecord: PdfExportAuditRecord;
@@ -4851,23 +5512,33 @@ export class SqliteTechPackStore
     // 2. Validate request contract
     const parsedReq = PdfPublishRequestSchema.parse(rawRequest);
     const config = parsedReq.configuration;
+    const preResolved = options.preResolved;
 
     // 3. Load raw project row and submission history to enforce strict tenant & snapshot boundaries
-    const rawRow = await this.driver
-      .prepare('SELECT id, organization_id, payload_json FROM projects WHERE id = ?')
-      .bind(projectId)
-      .first<{ id: string; organization_id: string; payload_json: string }>();
+    let rawLiveProject: TechPackProject;
+    if (preResolved?.rawLiveProject) {
+      rawLiveProject = preResolved.rawLiveProject;
+    } else {
+      const rawRow = await this.driver
+        .prepare('SELECT id, organization_id, payload_json FROM projects WHERE id = ?')
+        .bind(projectId)
+        .first<{ id: string; organization_id: string; payload_json: string }>();
 
-    if (!rawRow) {
-      throw new NotFoundError(`Project "${projectId}" not found.`);
+      if (!rawRow) {
+        throw new NotFoundError(`Project "${projectId}" not found.`);
+      }
+
+      rawLiveProject = migrateProjectSchema(JSON.parse(rawRow.payload_json));
     }
 
-    const rawLiveProject = migrateProjectSchema(JSON.parse(rawRow.payload_json));
     if (actor.role === 'factory') {
-      const savedConfigRow = await this.driver
-        .prepare('SELECT config_json FROM project_pdf_configs WHERE project_id = ?')
-        .bind(projectId)
-        .first<{ config_json: string }>();
+      const savedConfigRow =
+        preResolved && 'savedPdfConfigRow' in preResolved
+          ? preResolved.savedPdfConfigRow
+          : await this.driver
+              .prepare('SELECT config_json FROM project_pdf_configs WHERE project_id = ?')
+              .bind(projectId)
+              .first<{ config_json: string }>();
       let persistedShowSupplierNames: boolean | undefined;
       if (savedConfigRow) {
         try {
@@ -4879,43 +5550,53 @@ export class SqliteTechPackStore
         }
       }
       config.showSupplierNames =
-        persistedShowSupplierNames ?? (await this.supplierNamesShownByDefault(rawRow.organization_id));
+        persistedShowSupplierNames ??
+        preResolved?.showSupplierNamesDefault ??
+        (await this.supplierNamesShownByDefault(rawLiveProject.organizationId));
       config.sections = completePdfSectionConfiguration(config).sections.map((section) =>
         section.sectionId === 'revisions' ? { ...section, included: false, forceIncludeIfEmpty: false } : section,
       );
     } else {
-      config.showSupplierNames ??= await this.supplierNamesShownByDefault(rawRow.organization_id);
+      config.showSupplierNames ??=
+        preResolved?.showSupplierNamesDefault ??
+        (await this.supplierNamesShownByDefault(rawLiveProject.organizationId));
     }
-    const allSubRows = await this.driver
-      .prepare(
-        `SELECT id, project_id, submitted_revision, submitted_by_user_id, submitted_by_name,
-                submitted_at, customer_notes, review_status, feedback_json
-         FROM submissions WHERE project_id = ? ORDER BY submitted_at DESC`,
-      )
-      .bind(projectId)
-      .all<{
-        id: string;
-        project_id: string;
-        submitted_revision: number;
-        submitted_by_user_id: string;
-        submitted_by_name: string;
-        submitted_at: string;
-        customer_notes: string;
-        review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
-        feedback_json: string;
-      }>();
 
-    const submissions: ExportSubmissionMetadata[] = allSubRows.map((s) => ({
-      id: s.id,
-      projectId: s.project_id,
-      submittedRevision: s.submitted_revision,
-      submittedByUserId: s.submitted_by_user_id,
-      submittedByName: s.submitted_by_name,
-      submittedAt: s.submitted_at,
-      customerNotes: s.customer_notes,
-      reviewStatus: s.review_status,
-      feedbackEntries: JSON.parse(s.feedback_json || '[]'),
-    }));
+    let submissions: ExportSubmissionMetadata[];
+    if (preResolved?.submissions !== undefined) {
+      submissions = preResolved.submissions;
+    } else {
+      const allSubRows = await this.driver
+        .prepare(
+          `SELECT id, project_id, submitted_revision, submitted_by_user_id, submitted_by_name,
+                  submitted_at, customer_notes, review_status, feedback_json
+           FROM submissions WHERE project_id = ? ORDER BY submitted_at DESC`,
+        )
+        .bind(projectId)
+        .all<{
+          id: string;
+          project_id: string;
+          submitted_revision: number;
+          submitted_by_user_id: string;
+          submitted_by_name: string;
+          submitted_at: string;
+          customer_notes: string;
+          review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
+          feedback_json: string;
+        }>();
+
+      submissions = allSubRows.map((s) => ({
+        id: s.id,
+        projectId: s.project_id,
+        submittedRevision: s.submitted_revision,
+        submittedByUserId: s.submitted_by_user_id,
+        submittedByName: s.submitted_by_name,
+        submittedAt: s.submitted_at,
+        customerNotes: s.customer_notes,
+        reviewStatus: s.review_status,
+        feedbackEntries: JSON.parse(s.feedback_json || '[]'),
+      }));
+    }
 
     const hasSubmittedSnapshot = submissions.length > 0;
     if (!identityAccessService.canReadProject(actor, rawLiveProject, hasSubmittedSnapshot)) {
@@ -4954,21 +5635,24 @@ export class SqliteTechPackStore
     // 5. Verify any referenced branding logo asset belongs to the project's organization & respects staff snapshot visibility (Prompt 08 §15 & §18)
     let resolvedAssets: PdfResolvedBinaryAssets | undefined;
     if (config.customerLogoAssetId) {
-      const assetRow = await this.driver
-        .prepare(
-          `SELECT id, organization_id, file_name, mime_type, r2_object_key, is_submission_shared, deleted_at
-           FROM project_assets WHERE id = ?`,
-        )
-        .bind(config.customerLogoAssetId)
-        .first<{
-          id: string;
-          organization_id: string;
-          file_name: string;
-          mime_type: string;
-          r2_object_key: string;
-          is_submission_shared: number;
-          deleted_at: string | null;
-        }>();
+      const assetRow =
+        preResolved?.assetsById !== undefined
+          ? preResolved.assetsById.get(config.customerLogoAssetId)
+          : await this.driver
+              .prepare(
+                `SELECT id, organization_id, file_name, mime_type, r2_object_key, is_submission_shared, deleted_at
+                 FROM project_assets WHERE id = ?`,
+              )
+              .bind(config.customerLogoAssetId)
+              .first<{
+                id: string;
+                organization_id: string;
+                file_name: string;
+                mime_type: string;
+                r2_object_key: string;
+                is_submission_shared: number;
+                deleted_at: string | null;
+              }>();
       if (!assetRow || assetRow.deleted_at) {
         throw new NotFoundError(`Referenced branding logo asset "${config.customerLogoAssetId}" was not found.`);
       }
@@ -5016,34 +5700,39 @@ export class SqliteTechPackStore
     }
 
     // 6. Load revision metadata records (filtered to submitted revision if staff viewing external customer project)
-    const revRows = await this.driver
-      .prepare(
-        `SELECT id, project_id, organization_id, revision_number, revision_label,
-                revision_notes, created_by_user_id, created_at
-         FROM project_revisions WHERE project_id = ? ORDER BY revision_number DESC`,
-      )
-      .bind(projectId)
-      .all<{
-        id: string;
-        project_id: string;
-        organization_id: string;
-        revision_number: number;
-        revision_label: string;
-        revision_notes: string;
-        created_by_user_id: string;
-        created_at: string;
-      }>();
+    let allRevisions: ExportRevisionMetadata[];
+    if (preResolved?.revisions !== undefined) {
+      allRevisions = preResolved.revisions;
+    } else {
+      const revRows = await this.driver
+        .prepare(
+          `SELECT id, project_id, organization_id, revision_number, revision_label,
+                  revision_notes, created_by_user_id, created_at
+           FROM project_revisions WHERE project_id = ? ORDER BY revision_number DESC`,
+        )
+        .bind(projectId)
+        .all<{
+          id: string;
+          project_id: string;
+          organization_id: string;
+          revision_number: number;
+          revision_label: string;
+          revision_notes: string;
+          created_by_user_id: string;
+          created_at: string;
+        }>();
 
-    const allRevisions: ExportRevisionMetadata[] = revRows.map((r) => ({
-      id: r.id,
-      projectId: r.project_id,
-      organizationId: r.organization_id,
-      revisionNumber: r.revision_number,
-      revisionLabel: r.revision_label,
-      revisionNotes: r.revision_notes,
-      createdByUserId: r.created_by_user_id,
-      createdAt: r.created_at,
-    }));
+      allRevisions = revRows.map((r) => ({
+        id: r.id,
+        projectId: r.project_id,
+        organizationId: r.organization_id,
+        revisionNumber: r.revision_number,
+        revisionLabel: r.revision_label,
+        revisionNotes: r.revision_notes,
+        createdByUserId: r.created_by_user_id,
+        createdAt: r.created_at,
+      }));
+    }
 
     const submittedRevisionSet = new Set(submissions.map((s) => s.submittedRevision));
     const visibleRevisions =
@@ -5083,17 +5772,20 @@ export class SqliteTechPackStore
           );
         }
 
-        const metaRow = await this.driver
-          .prepare(
-            `SELECT submission_state, factory_approval_status, submission_sequence
-             FROM submission_records_meta WHERE submission_id = ?`,
-          )
-          .bind(targetSub.id)
-          .first<{
-            submission_state: string;
-            factory_approval_status: string;
-            submission_sequence: number | null;
-          }>();
+        const metaRow =
+          preResolved?.submissionMetaById !== undefined
+            ? preResolved.submissionMetaById.get(targetSub.id)
+            : await this.driver
+                .prepare(
+                  `SELECT submission_state, factory_approval_status, submission_sequence
+                   FROM submission_records_meta WHERE submission_id = ?`,
+                )
+                .bind(targetSub.id)
+                .first<{
+                  submission_state: string;
+                  factory_approval_status: string;
+                  submission_sequence: number | null;
+                }>();
         if (metaRow) {
           explicitSubmissionState = metaRow.submission_state as typeof explicitSubmissionState;
           explicitFactoryApprovalStatus =
@@ -5110,14 +5802,19 @@ export class SqliteTechPackStore
                 : 'submitted_awaiting_review';
         }
 
-        const subPayloadRow = await this.driver
-          .prepare(`SELECT immutable_payload_json FROM submissions WHERE id = ? AND project_id = ?`)
-          .bind(targetSub.id, projectId)
-          .first<{ immutable_payload_json: string }>();
-        if (!subPayloadRow?.immutable_payload_json) {
+        const subPayloadJson =
+          preResolved?.latestSubmissionPayload && preResolved.latestSubmissionPayload.id === targetSub.id
+            ? preResolved.latestSubmissionPayload.immutablePayloadJson
+            : (
+                await this.driver
+                  .prepare(`SELECT immutable_payload_json FROM submissions WHERE id = ? AND project_id = ?`)
+                  .bind(targetSub.id, projectId)
+                  .first<{ immutable_payload_json: string }>()
+              )?.immutable_payload_json;
+        if (!subPayloadJson) {
           throw new NotFoundError(`Requested submitted project snapshot "${targetSub.id}" was not found.`);
         }
-        const parsedSubmissionProject = migrateProjectSchema(JSON.parse(subPayloadRow.immutable_payload_json));
+        const parsedSubmissionProject = migrateProjectSchema(JSON.parse(subPayloadJson));
         targetProject =
           actor.role === 'factory'
             ? {
@@ -5152,6 +5849,93 @@ export class SqliteTechPackStore
         targetProject = rawLiveProject;
       }
 
+      let automatedChangelog: PdfAutomatedChangelogSnapshot | undefined;
+      if (config.includeAutomatedChangelog && config.changelogBaselineRef && actor.role !== 'factory') {
+        const baselineRef = config.changelogBaselineRef.trim();
+        let baselineProject: TechPackProject | null = null;
+        let baselineLabel = '';
+        let baselineSequence = 0;
+        let baselineRevisionNumber = 0;
+
+        if (baselineRef.startsWith('revision:')) {
+          if (!canReadLiveWorkingDraft) {
+            throw new AuthorizationError(
+              'Access denied: external staff cannot use private revision snapshots as a PDF changelog baseline.',
+            );
+          }
+          const revId = baselineRef.slice('revision:'.length).trim();
+          const baseRevMeta = visibleRevisions.find((r) => r.id === revId);
+          if (baseRevMeta) {
+            const baseRevRow = await this.driver
+              .prepare('SELECT snapshot_json FROM project_revisions WHERE id = ? AND project_id = ?')
+              .bind(revId, projectId)
+              .first<{ snapshot_json: string }>();
+            if (baseRevRow?.snapshot_json) {
+              baselineProject = migrateProjectSchema(JSON.parse(baseRevRow.snapshot_json));
+              baselineLabel = `${baseRevMeta.revisionLabel} (Rev #${baseRevMeta.revisionNumber})`;
+              baselineRevisionNumber = baseRevMeta.revisionNumber;
+            }
+          }
+        } else if (baselineRef.startsWith('submission:')) {
+          const subId = baselineRef.slice('submission:'.length).trim();
+          const baseSubMeta = submissions.find((s) => s.id === subId);
+          if (baseSubMeta) {
+            const baseSubRow = await this.driver
+              .prepare('SELECT immutable_payload_json FROM submissions WHERE id = ? AND project_id = ?')
+              .bind(subId, projectId)
+              .first<{ immutable_payload_json: string }>();
+            const baseSeqRow = await this.driver
+              .prepare('SELECT submission_sequence FROM submission_records_meta WHERE submission_id = ?')
+              .bind(subId)
+              .first<{ submission_sequence: number | null }>();
+            if (baseSubRow?.immutable_payload_json) {
+              baselineProject = migrateProjectSchema(JSON.parse(baseSubRow.immutable_payload_json));
+              baselineSequence = baseSeqRow?.submission_sequence ?? 0;
+              baselineRevisionNumber = baseSubMeta.submittedRevision;
+              baselineLabel =
+                baselineSequence > 0
+                  ? `Submission #${baselineSequence} (Rev #${baseSubMeta.submittedRevision})`
+                  : `Submitted Rev #${baseSubMeta.submittedRevision}`;
+            }
+          }
+        }
+
+        if (baselineProject) {
+          const targetLabel =
+            effectiveSourceType === 'submitted_snapshot'
+              ? resolvedSubmissionSequence
+                ? `Submission #${resolvedSubmissionSequence} (Rev #${targetProject.revisionNumber})`
+                : `Submitted Rev #${targetProject.revisionNumber}`
+              : effectiveSourceType === 'revision_snapshot'
+                ? `${targetProject.revisionLabel} (Rev #${targetProject.revisionNumber})`
+                : `Working draft (Rev #${targetProject.revisionNumber})`;
+
+          const changelogReport = compareSubmissionSnapshots({
+            baseSubmission: {
+              id: baselineRef,
+              submissionSequence: baselineSequence,
+              submittedRevision: baselineRevisionNumber || baselineProject.revisionNumber,
+              project: baselineProject,
+              frozenAssets: [],
+            },
+            targetSubmission: {
+              id: effectiveSourceReferenceId ?? 'draft',
+              submissionSequence: resolvedSubmissionSequence ?? 0,
+              submittedRevision: targetProject.revisionNumber,
+              project: targetProject,
+              frozenAssets: [],
+            },
+          });
+
+          automatedChangelog = {
+            baselineRef,
+            baselineLabel,
+            targetLabel,
+            report: changelogReport,
+          };
+        }
+      }
+
       const capturedSnapshot = captureConsistentExportSource({
         project: targetProject,
         revisions: visibleRevisions,
@@ -5164,6 +5948,7 @@ export class SqliteTechPackStore
         useProvidedProject,
         useProvidedProjectSnapshot: actor.role === 'factory',
         omitRevisionHistory: actor.role === 'factory',
+        automatedChangelog,
       });
 
       // Resolve all authorized section media assets (style photos, swatches, artwork, drawings, samples)
@@ -5171,46 +5956,69 @@ export class SqliteTechPackStore
       const embeddedAssets: Record<string, { assetId: string; fileName: string; mimeType: string; bytes: Uint8Array }> =
         {};
       if (loadAuthorizedAssetBytes) {
-        const referencedIds = collectReferencedAssetIds(capturedSnapshot.project);
-        for (const assetId of referencedIds) {
-          const row = await this.driver
-            .prepare(
-              `SELECT id, organization_id, file_name, mime_type, r2_object_key, is_submission_shared, deleted_at
-               FROM project_assets WHERE id = ? AND project_id = ?`,
-            )
-            .bind(assetId, projectId)
-            .first<{
-              id: string;
-              organization_id: string;
-              file_name: string;
-              mime_type: string;
-              r2_object_key: string;
-              is_submission_shared: number;
-              deleted_at: string | null;
-            }>();
-          if (!row || row.deleted_at) continue;
-          if (row.organization_id !== rawLiveProject.organizationId) continue;
-          if (!canReadLiveWorkingDraft && row.is_submission_shared !== 1) continue;
-          try {
-            const bytes = await loadAuthorizedAssetBytes(row.r2_object_key);
-            if (bytes && bytes.byteLength > 0) {
-              embeddedAssets[row.id] = {
-                assetId: row.id,
-                fileName: row.file_name,
-                mimeType: row.mime_type,
-                bytes,
-              };
+        const referencedIds = Array.from(new Set(collectReferencedAssetIds(capturedSnapshot.project)));
+        if (referencedIds.length > 0) {
+          const candidateRows: PreResolvedPdfAssetRow[] = [];
+          if (preResolved?.assetsById !== undefined) {
+            for (const assetId of referencedIds) {
+              const row = preResolved.assetsById.get(assetId);
+              if (row && row.project_id === projectId) {
+                candidateRows.push(row);
+              }
             }
-          } catch {
-            // Skip unreadable asset gracefully so PDF generation still succeeds
+          } else {
+            for (let i = 0; i < referencedIds.length; i += ASSET_IN_CLAUSE_CHUNK_SIZE) {
+              const chunk = referencedIds.slice(i, i + ASSET_IN_CLAUSE_CHUNK_SIZE);
+              const placeholders = chunk.map(() => '?').join(', ');
+              const rows = await this.driver
+                .prepare(
+                  `SELECT id, project_id, organization_id, file_name, mime_type, r2_object_key, is_submission_shared, deleted_at
+                   FROM project_assets WHERE project_id = ? AND id IN (${placeholders})`,
+                )
+                .bind(projectId, ...chunk)
+                .all<PreResolvedPdfAssetRow>();
+              candidateRows.push(...rows);
+            }
+          }
+
+          const authorizedRows = candidateRows.filter((row) => {
+            if (row.deleted_at) return false;
+            if (row.organization_id !== rawLiveProject.organizationId) return false;
+            if (!canReadLiveWorkingDraft && row.is_submission_shared !== 1) return false;
+            return true;
+          });
+
+          const loadedAssets = await mapWithConcurrency(authorizedRows, BATCH_R2_READ_CONCURRENCY, async (row) => {
+            try {
+              const bytes = await loadAuthorizedAssetBytes(row.r2_object_key);
+              if (bytes && bytes.byteLength > 0) {
+                return {
+                  assetId: row.id,
+                  fileName: row.file_name,
+                  mimeType: row.mime_type,
+                  bytes,
+                };
+              }
+            } catch {
+              // Skip unreadable asset gracefully so PDF generation still succeeds
+            }
+            return null;
+          });
+
+          for (const loaded of loadedAssets) {
+            if (loaded) {
+              embeddedAssets[loaded.assetId] = loaded;
+            }
           }
         }
       }
 
       const factoryOverlay =
-        actor.role === 'staff' || actor.role === 'admin' || actor.role === 'factory'
-          ? await this.readStoredFactoryOverlayIfPresent(projectId)
-          : null;
+        preResolved && 'factoryOverlay' in preResolved
+          ? (preResolved.factoryOverlay ?? null)
+          : actor.role === 'staff' || actor.role === 'admin' || actor.role === 'factory'
+            ? await this.readStoredFactoryOverlayIfPresent(projectId)
+            : null;
 
       const publicBaseUrl = (process.env.STUDIO_PUBLIC_URL || 'https://studio.wear-run.com').replace(/\/+$/, '');
       const verificationQrUrl = `${publicBaseUrl}/?project=${encodeURIComponent(projectId)}&rev=${capturedSnapshot.project.revisionNumber}`;
@@ -5481,6 +6289,23 @@ export class SqliteTechPackStore
       );
     }
 
+    for (const pom of project.pointsOfMeasure ?? []) {
+      if (!pom.libraryItemId) continue;
+      const syncMode = pom.syncMode ?? 'linked';
+      const linkedVersion = pom.libraryVersion ?? 1;
+      const linkId = `plink_pom_${project.id}_${pom.id}`;
+      statements.push(
+        this.driver
+          .prepare(
+            `INSERT INTO project_library_links (
+              id, organization_id, project_id, item_type, library_item_id,
+              project_item_id, linked_version, sync_mode, updated_at
+            ) VALUES (?, ?, ?, 'pom', ?, ?, ?, ?, ?)`,
+          )
+          .bind(linkId, project.organizationId, project.id, pom.libraryItemId, pom.id, linkedVersion, syncMode, nowIso),
+      );
+    }
+
     await this.driver.batch(statements);
   }
 
@@ -5583,9 +6408,12 @@ export class SqliteTechPackStore
         if (r.item_type === 'material') {
           const found = (parsed.materials ?? []).find((m) => m.id === r.project_item_id);
           projectItemCode = found?.materialCode ?? '';
-        } else {
+        } else if (r.item_type === 'colorway') {
           const found = (parsed.colorways ?? []).find((c) => c.id === r.project_item_id);
           projectItemCode = found?.code ?? '';
+        } else {
+          const found = (parsed.pointsOfMeasure ?? []).find((p) => p.id === r.project_item_id);
+          projectItemCode = found?.pomCode ?? '';
         }
       } catch {
         projectItemCode = '';
@@ -5628,52 +6456,20 @@ export class SqliteTechPackStore
 
     const rows = await this.driver
       .prepare(
-        `SELECT id, organization_id, material_class, material_code, material_name,
-                version, is_archived, spec_json, created_by_user_id, updated_by_user_id,
-                created_at, updated_at
+        `SELECT ${libraryMaterialColumns}
          FROM library_materials
          WHERE ${clauses.join(' AND ')}
          ORDER BY updated_at DESC`,
       )
       .bind(...params)
-      .all<{
-        id: string;
-        organization_id: string;
-        material_class: 'fabric' | 'trim';
-        material_code: string;
-        material_name: string;
-        version: number;
-        is_archived: number;
-        spec_json: string;
-        created_by_user_id: string;
-        updated_by_user_id: string;
-        created_at: string;
-        updated_at: string;
-      }>();
+      .all<LibraryMaterialRow>();
 
     const counts = await this.computeLibraryUsageCounts(actor.organizationId, 'material');
     const q = filter?.search?.trim().toLowerCase() ?? '';
     const out: LibraryMaterialRecord[] = [];
 
     for (const r of rows) {
-      const spec = JSON.parse(r.spec_json);
-      const usage = counts.get(r.id) ?? { whereUsedCount: 0, linkedDraftCount: 0 };
-      const record = LibraryMaterialRecordSchema.parse({
-        id: r.id,
-        organizationId: r.organization_id,
-        materialClass: r.material_class,
-        materialCode: r.material_code,
-        materialName: r.material_name,
-        version: Number(r.version),
-        isArchived: Boolean(r.is_archived),
-        spec,
-        createdByUserId: r.created_by_user_id,
-        updatedByUserId: r.updated_by_user_id,
-        createdAt: r.created_at,
-        updatedAt: r.updated_at,
-        whereUsedCount: usage.whereUsedCount,
-        linkedDraftCount: usage.linkedDraftCount,
-      });
+      const record = parseLibraryMaterialRow(r, counts.get(r.id));
 
       if (q) {
         const haystack = [
@@ -5698,54 +6494,21 @@ export class SqliteTechPackStore
   async getLibraryMaterialById(actor: ActorIdentity, id: string): Promise<LibraryMaterialRecord> {
     const row = await this.driver
       .prepare(
-        `SELECT id, organization_id, material_class, material_code, material_name,
-                version, is_archived, spec_json, created_by_user_id, updated_by_user_id,
-                created_at, updated_at
+        `SELECT ${libraryMaterialColumns}
          FROM library_materials
          WHERE id = ? AND organization_id = ?`,
       )
       .bind(id, actor.organizationId)
-      .first<{
-        id: string;
-        organization_id: string;
-        material_class: 'fabric' | 'trim';
-        material_code: string;
-        material_name: string;
-        version: number;
-        is_archived: number;
-        spec_json: string;
-        created_by_user_id: string;
-        updated_by_user_id: string;
-        created_at: string;
-        updated_at: string;
-      }>();
+      .first<LibraryMaterialRow>();
 
     if (!row) {
       throw new NotFoundError(`Library material "${id}" was not found.`);
     }
 
     const whereUsed = await this.getLibraryItemWhereUsed(actor, id, 'material');
-    const linked = whereUsed.filter((w) => w.syncMode === 'linked');
-    const uniqueProjects = new Set(linked.map((w) => w.projectId));
-    const uniqueDrafts = new Set(linked.filter((w) => w.isDraftEligible).map((w) => w.projectId));
+    const usage = summarizeLibraryWhereUsed(whereUsed);
 
-    return LibraryMaterialRecordSchema.parse({
-      id: row.id,
-      organizationId: row.organization_id,
-      materialClass: row.material_class,
-      materialCode: row.material_code,
-      materialName: row.material_name,
-      version: Number(row.version),
-      isArchived: Boolean(row.is_archived),
-      spec: JSON.parse(row.spec_json),
-      createdByUserId: row.created_by_user_id,
-      updatedByUserId: row.updated_by_user_id,
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
-      whereUsedCount: uniqueProjects.size,
-      linkedDraftCount: uniqueDrafts.size,
-      whereUsed,
-    });
+    return parseLibraryMaterialRow(row, { ...usage, whereUsed });
   }
 
   private async validateOrgLibraryAssetIds(
@@ -5887,16 +6650,20 @@ export class SqliteTechPackStore
     return this.getLibraryMaterialById(actor, id);
   }
 
-  async archiveLibraryMaterial(actor: ActorIdentity, id: string, archived = true): Promise<LibraryMaterialRecord> {
-    const existing = await this.getLibraryMaterialById(actor, id);
+  private async archiveLibraryRecord<TRecord>(
+    actor: ActorIdentity,
+    id: string,
+    archived: boolean,
+    itemType: LibraryItemType,
+    loadRecord: () => Promise<TRecord>,
+    getCode: (record: TRecord) => string,
+  ): Promise<TRecord> {
+    const existing = await loadRecord();
     const nowIso = new Date().toISOString();
+    const config = libraryArchiveConfig[itemType];
 
     await this.driver
-      .prepare(
-        `UPDATE library_materials
-         SET is_archived = ?, updated_by_user_id = ?, updated_at = ?
-         WHERE id = ? AND organization_id = ?`,
-      )
+      .prepare(config.updateSql)
       .bind(archived ? 1 : 0, actor.userId, nowIso, id, actor.organizationId)
       .run();
 
@@ -5904,12 +6671,23 @@ export class SqliteTechPackStore
       actorUserId: actor.userId,
       actorRole: actor.role,
       organizationId: actor.organizationId,
-      action: 'library.material_archived',
-      summary: `${archived ? 'Archived' : 'Restored'} library material ${existing.materialCode}`,
+      action: config.action,
+      summary: `${archived ? 'Archived' : 'Restored'} ${config.label} ${getCode(existing)}`,
       metadata: { libraryItemId: id, archived },
     });
 
-    return this.getLibraryMaterialById(actor, id);
+    return loadRecord();
+  }
+
+  async archiveLibraryMaterial(actor: ActorIdentity, id: string, archived = true): Promise<LibraryMaterialRecord> {
+    return this.archiveLibraryRecord(
+      actor,
+      id,
+      archived,
+      'material',
+      () => this.getLibraryMaterialById(actor, id),
+      (record) => record.materialCode,
+    );
   }
 
   async listLibraryColorways(
@@ -5925,54 +6703,20 @@ export class SqliteTechPackStore
 
     const rows = await this.driver
       .prepare(
-        `SELECT id, organization_id, code, name, pantone_or_color_ref, hex_preview,
-                version, is_archived, spec_json, created_by_user_id, updated_by_user_id,
-                created_at, updated_at
+        `SELECT ${libraryColorwayColumns}
          FROM library_colorways
          WHERE ${clauses.join(' AND ')}
          ORDER BY updated_at DESC`,
       )
       .bind(...params)
-      .all<{
-        id: string;
-        organization_id: string;
-        code: string;
-        name: string;
-        pantone_or_color_ref: string;
-        hex_preview: string | null;
-        version: number;
-        is_archived: number;
-        spec_json: string;
-        created_by_user_id: string;
-        updated_by_user_id: string;
-        created_at: string;
-        updated_at: string;
-      }>();
+      .all<LibraryColorwayRow>();
 
     const counts = await this.computeLibraryUsageCounts(actor.organizationId, 'colorway');
     const q = filter?.search?.trim().toLowerCase() ?? '';
     const out: LibraryColorwayRecord[] = [];
 
     for (const r of rows) {
-      const spec = JSON.parse(r.spec_json);
-      const usage = counts.get(r.id) ?? { whereUsedCount: 0, linkedDraftCount: 0 };
-      const record = LibraryColorwayRecordSchema.parse({
-        id: r.id,
-        organizationId: r.organization_id,
-        code: r.code,
-        name: r.name,
-        pantoneOrColorRef: r.pantone_or_color_ref,
-        hexPreview: r.hex_preview,
-        version: Number(r.version),
-        isArchived: Boolean(r.is_archived),
-        spec,
-        createdByUserId: r.created_by_user_id,
-        updatedByUserId: r.updated_by_user_id,
-        createdAt: r.created_at,
-        updatedAt: r.updated_at,
-        whereUsedCount: usage.whereUsedCount,
-        linkedDraftCount: usage.linkedDraftCount,
-      });
+      const record = parseLibraryColorwayRow(r, counts.get(r.id));
 
       if (q) {
         const haystack = [record.code, record.name, record.pantoneOrColorRef, record.spec.notes]
@@ -5989,56 +6733,21 @@ export class SqliteTechPackStore
   async getLibraryColorwayById(actor: ActorIdentity, id: string): Promise<LibraryColorwayRecord> {
     const row = await this.driver
       .prepare(
-        `SELECT id, organization_id, code, name, pantone_or_color_ref, hex_preview,
-                version, is_archived, spec_json, created_by_user_id, updated_by_user_id,
-                created_at, updated_at
+        `SELECT ${libraryColorwayColumns}
          FROM library_colorways
          WHERE id = ? AND organization_id = ?`,
       )
       .bind(id, actor.organizationId)
-      .first<{
-        id: string;
-        organization_id: string;
-        code: string;
-        name: string;
-        pantone_or_color_ref: string;
-        hex_preview: string | null;
-        version: number;
-        is_archived: number;
-        spec_json: string;
-        created_by_user_id: string;
-        updated_by_user_id: string;
-        created_at: string;
-        updated_at: string;
-      }>();
+      .first<LibraryColorwayRow>();
 
     if (!row) {
       throw new NotFoundError(`Library colorway "${id}" was not found.`);
     }
 
     const whereUsed = await this.getLibraryItemWhereUsed(actor, id, 'colorway');
-    const linked = whereUsed.filter((w) => w.syncMode === 'linked');
-    const uniqueProjects = new Set(linked.map((w) => w.projectId));
-    const uniqueDrafts = new Set(linked.filter((w) => w.isDraftEligible).map((w) => w.projectId));
+    const usage = summarizeLibraryWhereUsed(whereUsed);
 
-    return LibraryColorwayRecordSchema.parse({
-      id: row.id,
-      organizationId: row.organization_id,
-      code: row.code,
-      name: row.name,
-      pantoneOrColorRef: row.pantone_or_color_ref,
-      hexPreview: row.hex_preview,
-      version: Number(row.version),
-      isArchived: Boolean(row.is_archived),
-      spec: JSON.parse(row.spec_json),
-      createdByUserId: row.created_by_user_id,
-      updatedByUserId: row.updated_by_user_id,
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
-      whereUsedCount: uniqueProjects.size,
-      linkedDraftCount: uniqueDrafts.size,
-      whereUsed,
-    });
+    return parseLibraryColorwayRow(row, { ...usage, whereUsed });
   }
 
   async importLibraryMaterials(
@@ -6363,12 +7072,340 @@ export class SqliteTechPackStore
   }
 
   async archiveLibraryColorway(actor: ActorIdentity, id: string, archived = true): Promise<LibraryColorwayRecord> {
-    const existing = await this.getLibraryColorwayById(actor, id);
+    return this.archiveLibraryRecord(
+      actor,
+      id,
+      archived,
+      'colorway',
+      () => this.getLibraryColorwayById(actor, id),
+      (record) => record.code,
+    );
+  }
+
+  private async getLibraryAssetMetadata(
+    organizationId: string,
+    assetId: string | null | undefined,
+  ): Promise<LibraryAssetRecord | null> {
+    if (!assetId) return null;
+    const row = await this.driver
+      .prepare(
+        `SELECT id, organization_id, uploaded_by_user_id, uploaded_by_name,
+                file_name, sanitized_name, mime_type, size_bytes, sha256_hex,
+                r2_object_key, asset_kind, sanitized_svg_applied, created_at
+         FROM library_assets
+         WHERE id = ? AND organization_id = ? AND deleted_at IS NULL`,
+      )
+      .bind(assetId, organizationId)
+      .first<{
+        id: string;
+        organization_id: string;
+        uploaded_by_user_id: string;
+        uploaded_by_name: string;
+        file_name: string;
+        sanitized_name: string;
+        mime_type: string;
+        size_bytes: number;
+        sha256_hex: string;
+        r2_object_key: string;
+        asset_kind: 'htm_sketch';
+        sanitized_svg_applied: number;
+        created_at: string;
+      }>();
+
+    if (!row) return null;
+
+    return LibraryAssetRecordSchema.parse({
+      id: row.id,
+      organizationId: row.organization_id,
+      uploadedByUserId: row.uploaded_by_user_id,
+      uploadedByName: row.uploaded_by_name,
+      fileName: row.file_name,
+      sanitizedName: row.sanitized_name,
+      mimeType: row.mime_type,
+      sizeBytes: row.size_bytes,
+      sha256Hex: row.sha256_hex,
+      r2ObjectKey: row.r2_object_key,
+      assetKind: row.asset_kind,
+      sanitizedSvgApplied: row.sanitized_svg_applied === 1,
+      createdAt: row.created_at,
+    });
+  }
+
+  private async assertLibraryAssetBelongsToOrg(organizationId: string, assetId: string | undefined): Promise<void> {
+    if (!assetId) return;
+    const asset = await this.getLibraryAssetMetadata(organizationId, assetId);
+    if (!asset) {
+      throw new NotFoundError(`Library HTM asset "${assetId}" was not found in your organization.`);
+    }
+  }
+
+  async listLibraryPoms(
+    actor: ActorIdentity,
+    filter?: { search?: string; includeArchived?: boolean },
+  ): Promise<LibraryPomRecord[]> {
+    const clauses = ['organization_id = ?'];
+    const params: Array<string | number> = [actor.organizationId];
+
+    if (!filter?.includeArchived) {
+      clauses.push('is_archived = 0');
+    }
+
+    const rows = await this.driver
+      .prepare(
+        `SELECT id, organization_id, pom_code, name, dimension_type, unit, htm_library_asset_id,
+                version, is_archived, spec_json, created_by_user_id, updated_by_user_id,
+                created_at, updated_at
+         FROM library_poms
+         WHERE ${clauses.join(' AND ')}
+         ORDER BY updated_at DESC`,
+      )
+      .bind(...params)
+      .all<{
+        id: string;
+        organization_id: string;
+        pom_code: string;
+        name: string;
+        dimension_type: string;
+        unit: string;
+        htm_library_asset_id: string | null;
+        version: number;
+        is_archived: number;
+        spec_json: string;
+        created_by_user_id: string;
+        updated_by_user_id: string;
+        created_at: string;
+        updated_at: string;
+      }>();
+
+    const counts = await this.computeLibraryUsageCounts(actor.organizationId, 'pom');
+    const q = filter?.search?.trim().toLowerCase() ?? '';
+    const out: LibraryPomRecord[] = [];
+
+    for (const r of rows) {
+      const spec = JSON.parse(r.spec_json);
+      const usage = counts.get(r.id) ?? { whereUsedCount: 0, linkedDraftCount: 0 };
+      const htmAsset = await this.getLibraryAssetMetadata(actor.organizationId, r.htm_library_asset_id);
+      const record = LibraryPomRecordSchema.parse({
+        id: r.id,
+        organizationId: r.organization_id,
+        pomCode: r.pom_code,
+        name: r.name,
+        dimensionType: r.dimension_type,
+        unit: r.unit,
+        htmLibraryAssetId: r.htm_library_asset_id,
+        htmAsset,
+        version: Number(r.version),
+        isArchived: Boolean(r.is_archived),
+        spec,
+        createdByUserId: r.created_by_user_id,
+        updatedByUserId: r.updated_by_user_id,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+        whereUsedCount: usage.whereUsedCount,
+        linkedDraftCount: usage.linkedDraftCount,
+      });
+
+      if (q) {
+        const haystack = [
+          record.pomCode,
+          record.name,
+          record.spec.measurementMethod,
+          record.spec.definition ?? '',
+          record.spec.measurementLocation ?? '',
+          record.spec.notes,
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(q)) continue;
+      }
+      out.push(record);
+    }
+
+    return out;
+  }
+
+  async getLibraryPomById(actor: ActorIdentity, id: string): Promise<LibraryPomRecord> {
+    const row = await this.driver
+      .prepare(
+        `SELECT id, organization_id, pom_code, name, dimension_type, unit, htm_library_asset_id,
+                version, is_archived, spec_json, created_by_user_id, updated_by_user_id,
+                created_at, updated_at
+         FROM library_poms
+         WHERE id = ? AND organization_id = ?`,
+      )
+      .bind(id, actor.organizationId)
+      .first<{
+        id: string;
+        organization_id: string;
+        pom_code: string;
+        name: string;
+        dimension_type: string;
+        unit: string;
+        htm_library_asset_id: string | null;
+        version: number;
+        is_archived: number;
+        spec_json: string;
+        created_by_user_id: string;
+        updated_by_user_id: string;
+        created_at: string;
+        updated_at: string;
+      }>();
+
+    if (!row) {
+      throw new NotFoundError(`Library POM "${id}" was not found.`);
+    }
+
+    const whereUsed = await this.getLibraryItemWhereUsed(actor, id, 'pom');
+    const linked = whereUsed.filter((w) => w.syncMode === 'linked');
+    const uniqueProjects = new Set(linked.map((w) => w.projectId));
+    const uniqueDrafts = new Set(linked.filter((w) => w.isDraftEligible).map((w) => w.projectId));
+    const htmAsset = await this.getLibraryAssetMetadata(actor.organizationId, row.htm_library_asset_id);
+
+    return LibraryPomRecordSchema.parse({
+      id: row.id,
+      organizationId: row.organization_id,
+      pomCode: row.pom_code,
+      name: row.name,
+      dimensionType: row.dimension_type,
+      unit: row.unit,
+      htmLibraryAssetId: row.htm_library_asset_id,
+      htmAsset,
+      version: Number(row.version),
+      isArchived: Boolean(row.is_archived),
+      spec: JSON.parse(row.spec_json),
+      createdByUserId: row.created_by_user_id,
+      updatedByUserId: row.updated_by_user_id,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      whereUsedCount: uniqueProjects.size,
+      linkedDraftCount: uniqueDrafts.size,
+      whereUsed,
+    });
+  }
+
+  async createLibraryPom(actor: ActorIdentity, input: CreateLibraryPomInput): Promise<LibraryPomRecord> {
+    const parsed = CreateLibraryPomInputSchema.parse(input);
+    const htmLibraryAssetId = parsed.spec.htmLibraryAssetId?.trim() || undefined;
+    await this.assertLibraryAssetBelongsToOrg(actor.organizationId, htmLibraryAssetId);
+
+    const normalizedSpec = {
+      ...parsed.spec,
+      pomCode: parsed.spec.pomCode.trim(),
+      name: parsed.spec.name.trim(),
+      htmLibraryAssetId,
+    };
+    const nowIso = new Date().toISOString();
+    const id = `libpom_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+    await this.driver
+      .prepare(
+        `INSERT INTO library_poms (
+          id, organization_id, pom_code, name, dimension_type, unit, htm_library_asset_id,
+          version, is_archived, spec_json, created_by_user_id, updated_by_user_id,
+          created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        id,
+        actor.organizationId,
+        normalizedSpec.pomCode,
+        normalizedSpec.name,
+        normalizedSpec.dimensionType,
+        normalizedSpec.unit,
+        htmLibraryAssetId ?? null,
+        JSON.stringify(normalizedSpec),
+        actor.userId,
+        actor.userId,
+        nowIso,
+        nowIso,
+      )
+      .run();
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'library.pom_created',
+      summary: `Saved POM ${normalizedSpec.pomCode} (${normalizedSpec.name}) to brand library`,
+      metadata: {
+        libraryItemId: id,
+        pomCode: normalizedSpec.pomCode,
+        htmLibraryAssetId: htmLibraryAssetId ?? null,
+        version: 1,
+      },
+    });
+
+    return this.getLibraryPomById(actor, id);
+  }
+
+  async updateLibraryPom(actor: ActorIdentity, id: string, input: UpdateLibraryPomInput): Promise<LibraryPomRecord> {
+    const existing = await this.getLibraryPomById(actor, id);
+    const parsed = UpdateLibraryPomInputSchema.parse(input);
+    const htmLibraryAssetId = parsed.spec.htmLibraryAssetId?.trim() || undefined;
+    await this.assertLibraryAssetBelongsToOrg(actor.organizationId, htmLibraryAssetId);
+
+    const normalizedSpec = {
+      ...parsed.spec,
+      pomCode: parsed.spec.pomCode.trim(),
+      name: parsed.spec.name.trim(),
+      htmLibraryAssetId,
+    };
+    const nextVersion = existing.version + 1;
     const nowIso = new Date().toISOString();
 
     await this.driver
       .prepare(
-        `UPDATE library_colorways
+        `UPDATE library_poms
+         SET pom_code = ?,
+             name = ?,
+             dimension_type = ?,
+             unit = ?,
+             htm_library_asset_id = ?,
+             version = ?,
+             spec_json = ?,
+             updated_by_user_id = ?,
+             updated_at = ?
+         WHERE id = ? AND organization_id = ?`,
+      )
+      .bind(
+        normalizedSpec.pomCode,
+        normalizedSpec.name,
+        normalizedSpec.dimensionType,
+        normalizedSpec.unit,
+        htmLibraryAssetId ?? null,
+        nextVersion,
+        JSON.stringify(normalizedSpec),
+        actor.userId,
+        nowIso,
+        id,
+        actor.organizationId,
+      )
+      .run();
+
+    await this.recordEvent({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      organizationId: actor.organizationId,
+      action: 'library.pom_updated',
+      summary: `Updated library POM ${normalizedSpec.pomCode} to v${nextVersion}`,
+      metadata: {
+        libraryItemId: id,
+        pomCode: normalizedSpec.pomCode,
+        htmLibraryAssetId: htmLibraryAssetId ?? null,
+        version: nextVersion,
+      },
+    });
+
+    return this.getLibraryPomById(actor, id);
+  }
+
+  async archiveLibraryPom(actor: ActorIdentity, id: string, archived = true): Promise<LibraryPomRecord> {
+    const existing = await this.getLibraryPomById(actor, id);
+    const nowIso = new Date().toISOString();
+
+    await this.driver
+      .prepare(
+        `UPDATE library_poms
          SET is_archived = ?, updated_by_user_id = ?, updated_at = ?
          WHERE id = ? AND organization_id = ?`,
       )
@@ -6379,19 +7416,20 @@ export class SqliteTechPackStore
       actorUserId: actor.userId,
       actorRole: actor.role,
       organizationId: actor.organizationId,
-      action: 'library.colorway_archived',
-      summary: `${archived ? 'Archived' : 'Restored'} library colorway ${existing.code}`,
+      action: 'library.pom_archived',
+      summary: `${archived ? 'Archived' : 'Restored'} library POM ${existing.pomCode}`,
       metadata: { libraryItemId: id, archived },
     });
 
-    return this.getLibraryColorwayById(actor, id);
+    return this.getLibraryPomById(actor, id);
   }
 
   /**
-   * Propagates a brand library material or colorway to all linked draft (`draft` / `in_progress`)
+   * Propagates a brand library material, colorway, or POM to all linked draft (`draft` / `in_progress`)
    * tech packs in `actor.organizationId`. Respects optimistic concurrency via `updateProject`,
-   * refreshes synced BOM entries for materials, skips detached copies and submitted/reviewed/archived
-   * projects, and NEVER modifies `submissions.immutable_payload_json` or `project_revisions.snapshot_json`.
+   * refreshes synced BOM entries for materials, recalculates non-overridden graded sizes for POMs,
+   * skips detached copies and submitted/reviewed/archived projects, and NEVER modifies
+   * `submissions.immutable_payload_json` or `project_revisions.snapshot_json`.
    */
   async propagateLibraryItem(
     actor: ActorIdentity,
@@ -6403,6 +7441,7 @@ export class SqliteTechPackStore
     let itemType: LibraryItemType | null = parsedOptions.itemType ?? null;
     let materialRecord: LibraryMaterialRecord | null = null;
     let colorwayRecord: LibraryColorwayRecord | null = null;
+    let pomRecord: LibraryPomRecord | null = null;
 
     if (!itemType || itemType === 'material') {
       try {
@@ -6414,11 +7453,20 @@ export class SqliteTechPackStore
     }
 
     if (!materialRecord && (!itemType || itemType === 'colorway')) {
-      colorwayRecord = await this.getLibraryColorwayById(actor, libraryItemId);
-      itemType = 'colorway';
+      try {
+        colorwayRecord = await this.getLibraryColorwayById(actor, libraryItemId);
+        itemType = 'colorway';
+      } catch (err) {
+        if (!(err instanceof NotFoundError) || itemType === 'colorway') throw err;
+      }
     }
 
-    const libraryVersion = materialRecord?.version ?? colorwayRecord?.version;
+    if (!materialRecord && !colorwayRecord && (!itemType || itemType === 'pom')) {
+      pomRecord = await this.getLibraryPomById(actor, libraryItemId);
+      itemType = 'pom';
+    }
+
+    const libraryVersion = materialRecord?.version ?? colorwayRecord?.version ?? pomRecord?.version;
     if (!itemType || libraryVersion === undefined) {
       throw new NotFoundError(`Library item "${libraryItemId}" was not found.`);
     }
@@ -6521,6 +7569,42 @@ export class SqliteTechPackStore
         nextProject = {
           ...existing,
           colorways: nextColorways,
+          updatedAt: nowIso,
+        };
+      } else if (itemType === 'pom' && pomRecord) {
+        const targetPom = pomRecord;
+        let matchedLinked = 0;
+        const updatedPoms = (existing.pointsOfMeasure ?? []).map((pom) => {
+          if (pom.libraryItemId === libraryItemId && pom.syncMode !== 'detached') {
+            matchedLinked += 1;
+            return applyLibraryPomToLinkedItem(pom, targetPom);
+          }
+          return pom;
+        });
+
+        if (matchedLinked === 0) {
+          skippedProjects.push({
+            projectId,
+            styleCode: existing.style.styleCode,
+            reason: 'detached',
+          });
+          continue;
+        }
+
+        // Recalculate non-overridden graded sizes when grading defaults change,
+        // strictly preserving project-local baseSizeValue and manualSizeOverrides.
+        const { poms: recalculatedPoms } = recalculateAllProjectPoms(
+          updatedPoms,
+          existing.sizeSystem.sizes,
+          actor.userId,
+          existing.revisionNumber,
+          nowIso,
+          false,
+        );
+
+        nextProject = {
+          ...existing,
+          pointsOfMeasure: recalculatedPoms,
           updatedAt: nowIso,
         };
       }

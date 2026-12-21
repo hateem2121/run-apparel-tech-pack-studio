@@ -4,9 +4,11 @@ import { resolveAutoBackupTarget, resolveStudioStorage, studioLockPath } from '.
 import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import compression from 'compression';
 import express, { type Express, type Request, type Response } from 'express';
+import { rateLimit } from 'express-rate-limit';
 import { createServer as createViteServer } from 'vite';
 import { BrandCostingSheetSchema, CostingSheetSchema } from './src/domain/costingSchemas';
 import { buildBomCsv, buildPomCsv, buildTechPackExcelWorkbook } from './src/domain/excelExportEngine';
@@ -46,7 +48,7 @@ import {
   EphemeralFilesystemR2Driver,
   type IR2CompatibleObjectStorageDriver,
 } from './src/server/cloudStorageAbstraction';
-import { devBackupRecoveryService } from './src/server/devBackupService';
+import { type DevelopmentBackupRecoveryService, devBackupRecoveryService } from './src/server/devBackupService';
 import {
   AccountSessionService,
   DEFAULT_INVITATION_TTL_HOURS,
@@ -322,9 +324,11 @@ export function createTechPackExpressApp(options?: {
   assetService?: ProjectAssetStorageService;
   workflowService?: SubmissionWorkflowService;
   autoBackup?: AutoBackupService | null;
+  devBackup?: DevelopmentBackupRecoveryService;
   env?: NodeJS.ProcessEnv;
 }): Express {
   const activeAutoBackup = options && 'autoBackup' in options ? (options.autoBackup ?? null) : autoBackupService;
+  const activeDevBackup = options?.devBackup ?? devBackupRecoveryService;
   const activeStore = options?.projectStore ?? store;
   const activeR2 = options?.r2Driver ?? r2PreviewStore;
   const env = options?.env ?? process.env;
@@ -357,6 +361,23 @@ export function createTechPackExpressApp(options?: {
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     next();
   });
+
+  // Rate-limit API routes to protect authenticated and resource-intensive endpoints from abuse
+  const configuredApiRateLimitMax = Number.parseInt(env.API_RATE_LIMIT_MAX ?? '', 10);
+  const apiRateLimitMax =
+    Number.isFinite(configuredApiRateLimitMax) && configuredApiRateLimitMax > 0
+      ? configuredApiRateLimitMax
+      : env.NODE_ENV === 'production'
+        ? 600
+        : 10_000;
+  const apiRateLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    limit: apiRateLimitMax,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: { error: 'Too many requests. Please wait a moment and try again.' },
+  });
+  app.use('/api/v1', apiRateLimiter);
 
   const apiRoute =
     (handler: (req: Request<Record<string, string>>, res: Response) => Promise<void> | void) =>
@@ -983,9 +1004,7 @@ export function createTechPackExpressApp(options?: {
   app.get(
     '/api/v1/projects/:id',
     authedRoute(async (req, res, actor) => {
-      const project = await activeStore.getProjectById(actor, req.params.id);
-      const revisions = await activeStore.listRevisionSummaries(actor, req.params.id);
-      const submissions = await activeStore.listSubmissionSummariesForProject(actor, req.params.id);
+      const { project, revisions, submissions } = await activeStore.getProjectDetail(actor, req.params.id);
       const validationReport = validateTechPackProject(project);
       res.json({ project, revisions, submissions, validationReport });
     }),
@@ -1013,7 +1032,7 @@ export function createTechPackExpressApp(options?: {
         saveRevisionSnapshot,
         revisionNotes,
       });
-      const revisions = await activeStore.listRevisionSummaries(actor, req.params.id);
+      const revisions = await activeStore.listRevisionSummariesForAuthorizedProject(actor, updated);
       const validationReport = validateTechPackProject(updated);
       res.json({ project: updated, revisions, validationReport });
     }),
@@ -1098,6 +1117,24 @@ export function createTechPackExpressApp(options?: {
       const revisions = await activeStore.listRevisionSummaries(actor, req.params.id);
       const validationReport = validateTechPackProject(restored);
       res.json({ project: restored, revisions, validationReport });
+    }),
+  );
+
+  // 10b. Unified Project Version Comparison (draft, revision:<id>, or submission:<id>)
+  app.get(
+    '/api/v1/projects/:id/compare',
+    authedRoute(async (req, res, actor) => {
+      const baseRef = typeof req.query.baseRef === 'string' ? req.query.baseRef : '';
+      const targetRef = typeof req.query.targetRef === 'string' ? req.query.targetRef : '';
+      if (!baseRef || !targetRef) {
+        res.status(400).json({
+          error: 'Both baseRef and targetRef query parameters are required to compare project versions.',
+          code: 'BAD_REQUEST',
+        });
+        return;
+      }
+      const comparison = await activeWorkflowSvc.compareProjectVersions(actor, req.params.id, baseRef, targetRef);
+      res.json({ comparison });
     }),
   );
 
@@ -1478,8 +1515,8 @@ export function createTechPackExpressApp(options?: {
         throw new AuthorizationError('Only administrators may trigger system development backups.');
       }
       const label = String(req.body?.label ?? 'admin-checkpoint');
-      const backupResult = devBackupRecoveryService.createConsistentDevelopmentBackup(label);
-      const restoreReport = devBackupRecoveryService.verifyIsolatedRestore(backupResult.sqliteSnapshotPath);
+      const backupResult = await activeDevBackup.createConsistentDevelopmentBackupAsync(label);
+      const restoreReport = await activeDevBackup.verifyIsolatedRestoreAsync(backupResult.sqliteSnapshotPath);
       await activeStore.recordEvent({
         actorUserId: actor.userId,
         actorRole: actor.role,
@@ -2231,6 +2268,7 @@ export function createTechPackExpressApp(options?: {
         mimeType: String(mimeType ?? ''),
         contentBase64OrUtf8: String(contentBase64OrUtf8 ?? ''),
         encoding: encoding === 'utf8' ? 'utf8' : 'base64',
+        assetKind: 'material_swatch',
       });
       res.status(201).json({ asset });
     }),
@@ -2443,10 +2481,96 @@ export function createTechPackExpressApp(options?: {
   );
 
   app.get(
+    '/api/v1/library/poms',
+    authedRoute(async (req, res, actor) => {
+      const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+      const includeArchived = req.query.includeArchived === 'true';
+      const poms = await activeStore.listLibraryPoms(actor, {
+        search,
+        includeArchived,
+      });
+      res.json({ poms });
+    }),
+  );
+
+  app.post(
+    '/api/v1/library/poms',
+    authedRoute(async (req, res, actor) => {
+      const pom = await activeStore.createLibraryPom(actor, {
+        spec: req.body?.spec ?? req.body,
+      });
+      res.status(201).json({ pom });
+    }),
+  );
+
+  app.post(
+    '/api/v1/library/poms/htm-assets',
+    authedRoute(async (req, res, actor) => {
+      const { fileName, mimeType, contentBase64OrUtf8, encoding } = req.body ?? {};
+      const asset = await activeAssetSvc.uploadLibraryAsset(actor, {
+        fileName: String(fileName ?? ''),
+        mimeType: String(mimeType ?? ''),
+        contentBase64OrUtf8: String(contentBase64OrUtf8 ?? ''),
+        encoding: encoding === 'utf8' ? 'utf8' : 'base64',
+        assetKind: 'htm_sketch',
+      });
+      res.status(201).json({ asset });
+    }),
+  );
+
+  app.get(
+    '/api/v1/library/assets/:assetId/download',
+    authedRoute(async (req, res, actor) => {
+      const { asset, body, safeHeaders } = await activeAssetSvc.downloadLibraryAsset(actor, req.params.assetId);
+      for (const [headerName, headerVal] of Object.entries(safeHeaders)) {
+        res.setHeader(headerName, headerVal);
+      }
+      if (req.query.format === 'json') {
+        res.setHeader('Content-Type', 'application/json');
+        const bytes = Buffer.from(body);
+        res.json({
+          asset,
+          contentBase64: bytes.toString('base64'),
+          contentUtf8: asset.mimeType === 'image/svg+xml' ? bytes.toString('utf8') : undefined,
+        });
+        return;
+      }
+      res.send(Buffer.from(body));
+    }),
+  );
+
+  app.get(
+    '/api/v1/library/poms/:id',
+    authedRoute(async (req, res, actor) => {
+      const pom = await activeStore.getLibraryPomById(actor, req.params.id);
+      res.json({ pom });
+    }),
+  );
+
+  app.put(
+    '/api/v1/library/poms/:id',
+    authedRoute(async (req, res, actor) => {
+      const pom = await activeStore.updateLibraryPom(actor, req.params.id, {
+        spec: req.body?.spec ?? req.body,
+      });
+      res.json({ pom });
+    }),
+  );
+
+  app.post(
+    '/api/v1/library/poms/:id/archive',
+    authedRoute(async (req, res, actor) => {
+      const archived = req.body?.archived !== false;
+      const pom = await activeStore.archiveLibraryPom(actor, req.params.id, archived);
+      res.json({ pom });
+    }),
+  );
+
+  app.get(
     '/api/v1/library/items/:id/where-used',
     authedRoute(async (req, res, actor) => {
       const rawType = typeof req.query.itemType === 'string' ? req.query.itemType : undefined;
-      const itemType = rawType === 'material' || rawType === 'colorway' ? rawType : undefined;
+      const itemType = rawType === 'material' || rawType === 'colorway' || rawType === 'pom' ? rawType : undefined;
       const whereUsed = await activeStore.getLibraryItemWhereUsed(actor, req.params.id, itemType);
       res.json({ whereUsed });
     }),
@@ -2742,7 +2866,7 @@ export function createTechPackExpressApp(options?: {
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Content-Type', 'application/zip');
       res.setHeader('Content-Disposition', `attachment; filename="${bundle.fileName}"`);
-      res.send(Buffer.from(bundle.zipBytes));
+      res.send(Buffer.from(bundle.zipBytes.buffer, bundle.zipBytes.byteOffset, bundle.zipBytes.byteLength));
     }),
   );
 
@@ -2834,10 +2958,15 @@ async function startServer() {
     throw new Error('Set TECHPACK_DATA_DIR to the persistent volume before starting the production build.');
   }
   const app = createTechPackExpressApp();
+  const httpServer = http.createServer(app);
 
   if (process.env.NODE_ENV !== 'production') {
+    const disableHmr = process.env.TECHPACK_DISABLE_HMR === '1' || process.env.TECHPACK_DISABLE_HMR === 'true';
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        ...(disableHmr ? { hmr: false, ws: { server: httpServer } } : {}),
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -2845,7 +2974,7 @@ async function startServer() {
     attachProductionStaticRoutes(app, path.join(process.cwd(), 'dist'));
   }
 
-  app.listen(PORT, host, () => {
+  httpServer.listen(PORT, host, () => {
     console.log(`RUN APPAREL Tech Pack Studio listening on http://${host}:${PORT} · storage ${store.dbPath}`);
     const lockPath = studioLockPath(DB_PATH);
     if (lockPath) {

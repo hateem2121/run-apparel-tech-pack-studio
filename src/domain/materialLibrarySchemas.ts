@@ -1,14 +1,62 @@
 import { z } from 'zod';
 import {
   ColorwayVariantSchema,
+  DimensionTypeSchema,
   LibrarySyncModeSchema,
   MaterialClassSchema,
   MaterialSpecSchema,
+  MeasurementUnitSchema,
+  PointOfMeasureSchema,
   ProjectLifecycleStateSchema,
 } from './schemas';
 
-const LibraryItemTypeSchema = z.enum(['material', 'colorway']);
+const LibraryItemTypeSchema = z.enum(['material', 'colorway', 'pom']);
 export type LibraryItemType = z.infer<typeof LibraryItemTypeSchema>;
+
+/**
+ * Brand-scoped reusable asset stored in `library_assets` (e.g., How-to-Measure sketches and material swatches).
+ * Scoped to `organizationId` so deleting a single project never breaks shared library assets.
+ */
+const LibraryAssetKindSchema = z.enum(['htm_sketch', 'material_swatch']);
+export type LibraryAssetKind = z.infer<typeof LibraryAssetKindSchema>;
+
+export const LibraryAssetRecordSchema = z.object({
+  id: z.string().min(1),
+  organizationId: z.string().min(1),
+  uploadedByUserId: z.string().min(1),
+  uploadedByName: z.string().default(''),
+  fileName: z.string().min(1),
+  sanitizedName: z.string().min(1),
+  mimeType: z.string().min(1),
+  sizeBytes: z.number().int().min(0),
+  sha256Hex: z.string().min(1),
+  r2ObjectKey: z.string().min(1),
+  assetKind: LibraryAssetKindSchema.default('htm_sketch'),
+  sanitizedSvgApplied: z.boolean().default(false),
+  createdAt: z.string(),
+});
+export type LibraryAssetRecord = z.infer<typeof LibraryAssetRecordSchema>;
+
+/**
+ * Reusable POM spec stored inside `library_poms.spec_json`.
+ * Omits project-local `id`, `baseSizeValue`, `gradedValues`, `manualSizeOverrides`,
+ * `linkedDrawingAnnotationIds`, `referenceAssetId`, `supportingAssetIds`, `sortOrder`,
+ * and library linkage fields.
+ */
+export const LibraryPomSpecSchema = PointOfMeasureSchema.omit({
+  id: true,
+  baseSizeValue: true,
+  gradedValues: true,
+  manualSizeOverrides: true,
+  linkedDrawingAnnotationIds: true,
+  referenceAssetId: true,
+  supportingAssetIds: true,
+  sortOrder: true,
+  libraryItemId: true,
+  libraryVersion: true,
+  syncMode: true,
+});
+export type LibraryPomSpec = z.infer<typeof LibraryPomSpecSchema>;
 
 /**
  * Reusable material spec stored inside `library_materials.spec_json`.
@@ -92,6 +140,28 @@ export const LibraryColorwayRecordSchema = z.object({
 });
 export type LibraryColorwayRecord = z.infer<typeof LibraryColorwayRecordSchema>;
 
+export const LibraryPomRecordSchema = z.object({
+  id: z.string().min(1),
+  organizationId: z.string().min(1),
+  pomCode: z.string().min(1).max(32),
+  name: z.string().min(1).max(140),
+  dimensionType: DimensionTypeSchema,
+  unit: MeasurementUnitSchema,
+  htmLibraryAssetId: z.string().min(1).nullable().default(null),
+  htmAsset: LibraryAssetRecordSchema.nullable().optional(),
+  version: z.number().int().min(1),
+  isArchived: z.boolean(),
+  spec: LibraryPomSpecSchema,
+  createdByUserId: z.string().min(1),
+  updatedByUserId: z.string().min(1),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  whereUsedCount: z.number().int().min(0).default(0),
+  linkedDraftCount: z.number().int().min(0).default(0),
+  whereUsed: z.array(LibraryWhereUsedEntrySchema).optional(),
+});
+export type LibraryPomRecord = z.infer<typeof LibraryPomRecordSchema>;
+
 export const CreateLibraryMaterialInputSchema = z.object({
   spec: LibraryMaterialSpecSchema,
 });
@@ -111,6 +181,16 @@ export const UpdateLibraryColorwayInputSchema = z.object({
   spec: LibraryColorwaySpecSchema,
 });
 export type UpdateLibraryColorwayInput = z.infer<typeof UpdateLibraryColorwayInputSchema>;
+
+export const CreateLibraryPomInputSchema = z.object({
+  spec: LibraryPomSpecSchema,
+});
+export type CreateLibraryPomInput = z.infer<typeof CreateLibraryPomInputSchema>;
+
+export const UpdateLibraryPomInputSchema = z.object({
+  spec: LibraryPomSpecSchema,
+});
+export type UpdateLibraryPomInput = z.infer<typeof UpdateLibraryPomInputSchema>;
 
 export const PropagateLibraryItemInputSchema = z.object({
   itemType: LibraryItemTypeSchema.optional(),
@@ -138,21 +218,6 @@ export const LIBRARY_ASSET_ID_PREFIX = 'libast_';
 export function isLibraryAssetId(assetId: string | undefined | null): boolean {
   return typeof assetId === 'string' && assetId.startsWith(LIBRARY_ASSET_ID_PREFIX);
 }
-
-export const LibraryAssetRecordSchema = z.object({
-  id: z.string().min(1),
-  organizationId: z.string().min(1),
-  uploadedByUserId: z.string().min(1),
-  uploadedByName: z.string().default(''),
-  fileName: z.string().min(1),
-  sanitizedName: z.string().min(1),
-  mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp']),
-  sizeBytes: z.number().int().min(1),
-  sha256Hex: z.string().min(1),
-  r2ObjectKey: z.string().min(1),
-  createdAt: z.string(),
-});
-export type LibraryAssetRecord = z.infer<typeof LibraryAssetRecordSchema>;
 
 export const LibraryImportDuplicateStrategySchema = z.enum(['skip', 'update']);
 export type LibraryImportDuplicateStrategy = z.infer<typeof LibraryImportDuplicateStrategySchema>;

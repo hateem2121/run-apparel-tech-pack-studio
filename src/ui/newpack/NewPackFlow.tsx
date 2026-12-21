@@ -369,7 +369,12 @@ function NewPackSteps({
   );
 
   return (
-    <div className="flex flex-col gap-6 short:gap-3">
+    <div className="flex min-h-0 flex-1 flex-col gap-4 short:gap-2">
+      {error && (
+        <p role="alert" className="shrink-0 rounded-card bg-wash px-5 py-4">
+          <span className="font-semibold text-danger">The pack was not created.</span> {error}
+        </p>
+      )}
       <StepFlow
         label={NEW_PACK.title}
         finishLabel={isCreating ? NEW_PACK.creating : NEW_PACK.create}
@@ -382,11 +387,6 @@ function NewPackSteps({
         }
         steps={stepList}
       />
-      {error && (
-        <p role="alert" className="rounded-card bg-wash px-5 py-4">
-          <span className="font-semibold text-danger">The pack was not created.</span> {error}
-        </p>
-      )}
     </div>
   );
 }

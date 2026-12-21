@@ -26,6 +26,8 @@ import type {
   LibraryItemType,
   LibraryMaterialRecord,
   LibraryMaterialSpec,
+  LibraryPomRecord,
+  LibraryPomSpec,
   LibraryWhereUsedEntry,
   PropagateLibraryItemInput,
   PropagateLibraryItemResult,
@@ -1484,6 +1486,14 @@ export const techPackApiClient = {
     );
   },
 
+  compareProjectVersions(projectId: string, baseRef: string, targetRef: string) {
+    return apiRequest<{ comparison: SubmissionComparisonReport }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/compare?baseRef=${encodeURIComponent(
+        baseRef,
+      )}&targetRef=${encodeURIComponent(targetRef)}`,
+    );
+  },
+
   listWorkflowNotifications(options?: { unreadOnly?: boolean; limit?: number; before?: string }) {
     const params = new URLSearchParams();
     if (options?.unreadOnly) params.set('unreadOnly', 'true');
@@ -1619,6 +1629,55 @@ export const techPackApiClient = {
         body: JSON.stringify({ archived }),
       },
     );
+  },
+
+  listLibraryPoms(filter?: { search?: string; includeArchived?: boolean }) {
+    const params = new URLSearchParams();
+    if (filter?.search?.trim()) params.set('search', filter.search.trim());
+    if (filter?.includeArchived) params.set('includeArchived', 'true');
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    return apiRequest<{ poms: LibraryPomRecord[] }>(`/api/v1/library/poms${qs}`);
+  },
+
+  getLibraryPom(id: string) {
+    return apiRequest<{ pom: LibraryPomRecord }>(`/api/v1/library/poms/${encodeURIComponent(id)}`);
+  },
+
+  createLibraryPom(spec: LibraryPomSpec) {
+    return apiRequest<{ pom: LibraryPomRecord }>('/api/v1/library/poms', {
+      method: 'POST',
+      body: JSON.stringify({ spec }),
+    });
+  },
+
+  updateLibraryPom(id: string, spec: LibraryPomSpec) {
+    return apiRequest<{ pom: LibraryPomRecord }>(`/api/v1/library/poms/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ spec }),
+    });
+  },
+
+  archiveLibraryPom(id: string, archived = true) {
+    return apiRequest<{ pom: LibraryPomRecord }>(`/api/v1/library/poms/${encodeURIComponent(id)}/archive`, {
+      method: 'POST',
+      body: JSON.stringify({ archived }),
+    });
+  },
+
+  uploadLibraryHtmAsset(input: {
+    fileName: string;
+    mimeType: string;
+    contentBase64OrUtf8: string;
+    encoding?: 'base64' | 'utf8';
+  }) {
+    return apiRequest<{ asset: LibraryAssetRecord }>('/api/v1/library/poms/htm-assets', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
+  getLibraryAssetDownloadUrl(assetId: string): string {
+    return `/api/v1/library/assets/${encodeURIComponent(assetId)}/download`;
   },
 
   getLibraryItemWhereUsed(id: string, itemType?: LibraryItemType) {
