@@ -101,14 +101,42 @@ export function FactorySharingPanel({
 
   const handleCopyLink = async () => {
     try {
+      let copied = false;
       if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(packUrl);
+        try {
+          await navigator.clipboard.writeText(packUrl);
+          copied = true;
+        } catch {
+          copied = false;
+        }
       }
+      if (!copied && typeof document !== 'undefined') {
+        const textarea = document.createElement('textarea');
+        textarea.value = packUrl;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.focus();
+        textarea.select();
+        try {
+          copied = document.execCommand('copy');
+        } finally {
+          document.body.removeChild(textarea);
+        }
+      }
+      if (!copied) {
+        throw new Error('Clipboard copy unavailable');
+      }
+      setError(null);
       setCopiedLink(true);
       onStatusMessage?.('success', 'Copied direct pack link for factory reviewers.');
       window.setTimeout(() => setCopiedLink(false), 2500);
     } catch {
-      onStatusMessage?.('error', 'Could not copy link automatically. Copy it from the box below.');
+      const msg = 'Could not copy link automatically. Copy it from the box below.';
+      setCopiedLink(false);
+      setError(msg);
+      onStatusMessage?.('error', msg);
     }
   };
 
@@ -159,8 +187,7 @@ export function FactorySharingPanel({
         <p className="text-label text-muted">Loading active factory workspaces…</p>
       ) : workspaces.length === 0 ? (
         <p className="rounded-card bg-wash p-4 text-label text-muted" data-testid="factory-sharing-empty">
-          No active factory workspaces exist yet. Invite a factory account from Admin &amp; Invitations to share packs
-          directly.
+          No active factory workspaces exist yet. Invite a factory partner from Manage access to share packs directly.
         </p>
       ) : (
         <ul className="flex flex-col gap-1 rounded-card bg-wash p-2" data-testid="factory-workspaces-list">
@@ -168,7 +195,6 @@ export function FactorySharingPanel({
             <li key={workspace.id}>
               <CheckboxRow
                 label={workspace.name}
-                description={workspace.id}
                 isSelected={selectedIds.includes(workspace.id)}
                 isDisabled={isSaving}
                 inputTestId={`factory-workspace-checkbox-${workspace.id}`}
@@ -184,7 +210,7 @@ export function FactorySharingPanel({
           variant="primary"
           size="small"
           data-testid="btn-save-factory-sharing"
-          isDisabled={isSaving || isLoading || (!isDirty && workspaces.length > 0)}
+          isDisabled={isSaving || isLoading || !isDirty || workspaces.length === 0}
           onPress={() => void handleSaveSharing()}
         >
           {isSaving ? 'Saving…' : 'Save factory sharing'}

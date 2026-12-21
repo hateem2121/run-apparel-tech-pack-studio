@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { createTechPackExpressApp } from '../../server';
 import { createDefaultPdfConfigurationForPreset } from '../domain/pdfPublishingSchemas';
+import { getAllowedTriggersForActor, validateSubmissionStateTransition } from '../domain/submissionStateMachine';
 import { ProjectAssetStorageService } from '../server/assetStorageService';
 import { EphemeralFilesystemR2Driver } from '../server/cloudStorageAbstraction';
 import { AccountSessionService } from '../server/securityService';
@@ -568,6 +569,351 @@ test('GET /api/v1/projects/:id/pdf-exports scopes export history by role and sou
     store.driver.close?.();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('read-only brand viewers are blocked from withdrawing submissions and responding to feedback while owners and editors succeed', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-viewer-workflow-regression-'));
+  const store = new SqliteTechPackStore(path.join(tmpDir, 'studio.sqlite'));
+  const app = createTechPackExpressApp({
+    projectStore: store,
+    r2Driver: new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2')),
+    env: {
+      NODE_ENV: 'test',
+      ALLOW_DEV_AUTH_FIXTURES: 'false',
+      ADMIN_BOOTSTRAP_TOKEN: BOOTSTRAP_SECRET,
+    },
+  });
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+
+  type Session = { cookie: string; csrf: string; user: { id: string; organizationId: string; brandRole?: string } };
+  const api = async (
+    urlPath: string,
+    opts: { method?: string; body?: unknown; cookie?: string; csrf?: string } = {},
+  ) => {
+    const headers: Record<string, string> = { connection: 'close', origin: baseUrl };
+    if (opts.body !== undefined) headers['content-type'] = 'application/json';
+    if (opts.cookie) headers.cookie = opts.cookie;
+    if (opts.csrf) headers['x-csrf-token'] = opts.csrf;
+    const res = await fetch(`${baseUrl}${urlPath}`, {
+      method: opts.method ?? 'GET',
+      headers,
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    });
+    const setCookie = res.headers.get('set-cookie')?.split(';')[0] ?? '';
+    return { status: res.status, cookie: setCookie, body: await res.json() };
+  };
+
+  try {
+    // 1. Bootstrap admin, invite RUN staff and Brand Owner
+    const boot = await api('/api/v1/auth/bootstrap-admin', {
+      method: 'POST',
+      body: {
+        bootstrapSecret: BOOTSTRAP_SECRET,
+        email: ADMIN_EMAIL,
+        displayName: 'Lead Admin',
+        password: 'AdminStrongPassword!2026',
+      },
+    });
+    assert.equal(boot.status, 201);
+    const admin: Session = { cookie: boot.cookie, csrf: boot.body.csrfToken, user: boot.body.user };
+
+    const inviteStaff = await api('/api/v1/auth/invitations', {
+      method: 'POST',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+      body: { email: 'staff-wf@runapparel.dev', role: 'staff' },
+    });
+    assert.equal(inviteStaff.status, 201);
+    const accStaff = await api('/api/v1/auth/invitations/accept', {
+      method: 'POST',
+      body: {
+        token: inviteStaff.body.previewInvitationToken,
+        displayName: 'RUN Reviewer',
+        password: 'UserStrongPassword!2026',
+      },
+    });
+    assert.equal(accStaff.status, 201);
+    const staff: Session = { cookie: accStaff.cookie, csrf: accStaff.body.csrfToken, user: accStaff.body.user };
+
+    const inviteOwner = await api('/api/v1/auth/invitations', {
+      method: 'POST',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+      body: { email: 'owner@brand-wf.test', role: 'customer', organizationName: 'Brand WF Studio' },
+    });
+    assert.equal(inviteOwner.status, 201);
+    const accOwner = await api('/api/v1/auth/invitations/accept', {
+      method: 'POST',
+      body: {
+        token: inviteOwner.body.previewInvitationToken,
+        displayName: 'Brand Owner',
+        password: 'UserStrongPassword!2026',
+      },
+    });
+    assert.equal(accOwner.status, 201);
+    const owner: Session = { cookie: accOwner.cookie, csrf: accOwner.body.csrfToken, user: accOwner.body.user };
+    assert.equal(owner.user.brandRole, 'owner');
+
+    // Brand owner invites a brand editor and a read-only brand viewer
+    const inviteTeamMember = async (email: string, displayName: string, brandRole: 'editor' | 'viewer') => {
+      const inv = await api('/api/v1/team/invitations', {
+        method: 'POST',
+        cookie: owner.cookie,
+        csrf: owner.csrf,
+        body: { email, brandRole },
+      });
+      assert.equal(inv.status, 201, `team invite ${email}: ${JSON.stringify(inv.body)}`);
+      const acc = await api('/api/v1/auth/invitations/accept', {
+        method: 'POST',
+        body: {
+          token: inv.body.previewInvitationToken,
+          displayName,
+          password: 'UserStrongPassword!2026',
+        },
+      });
+      assert.equal(acc.status, 201, `accept ${email}: ${JSON.stringify(acc.body)}`);
+      return { cookie: acc.cookie, csrf: acc.body.csrfToken, user: acc.body.user } as Session;
+    };
+
+    const editor = await inviteTeamMember('editor@brand-wf.test', 'Brand Editor', 'editor');
+    const viewer = await inviteTeamMember('viewer@brand-wf.test', 'Brand Viewer', 'viewer');
+    assert.equal(editor.user.brandRole, 'editor');
+    assert.equal(viewer.user.brandRole, 'viewer');
+
+    // 2. Owner creates a project and submits it; staff creates a feedback item
+    const projRes = await api('/api/v1/projects', {
+      method: 'POST',
+      cookie: owner.cookie,
+      csrf: owner.csrf,
+      body: { styleCode: 'WF-VIEWER-01', styleName: 'Viewer Auth Guard Tee', categoryId: 'tshirts_polos' },
+    });
+    assert.equal(projRes.status, 201);
+    const projectId: string = projRes.body.project.id;
+
+    const sub1Res = await api(`/api/v1/projects/${projectId}/submissions`, {
+      method: 'POST',
+      cookie: owner.cookie,
+      csrf: owner.csrf,
+      body: {
+        customerNotes: 'Initial submission for viewer authorization test',
+        confirmedByUser: true,
+        includeSubmissionPdf: false,
+      },
+    });
+    assert.equal(sub1Res.status, 201, JSON.stringify(sub1Res.body));
+    const sub1Id: string = sub1Res.body.submission.id;
+    const initialStateVersion: number = sub1Res.body.submission.stateVersion;
+
+    const fbRes = await api(`/api/v1/submissions/${sub1Id}/feedback`, {
+      method: 'POST',
+      cookie: staff.cookie,
+      csrf: staff.csrf,
+      body: {
+        category: 'measurement_clarification',
+        sectionId: 'measurements',
+        severity: 'minor_clarification',
+        title: 'Confirm hem tolerance',
+        description: 'Please confirm bottom hem tolerance for production.',
+        actionRequired: 'Clarify whether tolerance is +/- 0.5 cm or +/- 1.0 cm.',
+      },
+    });
+    assert.equal(fbRes.status, 201, JSON.stringify(fbRes.body));
+    const feedbackId: string = fbRes.body.feedbackItem.id;
+
+    // 3. Viewer retains read access and is not offered withdraw_submission in allowedTransitions
+    const viewerRead = await api(`/api/v1/submissions/${sub1Id}`, { cookie: viewer.cookie });
+    assert.equal(viewerRead.status, 200);
+    assert.equal(viewerRead.body.submission.submissionState, 'submitted_awaiting_review');
+    assert.equal(
+      viewerRead.body.allowedTransitions.includes('withdraw_submission'),
+      false,
+      'allowedTransitions must not advertise withdraw_submission to a read-only brand viewer',
+    );
+
+    // Control: viewer is already blocked from creating submissions (HTTP 403)
+    const viewerCreateSub = await api(`/api/v1/projects/${projectId}/submissions`, {
+      method: 'POST',
+      cookie: viewer.cookie,
+      csrf: viewer.csrf,
+      body: { customerNotes: 'viewer-create-probe', confirmedByUser: true, includeSubmissionPdf: false },
+    });
+    assert.equal(viewerCreateSub.status, 403);
+
+    // Target 1: viewer attempts POST /api/v1/submissions/:id/feedback/:feedbackId/respond -> HTTP 403
+    const viewerFeedbackRespond = await api(`/api/v1/submissions/${sub1Id}/feedback/${feedbackId}/respond`, {
+      method: 'POST',
+      cookie: viewer.cookie,
+      csrf: viewer.csrf,
+      body: { responseText: 'viewer-feedback-response-probe', customerResponseStatus: 'addressed_by_customer' },
+    });
+    assert.equal(viewerFeedbackRespond.status, 403, JSON.stringify(viewerFeedbackRespond.body));
+
+    // Target 2: viewer attempts POST /api/v1/submissions/:id/withdraw -> HTTP 403
+    const viewerWithdraw = await api(`/api/v1/submissions/${sub1Id}/withdraw`, {
+      method: 'POST',
+      cookie: viewer.cookie,
+      csrf: viewer.csrf,
+      body: { reason: 'viewer-withdrawal-probe', expectedStateVersion: initialStateVersion },
+    });
+    assert.equal(viewerWithdraw.status, 403, JSON.stringify(viewerWithdraw.body));
+
+    // Verify neither mutation persisted
+    const afterViewerProbe = await api(`/api/v1/submissions/${sub1Id}`, { cookie: viewer.cookie });
+    assert.equal(afterViewerProbe.status, 200);
+    assert.equal(afterViewerProbe.body.submission.submissionState, 'submitted_awaiting_review');
+    const fbAfterProbe = afterViewerProbe.body.feedbackItems.find((f: { id: string }) => f.id === feedbackId);
+    assert.ok(fbAfterProbe);
+    assert.notEqual(fbAfterProbe.status, 'customer_addressed');
+
+    // Verify audit log recorded both rejected viewer attempts
+    const rejectedAuditRows = await store.driver
+      .prepare(
+        `SELECT action, actor_user_id FROM audit_events
+         WHERE actor_user_id = ? AND action IN ('auth.unauthorized_rejected', 'submission.invalid_transition_rejected')`,
+      )
+      .bind(viewer.user.id)
+      .all<{ action: string; actor_user_id: string }>();
+    const rejectedActions = new Set(rejectedAuditRows.map((r) => r.action));
+    assert.ok(rejectedActions.has('auth.unauthorized_rejected'), 'expected auth.unauthorized_rejected audit event');
+    assert.ok(
+      rejectedActions.has('submission.invalid_transition_rejected'),
+      'expected submission.invalid_transition_rejected audit event',
+    );
+
+    // 4. Positive controls: Brand editor succeeds with HTTP 200 on feedback respond and withdraw
+    const editorRespond = await api(`/api/v1/submissions/${sub1Id}/feedback/${feedbackId}/respond`, {
+      method: 'POST',
+      cookie: editor.cookie,
+      csrf: editor.csrf,
+      body: { responseText: 'Confirmed +/- 0.5 cm hem tolerance.', customerResponseStatus: 'addressed_by_customer' },
+    });
+    assert.equal(editorRespond.status, 200, JSON.stringify(editorRespond.body));
+    assert.equal(editorRespond.body.feedbackItem.status, 'customer_addressed');
+
+    const editorWithdraw = await api(`/api/v1/submissions/${sub1Id}/withdraw`, {
+      method: 'POST',
+      cookie: editor.cookie,
+      csrf: editor.csrf,
+      body: { reason: 'Editor withdrawing to update grading table', expectedStateVersion: initialStateVersion },
+    });
+    assert.equal(editorWithdraw.status, 200, JSON.stringify(editorWithdraw.body));
+    assert.equal(editorWithdraw.body.submission.submissionState, 'withdrawn');
+
+    // 5. Positive controls: Brand owner succeeds with HTTP 200 on feedback respond and withdraw
+    const sub2Res = await api(`/api/v1/projects/${projectId}/submissions`, {
+      method: 'POST',
+      cookie: owner.cookie,
+      csrf: owner.csrf,
+      body: {
+        customerNotes: 'Second submission for owner workflow check',
+        confirmedByUser: true,
+        includeSubmissionPdf: false,
+      },
+    });
+    assert.equal(sub2Res.status, 201, JSON.stringify(sub2Res.body));
+    const sub2Id: string = sub2Res.body.submission.id;
+    const sub2Version: number = sub2Res.body.submission.stateVersion;
+
+    const fb2Res = await api(`/api/v1/submissions/${sub2Id}/feedback`, {
+      method: 'POST',
+      cookie: staff.cookie,
+      csrf: staff.csrf,
+      body: {
+        category: 'bom_material_clarification',
+        sectionId: 'materials',
+        severity: 'minor_clarification',
+        title: 'Confirm rib weight',
+        description: 'Confirm neck rib GSM.',
+        actionRequired: 'Confirm 240 GSM vs 260 GSM.',
+      },
+    });
+    assert.equal(fb2Res.status, 201, JSON.stringify(fb2Res.body));
+    const feedback2Id: string = fb2Res.body.feedbackItem.id;
+
+    const ownerRespond = await api(`/api/v1/submissions/${sub2Id}/feedback/${feedback2Id}/respond`, {
+      method: 'POST',
+      cookie: owner.cookie,
+      csrf: owner.csrf,
+      body: { responseText: 'Confirmed 260 GSM neck rib.', customerResponseStatus: 'addressed_by_customer' },
+    });
+    assert.equal(ownerRespond.status, 200, JSON.stringify(ownerRespond.body));
+    assert.equal(ownerRespond.body.feedbackItem.status, 'customer_addressed');
+
+    const ownerWithdraw = await api(`/api/v1/submissions/${sub2Id}/withdraw`, {
+      method: 'POST',
+      cookie: owner.cookie,
+      csrf: owner.csrf,
+      body: { reason: 'Owner withdrawing to attach revised rib spec', expectedStateVersion: sub2Version },
+    });
+    assert.equal(ownerWithdraw.status, 200, JSON.stringify(ownerWithdraw.body));
+    assert.equal(ownerWithdraw.body.submission.submissionState, 'withdrawn');
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    store.driver.close?.();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('validateSubmissionStateTransition and getAllowedTriggersForActor block brand viewers while preserving legacy customers and staff/admin', () => {
+  const viewerWithdraw = validateSubmissionStateTransition({
+    currentState: 'submitted_awaiting_review',
+    trigger: 'withdraw_submission',
+    actorRole: 'customer',
+    actorBrandRole: 'viewer',
+    actorOrganizationId: 'org_alpha',
+    submissionOrganizationId: 'org_alpha',
+    rationale: 'Attempting withdraw as viewer',
+  });
+  assert.equal(viewerWithdraw.allowed, false);
+  assert.equal(viewerWithdraw.errorCode, 'FORBIDDEN_ACTOR');
+
+  assert.deepEqual(
+    getAllowedTriggersForActor({
+      currentState: 'submitted_awaiting_review',
+      actorRole: 'customer',
+      actorBrandRole: 'viewer',
+      actorOrganizationId: 'org_alpha',
+      submissionOrganizationId: 'org_alpha',
+    }),
+    [],
+  );
+
+  // Legacy customer without brandRole defined remains permitted
+  const legacyCustomerWithdraw = validateSubmissionStateTransition({
+    currentState: 'submitted_awaiting_review',
+    trigger: 'withdraw_submission',
+    actorRole: 'customer',
+    actorBrandRole: undefined,
+    actorOrganizationId: 'org_alpha',
+    submissionOrganizationId: 'org_alpha',
+    rationale: 'Legacy customer withdrawal',
+  });
+  assert.equal(legacyCustomerWithdraw.allowed, true);
+  assert.equal(legacyCustomerWithdraw.nextState, 'withdrawn');
+
+  assert.deepEqual(
+    getAllowedTriggersForActor({
+      currentState: 'submitted_awaiting_review',
+      actorRole: 'customer',
+      actorBrandRole: undefined,
+      actorOrganizationId: 'org_alpha',
+      submissionOrganizationId: 'org_alpha',
+    }),
+    ['withdraw_submission'],
+  );
+
+  // Staff and admin transitions are unaffected
+  const staffStartReview = validateSubmissionStateTransition({
+    currentState: 'submitted_awaiting_review',
+    trigger: 'start_technical_review',
+    actorRole: 'staff',
+    actorOrganizationId: 'org_run_internal',
+    submissionOrganizationId: 'org_alpha',
+  });
+  assert.equal(staffStartReview.allowed, true);
+  assert.equal(staffStartReview.nextState, 'in_technical_review');
 });
 
 test('POST /api/v1/projects/:id/imports/:sessionId/ocr rejects read-only brand viewers before asset download or OCR', async () => {

@@ -3,39 +3,7 @@ import type { SizeEntry, TechPackProject } from '../../../domain/schemas';
 
 /** Step 1's changes (Plan 3, Task 4), moved out of ProjectWorkspace.tsx with the same rules. */
 
-export type StyleField =
-  | 'styleCode'
-  | 'styleName'
-  | 'productSummary'
-  | 'seasonOrCollection'
-  | 'targetGenderOrFit'
-  | 'countryOfOriginTarget'
-  | 'folder';
-
-/** Plain words for the fit choices; the stored values stay the same. */
-export const FIT_NAMES: Record<TechPackProject['style']['targetGenderOrFit'], string> = {
-  unisex: 'Unisex',
-  mens: 'Men’s',
-  womens: 'Women’s',
-  youth: 'Youth',
-  accessory_one_size: 'One size',
-  custom: 'Other',
-  not_applicable: 'Does not apply',
-};
-
-export function setStyleField(
-  project: TechPackProject,
-  field: StyleField,
-  value: string,
-  nowIso: string,
-): TechPackProject {
-  if (field === 'folder') {
-    if (project.organization.folder === value) return project;
-    return { ...project, organization: { ...project.organization, folder: value }, updatedAt: nowIso };
-  }
-  if (project.style[field] === value) return project;
-  return { ...project, style: { ...project.style, [field]: value }, updatedAt: nowIso };
-}
+export { FIT_NAMES, type StyleField, setStyleField } from './styleFields';
 
 const regrade = (project: TechPackProject, sizes: SizeEntry[], actorId: string, nowIso: string) =>
   recalculateAllProjectPoms(project.pointsOfMeasure, sizes, actorId, project.revisionNumber, nowIso).poms;
