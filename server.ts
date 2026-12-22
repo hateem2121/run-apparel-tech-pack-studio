@@ -32,6 +32,7 @@ import {
 import {
   BUILT_IN_PDF_PRESETS,
   PdfDocumentConfigurationSchema,
+  type PdfExportSourceType,
   PdfPublishRequestSchema,
 } from './src/domain/pdfPublishingSchemas';
 import { validateTechPackProject } from './src/domain/validationEngine';
@@ -2597,21 +2598,46 @@ export function createTechPackExpressApp(options?: {
     }),
   );
 
+  const parseStructuredExportSourceQuery = (
+    query: Request['query'],
+  ): { sourceType?: PdfExportSourceType; sourceReferenceId?: string } => {
+    const rawSourceType = typeof query.sourceType === 'string' ? query.sourceType.trim() : '';
+    const rawSourceReferenceId = typeof query.sourceReferenceId === 'string' ? query.sourceReferenceId.trim() : '';
+    let sourceType: PdfExportSourceType | undefined;
+    if (rawSourceType) {
+      if (
+        rawSourceType !== 'live_draft' &&
+        rawSourceType !== 'revision_snapshot' &&
+        rawSourceType !== 'submitted_snapshot'
+      ) {
+        throw new Error(
+          `Invalid export sourceType "${rawSourceType}". Expected live_draft, revision_snapshot, or submitted_snapshot.`,
+        );
+      }
+      sourceType = rawSourceType;
+    }
+    return {
+      sourceType,
+      sourceReferenceId: rawSourceReferenceId || undefined,
+    };
+  };
+
   // Task 15: Export 6-sheet Excel Spec Workbook (.xlsx)
   app.get(
     '/api/v1/projects/:id/export/xlsx',
     authedRoute(async (req, res, actor) => {
-      const { project, factoryOverlay, showSupplierNames } = await activeStore.resolveAuthorizedStructuredExport(
-        actor,
-        req.params.id,
-      );
+      const source = parseStructuredExportSourceQuery(req.query);
+      const { project, factoryOverlay, showSupplierNames, effectiveSourceType, submissionSequence } =
+        await activeStore.resolveAuthorizedStructuredExport(actor, req.params.id, source);
       const xlsxBytes = await buildTechPackExcelWorkbook(project, {
         factoryOverlay,
         showSupplierNames,
       });
       const safeStyle = project.style.styleCode.replace(/[^A-Za-z0-9_-]/g, '_') || 'TechPack';
       const datePart = new Date().toISOString().slice(0, 10);
-      const fileName = `${safeStyle}_TechPack_Rev${project.revisionNumber}_${datePart}.xlsx`;
+      const submissionSuffix =
+        effectiveSourceType === 'submitted_snapshot' && submissionSequence !== null ? `_Sub${submissionSequence}` : '';
+      const fileName = `${safeStyle}_TechPack_Rev${project.revisionNumber}${submissionSuffix}_${datePart}.xlsx`;
 
       res.setHeader('Cache-Control', 'private, no-store, max-age=0');
       res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -2625,17 +2651,18 @@ export function createTechPackExpressApp(options?: {
   app.get(
     '/api/v1/projects/:id/export/bom.csv',
     authedRoute(async (req, res, actor) => {
-      const { project, factoryOverlay, showSupplierNames } = await activeStore.resolveAuthorizedStructuredExport(
-        actor,
-        req.params.id,
-      );
+      const source = parseStructuredExportSourceQuery(req.query);
+      const { project, factoryOverlay, showSupplierNames, effectiveSourceType, submissionSequence } =
+        await activeStore.resolveAuthorizedStructuredExport(actor, req.params.id, source);
       const csvText = buildBomCsv(project, {
         factoryOverlay,
         showSupplierNames,
       });
       const safeStyle = project.style.styleCode.replace(/[^A-Za-z0-9_-]/g, '_') || 'TechPack';
       const datePart = new Date().toISOString().slice(0, 10);
-      const fileName = `${safeStyle}_BOM_Rev${project.revisionNumber}_${datePart}.csv`;
+      const submissionSuffix =
+        effectiveSourceType === 'submitted_snapshot' && submissionSequence !== null ? `_Sub${submissionSequence}` : '';
+      const fileName = `${safeStyle}_BOM_Rev${project.revisionNumber}${submissionSuffix}_${datePart}.csv`;
 
       res.setHeader('Cache-Control', 'private, no-store, max-age=0');
       res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -2646,30 +2673,29 @@ export function createTechPackExpressApp(options?: {
   );
 
   // Export RFC-4180 POM CSV (.csv)
-  app.get('/api/v1/projects/:id/export/pom.csv', async (req, res) => {
-    try {
-      const { actor } = await resolveRequestAuthContext(req, activeAccountSvc, env);
-      const { project, factoryOverlay, showSupplierNames } = await activeStore.resolveAuthorizedStructuredExport(
-        actor,
-        req.params.id,
-      );
+  app.get(
+    '/api/v1/projects/:id/export/pom.csv',
+    authedRoute(async (req, res, actor) => {
+      const source = parseStructuredExportSourceQuery(req.query);
+      const { project, factoryOverlay, showSupplierNames, effectiveSourceType, submissionSequence } =
+        await activeStore.resolveAuthorizedStructuredExport(actor, req.params.id, source);
       const csvText = buildPomCsv(project, {
         factoryOverlay,
         showSupplierNames,
       });
       const safeStyle = project.style.styleCode.replace(/[^A-Za-z0-9_-]/g, '_') || 'TechPack';
       const datePart = new Date().toISOString().slice(0, 10);
-      const fileName = `${safeStyle}_POM_Rev${project.revisionNumber}_${datePart}.csv`;
+      const submissionSuffix =
+        effectiveSourceType === 'submitted_snapshot' && submissionSequence !== null ? `_Sub${submissionSequence}` : '';
+      const fileName = `${safeStyle}_POM_Rev${project.revisionNumber}${submissionSuffix}_${datePart}.csv`;
 
       res.setHeader('Cache-Control', 'private, no-store, max-age=0');
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
       res.send(Buffer.from(csvText, 'utf8'));
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
+    }),
+  );
 
   // Batch Visual Line Sheet PDF (.pdf)
   app.post('/api/v1/projects/batch/line-sheet.pdf', async (req, res) => {
@@ -2741,7 +2767,8 @@ export function createTechPackExpressApp(options?: {
   app.get(
     '/api/v1/projects/:id/export/assets.zip',
     authedRoute(async (req, res, actor) => {
-      const bundle = await buildProjectAssetsZip(actor, req.params.id, activeStore, activeAssetSvc, activeR2);
+      const source = parseStructuredExportSourceQuery(req.query);
+      const bundle = await buildProjectAssetsZip(actor, req.params.id, activeStore, activeAssetSvc, activeR2, source);
       res.setHeader('Cache-Control', 'private, no-store, max-age=0');
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Content-Type', 'application/zip');

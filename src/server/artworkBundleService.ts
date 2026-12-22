@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { type AsyncZipOptions, type AsyncZippable, strToU8, zip } from 'fflate';
 import { collectReferencedAssetIds } from '../domain/assetReferences';
+import type { PdfExportSourceType } from '../domain/pdfPublishingSchemas';
 import type { ProjectAssetCategory } from '../domain/schemas';
 import { identityAccessService } from '../services/authService';
 import type { ActorIdentity } from '../services/contracts';
@@ -105,9 +106,13 @@ export async function buildProjectAssetsZip(
   store: SqliteTechPackStore,
   assetSvc: ProjectAssetStorageService,
   r2Driver: IR2CompatibleObjectStorageDriver,
+  source?: {
+    sourceType?: PdfExportSourceType;
+    sourceReferenceId?: string;
+  },
 ): Promise<ProjectAssetsZipBundle> {
-  const scope = await store.resolveAuthorizedAssetsZipScope(actor, projectId);
-  const { project, canReadLiveWorkingDraft, hasSubmittedSnapshot, frozenAssets } = scope;
+  const scope = await store.resolveAuthorizedAssetsZipScope(actor, projectId, source);
+  const { project, effectiveSourceType, submissionSequence, hasSubmittedSnapshot, frozenAssets } = scope;
 
   type BundleEntry = {
     fileName: string;
@@ -120,17 +125,29 @@ export async function buildProjectAssetsZip(
   };
 
   let assets: BundleEntry[];
-  if (!canReadLiveWorkingDraft && frozenAssets.length > 0) {
-    // Immutable frozen submission assets captured at submission time
-    assets = frozenAssets;
-  } else if (!canReadLiveWorkingDraft) {
-    // Legacy submission without submission_frozen_assets rows: restrict strictly to assets
-    // referenced in the frozen submitted snapshot AND explicitly marked submission-shared.
-    const referencedInSnapshot = new Set(collectReferencedAssetIds(project));
+  if (effectiveSourceType === 'submitted_snapshot') {
+    if (frozenAssets.length > 0) {
+      // Immutable frozen submission assets captured at submission time
+      assets = frozenAssets;
+    } else {
+      // Legacy submission without submission_frozen_assets rows: restrict strictly to assets
+      // referenced in the frozen submitted snapshot AND explicitly marked submission-shared.
+      const referencedInSnapshot = new Set(collectReferencedAssetIds(project));
+      const listed = await assetSvc.listProjectAssets(actor, projectId);
+      assets = listed.filter(
+        (asset) =>
+          referencedInSnapshot.has(asset.id) &&
+          asset.isSubmissionShared &&
+          identityAccessService.canDownloadProjectAsset(actor, project, asset, hasSubmittedSnapshot),
+      );
+    }
+  } else if (effectiveSourceType === 'revision_snapshot') {
+    // Saved revision snapshot: scope strictly to assets referenced by that resolved revision.
+    const referencedInRevision = new Set(collectReferencedAssetIds(project));
     const listed = await assetSvc.listProjectAssets(actor, projectId);
     assets = listed.filter(
       (asset) =>
-        referencedInSnapshot.has(asset.id) &&
+        referencedInRevision.has(asset.id) &&
         identityAccessService.canDownloadProjectAsset(actor, project, asset, hasSubmittedSnapshot),
     );
   } else {
@@ -140,12 +157,22 @@ export async function buildProjectAssetsZip(
     );
   }
 
+  const sourceLabel =
+    effectiveSourceType === 'submitted_snapshot'
+      ? submissionSequence !== null
+        ? `Submission #${submissionSequence} (locked)`
+        : 'Submitted snapshot (locked)'
+      : effectiveSourceType === 'revision_snapshot'
+        ? `Saved version (${project.revisionLabel}, Rev #${project.revisionNumber})`
+        : 'Working draft';
+
   const zipFiles: AsyncZippable = {};
   const usedPaths = new Set<string>(['README.txt']);
   const manifestLines: string[] = [
     `RUN APPAREL Tech Pack Studio — Project Files & Artwork Bundle`,
     `Style: ${project.style.styleCode} — ${project.style.styleName}`,
     `Revision: ${project.revisionLabel} (Rev #${project.revisionNumber})`,
+    `Source: ${sourceLabel}`,
     `Exported at: ${new Date().toISOString()}`,
     `Total files: ${assets.length}`,
     '',
@@ -190,7 +217,9 @@ export async function buildProjectAssetsZip(
 
   const safeStyle = project.style.styleCode.replace(/[^A-Za-z0-9_-]/g, '_') || 'TechPack';
   const datePart = new Date().toISOString().slice(0, 10);
-  const fileName = `${safeStyle}_Rev${project.revisionNumber}_Artwork_Files_${datePart}.zip`;
+  const submissionSuffix =
+    effectiveSourceType === 'submitted_snapshot' && submissionSequence !== null ? `_Sub${submissionSequence}` : '';
+  const fileName = `${safeStyle}_Rev${project.revisionNumber}${submissionSuffix}_Artwork_Files_${datePart}.zip`;
 
   return {
     zipBytes,

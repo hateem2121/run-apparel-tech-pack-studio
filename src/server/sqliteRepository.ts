@@ -107,6 +107,7 @@ import {
   PdfDocumentConfigurationSchema,
   type PdfExportAuditRecord,
   PdfExportAuditRecordSchema,
+  type PdfExportSourceType,
   type PdfPublishRequestInput,
   PdfPublishRequestSchema,
   type SavedPdfLayoutPresetRecord,
@@ -4932,18 +4933,200 @@ export class SqliteTechPackStore
   }
 
   /**
+   * Shared source-scoped authorization and snapshot resolver for structured exports
+   * (.xlsx, BOM .csv, POM .csv, and artwork .zip). Mirrors PDF publishing's tenant,
+   * snapshot-isolation, and revision/submission lookup rules while preserving backward
+   * compatibility when `sourceType` is omitted.
+   */
+  private async resolveAuthorizedExportSnapshot(
+    actor: ActorIdentity,
+    projectId: string,
+    source?: {
+      sourceType?: PdfExportSourceType;
+      sourceReferenceId?: string;
+    },
+  ): Promise<{
+    project: TechPackProject;
+    effectiveSourceType: PdfExportSourceType;
+    resolvedSubmissionId: string | null;
+    submissionSequence: number | null;
+    canReadLiveWorkingDraft: boolean;
+    hasSubmittedSnapshot: boolean;
+  }> {
+    const projectRow = await this.driver
+      .prepare(`SELECT payload_json FROM projects WHERE id = ?`)
+      .bind(projectId)
+      .first<{ payload_json: string }>();
+
+    if (!projectRow?.payload_json) {
+      throw new NotFoundError(`Project "${projectId}" was not found.`);
+    }
+
+    const rawLiveProject = migrateProjectSchema(JSON.parse(projectRow.payload_json));
+    const subRows = await this.driver
+      .prepare(
+        `SELECT id, submitted_revision, review_status
+         FROM submissions
+         WHERE project_id = ?
+         ORDER BY submitted_at DESC`,
+      )
+      .bind(projectId)
+      .all<{
+        id: string;
+        submitted_revision: number;
+        review_status: 'pending_staff_review' | 'accepted' | 'revision_requested';
+      }>();
+
+    const hasSubmittedSnapshot = subRows.length > 0;
+    if (!identityAccessService.canReadProject(actor, rawLiveProject, hasSubmittedSnapshot)) {
+      await this.recordEvent({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'auth.unauthorized_rejected',
+        targetProjectId: projectId,
+        summary: `Rejected unauthorized structured export attempt on project ${projectId} by ${actor.userId} (${actor.role})`,
+        metadata: { requestedSourceType: source?.sourceType ?? 'default' },
+      });
+      throw new AuthorizationError('Access denied: you are not authorized to export files for this project.');
+    }
+
+    const canReadLiveWorkingDraft = identityAccessService.canReadWorkingDraft(actor, rawLiveProject);
+    const requestedSourceType = source?.sourceType;
+    const requestedSourceReferenceId = source?.sourceReferenceId?.trim() || undefined;
+
+    let effectiveSourceType: PdfExportSourceType;
+    let effectiveSourceReferenceId: string | undefined;
+
+    if (!canReadLiveWorkingDraft) {
+      if (!hasSubmittedSnapshot) {
+        throw new AuthorizationError('RUN APPAREL Staff cannot export unsubmitted private customer drafts.');
+      }
+      if (requestedSourceType === 'revision_snapshot') {
+        throw new AuthorizationError(
+          'RUN APPAREL Staff may only export authorized submitted customer snapshots, not private working revision snapshots.',
+        );
+      }
+      if (requestedSourceType === 'live_draft') {
+        throw new AuthorizationError(
+          'RUN APPAREL Staff may only export authorized submitted customer snapshots, not private working drafts.',
+        );
+      }
+      effectiveSourceType = 'submitted_snapshot';
+      effectiveSourceReferenceId = requestedSourceReferenceId ?? subRows[0].id;
+    } else {
+      effectiveSourceType = requestedSourceType ?? 'live_draft';
+      effectiveSourceReferenceId = effectiveSourceType === 'live_draft' ? undefined : requestedSourceReferenceId;
+    }
+
+    if (effectiveSourceType === 'submitted_snapshot') {
+      const targetSub = effectiveSourceReferenceId
+        ? subRows.find((s) => s.id === effectiveSourceReferenceId)
+        : subRows[0];
+      if (!targetSub) {
+        throw new NotFoundError(
+          `Requested submitted project snapshot "${effectiveSourceReferenceId ?? 'latest'}" was not found.`,
+        );
+      }
+
+      const [subPayloadRow, metaRow] = await Promise.all([
+        this.driver
+          .prepare(`SELECT immutable_payload_json FROM submissions WHERE id = ? AND project_id = ?`)
+          .bind(targetSub.id, projectId)
+          .first<{ immutable_payload_json: string }>(),
+        this.driver
+          .prepare(`SELECT submission_sequence FROM submission_records_meta WHERE submission_id = ?`)
+          .bind(targetSub.id)
+          .first<{ submission_sequence: number | null }>(),
+      ]);
+
+      if (!subPayloadRow?.immutable_payload_json) {
+        throw new NotFoundError(`Requested submitted project snapshot "${targetSub.id}" was not found.`);
+      }
+
+      const parsedSubmissionProject = migrateProjectSchema(JSON.parse(subPayloadRow.immutable_payload_json));
+      const targetProject =
+        actor.role === 'factory'
+          ? {
+              ...parsedSubmissionProject,
+              factoryComments: (rawLiveProject.factoryComments ?? []).filter(
+                (comment) => comment.factoryOrganizationId === actor.organizationId,
+              ),
+              sharedWithFactoryOrganizationIds: undefined,
+            }
+          : parsedSubmissionProject;
+
+      return {
+        project: targetProject,
+        effectiveSourceType,
+        resolvedSubmissionId: targetSub.id,
+        submissionSequence: metaRow?.submission_sequence ?? null,
+        canReadLiveWorkingDraft,
+        hasSubmittedSnapshot,
+      };
+    }
+
+    if (effectiveSourceType === 'revision_snapshot') {
+      const revRow = effectiveSourceReferenceId
+        ? await this.driver
+            .prepare(`SELECT id, snapshot_json FROM project_revisions WHERE id = ? AND project_id = ?`)
+            .bind(effectiveSourceReferenceId, projectId)
+            .first<{ id: string; snapshot_json: string }>()
+        : await this.driver
+            .prepare(
+              `SELECT id, snapshot_json FROM project_revisions
+               WHERE project_id = ?
+               ORDER BY revision_number DESC
+               LIMIT 1`,
+            )
+            .bind(projectId)
+            .first<{ id: string; snapshot_json: string }>();
+
+      if (!revRow?.snapshot_json) {
+        throw new NotFoundError(
+          `Requested project revision snapshot "${effectiveSourceReferenceId ?? 'latest'}" was not found.`,
+        );
+      }
+
+      return {
+        project: migrateProjectSchema(JSON.parse(revRow.snapshot_json)),
+        effectiveSourceType,
+        resolvedSubmissionId: null,
+        submissionSequence: null,
+        canReadLiveWorkingDraft,
+        hasSubmittedSnapshot,
+      };
+    }
+
+    return {
+      project: rawLiveProject,
+      effectiveSourceType: 'live_draft',
+      resolvedSubmissionId: null,
+      submissionSequence: null,
+      canReadLiveWorkingDraft,
+      hasSubmittedSnapshot,
+    };
+  }
+
+  /**
    * Resolves an authorized project snapshot + optional RUN Staff Factory-Engineering Overlay
-   * for structured exports (.xlsx, BOM .csv), enforcing zero-trust tenancy, export rate limiting,
-   * and snapshot-only isolation for external RUN staff.
+   * for structured exports (.xlsx, BOM .csv, POM .csv), enforcing zero-trust tenancy, export
+   * rate limiting, and snapshot-only isolation for external RUN staff.
    */
   async resolveAuthorizedStructuredExport(
     actor: ActorIdentity,
     projectId: string,
-    options: { skipRateLimit?: boolean } = {},
+    options: {
+      skipRateLimit?: boolean;
+      sourceType?: PdfExportSourceType;
+      sourceReferenceId?: string;
+    } = {},
   ): Promise<{
     project: TechPackProject;
     factoryOverlay: FactoryEngineeringOverlay | null;
     showSupplierNames: boolean;
+    effectiveSourceType: PdfExportSourceType;
+    submissionSequence: number | null;
   }> {
     if (!actor?.userId) {
       throw new AuthorizationError('Authentication required to export tech pack files.');
@@ -4956,7 +5139,14 @@ export class SqliteTechPackStore
       this.checkExportRateLimit(actor.userId);
     }
 
-    const project = await this.getProjectById(actor, projectId);
+    const { project, effectiveSourceType, submissionSequence } = await this.resolveAuthorizedExportSnapshot(
+      actor,
+      projectId,
+      {
+        sourceType: options.sourceType,
+        sourceReferenceId: options.sourceReferenceId,
+      },
+    );
     const showSupplierNames = await this.supplierNamesShownByDefault(project.organizationId);
     const factoryOverlay =
       actor.role === 'staff' || actor.role === 'admin' || actor.role === 'factory'
@@ -4967,6 +5157,8 @@ export class SqliteTechPackStore
       project,
       factoryOverlay,
       showSupplierNames,
+      effectiveSourceType,
+      submissionSequence,
     };
   }
 
@@ -5375,8 +5567,14 @@ export class SqliteTechPackStore
   async resolveAuthorizedAssetsZipScope(
     actor: ActorIdentity,
     projectId: string,
+    source?: {
+      sourceType?: PdfExportSourceType;
+      sourceReferenceId?: string;
+    },
   ): Promise<{
     project: TechPackProject;
+    effectiveSourceType: PdfExportSourceType;
+    submissionSequence: number | null;
     canReadLiveWorkingDraft: boolean;
     hasSubmittedSnapshot: boolean;
     frozenAssets: Array<{
@@ -5403,31 +5601,27 @@ export class SqliteTechPackStore
 
     this.checkExportRateLimit(actor.userId);
 
-    const project = await this.getProjectById(actor, projectId);
-    const canReadLiveWorkingDraft = identityAccessService.canReadWorkingDraft(actor, project);
-    const hasSubmittedSnapshot = await this.hasSubmittedSnapshotAsync(projectId);
+    const {
+      project,
+      effectiveSourceType,
+      resolvedSubmissionId,
+      submissionSequence,
+      canReadLiveWorkingDraft,
+      hasSubmittedSnapshot,
+    } = await this.resolveAuthorizedExportSnapshot(actor, projectId, source);
 
-    if (canReadLiveWorkingDraft) {
+    if (effectiveSourceType !== 'submitted_snapshot') {
       return {
         project,
-        canReadLiveWorkingDraft: true,
+        effectiveSourceType,
+        submissionSequence: null,
+        canReadLiveWorkingDraft,
         hasSubmittedSnapshot,
         frozenAssets: [],
       };
     }
 
-    // External staff/admin: isolate strictly to the latest immutable submission snapshot.
-    const latestSub = await this.driver
-      .prepare(
-        `SELECT id FROM submissions
-         WHERE project_id = ?
-         ORDER BY submitted_at DESC
-         LIMIT 1`,
-      )
-      .bind(projectId)
-      .first<{ id: string }>();
-
-    if (!latestSub) {
+    if (!resolvedSubmissionId) {
       throw new AuthorizationError('No submitted snapshot is available for external asset download.');
     }
 
@@ -5439,7 +5633,7 @@ export class SqliteTechPackStore
          WHERE submission_id = ? AND project_id = ? AND sharing_scope = 'submission_shared'
          ORDER BY preserved_at ASC, file_name ASC`,
       )
-      .bind(latestSub.id, projectId)
+      .bind(resolvedSubmissionId, projectId)
       .all<{
         id: string;
         source_asset_id: string;
@@ -5454,8 +5648,10 @@ export class SqliteTechPackStore
 
     return {
       project,
-      canReadLiveWorkingDraft: false,
-      hasSubmittedSnapshot: true,
+      effectiveSourceType,
+      submissionSequence,
+      canReadLiveWorkingDraft,
+      hasSubmittedSnapshot,
       frozenAssets: frozenRows.map((r) => ({
         id: r.id,
         sourceAssetId: r.source_asset_id,

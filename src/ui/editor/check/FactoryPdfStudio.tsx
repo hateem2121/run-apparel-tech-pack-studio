@@ -113,6 +113,7 @@ function buildExportMenuItems(compactOptions?: { isGenerating: boolean; isSaving
 
 function buildExportMenuDisabledKeys(options: {
   canUsePreview: boolean;
+  canDownloadStructuredExports: boolean;
   isDownloadingOtherFormat: boolean;
   disableRefresh?: boolean;
   disableSave?: boolean;
@@ -121,7 +122,9 @@ function buildExportMenuDisabledKeys(options: {
     ...(options.disableRefresh ? ['refresh'] : []),
     ...(options.disableSave ? ['save'] : []),
     ...(!options.canUsePreview ? ['reading_copy', 'print'] : []),
-    ...(options.isDownloadingOtherFormat ? ['xlsx', 'csv', 'pom-csv', 'zip'] : []),
+    ...(!options.canDownloadStructuredExports || options.isDownloadingOtherFormat
+      ? ['xlsx', 'csv', 'pom-csv', 'zip']
+      : []),
   ];
 }
 
@@ -201,20 +204,24 @@ export function FactoryPdfStudio({
   const [downloadingOtherFormat, setDownloadingOtherFormat] = useState<'xlsx' | 'csv' | 'pom-csv' | 'zip' | null>(null);
 
   const handleDownloadOtherFormat = async (format: 'xlsx' | 'csv' | 'pom-csv' | 'zip') => {
-    if (downloadingOtherFormat) return;
+    if (downloadingOtherFormat || needsSourceChoice) return;
     setDownloadingOtherFormat(format);
     setStatusMessage(null);
+    const exportSource = {
+      sourceType,
+      sourceReferenceId: sourceType === 'live_draft' ? undefined : sourceReferenceId,
+    };
     try {
       const result =
         format === 'xlsx'
-          ? await techPackApiClient.downloadProjectExcel(project.id)
+          ? await techPackApiClient.downloadProjectExcel(project.id, exportSource)
           : format === 'csv'
-            ? await techPackApiClient.downloadProjectBomCsv(project.id)
+            ? await techPackApiClient.downloadProjectBomCsv(project.id, exportSource)
             : format === 'pom-csv'
-              ? await techPackApiClient.downloadProjectPomCsv(project.id)
-              : await techPackApiClient.downloadProjectAssetsZip(project.id);
+              ? await techPackApiClient.downloadProjectPomCsv(project.id, exportSource)
+              : await techPackApiClient.downloadProjectAssetsZip(project.id, exportSource);
       downloadBlob(result.blob, result.fileName);
-      setStatusMessage({ type: 'ok', text: `Downloaded ${result.fileName}.` });
+      setStatusMessage({ type: 'ok', text: `Downloaded ${result.fileName} (${exportSourceSummary}).` });
     } catch (err) {
       setStatusMessage({
         type: 'err',
@@ -287,6 +294,29 @@ export function FactoryPdfStudio({
   const showingUnsavedPack =
     sourceType === 'live_draft' && autosaveStatus !== 'saved' && !isExternalStaffSnapshotReader;
   const needsSourceChoice = showingUnsavedPack && !useLastSave;
+  const canDownloadStructuredExports = !needsSourceChoice;
+
+  const exportSourceSummary = useMemo(() => {
+    if (sourceType === 'revision_snapshot') {
+      const targetRev = revisions.find((rev) => rev.id === (sourceReferenceId || revisions[0]?.id));
+      return targetRev ? `${targetRev.revisionLabel} (#${targetRev.revisionNumber})` : 'Saved version';
+    }
+    if (sourceType === 'submitted_snapshot') {
+      const targetId = sourceReferenceId || submissions[0]?.id;
+      const idx = submissions.findIndex((sub) => sub.id === targetId);
+      if (idx >= 0) {
+        return `Submission #${submissions.length - idx} (locked)`;
+      }
+      return 'Submitted round (locked)';
+    }
+    if (needsSourceChoice) {
+      return 'Working draft (unsaved)';
+    }
+    if (showingUnsavedPack && useLastSave) {
+      return 'Working draft (last saved)';
+    }
+    return 'Working draft (last saved)';
+  }, [sourceType, sourceReferenceId, revisions, submissions, needsSourceChoice, showingUnsavedPack, useLastSave]);
   const printSettingsKey = JSON.stringify([config, sourceType, sourceType === 'live_draft' ? null : sourceReferenceId]);
   const stalePrintSettings = Boolean(generatedPdf && generatedPdf.previewSettings !== printSettingsKey);
   const staleSavedVersion = Boolean(
@@ -793,15 +823,21 @@ export function FactoryPdfStudio({
   const desktopExportMenuItems = buildExportMenuItems();
   const desktopExportDisabledKeys = buildExportMenuDisabledKeys({
     canUsePreview,
+    canDownloadStructuredExports,
     isDownloadingOtherFormat: downloadingOtherFormat !== null,
   });
   const compactExportMenuItems = buildExportMenuItems({ isGenerating, isSavingConfig });
   const compactExportDisabledKeys = buildExportMenuDisabledKeys({
     canUsePreview,
+    canDownloadStructuredExports,
     isDownloadingOtherFormat: downloadingOtherFormat !== null,
     disableRefresh: isGenerating || needsSourceChoice || !printSettingsLoaded,
     disableSave: isSavingConfig,
   });
+  const exportMenuHeader = (
+    <span data-testid="pdf-studio-export-source-summary">{`Source: ${exportSourceSummary}`}</span>
+  );
+  const exportMenuFooter = needsSourceChoice ? PDF_STUDIO.moreExportsLockedNote : undefined;
 
   return (
     <div data-testid="pdf-publishing-studio" className="flex min-w-0 flex-col gap-3 font-display text-body text-text">
@@ -823,13 +859,15 @@ export function FactoryPdfStudio({
           <div className="hidden shrink-0 lg:inline-flex">
             <DeferredMenu
               label="More exports"
+              header={exportMenuHeader}
+              footer={exportMenuFooter}
               trigger={
                 <Button
                   size="small"
                   variant="secondary"
                   data-testid="btn-pdf-studio-more-exports"
                   className="shrink-0 whitespace-nowrap"
-                  isDisabled={downloadingOtherFormat !== null && !canUsePreview}
+                  isDisabled={downloadingOtherFormat !== null}
                 >
                   {downloadingOtherFormat ? 'Preparing…' : PDF_STUDIO.moreExports}
                   <ChevronDown aria-hidden className="size-4 shrink-0" />
@@ -881,6 +919,8 @@ export function FactoryPdfStudio({
           <div className="lg:hidden">
             <DeferredMenu
               label="More PDF actions"
+              header={exportMenuHeader}
+              footer={exportMenuFooter}
               trigger={
                 <Button size="small" variant="quiet">
                   More
@@ -962,19 +1002,19 @@ export function FactoryPdfStudio({
           <div className="flex flex-wrap gap-2">
             <Button
               size="small"
-              isDisabled={isGenerating || autosaveStatus === 'saving' || !printSettingsLoaded}
-              onPress={previewLastSavedPack}
-            >
-              {PDF_STUDIO.previewLastSaved}
-            </Button>
-            <Button
-              size="small"
               isDisabled={
                 isGenerating || autosaveStatus === 'saving' || !printSettingsLoaded || !onSaveProjectBeforeExport
               }
               onPress={() => void saveAndPreview()}
             >
               {PDF_STUDIO.saveAndPreview}
+            </Button>
+            <Button
+              size="small"
+              isDisabled={isGenerating || autosaveStatus === 'saving' || !printSettingsLoaded}
+              onPress={previewLastSavedPack}
+            >
+              {PDF_STUDIO.previewLastSaved}
             </Button>
           </div>
         </section>

@@ -29,6 +29,10 @@ export type MenuProps = {
   onOpenChange?: (isOpen: boolean) => void;
   /** Fires after the Popover finishes its exit animation and unmounts. */
   onCloseComplete?: () => void;
+  /** Optional compact header shown above menu items inside the popover. */
+  header?: ReactNode;
+  /** Optional short note shown below menu items inside the popover. */
+  footer?: ReactNode;
 };
 
 function PopoverUnmountNotifier({ onUnmount }: { onUnmount: () => void }) {
@@ -55,12 +59,17 @@ export function Menu({
   defaultOpen,
   onOpenChange,
   onCloseComplete,
+  header,
+  footer,
 }: MenuProps) {
   return (
     <MenuTrigger defaultOpen={defaultOpen} onOpenChange={onOpenChange}>
       {trigger}
       <Popover placement="bottom end">
         {onCloseComplete ? <PopoverUnmountNotifier onUnmount={onCloseComplete} /> : null}
+        {header ? (
+          <div className="border-b border-line px-3 py-1.5 text-meta font-medium text-muted">{header}</div>
+        ) : null}
         <AriaMenu
           aria-label={label}
           onAction={onAction}
@@ -73,6 +82,7 @@ export function Menu({
         >
           {children}
         </AriaMenu>
+        {footer ? <div className="border-t border-line px-3 py-2 text-meta text-muted">{footer}</div> : null}
       </Popover>
     </MenuTrigger>
   );

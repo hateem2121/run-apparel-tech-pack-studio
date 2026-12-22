@@ -32,6 +32,8 @@ export type DeferredMenuProps = {
   selectedKeys?: 'all' | Iterable<Key>;
   onSelectionChange?: (keys: Selection) => void;
   disallowEmptySelection?: boolean;
+  header?: ReactNode;
+  footer?: ReactNode;
 };
 
 /**
@@ -50,6 +52,8 @@ export function DeferredMenu({
   selectedKeys,
   onSelectionChange,
   disallowEmptySelection,
+  header,
+  footer,
 }: DeferredMenuProps) {
   const [menu, setMenu] = useState<MenuModule | null>(null);
   const [openWhenReady, setOpenWhenReady] = useState(false);
@@ -124,6 +128,8 @@ export function DeferredMenu({
       selectedKeys={selectedKeys}
       onSelectionChange={onSelectionChange}
       disallowEmptySelection={disallowEmptySelection}
+      header={header}
+      footer={footer}
       defaultOpen={openWhenReady}
       onCloseComplete={() => {
         if (!restoreFocusRef.current) return;
