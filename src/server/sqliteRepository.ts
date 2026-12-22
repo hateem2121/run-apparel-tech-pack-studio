@@ -424,7 +424,11 @@ function parseLibraryColorwayRow(row: LibraryColorwayRow, options: LibraryRowPar
 
 const libraryArchiveConfig: Record<
   LibraryItemType,
-  { updateSql: string; action: 'library.material_archived' | 'library.colorway_archived'; label: string }
+  {
+    updateSql: string;
+    action: 'library.material_archived' | 'library.colorway_archived' | 'library.pom_archived';
+    label: string;
+  }
 > = {
   material: {
     updateSql: `UPDATE library_materials
@@ -439,6 +443,13 @@ const libraryArchiveConfig: Record<
        WHERE id = ? AND organization_id = ?`,
     action: 'library.colorway_archived',
     label: 'library colorway',
+  },
+  pom: {
+    updateSql: `UPDATE library_poms
+       SET is_archived = ?, updated_by_user_id = ?, updated_at = ?
+       WHERE id = ? AND organization_id = ?`,
+    action: 'library.pom_archived',
+    label: 'library POM',
   },
 };
 
