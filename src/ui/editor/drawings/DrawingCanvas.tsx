@@ -489,7 +489,11 @@ export function DrawingCanvas({
     (Boolean(ann.linkedConstructionId) && !project.constructionSpecs.some((c) => c.id === ann.linkedConstructionId));
 
   return (
-    <ScrollableRegion aria-label={`${drawing.title} drawing viewport`} className="rounded-card bg-wash p-3">
+    <ScrollableRegion
+      aria-label={`${drawing.title} drawing viewport`}
+      fadeSurface="wash"
+      className="rounded-card bg-wash p-3"
+    >
       <div
         role="status"
         aria-live="polite"
