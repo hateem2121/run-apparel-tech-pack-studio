@@ -17,6 +17,7 @@ import type { SubmissionWorkflowState } from '../domain/submissionWorkflowSchema
 import type { TemplateMigrationDiffReport } from '../domain/templateEngine';
 import type {
   ProductTemplateBlueprint,
+  TemplateCatalogEntry,
   TemplateLifecycleState,
   TemplateProductFamilyId,
   TemplateValidationReport,
@@ -285,6 +286,7 @@ export interface IBackupRestoreService {
 export interface ITemplateLibraryRepository {
   seedBuiltinTemplatesIfEmpty(): void;
   listTemplates(actor: ActorIdentity, filter?: TemplateListFilter): Promise<ProductTemplateBlueprint[]>;
+  listTemplateSummaries(actor: ActorIdentity, filter?: TemplateListFilter): Promise<TemplateCatalogEntry[]>;
   getTemplateById(
     actor: ActorIdentity,
     templateId: string,
