@@ -201,6 +201,110 @@ test('an empty studio shows the empty state with the three steps', async ({ page
   expect((await measureScreen(page)).primaryButtons).toBe(1);
 });
 
+test.describe('responsive bulk-export bar', () => {
+  test.beforeEach(({ baseURL: _baseURL }, testInfo) => {
+    test.skip(testInfo.project.name !== 'desktop', 'Viewports are explicitly set per test.');
+  });
+
+  for (const vp of [
+    { width: 390, height: 844 },
+    { width: 320, height: 568 },
+  ]) {
+    test(`mobile ${vp.width}x${vp.height} renders a compact <=64px sticky single-row bar with Export menu`, async ({
+      page,
+    }) => {
+      const pack = await makePack(page, `Mobile bulk ${vp.width}`);
+      await page.setViewportSize(vp);
+      await openHome(page);
+
+      await page.getByTestId(`select-project-${pack.id}`).check();
+
+      const bar = page.getByTestId('bulk-export-bar');
+      await expect(bar).toBeVisible();
+      await expect(page.getByTestId('bulk-selected-count')).toHaveText('1 style selected');
+
+      const barMetrics = await bar.evaluate((el) => {
+        const rect = el.getBoundingClientRect();
+        return {
+          height: rect.height,
+          position: getComputedStyle(el).position,
+          sideways: document.documentElement.scrollWidth > window.innerWidth + 1,
+        };
+      });
+      expect(barMetrics.height).toBeLessThanOrEqual(64);
+      expect(barMetrics.position).toBe('sticky');
+      expect(barMetrics.sideways).toBe(false);
+
+      const clearBtn = page.getByTestId('btn-clear-selection');
+      await expect(clearBtn).toHaveAttribute('aria-label', 'Clear selection');
+      const clearBox = await clearBtn.boundingBox();
+      expect(clearBox?.width ?? 0).toBeGreaterThanOrEqual(44);
+      expect(clearBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+
+      await expect(page.getByTestId('btn-open-line-sheet')).toHaveCount(0);
+      await expect(page.getByTestId('btn-export-collection-excel')).toHaveCount(0);
+      await expect(page.getByTestId('btn-open-batch-zip')).toHaveCount(0);
+
+      const exportTrigger = page.getByTestId('btn-bulk-export-menu');
+      await expect(exportTrigger).toBeVisible();
+      await exportTrigger.click();
+
+      await expect(page.getByRole('menuitem', { name: 'Line sheet PDF' })).toBeVisible();
+      await expect(page.getByRole('menuitem', { name: 'Collection Excel' })).toBeVisible();
+      await expect(page.getByRole('menuitem', { name: 'Batch ZIP export' })).toBeVisible();
+
+      await page.getByRole('menuitem', { name: 'Line sheet PDF' }).click();
+      const lineSheetDialog = page.getByRole('dialog', { name: 'Download visual line sheet PDF' });
+      await expect(lineSheetDialog).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(lineSheetDialog).toBeHidden();
+
+      await exportTrigger.click();
+      await page.getByRole('menuitem', { name: 'Batch ZIP export' }).click();
+      const zipDialog = page.getByRole('dialog', { name: 'Batch export ZIP archive' });
+      await expect(zipDialog).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(zipDialog).toBeHidden();
+
+      await clearBtn.click();
+      await expect(bar).toBeHidden();
+    });
+  }
+
+  test('desktop keeps all three inline export buttons and stays sticky', async ({ page }) => {
+    const pack = await makePack(page, 'Desktop bulk pack');
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openHome(page);
+
+    await page.getByTestId(`select-project-${pack.id}`).check();
+
+    const bar = page.getByTestId('bulk-export-bar');
+    await expect(bar).toBeVisible();
+    await expect(page.getByTestId('bulk-selected-count')).toHaveText('1 style selected');
+    await expect(page.getByTestId('btn-clear-selection')).toBeVisible();
+    await expect(page.getByTestId('btn-open-line-sheet')).toBeVisible();
+    await expect(page.getByTestId('btn-export-collection-excel')).toBeVisible();
+    await expect(page.getByTestId('btn-open-batch-zip')).toBeVisible();
+    await expect(page.getByTestId('btn-bulk-export-menu')).toHaveCount(0);
+
+    const position = await bar.evaluate((el) => getComputedStyle(el).position);
+    expect(position).toBe('sticky');
+  });
+
+  test('short landscape viewport (844x390) disables sticky pinning on the bulk-export bar', async ({ page }) => {
+    const pack = await makePack(page, 'Landscape bulk pack');
+    await page.setViewportSize({ width: 844, height: 390 });
+    await openHome(page);
+
+    await page.getByTestId(`select-project-${pack.id}`).check();
+
+    const bar = page.getByTestId('bulk-export-bar');
+    await expect(bar).toBeVisible();
+    const position = await bar.evaluate((el) => getComputedStyle(el).position);
+    expect(position).not.toBe('sticky');
+  });
+});
+
 test.describe('the rules at six widths and in three looks', () => {
   test.beforeEach(({ baseURL: _baseURL }, testInfo) => {
     test.skip(testInfo.project.name !== 'desktop', 'Widths are set here.');

@@ -1,4 +1,14 @@
-import { Archive, FileSpreadsheet, FileText, LayoutGrid, Rows3, SlidersHorizontal, X } from 'lucide-react';
+import {
+  Archive,
+  ChevronDown,
+  FileSpreadsheet,
+  FileText,
+  LayoutGrid,
+  Rows3,
+  Share,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
 import { type ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { Disclosure, type Key, ToggleButton, ToggleButtonGroup } from 'react-aria-components';
 import { useMediaQuery } from '../../components/useMediaQuery';
@@ -68,6 +78,7 @@ const CLEARED: ProjectListFilter = {
 export function ProjectsHome(props: ProjectsHomeProps) {
   const { projects, isLoading, error, filter, onFilterChange, activeActor, onNewPack, onImportPack } = props;
   const phone = useMediaQuery('(max-width: 639px)');
+  const shortViewport = useMediaQuery('(max-height: 480px)');
   // The table is a desktop choice: below 1024px it would scroll sideways inside itself, and its switch did not fit the row (gate 2).
   const tableFits = useMediaQuery('(min-width: 1024px)');
   const [savedView, setSavedView] = useState(() => loadWorkspacePreferences().dashboardViewMode);
@@ -282,6 +293,23 @@ export function ProjectsHome(props: ProjectsHomeProps) {
     onToggleFavourite: (entry) => void props.onToggleFavorite(entry),
   };
 
+  const openLineSheetDialog = () => {
+    setLineSheetTitle((prev) => prev || defaultCollectionTitle);
+    setLineSheetDialogOpen(true);
+  };
+  const openBatchZipDialog = () => {
+    setBatchZipTitle((prev) => prev || defaultCollectionTitle);
+    setBatchZipDialogOpen(true);
+  };
+  const exportTriggerLabel =
+    batchExporting === 'line-sheet'
+      ? 'Building PDF…'
+      : batchExporting === 'summary-xlsx'
+        ? 'Preparing…'
+        : batchExporting === 'batch-zip'
+          ? 'Packaging ZIP…'
+          : 'Export';
+
   const countText = `${shown.length} ${shown.length === 1 ? 'tech pack' : 'tech packs'}`;
 
   return (
@@ -409,58 +437,122 @@ export function ProjectsHome(props: ProjectsHomeProps) {
             <section
               aria-label="Bulk export actions"
               data-testid="bulk-export-bar"
-              className="sticky top-2 z-20 flex flex-wrap items-center justify-between gap-3 rounded-card border border-line-control bg-raised px-4 py-3 shadow-sm"
+              className={`${shortViewport ? '' : 'sticky top-2 z-20 '}rounded-card border border-line-control bg-raised shadow-sm ${
+                phone
+                  ? 'flex flex-col gap-1.5 px-3 py-2'
+                  : 'flex flex-wrap items-center justify-between gap-3 px-4 py-3'
+              }`}
             >
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-label font-semibold text-text" data-testid="bulk-selected-count">
-                  {orderedSelectedIds.length} {orderedSelectedIds.length === 1 ? 'style' : 'styles'} selected
-                </span>
-                {overBatchLimit && (
-                  <span role="alert" className="text-compact font-semibold text-danger">
-                    Select up to {MAX_BATCH_STYLES} styles per batch export.
-                  </span>
-                )}
-                <Button size="small" variant="quiet" onPress={clearSelection} data-testid="btn-clear-selection">
-                  <X aria-hidden className="size-4" />
-                  Clear
-                </Button>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  size="small"
-                  isDisabled={batchExporting !== null || overBatchLimit}
-                  data-testid="btn-open-line-sheet"
-                  onPress={() => {
-                    setLineSheetTitle((prev) => prev || defaultCollectionTitle);
-                    setLineSheetDialogOpen(true);
-                  }}
-                >
-                  <FileText aria-hidden className="size-4" />
-                  {batchExporting === 'line-sheet' ? 'Building PDF…' : 'Line sheet PDF'}
-                </Button>
-                <Button
-                  size="small"
-                  isDisabled={batchExporting !== null || overBatchLimit}
-                  data-testid="btn-export-collection-excel"
-                  onPress={() => void handleDownloadCollectionExcel()}
-                >
-                  <FileSpreadsheet aria-hidden className="size-4" />
-                  {batchExporting === 'summary-xlsx' ? 'Preparing…' : 'Collection Excel'}
-                </Button>
-                <Button
-                  size="small"
-                  variant="primary"
-                  isDisabled={batchExporting !== null || overBatchLimit}
-                  data-testid="btn-open-batch-zip"
-                  onPress={() => {
-                    setBatchZipTitle((prev) => prev || defaultCollectionTitle);
-                    setBatchZipDialogOpen(true);
-                  }}
-                >
-                  <Archive aria-hidden className="size-4" />
-                  {batchExporting === 'batch-zip' ? 'Packaging ZIP…' : 'Batch ZIP export'}
-                </Button>
-              </div>
+              {phone ? (
+                <>
+                  <div className="flex flex-nowrap items-center justify-between gap-1.5">
+                    <div className="flex min-w-0 items-center">
+                      <span
+                        className="truncate whitespace-nowrap text-label font-semibold text-text"
+                        data-testid="bulk-selected-count"
+                      >
+                        {orderedSelectedIds.length} {orderedSelectedIds.length === 1 ? 'style' : 'styles'} selected
+                      </span>
+                      <Button
+                        size="small"
+                        variant="quiet"
+                        aria-label="Clear selection"
+                        className="min-h-11 min-w-11 shrink-0 px-0"
+                        onPress={clearSelection}
+                        data-testid="btn-clear-selection"
+                      >
+                        <X aria-hidden className="size-4" />
+                      </Button>
+                    </div>
+                    <Menu
+                      label="Bulk export actions"
+                      onAction={(key) => {
+                        if (key === 'line-sheet') openLineSheetDialog();
+                        if (key === 'summary-xlsx') void handleDownloadCollectionExcel();
+                        if (key === 'batch-zip') openBatchZipDialog();
+                      }}
+                      trigger={
+                        <Button
+                          size="small"
+                          variant="primary"
+                          isDisabled={batchExporting !== null || overBatchLimit}
+                          className="shrink-0 gap-1.5 px-2.5"
+                          data-testid="btn-bulk-export-menu"
+                        >
+                          <Share aria-hidden className="size-4 shrink-0" />
+                          <span>{exportTriggerLabel}</span>
+                          <ChevronDown aria-hidden className="size-4 shrink-0" />
+                        </Button>
+                      }
+                    >
+                      <MenuItem id="line-sheet" textValue="Line sheet PDF">
+                        <FileText aria-hidden className="size-4 shrink-0" />
+                        Line sheet PDF
+                      </MenuItem>
+                      <MenuItem id="summary-xlsx" textValue="Collection Excel">
+                        <FileSpreadsheet aria-hidden className="size-4 shrink-0" />
+                        Collection Excel
+                      </MenuItem>
+                      <MenuItem id="batch-zip" textValue="Batch ZIP export">
+                        <Archive aria-hidden className="size-4 shrink-0" />
+                        Batch ZIP export
+                      </MenuItem>
+                    </Menu>
+                  </div>
+                  {overBatchLimit && (
+                    <span role="alert" className="text-compact font-semibold text-danger">
+                      Select up to {MAX_BATCH_STYLES} styles per batch export.
+                    </span>
+                  )}
+                </>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-label font-semibold text-text" data-testid="bulk-selected-count">
+                      {orderedSelectedIds.length} {orderedSelectedIds.length === 1 ? 'style' : 'styles'} selected
+                    </span>
+                    {overBatchLimit && (
+                      <span role="alert" className="text-compact font-semibold text-danger">
+                        Select up to {MAX_BATCH_STYLES} styles per batch export.
+                      </span>
+                    )}
+                    <Button size="small" variant="quiet" onPress={clearSelection} data-testid="btn-clear-selection">
+                      <X aria-hidden className="size-4" />
+                      Clear
+                    </Button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      size="small"
+                      isDisabled={batchExporting !== null || overBatchLimit}
+                      data-testid="btn-open-line-sheet"
+                      onPress={openLineSheetDialog}
+                    >
+                      <FileText aria-hidden className="size-4" />
+                      {batchExporting === 'line-sheet' ? 'Building PDF…' : 'Line sheet PDF'}
+                    </Button>
+                    <Button
+                      size="small"
+                      isDisabled={batchExporting !== null || overBatchLimit}
+                      data-testid="btn-export-collection-excel"
+                      onPress={() => void handleDownloadCollectionExcel()}
+                    >
+                      <FileSpreadsheet aria-hidden className="size-4" />
+                      {batchExporting === 'summary-xlsx' ? 'Preparing…' : 'Collection Excel'}
+                    </Button>
+                    <Button
+                      size="small"
+                      variant="primary"
+                      isDisabled={batchExporting !== null || overBatchLimit}
+                      data-testid="btn-open-batch-zip"
+                      onPress={openBatchZipDialog}
+                    >
+                      <Archive aria-hidden className="size-4" />
+                      {batchExporting === 'batch-zip' ? 'Packaging ZIP…' : 'Batch ZIP export'}
+                    </Button>
+                  </div>
+                </>
+              )}
             </section>
           )}
 
