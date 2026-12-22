@@ -247,7 +247,8 @@ test('createFeedbackItem and POST /feedback return HTTP 409 INVALID_TRANSITION o
     const accepted = await h.workflowService.recordReviewDecision(staff, subActive.id, {
       decision: 'staff_accepted',
       rationale: 'Measurements and BOM look complete.',
-      expectedStateVersion: started.stateVersion,
+      associatedFeedbackIds: [],
+      expectedStateVersion: started.submission.stateVersion,
     });
 
     const acceptedFeedback = await h.workflowService.createFeedbackItem(staff, subActive.id, {
