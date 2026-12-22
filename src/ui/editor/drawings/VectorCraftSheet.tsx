@@ -9,6 +9,7 @@ import {
 } from '../../../services/drawingAdapter';
 import { Button } from '../../components/Button';
 import { Sheet } from '../../components/Sheet';
+import { useLastNonNull } from '../../components/useLastNonNull';
 import { DRAWINGS_STEP } from '../../copy/terms';
 
 export function VectorCraftSheet({
@@ -57,7 +58,8 @@ export function VectorCraftSheet({
     };
   }, [isOpen, drawingId]);
 
-  if (!isOpen || !drawing) return null;
+  const activeDrawing = useLastNonNull(drawing);
+  const sheetOpen = Boolean(isOpen && drawing);
 
   const getIframeVectorCraft = () => {
     const iframeWin = iframeRef.current?.contentWindow as
@@ -75,9 +77,10 @@ export function VectorCraftSheet({
     return { iframeWin, vc: iframeWin.vectorcraft };
   };
 
-  const defaultFileName = `${project.style.styleCode}-${drawing.viewType}-vectorcraft.svg`;
+  const defaultFileName = `${project.style.styleCode}-${activeDrawing?.viewType ?? 'flat'}-vectorcraft.svg`;
 
   const handleSync = async () => {
+    if (!isOpen || !drawing) return;
     setSyncState({ status: 'syncing', message: 'Sending the drawing to VectorCraft…' });
     try {
       const ctx = getIframeVectorCraft();
@@ -107,7 +110,7 @@ export function VectorCraftSheet({
   };
 
   const handleSaveToTechPack = async () => {
-    if (isReadOnly) return;
+    if (isReadOnly || !isOpen || !drawing) return;
     setSyncState((prev) => ({ ...prev, status: 'syncing', message: 'Saving VectorCraft edits to the tech pack…' }));
     try {
       const ctx = getIframeVectorCraft();
@@ -140,6 +143,7 @@ export function VectorCraftSheet({
   };
 
   const handleDownloadSvg = async () => {
+    if (!isOpen || !drawing) return;
     setSyncState((prev) => ({ ...prev, status: 'syncing', message: 'Preparing live SVG from VectorCraft…' }));
     try {
       const ctx = getIframeVectorCraft();
@@ -169,64 +173,66 @@ export function VectorCraftSheet({
     <Sheet
       title="VectorCraft CAD workbench"
       width="wide"
-      isOpen
+      isOpen={sheetOpen}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
     >
-      {(close) => (
-        <div className="flex min-h-0 flex-1 flex-col gap-4 short:gap-2">
-          {available === false ? (
-            <p className="rounded-card bg-surface p-4 text-label text-muted">
-              The advanced vector editor is not enabled on this studio. You can upload your own flat sketch, photo, SVG,
-              PDF, or Adobe Illustrator (.ai) file directly in the Drawings or Files section instead.
-            </p>
-          ) : (
-            <>
-              <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 short:gap-2">
-                <p role="status" aria-live="polite" className="text-label text-muted">
-                  {syncState.message}
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  <Button size="small" isDisabled={syncState.status === 'syncing'} onPress={() => void handleSync()}>
-                    Send drawing to VectorCraft
-                  </Button>
-                  {!isReadOnly && (
-                    <Button
-                      size="small"
-                      variant="primary"
-                      isDisabled={syncState.status === 'syncing'}
-                      onPress={() => void handleSaveToTechPack()}
-                    >
-                      Save to tech pack
+      {(close) =>
+        activeDrawing && (
+          <div className="flex min-h-0 flex-1 flex-col gap-4 short:gap-2">
+            {available === false ? (
+              <p className="rounded-card bg-surface p-4 text-label text-muted">
+                The advanced vector editor is not enabled on this studio. You can upload your own flat sketch, photo,
+                SVG, PDF, or Adobe Illustrator (.ai) file directly in the Drawings or Files section instead.
+              </p>
+            ) : (
+              <>
+                <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 short:gap-2">
+                  <p role="status" aria-live="polite" className="text-label text-muted">
+                    {syncState.message}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button size="small" isDisabled={syncState.status === 'syncing'} onPress={() => void handleSync()}>
+                      Send drawing to VectorCraft
                     </Button>
-                  )}
-                  {syncState.download && (
-                    <Button
-                      size="small"
-                      isDisabled={syncState.status === 'syncing'}
-                      onPress={() => void handleDownloadSvg()}
-                    >
-                      Download SVG
-                    </Button>
-                  )}
+                    {!isReadOnly && (
+                      <Button
+                        size="small"
+                        variant="primary"
+                        isDisabled={syncState.status === 'syncing'}
+                        onPress={() => void handleSaveToTechPack()}
+                      >
+                        Save to tech pack
+                      </Button>
+                    )}
+                    {syncState.download && (
+                      <Button
+                        size="small"
+                        isDisabled={syncState.status === 'syncing'}
+                        onPress={() => void handleDownloadSvg()}
+                      >
+                        Download SVG
+                      </Button>
+                    )}
+                  </div>
                 </div>
-              </div>
-              <iframe
-                ref={iframeRef}
-                title="VectorCraft vector editor"
-                src="/vendor/vectorcraft/"
-                className="min-h-[260px] max-h-[calc(100dvh-10rem)] w-full flex-1 rounded-card border border-line bg-raised short:min-h-[140px]"
-              />
-            </>
-          )}
-          <div className="flex shrink-0 justify-end">
-            <Button variant={available === false || isReadOnly ? 'primary' : 'secondary'} onPress={close}>
-              {DRAWINGS_STEP.done}
-            </Button>
+                <iframe
+                  ref={iframeRef}
+                  title="VectorCraft vector editor"
+                  src="/vendor/vectorcraft/"
+                  className="min-h-[260px] max-h-[calc(100dvh-10rem)] w-full flex-1 rounded-card border border-line bg-raised short:min-h-[140px]"
+                />
+              </>
+            )}
+            <div className="flex shrink-0 justify-end">
+              <Button variant={available === false || isReadOnly ? 'primary' : 'secondary'} onPress={close}>
+                {DRAWINGS_STEP.done}
+              </Button>
+            </div>
           </div>
-        </div>
-      )}
+        )
+      }
     </Sheet>
   );
 }

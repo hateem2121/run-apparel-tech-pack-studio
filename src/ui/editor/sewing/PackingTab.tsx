@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { EndOfLifeSchema, type PackagingComponent } from '../../../domain/complianceSchemas';
 import { endOfLifeSummary } from '../../../domain/productSafetyEngine';
 import { createUserTraceableString, type PackagingConfiguration, type TechPackProject } from '../../../domain/schemas';
@@ -11,6 +11,7 @@ import { SelectWithCustom } from '../../components/SelectWithCustom';
 import { Sheet } from '../../components/Sheet';
 import { TechnicalDetailsDisclosure } from '../../components/TechnicalDetailsDisclosure';
 import { TextField } from '../../components/TextField';
+import { useLastNonNull } from '../../components/useLastNonNull';
 import { SEWING_STEP } from '../../copy/terms';
 import {
   addPackagingPart,
@@ -50,136 +51,157 @@ function PackagingPartSheet({
 }) {
   const [weightDraft, setWeightDraft] = useState<string | null>(null);
   const [recycledDraft, setRecycledDraft] = useState<string | null>(null);
+  const activePart = useLastNonNull(part);
+  const partId = part?.id ?? null;
 
-  if (!part) return null;
+  useEffect(() => {
+    if (!partId) return;
+    setWeightDraft(null);
+    setRecycledDraft(null);
+  }, [partId]);
+
+  const commitChange = (next: TechPackProject) => {
+    if (!part) return;
+    onChange(next);
+  };
 
   return (
     <Sheet
-      title={PACKAGING_PART_KIND_NAMES[part.kind]}
+      title={activePart ? PACKAGING_PART_KIND_NAMES[activePart.kind] : ''}
       width="wide"
-      isOpen
+      isOpen={Boolean(part)}
       onOpenChange={(open) => {
-        if (!open) {
-          setWeightDraft(null);
-          setRecycledDraft(null);
-          onClose();
-        }
+        if (!open) onClose();
       }}
     >
-      {(close) => (
-        <div className="flex flex-col gap-6">
-          <div className="grid gap-4 sm:grid-cols-2">
-            <SelectWithCustom
-              label="Packaging part"
-              options={Object.entries(PACKAGING_PART_KIND_NAMES).map(([id, name]) => ({ id, label: name }))}
-              customOptionId="other"
-              selectedKey={part.kind}
-              customValue={part.customKindLabel ?? ''}
-              customFieldLabel="What packaging part is this?"
-              customPlaceholder="e.g. Cornstarch mailer"
-              isDisabled={isReadOnly}
-              onSelectChange={(v) =>
-                onChange(updatePackagingPart(project, part.id, { kind: v as PackagingComponent['kind'] }, now()))
-              }
-              onCustomChange={(customKindLabel) =>
-                onChange(updatePackagingPart(project, part.id, { customKindLabel }, now()))
-              }
-            />
-            <SelectWithCustom
-              label="Material"
-              options={Object.entries(PACKAGING_PART_MATERIAL_NAMES).map(([id, name]) => ({ id, label: name }))}
-              customOptionId="other_plastic"
-              selectedKey={part.material}
-              customValue={part.customMaterialLabel ?? ''}
-              customFieldLabel="What packaging material?"
-              customPlaceholder="e.g. PLA bio-film"
-              isDisabled={isReadOnly}
-              onSelectChange={(v) =>
-                onChange(
-                  updatePackagingPart(project, part.id, { material: v as PackagingComponent['material'] }, now()),
-                )
-              }
-              onCustomChange={(customMaterialLabel) =>
-                onChange(updatePackagingPart(project, part.id, { customMaterialLabel }, now()))
-              }
-            />
-            <TextField
-              label="Weight (g)"
-              inputMode="decimal"
-              value={weightDraft ?? (part.weightGrams === null ? '' : String(part.weightGrams))}
-              isReadOnly={isReadOnly}
-              onChange={(raw) => {
-                setWeightDraft(raw);
-                const parsed = parseMeasureInput(raw, false);
-                if (!('error' in parsed)) {
-                  onChange(updatePackagingPart(project, part.id, { weightGrams: parsed.value }, now()));
+      {(close) =>
+        activePart && (
+          <div className="flex flex-col gap-6">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <SelectWithCustom
+                label="Packaging part"
+                options={Object.entries(PACKAGING_PART_KIND_NAMES).map(([id, name]) => ({ id, label: name }))}
+                customOptionId="other"
+                selectedKey={activePart.kind}
+                customValue={activePart.customKindLabel ?? ''}
+                customFieldLabel="What packaging part is this?"
+                customPlaceholder="e.g. Cornstarch mailer"
+                isDisabled={isReadOnly}
+                onSelectChange={(v) =>
+                  commitChange(
+                    updatePackagingPart(project, activePart.id, { kind: v as PackagingComponent['kind'] }, now()),
+                  )
                 }
-              }}
-              onBlur={() => setWeightDraft(null)}
-            />
-            <TextField
-              label="Post-consumer recycled (%)"
-              inputMode="decimal"
-              value={recycledDraft ?? (part.postConsumerRecycledPct ? String(part.postConsumerRecycledPct) : '')}
-              isReadOnly={isReadOnly}
-              onChange={(raw) => {
-                setRecycledDraft(raw);
-                const parsed = parseMeasureInput(raw, false);
-                if (!('error' in parsed)) {
-                  const pct = Math.min(100, Math.max(0, parsed.value ?? 0));
-                  onChange(updatePackagingPart(project, part.id, { postConsumerRecycledPct: pct }, now()));
+                onCustomChange={(customKindLabel) =>
+                  commitChange(updatePackagingPart(project, activePart.id, { customKindLabel }, now()))
                 }
-              }}
-              onBlur={() => setRecycledDraft(null)}
-            />
-            <Select
-              label="Recyclable"
-              value={part.recyclable}
-              isDisabled={isReadOnly}
-              onChange={(v) =>
-                v &&
-                onChange(
-                  updatePackagingPart(
-                    project,
-                    part.id,
-                    { recyclable: String(v) as PackagingComponent['recyclable'] },
-                    now(),
-                  ),
-                )
-              }
-            >
-              <SelectItem id="unknown">Not known</SelectItem>
-              <SelectItem id="yes">Yes</SelectItem>
-              <SelectItem id="no">No</SelectItem>
-            </Select>
-          </div>
-          <TextField
-            label="Printed marking (maker, batch, material)"
-            value={part.marking}
-            maxLength={200}
-            isReadOnly={isReadOnly}
-            onChange={(marking) => onChange(updatePackagingPart(project, part.id, { marking }, now()))}
-          />
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            {!isReadOnly ? (
-              <Button
-                variant="quiet"
-                onPress={() => {
-                  onChange(removePackagingPart(project, part.id, now()));
-                  close();
+              />
+              <SelectWithCustom
+                label="Material"
+                options={Object.entries(PACKAGING_PART_MATERIAL_NAMES).map(([id, name]) => ({ id, label: name }))}
+                customOptionId="other_plastic"
+                selectedKey={activePart.material}
+                customValue={activePart.customMaterialLabel ?? ''}
+                customFieldLabel="What packaging material?"
+                customPlaceholder="e.g. PLA bio-film"
+                isDisabled={isReadOnly}
+                onSelectChange={(v) =>
+                  commitChange(
+                    updatePackagingPart(
+                      project,
+                      activePart.id,
+                      { material: v as PackagingComponent['material'] },
+                      now(),
+                    ),
+                  )
+                }
+                onCustomChange={(customMaterialLabel) =>
+                  commitChange(updatePackagingPart(project, activePart.id, { customMaterialLabel }, now()))
+                }
+              />
+              <TextField
+                label="Weight (g)"
+                inputMode="decimal"
+                value={weightDraft ?? (activePart.weightGrams === null ? '' : String(activePart.weightGrams))}
+                isReadOnly={isReadOnly}
+                onChange={(raw) => {
+                  if (!part) return;
+                  setWeightDraft(raw);
+                  const parsed = parseMeasureInput(raw, false);
+                  if (!('error' in parsed)) {
+                    onChange(updatePackagingPart(project, part.id, { weightGrams: parsed.value }, now()));
+                  }
                 }}
+                onBlur={() => setWeightDraft(null)}
+              />
+              <TextField
+                label="Post-consumer recycled (%)"
+                inputMode="decimal"
+                value={
+                  recycledDraft ??
+                  (activePart.postConsumerRecycledPct ? String(activePart.postConsumerRecycledPct) : '')
+                }
+                isReadOnly={isReadOnly}
+                onChange={(raw) => {
+                  if (!part) return;
+                  setRecycledDraft(raw);
+                  const parsed = parseMeasureInput(raw, false);
+                  if (!('error' in parsed)) {
+                    const pct = Math.min(100, Math.max(0, parsed.value ?? 0));
+                    onChange(updatePackagingPart(project, part.id, { postConsumerRecycledPct: pct }, now()));
+                  }
+                }}
+                onBlur={() => setRecycledDraft(null)}
+              />
+              <Select
+                label="Recyclable"
+                value={activePart.recyclable}
+                isDisabled={isReadOnly}
+                onChange={(v) =>
+                  v &&
+                  commitChange(
+                    updatePackagingPart(
+                      project,
+                      activePart.id,
+                      { recyclable: String(v) as PackagingComponent['recyclable'] },
+                      now(),
+                    ),
+                  )
+                }
               >
-                {SEWING_STEP.remove(PACKAGING_PART_KIND_NAMES[part.kind])}
+                <SelectItem id="unknown">Not known</SelectItem>
+                <SelectItem id="yes">Yes</SelectItem>
+                <SelectItem id="no">No</SelectItem>
+              </Select>
+            </div>
+            <TextField
+              label="Printed marking (maker, batch, material)"
+              value={activePart.marking}
+              maxLength={200}
+              isReadOnly={isReadOnly}
+              onChange={(marking) => commitChange(updatePackagingPart(project, activePart.id, { marking }, now()))}
+            />
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              {!isReadOnly ? (
+                <Button
+                  variant="quiet"
+                  onPress={() => {
+                    commitChange(removePackagingPart(project, activePart.id, now()));
+                    close();
+                  }}
+                >
+                  {SEWING_STEP.remove(PACKAGING_PART_KIND_NAMES[activePart.kind])}
+                </Button>
+              ) : (
+                <span />
+              )}
+              <Button variant="primary" onPress={close}>
+                {SEWING_STEP.done}
               </Button>
-            ) : (
-              <span />
-            )}
-            <Button variant="primary" onPress={close}>
-              {SEWING_STEP.done}
-            </Button>
+            </div>
           </div>
-        </div>
-      )}
+        )
+      }
     </Sheet>
   );
 }
@@ -197,15 +219,18 @@ function EndOfLifeSheet({
   onChange(next: TechPackProject): void;
   onClose(): void;
 }) {
-  if (!isOpen) return null;
   const profile = readComplianceProfile(project);
   const endOfLife = profile.endOfLife ?? EndOfLifeSchema.parse({});
+  const commitChange = (next: TechPackProject) => {
+    if (!isOpen) return;
+    onChange(next);
+  };
 
   return (
     <Sheet
       title="End of life and take-back"
       width="wide"
-      isOpen
+      isOpen={isOpen}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
@@ -219,7 +244,9 @@ function EndOfLifeSheet({
             label="Designed to come apart for recycling"
             isSelected={endOfLife.designedForDisassembly}
             isDisabled={isReadOnly}
-            onChange={(designedForDisassembly) => onChange(updateEndOfLife(project, { designedForDisassembly }, now()))}
+            onChange={(designedForDisassembly) =>
+              commitChange(updateEndOfLife(project, { designedForDisassembly }, now()))
+            }
           />
           <Select
             label="Trims removable"
@@ -227,7 +254,7 @@ function EndOfLifeSheet({
             isDisabled={isReadOnly}
             onChange={(v) =>
               v &&
-              onChange(
+              commitChange(
                 updateEndOfLife(project, { trimsRemovable: String(v) as typeof endOfLife.trimsRemovable }, now()),
               )
             }
@@ -241,14 +268,14 @@ function EndOfLifeSheet({
             value={endOfLife.durabilityNote}
             maxLength={300}
             isReadOnly={isReadOnly}
-            onChange={(durabilityNote) => onChange(updateEndOfLife(project, { durabilityNote }, now()))}
+            onChange={(durabilityNote) => commitChange(updateEndOfLife(project, { durabilityNote }, now()))}
           />
           <TextField
             label="Repair information"
             value={endOfLife.repairInformation}
             maxLength={300}
             isReadOnly={isReadOnly}
-            onChange={(repairInformation) => onChange(updateEndOfLife(project, { repairInformation }, now()))}
+            onChange={(repairInformation) => commitChange(updateEndOfLife(project, { repairInformation }, now()))}
           />
           <TextField
             label="Recyclability note"
@@ -256,7 +283,7 @@ function EndOfLifeSheet({
             value={endOfLife.recyclabilityNote}
             maxLength={300}
             isReadOnly={isReadOnly}
-            onChange={(recyclabilityNote) => onChange(updateEndOfLife(project, { recyclabilityNote }, now()))}
+            onChange={(recyclabilityNote) => commitChange(updateEndOfLife(project, { recyclabilityNote }, now()))}
           />
           <div className="flex justify-end">
             <Button variant="primary" onPress={close}>

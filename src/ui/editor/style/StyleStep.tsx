@@ -6,6 +6,7 @@ import { Dialog } from '../../components/Dialog';
 import { MediaAttachmentStrip } from '../../components/MediaAttachmentStrip';
 import { SelectWithCustom } from '../../components/SelectWithCustom';
 import { TextField } from '../../components/TextField';
+import { useLastNonNull } from '../../components/useLastNonNull';
 import { KIND_NAMES, STYLE_STEP, termLabel } from '../../copy/terms';
 import {
   type ConsumeFocusTarget,
@@ -137,6 +138,7 @@ export function StyleStep({
         : null,
     [pendingBase, measurementEngineReady, project, actorId],
   );
+  const activePlan = useLastNonNull(plan);
 
   const runStyleChange = (apply: (mod: StyleChangesModule, current: TechPackProject) => void) => {
     if (styleChangesModule) {
@@ -330,24 +332,24 @@ export function StyleStep({
         <DisclosurePanel>{moreFields}</DisclosurePanel>
       </Disclosure>
 
-      {plan && (
-        <Dialog
-          title={STYLE_STEP.baseTitle(plan.nextSize.code)}
-          isOpen
-          isDismissable
-          onOpenChange={(open) => {
-            if (!open) setPendingBase(null);
-          }}
-        >
-          {(close) => (
+      <Dialog
+        title={activePlan ? STYLE_STEP.baseTitle(activePlan.nextSize.code) : ''}
+        isOpen={Boolean(plan)}
+        isDismissable
+        onOpenChange={(open) => {
+          if (!open) setPendingBase(null);
+        }}
+      >
+        {(close) =>
+          activePlan && (
             <div className="flex flex-col gap-4">
-              <p>{STYLE_STEP.baseKeeps(plan.nextSize.code, plan.previousSize?.code ?? base?.code ?? '')}</p>
-              {plan.missing > 0 && <p>{STYLE_STEP.baseBlank(plan.missing, plan.nextSize.code)}</p>}
-              {plan.changes.length > 0 ? (
+              <p>{STYLE_STEP.baseKeeps(activePlan.nextSize.code, activePlan.previousSize?.code ?? base?.code ?? '')}</p>
+              {activePlan.missing > 0 && <p>{STYLE_STEP.baseBlank(activePlan.missing, activePlan.nextSize.code)}</p>}
+              {activePlan.changes.length > 0 ? (
                 <div className="flex flex-col gap-2">
-                  <p>{STYLE_STEP.baseChanges(plan.changes.length)}</p>
+                  <p>{STYLE_STEP.baseChanges(activePlan.changes.length)}</p>
                   <ul className="flex max-h-56 flex-col gap-1 overflow-y-auto pl-5 text-label">
-                    {plan.changes.map((change) => (
+                    {activePlan.changes.map((change) => (
                       <li key={`${change.pomId}-${change.size}`} className="list-disc">
                         {change.name}, size {change.size}:{' '}
                         {change.before === null ? 'blank' : `${change.before} ${change.unit}`} →{' '}
@@ -364,17 +366,18 @@ export function StyleStep({
                 <Button
                   variant="primary"
                   onPress={() => {
+                    if (!plan) return;
                     onChange({ ...plan.draft, updatedAt: now() });
                     close();
                   }}
                 >
-                  {STYLE_STEP.chooseSize(plan.nextSize.code)}
+                  {STYLE_STEP.chooseSize(activePlan.nextSize.code)}
                 </Button>
               </div>
             </div>
-          )}
-        </Dialog>
-      )}
+          )
+        }
+      </Dialog>
 
       <Dialog
         title={STYLE_STEP.sizesTitle}

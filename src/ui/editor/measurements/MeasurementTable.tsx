@@ -1293,21 +1293,19 @@ export function MeasurementTable({
       )}
 
       {/* Bulk check drawer */}
-      {bulkOpen && (
-        <BulkCheckSheet
-          isOpen
-          onOpenChange={setBulkOpen}
-          rows={rows}
-          unit={project.baseMeasurementUnit}
-          initialSelectedIds={bulkInitialIds}
-          actorRole={resolvedActor.role}
-          onRecordCheck={handleBulkRecordCheck}
-          onSetFinishedGarment={handleBulkFinishedGarment}
-          onResetChecks={handleBulkResetChecks}
-          onApplyTolerances={handleBulkTolerances}
-          onApplyGrading={handleBulkGrading}
-        />
-      )}
+      <BulkCheckSheet
+        isOpen={bulkOpen}
+        onOpenChange={setBulkOpen}
+        rows={rows}
+        unit={project.baseMeasurementUnit}
+        initialSelectedIds={bulkInitialIds}
+        actorRole={resolvedActor.role}
+        onRecordCheck={handleBulkRecordCheck}
+        onSetFinishedGarment={handleBulkFinishedGarment}
+        onResetChecks={handleBulkResetChecks}
+        onApplyTolerances={handleBulkTolerances}
+        onApplyGrading={handleBulkGrading}
+      />
 
       {/* Existing measurement code change dialog */}
       {codeSource && (

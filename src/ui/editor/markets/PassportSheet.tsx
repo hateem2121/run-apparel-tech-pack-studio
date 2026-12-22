@@ -21,7 +21,6 @@ export function PassportSheet({
   onChange(next: TechPackProject): void;
   onClose(): void;
 }) {
-  if (!isOpen) return null;
   const profile = readProfile(project);
   const ids = profile.passportIdentifiers ?? {
     uniqueProductIdentifier: '',
@@ -31,14 +30,16 @@ export function PassportSheet({
     importerName: '',
     importerEori: '',
   };
-  const patchIds = (patch: Partial<typeof ids>) =>
+  const patchIds = (patch: Partial<typeof ids>) => {
+    if (!isOpen) return;
     onChange(patchProfile(project, (p) => ({ ...p, passportIdentifiers: { ...ids, ...patch } }), now()));
+  };
 
   return (
     <Sheet
       title="EU product passport codes"
       width="wide"
-      isOpen
+      isOpen={isOpen}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}

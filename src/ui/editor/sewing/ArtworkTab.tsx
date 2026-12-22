@@ -8,6 +8,7 @@ import { Sheet } from '../../components/Sheet';
 import { StatusChip } from '../../components/StatusChip';
 import { StatusMessage } from '../../components/StatusMessage';
 import { TextField } from '../../components/TextField';
+import { useLastNonNull } from '../../components/useLastNonNull';
 import { SEWING_STEP } from '../../copy/terms';
 import { VALIDATION_HIGHLIGHT_RING } from '../focusTarget';
 import {
@@ -44,137 +45,156 @@ function ArtworkSheet({
   onChange(next: TechPackProject): void;
   onClose(): void;
 }) {
-  if (!artwork) return null;
+  const activeArtwork = useLastNonNull(artwork);
+  const commitChange = (next: TechPackProject) => {
+    if (!artwork) return;
+    onChange(next);
+  };
   return (
     <Sheet
-      title={`${artwork.code} · ${artwork.name || 'Artwork'}`}
+      title={activeArtwork ? `${activeArtwork.code} · ${activeArtwork.name || 'Artwork'}` : ''}
       width="wide"
-      isOpen
+      isOpen={Boolean(artwork)}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
     >
-      {(close) => (
-        <div className="flex flex-col gap-6">
-          <div className="grid gap-4 sm:grid-cols-2">
+      {(close) =>
+        activeArtwork && (
+          <div className="flex flex-col gap-6">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <TextField
+                label="Artwork code"
+                value={activeArtwork.code}
+                maxLength={32}
+                isReadOnly={isReadOnly}
+                onChange={(code) =>
+                  commitChange(updateArtwork(project, activeArtwork.id, (d) => ({ ...d, code }), now()))
+                }
+              />
+              <TextField
+                label="Artwork name"
+                value={activeArtwork.name}
+                maxLength={120}
+                isReadOnly={isReadOnly}
+                onChange={(name) =>
+                  commitChange(updateArtwork(project, activeArtwork.id, (d) => ({ ...d, name }), now()))
+                }
+              />
+              <SelectWithCustom
+                label="How it is made"
+                options={Object.entries(DECORATION_METHOD_NAMES).map(([id, label]) => ({ id, label }))}
+                customOptionId="other"
+                selectedKey={activeArtwork.method}
+                customValue={activeArtwork.customMethodLabel ?? ''}
+                customFieldLabel="Describe your artwork technique"
+                customPlaceholder="e.g. 3D Chenille Patch"
+                isDisabled={isReadOnly}
+                onSelectChange={(val) =>
+                  commitChange(
+                    updateArtwork(project, activeArtwork.id, (d) => ({ ...d, method: val as DecorationMethod }), now()),
+                  )
+                }
+                onCustomChange={(customMethodLabel) =>
+                  commitChange(updateArtwork(project, activeArtwork.id, (d) => ({ ...d, customMethodLabel }), now()))
+                }
+              />
+              <TextField
+                label="Size (width × height)"
+                placeholder="e.g. 10 × 6 cm"
+                value={activeArtwork.dimensionsSpec.value ?? ''}
+                isReadOnly={isReadOnly}
+                onChange={(val) => commitChange(setArtworkDimensions(project, activeArtwork.id, val, actorId, now()))}
+              />
+            </div>
+
             <TextField
-              label="Artwork code"
-              value={artwork.code}
-              maxLength={32}
+              label="Where it sits (placement and landmark)"
+              placeholder="e.g. Left chest, 18 cm below shoulder seam"
+              value={activeArtwork.placement}
+              maxLength={160}
               isReadOnly={isReadOnly}
-              onChange={(code) => onChange(updateArtwork(project, artwork.id, (d) => ({ ...d, code }), now()))}
+              onChange={(placement) =>
+                commitChange(updateArtwork(project, activeArtwork.id, (d) => ({ ...d, placement }), now()))
+              }
             />
-            <TextField
-              label="Artwork name"
-              value={artwork.name}
-              maxLength={120}
-              isReadOnly={isReadOnly}
-              onChange={(name) => onChange(updateArtwork(project, artwork.id, (d) => ({ ...d, name }), now()))}
-            />
-            <SelectWithCustom
-              label="How it is made"
-              options={Object.entries(DECORATION_METHOD_NAMES).map(([id, label]) => ({ id, label }))}
-              customOptionId="other"
-              selectedKey={artwork.method}
-              customValue={artwork.customMethodLabel ?? ''}
-              customFieldLabel="Describe your artwork technique"
-              customPlaceholder="e.g. 3D Chenille Patch"
+
+            <CheckboxRow
+              label="Position approved for production (not just a visual preview)"
+              isSelected={Boolean(activeArtwork.isPositionManufacturingApproved)}
               isDisabled={isReadOnly}
-              onSelectChange={(val) =>
-                onChange(updateArtwork(project, artwork.id, (d) => ({ ...d, method: val as DecorationMethod }), now()))
-              }
-              onCustomChange={(customMethodLabel) =>
-                onChange(updateArtwork(project, artwork.id, (d) => ({ ...d, customMethodLabel }), now()))
+              onChange={(approved) =>
+                commitChange(
+                  updateArtwork(
+                    project,
+                    activeArtwork.id,
+                    (d) => ({ ...d, isPositionManufacturingApproved: approved }),
+                    now(),
+                  ),
+                )
               }
             />
-            <TextField
-              label="Size (width × height)"
-              placeholder="e.g. 10 × 6 cm"
-              value={artwork.dimensionsSpec.value ?? ''}
+
+            <MediaAttachmentStrip
+              projectId={project.id}
+              assetIds={Array.from(
+                new Set([
+                  ...(activeArtwork.artworkAssetId ? [activeArtwork.artworkAssetId] : []),
+                  ...(activeArtwork.supportingAssetIds ?? []),
+                ]),
+              )}
+              category="artwork_graphic"
+              label="Artwork files & placement mockup"
+              helpText="Upload PNG, SVG, PDF, AI, EPS, PSD, or embroidery files (DST / EMB / PES)."
               isReadOnly={isReadOnly}
-              onChange={(val) => onChange(setArtworkDimensions(project, artwork.id, val, actorId, now()))}
+              onChange={(ids) =>
+                commitChange(
+                  updateArtwork(
+                    project,
+                    activeArtwork.id,
+                    (d) => ({
+                      ...d,
+                      artworkAssetId: ids[0],
+                      supportingAssetIds: ids,
+                    }),
+                    now(),
+                  ),
+                )
+              }
             />
-          </div>
 
-          <TextField
-            label="Where it sits (placement and landmark)"
-            placeholder="e.g. Left chest, 18 cm below shoulder seam"
-            value={artwork.placement}
-            maxLength={160}
-            isReadOnly={isReadOnly}
-            onChange={(placement) => onChange(updateArtwork(project, artwork.id, (d) => ({ ...d, placement }), now()))}
-          />
+            <TextField
+              label="Production notes"
+              multiline
+              value={activeArtwork.productionNotes}
+              maxLength={400}
+              isReadOnly={isReadOnly}
+              onChange={(productionNotes) =>
+                commitChange(updateArtwork(project, activeArtwork.id, (d) => ({ ...d, productionNotes }), now()))
+              }
+            />
 
-          <CheckboxRow
-            label="Position approved for production (not just a visual preview)"
-            isSelected={Boolean(artwork.isPositionManufacturingApproved)}
-            isDisabled={isReadOnly}
-            onChange={(approved) =>
-              onChange(
-                updateArtwork(project, artwork.id, (d) => ({ ...d, isPositionManufacturingApproved: approved }), now()),
-              )
-            }
-          />
-
-          <MediaAttachmentStrip
-            projectId={project.id}
-            assetIds={Array.from(
-              new Set([
-                ...(artwork.artworkAssetId ? [artwork.artworkAssetId] : []),
-                ...(artwork.supportingAssetIds ?? []),
-              ]),
-            )}
-            category="artwork_graphic"
-            label="Artwork files & placement mockup"
-            helpText="Upload PNG, SVG, PDF, AI, EPS, PSD, or embroidery files (DST / EMB / PES)."
-            isReadOnly={isReadOnly}
-            onChange={(ids) =>
-              onChange(
-                updateArtwork(
-                  project,
-                  artwork.id,
-                  (d) => ({
-                    ...d,
-                    artworkAssetId: ids[0],
-                    supportingAssetIds: ids,
-                  }),
-                  now(),
-                ),
-              )
-            }
-          />
-
-          <TextField
-            label="Production notes"
-            multiline
-            value={artwork.productionNotes}
-            maxLength={400}
-            isReadOnly={isReadOnly}
-            onChange={(productionNotes) =>
-              onChange(updateArtwork(project, artwork.id, (d) => ({ ...d, productionNotes }), now()))
-            }
-          />
-
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            {!isReadOnly ? (
-              <Button
-                variant="quiet"
-                onPress={() => {
-                  onChange(removeArtwork(project, artwork.id, now()));
-                  close();
-                }}
-              >
-                {SEWING_STEP.remove(artwork.code)}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              {!isReadOnly ? (
+                <Button
+                  variant="quiet"
+                  onPress={() => {
+                    commitChange(removeArtwork(project, activeArtwork.id, now()));
+                    close();
+                  }}
+                >
+                  {SEWING_STEP.remove(activeArtwork.code)}
+                </Button>
+              ) : (
+                <span />
+              )}
+              <Button variant="primary" onPress={close}>
+                {SEWING_STEP.done}
               </Button>
-            ) : (
-              <span />
-            )}
-            <Button variant="primary" onPress={close}>
-              {SEWING_STEP.done}
-            </Button>
+            </div>
           </div>
-        </div>
-      )}
+        )
+      }
     </Sheet>
   );
 }

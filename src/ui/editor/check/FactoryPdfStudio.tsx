@@ -1159,16 +1159,14 @@ export function FactoryPdfStudio({
       </div>
 
       {/* Print settings Sheet for phones & tablets (< 1024px) */}
-      {settingsSheetOpen && (
-        <Sheet
-          title={PDF_STUDIO.printSettings}
-          width="wide"
-          isOpen={settingsSheetOpen}
-          onOpenChange={setSettingsSheetOpen}
-        >
-          {settingsContent}
-        </Sheet>
-      )}
+      <Sheet
+        title={PDF_STUDIO.printSettings}
+        width="wide"
+        isOpen={settingsSheetOpen}
+        onOpenChange={setSettingsSheetOpen}
+      >
+        {settingsContent}
+      </Sheet>
     </div>
   );
 }
