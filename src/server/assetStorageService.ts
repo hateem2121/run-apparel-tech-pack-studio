@@ -597,10 +597,10 @@ export class ProjectAssetStorageService {
       createdAt: row.created_at,
     });
 
-    // Verify project and asset access
-    let project: Awaited<ReturnType<typeof this.projectStore.getProjectById>>;
+    // Verify project and asset access using lightweight scalar metadata
+    let project: Pick<TechPackProject, 'id' | 'organizationId'>;
     try {
-      project = await this.projectStore.getProjectById(actor, asset.projectId);
+      project = await this.projectStore.getProjectAuthMetadata(asset.projectId);
     } catch (err) {
       await this.recordAssetAudit({
         actorUserId: actor.userId,
@@ -614,7 +614,16 @@ export class ProjectAssetStorageService {
       throw err;
     }
 
-    const hasSubmission = await this.projectStore.hasSubmittedSnapshotAsync(asset.projectId);
+    const needsSubmissionCheck =
+      identityAccessService.isActiveActor(actor) &&
+      (actor.role === 'staff' || actor.role === 'admin') &&
+      project.organizationId !== actor.organizationId &&
+      asset.projectId === project.id &&
+      asset.organizationId === project.organizationId &&
+      asset.isSubmissionShared;
+    const hasSubmission = needsSubmissionCheck
+      ? await this.projectStore.hasSubmittedSnapshotAsync(asset.projectId)
+      : false;
     if (!identityAccessService.canDownloadProjectAsset(actor, project, asset, hasSubmission)) {
       await this.recordAssetAudit({
         actorUserId: actor.userId,
