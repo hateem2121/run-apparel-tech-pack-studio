@@ -1133,7 +1133,7 @@ test('source-scoped structured export routes (.xlsx, bom.csv, pom.csv, assets.zi
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>',
     });
 
-    const v1Materials = created.materials.map((m, idx) =>
+    const v1Materials = (created.materials ?? []).map((m, idx) =>
       idx === 0 ? { ...m, materialCode: 'FAB-REV1', materialName: 'Rev 1 Jersey' } : m,
     );
     const v1Bom = created.bomEntries.map((b, idx) =>
@@ -1146,6 +1146,7 @@ test('source-scoped structured export routes (.xlsx, bom.csv, pom.csv, assets.zi
             pomCode: 'A01',
             name: 'Rev 1 Chest Width',
             baseSizeValue: {
+              ...p.baseSizeValue,
               value: 51,
               origin: 'user_supplied' as const,
               updatedAt: NOW,
@@ -1201,7 +1202,7 @@ test('source-scoped structured export routes (.xlsx, bom.csv, pom.csv, assets.zi
       project: {
         ...latestAfterSub,
         style: { ...latestAfterSub.style, styleName: 'Source Scoped Tee Rev 2' },
-        materials: latestAfterSub.materials.map((m, idx) =>
+        materials: (latestAfterSub.materials ?? []).map((m, idx) =>
           idx === 0 ? { ...m, materialCode: 'FAB-REV2', materialName: 'Rev 2 Interlock' } : m,
         ),
         bomEntries: latestAfterSub.bomEntries.map((b, idx) =>
@@ -1213,6 +1214,7 @@ test('source-scoped structured export routes (.xlsx, bom.csv, pom.csv, assets.zi
                 ...p,
                 name: 'Rev 2 Chest Width',
                 baseSizeValue: {
+                  ...p.baseSizeValue,
                   value: 62,
                   origin: 'user_supplied' as const,
                   updatedAt: NOW,

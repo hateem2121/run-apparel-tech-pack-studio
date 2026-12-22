@@ -129,6 +129,7 @@ export function CheckAndSendPage({
   const [withdrawError, setWithdrawError] = useState<string | null>(null);
   const [isWithdrawing, setIsWithdrawing] = useState(false);
   const [downloadingFormat, setDownloadingFormat] = useState<StructuredExportFormat | null>(null);
+  const downloadingRef = useRef(false);
   const [pendingExportFormat, setPendingExportFormat] = useState<StructuredExportFormat | null>(null);
   const [savingBeforeExport, setSavingBeforeExport] = useState(false);
   const [exportSaveError, setExportSaveError] = useState<string | null>(null);
@@ -137,26 +138,42 @@ export function CheckAndSendPage({
   const draftSaved = autosaveStatus === 'saved';
   const isSavingDraft = autosaveStatus === 'saving';
 
-  const executeStructuredExportDownload = async (format: StructuredExportFormat) => {
-    if (downloadingFormat) return;
-    setDownloadingFormat(format);
-    try {
-      const result =
-        format === 'xlsx'
-          ? await techPackApiClient.downloadProjectExcel(project.id)
-          : format === 'csv'
-            ? await techPackApiClient.downloadProjectBomCsv(project.id)
-            : format === 'pom-csv'
-              ? await techPackApiClient.downloadProjectPomCsv(project.id)
-              : await techPackApiClient.downloadProjectAssetsZip(project.id);
-      downloadBlob(result.blob, result.fileName);
-      onStatusMessage?.('success', `Downloaded ${result.fileName}.`);
-    } catch (err) {
-      onStatusMessage?.('error', err instanceof Error ? err.message : 'We could not prepare that download. Try again.');
-    } finally {
-      setDownloadingFormat(null);
-    }
-  };
+  const executeStructuredExportDownload = useCallback(
+    async (format: StructuredExportFormat) => {
+      if (downloadingRef.current) return;
+      downloadingRef.current = true;
+      setDownloadingFormat(format);
+      try {
+        const result =
+          format === 'xlsx'
+            ? await techPackApiClient.downloadProjectExcel(project.id)
+            : format === 'csv'
+              ? await techPackApiClient.downloadProjectBomCsv(project.id)
+              : format === 'pom-csv'
+                ? await techPackApiClient.downloadProjectPomCsv(project.id)
+                : await techPackApiClient.downloadProjectAssetsZip(project.id);
+        downloadBlob(result.blob, result.fileName);
+        onStatusMessage?.('success', `Downloaded ${result.fileName}.`);
+      } catch (err) {
+        onStatusMessage?.(
+          'error',
+          err instanceof Error ? err.message : 'We could not prepare that download. Try again.',
+        );
+      } finally {
+        downloadingRef.current = false;
+        setDownloadingFormat(null);
+      }
+    },
+    [onStatusMessage, project.id],
+  );
+
+  useEffect(() => {
+    if (!pendingExportFormat || !draftSaved || savingBeforeExport || downloadingFormat) return;
+    const targetFormat = pendingExportFormat;
+    setPendingExportFormat(null);
+    setExportSaveError(null);
+    void executeStructuredExportDownload(targetFormat);
+  }, [downloadingFormat, draftSaved, executeStructuredExportDownload, pendingExportFormat, savingBeforeExport]);
 
   const handleDownloadStructuredExport = async (format: StructuredExportFormat) => {
     if (downloadingFormat || savingBeforeExport) return;
