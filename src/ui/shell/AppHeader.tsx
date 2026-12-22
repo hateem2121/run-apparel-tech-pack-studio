@@ -184,7 +184,6 @@ export function AppHeader(props: AppHeaderProps) {
   const isSignedOut = unreadAlerts === null && !onSignOut && accountLabel === 'Sign in';
   const isSampleAccount = !isSignedOut && accountLabel !== 'Account';
   const alertsAriaLabel = unreadAlerts !== null && unreadAlerts > 0 ? `Alerts, ${unreadAlerts} unread` : 'Alerts';
-  const alertsTitle = unreadAlerts !== null && unreadAlerts > 0 ? `Alerts (${unreadAlerts})` : 'Alerts';
 
   const accountMenuItems = [
     {
@@ -262,7 +261,6 @@ export function AppHeader(props: AppHeaderProps) {
           variant="quiet"
           size="small"
           aria-label={alertsAriaLabel}
-          title={alertsTitle}
           onPress={() => {
             setMenuOpen(false);
             onOpenAlerts();
@@ -309,7 +307,6 @@ export function AppHeader(props: AppHeaderProps) {
               variant="quiet"
               size="small"
               aria-label={accountLabel}
-              title={accountLabel}
               data-testid="btn-account-menu"
               className="whitespace-nowrap lg:gap-1 lg:px-2.5 xl:gap-2 xl:px-3"
             >
