@@ -219,8 +219,52 @@ function findComponentBodies(content) {
 const OVERLAY_OR_WRAPPER_TAG_RE = /<([A-Za-z0-9_]*(?:Sheet|Dialog))\b/g;
 const DIRECT_OVERLAY_TAGS = new Set(['Sheet', 'Dialog']);
 const IS_OPEN_EXPR_RE = /\bisOpen\s*=\s*\{([^}]+)\}/;
-const CONDITIONAL_WRAP_RE = /\{([^{}]+?)\s*&&\s*\((?:\s*<[A-Za-z0-9_.]+[^>]*>)*\s*$/;
 const EARLY_RETURN_NULL_RE = /\bif\s*\([^)]*\)\s*(?:\{\s*)?return\s+null\s*;(?:\s*\})?/g;
+
+/**
+ * If `preceding` ends with `{<expr> && (<Wrapper ...>*`, return `<expr>` (trimmed),
+ * otherwise return `null`. Uses a linear-time backward scan to avoid regex backtracking.
+ */
+function extractConditionalWrapExpr(preceding) {
+  let end = preceding.length;
+  const skipWsBack = () => {
+    while (end > 0 && /\s/.test(preceding[end - 1])) {
+      end -= 1;
+    }
+  };
+
+  skipWsBack();
+
+  // Strip zero or more trailing JSX opening wrapper tags like `<Suspense fallback={null}>`.
+  while (end > 0 && preceding[end - 1] === '>') {
+    let ltIdx = end - 2;
+    while (ltIdx >= 0 && preceding[ltIdx] !== '<' && preceding[ltIdx] !== '>') {
+      ltIdx -= 1;
+    }
+    if (ltIdx < 0 || preceding[ltIdx] !== '<') return null;
+    if (ltIdx + 1 >= end - 1 || !/[A-Za-z0-9_.]/.test(preceding[ltIdx + 1])) return null;
+    end = ltIdx;
+    skipWsBack();
+  }
+
+  if (end === 0 || preceding[end - 1] !== '(') return null;
+  end -= 1;
+  skipWsBack();
+
+  if (end < 2 || preceding[end - 2] !== '&' || preceding[end - 1] !== '&') return null;
+  end -= 2;
+  skipWsBack();
+
+  const exprEnd = end;
+  let openBraceIdx = exprEnd - 1;
+  while (openBraceIdx >= 0 && preceding[openBraceIdx] !== '{' && preceding[openBraceIdx] !== '}') {
+    openBraceIdx -= 1;
+  }
+  if (openBraceIdx < 0 || preceding[openBraceIdx] !== '{') return null;
+
+  const expr = preceding.slice(openBraceIdx + 1, exprEnd).trim();
+  return expr.length > 0 ? expr : null;
+}
 
 /**
  * Returns true if the JSX opening tag has a shorthand boolean `isOpen` or
@@ -315,8 +359,8 @@ for (const filePath of files) {
     // Flag hardcoded truthy `isOpen` or `isOpen={true}` on <Sheet> or <Dialog>,
     // or on any `*Sheet`/`*Dialog` wrapper inside a conditional JSX block.
     const preceding = content.slice(Math.max(0, tagStart - 240), tagStart);
-    const condMatch = CONDITIONAL_WRAP_RE.exec(preceding);
-    const isConditionalNonSticky = Boolean(condMatch && !/\bopenedDialogs\./.test(condMatch[1]));
+    const condExpr = extractConditionalWrapExpr(preceding);
+    const isConditionalNonSticky = Boolean(condExpr && !/\bopenedDialogs\./.test(condExpr));
 
     if (hasHardcodedTruthyIsOpen(openingTag) && (isDirect || isConditionalNonSticky)) {
       violations.push(
@@ -326,8 +370,7 @@ for (const filePath of files) {
 
     // Flag `{flag && (<Sheet isOpen={flag} ...>)}` where the same open-state expression
     // conditionally unmounts `<Sheet>` or `<Dialog>` instead of keeping it mounted.
-    if (isDirect && isConditionalNonSticky && condMatch) {
-      const condExpr = condMatch[1].trim();
+    if (isDirect && isConditionalNonSticky && condExpr) {
       const isOpenMatch = IS_OPEN_EXPR_RE.exec(openingTag);
       const isOpenExpr = isOpenMatch ? isOpenMatch[1].trim() : null;
       if (isOpenExpr && isOpenExpr === condExpr) {
