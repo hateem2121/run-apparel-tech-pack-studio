@@ -9,6 +9,7 @@ import {
   resolvePomCalloutLine,
 } from '../../art/measurementDiagrams';
 import { Button } from '../../components/Button';
+import { DrawingPreviewSurface } from '../../components/DrawingPreviewSurface';
 import {
   clampArtboardPoint,
   cycleRovingFocusKey,
@@ -431,10 +432,12 @@ export function MeasurementDiagramPanel({
               </span>
             )}
           </div>
-          <img
+          <DrawingPreviewSurface
             src={techPackApiClient.getLibraryAssetDownloadUrl(activeHtmAssetId)}
             alt={`How-to-Measure sketch for ${activePom.pomCode} ${activePom.name}`}
-            className="mx-auto max-h-[320px] w-full max-w-[340px] rounded-button object-contain"
+            data-testid="measurement-htm-sketch-preview"
+            className="mx-auto w-full max-w-[340px] rounded-button border border-line p-2"
+            imgClassName="max-h-[320px] w-full object-contain"
           />
           {activePom.measurementMethod.trim() && (
             <p className="m-0 text-center text-label text-muted">{activePom.measurementMethod}</p>

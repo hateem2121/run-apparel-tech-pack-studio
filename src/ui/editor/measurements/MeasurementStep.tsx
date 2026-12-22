@@ -193,24 +193,22 @@ export function MeasurementStep({
             </Button>
           </div>
         )}
-        {libraryDrawerOpen && (
-          <PomLibraryDrawer
-            isOpen={libraryDrawerOpen}
-            project={project}
-            isReadOnly={isReadOnly}
-            actorId={actorId}
-            onChange={(next, insertedPomId) => {
-              onChangeProjectDraft(next);
-              if (insertedPomId) {
-                const targetIdx = next.pointsOfMeasure.findIndex((p) => p.id === insertedPomId);
-                if (targetIdx >= 0) setIndex(targetIdx);
-              }
-            }}
-            onReloadProject={onReloadProject}
-            onAnnouncement={setLibraryStatus}
-            onClose={() => setLibraryDrawerOpen(false)}
-          />
-        )}
+        <PomLibraryDrawer
+          isOpen={libraryDrawerOpen}
+          project={project}
+          isReadOnly={isReadOnly}
+          actorId={actorId}
+          onChange={(next, insertedPomId) => {
+            onChangeProjectDraft(next);
+            if (insertedPomId) {
+              const targetIdx = next.pointsOfMeasure.findIndex((p) => p.id === insertedPomId);
+              if (targetIdx >= 0) setIndex(targetIdx);
+            }
+          }}
+          onReloadProject={onReloadProject}
+          onAnnouncement={setLibraryStatus}
+          onClose={() => setLibraryDrawerOpen(false)}
+        />
       </div>
     );
   }
@@ -230,15 +228,17 @@ export function MeasurementStep({
           Measurement {clampedIndex + 1} of {rows.length} · {ready} filled in
         </p>
         {!isReadOnly && (
-          <div className="hidden flex-wrap items-center gap-2 sm:flex">
+          <div className="flex flex-wrap items-center gap-2">
             <Button size="small" data-testid="btn-open-pom-library-step" onPress={() => setLibraryDrawerOpen(true)}>
               <BookMarked className="size-4" aria-hidden />
               Insert from POM library
             </Button>
-            <Button size="small" onPress={handleAddMeasurement}>
-              <Plus className="size-4" aria-hidden />
-              Add measurement
-            </Button>
+            <span className="hidden sm:inline-flex">
+              <Button size="small" onPress={handleAddMeasurement}>
+                <Plus className="size-4" aria-hidden />
+                Add measurement
+              </Button>
+            </span>
           </div>
         )}
       </div>
@@ -343,28 +343,26 @@ export function MeasurementStep({
         </p>
       )}
 
-      {libraryDrawerOpen && (
-        <PomLibraryDrawer
-          isOpen={libraryDrawerOpen}
-          project={project}
-          isReadOnly={isReadOnly}
-          actorId={actorId}
-          onChange={(next, insertedPomId) => {
-            onChangeProjectDraft(next);
-            if (insertedPomId) {
-              const sortedNext = next.pointsOfMeasure.toSorted((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
-              const targetIdx = sortedNext.findIndex((p) => p.id === insertedPomId);
-              if (targetIdx >= 0) {
-                setIndex(targetIdx);
-                setMoved(true);
-              }
+      <PomLibraryDrawer
+        isOpen={libraryDrawerOpen}
+        project={project}
+        isReadOnly={isReadOnly}
+        actorId={actorId}
+        onChange={(next, insertedPomId) => {
+          onChangeProjectDraft(next);
+          if (insertedPomId) {
+            const sortedNext = next.pointsOfMeasure.toSorted((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+            const targetIdx = sortedNext.findIndex((p) => p.id === insertedPomId);
+            if (targetIdx >= 0) {
+              setIndex(targetIdx);
+              setMoved(true);
             }
-          }}
-          onReloadProject={onReloadProject}
-          onAnnouncement={setLibraryStatus}
-          onClose={() => setLibraryDrawerOpen(false)}
-        />
-      )}
+          }
+        }}
+        onReloadProject={onReloadProject}
+        onAnnouncement={setLibraryStatus}
+        onClose={() => setLibraryDrawerOpen(false)}
+      />
     </div>
   );
 }

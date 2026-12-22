@@ -9,6 +9,7 @@ import {
 } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
 import { Button } from '../../components/Button';
+import { DrawingPreviewSurface } from '../../components/DrawingPreviewSurface';
 import { Select, SelectItem } from '../../components/Select';
 import { Sheet } from '../../components/Sheet';
 import { StatusChip } from '../../components/StatusChip';
@@ -362,10 +363,12 @@ export function MeasurementSettingsSheet({
           </div>
           {pom.htmLibraryAssetId && (
             <div className="flex items-center gap-3 rounded-button bg-wash p-2">
-              <img
+              <DrawingPreviewSurface
                 src={techPackApiClient.getLibraryAssetDownloadUrl(pom.htmLibraryAssetId)}
                 alt={`HTM sketch for ${pom.name}`}
-                className="size-14 shrink-0 rounded bg-surface object-contain p-1"
+                data-testid="settings-htm-sketch-preview"
+                className="size-14 shrink-0 rounded border border-line p-1"
+                imgClassName="size-full object-contain"
               />
               <span className="text-compact text-muted">
                 Brand HTM sketch attached. View it in the Measurement Diagram panel.
