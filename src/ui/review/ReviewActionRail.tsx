@@ -1,4 +1,4 @@
-import { AlertTriangle, Archive, CheckCircle2, RotateCcw, UserCheck } from 'lucide-react';
+import { AlertTriangle, Archive, CheckCircle2, Lock, RefreshCw, RotateCcw, UserCheck } from 'lucide-react';
 import type { FormEvent, RefObject } from 'react';
 import type { SubmissionTransitionTrigger } from '../../domain/submissionStateMachine';
 import type {
@@ -9,6 +9,7 @@ import type {
   StructuredFeedbackCategory,
   StructuredFeedbackItem,
   SubmissionReviewDecisionRecord,
+  SubmissionWorkflowState,
 } from '../../domain/submissionWorkflowSchemas';
 import type { ActorIdentity } from '../../services/contracts';
 import { Button } from '../components/Button';
@@ -22,9 +23,12 @@ import {
   feedbackStatusLabel,
   feedbackStatusTone,
   formatDecisionLabel,
+  getAllowedDecisionOptions,
+  getClosedRoundDecisionNotice,
+  getClosedRoundFeedbackNotice,
+  getDecisionLockedNotice,
   priorityLabel,
   priorityTone,
-  REVIEW_DECISION_OPTIONS,
 } from './reviewHelpers';
 
 const SELECT_CLASS =
@@ -86,6 +90,8 @@ export function ReviewerCard({
 export interface FeedbackComposerPanelProps {
   formRef?: RefObject<HTMLFormElement | null>;
   descriptionRef?: RefObject<HTMLTextAreaElement | null>;
+  submissionState: SubmissionWorkflowState;
+  isClosedRound: boolean;
   section: FeedbackSection;
   category: StructuredFeedbackCategory;
   priority: FeedbackPriority;
@@ -94,6 +100,8 @@ export interface FeedbackComposerPanelProps {
   correction: string;
   isSaving: boolean;
   error: string | null;
+  needsRefresh?: boolean;
+  isRefreshing?: boolean;
   status: string | null;
   inSheet?: boolean;
   onSectionChange(value: FeedbackSection): void;
@@ -102,12 +110,15 @@ export interface FeedbackComposerPanelProps {
   onDescriptionChange(value: string): void;
   onCorrectionChange(value: string): void;
   onClearTarget(): void;
+  onRefresh?(): void;
   onSubmit(event: FormEvent<HTMLFormElement>): void;
 }
 
 export function FeedbackComposerPanel({
   formRef,
   descriptionRef,
+  submissionState,
+  isClosedRound,
   section,
   category,
   priority,
@@ -116,6 +127,8 @@ export function FeedbackComposerPanel({
   correction,
   isSaving,
   error,
+  needsRefresh,
+  isRefreshing,
   status,
   inSheet,
   onSectionChange,
@@ -124,8 +137,34 @@ export function FeedbackComposerPanel({
   onDescriptionChange,
   onCorrectionChange,
   onClearTarget,
+  onRefresh,
   onSubmit,
 }: FeedbackComposerPanelProps) {
+  if (isClosedRound) {
+    return (
+      <section
+        aria-labelledby={inSheet ? undefined : 'staff-feedback-title'}
+        aria-label={inSheet ? STAFF_REVIEW.addFeedback : undefined}
+        data-testid="staff-feedback-composer"
+        className={inSheet ? 'flex min-w-0 flex-col gap-3' : 'flex min-w-0 flex-col gap-3 rounded-panel bg-surface p-5'}
+      >
+        {!inSheet && (
+          <h2 id="staff-feedback-title" className="text-heading font-bold text-text">
+            {STAFF_REVIEW.addFeedback}
+          </h2>
+        )}
+        <div
+          role="status"
+          data-testid="feedback-closed-round-notice"
+          className="flex items-start gap-2.5 rounded-card bg-wash p-3 text-label text-text"
+        >
+          <Lock aria-hidden className="mt-0.5 size-4 shrink-0 text-muted" />
+          <p>{getClosedRoundFeedbackNotice(submissionState)}</p>
+        </div>
+      </section>
+    );
+  }
+
   return (
     <form
       ref={formRef}
@@ -244,9 +283,19 @@ export function FeedbackComposerPanel({
       </fieldset>
 
       {error && (
-        <p role="alert" className="rounded-card bg-wash p-3 text-label text-danger">
-          {error}
-        </p>
+        <div
+          role="alert"
+          data-testid="feedback-error-alert"
+          className="flex flex-col items-start gap-2.5 rounded-card bg-wash p-3 text-label text-danger"
+        >
+          <p>{error}</p>
+          {needsRefresh && onRefresh && (
+            <Button size="small" onPress={onRefresh} isDisabled={isRefreshing}>
+              <RefreshCw aria-hidden className="size-4" />
+              {STAFF_REVIEW.refresh}
+            </Button>
+          )}
+        </div>
       )}
       {status && (
         <p role="status" className="text-label font-semibold text-accent">
@@ -260,30 +309,69 @@ export function FeedbackComposerPanel({
 export interface ReviewDecisionPanelProps {
   formRef?: RefObject<HTMLFormElement | null>;
   selectRef?: RefObject<HTMLSelectElement | null>;
+  submissionState: SubmissionWorkflowState;
+  allowedTransitions: readonly SubmissionTransitionTrigger[];
   action: ReviewDecisionAction | '';
   rationale: string;
   isSaving: boolean;
   error: string | null;
+  needsRefresh?: boolean;
+  isRefreshing?: boolean;
   status: string | null;
   inSheet?: boolean;
   onActionChange(value: ReviewDecisionAction | ''): void;
   onRationaleChange(value: string): void;
+  onRefresh?(): void;
   onSubmit(event: FormEvent<HTMLFormElement>): void;
 }
 
 export function ReviewDecisionPanel({
   formRef,
   selectRef,
+  submissionState,
+  allowedTransitions,
   action,
   rationale,
   isSaving,
   error,
+  needsRefresh,
+  isRefreshing,
   status,
   inSheet,
   onActionChange,
   onRationaleChange,
+  onRefresh,
   onSubmit,
 }: ReviewDecisionPanelProps) {
+  const allowedOptions = getAllowedDecisionOptions(allowedTransitions);
+  const commentOnly = allowedOptions.length === 1 && allowedOptions[0][0] === 'comment_only';
+  const selectedAction = commentOnly ? 'comment_only' : action;
+
+  if (allowedOptions.length === 0) {
+    return (
+      <section
+        aria-labelledby={inSheet ? undefined : 'staff-decision-title'}
+        aria-label={inSheet ? STAFF_REVIEW.reviewDecision : undefined}
+        data-testid="staff-decision-panel"
+        className={inSheet ? 'flex min-w-0 flex-col gap-3' : 'flex min-w-0 flex-col gap-3 rounded-panel bg-surface p-5'}
+      >
+        {!inSheet && (
+          <h2 id="staff-decision-title" className="text-heading font-bold text-text">
+            {STAFF_REVIEW.reviewDecision}
+          </h2>
+        )}
+        <div
+          role="status"
+          data-testid="decision-closed-round-notice"
+          className="flex items-start gap-2.5 rounded-card bg-wash p-3 text-label text-text"
+        >
+          <Lock aria-hidden className="mt-0.5 size-4 shrink-0 text-muted" />
+          <p>{getClosedRoundDecisionNotice(submissionState)}</p>
+        </div>
+      </section>
+    );
+  }
+
   return (
     <form
       ref={formRef}
@@ -301,19 +389,30 @@ export function ReviewDecisionPanel({
         </h2>
       )}
 
+      {commentOnly && (
+        <div
+          role="status"
+          data-testid="review-decision-locked-notice"
+          className="flex items-start gap-2.5 rounded-card bg-wash p-3 text-label text-text"
+        >
+          <Lock aria-hidden className="mt-0.5 size-4 shrink-0 text-muted" />
+          <p>{getDecisionLockedNotice(submissionState)}</p>
+        </div>
+      )}
+
       <fieldset disabled={isSaving} className="flex min-w-0 flex-col gap-4">
         <label className="block text-label font-semibold text-text">
           Outcome
           <select
             ref={selectRef}
-            value={action}
+            value={selectedAction}
             required
             onChange={(event) => onActionChange(event.target.value as ReviewDecisionAction | '')}
             data-testid="select-review-decision"
             className={SELECT_CLASS}
           >
-            <option value="">Choose an outcome</option>
-            {REVIEW_DECISION_OPTIONS.map(([value, label]) => (
+            {!commentOnly && <option value="">Choose an outcome</option>}
+            {allowedOptions.map(([value, label]) => (
               <option key={value} value={value}>
                 {label}
               </option>
@@ -321,7 +420,7 @@ export function ReviewDecisionPanel({
           </select>
         </label>
 
-        {action === 'staff_accepted' && (
+        {selectedAction === 'staff_accepted' && (
           <div className="flex items-start gap-2.5 rounded-card bg-wash p-3 text-label text-text">
             <AlertTriangle aria-hidden className="mt-0.5 size-5 shrink-0 text-text" />
             <p>{STAFF_REVIEW.acceptWarning}</p>
@@ -336,6 +435,7 @@ export function ReviewDecisionPanel({
             minLength={3}
             maxLength={2000}
             value={rationale}
+            placeholder={commentOnly ? STAFF_REVIEW.commentOnlyPlaceholder : undefined}
             onChange={(event) => onRationaleChange(event.target.value)}
             data-testid="input-review-decision-rationale"
             className={TEXTAREA_CLASS}
@@ -344,7 +444,7 @@ export function ReviewDecisionPanel({
 
         <Button
           type="submit"
-          isDisabled={isSaving || !action || rationale.trim().length < 3}
+          isDisabled={isSaving || !selectedAction || rationale.trim().length < 3}
           data-testid="btn-record-review-decision"
           className="w-full"
         >
@@ -353,9 +453,19 @@ export function ReviewDecisionPanel({
       </fieldset>
 
       {error && (
-        <p role="alert" className="rounded-card bg-wash p-3 text-label text-danger">
-          {error}
-        </p>
+        <div
+          role="alert"
+          data-testid="decision-error-alert"
+          className="flex flex-col items-start gap-2.5 rounded-card bg-wash p-3 text-label text-danger"
+        >
+          <p>{error}</p>
+          {needsRefresh && onRefresh && (
+            <Button size="small" onPress={onRefresh} isDisabled={isRefreshing}>
+              <RefreshCw aria-hidden className="size-4" />
+              {STAFF_REVIEW.refresh}
+            </Button>
+          )}
+        </div>
       )}
       {status && (
         <p role="status" className="text-label font-semibold text-accent">

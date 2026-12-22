@@ -1,3 +1,4 @@
+import { mapDecisionActionToTrigger, type SubmissionTransitionTrigger } from '../../domain/submissionStateMachine';
 import type {
   DrawingFeedbackReference,
   FeedbackEntityType,
@@ -8,8 +9,11 @@ import type {
   StructuredFeedbackCategory,
   StructuredFeedbackItem,
   SubmissionReviewDecisionRecord,
+  SubmissionWorkflowState,
 } from '../../domain/submissionWorkflowSchemas';
+import { ApiRequestError } from '../../services/apiClient';
 import type { StatusTone } from '../components/StatusChip';
+import { STAFF_REVIEW } from '../copy/terms';
 import { groupByStep, STEP_OF_FEEDBACK_SECTION, stepName } from '../editor/steps';
 
 export type PinFeedbackInput = {
@@ -160,11 +164,88 @@ export function countActiveExtraFilters(filter: StaffQueueFilterInput): number {
   return count;
 }
 
-export const REVIEW_DECISION_OPTIONS: ReadonlyArray<readonly [ReviewDecisionAction, string]> = [
+const REVIEW_DECISION_OPTIONS: ReadonlyArray<readonly [ReviewDecisionAction, string]> = [
   ['comment_only', 'Leave a comment'],
   ['revision_requested', 'Request changes'],
   ['staff_accepted', 'Accept technical review'],
 ];
+
+export function isTerminalSubmissionState(state: SubmissionWorkflowState): boolean {
+  return state === 'withdrawn' || state === 'superseded' || state === 'archived';
+}
+
+export function getAllowedDecisionOptions(
+  allowedTransitions: readonly SubmissionTransitionTrigger[],
+): ReadonlyArray<readonly [ReviewDecisionAction, string]> {
+  return REVIEW_DECISION_OPTIONS.filter(([action]) => allowedTransitions.includes(mapDecisionActionToTrigger(action)));
+}
+
+export function getDecisionLockedNotice(state: SubmissionWorkflowState): string {
+  if (state === 'revision_requested') return STAFF_REVIEW.decisionLockedRevision;
+  return STAFF_REVIEW.decisionLockedAccepted;
+}
+
+export function getClosedRoundDecisionNotice(state: SubmissionWorkflowState): string {
+  if (state === 'withdrawn') return STAFF_REVIEW.closedWithdrawnDecision;
+  if (state === 'superseded') return STAFF_REVIEW.closedSupersededDecision;
+  return STAFF_REVIEW.closedArchivedDecision;
+}
+
+export function getClosedRoundFeedbackNotice(state: SubmissionWorkflowState): string {
+  if (state === 'withdrawn') return STAFF_REVIEW.closedWithdrawnFeedback;
+  if (state === 'superseded') return STAFF_REVIEW.closedSupersededFeedback;
+  return STAFF_REVIEW.closedArchivedFeedback;
+}
+
+export function classifyReviewApiError(
+  err: unknown,
+  context: 'action' | 'feedback' | 'decision',
+  fallback: string,
+): {
+  kind: 'conflict' | 'invalid_transition' | 'missing_rationale' | 'generic';
+  message: string;
+  needsRefresh: boolean;
+} {
+  if (err instanceof ApiRequestError) {
+    if (err.code === 'CONFLICT') {
+      return {
+        kind: 'conflict',
+        message: STAFF_REVIEW.conflictBanner,
+        needsRefresh: true,
+      };
+    }
+    if (err.code === 'INVALID_TRANSITION') {
+      const message =
+        context === 'decision'
+          ? STAFF_REVIEW.invalidTransitionDecision
+          : context === 'feedback'
+            ? STAFF_REVIEW.invalidTransitionFeedback
+            : STAFF_REVIEW.invalidTransitionAction;
+      return {
+        kind: 'invalid_transition',
+        message,
+        needsRefresh: true,
+      };
+    }
+    if (err.code === 'MISSING_RATIONALE') {
+      return {
+        kind: 'missing_rationale',
+        message: STAFF_REVIEW.missingRationale,
+        needsRefresh: false,
+      };
+    }
+    return {
+      kind: 'generic',
+      message: err.status === 409 ? fallback : err.message,
+      needsRefresh: false,
+    };
+  }
+  return {
+    kind: 'generic',
+    message: err instanceof Error && context === 'action' ? err.message : fallback,
+    needsRefresh: false,
+  };
+}
 
 export function formatDecisionLabel(decision: SubmissionReviewDecisionRecord['decision']): string {
   switch (decision) {

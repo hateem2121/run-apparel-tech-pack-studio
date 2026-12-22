@@ -293,3 +293,124 @@ test('Staff review workspace pins measurement and drawing notes, verifies custom
   await archiveDialog.getByRole('button', { name: 'Archive round' }).click();
   await expect(page.getByTestId('review-workspace-state-badge')).toContainText(/Archived/i, { timeout: 10_000 });
 });
+
+test('Review rail gates decisions by allowedTransitions, closes terminal rounds, and routes HTTP 409 error codes on desktop and phone', async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const isCompact = (page.viewportSize()?.width ?? 1280) < 1024;
+  const { pack, sub1, sub2 } = await seedTwoRounds(page, 'Transition Guard Anorak');
+
+  // Accept sub2 via API so we can test staff_accepted state
+  const startRes = await page.request.post(`/api/v1/submissions/${sub2.id}/start-review`, {
+    headers: devHeaders('run_staff'),
+    data: {},
+  });
+  expect(startRes.ok(), await startRes.text()).toBe(true);
+  const acceptRes = await page.request.post(`/api/v1/submissions/${sub2.id}/decisions`, {
+    headers: devHeaders('run_staff'),
+    data: {
+      decision: 'staff_accepted',
+      rationale: 'Accepted for proto sample stage.',
+      idempotencyKey: `rw5-accept-${sub2.id}`,
+    },
+  });
+  expect(acceptRes.ok(), await acceptRes.text()).toBe(true);
+
+  await signInAs(page, 'run_staff');
+
+  // 1. On staff_accepted round: Outcome offers ONLY Leave a comment + shows lock notice (desktop & phone sheet)
+  await page.goto(`/review-queue/${sub2.id}`);
+  await expect(page.locator(WORKSPACE)).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId('btn-header-add-feedback')).toBeVisible();
+  await expect(page.getByTestId('btn-header-review-decision')).toBeVisible();
+
+  if (isCompact) {
+    await page.getByTestId('btn-header-review-decision').click();
+    await expect(page.getByRole('dialog', { name: 'Review decision', exact: true })).toBeVisible();
+  }
+  const decisionSelect = page.getByTestId('select-review-decision');
+  await expect(decisionSelect.locator('option')).toHaveCount(1);
+  await expect(decisionSelect.locator('option').first()).toHaveText('Leave a comment');
+  await expect(page.getByTestId('review-decision-locked-notice')).toContainText(/not factory approved/i);
+
+  // 2. Simulated HTTP 409 INVALID_TRANSITION shows plain-language recovery copy + Refresh, NEVER teammate conflict banner or raw state
+  await page.route(`**/api/v1/submissions/${sub2.id}/decisions`, async (route) => {
+    await route.fulfill({
+      status: 409,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        error: 'Invalid state transition: cannot execute "request_revision" from state "staff_accepted".',
+        code: 'INVALID_TRANSITION',
+      }),
+    });
+  });
+  await page.getByTestId('input-review-decision-rationale').fill('Testing invalid transition error routing.');
+  await page.getByTestId('btn-record-review-decision').click();
+  const invalidAlert = page.getByTestId('decision-error-alert');
+  await expect(invalidAlert).toBeVisible({ timeout: 10_000 });
+  await expect(invalidAlert).toContainText(/changed state/i);
+  await expect(invalidAlert).not.toContainText(/request_revision|staff_accepted/);
+  await expect(invalidAlert.getByRole('button', { name: 'Refresh' })).toBeVisible();
+  await expect(page.getByTestId('review-conflict-banner')).toHaveCount(0);
+  await page.unroute(`**/api/v1/submissions/${sub2.id}/decisions`);
+
+  // 3. Simulated HTTP 409 CONFLICT displays the teammate concurrency conflict banner with Refresh
+  await page.route(`**/api/v1/submissions/${sub2.id}/decisions`, async (route) => {
+    await route.fulfill({
+      status: 409,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        error: 'Submission state version conflict',
+        code: 'CONFLICT',
+      }),
+    });
+  });
+  await page.getByTestId('btn-record-review-decision').click();
+  if (isCompact) {
+    await page.keyboard.press('Escape');
+  }
+  const conflictBanner = page.getByTestId('review-conflict-banner');
+  await expect(conflictBanner).toBeVisible({ timeout: 10_000 });
+  await expect(conflictBanner).toContainText(/Someone else updated this round/i);
+  await expect(conflictBanner.getByRole('button', { name: 'Refresh' })).toBeVisible();
+  await page.unroute(`**/api/v1/submissions/${sub2.id}/decisions`);
+
+  // 4. On superseded round (sub1): header hides shortcuts, panels show closed-round cards, pinning disabled, POST /feedback -> 409 INVALID_TRANSITION
+  await page.goto(`/review-queue/${sub1.id}`);
+  await expect(page.locator(WORKSPACE)).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId('review-workspace-state-badge')).toContainText(/Replaced|Superseded/i);
+  await expect(page.getByTestId('btn-header-add-feedback')).toHaveCount(0);
+  await expect(page.getByTestId('btn-header-review-decision')).toHaveCount(0);
+
+  if (isCompact) {
+    await page.getByRole('button', { name: /Notes & history/i }).click();
+    await expect(page.getByRole('dialog', { name: 'Notes & history', exact: true })).toBeVisible();
+  }
+  await expect(page.getByTestId('feedback-closed-round-notice')).toBeVisible();
+  await expect(page.getByTestId('decision-closed-round-notice')).toBeVisible();
+  await expect(page.getByTestId('select-review-decision')).toHaveCount(0);
+
+  if (isCompact) {
+    await page.keyboard.press('Escape');
+    await page.getByLabel('Review section').selectOption('measurements');
+  } else {
+    await page.getByTestId('review-nav-measurements').click();
+  }
+  const firstPom = pack.pointsOfMeasure[0];
+  await expect(page.getByTestId(`btn-pin-pom-${firstPom.pomCode}`)).toBeDisabled();
+
+  const fbRes = await page.request.post(`/api/v1/submissions/${sub1.id}/feedback`, {
+    headers: devHeaders('run_staff'),
+    data: {
+      category: 'general_technical_observation',
+      priority: 'normal',
+      sectionId: 'general',
+      entityType: 'none',
+      description: 'Should fail on superseded round.',
+    },
+  });
+  expect(fbRes.status()).toBe(409);
+  const fbBody = (await fbRes.json()) as { code?: string };
+  expect(fbBody.code).toBe('INVALID_TRANSITION');
+});

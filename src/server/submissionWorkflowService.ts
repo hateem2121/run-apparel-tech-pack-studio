@@ -2773,6 +2773,16 @@ export class SubmissionWorkflowService {
 
     const input = CreateFeedbackRequestSchema.parse(rawInput);
     const { summary, immutablePayloadJson } = await this.authorizeSubmissionRead(actor, submissionId);
+    if (
+      summary.submissionState === 'withdrawn' ||
+      summary.submissionState === 'superseded' ||
+      summary.submissionState === 'archived'
+    ) {
+      throw new InvalidWorkflowTransitionError(
+        `Cannot add structured feedback to a submission in state "${summary.submissionState}".`,
+        'INVALID_TRANSITION',
+      );
+    }
     const snapshotProject = migrateProjectSchema(JSON.parse(immutablePayloadJson));
 
     // Validate drawing reference exists in the frozen snapshot (NEVER mutates drawing geometry)

@@ -639,6 +639,24 @@ export const STAFF_REVIEW = {
   noDecisionsYet: 'No review decisions have been saved yet.',
   compareEmpty: 'Compare two rounds once this pack has at least two sent copies.',
   drawingPinHelp: 'Click anywhere on the drawing to pin a note. The customer drawing stays untouched.',
+  closedDrawingHelp: 'This round is closed. Past review pins stay here to read, but you cannot add new pins.',
+  decisionLockedAccepted:
+    'This round is staff accepted, not factory approved. Final choices are closed. Only follow-up notes are open.',
+  decisionLockedRevision:
+    'Changes were asked for on this round. Final choices are closed. Only follow-up notes are open.',
+  commentOnlyPlaceholder: 'Add a follow-up note for the customer or team…',
+  closedWithdrawnDecision: 'The customer withdrew this round. Review choices are now closed.',
+  closedSupersededDecision: 'A newer round replaced this one. Review choices are now closed.',
+  closedArchivedDecision: 'This round is archived. Review choices are now closed. Past records stay saved.',
+  closedWithdrawnFeedback: 'The customer withdrew this round. You cannot add new notes. Past notes stay saved.',
+  closedSupersededFeedback: 'A newer round replaced this one. You cannot add new notes. Past notes stay saved.',
+  closedArchivedFeedback: 'This round is archived. You cannot add new notes. Past notes stay saved.',
+  conflictBanner: 'Someone else updated this round. Refresh to see the latest status before you try again.',
+  invalidTransitionAction: 'This round changed state, so that step is not open now. Refresh to see the latest status.',
+  invalidTransitionDecision:
+    'This round changed state, so that choice is not open now. Refresh to see the latest options.',
+  invalidTransitionFeedback: 'This round is closed to new notes now. Refresh to see its latest status.',
+  missingRationale: 'Write a short reason of at least 3 letters before you save.',
 } as const;
 
 /** The words on the Projects home. */

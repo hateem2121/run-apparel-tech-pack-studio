@@ -16,7 +16,7 @@ import type {
   SubmissionReviewDecisionRecord,
 } from '../../domain/submissionWorkflowSchemas';
 import type { ValidationReadinessReport } from '../../domain/validationEngine';
-import { ApiRequestError, techPackApiClient } from '../../services/apiClient';
+import { techPackApiClient } from '../../services/apiClient';
 import { downloadBase64File } from '../../services/browserDownload';
 import type { ActorIdentity } from '../../services/contracts';
 import { Button } from '../components/Button';
@@ -35,6 +35,9 @@ import {
 } from './ReviewActionRail';
 import { ReviewSnapshotPanels } from './ReviewSnapshotPanels';
 import {
+  classifyReviewApiError,
+  getAllowedDecisionOptions,
+  isTerminalSubmissionState,
   keyForSaveAttempt,
   type PinFeedbackInput,
   REVIEW_SECTIONS,
@@ -77,6 +80,7 @@ export function StaffReviewWorkspacePage({
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [conflictBanner, setConflictBanner] = useState<string | null>(null);
+  const [stateRecoveryBanner, setStateRecoveryBanner] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<ReviewSectionTab>('overview');
   const [compactSheet, setCompactSheet] = useState<'feedback' | 'decision' | 'notes' | null>(null);
   const [archiveDialogOpen, setArchiveDialogOpen] = useState(false);
@@ -101,6 +105,7 @@ export function StaffReviewWorkspacePage({
   const [fbCorrection, setFbCorrection] = useState('');
   const [isCreatingFeedback, setIsCreatingFeedback] = useState(false);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
+  const [feedbackNeedsRefresh, setFeedbackNeedsRefresh] = useState(false);
   const [feedbackStatus, setFeedbackStatus] = useState<string | null>(null);
 
   // Review Decision State
@@ -108,6 +113,7 @@ export function StaffReviewWorkspacePage({
   const [decisionRationale, setDecisionRationale] = useState('');
   const [isRecordingDecision, setIsRecordingDecision] = useState(false);
   const [decisionError, setDecisionError] = useState<string | null>(null);
+  const [decisionNeedsRefresh, setDecisionNeedsRefresh] = useState(false);
   const [decisionStatus, setDecisionStatus] = useState<string | null>(null);
   const [isTransitioning, setIsTransitioning] = useState(false);
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
@@ -119,6 +125,11 @@ export function StaffReviewWorkspacePage({
       const res = await techPackApiClient.getSubmissionDetail(submissionId);
       setDetail(res);
       setConflictBanner(null);
+      setStateRecoveryBanner(null);
+      setFeedbackError(null);
+      setFeedbackNeedsRefresh(false);
+      setDecisionError(null);
+      setDecisionNeedsRefresh(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'We could not open this sent copy.');
     } finally {
@@ -131,11 +142,18 @@ export function StaffReviewWorkspacePage({
   }, [loadDetail]);
 
   const handleActionConflict = (err: unknown, fallback: string) => {
-    if (err instanceof ApiRequestError && err.status === 409) {
-      setConflictBanner('Someone else updated this round. Refresh to see the latest status before trying again.');
+    const classified = classifyReviewApiError(err, 'action', fallback);
+    if (classified.kind === 'conflict') {
+      setStateRecoveryBanner(null);
+      setConflictBanner(classified.message);
       return;
     }
-    onStatusMessage?.('error', err instanceof Error ? err.message : fallback);
+    if (classified.kind === 'invalid_transition') {
+      setConflictBanner(null);
+      setStateRecoveryBanner(classified.message);
+      return;
+    }
+    onStatusMessage?.('error', classified.message);
   };
 
   const focusDesktopForm = (form: HTMLFormElement | null, field: HTMLElement | null) => {
@@ -169,7 +187,7 @@ export function StaffReviewWorkspacePage({
   };
 
   const pinFeedbackTarget = (params: PinFeedbackInput) => {
-    if (isCreatingFeedback) return;
+    if (isCreatingFeedback || (detail && isTerminalSubmissionState(detail.submission.submissionState))) return;
     setFbCategory(params.category);
     setFbSection(params.sectionId);
     setFbEntityType(params.entityType);
@@ -238,9 +256,17 @@ export function StaffReviewWorkspacePage({
 
   const handleCreateFeedback = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!detail || isCreatingFeedback || fbDescription.trim().length < 3) return;
+    if (
+      !detail ||
+      isCreatingFeedback ||
+      isTerminalSubmissionState(detail.submission.submissionState) ||
+      fbDescription.trim().length < 3
+    ) {
+      return;
+    }
     setIsCreatingFeedback(true);
     setFeedbackError(null);
+    setFeedbackNeedsRefresh(false);
     setFeedbackStatus(null);
     const input = {
       category: fbCategory,
@@ -275,11 +301,24 @@ export function StaffReviewWorkspacePage({
       clearFeedbackTarget();
       setFeedbackStatus('Feedback saved.');
     } catch (err) {
-      setFeedbackError(
-        err instanceof ApiRequestError
-          ? err.message
-          : 'We could not confirm that the feedback saved. Try Save feedback again.',
+      const classified = classifyReviewApiError(
+        err,
+        'feedback',
+        'We could not confirm that the feedback saved. Try Save feedback again.',
       );
+      if (classified.kind === 'conflict') {
+        setStateRecoveryBanner(null);
+        setConflictBanner(classified.message);
+        setFeedbackError(null);
+        setFeedbackNeedsRefresh(false);
+      } else if (classified.kind === 'invalid_transition') {
+        setConflictBanner(null);
+        setFeedbackError(classified.message);
+        setFeedbackNeedsRefresh(true);
+      } else {
+        setFeedbackError(classified.message);
+        setFeedbackNeedsRefresh(false);
+      }
     } finally {
       setIsCreatingFeedback(false);
     }
@@ -311,14 +350,25 @@ export function StaffReviewWorkspacePage({
 
   const handleRecordDecision = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!detail || isRecordingDecision || !decisionAction || decisionRationale.trim().length < 3) {
+    if (!detail || isRecordingDecision || decisionRationale.trim().length < 3) {
+      return;
+    }
+    const allowedOptions = getAllowedDecisionOptions(detail.allowedTransitions);
+    const resolvedAction: ReviewDecisionAction | '' =
+      allowedOptions.length === 1
+        ? allowedOptions[0][0]
+        : allowedOptions.some(([value]) => value === decisionAction)
+          ? decisionAction
+          : '';
+    if (!resolvedAction) {
       return;
     }
     setIsRecordingDecision(true);
     setDecisionError(null);
+    setDecisionNeedsRefresh(false);
     setDecisionStatus(null);
     const input = {
-      decision: decisionAction,
+      decision: resolvedAction,
       rationale: decisionRationale.trim(),
       associatedFeedbackIds: detail.feedbackItems.map((feedback) => feedback.id),
       expectedStateVersion: detail.submission.stateVersion,
@@ -347,16 +397,28 @@ export function StaffReviewWorkspacePage({
       await loadDetail();
       setDecisionStatus('Decision saved.');
     } catch (err) {
-      if (err instanceof ApiRequestError && err.status === 409) {
-        setConflictBanner(
-          'Someone else updated this round. Refresh to see the latest status before saving your decision.',
-        );
-      }
-      setDecisionError(
-        err instanceof ApiRequestError
-          ? err.message
-          : 'We could not confirm that the decision saved. Try Save decision again.',
+      const classified = classifyReviewApiError(
+        err,
+        'decision',
+        'We could not confirm that the decision saved. Try Save decision again.',
       );
+      if (classified.kind === 'conflict') {
+        setStateRecoveryBanner(null);
+        setConflictBanner(classified.message);
+        setDecisionError(null);
+        setDecisionNeedsRefresh(false);
+      } else if (classified.kind === 'invalid_transition') {
+        setConflictBanner(null);
+        setDecisionError(classified.message);
+        setDecisionNeedsRefresh(true);
+      } else if (classified.kind === 'missing_rationale') {
+        setConflictBanner(null);
+        setDecisionError(classified.message);
+        setDecisionNeedsRefresh(false);
+      } else {
+        setDecisionError(classified.message);
+        setDecisionNeedsRefresh(false);
+      }
     } finally {
       setIsRecordingDecision(false);
     }
@@ -431,6 +493,14 @@ export function StaffReviewWorkspacePage({
   } = detail;
 
   const canStartReview = allowedTransitions.includes('start_technical_review');
+  const isClosedRound = isTerminalSubmissionState(submission.submissionState);
+  const allowedDecisionOptions = getAllowedDecisionOptions(allowedTransitions);
+  const effectiveDecisionAction: ReviewDecisionAction | '' =
+    allowedDecisionOptions.length === 1
+      ? allowedDecisionOptions[0][0]
+      : allowedDecisionOptions.some(([value]) => value === decisionAction)
+        ? decisionAction
+        : '';
 
   const downloadsControl = (
     <details className="rounded-card bg-wash px-3 py-1">
@@ -469,6 +539,8 @@ export function StaffReviewWorkspacePage({
   const feedbackComposerProps = {
     formRef: feedbackFormRef,
     descriptionRef: feedbackDescRef,
+    submissionState: submission.submissionState,
+    isClosedRound,
     section: fbSection,
     category: fbCategory,
     priority: fbPriority,
@@ -477,6 +549,8 @@ export function StaffReviewWorkspacePage({
     correction: fbCorrection,
     isSaving: isCreatingFeedback,
     error: feedbackError,
+    needsRefresh: feedbackNeedsRefresh,
+    isRefreshing: isLoading,
     status: feedbackStatus,
     onSectionChange: setFbSection,
     onCategoryChange: setFbCategory,
@@ -484,19 +558,25 @@ export function StaffReviewWorkspacePage({
     onDescriptionChange: setFbDescription,
     onCorrectionChange: setFbCorrection,
     onClearTarget: clearFeedbackTarget,
+    onRefresh: () => void loadDetail(),
     onSubmit: handleCreateFeedback,
   };
 
   const decisionPanelProps = {
     formRef: decisionFormRef,
     selectRef: decisionSelectRef,
-    action: decisionAction,
+    submissionState: submission.submissionState,
+    allowedTransitions,
+    action: effectiveDecisionAction,
     rationale: decisionRationale,
     isSaving: isRecordingDecision,
     error: decisionError,
+    needsRefresh: decisionNeedsRefresh,
+    isRefreshing: isLoading,
     status: decisionStatus,
     onActionChange: setDecisionAction,
     onRationaleChange: setDecisionRationale,
+    onRefresh: () => void loadDetail(),
     onSubmit: handleRecordDecision,
   };
 
@@ -552,13 +632,17 @@ export function StaffReviewWorkspacePage({
               {STAFF_REVIEW.startReview}
             </Button>
           )}
-          <Button size="small" onPress={openFeedbackTarget}>
-            <MessageSquarePlus aria-hidden className="size-4" />
-            {STAFF_REVIEW.addFeedback}
-          </Button>
-          <Button size="small" onPress={openDecisionTarget}>
-            {STAFF_REVIEW.reviewDecision}
-          </Button>
+          {!isClosedRound && (
+            <>
+              <Button size="small" data-testid="btn-header-add-feedback" onPress={openFeedbackTarget}>
+                <MessageSquarePlus aria-hidden className="size-4" />
+                {STAFF_REVIEW.addFeedback}
+              </Button>
+              <Button size="small" data-testid="btn-header-review-decision" onPress={openDecisionTarget}>
+                {STAFF_REVIEW.reviewDecision}
+              </Button>
+            </>
+          )}
           {compact && (
             <Button size="small" variant="quiet" onPress={() => setCompactSheet('notes')}>
               <MessagesSquare aria-hidden className="size-4" />
@@ -568,13 +652,28 @@ export function StaffReviewWorkspacePage({
         </div>
       </header>
 
-      {/* Conflict / Error Banners */}
+      {/* Conflict / State Recovery / Error Banners */}
       {conflictBanner && (
         <div
           role="alert"
+          data-testid="review-conflict-banner"
           className="flex flex-wrap items-center justify-between gap-3 rounded-panel bg-wash p-4 text-label text-danger"
         >
           <span>{conflictBanner}</span>
+          <Button size="small" onPress={() => void loadDetail()} isDisabled={isLoading}>
+            <RefreshCw aria-hidden className="size-4" />
+            {STAFF_REVIEW.refresh}
+          </Button>
+        </div>
+      )}
+
+      {stateRecoveryBanner && (
+        <div
+          role="alert"
+          data-testid="review-transition-banner"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-panel bg-wash p-4 text-label text-text"
+        >
+          <span>{stateRecoveryBanner}</span>
           <Button size="small" onPress={() => void loadDetail()} isDisabled={isLoading}>
             <RefreshCw aria-hidden className="size-4" />
             {STAFF_REVIEW.refresh}
@@ -652,6 +751,7 @@ export function StaffReviewWorkspacePage({
             siblingSubmissions={siblingSubmissions}
             feedbackItems={feedbackItems}
             pendingDrawingRef={fbDrawingRef}
+            canPinFeedback={!isClosedRound}
             onPinFeedback={pinFeedbackTarget}
             onDownloadFrozenAsset={(assetId) => void handleDownloadFrozenAsset(assetId)}
           />
@@ -719,6 +819,12 @@ export function StaffReviewWorkspacePage({
                 onAssignToMe={() => void handleAssignToMe()}
                 onRequestArchive={() => setArchiveDialogOpen(true)}
               />
+              {isClosedRound && (
+                <>
+                  <FeedbackComposerPanel {...feedbackComposerProps} />
+                  <ReviewDecisionPanel {...decisionPanelProps} />
+                </>
+              )}
               <FeedbackListPanel
                 feedbackItems={feedbackItems}
                 verifyingId={verifyingId}
