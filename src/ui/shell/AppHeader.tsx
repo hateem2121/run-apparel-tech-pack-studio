@@ -1,4 +1,4 @@
-import { ChevronDown, HelpCircle, Menu as MenuIcon, Plus, SunMoon, X } from 'lucide-react';
+import { Bell, ChevronDown, HelpCircle, Menu as MenuIcon, Plus, SunMoon, User, X } from 'lucide-react';
 import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { Button } from '../components/Button';
 import { DeferredMenu } from '../components/DeferredMenu';
@@ -181,6 +181,35 @@ export function AppHeader(props: AppHeaderProps) {
     </>
   );
 
+  const isSignedOut = unreadAlerts === null && !onSignOut && accountLabel === 'Sign in';
+  const isSampleAccount = !isSignedOut && accountLabel !== 'Account';
+  const alertsAriaLabel = unreadAlerts !== null && unreadAlerts > 0 ? `Alerts, ${unreadAlerts} unread` : 'Alerts';
+  const alertsTitle = unreadAlerts !== null && unreadAlerts > 0 ? `Alerts (${unreadAlerts})` : 'Alerts';
+
+  const accountMenuItems = [
+    {
+      id: 'account',
+      textValue: isSampleAccount ? `Account (${accountLabel})` : 'Account',
+      content: isSampleAccount ? (
+        <span className="flex min-w-0 flex-col">
+          <span>Account</span>
+          <span className="truncate text-meta font-normal text-muted">{accountLabel}</span>
+        </span>
+      ) : (
+        'Account'
+      ),
+    },
+    ...(onSignOut
+      ? [
+          {
+            id: 'sign_out',
+            textValue: 'Sign out',
+            content: 'Sign out',
+          },
+        ]
+      : []),
+  ];
+
   const actions = (
     <>
       <DeferredMenu
@@ -232,20 +261,64 @@ export function AppHeader(props: AppHeaderProps) {
         <Button
           variant="quiet"
           size="small"
-          onPress={onOpenAlerts}
+          aria-label={alertsAriaLabel}
+          title={alertsTitle}
+          onPress={() => {
+            setMenuOpen(false);
+            onOpenAlerts();
+          }}
           data-testid="btn-open-notifications"
-          className="whitespace-nowrap"
+          className="relative whitespace-nowrap"
         >
-          Alerts{unreadAlerts > 0 ? ` (${unreadAlerts})` : ''}
+          <Bell aria-hidden className="size-4 shrink-0" />
+          <span className="lg:hidden 2xl:inline">Alerts{unreadAlerts > 0 ? ` (${unreadAlerts})` : ''}</span>
+          {unreadAlerts > 0 && (
+            <span
+              aria-hidden="true"
+              data-testid="alerts-unread-badge"
+              className="pointer-events-none absolute top-1 right-1 hidden h-5 min-w-5 items-center justify-center rounded-full bg-text px-1 text-micro font-bold leading-none text-surface tabular-nums lg:inline-flex 2xl:hidden"
+            >
+              {unreadAlerts > 99 ? '99+' : unreadAlerts}
+            </span>
+          )}
         </Button>
       )}
-      <Button variant="quiet" size="small" onPress={onOpenAccount} className="whitespace-nowrap">
-        {accountLabel}
-      </Button>
-      {onSignOut && (
-        <Button variant="quiet" size="small" onPress={onSignOut} className="whitespace-nowrap">
-          Sign out
+      {isSignedOut ? (
+        <Button
+          variant="quiet"
+          size="small"
+          onPress={() => {
+            setMenuOpen(false);
+            onOpenAccount();
+          }}
+          className="whitespace-nowrap"
+        >
+          {accountLabel}
         </Button>
+      ) : (
+        <DeferredMenu
+          label="Account"
+          items={accountMenuItems}
+          onAction={(key) => {
+            setMenuOpen(false);
+            if (key === 'account') onOpenAccount();
+            else if (key === 'sign_out') onSignOut?.();
+          }}
+          trigger={
+            <Button
+              variant="quiet"
+              size="small"
+              aria-label={accountLabel}
+              title={accountLabel}
+              data-testid="btn-account-menu"
+              className="whitespace-nowrap lg:gap-1 lg:px-2.5 xl:gap-2 xl:px-3"
+            >
+              <User aria-hidden className="size-4 shrink-0" />
+              <span className="max-w-40 truncate lg:hidden xl:inline">{accountLabel}</span>
+              <ChevronDown aria-hidden className="size-4 shrink-0" />
+            </Button>
+          }
+        />
       )}
     </>
   );

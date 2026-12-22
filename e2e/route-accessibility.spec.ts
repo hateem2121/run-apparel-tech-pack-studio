@@ -52,6 +52,10 @@ test.describe('route titles, main focus, unauthorized h1, and save focus', () =>
 
     // Navigate to Account
     await header.getByRole('button', { name: /Sample:|Account/ }).click();
+    await page
+      .getByRole('menu', { name: /Sample:|Account/ })
+      .getByRole('menuitem', { name: /^Account/ })
+      .click();
     await expect(page).toHaveTitle(`Account - ${STUDIO_TITLE}`);
     await expect(page.locator('#main-content')).toBeFocused();
 
