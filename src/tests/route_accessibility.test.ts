@@ -17,6 +17,10 @@ test('computeDocumentTitle produces descriptive view-specific titles ending with
     `Templates - ${STUDIO_TITLE}`,
   );
   assert.equal(
+    computeDocumentTitle({ activeNav: 'materials', isStaffAuthorized: false }),
+    `Materials - ${STUDIO_TITLE}`,
+  );
+  assert.equal(
     computeDocumentTitle({ activeNav: 'active_spec', isStaffAuthorized: false }),
     `Editor - ${STUDIO_TITLE}`,
   );
@@ -76,7 +80,7 @@ test('computeDocumentTitle handles staff authorization and submission states', (
 });
 
 test('computeDocumentTitle shows Sign in on auth-gated views when unauthenticated', () => {
-  for (const activeNav of ['workspace', 'active_spec', 'review_queue', 'account'] as const) {
+  for (const activeNav of ['workspace', 'materials', 'active_spec', 'review_queue', 'account'] as const) {
     assert.equal(
       computeDocumentTitle({ activeNav, isStaffAuthorized: false, isAuthenticated: false }),
       `Sign in - ${STUDIO_TITLE}`,

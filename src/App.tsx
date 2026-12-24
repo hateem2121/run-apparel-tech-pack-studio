@@ -1940,10 +1940,10 @@ function StudioApp() {
               </div>
             )}
 
-            {activeNav === 'materials' && (
+            {activeNav === 'materials' && activeActor && (
               <div className="rounded-panel bg-surface p-2 text-text sm:p-4">
                 <MaterialLibraryHub
-                  activeActor={activeActor || DEV_FIXTURE_IDENTITIES.customer_alpha}
+                  activeActor={activeActor}
                   onOpenProject={(projectId) => {
                     void handleOpenProject(projectId);
                   }}

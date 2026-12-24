@@ -22,16 +22,7 @@ import type {
   LibraryMaterialSpec,
   LibraryWhereUsedEntry,
 } from '../../domain/materialLibrarySchemas';
-import {
-  createMissingTraceableNumber,
-  createMissingTraceableString,
-  createUserTraceableNumber,
-  createUserTraceableString,
-  GARMENT_LAYER_LABELS,
-  type GarmentLayer,
-  TRIM_SUBTYPE_LABELS,
-  type TrimSubtype,
-} from '../../domain/schemas';
+import { GARMENT_LAYER_LABELS, type GarmentLayer, TRIM_SUBTYPE_LABELS, type TrimSubtype } from '../../domain/schemas';
 import { techPackApiClient } from '../../services/apiClient';
 import { blobToBase64, resolveUploadMimeType } from '../../services/browserUpload';
 import type { ActorIdentity } from '../../services/contracts';
@@ -39,48 +30,32 @@ import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { SearchField } from '../components/SearchField';
 import { StatusMessage } from '../components/StatusMessage';
-import { TextField } from '../components/TextField';
+import {
+  type ArchiveTarget,
+  LibraryArchiveConfirmDialog,
+  LibraryColorwayForm,
+  LibraryMaterialForm,
+} from '../editor/materials/LibraryAuthoringForm';
+import {
+  buildColorwaySpecFromDraft,
+  buildMaterialSpecFromDraft,
+  type ColorwayFormDraft,
+  draftFromColorwayRecord,
+  draftFromMaterialRecord,
+  emptyColorwayDraft,
+  emptyMaterialDraft,
+  type MaterialFormDraft,
+} from '../editor/materials/libraryAuthoring';
 import { MaterialLibraryImportDialog } from './MaterialLibraryImportDialog';
-import { getPrimarySwatchAssetId, resolveSwatchAssetUrl, SwatchUploader } from './SwatchUploader';
+import { getPrimarySwatchAssetId, resolveSwatchAssetUrl } from './SwatchUploader';
 
 type HubCategory = 'fabric' | 'trim' | 'colorway';
 type HubViewMode = 'grid' | 'table';
-
-type MaterialEditorDraft = {
-  materialCode: string;
-  materialName: string;
-  garmentLayer: GarmentLayer;
-  trimSubtype: TrimSubtype;
-  composition: string;
-  weightGsm: string;
-  supplierRef: string;
-  supplierMaterialCode: string;
-  defaultUnitCost: string;
-  currency: string;
-  moq: string;
-  leadTimeDays: string;
-  finishTreatment: string;
-  shrinkageNote: string;
-  placementUsage: string;
-  notes: string;
-  supportingAssetIds: string[];
-};
-
-type ColorwayEditorDraft = {
-  code: string;
-  name: string;
-  pantoneRef: string;
-  hexPreview: string;
-  notes: string;
-  supportingAssetIds: string[];
-};
 
 export type MaterialLibraryHubProps = {
   activeActor: ActorIdentity;
   onOpenProject?: (projectId: string) => void;
 };
-
-const now = () => new Date().toISOString();
 
 function formatCurrencyCost(cost?: number, currency?: string): string | null {
   if (cost === undefined || cost === null || !Number.isFinite(cost)) return null;
@@ -98,162 +73,6 @@ function formatSourcingLine(spec: LibraryMaterialSpec): string {
     parts.push(`${spec.leadTimeDays}d lead`);
   }
   return parts.join(' · ');
-}
-
-function emptyMaterialDraft(kind: 'fabric' | 'trim'): MaterialEditorDraft {
-  return {
-    materialCode: kind === 'trim' ? 'LIB-TRM-01' : 'LIB-FAB-01',
-    materialName: '',
-    garmentLayer: 'outer_shell',
-    trimSubtype: 'zipper',
-    composition: '',
-    weightGsm: '',
-    supplierRef: '',
-    supplierMaterialCode: '',
-    defaultUnitCost: '',
-    currency: 'USD',
-    moq: '',
-    leadTimeDays: '',
-    finishTreatment: '',
-    shrinkageNote: '',
-    placementUsage: '',
-    notes: '',
-    supportingAssetIds: [],
-  };
-}
-
-function draftFromMaterial(record: LibraryMaterialRecord): MaterialEditorDraft {
-  return {
-    materialCode: record.spec.materialCode,
-    materialName: record.spec.materialName,
-    garmentLayer: record.spec.garmentLayer ?? 'outer_shell',
-    trimSubtype: record.spec.trimSpecs?.subtype ?? 'hardware_other',
-    composition:
-      record.spec.compositionFibers.length > 0
-        ? record.spec.compositionFibers.map((f) => `${f.percentage}% ${f.fiberName}`).join(', ')
-        : (record.spec.compositionSummary.value ?? ''),
-    weightGsm: record.spec.weightSpec.value !== null ? String(record.spec.weightSpec.value) : '',
-    supplierRef: record.spec.supplierRef ?? '',
-    supplierMaterialCode: record.spec.supplierMaterialCode ?? '',
-    defaultUnitCost: record.spec.defaultUnitCost !== undefined ? String(record.spec.defaultUnitCost) : '',
-    currency: record.spec.currency ?? 'USD',
-    moq: record.spec.moq ?? '',
-    leadTimeDays: record.spec.leadTimeDays !== undefined ? String(record.spec.leadTimeDays) : '',
-    finishTreatment: record.spec.finishTreatment ?? '',
-    shrinkageNote: record.spec.shrinkageRequirement.value ?? '',
-    placementUsage: record.spec.placementUsage ?? '',
-    notes: record.spec.notes ?? '',
-    supportingAssetIds: [...(record.spec.supportingAssetIds ?? [])],
-  };
-}
-
-function buildMaterialSpec(
-  draft: MaterialEditorDraft,
-  kind: 'fabric' | 'trim',
-  actorId: string,
-  baseSpec?: LibraryMaterialSpec,
-): LibraryMaterialSpec {
-  const ts = now();
-  const parsedWeight = draft.weightGsm.trim() ? Number(draft.weightGsm.trim()) : null;
-  const weightSpec =
-    parsedWeight !== null && Number.isFinite(parsedWeight)
-      ? createUserTraceableNumber(parsedWeight, actorId, ts)
-      : (baseSpec?.weightSpec ?? createMissingTraceableNumber(actorId, ts));
-
-  const parsedCost = draft.defaultUnitCost.trim() ? Number(draft.defaultUnitCost.trim()) : undefined;
-  const parsedLead = draft.leadTimeDays.trim() ? Number.parseInt(draft.leadTimeDays.trim(), 10) : undefined;
-
-  const compText = draft.composition.trim();
-  const shrinkText = draft.shrinkageNote.trim();
-
-  return {
-    ...(baseSpec ?? {
-      materialClass: kind,
-      materialType: kind === 'trim' ? 'hardware_metal_plastic' : 'knit_fabric',
-      knitOrWoven: kind === 'trim' ? 'not_applicable' : 'knit',
-      structureDescription: '',
-      compositionFibers: [],
-      weightUnit: kind === 'trim' ? 'not_applicable' : 'gsm',
-      fullWidth: createMissingTraceableNumber(actorId, ts),
-      usableWidth: createMissingTraceableNumber(actorId, ts),
-      widthUnit: kind === 'trim' ? 'not_applicable' : 'cm',
-      colorOrShadeNote: '',
-      coatingOrLamination: '',
-      stretchProperties: '',
-      performanceProperties: '',
-      approvedAlternatives: [],
-      testingRequirements: '',
-      verificationStatus: 'unverified',
-    }),
-    materialCode: draft.materialCode.trim() || (kind === 'trim' ? 'LIB-TRM' : 'LIB-FAB'),
-    materialName: draft.materialName.trim() || (kind === 'trim' ? 'Library Trim' : 'Library Fabric'),
-    materialClass: kind,
-    garmentLayer: kind === 'fabric' ? draft.garmentLayer : undefined,
-    trimSpecs: kind === 'trim' ? { ...(baseSpec?.trimSpecs ?? {}), subtype: draft.trimSubtype } : undefined,
-    compositionSummary: compText
-      ? createUserTraceableString(compText, actorId, ts)
-      : createMissingTraceableString(actorId, ts),
-    weightSpec,
-    finishTreatment: draft.finishTreatment.trim(),
-    shrinkageRequirement: shrinkText
-      ? createUserTraceableString(shrinkText, actorId, ts)
-      : createMissingTraceableString(actorId, ts),
-    placementUsage: draft.placementUsage.trim(),
-    supplierRef: draft.supplierRef.trim(),
-    supplierMaterialCode: draft.supplierMaterialCode.trim(),
-    defaultUnitCost:
-      parsedCost !== undefined && Number.isFinite(parsedCost) && parsedCost >= 0 ? parsedCost : undefined,
-    currency: draft.currency.trim() ? draft.currency.trim().toUpperCase() : undefined,
-    moq: draft.moq.trim() || undefined,
-    leadTimeDays:
-      parsedLead !== undefined && Number.isFinite(parsedLead) && parsedLead >= 0 ? Math.trunc(parsedLead) : undefined,
-    supportingAssetIds: draft.supportingAssetIds,
-    notes: draft.notes.trim(),
-  };
-}
-
-function emptyColorwayDraft(): ColorwayEditorDraft {
-  return {
-    code: 'LIB-CW-01',
-    name: '',
-    pantoneRef: '',
-    hexPreview: '#1D1F1A',
-    notes: '',
-    supportingAssetIds: [],
-  };
-}
-
-function draftFromColorway(record: LibraryColorwayRecord): ColorwayEditorDraft {
-  return {
-    code: record.spec.code,
-    name: record.spec.name,
-    pantoneRef: record.spec.pantoneOrColorRef.value ?? '',
-    hexPreview: record.spec.hexPreview ?? '',
-    notes: record.spec.notes ?? '',
-    supportingAssetIds: [...(record.spec.supportingAssetIds ?? [])],
-  };
-}
-
-function buildColorwaySpec(
-  draft: ColorwayEditorDraft,
-  actorId: string,
-  baseSpec?: LibraryColorwaySpec,
-): LibraryColorwaySpec {
-  const ts = now();
-  const ref = draft.pantoneRef.trim();
-  const hex = /^#[0-9A-Fa-f]{6}$/.test(draft.hexPreview.trim()) ? draft.hexPreview.trim() : null;
-  return {
-    ...(baseSpec ?? {
-      status: 'active' as const,
-      notes: '',
-    }),
-    code: draft.code.trim() || 'LIB-CW',
-    name: draft.name.trim() || 'Library Colour',
-    pantoneOrColorRef: ref ? createUserTraceableString(ref, actorId, ts) : createMissingTraceableString(actorId, ts),
-    hexPreview: hex,
-    supportingAssetIds: draft.supportingAssetIds.length > 0 ? draft.supportingAssetIds : undefined,
-    notes: draft.notes.trim(),
-  };
 }
 
 export function MaterialLibraryHub({ activeActor, onOpenProject }: MaterialLibraryHubProps) {
@@ -285,9 +104,11 @@ export function MaterialLibraryHub({ activeActor, onOpenProject }: MaterialLibra
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingMaterial, setEditingMaterial] = useState<LibraryMaterialRecord | null>(null);
   const [editingColorway, setEditingColorway] = useState<LibraryColorwayRecord | null>(null);
-  const [materialDraft, setMaterialDraft] = useState<MaterialEditorDraft>(() => emptyMaterialDraft('fabric'));
-  const [colorwayDraft, setColorwayDraft] = useState<ColorwayEditorDraft>(() => emptyColorwayDraft());
+  const [materialDraft, setMaterialDraft] = useState<MaterialFormDraft>(() => emptyMaterialDraft('fabric'));
+  const [colorwayDraft, setColorwayDraft] = useState<ColorwayFormDraft>(() => emptyColorwayDraft());
   const [saving, setSaving] = useState(false);
+  const [archiveTarget, setArchiveTarget] = useState<ArchiveTarget | null>(null);
+  const [archiving, setArchiving] = useState(false);
 
   const loadCatalog = useCallback(async () => {
     setLoading(true);
@@ -417,12 +238,12 @@ export function MaterialLibraryHub({ activeActor, onOpenProject }: MaterialLibra
     if (selectedMaterial) {
       setEditingMaterial(selectedMaterial);
       setEditingColorway(null);
-      setMaterialDraft(draftFromMaterial(selectedMaterial));
+      setMaterialDraft(draftFromMaterialRecord(selectedMaterial));
       setEditorOpen(true);
     } else if (selectedColorway) {
       setEditingColorway(selectedColorway);
       setEditingMaterial(null);
-      setColorwayDraft(draftFromColorway(selectedColorway));
+      setColorwayDraft(draftFromColorwayRecord(selectedColorway));
       setEditorOpen(true);
     }
   };
@@ -432,7 +253,7 @@ export function MaterialLibraryHub({ activeActor, onOpenProject }: MaterialLibra
     setError(null);
     try {
       if (category === 'colorway') {
-        const spec = buildColorwaySpec(colorwayDraft, activeActor.userId, editingColorway?.spec);
+        const spec = buildColorwaySpecFromDraft(colorwayDraft, activeActor.userId, editingColorway?.spec);
         if (editingColorway) {
           const { colorway } = await techPackApiClient.updateLibraryColorway(editingColorway.id, spec);
           setStatusMessage(`Saved ${colorway.code} (v${colorway.version}).`);
@@ -443,7 +264,7 @@ export function MaterialLibraryHub({ activeActor, onOpenProject }: MaterialLibra
           setSelectedId(colorway.id);
         }
       } else {
-        const spec = buildMaterialSpec(materialDraft, category, activeActor.userId, editingMaterial?.spec);
+        const spec = buildMaterialSpecFromDraft(materialDraft, category, activeActor.userId, editingMaterial?.spec);
         if (editingMaterial) {
           const { material } = await techPackApiClient.updateLibraryMaterial(editingMaterial.id, spec);
           setStatusMessage(`Saved ${material.materialCode} (v${material.version}).`);
@@ -502,22 +323,64 @@ export function MaterialLibraryHub({ activeActor, onOpenProject }: MaterialLibra
   };
 
   const handleArchiveToggle = async () => {
+    if (selectedMaterial && !selectedMaterial.isArchived) {
+      setArchiveTarget({
+        id: selectedMaterial.id,
+        itemType: 'material',
+        kindLabel: selectedMaterial.materialClass === 'trim' ? 'trim' : 'fabric',
+        code: selectedMaterial.materialCode,
+        name: selectedMaterial.materialName,
+        whereUsedCount: selectedMaterial.whereUsedCount,
+        linkedDraftCount: selectedMaterial.linkedDraftCount,
+      });
+      return;
+    }
+    if (selectedColorway && !selectedColorway.isArchived) {
+      setArchiveTarget({
+        id: selectedColorway.id,
+        itemType: 'colorway',
+        kindLabel: 'colour',
+        code: selectedColorway.code,
+        name: selectedColorway.name,
+        whereUsedCount: selectedColorway.whereUsedCount,
+        linkedDraftCount: selectedColorway.linkedDraftCount,
+      });
+      return;
+    }
+
     setError(null);
     try {
       if (selectedMaterial) {
-        const nextArchived = !selectedMaterial.isArchived;
-        await techPackApiClient.archiveLibraryMaterial(selectedMaterial.id, nextArchived);
-        setStatusMessage(
-          nextArchived ? `Archived ${selectedMaterial.materialCode}.` : `Restored ${selectedMaterial.materialCode}.`,
-        );
+        await techPackApiClient.archiveLibraryMaterial(selectedMaterial.id, false);
+        setStatusMessage(`Restored ${selectedMaterial.materialCode}.`);
       } else if (selectedColorway) {
-        const nextArchived = !selectedColorway.isArchived;
-        await techPackApiClient.archiveLibraryColorway(selectedColorway.id, nextArchived);
-        setStatusMessage(nextArchived ? `Archived ${selectedColorway.code}.` : `Restored ${selectedColorway.code}.`);
+        await techPackApiClient.archiveLibraryColorway(selectedColorway.id, false);
+        setStatusMessage(`Restored ${selectedColorway.code}.`);
       }
       await loadCatalog();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update archive status.');
+    }
+  };
+
+  const handleConfirmArchive = async () => {
+    if (!archiveTarget) return;
+    setArchiving(true);
+    setError(null);
+    try {
+      if (archiveTarget.itemType === 'material') {
+        await techPackApiClient.archiveLibraryMaterial(archiveTarget.id, true);
+      } else {
+        await techPackApiClient.archiveLibraryColorway(archiveTarget.id, true);
+      }
+      const code = archiveTarget.code;
+      setArchiveTarget(null);
+      setStatusMessage(`Archived ${code}.`);
+      await loadCatalog();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to archive library item.');
+    } finally {
+      setArchiving(false);
     }
   };
 
@@ -1052,6 +915,7 @@ export function MaterialLibraryHub({ activeActor, onOpenProject }: MaterialLibra
                   <Button
                     size="small"
                     variant="quiet"
+                    data-testid="btn-inspector-archive-toggle"
                     aria-label={
                       (selectedMaterial?.isArchived ?? selectedColorway?.isArchived) ? 'Restore item' : 'Archive item'
                     }
@@ -1260,168 +1124,14 @@ export function MaterialLibraryHub({ activeActor, onOpenProject }: MaterialLibra
         {(close) => (
           <div className="flex max-h-[78vh] flex-col gap-4 overflow-y-auto" data-testid="hub-editor-dialog">
             {category === 'colorway' ? (
-              <>
-                <SwatchUploader
-                  assetIds={colorwayDraft.supportingAssetIds}
-                  onChange={(supportingAssetIds) => setColorwayDraft((d) => ({ ...d, supportingAssetIds }))}
-                  label="Colorway swatch photo"
-                />
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <TextField
-                    label="Colour code"
-                    value={colorwayDraft.code}
-                    onChange={(code) => setColorwayDraft((d) => ({ ...d, code }))}
-                  />
-                  <TextField
-                    label="Colour name"
-                    value={colorwayDraft.name}
-                    placeholder="e.g. Obsidian Black"
-                    onChange={(name) => setColorwayDraft((d) => ({ ...d, name }))}
-                  />
-                  <TextField
-                    label="Pantone / colour standard"
-                    value={colorwayDraft.pantoneRef}
-                    placeholder="e.g. 19-4006 TCX"
-                    onChange={(pantoneRef) => setColorwayDraft((d) => ({ ...d, pantoneRef }))}
-                  />
-                  <TextField
-                    label="Hex preview"
-                    value={colorwayDraft.hexPreview}
-                    placeholder="#1D1F1A"
-                    onChange={(hexPreview) => setColorwayDraft((d) => ({ ...d, hexPreview }))}
-                  />
-                  <div className="sm:col-span-2">
-                    <TextField
-                      label="Notes"
-                      value={colorwayDraft.notes}
-                      onChange={(notes) => setColorwayDraft((d) => ({ ...d, notes }))}
-                    />
-                  </div>
-                </div>
-              </>
+              <LibraryColorwayForm draft={colorwayDraft} isReadOnly={isReadOnly} onChange={setColorwayDraft} />
             ) : (
-              <>
-                <SwatchUploader
-                  assetIds={materialDraft.supportingAssetIds}
-                  onChange={(supportingAssetIds) => setMaterialDraft((d) => ({ ...d, supportingAssetIds }))}
-                  label={category === 'trim' ? 'Trim swatch photo' : 'Fabric swatch photo'}
-                />
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <TextField
-                    label={category === 'trim' ? 'Trim code' : 'Material code'}
-                    value={materialDraft.materialCode}
-                    onChange={(materialCode) => setMaterialDraft((d) => ({ ...d, materialCode }))}
-                  />
-                  <TextField
-                    label={category === 'trim' ? 'Trim name' : 'Fabric name'}
-                    value={materialDraft.materialName}
-                    placeholder={
-                      category === 'trim' ? 'e.g. YKK #5 AquaGuard Zipper' : 'e.g. Heavyweight Organic Terry'
-                    }
-                    onChange={(materialName) => setMaterialDraft((d) => ({ ...d, materialName }))}
-                  />
-                  <div className="flex flex-col gap-1">
-                    <label htmlFor="hub-editor-subtype" className="text-label font-semibold text-text">
-                      {category === 'trim' ? 'Trim subtype' : 'Garment layer'}
-                    </label>
-                    <select
-                      id="hub-editor-subtype"
-                      value={category === 'trim' ? materialDraft.trimSubtype : materialDraft.garmentLayer}
-                      onChange={(e) => {
-                        if (category === 'trim') {
-                          setMaterialDraft((d) => ({ ...d, trimSubtype: e.target.value as TrimSubtype }));
-                        } else {
-                          setMaterialDraft((d) => ({ ...d, garmentLayer: e.target.value as GarmentLayer }));
-                        }
-                      }}
-                      className="min-h-11 rounded-button border border-line-control bg-raised px-3 text-label text-text"
-                    >
-                      {category === 'trim'
-                        ? (Object.entries(TRIM_SUBTYPE_LABELS) as Array<[TrimSubtype, string]>).map(([k, lbl]) => (
-                            <option key={k} value={k}>
-                              {lbl}
-                            </option>
-                          ))
-                        : (Object.entries(GARMENT_LAYER_LABELS) as Array<[GarmentLayer, string]>).map(([k, lbl]) => (
-                            <option key={k} value={k}>
-                              {lbl}
-                            </option>
-                          ))}
-                    </select>
-                  </div>
-                  <TextField
-                    label="Composition"
-                    value={materialDraft.composition}
-                    placeholder="e.g. 100% Organic Cotton"
-                    onChange={(composition) => setMaterialDraft((d) => ({ ...d, composition }))}
-                  />
-                  {category === 'fabric' && (
-                    <TextField
-                      label="Weight (GSM)"
-                      value={materialDraft.weightGsm}
-                      inputMode="decimal"
-                      placeholder="e.g. 320"
-                      onChange={(weightGsm) => setMaterialDraft((d) => ({ ...d, weightGsm }))}
-                    />
-                  )}
-                  <TextField
-                    label="Supplier / mill"
-                    value={materialDraft.supplierRef}
-                    placeholder="e.g. Kuroki Mill"
-                    onChange={(supplierRef) => setMaterialDraft((d) => ({ ...d, supplierRef }))}
-                  />
-                  <TextField
-                    label="Supplier code"
-                    value={materialDraft.supplierMaterialCode}
-                    placeholder="e.g. KM-FT-320"
-                    onChange={(supplierMaterialCode) => setMaterialDraft((d) => ({ ...d, supplierMaterialCode }))}
-                  />
-                  <TextField
-                    label="Default unit cost"
-                    value={materialDraft.defaultUnitCost}
-                    inputMode="decimal"
-                    placeholder="e.g. 6.40"
-                    onChange={(defaultUnitCost) => setMaterialDraft((d) => ({ ...d, defaultUnitCost }))}
-                  />
-                  <TextField
-                    label="Currency"
-                    value={materialDraft.currency}
-                    placeholder="USD"
-                    onChange={(currency) => setMaterialDraft((d) => ({ ...d, currency }))}
-                  />
-                  <TextField
-                    label="MOQ"
-                    value={materialDraft.moq}
-                    placeholder="e.g. 300m"
-                    onChange={(moq) => setMaterialDraft((d) => ({ ...d, moq }))}
-                  />
-                  <TextField
-                    label="Lead time (days)"
-                    value={materialDraft.leadTimeDays}
-                    inputMode="numeric"
-                    placeholder="e.g. 18"
-                    onChange={(leadTimeDays) => setMaterialDraft((d) => ({ ...d, leadTimeDays }))}
-                  />
-                  <TextField
-                    label="Finish / treatment"
-                    value={materialDraft.finishTreatment}
-                    onChange={(finishTreatment) => setMaterialDraft((d) => ({ ...d, finishTreatment }))}
-                  />
-                  <TextField
-                    label="Shrinkage note"
-                    value={materialDraft.shrinkageNote}
-                    placeholder="e.g. ±3% warp/weft"
-                    onChange={(shrinkageNote) => setMaterialDraft((d) => ({ ...d, shrinkageNote }))}
-                  />
-                  <div className="sm:col-span-2">
-                    <TextField
-                      label="Notes"
-                      value={materialDraft.notes}
-                      onChange={(notes) => setMaterialDraft((d) => ({ ...d, notes }))}
-                    />
-                  </div>
-                </div>
-              </>
+              <LibraryMaterialForm
+                kind={category}
+                draft={materialDraft}
+                isReadOnly={isReadOnly}
+                onChange={setMaterialDraft}
+              />
             )}
 
             <div className="flex items-center justify-end gap-2 border-t border-line pt-3">
@@ -1440,6 +1150,13 @@ export function MaterialLibraryHub({ activeActor, onOpenProject }: MaterialLibra
           </div>
         )}
       </Dialog>
+
+      <LibraryArchiveConfirmDialog
+        target={archiveTarget}
+        isPending={archiving}
+        onConfirm={() => void handleConfirmArchive()}
+        onCancel={() => setArchiveTarget(null)}
+      />
 
       {/* Bulk Spreadsheet Import Modal */}
       <MaterialLibraryImportDialog
