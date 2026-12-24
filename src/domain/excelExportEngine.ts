@@ -11,6 +11,12 @@ import { mergeFactoryOverlayIntoProject } from './factoryOverlayEngine';
 import type { FactoryEngineeringOverlay } from './factoryOverlaySchemas';
 import { convertFabricWeight, formatImperialFraction, recalculateAllProjectPoms } from './measurementEngine';
 import { summarizeOrderQuantities } from './orderQuantities';
+import {
+  buildSampleProgressionMatrix,
+  baseSizeCode as getBaseSizeCode,
+  getSampleSizeMeasurement,
+  roundSizeCodes,
+} from './sampleEngine';
 import { FIT_COMMENT_CATEGORY_LABELS, SAMPLE_DECISION_LABELS, SAMPLE_STAGE_LABELS } from './sampleSchemas';
 import {
   GARMENT_LAYER_LABELS,
@@ -650,7 +656,7 @@ export async function buildTechPackExcelWorkbook(
         round.roundNumber,
         safeText(SAMPLE_STAGE_LABELS[round.stage] ?? round.stage),
         safeText(round.label),
-        safeText(round.sizeCode),
+        safeText(roundSizeCodes(round).join(', ')),
         safeText(revDisplay),
         ...(showSupplierNames ? [formatSupplier(round.factoryName, showSupplierNames)] : []),
         safeText(round.requestedOn ?? ''),
@@ -664,7 +670,16 @@ export async function buildTechPackExcelWorkbook(
     }
   }
 
-  const allSampleMeasurements = sampleRounds.flatMap((round) => (round.measurements ?? []).map((m) => ({ round, m })));
+  const allSampleMeasurements = sampleRounds.flatMap((round) =>
+    (round.measurements ?? []).flatMap((m) =>
+      roundSizeCodes(round).map((sz) => ({
+        round,
+        m,
+        sz,
+        cell: getSampleSizeMeasurement(m, sz, round.sizeCode),
+      })),
+    ),
+  );
   if (allSampleMeasurements.length > 0) {
     sampleWs.addRow([]);
     const smHeaders = [
@@ -685,32 +700,32 @@ export async function buildTechPackExcelWorkbook(
     styleSectionBanner(sampleWs, 'Sample Measurements (Target vs Actual)', smHeaders.length);
     styleHeaderRow(sampleWs.addRow(smHeaders));
 
-    for (const { round, m } of allSampleMeasurements) {
+    for (const { round, m, sz, cell } of allSampleMeasurements) {
       const rowNum = sampleWs.rowCount + 1;
       const hasBoth =
-        typeof m.specValue === 'number' &&
-        Number.isFinite(m.specValue) &&
-        typeof m.measuredValue === 'number' &&
-        Number.isFinite(m.measuredValue);
+        typeof cell.specValue === 'number' &&
+        Number.isFinite(cell.specValue) &&
+        typeof cell.measuredValue === 'number' &&
+        Number.isFinite(cell.measuredValue);
       const varianceCell: ExcelJS.CellValue = hasBoth
         ? {
             formula: `ROUND(H${rowNum}-G${rowNum},4)`,
-            result: Number(((m.measuredValue as number) - (m.specValue as number)).toFixed(4)),
+            result: Number(((cell.measuredValue as number) - (cell.specValue as number)).toFixed(4)),
           }
         : '';
       sampleWs.addRow([
         round.roundNumber,
         safeText(SAMPLE_STAGE_LABELS[round.stage] ?? round.stage),
-        safeText(round.sizeCode),
+        safeText(sz),
         safeText(m.pomCode),
         safeText(m.pomName),
         m.unit,
-        m.specValue !== null ? m.specValue : '',
-        m.measuredValue !== null ? m.measuredValue : '',
+        cell.specValue !== null ? cell.specValue : '',
+        cell.measuredValue !== null ? cell.measuredValue : '',
         varianceCell,
         m.toleranceMinus !== null ? m.toleranceMinus : '',
         m.tolerancePlus !== null ? m.tolerancePlus : '',
-        m.requestedSpecValue !== null ? m.requestedSpecValue : '',
+        cell.requestedSpecValue !== null ? cell.requestedSpecValue : '',
         safeText(m.note),
       ]);
     }
@@ -843,6 +858,103 @@ export async function buildTechPackExcelWorkbook(
 
   sampleWs.views = [{ state: 'frozen', ySplit: 2 }];
   autoFitColumns(sampleWs, 10, 42);
+
+  // =========================================================================
+  // 8. FIT PROGRESSION (pivoted POM x Round with live variance formulas)
+  // =========================================================================
+  const baseMatrix = buildSampleProgressionMatrix(graded);
+  if (baseMatrix.rounds.length > 0 && baseMatrix.availableSizes.length > 0) {
+    const progWs = wb.addWorksheet('Fit Progression', {
+      properties: { tabColor: { argb: 'FF1D1F1A' } },
+    });
+    const baseCode = getBaseSizeCode(graded);
+
+    baseMatrix.availableSizes.forEach((sz, sizeIdx) => {
+      if (sizeIdx > 0) {
+        progWs.addRow([]);
+      }
+      const sizeMatrix = sz === baseMatrix.sizeCode ? baseMatrix : buildSampleProgressionMatrix(graded, sz);
+      const headers: string[] = ['POM Code', 'Measurement', 'Unit', 'Tol -', 'Tol +'];
+      for (const { round } of sizeMatrix.rounds) {
+        const stageLabel = round.label || SAMPLE_STAGE_LABELS[round.stage] || round.stage;
+        const prefix = `R${round.roundNumber} ${stageLabel}`;
+        headers.push(
+          safeText(`${prefix} Spec`),
+          safeText(`${prefix} Measured`),
+          safeText(`${prefix} Variance`),
+          safeText(`${prefix} Requested Spec`),
+        );
+      }
+
+      const bannerTitle = `Fit Progression — Size ${sz}${sz === baseCode ? ' (Base Size)' : ''}`;
+      styleSectionBanner(progWs, bannerTitle, headers.length);
+      styleHeaderRow(progWs.addRow(headers));
+
+      for (const progRow of sizeMatrix.rows) {
+        const rowNum = progWs.rowCount + 1;
+        const values: ExcelJS.CellValue[] = [
+          safeText(progRow.pomCode),
+          safeText(progRow.pomName),
+          progRow.unit,
+          progRow.toleranceMinus !== null ? progRow.toleranceMinus : '',
+          progRow.tolerancePlus !== null ? progRow.tolerancePlus : '',
+        ];
+
+        const cellStatuses: Array<{ colIdx: number; status: string }> = [];
+        progRow.cells.forEach((cell, roundIdx) => {
+          const specColIdx = 6 + roundIdx * 4;
+          const measColIdx = specColIdx + 1;
+          const varColIdx = specColIdx + 2;
+          const specColLetter = colIndexToLetter(specColIdx);
+          const measColLetter = colIndexToLetter(measColIdx);
+
+          if (!cell.sizeMeasuredInRound) {
+            values.push('', '', '', '');
+            return;
+          }
+
+          const hasBoth =
+            typeof cell.specValue === 'number' &&
+            Number.isFinite(cell.specValue) &&
+            typeof cell.measuredValue === 'number' &&
+            Number.isFinite(cell.measuredValue);
+          const varianceCell: ExcelJS.CellValue = hasBoth
+            ? {
+                formula: `ROUND(${measColLetter}${rowNum}-${specColLetter}${rowNum},4)`,
+                result:
+                  cell.deviation ?? Number(((cell.measuredValue as number) - (cell.specValue as number)).toFixed(4)),
+              }
+            : '';
+
+          values.push(
+            cell.specValue !== null ? cell.specValue : '',
+            cell.measuredValue !== null ? cell.measuredValue : '',
+            varianceCell,
+            cell.requestedSpecValue !== null ? cell.requestedSpecValue : '',
+          );
+
+          if (cell.status === 'over' || cell.status === 'under' || cell.status === 'within') {
+            cellStatuses.push({ colIdx: varColIdx, status: cell.status });
+          }
+        });
+
+        const addedRow = progWs.addRow(values);
+        for (const { colIdx, status } of cellStatuses) {
+          const targetCell = addedRow.getCell(colIdx);
+          if (status === 'over' || status === 'under') {
+            targetCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFDAD6' } };
+            targetCell.font = { bold: true, color: { argb: 'FF93000A' } };
+          } else if (status === 'within') {
+            targetCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEBF5DF' } };
+            targetCell.font = { color: { argb: 'FF2B4E30' } };
+          }
+        }
+      }
+    });
+
+    progWs.views = [{ state: 'frozen', xSplit: 2, ySplit: 2 }];
+    autoFitColumns(progWs, 10, 32);
+  }
 
   const arrayBuffer = await wb.xlsx.writeBuffer();
   return new Uint8Array(arrayBuffer as ArrayBuffer);

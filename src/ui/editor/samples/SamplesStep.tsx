@@ -8,6 +8,7 @@ import {
   baseSizeCode,
   bulkReleaseStatus,
   formatRoundSizes,
+  roundSizeCodes,
   sortedSampleRounds,
 } from '../../../domain/sampleEngine';
 import {
@@ -24,6 +25,7 @@ import { Select, SelectItem } from '../../components/Select';
 import { SAMPLES_STEP } from '../../copy/terms';
 import { FactoryCommentsSection } from './FactoryCommentsSection';
 import { RoundDetailsSheet } from './RoundDetailsSheet';
+import { SampleProgressionTable } from './SampleProgressionTable';
 import { SampleRoundCard } from './SampleRoundCard';
 import {
   addFitComment,
@@ -104,6 +106,7 @@ export function SamplesStep({
   const [sizeCode, setSizeCode] = useState(base ?? project.sizeSystem.sizes[0]?.code ?? '');
   const [selectedSizes, setSelectedSizes] = useState<string[]>(allSizeCodes);
   const [openRoundId, setOpenRoundId] = useState<string | null>(rounds[rounds.length - 1]?.id ?? null);
+  const [roundsView, setRoundsView] = useState<'cards' | 'progression'>('cards');
   const [detailsRoundId, setDetailsRoundId] = useState<string | null>(null);
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const [uploading, setUploading] = useState<string | null>(null);
@@ -155,6 +158,7 @@ export function SamplesStep({
       );
       onChange(next);
       setOpenRoundId(created.id);
+      setRoundsView('cards');
       setMessage({
         tone: 'ok',
         text: `Round ${created.roundNumber} started for ${formatRoundSizes(created)}. Type or paste the measured values below.`,
@@ -245,6 +249,9 @@ export function SamplesStep({
   };
 
   const newestFirst = [...rounds].reverse();
+  const nonCancelledCount = useMemo(() => rounds.filter((round) => round.decision !== 'cancelled').length, [rounds]);
+  const canShowProgression = nonCancelledCount >= 2;
+  const activeRoundsView = canShowProgression ? roundsView : 'cards';
 
   return (
     <div className="flex flex-col gap-8" data-testid="samples-step">
@@ -268,11 +275,45 @@ export function SamplesStep({
         data-testid="sample-rounds-panel"
         className="flex flex-col gap-5 rounded-card bg-surface p-5 sm:p-6"
       >
-        <div className="flex flex-col gap-1">
-          <h3 id="samples-rounds-title" className="text-body font-bold">
-            {SAMPLES_STEP.roundsTitle} ({rounds.length})
-          </h3>
-          <p className="text-label text-muted">{SAMPLES_STEP.roundsHelp}</p>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex flex-col gap-1">
+            <h3 id="samples-rounds-title" className="text-body font-bold">
+              {SAMPLES_STEP.roundsTitle} ({rounds.length})
+            </h3>
+            <p className="text-label text-muted">{SAMPLES_STEP.roundsHelp}</p>
+          </div>
+          {canShowProgression && (
+            <fieldset
+              aria-label="Sample view mode"
+              data-testid="sample-rounds-view-toggle"
+              className="m-0 inline-flex flex-wrap items-center gap-1 rounded-button border-0 bg-wash p-1"
+            >
+              <button
+                type="button"
+                aria-pressed={activeRoundsView === 'cards'}
+                data-testid="sample-view-cards"
+                onClick={() => setRoundsView('cards')}
+                className={`min-h-11 cursor-pointer rounded-button px-3.5 text-compact outline-hidden transition-colors focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+                  activeRoundsView === 'cards' ? 'bg-raised font-semibold text-text' : 'text-muted hover:text-text'
+                }`}
+              >
+                {SAMPLES_STEP.roundCardsView}
+              </button>
+              <button
+                type="button"
+                aria-pressed={activeRoundsView === 'progression'}
+                data-testid="sample-view-progression"
+                onClick={() => setRoundsView('progression')}
+                className={`min-h-11 cursor-pointer rounded-button px-3.5 text-compact outline-hidden transition-colors focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+                  activeRoundsView === 'progression'
+                    ? 'bg-raised font-semibold text-text'
+                    : 'text-muted hover:text-text'
+                }`}
+              >
+                {SAMPLES_STEP.roundProgressionView}
+              </button>
+            </fieldset>
+          )}
         </div>
 
         {!isReadOnly && (
@@ -321,8 +362,8 @@ export function SamplesStep({
                         aria-pressed={checked}
                         data-testid={`size-toggle-${size.code}`}
                         onClick={() => toggleSizeSelection(size.code)}
-                        className={`min-h-8 cursor-pointer rounded-button px-2.5 font-mono text-compact font-semibold outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
-                          checked ? 'bg-accent text-white' : 'bg-wash text-muted hover:text-text'
+                        className={`min-h-11 min-w-11 cursor-pointer rounded-button px-2.5 font-mono text-compact font-semibold outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus ${
+                          checked ? 'bg-accent text-on-accent' : 'bg-wash text-muted hover:text-text'
                         }`}
                       >
                         {size.code}
@@ -376,14 +417,23 @@ export function SamplesStep({
 
         {newestFirst.length === 0 ? (
           <p className="text-label text-muted">{SAMPLES_STEP.noRounds}</p>
+        ) : activeRoundsView === 'progression' ? (
+          <SampleProgressionTable
+            project={project}
+            onSelectRound={(roundId) => {
+              setRoundsView('cards');
+              setOpenRoundId(roundId);
+            }}
+          />
         ) : (
           <ol className="flex flex-col gap-4" reversed>
             {newestFirst.map((round) => {
+              const targetSizes = roundSizeCodes(round);
               const previous = newestFirst.find(
                 (entry) =>
                   entry.roundNumber < round.roundNumber &&
-                  entry.sizeCode === round.sizeCode &&
-                  entry.decision !== 'cancelled',
+                  entry.decision !== 'cancelled' &&
+                  roundSizeCodes(entry).some((sz) => targetSizes.includes(sz)),
               );
               return (
                 <li key={round.id}>

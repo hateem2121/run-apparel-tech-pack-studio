@@ -17,6 +17,7 @@ import {
 } from '../domain/pdfPublishingSchemas';
 import {
   applySampleRoundChanges,
+  buildSampleProgressionMatrix,
   createSampleRound,
   evaluateSampleMeasurement,
   evaluateSampleMeasurementForSize,
@@ -1049,4 +1050,189 @@ test('the factory PDF builds sorted comment photo callout rows without mutating 
       note: 'Check label alignment',
     },
   ]);
+});
+
+test('buildSampleProgressionMatrix pivots single-size and multi-size rounds and excludes cancelled rounds', () => {
+  let project = jacket();
+  const chestPom = must(project.pointsOfMeasure.find((p) => p.pomCode === 'POM-O01'));
+  const secondPom = must(project.pointsOfMeasure[1]);
+
+  // Round 1: single-size Fit on M (chest over tolerance, second POM within tolerance)
+  const r1 = createSampleRound(project, { stage: 'fit', sizeCode: 'M' }, 'usr_staff_01', NOW, ids);
+  project = withRound(project, {
+    ...r1,
+    decision: 'approved_with_changes',
+    measurements: r1.measurements.map((m) =>
+      m.pomId === chestPom.id
+        ? { ...m, measuredValue: (m.specValue ?? 52) + 1.2, requestedSpecValue: (m.specValue ?? 52) + 0.5 }
+        : m.pomId === secondPom.id
+          ? { ...m, measuredValue: m.specValue }
+          : m,
+    ),
+  });
+
+  // Round 2: multi-size size_set on S, M, L, XL
+  const r2 = createSampleRound(
+    project,
+    { stage: 'size_set', sizeCodes: ['S', 'M', 'L', 'XL'] },
+    'usr_staff_01',
+    NOW,
+    ids,
+  );
+  project = withRound(project, {
+    ...r2,
+    decision: 'rejected',
+    measurements: r2.measurements.map((m) => {
+      if (m.pomId === chestPom.id && m.bySize) {
+        return {
+          ...m,
+          bySize: {
+            ...m.bySize,
+            M: { ...m.bySize.M, measuredValue: (m.bySize.M.specValue ?? 52) + 0.8 },
+            L: { ...m.bySize.L, measuredValue: (m.bySize.L.specValue ?? 54) - 0.9 },
+          },
+        };
+      }
+      if (m.pomId === secondPom.id && m.bySize) {
+        return {
+          ...m,
+          bySize: {
+            ...m.bySize,
+            M: { ...m.bySize.M, measuredValue: m.bySize.M.specValue },
+            L: { ...m.bySize.L, measuredValue: m.bySize.L.specValue },
+          },
+        };
+      }
+      return m;
+    }),
+  });
+
+  // Round 3: cancelled round (must be excluded)
+  const r3Cancelled = createSampleRound(project, { stage: 'fit', sizeCode: 'M' }, 'usr_staff_01', NOW, ids);
+  project = withRound(project, { ...r3Cancelled, decision: 'cancelled' });
+
+  // Round 4: single-size PP on M (chest converged within tolerance)
+  const r4 = createSampleRound(project, { stage: 'pre_production', sizeCode: 'M' }, 'usr_staff_01', NOW, ids);
+  project = withRound(project, {
+    ...r4,
+    decision: 'approved',
+    measurements: r4.measurements.map((m) =>
+      m.pomId === chestPom.id
+        ? { ...m, measuredValue: (m.specValue ?? 52) + 0.2 }
+        : m.pomId === secondPom.id
+          ? { ...m, measuredValue: m.specValue }
+          : m,
+    ),
+  });
+
+  // Default size resolves to base size M with continuous 3-round progression
+  const matrixM = buildSampleProgressionMatrix(project);
+  assert.equal(matrixM.sizeCode, 'M');
+  assert.deepEqual(matrixM.availableSizes, ['S', 'M', 'L', 'XL']);
+  assert.deepEqual(
+    matrixM.rounds.map((r) => r.round.roundNumber),
+    [1, 2, 4],
+  );
+
+  const chestRowM = must(matrixM.rows.find((row) => row.pomId === chestPom.id));
+  assert.equal(chestRowM.hasOutOfTolerance, true);
+  assert.deepEqual(
+    chestRowM.cells.map((c) => ({
+      round: c.roundNumber,
+      measuredInRound: c.sizeMeasuredInRound,
+      deviation: c.deviation,
+      status: c.status,
+    })),
+    [
+      { round: 1, measuredInRound: true, deviation: 1.2, status: 'over' },
+      { round: 2, measuredInRound: true, deviation: 0.8, status: 'over' },
+      { round: 4, measuredInRound: true, deviation: 0.2, status: 'within' },
+    ],
+  );
+  assert.equal(chestRowM.cells[0]?.requestedSpecValue, (chestPom.baseSizeValue.value ?? 52) + 0.5);
+
+  const secondRowM = must(matrixM.rows.find((row) => row.pomId === secondPom.id));
+  assert.equal(secondRowM.hasOutOfTolerance, false);
+
+  // Size L shows blanks for single-size M rounds and reads bySize.L for the size_set round
+  const matrixL = buildSampleProgressionMatrix(project, 'L');
+  assert.equal(matrixL.sizeCode, 'L');
+  const chestRowL = must(matrixL.rows.find((row) => row.pomId === chestPom.id));
+  assert.equal(chestRowL.hasOutOfTolerance, true);
+  assert.deepEqual(
+    chestRowL.cells.map((c) => ({
+      round: c.roundNumber,
+      measuredInRound: c.sizeMeasuredInRound,
+      deviation: c.deviation,
+      status: c.status,
+    })),
+    [
+      { round: 1, measuredInRound: false, deviation: null, status: 'not_measured' },
+      { round: 2, measuredInRound: true, deviation: -0.9, status: 'under' },
+      { round: 4, measuredInRound: false, deviation: null, status: 'not_measured' },
+    ],
+  );
+});
+
+test('factory PDF appends chunked Measurement progression across rounds tables when 2+ non-cancelled rounds exist', async () => {
+  let project = jacket();
+  const chestPom = must(project.pointsOfMeasure.find((p) => p.pomCode === 'POM-O01'));
+
+  // Create 5 non-cancelled rounds (mix of single-size M and multi-size size_set) to verify 4-round chunking
+  for (let i = 1; i <= 5; i++) {
+    const isSizeSet = i === 2;
+    const round = createSampleRound(
+      project,
+      isSizeSet ? { stage: 'size_set', sizeCodes: ['S', 'M', 'L', 'XL'] } : { stage: 'fit', sizeCode: 'M' },
+      'usr_staff_01',
+      NOW,
+      ids,
+    );
+    project = withRound(project, {
+      ...round,
+      measurements: round.measurements.map((m) => {
+        if (m.pomId !== chestPom.id) return m;
+        if (m.bySize) {
+          return {
+            ...m,
+            bySize: {
+              ...m.bySize,
+              M: { ...m.bySize.M, measuredValue: (m.bySize.M.specValue ?? 52) + 0.8 },
+            },
+          };
+        }
+        return { ...m, measuredValue: (m.specValue ?? 52) + (i === 1 ? 1.1 : 0.1) };
+      }),
+    });
+  }
+
+  const snapshot = captureConsistentExportSource({ project, revisions: [], submissions: [] });
+  const result = await renderTechPackPdfDocument(
+    snapshot,
+    createDefaultPdfConfigurationForPreset('comprehensive_factory_tech_pack'),
+  );
+  const verification = await verifyGeneratedPdfBuffer(result.pdfBytes);
+  assert.equal(verification.isValidPdf, true);
+
+  const sampleSection = result.layoutModel.sections.find((sec) => sec.sectionId === 'samples');
+  assert.ok(sampleSection, 'Sample evaluation section must exist');
+  // Existing latest-round and Sample history tables remain intact
+  assert.ok(
+    sampleSection.blocks.some((b) => b.kind === 'table' && b.tableTitle.startsWith('Sample history (5 rounds)')),
+    'Sample history summary table must remain intact',
+  );
+  const progressionTables = sampleSection.blocks.filter(
+    (b) => b.kind === 'table' && b.tableTitle.startsWith('Measurement progression across rounds, size M'),
+  );
+  assert.equal(progressionTables.length, 2, '5 rounds must chunk into 2 tables (4 + 1)');
+  if (progressionTables[0].kind === 'table' && progressionTables[1].kind === 'table') {
+    assert.equal(progressionTables[0].columns.length, 3 + 4, 'First chunk has 3 fixed + 4 round columns');
+    assert.equal(progressionTables[1].columns.length, 3 + 1, 'Second chunk has 3 fixed + 1 round column');
+    const firstChunkChest = must(progressionTables[0].rows.find((r) => r.code === chestPom.pomCode));
+    // Verify continuous size M values across single-size R1 and multi-size R2
+    const r1Col = must(progressionTables[0].columns[3]);
+    const r2Col = must(progressionTables[0].columns[4]);
+    assert.match(firstChunkChest[r1Col.key] ?? '', /OVER/);
+    assert.match(firstChunkChest[r2Col.key] ?? '', /OVER/);
+  }
 });
