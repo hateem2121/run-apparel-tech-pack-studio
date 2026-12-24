@@ -222,7 +222,7 @@ export interface IProjectRepository {
  */
 export interface IIdentityAccessService {
   canReadProject(actor: ActorIdentity, project: TechPackProject, hasSubmittedSnapshot: boolean): boolean;
-  canMutateProject(actor: ActorIdentity, project: TechPackProject): boolean;
+  canMutateProject(actor: ActorIdentity, project: Pick<TechPackProject, 'organizationId'>): boolean;
   canSubmitProject(actor: ActorIdentity, project: TechPackProject): boolean;
   canReviewSubmission(actor: ActorIdentity): boolean;
   canInspectTenantAuditLog(actor: ActorIdentity, targetOrgId: string): boolean;
