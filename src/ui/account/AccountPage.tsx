@@ -10,6 +10,7 @@ import type {
 } from '../../services/contracts';
 import { Button } from '../components/Button';
 import { ChoiceCards } from '../components/ChoiceCards';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Dialog } from '../components/Dialog';
 import { Select, SelectItem } from '../components/Select';
 import { StatusChip } from '../components/StatusChip';
@@ -62,6 +63,7 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
   const [sessionsFailed, setSessionsFailed] = useState(false);
   const [changing, setChanging] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [confirmSignOutEverywhere, setConfirmSignOutEverywhere] = useState(false);
   const [message, setMessage] = useState<{ tone: 'error' | 'info'; text: string } | null>(null);
 
   const isCustomerTeamView = signedIn && actor.role === 'customer';
@@ -287,10 +289,12 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
       for (const session of current.sessions.filter((each) => !each.isCurrent))
         await techPackApiClient.revokeSession(session.id);
       await techPackApiClient.logout();
+      setConfirmSignOutEverywhere(false);
       await onSignedOut();
     } catch {
       setMessage({ tone: 'error', text: ACCOUNT.tryAgain });
       setBusy(false);
+      setConfirmSignOutEverywhere(false);
       await loadSessions();
     }
   };
@@ -361,11 +365,24 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
               </ul>
             )}
             <div className="flex flex-col items-start gap-1">
-              <Button variant="link" isDisabled={busy} onPress={() => void signOutEverywhere()}>
+              <Button variant="link" isDisabled={busy} onPress={() => setConfirmSignOutEverywhere(true)}>
                 {ACCOUNT.signOutEverywhere}
               </Button>
               <p className="text-label text-muted">{ACCOUNT.signOutEverywhereHelp}</p>
             </div>
+            <ConfirmDialog
+              isOpen={confirmSignOutEverywhere}
+              title="Sign out everywhere?"
+              warningText="This signs you out on all other devices and this browser right away. You will need to sign in again."
+              confirmLabel={ACCOUNT.signOutEverywhere}
+              pendingLabel="Signing out..."
+              cancelLabel="Cancel"
+              isPending={busy}
+              onConfirm={() => void signOutEverywhere()}
+              onCancel={() => {
+                if (!busy) setConfirmSignOutEverywhere(false);
+              }}
+            />
           </section>
 
           <section aria-labelledby="account-password" className="flex flex-col gap-4 rounded-card bg-surface p-5">

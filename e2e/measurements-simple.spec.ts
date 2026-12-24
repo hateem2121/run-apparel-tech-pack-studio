@@ -219,3 +219,81 @@ test('keyboard callout selection and single-pointer photo pinning work without a
 
   expect(await axeViolations(page, ['[data-testid="measurement-diagram-panel"]'])).toEqual([]);
 });
+
+test('Card-view Delete opens MeasurementRemovalDialog, restores focus on Escape, and blocks formula dependencies', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'verifies Card-view removal confirmation and formula guard once');
+  const id = await createLargePack(page, 3);
+
+  // Add a formula dependency from POM #2 referencing POM #1 so we can test the formula blocker.
+  const headers = devHeaders('customer_alpha');
+  const { project } = (await (await page.request.get(`/api/v1/projects/${id}`, { headers })).json()) as {
+    project: TechPackProject;
+  };
+  const sorted = [...project.pointsOfMeasure].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+  const [firstPom, secondPom, thirdPom] = sorted;
+  const updatedPoms = sorted.map((pom) =>
+    pom.id === secondPom.id
+      ? { ...pom, gradingMethod: 'formula' as const, gradingFormula: `${firstPom.pomCode} * 0.5` }
+      : pom,
+  );
+  const putRes = await page.request.put(`/api/v1/projects/${id}`, {
+    headers,
+    data: {
+      project: { ...project, pointsOfMeasure: updatedPoms },
+      expectedRevision: project.revisionNumber,
+      expectedUpdatedAt: project.updatedAt,
+    },
+  });
+  expect(putRes.ok(), await putRes.text()).toBe(true);
+
+  await openMeasurements(page, id);
+
+  // 1. Deleting a measurement referenced by a formula shows the blocking formula list and switches to Table view
+  const deleteBtn = page.getByTestId('measurement-step').getByRole('button', { name: 'Delete' });
+  await deleteBtn.click();
+  const dialog = page.getByRole('dialog', { name: 'Remove measurement' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText(`${firstPom.pomCode} · ${firstPom.name}`);
+  await expect(dialog).toContainText(`${secondPom.pomCode} · ${secondPom.name}`);
+  await expect(dialog.getByRole('button', { name: 'Remove from draft' })).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(deleteBtn).toBeFocused();
+  await expect(page.getByText('Measurement 1 of 3')).toBeVisible();
+
+  await deleteBtn.click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: `Edit formula for ${secondPom.pomCode}` }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('region', { name: 'Measurements table' })).toBeVisible();
+
+  // 2. Switch back to Cards, navigate to POM #3 (no formula dependents), cancel via Escape, then confirm removal
+  await page.getByRole('button', { name: 'Cards', exact: true }).click();
+  await page.getByTestId('measurement-step').waitFor();
+  await page.getByRole('button', { name: 'Next measurement →' }).click();
+  await page.getByRole('button', { name: 'Next measurement →' }).click();
+  await expect(page.getByText('Measurement 3 of 3')).toBeVisible();
+
+  const cardDeleteBtn = page.getByTestId('measurement-step').getByRole('button', { name: 'Delete' });
+  await cardDeleteBtn.click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText(`${thirdPom.pomCode} · ${thirdPom.name}`);
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  if (process.env.CAPTURE_SCREENSHOTS === '1') {
+    await page.screenshot({ path: '/tmp/card-measurement-removal-dialog.png', fullPage: false });
+  }
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(cardDeleteBtn).toBeFocused();
+  await expect(page.getByText('Measurement 3 of 3')).toBeVisible();
+
+  await cardDeleteBtn.click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'Remove from draft' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText(/Measurement 2 of 2/)).toBeVisible();
+});

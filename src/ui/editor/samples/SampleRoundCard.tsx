@@ -26,6 +26,7 @@ import {
 import type { TechPackProject } from '../../../domain/schemas';
 import { Button } from '../../components/Button';
 import { CheckboxRow } from '../../components/CheckboxRow';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { Dialog } from '../../components/Dialog';
 import { Select, SelectItem } from '../../components/Select';
 import { StatusChip } from '../../components/StatusChip';
@@ -115,6 +116,11 @@ export function SampleRoundCard({
     assetId: string;
     title: string;
   } | null>(null);
+  const [pendingRemoval, setPendingRemoval] = useState<
+    | { kind: 'comment'; commentId: string }
+    | { kind: 'photo'; commentId: string; assetId: string; photoIndex: number }
+    | null
+  >(null);
   const [addingComment, setAddingComment] = useState(false);
   const [draftComment, setDraftComment] = useState<{
     section: string;
@@ -755,21 +761,10 @@ export function SampleRoundCard({
                         title: `Fit comment (${comment.section || 'General'}) photo ${photoIdx + 1} markup`,
                       })
                     }
-                    onRemovePhoto={(assetId) =>
-                      onUpdate((cur) => ({
-                        ...cur,
-                        comments: cur.comments.map((c) =>
-                          c.id === comment.id
-                            ? {
-                                ...c,
-                                photoAssetIds: c.photoAssetIds.filter((id) => id !== assetId),
-                                photoAnnotations: setPhotoAnnotations(c.photoAnnotations, assetId, []),
-                              }
-                            : c,
-                        ),
-                      }))
+                    onRemovePhoto={(assetId, photoIdx) =>
+                      setPendingRemoval({ kind: 'photo', commentId: comment.id, assetId, photoIndex: photoIdx })
                     }
-                    onRemove={() => onRemoveComment(comment.id)}
+                    onRemove={() => setPendingRemoval({ kind: 'comment', commentId: comment.id })}
                   />
                 ))}
               </ul>
@@ -965,6 +960,75 @@ export function SampleRoundCard({
           }
         />
       )}
+
+      {(() => {
+        const targetComment = pendingRemoval ? round.comments.find((c) => c.id === pendingRemoval.commentId) : null;
+        const sectionLabel = targetComment?.section?.trim() || 'General';
+        let title = 'Remove fit comment?';
+        let itemName = sectionLabel;
+        let warningText = 'This removes this fit comment from the sample round.';
+        let confirmLabel = 'Remove comment';
+
+        if (pendingRemoval && targetComment) {
+          if (pendingRemoval.kind === 'comment') {
+            const photoCount = targetComment.photoAssetIds.length;
+            const calloutCount = targetComment.photoAssetIds.reduce(
+              (sum, id) => sum + (targetComment.photoAnnotations?.[id]?.length ?? 0),
+              0,
+            );
+            const photoText = photoCount === 1 ? '1 attached photo' : `${photoCount} attached photos`;
+            const calloutText = calloutCount === 1 ? '1 markup callout' : `${calloutCount} markup callouts`;
+            if (photoCount > 0 && calloutCount > 0) {
+              warningText = `This removes this fit comment, its ${photoText}, and ${calloutText}.`;
+            } else if (photoCount > 0) {
+              warningText = `This removes this fit comment and its ${photoText}.`;
+            }
+          } else {
+            const calloutCount = targetComment.photoAnnotations?.[pendingRemoval.assetId]?.length ?? 0;
+            const calloutText = calloutCount === 1 ? '1 markup callout' : `${calloutCount} markup callouts`;
+            title = 'Remove photo?';
+            itemName = `${sectionLabel} · Photo ${pendingRemoval.photoIndex + 1}`;
+            warningText =
+              calloutCount > 0
+                ? `This removes this photo and its ${calloutText} from the fit comment.`
+                : 'This removes this photo from the fit comment.';
+            confirmLabel = 'Remove photo';
+          }
+        }
+
+        return (
+          <ConfirmDialog
+            isOpen={pendingRemoval !== null && targetComment !== null}
+            title={title}
+            itemName={itemName}
+            warningText={warningText}
+            confirmLabel={confirmLabel}
+            cancelLabel={SAMPLES_STEP.cancel}
+            onCancel={() => setPendingRemoval(null)}
+            onConfirm={() => {
+              if (!pendingRemoval) return;
+              if (pendingRemoval.kind === 'comment') {
+                onRemoveComment(pendingRemoval.commentId);
+              } else {
+                const { commentId, assetId } = pendingRemoval;
+                onUpdate((cur) => ({
+                  ...cur,
+                  comments: cur.comments.map((c) =>
+                    c.id === commentId
+                      ? {
+                          ...c,
+                          photoAssetIds: c.photoAssetIds.filter((id) => id !== assetId),
+                          photoAnnotations: setPhotoAnnotations(c.photoAnnotations, assetId, []),
+                        }
+                      : c,
+                  ),
+                }));
+              }
+              setPendingRemoval(null);
+            }}
+          />
+        );
+      })()}
     </article>
   );
 }
@@ -989,7 +1053,7 @@ function FitCommentItem({
   onToggleResolved(resolved: boolean): void;
   onUploadPhotos(files: FileList | null): void;
   onOpenPhotoMarkup(assetId: string, idx: number): void;
-  onRemovePhoto(assetId: string): void;
+  onRemovePhoto(assetId: string, idx: number): void;
   onRemove(): void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -1073,7 +1137,7 @@ function FitCommentItem({
                 {!isReadOnly && (
                   <button
                     type="button"
-                    onClick={() => onRemovePhoto(assetId)}
+                    onClick={() => onRemovePhoto(assetId, idx)}
                     className="cursor-pointer text-micro font-semibold text-danger underline"
                   >
                     Remove

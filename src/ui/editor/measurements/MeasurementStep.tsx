@@ -1,7 +1,8 @@
 import { BookMarked, Plus } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { MeasurementRemovalDialog } from '../../../components/MeasurementRemovalDialog';
 import { extractLibraryPomSpec } from '../../../domain/materialLibrarySync';
-import { removeMeasurementFromDraft } from '../../../domain/measurementRemoval';
+import { planMeasurementRemoval, removeMeasurementFromDraft } from '../../../domain/measurementRemoval';
 import type { TechPackProject } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
 import { Button } from '../../components/Button';
@@ -57,6 +58,7 @@ export function MeasurementStep({
   const [allListOpen, setAllListOpen] = useState(false);
   const [savingToLibrary, setSavingToLibrary] = useState(false);
   const [libraryStatus, setLibraryStatus] = useState<string | null>(null);
+  const [removePomId, setRemovePomId] = useState<string | null>(null);
   const [cardFocusRequest, setCardFocusRequest] = useState<{
     pomId: string;
     field: MeasurementCardFocusField;
@@ -67,6 +69,10 @@ export function MeasurementStep({
   const clampedIndex = rows.length === 0 ? 0 : Math.max(0, Math.min(index, rows.length - 1));
   const current = rows[clampedIndex];
   const ready = useMemo(() => rows.filter(isMeasurementFilled).length, [rows]);
+  const removalPlan = useMemo(
+    () => (removePomId ? planMeasurementRemoval(project, removePomId) : null),
+    [project, removePomId],
+  );
 
   useEffect(() => {
     if (index !== clampedIndex) setIndex(clampedIndex);
@@ -123,9 +129,15 @@ export function MeasurementStep({
     setMoved(true);
   };
 
-  const handleDeleteCurrent = () => {
+  const handleRequestDeleteCurrent = () => {
     if (isReadOnly || !current) return;
-    const next = removeMeasurementFromDraft(project, current.id, new Date().toISOString());
+    setRemovePomId(current.id);
+  };
+
+  const handleConfirmDelete = () => {
+    if (isReadOnly || !removalPlan) return;
+    const next = removeMeasurementFromDraft(project, removalPlan.measurement.id, new Date().toISOString());
+    setRemovePomId(null);
     if (!next) return;
     onChangeProjectDraft(next);
     setIndex((prev) => Math.max(0, Math.min(prev, next.pointsOfMeasure.length - 1)));
@@ -258,7 +270,7 @@ export function MeasurementStep({
           isReadOnly={isReadOnly}
           actorId={actorId}
           focusRequest={cardFocusRequest?.pomId === current.id ? cardFocusRequest : null}
-          onDelete={rows.length > 1 ? handleDeleteCurrent : undefined}
+          onDelete={rows.length > 1 ? handleRequestDeleteCurrent : undefined}
           onSaveToLibrary={() => void handleSaveCurrentToLibrary()}
           onDetachFromLibrary={handleDetachCurrentFromLibrary}
           savingToLibrary={savingToLibrary}
@@ -341,6 +353,18 @@ export function MeasurementStep({
           </button>
           .
         </p>
+      )}
+
+      {removalPlan && (
+        <MeasurementRemovalDialog
+          plan={removalPlan}
+          onClose={() => setRemovePomId(null)}
+          onRemove={handleConfirmDelete}
+          onEditFormula={() => {
+            setRemovePomId(null);
+            onOpenExpert?.();
+          }}
+        />
       )}
 
       {libraryDrawerOpen && (
