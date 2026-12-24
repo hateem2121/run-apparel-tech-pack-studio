@@ -43,6 +43,7 @@ import type {
 } from '../domain/pdfPublishingSchemas';
 import type {
   AuditEvent,
+  MeasurementUnit,
   PortableProjectArchive,
   ProjectAssetCategory,
   ProjectAssetRecord,
@@ -249,6 +250,7 @@ function buildBinaryUploadHeaders(meta: {
   assetCategory?: ProjectAssetCategory;
   isSubmissionShared?: boolean;
   headerRowIndex?: number;
+  defaultMeasurementUnit?: MeasurementUnit | null;
 }): Record<string, string> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/octet-stream',
@@ -263,6 +265,9 @@ function buildBinaryUploadHeaders(meta: {
   }
   if (meta.headerRowIndex !== undefined && Number.isFinite(meta.headerRowIndex)) {
     headers['x-header-row-index'] = String(meta.headerRowIndex);
+  }
+  if (meta.defaultMeasurementUnit) {
+    headers['x-default-measurement-unit'] = encodeURIComponent(meta.defaultMeasurementUnit);
   }
   return headers;
 }
@@ -1355,6 +1360,7 @@ export const techPackApiClient = {
           mimeType: string;
           headerRowIndex?: number;
           assetCategory?: ProjectAssetCategory;
+          defaultMeasurementUnit?: MeasurementUnit | null;
         }
       | {
           fileName: string;
@@ -1363,6 +1369,7 @@ export const techPackApiClient = {
           encoding?: 'base64' | 'utf8';
           headerRowIndex?: number;
           assetCategory?: ProjectAssetCategory;
+          defaultMeasurementUnit?: MeasurementUnit | null;
         },
   ) {
     const url = `/api/v1/projects/${encodeURIComponent(projectId)}/imports/upload-and-parse`;
@@ -1382,6 +1389,7 @@ export const techPackApiClient = {
           mimeType: input.mimeType,
           headerRowIndex: input.headerRowIndex,
           assetCategory: input.assetCategory,
+          defaultMeasurementUnit: input.defaultMeasurementUnit,
         }),
         timeoutMs: BINARY_UPLOAD_TIMEOUT_MS,
       });

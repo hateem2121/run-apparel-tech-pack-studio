@@ -15,17 +15,20 @@ export function StatusChip({
   children,
   lang,
   dir,
+  testId,
 }: {
   tone: StatusTone;
   children: string;
   lang?: string;
   dir?: 'ltr' | 'rtl' | 'auto';
+  testId?: string;
 }) {
   const { icon: Icon, className } = TONES[tone];
   return (
     <span
       lang={lang}
       dir={dir}
+      data-testid={testId}
       className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-chip bg-wash px-2.5 py-1 font-mono text-meta forced-colors:border forced-colors:border-[CanvasText] ${className}`}
     >
       <Icon aria-hidden className="size-4 shrink-0" strokeWidth={2.5} />

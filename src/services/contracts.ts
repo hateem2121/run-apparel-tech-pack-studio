@@ -425,6 +425,7 @@ export interface IDocumentImportRepository {
     actor: ActorIdentity,
     projectId: string,
     parsedDoc: ParsedImportDocument,
+    options?: { defaultMeasurementUnit?: MeasurementUnit | null },
   ): Promise<{
     parsedDoc: ParsedImportDocument;
     suggestedMapping: ImportMappingConfiguration;

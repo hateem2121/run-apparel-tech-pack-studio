@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { ImportMappingConfiguration, ReconciledImportRecord, SavedMappingProfile } from '../domain/importSchemas';
+import type {
+  ExtractedTableSheet,
+  ImportMappingConfiguration,
+  ReconciledImportRecord,
+  SavedMappingProfile,
+} from '../domain/importSchemas';
 import {
   applyBulkActionToSheetOverrides,
   applySavedProfileToMapping,
@@ -9,6 +14,7 @@ import {
   countBulkActionChanges,
   matchesReviewFilter,
   type ReviewSheetGroup,
+  sheetNeedsUnitConfirmation,
 } from '../ui/editor/import/importReviewHelpers';
 
 function makeProvenance(sheet: string, cell: string, value: string | number) {
@@ -287,4 +293,150 @@ test('buildCommittedSheetSummaries captures per-sheet accepted row counts and ex
       extrasOnly: true,
     },
   ]);
+});
+
+test('sheetNeedsUnitConfirmation flags only measurement sheets lacking chosen, column, heading, and inline units', () => {
+  const baseSheet: ExtractedTableSheet = {
+    sheetId: 'sheet_pom',
+    sheetName: 'Measurements',
+    isHiddenSheet: false,
+    detectedHeaderRowIndex: 0,
+    headers: ['POM Code', 'Point of Measure', 'S', 'M'],
+    originalHeaders: ['POM Code', 'Point of Measure', 'S', 'M'],
+    totalRowCount: 1,
+    mergedCellRanges: [],
+    formulaCellCount: 0,
+    candidateTableType: 'pom_wide_matrix',
+    candidateConfidenceReason: 'matched pom headers',
+    rows: [
+      {
+        rowIndex: 1,
+        isHiddenRow: false,
+        cells: [
+          {
+            colIndex: 0,
+            cellAddress: 'A2',
+            colHeader: 'POM Code',
+            rawValue: 'POM-1',
+            dataType: 'string',
+            hasFormulaDangerPrefix: false,
+            isMergedCell: false,
+          },
+          {
+            colIndex: 1,
+            cellAddress: 'B2',
+            colHeader: 'Point of Measure',
+            rawValue: 'Chest',
+            dataType: 'string',
+            hasFormulaDangerPrefix: false,
+            isMergedCell: false,
+          },
+          {
+            colIndex: 2,
+            cellAddress: 'C2',
+            colHeader: 'S',
+            rawValue: '52',
+            dataType: 'number',
+            hasFormulaDangerPrefix: false,
+            isMergedCell: false,
+          },
+          {
+            colIndex: 3,
+            cellAddress: 'D2',
+            colHeader: 'M',
+            rawValue: '55',
+            dataType: 'number',
+            hasFormulaDangerPrefix: false,
+            isMergedCell: false,
+          },
+        ],
+      },
+    ],
+  };
+
+  const baseMapping: ImportMappingConfiguration = {
+    targetDomain: 'measurements_pom',
+    sheetId: 'sheet_pom',
+    headerRowIndex: 0,
+    sourceMeasurementUnit: null,
+    convertToProjectBaseUnit: true,
+    defaultDimensionType: 'finished_garment',
+    preserveImportedGradedValuesAsManual: true,
+    columnRules: [
+      { sourceColIndex: 0, sourceHeader: 'POM Code', targetField: 'pom_code', matchedByRule: 'exact_header' },
+      { sourceColIndex: 1, sourceHeader: 'Point of Measure', targetField: 'pom_name', matchedByRule: 'exact_header' },
+      {
+        sourceColIndex: 2,
+        sourceHeader: 'S',
+        targetField: 'pom_size_column',
+        targetSizeCode: 'S',
+        matchedByRule: 'exact_header',
+      },
+      {
+        sourceColIndex: 3,
+        sourceHeader: 'M',
+        targetField: 'pom_size_column',
+        targetSizeCode: 'M',
+        matchedByRule: 'exact_header',
+      },
+    ],
+  };
+
+  // Missing all unit sources -> needs confirmation
+  assert.equal(sheetNeedsUnitConfirmation(baseSheet, baseMapping), true);
+
+  // Explicit sourceMeasurementUnit -> confirmed
+  assert.equal(sheetNeedsUnitConfirmation(baseSheet, { ...baseMapping, sourceMeasurementUnit: 'cm' }), false);
+
+  // Mapped pom_unit column -> confirmed
+  assert.equal(
+    sheetNeedsUnitConfirmation(baseSheet, {
+      ...baseMapping,
+      columnRules: [
+        ...baseMapping.columnRules,
+        { sourceColIndex: 4, sourceHeader: 'Unit', targetField: 'pom_unit', matchedByRule: 'exact_header' },
+      ],
+    }),
+    false,
+  );
+
+  // Heading unit present -> confirmed
+  const headingUnitSheet: ExtractedTableSheet = {
+    ...baseSheet,
+    originalHeaders: ['POM Code', 'Point of Measure', 'S (in)', 'M (in)'],
+  };
+  assert.equal(sheetNeedsUnitConfirmation(headingUnitSheet, baseMapping), false);
+
+  // Inline cell unit present -> confirmed
+  const inlineUnitSheet: ExtractedTableSheet = {
+    ...baseSheet,
+    rows: [
+      {
+        ...baseSheet.rows[0],
+        cells: baseSheet.rows[0].cells.map((c) => (c.colIndex === 2 ? { ...c, rawValue: '52 cm' } : c)),
+      },
+    ],
+  };
+  assert.equal(sheetNeedsUnitConfirmation(inlineUnitSheet, baseMapping), false);
+
+  // Non-measurement domain -> does not need measurement unit confirmation
+  assert.equal(sheetNeedsUnitConfirmation(baseSheet, { ...baseMapping, targetDomain: 'bom' }), false);
+
+  // Extra-fields-only mapping -> does not need measurement unit confirmation
+  assert.equal(
+    sheetNeedsUnitConfirmation(baseSheet, {
+      ...baseMapping,
+      columnRules: [
+        { sourceColIndex: 0, sourceHeader: 'POM Code', targetField: 'pom_code', matchedByRule: 'exact_header' },
+        {
+          sourceColIndex: 1,
+          sourceHeader: 'Note',
+          targetField: 'custom_field',
+          customFieldLabel: 'Note',
+          matchedByRule: 'user_manual',
+        },
+      ],
+    }),
+    false,
+  );
 });

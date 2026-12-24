@@ -34,6 +34,7 @@ import {
   type PdfExportSourceType,
   PdfPublishRequestSchema,
 } from './src/domain/pdfPublishingSchemas';
+import { MeasurementUnitSchema } from './src/domain/schemas';
 import { validateTechPackProject } from './src/domain/validationEngine';
 import { buildProjectAssetsZip } from './src/server/artworkBundleService';
 import { ProjectAssetStorageService } from './src/server/assetStorageService';
@@ -2107,6 +2108,7 @@ export function createTechPackExpressApp(options?: {
       let assetCategory: Parameters<ProjectAssetStorageService['uploadProjectAsset']>[1]['assetCategory'];
       let enc: 'utf8' | 'base64' = 'base64';
       let contentBase64OrUtf8 = '';
+      let defaultMeasurementUnit: unknown;
 
       if (isBinary) {
         fileName = decodeUploadHeader(req, 'x-file-name') ?? '';
@@ -2125,6 +2127,7 @@ export function createTechPackExpressApp(options?: {
             ProjectAssetStorageService['uploadProjectAsset']
           >[1]['assetCategory'];
         }
+        defaultMeasurementUnit = decodeUploadHeader(req, 'x-default-measurement-unit');
       } else {
         const body = req.body ?? {};
         fileName = String(body.fileName ?? '');
@@ -2138,7 +2141,9 @@ export function createTechPackExpressApp(options?: {
             ? body.headerRowIndex
             : undefined;
         assetCategory = body.assetCategory;
+        defaultMeasurementUnit = body.defaultMeasurementUnit;
       }
+      const parsedDefaultUnit = MeasurementUnitSchema.safeParse(defaultMeasurementUnit);
 
       // Read the file before creating an attachment for the submission picker.
       const importSessionId = `impsess_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -2184,7 +2189,12 @@ export function createTechPackExpressApp(options?: {
             },
       );
 
-      const saved = await activeStore.saveImportSession(actor, projectId, { ...parsedDoc, sourceAssetId: asset.id });
+      const saved = await activeStore.saveImportSession(
+        actor,
+        projectId,
+        { ...parsedDoc, sourceAssetId: asset.id },
+        { defaultMeasurementUnit: parsedDefaultUnit.success ? parsedDefaultUnit.data : null },
+      );
       res.status(201).json({
         asset,
         parsedDoc: saved.parsedDoc,

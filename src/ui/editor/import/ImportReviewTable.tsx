@@ -6,6 +6,7 @@ import {
   type ReconciledImportRecord,
 } from '../../../domain/importSchemas';
 import { Button, ToggleButton } from '../../components/Button';
+import { Menu, MenuItem } from '../../components/Menu';
 import { Select, SelectItem } from '../../components/Select';
 import { StatusChip } from '../../components/StatusChip';
 import { filterVisibleImportFields, importValueLabel, TARGET_DOMAIN_LABELS, withUniqueKeys } from './importHelpers';
@@ -113,61 +114,68 @@ export function ImportReviewTable({
     : totalMatchingRows === 0
       ? `No rows match the ${activeFilterLabel} filter.`
       : `Showing ${totalMatchingRows} ${totalMatchingRows === 1 ? 'row' : 'rows'} for ${activeFilterLabel}.`;
+  const disabledWorkbookBulkKeys = BULK_ACTION_LABELS.filter(
+    ({ action }) => loading || workbookBulkCounts[action] === 0,
+  ).map(({ action }) => action);
+  const allWorkbookBulkDisabled = disabledWorkbookBulkKeys.length === BULK_ACTION_LABELS.length;
 
   return (
-    <div className="flex flex-col gap-4" data-testid="import-review-table">
+    <div className="flex flex-col gap-3" data-testid="import-review-table">
       <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
         {filterStatusMessage}
       </div>
 
-      {/* Filter chips */}
-      <fieldset
-        aria-label="Filter rows"
-        className="m-0 flex flex-wrap items-center gap-2 border-0 p-0"
-        data-testid="review-filter-bar"
-      >
-        {REVIEW_FILTER_OPTIONS.map(({ key, label }) => {
-          const count = filterCounts[key];
-          const isSelected = activeFilter === key;
-          return (
-            <ToggleButton
-              key={key}
-              size="small"
-              variant={isSelected ? 'quiet' : 'secondary'}
-              isSelected={isSelected}
-              onChange={() => handleSelectFilter(key)}
-              className="data-selected:bg-btn-bg data-selected:text-btn-text data-selected:data-hovered:opacity-90"
-              data-testid={`review-filter-${key}`}
-            >
-              {`${label} (${count})`}
-            </ToggleButton>
-          );
-        })}
-      </fieldset>
+      {/* Compact single-row filter and bulk-actions toolbar */}
+      <div className="flex items-center justify-between gap-2" data-testid="review-toolbar">
+        <fieldset
+          aria-label="Filter rows"
+          className="m-0 flex min-w-0 flex-1 flex-nowrap items-center gap-1 overflow-x-auto border-0 p-0"
+          data-testid="review-filter-bar"
+        >
+          {REVIEW_FILTER_OPTIONS.map(({ key, label }) => {
+            const count = filterCounts[key];
+            const isSelected = activeFilter === key;
+            return (
+              <ToggleButton
+                key={key}
+                size="small"
+                variant={isSelected ? 'quiet' : 'secondary'}
+                isSelected={isSelected}
+                onChange={() => handleSelectFilter(key)}
+                className="shrink-0 px-2 data-selected:bg-btn-bg data-selected:text-btn-text data-selected:data-hovered:opacity-90"
+                data-testid={`review-filter-${key}`}
+              >
+                {`${label} (${count})`}
+              </ToggleButton>
+            );
+          })}
+        </fieldset>
 
-      {/* Workbook-level bulk actions */}
-      <fieldset
-        aria-label={isMultiSheet ? 'All sheets bulk actions' : 'Bulk actions'}
-        className="m-0 flex min-w-0 flex-col gap-2 rounded-card border-0 bg-surface p-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"
-        data-testid="workbook-bulk-actions"
-      >
-        <span className="text-compact font-semibold text-muted">{isMultiSheet ? 'All sheets' : 'Bulk actions'}</span>
-        <div className="flex flex-wrap gap-2">
-          {BULK_ACTION_LABELS.map(({ action, label }) => (
-            <Button
-              key={action}
-              size="small"
-              variant="secondary"
-              aria-label={isMultiSheet ? `${label} across all sheets` : undefined}
-              isDisabled={loading || workbookBulkCounts[action] === 0}
-              onPress={() => onBulkAction(action)}
-              data-testid={`bulk-action-all-${action}`}
-            >
-              {label}
-            </Button>
-          ))}
+        <div className="shrink-0" data-testid="workbook-bulk-actions">
+          <Menu
+            label={isMultiSheet ? 'Bulk actions for all sheets' : 'Bulk actions'}
+            disabledKeys={disabledWorkbookBulkKeys}
+            onAction={(key) => onBulkAction(String(key) as ReviewBulkAction)}
+            trigger={
+              <Button
+                size="small"
+                variant="secondary"
+                isDisabled={allWorkbookBulkDisabled}
+                data-testid="workbook-bulk-actions-trigger"
+              >
+                Bulk actions
+                <ChevronDown className="size-4" aria-hidden />
+              </Button>
+            }
+          >
+            {BULK_ACTION_LABELS.map(({ action, label }) => (
+              <MenuItem key={action} id={action} data-testid={`bulk-action-all-${action}`}>
+                {label}
+              </MenuItem>
+            ))}
+          </Menu>
         </div>
-      </fieldset>
+      </div>
 
       {totalMatchingRows === 0 ? (
         <div className="flex flex-col items-start gap-3 rounded-card bg-surface p-5" data-testid="review-empty-filter">
@@ -177,7 +185,7 @@ export function ImportReviewTable({
           </Button>
         </div>
       ) : (
-        <div className="flex flex-col gap-6">
+        <div className="flex flex-col gap-3">
           {filteredSheets.map((sheet) => {
             if (activeFilter !== 'all' && sheet.filteredRecords.length === 0) {
               return null;
@@ -186,92 +194,99 @@ export function ImportReviewTable({
             const sheetOverrides = getSheetOverrides(sheet.sheetId);
             const sheetWarningCount = sheet.records.filter((r) => r.validationWarnings.length > 0).length;
             const sheetErrorCount = sheet.records.filter((r) => r.validationErrors.length > 0).length;
+            const disabledSheetBulkKeys = BULK_ACTION_LABELS.filter(
+              ({ action }) => loading || countBulkActionChanges(sheet.records, sheetOverrides, action) === 0,
+            ).map(({ action }) => action);
+            const allSheetBulkDisabled = disabledSheetBulkKeys.length === BULK_ACTION_LABELS.length;
 
             const content = (
-              <div className="flex flex-col gap-3">
+              <div className="overflow-hidden rounded-card bg-surface">
                 {sheet.isMultiSheet && (
-                  <div className="flex flex-col gap-2 rounded-card bg-surface p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h4 id={sheetHeadingId} className="text-body font-bold text-text [overflow-wrap:anywhere]">
+                  <div className="flex items-center justify-between gap-2 border-b border-line bg-wash/40 px-3 py-1">
+                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+                      <h4 id={sheetHeadingId} className="text-compact font-bold text-text [overflow-wrap:anywhere]">
                         {sheet.sheetName} · {TARGET_DOMAIN_LABELS[sheet.targetDomain]}
                       </h4>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <StatusChip tone="todo">
-                          {activeFilter === 'all'
-                            ? `${sheet.records.length} ${sheet.records.length === 1 ? 'row' : 'rows'}`
-                            : `${sheet.filteredRecords.length} of ${sheet.records.length} ${
-                                sheet.records.length === 1 ? 'row' : 'rows'
-                              }`}
+                      <span className="font-mono text-meta text-muted">
+                        {activeFilter === 'all'
+                          ? `${sheet.records.length} ${sheet.records.length === 1 ? 'row' : 'rows'}`
+                          : `${sheet.filteredRecords.length} of ${sheet.records.length} ${
+                              sheet.records.length === 1 ? 'row' : 'rows'
+                            }`}
+                      </span>
+                      {sheetErrorCount > 0 && (
+                        <StatusChip tone="error">
+                          {`${sheetErrorCount} ${sheetErrorCount === 1 ? 'error' : 'errors'}`}
                         </StatusChip>
-                        {sheetErrorCount > 0 && (
-                          <StatusChip tone="error">
-                            {`${sheetErrorCount} ${sheetErrorCount === 1 ? 'error' : 'errors'}`}
-                          </StatusChip>
-                        )}
-                        {sheetWarningCount > 0 && (
-                          <StatusChip tone="warning">
-                            {`${sheetWarningCount} ${sheetWarningCount === 1 ? 'warning' : 'warnings'}`}
-                          </StatusChip>
-                        )}
-                      </div>
+                      )}
+                      {sheetWarningCount > 0 && (
+                        <StatusChip tone="warning">
+                          {`${sheetWarningCount} ${sheetWarningCount === 1 ? 'warning' : 'warnings'}`}
+                        </StatusChip>
+                      )}
                     </div>
-                    <fieldset
-                      aria-label={`${sheet.sheetName} bulk actions`}
-                      className="m-0 flex min-w-0 flex-wrap gap-2 border-0 p-0"
-                      data-testid={`sheet-bulk-actions-${sheet.sheetId}`}
-                    >
-                      {BULK_ACTION_LABELS.map(({ action, label }) => {
-                        const eligible = countBulkActionChanges(sheet.records, sheetOverrides, action);
-                        return (
+                    <div className="shrink-0" data-testid={`sheet-bulk-actions-${sheet.sheetId}`}>
+                      <Menu
+                        label={`Bulk actions for ${sheet.sheetName}`}
+                        disabledKeys={disabledSheetBulkKeys}
+                        onAction={(key) => onBulkAction(String(key) as ReviewBulkAction, sheet.sheetId)}
+                        trigger={
                           <Button
-                            key={action}
                             size="small"
                             variant="quiet"
-                            aria-label={`${label} for ${sheet.sheetName}`}
-                            isDisabled={loading || eligible === 0}
-                            onPress={() => onBulkAction(action, sheet.sheetId)}
+                            isDisabled={allSheetBulkDisabled}
+                            aria-label={`Actions for ${sheet.sheetName}`}
+                            data-testid={`sheet-bulk-actions-trigger-${sheet.sheetId}`}
+                          >
+                            Actions
+                            <ChevronDown className="size-4" aria-hidden />
+                          </Button>
+                        }
+                      >
+                        {BULK_ACTION_LABELS.map(({ action, label }) => (
+                          <MenuItem
+                            key={action}
+                            id={action}
                             data-testid={`bulk-action-sheet-${sheet.sheetId}-${action}`}
                           >
                             {label}
-                          </Button>
-                        );
-                      })}
-                    </fieldset>
+                          </MenuItem>
+                        ))}
+                      </Menu>
+                    </div>
                   </div>
                 )}
 
-                <div className="overflow-hidden rounded-card bg-surface">
-                  {/* Column header on medium+ viewports */}
-                  <div
-                    aria-hidden="true"
-                    className="hidden border-b border-line bg-wash/60 px-3 py-2 text-meta font-semibold text-muted md:grid md:grid-cols-[minmax(0,1fr)_11.5rem_14rem] md:items-center md:gap-3"
-                  >
-                    <span>Row</span>
-                    <span>Status</span>
-                    <span>Action</span>
-                  </div>
-
-                  <ul className="divide-y divide-line">
-                    {sheet.filteredRecords.map((rec) => {
-                      const effectiveAction = sheetOverrides[String(rec.recordIndex)] ?? rec.userSelectedAction;
-                      const isExpanded = Boolean(expandedRows[rowKey(sheet.sheetId, rec.recordIndex)]);
-                      return (
-                        <ReviewTableRow
-                          key={`${sheet.sheetId}-${rec.recordIndex}`}
-                          sheetId={sheet.sheetId}
-                          isMultiSheet={sheet.isMultiSheet}
-                          rec={rec}
-                          baseSizeCode={baseSizeCode}
-                          effectiveAction={effectiveAction}
-                          isExpanded={isExpanded}
-                          loading={loading}
-                          onToggleExpand={() => toggleRowExpanded(sheet.sheetId, rec.recordIndex)}
-                          onActionChange={(action) => onRowActionChange(sheet.sheetId, rec.recordIndex, action)}
-                        />
-                      );
-                    })}
-                  </ul>
+                {/* Column header on medium+ viewports */}
+                <div
+                  aria-hidden="true"
+                  className="hidden border-b border-line bg-wash/60 px-3 py-2 text-meta font-semibold text-muted md:grid md:grid-cols-[minmax(0,1fr)_11.5rem_14rem] md:items-center md:gap-3"
+                >
+                  <span>Row</span>
+                  <span>Status</span>
+                  <span>Action</span>
                 </div>
+
+                <ul className="divide-y divide-line">
+                  {sheet.filteredRecords.map((rec) => {
+                    const effectiveAction = sheetOverrides[String(rec.recordIndex)] ?? rec.userSelectedAction;
+                    const isExpanded = Boolean(expandedRows[rowKey(sheet.sheetId, rec.recordIndex)]);
+                    return (
+                      <ReviewTableRow
+                        key={`${sheet.sheetId}-${rec.recordIndex}`}
+                        sheetId={sheet.sheetId}
+                        isMultiSheet={sheet.isMultiSheet}
+                        rec={rec}
+                        baseSizeCode={baseSizeCode}
+                        effectiveAction={effectiveAction}
+                        isExpanded={isExpanded}
+                        loading={loading}
+                        onToggleExpand={() => toggleRowExpanded(sheet.sheetId, rec.recordIndex)}
+                        onActionChange={(action) => onRowActionChange(sheet.sheetId, rec.recordIndex, action)}
+                      />
+                    );
+                  })}
+                </ul>
               </div>
             );
 
@@ -281,7 +296,7 @@ export function ImportReviewTable({
                   key={sheet.sheetId}
                   aria-labelledby={sheetHeadingId}
                   data-testid={`batch-sheet-preview-${sheet.sheetId}`}
-                  className="flex flex-col gap-3"
+                  className="flex flex-col gap-2"
                 >
                   {content}
                 </section>

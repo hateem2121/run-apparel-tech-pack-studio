@@ -1119,6 +1119,7 @@ function StudioApp() {
       writeMeasurementLayout(activeActor.userId, measurementLayoutFromMode(input.editingMode));
     setPendingOnboardingImport({
       projectId: res.project.id,
+      defaultMeasurementUnit: res.project.baseMeasurementUnit,
       ...filePayload,
     });
     await loadProjects();

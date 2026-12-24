@@ -2714,6 +2714,7 @@ export function proposeColumnMappings(params: {
   sheet: ExtractedTableSheet;
   targetDomain?: ImportTargetDomain;
   project?: TechPackProject;
+  defaultMeasurementUnit?: MeasurementUnit | null;
 }): ImportMappingConfiguration {
   const inferredDomain: ImportTargetDomain =
     params.targetDomain ?? inferDomainFromCandidateTableType(params.sheet.candidateTableType);
@@ -2822,7 +2823,8 @@ export function proposeColumnMappings(params: {
     targetDomain: inferredDomain,
     sheetId: params.sheet.sheetId,
     headerRowIndex: params.sheet.detectedHeaderRowIndex,
-    sourceMeasurementUnit: null,
+    sourceMeasurementUnit:
+      inferredDomain === 'measurements_pom' && params.defaultMeasurementUnit ? params.defaultMeasurementUnit : null,
     convertToProjectBaseUnit: true,
     defaultDimensionType: 'finished_garment',
     preserveImportedGradedValuesAsManual: true,
@@ -2918,9 +2920,14 @@ function normalizeTargetGender(raw: string): TechPackProject['style']['targetGen
 export function proposeWorkbookSheetMappings(params: {
   parsedDoc: ParsedImportDocument;
   project?: TechPackProject;
+  defaultMeasurementUnit?: MeasurementUnit | null;
 }): SuggestedWorkbookSheetMapping[] {
   return params.parsedDoc.sheets.map((sheet) => {
-    const mappingConfig = proposeColumnMappings({ sheet, project: params.project });
+    const mappingConfig = proposeColumnMappings({
+      sheet,
+      project: params.project,
+      defaultMeasurementUnit: params.defaultMeasurementUnit,
+    });
     const recognized = sheet.candidateTableType !== 'generic_unclassified';
     const included = !sheet.isHiddenSheet && sheet.totalRowCount > 0 && recognized;
     return SuggestedWorkbookSheetMappingSchema.parse({
