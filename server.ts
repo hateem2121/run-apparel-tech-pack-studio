@@ -1613,27 +1613,10 @@ export function createTechPackExpressApp(options?: {
         tag: (req.query.tag as string) || undefined,
         lifecycleState: ((req.query.state as string) || 'all') as TemplateListFilter['lifecycleState'],
       };
-      const templates = await activeStore.listTemplates(actor, filter);
       const catalog =
         req.query.format === 'summary'
-          ? templates.map((template) => ({
-              id: template.id,
-              name: template.name,
-              slug: template.slug,
-              familyId: template.familyId,
-              productType: template.productType,
-              productSubtype: template.productSubtype,
-              description: template.description,
-              tags: template.tags,
-              versionLabel: template.versionLabel,
-              lifecycleState: template.lifecycleState,
-              sizeScaleType: template.sizeScaleType,
-              defaultBaseSizeCode: template.defaultBaseSizeCode,
-              measurementCount: template.pomDefinitionIds.length,
-              materialCount: template.bomSlots.length,
-              defaultComponentCount: template.defaultComponentBlockIds.length,
-            }))
-          : templates;
+          ? await activeStore.listTemplateSummaries(actor, filter)
+          : await activeStore.listTemplates(actor, filter);
       res.json({ templates: catalog, summary: activeStore.getTemplateCatalogSummarySync() });
     }),
   );

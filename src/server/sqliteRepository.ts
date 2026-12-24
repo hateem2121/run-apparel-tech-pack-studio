@@ -1,3 +1,4 @@
+import type { SQLInputValue } from 'node:sqlite';
 import { collectReferencedAssetIds } from '../domain/assetReferences';
 import { inferMaterialClass, syncBomEntriesFromMaterials } from '../domain/bomSyncEngine';
 import { buildInitialCategoryStructures } from '../domain/categories';
@@ -140,6 +141,9 @@ import {
 import {
   type ProductTemplateBlueprint,
   ProductTemplateBlueprintSchema,
+  type TemplateCatalogEntry,
+  type TemplateLifecycleState,
+  type TemplateProductFamilyId,
   type TemplateValidationReport,
   type TemplateVersionSnapshot,
   TemplateVersionSnapshotSchema,
@@ -2745,40 +2749,55 @@ export class SqliteTechPackStore
     };
   }
 
-  async listTemplates(actor: ActorIdentity, filter?: TemplateListFilter): Promise<ProductTemplateBlueprint[]> {
+  private buildTemplateListWhereClause(
+    actor: ActorIdentity,
+    filter?: TemplateListFilter,
+  ): { whereClause: string; params: SQLInputValue[] } {
     const isStaffOrAdmin = actor.role === 'staff' || actor.role === 'admin';
-    const rows = await this.driver
-      .prepare('SELECT payload_json, lifecycle_state FROM product_templates ORDER BY family_id ASC, id ASC')
-      .all<{ payload_json: string; lifecycle_state: string }>();
+    const conditions: string[] = [];
+    const params: SQLInputValue[] = [];
 
-    let templates = rows.map((r) => ProductTemplateBlueprintSchema.parse(JSON.parse(r.payload_json)));
+    if (filter?.familyId && filter.familyId !== 'all') {
+      conditions.push('family_id = ?');
+      params.push(filter.familyId);
+    }
+    if (filter?.categoryId && filter.categoryId !== 'all') {
+      conditions.push('canonical_category_id = ?');
+      params.push(filter.categoryId);
+    }
 
     // Security Enforcement (Prompt 06 §22): Customers can ONLY see published templates
     if (!isStaffOrAdmin) {
-      templates = templates.filter((t) => t.lifecycleState === 'published');
+      conditions.push('lifecycle_state = ?');
+      params.push('published');
     } else if (filter?.lifecycleState && filter.lifecycleState !== 'all') {
-      templates = templates.filter((t) => t.lifecycleState === filter.lifecycleState);
+      conditions.push('lifecycle_state = ?');
+      params.push(filter.lifecycleState);
     }
 
-    if (filter?.familyId && filter.familyId !== 'all') {
-      templates = templates.filter((t) => t.familyId === filter.familyId);
-    }
-    if (filter?.categoryId && filter.categoryId !== 'all') {
-      templates = templates.filter((t) => t.canonicalCategoryId === filter.categoryId);
-    }
+    return {
+      whereClause: conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '',
+      params,
+    };
+  }
+
+  private applyTemplateTextFilters<
+    T extends Pick<TemplateCatalogEntry, 'name' | 'slug' | 'productType' | 'productSubtype' | 'description' | 'tags'>,
+  >(items: T[], filter?: TemplateListFilter): T[] {
+    let filtered = items;
     if (filter?.productType?.trim()) {
       const pt = filter.productType.trim().toLowerCase();
-      templates = templates.filter(
+      filtered = filtered.filter(
         (t) => t.productType.toLowerCase().includes(pt) || t.productSubtype.toLowerCase().includes(pt),
       );
     }
     if (filter?.tag?.trim()) {
       const tg = filter.tag.trim().toLowerCase();
-      templates = templates.filter((t) => t.tags.some((tag) => tag.toLowerCase() === tg));
+      filtered = filtered.filter((t) => t.tags.some((tag) => tag.toLowerCase() === tg));
     }
     if (filter?.search?.trim()) {
       const q = filter.search.trim().toLowerCase();
-      templates = templates.filter(
+      filtered = filtered.filter(
         (t) =>
           t.name.toLowerCase().includes(q) ||
           t.slug.toLowerCase().includes(q) ||
@@ -2788,8 +2807,96 @@ export class SqliteTechPackStore
           t.tags.some((tag) => tag.toLowerCase().includes(q)),
       );
     }
+    return filtered;
+  }
 
-    return templates;
+  async listTemplateSummaries(actor: ActorIdentity, filter?: TemplateListFilter): Promise<TemplateCatalogEntry[]> {
+    const { whereClause, params } = this.buildTemplateListWhereClause(actor, filter);
+    const sql = `SELECT
+        id,
+        name,
+        slug,
+        family_id,
+        product_type,
+        product_subtype,
+        version_label,
+        lifecycle_state,
+        json_extract(payload_json, '$.description') AS description,
+        json_extract(payload_json, '$.tags') AS tags_json,
+        json_extract(payload_json, '$.sizeScaleType') AS size_scale_type,
+        json_extract(payload_json, '$.defaultBaseSizeCode') AS default_base_size_code,
+        COALESCE(json_array_length(payload_json, '$.pomDefinitionIds'), 0) AS measurement_count,
+        COALESCE(json_array_length(payload_json, '$.bomSlots'), 0) AS material_count,
+        COALESCE(json_array_length(payload_json, '$.defaultComponentBlockIds'), 0) AS default_component_count
+      FROM product_templates
+      ${whereClause}
+      ORDER BY family_id ASC, id ASC`;
+
+    const stmt = this.driver.prepare(sql);
+    const rows = await (params.length > 0 ? stmt.bind(...params) : stmt).all<{
+      id: string;
+      name: string;
+      slug: string;
+      family_id: string;
+      product_type: string;
+      product_subtype: string;
+      version_label: string;
+      lifecycle_state: string;
+      description: string | null;
+      tags_json: string | null;
+      size_scale_type: string | null;
+      default_base_size_code: string | null;
+      measurement_count: number | null;
+      material_count: number | null;
+      default_component_count: number | null;
+    }>();
+
+    const summaries: TemplateCatalogEntry[] = rows.map((row) => {
+      let tags: string[] = [];
+      if (row.tags_json) {
+        try {
+          const parsed: unknown = JSON.parse(row.tags_json);
+          if (Array.isArray(parsed)) {
+            tags = parsed.filter((item): item is string => typeof item === 'string');
+          }
+        } catch {
+          tags = [];
+        }
+      }
+
+      return {
+        id: row.id,
+        name: row.name,
+        slug: row.slug,
+        familyId: row.family_id as TemplateProductFamilyId,
+        productType: row.product_type,
+        productSubtype: row.product_subtype,
+        description: row.description ?? '',
+        tags,
+        versionLabel: row.version_label,
+        lifecycleState: row.lifecycle_state as TemplateLifecycleState,
+        sizeScaleType: (row.size_scale_type ?? 'alphabetic') as TemplateCatalogEntry['sizeScaleType'],
+        defaultBaseSizeCode: row.default_base_size_code ?? 'M',
+        measurementCount: Number(row.measurement_count ?? 0),
+        materialCount: Number(row.material_count ?? 0),
+        defaultComponentCount: Number(row.default_component_count ?? 0),
+      };
+    });
+
+    return this.applyTemplateTextFilters(summaries, filter);
+  }
+
+  async listTemplates(actor: ActorIdentity, filter?: TemplateListFilter): Promise<ProductTemplateBlueprint[]> {
+    const { whereClause, params } = this.buildTemplateListWhereClause(actor, filter);
+    const sql = `SELECT payload_json, lifecycle_state FROM product_templates ${whereClause} ORDER BY family_id ASC, id ASC`;
+    const stmt = this.driver.prepare(sql);
+    const rows = await (params.length > 0 ? stmt.bind(...params) : stmt).all<{
+      payload_json: string;
+      lifecycle_state: string;
+    }>();
+
+    const templates = rows.map((r) => ProductTemplateBlueprintSchema.parse(JSON.parse(r.payload_json)));
+    return this.applyTemplateTextFilters(templates, filter);
   }
 
   async getTemplateById(

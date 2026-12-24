@@ -21,15 +21,18 @@ import {
   validateTemplateBlueprint,
 } from '../domain/templateEngine';
 import {
+  type ProductTemplateBlueprint,
   ProductTemplateBlueprintSchema,
   ReusableComponentBlockSchema,
   TEMPLATE_PRODUCT_FAMILY_METADATA,
+  type TemplateCatalogEntry,
   type TemplateProductFamilyId,
 } from '../domain/templateSchemas';
 import { validateTechPackProject } from '../domain/validationEngine';
 import { OptimisticConcurrencyError, SqliteTechPackStore } from '../server/sqliteRepository';
 import { AuthorizationError, DEV_FIXTURE_IDENTITIES } from '../services/authService';
 import { backupRestoreService } from '../services/backupService';
+import type { TemplateListFilter } from '../services/contracts';
 import { must } from './testHelpers.ts';
 
 test('Milestone 6 §3 & §23.1: All 79 built-in templates across 10 product families pass 18-point schema, provenance, and zero-invented-data validation', () => {
@@ -626,4 +629,232 @@ test('Milestone 6 §21: Performance & Scalability Benchmarks across 79 Templates
     instantiateDurationMs < 100,
     `Expected project instantiation < 100ms, took ${instantiateDurationMs.toFixed(2)}ms`,
   );
+});
+
+const mapBlueprintToCatalogEntry = (template: ProductTemplateBlueprint): TemplateCatalogEntry => ({
+  id: template.id,
+  name: template.name,
+  slug: template.slug,
+  familyId: template.familyId,
+  productType: template.productType,
+  productSubtype: template.productSubtype,
+  description: template.description,
+  tags: template.tags,
+  versionLabel: template.versionLabel,
+  lifecycleState: template.lifecycleState,
+  sizeScaleType: template.sizeScaleType,
+  defaultBaseSizeCode: template.defaultBaseSizeCode,
+  measurementCount: template.pomDefinitionIds.length,
+  materialCount: template.bomSlots.length,
+  defaultComponentCount: template.defaultComponentBlockIds.length,
+});
+
+test('Milestone 6: listTemplateSummaries matches mapped listTemplates across roles, lifecycle states, and all filters', async () => {
+  const tempDbPath = path.join(
+    os.tmpdir(),
+    `techpack_m6_summary_parity_${Date.now()}_${Math.random().toString(36).slice(2)}.sqlite`,
+  );
+  const store = new SqliteTechPackStore(tempDbPath);
+
+  try {
+    const customer = DEV_FIXTURE_IDENTITIES.customer_alpha;
+    const staff = DEV_FIXTURE_IDENTITIES.run_staff;
+    const admin = DEV_FIXTURE_IDENTITIES.run_admin;
+
+    // Create custom templates across draft, pending_review, published, and archived states
+    const draftTpl = await store.createTemplateDraft(staff, {
+      sourceTemplateId: 'tpl_a01_crewneck_tshirt',
+      name: 'Parity Draft 100%_Literal Tee',
+      familyId: 'tshirts_polos_knit_tops',
+      canonicalCategoryId: 'tshirts_polos',
+      productType: 'T-Shirt',
+      productSubtype: 'Boxy Draft',
+      description: 'Draft template with SQL wildcard characters 100%_literal for filter safety.',
+      tags: ['ParityTag', 'Wildcard_Test'],
+    });
+    assert.equal(draftTpl.lifecycleState, 'draft');
+
+    const pendingTpl = await store.createTemplateDraft(staff, {
+      sourceTemplateId: 'tpl_f02_3layer_waterproof_storm_shell',
+      name: 'Parity Pending Storm Shell',
+      familyId: 'jackets_vests_outerwear',
+      canonicalCategoryId: 'jackets_outerwear',
+      productType: 'Outerwear',
+      productSubtype: 'Alpine Shell',
+      description: 'Pending review technical shell.',
+      tags: ['ParityTag', 'Alpine'],
+    });
+    await store.submitTemplateForReview(staff, pendingTpl.id, 'Ready for review');
+
+    const archivedTpl = await store.createTemplateDraft(staff, {
+      sourceTemplateId: 'tpl_a01_crewneck_tshirt',
+      name: 'Parity Archived Knit',
+      familyId: 'tshirts_polos_knit_tops',
+      canonicalCategoryId: 'tshirts_polos',
+      productType: 'T-Shirt',
+      productSubtype: 'Archived Fit',
+      description: 'Archived custom knit template.',
+      tags: ['ParityTag', 'Legacy'],
+    });
+    await store.submitTemplateForReview(staff, archivedTpl.id, 'Submit before publish');
+    await store.publishTemplate(admin, archivedTpl.id, 'Publish before archive');
+    await store.archiveTemplate(admin, archivedTpl.id, 'Archive for parity test');
+
+    const filterCases: Array<{ label: string; filter: TemplateListFilter | undefined }> = [
+      { label: 'undefined filter', filter: undefined },
+      { label: 'empty filter', filter: {} },
+      { label: 'lifecycleState=all', filter: { lifecycleState: 'all' } },
+      { label: 'lifecycleState=published', filter: { lifecycleState: 'published' } },
+      { label: 'lifecycleState=draft', filter: { lifecycleState: 'draft' } },
+      { label: 'lifecycleState=pending_review', filter: { lifecycleState: 'pending_review' } },
+      { label: 'lifecycleState=archived', filter: { lifecycleState: 'archived' } },
+      { label: 'familyId=tshirts_polos_knit_tops', filter: { familyId: 'tshirts_polos_knit_tops' } },
+      {
+        label: 'familyId+lifecycleState=draft',
+        filter: { familyId: 'tshirts_polos_knit_tops', lifecycleState: 'draft' },
+      },
+      { label: 'categoryId=jackets_outerwear', filter: { categoryId: 'jackets_outerwear' } },
+      {
+        label: 'categoryId+lifecycleState=pending_review',
+        filter: { categoryId: 'jackets_outerwear', lifecycleState: 'pending_review' },
+      },
+      { label: 'productType case-insensitive', filter: { productType: '  CREWNECK  ' } },
+      { label: 'tag case-insensitive', filter: { tag: 'paritytag' } },
+      { label: 'search case-insensitive', filter: { search: 'storm shell' } },
+      { label: 'search literal % wildcard', filter: { search: '100%_' } },
+      { label: 'search unmatched % wildcard', filter: { search: '%' } },
+      {
+        label: 'combined familyId + productType + tag + search',
+        filter: {
+          familyId: 'tshirts_polos_knit_tops',
+          lifecycleState: 'all',
+          productType: 't-shirt',
+          tag: 'paritytag',
+          search: 'archived',
+        },
+      },
+    ];
+
+    for (const actor of [customer, staff, admin]) {
+      for (const { label, filter } of filterCases) {
+        const summaries = await store.listTemplateSummaries(actor, filter);
+        const fullTemplates = await store.listTemplates(actor, filter);
+        const expected = fullTemplates.map(mapBlueprintToCatalogEntry);
+
+        assert.deepEqual(summaries, expected, `Summary parity mismatch for role=${actor.role} filter=${label}`);
+
+        if (actor.role === 'customer') {
+          assert.ok(
+            summaries.every((entry) => entry.lifecycleState === 'published'),
+            `Customer received non-published template for filter=${label}`,
+          );
+        }
+      }
+    }
+
+    // Verify wildcard literal search did not match unrelated rows
+    const staffWildcardMatches = await store.listTemplateSummaries(staff, { search: '100%_' });
+    assert.equal(staffWildcardMatches.length, 1);
+    assert.equal(staffWildcardMatches[0].id, draftTpl.id);
+
+    const customerWildcardMatches = await store.listTemplateSummaries(customer, { search: '100%_' });
+    assert.equal(customerWildcardMatches.length, 0);
+  } finally {
+    store.driver.close?.();
+    if (fs.existsSync(tempDbPath)) {
+      fs.unlinkSync(tempDbPath);
+    }
+  }
+});
+
+test('Milestone 6: EXPLAIN QUERY PLAN verifies indexed SEARCH for filtered listTemplateSummaries and listTemplates', async () => {
+  const tempDbPath = path.join(
+    os.tmpdir(),
+    `techpack_m6_query_plan_${Date.now()}_${Math.random().toString(36).slice(2)}.sqlite`,
+  );
+  const store = new SqliteTechPackStore(tempDbPath);
+
+  try {
+    const customer = DEV_FIXTURE_IDENTITIES.customer_alpha;
+    const staff = DEV_FIXTURE_IDENTITIES.run_staff;
+
+    const captureExecutedPlan = async (runQuery: () => Promise<unknown>): Promise<string[]> => {
+      const captured: Array<{ sql: string; params: unknown[] }> = [];
+      const originalPrepare = store.driver.prepare.bind(store.driver);
+
+      const wrapStmt = (stmt: ReturnType<typeof originalPrepare>) => ({
+        ...stmt,
+        bind(...values: Parameters<typeof stmt.bind>) {
+          return wrapStmt(stmt.bind(...values));
+        },
+        async all<T = Record<string, unknown>>() {
+          captured.push({ sql: stmt.sql, params: [...stmt.boundValues] });
+          return stmt.all<T>();
+        },
+      });
+
+      (store.driver as { prepare: typeof store.driver.prepare }).prepare = (sql: string) =>
+        wrapStmt(originalPrepare(sql));
+
+      try {
+        await runQuery();
+      } finally {
+        (store.driver as { prepare: typeof store.driver.prepare }).prepare = originalPrepare;
+      }
+
+      assert.equal(captured.length, 1, 'Expected exactly one SQL query to be executed');
+      const [{ sql, params }] = captured;
+      const explainStmt = store.driver.prepare(`EXPLAIN QUERY PLAN ${sql}`);
+      const planRows = (
+        params.length > 0 ? explainStmt.bind(...(params as Parameters<typeof explainStmt.bind>)) : explainStmt
+      ).allSync<{ detail: string }>();
+      return planRows.map((row) => row.detail);
+    };
+
+    // 1. Family + customer published filter uses idx_product_templates_family_state
+    const familyCustomerPlan = await captureExecutedPlan(() =>
+      store.listTemplateSummaries(customer, { familyId: 'tshirts_polos_knit_tops' }),
+    );
+    assert.ok(
+      familyCustomerPlan.some((d) =>
+        d.includes('SEARCH product_templates USING INDEX idx_product_templates_family_state'),
+      ),
+      `Expected idx_product_templates_family_state SEARCH, got: ${JSON.stringify(familyCustomerPlan)}`,
+    );
+    assert.ok(
+      !familyCustomerPlan.some((d) => d.includes('SCAN product_templates')),
+      `Unexpected full table SCAN: ${JSON.stringify(familyCustomerPlan)}`,
+    );
+
+    // 2. Category + staff lifecycleState filter uses idx_product_templates_category_state
+    const categoryStaffPlan = await captureExecutedPlan(() =>
+      store.listTemplateSummaries(staff, { categoryId: 'jackets_outerwear', lifecycleState: 'published' }),
+    );
+    assert.ok(
+      categoryStaffPlan.some((d) =>
+        d.includes('SEARCH product_templates USING INDEX idx_product_templates_category_state'),
+      ),
+      `Expected idx_product_templates_category_state SEARCH, got: ${JSON.stringify(categoryStaffPlan)}`,
+    );
+    assert.ok(
+      !categoryStaffPlan.some((d) => d.includes('SCAN product_templates')),
+      `Unexpected full table SCAN: ${JSON.stringify(categoryStaffPlan)}`,
+    );
+
+    // 3. listTemplates also uses idx_product_templates_family_state for filtered queries
+    const listTemplatesPlan = await captureExecutedPlan(() =>
+      store.listTemplates(customer, { familyId: 'activewear_compression' }),
+    );
+    assert.ok(
+      listTemplatesPlan.some((d) =>
+        d.includes('SEARCH product_templates USING INDEX idx_product_templates_family_state'),
+      ),
+      `Expected idx_product_templates_family_state SEARCH for listTemplates, got: ${JSON.stringify(listTemplatesPlan)}`,
+    );
+  } finally {
+    store.driver.close?.();
+    if (fs.existsSync(tempDbPath)) {
+      fs.unlinkSync(tempDbPath);
+    }
+  }
 });
