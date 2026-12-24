@@ -31,6 +31,10 @@ import {
 export interface StructuredExportOptions {
   factoryOverlay?: FactoryEngineeringOverlay | null;
   showSupplierNames?: boolean;
+  /** Optional costing sheet to append Costing Summary and Material Requirements (MRP) worksheets. */
+  costingSheet?: CostingSheetLike | null;
+  /** Audience controlling brand-safe redaction when costingSheet is included. */
+  costingAudience?: CostingAudience;
 }
 
 export interface CollectionSummaryEntry {
@@ -957,6 +961,313 @@ export async function buildTechPackExcelWorkbook(
     progWs.views = [{ state: 'frozen', xSplit: 2, ySplit: 2 }];
     autoFitColumns(progWs, 10, 32);
   }
+
+  if (options.costingSheet) {
+    appendCostingAndMrpWorksheets(wb, graded, options.costingSheet, options.costingAudience ?? 'brand');
+  }
+
+  const arrayBuffer = await wb.xlsx.writeBuffer();
+  return new Uint8Array(arrayBuffer as ArrayBuffer);
+}
+
+function appendCostingAndMrpWorksheets(
+  wb: ExcelJS.Workbook,
+  project: TechPackProject,
+  rawSheet: CostingSheetLike,
+  mode: CostingAudience,
+): void {
+  const sheet: CostingSheetLike = mode === 'brand' ? toBrandCostingSheet(rawSheet) : rawSheet;
+  const result = computeCosting(sheet, project);
+  const isPoSynced = result.orderQuantitySource === 'po' && result.poGrandTotal > 0;
+  const isStaff = mode === 'staff' && 'labourCmt' in sheet;
+
+  // =========================================================================
+  // COSTING SUMMARY & COLOURWAY BREAKDOWN
+  // =========================================================================
+  const costWs = wb.addWorksheet('Costing Summary', {
+    properties: { tabColor: { argb: 'FF1D1F1A' } },
+  });
+  styleSectionBanner(
+    costWs,
+    `${isStaff ? 'Costing Summary (Staff Only)' : 'Target Costing Summary'} — ${project.style.styleCode}`,
+    8,
+  );
+  costWs.addRow(['Style code', safeText(project.style.styleCode), 'Style name', safeText(project.style.styleName)]);
+  costWs.addRow([
+    'Cost currency',
+    safeText(sheet.costCurrency),
+    'Quote currency',
+    safeText(sheet.quoteCurrency),
+    'Exchange rate',
+    sheet.exchangeRate ?? '',
+    'Rate date',
+    safeText(sheet.exchangeRateDate ?? ''),
+  ]);
+  costWs.addRow([
+    'Order quantity source',
+    isPoSynced ? 'PO size run' : 'Manual',
+    'Order quantity (pcs)',
+    result.effectiveOrderQuantity ?? '',
+  ]);
+  costWs.addRow([]);
+
+  styleSectionBanner(costWs, 'Materials & Trims Cost Breakdown', 6);
+  const matHeaderRow = costWs.addRow([
+    'Component / line',
+    isPoSynced ? 'Weighted avg consumption' : 'Consumption',
+    'Unit',
+    'Waste %',
+    `Unit price (${sheet.costCurrency})`,
+    `Line cost (${sheet.costCurrency})`,
+  ]);
+  styleHeaderRow(matHeaderRow);
+
+  const matFirstRow = matHeaderRow.number + 1;
+  for (let i = 0; i < sheet.materialLines.length; i += 1) {
+    const line = sheet.materialLines[i];
+    const lineResult = result.lines[i];
+    const effCons = lineResult?.effectiveConsumption ?? line.consumption;
+    const rowNum = costWs.rowCount + 1;
+    const lineCostCell: ExcelJS.CellValue =
+      effCons !== null && line.unitPrice !== null && lineResult?.cost !== null
+        ? {
+            formula: `B${rowNum}*(1+D${rowNum}/100)*E${rowNum}`,
+            result: roundMoney(lineResult.cost),
+          }
+        : '';
+    costWs.addRow([
+      safeText(line.description),
+      effCons !== null ? Math.round(effCons * 10_000) / 10_000 : '',
+      safeText(line.unit),
+      line.wastePct,
+      line.unitPrice ?? '',
+      lineCostCell,
+    ]);
+  }
+  const matLastRow = costWs.rowCount;
+  const hasMatRows = sheet.materialLines.length > 0 && matLastRow >= matFirstRow;
+  const matTotalRow = costWs.addRow([
+    'Materials total',
+    '',
+    '',
+    '',
+    '',
+    hasMatRows
+      ? { formula: `SUM(F${matFirstRow}:F${matLastRow})`, result: roundMoney(result.materials) }
+      : roundMoney(result.materials),
+  ]);
+  matTotalRow.font = { bold: true };
+
+  costWs.addRow([]);
+  styleSectionBanner(costWs, 'Garment Cost & Pricing Rollup', 3);
+  styleHeaderRow(costWs.addRow(['Metric', 'Value', 'Currency / Unit']));
+  costWs.addRow(['Materials', roundMoney(result.materials), safeText(sheet.costCurrency)]);
+  costWs.addRow(['Direct cost', roundMoney(result.direct), safeText(sheet.costCurrency)]);
+  if (isStaff) {
+    costWs.addRow(['Overhead', roundMoney(result.overhead), safeText(sheet.costCurrency)]);
+    costWs.addRow(['Cost per garment', roundMoney(result.cost), safeText(sheet.costCurrency)]);
+    costWs.addRow([`Target price (${sheet.costCurrency})`, roundMoney(result.price), safeText(sheet.costCurrency)]);
+    if (result.quotePrice !== null) {
+      costWs.addRow([
+        `${isPoSynced ? 'Weighted FOB' : 'Target price'} (${sheet.quoteCurrency})`,
+        roundMoney(result.quotePrice),
+        safeText(sheet.quoteCurrency),
+      ]);
+    }
+  } else {
+    costWs.addRow([
+      `${isPoSynced ? 'Weighted FOB' : 'Base unit FOB'} (${result.landedCurrency})`,
+      roundMoney(result.baseUnitFob),
+      safeText(result.landedCurrency),
+    ]);
+    costWs.addRow([
+      `Base duty (${result.landedCurrency})`,
+      roundMoney(result.baseDutyAmount),
+      safeText(result.landedCurrency),
+    ]);
+    costWs.addRow([
+      `Landed cost (${result.landedCurrency})`,
+      roundMoney(result.baseLandedCost),
+      safeText(result.landedCurrency),
+    ]);
+  }
+
+  // Colourway Cost Summary section
+  if (result.colorwaySummaries.length > 0) {
+    costWs.addRow([]);
+    const cwHeaders = [
+      'Colourway',
+      'Code',
+      'Order qty (pcs)',
+      `Unit materials (${sheet.costCurrency})`,
+      `Unit FOB (${result.landedCurrency})`,
+      `Unit landed (${result.landedCurrency})`,
+      `Order FOB total (${result.landedCurrency})`,
+      `Order landed total (${result.landedCurrency})`,
+    ];
+    styleSectionBanner(costWs, 'Colourway Cost Summary', cwHeaders.length);
+    const cwHeaderRow = costWs.addRow(cwHeaders);
+    styleHeaderRow(cwHeaderRow);
+
+    const cwFirstRow = cwHeaderRow.number + 1;
+    let totalOrderFob = 0;
+    let totalOrderLanded = 0;
+    let totalCwQty = 0;
+    for (const cw of result.colorwaySummaries) {
+      const rowNum = costWs.rowCount + 1;
+      totalCwQty += cw.quantity;
+      totalOrderFob += cw.orderFobTotal;
+      totalOrderLanded += cw.orderLandedTotal;
+      costWs.addRow([
+        safeText(cw.name),
+        safeText(cw.code),
+        cw.quantity,
+        roundMoney(cw.unitMaterials),
+        roundMoney(cw.unitFob),
+        roundMoney(cw.unitLandedCost),
+        { formula: `C${rowNum}*E${rowNum}`, result: roundMoney(cw.orderFobTotal) },
+        { formula: `C${rowNum}*F${rowNum}`, result: roundMoney(cw.orderLandedTotal) },
+      ]);
+    }
+    const cwLastRow = costWs.rowCount;
+    const cwTotalRow = costWs.addRow([
+      'TOTAL',
+      '',
+      { formula: `SUM(C${cwFirstRow}:C${cwLastRow})`, result: totalCwQty },
+      roundMoney(result.materials),
+      roundMoney(result.baseUnitFob),
+      roundMoney(result.baseLandedCost),
+      { formula: `SUM(G${cwFirstRow}:G${cwLastRow})`, result: roundMoney(totalOrderFob) },
+      { formula: `SUM(H${cwFirstRow}:H${cwLastRow})`, result: roundMoney(totalOrderLanded) },
+    ]);
+    cwTotalRow.font = { bold: true };
+  }
+
+  // MOQ Tiers section
+  if (result.moqTiers.length > 0) {
+    costWs.addRow([]);
+    const moqHeaders = [
+      'MOQ tier',
+      'Min qty',
+      `Unit FOB (${result.landedCurrency})`,
+      `Duty (${result.landedCurrency})`,
+      `Landed cost (${result.landedCurrency})`,
+      `Order FOB total (${result.landedCurrency})`,
+      `Order landed total (${result.landedCurrency})`,
+    ];
+    styleSectionBanner(costWs, 'MOQ Quantity Break Tiers', moqHeaders.length);
+    styleHeaderRow(costWs.addRow(moqHeaders));
+    for (const tier of result.moqTiers) {
+      const rowNum = costWs.rowCount + 1;
+      costWs.addRow([
+        safeText(tier.label || `${tier.minQuantity} pcs`),
+        tier.minQuantity,
+        roundMoney(tier.unitFob),
+        roundMoney(tier.dutyAmount),
+        roundMoney(tier.landedCost),
+        { formula: `B${rowNum}*C${rowNum}`, result: roundMoney(tier.totalOrderFob) },
+        { formula: `B${rowNum}*E${rowNum}`, result: roundMoney(tier.totalOrderLanded) },
+      ]);
+    }
+  }
+
+  costWs.views = [{ state: 'frozen', ySplit: 1 }];
+  autoFitColumns(costWs, 12, 38);
+
+  // =========================================================================
+  // MATERIAL REQUIREMENTS (MRP) PURCHASING SHEET
+  // =========================================================================
+  const mrpWs = wb.addWorksheet('Material Requirements (MRP)', {
+    properties: { tabColor: { argb: 'FFCDF345' } },
+  });
+  const mrpHeaders = [
+    'Component',
+    'Colourway / shade',
+    'Garment qty',
+    'Unit',
+    'Net qty',
+    'Waste %',
+    'Gross order qty',
+    `Unit price (${sheet.costCurrency})`,
+    `Estimated spend (${sheet.costCurrency})`,
+  ];
+  styleSectionBanner(
+    mrpWs,
+    `Material Requirements (MRP) — ${project.style.styleCode}${result.effectiveOrderQuantity ? ` (${result.effectiveOrderQuantity} pcs)` : ''}`,
+    mrpHeaders.length,
+  );
+  const mrpHeaderRow = mrpWs.addRow(mrpHeaders);
+  styleHeaderRow(mrpHeaderRow);
+
+  const mrpFirstRow = mrpHeaderRow.number + 1;
+  for (const mrp of result.mrpRows) {
+    const rowNum = mrpWs.rowCount + 1;
+    const shadeDisplay =
+      mrp.shadeMapping && mrp.shadeMapping.toLowerCase() !== mrp.colorwayLabel.toLowerCase()
+        ? `${mrp.colorwayLabel} · ${mrp.shadeMapping}`
+        : mrp.colorwayLabel;
+    const grossFormula: ExcelJS.CellFormulaValue = {
+      formula: `E${rowNum}*(1+F${rowNum}/100)`,
+      result: roundMoney(mrp.grossQuantity),
+    };
+    const spendCell: ExcelJS.CellValue =
+      mrp.unitPrice !== null && mrp.estimatedSpend !== null
+        ? {
+            formula: `G${rowNum}*H${rowNum}`,
+            result: roundMoney(mrp.estimatedSpend),
+          }
+        : '';
+    mrpWs.addRow([
+      safeText(mrp.componentName),
+      safeText(shadeDisplay),
+      mrp.garmentQuantity,
+      safeText(mrp.unit),
+      roundMoney(mrp.netQuantity),
+      mrp.wastePct,
+      grossFormula,
+      mrp.unitPrice ?? '',
+      spendCell,
+    ]);
+  }
+  const mrpLastRow = mrpWs.rowCount;
+  if (result.mrpRows.length > 0 && mrpLastRow >= mrpFirstRow) {
+    const mrpTotalRow = mrpWs.addRow([
+      'TOTAL MRP SPEND',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      {
+        formula: `SUM(I${mrpFirstRow}:I${mrpLastRow})`,
+        result: roundMoney(result.totalMrpSpend),
+      },
+    ]);
+    mrpTotalRow.font = { bold: true };
+  }
+
+  mrpWs.views = [{ state: 'frozen', ySplit: 2 }];
+  autoFitColumns(mrpWs, 12, 38);
+}
+
+/**
+ * Generates a dedicated Costing & Material Requirements (MRP) Excel workbook (`.xlsx`)
+ * with live Excel formulas for weighted unit costs, colourway summaries, and gross purchasing quantities.
+ * Brand mode strictly redacts internal factory labour, overhead, margin, and staff notes.
+ */
+export async function buildCostingExcelWorkbook(
+  project: TechPackProject,
+  sheet: CostingSheetLike,
+  mode: CostingAudience = 'staff',
+): Promise<Uint8Array> {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'RUN APPAREL Tech Pack Studio';
+  wb.created = new Date();
+  wb.subject = `${project.style.styleCode} — ${mode === 'brand' ? 'Target Costing & MRP' : 'Costing & MRP'}`;
+
+  appendCostingAndMrpWorksheets(wb, project, sheet, mode);
 
   const arrayBuffer = await wb.xlsx.writeBuffer();
   return new Uint8Array(arrayBuffer as ArrayBuffer);

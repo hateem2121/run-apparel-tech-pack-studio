@@ -1846,6 +1846,10 @@ export const techPackApiClient = {
     return apiBinaryDownload(`/api/v1/projects/${encodeURIComponent(projectId)}/export/xlsx${qs}`, 'TechPack.xlsx');
   },
 
+  downloadCostingExcel(projectId: string, fallbackName = 'Costing_MRP.xlsx') {
+    return apiBinaryDownload(`/api/v1/projects/${encodeURIComponent(projectId)}/costing/export/xlsx`, fallbackName);
+  },
+
   downloadCostSheetPdf(projectId: string) {
     return apiBinaryDownload(
       `/api/v1/projects/${encodeURIComponent(projectId)}/costing/export/cost-sheet.pdf`,

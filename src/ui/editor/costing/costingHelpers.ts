@@ -72,6 +72,13 @@ export function formatMoney(value: number | null, currency: string): string {
   return value === null ? '—' : `${roundMoney(value).toFixed(2)} ${currency}`;
 }
 
+export function formatQuantity(value: number, decimals = 2): string {
+  const rounded = Math.round(value * 10 ** decimals) / 10 ** decimals;
+  return Number.isInteger(rounded)
+    ? rounded.toLocaleString('en-US')
+    : rounded.toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+}
+
 function csvCell(value: string | number | null): string {
   const text = value === null ? '' : String(value);
   return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
@@ -83,8 +90,16 @@ export function describeCostingTotals(
   result: CostingResult,
   mode: CostingAudience = 'staff',
 ): string {
+  const isPoSynced = result.orderQuantitySource === 'po' && result.poGrandTotal > 0;
+  const qtyLabel = result.poGrandTotal.toLocaleString('en-US');
+
   if (mode === 'brand') {
     const materialsStr = formatMoney(result.materials, sheet.costCurrency);
+    if (isPoSynced) {
+      const fobStr = formatMoney(result.baseUnitFob, result.landedCurrency);
+      const landedStr = formatMoney(result.baseLandedCost, result.landedCurrency);
+      return `Weighted FOB is ${fobStr} and landed cost is ${landedStr} across ${qtyLabel} pcs from the PO size run (materials ${materialsStr} per garment).`;
+    }
     if (result.moqTiers.length > 0) {
       const lowestLanded = result.moqTiers.reduce((min, tier) => (tier.landedCost < min.landedCost ? tier : min));
       return `Materials total ${materialsStr} per garment. Lowest landed cost is ${formatMoney(lowestLanded.landedCost, result.landedCurrency)} at ${lowestLanded.minQuantity} pcs.`;
@@ -96,6 +111,10 @@ export function describeCostingTotals(
 
   const costStr = formatMoney(result.cost, sheet.costCurrency);
   const priceStr = formatMoney(result.price, sheet.costCurrency);
+  if (isPoSynced) {
+    const fobStr = formatMoney(result.baseUnitFob, result.landedCurrency);
+    return `Weighted FOB is ${fobStr} across ${qtyLabel} pcs from the PO size run. Each garment costs ${costStr} to make (target price ${priceStr}).`;
+  }
   if (result.quotePrice !== null) {
     const quoteStr = formatMoney(result.quotePrice, sheet.quoteCurrency);
     return `Each garment costs ${costStr} to make. Target selling price is ${priceStr} (${quoteStr}).`;
@@ -110,23 +129,27 @@ export function buildCostingCsv(
   result: CostingResult,
   mode: CostingAudience = 'staff',
 ): string {
+  const isPoSynced = result.orderQuantitySource === 'po' && result.poGrandTotal > 0;
   const rows: Array<Array<string | number | null>> = [
     ['Style', project.style.styleCode, project.style.styleName],
     ['Cost currency', sheet.costCurrency, ''],
     ['Quote currency', sheet.quoteCurrency, ''],
+    ['Order quantity source', isPoSynced ? 'PO size run' : 'Manual', result.effectiveOrderQuantity],
     [
       'Line',
-      'Consumption',
+      isPoSynced ? 'Weighted avg consumption' : 'Consumption',
       'Unit',
       'Waste %',
       `Unit price (${sheet.costCurrency})`,
       `Line cost (${sheet.costCurrency})`,
     ],
     ...sheet.materialLines.map((line, index) => {
-      const lineCost = result.lines[index]?.cost;
+      const lineResult = result.lines[index];
+      const lineCost = lineResult?.cost;
+      const effConsumption = lineResult?.effectiveConsumption ?? line.consumption;
       return [
         line.description,
-        line.consumption,
+        effConsumption === null ? null : Math.round(effConsumption * 10_000) / 10_000,
         line.unit,
         line.wastePct,
         line.unitPrice,
@@ -153,6 +176,65 @@ export function buildCostingCsv(
       [`Base duty (${result.landedCurrency})`, roundMoney(result.baseDutyAmount)],
       [`Base landed cost (${result.landedCurrency})`, roundMoney(result.baseLandedCost)],
       ['Exchange rate', sheet.exchangeRate, sheet.exchangeRateDate ?? ''],
+    );
+  }
+
+  if (result.colorwaySummaries.length > 0) {
+    rows.push(
+      [],
+      ['Colourway cost summary'],
+      [
+        'Colourway',
+        'Code',
+        'Order qty',
+        `Unit materials (${sheet.costCurrency})`,
+        `Unit FOB (${result.landedCurrency})`,
+        `Unit landed cost (${result.landedCurrency})`,
+        `Order FOB total (${result.landedCurrency})`,
+        `Order landed total (${result.landedCurrency})`,
+      ],
+      ...result.colorwaySummaries.map((cw) => [
+        cw.name,
+        cw.code,
+        cw.quantity,
+        roundMoney(cw.unitMaterials),
+        roundMoney(cw.unitFob),
+        roundMoney(cw.unitLandedCost),
+        roundMoney(cw.orderFobTotal),
+        roundMoney(cw.orderLandedTotal),
+      ]),
+    );
+  }
+
+  if (result.mrpRows.length > 0) {
+    rows.push(
+      [],
+      ['Material requirements (MRP)'],
+      [
+        'Component',
+        'Colourway / shade',
+        'Garment qty',
+        'Unit',
+        'Net qty',
+        'Waste %',
+        'Gross order qty',
+        `Unit price (${sheet.costCurrency})`,
+        `Estimated spend (${sheet.costCurrency})`,
+      ],
+      ...result.mrpRows.map((mrp) => [
+        mrp.componentName,
+        mrp.shadeMapping && mrp.shadeMapping.toLowerCase() !== mrp.colorwayLabel.toLowerCase()
+          ? `${mrp.colorwayLabel} · ${mrp.shadeMapping}`
+          : mrp.colorwayLabel,
+        mrp.garmentQuantity,
+        mrp.unit,
+        roundMoney(mrp.netQuantity),
+        mrp.wastePct,
+        roundMoney(mrp.grossQuantity),
+        mrp.unitPrice,
+        mrp.estimatedSpend === null ? null : roundMoney(mrp.estimatedSpend),
+      ]),
+      ['Total MRP spend', '', '', '', '', '', '', '', roundMoney(result.totalMrpSpend)],
     );
   }
 

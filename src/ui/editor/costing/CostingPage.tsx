@@ -1,4 +1,13 @@
-import { AlertTriangle, CheckCircle2, Download, FileText, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Download,
+  FileSpreadsheet,
+  FileText,
+  Plus,
+  RefreshCw,
+  Trash2,
+} from 'lucide-react';
 import { type ChangeEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMediaQuery } from '../../../components/useMediaQuery';
 import { computeCosting, fillCostLinesFromBom } from '../../../domain/costingEngine';
@@ -31,6 +40,7 @@ import {
   type CostingNumberOptions,
   describeCostingTotals,
   formatMoney,
+  formatQuantity,
   validateCostingNumber,
 } from './costingHelpers';
 
@@ -436,6 +446,8 @@ export function CostingPage({
     };
   }, [onRegisterFlush, performSave]);
 
+  const [exportingExcel, setExportingExcel] = useState(false);
+
   const flushPendingSave = useCallback(async (): Promise<boolean> => {
     const controller = autosaveControllerRef.current;
     if (!controller) return saveStatusRef.current !== 'conflict' && saveStatusRef.current !== 'error';
@@ -478,7 +490,8 @@ export function CostingPage({
     };
   }, [loadCosting]);
 
-  const result = useMemo(() => (sheet ? computeCosting(sheet) : null), [sheet]);
+  const result = useMemo(() => (sheet ? computeCosting(sheet, project) : null), [sheet, project]);
+  const isPoSynced = result?.orderQuantitySource === 'po' && result.poGrandTotal > 0;
 
   const update = useCallback((patch: Partial<CostingSheet>) => {
     if (!sheetRef.current || isReadOnlyRef.current) return;
@@ -692,6 +705,25 @@ export function CostingPage({
     );
   };
 
+  const downloadExcel = async () => {
+    if (!sheet) return;
+    setExportingExcel(true);
+    setMessage(null);
+    try {
+      const saved = await flushPendingSave();
+      if (!saved) return;
+      const fileName = `${project.style.styleCode}-${isStaff ? 'costing-mrp' : 'target-costing-mrp'}.xlsx`;
+      await techPackApiClient.downloadCostingExcel(project.id, fileName);
+    } catch (error) {
+      setMessage({
+        tone: 'error',
+        text: error instanceof Error ? error.message : 'The Excel workbook could not be exported.',
+      });
+    } finally {
+      setExportingExcel(false);
+    }
+  };
+
   return (
     <div className="flex flex-col gap-8" data-testid="costing-panel" data-costing-mode={effectiveMode}>
       {/* Header action bar */}
@@ -752,6 +784,10 @@ export function CostingPage({
             <Button variant="secondary" isDisabled={!sheet} onPress={downloadCsv} data-testid="btn-costing-csv">
               <Download className="size-4" aria-hidden />
               {COSTING_PAGE.downloadCsv}
+            </Button>
+            <Button variant="quiet" isDisabled={!sheet || exportingExcel} onPress={() => void downloadExcel()}>
+              <FileSpreadsheet className="size-4" aria-hidden />
+              {COSTING_PAGE.exportExcel}
             </Button>
             <Button
               variant="primary"
@@ -839,12 +875,18 @@ export function CostingPage({
                     ['Overhead', formatMoney(result.overhead, sheet.costCurrency)],
                     ['Cost per garment', formatMoney(result.cost, sheet.costCurrency)],
                     [`Price (${sheet.costCurrency})`, formatMoney(result.price, sheet.costCurrency)],
-                    [`Price (${sheet.quoteCurrency})`, formatMoney(result.quotePrice, sheet.quoteCurrency)],
+                    [
+                      isPoSynced ? `Weighted FOB (${sheet.quoteCurrency})` : `Price (${sheet.quoteCurrency})`,
+                      formatMoney(result.quotePrice, sheet.quoteCurrency),
+                    ],
                   ]
                 : [
                     ['Materials', formatMoney(result.materials, sheet.costCurrency)],
                     ['Direct cost', formatMoney(result.direct, sheet.costCurrency)],
-                    [`Base FOB (${result.landedCurrency})`, formatMoney(result.baseUnitFob, result.landedCurrency)],
+                    [
+                      isPoSynced ? `Weighted FOB (${result.landedCurrency})` : `Base FOB (${result.landedCurrency})`,
+                      formatMoney(result.baseUnitFob, result.landedCurrency),
+                    ],
                     [`Duty (${result.landedCurrency})`, formatMoney(result.baseDutyAmount, result.landedCurrency)],
                     [
                       `Landed cost (${result.landedCurrency})`,
@@ -858,6 +900,35 @@ export function CostingPage({
                 </div>
               ))}
             </dl>
+            {result.colorwaySummaries.length > 0 && (
+              <ul
+                data-testid="costing-colorway-strip"
+                className="grid grid-cols-1 gap-3 md:grid-cols-3"
+                aria-label="Colourway cost summary"
+              >
+                {result.colorwaySummaries.map((cw) => (
+                  <li
+                    key={cw.colorwayId}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-card bg-raised px-4 py-3"
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span
+                        className="size-3.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: cw.hexPreview || 'var(--color-text)' }}
+                        aria-hidden
+                      />
+                      <span className="truncate text-label font-semibold text-text">{cw.name}</span>
+                    </div>
+                    <span className="font-mono text-compact text-muted">
+                      {cw.quantity.toLocaleString('en-US')} pcs ·{' '}
+                      <strong className="font-semibold text-text">
+                        {formatMoney(cw.unitFob, result.landedCurrency)}
+                      </strong>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
             {result.missing.length > 0 && (
               <p className="rounded-card bg-wash p-3 text-label text-text">
                 Still needed for a full cost: {result.missing.join('; ')}.
@@ -916,20 +987,68 @@ export function CostingPage({
                 />
               </label>
               <div className="flex flex-col">
-                <label className="flex flex-col gap-2">
+                <label htmlFor="costing-order-quantity" className="flex flex-col gap-2">
                   <span className="text-body font-semibold text-text">Order quantity</span>
-                  <input
-                    {...numFieldProps(
-                      'orderQuantity',
-                      sheet.orderQuantity,
-                      (orderQuantity) => update({ orderQuantity }),
-                      { integer: true },
-                    )}
-                  />
+                  {isPoSynced ? (
+                    <input
+                      id="costing-order-quantity"
+                      type="text"
+                      readOnly
+                      aria-label="Order quantity (synced from PO)"
+                      className={`${inputStyle} bg-wash text-muted`}
+                      value={String(result.poGrandTotal)}
+                    />
+                  ) : (
+                    <input
+                      id="costing-order-quantity"
+                      {...numFieldProps(
+                        'orderQuantity',
+                        sheet.orderQuantity,
+                        (orderQuantity) => update({ orderQuantity }),
+                        { integer: true },
+                      )}
+                    />
+                  )}
                 </label>
-                {renderFieldError('orderQuantity')}
+                {!isPoSynced && renderFieldError('orderQuantity')}
               </div>
             </div>
+            {result.poGrandTotal > 0 && (
+              <div
+                data-testid="costing-po-sync-banner"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash px-4 py-2"
+              >
+                {isPoSynced ? (
+                  <>
+                    <span className="inline-flex items-center gap-1.5 rounded-chip bg-accent px-3 py-1 font-mono text-compact font-semibold text-on-accent">
+                      <RefreshCw className="size-3.5" aria-hidden />
+                      Synced from PO: {result.poGrandTotal.toLocaleString('en-US')} pcs
+                    </span>
+                    <Button
+                      variant="link"
+                      size="small"
+                      onPress={() =>
+                        update({
+                          orderQuantitySource: 'manual',
+                          orderQuantity: sheet.orderQuantity ?? result.poGrandTotal,
+                        })
+                      }
+                    >
+                      {COSTING_PAGE.useManualQty}
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <span className="text-compact text-muted">
+                      Manual order quantity active (PO size run has {result.poGrandTotal.toLocaleString('en-US')} pcs).
+                    </span>
+                    <Button variant="link" size="small" onPress={() => update({ orderQuantitySource: 'po' })}>
+                      {COSTING_PAGE.syncFromPo} ({result.poGrandTotal.toLocaleString('en-US')} pcs)
+                    </Button>
+                  </>
+                )}
+              </div>
+            )}
           </section>
 
           {/* Materials and trims */}
@@ -986,7 +1105,7 @@ export function CostingPage({
                         Line
                       </th>
                       <th scope="col" className="w-28 px-3 py-3">
-                        Amount
+                        {isPoSynced ? 'Weighted avg' : 'Amount'}
                       </th>
                       <th scope="col" className="w-24 px-3 py-3">
                         Unit
@@ -1022,7 +1141,19 @@ export function CostingPage({
                               onChange={(e) => setLine(line.id, { description: e.target.value })}
                             />
                           </th>
-                          <td className="p-2">{bomInputs.amount}</td>
+                          <td className="p-2">
+                            <div className="flex flex-col gap-1">
+                              {bomInputs.amount}
+                              {isPoSynced &&
+                                (lineResult.hasSizeVariantOverride || lineResult.isScoped) &&
+                                lineResult.effectiveConsumption !== null && (
+                                  <span className="inline-flex w-fit items-center rounded-chip bg-wash px-2 py-0.5 font-mono text-meta text-text">
+                                    {lineResult.hasSizeVariantOverride ? 'By size' : 'Scoped'}:{' '}
+                                    {formatQuantity(lineResult.effectiveConsumption)}
+                                  </span>
+                                )}
+                            </div>
+                          </td>
                           <td className="p-2">
                             <input
                               type="text"
@@ -1104,7 +1235,17 @@ export function CostingPage({
                         onChange={(description) => setLine(line.id, { description: description.slice(0, 140) })}
                       />
                       <div className="grid grid-cols-2 gap-3">
-                        {bomInputs.amount}
+                        <div className="flex flex-col gap-1">
+                          {bomInputs.amount}
+                          {isPoSynced &&
+                            (lineResult.hasSizeVariantOverride || lineResult.isScoped) &&
+                            lineResult.effectiveConsumption !== null && (
+                              <span className="inline-flex w-fit items-center rounded-chip bg-wash px-2 py-0.5 font-mono text-meta text-text">
+                                {lineResult.hasSizeVariantOverride ? 'By size' : 'Scoped'}:{' '}
+                                {formatQuantity(lineResult.effectiveConsumption)}
+                              </span>
+                            )}
+                        </div>
                         <label className="flex flex-col gap-1.5">
                           <span className="text-label font-semibold text-text">Unit</span>
                           <input
@@ -1120,6 +1261,154 @@ export function CostingPage({
                         {bomInputs.wastePct}
                         {bomInputs.unitPrice}
                       </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+
+          {/* Material requirements (MRP) */}
+          <section
+            aria-labelledby="costing-mrp-title"
+            className="flex flex-col gap-4 rounded-card bg-surface p-5 sm:p-6"
+            data-testid="costing-mrp-section"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 id="costing-mrp-title" className="text-body font-bold text-text">
+                  {COSTING_PAGE.mrpTitle}
+                </h3>
+                {result.mrpRows.length > 0 && result.effectiveOrderQuantity !== null && (
+                  <p className="mt-0.5 text-compact text-muted">
+                    Aggregated purchasing quantities across {result.effectiveOrderQuantity.toLocaleString('en-US')} pcs
+                    {isPoSynced ? ' from the PO size run' : ''}.
+                  </p>
+                )}
+              </div>
+              {result.mrpRows.length > 0 && (
+                <span className="inline-flex items-center rounded-chip bg-wash px-3 py-1.5 font-mono text-compact font-semibold text-text">
+                  Total MRP spend: {formatMoney(result.totalMrpSpend, sheet.costCurrency)}
+                </span>
+              )}
+            </div>
+
+            {result.mrpRows.length === 0 ? (
+              <p className="text-label text-muted">{COSTING_PAGE.noMrpRows}</p>
+            ) : desktop ? (
+              <div className="relative max-w-full overflow-x-auto rounded-card bg-raised" data-scroll-region>
+                <table className="w-full min-w-[780px] border-collapse text-left">
+                  <thead>
+                    <tr className="bg-wash text-label font-semibold text-text">
+                      <th scope="col" className="px-3 py-3">
+                        Component
+                      </th>
+                      <th scope="col" className="px-3 py-3">
+                        Colourway shade
+                      </th>
+                      <th scope="col" className="px-3 py-3 text-right">
+                        Net qty
+                      </th>
+                      <th scope="col" className="px-3 py-3 text-right">
+                        Waste %
+                      </th>
+                      <th scope="col" className="px-3 py-3 text-right">
+                        Gross order qty
+                      </th>
+                      <th scope="col" className="px-3 py-3 text-right">
+                        Total spend
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {result.mrpRows.map((mrp) => {
+                      const shadeText =
+                        mrp.shadeMapping && mrp.shadeMapping.toLowerCase() !== mrp.colorwayLabel.toLowerCase()
+                          ? `${mrp.colorwayLabel} · ${mrp.shadeMapping}`
+                          : mrp.colorwayLabel;
+                      return (
+                        <tr key={mrp.id} className="border-t border-line">
+                          <td className="px-3 py-3 text-label font-semibold text-text">{mrp.componentName}</td>
+                          <td className="px-3 py-3 text-label text-text">
+                            <div className="flex items-center gap-2">
+                              {mrp.colorwayId && (
+                                <span
+                                  className="size-2.5 shrink-0 rounded-full"
+                                  style={{ backgroundColor: mrp.hexPreview || 'var(--color-text)' }}
+                                  aria-hidden
+                                />
+                              )}
+                              <span>
+                                {shadeText} ({mrp.garmentQuantity.toLocaleString('en-US')} pcs)
+                              </span>
+                            </div>
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-3 text-right font-mono text-label text-text">
+                            {formatQuantity(mrp.netQuantity)} {mrp.unit}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-3 text-right font-mono text-label text-text">
+                            {mrp.wastePct}%
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-3 text-right font-mono text-label font-semibold text-text">
+                            {formatQuantity(mrp.grossQuantity)} {mrp.unit}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-3 text-right font-mono text-label font-semibold text-text">
+                            {formatMoney(mrp.estimatedSpend, sheet.costCurrency)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <ul className="flex flex-col gap-3">
+                {result.mrpRows.map((mrp) => {
+                  const shadeText =
+                    mrp.shadeMapping && mrp.shadeMapping.toLowerCase() !== mrp.colorwayLabel.toLowerCase()
+                      ? `${mrp.colorwayLabel} · ${mrp.shadeMapping}`
+                      : mrp.colorwayLabel;
+                  return (
+                    <li key={mrp.id} className="flex flex-col gap-2.5 rounded-card bg-raised p-4">
+                      <div className="flex flex-col gap-1">
+                        <span className="text-label font-bold text-text">{mrp.componentName}</span>
+                        <span className="flex items-center gap-2 text-compact text-muted">
+                          {mrp.colorwayId && (
+                            <span
+                              className="size-2.5 shrink-0 rounded-full"
+                              style={{ backgroundColor: mrp.hexPreview || 'var(--color-text)' }}
+                              aria-hidden
+                            />
+                          )}
+                          <span>
+                            {shadeText} ({mrp.garmentQuantity.toLocaleString('en-US')} pcs)
+                          </span>
+                        </span>
+                      </div>
+                      <dl className="grid grid-cols-2 gap-2">
+                        <div className="rounded-card bg-wash px-3 py-2">
+                          <dt className="text-meta text-muted">Net qty</dt>
+                          <dd className="font-mono text-compact font-semibold text-text">
+                            {formatQuantity(mrp.netQuantity)} {mrp.unit}
+                          </dd>
+                        </div>
+                        <div className="rounded-card bg-wash px-3 py-2">
+                          <dt className="text-meta text-muted">Waste %</dt>
+                          <dd className="font-mono text-compact font-semibold text-text">{mrp.wastePct}%</dd>
+                        </div>
+                        <div className="rounded-card bg-wash px-3 py-2">
+                          <dt className="text-meta text-muted">Gross order qty</dt>
+                          <dd className="font-mono text-compact font-semibold text-text">
+                            {formatQuantity(mrp.grossQuantity)} {mrp.unit}
+                          </dd>
+                        </div>
+                        <div className="rounded-card bg-wash px-3 py-2">
+                          <dt className="text-meta text-muted">Total spend</dt>
+                          <dd className="font-mono text-compact font-semibold text-text">
+                            {formatMoney(mrp.estimatedSpend, sheet.costCurrency)}
+                          </dd>
+                        </div>
+                      </dl>
                     </li>
                   );
                 })}

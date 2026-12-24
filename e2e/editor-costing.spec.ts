@@ -621,3 +621,180 @@ test('target costing avoids document overflow at 1024px to 1280px, keeps Line an
   expect(metrics.otherSpread, 'Extra costs row bottom alignment').toBeLessThanOrEqual(1);
   expect(metrics.quotesSpread, 'Shared quotes row bottom alignment').toBeLessThanOrEqual(1);
 });
+
+test('PO-linked weighted costing syncs order quantities, renders colorway summary and MRP rollup, and exports Excel', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'verifies both desktop and mobile viewports explicitly');
+  test.setTimeout(90_000);
+  await signInAs(page, 'run_staff');
+  const pack = await makePack(page, 'run_staff');
+
+  const traceableEmpty = {
+    value: '',
+    origin: 'user_supplied' as const,
+    updatedAt: pack.updatedAt,
+    updatedBy: pack.ownerUserId,
+  };
+  const cwBlack = {
+    id: 'cw_e2e_black',
+    code: 'CW-BLK',
+    name: 'Core Black',
+    pantoneOrColorRef: traceableEmpty,
+    hexPreview: '#1D1F1A',
+    status: 'active' as const,
+    notes: '',
+  };
+  const cwIndigo = {
+    id: 'cw_e2e_indigo',
+    code: 'CW-IND',
+    name: 'Vintage Indigo',
+    pantoneOrColorRef: traceableEmpty,
+    hexPreview: '#3D4856',
+    status: 'active' as const,
+    notes: '',
+  };
+  const cwOlive = {
+    id: 'cw_e2e_olive',
+    code: 'CW-OLV',
+    name: 'Olive Wash',
+    pantoneOrColorRef: traceableEmpty,
+    hexPreview: '#486549',
+    status: 'active' as const,
+    notes: '',
+  };
+
+  const baseBom = pack.bomEntries[0];
+  const updatedProject = {
+    ...pack,
+    colorways: [cwBlack, cwIndigo, cwOlive],
+    bomEntries: [
+      {
+        ...baseBom,
+        id: 'bom_e2e_shell',
+        partCode: 'FAB-01',
+        componentName: '420gsm French Terry',
+        consumptionUnit: 'm',
+        applicableColorwayIds: undefined,
+        applicableSizeCodes: undefined,
+        sizeVariants: {
+          S: { sizeCode: 'S', quantityOverride: 1.5 },
+          M: { sizeCode: 'M', quantityOverride: 1.7 },
+          L: { sizeCode: 'L', quantityOverride: 2.0 },
+        },
+        colorwayMappings: {
+          cw_e2e_black: 'Core Black',
+          cw_e2e_indigo: 'Vintage Indigo',
+          cw_e2e_olive: 'Olive Wash',
+        },
+      },
+      {
+        ...baseBom,
+        id: 'bom_e2e_zip',
+        partCode: 'TRM-01',
+        componentName: '#5 Metal Zipper',
+        consumptionUnit: 'pcs',
+        applicableColorwayIds: undefined,
+        applicableSizeCodes: undefined,
+        sizeVariants: undefined,
+        colorwayMappings: {
+          cw_e2e_black: 'Antique Brass',
+          cw_e2e_indigo: 'Antique Brass',
+          cw_e2e_olive: 'Antique Brass',
+        },
+      },
+    ],
+    orderQuantities: {
+      byColorwaySize: {
+        cw_e2e_black: { S: 200, M: 300 },
+        cw_e2e_indigo: { M: 250, L: 200 },
+        cw_e2e_olive: { S: 50, M: 100, L: 100 },
+      },
+    },
+  };
+
+  const putProjRes = await page.request.put(`/api/v1/projects/${pack.id}`, {
+    headers: devHeaders('run_staff'),
+    data: { project: updatedProject },
+  });
+  expect(putProjRes.status(), await putProjRes.text()).toBe(200);
+
+  const putCostRes = await page.request.put(`/api/v1/projects/${pack.id}/costing`, {
+    headers: devHeaders('run_staff'),
+    data: {
+      expectedStateVersion: 0,
+      sheet: {
+        costCurrency: 'PKR',
+        quoteCurrency: 'USD',
+        exchangeRate: 280,
+        labourCmt: 500,
+        overheadPct: 10,
+        marginPct: 20,
+        materialLines: [
+          {
+            id: 'line_shell',
+            bomEntryId: 'bom_e2e_shell',
+            description: 'FAB-01 420gsm French Terry',
+            consumption: 1.6,
+            unit: 'm',
+            wastePct: 5,
+            unitPrice: 1000,
+          },
+          {
+            id: 'line_zip',
+            bomEntryId: 'bom_e2e_zip',
+            description: 'TRM-01 #5 Metal Zipper',
+            consumption: 1,
+            unit: 'pcs',
+            wastePct: 2,
+            unitPrice: 100,
+          },
+        ],
+      },
+    },
+  });
+  expect(putCostRes.status(), await putCostRes.text()).toBe(200);
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openPack(page, pack.id);
+  await goToStep(page, 'Costing (staff only)');
+
+  const panel = page.getByTestId('costing-panel');
+  await expect(panel.getByTestId('costing-po-sync-banner')).toContainText('Synced from PO: 1,200 pcs');
+  await expect(panel.getByTestId('costing-colorway-strip')).toContainText('Core Black');
+  await expect(panel.getByTestId('costing-colorway-strip')).toContainText('Vintage Indigo');
+  await expect(panel.getByTestId('costing-colorway-strip')).toContainText('Olive Wash');
+  await expect(panel.getByTestId('costing-mrp-section')).toContainText('Total MRP spend');
+  await expect(panel.getByTestId('costing-mrp-section')).toContainText('All colourways · Antique Brass');
+  await expect(panel.getByTestId('costing-totals-words')).toContainText('1,200 pcs');
+
+  if (process.env.CAPTURE_COSTING_SCREENSHOTS === '1') {
+    await page.screenshot({ path: '/tmp/costing-weighted-mrp-desktop.png', fullPage: true });
+  }
+
+  // Verify Excel export endpoint returns a valid XLSX workbook
+  const xlsxRes = await page.request.get(`/api/v1/projects/${pack.id}/costing/export/xlsx`, {
+    headers: devHeaders('run_staff'),
+  });
+  expect(xlsxRes.status()).toBe(200);
+  expect(xlsxRes.headers()['content-type']).toContain('spreadsheetml.sheet');
+  expect((await xlsxRes.body()).byteLength).toBeGreaterThan(2000);
+
+  // Toggle to manual mode and back to PO sync
+  await panel.getByRole('button', { name: 'Use manual qty' }).click();
+  await expect(panel.getByTestId('costing-po-sync-banner')).toContainText('Manual order quantity active');
+  await expect(panel.getByTestId('costing-colorway-strip')).toHaveCount(0);
+  await panel.getByRole('button', { name: /Sync from PO/ }).click();
+  await expect(panel.getByTestId('costing-po-sync-banner')).toContainText('Synced from PO: 1,200 pcs');
+
+  // Verify mobile layout (390px) stacks MRP cards cleanly with zero horizontal overflow
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(panel.getByTestId('costing-mrp-section').locator('table')).toHaveCount(0);
+  await expect(panel.getByTestId('costing-mrp-section')).toContainText('FAB-01 420gsm French Terry');
+  const mobileOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+  expect(mobileOverflow, 'mobile horizontal overflow with MRP cards').toBe(false);
+
+  if (process.env.CAPTURE_COSTING_SCREENSHOTS === '1') {
+    await page.screenshot({ path: '/tmp/costing-weighted-mrp-mobile.png', fullPage: true });
+  }
+});

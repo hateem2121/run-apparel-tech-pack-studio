@@ -74,6 +74,9 @@ export const PurchaseOrderDraftSchema = z.object({
 });
 export type PurchaseOrderDraft = z.infer<typeof PurchaseOrderDraftSchema>;
 
+const OrderQuantitySourceSchema = z.enum(['po', 'manual']);
+export type OrderQuantitySource = z.infer<typeof OrderQuantitySourceSchema>;
+
 export const CostingSheetSchema = z.object({
   costCurrency: CurrencyCodeSchema.default('PKR'),
   quoteCurrency: CurrencyCodeSchema.default('USD'),
@@ -81,6 +84,8 @@ export const CostingSheetSchema = z.object({
   exchangeRate: z.number().positive().nullable().default(null),
   exchangeRateDate: IsoDateSchema.optional(),
   orderQuantity: z.number().int().min(0).nullable().default(null),
+  /** Controls whether order quantity syncs from project.orderQuantities ('po') or uses the manual input ('manual'). Defaults to PO sync when PO quantities exist. */
+  orderQuantitySource: OrderQuantitySourceSchema.optional(),
   materialLines: z.array(CostLineSchema).default([]),
   labourCmt: money,
   washingFinishing: money,
