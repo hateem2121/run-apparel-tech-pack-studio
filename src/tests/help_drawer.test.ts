@@ -4,6 +4,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { SHARED_STEPS } from '../domain/stepNames.ts';
 import { fleschKincaidGrade } from '../ui/copy/readingLevel.ts';
+import { ShortcutBadges } from '../ui/shell/HelpDrawer.tsx';
 import {
   buildDiagnosticSummary,
   filterHelpGuides,
@@ -46,6 +47,10 @@ test('HELP_GUIDES and HELP_COPY use plain British English at grade 6 or lower', 
     HELP_COPY.supportIntro,
     HELP_COPY.diagnosticsIntro,
     HELP_COPY.manualCopyHint,
+    HELP_COPY.emailCopiedStatus,
+    HELP_COPY.diagnosticsCopiedStatus,
+    HELP_COPY.emailManualCopyStatus,
+    HELP_COPY.diagnosticsManualCopyStatus,
   ];
 
   for (const sentence of helpSentences) {
@@ -95,6 +100,11 @@ test('getShortcutGroups documents all workspace, costing, and measurement bindin
     ['Ctrl', 'Y'],
   ]);
 
+  const macOpenShortcuts = macItems.find((item) => item.id === 'open-shortcuts');
+  const winOpenShortcuts = winItems.find((item) => item.id === 'open-shortcuts');
+  assert.deepEqual(macOpenShortcuts?.chords, [['Cmd', '/']]);
+  assert.deepEqual(winOpenShortcuts?.chords, [['Ctrl', '/']]);
+
   for (const requiredId of [
     'save-pack',
     'save-costing',
@@ -125,7 +135,7 @@ test('getShortcutGroups documents all workspace, costing, and measurement bindin
   assert.equal(filterShortcutGroups('zzzz-no-match', macGroups).length, 0);
 });
 
-test('shouldIgnoreHelpHotkey suppresses ? inside inputs, contenteditable, dialogs, and with modifiers', () => {
+test('shouldIgnoreHelpHotkey requires Ctrl/Cmd with / or ? and suppresses inside inputs, contenteditable, dialogs, and Alt', () => {
   const nonEditableTarget = {
     tagName: 'DIV',
     isContentEditable: false,
@@ -133,37 +143,82 @@ test('shouldIgnoreHelpHotkey suppresses ? inside inputs, contenteditable, dialog
     closest: () => null,
   };
 
-  assert.equal(shouldIgnoreHelpHotkey({ key: '?', target: nonEditableTarget }), false);
+  // Bare character keys must be ignored (WCAG 2.2 SC 2.1.4 / F99)
+  assert.equal(shouldIgnoreHelpHotkey({ key: '?', target: nonEditableTarget }), true);
+  assert.equal(shouldIgnoreHelpHotkey({ key: '?', shiftKey: true, target: nonEditableTarget }), true);
   assert.equal(shouldIgnoreHelpHotkey({ key: '/', target: nonEditableTarget }), true);
-  assert.equal(shouldIgnoreHelpHotkey({ key: '?', ctrlKey: true, target: nonEditableTarget }), true);
-  assert.equal(shouldIgnoreHelpHotkey({ key: '?', metaKey: true, target: nonEditableTarget }), true);
+
+  // Modifier-backed Ctrl+/ and Cmd+/ trigger outside editable fields and dialogs
+  assert.equal(shouldIgnoreHelpHotkey({ key: '/', ctrlKey: true, target: nonEditableTarget }), false);
+  assert.equal(shouldIgnoreHelpHotkey({ key: '/', metaKey: true, target: nonEditableTarget }), false);
+
+  // International layouts where Shift+7 produces ? with Ctrl/Cmd also trigger
+  assert.equal(shouldIgnoreHelpHotkey({ key: '?', ctrlKey: true, shiftKey: true, target: nonEditableTarget }), false);
+  assert.equal(shouldIgnoreHelpHotkey({ key: '?', metaKey: true, shiftKey: true, target: nonEditableTarget }), false);
+
+  // Alt modifier, defaultPrevented, or open dialog suppress the shortcut
+  assert.equal(shouldIgnoreHelpHotkey({ key: '/', ctrlKey: true, altKey: true, target: nonEditableTarget }), true);
+  assert.equal(shouldIgnoreHelpHotkey({ key: '/', metaKey: true, altKey: true, target: nonEditableTarget }), true);
   assert.equal(shouldIgnoreHelpHotkey({ key: '?', altKey: true, target: nonEditableTarget }), true);
-  assert.equal(shouldIgnoreHelpHotkey({ key: '?', defaultPrevented: true, target: nonEditableTarget }), true);
-  assert.equal(shouldIgnoreHelpHotkey({ key: '?', target: nonEditableTarget }, { hasOpenDialog: true }), true);
+  assert.equal(
+    shouldIgnoreHelpHotkey({ key: '/', ctrlKey: true, defaultPrevented: true, target: nonEditableTarget }),
+    true,
+  );
+  assert.equal(
+    shouldIgnoreHelpHotkey({ key: '/', ctrlKey: true, target: nonEditableTarget }, { hasOpenDialog: true }),
+    true,
+  );
 
   for (const tagName of ['INPUT', 'TEXTAREA', 'SELECT']) {
     assert.equal(
-      shouldIgnoreHelpHotkey({ key: '?', target: { ...nonEditableTarget, tagName } }),
+      shouldIgnoreHelpHotkey({ key: '/', ctrlKey: true, target: { ...nonEditableTarget, tagName } }),
       true,
-      `should ignore ? in <${tagName.toLowerCase()}>`,
+      `should ignore Ctrl+/ in <${tagName.toLowerCase()}>`,
     );
   }
 
-  assert.equal(shouldIgnoreHelpHotkey({ key: '?', target: { ...nonEditableTarget, isContentEditable: true } }), true);
+  assert.equal(
+    shouldIgnoreHelpHotkey({ key: '/', ctrlKey: true, target: { ...nonEditableTarget, isContentEditable: true } }),
+    true,
+  );
   assert.equal(
     shouldIgnoreHelpHotkey({
-      key: '?',
+      key: '/',
+      metaKey: true,
       target: { ...nonEditableTarget, getAttribute: (name: string) => (name === 'contenteditable' ? 'true' : null) },
     }),
     true,
   );
   assert.equal(
     shouldIgnoreHelpHotkey({
-      key: '?',
+      key: '/',
+      ctrlKey: true,
       target: { ...nonEditableTarget, closest: (selector: string) => (selector.includes('dialog') ? {} : null) },
     }),
     true,
   );
+});
+
+test('ShortcutBadges exposes screen-reader "plus" and "or" separators while keeping visual glyphs aria-hidden', () => {
+  const redoHtml = renderToStaticMarkup(
+    React.createElement(ShortcutBadges, {
+      chords: [
+        ['Ctrl', 'Shift', 'Z'],
+        ['Ctrl', 'Y'],
+      ],
+    }),
+  );
+
+  assert.match(redoHtml, /<span class="sr-only"> plus <\/span><span aria-hidden="true"[^>]*>\+<\/span>/);
+  assert.match(redoHtml, /<span class="sr-only"> or <\/span><span aria-hidden="true"[^>]*>\/<\/span>/);
+
+  const singleKeyHtml = renderToStaticMarkup(
+    React.createElement(ShortcutBadges, {
+      chords: [['Enter'], ['F2']],
+    }),
+  );
+  assert.doesNotMatch(singleKeyHtml, /<span class="sr-only"> plus <\/span>/);
+  assert.match(singleKeyHtml, /<span class="sr-only"> or <\/span><span aria-hidden="true"[^>]*>\/<\/span>/);
 });
 
 test('getSupportEmail extracts display email from mailto URLs and returns null for https portals', () => {
@@ -211,6 +266,7 @@ test('buildDiagnosticSummary formats safe non-sensitive context and SupportFallb
   assert.match(mailtoHtml, /Copy email/);
   assert.match(mailtoHtml, /support@runapparel\.com/);
   assert.match(mailtoHtml, /mailto:support@runapparel\.com/);
+  assert.match(mailtoHtml, /role="status"[^>]*aria-live="polite"[^>]*aria-atomic="true"/);
 
   const portalHtml = renderToStaticMarkup(
     React.createElement(SupportFallback, { configuredUrl: 'https://help.runapparel.com/hc' }),
@@ -218,4 +274,5 @@ test('buildDiagnosticSummary formats safe non-sensitive context and SupportFallb
   assert.doesNotMatch(portalHtml, /Copy email/);
   assert.match(portalHtml, /Open support portal/);
   assert.match(portalHtml, /https:\/\/help\.runapparel\.com\/hc/);
+  assert.match(portalHtml, /role="status"[^>]*aria-live="polite"[^>]*aria-atomic="true"/);
 });

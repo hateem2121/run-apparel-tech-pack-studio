@@ -1,8 +1,9 @@
 import { Check, Copy, ExternalLink, FileText, Mail } from 'lucide-react';
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '../components/Button';
 import { SearchField } from '../components/SearchField';
 import { Sheet } from '../components/Sheet';
+import { StatusMessage } from '../components/StatusMessage';
 import { Tab, TabList, TabPanel, Tabs } from '../components/Tabs';
 import {
   buildDiagnosticSummary,
@@ -29,23 +30,29 @@ export interface HelpDrawerProps {
   platformHint?: string;
 }
 
-function ShortcutBadges({ chords }: { chords: readonly (readonly string[])[] }) {
+export function ShortcutBadges({ chords }: { chords: readonly (readonly string[])[] }) {
   return (
     <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
       {chords.map((chord, chordIndex) => (
         <Fragment key={chord.join('+')}>
           {chordIndex > 0 && (
-            <span aria-hidden className="px-0.5 font-mono text-meta text-muted">
-              /
-            </span>
+            <>
+              <span className="sr-only"> or </span>
+              <span aria-hidden="true" className="px-0.5 font-mono text-meta text-muted">
+                /
+              </span>
+            </>
           )}
           <span className="inline-flex items-center gap-1">
             {chord.map((key, keyIndex) => (
               <Fragment key={`${chord.join('+')}-${key}`}>
                 {keyIndex > 0 && (
-                  <span aria-hidden className="font-mono text-meta text-muted">
-                    +
-                  </span>
+                  <>
+                    <span className="sr-only"> plus </span>
+                    <span aria-hidden="true" className="font-mono text-meta text-muted">
+                      +
+                    </span>
+                  </>
                 )}
                 <kbd className="rounded-chip border border-line bg-wash px-2 py-0.5 font-mono text-meta font-medium text-text">
                   {key}
@@ -60,8 +67,8 @@ function ShortcutBadges({ chords }: { chords: readonly (readonly string[])[] }) 
 }
 
 /**
- * Slide-over Help and shortcuts drawer accessible from AppHeader, the `?` hotkey,
- * editor shortcut hints, and AppErrorBoundary.
+ * Slide-over Help and shortcuts drawer accessible from AppHeader, the `Ctrl+/` or `Cmd+/`
+ * hotkey, editor shortcut hints, and AppErrorBoundary.
  */
 export function HelpDrawer({
   isOpen,
@@ -76,6 +83,12 @@ export function HelpDrawer({
   const [emailCopyState, setEmailCopyState] = useState<'idle' | 'copied' | 'fallback'>('idle');
   const [diagCopyState, setDiagCopyState] = useState<'idle' | 'copied' | 'fallback'>('idle');
   const [diagnosticText, setDiagnosticText] = useState('');
+  const [statusAnnouncement, setStatusAnnouncement] = useState<{ message: string | null; key: number }>({
+    message: null,
+    key: 0,
+  });
+  const supportHeadingRef = useRef<HTMLHeadingElement>(null);
+  const supportFocusRafRef = useRef<number | null>(null);
 
   const supportUrl = getSupportUrl(configuredSupportUrl);
   const supportIsExternal = isExternalSupportUrl(supportUrl);
@@ -93,12 +106,26 @@ export function HelpDrawer({
     if (!isOpen) return;
     setEmailCopyState('idle');
     setDiagCopyState('idle');
+    setStatusAnnouncement((prev) => ({ message: null, key: prev.key }));
   }, [isOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (supportFocusRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(supportFocusRafRef.current);
+      }
+    };
+  }, []);
+
+  const announceStatus = (message: string) => {
+    setStatusAnnouncement((prev) => ({ message, key: prev.key + 1 }));
+  };
 
   const handleCopyEmail = async () => {
     if (!supportEmail) return;
     const ok = await copyTextToClipboard(supportEmail);
     setEmailCopyState(ok ? 'copied' : 'fallback');
+    announceStatus(ok ? HELP_COPY.emailCopiedStatus : HELP_COPY.emailManualCopyStatus);
   };
 
   const handleCopyDiagnostics = async () => {
@@ -106,6 +133,22 @@ export function HelpDrawer({
     setDiagnosticText(summary);
     const ok = await copyTextToClipboard(summary);
     setDiagCopyState(ok ? 'copied' : 'fallback');
+    announceStatus(ok ? HELP_COPY.diagnosticsCopiedStatus : HELP_COPY.diagnosticsManualCopyStatus);
+  };
+
+  const handleOpenSupportTab = () => {
+    onTabChange('support');
+    if (supportFocusRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(supportFocusRafRef.current);
+    }
+    if (typeof requestAnimationFrame === 'function') {
+      supportFocusRafRef.current = requestAnimationFrame(() => {
+        supportFocusRafRef.current = null;
+        supportHeadingRef.current?.focus();
+      });
+    } else {
+      supportHeadingRef.current?.focus();
+    }
   };
 
   return (
@@ -118,6 +161,13 @@ export function HelpDrawer({
       }}
     >
       <div data-testid="help-drawer" className="flex min-h-full flex-col gap-5 font-display text-body text-text">
+        <StatusMessage
+          message={statusAnnouncement.message}
+          messageKey={statusAnnouncement.key}
+          tone="info"
+          visuallyHidden
+          testId="help-copy-status"
+        />
         <Tabs
           compact
           selectedKey={activeTab}
@@ -210,7 +260,14 @@ export function HelpDrawer({
 
           <TabPanel id="support" className="flex flex-col gap-4">
             <section className="flex flex-col gap-3 rounded-card bg-surface p-4">
-              <h3 className="m-0 font-display text-subhead font-semibold text-text">Contact support</h3>
+              <h3
+                ref={supportHeadingRef}
+                tabIndex={-1}
+                data-testid="help-support-heading"
+                className="m-0 font-display text-subhead font-semibold text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus"
+              >
+                Contact support
+              </h3>
               <p className="m-0 text-label text-muted">{HELP_COPY.supportIntro}</p>
               {supportEmail && (
                 <p className="m-0 text-label text-muted">
@@ -325,7 +382,7 @@ export function HelpDrawer({
                 <Button
                   variant="link"
                   size="small"
-                  onPress={() => onTabChange('support')}
+                  onPress={handleOpenSupportTab}
                   data-testid="help-footer-open-support"
                 >
                   Open Support tab

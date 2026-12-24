@@ -50,6 +50,7 @@ import { Button } from '../../components/Button';
 import { DeferredMenu } from '../../components/DeferredMenu';
 import { SearchField } from '../../components/SearchField';
 import { TERMS } from '../../copy/terms';
+import { isMacPlatform } from '../../shell/helpContent';
 import {
   type ConsumeFocusTarget,
   type MeasurementSettingsFocusField,
@@ -1182,7 +1183,7 @@ export function MeasurementTable({
               data-testid="btn-measurement-shortcuts"
               className="text-muted"
             >
-              Shortcuts (?)
+              Shortcuts ({isMacPlatform() ? 'Cmd+/' : 'Ctrl+/'})
             </Button>
           )}
         </div>

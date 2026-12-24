@@ -140,6 +140,10 @@ export const HELP_COPY = {
   supportIntro: 'Need help with a tech pack or your account? Copy our support email or send a note.',
   diagnosticsIntro: 'Copy these basic page details if you write to us. No passwords or pack data are included.',
   manualCopyHint: 'Clipboard copy is blocked here. Select the text below and copy it.',
+  emailCopiedStatus: 'We copied the support email for you.',
+  diagnosticsCopiedStatus: 'We copied the support details for you.',
+  emailManualCopyStatus: 'Copy is blocked here. Select the email box below and copy it.',
+  diagnosticsManualCopyStatus: 'Copy is blocked here. Select the details box below and copy them.',
 } as const;
 
 export function isMacPlatform(platformHint?: string): boolean {
@@ -193,8 +197,8 @@ export function getShortcutGroups(isMac = isMacPlatform()): readonly ShortcutGro
         {
           id: 'open-shortcuts',
           label: 'Open shortcuts',
-          chords: [['?']],
-          keywords: ['help', 'shortcuts', 'keys', 'question'],
+          chords: [[mod, '/']],
+          keywords: ['help', 'shortcuts', 'keys', 'slash', 'question'],
         },
       ],
     },
@@ -288,6 +292,7 @@ export interface HelpHotkeyEventLike {
   ctrlKey?: boolean;
   metaKey?: boolean;
   altKey?: boolean;
+  shiftKey?: boolean;
   defaultPrevented?: boolean;
   target?: unknown;
 }
@@ -295,15 +300,18 @@ export interface HelpHotkeyEventLike {
 const EDITABLE_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
 
 /**
- * Returns `true` when the global `?` shortcut should be ignored:
- * - non-`?` key or modifier key pressed (`Ctrl`, `Meta`, `Alt`)
+ * Returns `true` when the global `Ctrl+/` (Windows/Linux) or `Cmd+/` (macOS)
+ * help shortcut should be ignored:
+ * - key is not `/` or `?` (accepting `?` with `Shift` for international layouts)
+ * - neither `Ctrl` nor `Meta` is pressed, or `Alt` is pressed
  * - focus inside an editable field (`input`, `textarea`, `select`, `[contenteditable="true"]`)
  * - focus inside or presence of an open modal dialog (`[role="dialog"]`, `[aria-modal="true"]`)
  */
 export function shouldIgnoreHelpHotkey(event: HelpHotkeyEventLike, options?: { hasOpenDialog?: boolean }): boolean {
   if (event.defaultPrevented) return true;
-  if (event.key !== '?') return true;
-  if (event.ctrlKey || event.metaKey || event.altKey) return true;
+  if (event.key !== '/' && event.key !== '?') return true;
+  const hasPrimaryModifier = Boolean(event.ctrlKey || event.metaKey);
+  if (!hasPrimaryModifier || event.altKey) return true;
   if (options?.hasOpenDialog) return true;
 
   const target = event.target as
