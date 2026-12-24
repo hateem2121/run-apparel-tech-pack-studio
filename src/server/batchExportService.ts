@@ -1,4 +1,4 @@
-import { strToU8, zipSync } from 'fflate';
+import { type AsyncZippable, strToU8, zip } from 'fflate';
 import { collectReferencedAssetIds } from '../domain/assetReferences';
 import { buildCollectionSummaryWorkbook, buildTechPackExcelWorkbook } from '../domain/excelExportEngine';
 import {
@@ -179,6 +179,18 @@ export async function buildBatchCollectionSummaryExcel(
   };
 }
 
+function zipAsync(files: AsyncZippable): Promise<Uint8Array> {
+  return new Promise<Uint8Array>((resolve, reject) => {
+    zip(files, (err, data) => {
+      if (err) {
+        reject(err);
+        return;
+      }
+      resolve(data);
+    });
+  });
+}
+
 export async function buildBatchExportZip(
   actor: ActorIdentity,
   rawProjectIds: unknown,
@@ -191,13 +203,13 @@ export async function buildBatchExportZip(
   const title = (options.title ?? '').trim() || 'Collection Export';
   const datePart = new Date().toISOString().slice(0, 10);
 
-  const zipFiles: Record<string, Uint8Array> = {};
+  const zipFiles: AsyncZippable = {};
   const usedFolders = new Set<string>();
 
   // 1. Top-level collection summary workbook
   const summaryBytes = await buildCollectionSummaryWorkbook(entries, { title });
   const summaryFileName = `Collection_Summary_${datePart}.xlsx`;
-  zipFiles[summaryFileName] = summaryBytes;
+  zipFiles[summaryFileName] = [summaryBytes, { level: 0 }];
 
   const manifestLines: string[] = [
     'RUN APPAREL Tech Pack Studio — Batch Collection Export',
@@ -280,7 +292,7 @@ export async function buildBatchExportZip(
       showSupplierNames,
     });
     const xlsxPath = `${folderName}/${safeCode}_TechPack_Rev${project.revisionNumber}.xlsx`;
-    zipFiles[xlsxPath] = xlsxBytes;
+    zipFiles[xlsxPath] = [xlsxBytes, { level: 0 }];
     manifestLines.push(`- ${xlsxPath}`);
 
     if (includeFactoryPdfs) {
@@ -313,13 +325,13 @@ export async function buildBatchExportZip(
         },
       );
       const pdfPath = `${folderName}/${safeCode}_TechPack_Rev${project.revisionNumber}.pdf`;
-      zipFiles[pdfPath] = new Uint8Array(rendered.pdfBytes);
+      zipFiles[pdfPath] = [new Uint8Array(rendered.pdfBytes), { level: 0 }];
       manifestLines.push(`- ${pdfPath}`);
     }
   }
 
-  zipFiles['README.txt'] = strToU8(`${manifestLines.join('\r\n')}\r\n`);
-  const zipBytes = zipSync(zipFiles, { level: 6 });
+  zipFiles['README.txt'] = [strToU8(`${manifestLines.join('\r\n')}\r\n`), { level: 6 }];
+  const zipBytes = await zipAsync(zipFiles);
 
   const safeTitle = sanitizeSegment(title, 'Batch_Export');
   const fileName = `${safeTitle}_${entries.length}styles_${datePart}.zip`;
