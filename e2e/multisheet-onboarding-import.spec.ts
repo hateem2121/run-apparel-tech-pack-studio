@@ -131,8 +131,33 @@ test('onboarding multi-sheet workbook import creates draft pack, maps sheets, an
   // Advance to Match the columns
   await flow.getByRole('button', { name: /Match the columns|Next/i }).click();
 
+  // Verify ARIA tablist, tab roles, aria-selected, tabpanel, and Left/Right arrow navigation
+  const tabsRegion = flow.getByTestId('multisheet-match-tabs');
+  const tablist = tabsRegion.getByRole('tablist');
+  await expect(tablist).toBeVisible();
+  const styleTab = tablist.getByRole('tab', { name: /Style Info/i });
+  const measurementsTab = tablist.getByRole('tab', { name: /Measurements \(Measurements/i });
+  await expect(styleTab).toHaveAttribute('aria-selected', 'true');
+  await expect(measurementsTab).toHaveAttribute('aria-selected', 'false');
+  await expect(flow.getByRole('tabpanel', { name: /Style Info/i })).toBeVisible();
+
+  await styleTab.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(measurementsTab).toBeFocused();
+  await expect(measurementsTab).toHaveAttribute('aria-selected', 'true');
+  await expect(styleTab).toHaveAttribute('aria-selected', 'false');
+  await expect(flow.getByRole('tabpanel', { name: /Measurements/i })).toBeVisible();
+
+  await page.keyboard.press('ArrowLeft');
+  await expect(styleTab).toBeFocused();
+  await expect(styleTab).toHaveAttribute('aria-selected', 'true');
+
   // Select the Measurements sheet tab and confirm cm unit
-  await flow.getByRole('button', { name: /Measurements \(Measurements/i }).click();
+  await measurementsTab.click();
+  await expect(measurementsTab).toHaveAttribute('aria-selected', 'true');
+  if (process.env.CAPTURE_SCREENSHOTS === '1') {
+    await page.screenshot({ path: '/tmp/multisheet-match-tabs.png', fullPage: false });
+  }
   await flow.getByRole('button', { name: /Unit for numbers without one/i }).click();
   await page.getByRole('option', { name: /Centimetres \(cm\)/i }).click();
 
@@ -148,10 +173,25 @@ test('onboarding multi-sheet workbook import creates draft pack, maps sheets, an
   await expect(flow.getByRole('heading', { name: 'Bring them in' })).toBeVisible({ timeout: 10_000 });
   await flow.getByRole('checkbox', { name: /^I reviewed these rows/ }).check();
 
+  // Tag persistent StatusMessage polite container before commit to prove it stays mounted
+  const importStatus = flow.locator('[data-testid="document-import-studio"] > [role="status"][aria-atomic="true"]');
+  await importStatus.evaluate((el) => {
+    (el as unknown as Record<string, string>).__commitStatusMarker = 'still-mounted';
+  });
+
   // Commit all 6 sheets atomically
   await flow.getByRole('button', { name: 'Bring them in', exact: true }).click();
 
-  // Verify Done button appears after commit
+  // Verify locked receipt step appears, heading receives focus, and StatusMessage announces version & row count
+  const receiptHeading = flow.getByRole('heading', { name: 'Receipt', level: 3 });
+  await expect(receiptHeading).toBeVisible({ timeout: 15_000 });
+  await expect(receiptHeading).toBeFocused();
+  await expect(flow.getByTestId('import-done-panel')).toBeVisible();
+  await expect(flow.getByRole('button', { name: 'Back', exact: true })).toBeHidden();
+  await expect(importStatus).toContainText(/Imported \d+ rows?\. Saved as version \d+\./i);
+  expect(await importStatus.evaluate((el) => (el as unknown as Record<string, string>).__commitStatusMarker)).toBe(
+    'still-mounted',
+  );
   await expect(flow.getByRole('button', { name: 'Done', exact: true })).toBeVisible({ timeout: 15_000 });
   if (process.env.CAPTURE_SCREENSHOTS === '1') {
     await page.screenshot({ path: '/tmp/multisheet-import-done.png', fullPage: false });
@@ -221,7 +261,7 @@ test('multi-sheet Step 4 supports filters, warning parity with auto-expand, bulk
 
   // Advance to Step 3: Match the columns
   await flow.getByRole('button', { name: 'Next', exact: true }).click();
-  await flow.getByRole('button', { name: /Measurements \(Measurements/i }).click();
+  await flow.getByRole('tab', { name: /Measurements \(Measurements/i }).click();
 
   // Save a profile with no explicit unit, then select cm and load that profile -> cm must be preserved
   const profileName = `NoUnitProfile-${testInfo.project.name}-${Date.now()}`;

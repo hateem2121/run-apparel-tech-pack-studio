@@ -962,6 +962,15 @@ test('bring in a file validates file size limits in plain words and maps target 
   assert.equal(importFlow.stepForImportDomain('colorways'), 'materials');
   assert.equal(importFlow.stepForImportDomain('construction'), 'sewing');
   assert.equal(importFlow.stepForImportDomain('drawing_svg_or_reference'), 'drawings');
+  assert.equal(importFlow.IMPORT_STEP_TITLES.length, 6);
+  assert.deepEqual(importFlow.IMPORT_STEP_TITLES, [
+    'Choose a file',
+    'Check what we read',
+    'Match the columns',
+    'Check the changes',
+    'Bring them in',
+    'Receipt',
+  ]);
 });
 
 test('bring in a file help strings read at grade 6 or lower and use British spelling', async () => {

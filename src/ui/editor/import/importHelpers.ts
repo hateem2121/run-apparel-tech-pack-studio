@@ -11,6 +11,14 @@ import { BOM_COMPONENT_CATEGORY_LABELS, BomComponentCategorySchema } from '../..
 import { IMPORT_FLOW } from '../../copy/terms';
 import type { StepKey } from '../steps';
 
+export const IMPORT_STEP_TITLES = [
+  IMPORT_FLOW.stepChoose,
+  IMPORT_FLOW.stepRead,
+  IMPORT_FLOW.stepMatch,
+  IMPORT_FLOW.stepChanges,
+  IMPORT_FLOW.stepApply,
+  IMPORT_FLOW.stepReceipt,
+] as const;
 export function validateImportFileSize(bytes: number): string | null {
   if (bytes <= 0) return IMPORT_FLOW.fileEmpty;
   if (bytes > MAX_IMPORT_FILE_BYTES) return IMPORT_FLOW.fileTooBig;
