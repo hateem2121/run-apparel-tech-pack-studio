@@ -240,7 +240,53 @@ test('multi-sheet Step 4 supports filters, warning parity with auto-expand, bulk
 
   // Advance to Step 4: Check the changes
   await flow.getByRole('button', { name: 'Next', exact: true }).click();
-  await expect(flow.getByTestId('import-review-table')).toBeVisible({ timeout: 15_000 });
+  const reviewTable = flow.getByTestId('import-review-table');
+  await expect(reviewTable).toBeVisible({ timeout: 15_000 });
+
+  // Verify named sheet region landmarks linked to each sheet's h4 heading
+  for (const sheetName of ['Style Info', 'Measurements', 'BOM']) {
+    const region = reviewTable.getByRole('region', { name: new RegExp(`^${sheetName} ·`) });
+    await expect(region).toBeVisible();
+    const labelledBy = await region.getAttribute('aria-labelledby');
+    expect(labelledBy).toBeTruthy();
+    await expect(region.locator(`h4[id="${labelledBy}"]`)).toContainText(sheetName);
+  }
+
+  // Verify labeled bulk action group containers and unique scoped button names starting with visible labels
+  const workbookBulkGroup = reviewTable.getByRole('group', { name: 'All sheets bulk actions' });
+  await expect(workbookBulkGroup).toBeVisible();
+  const bulkButtonLabels = ['Accept all valid', 'Skip all updates', 'Skip all warnings', 'Reset to defaults'];
+  const seenBulkAriaLabels = new Set<string>();
+
+  for (const visibleLabel of bulkButtonLabels) {
+    const btn = workbookBulkGroup.getByRole('button', { name: `${visibleLabel} across all sheets`, exact: true });
+    await expect(btn).toBeVisible();
+    await expect(btn).toHaveText(visibleLabel);
+    const ariaLabel = await btn.getAttribute('aria-label');
+    expect(ariaLabel?.startsWith(visibleLabel)).toBe(true);
+    seenBulkAriaLabels.add(ariaLabel ?? '');
+  }
+
+  for (const sheetName of ['Style Info', 'Measurements', 'BOM']) {
+    const sheetBulkGroup = reviewTable.getByRole('group', { name: `${sheetName} bulk actions` });
+    await expect(sheetBulkGroup).toBeVisible();
+    for (const visibleLabel of bulkButtonLabels) {
+      const btn = sheetBulkGroup.getByRole('button', { name: `${visibleLabel} for ${sheetName}`, exact: true });
+      await expect(btn).toBeVisible();
+      await expect(btn).toHaveText(visibleLabel);
+      const ariaLabel = await btn.getAttribute('aria-label');
+      expect(ariaLabel?.startsWith(visibleLabel)).toBe(true);
+      seenBulkAriaLabels.add(ariaLabel ?? '');
+    }
+  }
+  expect(seenBulkAriaLabels.size).toBe(bulkButtonLabels.length * 4);
+
+  // Persistent polite status region stays silent on initial mount
+  const filterStatus = reviewTable.getByRole('status');
+  await expect(filterStatus).toBeAttached();
+  await expect(filterStatus).toHaveAttribute('aria-live', 'polite');
+  await expect(filterStatus).toHaveAttribute('aria-atomic', 'true');
+  await expect(filterStatus).toHaveText('');
 
   // Filter chips show live counts and Warnings auto-expands flagged rows with warning text visible
   await expect(flow.getByTestId('review-filter-all')).toContainText('All (4)');
@@ -250,6 +296,7 @@ test('multi-sheet Step 4 supports filters, warning parity with auto-expand, bulk
 
   await flow.getByTestId('review-filter-warnings').click();
   await expect(flow.getByText(/was hidden in the original spreadsheet/i)).toBeVisible();
+  await expect(filterStatus).toHaveText('Showing 1 row for Warnings.');
 
   if (process.env.CAPTURE_SCREENSHOTS === '1' && testInfo.project.name === 'desktop') {
     await page.screenshot({ path: '/tmp/multisheet-import-warnings-expanded.png', fullPage: false });
@@ -264,8 +311,14 @@ test('multi-sheet Step 4 supports filters, warning parity with auto-expand, bulk
   );
   expect(hasHorizontalOverflow).toBe(false);
 
+  // Empty filter announces empty status message and restores count when showing all rows
+  await flow.getByTestId('review-filter-needs_fixing').click();
+  await expect(flow.getByTestId('review-empty-filter')).toBeVisible();
+  await expect(filterStatus).toHaveText('No rows match the Needs fixing filter.');
+
   // Return to All and test workbook bulk actions
-  await flow.getByTestId('review-filter-all').click();
+  await flow.getByTestId('review-empty-filter').getByRole('button', { name: 'Show all rows' }).click();
+  await expect(filterStatus).toHaveText('Showing 4 rows for All.');
   await flow.getByTestId('bulk-action-all-skip_all_warnings').click();
   await expect(flow.getByText('1 skipped')).toBeVisible();
 
