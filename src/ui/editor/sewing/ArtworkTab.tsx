@@ -19,6 +19,7 @@ import { Sheet } from '../../components/Sheet';
 import { StatusChip } from '../../components/StatusChip';
 import { StatusMessage } from '../../components/StatusMessage';
 import { TextField } from '../../components/TextField';
+import { useLastNonNull } from '../../components/useLastNonNull';
 import { SEWING_STEP } from '../../copy/terms';
 import { VALIDATION_HIGHLIGHT_RING } from '../focusTarget';
 import {
@@ -139,6 +140,7 @@ function ArtworkSheet({
 }) {
   const [inkDraft, setInkDraft] = useState('');
   const [overrideDrafts, setOverrideDrafts] = useState<Record<string, string>>({});
+  const activeArtwork = useLastNonNull(artwork);
 
   const librarySwatchOptions = useMemo<LibrarySwatchOption[]>(() => {
     const fromProject: LibrarySwatchOption[] = project.colorways.map((cw) => ({
@@ -162,27 +164,34 @@ function ArtworkSheet({
     return [...fromProject, ...fromLibrary];
   }, [libraryColorways, project.colorways]);
 
-  if (!artwork) return null;
+  const commitChange = (next: TechPackProject) => {
+    if (!artwork) return;
+    onChange(next);
+  };
 
-  const artworkColors = artwork.artworkColors ?? [];
-  const applicableColorwayIds = artwork.applicableColorwayIds ?? [];
-  const applicableSizeCodes = artwork.applicableSizeCodes ?? [];
-  const colorwayInkMappings = artwork.colorwayInkMappings ?? [];
-  const targetColorways = resolveApplicableColorways(artwork, project.colorways);
+  const artworkColors = activeArtwork?.artworkColors ?? [];
+  const applicableColorwayIds = activeArtwork?.applicableColorwayIds ?? [];
+  const applicableSizeCodes = activeArtwork?.applicableSizeCodes ?? [];
+  const colorwayInkMappings = activeArtwork?.colorwayInkMappings ?? [];
+  const targetColorways = activeArtwork ? resolveApplicableColorways(activeArtwork, project.colorways) : [];
 
   const addDefaultInk = (raw: string) => {
+    if (!artwork) return;
     const trimmed = raw.trim().slice(0, 80);
     if (!trimmed) return;
     if (artworkColors.some((c) => c.toLowerCase() === trimmed.toLowerCase())) {
       setInkDraft('');
       return;
     }
-    onChange(updateArtwork(project, artwork.id, (d) => ({ ...d, artworkColors: [...artworkColors, trimmed] }), now()));
+    commitChange(
+      updateArtwork(project, artwork.id, (d) => ({ ...d, artworkColors: [...artworkColors, trimmed] }), now()),
+    );
     setInkDraft('');
   };
 
   const removeDefaultInk = (ink: string) => {
-    onChange(
+    if (!artwork) return;
+    commitChange(
       updateArtwork(
         project,
         artwork.id,
@@ -193,11 +202,12 @@ function ArtworkSheet({
   };
 
   const toggleApplicableColorway = (colorwayId: string) => {
+    if (!artwork) return;
     const exists = applicableColorwayIds.includes(colorwayId);
     const nextIds = exists
       ? applicableColorwayIds.filter((id) => id !== colorwayId)
       : [...applicableColorwayIds, colorwayId];
-    onChange(
+    commitChange(
       updateArtwork(
         project,
         artwork.id,
@@ -208,11 +218,12 @@ function ArtworkSheet({
   };
 
   const toggleApplicableSize = (sizeCode: string) => {
+    if (!artwork) return;
     const exists = applicableSizeCodes.includes(sizeCode);
     const nextCodes = exists
       ? applicableSizeCodes.filter((code) => code !== sizeCode)
       : [...applicableSizeCodes, sizeCode];
-    onChange(
+    commitChange(
       updateArtwork(
         project,
         artwork.id,
@@ -226,6 +237,7 @@ function ArtworkSheet({
     colorwayId: string,
     updater: (existing: DecorationColorwayInkMapping) => DecorationColorwayInkMapping,
   ) => {
+    if (!artwork) return;
     const existing = colorwayInkMappings.find((m) => m.colorwayId === colorwayId) ?? {
       colorwayId,
       inkColors: [],
@@ -235,7 +247,7 @@ function ArtworkSheet({
     const isEmpty = updated.inkColors.length === 0 && !updated.note.trim();
     const withoutCurrent = colorwayInkMappings.filter((m) => m.colorwayId !== colorwayId);
     const nextMappings = isEmpty ? withoutCurrent : [...withoutCurrent, updated];
-    onChange(
+    commitChange(
       updateArtwork(
         project,
         artwork.id,
@@ -244,12 +256,11 @@ function ArtworkSheet({
       ),
     );
   };
-
   return (
     <Sheet
-      title={`${artwork.code} · ${artwork.name || 'Artwork'}`}
+      title={activeArtwork ? `${activeArtwork.code} · ${activeArtwork.name || 'Artwork'}` : ''}
       width="wide"
-      isOpen
+      isOpen={Boolean(artwork)}
       onOpenChange={(open) => {
         if (!open) {
           setInkDraft('');
@@ -258,428 +269,451 @@ function ArtworkSheet({
         }
       }}
     >
-      {(close) => (
-        <div className="flex flex-col gap-6">
-          <div className="grid gap-4 sm:grid-cols-2">
-            <TextField
-              label="Artwork code"
-              value={artwork.code}
-              maxLength={32}
-              isReadOnly={isReadOnly}
-              onChange={(code) => onChange(updateArtwork(project, artwork.id, (d) => ({ ...d, code }), now()))}
-            />
-            <TextField
-              label="Artwork name"
-              value={artwork.name}
-              maxLength={120}
-              isReadOnly={isReadOnly}
-              onChange={(name) => onChange(updateArtwork(project, artwork.id, (d) => ({ ...d, name }), now()))}
-            />
-            <SelectWithCustom
-              label="How it is made"
-              options={Object.entries(DECORATION_METHOD_NAMES).map(([id, label]) => ({ id, label }))}
-              customOptionId="other"
-              selectedKey={artwork.method}
-              customValue={artwork.customMethodLabel ?? ''}
-              customFieldLabel="Describe your artwork technique"
-              customPlaceholder="e.g. 3D Chenille Patch"
-              isDisabled={isReadOnly}
-              onSelectChange={(val) =>
-                onChange(updateArtwork(project, artwork.id, (d) => ({ ...d, method: val as DecorationMethod }), now()))
-              }
-              onCustomChange={(customMethodLabel) =>
-                onChange(updateArtwork(project, artwork.id, (d) => ({ ...d, customMethodLabel }), now()))
-              }
-            />
-            <TextField
-              label="Size (width × height)"
-              placeholder="e.g. 10 × 6 cm"
-              value={artwork.dimensionsSpec.value ?? ''}
-              isReadOnly={isReadOnly}
-              onChange={(val) => onChange(setArtworkDimensions(project, artwork.id, val, actorId, now()))}
-            />
-          </div>
-
-          <TextField
-            label="Where it sits (placement and landmark)"
-            placeholder="e.g. Left chest, 18 cm below shoulder seam"
-            value={artwork.placement}
-            maxLength={160}
-            isReadOnly={isReadOnly}
-            onChange={(placement) => onChange(updateArtwork(project, artwork.id, (d) => ({ ...d, placement }), now()))}
-          />
-
-          <CheckboxRow
-            label="Position approved for production (not just a visual preview)"
-            isSelected={Boolean(artwork.isPositionManufacturingApproved)}
-            isDisabled={isReadOnly}
-            onChange={(approved) =>
-              onChange(
-                updateArtwork(project, artwork.id, (d) => ({ ...d, isPositionManufacturingApproved: approved }), now()),
-              )
-            }
-          />
-
-          {/* Default Ink / Thread Colours */}
-          <section
-            aria-labelledby="artwork-inks-heading"
-            className="flex flex-col gap-3 rounded-card bg-surface p-4"
-            data-testid="artwork-ink-colors-section"
-          >
-            <div className="flex flex-col gap-1">
-              <h4 id="artwork-inks-heading" className="text-body font-bold text-text">
-                Artwork ink &amp; thread colours
-              </h4>
-              <p className="text-compact text-muted">
-                Pick Pantone TCX/TPX/C swatches, brand library colours, or type custom ink/thread codes.
-              </p>
+      {(close) =>
+        activeArtwork && (
+          <div className="flex flex-col gap-6">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <TextField
+                label="Artwork code"
+                value={activeArtwork.code}
+                maxLength={32}
+                isReadOnly={isReadOnly}
+                onChange={(code) =>
+                  commitChange(updateArtwork(project, activeArtwork.id, (d) => ({ ...d, code }), now()))
+                }
+              />
+              <TextField
+                label="Artwork name"
+                value={activeArtwork.name}
+                maxLength={120}
+                isReadOnly={isReadOnly}
+                onChange={(name) =>
+                  commitChange(updateArtwork(project, activeArtwork.id, (d) => ({ ...d, name }), now()))
+                }
+              />
+              <SelectWithCustom
+                label="How it is made"
+                options={Object.entries(DECORATION_METHOD_NAMES).map(([id, label]) => ({ id, label }))}
+                customOptionId="other"
+                selectedKey={activeArtwork.method}
+                customValue={activeArtwork.customMethodLabel ?? ''}
+                customFieldLabel="Describe your artwork technique"
+                customPlaceholder="e.g. 3D Chenille Patch"
+                isDisabled={isReadOnly}
+                onSelectChange={(val) =>
+                  commitChange(
+                    updateArtwork(project, activeArtwork.id, (d) => ({ ...d, method: val as DecorationMethod }), now()),
+                  )
+                }
+                onCustomChange={(customMethodLabel) =>
+                  commitChange(updateArtwork(project, activeArtwork.id, (d) => ({ ...d, customMethodLabel }), now()))
+                }
+              />
+              <TextField
+                label="Size (width × height)"
+                placeholder="e.g. 10 × 6 cm"
+                value={activeArtwork.dimensionsSpec.value ?? ''}
+                isReadOnly={isReadOnly}
+                onChange={(val) => commitChange(setArtworkDimensions(project, activeArtwork.id, val, actorId, now()))}
+              />
             </div>
-            <InkChipList
-              inks={artworkColors}
+
+            <TextField
+              label="Where it sits (placement and landmark)"
+              placeholder="e.g. Left chest, 18 cm below shoulder seam"
+              value={activeArtwork.placement}
+              maxLength={160}
               isReadOnly={isReadOnly}
-              pantoneCatalog={pantoneCatalog}
-              project={project}
-              libraryColorways={libraryColorways}
-              onRemove={removeDefaultInk}
-              emptyLabel="No default ink colours added yet."
+              onChange={(placement) =>
+                commitChange(updateArtwork(project, activeArtwork.id, (d) => ({ ...d, placement }), now()))
+              }
             />
-            {!isReadOnly && (
-              <div className="flex flex-wrap items-end gap-2">
-                <div className="min-w-56 flex-1">
-                  <PantoneSwatchCombobox
-                    label="Add ink or thread colour"
-                    hideLabel
-                    compact
-                    includeNameInValue
-                    placeholder="Search Pantone (e.g. 11-0601 TCX) or type ink…"
-                    value={inkDraft}
-                    librarySwatches={librarySwatchOptions}
-                    inputTestId="artwork-ink-combobox"
-                    onChange={setInkDraft}
-                    onSelectSwatch={(swatch) => addDefaultInk(swatch.label)}
-                  />
-                </div>
-                <Button
-                  size="small"
-                  isDisabled={!inkDraft.trim()}
-                  data-testid="btn-add-artwork-ink"
-                  onPress={() => addDefaultInk(inkDraft)}
-                >
-                  <Plus aria-hidden className="size-4" />
-                  Add ink
-                </Button>
-              </div>
-            )}
-          </section>
 
-          {/* Applicable Colourways & Sizes */}
-          <section
-            aria-labelledby="artwork-applicability-heading"
-            className="flex flex-col gap-4 rounded-card bg-surface p-4"
-            data-testid="artwork-applicability-section"
-          >
-            <h4 id="artwork-applicability-heading" className="text-body font-bold text-text">
-              Applicable colourways &amp; sizes
-            </h4>
+            <CheckboxRow
+              label="Position approved for production (not just a visual preview)"
+              isSelected={Boolean(activeArtwork.isPositionManufacturingApproved)}
+              isDisabled={isReadOnly}
+              onChange={(approved) =>
+                commitChange(
+                  updateArtwork(
+                    project,
+                    activeArtwork.id,
+                    (d) => ({ ...d, isPositionManufacturingApproved: approved }),
+                    now(),
+                  ),
+                )
+              }
+            />
 
-            {project.colorways.length > 0 && (
-              <div className="flex flex-col gap-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-label font-semibold text-text">
-                    Colourways (
-                    {applicableColorwayIds.length === 0 ? 'All colourways' : `${applicableColorwayIds.length} selected`}
-                    )
-                  </span>
-                  {!isReadOnly && applicableColorwayIds.length > 0 && (
-                    <Button
-                      size="small"
-                      variant="quiet"
-                      onPress={() =>
-                        onChange(
-                          updateArtwork(
-                            project,
-                            artwork.id,
-                            (d) => ({ ...d, applicableColorwayIds: undefined }),
-                            now(),
-                          ),
-                        )
-                      }
-                    >
-                      Apply to all
-                    </Button>
-                  )}
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {project.colorways.map((cw) => {
-                    const selected = applicableColorwayIds.includes(cw.id);
-                    return (
-                      <button
-                        key={cw.id}
-                        type="button"
-                        disabled={isReadOnly}
-                        aria-pressed={selected}
-                        data-testid={`artwork-cw-toggle-${cw.code}`}
-                        onClick={() => toggleApplicableColorway(cw.id)}
-                        className={`inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-button border px-3 py-1.5 text-compact transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
-                          selected
-                            ? 'border-accent bg-accent/15 font-semibold text-text'
-                            : 'border-line-control bg-raised text-text hover:bg-wash'
-                        }`}
-                      >
-                        <span
-                          aria-hidden
-                          className="size-3.5 shrink-0 rounded-chip border border-line bg-wash"
-                          style={cw.hexPreview ? { backgroundColor: cw.hexPreview } : undefined}
-                        />
-                        <span className="font-mono text-micro">{cw.code}</span>
-                        <span>{cw.name}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {project.sizeSystem.sizes.length > 0 && (
-              <div className="flex flex-col gap-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-label font-semibold text-text">
-                    Sizes ({applicableSizeCodes.length === 0 ? 'All sizes' : `${applicableSizeCodes.length} selected`})
-                  </span>
-                  {!isReadOnly && applicableSizeCodes.length > 0 && (
-                    <Button
-                      size="small"
-                      variant="quiet"
-                      onPress={() =>
-                        onChange(
-                          updateArtwork(project, artwork.id, (d) => ({ ...d, applicableSizeCodes: undefined }), now()),
-                        )
-                      }
-                    >
-                      Apply to all
-                    </Button>
-                  )}
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {project.sizeSystem.sizes.map((size) => {
-                    const selected = applicableSizeCodes.includes(size.code);
-                    return (
-                      <button
-                        key={size.code}
-                        type="button"
-                        disabled={isReadOnly}
-                        aria-pressed={selected}
-                        data-testid={`artwork-size-toggle-${size.code}`}
-                        onClick={() => toggleApplicableSize(size.code)}
-                        className={`inline-flex min-h-11 min-w-12 cursor-pointer items-center justify-center rounded-button border px-3 py-1.5 font-mono text-compact transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
-                          selected
-                            ? 'border-accent bg-accent/15 font-semibold text-text'
-                            : 'border-line-control bg-raised text-text hover:bg-wash'
-                        }`}
-                      >
-                        {size.code}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </section>
-
-          {/* Per-Colourway Ink Overrides */}
-          {targetColorways.length > 0 && (
+            {/* Default Ink / Thread Colours */}
             <section
-              aria-labelledby="artwork-cw-ink-overrides-heading"
+              aria-labelledby="artwork-inks-heading"
               className="flex flex-col gap-3 rounded-card bg-surface p-4"
-              data-testid="artwork-colorway-ink-overrides"
+              data-testid="artwork-ink-colors-section"
             >
               <div className="flex flex-col gap-1">
-                <h4 id="artwork-cw-ink-overrides-heading" className="text-body font-bold text-text">
-                  Per-colourway ink overrides (optional)
+                <h4 id="artwork-inks-heading" className="text-body font-bold text-text">
+                  Artwork ink &amp; thread colours
                 </h4>
                 <p className="text-compact text-muted">
-                  Assign distinct print or embroidery inks per garment colourway (e.g. Bright White on Obsidian Black,
-                  Caviar on Warm Stone). Unset colourways use the default artwork inks above.
+                  Pick Pantone TCX/TPX/C swatches, brand library colours, or type custom ink/thread codes.
                 </p>
               </div>
-              <div className="flex flex-col gap-3">
-                {targetColorways.map((cw) => {
-                  const mapping = colorwayInkMappings.find((m) => m.colorwayId === cw.id);
-                  const overrideInks = mapping?.inkColors ?? [];
-                  const overrideNote = mapping?.note ?? '';
-                  const draft = overrideDrafts[cw.id] ?? '';
+              <InkChipList
+                inks={artworkColors}
+                isReadOnly={isReadOnly}
+                pantoneCatalog={pantoneCatalog}
+                project={project}
+                libraryColorways={libraryColorways}
+                onRemove={removeDefaultInk}
+                emptyLabel="No default ink colours added yet."
+              />
+              {!isReadOnly && (
+                <div className="flex flex-wrap items-end gap-2">
+                  <div className="min-w-56 flex-1">
+                    <PantoneSwatchCombobox
+                      label="Add ink or thread colour"
+                      hideLabel
+                      compact
+                      includeNameInValue
+                      placeholder="Search Pantone (e.g. 11-0601 TCX) or type ink…"
+                      value={inkDraft}
+                      librarySwatches={librarySwatchOptions}
+                      inputTestId="artwork-ink-combobox"
+                      onChange={setInkDraft}
+                      onSelectSwatch={(swatch) => addDefaultInk(swatch.label)}
+                    />
+                  </div>
+                  <Button
+                    size="small"
+                    isDisabled={!inkDraft.trim()}
+                    data-testid="btn-add-artwork-ink"
+                    onPress={() => addDefaultInk(inkDraft)}
+                  >
+                    <Plus aria-hidden className="size-4" />
+                    Add ink
+                  </Button>
+                </div>
+              )}
+            </section>
 
-                  const addOverrideInk = (raw: string) => {
-                    const trimmed = raw.trim().slice(0, 80);
-                    if (!trimmed) return;
-                    if (!overrideInks.some((c) => c.toLowerCase() === trimmed.toLowerCase())) {
-                      upsertColorwayInkOverride(cw.id, (existing) => ({
-                        ...existing,
-                        inkColors: [...existing.inkColors, trimmed],
-                      }));
-                    }
-                    setOverrideDrafts((prev) => ({ ...prev, [cw.id]: '' }));
-                  };
+            {/* Applicable Colourways & Sizes */}
+            <section
+              aria-labelledby="artwork-applicability-heading"
+              className="flex flex-col gap-4 rounded-card bg-surface p-4"
+              data-testid="artwork-applicability-section"
+            >
+              <h4 id="artwork-applicability-heading" className="text-body font-bold text-text">
+                Applicable colourways &amp; sizes
+              </h4>
 
-                  return (
-                    <div
-                      key={cw.id}
-                      className="flex flex-col gap-3 rounded-card bg-raised p-3.5"
-                      data-testid={`artwork-cw-override-${cw.code}`}
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
+              {project.colorways.length > 0 && (
+                <div className="flex flex-col gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-label font-semibold text-text">
+                      Colourways (
+                      {applicableColorwayIds.length === 0
+                        ? 'All colourways'
+                        : `${applicableColorwayIds.length} selected`}
+                      )
+                    </span>
+                    {!isReadOnly && applicableColorwayIds.length > 0 && (
+                      <Button
+                        size="small"
+                        variant="quiet"
+                        onPress={() =>
+                          commitChange(
+                            updateArtwork(
+                              project,
+                              activeArtwork.id,
+                              (d) => ({ ...d, applicableColorwayIds: undefined }),
+                              now(),
+                            ),
+                          )
+                        }
+                      >
+                        Apply to all
+                      </Button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {project.colorways.map((cw) => {
+                      const selected = applicableColorwayIds.includes(cw.id);
+                      return (
+                        <button
+                          key={cw.id}
+                          type="button"
+                          disabled={isReadOnly}
+                          aria-pressed={selected}
+                          data-testid={`artwork-cw-toggle-${cw.code}`}
+                          onClick={() => toggleApplicableColorway(cw.id)}
+                          className={`inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-button border px-3 py-1.5 text-compact transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
+                            selected
+                              ? 'border-accent bg-accent/15 font-semibold text-text'
+                              : 'border-line-control bg-raised text-text hover:bg-wash'
+                          }`}
+                        >
                           <span
                             aria-hidden
-                            className="size-4 shrink-0 rounded-chip border border-line bg-wash"
+                            className="size-3.5 shrink-0 rounded-chip border border-line bg-wash"
                             style={cw.hexPreview ? { backgroundColor: cw.hexPreview } : undefined}
                           />
-                          <span className="font-mono text-compact font-semibold text-text">{cw.code}</span>
-                          <span className="text-compact text-text">{cw.name}</span>
-                        </div>
-                        <span className="text-micro text-muted">
-                          {overrideInks.length > 0 ? `${overrideInks.length} custom ink(s)` : 'Uses default inks'}
-                        </span>
-                      </div>
+                          <span className="font-mono text-micro">{cw.code}</span>
+                          <span>{cw.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
-                      <InkChipList
-                        inks={overrideInks}
-                        isReadOnly={isReadOnly}
-                        pantoneCatalog={pantoneCatalog}
-                        project={project}
-                        libraryColorways={libraryColorways}
-                        onRemove={(ink) =>
-                          upsertColorwayInkOverride(cw.id, (existing) => ({
-                            ...existing,
-                            inkColors: existing.inkColors.filter((c) => c !== ink),
-                          }))
+              {project.sizeSystem.sizes.length > 0 && (
+                <div className="flex flex-col gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-label font-semibold text-text">
+                      Sizes ({applicableSizeCodes.length === 0 ? 'All sizes' : `${applicableSizeCodes.length} selected`}
+                      )
+                    </span>
+                    {!isReadOnly && applicableSizeCodes.length > 0 && (
+                      <Button
+                        size="small"
+                        variant="quiet"
+                        onPress={() =>
+                          commitChange(
+                            updateArtwork(
+                              project,
+                              activeArtwork.id,
+                              (d) => ({ ...d, applicableSizeCodes: undefined }),
+                              now(),
+                            ),
+                          )
                         }
-                        emptyLabel={
-                          artworkColors.length > 0
-                            ? `Inherits default: ${artworkColors.join(', ')}`
-                            : 'No ink override set.'
-                        }
-                      />
-
-                      {!isReadOnly && (
-                        <div className="flex flex-wrap items-end gap-2">
-                          <div className="min-w-52 flex-1">
-                            <PantoneSwatchCombobox
-                              label={`Ink for ${cw.code}`}
-                              hideLabel
-                              compact
-                              includeNameInValue
-                              placeholder={`Pick ink for ${cw.code}…`}
-                              value={draft}
-                              librarySwatches={librarySwatchOptions}
-                              inputTestId={`artwork-cw-ink-input-${cw.code}`}
-                              onChange={(val) => setOverrideDrafts((prev) => ({ ...prev, [cw.id]: val }))}
-                              onSelectSwatch={(swatch) => addOverrideInk(swatch.label)}
-                            />
-                          </div>
-                          <Button
-                            size="small"
-                            isDisabled={!draft.trim()}
-                            data-testid={`btn-add-cw-ink-${cw.code}`}
-                            onPress={() => addOverrideInk(draft)}
-                          >
-                            <Plus aria-hidden className="size-4" />
-                            Add
-                          </Button>
-                        </div>
-                      )}
-
-                      <TextField
-                        label={`Ink note for ${cw.code} (optional)`}
-                        placeholder="e.g. High-density matte screenprint, 2x underbase"
-                        value={overrideNote}
-                        maxLength={240}
-                        isReadOnly={isReadOnly}
-                        onChange={(note) =>
-                          upsertColorwayInkOverride(cw.id, (existing) => ({
-                            ...existing,
-                            note,
-                          }))
-                        }
-                      />
-                    </div>
-                  );
-                })}
-              </div>
+                      >
+                        Apply to all
+                      </Button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {project.sizeSystem.sizes.map((size) => {
+                      const selected = applicableSizeCodes.includes(size.code);
+                      return (
+                        <button
+                          key={size.code}
+                          type="button"
+                          disabled={isReadOnly}
+                          aria-pressed={selected}
+                          data-testid={`artwork-size-toggle-${size.code}`}
+                          onClick={() => toggleApplicableSize(size.code)}
+                          className={`inline-flex min-h-11 min-w-12 cursor-pointer items-center justify-center rounded-button border px-3 py-1.5 font-mono text-compact transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
+                            selected
+                              ? 'border-accent bg-accent/15 font-semibold text-text'
+                              : 'border-line-control bg-raised text-text hover:bg-wash'
+                          }`}
+                        >
+                          {size.code}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </section>
-          )}
 
-          <TextField
-            label="Colourway & ink note"
-            placeholder="e.g. Match matte finish across all colourways; white underbase on dark shells"
-            value={artwork.colorwayNote}
-            maxLength={240}
-            isReadOnly={isReadOnly}
-            inputTestId="artwork-colorway-note"
-            onChange={(colorwayNote) =>
-              onChange(updateArtwork(project, artwork.id, (d) => ({ ...d, colorwayNote }), now()))
-            }
-          />
-
-          <MediaAttachmentStrip
-            projectId={project.id}
-            assetIds={Array.from(
-              new Set([
-                ...(artwork.artworkAssetId ? [artwork.artworkAssetId] : []),
-                ...(artwork.supportingAssetIds ?? []),
-              ]),
-            )}
-            category="artwork_graphic"
-            label="Artwork files & placement mockup"
-            helpText="Upload PNG, SVG, PDF, AI, EPS, PSD, or embroidery files (DST / EMB / PES)."
-            isReadOnly={isReadOnly}
-            onChange={(ids) =>
-              onChange(
-                updateArtwork(
-                  project,
-                  artwork.id,
-                  (d) => ({
-                    ...d,
-                    artworkAssetId: ids[0],
-                    supportingAssetIds: ids,
-                  }),
-                  now(),
-                ),
-              )
-            }
-          />
-
-          <TextField
-            label="Production notes"
-            multiline
-            value={artwork.productionNotes}
-            maxLength={400}
-            isReadOnly={isReadOnly}
-            onChange={(productionNotes) =>
-              onChange(updateArtwork(project, artwork.id, (d) => ({ ...d, productionNotes }), now()))
-            }
-          />
-
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            {!isReadOnly ? (
-              <Button
-                variant="quiet"
-                onPress={() => {
-                  onChange(removeArtwork(project, artwork.id, now()));
-                  close();
-                }}
+            {/* Per-Colourway Ink Overrides */}
+            {targetColorways.length > 0 && (
+              <section
+                aria-labelledby="artwork-cw-ink-overrides-heading"
+                className="flex flex-col gap-3 rounded-card bg-surface p-4"
+                data-testid="artwork-colorway-ink-overrides"
               >
-                {SEWING_STEP.remove(artwork.code)}
-              </Button>
-            ) : (
-              <span />
+                <div className="flex flex-col gap-1">
+                  <h4 id="artwork-cw-ink-overrides-heading" className="text-body font-bold text-text">
+                    Per-colourway ink overrides (optional)
+                  </h4>
+                  <p className="text-compact text-muted">
+                    Assign distinct print or embroidery inks per garment colourway (e.g. Bright White on Obsidian Black,
+                    Caviar on Warm Stone). Unset colourways use the default artwork inks above.
+                  </p>
+                </div>
+                <div className="flex flex-col gap-3">
+                  {targetColorways.map((cw) => {
+                    const mapping = colorwayInkMappings.find((m) => m.colorwayId === cw.id);
+                    const overrideInks = mapping?.inkColors ?? [];
+                    const overrideNote = mapping?.note ?? '';
+                    const draft = overrideDrafts[cw.id] ?? '';
+
+                    const addOverrideInk = (raw: string) => {
+                      const trimmed = raw.trim().slice(0, 80);
+                      if (!trimmed) return;
+                      if (!overrideInks.some((c) => c.toLowerCase() === trimmed.toLowerCase())) {
+                        upsertColorwayInkOverride(cw.id, (existing) => ({
+                          ...existing,
+                          inkColors: [...existing.inkColors, trimmed],
+                        }));
+                      }
+                      setOverrideDrafts((prev) => ({ ...prev, [cw.id]: '' }));
+                    };
+
+                    return (
+                      <div
+                        key={cw.id}
+                        className="flex flex-col gap-3 rounded-card bg-raised p-3.5"
+                        data-testid={`artwork-cw-override-${cw.code}`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span
+                              aria-hidden
+                              className="size-4 shrink-0 rounded-chip border border-line bg-wash"
+                              style={cw.hexPreview ? { backgroundColor: cw.hexPreview } : undefined}
+                            />
+                            <span className="font-mono text-compact font-semibold text-text">{cw.code}</span>
+                            <span className="text-compact text-text">{cw.name}</span>
+                          </div>
+                          <span className="text-micro text-muted">
+                            {overrideInks.length > 0 ? `${overrideInks.length} custom ink(s)` : 'Uses default inks'}
+                          </span>
+                        </div>
+
+                        <InkChipList
+                          inks={overrideInks}
+                          isReadOnly={isReadOnly}
+                          pantoneCatalog={pantoneCatalog}
+                          project={project}
+                          libraryColorways={libraryColorways}
+                          onRemove={(ink) =>
+                            upsertColorwayInkOverride(cw.id, (existing) => ({
+                              ...existing,
+                              inkColors: existing.inkColors.filter((c) => c !== ink),
+                            }))
+                          }
+                          emptyLabel={
+                            artworkColors.length > 0
+                              ? `Inherits default: ${artworkColors.join(', ')}`
+                              : 'No ink override set.'
+                          }
+                        />
+
+                        {!isReadOnly && (
+                          <div className="flex flex-wrap items-end gap-2">
+                            <div className="min-w-52 flex-1">
+                              <PantoneSwatchCombobox
+                                label={`Ink for ${cw.code}`}
+                                hideLabel
+                                compact
+                                includeNameInValue
+                                placeholder={`Pick ink for ${cw.code}…`}
+                                value={draft}
+                                librarySwatches={librarySwatchOptions}
+                                inputTestId={`artwork-cw-ink-input-${cw.code}`}
+                                onChange={(val) => setOverrideDrafts((prev) => ({ ...prev, [cw.id]: val }))}
+                                onSelectSwatch={(swatch) => addOverrideInk(swatch.label)}
+                              />
+                            </div>
+                            <Button
+                              size="small"
+                              isDisabled={!draft.trim()}
+                              data-testid={`btn-add-cw-ink-${cw.code}`}
+                              onPress={() => addOverrideInk(draft)}
+                            >
+                              <Plus aria-hidden className="size-4" />
+                              Add
+                            </Button>
+                          </div>
+                        )}
+
+                        <TextField
+                          label={`Ink note for ${cw.code} (optional)`}
+                          placeholder="e.g. High-density matte screenprint, 2x underbase"
+                          value={overrideNote}
+                          maxLength={240}
+                          isReadOnly={isReadOnly}
+                          onChange={(note) =>
+                            upsertColorwayInkOverride(cw.id, (existing) => ({
+                              ...existing,
+                              note,
+                            }))
+                          }
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
             )}
-            <Button variant="primary" onPress={close}>
-              {SEWING_STEP.done}
-            </Button>
+
+            <TextField
+              label="Colourway & ink note"
+              placeholder="e.g. Match matte finish across all colourways; white underbase on dark shells"
+              value={activeArtwork.colorwayNote}
+              maxLength={240}
+              isReadOnly={isReadOnly}
+              inputTestId="artwork-colorway-note"
+              onChange={(colorwayNote) =>
+                commitChange(updateArtwork(project, activeArtwork.id, (d) => ({ ...d, colorwayNote }), now()))
+              }
+            />
+
+            <MediaAttachmentStrip
+              projectId={project.id}
+              assetIds={Array.from(
+                new Set([
+                  ...(activeArtwork.artworkAssetId ? [activeArtwork.artworkAssetId] : []),
+                  ...(activeArtwork.supportingAssetIds ?? []),
+                ]),
+              )}
+              category="artwork_graphic"
+              label="Artwork files & placement mockup"
+              helpText="Upload PNG, SVG, PDF, AI, EPS, PSD, or embroidery files (DST / EMB / PES)."
+              isReadOnly={isReadOnly}
+              onChange={(ids) =>
+                commitChange(
+                  updateArtwork(
+                    project,
+                    activeArtwork.id,
+                    (d) => ({
+                      ...d,
+                      artworkAssetId: ids[0],
+                      supportingAssetIds: ids,
+                    }),
+                    now(),
+                  ),
+                )
+              }
+            />
+
+            <TextField
+              label="Production notes"
+              multiline
+              value={activeArtwork.productionNotes}
+              maxLength={400}
+              isReadOnly={isReadOnly}
+              onChange={(productionNotes) =>
+                commitChange(updateArtwork(project, activeArtwork.id, (d) => ({ ...d, productionNotes }), now()))
+              }
+            />
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              {!isReadOnly ? (
+                <Button
+                  variant="quiet"
+                  onPress={() => {
+                    commitChange(removeArtwork(project, activeArtwork.id, now()));
+                    close();
+                  }}
+                >
+                  {SEWING_STEP.remove(activeArtwork.code)}
+                </Button>
+              ) : (
+                <span />
+              )}
+              <Button variant="primary" onPress={close}>
+                {SEWING_STEP.done}
+              </Button>
+            </div>
           </div>
-        </div>
-      )}
+        )
+      }
     </Sheet>
   );
 }

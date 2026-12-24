@@ -617,13 +617,17 @@ function StudioApp() {
     rename: false,
     alerts: false,
     help: false,
+    sessionReauth: false,
+    unsavedChanges: false,
   });
   if (
     (isCreateModalOpen && !openedDialogs.create) ||
     (isImportNewPackOpen && !openedDialogs.importPack) ||
     (projectToRename && !openedDialogs.rename) ||
     (isNotificationsOpen && !openedDialogs.alerts) ||
-    (isHelpOpen && !openedDialogs.help)
+    (isHelpOpen && !openedDialogs.help) ||
+    (sessionExpiredOpen && !openedDialogs.sessionReauth) ||
+    (pendingLeaveAction !== null && !openedDialogs.unsavedChanges)
   ) {
     setOpenedDialogs({
       create: openedDialogs.create || isCreateModalOpen,
@@ -631,6 +635,8 @@ function StudioApp() {
       rename: openedDialogs.rename || Boolean(projectToRename),
       alerts: openedDialogs.alerts || isNotificationsOpen,
       help: openedDialogs.help || isHelpOpen,
+      sessionReauth: openedDialogs.sessionReauth || sessionExpiredOpen,
+      unsavedChanges: openedDialogs.unsavedChanges || pendingLeaveAction !== null,
     });
   }
 
@@ -2366,10 +2372,10 @@ function StudioApp() {
           </React.Suspense>
         </AppErrorBoundary>
       )}
-      {sessionExpiredOpen && (
-        <React.Suspense fallback={<SkeletonModalOverlay label="Opening sign in…" />}>
+      {openedDialogs.sessionReauth && (
+        <React.Suspense fallback={sessionExpiredOpen ? <SkeletonModalOverlay label="Opening sign in…" /> : null}>
           <SessionReauthDialog
-            isOpen
+            isOpen={sessionExpiredOpen}
             defaultEmail={activeActor?.email ?? ''}
             onDismiss={() => setSessionExpiredOpen(false)}
             onSignedIn={() => {
@@ -2387,11 +2393,13 @@ function StudioApp() {
         </React.Suspense>
       )}
 
-      {pendingLeaveAction !== null && (
-        <React.Suspense fallback={<SkeletonModalOverlay label="Opening unsaved changes…" />}>
+      {openedDialogs.unsavedChanges && (
+        <React.Suspense
+          fallback={pendingLeaveAction !== null ? <SkeletonModalOverlay label="Opening unsaved changes…" /> : null}
+        >
           <Dialog
             title="You have unsaved changes"
-            isOpen
+            isOpen={pendingLeaveAction !== null}
             isDismissable={!isLeavingSavePending}
             isKeyboardDismissDisabled={isLeavingSavePending}
             onOpenChange={(open) => {
@@ -2423,12 +2431,13 @@ function StudioApp() {
                     variant="quiet"
                     isDisabled={isLeavingSavePending}
                     onPress={() => {
+                      if (!pendingLeaveAction) return;
                       const next = pendingLeaveAction;
                       setPendingLeaveAction(null);
                       setLeaveSaveError(null);
                       setCostingDirty(false);
                       close();
-                      next?.();
+                      next();
                     }}
                   >
                     Leave without saving
@@ -2447,7 +2456,7 @@ function StudioApp() {
                     variant="primary"
                     isDisabled={isLeavingSavePending}
                     onPress={async () => {
-                      if (isLeavingSavePendingRef.current) return;
+                      if (isLeavingSavePendingRef.current || !pendingLeaveAction) return;
                       const next = pendingLeaveAction;
                       setIsLeavingSavePending(true);
                       setLeaveSaveError(null);

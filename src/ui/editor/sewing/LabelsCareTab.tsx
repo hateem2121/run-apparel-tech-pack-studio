@@ -35,6 +35,7 @@ import { Sheet } from '../../components/Sheet';
 import { StatusChip } from '../../components/StatusChip';
 import { StatusMessage } from '../../components/StatusMessage';
 import { TextField } from '../../components/TextField';
+import { useLastNonNull } from '../../components/useLastNonNull';
 import { SEWING_STEP } from '../../copy/terms';
 import { VALIDATION_HIGHLIGHT_RING } from '../focusTarget';
 import { LicensedCarePackSheet } from './LicensedCarePackSheet';
@@ -79,128 +80,148 @@ function LabelSpecSheet({
   onChange(next: TechPackProject): void;
   onClose(): void;
 }) {
-  if (!label) return null;
+  const active = useLastNonNull(label ? { label, index } : null);
+  const activeLabel = active?.label ?? null;
+  const activeIndex = active?.index ?? 0;
+  const commitChange = (next: TechPackProject) => {
+    if (!label) return;
+    onChange(next);
+  };
   return (
     <Sheet
-      title={`Label ${index + 1} · ${LABEL_TYPE_NAMES[label.type]}`}
+      title={activeLabel ? `Label ${activeIndex + 1} · ${LABEL_TYPE_NAMES[activeLabel.type]}` : ''}
       width="wide"
-      isOpen
+      isOpen={Boolean(label)}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
     >
-      {(close) => (
-        <div className="flex flex-col gap-6">
-          <div className="grid gap-4 sm:grid-cols-2">
-            <SelectWithCustom
-              label="Label type"
-              options={Object.entries(LABEL_TYPE_NAMES).map(([id, label]) => ({ id, label }))}
-              customOptionId="custom_label"
-              selectedKey={label.type}
-              customValue={label.customLabelTypeLabel ?? ''}
-              customFieldLabel="What kind of label?"
-              customPlaceholder="e.g. Tyvek tear-away care label"
-              isDisabled={isReadOnly}
-              onSelectChange={(val) =>
-                onChange(
-                  updateLabelSpec(project, label.id, (l) => ({ ...l, type: val as LabelPackagingSpec['type'] }), now()),
+      {(close) =>
+        activeLabel && (
+          <div className="flex flex-col gap-6">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <SelectWithCustom
+                label="Label type"
+                options={Object.entries(LABEL_TYPE_NAMES).map(([id, name]) => ({ id, label: name }))}
+                customOptionId="custom_label"
+                selectedKey={activeLabel.type}
+                customValue={activeLabel.customLabelTypeLabel ?? ''}
+                customFieldLabel="What kind of label?"
+                customPlaceholder="e.g. Tyvek tear-away care label"
+                isDisabled={isReadOnly}
+                onSelectChange={(val) =>
+                  commitChange(
+                    updateLabelSpec(
+                      project,
+                      activeLabel.id,
+                      (l) => ({ ...l, type: val as LabelPackagingSpec['type'] }),
+                      now(),
+                    ),
+                  )
+                }
+                onCustomChange={(customLabelTypeLabel) =>
+                  commitChange(updateLabelSpec(project, activeLabel.id, (l) => ({ ...l, customLabelTypeLabel }), now()))
+                }
+              />
+              <TextField
+                label="Label size"
+                placeholder="e.g. 50 × 25 mm"
+                value={activeLabel.dimensionsSpec.value ?? ''}
+                isReadOnly={isReadOnly}
+                onChange={(val) => commitChange(setLabelDimensions(project, activeLabel.id, val, actorId, now()))}
+              />
+            </div>
+
+            <TextField
+              label="Where it goes"
+              placeholder="e.g. Inside back neck, left side seam"
+              value={activeLabel.placement}
+              maxLength={160}
+              isReadOnly={isReadOnly}
+              onChange={(placement) =>
+                commitChange(updateLabelSpec(project, activeLabel.id, (l) => ({ ...l, placement }), now()))
+              }
+            />
+
+            <TextField
+              label="Attachment method (optional)"
+              placeholder="e.g. Folded end-sewn, heat-pressed transfer, looped with string"
+              value={activeLabel.attachmentMethod ?? ''}
+              maxLength={160}
+              isReadOnly={isReadOnly}
+              onChange={(attachmentMethod) =>
+                commitChange(updateLabelSpec(project, activeLabel.id, (l) => ({ ...l, attachmentMethod }), now()))
+              }
+            />
+
+            <TextField
+              label="Care, fibre or ISO 3758 text"
+              multiline
+              placeholder="e.g. Wash at 30 degrees, do not bleach"
+              value={activeLabel.careOrContentText}
+              maxLength={500}
+              isReadOnly={isReadOnly}
+              onChange={(careOrContentText) =>
+                commitChange(updateLabelSpec(project, activeLabel.id, (l) => ({ ...l, careOrContentText }), now()))
+              }
+            />
+
+            <MediaAttachmentStrip
+              projectId={project.id}
+              assetIds={Array.from(
+                new Set([
+                  ...(activeLabel.artworkAssetId ? [activeLabel.artworkAssetId] : []),
+                  ...(activeLabel.supportingAssetIds ?? []),
+                ]),
+              )}
+              category="artwork_graphic"
+              label="Label / hangtag artwork file (optional)"
+              helpText="Upload woven label graphic, hangtag PDF/AI, or heat-transfer artwork."
+              isReadOnly={isReadOnly}
+              onChange={(ids) =>
+                commitChange(
+                  updateLabelSpec(
+                    project,
+                    activeLabel.id,
+                    (l) => ({ ...l, artworkAssetId: ids[0], supportingAssetIds: ids }),
+                    now(),
+                  ),
                 )
               }
-              onCustomChange={(customLabelTypeLabel) =>
-                onChange(updateLabelSpec(project, label.id, (l) => ({ ...l, customLabelTypeLabel }), now()))
+            />
+
+            <TextField
+              label="Notes"
+              multiline
+              value={activeLabel.notes}
+              maxLength={400}
+              isReadOnly={isReadOnly}
+              onChange={(notes) =>
+                commitChange(updateLabelSpec(project, activeLabel.id, (l) => ({ ...l, notes }), now()))
               }
             />
-            <TextField
-              label="Label size"
-              placeholder="e.g. 50 × 25 mm"
-              value={label.dimensionsSpec.value ?? ''}
-              isReadOnly={isReadOnly}
-              onChange={(val) => onChange(setLabelDimensions(project, label.id, val, actorId, now()))}
-            />
-          </div>
 
-          <TextField
-            label="Where it goes"
-            placeholder="e.g. Inside back neck, left side seam"
-            value={label.placement}
-            maxLength={160}
-            isReadOnly={isReadOnly}
-            onChange={(placement) => onChange(updateLabelSpec(project, label.id, (l) => ({ ...l, placement }), now()))}
-          />
-
-          <TextField
-            label="Attachment method (optional)"
-            placeholder="e.g. Folded end-sewn, heat-pressed transfer, looped with string"
-            value={label.attachmentMethod ?? ''}
-            maxLength={160}
-            isReadOnly={isReadOnly}
-            onChange={(attachmentMethod) =>
-              onChange(updateLabelSpec(project, label.id, (l) => ({ ...l, attachmentMethod }), now()))
-            }
-          />
-
-          <TextField
-            label="Care, fibre or ISO 3758 text"
-            multiline
-            placeholder="e.g. Wash at 30 degrees, do not bleach"
-            value={label.careOrContentText}
-            maxLength={500}
-            isReadOnly={isReadOnly}
-            onChange={(careOrContentText) =>
-              onChange(updateLabelSpec(project, label.id, (l) => ({ ...l, careOrContentText }), now()))
-            }
-          />
-
-          <MediaAttachmentStrip
-            projectId={project.id}
-            assetIds={Array.from(
-              new Set([...(label.artworkAssetId ? [label.artworkAssetId] : []), ...(label.supportingAssetIds ?? [])]),
-            )}
-            category="artwork_graphic"
-            label="Label / hangtag artwork file (optional)"
-            helpText="Upload woven label graphic, hangtag PDF/AI, or heat-transfer artwork."
-            isReadOnly={isReadOnly}
-            onChange={(ids) =>
-              onChange(
-                updateLabelSpec(
-                  project,
-                  label.id,
-                  (l) => ({ ...l, artworkAssetId: ids[0], supportingAssetIds: ids }),
-                  now(),
-                ),
-              )
-            }
-          />
-
-          <TextField
-            label="Notes"
-            multiline
-            value={label.notes}
-            maxLength={400}
-            isReadOnly={isReadOnly}
-            onChange={(notes) => onChange(updateLabelSpec(project, label.id, (l) => ({ ...l, notes }), now()))}
-          />
-
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            {!isReadOnly ? (
-              <Button
-                variant="quiet"
-                onPress={() => {
-                  onChange(removeLabelSpec(project, label.id, now()));
-                  close();
-                }}
-              >
-                {SEWING_STEP.remove(`label ${index + 1}`)}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              {!isReadOnly ? (
+                <Button
+                  variant="quiet"
+                  onPress={() => {
+                    commitChange(removeLabelSpec(project, activeLabel.id, now()));
+                    close();
+                  }}
+                >
+                  {SEWING_STEP.remove(`label ${activeIndex + 1}`)}
+                </Button>
+              ) : (
+                <span />
+              )}
+              <Button variant="primary" onPress={close}>
+                {SEWING_STEP.done}
               </Button>
-            ) : (
-              <span />
-            )}
-            <Button variant="primary" onPress={close}>
-              {SEWING_STEP.done}
-            </Button>
+            </div>
           </div>
-        </div>
-      )}
+        )
+      }
     </Sheet>
   );
 }
@@ -220,11 +241,11 @@ function CareSheet({
   onChange(next: TechPackProject): void;
   onClose(): void;
 }) {
-  if (!isOpen) return null;
   const profile = readComplianceProfile(project);
   const care = profile.careInstructions ?? CareInstructionsSchema.parse({});
   const liveStrip = mapCareInstructionsToSymbols(care, careSymbolPack);
-  const patchCare = (patch: Partial<CareInstructions>) =>
+  const patchCare = (patch: Partial<CareInstructions>) => {
+    if (!isOpen) return;
     onChange(
       updateComplianceProfile(
         project,
@@ -232,12 +253,13 @@ function CareSheet({
         now(),
       ),
     );
+  };
 
   return (
     <Sheet
       title="Care instructions"
       width="wide"
-      isOpen
+      isOpen={isOpen}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
@@ -459,18 +481,19 @@ function LabelDetailsSheet({
   onChange(next: TechPackProject): void;
   onClose(): void;
 }) {
-  if (!isOpen) return null;
   const profile = readComplianceProfile(project);
   const markets = new Set(profile.targetMarkets);
   const origin = originCode(project, profile);
-  const patchProfile = (patch: Partial<ComplianceProfile>) =>
+  const patchProfile = (patch: Partial<ComplianceProfile>) => {
+    if (!isOpen) return;
     onChange(updateComplianceProfile(project, (p) => ({ ...p, ...patch }), now()));
+  };
 
   return (
     <Sheet
       title="Details printed on labels"
       width="wide"
-      isOpen
+      isOpen={isOpen}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
@@ -674,7 +697,6 @@ function SizeLabelsSheet({
   onChange(next: TechPackProject): void;
   onClose(): void;
 }) {
-  if (!isOpen) return null;
   const profile = readComplianceProfile(project);
   const label = profile.sizeLabel ?? SizeLabelSchema.parse({});
   const sizes = project.sizeSystem.sizes
@@ -683,6 +705,7 @@ function SizeLabelsSheet({
   const lines = sizeLabelLines(project, profile);
 
   const setBound = (sizeCode: string, dimension: string, key: 'min' | 'max', raw: string) => {
+    if (!isOpen) return;
     const parsed = parseMeasureInput(raw, false);
     if ('error' in parsed) return;
     const val = parsed.value && parsed.value > 0 ? parsed.value : null;
@@ -711,7 +734,7 @@ function SizeLabelsSheet({
     <Sheet
       title="Body size labels (ISO 8559-2)"
       width="wide"
-      isOpen
+      isOpen={isOpen}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
@@ -727,7 +750,8 @@ function SizeLabelsSheet({
                   label={BODY_DIMENSION_LABELS[dimension]}
                   isSelected={label.dimensions.includes(dimension)}
                   isDisabled={isReadOnly || (!label.dimensions.includes(dimension) && label.dimensions.length >= 3)}
-                  onChange={(checked) =>
+                  onChange={(checked) => {
+                    if (!isOpen) return;
                     onChange(
                       updateSizeLabel(
                         project,
@@ -739,8 +763,8 @@ function SizeLabelsSheet({
                         }),
                         now(),
                       ),
-                    )
-                  }
+                    );
+                  }}
                 />
               ))}
             </div>

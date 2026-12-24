@@ -16,6 +16,7 @@ import { Select, SelectItem } from '../../components/Select';
 import { Sheet } from '../../components/Sheet';
 import { StatusChip } from '../../components/StatusChip';
 import { TextField } from '../../components/TextField';
+import { useLastNonNull } from '../../components/useLastNonNull';
 import { CHECK_SEND } from '../../copy/terms';
 import {
   type CustomerReplyDraft,
@@ -104,16 +105,16 @@ export function SubmissionDetailSheet({
   useEffect(() => {
     if (submissionId) {
       void loadDetail(submissionId);
-    } else {
-      setDetail(null);
-      setLoadError(null);
     }
     return () => {
       requestSeq.current += 1;
     };
   }, [submissionId, loadDetail]);
 
+  const activeSubmissionId = useLastNonNull(submissionId);
+
   const downloadSubmittedPdf = async (id: string) => {
+    if (!submissionId) return;
     try {
       const res = await techPackApiClient.fetchSubmittedPdfJson(id);
       downloadBase64File(res.pdfBase64, 'application/pdf', res.fileName);
@@ -124,6 +125,7 @@ export function SubmissionDetailSheet({
   };
 
   const downloadReviewSummaryPdf = async (id: string) => {
+    if (!submissionId) return;
     try {
       const res = await techPackApiClient.fetchReviewSummaryPdfJson(id);
       downloadBase64File(res.pdfBase64, 'application/pdf', res.fileName);
@@ -134,6 +136,7 @@ export function SubmissionDetailSheet({
   };
 
   const downloadFrozenAsset = async (subId: string, frozenAssetId: string) => {
+    if (!submissionId) return;
     try {
       const res = await techPackApiClient.fetchFrozenAssetJson(subId, frozenAssetId);
       downloadBase64File(res.contentBase64, res.asset.mimeType, res.asset.sanitizedName);
@@ -144,6 +147,7 @@ export function SubmissionDetailSheet({
   };
 
   const submitReply = async (subId: string, feedbackId: string) => {
+    if (!submissionId) return;
     const draft = responseDrafts[feedbackId];
     if (!draft?.status || draft.text.trim().length < 2 || respondingId) return;
     setRespondingId(feedbackId);
@@ -188,10 +192,8 @@ export function SubmissionDetailSheet({
     }
   };
 
-  if (!submissionId) return null;
-
   const title =
-    detail && detail.submission.id === submissionId
+    activeSubmissionId && detail && detail.submission.id === activeSubmissionId
       ? `Submission #${detail.submission.submissionSequence}`
       : 'Submission feedback';
 
@@ -211,11 +213,16 @@ export function SubmissionDetailSheet({
             className="flex flex-wrap items-center gap-3 rounded-card bg-wash p-4 text-label text-danger"
           >
             <span>{loadError}</span>
-            <Button size="small" onPress={() => void loadDetail(submissionId)}>
+            <Button
+              size="small"
+              onPress={() => {
+                if (submissionId) void loadDetail(submissionId);
+              }}
+            >
               Try again
             </Button>
           </div>
-        ) : isLoading || detail?.submission.id !== submissionId ? (
+        ) : !activeSubmissionId || isLoading || detail?.submission.id !== activeSubmissionId ? (
           <p role="status" className="text-label text-muted">
             Opening submission…
           </p>
@@ -326,6 +333,7 @@ export function SubmissionDetailSheet({
                             size="small"
                             data-testid={`btn-jump-to-draft-${fb.id}`}
                             onPress={() => {
+                              if (!submissionId) return;
                               onClose();
                               onJumpToWorkingDraftSection(fb.sectionId, fb.entityId);
                             }}

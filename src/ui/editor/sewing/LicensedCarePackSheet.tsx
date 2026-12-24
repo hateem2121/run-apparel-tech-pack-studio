@@ -47,8 +47,6 @@ export function LicensedCarePackSheet({ isOpen, pack, canManage, onPackChange, o
     setFeedback(null);
   }, [isOpen, pack]);
 
-  if (!isOpen) return null;
-
   const allFiveUploaded = CARE_SYMBOL_DOMAINS.every((domain) => Boolean(glyphs[domain]?.trim()));
 
   const handleFilePicked = async (domain: CareSymbolDomain, file: File | null) => {
@@ -141,7 +139,7 @@ export function LicensedCarePackSheet({ isOpen, pack, canManage, onPackChange, o
     <Sheet
       title="Care symbol pack"
       width="wide"
-      isOpen
+      isOpen={isOpen}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}

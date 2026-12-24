@@ -1219,38 +1219,40 @@ export function MeasurementTable({
       )}
 
       {/* Slide-over diagram sheet below 2xl so all size columns remain visible */}
-      {diagramOpen && !isWideDiagramViewport && rows.length > 0 && (
-        <Sheet
-          isOpen
-          onOpenChange={(open) => {
-            if (!open) {
-              setDiagramOpen(false);
-              window.requestAnimationFrame(() => {
-                const btn = diagramButtonRef.current;
-                if (btn && btn.offsetParent !== null) {
-                  btn.focus();
-                }
-              });
-            }
-          }}
-          title="Where to measure"
-          width="narrow"
-        >
-          <MeasurementDiagramPanel
-            project={project}
-            rows={rows}
-            activePom={activePom ?? rows[0]}
-            isReadOnly={isReadOnly}
-            inSheet
-            onSelectPom={(pomId) => {
-              focusWanted.current = false;
-              const idx = pageRows.findIndex((r) => r.id === pomId);
-              if (idx >= 0) setActive((prev) => ({ ...prev, row: idx }));
-            }}
-            onChangeProjectDraft={onChangeProjectDraft}
-          />
-        </Sheet>
-      )}
+      <Sheet
+        isOpen={diagramOpen && !isWideDiagramViewport && rows.length > 0}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDiagramOpen(false);
+            window.requestAnimationFrame(() => {
+              const btn = diagramButtonRef.current;
+              if (btn && btn.offsetParent !== null) {
+                btn.focus();
+              }
+            });
+          }
+        }}
+        title="Where to measure"
+        width="narrow"
+      >
+        {() =>
+          rows.length > 0 && (
+            <MeasurementDiagramPanel
+              project={project}
+              rows={rows}
+              activePom={activePom ?? rows[0]}
+              isReadOnly={isReadOnly}
+              inSheet
+              onSelectPom={(pomId) => {
+                focusWanted.current = false;
+                const idx = pageRows.findIndex((r) => r.id === pomId);
+                if (idx >= 0) setActive((prev) => ({ ...prev, row: idx }));
+              }}
+              onChangeProjectDraft={onChangeProjectDraft}
+            />
+          )
+        }
+      </Sheet>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p role="status" aria-live="polite" className="text-label text-muted">
@@ -1311,21 +1313,19 @@ export function MeasurementTable({
       )}
 
       {/* Bulk check drawer */}
-      {bulkOpen && (
-        <BulkCheckSheet
-          isOpen
-          onOpenChange={setBulkOpen}
-          rows={rows}
-          unit={project.baseMeasurementUnit}
-          initialSelectedIds={bulkInitialIds}
-          actorRole={resolvedActor.role}
-          onRecordCheck={handleBulkRecordCheck}
-          onSetFinishedGarment={handleBulkFinishedGarment}
-          onResetChecks={handleBulkResetChecks}
-          onApplyTolerances={handleBulkTolerances}
-          onApplyGrading={handleBulkGrading}
-        />
-      )}
+      <BulkCheckSheet
+        isOpen={bulkOpen}
+        onOpenChange={setBulkOpen}
+        rows={rows}
+        unit={project.baseMeasurementUnit}
+        initialSelectedIds={bulkInitialIds}
+        actorRole={resolvedActor.role}
+        onRecordCheck={handleBulkRecordCheck}
+        onSetFinishedGarment={handleBulkFinishedGarment}
+        onResetChecks={handleBulkResetChecks}
+        onApplyTolerances={handleBulkTolerances}
+        onApplyGrading={handleBulkGrading}
+      />
 
       {/* Existing measurement code change dialog */}
       {codeSource && (

@@ -9,6 +9,7 @@ import { Select, SelectItem } from '../../components/Select';
 import { Sheet } from '../../components/Sheet';
 import { TechnicalDetailsDisclosure } from '../../components/TechnicalDetailsDisclosure';
 import { TextField } from '../../components/TextField';
+import { useLastNonNull } from '../../components/useLastNonNull';
 import { DRAWINGS_STEP } from '../../copy/terms';
 import { clampArtboardPoint } from '../useSvgCanvasKeyboard';
 import {
@@ -107,10 +108,16 @@ export function PinSheet({
     }
   }, [mode, pin, drawing, initialCoords]);
 
-  if (!mode || !drawing) return null;
-  const artW = drawing.artboard?.width || 1000;
-  const artH = drawing.artboard?.height || 620;
-  const gridStep = drawing.artboard?.gridSize || 20;
+  const isOpen = Boolean(mode && drawing);
+  const active = useLastNonNull(mode && drawing ? { mode, drawing, pin, initialKind } : null);
+  const activeDrawing = active?.drawing ?? null;
+  const activeMode = active?.mode ?? null;
+  const activePin = active?.pin ?? null;
+  const activeInitialKind = active?.initialKind ?? 'pin';
+
+  const artW = activeDrawing?.artboard?.width || 1000;
+  const artH = activeDrawing?.artboard?.height || 620;
+  const gridStep = activeDrawing?.artboard?.gridSize || 20;
 
   const parseCoord = (raw: string, fallback: number) => {
     const parsed = parseMeasureInput(raw, false);
@@ -129,15 +136,17 @@ export function PinSheet({
       setTargetY(String(next.y));
     }
   };
-  const isAdd = mode === 'add';
-  const isTextNote = isAdd ? initialKind === 'text' : pin?.annotationKind === 'text_note';
-  const title = isAdd
-    ? isTextNote
-      ? 'Add drawing note'
-      : DRAWINGS_STEP.addPin
-    : isTextNote
-      ? `Note · ${pin?.label ?? ''}`
-      : `Pin ${pin?.badgeNumber ?? ''} · ${pin?.label ?? ''}`;
+  const isAdd = activeMode === 'add';
+  const isTextNote = isAdd ? activeInitialKind === 'text' : activePin?.annotationKind === 'text_note';
+  const title = !activeMode
+    ? ''
+    : isAdd
+      ? isTextNote
+        ? 'Add drawing note'
+        : DRAWINGS_STEP.addPin
+      : isTextNote
+        ? `Note · ${activePin?.label ?? ''}`
+        : `Pin ${activePin?.badgeNumber ?? ''} · ${activePin?.label ?? ''}`;
 
   const linkItems: Array<{ id: string; label: string }> = [
     { id: 'plain', label: 'Plain note (no link)' },
@@ -150,6 +159,7 @@ export function PinSheet({
   ];
 
   const handleSave = (close: () => void) => {
+    if (!mode || !drawing) return;
     if (!label.trim()) {
       setError('Write a short label for this pin.');
       return;
@@ -163,21 +173,22 @@ export function PinSheet({
     );
     const target = decodeLink(linkChoice);
 
-    if (isAdd) {
+    if (mode === 'add') {
       const { project: next } = addPin(
         project,
         drawing.id,
         {
           label: label.trim(),
-          kind: isTextNote ? 'text_note' : undefined,
+          kind: initialKind === 'text' ? 'text_note' : undefined,
           spotKey: spot,
           anchorX: anchorPt.x,
           anchorY: anchorPt.y,
           targetX: badgePt.x,
           targetY: badgePt.y,
-          linkedPomId: isTextNote ? undefined : target.type === 'pom' ? target.id : undefined,
-          linkedBomId: isTextNote ? undefined : target.type === 'bom' ? target.id : undefined,
-          linkedConstructionId: isTextNote ? undefined : target.type === 'construction' ? target.id : undefined,
+          linkedPomId: initialKind === 'text' ? undefined : target.type === 'pom' ? target.id : undefined,
+          linkedBomId: initialKind === 'text' ? undefined : target.type === 'bom' ? target.id : undefined,
+          linkedConstructionId:
+            initialKind === 'text' ? undefined : target.type === 'construction' ? target.id : undefined,
           notes,
         },
         now(),
@@ -212,227 +223,230 @@ export function PinSheet({
     <Sheet
       title={title}
       width="wide"
-      isOpen
+      isOpen={isOpen}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
     >
-      {(close) => (
-        <div className="flex flex-col gap-6">
-          <TextField
-            label="Pin label"
-            placeholder="e.g. Chest width or Side seam"
-            value={label}
-            maxLength={120}
-            isReadOnly={isReadOnly}
-            errorMessage={error}
-            onChange={(v) => {
-              setLabel(v);
-              if (error) setError(null);
-            }}
-          />
+      {(close) =>
+        activeDrawing && (
+          <div className="flex flex-col gap-6">
+            <TextField
+              label="Pin label"
+              placeholder="e.g. Chest width or Side seam"
+              value={label}
+              maxLength={120}
+              isReadOnly={isReadOnly}
+              errorMessage={error}
+              onChange={(v) => {
+                setLabel(v);
+                if (error) setError(null);
+              }}
+            />
 
-          <Select
-            label="Link to"
-            value={linkChoice}
-            isDisabled={isReadOnly}
-            onChange={(v) => v && setLinkChoice(String(v))}
-          >
-            {linkItems.map((item) => (
-              <SelectItem key={item.id} id={item.id}>
-                {item.label}
-              </SelectItem>
-            ))}
-          </Select>
+            <Select
+              label="Link to"
+              value={linkChoice}
+              isDisabled={isReadOnly}
+              onChange={(v) => v && setLinkChoice(String(v))}
+            >
+              {linkItems.map((item) => (
+                <SelectItem key={item.id} id={item.id}>
+                  {item.label}
+                </SelectItem>
+              ))}
+            </Select>
 
-          <Select
-            label="Spot on the drawing"
-            value={spot}
-            isDisabled={isReadOnly}
-            onChange={(v) => {
-              const key = String(v ?? 'custom') as PinSpotKey;
-              setSpot(key);
-              if (key !== 'custom') {
-                const coords = coordsForSpot(drawing, key);
-                setAnchorX(String(coords.anchorX));
-                setAnchorY(String(coords.anchorY));
-                setTargetX(String(coords.targetX));
-                setTargetY(String(coords.targetY));
-              }
-            }}
-          >
-            {PIN_SPOT_PRESETS.map((p) => (
-              <SelectItem key={p.key} id={p.key}>
-                {p.label}
-              </SelectItem>
-            ))}
-            <SelectItem id="custom">Custom position (X and Y)</SelectItem>
-          </Select>
+            <Select
+              label="Spot on the drawing"
+              value={spot}
+              isDisabled={isReadOnly}
+              onChange={(v) => {
+                const key = String(v ?? 'custom') as PinSpotKey;
+                setSpot(key);
+                if (key !== 'custom') {
+                  const coords = coordsForSpot(activeDrawing, key);
+                  setAnchorX(String(coords.anchorX));
+                  setAnchorY(String(coords.anchorY));
+                  setTargetX(String(coords.targetX));
+                  setTargetY(String(coords.targetY));
+                }
+              }}
+            >
+              {PIN_SPOT_PRESETS.map((p) => (
+                <SelectItem key={p.key} id={p.key}>
+                  {p.label}
+                </SelectItem>
+              ))}
+              <SelectItem id="custom">Custom position (X and Y)</SelectItem>
+            </Select>
 
-          <TechnicalDetailsDisclosure title="Exact position & badge coordinates (optional)">
-            <div className="flex flex-col gap-4">
-              <div className="grid gap-4 sm:grid-cols-2">
-                <TextField
-                  label="Spot X"
-                  inputMode="numeric"
-                  value={anchorX}
-                  isReadOnly={isReadOnly}
-                  onChange={(v) => {
-                    setSpot('custom');
-                    setAnchorX(v);
-                  }}
-                />
-                <TextField
-                  label="Spot Y"
-                  inputMode="numeric"
-                  value={anchorY}
-                  isReadOnly={isReadOnly}
-                  onChange={(v) => {
-                    setSpot('custom');
-                    setAnchorY(v);
-                  }}
-                />
+            <TechnicalDetailsDisclosure title="Exact position & badge coordinates (optional)">
+              <div className="flex flex-col gap-4">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <TextField
+                    label="Spot X"
+                    inputMode="numeric"
+                    value={anchorX}
+                    isReadOnly={isReadOnly}
+                    onChange={(v) => {
+                      setSpot('custom');
+                      setAnchorX(v);
+                    }}
+                  />
+                  <TextField
+                    label="Spot Y"
+                    inputMode="numeric"
+                    value={anchorY}
+                    isReadOnly={isReadOnly}
+                    onChange={(v) => {
+                      setSpot('custom');
+                      setAnchorY(v);
+                    }}
+                  />
+                </div>
+                {!isReadOnly && (
+                  <fieldset
+                    aria-label="Nudge spot position"
+                    className="m-0 flex min-w-0 flex-wrap items-center gap-2 border-0 p-0"
+                  >
+                    <span className="text-label text-muted">Nudge spot ({gridStep} units):</span>
+                    <Button
+                      size="small"
+                      aria-label="Nudge spot left"
+                      onPress={() => nudgeCoordPair('anchor', -gridStep, 0)}
+                    >
+                      <ArrowLeft aria-hidden className="size-4" />
+                      Left
+                    </Button>
+                    <Button
+                      size="small"
+                      aria-label="Nudge spot right"
+                      onPress={() => nudgeCoordPair('anchor', gridStep, 0)}
+                    >
+                      <ArrowRight aria-hidden className="size-4" />
+                      Right
+                    </Button>
+                    <Button
+                      size="small"
+                      aria-label="Nudge spot up"
+                      onPress={() => nudgeCoordPair('anchor', 0, -gridStep)}
+                    >
+                      <ArrowUp aria-hidden className="size-4" />
+                      Up
+                    </Button>
+                    <Button
+                      size="small"
+                      aria-label="Nudge spot down"
+                      onPress={() => nudgeCoordPair('anchor', 0, gridStep)}
+                    >
+                      <ArrowDown aria-hidden className="size-4" />
+                      Down
+                    </Button>
+                  </fieldset>
+                )}
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <TextField
+                    label="Badge X"
+                    inputMode="numeric"
+                    value={targetX}
+                    isReadOnly={isReadOnly}
+                    onChange={(v) => {
+                      setSpot('custom');
+                      setTargetX(v);
+                    }}
+                  />
+                  <TextField
+                    label="Badge Y"
+                    inputMode="numeric"
+                    value={targetY}
+                    isReadOnly={isReadOnly}
+                    onChange={(v) => {
+                      setSpot('custom');
+                      setTargetY(v);
+                    }}
+                  />
+                </div>
+                {!isReadOnly && (
+                  <fieldset
+                    aria-label="Nudge badge position"
+                    className="m-0 flex min-w-0 flex-wrap items-center gap-2 border-0 p-0"
+                  >
+                    <span className="text-label text-muted">Nudge badge ({gridStep} units):</span>
+                    <Button
+                      size="small"
+                      aria-label="Nudge badge left"
+                      onPress={() => nudgeCoordPair('target', -gridStep, 0)}
+                    >
+                      <ArrowLeft aria-hidden className="size-4" />
+                      Left
+                    </Button>
+                    <Button
+                      size="small"
+                      aria-label="Nudge badge right"
+                      onPress={() => nudgeCoordPair('target', gridStep, 0)}
+                    >
+                      <ArrowRight aria-hidden className="size-4" />
+                      Right
+                    </Button>
+                    <Button
+                      size="small"
+                      aria-label="Nudge badge up"
+                      onPress={() => nudgeCoordPair('target', 0, -gridStep)}
+                    >
+                      <ArrowUp aria-hidden className="size-4" />
+                      Up
+                    </Button>
+                    <Button
+                      size="small"
+                      aria-label="Nudge badge down"
+                      onPress={() => nudgeCoordPair('target', 0, gridStep)}
+                    >
+                      <ArrowDown aria-hidden className="size-4" />
+                      Down
+                    </Button>
+                  </fieldset>
+                )}
               </div>
-              {!isReadOnly && (
-                <fieldset
-                  aria-label="Nudge spot position"
-                  className="m-0 flex min-w-0 flex-wrap items-center gap-2 border-0 p-0"
-                >
-                  <span className="text-label text-muted">Nudge spot ({gridStep} units):</span>
-                  <Button
-                    size="small"
-                    aria-label="Nudge spot left"
-                    onPress={() => nudgeCoordPair('anchor', -gridStep, 0)}
-                  >
-                    <ArrowLeft aria-hidden className="size-4" />
-                    Left
-                  </Button>
-                  <Button
-                    size="small"
-                    aria-label="Nudge spot right"
-                    onPress={() => nudgeCoordPair('anchor', gridStep, 0)}
-                  >
-                    <ArrowRight aria-hidden className="size-4" />
-                    Right
-                  </Button>
-                  <Button
-                    size="small"
-                    aria-label="Nudge spot up"
-                    onPress={() => nudgeCoordPair('anchor', 0, -gridStep)}
-                  >
-                    <ArrowUp aria-hidden className="size-4" />
-                    Up
-                  </Button>
-                  <Button
-                    size="small"
-                    aria-label="Nudge spot down"
-                    onPress={() => nudgeCoordPair('anchor', 0, gridStep)}
-                  >
-                    <ArrowDown aria-hidden className="size-4" />
-                    Down
-                  </Button>
-                </fieldset>
-              )}
+            </TechnicalDetailsDisclosure>
 
-              <div className="grid gap-4 sm:grid-cols-2">
-                <TextField
-                  label="Badge X"
-                  inputMode="numeric"
-                  value={targetX}
-                  isReadOnly={isReadOnly}
-                  onChange={(v) => {
-                    setSpot('custom');
-                    setTargetX(v);
+            <TextField
+              label="Notes"
+              multiline
+              value={notes}
+              maxLength={300}
+              isReadOnly={isReadOnly}
+              onChange={setNotes}
+            />
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              {!isAdd && activePin && !isReadOnly ? (
+                <Button
+                  variant="quiet"
+                  onPress={() => {
+                    if (!drawing || !pin) return;
+                    onChange(removePin(project, drawing.id, pin.id, now()));
+                    close();
                   }}
-                />
-                <TextField
-                  label="Badge Y"
-                  inputMode="numeric"
-                  value={targetY}
-                  isReadOnly={isReadOnly}
-                  onChange={(v) => {
-                    setSpot('custom');
-                    setTargetY(v);
-                  }}
-                />
-              </div>
-              {!isReadOnly && (
-                <fieldset
-                  aria-label="Nudge badge position"
-                  className="m-0 flex min-w-0 flex-wrap items-center gap-2 border-0 p-0"
                 >
-                  <span className="text-label text-muted">Nudge badge ({gridStep} units):</span>
-                  <Button
-                    size="small"
-                    aria-label="Nudge badge left"
-                    onPress={() => nudgeCoordPair('target', -gridStep, 0)}
-                  >
-                    <ArrowLeft aria-hidden className="size-4" />
-                    Left
-                  </Button>
-                  <Button
-                    size="small"
-                    aria-label="Nudge badge right"
-                    onPress={() => nudgeCoordPair('target', gridStep, 0)}
-                  >
-                    <ArrowRight aria-hidden className="size-4" />
-                    Right
-                  </Button>
-                  <Button
-                    size="small"
-                    aria-label="Nudge badge up"
-                    onPress={() => nudgeCoordPair('target', 0, -gridStep)}
-                  >
-                    <ArrowUp aria-hidden className="size-4" />
-                    Up
-                  </Button>
-                  <Button
-                    size="small"
-                    aria-label="Nudge badge down"
-                    onPress={() => nudgeCoordPair('target', 0, gridStep)}
-                  >
-                    <ArrowDown aria-hidden className="size-4" />
-                    Down
-                  </Button>
-                </fieldset>
-              )}
-            </div>
-          </TechnicalDetailsDisclosure>
-
-          <TextField
-            label="Notes"
-            multiline
-            value={notes}
-            maxLength={300}
-            isReadOnly={isReadOnly}
-            onChange={setNotes}
-          />
-
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            {!isAdd && pin && !isReadOnly ? (
-              <Button
-                variant="quiet"
-                onPress={() => {
-                  onChange(removePin(project, drawing.id, pin.id, now()));
-                  close();
-                }}
-              >
-                Remove pin
-              </Button>
-            ) : (
-              <span />
-            )}
-            <div className="flex flex-wrap gap-3">
-              <Button onPress={close}>{DRAWINGS_STEP.cancel}</Button>
-              {!isReadOnly && (
-                <Button variant="primary" onPress={() => handleSave(close)}>
-                  {isAdd ? DRAWINGS_STEP.placePin : DRAWINGS_STEP.done}
+                  Remove pin
                 </Button>
+              ) : (
+                <span />
               )}
+              <div className="flex flex-wrap gap-3">
+                <Button onPress={close}>{DRAWINGS_STEP.cancel}</Button>
+                {!isReadOnly && (
+                  <Button variant="primary" onPress={() => handleSave(close)}>
+                    {isAdd ? DRAWINGS_STEP.placePin : DRAWINGS_STEP.done}
+                  </Button>
+                )}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )
+      }
     </Sheet>
   );
 }
@@ -449,25 +463,24 @@ export function RepairLinkDialog({
   onClose(): void;
 }) {
   const [choice, setChoice] = useState('plain');
+  const activeIssue = useLastNonNull(issue);
 
   const lastIssueRef = useRef(issue);
   useEffect(() => {
-    if (lastIssueRef.current === issue) return;
+    if (!issue || lastIssueRef.current === issue) return;
     lastIssueRef.current = issue;
     setChoice('plain');
   }, [issue]);
 
-  if (!issue) return null;
-
   const items: Array<{ id: string; label: string }> = [
     { id: 'plain', label: 'Keep as a plain drawing note' },
-    ...(issue.kind === 'orphaned_pom_link' || issue.kind === 'unlinked_callout'
+    ...(activeIssue && (activeIssue.kind === 'orphaned_pom_link' || activeIssue.kind === 'unlinked_callout')
       ? project.pointsOfMeasure.map((p) => ({ id: `pom:${p.id}`, label: `Measurement: ${p.pomCode} · ${p.name}` }))
       : []),
-    ...(issue.kind === 'orphaned_bom_link' || issue.kind === 'unlinked_callout'
+    ...(activeIssue && (activeIssue.kind === 'orphaned_bom_link' || activeIssue.kind === 'unlinked_callout')
       ? project.bomEntries.map((b) => ({ id: `bom:${b.id}`, label: `Part: ${b.partCode} · ${b.componentName}` }))
       : []),
-    ...(issue.kind === 'orphaned_construction_link' || issue.kind === 'unlinked_callout'
+    ...(activeIssue && (activeIssue.kind === 'orphaned_construction_link' || activeIssue.kind === 'unlinked_callout')
       ? project.constructionSpecs.map((c) => ({
           id: `construction:${c.id}`,
           label: `Sewing: ${c.operationCode} · ${c.areaOrSeam}`,
@@ -478,38 +491,42 @@ export function RepairLinkDialog({
   return (
     <Dialog
       title="Fix drawing pin link"
-      isOpen
+      isOpen={Boolean(issue)}
       isDismissable
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
     >
-      {(close) => (
-        <div className="flex flex-col gap-4">
-          <p className="text-label text-muted">
-            {issue.annotationLabel} ({issue.drawingTitle}). The pin stays on the drawing — pick what it should point to.
-          </p>
-          <Select label="Link this pin to" value={choice} onChange={(v) => v && setChoice(String(v))}>
-            {items.map((item) => (
-              <SelectItem key={item.id} id={item.id}>
-                {item.label}
-              </SelectItem>
-            ))}
-          </Select>
-          <div className="flex flex-wrap justify-end gap-3">
-            <Button onPress={close}>{DRAWINGS_STEP.cancel}</Button>
-            <Button
-              variant="primary"
-              onPress={() => {
-                onChange(repairBrokenLink(project, issue, decodeLink(choice), now()));
-                close();
-              }}
-            >
-              Apply link
-            </Button>
+      {(close) =>
+        activeIssue && (
+          <div className="flex flex-col gap-4">
+            <p className="text-label text-muted">
+              {activeIssue.annotationLabel} ({activeIssue.drawingTitle}). The pin stays on the drawing — pick what it
+              should point to.
+            </p>
+            <Select label="Link this pin to" value={choice} onChange={(v) => v && setChoice(String(v))}>
+              {items.map((item) => (
+                <SelectItem key={item.id} id={item.id}>
+                  {item.label}
+                </SelectItem>
+              ))}
+            </Select>
+            <div className="flex flex-wrap justify-end gap-3">
+              <Button onPress={close}>{DRAWINGS_STEP.cancel}</Button>
+              <Button
+                variant="primary"
+                onPress={() => {
+                  if (!issue) return;
+                  onChange(repairBrokenLink(project, issue, decodeLink(choice), now()));
+                  close();
+                }}
+              >
+                Apply link
+              </Button>
+            </div>
           </div>
-        </div>
-      )}
+        )
+      }
     </Dialog>
   );
 }

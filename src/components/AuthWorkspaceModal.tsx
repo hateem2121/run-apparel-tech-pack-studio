@@ -184,8 +184,6 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
     }
   }
 
-  if (!isOpen) return null;
-
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);

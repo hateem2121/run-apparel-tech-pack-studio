@@ -9,7 +9,7 @@
     "build": "vite build && node scripts/build-server.mjs",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js autoBackupWorker.js devBackupWorker.js",
-    "typecheck": "tsc --noEmit && node scripts/check-typography-tokens.mjs",
+    "typecheck": "tsc --noEmit && node scripts/check-typography-tokens.mjs && node scripts/check-overlay-mounts.mjs",
     "lint": "biome lint --error-on-warnings .",
     "format": "biome format --write .",
     "format:check": "biome format .",

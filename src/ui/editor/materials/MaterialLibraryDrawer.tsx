@@ -309,8 +309,6 @@ export function MaterialLibraryDrawer({
     void loadLibrary({ forceAnnounce: isOpeningOrKindSwitch });
   }, [isOpen, kind, search, showArchived, loadLibrary, scheduleLoad, cancelPendingLoad]);
 
-  if (!isOpen) return null;
-
   const title =
     kind === 'fabric'
       ? 'Brand Fabric Library'

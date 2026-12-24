@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   CONSTRUCTION_OPERATION_CODE_LIMIT,
   CONSTRUCTION_TEXT_LIMITS,
@@ -12,6 +12,7 @@ import { Sheet } from '../../components/Sheet';
 import { StatusMessage } from '../../components/StatusMessage';
 import { TechnicalDetailsDisclosure } from '../../components/TechnicalDetailsDisclosure';
 import { TextField } from '../../components/TextField';
+import { useLastNonNull } from '../../components/useLastNonNull';
 import { SEWING_STEP } from '../../copy/terms';
 import { VALIDATION_HIGHLIGHT_RING } from '../focusTarget';
 import {
@@ -54,234 +55,254 @@ function SewingSheet({
     field: 'stitchesPerInchOrCm' | 'seamAllowance';
     text: string;
   } | null>(null);
+  const activeSpec = useLastNonNull(spec);
+  const specId = spec?.id ?? null;
 
-  if (!spec) return null;
+  useEffect(() => {
+    if (!specId) return;
+    setMeasureDraft(null);
+  }, [specId]);
 
-  const detectedCode = extractStitchCode(spec.stitchTypeIsoCode);
+  const detectedCode = activeSpec ? extractStitchCode(activeSpec.stitchTypeIsoCode) : null;
   const presetKey = detectedCode && STITCH_PRESETS.some((p) => p.code === detectedCode) ? detectedCode : 'custom';
+  const commitChange = (next: TechPackProject) => {
+    if (!spec) return;
+    onChange(next);
+  };
 
   return (
     <Sheet
-      title={`${spec.operationCode} · ${spec.areaOrSeam || 'Sewing step'}`}
+      title={activeSpec ? `${activeSpec.operationCode} · ${activeSpec.areaOrSeam || 'Sewing step'}` : ''}
       width="wide"
-      isOpen
+      isOpen={Boolean(spec)}
       onOpenChange={(open) => {
-        if (!open) {
-          setMeasureDraft(null);
-          onClose();
-        }
+        if (!open) onClose();
       }}
     >
-      {(close) => (
-        <div className="flex flex-col gap-6">
-          <div className="grid gap-4 sm:grid-cols-2">
-            <TextField
-              label="Step code"
-              value={spec.operationCode}
-              maxLength={CONSTRUCTION_OPERATION_CODE_LIMIT}
-              isReadOnly={isReadOnly}
-              onChange={(operationCode) => onChange(updateSewingStep(project, spec.id, { operationCode }, now()))}
-            />
-            <TextField
-              label="Where on the garment"
-              value={spec.areaOrSeam}
-              maxLength={CONSTRUCTION_TEXT_LIMITS.areaOrSeam}
-              isReadOnly={isReadOnly}
-              onChange={(areaOrSeam) => onChange(updateSewingStep(project, spec.id, { areaOrSeam }, now()))}
-            />
-            <Select
-              label="Stitch type"
-              value={presetKey}
-              isDisabled={isReadOnly}
-              onChange={(value) => {
-                const chosen = String(value ?? 'custom');
-                if (chosen === 'custom') {
-                  onChange(
-                    updateSewingStep(
-                      project,
-                      spec.id,
-                      {
-                        stitchTypeIsoCode: STITCH_PRESETS.some((p) => p.code === detectedCode)
-                          ? ''
-                          : spec.stitchTypeIsoCode,
-                      },
-                      now(),
-                    ),
-                  );
-                  return;
-                }
-                onChange(updateSewingStep(project, spec.id, { stitchTypeIsoCode: chosen }, now()));
-              }}
-            >
-              {STITCH_PRESETS.map((preset) => (
-                <SelectItem key={preset.code} id={preset.code}>
-                  {preset.label}
-                </SelectItem>
-              ))}
-              <SelectItem id="custom">Not listed — type your own…</SelectItem>
-            </Select>
-            {presetKey === 'custom' && (
-              <TextField
-                label="Describe your stitch type"
-                placeholder="e.g. 514 + Heat-Sealed Seam Tape"
-                value={spec.stitchTypeIsoCode}
-                maxLength={CONSTRUCTION_TEXT_LIMITS.stitchTypeIsoCode}
-                isReadOnly={isReadOnly}
-                onChange={(stitchTypeIsoCode) =>
-                  onChange(updateSewingStep(project, spec.id, { stitchTypeIsoCode }, now()))
-                }
-              />
-            )}
-          </div>
-
-          <TextField
-            label="Sewing instructions"
-            multiline
-            value={spec.description ?? ''}
-            maxLength={CONSTRUCTION_TEXT_LIMITS.description}
-            isReadOnly={isReadOnly}
-            onChange={(description) => onChange(updateSewingStep(project, spec.id, { description }, now()))}
-          />
-          <TextField
-            label="What to check"
-            multiline
-            value={spec.qualityCheckpoints ?? ''}
-            maxLength={CONSTRUCTION_TEXT_LIMITS.qualityCheckpoints}
-            isReadOnly={isReadOnly}
-            onChange={(qualityCheckpoints) =>
-              onChange(updateSewingStep(project, spec.id, { qualityCheckpoints }, now()))
-            }
-          />
-
-          <MediaAttachmentStrip
-            projectId={project.id}
-            assetIds={spec.supportingAssetIds ?? []}
-            category="reference_image"
-            label="Seam / stitch reference photo (optional)"
-            helpText="Upload a close-up photo of the desired stitch finish, seam taping, or pocket construction."
-            isReadOnly={isReadOnly}
-            onChange={(supportingAssetIds) =>
-              onChange(updateSewingStep(project, spec.id, { supportingAssetIds }, now()))
-            }
-          />
-
-          <TechnicalDetailsDisclosure
-            title="Technical sewing specs (optional — RUN APPAREL can fill these for you)"
-            hint="ISO stitch/seam codes, stitch density, seam allowance, and factory reinforcement details."
-          >
+      {(close) =>
+        activeSpec && (
+          <div className="flex flex-col gap-6">
             <div className="grid gap-4 sm:grid-cols-2">
               <TextField
-                label="Step group"
-                placeholder="e.g. Assembly, Hemming"
-                value={spec.operationCategory ?? ''}
-                maxLength={CONSTRUCTION_TEXT_LIMITS.operationCategory}
+                label="Step code"
+                value={activeSpec.operationCode}
+                maxLength={CONSTRUCTION_OPERATION_CODE_LIMIT}
                 isReadOnly={isReadOnly}
-                onChange={(operationCategory) =>
-                  onChange(updateSewingStep(project, spec.id, { operationCategory }, now()))
+                onChange={(operationCode) =>
+                  commitChange(updateSewingStep(project, activeSpec.id, { operationCode }, now()))
                 }
               />
               <TextField
-                label="Seam class (ISO 4916)"
-                placeholder="e.g. SSa-1"
-                value={spec.seamType}
-                maxLength={CONSTRUCTION_TEXT_LIMITS.seamType}
+                label="Where on the garment"
+                value={activeSpec.areaOrSeam}
+                maxLength={CONSTRUCTION_TEXT_LIMITS.areaOrSeam}
                 isReadOnly={isReadOnly}
-                onChange={(seamType) => onChange(updateSewingStep(project, spec.id, { seamType }, now()))}
+                onChange={(areaOrSeam) => commitChange(updateSewingStep(project, activeSpec.id, { areaOrSeam }, now()))}
               />
-              <TextField
-                label="ISO stitch code"
-                placeholder="e.g. 514"
-                value={spec.stitchTypeIsoCode}
-                maxLength={CONSTRUCTION_TEXT_LIMITS.stitchTypeIsoCode}
-                isReadOnly={isReadOnly}
-                description={`Shown as: ${formatStitchLabel(spec.stitchTypeIsoCode)}`}
-                onChange={(stitchTypeIsoCode) =>
-                  onChange(updateSewingStep(project, spec.id, { stitchTypeIsoCode }, now()))
-                }
-              />
-              <TextField
-                label="Stitches per cm or inch"
-                placeholder="e.g. 4–5 per cm"
-                value={
-                  measureDraft?.field === 'stitchesPerInchOrCm'
-                    ? measureDraft.text
-                    : (spec.stitchesPerInchOrCm.value ?? '')
-                }
-                isReadOnly={isReadOnly}
-                onChange={(text) => {
-                  setMeasureDraft({ field: 'stitchesPerInchOrCm', text });
-                  onChange(setSewingMeasure(project, spec.id, 'stitchesPerInchOrCm', text, actorId, now()));
-                }}
-                onBlur={() => setMeasureDraft(null)}
-              />
-              <TextField
-                label="Seam allowance"
-                placeholder="e.g. 1.0 cm"
-                value={measureDraft?.field === 'seamAllowance' ? measureDraft.text : (spec.seamAllowance.value ?? '')}
-                isReadOnly={isReadOnly}
-                onChange={(text) => {
-                  setMeasureDraft({ field: 'seamAllowance', text });
-                  onChange(setSewingMeasure(project, spec.id, 'seamAllowance', text, actorId, now()));
-                }}
-                onBlur={() => setMeasureDraft(null)}
-              />
-              <TextField
-                label="Edge finish"
-                placeholder="e.g. Overlock clean finish"
-                value={spec.edgeFinish ?? ''}
-                maxLength={140}
-                isReadOnly={isReadOnly}
-                onChange={(edgeFinish) => onChange(updateSewingStep(project, spec.id, { edgeFinish }, now()))}
-              />
-              <TextField
-                label="Reinforcement detail"
-                placeholder="e.g. Bar-tack at pocket corners"
-                value={spec.reinforcementDetail ?? ''}
-                maxLength={240}
-                isReadOnly={isReadOnly}
-                onChange={(reinforcementDetail) =>
-                  onChange(updateSewingStep(project, spec.id, { reinforcementDetail }, now()))
-                }
-              />
-              <TextField
-                label="Thread specification"
-                placeholder="e.g. 40/2 poly core-spun DTM"
-                value={spec.threadSpec ?? ''}
-                maxLength={160}
-                isReadOnly={isReadOnly}
-                onChange={(threadSpec) => onChange(updateSewingStep(project, spec.id, { threadSpec }, now()))}
-              />
-            </div>
-            <TextField
-              label="Workmanship note"
-              multiline
-              value={spec.workmanshipNote ?? ''}
-              maxLength={500}
-              isReadOnly={isReadOnly}
-              onChange={(workmanshipNote) => onChange(updateSewingStep(project, spec.id, { workmanshipNote }, now()))}
-            />
-          </TechnicalDetailsDisclosure>
-
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            {!isReadOnly ? (
-              <Button
-                variant="quiet"
-                onPress={() => {
-                  onChange(removeSewingStep(project, spec.id, now()));
-                  close();
+              <Select
+                label="Stitch type"
+                value={presetKey}
+                isDisabled={isReadOnly}
+                onChange={(value) => {
+                  const chosen = String(value ?? 'custom');
+                  if (chosen === 'custom') {
+                    commitChange(
+                      updateSewingStep(
+                        project,
+                        activeSpec.id,
+                        {
+                          stitchTypeIsoCode: STITCH_PRESETS.some((p) => p.code === detectedCode)
+                            ? ''
+                            : activeSpec.stitchTypeIsoCode,
+                        },
+                        now(),
+                      ),
+                    );
+                    return;
+                  }
+                  commitChange(updateSewingStep(project, activeSpec.id, { stitchTypeIsoCode: chosen }, now()));
                 }}
               >
-                {SEWING_STEP.remove(spec.operationCode)}
+                {STITCH_PRESETS.map((preset) => (
+                  <SelectItem key={preset.code} id={preset.code}>
+                    {preset.label}
+                  </SelectItem>
+                ))}
+                <SelectItem id="custom">Not listed — type your own…</SelectItem>
+              </Select>
+              {presetKey === 'custom' && (
+                <TextField
+                  label="Describe your stitch type"
+                  placeholder="e.g. 514 + Heat-Sealed Seam Tape"
+                  value={activeSpec.stitchTypeIsoCode}
+                  maxLength={CONSTRUCTION_TEXT_LIMITS.stitchTypeIsoCode}
+                  isReadOnly={isReadOnly}
+                  onChange={(stitchTypeIsoCode) =>
+                    commitChange(updateSewingStep(project, activeSpec.id, { stitchTypeIsoCode }, now()))
+                  }
+                />
+              )}
+            </div>
+
+            <TextField
+              label="Sewing instructions"
+              multiline
+              value={activeSpec.description ?? ''}
+              maxLength={CONSTRUCTION_TEXT_LIMITS.description}
+              isReadOnly={isReadOnly}
+              onChange={(description) => commitChange(updateSewingStep(project, activeSpec.id, { description }, now()))}
+            />
+            <TextField
+              label="What to check"
+              multiline
+              value={activeSpec.qualityCheckpoints ?? ''}
+              maxLength={CONSTRUCTION_TEXT_LIMITS.qualityCheckpoints}
+              isReadOnly={isReadOnly}
+              onChange={(qualityCheckpoints) =>
+                commitChange(updateSewingStep(project, activeSpec.id, { qualityCheckpoints }, now()))
+              }
+            />
+
+            <MediaAttachmentStrip
+              projectId={project.id}
+              assetIds={activeSpec.supportingAssetIds ?? []}
+              category="reference_image"
+              label="Seam / stitch reference photo (optional)"
+              helpText="Upload a close-up photo of the desired stitch finish, seam taping, or pocket construction."
+              isReadOnly={isReadOnly}
+              onChange={(supportingAssetIds) =>
+                commitChange(updateSewingStep(project, activeSpec.id, { supportingAssetIds }, now()))
+              }
+            />
+
+            <TechnicalDetailsDisclosure
+              title="Technical sewing specs (optional — RUN APPAREL can fill these for you)"
+              hint="ISO stitch/seam codes, stitch density, seam allowance, and factory reinforcement details."
+            >
+              <div className="grid gap-4 sm:grid-cols-2">
+                <TextField
+                  label="Step group"
+                  placeholder="e.g. Assembly, Hemming"
+                  value={activeSpec.operationCategory ?? ''}
+                  maxLength={CONSTRUCTION_TEXT_LIMITS.operationCategory}
+                  isReadOnly={isReadOnly}
+                  onChange={(operationCategory) =>
+                    commitChange(updateSewingStep(project, activeSpec.id, { operationCategory }, now()))
+                  }
+                />
+                <TextField
+                  label="Seam class (ISO 4916)"
+                  placeholder="e.g. SSa-1"
+                  value={activeSpec.seamType}
+                  maxLength={CONSTRUCTION_TEXT_LIMITS.seamType}
+                  isReadOnly={isReadOnly}
+                  onChange={(seamType) => commitChange(updateSewingStep(project, activeSpec.id, { seamType }, now()))}
+                />
+                <TextField
+                  label="ISO stitch code"
+                  placeholder="e.g. 514"
+                  value={activeSpec.stitchTypeIsoCode}
+                  maxLength={CONSTRUCTION_TEXT_LIMITS.stitchTypeIsoCode}
+                  isReadOnly={isReadOnly}
+                  description={`Shown as: ${formatStitchLabel(activeSpec.stitchTypeIsoCode)}`}
+                  onChange={(stitchTypeIsoCode) =>
+                    commitChange(updateSewingStep(project, activeSpec.id, { stitchTypeIsoCode }, now()))
+                  }
+                />
+                <TextField
+                  label="Stitches per cm or inch"
+                  placeholder="e.g. 4–5 per cm"
+                  value={
+                    measureDraft?.field === 'stitchesPerInchOrCm'
+                      ? measureDraft.text
+                      : (activeSpec.stitchesPerInchOrCm.value ?? '')
+                  }
+                  isReadOnly={isReadOnly}
+                  onChange={(text) => {
+                    if (!spec) return;
+                    setMeasureDraft({ field: 'stitchesPerInchOrCm', text });
+                    onChange(setSewingMeasure(project, spec.id, 'stitchesPerInchOrCm', text, actorId, now()));
+                  }}
+                  onBlur={() => setMeasureDraft(null)}
+                />
+                <TextField
+                  label="Seam allowance"
+                  placeholder="e.g. 1.0 cm"
+                  value={
+                    measureDraft?.field === 'seamAllowance' ? measureDraft.text : (activeSpec.seamAllowance.value ?? '')
+                  }
+                  isReadOnly={isReadOnly}
+                  onChange={(text) => {
+                    if (!spec) return;
+                    setMeasureDraft({ field: 'seamAllowance', text });
+                    onChange(setSewingMeasure(project, spec.id, 'seamAllowance', text, actorId, now()));
+                  }}
+                  onBlur={() => setMeasureDraft(null)}
+                />
+                <TextField
+                  label="Edge finish"
+                  placeholder="e.g. Overlock clean finish"
+                  value={activeSpec.edgeFinish ?? ''}
+                  maxLength={140}
+                  isReadOnly={isReadOnly}
+                  onChange={(edgeFinish) =>
+                    commitChange(updateSewingStep(project, activeSpec.id, { edgeFinish }, now()))
+                  }
+                />
+                <TextField
+                  label="Reinforcement detail"
+                  placeholder="e.g. Bar-tack at pocket corners"
+                  value={activeSpec.reinforcementDetail ?? ''}
+                  maxLength={240}
+                  isReadOnly={isReadOnly}
+                  onChange={(reinforcementDetail) =>
+                    commitChange(updateSewingStep(project, activeSpec.id, { reinforcementDetail }, now()))
+                  }
+                />
+                <TextField
+                  label="Thread specification"
+                  placeholder="e.g. 40/2 poly core-spun DTM"
+                  value={activeSpec.threadSpec ?? ''}
+                  maxLength={160}
+                  isReadOnly={isReadOnly}
+                  onChange={(threadSpec) =>
+                    commitChange(updateSewingStep(project, activeSpec.id, { threadSpec }, now()))
+                  }
+                />
+              </div>
+              <TextField
+                label="Workmanship note"
+                multiline
+                value={activeSpec.workmanshipNote ?? ''}
+                maxLength={500}
+                isReadOnly={isReadOnly}
+                onChange={(workmanshipNote) =>
+                  commitChange(updateSewingStep(project, activeSpec.id, { workmanshipNote }, now()))
+                }
+              />
+            </TechnicalDetailsDisclosure>
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              {!isReadOnly ? (
+                <Button
+                  variant="quiet"
+                  onPress={() => {
+                    commitChange(removeSewingStep(project, activeSpec.id, now()));
+                    close();
+                  }}
+                >
+                  {SEWING_STEP.remove(activeSpec.operationCode)}
+                </Button>
+              ) : (
+                <span />
+              )}
+              <Button variant="primary" onPress={close}>
+                {SEWING_STEP.done}
               </Button>
-            ) : (
-              <span />
-            )}
-            <Button variant="primary" onPress={close}>
-              {SEWING_STEP.done}
-            </Button>
+            </div>
           </div>
-        </div>
-      )}
+        )
+      }
     </Sheet>
   );
 }

@@ -5,6 +5,7 @@ import { Button } from '../../components/Button';
 import { MediaAttachmentStrip } from '../../components/MediaAttachmentStrip';
 import { SkeletonModalOverlay } from '../../components/Skeleton';
 import { TextField } from '../../components/TextField';
+import { useLastNonNull } from '../../components/useLastNonNull';
 import { KIND_NAMES, STYLE_STEP, termLabel } from '../../copy/terms';
 import {
   type ConsumeFocusTarget,
@@ -78,6 +79,7 @@ export function StyleStep({
   const [pendingBase, setPendingBase] = useState<string | null>(null);
   const [measurementEngineReady, setMeasurementEngineReady] = useState(() => measurementEngineModule !== null);
   const [sizesOpen, setSizesOpen] = useState(false);
+  const [openedDialogs, setOpenedDialogs] = useState({ base: false, sizes: false });
   const [moreExpanded, setMoreExpanded] = useState(false);
   const [newSize, setNewSize] = useState('');
   const [sizeMessage, setSizeMessage] = useState<string | null>(null);
@@ -125,6 +127,14 @@ export function StyleStep({
     onConsumeFocusTarget?.(focusTarget.nonce, false);
   }, [focusTarget, isReadOnly, onConsumeFocusTarget, project.style.categoryId]);
   useEffect(() => {
+    if (pendingBase) setOpenedDialogs((prev) => (prev.base ? prev : { ...prev, base: true }));
+  }, [pendingBase]);
+
+  useEffect(() => {
+    if (sizesOpen) setOpenedDialogs((prev) => (prev.sizes ? prev : { ...prev, sizes: true }));
+  }, [sizesOpen]);
+
+  useEffect(() => {
     if (!pendingBase || measurementEngineModule) return;
     let cancelled = false;
     void loadMeasurementEngine().then(() => {
@@ -142,6 +152,7 @@ export function StyleStep({
         : null,
     [pendingBase, measurementEngineReady, project, actorId],
   );
+  const activePlan = useLastNonNull(plan);
 
   const runStyleChange = (apply: (mod: StyleChangesModule, current: TechPackProject) => void) => {
     if (styleChangesModule) {
@@ -348,59 +359,66 @@ export function StyleStep({
         <DisclosurePanel>{moreExpanded ? moreFields : null}</DisclosurePanel>
       </Disclosure>
 
-      {plan && (
+      {openedDialogs.base && (
         <Suspense fallback={<SkeletonModalOverlay label="Opening size change preview…" />}>
           <LazyDialog
-            title={STYLE_STEP.baseTitle(plan.nextSize.code)}
-            isOpen
+            title={activePlan ? STYLE_STEP.baseTitle(activePlan.nextSize.code) : ''}
+            isOpen={Boolean(plan)}
             isDismissable
             onOpenChange={(open) => {
               if (!open) setPendingBase(null);
             }}
           >
-            {(close) => (
-              <div className="flex flex-col gap-4">
-                <p>{STYLE_STEP.baseKeeps(plan.nextSize.code, plan.previousSize?.code ?? base?.code ?? '')}</p>
-                {plan.missing > 0 && <p>{STYLE_STEP.baseBlank(plan.missing, plan.nextSize.code)}</p>}
-                {plan.changes.length > 0 ? (
-                  <div className="flex flex-col gap-2">
-                    <p>{STYLE_STEP.baseChanges(plan.changes.length)}</p>
-                    <ul className="flex max-h-56 flex-col gap-1 overflow-y-auto pl-5 text-label">
-                      {plan.changes.map((change) => (
-                        <li key={`${change.pomId}-${change.size}`} className="list-disc">
-                          {change.name}, size {change.size}:{' '}
-                          {change.before === null ? 'blank' : `${change.before} ${change.unit}`} →{' '}
-                          {change.after === null ? 'blank' : `${change.after} ${change.unit}`}
-                        </li>
-                      ))}
-                    </ul>
+            {(close) =>
+              activePlan && (
+                <div className="flex flex-col gap-4">
+                  <p>
+                    {STYLE_STEP.baseKeeps(activePlan.nextSize.code, activePlan.previousSize?.code ?? base?.code ?? '')}
+                  </p>
+                  {activePlan.missing > 0 && (
+                    <p>{STYLE_STEP.baseBlank(activePlan.missing, activePlan.nextSize.code)}</p>
+                  )}
+                  {activePlan.changes.length > 0 ? (
+                    <div className="flex flex-col gap-2">
+                      <p>{STYLE_STEP.baseChanges(activePlan.changes.length)}</p>
+                      <ul className="flex max-h-56 flex-col gap-1 overflow-y-auto pl-5 text-label">
+                        {activePlan.changes.map((change) => (
+                          <li key={`${change.pomId}-${change.size}`} className="list-disc">
+                            {change.name}, size {change.size}:{' '}
+                            {change.before === null ? 'blank' : `${change.before} ${change.unit}`} →{' '}
+                            {change.after === null ? 'blank' : `${change.after} ${change.unit}`}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : (
+                    <p>{STYLE_STEP.baseNoChanges}</p>
+                  )}
+                  <div className="flex flex-wrap justify-end gap-3">
+                    <Button onPress={close}>{STYLE_STEP.cancel}</Button>
+                    <Button
+                      variant="primary"
+                      onPress={() => {
+                        if (!plan) return;
+                        onChange({ ...plan.draft, updatedAt: now() });
+                        close();
+                      }}
+                    >
+                      {STYLE_STEP.chooseSize(activePlan.nextSize.code)}
+                    </Button>
                   </div>
-                ) : (
-                  <p>{STYLE_STEP.baseNoChanges}</p>
-                )}
-                <div className="flex flex-wrap justify-end gap-3">
-                  <Button onPress={close}>{STYLE_STEP.cancel}</Button>
-                  <Button
-                    variant="primary"
-                    onPress={() => {
-                      onChange({ ...plan.draft, updatedAt: now() });
-                      close();
-                    }}
-                  >
-                    {STYLE_STEP.chooseSize(plan.nextSize.code)}
-                  </Button>
                 </div>
-              </div>
-            )}
+              )
+            }
           </LazyDialog>
         </Suspense>
       )}
 
-      {sizesOpen && (
+      {openedDialogs.sizes && (
         <Suspense fallback={<SkeletonModalOverlay label="Opening sizes…" />}>
           <LazyDialog
             title={STYLE_STEP.sizesTitle}
-            isOpen
+            isOpen={sizesOpen}
             isDismissable
             onOpenChange={(open) => {
               if (!open) {

@@ -6,6 +6,7 @@ import { techPackApiClient } from '../../services/apiClient';
 import { MAX_FILE_BYTES, resolveUploadMimeType } from '../../services/browserUpload';
 import { Button } from './Button';
 import { SkeletonModalOverlay } from './Skeleton';
+import { useLastNonNull } from './useLastNonNull';
 
 const LazyDialog = lazy(() => import('./Dialog').then((module) => ({ default: module.Dialog })));
 
@@ -44,6 +45,8 @@ export function MediaAttachmentStrip({
   const [dragOver, setDragOver] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lightboxAssetId, setLightboxAssetId] = useState<string | null>(null);
+  const [openedDialogs, setOpenedDialogs] = useState({ lightbox: false });
+  const activeLightboxAssetId = useLastNonNull(lightboxAssetId);
   const [nonImageIds, setNonImageIds] = useState<Record<string, boolean>>({});
 
   const uploadFiles = async (files: FileList | File[] | null) => {
@@ -164,7 +167,10 @@ export function MediaAttachmentStrip({
                 ) : (
                   <button
                     type="button"
-                    onClick={() => setLightboxAssetId(assetId)}
+                    onClick={() => {
+                      setOpenedDialogs((prev) => (prev.lightbox ? prev : { ...prev, lightbox: true }));
+                      setLightboxAssetId(assetId);
+                    }}
                     className="group relative block size-24 cursor-pointer overflow-hidden rounded-button bg-wash"
                     aria-label={`Preview attachment ${idx + 1}`}
                   >
@@ -205,20 +211,21 @@ export function MediaAttachmentStrip({
         </p>
       )}
 
-      {lightboxAssetId !== null && (
+      {openedDialogs.lightbox && (
         <Suspense fallback={<SkeletonModalOverlay label="Opening image preview…" />}>
           <LazyDialog
             title={label}
-            isOpen
+            isOpen={lightboxAssetId !== null}
             isDismissable
             onOpenChange={(open) => {
               if (!open) setLightboxAssetId(null);
             }}
           >
             {(close) => {
-              const lightboxUrl = isLibraryAssetId(lightboxAssetId)
-                ? `/api/v1/library/assets/${encodeURIComponent(lightboxAssetId)}`
-                : `/api/v1/assets/${encodeURIComponent(lightboxAssetId)}/download`;
+              if (!activeLightboxAssetId) return null;
+              const lightboxUrl = isLibraryAssetId(activeLightboxAssetId)
+                ? `/api/v1/library/assets/${encodeURIComponent(activeLightboxAssetId)}`
+                : `/api/v1/assets/${encodeURIComponent(activeLightboxAssetId)}/download`;
               return (
                 <div className="flex flex-col gap-4">
                   <img

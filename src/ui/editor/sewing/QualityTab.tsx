@@ -26,6 +26,7 @@ import { Sheet } from '../../components/Sheet';
 import { StatusChip } from '../../components/StatusChip';
 import { StatusMessage } from '../../components/StatusMessage';
 import { TextField } from '../../components/TextField';
+import { useLastNonNull } from '../../components/useLastNonNull';
 import { SEWING_STEP } from '../../copy/terms';
 import { VALIDATION_HIGHLIGHT_RING } from '../focusTarget';
 import {
@@ -67,175 +68,185 @@ function QualitySheet({
   onChange(next: TechPackProject): void;
   onClose(): void;
 }) {
-  if (!qa) return null;
+  const activeQa = useLastNonNull(qa);
+  const commitChange = (next: TechPackProject) => {
+    if (!qa) return;
+    onChange(next);
+  };
   return (
     <Sheet
-      title={`${qa.code} · ${QUALITY_CATEGORY_NAMES[qa.category]}`}
+      title={activeQa ? `${activeQa.code} · ${QUALITY_CATEGORY_NAMES[activeQa.category]}` : ''}
       width="wide"
-      isOpen
+      isOpen={Boolean(qa)}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
     >
-      {(close) => (
-        <div className="flex flex-col gap-6">
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Select
-              label="Check type"
-              value={qa.category}
-              isDisabled={isReadOnly}
-              onChange={(v) =>
-                v &&
-                onChange(
-                  updateQualityCheck(
-                    project,
-                    qa.id,
-                    (q) => ({ ...q, category: String(v) as QualityRequirementCategory }),
-                    now(),
-                  ),
-                )
-              }
-            >
-              {Object.entries(QUALITY_CATEGORY_NAMES).map(([id, name]) => (
-                <SelectItem key={id} id={id}>
-                  {name}
-                </SelectItem>
-              ))}
-            </Select>
-            <Select
-              label="Review decision"
-              value={qa.reviewDecision}
-              isDisabled={isReadOnly}
-              onChange={(v) =>
-                v &&
-                onChange(
-                  updateQualityCheck(
-                    project,
-                    qa.id,
-                    (q) => ({ ...q, reviewDecision: String(v) as QualityReviewDecision }),
-                    now(),
-                  ),
-                )
-              }
-            >
-              {Object.entries(QUALITY_DECISION_NAMES).map(([id, name]) => (
-                <SelectItem key={id} id={id}>
-                  {name}
-                </SelectItem>
-              ))}
-            </Select>
-          </div>
+      {(close) =>
+        activeQa && (
+          <div className="flex flex-col gap-6">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Select
+                label="Check type"
+                value={activeQa.category}
+                isDisabled={isReadOnly}
+                onChange={(v) =>
+                  v &&
+                  commitChange(
+                    updateQualityCheck(
+                      project,
+                      activeQa.id,
+                      (q) => ({ ...q, category: String(v) as QualityRequirementCategory }),
+                      now(),
+                    ),
+                  )
+                }
+              >
+                {Object.entries(QUALITY_CATEGORY_NAMES).map(([id, name]) => (
+                  <SelectItem key={id} id={id}>
+                    {name}
+                  </SelectItem>
+                ))}
+              </Select>
+              <Select
+                label="Review decision"
+                value={activeQa.reviewDecision}
+                isDisabled={isReadOnly}
+                onChange={(v) =>
+                  v &&
+                  commitChange(
+                    updateQualityCheck(
+                      project,
+                      activeQa.id,
+                      (q) => ({ ...q, reviewDecision: String(v) as QualityReviewDecision }),
+                      now(),
+                    ),
+                  )
+                }
+              >
+                {Object.entries(QUALITY_DECISION_NAMES).map(([id, name]) => (
+                  <SelectItem key={id} id={id}>
+                    {name}
+                  </SelectItem>
+                ))}
+              </Select>
+            </div>
 
-          <TextField
-            label="Required specification"
-            value={qa.requiredSpecification}
-            maxLength={300}
-            isReadOnly={isReadOnly}
-            onChange={(requiredSpecification) =>
-              onChange(updateQualityCheck(project, qa.id, (q) => ({ ...q, requiredSpecification }), now()))
-            }
-          />
-
-          <TextField
-            label="Planned lab or factory test (optional)"
-            placeholder="e.g. 3rd-party SGS wash shrinkage & colourfastness test"
-            value={qa.plannedTest ?? ''}
-            maxLength={240}
-            isReadOnly={isReadOnly}
-            onChange={(plannedTest) =>
-              onChange(updateQualityCheck(project, qa.id, (q) => ({ ...q, plannedTest }), now()))
-            }
-          />
-
-          <div className="grid gap-4 sm:grid-cols-2">
             <TextField
-              label="Test method standard"
-              placeholder="e.g. ISO 13935-2:2026"
-              value={qa.testMethodStandard}
-              maxLength={160}
-              isReadOnly={isReadOnly}
-              onChange={(testMethodStandard) =>
-                onChange(updateQualityCheck(project, qa.id, (q) => ({ ...q, testMethodStandard }), now()))
-              }
-            />
-            <TextField
-              label="Pass rule (acceptance criteria)"
-              value={qa.acceptanceCriteria.value ?? ''}
-              isReadOnly={isReadOnly}
-              onChange={(val) =>
-                onChange(
-                  updateQualityCheck(
-                    project,
-                    qa.id,
-                    (q) => ({ ...q, acceptanceCriteria: createUserTraceableString(val, actorId, now()) }),
-                    now(),
-                  ),
-                )
-              }
-            />
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <TextField
-              label="Actual result (measured or lab)"
-              placeholder="Pending sample or lab test"
-              value={qa.actualResult.value ?? ''}
-              isReadOnly={isReadOnly}
-              onChange={(val) =>
-                onChange(
-                  updateQualityCheck(
-                    project,
-                    qa.id,
-                    (q) => ({ ...q, actualResult: createUserTraceableString(val, actorId, now()) }),
-                    now(),
-                  ),
-                )
-              }
-            />
-            <TextField
-              label="Evidence or report reference"
-              placeholder="Lab report number or inspection ref"
-              value={qa.supportingEvidenceNote}
+              label="Required specification"
+              value={activeQa.requiredSpecification}
               maxLength={300}
               isReadOnly={isReadOnly}
-              onChange={(supportingEvidenceNote) =>
-                onChange(updateQualityCheck(project, qa.id, (q) => ({ ...q, supportingEvidenceNote }), now()))
+              onChange={(requiredSpecification) =>
+                commitChange(updateQualityCheck(project, activeQa.id, (q) => ({ ...q, requiredSpecification }), now()))
               }
             />
-          </div>
 
-          <MediaAttachmentStrip
-            projectId={project.id}
-            assetIds={qa.supportingEvidenceAssetIds ?? []}
-            category="specification_doc"
-            label="Test report or QC inspection photos (optional)"
-            helpText="Upload lab test PDFs or close-up inspection photos."
-            isReadOnly={isReadOnly}
-            onChange={(supportingEvidenceAssetIds) =>
-              onChange(updateQualityCheck(project, qa.id, (q) => ({ ...q, supportingEvidenceAssetIds }), now()))
-            }
-          />
+            <TextField
+              label="Planned lab or factory test (optional)"
+              placeholder="e.g. 3rd-party SGS wash shrinkage & colourfastness test"
+              value={activeQa.plannedTest ?? ''}
+              maxLength={240}
+              isReadOnly={isReadOnly}
+              onChange={(plannedTest) =>
+                commitChange(updateQualityCheck(project, activeQa.id, (q) => ({ ...q, plannedTest }), now()))
+              }
+            />
 
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            {!isReadOnly ? (
-              <Button
-                variant="quiet"
-                onPress={() => {
-                  onChange(removeQualityCheck(project, qa.id, now()));
-                  close();
-                }}
-              >
-                {SEWING_STEP.remove(qa.code)}
+            <div className="grid gap-4 sm:grid-cols-2">
+              <TextField
+                label="Test method standard"
+                placeholder="e.g. ISO 13935-2:2026"
+                value={activeQa.testMethodStandard}
+                maxLength={160}
+                isReadOnly={isReadOnly}
+                onChange={(testMethodStandard) =>
+                  commitChange(updateQualityCheck(project, activeQa.id, (q) => ({ ...q, testMethodStandard }), now()))
+                }
+              />
+              <TextField
+                label="Pass rule (acceptance criteria)"
+                value={activeQa.acceptanceCriteria.value ?? ''}
+                isReadOnly={isReadOnly}
+                onChange={(val) =>
+                  commitChange(
+                    updateQualityCheck(
+                      project,
+                      activeQa.id,
+                      (q) => ({ ...q, acceptanceCriteria: createUserTraceableString(val, actorId, now()) }),
+                      now(),
+                    ),
+                  )
+                }
+              />
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <TextField
+                label="Actual result (measured or lab)"
+                placeholder="Pending sample or lab test"
+                value={activeQa.actualResult.value ?? ''}
+                isReadOnly={isReadOnly}
+                onChange={(val) =>
+                  commitChange(
+                    updateQualityCheck(
+                      project,
+                      activeQa.id,
+                      (q) => ({ ...q, actualResult: createUserTraceableString(val, actorId, now()) }),
+                      now(),
+                    ),
+                  )
+                }
+              />
+              <TextField
+                label="Evidence or report reference"
+                placeholder="Lab report number or inspection ref"
+                value={activeQa.supportingEvidenceNote}
+                maxLength={300}
+                isReadOnly={isReadOnly}
+                onChange={(supportingEvidenceNote) =>
+                  commitChange(
+                    updateQualityCheck(project, activeQa.id, (q) => ({ ...q, supportingEvidenceNote }), now()),
+                  )
+                }
+              />
+            </div>
+
+            <MediaAttachmentStrip
+              projectId={project.id}
+              assetIds={activeQa.supportingEvidenceAssetIds ?? []}
+              category="specification_doc"
+              label="Test report or QC inspection photos (optional)"
+              helpText="Upload lab test PDFs or close-up inspection photos."
+              isReadOnly={isReadOnly}
+              onChange={(supportingEvidenceAssetIds) =>
+                commitChange(
+                  updateQualityCheck(project, activeQa.id, (q) => ({ ...q, supportingEvidenceAssetIds }), now()),
+                )
+              }
+            />
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              {!isReadOnly ? (
+                <Button
+                  variant="quiet"
+                  onPress={() => {
+                    commitChange(removeQualityCheck(project, activeQa.id, now()));
+                    close();
+                  }}
+                >
+                  {SEWING_STEP.remove(activeQa.code)}
+                </Button>
+              ) : (
+                <span />
+              )}
+              <Button variant="primary" onPress={close}>
+                {SEWING_STEP.done}
               </Button>
-            ) : (
-              <span />
-            )}
-            <Button variant="primary" onPress={close}>
-              {SEWING_STEP.done}
-            </Button>
+            </div>
           </div>
-        </div>
-      )}
+        )
+      }
     </Sheet>
   );
 }
@@ -253,10 +264,12 @@ function ChildrensWearSheet({
   onChange(next: TechPackProject): void;
   onClose(): void;
 }) {
-  if (!isOpen) return null;
   const profile = readComplianceProfile(project);
   const child = profile.childSafety ?? ChildSafetySchema.parse({});
-  const patchChild = (patch: Partial<ChildSafety>) => onChange(updateChildSafety(project, patch, now()));
+  const patchChild = (patch: Partial<ChildSafety>) => {
+    if (!isOpen) return;
+    onChange(updateChildSafety(project, patch, now()));
+  };
   const patchDrawstring = (id: string, patch: Partial<Drawstring>) =>
     patchChild({
       drawstrings: child.drawstrings.map((d) => (d.id === id ? { ...d, ...patch } : d)),
@@ -266,7 +279,7 @@ function ChildrensWearSheet({
     <Sheet
       title="Children’s wear safety"
       width="wide"
-      isOpen
+      isOpen={isOpen}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
@@ -337,7 +350,13 @@ function ChildrensWearSheet({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-body font-bold">Drawstrings ({child.drawstrings.length})</h3>
               {!isReadOnly && (
-                <Button size="small" onPress={() => onChange(addDrawstring(project, now()))}>
+                <Button
+                  size="small"
+                  onPress={() => {
+                    if (!isOpen) return;
+                    onChange(addDrawstring(project, now()));
+                  }}
+                >
                   Add drawstring
                 </Button>
               )}
