@@ -63,6 +63,27 @@ type ColorwayFormDraft = {
 
 const now = () => new Date().toISOString();
 
+export const MATERIAL_LIBRARY_SEARCH_DEBOUNCE_MS = 250;
+
+export type MaterialLibraryListFilter = {
+  kind: LibraryPickerKind;
+  search: string;
+  showArchived: boolean;
+};
+
+export function isTypingMaterialSearchOnly(
+  prev: MaterialLibraryListFilter | null,
+  next: MaterialLibraryListFilter,
+): boolean {
+  if (!prev) return false;
+  if (prev.search === next.search || next.search === '') return false;
+  return prev.kind === next.kind && prev.showArchived === next.showArchived;
+}
+
+function isAbortError(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && 'name' in err && err.name === 'AbortError';
+}
+
 const LIBRARY_KIND_NOUNS: Record<LibraryPickerKind, { singular: string; plural: string }> = {
   fabric: { singular: 'fabric', plural: 'fabrics' },
   trim: { singular: 'trim', plural: 'trims' },
@@ -255,11 +276,26 @@ export function MaterialLibraryDrawer({
   const isFormOpenRef = useRef(isFormOpen);
   isFormOpenRef.current = isFormOpen;
   const loadRequestSeqRef = useRef(0);
+  const activeRequestRef = useRef<AbortController | null>(null);
+  const debounceTimerRef = useRef<number | null>(null);
+  const lastRequestedFilterRef = useRef<MaterialLibraryListFilter | null>(null);
+
+  const clearDebounceTimer = useCallback(() => {
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+  }, []);
 
   const loadLibrary = useCallback(
     async (options?: { announce?: boolean }) => {
+      clearDebounceTimer();
+      activeRequestRef.current?.abort();
+      const controller = new AbortController();
+      activeRequestRef.current = controller;
       const shouldAnnounce = (options?.announce ?? true) && !isFormOpenRef.current;
       const seq = ++loadRequestSeqRef.current;
+      lastRequestedFilterRef.current = { kind, search, showArchived };
       setLoading(true);
       setError(null);
       if (shouldAnnounce) {
@@ -267,10 +303,13 @@ export function MaterialLibraryDrawer({
       }
       try {
         if (kind === 'colorway') {
-          const res = await techPackApiClient.listLibraryColorways({
-            search,
-            includeArchived: showArchived,
-          });
+          const res = await techPackApiClient.listLibraryColorways(
+            {
+              search,
+              includeArchived: showArchived,
+            },
+            controller.signal,
+          );
           if (seq !== loadRequestSeqRef.current) return;
           setColorways(res.colorways);
           if (shouldAnnounce && !isFormOpenRef.current) {
@@ -280,11 +319,14 @@ export function MaterialLibraryDrawer({
             }));
           }
         } else {
-          const res = await techPackApiClient.listLibraryMaterials({
-            materialClass: kind,
-            search,
-            includeArchived: showArchived,
-          });
+          const res = await techPackApiClient.listLibraryMaterials(
+            {
+              materialClass: kind,
+              search,
+              includeArchived: showArchived,
+            },
+            controller.signal,
+          );
           if (seq !== loadRequestSeqRef.current) return;
           setMaterials(res.materials);
           if (shouldAnnounce && !isFormOpenRef.current) {
@@ -295,25 +337,24 @@ export function MaterialLibraryDrawer({
           }
         }
       } catch (err) {
-        if (seq !== loadRequestSeqRef.current) return;
+        if (seq !== loadRequestSeqRef.current || controller.signal.aborted || isAbortError(err)) return;
         setError(err instanceof Error ? err.message : 'Could not load brand library.');
         setListStatus((prev) => ({ message: null, key: prev.key }));
       } finally {
+        if (activeRequestRef.current === controller) {
+          activeRequestRef.current = null;
+        }
         if (seq === loadRequestSeqRef.current) {
           setLoading(false);
         }
       }
     },
-    [kind, search, showArchived],
+    [clearDebounceTimer, kind, search, showArchived],
   );
 
   const lastKindRef = useRef(kind);
   useEffect(() => {
-    if (!isOpen) {
-      loadRequestSeqRef.current += 1;
-      setListStatus((prev) => ({ message: null, key: prev.key }));
-      return;
-    }
+    if (!isOpen) return;
     lastKindRef.current = kind;
     setIsCreating(false);
     setEditingMaterial(null);
@@ -321,8 +362,44 @@ export function MaterialLibraryDrawer({
     setWhereUsed([]);
     setStatusMessage(null);
     isFormOpenRef.current = false;
+  }, [isOpen, kind]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      clearDebounceTimer();
+      loadRequestSeqRef.current += 1;
+      activeRequestRef.current?.abort();
+      activeRequestRef.current = null;
+      lastRequestedFilterRef.current = null;
+      setLoading(false);
+      setListStatus((prev) => ({ message: null, key: prev.key }));
+      return;
+    }
+
+    const nextFilter: MaterialLibraryListFilter = { kind, search, showArchived };
+    if (isTypingMaterialSearchOnly(lastRequestedFilterRef.current, nextFilter)) {
+      clearDebounceTimer();
+      debounceTimerRef.current = window.setTimeout(() => {
+        debounceTimerRef.current = null;
+        void loadLibrary();
+      }, MATERIAL_LIBRARY_SEARCH_DEBOUNCE_MS);
+      return clearDebounceTimer;
+    }
+
+    clearDebounceTimer();
     void loadLibrary();
-  }, [isOpen, kind, loadLibrary]);
+    return undefined;
+  }, [clearDebounceTimer, isOpen, kind, loadLibrary, search, showArchived]);
+
+  useEffect(() => {
+    return () => {
+      clearDebounceTimer();
+      loadRequestSeqRef.current += 1;
+      activeRequestRef.current?.abort();
+      activeRequestRef.current = null;
+      lastRequestedFilterRef.current = null;
+    };
+  }, [clearDebounceTimer]);
 
   if (!isOpen) return null;
 
@@ -462,15 +539,20 @@ export function MaterialLibraryDrawer({
         onReloadProject?.();
       }
       if (itemType === 'material') {
-        const detail = await techPackApiClient.getLibraryMaterial(itemId);
+        const [detail] = await Promise.all([
+          techPackApiClient.getLibraryMaterial(itemId),
+          loadLibrary({ announce: false }),
+        ]);
         setEditingMaterial(detail.material);
         setWhereUsed(detail.material.whereUsed ?? []);
       } else {
-        const detail = await techPackApiClient.getLibraryColorway(itemId);
+        const [detail] = await Promise.all([
+          techPackApiClient.getLibraryColorway(itemId),
+          loadLibrary({ announce: false }),
+        ]);
         setEditingColorway(detail.colorway);
         setWhereUsed(detail.colorway.whereUsed ?? []);
       }
-      await loadLibrary({ announce: false });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not push library update.');
     } finally {

@@ -1556,13 +1556,16 @@ export const techPackApiClient = {
   },
 
   // Brand-Scoped Shared Material & Colorway Library
-  listLibraryMaterials(filter?: { materialClass?: 'fabric' | 'trim'; search?: string; includeArchived?: boolean }) {
+  listLibraryMaterials(
+    filter?: { materialClass?: 'fabric' | 'trim'; search?: string; includeArchived?: boolean },
+    signal?: AbortSignal,
+  ) {
     const params = new URLSearchParams();
     if (filter?.materialClass) params.set('materialClass', filter.materialClass);
     if (filter?.search?.trim()) params.set('search', filter.search.trim());
     if (filter?.includeArchived) params.set('includeArchived', 'true');
     const qs = params.toString() ? `?${params.toString()}` : '';
-    return apiRequest<{ materials: LibraryMaterialRecord[] }>(`/api/v1/library/materials${qs}`);
+    return apiRequest<{ materials: LibraryMaterialRecord[] }>(`/api/v1/library/materials${qs}`, { signal });
   },
 
   getLibraryMaterial(id: string) {
@@ -1593,12 +1596,12 @@ export const techPackApiClient = {
     );
   },
 
-  listLibraryColorways(filter?: { search?: string; includeArchived?: boolean }) {
+  listLibraryColorways(filter?: { search?: string; includeArchived?: boolean }, signal?: AbortSignal) {
     const params = new URLSearchParams();
     if (filter?.search?.trim()) params.set('search', filter.search.trim());
     if (filter?.includeArchived) params.set('includeArchived', 'true');
     const qs = params.toString() ? `?${params.toString()}` : '';
-    return apiRequest<{ colorways: LibraryColorwayRecord[] }>(`/api/v1/library/colorways${qs}`);
+    return apiRequest<{ colorways: LibraryColorwayRecord[] }>(`/api/v1/library/colorways${qs}`, { signal });
   },
 
   getLibraryColorway(id: string) {
@@ -1629,12 +1632,12 @@ export const techPackApiClient = {
     );
   },
 
-  listLibraryPoms(filter?: { search?: string; includeArchived?: boolean }) {
+  listLibraryPoms(filter?: { search?: string; includeArchived?: boolean }, signal?: AbortSignal) {
     const params = new URLSearchParams();
     if (filter?.search?.trim()) params.set('search', filter.search.trim());
     if (filter?.includeArchived) params.set('includeArchived', 'true');
     const qs = params.toString() ? `?${params.toString()}` : '';
-    return apiRequest<{ poms: LibraryPomRecord[] }>(`/api/v1/library/poms${qs}`);
+    return apiRequest<{ poms: LibraryPomRecord[] }>(`/api/v1/library/poms${qs}`, { signal });
   },
 
   getLibraryPom(id: string) {
