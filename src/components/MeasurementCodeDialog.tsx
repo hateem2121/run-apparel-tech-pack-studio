@@ -2,6 +2,7 @@ import { useId, useState } from 'react';
 import { Heading } from 'react-aria-components';
 import { planMeasurementCodeChange } from '../domain/measurementCodes';
 import { MEASUREMENT_CODE_LIMIT, type PointOfMeasure } from '../domain/schemas';
+import { Button } from '../ui/components/Button';
 import { Dialog } from '../ui/components/Dialog';
 
 function MeasurementList({ rows }: { rows: PointOfMeasure[] }) {
@@ -109,12 +110,12 @@ export function MeasurementCodeDialog({
             )}
           </div>
           <footer className="flex flex-wrap justify-end gap-2 border-t border-hair px-4 py-3 sm:px-5">
-            <button type="button" className="studio-secondary text-sm" onClick={close}>
+            <Button variant="secondary" onPress={close}>
               Cancel
-            </button>
-            <button type="submit" className="studio-primary text-sm disabled:opacity-50" disabled={!canApply}>
+            </Button>
+            <Button type="submit" variant="primary" isDisabled={!canApply}>
               Apply code change
-            </button>
+            </Button>
           </footer>
         </form>
       )}
