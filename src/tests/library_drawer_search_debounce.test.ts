@@ -221,28 +221,46 @@ test('isAbortError identifies AbortError instances and ignores regular errors', 
   assert.equal(isAbortError('AbortError'), false);
 });
 
-test('PomLibraryDrawer and MaterialLibraryDrawer enforce abort, sequence guards, split form reset, and parallel propagation refresh', () => {
+test('PomLibraryDrawer, MaterialLibraryDrawer, and shared library hooks enforce abort, sequence guards, split form reset, and parallel propagation refresh', () => {
   const pomSource = fs.readFileSync(path.resolve('src/ui/editor/measurements/PomLibraryDrawer.tsx'), 'utf8');
   const materialSource = fs.readFileSync(path.resolve('src/ui/editor/materials/MaterialLibraryDrawer.tsx'), 'utf8');
+  const loaderSource = fs.readFileSync(path.resolve('src/ui/editor/library/useLibraryListLoader.ts'), 'utf8');
+  const propagationSource = fs.readFileSync(path.resolve('src/ui/editor/library/useLibraryPropagation.ts'), 'utf8');
+
+  assert.match(
+    loaderSource,
+    /activeRequestRef = useRef<AbortController \| null>\(null\)/,
+    'useLibraryListLoader tracks active AbortController',
+  );
+  assert.match(
+    loaderSource,
+    /activeRequestRef\.current\?\.abort\(\)/,
+    'useLibraryListLoader aborts prior/in-flight requests',
+  );
+  assert.match(loaderSource, /loadRequestSeqRef = useRef\(0\)/, 'useLibraryListLoader tracks request sequence');
+  assert.match(
+    loaderSource,
+    /if \(seq !== loadRequestSeqRef\.current \|\| controller\.signal\.aborted\) return;/,
+    'useLibraryListLoader discards stale or aborted responses',
+  );
+  assert.match(
+    loaderSource,
+    /if \(seq !== loadRequestSeqRef\.current \|\| controller\.signal\.aborted \|\| isAbortError\(err\)\) return;/,
+    'useLibraryListLoader suppresses AbortError banners',
+  );
+  assert.match(
+    propagationSource,
+    /await Promise\.all\(\[/,
+    'useLibraryPropagation parallelizes post-propagation reads',
+  );
 
   for (const [label, source] of [
     ['PomLibraryDrawer', pomSource],
     ['MaterialLibraryDrawer', materialSource],
   ] as const) {
-    assert.match(
-      source,
-      /activeRequestRef = useRef<AbortController \| null>\(null\)/,
-      `${label} tracks active AbortController`,
-    );
-    assert.match(source, /activeRequestRef\.current\?\.abort\(\)/, `${label} aborts prior/in-flight requests`);
-    assert.match(source, /loadRequestSeqRef = useRef\(0\)/, `${label} tracks request sequence`);
-    assert.match(source, /if \(seq !== loadRequestSeqRef\.current\) return;/, `${label} discards stale responses`);
-    assert.match(
-      source,
-      /if \(seq !== loadRequestSeqRef\.current \|\| controller\.signal\.aborted \|\| isAbortError\(err\)\) return;/,
-      `${label} suppresses AbortError banners`,
-    );
-    assert.match(source, /await Promise\.all\(\[/, `${label} parallelizes post-propagation reads`);
+    assert.match(source, /useLibraryListLoader\b/, `${label} uses shared abort-aware useLibraryListLoader`);
+    assert.match(source, /useLibraryPropagation\b/, `${label} uses shared parallel useLibraryPropagation`);
+    assert.match(source, /scheduleLoad\(/, `${label} debounces typing-only search changes`);
   }
 
   // Verify form reset effects do not depend on search or showArchived.
@@ -253,7 +271,7 @@ test('PomLibraryDrawer and MaterialLibraryDrawer enforce abort, sequence guards,
   );
   assert.match(
     materialSource,
-    /useEffect\(\(\) => \{\s*if \(!isOpen\) return;\s*lastKindRef\.current = kind;\s*setIsCreating\(false\);\s*setEditingMaterial\(null\);\s*setEditingColorway\(null\);\s*setWhereUsed\(\[\]\);\s*setStatusMessage\(null\);\s*isFormOpenRef\.current = false;\s*\}, \[isOpen, kind\]\);/,
+    /useEffect\(\(\) => \{\s*if \(!isOpen\) return;\s*lastKindRef\.current = kind;\s*setIsCreating\(false\);\s*setEditingMaterial\(null\);\s*setEditingColorway\(null\);\s*setWhereUsed\(\[\]\);\s*setStatusMessage\(null\);\s*\}, \[isOpen, kind\]\);/,
     'MaterialLibraryDrawer resets form state only when isOpen or kind changes',
   );
 });

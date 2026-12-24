@@ -5,7 +5,10 @@ import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { StatusMessage } from '../ui/components/StatusMessage.tsx';
+import { LibrarySearchToolbar } from '../ui/editor/library/LibrarySearchToolbar.tsx';
+import { LibraryWhereUsedPanel } from '../ui/editor/library/LibraryWhereUsedPanel.tsx';
 import { formatLibraryActionLabel, formatLibraryListStatus } from '../ui/editor/materials/MaterialLibraryDrawer.tsx';
+import { formatPomLibraryListStatus } from '../ui/editor/measurements/PomLibraryDrawer.tsx';
 
 test('formatLibraryActionLabel prefixes exact visible label and omits empty names cleanly', () => {
   assert.equal(
@@ -45,35 +48,184 @@ test('formatLibraryListStatus announces settled counts, zero-match searches, and
   assert.equal(formatLibraryListStatus('colorway', 0, ''), 'No colours in your brand library yet.');
 });
 
-test('MaterialLibraryDrawer maintains contiguous h2 -> h3 -> h4 headings, item-specific row labels, and persistent live regions', () => {
-  const source = fs.readFileSync(path.resolve('src/ui/editor/materials/MaterialLibraryDrawer.tsx'), 'utf8');
+test('formatPomLibraryListStatus announces settled counts, zero-match searches, and empty library states', () => {
+  assert.equal(formatPomLibraryListStatus(3, ''), 'Showing 3 Points of Measure');
+  assert.equal(formatPomLibraryListStatus(1, 'chest'), 'Showing 1 Point of Measure');
+  assert.equal(formatPomLibraryListStatus(0, 'inseam'), 'No Points of Measure match your search');
+  assert.equal(formatPomLibraryListStatus(0, ''), 'No Points of Measure in your brand library yet.');
+});
 
-  // Contiguous heading levels under Sheet's h2 title: form uses h3, Where used uses h4, no h5.
-  assert.match(source, /<h3 className="text-body font-bold">/);
-  assert.match(source, /<h4 className="text-label font-bold">Where used \(\{whereUsed\.length\}\)<\/h4>/);
-  assert.doesNotMatch(source, /<h5\b/);
+test('MaterialLibraryDrawer, PomLibraryDrawer, and shared library primitives maintain contiguous h2 -> h3 -> h4 headings, sequence-guarded loads, and persistent live regions', () => {
+  const materialSource = fs.readFileSync(path.resolve('src/ui/editor/materials/MaterialLibraryDrawer.tsx'), 'utf8');
+  const pomSource = fs.readFileSync(path.resolve('src/ui/editor/measurements/PomLibraryDrawer.tsx'), 'utf8');
+  const whereUsedSource = fs.readFileSync(path.resolve('src/ui/editor/library/LibraryWhereUsedPanel.tsx'), 'utf8');
+  const listLoaderSource = fs.readFileSync(path.resolve('src/ui/editor/library/useLibraryListLoader.ts'), 'utf8');
 
-  // No conditionally mounted role="alert" or role="status" divs remain.
-  assert.doesNotMatch(source, /<div[^>]*role="(?:alert|status)"/);
+  // Shared where-used primitive renders h4 heading and no h5.
+  assert.match(whereUsedSource, /<h4 className="text-label font-bold">Where used \(\{whereUsed\.length\}\)<\/h4>/);
+  assert.doesNotMatch(whereUsedSource, /<h5\b/);
 
-  // Two persistent StatusMessage instances: visible error/status banner + visuallyHidden list status with messageKey.
-  const statusMessageTags = source.match(/<StatusMessage\b[\s\S]*?\/>/g) ?? [];
-  assert.equal(statusMessageTags.length, 2, 'Expected exactly two persistent <StatusMessage> instances');
-  assert.ok(
-    statusMessageTags.some((tag) => /tone=\{error \? 'error' : 'info'\}/.test(tag)),
-    'Expected visible banner <StatusMessage> switching between error and info tones',
+  // Shared list loader guards async fetches with loadRequestSeqRef.
+  assert.match(listLoaderSource, /loadRequestSeqRef\.current/);
+
+  for (const [label, source] of [
+    ['MaterialLibraryDrawer', materialSource],
+    ['PomLibraryDrawer', pomSource],
+  ] as const) {
+    // Contiguous heading levels under Sheet's h2 title: form uses h3, Where used uses shared h4 panel, no h5.
+    assert.match(source, /<h3 className="text-body font-bold">/, `${label} must use h3 for editor heading`);
+    assert.match(source, /<LibraryWhereUsedPanel\b/, `${label} must render shared LibraryWhereUsedPanel`);
+    assert.match(source, /<LibrarySearchToolbar\b/, `${label} must render shared LibrarySearchToolbar`);
+    assert.match(source, /useLibraryListLoader\b/, `${label} must use shared useLibraryListLoader hook`);
+    assert.match(source, /useLibraryPropagation\b/, `${label} must use shared useLibraryPropagation hook`);
+    assert.doesNotMatch(source, /<h5\b/, `${label} must not skip heading levels to h5`);
+
+    // No conditionally mounted role="alert" or role="status" divs remain.
+    assert.doesNotMatch(
+      source,
+      /<div[^>]*role="(?:alert|status)"/,
+      `${label} must not render raw role="alert" or role="status" divs`,
+    );
+
+    // Two persistent StatusMessage instances: visible error/status banner + visuallyHidden list status with messageKey.
+    const statusMessageTags = source.match(/<StatusMessage\b[\s\S]*?\/>/g) ?? [];
+    assert.equal(statusMessageTags.length, 2, `${label}: expected exactly two persistent <StatusMessage> instances`);
+    assert.ok(
+      statusMessageTags.some((tag) => /tone=\{error \? 'error' : 'info'\}/.test(tag)),
+      `${label}: expected visible banner <StatusMessage> switching between error and info tones`,
+    );
+    assert.ok(
+      statusMessageTags.some((tag) => /\bvisuallyHidden\b/.test(tag) && /\bmessageKey=\{listStatus\.key\}/.test(tag)),
+      `${label}: expected visuallyHidden <StatusMessage> with incrementing messageKey for list status announcements`,
+    );
+  }
+
+  // Consolidated MaterialLibraryItemActions applies formatLibraryActionLabel to all 3 row action buttons
+  // and is rendered for both colorway and material items.
+  const actionLabelCalls = materialSource.match(/aria-label=\{formatLibraryActionLabel\(/g) ?? [];
+  assert.equal(actionLabelCalls.length, 3, 'Expected item-specific aria-label on all 3 shared row action buttons');
+  const actionBarUsages = materialSource.match(/<MaterialLibraryItemActions\b/g) ?? [];
+  assert.equal(
+    actionBarUsages.length,
+    2,
+    'Expected MaterialLibraryItemActions to be rendered for both colorways and materials',
   );
-  assert.ok(
-    statusMessageTags.some((tag) => /\bvisuallyHidden\b/.test(tag) && /\bmessageKey=\{listStatus\.key\}/.test(tag)),
-    'Expected visuallyHidden <StatusMessage> with incrementing messageKey for list status announcements',
+});
+
+test('LibraryWhereUsedPanel renders h4 heading, eligible/skipped summary, and domain-specific prefixes', () => {
+  const sampleEntries = [
+    {
+      projectId: 'proj-1',
+      styleCode: 'RUN-001',
+      styleName: 'Merino Singlet',
+      lifecycleState: 'draft' as const,
+      projectItemId: 'item-1',
+      projectItemCode: 'FAB-01',
+      linkedVersion: 2,
+      syncMode: 'linked' as const,
+      isDraftEligible: true,
+      hasSubmittedSnapshot: false,
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    },
+    {
+      projectId: 'proj-2',
+      styleCode: 'RUN-002',
+      styleName: 'Submitted Tee',
+      lifecycleState: 'submitted' as const,
+      projectItemId: 'item-2',
+      projectItemCode: 'FAB-02',
+      linkedVersion: 1,
+      syncMode: 'linked' as const,
+      isDraftEligible: false,
+      hasSubmittedSnapshot: true,
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    },
+  ];
+
+  const materialHtml = renderToStaticMarkup(
+    React.createElement(LibraryWhereUsedPanel, {
+      whereUsed: sampleEntries,
+      propagating: false,
+      onPropagate: () => undefined,
+      itemLabelPrefix: 'Item',
+      panelTestId: 'library-where-used-panel',
+      propagateButtonTestId: 'btn-propagate-library-item',
+    }),
   );
+  assert.match(materialHtml, /data-testid="library-where-used-panel"/);
+  assert.match(materialHtml, /<h4[^>]*>Where used \(2\)<\/h4>/);
+  assert.match(materialHtml, /1 linked draft style\(s\) eligible for update/);
+  assert.match(materialHtml, /1 skipped \(submitted or detached\)/);
+  assert.match(materialHtml, /data-testid="btn-propagate-library-item"/);
+  assert.match(materialHtml, /Item FAB-01 · linked v2/);
 
-  // Request sequence guard prevents stale loadLibrary responses from overwriting state or announcements.
-  assert.match(source, /loadRequestSeqRef\.current/);
+  const pomHtml = renderToStaticMarkup(
+    React.createElement(LibraryWhereUsedPanel, {
+      whereUsed: sampleEntries,
+      propagating: false,
+      onPropagate: () => undefined,
+      itemLabelPrefix: 'Row',
+      panelTestId: 'pom-library-where-used',
+      propagateButtonTestId: 'btn-propagate-pom-library-item',
+    }),
+  );
+  assert.match(pomHtml, /data-testid="pom-library-where-used"/);
+  assert.match(pomHtml, /<h4[^>]*>Where used \(2\)<\/h4>/);
+  assert.match(pomHtml, /data-testid="btn-propagate-pom-library-item"/);
+  assert.match(pomHtml, /Row FAB-01 · linked v2/);
 
-  // All 6 row action buttons (3 colorway + 3 material) use formatLibraryActionLabel.
-  const actionLabelCalls = source.match(/aria-label=\{formatLibraryActionLabel\(/g) ?? [];
-  assert.equal(actionLabelCalls.length, 6, 'Expected item-specific aria-label on all 6 row action buttons');
+  const emptyHtml = renderToStaticMarkup(
+    React.createElement(LibraryWhereUsedPanel, {
+      whereUsed: [],
+      propagating: false,
+      onPropagate: () => undefined,
+      itemLabelPrefix: 'Item',
+      panelTestId: 'library-where-used-panel',
+      propagateButtonTestId: 'btn-propagate-library-item',
+    }),
+  );
+  assert.match(emptyHtml, /Not linked to any tech packs yet\./);
+  assert.doesNotMatch(emptyHtml, /btn-propagate-library-item/);
+});
+
+test('LibrarySearchToolbar renders search field, archive toggle, and conditional create button', () => {
+  const editableHtml = renderToStaticMarkup(
+    React.createElement(LibrarySearchToolbar, {
+      search: '',
+      onSearchChange: () => undefined,
+      searchLabel: 'Search brand POM library',
+      searchPlaceholder: 'Search POM code or name',
+      searchInputTestId: 'pom-library-search-input',
+      showArchived: false,
+      onToggleShowArchived: () => undefined,
+      isReadOnly: false,
+      createButtonLabel: 'New brand POM',
+      createButtonTestId: 'btn-new-pom-library-item',
+      onCreate: () => undefined,
+    }),
+  );
+  assert.match(editableHtml, /data-testid="pom-library-search-input"/);
+  assert.match(editableHtml, /Show archived/);
+  assert.match(editableHtml, /data-testid="btn-new-pom-library-item"/);
+  assert.match(editableHtml, /New brand POM/);
+
+  const readOnlyHtml = renderToStaticMarkup(
+    React.createElement(LibrarySearchToolbar, {
+      search: '',
+      onSearchChange: () => undefined,
+      searchLabel: 'Search brand POM library',
+      searchPlaceholder: 'Search POM code or name',
+      searchInputTestId: 'pom-library-search-input',
+      showArchived: true,
+      onToggleShowArchived: () => undefined,
+      isReadOnly: true,
+      createButtonLabel: 'New brand POM',
+      createButtonTestId: 'btn-new-pom-library-item',
+      onCreate: () => undefined,
+    }),
+  );
+  assert.match(readOnlyHtml, /Hide archived/);
+  assert.doesNotMatch(readOnlyHtml, /btn-new-pom-library-item/);
 });
 
 test('StatusMessage renders visuallyHidden loading and settled search status announcements', () => {
