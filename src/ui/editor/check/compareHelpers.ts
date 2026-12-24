@@ -85,3 +85,25 @@ export function formatCompareValue(field: string, value: FieldChangeEntry['previ
   }
   return unit ? `${value} ${unit}` : String(value);
 }
+
+/**
+ * Formats a saved revision label without duplicating the revision number
+ * (e.g. avoids `Rev 4.0 (Rev #4)`). Never appends nested parentheses.
+ */
+export function formatRevisionLabel(revisionLabel: string | undefined, revisionNumber: number): string {
+  const trimmed = revisionLabel?.trim() ?? '';
+  if (!trimmed) return `Rev ${revisionNumber}.0`;
+  const includesNumber = new RegExp(
+    `(?:\\brev(?:ision)?\\.?\\s*#?\\s*|#|\\bv)${revisionNumber}(?:\\.0+)?\\b`,
+    'i',
+  ).test(trimmed);
+  return includesNumber ? trimmed : `${trimmed} · Rev ${revisionNumber}`;
+}
+
+/**
+ * Formats a comparison column header (`Before` / `After`) without nested parentheses.
+ */
+export function formatComparisonColumnLabel(prefix: string, versionLabel?: string): string {
+  const trimmed = versionLabel?.trim();
+  return trimmed ? `${prefix} · ${trimmed}` : prefix;
+}

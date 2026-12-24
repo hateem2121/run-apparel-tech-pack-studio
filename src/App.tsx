@@ -1442,6 +1442,7 @@ export default function App() {
         type: 'error',
         message: err instanceof Error ? err.message : 'Failed to restore revision.',
       });
+      throw err;
     }
   };
 

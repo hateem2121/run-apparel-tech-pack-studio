@@ -31,6 +31,7 @@ import {
   changeKindTone,
   formatCompareFieldLabel,
   formatCompareValue,
+  formatRevisionLabel,
 } from './compareHelpers';
 import { FactorySharingPanel } from './FactorySharingPanel';
 import { SendForReviewDialog } from './SendForReviewDialog';
@@ -107,6 +108,7 @@ export function CheckAndSendPage({
   const [savingSnapshot, setSavingSnapshot] = useState(false);
   const [restoreTarget, setRestoreTarget] = useState<ProjectRevisionSummary | null>(null);
   const [isRestoring, setIsRestoring] = useState(false);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
   const [restorePreviewState, setRestorePreviewState] = useState<{
     requestKey: string;
     report: SubmissionComparisonReport | null;
@@ -202,6 +204,7 @@ export function CheckAndSendPage({
   const restorePreviewRequestKey = restoreTarget ? `${restoreTarget.id}:${restorePreviewAttempt}` : '';
 
   useEffect(() => {
+    setRestoreError(null);
     if (!restoreTarget || !restorePreviewRequestKey) return;
     let active = true;
     const targetRevId = restoreTarget.id;
@@ -231,6 +234,8 @@ export function CheckAndSendPage({
       : null;
   const isLoadingRestorePreview = Boolean(restoreTarget && !currentRestorePreview);
   const restorePreviewReport = currentRestorePreview?.report ?? null;
+  const isRestoreConfirmDisabled =
+    isRestoring || isLoadingRestorePreview || Boolean(currentRestorePreview?.error) || !restorePreviewReport;
 
   const groupedRestoreChanges = useMemo(() => {
     if (!restorePreviewReport) return [] as Array<{ section: FieldChangeEntry['section']; items: FieldChangeEntry[] }>;
@@ -247,9 +252,7 @@ export function CheckAndSendPage({
     setComparisonPair({ baseRef: nextBaseRef, targetRef: nextTargetRef });
     setShowComparison(true);
     requestAnimationFrame(() => {
-      document
-        .getElementById('customer-submission-comparison')
-        ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      document.getElementById('customer-submission-comparison')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
   };
 
@@ -266,11 +269,15 @@ export function CheckAndSendPage({
   };
 
   const handleConfirmRestore = async () => {
-    if (!restoreTarget || isRestoring) return;
+    if (!restoreTarget || isRestoreConfirmDisabled) return;
     setIsRestoring(true);
+    setRestoreError(null);
     try {
       await onRestoreRevision(restoreTarget.id);
       setRestoreTarget(null);
+      setRestoreError(null);
+    } catch (err) {
+      setRestoreError(err instanceof Error ? err.message : CHECK_SEND.restoreFailed);
     } finally {
       setIsRestoring(false);
     }
@@ -345,7 +352,7 @@ export function CheckAndSendPage({
             <div className="flex flex-wrap items-center gap-2">
               <StatusChip tone={readiness.tone}>{readiness.label}</StatusChip>
               <span className="font-mono text-meta text-muted tabular-nums">
-                {project.revisionLabel} (Rev #{project.revisionNumber})
+                {formatRevisionLabel(project.revisionLabel, project.revisionNumber)}
               </span>
             </div>
             <p className="text-label text-muted">{readiness.help}</p>
@@ -419,7 +426,7 @@ export function CheckAndSendPage({
                         requestAnimationFrame(() => {
                           document
                             .getElementById('customer-submission-comparison')
-                            ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                            ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                         });
                       }
                       return next;
@@ -454,6 +461,23 @@ export function CheckAndSendPage({
           </div>
         </div>
       </section>
+
+      {/* 1a. Standalone Compare Two Versions Panel */}
+      {showComparison && canCompareVersions && (
+        <CompareVersionsPanel
+          projectId={project.id}
+          workingDraft={{ revisionNumber: project.revisionNumber, revisionLabel: project.revisionLabel }}
+          revisions={revisions}
+          submissions={submissions}
+          initialBaseRef={comparisonPair?.baseRef}
+          initialTargetRef={comparisonPair?.targetRef}
+          panelId="customer-submission-comparison"
+          onClose={() => {
+            setShowComparison(false);
+            compareWrapRef.current?.querySelector('button')?.focus();
+          }}
+        />
+      )}
 
       {/* 1b. Factory Workspace Sharing (Staff & Admin only) */}
       {(activeActor.role === 'staff' || activeActor.role === 'admin') && (
@@ -555,7 +579,7 @@ export function CheckAndSendPage({
         )}
       </section>
 
-      {/* 3. Sent for Review (Submission History + Compare) */}
+      {/* 3. Sent for Review (Submission History) */}
       <section
         aria-label={CHECK_SEND.historyHeading}
         className="flex flex-col gap-4 rounded-panel bg-surface p-5 sm:p-6"
@@ -572,22 +596,6 @@ export function CheckAndSendPage({
             {isLoading ? CHECK_SEND.refreshing : CHECK_SEND.refresh}
           </Button>
         </div>
-
-        {showComparison && canCompareVersions && (
-          <CompareVersionsPanel
-            projectId={project.id}
-            workingDraft={{ revisionNumber: project.revisionNumber, revisionLabel: project.revisionLabel }}
-            revisions={revisions}
-            submissions={submissions}
-            initialBaseRef={comparisonPair?.baseRef}
-            initialTargetRef={comparisonPair?.targetRef}
-            panelId="customer-submission-comparison"
-            onClose={() => {
-              setShowComparison(false);
-              compareWrapRef.current?.querySelector('button')?.focus();
-            }}
-          />
-        )}
 
         {loadError && (
           <p role="alert" className="rounded-card bg-wash p-4 text-label text-danger">
@@ -723,7 +731,7 @@ export function CheckAndSendPage({
               <li key={rev.id} className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-wash p-4">
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <span className="font-mono text-label font-semibold text-text tabular-nums">
-                    {rev.revisionLabel} (Rev #{rev.revisionNumber})
+                    {formatRevisionLabel(rev.revisionLabel, rev.revisionNumber)}
                   </span>
                   <span className="text-label text-muted">{rev.revisionNotes}</span>
                 </div>
@@ -741,7 +749,10 @@ export function CheckAndSendPage({
                     <Button
                       size="small"
                       data-testid={`btn-restore-revision-${rev.revisionNumber}`}
-                      onPress={() => setRestoreTarget(rev)}
+                      onPress={() => {
+                        setRestoreError(null);
+                        setRestoreTarget(rev);
+                      }}
                     >
                       Restore
                     </Button>
@@ -772,7 +783,10 @@ export function CheckAndSendPage({
         title={CHECK_SEND.restoreTitle}
         isOpen={Boolean(restoreTarget)}
         onOpenChange={(open) => {
-          if (!open && !isRestoring) setRestoreTarget(null);
+          if (!open && !isRestoring) {
+            setRestoreTarget(null);
+            setRestoreError(null);
+          }
         }}
         isDismissable={!isRestoring}
       >
@@ -782,7 +796,7 @@ export function CheckAndSendPage({
             {restoreTarget && (
               <div className="flex flex-col gap-0.5 rounded-card bg-wash p-4">
                 <span className="font-mono text-label font-semibold text-text tabular-nums">
-                  {restoreTarget.revisionLabel} (Rev #{restoreTarget.revisionNumber})
+                  {formatRevisionLabel(restoreTarget.revisionLabel, restoreTarget.revisionNumber)}
                 </span>
                 <span className="text-label text-muted">{restoreTarget.revisionNotes}</span>
               </div>
@@ -903,6 +917,24 @@ export function CheckAndSendPage({
               )}
             </div>
 
+            {restoreError && (
+              <div
+                role="alert"
+                data-testid="restore-error-alert"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-card bg-wash p-4"
+              >
+                <p className="text-label text-danger">{restoreError}</p>
+                <Button
+                  size="small"
+                  variant="quiet"
+                  isDisabled={isRestoreConfirmDisabled}
+                  onPress={() => void handleConfirmRestore()}
+                >
+                  {COMPARE_VIEW.tryAgain}
+                </Button>
+              </div>
+            )}
+
             <div className="flex flex-wrap justify-end gap-2">
               <Button variant="quiet" isDisabled={isRestoring} onPress={close}>
                 {CHECK_SEND.cancel}
@@ -910,7 +942,7 @@ export function CheckAndSendPage({
               <Button
                 variant="primary"
                 data-testid="btn-confirm-restore-version"
-                isDisabled={isRestoring || isLoadingRestorePreview}
+                isDisabled={isRestoreConfirmDisabled}
                 onPress={() => void handleConfirmRestore()}
               >
                 {isRestoring ? 'Restoring…' : CHECK_SEND.restoreAction}

@@ -11,7 +11,9 @@ import {
   type PdfSectionId,
   type PdfTableDensity,
 } from '../../../domain/pdfPublishingSchemas';
+import type { ProjectRevisionSummary, SubmissionSnapshotSummary } from '../../../domain/schemas';
 import { groupByStep, STEP_OF_PDF_SECTION } from '../steps';
+import { formatRevisionLabel } from './compareHelpers';
 
 const PDF_SECTION_TITLE_MAP = Object.fromEntries(PDF_SECTION_CATALOG.map((meta) => [meta.id, meta.title])) as Record<
   PdfSectionId,
@@ -146,5 +148,62 @@ export function togglePdfSectionEmpty(
     sections: config.sections.map((s) =>
       s.sectionId === sectionId ? { ...s, forceIncludeIfEmpty: !s.forceIncludeIfEmpty } : s,
     ),
+  };
+}
+
+export interface ChangelogBaselineOption {
+  ref: string;
+  label: string;
+}
+
+/**
+ * Returns valid automated changelog baselines for the active PDF export source,
+ * excluding `currentSourceRef` so a snapshot or submission is never diffed against itself.
+ */
+export function getAvailableChangelogBaselines(params: {
+  sourceType: PdfExportSourceType;
+  sourceReferenceId?: string;
+  revisions: ReadonlyArray<Pick<ProjectRevisionSummary, 'id' | 'revisionLabel' | 'revisionNumber'>>;
+  submissions: ReadonlyArray<Pick<SubmissionSnapshotSummary, 'id' | 'submittedRevision'>>;
+  isExternalStaffSnapshotReader: boolean;
+}): {
+  allOptionsCount: number;
+  currentSourceRef: string | null;
+  baselineOptions: ChangelogBaselineOption[];
+  defaultBaseline: string | undefined;
+} {
+  const { sourceType, sourceReferenceId, revisions, submissions, isExternalStaffSnapshotReader } = params;
+  const allOptions: ChangelogBaselineOption[] = [];
+  if (!isExternalStaffSnapshotReader) {
+    for (const rev of revisions) {
+      allOptions.push({
+        ref: `revision:${rev.id}`,
+        label: formatRevisionLabel(rev.revisionLabel, rev.revisionNumber),
+      });
+    }
+  }
+  submissions.forEach((sub, idx) => {
+    allOptions.push({
+      ref: `submission:${sub.id}`,
+      label: `Round #${submissions.length - idx} · Rev ${sub.submittedRevision}`,
+    });
+  });
+
+  const effectiveRevisionId = sourceReferenceId || revisions[0]?.id;
+  const effectiveSubmissionId = sourceReferenceId || submissions[0]?.id;
+  const currentSourceRef =
+    sourceType === 'revision_snapshot' && effectiveRevisionId
+      ? `revision:${effectiveRevisionId}`
+      : sourceType === 'submitted_snapshot' && effectiveSubmissionId
+        ? `submission:${effectiveSubmissionId}`
+        : null;
+
+  const baselineOptions = currentSourceRef ? allOptions.filter((opt) => opt.ref !== currentSourceRef) : allOptions;
+
+  return {
+    allOptionsCount: allOptions.length,
+    currentSourceRef,
+    baselineOptions,
+    defaultBaseline: baselineOptions[0]?.ref,
   };
 }

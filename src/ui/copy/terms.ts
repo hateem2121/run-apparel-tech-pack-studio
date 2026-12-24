@@ -549,6 +549,7 @@ export const PDF_STUDIO = {
   changelogToggle: 'Include automated changelog in PDF',
   changelogCompareAgainst: 'Compare against',
   changelogNoBaselines: 'Save a version or send a round first to add a change list.',
+  changelogNoAlternateBaselines: 'Save one more copy or send a round to add a change list.',
 } as const;
 
 /** The words in Check and send, Send for review, and Feedback drawer (Plan 4, Task 5). Help texts are held to grade 6. */
@@ -569,6 +570,7 @@ export const CHECK_SEND = {
   restoreTitle: 'Restore saved version?',
   restoreBody: 'This brings back the saved copy as your new draft. Your old copies stay in the list.',
   restoreAction: 'Restore version',
+  restoreFailed: 'We could not restore this version. Try again.',
   compareVersionAction: 'Compare',
   restorePreviewLoading: 'Checking what will change…',
   restorePreviewFailed: 'We could not load the change preview. Try again.',

@@ -1355,3 +1355,70 @@ test('Plan 6: zero browser confirm/alert/prompt calls, zero prototype references
     'useMediaQuery.ts',
   ]);
 });
+
+test('version label helpers deduplicate revision numbers, avoid nested parentheses, and filter PDF self-diff baselines', async () => {
+  const { CHECK_SEND, PDF_STUDIO } = await import('../ui/copy/terms.ts');
+  const compare = await import('../ui/editor/check/compareHelpers.ts');
+  const pdf = await import('../ui/editor/check/pdfHelpers.ts');
+
+  assert.equal(compare.formatRevisionLabel('Rev 4.0', 4), 'Rev 4.0');
+  assert.equal(compare.formatRevisionLabel('Rev #4', 4), 'Rev #4');
+  assert.equal(compare.formatRevisionLabel('Rev 1.0 (Demo Fixture)', 1), 'Rev 1.0 (Demo Fixture)');
+  assert.equal(compare.formatRevisionLabel('Proto fit', 4), 'Proto fit · Rev 4');
+  assert.equal(compare.formatRevisionLabel('Rev 1.0', 4), 'Rev 1.0 · Rev 4');
+  assert.equal(compare.formatRevisionLabel('', 3), 'Rev 3.0');
+
+  assert.equal(compare.formatComparisonColumnLabel('Before', 'Rev 4.0'), 'Before · Rev 4.0');
+  assert.equal(compare.formatComparisonColumnLabel('After', 'Working draft'), 'After · Working draft');
+  assert.equal(
+    compare.formatComparisonColumnLabel('Before', 'Rev 1.0 (Demo Fixture)'),
+    'Before · Rev 1.0 (Demo Fixture)',
+  );
+  assert.equal(compare.formatComparisonColumnLabel('Before', ''), 'Before');
+
+  // Filtering currentSourceRef out of PDF changelog baselines
+  const singleRev = [{ id: 'rev-1', revisionLabel: 'Rev 1.0', revisionNumber: 1 }];
+  const revOnlySelf = pdf.getAvailableChangelogBaselines({
+    sourceType: 'revision_snapshot',
+    sourceReferenceId: 'rev-1',
+    revisions: singleRev,
+    submissions: [],
+    isExternalStaffSnapshotReader: false,
+  });
+  assert.equal(revOnlySelf.currentSourceRef, 'revision:rev-1');
+  assert.equal(revOnlySelf.allOptionsCount, 1);
+  assert.deepEqual(revOnlySelf.baselineOptions, []);
+  assert.equal(revOnlySelf.defaultBaseline, undefined);
+
+  const twoRevsAndSub = pdf.getAvailableChangelogBaselines({
+    sourceType: 'revision_snapshot',
+    sourceReferenceId: 'rev-2',
+    revisions: [
+      { id: 'rev-2', revisionLabel: 'Rev 2.0', revisionNumber: 2 },
+      { id: 'rev-1', revisionLabel: 'Rev 1.0', revisionNumber: 1 },
+    ],
+    submissions: [{ id: 'sub-1', submittedRevision: 1 }],
+    isExternalStaffSnapshotReader: false,
+  });
+  assert.deepEqual(
+    twoRevsAndSub.baselineOptions.map((o) => o.ref),
+    ['revision:rev-1', 'submission:sub-1'],
+  );
+  assert.equal(twoRevsAndSub.baselineOptions[0]?.label, 'Rev 1.0');
+  assert.equal(twoRevsAndSub.defaultBaseline, 'revision:rev-1');
+
+  const subSelfFiltered = pdf.getAvailableChangelogBaselines({
+    sourceType: 'submitted_snapshot',
+    sourceReferenceId: 'sub-1',
+    revisions: [],
+    submissions: [{ id: 'sub-1', submittedRevision: 1 }],
+    isExternalStaffSnapshotReader: true,
+  });
+  assert.equal(subSelfFiltered.currentSourceRef, 'submission:sub-1');
+  assert.deepEqual(subSelfFiltered.baselineOptions, []);
+
+  for (const text of [CHECK_SEND.restoreFailed, PDF_STUDIO.changelogNoAlternateBaselines]) {
+    const grade = fleschKincaidGrade(text);
+    assert.ok(grade <= 6, `new copy grade ${grade.toFixed(1)} > 6: "${text}"`);
+  }
+});
