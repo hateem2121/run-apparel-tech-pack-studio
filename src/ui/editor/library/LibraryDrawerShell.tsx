@@ -153,8 +153,6 @@ export function LibraryDrawerShell({
     }
   }, [isOpen, isFormOpen, returnFocusKey, resetKey]);
 
-  if (!isOpen) return null;
-
   return (
     <Sheet
       title={title}

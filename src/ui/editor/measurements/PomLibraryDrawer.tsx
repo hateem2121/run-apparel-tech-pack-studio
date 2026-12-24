@@ -18,6 +18,7 @@ import { techPackApiClient } from '../../../services/apiClient';
 import { resolveUploadMimeType } from '../../../services/browserUpload';
 import { Button } from '../../components/Button';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { DrawingPreviewSurface } from '../../components/DrawingPreviewSurface';
 import { Select, SelectItem } from '../../components/Select';
 import { StatusMessage } from '../../components/StatusMessage';
 import { TextField } from '../../components/TextField';
@@ -350,8 +351,6 @@ export function PomLibraryDrawer({
 
     void loadLibrary({ forceAnnounce: prevFilter === null });
   }, [isOpen, search, showArchived, loadLibrary, scheduleLoad, cancelPendingLoad]);
-
-  if (!isOpen) return null;
 
   const handleInsertPom = (item: LibraryPomRecord, syncMode: LibrarySyncMode) => {
     if (isReadOnly) return;
@@ -687,10 +686,12 @@ export function PomLibraryDrawer({
                 </div>
                 {draft.htmLibraryAssetId && (
                   <div className="flex items-center gap-3 rounded-button border border-line bg-surface p-2">
-                    <img
+                    <DrawingPreviewSurface
                       src={techPackApiClient.getLibraryAssetDownloadUrl(draft.htmLibraryAssetId)}
                       alt={`HTM sketch preview for ${draft.name || draft.pomCode}`}
-                      className="size-16 shrink-0 rounded border border-line bg-raised object-contain p-1"
+                      data-testid="pom-library-editor-htm-preview"
+                      className="size-16 shrink-0 rounded border border-line p-1"
+                      imgClassName="size-full object-contain"
                     />
                     <div className="min-w-0 flex-1">
                       <p className="m-0 truncate text-compact font-semibold text-text">
@@ -803,30 +804,67 @@ export function PomLibraryDrawer({
                     className="flex flex-col gap-3 rounded-card border border-line bg-surface p-4"
                     data-testid={`library-pom-${item.pomCode}`}
                   >
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
-                      <div className="flex min-w-0 items-start gap-3">
-                        <div className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-button border border-line bg-raised p-1">
-                          {item.htmLibraryAssetId ? (
-                            <img
-                              src={techPackApiClient.getLibraryAssetDownloadUrl(item.htmLibraryAssetId)}
-                              alt={`HTM sketch for ${item.name}`}
-                              className="size-full object-contain"
-                            />
-                          ) : (
-                            <Ruler aria-hidden className="size-5 text-muted" />
+                    <div className="flex flex-col gap-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 flex-wrap items-center gap-2">
+                          <span className="font-mono text-meta font-semibold">{item.pomCode}</span>
+                          <span className="rounded-chip bg-wash px-2 py-0.5 font-mono text-micro text-muted">
+                            v{item.version}
+                          </span>
+                          {item.isArchived && (
+                            <span className="rounded-chip bg-wash px-2 py-0.5 text-micro text-muted">Archived</span>
                           )}
                         </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-mono text-meta font-semibold">{item.pomCode}</span>
-                            <span className="rounded-chip bg-wash px-2 py-0.5 font-mono text-micro text-muted">
-                              v{item.version}
-                            </span>
-                            {item.isArchived && (
-                              <span className="rounded-chip bg-wash px-2 py-0.5 text-micro text-muted">Archived</span>
-                            )}
+                        {!isReadOnly && (
+                          <div className="flex shrink-0 items-center gap-1">
+                            <Button
+                              size="small"
+                              variant="quiet"
+                              aria-label={formatLibraryActionLabel('Edit', item.pomCode, item.name)}
+                              data-testid={`btn-edit-library-pom-${item.pomCode}`}
+                              data-library-focus-key={item.id}
+                              onPress={() => void openEditPom(item)}
+                            >
+                              <Pencil aria-hidden className="size-4" />
+                              Edit
+                            </Button>
+                            <Button
+                              size="small"
+                              variant="quiet"
+                              aria-label={formatLibraryActionLabel(
+                                item.isArchived ? 'Restore' : 'Archive',
+                                item.pomCode,
+                                item.name,
+                              )}
+                              data-testid={`btn-archive-library-pom-${item.pomCode}`}
+                              onPress={() => setPendingConfirm({ kind: 'archive', item })}
+                            >
+                              {item.isArchived ? (
+                                <ArchiveRestore aria-hidden className="size-4" />
+                              ) : (
+                                <Archive aria-hidden className="size-4" />
+                              )}
+                            </Button>
                           </div>
-                          <LibraryCardTitle className="mt-0.5 text-body font-bold text-text [overflow-wrap:anywhere]">
+                        )}
+                      </div>
+
+                      <div className="flex min-w-0 items-start gap-3">
+                        {item.htmLibraryAssetId ? (
+                          <DrawingPreviewSurface
+                            src={techPackApiClient.getLibraryAssetDownloadUrl(item.htmLibraryAssetId)}
+                            alt={`HTM sketch for ${item.name}`}
+                            data-testid={`pom-library-card-htm-preview-${item.pomCode}`}
+                            className="size-12 shrink-0 rounded-button border border-line p-1"
+                            imgClassName="size-full object-contain"
+                          />
+                        ) : (
+                          <div className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-button border border-line bg-raised p-1">
+                            <Ruler aria-hidden className="size-5 text-muted" />
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1" data-testid={`library-pom-content-${item.pomCode}`}>
+                          <LibraryCardTitle className="m-0 text-body font-bold text-text [overflow-wrap:anywhere]">
                             {item.name}
                           </LibraryCardTitle>
                           <p className="mt-0.5 font-mono text-meta text-muted">
@@ -838,38 +876,6 @@ export function PomLibraryDrawer({
                           )}
                         </div>
                       </div>
-                      {!isReadOnly && (
-                        <div className="flex shrink-0 items-center gap-1">
-                          <Button
-                            size="small"
-                            variant="quiet"
-                            aria-label={formatLibraryActionLabel('Edit', item.pomCode, item.name)}
-                            data-testid={`btn-edit-library-pom-${item.pomCode}`}
-                            data-library-focus-key={item.id}
-                            onPress={() => void openEditPom(item)}
-                          >
-                            <Pencil aria-hidden className="size-4" />
-                            Edit
-                          </Button>
-                          <Button
-                            size="small"
-                            variant="quiet"
-                            aria-label={formatLibraryActionLabel(
-                              item.isArchived ? 'Restore' : 'Archive',
-                              item.pomCode,
-                              item.name,
-                            )}
-                            data-testid={`btn-archive-library-pom-${item.pomCode}`}
-                            onPress={() => setPendingConfirm({ kind: 'archive', item })}
-                          >
-                            {item.isArchived ? (
-                              <ArchiveRestore aria-hidden className="size-4" />
-                            ) : (
-                              <Archive aria-hidden className="size-4" />
-                            )}
-                          </Button>
-                        </div>
-                      )}
                     </div>
 
                     {!isReadOnly && !item.isArchived && (
