@@ -555,6 +555,25 @@ test('threaded replies, @mentions, role-based status updates, staff reload overl
     assert.equal(staffAfterComment.factoryComments?.length, 1);
     assert.equal(staffAfterComment.factoryComments?.[0].id, comment.id);
 
+    // Brand viewer can read the comment and mentionables, but cannot reply or change status
+    const brandViewer: ActorIdentity = {
+      ...customer,
+      userId: 'usr_customer_viewer',
+      displayName: 'Maya Viewer',
+      brandRole: 'viewer',
+    };
+    const viewerLoaded = await store.getProjectById(brandViewer, created.id);
+    assert.equal(viewerLoaded.factoryComments?.length, 1);
+    await store.listMentionableMembersForProject(brandViewer, created.id);
+    await assert.rejects(
+      store.addFactoryCommentReply(brandViewer, created.id, comment.id, { text: 'Viewer reply blocked' }),
+      AuthorizationError,
+    );
+    await assert.rejects(
+      store.updateFactoryCommentStatus(brandViewer, created.id, comment.id, 'resolved'),
+      AuthorizationError,
+    );
+
     // Staff replies with an @mention; status moves from open -> answered automatically
     const afterStaffReply = await store.addFactoryCommentReply(staff, created.id, comment.id, {
       text: '@amina.qa confirmed +/- 1.0 cm tolerance is approved.',

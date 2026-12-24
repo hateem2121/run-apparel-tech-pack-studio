@@ -552,6 +552,134 @@ test('Brand RBAC enforces viewer read-only permissions, magic invite URLs, membe
     };
     assert.equal(editorData.user.brandRole, 'editor');
 
+    // 6b. Factory comment mutation RBAC: viewer gets HTTP 403 on reply & status update while owner, editor, and admin succeed
+    const ownerSubmitRes = await fetch(`${base}/api/v1/projects/${encodeURIComponent(projectId)}/submissions`, {
+      method: 'POST',
+      headers: { ...originHeaders, Cookie: ownerCookie, 'x-csrf-token': ownerData.csrfToken },
+      body: JSON.stringify({
+        customerNotes: 'Submit for factory comment RBAC check',
+        confirmedByUser: true,
+        includeSubmissionPdf: false,
+      }),
+    });
+    assert.equal(ownerSubmitRes.status, 201);
+
+    const createCommentRes = await fetch(`${base}/api/v1/projects/${encodeURIComponent(projectId)}/factory-comments`, {
+      method: 'POST',
+      headers: { ...originHeaders, Cookie: adminCookie, 'x-csrf-token': adminBootJson.csrfToken },
+      body: JSON.stringify({
+        about: 'General',
+        text: 'Please confirm stitch density on hem',
+      }),
+    });
+    assert.equal(createCommentRes.status, 201);
+    const createdCommentJson = (await createCommentRes.json()) as { comment: { id: string } };
+    const commentId = createdCommentJson.comment.id;
+
+    // Viewer can still read mentionables for read-only display
+    const viewerMentionablesRes = await fetch(
+      `${base}/api/v1/projects/${encodeURIComponent(projectId)}/factory-comments/mentionables`,
+      { headers: { Cookie: viewerCookie } },
+    );
+    assert.equal(viewerMentionablesRes.status, 200, 'Viewer must still be able to read mentionables');
+
+    // Viewer is rejected with 403 on factory comment reply and status update
+    const viewerReplyRes = await fetch(
+      `${base}/api/v1/projects/${encodeURIComponent(projectId)}/factory-comments/${encodeURIComponent(commentId)}/replies`,
+      {
+        method: 'POST',
+        headers: { ...originHeaders, Cookie: viewerCookie, 'x-csrf-token': viewerData.csrfToken },
+        body: JSON.stringify({ text: 'viewer-reply-probe' }),
+      },
+    );
+    assert.equal(viewerReplyRes.status, 403, 'Viewer must receive 403 when replying to a factory comment');
+
+    const viewerStatusRes = await fetch(
+      `${base}/api/v1/projects/${encodeURIComponent(projectId)}/factory-comments/${encodeURIComponent(commentId)}/status`,
+      {
+        method: 'PATCH',
+        headers: { ...originHeaders, Cookie: viewerCookie, 'x-csrf-token': viewerData.csrfToken },
+        body: JSON.stringify({ status: 'resolved' }),
+      },
+    );
+    assert.equal(viewerStatusRes.status, 403, 'Viewer must receive 403 when updating factory comment status');
+
+    // Confirm comment remains unmodified after rejected viewer attempts
+    const afterViewerAttemptRes = await fetch(`${base}/api/v1/projects/${encodeURIComponent(projectId)}`, {
+      headers: { Cookie: viewerCookie },
+    });
+    assert.equal(afterViewerAttemptRes.status, 200);
+    const afterViewerAttempt = (await afterViewerAttemptRes.json()) as {
+      project: { factoryComments?: Array<{ id: string; status: string; replies?: unknown[] }> };
+    };
+    const untouchedComment = afterViewerAttempt.project.factoryComments?.find((c) => c.id === commentId);
+    assert.ok(untouchedComment, 'Viewer must still see the factory comment');
+    assert.equal(untouchedComment.status, 'open');
+    assert.equal(untouchedComment.replies?.length ?? 0, 0);
+
+    // Brand editor succeeds on reply (201) and status update (200)
+    const editorReplyRes = await fetch(
+      `${base}/api/v1/projects/${encodeURIComponent(projectId)}/factory-comments/${encodeURIComponent(commentId)}/replies`,
+      {
+        method: 'POST',
+        headers: { ...originHeaders, Cookie: editorCookie, 'x-csrf-token': editorData.csrfToken },
+        body: JSON.stringify({ text: 'Confirmed 12 SPI on hem.' }),
+      },
+    );
+    assert.equal(editorReplyRes.status, 201, 'Brand editor must be able to reply to factory comments');
+
+    const editorStatusRes = await fetch(
+      `${base}/api/v1/projects/${encodeURIComponent(projectId)}/factory-comments/${encodeURIComponent(commentId)}/status`,
+      {
+        method: 'PATCH',
+        headers: { ...originHeaders, Cookie: editorCookie, 'x-csrf-token': editorData.csrfToken },
+        body: JSON.stringify({ status: 'resolved' }),
+      },
+    );
+    assert.equal(editorStatusRes.status, 200, 'Brand editor must be able to update factory comment status');
+
+    // Brand owner succeeds on reply (201) and status update (200)
+    const ownerReplyRes = await fetch(
+      `${base}/api/v1/projects/${encodeURIComponent(projectId)}/factory-comments/${encodeURIComponent(commentId)}/replies`,
+      {
+        method: 'POST',
+        headers: { ...originHeaders, Cookie: ownerCookie, 'x-csrf-token': ownerData.csrfToken },
+        body: JSON.stringify({ text: 'Owner approved.' }),
+      },
+    );
+    assert.equal(ownerReplyRes.status, 201, 'Brand owner must be able to reply to factory comments');
+
+    const ownerStatusRes = await fetch(
+      `${base}/api/v1/projects/${encodeURIComponent(projectId)}/factory-comments/${encodeURIComponent(commentId)}/status`,
+      {
+        method: 'PATCH',
+        headers: { ...originHeaders, Cookie: ownerCookie, 'x-csrf-token': ownerData.csrfToken },
+        body: JSON.stringify({ status: 'open' }),
+      },
+    );
+    assert.equal(ownerStatusRes.status, 200, 'Brand owner must be able to update factory comment status');
+
+    // Admin succeeds on reply (201) and status update (200)
+    const adminReplyRes = await fetch(
+      `${base}/api/v1/projects/${encodeURIComponent(projectId)}/factory-comments/${encodeURIComponent(commentId)}/replies`,
+      {
+        method: 'POST',
+        headers: { ...originHeaders, Cookie: adminCookie, 'x-csrf-token': adminBootJson.csrfToken },
+        body: JSON.stringify({ text: 'Admin logged note.' }),
+      },
+    );
+    assert.equal(adminReplyRes.status, 201, 'Admin must be able to reply to factory comments');
+
+    const adminStatusRes = await fetch(
+      `${base}/api/v1/projects/${encodeURIComponent(projectId)}/factory-comments/${encodeURIComponent(commentId)}/status`,
+      {
+        method: 'PATCH',
+        headers: { ...originHeaders, Cookie: adminCookie, 'x-csrf-token': adminBootJson.csrfToken },
+        body: JSON.stringify({ status: 'resolved' }),
+      },
+    );
+    assert.equal(adminStatusRes.status, 200, 'Admin must be able to update factory comment status');
+
     // 7. Owner guardrails: cannot self-demote or self-remove
     const selfDemote = await fetch(`${base}/api/v1/team/members/${encodeURIComponent(ownerData.user.id)}/role`, {
       method: 'PATCH',
