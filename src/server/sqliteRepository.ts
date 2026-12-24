@@ -69,9 +69,14 @@ import {
   CreateLibraryMaterialInputSchema,
   type CreateLibraryPomInput,
   CreateLibraryPomInputSchema,
+  isLibraryAssetId,
   type LibraryAssetRecord,
   type LibraryColorwayRecord,
   LibraryColorwayRecordSchema,
+  type LibraryImportDuplicateStrategy,
+  type LibraryImportPreviewRow,
+  type LibraryImportResult,
+  LibraryImportResultSchema,
   type LibraryItemType,
   type LibraryMaterialRecord,
   LibraryMaterialRecordSchema,
@@ -88,6 +93,7 @@ import {
   type UpdateLibraryPomInput,
   UpdateLibraryPomInputSchema,
 } from '../domain/materialLibrarySchemas';
+import { parseMaterialSpreadsheet } from '../domain/materialLibrarySpreadsheet';
 import {
   applyLibraryColorwayToLinkedItem,
   applyLibraryMaterialToLinkedItem,
@@ -8158,17 +8164,50 @@ export class SqliteTechPackStore
     return parseLibraryMaterialRow(row, { ...usage, whereUsed });
   }
 
+  private async validateOrgLibraryAssetIds(
+    organizationId: string,
+    rawAssetIds: readonly string[] | undefined,
+  ): Promise<string[]> {
+    const unique = Array.from(new Set((rawAssetIds ?? []).map((id) => id.trim()).filter(Boolean)));
+    if (unique.length === 0) return [];
+
+    for (const assetId of unique) {
+      if (!isLibraryAssetId(assetId)) {
+        throw new AuthorizationError(`Asset "${assetId}" is not an organization-scoped library swatch.`);
+      }
+    }
+
+    const placeholders = unique.map(() => '?').join(', ');
+    const rows = await this.driver
+      .prepare(
+        `SELECT id FROM library_assets
+         WHERE organization_id = ? AND deleted_at IS NULL AND id IN (${placeholders})`,
+      )
+      .bind(organizationId, ...unique)
+      .all<{ id: string }>();
+
+    const allowed = new Set(rows.map((r) => r.id));
+    for (const assetId of unique) {
+      if (!allowed.has(assetId)) {
+        throw new AuthorizationError(
+          `Library swatch asset "${assetId}" does not exist or does not belong to your organization.`,
+        );
+      }
+    }
+    return unique;
+  }
+
   async createLibraryMaterial(actor: ActorIdentity, input: CreateLibraryMaterialInput): Promise<LibraryMaterialRecord> {
-    this.assertNotFactory(actor, 'create brand library materials');
-    if (actor.accountStatus && actor.accountStatus !== 'active') {
-      throw new AuthorizationError('Suspended or inactive accounts cannot create brand library materials.');
+    if (!identityAccessService.canManageLibrary(actor)) {
+      throw new AuthorizationError('You do not have permission to create library materials.');
     }
     const parsed = CreateLibraryMaterialInputSchema.parse(input);
     const materialClass = inferMaterialClass(parsed.spec);
+    const validatedAssets = await this.validateOrgLibraryAssetIds(actor.organizationId, parsed.spec.supportingAssetIds);
     const normalizedSpec = {
       ...parsed.spec,
       materialClass,
-      supportingAssetIds: [],
+      supportingAssetIds: validatedAssets,
     };
     const nowIso = new Date().toISOString();
     const id = `libmat_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -8212,17 +8251,17 @@ export class SqliteTechPackStore
     id: string,
     input: UpdateLibraryMaterialInput,
   ): Promise<LibraryMaterialRecord> {
-    this.assertNotFactory(actor, 'update brand library materials');
-    if (actor.accountStatus && actor.accountStatus !== 'active') {
-      throw new AuthorizationError('Suspended or inactive accounts cannot update brand library materials.');
+    if (!identityAccessService.canManageLibrary(actor)) {
+      throw new AuthorizationError('You do not have permission to update library materials.');
     }
     const existing = await this.getLibraryMaterialRow(actor, id);
     const parsed = UpdateLibraryMaterialInputSchema.parse(input);
     const materialClass = inferMaterialClass(parsed.spec);
+    const validatedAssets = await this.validateOrgLibraryAssetIds(actor.organizationId, parsed.spec.supportingAssetIds);
     const normalizedSpec = {
       ...parsed.spec,
       materialClass,
-      supportingAssetIds: [],
+      supportingAssetIds: validatedAssets,
     };
     const nextVersion = Number(existing.version) + 1;
     const nowIso = new Date().toISOString();
@@ -8377,18 +8416,228 @@ export class SqliteTechPackStore
     return parseLibraryColorwayRow(row, { ...usage, whereUsed });
   }
 
+  async importLibraryMaterials(
+    actor: ActorIdentity,
+    input: {
+      fileName: string;
+      buffer: Buffer;
+      dryRun: boolean;
+      duplicateStrategy: LibraryImportDuplicateStrategy;
+      columnMapping?: Record<string, string>;
+    },
+  ): Promise<LibraryImportResult> {
+    if (!identityAccessService.canManageLibrary(actor)) {
+      throw new AuthorizationError('You do not have permission to import library materials.');
+    }
+
+    const nowIso = new Date().toISOString();
+    const parsed = await parseMaterialSpreadsheet({
+      fileName: input.fileName,
+      buffer: input.buffer,
+      actorId: actor.userId,
+      columnMapping: input.columnMapping,
+      nowIso,
+    });
+
+    const existingRows = await this.driver
+      .prepare(
+        `SELECT id, material_code, version, spec_json
+         FROM library_materials
+         WHERE organization_id = ?`,
+      )
+      .bind(actor.organizationId)
+      .all<{ id: string; material_code: string; version: number; spec_json: string }>();
+
+    const existingByCode = new Map<string, { id: string; version: number; spec_json: string }>();
+    for (const row of existingRows) {
+      existingByCode.set(row.material_code.trim().toUpperCase(), row);
+    }
+
+    const previewRows: LibraryImportPreviewRow[] = [];
+    const statements: ReturnType<typeof this.driver.prepare>[] = [];
+    const createdIds: string[] = [];
+    const updatedIds: string[] = [];
+    let createdCount = 0;
+    let updatedCount = 0;
+    let skippedCount = 0;
+
+    for (const err of parsed.errors) {
+      previewRows.push({
+        rowNumber: err.rowNumber,
+        action: 'error',
+        materialClass: 'fabric',
+        materialCode: err.materialCode ?? '',
+        materialName: '',
+        error: err.message,
+      });
+    }
+
+    for (const row of parsed.validRows) {
+      const codeKey = row.spec.materialCode.trim().toUpperCase();
+      const existing = existingByCode.get(codeKey);
+      const materialClass = inferMaterialClass(row.spec);
+
+      if (existing) {
+        if (input.duplicateStrategy === 'skip') {
+          skippedCount += 1;
+          previewRows.push({
+            rowNumber: row.rowNumber,
+            action: 'skip',
+            materialClass,
+            materialCode: row.spec.materialCode,
+            materialName: row.spec.materialName,
+            supplierRef: row.spec.supplierRef || undefined,
+          });
+          continue;
+        }
+
+        updatedCount += 1;
+        updatedIds.push(existing.id);
+        previewRows.push({
+          rowNumber: row.rowNumber,
+          action: 'update',
+          materialClass,
+          materialCode: row.spec.materialCode,
+          materialName: row.spec.materialName,
+          supplierRef: row.spec.supplierRef || undefined,
+        });
+
+        if (!input.dryRun) {
+          let preservedAssetIds: string[] = [];
+          try {
+            const prevSpec = JSON.parse(existing.spec_json) as { supportingAssetIds?: string[] };
+            preservedAssetIds = (prevSpec.supportingAssetIds ?? []).filter(isLibraryAssetId);
+          } catch {
+            preservedAssetIds = [];
+          }
+          const nextSpec = {
+            ...row.spec,
+            materialClass,
+            supportingAssetIds: preservedAssetIds,
+          };
+          const nextVersion = Number(existing.version) + 1;
+          statements.push(
+            this.driver
+              .prepare(
+                `UPDATE library_materials
+                 SET material_class = ?,
+                     material_code = ?,
+                     material_name = ?,
+                     version = ?,
+                     is_archived = 0,
+                     spec_json = ?,
+                     updated_by_user_id = ?,
+                     updated_at = ?
+                 WHERE id = ? AND organization_id = ?`,
+              )
+              .bind(
+                materialClass,
+                nextSpec.materialCode.trim(),
+                nextSpec.materialName.trim(),
+                nextVersion,
+                JSON.stringify(nextSpec),
+                actor.userId,
+                nowIso,
+                existing.id,
+                actor.organizationId,
+              ),
+          );
+        }
+      } else {
+        createdCount += 1;
+        const newId = `libmat_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        createdIds.push(newId);
+        previewRows.push({
+          rowNumber: row.rowNumber,
+          action: 'create',
+          materialClass,
+          materialCode: row.spec.materialCode,
+          materialName: row.spec.materialName,
+          supplierRef: row.spec.supplierRef || undefined,
+        });
+
+        if (!input.dryRun) {
+          const nextSpec = {
+            ...row.spec,
+            materialClass,
+            supportingAssetIds: [],
+          };
+          statements.push(
+            this.driver
+              .prepare(
+                `INSERT INTO library_materials (
+                  id, organization_id, material_class, material_code, material_name,
+                  version, is_archived, spec_json, created_by_user_id, updated_by_user_id,
+                  created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?)`,
+              )
+              .bind(
+                newId,
+                actor.organizationId,
+                materialClass,
+                nextSpec.materialCode.trim(),
+                nextSpec.materialName.trim(),
+                JSON.stringify(nextSpec),
+                actor.userId,
+                actor.userId,
+                nowIso,
+                nowIso,
+              ),
+          );
+        }
+      }
+    }
+
+    previewRows.sort((a, b) => a.rowNumber - b.rowNumber);
+
+    if (!input.dryRun && statements.length > 0) {
+      await this.driver.batch(statements);
+      await this.recordEvent({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        organizationId: actor.organizationId,
+        action: 'library.materials_imported',
+        summary: `Imported ${createdCount} created, ${updatedCount} updated, ${skippedCount} skipped library materials from "${input.fileName}"`,
+        metadata: {
+          fileName: input.fileName,
+          duplicateStrategy: input.duplicateStrategy,
+          createdCount,
+          updatedCount,
+          skippedCount,
+          errorCount: parsed.errors.length,
+        },
+      });
+    }
+
+    return LibraryImportResultSchema.parse({
+      dryRun: input.dryRun,
+      headers: parsed.headers,
+      detectedMapping: parsed.detectedMapping,
+      totalRows: parsed.totalRows,
+      validRows: parsed.validRows.length,
+      createdCount,
+      updatedCount,
+      skippedCount,
+      errorCount: parsed.errors.length,
+      errors: parsed.errors,
+      previewRows,
+      createdIds: input.dryRun ? [] : createdIds,
+      updatedIds: input.dryRun ? [] : updatedIds,
+    });
+  }
+
   async createLibraryColorway(actor: ActorIdentity, input: CreateLibraryColorwayInput): Promise<LibraryColorwayRecord> {
-    this.assertNotFactory(actor, 'create brand library colorways');
-    if (actor.accountStatus && actor.accountStatus !== 'active') {
-      throw new AuthorizationError('Suspended or inactive accounts cannot create brand library colorways.');
+    if (!identityAccessService.canManageLibrary(actor)) {
+      throw new AuthorizationError('You do not have permission to create library colorways.');
     }
     const parsed = CreateLibraryColorwayInputSchema.parse(input);
+    const validatedAssets = await this.validateOrgLibraryAssetIds(actor.organizationId, parsed.spec.supportingAssetIds);
     const normalizedSpec = {
       ...parsed.spec,
       materialColorMappings: undefined,
       trimColorMappings: undefined,
       labDips: undefined,
-      supportingAssetIds: undefined,
+      supportingAssetIds: validatedAssets.length > 0 ? validatedAssets : undefined,
     };
     const nowIso = new Date().toISOString();
     const id = `libcw_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -8433,18 +8682,18 @@ export class SqliteTechPackStore
     id: string,
     input: UpdateLibraryColorwayInput,
   ): Promise<LibraryColorwayRecord> {
-    this.assertNotFactory(actor, 'update brand library colorways');
-    if (actor.accountStatus && actor.accountStatus !== 'active') {
-      throw new AuthorizationError('Suspended or inactive accounts cannot update brand library colorways.');
+    if (!identityAccessService.canManageLibrary(actor)) {
+      throw new AuthorizationError('You do not have permission to update library colorways.');
     }
     const existing = await this.getLibraryColorwayRow(actor, id);
     const parsed = UpdateLibraryColorwayInputSchema.parse(input);
+    const validatedAssets = await this.validateOrgLibraryAssetIds(actor.organizationId, parsed.spec.supportingAssetIds);
     const normalizedSpec = {
       ...parsed.spec,
       materialColorMappings: undefined,
       trimColorMappings: undefined,
       labDips: undefined,
-      supportingAssetIds: undefined,
+      supportingAssetIds: validatedAssets.length > 0 ? validatedAssets : undefined,
     };
     const nextVersion = Number(existing.version) + 1;
     const nowIso = new Date().toISOString();

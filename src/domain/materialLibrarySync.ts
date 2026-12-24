@@ -1,11 +1,12 @@
 import { inferMaterialClass, syncBomEntriesFromMaterials } from './bomSyncEngine';
-import type {
-  LibraryColorwayRecord,
-  LibraryColorwaySpec,
-  LibraryMaterialRecord,
-  LibraryMaterialSpec,
-  LibraryPomRecord,
-  LibraryPomSpec,
+import {
+  isLibraryAssetId,
+  type LibraryColorwayRecord,
+  type LibraryColorwaySpec,
+  type LibraryMaterialRecord,
+  type LibraryMaterialSpec,
+  type LibraryPomRecord,
+  type LibraryPomSpec,
 } from './materialLibrarySchemas';
 import { normalizeMaterialCode } from './materialReferences';
 import { measurementCodeKey, nextUnusedMeasurementCode } from './measurementCodes';
@@ -18,6 +19,24 @@ import {
   type TechPackProject,
 } from './schemas';
 
+function uniqueStrings(ids: readonly string[] | undefined): string[] {
+  if (!ids || ids.length === 0) return [];
+  return Array.from(new Set(ids.filter((id) => id.trim().length > 0)));
+}
+
+function extractLibraryAssetIds(ids: readonly string[] | undefined): string[] {
+  return uniqueStrings(ids).filter(isLibraryAssetId);
+}
+
+function mergeLibraryAndProjectAssetIds(
+  libraryIds: readonly string[] | undefined,
+  localIds: readonly string[] | undefined,
+): string[] {
+  const fromLibrary = extractLibraryAssetIds(libraryIds);
+  const projectLocalOnly = uniqueStrings(localIds).filter((id) => !isLibraryAssetId(id));
+  return uniqueStrings([...fromLibrary, ...projectLocalOnly]);
+}
+
 /**
  * Only working drafts (`draft` and `in_progress`) are eligible for library propagation.
  * Submitted, reviewed, and archived styles are strictly skipped.
@@ -27,7 +46,8 @@ export function isProjectEligibleForPropagation(project: Pick<TechPackProject, '
 }
 
 /**
- * Extracts a clean reusable library material spec from a project's `MaterialSpec`.
+ * Extracts a clean reusable library material spec from a project's `MaterialSpec`,
+ * retaining organization-scoped library swatch asset IDs while stripping project-local assets.
  */
 export function extractLibraryMaterialSpec(material: MaterialSpec): LibraryMaterialSpec {
   const {
@@ -40,12 +60,13 @@ export function extractLibraryMaterialSpec(material: MaterialSpec): LibraryMater
   return {
     ...rest,
     materialClass: inferMaterialClass(material),
-    supportingAssetIds: [],
+    supportingAssetIds: extractLibraryAssetIds(material.supportingAssetIds),
   };
 }
 
 /**
- * Extracts a clean reusable library colorway spec from a project's `ColorwayVariant`.
+ * Extracts a clean reusable library colorway spec from a project's `ColorwayVariant`,
+ * retaining organization-scoped library swatch asset IDs while stripping project-local assets.
  */
 export function extractLibraryColorwaySpec(colorway: ColorwayVariant): LibraryColorwaySpec {
   const {
@@ -56,11 +77,13 @@ export function extractLibraryColorwaySpec(colorway: ColorwayVariant): LibraryCo
     materialColorMappings: _matMap,
     trimColorMappings: _trimMap,
     labDips: _labDips,
-    supportingAssetIds: _assets,
+    supportingAssetIds,
     ...rest
   } = colorway;
+  const libAssets = extractLibraryAssetIds(supportingAssetIds);
   return {
     ...rest,
+    ...(libAssets.length > 0 ? { supportingAssetIds: libAssets } : {}),
   };
 }
 
@@ -117,7 +140,7 @@ export function instantiateMaterialFromLibrary(
     id: `${idPrefix}_${Date.now()}_${existing.length + 1}`,
     materialCode,
     materialClass: libraryItem.materialClass,
-    supportingAssetIds: [],
+    supportingAssetIds: extractLibraryAssetIds(libraryItem.spec.supportingAssetIds),
     libraryItemId: libraryItem.id,
     libraryVersion: libraryItem.version,
     syncMode,
@@ -147,10 +170,12 @@ export function instantiateColorwayFromLibrary(
 ): { project: TechPackProject; created: ColorwayVariant } {
   const existing = project.colorways ?? [];
   const code = allocateUniqueColorwayCode(existing, libraryItem.spec.code);
+  const libAssets = extractLibraryAssetIds(libraryItem.spec.supportingAssetIds);
   const created: ColorwayVariant = {
     ...libraryItem.spec,
     id: `cw_${Date.now()}_${existing.length + 1}`,
     code,
+    ...(libAssets.length > 0 ? { supportingAssetIds: libAssets } : {}),
     libraryItemId: libraryItem.id,
     libraryVersion: libraryItem.version,
     syncMode,
@@ -168,7 +193,8 @@ export function instantiateColorwayFromLibrary(
 
 /**
  * Applies an updated brand library material spec to a linked project material,
- * preserving project-local `id`, `materialCode`, `supportingAssetIds`, and `threeDMaterial`.
+ * preserving project-local `id`, `materialCode`, project-local attachments, and `threeDMaterial`
+ * while syncing updated library swatch asset IDs.
  */
 export function applyLibraryMaterialToLinkedItem(
   localMaterial: MaterialSpec,
@@ -180,7 +206,10 @@ export function applyLibraryMaterialToLinkedItem(
     id: localMaterial.id,
     materialCode: localMaterial.materialCode,
     materialClass: libraryItem.materialClass,
-    supportingAssetIds: localMaterial.supportingAssetIds,
+    supportingAssetIds: mergeLibraryAndProjectAssetIds(
+      libraryItem.spec.supportingAssetIds,
+      localMaterial.supportingAssetIds,
+    ),
     threeDMaterial: localMaterial.threeDMaterial,
     libraryItemId: libraryItem.id,
     libraryVersion: libraryItem.version,
@@ -190,12 +219,17 @@ export function applyLibraryMaterialToLinkedItem(
 
 /**
  * Applies an updated brand library colorway spec to a linked project colorway,
- * preserving project-local `id`, `code`, mappings, `labDips`, and `supportingAssetIds`.
+ * preserving project-local `id`, `code`, mappings, `labDips`, and project-local attachments
+ * while syncing updated library swatch asset IDs.
  */
 export function applyLibraryColorwayToLinkedItem(
   localColorway: ColorwayVariant,
   libraryItem: LibraryColorwayRecord,
 ): ColorwayVariant {
+  const mergedAssets = mergeLibraryAndProjectAssetIds(
+    libraryItem.spec.supportingAssetIds,
+    localColorway.supportingAssetIds,
+  );
   return {
     ...localColorway,
     ...libraryItem.spec,
@@ -204,7 +238,7 @@ export function applyLibraryColorwayToLinkedItem(
     materialColorMappings: localColorway.materialColorMappings,
     trimColorMappings: localColorway.trimColorMappings,
     labDips: localColorway.labDips,
-    supportingAssetIds: localColorway.supportingAssetIds,
+    ...(mergedAssets.length > 0 ? { supportingAssetIds: mergedAssets } : { supportingAssetIds: undefined }),
     libraryItemId: libraryItem.id,
     libraryVersion: libraryItem.version,
     syncMode: 'linked',

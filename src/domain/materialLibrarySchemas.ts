@@ -14,9 +14,12 @@ const LibraryItemTypeSchema = z.enum(['material', 'colorway', 'pom']);
 export type LibraryItemType = z.infer<typeof LibraryItemTypeSchema>;
 
 /**
- * Brand-scoped reusable asset stored in `library_assets` (e.g., How-to-Measure sketches).
- * Scoped to `organizationId` so deleting a single project never breaks shared HTM sketches.
+ * Brand-scoped reusable asset stored in `library_assets` (e.g., How-to-Measure sketches and material swatches).
+ * Scoped to `organizationId` so deleting a single project never breaks shared library assets.
  */
+const LibraryAssetKindSchema = z.enum(['htm_sketch', 'material_swatch']);
+export type LibraryAssetKind = z.infer<typeof LibraryAssetKindSchema>;
+
 export const LibraryAssetRecordSchema = z.object({
   id: z.string().min(1),
   organizationId: z.string().min(1),
@@ -28,7 +31,7 @@ export const LibraryAssetRecordSchema = z.object({
   sizeBytes: z.number().int().min(0),
   sha256Hex: z.string().min(1),
   r2ObjectKey: z.string().min(1),
-  assetKind: z.enum(['htm_sketch']).default('htm_sketch'),
+  assetKind: LibraryAssetKindSchema.default('htm_sketch'),
   sanitizedSvgApplied: z.boolean().default(false),
   createdAt: z.string(),
 });
@@ -209,3 +212,44 @@ const PropagateLibraryItemResultSchema = z.object({
   ),
 });
 export type PropagateLibraryItemResult = z.infer<typeof PropagateLibraryItemResultSchema>;
+
+export { isLibraryAssetId, LIBRARY_ASSET_ID_PREFIX } from './projectHelpers';
+
+export const LibraryImportDuplicateStrategySchema = z.enum(['skip', 'update']);
+export type LibraryImportDuplicateStrategy = z.infer<typeof LibraryImportDuplicateStrategySchema>;
+
+const LibraryImportRowErrorSchema = z.object({
+  rowNumber: z.number().int().min(1),
+  materialCode: z.string().optional(),
+  field: z.string().optional(),
+  message: z.string(),
+});
+export type LibraryImportRowError = z.infer<typeof LibraryImportRowErrorSchema>;
+
+const LibraryImportPreviewRowSchema = z.object({
+  rowNumber: z.number().int().min(1),
+  action: z.enum(['create', 'update', 'skip', 'error']),
+  materialClass: MaterialClassSchema,
+  materialCode: z.string(),
+  materialName: z.string(),
+  supplierRef: z.string().optional(),
+  error: z.string().optional(),
+});
+export type LibraryImportPreviewRow = z.infer<typeof LibraryImportPreviewRowSchema>;
+
+export const LibraryImportResultSchema = z.object({
+  dryRun: z.boolean(),
+  headers: z.array(z.string()),
+  detectedMapping: z.record(z.string(), z.string()),
+  totalRows: z.number().int().min(0),
+  validRows: z.number().int().min(0),
+  createdCount: z.number().int().min(0),
+  updatedCount: z.number().int().min(0),
+  skippedCount: z.number().int().min(0),
+  errorCount: z.number().int().min(0),
+  errors: z.array(LibraryImportRowErrorSchema),
+  previewRows: z.array(LibraryImportPreviewRowSchema),
+  createdIds: z.array(z.string()),
+  updatedIds: z.array(z.string()),
+});
+export type LibraryImportResult = z.infer<typeof LibraryImportResultSchema>;

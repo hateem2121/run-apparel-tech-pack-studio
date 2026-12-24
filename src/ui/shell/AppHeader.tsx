@@ -6,7 +6,15 @@ import { THEME } from '../copy/terms';
 import { parseThemeChoice, THEME_OPTIONS, useThemeChoice } from '../theme/themePreference';
 
 export type NavPlace =
-  'workspace' | 'templates' | 'active_spec' | 'review_queue' | 'access' | 'audit' | 'architecture' | 'account';
+  | 'workspace'
+  | 'templates'
+  | 'materials'
+  | 'active_spec'
+  | 'review_queue'
+  | 'access'
+  | 'audit'
+  | 'architecture'
+  | 'account';
 
 export type AppHeaderProps = {
   activeNav: NavPlace;
@@ -56,9 +64,9 @@ function NavLink({
         event.preventDefault();
         onGo(place);
       }}
-      className={`relative inline-flex min-h-11 items-center whitespace-nowrap rounded-button px-2.5 text-label outline-hidden hover:text-text focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus xl:px-3 ${
+      className={`relative inline-flex min-h-11 items-center whitespace-nowrap rounded-button px-2 text-label outline-hidden hover:text-text focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus xl:px-3 ${
         isCurrent
-          ? 'font-semibold text-text after:absolute after:inset-x-3 after:bottom-1.5 after:h-[3px] after:rounded-full after:bg-volt'
+          ? 'font-semibold text-text after:absolute after:inset-x-2 after:bottom-1.5 after:h-[3px] after:rounded-full after:bg-volt xl:after:inset-x-3'
           : 'text-muted'
       }`}
     >
@@ -136,9 +144,14 @@ export function AppHeader(props: AppHeaderProps) {
         Projects
       </NavLink>
       {canUseTemplates && (
-        <NavLink place="templates" activeNav={activeNav} hrefFor={hrefFor} onGo={go}>
-          Templates
-        </NavLink>
+        <>
+          <NavLink place="templates" activeNav={activeNav} hrefFor={hrefFor} onGo={go}>
+            Templates
+          </NavLink>
+          <NavLink place="materials" activeNav={activeNav} hrefFor={hrefFor} onGo={go}>
+            Materials
+          </NavLink>
+        </>
       )}
       <NavLink place="active_spec" activeNav={activeNav} hrefFor={hrefFor} onGo={go}>
         Editor
@@ -166,9 +179,9 @@ export function AppHeader(props: AppHeaderProps) {
               size="small"
               aria-current={adminIsCurrent ? 'page' : undefined}
               data-testid="btn-admin-tools"
-              className={`relative whitespace-nowrap ${
+              className={`relative whitespace-nowrap lg:gap-1 lg:px-2 xl:gap-2 xl:px-3 ${
                 adminIsCurrent
-                  ? 'font-semibold text-text after:absolute after:inset-x-3 after:bottom-1.5 after:h-[3px] after:rounded-full after:bg-volt'
+                  ? 'font-semibold text-text after:absolute after:inset-x-2 after:bottom-1.5 after:h-[3px] after:rounded-full after:bg-volt xl:after:inset-x-3'
                   : 'text-muted'
               }`}
             >
@@ -235,7 +248,7 @@ export function AppHeader(props: AppHeaderProps) {
             size="small"
             aria-label={THEME.menuLabel}
             data-testid="btn-theme-menu"
-            className="whitespace-nowrap"
+            className="whitespace-nowrap lg:px-0 2xl:px-3"
           >
             <SunMoon aria-hidden className="size-4 shrink-0" />
             <span className="lg:hidden 2xl:inline">{THEME.menuLabel}</span>
@@ -251,7 +264,7 @@ export function AppHeader(props: AppHeaderProps) {
           setMenuOpen(false);
           onOpenHelp();
         }}
-        className="whitespace-nowrap"
+        className="whitespace-nowrap lg:px-0 2xl:px-3"
       >
         <HelpCircle aria-hidden className="size-4 shrink-0" />
         <span className="lg:hidden 2xl:inline">Support</span>
@@ -322,7 +335,7 @@ export function AppHeader(props: AppHeaderProps) {
 
   return (
     <header data-testid="app-header" className="relative z-30 bg-surface font-display text-text pt-safe px-safe">
-      <div className="flex min-h-14 items-center gap-2 px-4 py-1.5 lg:min-h-16 lg:gap-2 lg:px-4 lg:py-2 xl:gap-4 xl:px-6">
+      <div className="flex min-h-14 items-center gap-2 px-4 py-1.5 lg:min-h-16 lg:gap-1.5 lg:px-3 lg:py-2 xl:gap-4 xl:px-6">
         <a
           href="/"
           onClick={(event) => {
@@ -341,15 +354,20 @@ export function AppHeader(props: AppHeaderProps) {
         <div
           ref={menuRef}
           id="studio-menu"
-          className={`${menuOpen ? 'flex' : 'hidden'} absolute inset-x-0 top-full max-h-[calc(100dvh-4rem)] flex-col gap-2 overflow-y-auto bg-surface px-4 pb-4 shadow-lg lg:static lg:flex lg:max-h-none lg:flex-1 lg:flex-row lg:items-center lg:overflow-visible lg:bg-transparent lg:p-0 lg:shadow-none`}
+          className={`${menuOpen ? 'flex' : 'hidden'} absolute inset-x-0 top-full max-h-[calc(100dvh-4rem)] flex-col gap-2 overflow-y-auto bg-surface px-4 pb-4 shadow-lg lg:static lg:flex lg:max-h-none lg:min-w-0 lg:flex-1 lg:flex-row lg:items-center lg:overflow-visible lg:bg-transparent lg:p-0 lg:shadow-none`}
         >
-          <nav aria-label="Primary Navigation" className="flex flex-col lg:flex-row lg:items-center lg:gap-1">
+          <nav
+            aria-label="Primary Navigation"
+            className="flex flex-col lg:flex-row lg:items-center lg:gap-0.5 xl:gap-1"
+          >
             {links}
           </nav>
-          <div className="flex flex-wrap items-center gap-1 lg:ml-auto lg:flex-nowrap">{actions}</div>
+          <div className="flex flex-wrap items-center gap-1 lg:ml-auto lg:min-w-0 lg:flex-nowrap lg:gap-0.5 xl:gap-1">
+            {actions}
+          </div>
         </div>
 
-        <div className="ml-auto flex items-center gap-1 lg:ml-0">
+        <div className="ml-auto flex shrink-0 items-center gap-1 lg:ml-0">
           {onNewPack && (
             // On narrow phones the button shows "+ New"; its name stays "New tech pack".
             <Button
@@ -357,11 +375,11 @@ export function AppHeader(props: AppHeaderProps) {
               size="small"
               onPress={onNewPack}
               aria-label="New tech pack"
-              className="whitespace-nowrap"
+              className="whitespace-nowrap lg:px-2.5 xl:px-3"
             >
               <Plus aria-hidden className="size-5 sm:hidden" />
               <span>
-                New<span className="hidden sm:inline">&nbsp;tech pack</span>
+                New<span className="hidden sm:inline lg:hidden xl:inline">&nbsp;tech pack</span>
               </span>
             </Button>
           )}

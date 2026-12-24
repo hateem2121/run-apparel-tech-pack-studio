@@ -16,6 +16,7 @@ import { StatusMessage } from '../../components/StatusMessage';
 import { Tab, TabList, TabPanel, Tabs } from '../../components/Tabs';
 import { TechnicalDetailsDisclosure } from '../../components/TechnicalDetailsDisclosure';
 import { MATERIALS_STEP } from '../../copy/terms';
+import { getPrimarySwatchAssetId, resolveSwatchAssetUrl } from '../../materials/SwatchUploader';
 import {
   type ConsumeFocusTarget,
   focusElementSafely,
@@ -290,6 +291,7 @@ export function MaterialsStep({
                       ? mat.customLayerLabel
                       : GARMENT_LAYER_LABELS[mat.garmentLayer]
                     : MATERIAL_TYPE_NAMES[mat.materialType];
+                  const swatchId = getPrimarySwatchAssetId(mat.supportingAssetIds);
 
                   return (
                     <li
@@ -309,36 +311,46 @@ export function MaterialsStep({
                         highlightedEntityId === mat.id ? VALIDATION_HIGHLIGHT_RING : ''
                       }`}
                     >
-                      <div className="flex flex-col gap-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="rounded-chip bg-wash px-2 py-0.5 text-micro font-semibold text-muted">
-                            {layerLabel}
-                          </span>
-                          <span className="font-mono text-meta text-muted">{mat.materialCode}</span>
-                          {mat.libraryItemId && mat.syncMode !== 'detached' && (
-                            <span
-                              className="inline-flex items-center gap-1 rounded-chip bg-accent/15 px-2 py-0.5 font-mono text-micro font-semibold text-accent"
-                              data-testid="badge-library-linked"
-                            >
-                              <Link2 aria-hidden className="size-3.5" />
-                              Linked · v{mat.libraryVersion ?? 1}
+                      <div className="flex items-start gap-3">
+                        {swatchId && (
+                          <img
+                            src={resolveSwatchAssetUrl(swatchId)}
+                            alt={`${mat.materialName} swatch`}
+                            className="size-16 shrink-0 rounded-button border border-line object-cover"
+                            data-testid={`editor-fabric-swatch-${mat.materialCode}`}
+                          />
+                        )}
+                        <div className="flex min-w-0 flex-1 flex-col gap-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="rounded-chip bg-wash px-2 py-0.5 text-micro font-semibold text-muted">
+                              {layerLabel}
                             </span>
-                          )}
-                          {mat.syncMode === 'detached' && (
-                            <span
-                              className="inline-flex items-center gap-1 rounded-chip bg-wash px-2 py-0.5 text-micro font-semibold text-muted"
-                              data-testid="badge-library-detached"
-                            >
-                              <Unlink aria-hidden className="size-3.5" />
-                              Local copy
-                            </span>
-                          )}
+                            <span className="font-mono text-meta text-muted">{mat.materialCode}</span>
+                            {mat.libraryItemId && mat.syncMode !== 'detached' && (
+                              <span
+                                className="inline-flex items-center gap-1 rounded-chip bg-accent/15 px-2 py-0.5 font-mono text-micro font-semibold text-accent"
+                                data-testid="badge-library-linked"
+                              >
+                                <Link2 aria-hidden className="size-3.5" />
+                                Linked · v{mat.libraryVersion ?? 1}
+                              </span>
+                            )}
+                            {mat.syncMode === 'detached' && (
+                              <span
+                                className="inline-flex items-center gap-1 rounded-chip bg-wash px-2 py-0.5 text-micro font-semibold text-muted"
+                                data-testid="badge-library-detached"
+                              >
+                                <Unlink aria-hidden className="size-3.5" />
+                                Local copy
+                              </span>
+                            )}
+                          </div>
+                          <p className="font-semibold text-body [overflow-wrap:anywhere]">{mat.materialName}</p>
+                          <p className="text-label text-muted [overflow-wrap:anywhere]">
+                            {MATERIAL_TYPE_NAMES[mat.materialType]} · {weightLine}
+                          </p>
+                          <p className="text-label text-muted [overflow-wrap:anywhere]">{fibreLine}</p>
                         </div>
-                        <p className="font-semibold text-body [overflow-wrap:anywhere]">{mat.materialName}</p>
-                        <p className="text-label text-muted [overflow-wrap:anywhere]">
-                          {MATERIAL_TYPE_NAMES[mat.materialType]} · {weightLine}
-                        </p>
-                        <p className="text-label text-muted [overflow-wrap:anywhere]">{fibreLine}</p>
                       </div>
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <StatusChip
@@ -459,38 +471,48 @@ export function MaterialsStep({
                         highlightedEntityId === trim.id ? VALIDATION_HIGHLIGHT_RING : ''
                       }`}
                     >
-                      <div className="flex flex-col gap-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="rounded-chip bg-wash px-2 py-0.5 text-micro font-semibold text-muted">
-                            {kindLabel}
-                          </span>
-                          <span className="font-mono text-meta text-muted">{trim.materialCode}</span>
-                          {trim.libraryItemId && trim.syncMode !== 'detached' && (
-                            <span
-                              className="inline-flex items-center gap-1 rounded-chip bg-accent/15 px-2 py-0.5 font-mono text-micro font-semibold text-accent"
-                              data-testid="badge-library-linked"
-                            >
-                              <Link2 aria-hidden className="size-3.5" />
-                              Linked · v{trim.libraryVersion ?? 1}
+                      <div className="flex items-start gap-3">
+                        {getPrimarySwatchAssetId(trim.supportingAssetIds) && (
+                          <img
+                            src={resolveSwatchAssetUrl(getPrimarySwatchAssetId(trim.supportingAssetIds) ?? '')}
+                            alt={`${trim.materialName} swatch`}
+                            className="size-16 shrink-0 rounded-button border border-line object-cover"
+                            data-testid={`editor-trim-swatch-${trim.materialCode}`}
+                          />
+                        )}
+                        <div className="flex min-w-0 flex-1 flex-col gap-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="rounded-chip bg-wash px-2 py-0.5 text-micro font-semibold text-muted">
+                              {kindLabel}
                             </span>
-                          )}
-                          {trim.syncMode === 'detached' && (
-                            <span
-                              className="inline-flex items-center gap-1 rounded-chip bg-wash px-2 py-0.5 text-micro font-semibold text-muted"
-                              data-testid="badge-library-detached"
-                            >
-                              <Unlink aria-hidden className="size-3.5" />
-                              Local copy
-                            </span>
+                            <span className="font-mono text-meta text-muted">{trim.materialCode}</span>
+                            {trim.libraryItemId && trim.syncMode !== 'detached' && (
+                              <span
+                                className="inline-flex items-center gap-1 rounded-chip bg-accent/15 px-2 py-0.5 font-mono text-micro font-semibold text-accent"
+                                data-testid="badge-library-linked"
+                              >
+                                <Link2 aria-hidden className="size-3.5" />
+                                Linked · v{trim.libraryVersion ?? 1}
+                              </span>
+                            )}
+                            {trim.syncMode === 'detached' && (
+                              <span
+                                className="inline-flex items-center gap-1 rounded-chip bg-wash px-2 py-0.5 text-micro font-semibold text-muted"
+                                data-testid="badge-library-detached"
+                              >
+                                <Unlink aria-hidden className="size-3.5" />
+                                Local copy
+                              </span>
+                            )}
+                          </div>
+                          <p className="font-semibold text-body [overflow-wrap:anywhere]">{trim.materialName}</p>
+                          <p className="text-label text-muted [overflow-wrap:anywhere]">
+                            {trim.placementUsage || 'Placement not set'}
+                          </p>
+                          {specBits.length > 0 && (
+                            <p className="text-compact text-muted [overflow-wrap:anywhere]">{specBits.join(' · ')}</p>
                           )}
                         </div>
-                        <p className="font-semibold text-body [overflow-wrap:anywhere]">{trim.materialName}</p>
-                        <p className="text-label text-muted [overflow-wrap:anywhere]">
-                          {trim.placementUsage || 'Placement not set'}
-                        </p>
-                        {specBits.length > 0 && (
-                          <p className="text-compact text-muted [overflow-wrap:anywhere]">{specBits.join(' · ')}</p>
-                        )}
                       </div>
                       <div className="flex flex-wrap items-center justify-end gap-1.5">
                         {!isReadOnly && (
@@ -587,11 +609,19 @@ export function MaterialsStep({
                         }`}
                       >
                         <div className="flex items-start gap-3">
-                          <span
-                            aria-hidden
-                            className="mt-1 size-8 shrink-0 rounded-chip border border-line bg-wash"
-                            style={colour.hexPreview ? { backgroundColor: colour.hexPreview } : undefined}
-                          />
+                          {getPrimarySwatchAssetId(colour.supportingAssetIds) ? (
+                            <img
+                              src={resolveSwatchAssetUrl(getPrimarySwatchAssetId(colour.supportingAssetIds) ?? '')}
+                              alt={`${colour.name} swatch`}
+                              className="mt-1 size-10 shrink-0 rounded-chip border border-line object-cover"
+                            />
+                          ) : (
+                            <span
+                              aria-hidden
+                              className="mt-1 size-8 shrink-0 rounded-chip border border-line bg-wash"
+                              style={colour.hexPreview ? { backgroundColor: colour.hexPreview } : undefined}
+                            />
+                          )}
                           <div className="min-w-0 flex-1 flex flex-col gap-1">
                             <div className="flex flex-wrap items-center gap-2">
                               <p className="font-semibold text-body [overflow-wrap:anywhere]">

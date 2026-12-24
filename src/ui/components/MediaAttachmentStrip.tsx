@@ -1,5 +1,6 @@
 import { FileText, ImagePlus, Trash2, ZoomIn } from 'lucide-react';
 import { type DragEvent, lazy, Suspense, useRef, useState } from 'react';
+import { isLibraryAssetId } from '../../domain/projectHelpers';
 import type { ProjectAssetCategory } from '../../domain/schemas';
 import { techPackApiClient } from '../../services/apiClient';
 import { MAX_FILE_BYTES, resolveUploadMimeType } from '../../services/browserUpload';
@@ -144,7 +145,9 @@ export function MediaAttachmentStrip({
       {assetIds.length > 0 && (
         <ul className="flex flex-wrap gap-3">
           {assetIds.map((assetId, idx) => {
-            const url = `/api/v1/assets/${encodeURIComponent(assetId)}/download`;
+            const url = isLibraryAssetId(assetId)
+              ? `/api/v1/library/assets/${encodeURIComponent(assetId)}`
+              : `/api/v1/assets/${encodeURIComponent(assetId)}/download`;
             const isNonImage = Boolean(nonImageIds[assetId]);
             return (
               <li key={assetId} className="flex flex-col items-center gap-1.5 rounded-card bg-raised p-2">
@@ -212,28 +215,33 @@ export function MediaAttachmentStrip({
               if (!open) setLightboxAssetId(null);
             }}
           >
-            {(close) => (
-              <div className="flex flex-col gap-4">
-                <img
-                  src={`/api/v1/assets/${encodeURIComponent(lightboxAssetId)}/download`}
-                  alt={label}
-                  className="max-h-[70dvh] w-full rounded-card bg-wash object-contain"
-                />
-                <div className="flex justify-between gap-2">
-                  <a
-                    href={`/api/v1/assets/${encodeURIComponent(lightboxAssetId)}/download`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex min-h-11 items-center rounded-button border border-line-control bg-raised px-4 text-label font-semibold text-text"
-                  >
-                    Download original
-                  </a>
-                  <Button variant="primary" onPress={close}>
-                    Close
-                  </Button>
+            {(close) => {
+              const lightboxUrl = isLibraryAssetId(lightboxAssetId)
+                ? `/api/v1/library/assets/${encodeURIComponent(lightboxAssetId)}`
+                : `/api/v1/assets/${encodeURIComponent(lightboxAssetId)}/download`;
+              return (
+                <div className="flex flex-col gap-4">
+                  <img
+                    src={lightboxUrl}
+                    alt={label}
+                    className="max-h-[70dvh] w-full rounded-card bg-wash object-contain"
+                  />
+                  <div className="flex justify-between gap-2">
+                    <a
+                      href={lightboxUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex min-h-11 items-center rounded-button border border-line-control bg-raised px-4 text-label font-semibold text-text"
+                    >
+                      Download original
+                    </a>
+                    <Button variant="primary" onPress={close}>
+                      Close
+                    </Button>
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            }}
           </LazyDialog>
         </Suspense>
       )}
