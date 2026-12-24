@@ -1392,12 +1392,15 @@ interface PdfImageGalleryItemModel {
   assetId: string;
   caption: string;
   subcaption?: string;
+  annotations?: PhotoAnnotation[];
 }
 
 interface PdfImageGalleryBlockModel {
   kind: 'image_gallery';
   title: string;
   items: PdfImageGalleryItemModel[];
+  columns?: 1 | 2 | 3;
+  imageBoxHeightPt?: number;
 }
 
 const drawingAnnotationLabels: Record<ResolvedDrawingCalloutLegendEntry['annotationKind'], string> = {
@@ -3503,7 +3506,7 @@ export function buildTypedDocumentLayoutModel(
             kind: 'table',
             tableTitle: preparePdfText(`Photo callout legend, round ${latest.roundNumber} (${calloutRows.length})`),
             tableSubtitle:
-              'Normalized photo coordinates (0-100%) matching the interactive markup markers in the studio.',
+              'Numbered markers match the callout pins and arrows drawn on each sample photo below (0-100% photo coordinates).',
             columns: [
               { key: 'photo', header: 'Photo', widthPt: contentWidthPt * 0.24, align: 'left', isRowHeader: true },
               { key: 'num', header: '#', widthPt: contentWidthPt * 0.07, align: 'left', isMonospace: true },
@@ -3624,25 +3627,29 @@ export function buildTypedDocumentLayoutModel(
         });
       }
       if (latest) {
-        const sampleImages = [
+        const sampleImages: PdfImageGalleryItemModel[] = [
           ...(latest.photoAssetIds ?? []).map((assetId) => ({
             assetId,
             caption: `Sample Round ${latest.roundNumber}`,
             subcaption: `Size ${latest.sizeCode} · ${SAMPLE_STAGE_LABELS[latest.stage]}`,
+            annotations: latest.photoAnnotations?.[assetId],
           })),
           ...latest.comments.flatMap((c) =>
             (c.photoAssetIds ?? []).map((assetId) => ({
               assetId,
               caption: `Fit Comment · ${c.section || 'General'}`,
               subcaption: c.issue.slice(0, 48),
+              annotations: c.photoAnnotations?.[assetId],
             })),
           ),
         ];
         if (sampleImages.length > 0) {
+          const hasPhotoAnnotations = sampleImages.some((item) => (item.annotations?.length ?? 0) > 0);
           blocks.push({
             kind: 'image_gallery',
             title: `Sample & Fit Review Photos (Round ${latest.roundNumber})`,
             items: sampleImages,
+            ...(hasPhotoAnnotations ? { columns: 2 as const, imageBoxHeightPt: 180 } : {}),
           });
         }
       }
@@ -5014,10 +5021,10 @@ export async function renderTechPackPdfDocument(
           cursorY -= 8;
         }
       } else if (block.kind === 'image_gallery') {
-        const cols = 3;
+        const cols = block.columns ?? 3;
         const gapPt = 10;
         const cardW = (tracked.contentWidthPt - gapPt * (cols - 1)) / cols;
-        const imgBoxH = 92;
+        const imgBoxH = block.imageBoxHeightPt ?? 92;
         const cardH = imgBoxH + 34;
 
         if (cursorY - (cardH + 26) < tracked.contentBottomY) {
@@ -5062,13 +5069,162 @@ export async function renderTechPackPdfDocument(
               const fit = embeddedImg.scaleToFit(cardW - 12, imgBoxH - 8);
               const imgX = cardX + (cardW - fit.width) / 2;
               const imgY = cardY + 32 + (imgBoxH - fit.height) / 2;
-              tags.startFigure(tracked.page, preparePdfText(`${item.caption} (${bin?.fileName ?? 'image'})`));
+              const sortedAnnotations = item.annotations?.length
+                ? [...item.annotations].sort((a, b) => a.number - b.number)
+                : [];
+              const altSuffix =
+                sortedAnnotations.length > 0
+                  ? ` — ${sortedAnnotations.length} callout${sortedAnnotations.length === 1 ? '' : 's'}`
+                  : '';
+              tags.startFigure(
+                tracked.page,
+                preparePdfText(`${item.caption} (${bin?.fileName ?? 'image'})${altSuffix}`),
+              );
               tracked.page.drawImage(embeddedImg, {
                 x: imgX,
                 y: imgY,
                 width: fit.width,
                 height: fit.height,
               });
+              if (sortedAnnotations.length > 0) {
+                const clampToImageX = (value: number, pad = 0) => {
+                  const effPad = fit.width > pad * 2 ? pad : 0;
+                  return Math.max(imgX + effPad, Math.min(imgX + fit.width - effPad, value));
+                };
+                const clampToImageY = (value: number, pad = 0) => {
+                  const effPad = fit.height > pad * 2 ? pad : 0;
+                  return Math.max(imgY + effPad, Math.min(imgY + fit.height - effPad, value));
+                };
+                const markerColor = rgb(0.725, 0.11, 0.11);
+                const whiteColor = rgb(1, 1, 1);
+                const badgeRadius = 6.5;
+
+                tracked.page.pushOperators(
+                  pushGraphicsState(),
+                  moveTo(imgX, imgY),
+                  lineTo(imgX + fit.width, imgY),
+                  lineTo(imgX + fit.width, imgY + fit.height),
+                  lineTo(imgX, imgY + fit.height),
+                  closePath(),
+                  clip(),
+                  endPath(),
+                );
+                try {
+                  for (const ann of sortedAnnotations) {
+                    const rawAx = imgX + (ann.x / 100) * fit.width;
+                    const rawAy = imgY + ((100 - ann.y) / 100) * fit.height;
+                    const ax = clampToImageX(rawAx, badgeRadius);
+                    const ay = clampToImageY(rawAy, badgeRadius);
+
+                    if (ann.kind === 'arrow' && ann.x2 !== undefined && ann.y2 !== undefined) {
+                      const tx = clampToImageX(imgX + (ann.x2 / 100) * fit.width);
+                      const ty = clampToImageY(imgY + ((100 - ann.y2) / 100) * fit.height);
+
+                      // White contrast underlay for shaft
+                      markPdfDecoration(tracked.page, () =>
+                        tracked.page.drawLine({
+                          start: { x: ax, y: ay },
+                          end: { x: tx, y: ty },
+                          color: whiteColor,
+                          thickness: 2.8,
+                        }),
+                      );
+                      // Colored arrow shaft
+                      markPdfDecoration(tracked.page, () =>
+                        tracked.page.drawLine({
+                          start: { x: ax, y: ay },
+                          end: { x: tx, y: ty },
+                          color: markerColor,
+                          thickness: 1.4,
+                        }),
+                      );
+
+                      const dx = tx - ax;
+                      const dy = ty - ay;
+                      const segLen = Math.hypot(dx, dy);
+                      if (segLen > 5) {
+                        const ux = dx / segLen;
+                        const uy = dy / segLen;
+                        const arrowLen = 6;
+                        const arrowHalfW = 2.8;
+                        const bx = tx - ux * arrowLen;
+                        const by = ty - uy * arrowLen;
+                        const wx1 = bx - uy * arrowHalfW;
+                        const wy1 = by + ux * arrowHalfW;
+                        const wx2 = bx + uy * arrowHalfW;
+                        const wy2 = by - ux * arrowHalfW;
+
+                        markPdfDecoration(tracked.page, () => {
+                          tracked.page.drawLine({
+                            start: { x: tx, y: ty },
+                            end: { x: wx1, y: wy1 },
+                            color: whiteColor,
+                            thickness: 2.6,
+                          });
+                          tracked.page.drawLine({
+                            start: { x: tx, y: ty },
+                            end: { x: wx2, y: wy2 },
+                            color: whiteColor,
+                            thickness: 2.6,
+                          });
+                        });
+                        markPdfDecoration(tracked.page, () => {
+                          tracked.page.drawLine({
+                            start: { x: tx, y: ty },
+                            end: { x: wx1, y: wy1 },
+                            color: markerColor,
+                            thickness: 1.3,
+                          });
+                          tracked.page.drawLine({
+                            start: { x: tx, y: ty },
+                            end: { x: wx2, y: wy2 },
+                            color: markerColor,
+                            thickness: 1.3,
+                          });
+                        });
+                      } else {
+                        markPdfDecoration(tracked.page, () =>
+                          tracked.page.drawEllipse({
+                            x: tx,
+                            y: ty,
+                            xScale: 2.2,
+                            yScale: 2.2,
+                            color: markerColor,
+                            borderColor: whiteColor,
+                            borderWidth: 0.8,
+                          }),
+                        );
+                      }
+                    }
+
+                    // Numbered circular callout badge (pin or arrow tail)
+                    markPdfDecoration(tracked.page, () =>
+                      tracked.page.drawEllipse({
+                        x: ax,
+                        y: ay,
+                        xScale: badgeRadius,
+                        yScale: badgeRadius,
+                        color: markerColor,
+                        borderColor: whiteColor,
+                        borderWidth: 1.0,
+                      }),
+                    );
+
+                    const pinStr = String(ann.number);
+                    const pinFontSize = 6.8;
+                    const pinWidth = measurePdfText(fontMonoBold, pinStr, pinFontSize);
+                    drawPdfText(tracked.page, pinStr, {
+                      x: ax - pinWidth / 2,
+                      y: ay - 2.4,
+                      size: pinFontSize,
+                      font: fontMonoBold,
+                      color: whiteColor,
+                    });
+                  }
+                } finally {
+                  tracked.page.pushOperators(popGraphicsState());
+                }
+              }
               tags.endFigure(tracked.page);
             } else {
               // Non-raster production file (.ai, .eps, .dst, .psd, .pdf, .svg) renders a clean callout card

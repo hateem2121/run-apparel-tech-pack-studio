@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { PDFDict, PDFDocument, PDFName } from 'pdf-lib';
 import { scrubDeletedAssetReferences } from '../domain/assetReferences';
 import { createFictionalDemoProjectFixture } from '../domain/manufacturingEngine';
 import {
@@ -846,6 +847,109 @@ test('the factory PDF prints multi-size measurement matrices and numbered photo 
   assert.match(text, /Photo callout legend, round 1/);
   assert.match(text, /Collar gaping/);
   assert.match(text, /Rotate sleeve pitch/);
+});
+
+test('the factory PDF renders vector pin and arrow overlays on embedded sample photos while preserving PDF/UA structure', async () => {
+  // Minimal valid 1x1 PNG raster image for embedding
+  const samplePngBytes = new Uint8Array(
+    Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64',
+    ),
+  );
+  let project = jacket();
+  const round = createSampleRound(
+    project,
+    { stage: 'fit', sizeCode: 'M', factoryName: 'Line 2' },
+    'usr_staff_01',
+    NOW,
+    ids,
+  );
+  const annotatedRound: SampleRound = {
+    ...round,
+    photoAssetIds: ['ast_fit_raster', 'ast_fit_vector'],
+    photoAnnotations: {
+      ast_fit_raster: [
+        { id: 'ann_edge_pin', kind: 'pin', number: 1, x: 0, y: 100, note: 'Hem corner pucker' },
+        { id: 'ann_arrow', kind: 'arrow', number: 2, x: 25, y: 30, x2: 75, y2: 65, note: 'Shift dart 1 cm' },
+        // Arrow missing x2/y2 should fall back cleanly to a pin badge
+        { id: 'ann_arrow_fallback', kind: 'arrow', number: 3, x: 98, y: 2, note: 'Check collar point' },
+      ],
+      // Non-raster production file should skip vector overlays without error
+      ast_fit_vector: [{ id: 'ann_vec', kind: 'pin', number: 1, x: 50, y: 50, note: 'Vector file note' }],
+    },
+    comments: [
+      {
+        id: 'fc_markup_1',
+        section: 'Sleeve',
+        issue: 'Armhole pulling at front pitch',
+        requestedChange: 'Scoop front armhole 0.5 cm',
+        priority: 'high',
+        category: 'fit',
+        status: 'open',
+        photoAssetIds: ['ast_comment_raster'],
+        photoAnnotations: {
+          ast_comment_raster: [
+            { id: 'ann_c1', kind: 'arrow', number: 1, x: 40, y: 50, x2: 60, y2: 45, note: 'Release front armhole' },
+          ],
+        },
+      },
+    ],
+  };
+  project = withRound(project, annotatedRound);
+
+  const snapshot = captureConsistentExportSource({ project, revisions: [], submissions: [] });
+  const result = await renderTechPackPdfDocument(
+    snapshot,
+    createDefaultPdfConfigurationForPreset('comprehensive_factory_tech_pack'),
+    'QA Lead',
+    {
+      embeddedAssets: {
+        ast_fit_raster: {
+          assetId: 'ast_fit_raster',
+          fileName: 'fit-front.png',
+          mimeType: 'image/png',
+          bytes: samplePngBytes,
+        },
+        ast_fit_vector: {
+          assetId: 'ast_fit_vector',
+          fileName: 'pattern-notes.ai',
+          mimeType: 'application/postscript',
+          bytes: new Uint8Array(Buffer.from('%!PS-Adobe-3.0\n')),
+        },
+        ast_comment_raster: {
+          assetId: 'ast_comment_raster',
+          fileName: 'sleeve-pitch.png',
+          mimeType: 'image/png',
+          bytes: samplePngBytes,
+        },
+      },
+    },
+  );
+
+  const report = await verifyGeneratedPdfBuffer(result.pdfBytes);
+  assert.equal(report.isValidPdf, true, report.errors.join('; '));
+  assert.equal(report.errors.length, 0, report.errors.join('; '));
+
+  // Verify PDF/UA structure tree & Marked flag remain intact
+  const loadedPdf = await PDFDocument.load(result.pdfBytes);
+  assert.ok(loadedPdf.catalog.get(PDFName.of('StructTreeRoot')), 'PDF/UA StructTreeRoot must be preserved');
+  const markInfo = loadedPdf.catalog.lookup(PDFName.of('MarkInfo'), PDFDict);
+  assert.equal(
+    markInfo.get(PDFName.of('Marked'))?.toString(),
+    'true',
+    'PDF/UA MarkInfo /Marked true must be preserved',
+  );
+
+  // Verify callout legend subtitle, badges, and notes are rendered in the PDF
+  const text = (await pdfText(result.pdfBytes)).replace(/\s+/g, ' ');
+  assert.match(text, /Photo callout legend, round 1 \(5\)/);
+  assert.match(text, /Numbered markers match the callout pins and arrows drawn on each sample photo below/);
+  assert.match(text, /Hem corner pucker/);
+  assert.match(text, /Shift dart 1 cm/);
+  assert.match(text, /Check collar point/);
+  assert.match(text, /Release front armhole/);
+  assert.match(text, /Sample & Fit Review Photos \(Round 1\)/);
 });
 
 test('the factory PDF builds sorted comment photo callout rows without mutating source annotations', async () => {
