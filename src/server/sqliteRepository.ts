@@ -6838,6 +6838,88 @@ export class SqliteTechPackStore
     );
   }
 
+  private parseLibraryAssetRow(row: {
+    id: string;
+    organization_id: string;
+    uploaded_by_user_id: string;
+    uploaded_by_name: string;
+    file_name: string;
+    sanitized_name: string;
+    mime_type: string;
+    size_bytes: number;
+    sha256_hex: string;
+    r2_object_key: string;
+    asset_kind: 'htm_sketch';
+    sanitized_svg_applied: number;
+    created_at: string;
+  }): LibraryAssetRecord {
+    return LibraryAssetRecordSchema.parse({
+      id: row.id,
+      organizationId: row.organization_id,
+      uploadedByUserId: row.uploaded_by_user_id,
+      uploadedByName: row.uploaded_by_name,
+      fileName: row.file_name,
+      sanitizedName: row.sanitized_name,
+      mimeType: row.mime_type,
+      sizeBytes: row.size_bytes,
+      sha256Hex: row.sha256_hex,
+      r2ObjectKey: row.r2_object_key,
+      assetKind: row.asset_kind,
+      sanitizedSvgApplied: row.sanitized_svg_applied === 1,
+      createdAt: row.created_at,
+    });
+  }
+
+  private parseJoinedLibraryAsset(row: {
+    asset_id: string | null;
+    asset_organization_id: string | null;
+    asset_uploaded_by_user_id: string | null;
+    asset_uploaded_by_name: string | null;
+    asset_file_name: string | null;
+    asset_sanitized_name: string | null;
+    asset_mime_type: string | null;
+    asset_size_bytes: number | null;
+    asset_sha256_hex: string | null;
+    asset_r2_object_key: string | null;
+    asset_asset_kind: 'htm_sketch' | null;
+    asset_sanitized_svg_applied: number | null;
+    asset_created_at: string | null;
+  }): LibraryAssetRecord | null {
+    if (
+      row.asset_id === null ||
+      row.asset_organization_id === null ||
+      row.asset_uploaded_by_user_id === null ||
+      row.asset_uploaded_by_name === null ||
+      row.asset_file_name === null ||
+      row.asset_sanitized_name === null ||
+      row.asset_mime_type === null ||
+      row.asset_size_bytes === null ||
+      row.asset_sha256_hex === null ||
+      row.asset_r2_object_key === null ||
+      row.asset_asset_kind === null ||
+      row.asset_sanitized_svg_applied === null ||
+      row.asset_created_at === null
+    ) {
+      return null;
+    }
+
+    return this.parseLibraryAssetRow({
+      id: row.asset_id,
+      organization_id: row.asset_organization_id,
+      uploaded_by_user_id: row.asset_uploaded_by_user_id,
+      uploaded_by_name: row.asset_uploaded_by_name,
+      file_name: row.asset_file_name,
+      sanitized_name: row.asset_sanitized_name,
+      mime_type: row.asset_mime_type,
+      size_bytes: row.asset_size_bytes,
+      sha256_hex: row.asset_sha256_hex,
+      r2_object_key: row.asset_r2_object_key,
+      asset_kind: row.asset_asset_kind,
+      sanitized_svg_applied: row.asset_sanitized_svg_applied,
+      created_at: row.asset_created_at,
+    });
+  }
+
   private async getLibraryAssetMetadata(
     organizationId: string,
     assetId: string | null | undefined,
@@ -6870,21 +6952,7 @@ export class SqliteTechPackStore
 
     if (!row) return null;
 
-    return LibraryAssetRecordSchema.parse({
-      id: row.id,
-      organizationId: row.organization_id,
-      uploadedByUserId: row.uploaded_by_user_id,
-      uploadedByName: row.uploaded_by_name,
-      fileName: row.file_name,
-      sanitizedName: row.sanitized_name,
-      mimeType: row.mime_type,
-      sizeBytes: row.size_bytes,
-      sha256Hex: row.sha256_hex,
-      r2ObjectKey: row.r2_object_key,
-      assetKind: row.asset_kind,
-      sanitizedSvgApplied: row.sanitized_svg_applied === 1,
-      createdAt: row.created_at,
-    });
+    return this.parseLibraryAssetRow(row);
   }
 
   private async assertLibraryAssetBelongsToOrg(organizationId: string, assetId: string | undefined): Promise<void> {
@@ -6899,21 +6967,32 @@ export class SqliteTechPackStore
     actor: ActorIdentity,
     filter?: { search?: string; includeArchived?: boolean },
   ): Promise<LibraryPomRecord[]> {
-    const clauses = ['organization_id = ?'];
+    const clauses = ['p.organization_id = ?'];
     const params: Array<string | number> = [actor.organizationId];
 
     if (!filter?.includeArchived) {
-      clauses.push('is_archived = 0');
+      clauses.push('p.is_archived = 0');
     }
 
     const rows = await this.driver
       .prepare(
-        `SELECT id, organization_id, pom_code, name, dimension_type, unit, htm_library_asset_id,
-                version, is_archived, spec_json, created_by_user_id, updated_by_user_id,
-                created_at, updated_at
-         FROM library_poms
+        `SELECT p.id, p.organization_id, p.pom_code, p.name, p.dimension_type, p.unit, p.htm_library_asset_id,
+                p.version, p.is_archived, p.spec_json, p.created_by_user_id, p.updated_by_user_id,
+                p.created_at, p.updated_at,
+                a.id AS asset_id, a.organization_id AS asset_organization_id,
+                a.uploaded_by_user_id AS asset_uploaded_by_user_id, a.uploaded_by_name AS asset_uploaded_by_name,
+                a.file_name AS asset_file_name, a.sanitized_name AS asset_sanitized_name,
+                a.mime_type AS asset_mime_type, a.size_bytes AS asset_size_bytes,
+                a.sha256_hex AS asset_sha256_hex, a.r2_object_key AS asset_r2_object_key,
+                a.asset_kind AS asset_asset_kind, a.sanitized_svg_applied AS asset_sanitized_svg_applied,
+                a.created_at AS asset_created_at
+         FROM library_poms p
+         LEFT JOIN library_assets a
+           ON a.id = p.htm_library_asset_id
+          AND a.organization_id = p.organization_id
+          AND a.deleted_at IS NULL
          WHERE ${clauses.join(' AND ')}
-         ORDER BY updated_at DESC`,
+         ORDER BY p.updated_at DESC`,
       )
       .bind(...params)
       .all<{
@@ -6931,6 +7010,19 @@ export class SqliteTechPackStore
         updated_by_user_id: string;
         created_at: string;
         updated_at: string;
+        asset_id: string | null;
+        asset_organization_id: string | null;
+        asset_uploaded_by_user_id: string | null;
+        asset_uploaded_by_name: string | null;
+        asset_file_name: string | null;
+        asset_sanitized_name: string | null;
+        asset_mime_type: string | null;
+        asset_size_bytes: number | null;
+        asset_sha256_hex: string | null;
+        asset_r2_object_key: string | null;
+        asset_asset_kind: 'htm_sketch' | null;
+        asset_sanitized_svg_applied: number | null;
+        asset_created_at: string | null;
       }>();
 
     const counts = await this.computeLibraryUsageCounts(actor.organizationId, 'pom');
@@ -6939,8 +7031,24 @@ export class SqliteTechPackStore
 
     for (const r of rows) {
       const spec = JSON.parse(r.spec_json);
+
+      if (q) {
+        const rawSpec = spec && typeof spec === 'object' ? (spec as Record<string, unknown>) : {};
+        const haystack = [
+          r.pom_code,
+          r.name,
+          typeof rawSpec.measurementMethod === 'string' ? rawSpec.measurementMethod : '',
+          typeof rawSpec.definition === 'string' ? rawSpec.definition : '',
+          typeof rawSpec.measurementLocation === 'string' ? rawSpec.measurementLocation : '',
+          typeof rawSpec.notes === 'string' ? rawSpec.notes : '',
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(q)) continue;
+      }
+
       const usage = counts.get(r.id) ?? { whereUsedCount: 0, linkedDraftCount: 0 };
-      const htmAsset = await this.getLibraryAssetMetadata(actor.organizationId, r.htm_library_asset_id);
+      const htmAsset = this.parseJoinedLibraryAsset(r);
       const record = LibraryPomRecordSchema.parse({
         id: r.id,
         organizationId: r.organization_id,
@@ -6960,20 +7068,6 @@ export class SqliteTechPackStore
         whereUsedCount: usage.whereUsedCount,
         linkedDraftCount: usage.linkedDraftCount,
       });
-
-      if (q) {
-        const haystack = [
-          record.pomCode,
-          record.name,
-          record.spec.measurementMethod,
-          record.spec.definition ?? '',
-          record.spec.measurementLocation ?? '',
-          record.spec.notes,
-        ]
-          .join(' ')
-          .toLowerCase();
-        if (!haystack.includes(q)) continue;
-      }
       out.push(record);
     }
 
