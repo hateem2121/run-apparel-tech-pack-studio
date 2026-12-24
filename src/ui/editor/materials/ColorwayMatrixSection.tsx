@@ -5,6 +5,7 @@ import { loadPantoneCatalog, type PantoneSwatch } from '../../../domain/pantoneC
 import type { TechPackProject } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
 import { Button } from '../../components/Button';
+import { ScrollableRegion } from '../../components/ScrollableRegion';
 import { MatrixShadePicker } from './MatrixShadePicker';
 import { updateColorwayComponentShade } from './materialChanges';
 
@@ -82,11 +83,15 @@ export function ColorwayMatrixSection({ project, isReadOnly, actorId, onChange }
         </p>
       </div>
 
-      <div className="overflow-x-auto">
+      <ScrollableRegion aria-label="Colourway shade matrix" showScrollHint>
         <table className="w-full border-collapse text-left text-compact">
           <thead>
             <tr className="border-b border-line text-muted">
-              <th scope="col" className="py-2 pr-3 font-semibold">
+              <th
+                scope="col"
+                data-sticky-col=""
+                className="sticky left-0 z-10 min-w-28 max-w-36 border-r border-line bg-surface py-2 pr-3 font-semibold"
+              >
                 Colourway
               </th>
               {components.map((mat) => (
@@ -109,7 +114,10 @@ export function ColorwayMatrixSection({ project, isReadOnly, actorId, onChange }
                 : colour.name;
               return (
                 <tr key={colour.id} className="border-b border-line">
-                  <th scope="row" className="py-2.5 pr-3 font-medium text-text">
+                  <th
+                    scope="row"
+                    className="sticky left-0 z-10 min-w-28 max-w-36 border-r border-line bg-surface py-2.5 pr-3 font-medium text-text"
+                  >
                     <div className="flex items-center gap-2">
                       <span
                         aria-hidden
@@ -155,7 +163,7 @@ export function ColorwayMatrixSection({ project, isReadOnly, actorId, onChange }
             })}
           </tbody>
         </table>
-      </div>
+      </ScrollableRegion>
     </section>
   );
 }

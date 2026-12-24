@@ -1,5 +1,6 @@
 import { setOrderQuantityCell, summarizeOrderQuantities } from '../../../domain/orderQuantities';
 import type { TechPackProject } from '../../../domain/schemas';
+import { ScrollableRegion } from '../../components/ScrollableRegion';
 import { TextField } from '../../components/TextField';
 
 export type OrderQuantitiesSectionProps = {
@@ -49,11 +50,15 @@ export function OrderQuantitiesSection({ project, isReadOnly, onChange }: OrderQ
           Add at least one colourway above and one size in Step 1 (Style) to enter your order quantity breakdown.
         </p>
       ) : (
-        <div className="overflow-x-auto">
+        <ScrollableRegion aria-label="Order quantities by colour and size" showScrollHint>
           <table className="w-full border-collapse text-left text-label">
             <thead>
               <tr className="border-b border-line text-muted">
-                <th scope="col" className="py-2 pr-3 font-semibold">
+                <th
+                  scope="col"
+                  data-sticky-col=""
+                  className="sticky left-0 z-10 min-w-28 max-w-36 border-r border-line bg-surface py-2 pr-3 font-semibold"
+                >
                   Colourway
                 </th>
                 {sizes.map((size) => (
@@ -69,7 +74,10 @@ export function OrderQuantitiesSection({ project, isReadOnly, onChange }: OrderQ
             <tbody>
               {colours.map((colour) => (
                 <tr key={colour.id} className="border-b border-line">
-                  <th scope="row" className="py-2 pr-3 font-medium text-text">
+                  <th
+                    scope="row"
+                    className="sticky left-0 z-10 min-w-28 max-w-36 border-r border-line bg-surface py-2 pr-3 font-medium text-text"
+                  >
                     <div className="flex items-center gap-2">
                       <span
                         aria-hidden
@@ -117,7 +125,7 @@ export function OrderQuantitiesSection({ project, isReadOnly, onChange }: OrderQ
             </tbody>
             <tfoot>
               <tr className="bg-wash/60 font-semibold">
-                <th scope="row" className="py-2.5 pr-3">
+                <th scope="row" className="sticky left-0 z-10 border-r border-line bg-wash py-2.5 pr-3">
                   Size totals
                 </th>
                 {sizes.map((size) => (
@@ -131,7 +139,7 @@ export function OrderQuantitiesSection({ project, isReadOnly, onChange }: OrderQ
               </tr>
             </tfoot>
           </table>
-        </div>
+        </ScrollableRegion>
       )}
 
       <TextField

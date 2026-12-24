@@ -85,6 +85,8 @@
   --sticky-table-col: 8.5rem;
   --sticky-wizard-footer: 8rem;
   --scroll-offset-gap: 0.75rem;
+  --scroll-fade-width: 3rem;
+  --scroll-fade-shadow: rgb(29 31 26 / 0.12);
 
   /* Overlays fade their backdrop in and out cleanly (Dialog, Sheet). */
   --animate-backdrop-in: backdrop-in var(--ui) var(--ease-ui);
@@ -202,6 +204,7 @@
   --color-markup-selected: #2563eb;
   --color-on-markup: #ffffff;
   --color-markup-halo: #ecebe4;
+  --scroll-fade-shadow: rgb(0 0 0 / 0.36);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -229,6 +232,7 @@
     --color-markup-selected: #2563eb;
     --color-on-markup: #ffffff;
     --color-markup-halo: #ecebe4;
+    --scroll-fade-shadow: rgb(0 0 0 / 0.36);
   }
 }
 
@@ -255,6 +259,7 @@
   --color-markup-selected: #0f3d99;
   --color-on-markup: #ffffff;
   --color-markup-halo: #ffffff;
+  --scroll-fade-shadow: rgb(29 31 26 / 0.28);
 }
 
 @media (prefers-contrast: more) {
@@ -276,6 +281,7 @@
     --color-markup-selected: #0f3d99;
     --color-on-markup: #ffffff;
     --color-markup-halo: #ffffff;
+    --scroll-fade-shadow: rgb(29 31 26 / 0.28);
   }
 
   :root[data-theme="dark"] {
@@ -289,6 +295,7 @@
     --color-markup-selected: #1d4ed8;
     --color-on-markup: #ffffff;
     --color-markup-halo: #ffffff;
+    --scroll-fade-shadow: rgb(0 0 0 / 0.55);
   }
 }
 
@@ -310,6 +317,7 @@
     --color-markup-selected: #1d4ed8;
     --color-on-markup: #ffffff;
     --color-markup-halo: #ffffff;
+    --scroll-fade-shadow: rgb(0 0 0 / 0.55);
   }
 }
 
@@ -341,5 +349,17 @@
 
   [role="dialog"] {
     border: 1px solid CanvasText;
+  }
+
+  [data-scroll-fade="left"][data-visible="true"] {
+    background-image: none;
+    box-shadow: none;
+    border-left: 2px solid Highlight;
+  }
+
+  [data-scroll-fade="right"][data-visible="true"] {
+    background-image: none;
+    box-shadow: none;
+    border-right: 2px solid Highlight;
   }
 }

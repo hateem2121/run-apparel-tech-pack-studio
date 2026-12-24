@@ -11,7 +11,7 @@ store.seedDevelopmentStarterIfEmpty();
 store.driver.close?.();
 
 const files = readdirSync('src/tests')
-  .filter((file) => file.endsWith('.test.ts'))
+  .filter((file) => file.endsWith('.test.ts') || file.endsWith('.test.tsx'))
   .sort()
   .map((file) => path.join('src/tests', file));
 

@@ -155,3 +155,88 @@ test('fibre percentages enforce 100% auto-lock and Factory BOM table pastes from
   await expect.poll(async () => (await readPack(page, pack.id)).bomEntries[0].componentName).toBe('Pasted Fleece');
   expect((await readPack(page, pack.id)).bomEntries[0].composition.value).toBe('80% cotton, 20% polyester');
 });
+
+test('Materials tables show edge-fade cues when overflowing, fit Materials table at 1280px, and stay clean under axe', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'tests both 1280px desktop and 390px phone viewports explicitly');
+  test.setTimeout(90_000);
+  await signInAs(page, 'customer_alpha');
+  const pack = await makePack(page);
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openPack(page, pack.id);
+  await goToStep(page, 'Materials (BOM) and colours');
+
+  // Open Factory BOM summary disclosure so both expert tables are visible
+  await page.getByText(/Factory BOM summary/i).click();
+
+  const materialsRegion = page.getByTestId('materials-expert-table');
+  const partsRegion = page.getByTestId('parts-expert-table');
+  await materialsRegion.waitFor();
+  await partsRegion.waitFor();
+
+  // Tightened Materials table fits at 1280x800 desktop without horizontal clipping
+  const materialsOverflow = await materialsRegion.evaluate((el) => el.scrollWidth - el.clientWidth);
+  expect(materialsOverflow, 'materials-expert-table should fit at 1280x800').toBeLessThanOrEqual(1);
+
+  // Parts (BOM) table overflows on desktop: right-edge fade + hint visible, left-edge fade hidden initially
+  const partsWrapper = partsRegion.locator('xpath=ancestor::*[@data-scroll-region-wrapper][1]');
+  const partsRightFade = partsWrapper.locator('[data-scroll-fade="right"]');
+  const partsLeftFade = partsWrapper.locator('[data-scroll-fade="left"]');
+  await expect(partsWrapper.locator('[data-scroll-hint]')).toBeVisible();
+  await expect(partsRightFade).toHaveAttribute('data-visible', 'true');
+  await expect(partsLeftFade).toHaveAttribute('data-visible', 'false');
+
+  // Scrolling horizontally reveals the left-edge fade while keeping Part code sticky
+  await partsRegion.evaluate((el) => {
+    el.scrollLeft = 240;
+  });
+  await expect(partsLeftFade).toHaveAttribute('data-visible', 'true');
+
+  // Check expectCalm and axe across light, dark, and high-contrast themes with the tables expanded
+  expectCalm(await measureScreen(page, PANEL), 'expanded BOM tables at 1280px');
+  for (const theme of ['light', 'dark', 'high-contrast'] as const) {
+    await setTheme(page, theme);
+    expect(await axeViolations(page, [PANEL]), `expanded BOM tables ${theme}`).toEqual([]);
+  }
+  await setTheme(page, 'light');
+
+  // Switch to Colours & Orders tab, add a colourway so both matrices render, then test on 390px phone viewport
+  await page.getByTestId('step3-tab-colours').click();
+  await page.getByTestId('btn-add-colour').click();
+  const colourSheet = page.getByRole('dialog');
+  await colourSheet.waitFor();
+  await colourSheet.getByRole('button', { name: 'Done' }).click();
+  await expect(colourSheet).toBeHidden();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+
+  for (const sectionTestId of ['colorway-matrix-section', 'order-quantities-section'] as const) {
+    const section = page.getByTestId(sectionTestId);
+    await section.waitFor();
+    const wrapper = section.locator('[data-scroll-region-wrapper]');
+    const scrollEl = wrapper.locator('section');
+    const rightFade = wrapper.locator('[data-scroll-fade="right"]');
+    const leftFade = wrapper.locator('[data-scroll-fade="left"]');
+
+    await expect(wrapper.locator('[data-scroll-hint]')).toBeVisible();
+    await expect(rightFade).toHaveAttribute('data-visible', 'true');
+    await expect(leftFade).toHaveAttribute('data-visible', 'false');
+
+    await scrollEl.evaluate((el) => {
+      el.scrollLeft = 160;
+    });
+    await expect(leftFade).toHaveAttribute('data-visible', 'true');
+  }
+
+  const mobileMetrics = await measureScreen(page, PANEL);
+  expect.soft(mobileMetrics.controlsUnder44, 'colours matrices at 390px: controls under 44px').toBe(0);
+  expect.soft(mobileMetrics.pctTextUnder12, 'colours matrices at 390px: text under 12px').toBe(0);
+  expect.soft(mobileMetrics.nestedBorders, 'colours matrices at 390px: boxes inside boxes').toBe(0);
+  expect.soft(mobileMetrics.sideways, 'colours matrices at 390px: page scrolls sideways').toBe(false);
+  for (const theme of ['light', 'dark', 'high-contrast'] as const) {
+    await setTheme(page, theme);
+    expect(await axeViolations(page, [PANEL]), `colours matrices ${theme}`).toEqual([]);
+  }
+});

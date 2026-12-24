@@ -1198,6 +1198,7 @@ export function FactoryPdfStudio({
           <ScrollableRegion
             ref={previewViewportRef}
             aria-label={`PDF page ${activePageNumber} preview viewport`}
+            fadeSurface="wash"
             className="min-w-0 rounded-panel bg-wash p-2.5"
           >
             {pdfJsRenderError && (

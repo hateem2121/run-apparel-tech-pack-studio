@@ -90,6 +90,10 @@
     background-image: none;
     background-color: var(--color-wash);
   }
+
+  [data-scroll-fade] {
+    transition: none;
+  }
 }
 
 @keyframes skeleton-shimmer {
@@ -118,6 +122,43 @@
     max-width: 100%;
     overflow-x: auto;
     scrollbar-gutter: stable;
+  }
+
+  [data-scroll-region-wrapper][data-fade-surface="surface"] {
+    --scroll-fade-surface: var(--color-surface);
+  }
+
+  [data-scroll-region-wrapper][data-fade-surface="wash"] {
+    --scroll-fade-surface: var(--color-wash);
+  }
+
+  [data-scroll-region-wrapper][data-fade-surface="bg"] {
+    --scroll-fade-surface: var(--color-bg);
+  }
+
+  [data-scroll-fade] {
+    width: var(--scroll-fade-width);
+    transition: opacity var(--ui-exit) var(--ease-ui);
+  }
+
+  [data-scroll-fade="left"] {
+    background: linear-gradient(
+      to right,
+      var(--scroll-fade-surface, var(--color-surface)) 0%,
+      color-mix(in srgb, var(--scroll-fade-surface, var(--color-surface)) 82%, transparent) 45%,
+      transparent 100%
+    );
+    box-shadow: inset 1px 0 0 var(--scroll-fade-shadow);
+  }
+
+  [data-scroll-fade="right"] {
+    background: linear-gradient(
+      to left,
+      var(--scroll-fade-surface, var(--color-surface)) 0%,
+      color-mix(in srgb, var(--scroll-fade-surface, var(--color-surface)) 82%, transparent) 45%,
+      transparent 100%
+    );
+    box-shadow: inset -1px 0 0 var(--scroll-fade-shadow);
   }
 
   /* Keep keyboard-focused fields inside StepFlow panels comfortably clear of scroll edges (WCAG 2.2 SC 2.4.11). */
