@@ -174,6 +174,9 @@ test('"Your account" is a page: who you are, where you are signed in, and signin
   expect(login.ok(), await login.text()).toBe(true);
 
   await page.getByTestId('app-header').getByRole('button', { name: 'Account' }).click();
+  const accountMenu = page.getByRole('menu', { name: 'Account' });
+  await expect(accountMenu.getByRole('menuitem', { name: 'Sign out', exact: true })).toBeVisible();
+  await accountMenu.getByRole('menuitem', { name: 'Account', exact: true }).click();
   await expect(page).toHaveURL(/view=account/);
   await page.getByRole('heading', { name: 'Your account', level: 1 }).waitFor();
   await expect(page.getByText(CUSTOMER.name).first()).toBeVisible();

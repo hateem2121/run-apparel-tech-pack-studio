@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
-import { axeViolations } from './support/metrics.ts';
-import { openPack, signInAs } from './support/studio.ts';
+import { axeViolations, measureScreen } from './support/metrics.ts';
+import { openPack, setTheme, signInAs } from './support/studio.ts';
 
 async function interceptActor(
   page: Page,
@@ -214,5 +214,195 @@ test.describe('Centralized role capabilities and header menus', () => {
     await page.goto('/?view=templates');
     await page.getByTestId('template-detail-inspector').waitFor();
     await expect(page.getByTestId('btn-instantiate-from-template')).toHaveCount(0);
+  });
+
+  test('staff and admin headers have zero overflow and keep New tech pack unclipped at 1024x768 across all five secondary routes and three themes', async ({
+    page,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== 'desktop', '1024px inline header regression check.');
+    await page.setViewportSize({ width: 1024, height: 768 });
+
+    const secondaryRoutes = [
+      '/?view=account',
+      '/?view=audit-log',
+      '/?view=system',
+      '/?view=templates',
+      '/?view=review-queue',
+    ] as const;
+
+    for (const fixture of ['run_staff', 'run_admin'] as const) {
+      await signInAs(page, fixture);
+      for (const route of secondaryRoutes) {
+        await page.goto(route);
+        const header = page.getByTestId('app-header');
+        await header.waitFor();
+        await page.waitForLoadState('networkidle');
+
+        for (const theme of ['light', 'dark', 'high-contrast'] as const) {
+          await setTheme(page, theme);
+
+          const layout = await page.evaluate(() => {
+            const hdr = document.querySelector('[data-testid="app-header"]') as HTMLElement | null;
+            return {
+              docScrollWidth: document.documentElement.scrollWidth,
+              innerWidth: window.innerWidth,
+              headerScrollWidth: hdr ? hdr.scrollWidth : 0,
+              headerClientWidth: hdr ? hdr.clientWidth : 0,
+              headerHeight: hdr ? hdr.getBoundingClientRect().height : 0,
+            };
+          });
+          expect(layout.docScrollWidth, `${fixture} ${route} (${theme}) document scrollWidth`).toBeLessThanOrEqual(
+            layout.innerWidth,
+          );
+          expect(layout.headerScrollWidth, `${fixture} ${route} (${theme}) header scrollWidth`).toBeLessThanOrEqual(
+            layout.headerClientWidth,
+          );
+          expect(layout.headerHeight, `${fixture} ${route} (${theme}) header height`).toBeLessThanOrEqual(64);
+
+          const newPackBtn = header.getByRole('button', { name: 'New tech pack' });
+          await expect(newPackBtn, `${fixture} ${route} (${theme}) New tech pack visible`).toBeVisible();
+          const box = await newPackBtn.boundingBox();
+          expect(box, `${fixture} ${route} (${theme}) New tech pack box`).not.toBeNull();
+          if (box) {
+            expect(box.x, `${fixture} ${route} (${theme}) New tech pack left`).toBeGreaterThanOrEqual(0);
+            expect(box.x + box.width, `${fixture} ${route} (${theme}) New tech pack right`).toBeLessThanOrEqual(1024);
+          }
+
+          if (route === '/?view=audit-log' && fixture === 'run_admin') {
+            const metrics = await measureScreen(page, '[data-testid="app-header"]');
+            expect(metrics.controlsUnder44, `${fixture} ${route} (${theme}) controlsUnder44`).toBe(0);
+            expect(metrics.pctTextUnder12, `${fixture} ${route} (${theme}) pctTextUnder12`).toBe(0);
+            expect(metrics.primaryButtons, `${fixture} ${route} (${theme}) primaryButtons`).toBeLessThanOrEqual(1);
+            expect(metrics.sideways, `${fixture} ${route} (${theme}) sideways`).toBe(false);
+            expect(
+              await axeViolations(page, ['[data-testid="app-header"]']),
+              `${fixture} ${route} (${theme}) axe`,
+            ).toEqual([]);
+          }
+        }
+        await setTheme(page, 'light');
+      }
+    }
+  });
+
+  test('1024x768 header keeps zero overflow in session_cookie mode and supports Account menu and Alerts badge interactions', async ({
+    page,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== 'desktop', '1024px inline header regression check.');
+    await page.setViewportSize({ width: 1024, height: 768 });
+
+    // 1. Verify fixture preview mode Account menu (full sample name, no Sign out) & Alerts unread badge
+    await signInAs(page, 'run_admin');
+    await page.route('**/api/v1/notifications**', async (route) => {
+      if (route.request().method() !== 'GET') {
+        await route.continue();
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          unreadCount: 3,
+          notifications: [
+            {
+              id: 'ntf_1',
+              title: 'Revision requested',
+              body: 'Check sleeve length',
+              isRead: false,
+              createdAt: '2026-12-21T20:37:00.000Z',
+            },
+          ],
+        }),
+      });
+    });
+
+    await page.goto('/?view=audit-log');
+    const header = page.getByTestId('app-header');
+    await header.waitFor();
+    await page.waitForLoadState('networkidle');
+
+    // Primary nav links stay inline at 1024px
+    for (const label of ['Projects', 'Templates', 'Editor', 'Review queue']) {
+      await expect(header.getByRole('link', { name: label })).toBeVisible();
+    }
+    await expect(header.getByTestId('btn-admin-tools')).toBeVisible();
+
+    // Alerts bell shows unread badge, preserves accessible name, and opens the Alerts sheet
+    const alertsBtn = header.getByTestId('btn-open-notifications');
+    await expect(alertsBtn).toHaveAccessibleName('Alerts, 3 unread');
+    await expect(alertsBtn.getByTestId('alerts-unread-badge')).toHaveText('3');
+    await alertsBtn.click();
+    const alertsSheet = page.getByRole('dialog', { name: 'Alerts', exact: true });
+    await expect(alertsSheet).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(alertsSheet).toBeHidden();
+
+    // Account menu in fixture preview mode shows full sample name and hides Sign out
+    const accountTrigger = header.getByTestId('btn-account-menu');
+    await accountTrigger.click();
+    const accountMenu = page.getByRole('menu', { name: /Sample:|Account/ });
+    await expect(accountMenu).toBeVisible();
+    await expect(accountMenu.getByRole('menuitem', { name: /^Account/ })).toContainText('Sample:');
+    await expect(accountMenu.getByRole('menuitem', { name: 'Sign out' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(accountMenu).toBeHidden();
+    await expect(accountTrigger).toBeFocused();
+
+    // Outside click dismissal
+    await accountTrigger.click();
+    await expect(accountMenu).toBeVisible();
+    await page.mouse.click(24, 240);
+    await expect(accountMenu).toBeHidden();
+
+    // 2. Verify session_cookie mode across all five routes for run_staff and run_admin
+    const patchSessionCookie = async (route: Parameters<Parameters<Page['route']>[1]>[0]) => {
+      const response = await route.fetch();
+      const json = (await response.json()) as Record<string, unknown>;
+      json.authMode = 'session_cookie';
+      await route.fulfill({ response, json });
+    };
+    await page.route('**/api/v1/system/status', patchSessionCookie);
+    await page.route('**/api/v1/auth/session', patchSessionCookie);
+
+    for (const fixture of ['run_staff', 'run_admin'] as const) {
+      await signInAs(page, fixture);
+      for (const path of [
+        '/?view=account',
+        '/?view=audit-log',
+        '/?view=system',
+        '/?view=templates',
+        '/?view=review-queue',
+      ]) {
+        await page.goto(path);
+        await header.waitFor();
+        await page.waitForLoadState('networkidle');
+
+        const overflow = await page.evaluate(() => {
+          const hdr = document.querySelector('[data-testid="app-header"]') as HTMLElement | null;
+          return {
+            docOverflow: document.documentElement.scrollWidth > window.innerWidth,
+            headerOverflow: hdr ? hdr.scrollWidth > hdr.clientWidth : false,
+          };
+        });
+        expect(overflow.docOverflow, `session_cookie ${fixture} ${path} doc overflow`).toBe(false);
+        expect(overflow.headerOverflow, `session_cookie ${fixture} ${path} header overflow`).toBe(false);
+
+        const newPackBtn = header.getByRole('button', { name: 'New tech pack' });
+        await expect(newPackBtn).toBeVisible();
+        const box = await newPackBtn.boundingBox();
+        expect(box).not.toBeNull();
+        if (box) {
+          expect(box.x + box.width).toBeLessThanOrEqual(1024);
+        }
+      }
+    }
+
+    // Account menu in session_cookie mode includes both Account and Sign out
+    await header.getByTestId('btn-account-menu').click();
+    const sessionAccountMenu = page.getByRole('menu', { name: 'Account' });
+    await expect(sessionAccountMenu.getByRole('menuitem', { name: 'Account', exact: true })).toBeVisible();
+    await expect(sessionAccountMenu.getByRole('menuitem', { name: 'Sign out', exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(sessionAccountMenu).toBeHidden();
   });
 });

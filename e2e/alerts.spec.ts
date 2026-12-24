@@ -54,8 +54,8 @@ async function alertForAlpha(page: Page) {
 const alertsButton = (page: Page) => page.getByTestId('app-header').getByRole('button', { name: /^Alerts/ });
 
 async function unreadInHeader(page: Page): Promise<number> {
-  const text = await alertsButton(page).innerText();
-  return Number(text.match(/\((\d+)\)/)?.[1] ?? 0);
+  const label = (await alertsButton(page).getAttribute('aria-label')) ?? (await alertsButton(page).innerText());
+  return Number(label.match(/(?:\(|,\s*)(\d+)(?:\s+unread)?/)?.[1] ?? 0);
 }
 
 async function openHome(page: Page) {
@@ -75,7 +75,8 @@ test.describe('alerts', () => {
   test('alerts open in a drawer titled "Alerts"; unread ones say so in words', async ({ page }) => {
     await alertForAlpha(page);
     await openHome(page);
-    await expect(alertsButton(page)).toHaveText(/\(\d+\)/);
+    await expect(alertsButton(page)).toHaveAccessibleName(/^Alerts, \d+ unread$/);
+    await expect(page.getByTestId('alerts-unread-badge')).toHaveText(/^\d+$/);
     await alertsButton(page).click();
     const sheet = page.getByRole('dialog', { name: 'Alerts', exact: true });
     await expect(sheet).toBeVisible();
@@ -93,7 +94,7 @@ test.describe('alerts', () => {
   test('marking one read lowers the count in the header', async ({ page }) => {
     await alertForAlpha(page);
     await openHome(page);
-    await expect(alertsButton(page)).toHaveText(/\(\d+\)/);
+    await expect(alertsButton(page)).toHaveAccessibleName(/^Alerts, \d+ unread$/);
     const before = await unreadInHeader(page);
     expect(before).toBeGreaterThan(0);
     await alertsButton(page).click();
